@@ -14,12 +14,6 @@ pub const kPixelsPerLineStep: i32 = 40;
 pub const kMinFractionToStepWhenSnapPaging: f32 = 0.4;
 // Source: cc/input/scroll_utils.h:22.
 pub const kMinFractionToStepWhenPaging: f32 = 0.875;
-// Source: cc/input/scroll_utils.h:23-27.
-#[cfg(target_os = "macos")]
-pub const kMaxOverlapBetweenPages: i32 = 40;
-#[cfg(not(target_os = "macos"))]
-pub const kMaxOverlapBetweenPages: i32 = i32::MAX;
-
 // Source: cc/input/scroll_utils.h:28-31,55.
 // Class for scroll helper methods in cc and blink.
 pub struct ScrollUtils;
@@ -88,9 +82,13 @@ impl ScrollUtils {
     }
 
     // Source: cc/input/scroll_utils.h:44-45; cc/input/scroll_utils.cc:50-57.
-    pub fn CalculatePageStep(length: i32) -> i32 {
+    pub fn CalculatePageStep(length: i32, overlap_limit: Option<u32>) -> i32 {
+        // cc/input/scroll_utils.h:23-27. Unbounded unless the widget sets a cap.
+        let max_overlap = overlap_limit
+            .and_then(|limit| i32::try_from(limit).ok())
+            .unwrap_or(i32::MAX);
         let min_page_step = (length as f32 * kMinFractionToStepWhenPaging) as i32;
-        let page_step = min_page_step.max(length - kMaxOverlapBetweenPages);
+        let page_step = min_page_step.max(length.saturating_sub(max_overlap));
         page_step.max(1)
     }
 
@@ -113,5 +111,18 @@ impl ScrollUtils {
             length = track_length;
         }
         length
+    }
+}
+
+#[cfg(test)]
+mod paging_tests {
+    use super::ScrollUtils;
+
+    #[test]
+    fn page_step_uses_the_widgets_overlap_limit() {
+        assert_eq!(ScrollUtils::CalculatePageStep(800, None), 700);
+        assert_eq!(ScrollUtils::CalculatePageStep(800, Some(40)), 760);
+        assert_eq!(ScrollUtils::CalculatePageStep(160, Some(40)), 140);
+        assert_eq!(ScrollUtils::CalculatePageStep(0, None), 1);
     }
 }

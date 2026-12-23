@@ -313,21 +313,9 @@ fn ArrowIconTypeface(key: usize, bytes: &[u8], face_index: u32) -> Option<SkType
             return None;
         }
         let data = unsafe { SkData::MakeWithCopy(bytes.as_ptr(), bytes.len()) };
-        let mut arguments = SkFontArguments::new();
-        #[cfg(windows)]
-        let typeface = {
-            arguments.setCollectionIndex((face_index & 0xffff) as i32);
-            skia::src::ports::SkTypeface_win_dw::DWriteFontTypeface::MakeFromData(
-                data.clone(),
-                &arguments,
-            )
-        };
-        #[cfg(not(windows))]
-        let typeface = None;
-        let typeface = typeface.or_else(|| {
-            arguments.setCollectionIndex(face_index as i32);
-            skia::src::ports::SkTypeface_fontations::SkTypeface_Make_Fontations(data, &arguments)
-        });
+        let typeface = skia::src::ports::typeface_from_data::make(
+            data, SkFontArguments::new(), face_index, false,
+        );
         *cached.borrow_mut() = Some((key, typeface.clone()));
         typeface
     })

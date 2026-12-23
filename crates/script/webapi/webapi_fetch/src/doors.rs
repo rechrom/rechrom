@@ -95,9 +95,6 @@ pub trait WorkerThreadHost: Send + Sync {
     /// URLLoaderFactory), created on the worker thread; `None` when the
     /// embedding gives workers no network.
     fn CreateWorkerTransport(&self) -> Option<Box<dyn XMLHttpRequestTransport>>;
-    /// The user agent WorkerNavigator reports (the same string as the
-    /// parent Window's navigator.userAgent).
-    fn UserAgent(&self) -> String;
     /// The parent document thread's wake, callable from a worker thread:
     /// DedicatedWorkerObjectProxy posts each parent task (a message, an
     /// error report, a script fetch failure) to the parent ExecutionContext's

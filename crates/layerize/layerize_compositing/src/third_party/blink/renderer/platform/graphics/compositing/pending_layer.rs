@@ -248,6 +248,7 @@ pub struct PendingLayer {
     bounds_: RectF,
     rect_known_to_be_opaque_: RectF,
     solid_color_chunk_index_: usize,
+    opaque_solid_color_layers_only: bool,
     offset_of_decomposited_transforms_: Vector2dF,
     cc_layer_: Option<LayerRef>,
     content_layer_client_: Option<super::content_layer_client_impl::ContentLayerClientRef>,
@@ -319,6 +320,7 @@ impl PendingLayer {
             non_composited_scroll_translations_: non_composited_scroll_translations,
             bounds_: bounds,
             rect_known_to_be_opaque_: rect_known_to_be_opaque,
+            opaque_solid_color_layers_only: services.features.opaque_solid_color_layers_only,
             solid_color_chunk_index_: if background.is_solid_color {
                 0
             } else {
@@ -406,8 +408,7 @@ impl PendingLayer {
         {
             return false;
         }
-        #[cfg(target_os = "macos")]
-        if self.GetSolidColor().alpha != 1.0 {
+        if self.opaque_solid_color_layers_only && self.GetSolidColor().alpha != 1.0 {
             return false;
         }
         true

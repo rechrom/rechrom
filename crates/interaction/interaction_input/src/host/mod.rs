@@ -5,6 +5,7 @@
 
 /// The widget's host input values.
 pub mod input_event;
+pub mod input_preferences;
 /// The embedding's monotonic clock for host input timestamps.
 pub mod host_event_clock;
 /// The source-generated fling wheel's host routing sidecar.

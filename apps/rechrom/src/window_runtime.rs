@@ -289,6 +289,8 @@ pub(crate) enum Command {
     },
 }
 pub(crate) fn spawn(
+    initialize_thread: platform::ThreadInitializer,
+    font_render: platform::font::FontRenderSettings,
     config: Config,
     target: DisplayTarget,
     output: Output,
@@ -304,12 +306,12 @@ pub(crate) fn spawn(
         .name("window-presentation".into())
         .stack_size(16 * 1024 * 1024)
         .spawn(move || {
-            crate::engine::set_presentation_thread_priority();
+            initialize_thread();
             let _scope = browser_tracing::scope(browser_tracing::Context {
                 target_id: 1,
                 ..Default::default()
             });
-            let result = run(config, target, output.clone(), source, receiver, reply);
+            let result = run(initialize_thread, font_render, config, target, output.clone(), source, receiver, reply);
             if let Err(error) = result {
                 (output.notify)(UserEvent::Fatal(crate::engine::FatalError::new(
                     "window-presentation",
@@ -406,6 +408,8 @@ fn apply_display_work(
     Ok(effects)
 }
 fn run(
+    initialize_thread: platform::ThreadInitializer,
+    font_render: platform::font::FontRenderSettings,
     config: Config,
     target: DisplayTarget,
     output: Output,
@@ -435,8 +439,8 @@ fn run(
             .name("window-display".into())
             .stack_size(16 * 1024 * 1024)
             .spawn(move || {
-                crate::engine::set_presentation_thread_priority();
-                let mut display = Display::New(target, output.clone(), config.capture_frames);
+                initialize_thread();
+                let mut display = Display::New(target, output.clone(), config.capture_frames, font_render);
                 let mut pending = VecDeque::new();
                 while let Ok(work) = ReceiveDisplayWork(&receiver, &mut pending) {
                     if matches!(work, DisplayWork::Command(display::Message::Stop)) {
@@ -466,7 +470,7 @@ fn run(
             })?;
     } else {
         local = Some((
-            Display::New(target, output, config.capture_frames),
+            Display::New(target, output, config.capture_frames, font_render),
             ack_receiver,
         ));
     }

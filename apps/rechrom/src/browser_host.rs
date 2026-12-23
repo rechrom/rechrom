@@ -1,4 +1,4 @@
-//! Browser policy and wiring. This host owns handles, tabs/history, focus and
+//! Browser policy and wiring. This host owns window handles, tabs, focus and
 //! Surface placement; it never calls DOM, JS, lifecycle, paint or raster.
 use crate::{
     begin_frame_source,
@@ -9,7 +9,6 @@ use crate::{
     page_runtime::{self as page, Event, Handle, Patch},
     window_runtime,
 };
-use foundation::begin_frame::BeginFrameSource;
 use interaction::input_events::*;
 use navigation_history::FrameLoadType;
 use std::{
@@ -102,10 +101,11 @@ struct ValidationOverlay {
 struct NativeDropRoute {
     data: Arc<interaction::embedder::drag::WebDragData>,
     route: Option<SurfaceRoute>,
-    last: crate::native_drag::Target,
+    last: platform::host::drag::Target,
 }
 struct Host {
     target_drag: Option<NativeDropRoute>,
+    display: crate::engine::DisplayProperties,
     widget_screen_origin: Option<(i32, i32, f64)>,
     viewport: Viewport,
     output: Output,
@@ -121,23 +121,18 @@ struct Host {
     input_surfaces: InputSurfaceRouting,
     active: bool,
     routes: page::FrameRoutes,
-    source: Arc<dyn BeginFrameSource>,
+    source: Arc<begin_frame_source::LogicalBeginFrameSource>,
     frames: mpsc::Sender<window_runtime::Command>,
     events: Arc<dyn Fn(Document, Event) + Send + Sync>,
-    threads: browser::page::PageThreads,
+    context: Arc<browser::BrowserContext>,
     prefers_reduced_motion: bool,
-    text_settings: crate::interaction_text_settings::InteractionTextSettings,
-    font_backend_factory: browser::BrowserFontBackendFactory,
-    primary_clipboard: Arc<crate::primary_clipboard::PrimaryClipboard>,
-    // The profile's cookie store (StoragePartition NetworkContext), shared
-    // by every Page this browser creates.
-    cookie_store: Arc<loader::network::cookies::CookieMonster>,
-    native_drag_window: bool,
+    text_settings: platform::host::InteractionTextSettings,
+    services: Arc<platform::host::WindowServices>,
     tabstrip: String,
     tab_icons: Vec<(u64, crate::chrome::TabIcon)>,
     reload_loading: Option<bool>,
     drag_regions: Vec<crate::chrome::DragRegion>,
-    wheel_input: crate::input::InputState,
+    wheel_input: browser::mouse_wheel_phase_handler::MouseWheelPhaseHandler,
     toolbar_revision: u64,
     next_navigation_preparation: u64,
     navigation_preparations: BTreeMap<u64, NavigationPreparation>,
@@ -163,116 +158,16 @@ struct NavigationPreparation {
     focus_address: bool,
 }
 
-/// Product composition supplies process-wide execution services. Page state
-/// remains independent; only finite background work runs on these shared
-/// workers, as it does on Chromium's browser/renderer worker pools.
-fn page_threads() -> io::Result<browser::page::PageThreads> {
-    let inline = std::env::var("RECHROM_EXECUTOR").as_deref() == Ok("inline");
-    let (executor, script_compile_executor, compositor_executor, raster_executor): (
-        Arc<dyn executor::Executor>,
-        Arc<dyn executor::Executor>,
-        Arc<dyn executor::Executor>,
-        Arc<dyn executor::Executor>,
-    ) = if inline {
-        let executor = executor::inline();
-        (
-            executor.clone(),
-            executor.clone(),
-            executor.clone(),
-            executor,
-        )
-    } else {
-        // Match Chromium's scheduling boundary: impl input and frame
-        // scheduling have a dedicated sequence, while raster playback uses a
-        // worker pool. ScriptStreamer posts compile work to worker_pool rather
-        // than the image-decode sequence (script_streamer.cc:1104-1109), so a
-        // document with several large bundles cannot make decode or compile
-        // wait behind the other class of work.
-        let parallelism = std::thread::available_parallelism()
-            .map(std::num::NonZeroUsize::get)
-            .unwrap_or(2);
-        let compile_lanes = script_compile_lanes(parallelism);
-        let raster_lanes = renderer_raster_lanes(parallelism);
-        (
-            Arc::new(executor::PoolExecutor::new(
-                "page-work",
-                16 * 1024 * 1024,
-                2,
-            )?),
-            Arc::new(executor::PoolExecutor::new(
-                "page-script-compile",
-                16 * 1024 * 1024,
-                compile_lanes,
-            )?),
-            Arc::new(executor::PoolExecutor::new_with_thread_initializer(
-                "page-compositor",
-                16 * 1024 * 1024,
-                1,
-                Arc::new(crate::engine::set_presentation_thread_priority),
-            )?),
-            Arc::new(executor::PoolExecutor::new(
-                "page-raster",
-                16 * 1024 * 1024,
-                raster_lanes,
-            )?),
-        )
-    };
-    Ok(browser::page::PageThreads {
-        raster: true,
-        decode: true,
-        scriptCompile: true,
-        executor,
-        script_compile_executor,
-        compositor_executor,
-        raster_executor,
-        // Bound per document with its wake by create_document.
-        workers: None,
-    })
-}
-
-// Chromium's worker pool scales with the machine, while the renderer main and
-// compositor sequences remain independently runnable. Bound the embedder pool
-// so background compilation gains parallel progress without creating one
-// large-stack thread per logical core on very large hosts.
-fn script_compile_lanes(parallelism: usize) -> usize {
-    parallelism.saturating_sub(2).clamp(2, 8)
-}
-
-// Source: content/browser/gpu/compositor_util.cc,
-// NumberOfRendererRasterThreads. Desktop Chromium uses half the logical
-// processors and clamps the pool to one through four workers. In particular,
-// do not occupy every core with tile playback: the document and compositor
-// sequences must remain runnable while foreground raster work fills coverage.
-fn renderer_raster_lanes(parallelism: usize) -> usize {
-    (parallelism / 2).clamp(1, 4)
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
-        coalesce_pending_resizes, renderer_raster_lanes, root_resize_changes_visual_properties,
-        script_compile_lanes, Message,
+        coalesce_pending_resizes, root_resize_changes_visual_properties, Message,
     };
     use crate::engine::{Command, ResizeRequest, Viewport};
     use std::{
         sync::mpsc,
         time::{Duration, Instant},
     };
-
-    #[test]
-    fn script_compile_pool_leaves_main_and_compositor_capacity() {
-        assert_eq!(script_compile_lanes(1), 2);
-        assert_eq!(script_compile_lanes(4), 2);
-        assert_eq!(script_compile_lanes(10), 8);
-        assert_eq!(script_compile_lanes(64), 8);
-    }
-
-    #[test]
-    fn raster_pool_matches_chromium_desktop_bounds() {
-        assert_eq!(renderer_raster_lanes(1), 1);
-        assert_eq!(renderer_raster_lanes(8), 4);
-        assert_eq!(renderer_raster_lanes(64), 4);
-    }
 
     #[test]
     fn host_coalesces_only_adjacent_resize_samples() {
@@ -367,7 +262,9 @@ mod tests {
         };
         let request = ResizeRequest::new(viewport, Instant::now());
         sender
-            .send(Message::Host(Command::VSyncDisplayChanged(42)))
+            .send(Message::Host(Command::DisplayChanged(
+                crate::engine::DisplayProperties::virtual_display(viewport),
+            )))
             .unwrap();
         sender
             .send(Message::Host(Command::Resize(request)))
@@ -382,7 +279,7 @@ mod tests {
         assert!(matches!(resize, Message::Host(Command::Resize(_))));
         assert!(matches!(
             pending,
-            Some(Message::Host(Command::VSyncDisplayChanged(42)))
+            Some(Message::Host(Command::DisplayChanged(_)))
         ));
         assert!(matches!(
             inbox.recv().unwrap(),
@@ -391,24 +288,37 @@ mod tests {
     }
 }
 
+/// Window-scoped dependencies supplied by the native or offscreen host.
+/// The timing source and target are selected independently. Neither belongs
+/// to a Page or to the profile shared across windows.
+pub(crate) struct BrowserWindow {
+    pub services: Arc<platform::host::WindowServices>,
+    pub viewport: Viewport,
+    pub output: Output,
+    pub target: crate::window_surface::DisplayTarget,
+    pub frame_source: begin_frame_source::OrderedBeginFrameSource,
+    pub display: crate::engine::DisplayProperties,
+    pub config: crate::presentation_runtime::Config,
+}
+
 pub(crate) fn spawn(
-    viewport: Viewport,
+    context: Arc<browser::BrowserContext>,
+    window: BrowserWindow,
     address: String,
-    output: Output,
-    target: crate::window_surface::DisplayTarget,
-    interval: Duration,
-    display_id: Option<u32>,
-    config: crate::presentation_runtime::Config,
     prefers_reduced_motion: bool,
 ) -> io::Result<mpsc::Sender<Command>> {
+    let BrowserWindow {
+        services,
+        viewport,
+        output,
+        target,
+        frame_source,
+        display,
+        config,
+    } = window;
     if !viewport.valid() {
         return Err(io::Error::other("invalid window viewport"));
     }
-    let frame_source = if target.is_window() {
-        begin_frame_source::create(interval, display_id)?
-    } else {
-        begin_frame_source::create_offscreen(interval)?
-    };
     let routes: page::FrameRoutes = Arc::new(Mutex::new(Default::default()));
     let ticks = routes.clone();
     let compositor_source = frame_source.GetFrameSource(1)?;
@@ -429,11 +339,10 @@ pub(crate) fn spawn(
     frame_source
         .GetFrameSource(0)?
         .SetClient(Arc::new(|_| {}))?;
-    let primary_clipboard = target.primary_clipboard();
-    // One profile, one cookie store for the browser's lifetime.
-    let cookie_store = crate::profile::CookieStore();
-    let native_drag_window = target.is_window();
+    let initialize_input = context.platform.presentation_thread.clone();
     let frames = window_runtime::spawn(
+        context.platform.presentation_thread.clone(),
+        context.platform.fonts.render,
         config,
         target,
         output.clone(),
@@ -451,7 +360,7 @@ pub(crate) fn spawn(
             // Browser IO-thread role: Chromium starts it as kPresentation
             // because its IPCs gate display work
             // (content/browser/scheduler/browser_task_executor.cc:300-303).
-            crate::engine::set_presentation_thread_priority();
+            initialize_input();
             while let Ok(command) = receiver.recv() {
                 let stop = matches!(command, Command::Stop);
                 if messages.send(Message::Host(command)).is_err() || stop {
@@ -459,10 +368,7 @@ pub(crate) fn spawn(
                 }
             }
         })?;
-    let source: Arc<dyn BeginFrameSource> = compositor_source;
-    // Creating these pools starts eleven OS threads. Do it once during browser
-    // startup, not once per navigation or popup.
-    let threads = page_threads()?;
+    let source = compositor_source;
     // BrowserView constructs the initial TabView before its first layout. Keep
     // the same ownership boundary here: the toolbar parser receives the first
     // tab in its initial document, so startup metadata changes update existing
@@ -475,8 +381,7 @@ pub(crate) fn spawn(
         .map(|tab| (tab.id, crate::chrome::TabIcon::for_tab(tab)))
         .collect();
     let toolbar_document = crate::chrome::document(&tabs);
-    let text_settings = crate::interaction_text_settings::current()?;
-    let font_backend_factory = browser::CreateBrowserFontBackendFactory();
+    let text_settings = services.locale.text_settings()?;
     let toolbar = page::spawn(page::Params {
         document: (0, 0),
         url: "browser://toolbar".into(),
@@ -490,15 +395,13 @@ pub(crate) fn spawn(
         },
         scripting: false,
         prefers_reduced_motion,
-        system_cursor_size: crate::cursor_screen_info::current(),
+        display,
+        system_cursor_size: services.input.cursor_size(),
         text_settings: text_settings.clone(),
-        font_backend_factory: font_backend_factory.clone(),
-        primary_clipboard: primary_clipboard.clone(),
-        cookie_store: cookie_store.clone(),
+        context: context.clone(),
+        services: services.clone(),
         session_storage: None,
         load_favicon: false,
-        native_drag_window,
-        threads: threads.clone(),
         // BrowserView owns the tab-strip/navigation backdrops in the root Viz
         // frame. ToolbarView contributes only controls above those quads, so
         // its delegated Surface must preserve alpha instead of repainting the
@@ -513,13 +416,14 @@ pub(crate) fn spawn(
     std::thread::Builder::new()
         .name("browser-host".into())
         .spawn(move || {
-            crate::engine::set_presentation_thread_priority();
+            (context.platform.presentation_thread)();
             let _trace_scope = browser_tracing::scope(browser_tracing::Context {
                 target_id: 1,
                 ..Default::default()
             });
             let mut host = Host {
                 target_drag: None,
+                display,
                 widget_screen_origin: None,
                 viewport,
                 output,
@@ -538,18 +442,15 @@ pub(crate) fn spawn(
                 source,
                 frames,
                 events,
-                threads,
+                context,
                 prefers_reduced_motion,
                 text_settings,
-                font_backend_factory,
-                primary_clipboard,
-                cookie_store,
-                native_drag_window,
+                services,
                 tabstrip,
                 tab_icons,
                 reload_loading: None,
                 drag_regions: vec![],
-                wheel_input: crate::input::InputState::default(),
+                wheel_input: browser::mouse_wheel_phase_handler::MouseWheelPhaseHandler::default(),
                 toolbar_revision: 0,
                 next_navigation_preparation: 0,
                 navigation_preparations: BTreeMap::new(),
@@ -591,7 +492,7 @@ pub(crate) fn spawn(
                             if let Some(command) =
                                 host.wheel_input.take_due_wheel_end(Instant::now())
                             {
-                                if let Err(error) = host.command(command) {
+                                if let Err(error) = host.command(Command::Input(command)) {
                                     (host.output.notify)(UserEvent::Message(error.to_string()));
                                 }
                             }
@@ -637,7 +538,7 @@ impl Host {
         self.toolbar
             .send(page::Command::ContextMenuWidgetGeometry(geometry(false)));
         for tab in self.tabs.ordered() {
-            if let Some(page) = &tab.page {
+            if let Some(page) = tab.contents.primary_page() {
                 page.send(page::Command::ContextMenuWidgetGeometry(geometry(true)));
             }
         }
@@ -676,7 +577,7 @@ impl Host {
             .into_iter()
             .find(|tab| tab.id == document.0);
         let page = page::spawn(page::Params {
-            session_storage: tab.map(|tab| tab.session_storage.clone()),
+            session_storage: tab.map(|tab| tab.contents.session_storage().clone()),
             load_favicon: tab.is_some(),
             document,
             url,
@@ -684,13 +585,11 @@ impl Host {
             request,
             scripting: !controls,
             prefers_reduced_motion: self.prefers_reduced_motion,
-            system_cursor_size: crate::cursor_screen_info::current(),
+            display: self.display,
+            system_cursor_size: self.services.input.cursor_size(),
             text_settings: self.text_settings.clone(),
-            font_backend_factory: self.font_backend_factory.clone(),
-            primary_clipboard: self.primary_clipboard.clone(),
-            cookie_store: self.cookie_store.clone(),
-            native_drag_window: self.native_drag_window,
-            threads: self.threads.clone(),
+            context: self.context.clone(),
+            services: self.services.clone(),
             controls,
             transparent,
             source: self.source.clone(),
@@ -738,18 +637,14 @@ impl Host {
         }];
         let mut live_documents = vec![self.toolbar.document];
         for tab in self.tabs.ordered() {
-            if let Some(page) = &tab.page {
+            if let Some(page) = tab.contents.primary_page() {
                 live_documents.push(page.document);
             }
-            if let Some(page) = tab
-                .pending_navigation
-                .as_ref()
-                .and_then(|pending| pending.page.as_ref())
-            {
+            if let Some(page) = tab.contents.pending_page() {
                 live_documents.push(page.document);
             }
         }
-        if let Some(page) = &self.tabs.active.page {
+        if let Some(page) = self.tabs.active.contents.primary_page() {
             placements.push(Placement {
                 document: page.document,
                 destination: content,
@@ -765,9 +660,7 @@ impl Host {
         if let Some(popup) = &self.select_popup {
             if self
                 .tabs
-                .active
-                .page
-                .as_ref()
+                .active.contents.primary_page()
                 .is_some_and(|page| page.document == popup.owner)
             {
                 placements.push(Placement {
@@ -780,9 +673,7 @@ impl Host {
         if let Some(overlay) = &self.validation_overlay {
             if self
                 .tabs
-                .active
-                .page
-                .as_ref()
+                .active.contents.primary_page()
                 .is_some_and(|page| page.document == overlay.owner)
             {
                 placements.push(Placement {
@@ -805,7 +696,7 @@ impl Host {
         // Cross-thread frame delivery starts only after embedding metadata is
         // enqueued, so a fast new producer cannot be pruned as an orphan.
         self.toolbar.visible(true);
-        if let Some(page) = &self.tabs.active.page {
+        if let Some(page) = self.tabs.active.contents.primary_page() {
             page.visible(true);
         }
         // A provisional main frame is not embedded until HistoryCommitted,
@@ -813,13 +704,7 @@ impl Host {
         // the BeginMainFrame that produces that commit.  Leaving it hidden
         // consumes the initial physical pulse while cc is waiting on main;
         // the committed replacement can then never publish its first frame.
-        if let Some(page) = self
-            .tabs
-            .active
-            .pending_navigation
-            .as_ref()
-            .and_then(|pending| pending.page.as_ref())
-        {
+        if let Some(page) = self.tabs.active.contents.pending_page() {
             page.visible(true);
         }
         if let Some(popup) = &self.popup {
@@ -835,7 +720,7 @@ impl Host {
     fn refresh_interaction_text_settings(&mut self) -> io::Result<()> {
         // Platform settings may have changed while the application was in the
         // background. Query on activation, outside the pointer/input hot path.
-        let settings = crate::interaction_text_settings::current()?;
+        let settings = self.services.locale.text_settings()?;
         if settings == self.text_settings {
             return Ok(());
         }
@@ -843,7 +728,7 @@ impl Host {
         self.toolbar
             .send(page::Command::InteractionTextSettings(settings.clone()));
         for tab in self.tabs.ordered() {
-            if let Some(page) = &tab.page {
+            if let Some(page) = tab.contents.primary_page() {
                 page.send(page::Command::InteractionTextSettings(settings.clone()));
             }
         }
@@ -863,7 +748,7 @@ impl Host {
     fn set_active_pages(&self) {
         self.toolbar
             .send(page::Command::Active(self.active && self.tabs.active.omnibox.focused));
-        if let Some(page) = &self.tabs.active.page {
+        if let Some(page) = self.tabs.active.contents.primary_page() {
             page.send(page::Command::Active(
                 self.active && !self.tabs.active.omnibox.focused,
             ));
@@ -887,7 +772,7 @@ impl Host {
         let tab = &self.tabs.active;
         Patch::Omnibox(
             tab.omnibox
-                .presentation((tab.id, tab.document_generation), &tab.location),
+                .presentation((tab.id, tab.contents.document_generation()), &tab.contents.status.location),
         )
     }
     fn address(&mut self) {
@@ -957,11 +842,11 @@ impl Host {
                         Patch::Attribute {
                             id: format!("tab-{}", tab.id),
                             name: "title".into(),
-                            value: Some(tab.location.clone()),
+                            value: Some(tab.contents.status.location.clone()),
                         },
                         Patch::Text {
                             id: format!("title-{}", tab.id),
-                            value: tab.title.clone(),
+                            value: tab.contents.status.title.clone(),
                         },
                     ]);
                     // TabIcon::SetData / UpdateThrobber (tab_icon.cc:157-181,
@@ -983,11 +868,11 @@ impl Host {
         for (id, enabled) in [
             (
                 "back",
-                self.tabs.active.history_index_for_offset(-1).is_some(),
+                self.tabs.active.contents.history_index_for_offset(-1).is_some(),
             ),
             (
                 "forward",
-                self.tabs.active.history_index_for_offset(1).is_some(),
+                self.tabs.active.contents.history_index_for_offset(1).is_some(),
             ),
         ] {
             patches.push(Patch::Attribute {
@@ -996,7 +881,7 @@ impl Host {
                 value: (!enabled).then(String::new),
             });
         }
-        let loading = self.tabs.active.loading;
+        let loading = self.tabs.active.contents.status.loading;
         if self.reload_loading != Some(loading) {
             self.reload_loading = Some(loading);
             patches.push(Patch::Html {
@@ -1041,7 +926,7 @@ impl Host {
             .ordered()
             .into_iter()
             .find(|tab| tab.id == tab_id)
-            .and_then(|tab| tab.page.as_ref())
+            .and_then(|tab| tab.contents.primary_page())
             .filter(|page| !page.failed())
         else {
             return false;
@@ -1095,7 +980,7 @@ impl Host {
     ) -> io::Result<()> {
         let _trace = browser_tracing::span("browser", "Host.Navigate");
         let location = crate::options::normalize_address(&request.url)?;
-        self.tabs.active.prepare_navigation(
+        self.tabs.active.contents.prepare_navigation(
             &mut request,
             if record {
                 FrameLoadType::Standard
@@ -1108,15 +993,13 @@ impl Host {
             "about:blank" => crate::engine::data_url("<!doctype html><html><body></body></html>"),
             _ => location.clone(),
         };
-        let generation = self.tabs.active.document_generation + 1;
-        self.tabs.active.begin_navigation(generation, &request);
+        let generation = self.tabs.active.contents.begin_navigation(
+            &request, location.clone(), location_title(&location),
+        );
 
         // Browser chrome publishes the pending navigation before Page
         // creation. This keeps the omnibox and tab strip responsive even when
         // the new document needs threads, a runtime, or network setup.
-        self.tabs.active.location = location.clone();
-        self.tabs.active.title = location_title(&location);
-        self.tabs.active.loading = true;
         self.dismiss_popup();
         self.dismiss_validation_message();
         self.tabs.active.omnibox.reset(focus_address);
@@ -1137,7 +1020,9 @@ impl Host {
                 return Err(error);
             }
         };
-        self.tabs.active.pending_navigation.as_mut().unwrap().page = Some(page);
+        self.tabs.active.contents
+            .attach_pending_page(generation, page)
+            .map_err(|_| io::Error::other("navigation no longer pending"))?;
         self.set_active_pages();
         self.scene();
         Ok(())
@@ -1147,7 +1032,7 @@ impl Host {
         // BrowserView::OnActiveTabChanged (browser_view.cc:1975-2097)
         // restores focus together with the tab's saved edit state.
         self.tabs.active.omnibox.restore();
-        if let Some(page) = &self.tabs.active.page {
+        if let Some(page) = self.tabs.active.contents.primary_page() {
             // Source: RenderWidgetHostImpl::WasShown() calls
             // SynchronizeVisualProperties() unconditionally. The renderer
             // throttle owns value de-duplication. In particular, WasHidden()
@@ -1158,13 +1043,7 @@ impl Host {
                     .with_viewport(self.content_viewport()),
             );
         }
-        if let Some(page) = self
-            .tabs
-            .active
-            .pending_navigation
-            .as_ref()
-            .and_then(|pending| pending.page.as_ref())
-        {
+        if let Some(page) = self.tabs.active.contents.pending_page() {
             page.resize(
                 crate::engine::ResizeRequest::new(self.viewport, Instant::now())
                     .with_viewport(self.content_viewport()),
@@ -1173,22 +1052,16 @@ impl Host {
         self.tabs.active.viewport = Some(self.viewport);
         self.sync_toolbar();
         self.scene();
-        (self.output.notify)(UserEvent::Location(self.tabs.active.location.clone()));
+        (self.output.notify)(UserEvent::Location(self.tabs.active.contents.status.location.clone()));
     }
     fn hide(&mut self) {
         self.dismiss_validation_message();
-        if let Some(page) = &self.tabs.active.page {
+        if let Some(page) = self.tabs.active.contents.primary_page() {
             self.input_surfaces.SurfaceRemoved(page.document);
             page.visible(false);
             page.send(page::Command::Active(false));
         }
-        if let Some(page) = self
-            .tabs
-            .active
-            .pending_navigation
-            .as_ref()
-            .and_then(|pending| pending.page.as_ref())
-        {
+        if let Some(page) = self.tabs.active.contents.pending_page() {
             page.visible(false);
             page.send(page::Command::Active(false));
         }
@@ -1241,7 +1114,7 @@ impl Host {
                     .tabs
                     .ordered()
                     .into_iter()
-                    .find(|tab| tab.name == *name)
+                    .find(|tab| tab.contents.name == *name)
                     .map(|tab| tab.id),
                 NavigationTarget::SelfFrame | NavigationTarget::Parent | NavigationTarget::Top => {
                     Some(source.0)
@@ -1279,7 +1152,7 @@ impl Host {
                             .find(|tab| tab.id == id)
                             .unwrap()
                     };
-                    tab.name = name;
+                    tab.contents.name = name;
                 }
             }
             id
@@ -1294,7 +1167,7 @@ impl Host {
                 .find(|tab| tab.id == tab_id)
                 .expect("reserved browsing context exists")
         };
-        tab.navigation_host = Some(metadata.clone());
+        tab.contents.navigation_host = Some(metadata.clone());
         self.auxiliary_navigation_targets.insert(
             lookup.request_id,
             AuxiliaryNavigationTarget {
@@ -1314,7 +1187,7 @@ impl Host {
             .ordered()
             .into_iter()
             .find(|tab| tab.id == id)
-            .and_then(|tab| tab.page.as_ref())
+            .and_then(|tab| tab.contents.primary_page())
             .map(|page| page.document)
         {
             self.input_surfaces.SurfaceRemoved(document);
@@ -1337,25 +1210,23 @@ impl Host {
         let Some(tab) = self.tabs.ordered().into_iter().find(|tab| tab.id == tab_id) else {
             return Ok(());
         };
-        if let Some(next) = tab.history_index_for_offset(delta) {
+        if let Some(next) = tab.contents.history_index_for_offset(delta) {
             // NavigateToExistingPendingEntry cancels a slow pending load when
             // traversal returns to the still-live last committed document.
-            if next == tab.history_index && tab.pending_navigation.is_some() {
+            if next == tab.contents.history_index() && tab.contents.pending_generation().is_some() {
                 self.cancel_pending_navigation(tab_id);
                 return Ok(());
             }
-            let item = tab.history[next].clone();
-            if tab
-                .page
-                .as_ref()
-                .is_some_and(|page| tab.history_document_generation == Some(page.document.1))
-                && tab.history.get(tab.history_index).is_some_and(|current| {
+            let item = tab.contents.history()[next].clone();
+            if tab.contents.primary_page()
+                .is_some_and(|page| tab.contents.history_document_generation == Some(page.document.1))
+                && tab.contents.history().get(tab.contents.history_index()).is_some_and(|current| {
                     current.document_sequence_number == item.document_sequence_number
                 })
             {
                 let state = navigation_history::SessionHistoryState {
                     offset: next as i32,
-                    length: tab.history.len() as i32,
+                    length: tab.contents.history().len() as i32,
                 };
                 self.cancel_pending_navigation(tab_id);
                 if let Some(page) = self
@@ -1363,18 +1234,18 @@ impl Host {
                     .ordered()
                     .into_iter()
                     .find(|tab| tab.id == tab_id)
-                    .and_then(|tab| tab.page.as_ref())
+                    .and_then(|tab| tab.contents.primary_page())
                 {
                     page.send(page::Command::TraverseHistory { item, state });
                 }
                 return Ok(());
             }
             let mut request = loader::network::URLRequest {
-                url: tab.history_url(&item).to_owned(),
+                url: tab.contents.history_url(&item).to_owned(),
                 ..Default::default()
             };
             browser::page::RestoreHistoryRequest(&mut request, &item);
-            tab.prepare_navigation(&mut request, FrameLoadType::BackForward);
+            tab.contents.prepare_navigation(&mut request, FrameLoadType::BackForward);
             request.navigation.as_mut().unwrap().history_item = Some(item);
             if tab_id == self.tabs.active.id {
                 self.navigate(request, false, false)?;
@@ -1387,17 +1258,16 @@ impl Host {
     fn reload(&mut self) -> io::Result<()> {
         // NavigationControllerImpl::Reload discards pending navigations once
         // a committed entry exists, then reloads that committed entry.
-        if !self.tabs.active.history.is_empty() {
+        if !self.tabs.active.contents.history().is_empty() {
             self.cancel_pending_navigation(self.tabs.active.id);
         }
         let mut request = loader::network::URLRequest {
-            url: self.tabs.active.location.clone(),
+            url: self.tabs.active.contents.status.location.clone(),
             ..Default::default()
         };
         self.tabs
-            .active
-            .prepare_navigation(&mut request, FrameLoadType::Reload);
-        if let Some(item) = self.tabs.active.history.get(self.tabs.active.history_index) {
+            .active.contents.prepare_navigation(&mut request, FrameLoadType::Reload);
+        if let Some(item) = self.tabs.active.contents.history().get(self.tabs.active.contents.history_index()) {
             browser::page::RestoreHistoryRequest(&mut request, item);
         }
         self.navigate(request, false, false)
@@ -1424,8 +1294,7 @@ impl Host {
         let Some(tab) = self.tabs.background.iter_mut().find(|tab| tab.id == tab_id) else {
             return Ok(());
         };
-        let generation = tab.document_generation + 1;
-        tab.prepare_navigation(
+        tab.contents.prepare_navigation(
             &mut request,
             if record {
                 FrameLoadType::Standard
@@ -1433,16 +1302,15 @@ impl Host {
                 FrameLoadType::ReplaceCurrentItem
             },
         );
-        tab.begin_navigation(generation, &request);
+        let generation = tab.contents.begin_navigation(
+            &request, location.clone(), location_title(&location),
+        );
         tab.omnibox.reset(false);
         request.url = match location.as_str() {
             "about:home" => crate::engine::data_url(crate::engine::HOME),
             "about:blank" => crate::engine::data_url("<!doctype html><html><body></body></html>"),
             _ => location.clone(),
         };
-        tab.location = location.clone();
-        tab.title = location_title(&location);
-        tab.loading = true;
         self.refresh();
         self.scene();
         let page = match self.make_page(
@@ -1461,7 +1329,8 @@ impl Host {
         page.visible(false);
         page.send(page::Command::Active(false));
         if let Some(tab) = self.tabs.background.iter_mut().find(|tab| tab.id == tab_id) {
-            tab.pending_navigation.as_mut().unwrap().page = Some(page);
+            tab.contents.attach_pending_page(generation, page)
+                .map_err(|_| io::Error::other("navigation no longer pending"))?;
         }
         self.scene();
         Ok(())
@@ -1478,22 +1347,20 @@ impl Host {
         } else {
             return false;
         };
-        let Some(generation) = tab.pending_navigation.as_ref().map(|pending| {
-            if let Some(page) = &pending.page {
-                page.send(page::Command::StopLoading);
-            }
-            pending.generation
-        }) else {
+        let Some(generation) = tab.contents.pending_generation() else {
             return false;
         };
-        tab.discard_pending_navigation(generation);
-        if let Some(page) = &tab.page {
+        if let Some(page) = tab.contents.pending_page() {
             page.send(page::Command::StopLoading);
         }
-        tab.loading = false;
+        tab.contents.discard_pending_navigation(generation);
+        if let Some(page) = tab.contents.primary_page() {
+            page.send(page::Command::StopLoading);
+        }
+        tab.contents.status.loading = false;
         if self.tabs.active.id == tab_id {
             self.sync_toolbar();
-            (self.output.notify)(UserEvent::Location(self.tabs.active.location.clone()));
+            (self.output.notify)(UserEvent::Location(self.tabs.active.contents.status.location.clone()));
         } else {
             self.refresh();
         }
@@ -1553,9 +1420,7 @@ impl Host {
             } => {
                 if !self
                     .tabs
-                    .active
-                    .page
-                    .as_ref()
+                    .active.contents.primary_page()
                     .is_some_and(|page| page.document == document)
                     || self.tabs.active.omnibox.focused
                     || !self.active
@@ -1676,11 +1541,11 @@ impl Host {
                 .tabs
                 .ordered()
                 .iter()
-                .map(|t| (format!("activate-{}", t.id), t.title.clone(), String::new()))
+                .map(|t| (format!("activate-{}", t.id), t.contents.status.title.clone(), String::new()))
                 .collect(),
             "site" => vec![(
                 "info".into(),
-                self.tabs.active.location.clone(),
+                self.tabs.active.contents.status.location.clone(),
                 String::new(),
             )],
             _ => vec![
@@ -1723,9 +1588,9 @@ impl Host {
         match id {
             "back" => self.history(-1),
             "forward" => self.history(1),
-            "reload" if self.tabs.active.loading => {
+            "reload" if self.tabs.active.contents.status.loading => {
                 if !self.cancel_pending_navigation(self.tabs.active.id) {
-                    if let Some(page) = &self.tabs.active.page {
+                    if let Some(page) = self.tabs.active.contents.primary_page() {
                         page.send(page::Command::StopLoading);
                     }
                 }
@@ -1814,6 +1679,8 @@ impl Host {
             Command::SetActive(active) => {
                 if active {
                     self.refresh_interaction_text_settings()?;
+                } else if let Some(end) = self.wheel_input.focus_lost() {
+                    self.input(end, Instant::now(), 1)?;
                 }
                 self.active = active;
                 if !active {
@@ -1872,7 +1739,7 @@ impl Host {
                     if toolbar_viewport != previous_toolbar {
                         self.toolbar.resize(resize.with_viewport(toolbar_viewport));
                     }
-                    if let Some(page) = &self.tabs.active.page {
+                    if let Some(page) = self.tabs.active.contents.primary_page() {
                         page.resize(resize.with_viewport(self.content_viewport()));
                     }
                     if let Some(overlay) = &self.validation_overlay {
@@ -1913,8 +1780,30 @@ impl Host {
                 self.publish_widget_screen_geometry();
                 Ok(())
             }
-            Command::VSyncDisplayChanged(id) => {
-                self.source.set_display(id);
+            Command::DisplayChanged(next) => {
+                let previous = self.display.screen;
+                self.display = next;
+                if previous.display_id != next.screen.display_id ||
+                    previous.refresh_rate_millihertz != next.screen.refresh_rate_millihertz {
+                    self.source.update_display(next.screen);
+                }
+                // Pending producers and hidden tabs can outlive the current
+                // window geometry without receiving a resize.
+                self.toolbar.send(page::Command::DisplayChanged(next));
+                for tab in self.tabs.ordered() {
+                    for page in [tab.contents.primary_page(), tab.contents.pending_page()]
+                        .into_iter()
+                        .flatten()
+                    {
+                        page.send(page::Command::DisplayChanged(next));
+                    }
+                }
+                if let Some(popup) = &self.popup {
+                    popup.page.send(page::Command::DisplayChanged(next));
+                }
+                if let Some(overlay) = &self.validation_overlay {
+                    overlay.page.send(page::Command::DisplayChanged(next));
+                }
                 Ok(())
             }
             Command::Redraw => {
@@ -1922,7 +1811,7 @@ impl Host {
                 Ok(())
             }
             Command::Evaluate { source, reply } => {
-                if let Some(page) = &self.tabs.active.page {
+                if let Some(page) = self.tabs.active.contents.primary_page() {
                     page.send(page::Command::Evaluate { source, reply });
                 } else {
                     let _ = reply.send(Err("No active Page".into()));
@@ -1930,7 +1819,7 @@ impl Host {
                 Ok(())
             }
             Command::EvaluateInAllFrames { source, reply } => {
-                if let Some(page) = &self.tabs.active.page {
+                if let Some(page) = self.tabs.active.contents.primary_page() {
                     page.send(page::Command::EvaluateInAllFrames { source, reply });
                 } else {
                     let _ = reply.send(Err("No active Page".into()));
@@ -1938,7 +1827,7 @@ impl Host {
                 Ok(())
             }
             Command::SetFileInputFiles { request, reply } => {
-                if let Some(page) = &self.tabs.active.page {
+                if let Some(page) = self.tabs.active.contents.primary_page() {
                     page.send(page::Command::SetFileInputFiles { request, reply });
                 } else {
                     let _ = reply.send(Err("No active Page".into()));
@@ -1953,15 +1842,13 @@ impl Host {
                 let fresh_documents = match target {
                     crate::engine::CopyOutputTarget::Page => self
                         .tabs
-                        .active
-                        .page
-                        .as_ref()
+                        .active.contents.primary_page()
                         .map(|page| vec![page.document])
                         .unwrap_or_default(),
                     crate::engine::CopyOutputTarget::Toolbar => vec![self.toolbar.document],
                     crate::engine::CopyOutputTarget::Root => {
                         let mut documents = vec![self.toolbar.document];
-                        if let Some(page) = &self.tabs.active.page {
+                        if let Some(page) = self.tabs.active.contents.primary_page() {
                             documents.push(page.document);
                         }
                         if let Some(popup) = &self.popup {
@@ -1970,9 +1857,7 @@ impl Host {
                         if let Some(overlay) = &self.validation_overlay {
                             if self
                                 .tabs
-                                .active
-                                .page
-                                .as_ref()
+                                .active.contents.primary_page()
                                 .is_some_and(|page| page.document == overlay.owner)
                             {
                                 documents.push(overlay.page.document);
@@ -2000,9 +1885,7 @@ impl Host {
                         self.toolbar.copy_output_fence();
                     } else if let Some(page) = self
                         .tabs
-                        .active
-                        .page
-                        .as_ref()
+                        .active.contents.primary_page()
                         .filter(|page| page.document == document)
                     {
                         page.copy_output_fence();
@@ -2028,12 +1911,7 @@ impl Host {
             }
             Command::Input(input) => self.input(input, Instant::now(), 1),
             Command::Wheel(sample) => {
-                let (delta_x, delta_y) = match &sample.delta {
-                    winit::event::MouseScrollDelta::LineDelta(x, y) => {
-                        (f64::from(*x), f64::from(*y))
-                    }
-                    winit::event::MouseScrollDelta::PixelDelta(point) => (point.x, point.y),
-                };
+                let (delta_x, delta_y) = (sample.delta.x, sample.delta.y);
                 // MouseWheelPhaseHandler's accepted sample is the common
                 // native/replay boundary.  Timestamp it with the platform
                 // observation rather than this owner-task dequeue so the
@@ -2057,14 +1935,14 @@ impl Host {
                         (
                             "phase",
                             sample
-                                .macos_metadata
+                                .native
                                 .as_ref()
                                 .map_or(0.0, |event| event.phase as f64),
                         ),
                         (
                             "momentum_phase",
                             sample
-                                .macos_metadata
+                                .native
                                 .as_ref()
                                 .map_or(0.0, |event| event.momentum_phase as f64),
                         ),
@@ -2073,7 +1951,7 @@ impl Host {
                         ("scale_factor", sample.scale),
                         (
                             "precise",
-                            matches!(&sample.delta, winit::event::MouseScrollDelta::PixelDelta(_))
+                            sample.precise
                                 as u8 as f64,
                         ),
                     ],
@@ -2087,24 +1965,22 @@ impl Host {
                         (
                             "phase",
                             sample
-                                .macos_metadata
+                                .native
                                 .as_ref()
                                 .map_or(0.0, |event| event.phase as f64),
                         ),
                         (
                             "momentum_phase",
                             sample
-                                .macos_metadata
+                                .native
                                 .as_ref()
                                 .map_or(0.0, |event| event.momentum_phase as f64),
                         ),
                     ],
                 );
                 let queued_at = sample.observed_at;
-                for command in self.wheel_input.accept_wheel_sample(sample, Instant::now()) {
-                    if let Command::Input(input) = command {
-                        self.input(input, queued_at, 1)?;
-                    }
+                for input in self.wheel_input.accept_wheel_sample(sample, Instant::now()) {
+                    self.input(input, queued_at, 1)?;
                 }
                 Ok(())
             }
@@ -2149,9 +2025,7 @@ impl Host {
         use interaction::embedder::popup::PopupMenuClose;
         let active = self
             .tabs
-            .active
-            .page
-            .as_ref()
+            .active.contents.primary_page()
             .is_some_and(|page| page.document == owner);
         if !active || self.tabs.active.omnibox.focused || !self.active {
             // Only the shown, focused content Page owns a popup widget.
@@ -2239,7 +2113,7 @@ impl Host {
             .tabs
             .ordered()
             .into_iter()
-            .find_map(|tab| tab.page.as_ref().filter(|page| page.document == owner));
+            .find_map(|tab| tab.contents.primary_page().filter(|page| page.document == owner));
         if let Some(page) = page {
             page.send(page::Command::PopupMenuDidClose {
                 document,
@@ -2361,7 +2235,7 @@ impl Host {
                 origin: Offset::default(),
             })
         } else {
-            self.tabs.active.page.as_ref().map(|page| SurfaceRoute {
+            self.tabs.active.contents.primary_page().map(|page| SurfaceRoute {
                 document: page.document,
                 origin: content_origin,
             })
@@ -2383,9 +2257,7 @@ impl Host {
             }
         }
         self.tabs
-            .active
-            .page
-            .as_ref()
+            .active.contents.primary_page()
             .filter(|page| page.document == document)
     }
 
@@ -2475,7 +2347,7 @@ impl Host {
     fn send_target_drag(
         &self,
         route: SurfaceRoute,
-        target: crate::native_drag::Target,
+        target: platform::host::drag::Target,
         action: interaction::mutation::DragTargetAction,
     ) {
         let mut target = target.for_request();
@@ -2489,9 +2361,9 @@ impl Host {
                 .store(0, std::sync::atomic::Ordering::Release);
         }
     }
-    fn target_drag(&mut self, target: crate::native_drag::Target) {
+    fn target_drag(&mut self, target: platform::host::drag::Target) {
         use interaction::mutation::DragTargetAction as A;
-        use winit::event::NativeDragDropPhase as P;
+        use platform::host::drag::Phase as P;
         if target.phase == P::Enter {
             if let Some(old) = self.target_drag.take() {
                 if let Some(route) = old.route {
@@ -2636,7 +2508,7 @@ impl Host {
                     if self.tabs.active.omnibox.focused {
                         Some(self.toolbar.document)
                     } else {
-                        self.tabs.active.page.as_ref().map(|page| page.document)
+                        self.tabs.active.contents.primary_page().map(|page| page.document)
                     }
                 });
             let Some(target) = self.input_surfaces.Keyboard(key, current) else {
@@ -2647,7 +2519,7 @@ impl Host {
                     self.tabs
                         .background
                         .iter()
-                        .find_map(|tab| tab.page.as_ref().filter(|page| page.document == target))
+                        .find_map(|tab| tab.contents.primary_page().filter(|page| page.document == target))
                 });
                 if let Some(origin) = origin {
                     origin.input(input, queued_at, samples);
@@ -2768,7 +2640,7 @@ impl Host {
                         ..Default::default()
                     });
                     if toolbar {
-                        if let Some(p) = &self.tabs.active.page {
+                        if let Some(p) = self.tabs.active.contents.primary_page() {
                             p.input(leave, queued_at, 1);
                         }
                     } else {
@@ -2785,7 +2657,7 @@ impl Host {
         };
         if toolbar {
             self.toolbar.input(input, queued_at, samples);
-        } else if let Some(page) = &self.tabs.active.page {
+        } else if let Some(page) = self.tabs.active.contents.primary_page() {
             page.input(input, queued_at, samples);
         }
         Ok(())
@@ -2809,7 +2681,7 @@ impl Host {
                     .find(|tab| tab.id == document.0)
             };
             if let Some(tab) = tab {
-                tab.update_history_state(item);
+                tab.contents.update_history_state(item);
             }
             return Ok(());
         }
@@ -2871,10 +2743,7 @@ impl Host {
             .into_iter()
             .find(|tab| {
                 tab.id == document.0
-                    && tab
-                        .pending_navigation
-                        .as_ref()
-                        .is_some_and(|pending| pending.generation == document.1)
+                    && tab.contents.pending_generation() == Some(document.1)
             })
             .map(|tab| tab.id);
         if let Some(tab_id) = pending_tab {
@@ -2890,7 +2759,10 @@ impl Host {
                             .find(|tab| tab.id == tab_id)
                             .unwrap()
                     };
-                    if let Some(previous) = tab.commit_pending_navigation(document.1) {
+                    // ContentFaviconDriver::DidFinishNavigation. A pending or
+                    // cancelled navigation keeps the previous entry's icon.
+                    tab.favicon = None;
+                    if let Some(previous) = tab.contents.commit_pending_navigation(document.1) {
                         self.input_surfaces.SurfaceRemoved(previous.document);
                         self.auxiliary_navigation_targets
                             .retain(|_, target| target.source != previous.document);
@@ -2898,7 +2770,7 @@ impl Host {
                     tab.viewport = Some(self.viewport);
                     if active {
                         self.set_active_pages();
-                    } else if let Some(page) = &tab.page {
+                    } else if let Some(page) = tab.contents.primary_page() {
                         page.send(page::Command::Active(false));
                     }
                 }
@@ -2985,9 +2857,7 @@ impl Host {
                 }
                 let tab = if self
                     .tabs
-                    .active
-                    .page
-                    .as_ref()
+                    .active.contents.primary_page()
                     .is_some_and(|p| p.document == document)
                 {
                     Some(&mut self.tabs.active)
@@ -2995,12 +2865,12 @@ impl Host {
                     self.tabs
                         .background
                         .iter_mut()
-                        .find(|t| t.page.as_ref().is_some_and(|p| p.document == document))
+                        .find(|t| t.contents.primary_page().is_some_and(|p| p.document == document))
                 };
                 if let Some(tab) = tab {
-                    tab.loading = false;
+                    tab.contents.status.loading = false;
                     tab.favicon = None;
-                    tab.title = "Page error".into();
+                    tab.contents.status.title = "Page error".into();
                     self.refresh();
                     self.scene();
                 }
@@ -3014,9 +2884,7 @@ impl Host {
             .is_some_and(|p| p.page.document == document);
         let active = self
             .tabs
-            .active
-            .page
-            .as_ref()
+            .active.contents.primary_page()
             .is_some_and(|p| p.document == document);
         if !toolbar
             && !popup
@@ -3025,7 +2893,7 @@ impl Host {
                 .tabs
                 .background
                 .iter()
-                .any(|t| t.page.as_ref().is_some_and(|p| p.document == document))
+                .any(|t| t.contents.primary_page().is_some_and(|p| p.document == document))
         {
             return Ok(());
         }
@@ -3034,12 +2902,12 @@ impl Host {
         } else if popup {
             self.popup.as_ref().is_some_and(|p| p.page.failed())
         } else if active {
-            self.tabs.active.page.as_ref().is_some_and(Handle::failed)
+            self.tabs.active.contents.primary_page().is_some_and(Handle::failed)
         } else {
             self.tabs
                 .background
                 .iter()
-                .filter_map(|t| t.page.as_ref())
+                .filter_map(|t| t.contents.primary_page())
                 .find(|p| p.document == document)
                 .is_some_and(Handle::failed)
         };
@@ -3060,22 +2928,22 @@ impl Host {
                         .find(|tab| tab.id == document.0)
                         .unwrap()
                 };
-                let location_changed = tab.pending_navigation.is_none()
-                    && tab.location != item.url
-                    && !(tab.location.starts_with("about:") && item.url.starts_with("data:"));
+                let location_changed = tab.contents.pending_generation().is_none()
+                    && tab.contents.status.location != item.url
+                    && !(tab.contents.status.location.starts_with("about:") && item.url.starts_with("data:"));
                 if location_changed {
-                    tab.location = item.url.clone();
+                    tab.contents.status.location = item.url.clone();
                 }
-                tab.commit_history(item, load_type);
-                tab.history_document_generation = Some(document.1);
+                tab.contents.commit_history(item, load_type);
+                tab.contents.history_document_generation = Some(document.1);
                 if let (Some(page), Some(item)) =
-                    (tab.page.as_ref(), tab.history.get(tab.history_index))
+                    (tab.contents.primary_page(), tab.contents.history().get(tab.contents.history_index()))
                 {
                     page.send(page::Command::SessionHistoryState {
                         item: item.clone(),
                         state: navigation_history::SessionHistoryState {
-                            offset: tab.history_index as i32,
-                            length: tab.history.len() as i32,
+                            offset: tab.contents.history_index() as i32,
+                            length: tab.contents.history().len() as i32,
                         },
                     });
                 }
@@ -3083,7 +2951,7 @@ impl Host {
                     self.address();
                 }
                 if active && location_changed {
-                    (self.output.notify)(UserEvent::Location(self.tabs.active.location.clone()));
+                    (self.output.notify)(UserEvent::Location(self.tabs.active.contents.status.location.clone()));
                 }
                 self.refresh();
                 self.scene();
@@ -3098,16 +2966,16 @@ impl Host {
                         .find(|tab| tab.id == document.0)
                         .unwrap()
                 };
-                tab.commit_child_history(item, load_type);
-                tab.history_document_generation = Some(document.1);
+                tab.contents.commit_child_history(item, load_type);
+                tab.contents.history_document_generation = Some(document.1);
                 if let (Some(page), Some(item)) =
-                    (tab.page.as_ref(), tab.history.get(tab.history_index))
+                    (tab.contents.primary_page(), tab.contents.history().get(tab.contents.history_index()))
                 {
                     page.send(page::Command::SessionHistoryState {
                         item: item.clone(),
                         state: navigation_history::SessionHistoryState {
-                            offset: tab.history_index as i32,
-                            length: tab.history.len() as i32,
+                            offset: tab.contents.history_index() as i32,
+                            length: tab.contents.history().len() as i32,
                         },
                     });
                 }
@@ -3161,35 +3029,27 @@ impl Host {
                         .find(|t| t.id == document.0)
                         .unwrap()
                 };
-                if let Some(pending) = &mut tab.pending_navigation {
-                    pending.previous_loading = loading;
-                    if !pending.previous_location.starts_with("about:")
-                        && !url.starts_with("data:")
-                        && !url.is_empty()
-                    {
-                        pending.previous_location = url;
-                    }
-                    if !title.is_empty() && pending.previous_location != "about:home" {
-                        pending.previous_title = title;
-                    }
-                    return Ok(());
-                }
-                tab.loading = loading;
-                let changed = !tab.location.starts_with("about:")
+                let pending = tab.contents.pending_generation().is_some();
+                let status = tab.contents.primary_status_mut();
+                status.loading = loading;
+                let changed = !status.location.starts_with("about:")
                     && !url.starts_with("data:")
                     && !url.is_empty()
-                    && tab.location != url;
+                    && status.location != url;
                 if changed {
-                    tab.location = url;
+                    status.location = url;
                 }
-                if !title.is_empty() && tab.location != "about:home" {
-                    tab.title = title;
+                if !title.is_empty() && status.location != "about:home" {
+                    status.title = title;
+                }
+                if pending {
+                    return Ok(());
                 }
                 if changed && tab.omnibox.location_changed() && active {
                     self.address();
                 }
                 if active && changed {
-                    (self.output.notify)(UserEvent::Location(self.tabs.active.location.clone()));
+                    (self.output.notify)(UserEvent::Location(self.tabs.active.contents.status.location.clone()));
                 }
                 self.refresh();
                 self.scene();
@@ -3213,7 +3073,7 @@ impl Host {
                     self.tabs
                         .background
                         .iter()
-                        .filter_map(|tab| tab.page.as_ref())
+                        .filter_map(|tab| tab.contents.primary_page())
                         .find(|page| page.document == document)
                 }) {
                     source.send(page::Command::CompleteAuxiliaryNavigationTarget {
@@ -3265,7 +3125,7 @@ impl Host {
                     let Some(tab) = tab else {
                         return Ok(());
                     };
-                    tab.navigation_host = request.host;
+                    tab.contents.navigation_host = request.host;
                     if target.tab_id == self.tabs.active.id {
                         self.navigate(request.request, !request.replace_history, false)?;
                     } else {
@@ -3283,7 +3143,7 @@ impl Host {
                         .tabs
                         .ordered()
                         .into_iter()
-                        .find(|tab| tab.name == *name)
+                        .find(|tab| tab.contents.name == *name)
                         .map(|tab| tab.id),
                     NavigationTarget::SelfFrame
                     | NavigationTarget::Parent
@@ -3295,10 +3155,10 @@ impl Host {
                         _ => String::new(),
                     };
                     self.new_tab(request.request, false)?;
-                    self.tabs.active.name = name;
-                    self.tabs.active.navigation_host = request.host;
+                    self.tabs.active.contents.name = name;
+                    self.tabs.active.contents.navigation_host = request.host;
                 } else if target_id == Some(self.tabs.active.id) {
-                    self.tabs.active.navigation_host = request.host;
+                    self.tabs.active.contents.navigation_host = request.host;
                     self.navigate(request.request, !request.replace_history, false)?;
                 } else {
                     // Navigation belongs to the originating tab even when a
@@ -3310,7 +3170,7 @@ impl Host {
                         .iter_mut()
                         .find(|tab| tab.id == target_id)
                     {
-                        tab.navigation_host = request.host;
+                        tab.contents.navigation_host = request.host;
                     }
                     self.navigate_background(target_id, request.request, !request.replace_history)?;
                 }
@@ -3339,13 +3199,13 @@ impl Host {
                 } else {
                     return Ok(());
                 };
-                if tab.document_generation != owner.1 {
+                if tab.contents.document_generation() != owner.1 {
                     return Ok(());
                 }
                 match action {
                     Action::Changed(text, selection) => {
                         let acquired = !tab.omnibox.focused;
-                        tab.omnibox.changed(&tab.location, text, selection);
+                        tab.omnibox.changed(&tab.contents.status.location, text, selection);
                         if selected && acquired {
                             self.dismiss_validation_message();
                             self.active_pages();
@@ -3384,7 +3244,7 @@ impl Host {
                     start.origin = (0., if toolbar { 0. } else { TOOLBAR_HEIGHT });
                     (self.output.notify)(UserEvent::StartSystemDrag(start));
                 } else {
-                    start.fail(crate::native_drag::Failure::BusyOrUnavailable);
+                    start.fail(platform::host::drag::Failure::BusyOrUnavailable);
                 }
             }
             Event::Autoscroll(effect) => {
@@ -3393,7 +3253,7 @@ impl Host {
                     self.tabs
                         .background
                         .iter()
-                        .filter_map(|tab| tab.page.as_ref())
+                        .filter_map(|tab| tab.contents.primary_page())
                         .find(|page| page.document == document)
                 }) {
                     for gesture in gestures {

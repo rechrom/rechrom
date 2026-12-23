@@ -23,6 +23,12 @@ use webapi::dom_bindings::DOMBindingsHost;
 /// its `width` x `height` layout size and no platform faces.
 pub(crate) fn BareFixtureHost(width: f64, height: f64) -> PageHostEnvironment {
     PageHostEnvironment {
+        font_services: platform::font::FontServices::default(),
+        input: Default::default(),
+        compositor: Default::default(),
+        navigator_platform: Default::default(),
+        execution_context: Default::default(),
+        media: Default::default(),
         environment: FrameEnvironment::default(),
         layout_size: layout::values::Size { width, height },
         viewport: None,

@@ -82,13 +82,17 @@ impl LayerTreeHost {
         );
         assert!(id.0 <= i32::MAX as u64, "native LayerTreeHost ID is int");
         let mut pending = CommitState::new(owner);
+        pending.display_color_spaces =
+            compositor_values::display_color_spaces::RasterDisplayColorSpaces::ForOutput(settings.bgra_output);
+        let mut property_trees = MainPropertyTrees::new(owner);
+        property_trees.SetStretchOverscroll(settings.stretch_overscroll);
         pending.needs_gpu_rasterization_histogram = threaded;
         pending.needs_full_tree_sync = true;
         pending.debug_state = settings.initial_debug_state.clone();
         Self {
             view_transition_callbacks: BTreeMap::new(),
             view_transition_needs_new_lsid: BTreeMap::new(),
-            property_trees: MainPropertyTrees::new(owner),
+            property_trees,
             pending,
             unsafe_state: ThreadUnsafeCommitState::new(mutator),
             element_layers: HashMap::new(),

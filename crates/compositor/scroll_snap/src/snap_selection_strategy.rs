@@ -140,12 +140,13 @@ impl dyn SnapSelectionStrategy {
         current_position: PointF,
         direction: Vector2dF,
         page_size: Size,
+        page_overlap_limit: Option<u32>,
         use_fractional_offsets: bool,
         filter: SnapStopAlwaysFilter,
     ) -> Box<dyn SnapSelectionStrategy> {
         let displacement = Vector2dF::new(
-            direction.x() * ScrollUtils::CalculatePageStep(page_size.width()) as f32,
-            direction.y() * ScrollUtils::CalculatePageStep(page_size.height()) as f32,
+            direction.x() * ScrollUtils::CalculatePageStep(page_size.width(), page_overlap_limit) as f32,
+            direction.y() * ScrollUtils::CalculatePageStep(page_size.height(), page_overlap_limit) as f32,
         );
         let min_displacement = Vector2dF::new(
             direction.x() * ScrollUtils::CalculateMinPageSnap(page_size.width()) as f32,

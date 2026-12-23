@@ -130,1093 +130,125 @@ impl EditorKeyboardCommand {
     }
 }
 
-#[cfg(target_os = "macos")]
-const KEY_DOWN: &[(i32, i32, EditorKeyboardCommand)] = &[
-    (0x25, 0, EditorKeyboardCommand::MoveLeft),
-    (
-        0x25,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveLeftAndModifySelection,
-    ),
-    (
-        0x25,
-        WebInputEvent::kAltKey,
-        EditorKeyboardCommand::MoveWordLeft,
-    ),
-    (
-        0x25,
-        WebInputEvent::kAltKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveWordLeftAndModifySelection,
-    ),
-    (0x27, 0, EditorKeyboardCommand::MoveRight),
-    (
-        0x27,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveRightAndModifySelection,
-    ),
-    (
-        0x27,
-        WebInputEvent::kAltKey,
-        EditorKeyboardCommand::MoveWordRight,
-    ),
-    (
-        0x27,
-        WebInputEvent::kAltKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveWordRightAndModifySelection,
-    ),
-    (0x26, 0, EditorKeyboardCommand::MoveUp),
-    (
-        0x26,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveUpAndModifySelection,
-    ),
-    (
-        0x21,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MovePageUpAndModifySelection,
-    ),
-    (0x28, 0, EditorKeyboardCommand::MoveDown),
-    (
-        0x28,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveDownAndModifySelection,
-    ),
-    (
-        0x22,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MovePageDownAndModifySelection,
-    ),
-    (
-        0x26,
-        WebInputEvent::kAltKey,
-        EditorKeyboardCommand::MoveParagraphBackward,
-    ),
-    (
-        0x28,
-        WebInputEvent::kAltKey,
-        EditorKeyboardCommand::MoveParagraphForward,
-    ),
-    (0x24, 0, EditorKeyboardCommand::MoveToBeginningOfLine),
-    (
-        0x24,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveToBeginningOfLineAndModifySelection,
-    ),
-    (
-        0x21,
-        WebInputEvent::kAltKey,
-        EditorKeyboardCommand::MovePageUp,
-    ),
-    (
-        0x22,
-        WebInputEvent::kAltKey,
-        EditorKeyboardCommand::MovePageDown,
-    ),
-    (0x23, 0, EditorKeyboardCommand::MoveToEndOfLine),
-    (
-        0x23,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveToEndOfLineAndModifySelection,
-    ),
-    (0x8, 0, EditorKeyboardCommand::DeleteBackward),
-    (
-        0x8,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::DeleteBackward,
-    ),
-    (0x2e, 0, EditorKeyboardCommand::DeleteForward),
-    (
-        0x8,
-        WebInputEvent::kAltKey,
-        EditorKeyboardCommand::DeleteWordBackward,
-    ),
-    (
-        0x2e,
-        WebInputEvent::kAltKey,
-        EditorKeyboardCommand::DeleteWordForward,
-    ),
-    (
-        0x42,
-        WebInputEvent::kMetaKey,
-        EditorKeyboardCommand::ToggleBold,
-    ),
-    (
-        0x49,
-        WebInputEvent::kMetaKey,
-        EditorKeyboardCommand::ToggleItalic,
-    ),
-    (
-        0x55,
-        WebInputEvent::kMetaKey,
-        EditorKeyboardCommand::ToggleUnderline,
-    ),
-    (0x1b, 0, EditorKeyboardCommand::Cancel),
-    (
-        0xbe,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::Cancel,
-    ),
-    (0x9, 0, EditorKeyboardCommand::InsertTab),
-    (
-        0x9,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::InsertBacktab,
-    ),
-    (0xd, 0, EditorKeyboardCommand::InsertNewline),
-    (
-        0xd,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::InsertNewline,
-    ),
-    (
-        0xd,
-        WebInputEvent::kAltKey,
-        EditorKeyboardCommand::InsertNewline,
-    ),
-    (
-        0xd,
-        WebInputEvent::kAltKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::InsertNewline,
-    ),
-    (
-        0xd,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::InsertLineBreak,
-    ),
-    (
-        0x2d,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::Copy,
-    ),
-    (0x2d, WebInputEvent::kShiftKey, EditorKeyboardCommand::Paste),
-    (0x2e, WebInputEvent::kShiftKey, EditorKeyboardCommand::Cut),
-    (0x2d, 0, EditorKeyboardCommand::OverWrite),
+use interaction_input::host::input_preferences::KeyBindings;
+
+type KeyBinding = (i32, i32, EditorKeyboardCommand);
+use EditorKeyboardCommand as Command;
+const SHIFT: i32 = WebInputEvent::kShiftKey;
+const CTRL: i32 = WebInputEvent::kControlKey;
+const ALT: i32 = WebInputEvent::kAltKey;
+const META: i32 = WebInputEvent::kMetaKey;
+
+// Source: editing_behavior.cc:48-232. Each key/modifier pair occurs once
+// in a given binding set. Share the common rows across host conventions.
+const COMMON: &[KeyBinding] = &[
+    (0x25, 0, Command::MoveLeft),
+    (0x25, SHIFT, Command::MoveLeftAndModifySelection),
+    (0x27, 0, Command::MoveRight),
+    (0x27, SHIFT, Command::MoveRightAndModifySelection),
+    (0x26, 0, Command::MoveUp),
+    (0x26, SHIFT, Command::MoveUpAndModifySelection),
+    (0x21, SHIFT, Command::MovePageUpAndModifySelection),
+    (0x28, 0, Command::MoveDown),
+    (0x28, SHIFT, Command::MoveDownAndModifySelection),
+    (0x22, SHIFT, Command::MovePageDownAndModifySelection),
+    (0x24, 0, Command::MoveToBeginningOfLine),
+    (0x24, SHIFT, Command::MoveToBeginningOfLineAndModifySelection),
+    (0x23, 0, Command::MoveToEndOfLine),
+    (0x23, SHIFT, Command::MoveToEndOfLineAndModifySelection),
+    (0x8, 0, Command::DeleteBackward),
+    (0x8, SHIFT, Command::DeleteBackward),
+    (0x2e, 0, Command::DeleteForward),
+    (0x1b, 0, Command::Cancel),
+    (0xbe, CTRL, Command::Cancel),
+    (0x9, 0, Command::InsertTab),
+    (0x9, SHIFT, Command::InsertBacktab),
+    (0xd, 0, Command::InsertNewline),
+    (0xd, CTRL, Command::InsertNewline),
+    (0xd, ALT, Command::InsertNewline),
+    (0xd, ALT | SHIFT, Command::InsertNewline),
+    (0xd, SHIFT, Command::InsertLineBreak),
+    (0x2d, CTRL, Command::Copy),
+    (0x2d, SHIFT, Command::Paste),
+    (0x2e, SHIFT, Command::Cut),
+    (0x2d, 0, Command::OverWrite),
 ];
 
-#[cfg(target_os = "windows")]
-const KEY_DOWN: &[(i32, i32, EditorKeyboardCommand)] = &[
-    (0x25, 0, EditorKeyboardCommand::MoveLeft),
-    (
-        0x25,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveLeftAndModifySelection,
-    ),
-    (
-        0x25,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::MoveWordLeft,
-    ),
-    (
-        0x25,
-        WebInputEvent::kControlKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveWordLeftAndModifySelection,
-    ),
-    (0x27, 0, EditorKeyboardCommand::MoveRight),
-    (
-        0x27,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveRightAndModifySelection,
-    ),
-    (
-        0x27,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::MoveWordRight,
-    ),
-    (
-        0x27,
-        WebInputEvent::kControlKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveWordRightAndModifySelection,
-    ),
-    (0x26, 0, EditorKeyboardCommand::MoveUp),
-    (
-        0x26,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveUpAndModifySelection,
-    ),
-    (
-        0x21,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MovePageUpAndModifySelection,
-    ),
-    (0x28, 0, EditorKeyboardCommand::MoveDown),
-    (
-        0x28,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveDownAndModifySelection,
-    ),
-    (
-        0x22,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MovePageDownAndModifySelection,
-    ),
-    (
-        0x26,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::MoveParagraphBackward,
-    ),
-    (
-        0x28,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::MoveParagraphForward,
-    ),
-    (
-        0x26,
-        WebInputEvent::kControlKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveParagraphBackwardAndModifySelection,
-    ),
-    (
-        0x28,
-        WebInputEvent::kControlKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveParagraphForwardAndModifySelection,
-    ),
-    (0x21, 0, EditorKeyboardCommand::MovePageUp),
-    (0x22, 0, EditorKeyboardCommand::MovePageDown),
-    (0x24, 0, EditorKeyboardCommand::MoveToBeginningOfLine),
-    (
-        0x24,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveToBeginningOfLineAndModifySelection,
-    ),
-    (
-        0x24,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::MoveToBeginningOfDocument,
-    ),
-    (
-        0x24,
-        WebInputEvent::kControlKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveToBeginningOfDocumentAndModifySelection,
-    ),
-    (0x23, 0, EditorKeyboardCommand::MoveToEndOfLine),
-    (
-        0x23,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveToEndOfLineAndModifySelection,
-    ),
-    (
-        0x23,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::MoveToEndOfDocument,
-    ),
-    (
-        0x23,
-        WebInputEvent::kControlKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveToEndOfDocumentAndModifySelection,
-    ),
-    (0x8, 0, EditorKeyboardCommand::DeleteBackward),
-    (
-        0x8,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::DeleteBackward,
-    ),
-    (0x2e, 0, EditorKeyboardCommand::DeleteForward),
-    (
-        0x8,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::DeleteWordBackward,
-    ),
-    (
-        0x2e,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::DeleteWordForward,
-    ),
-    (
-        0x42,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::ToggleBold,
-    ),
-    (
-        0x49,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::ToggleItalic,
-    ),
-    (
-        0x55,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::ToggleUnderline,
-    ),
-    (0x1b, 0, EditorKeyboardCommand::Cancel),
-    (
-        0xbe,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::Cancel,
-    ),
-    (0x9, 0, EditorKeyboardCommand::InsertTab),
-    (
-        0x9,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::InsertBacktab,
-    ),
-    (0xd, 0, EditorKeyboardCommand::InsertNewline),
-    (
-        0xd,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::InsertNewline,
-    ),
-    (
-        0xd,
-        WebInputEvent::kAltKey,
-        EditorKeyboardCommand::InsertNewline,
-    ),
-    (
-        0xd,
-        WebInputEvent::kAltKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::InsertNewline,
-    ),
-    (
-        0xd,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::InsertLineBreak,
-    ),
-    (
-        0x2d,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::Copy,
-    ),
-    (0x2d, WebInputEvent::kShiftKey, EditorKeyboardCommand::Paste),
-    (0x2e, WebInputEvent::kShiftKey, EditorKeyboardCommand::Cut),
-    (
-        0x43,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::Copy,
-    ),
-    (
-        0x56,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::Paste,
-    ),
-    (
-        0x56,
-        WebInputEvent::kControlKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::PasteAndMatchStyle,
-    ),
-    (0x58, WebInputEvent::kControlKey, EditorKeyboardCommand::Cut),
-    (
-        0x41,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::SelectAll,
-    ),
-    (
-        0x5a,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::Undo,
-    ),
-    (
-        0x5a,
-        WebInputEvent::kControlKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::Redo,
-    ),
-    (
-        0x59,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::Redo,
-    ),
-    (0x8, WebInputEvent::kAltKey, EditorKeyboardCommand::Undo),
-    (
-        0x8,
-        WebInputEvent::kAltKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::Redo,
-    ),
-    (0x2d, 0, EditorKeyboardCommand::OverWrite),
+const COMMAND: &[KeyBinding] = &[
+    (0x25, ALT, Command::MoveWordLeft),
+    (0x25, ALT | SHIFT, Command::MoveWordLeftAndModifySelection),
+    (0x27, ALT, Command::MoveWordRight),
+    (0x27, ALT | SHIFT, Command::MoveWordRightAndModifySelection),
+    (0x26, ALT, Command::MoveParagraphBackward),
+    (0x28, ALT, Command::MoveParagraphForward),
+    (0x21, ALT, Command::MovePageUp),
+    (0x22, ALT, Command::MovePageDown),
+    (0x8, ALT, Command::DeleteWordBackward),
+    (0x2e, ALT, Command::DeleteWordForward),
+    (0x42, META, Command::ToggleBold),
+    (0x49, META, Command::ToggleItalic),
+    (0x55, META, Command::ToggleUnderline),
 ];
 
-#[cfg(target_os = "linux")]
-const KEY_DOWN: &[(i32, i32, EditorKeyboardCommand)] = &[
-    (0x25, 0, EditorKeyboardCommand::MoveLeft),
-    (
-        0x25,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveLeftAndModifySelection,
-    ),
-    (
-        0x25,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::MoveWordLeft,
-    ),
-    (
-        0x25,
-        WebInputEvent::kControlKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveWordLeftAndModifySelection,
-    ),
-    (0x27, 0, EditorKeyboardCommand::MoveRight),
-    (
-        0x27,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveRightAndModifySelection,
-    ),
-    (
-        0x27,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::MoveWordRight,
-    ),
-    (
-        0x27,
-        WebInputEvent::kControlKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveWordRightAndModifySelection,
-    ),
-    (0x26, 0, EditorKeyboardCommand::MoveUp),
-    (
-        0x26,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveUpAndModifySelection,
-    ),
-    (
-        0x21,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MovePageUpAndModifySelection,
-    ),
-    (0x28, 0, EditorKeyboardCommand::MoveDown),
-    (
-        0x28,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveDownAndModifySelection,
-    ),
-    (
-        0x22,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MovePageDownAndModifySelection,
-    ),
-    (
-        0x26,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::MoveParagraphBackward,
-    ),
-    (
-        0x28,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::MoveParagraphForward,
-    ),
-    (
-        0x26,
-        WebInputEvent::kControlKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveParagraphBackwardAndModifySelection,
-    ),
-    (
-        0x28,
-        WebInputEvent::kControlKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveParagraphForwardAndModifySelection,
-    ),
-    (0x21, 0, EditorKeyboardCommand::MovePageUp),
-    (0x22, 0, EditorKeyboardCommand::MovePageDown),
-    (0x24, 0, EditorKeyboardCommand::MoveToBeginningOfLine),
-    (
-        0x24,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveToBeginningOfLineAndModifySelection,
-    ),
-    (
-        0x24,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::MoveToBeginningOfDocument,
-    ),
-    (
-        0x24,
-        WebInputEvent::kControlKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveToBeginningOfDocumentAndModifySelection,
-    ),
-    (0x23, 0, EditorKeyboardCommand::MoveToEndOfLine),
-    (
-        0x23,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveToEndOfLineAndModifySelection,
-    ),
-    (
-        0x23,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::MoveToEndOfDocument,
-    ),
-    (
-        0x23,
-        WebInputEvent::kControlKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveToEndOfDocumentAndModifySelection,
-    ),
-    (0x8, 0, EditorKeyboardCommand::DeleteBackward),
-    (
-        0x8,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::DeleteBackward,
-    ),
-    (0x2e, 0, EditorKeyboardCommand::DeleteForward),
-    (
-        0x8,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::DeleteWordBackward,
-    ),
-    (
-        0x2e,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::DeleteWordForward,
-    ),
-    (
-        0x8,
-        WebInputEvent::kControlKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::DeleteToBeginningOfLine,
-    ),
-    (
-        0x42,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::ToggleBold,
-    ),
-    (
-        0x49,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::ToggleItalic,
-    ),
-    (
-        0x55,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::ToggleUnderline,
-    ),
-    (0x1b, 0, EditorKeyboardCommand::Cancel),
-    (
-        0xbe,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::Cancel,
-    ),
-    (0x9, 0, EditorKeyboardCommand::InsertTab),
-    (
-        0x9,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::InsertBacktab,
-    ),
-    (0xd, 0, EditorKeyboardCommand::InsertNewline),
-    (
-        0xd,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::InsertNewline,
-    ),
-    (
-        0xd,
-        WebInputEvent::kAltKey,
-        EditorKeyboardCommand::InsertNewline,
-    ),
-    (
-        0xd,
-        WebInputEvent::kAltKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::InsertNewline,
-    ),
-    (
-        0xd,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::InsertLineBreak,
-    ),
-    (
-        0x2d,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::Copy,
-    ),
-    (0x2d, WebInputEvent::kShiftKey, EditorKeyboardCommand::Paste),
-    (0x2e, WebInputEvent::kShiftKey, EditorKeyboardCommand::Cut),
-    (
-        0x43,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::Copy,
-    ),
-    (
-        0x56,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::Paste,
-    ),
-    (
-        0x56,
-        WebInputEvent::kControlKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::PasteAndMatchStyle,
-    ),
-    (0x58, WebInputEvent::kControlKey, EditorKeyboardCommand::Cut),
-    (
-        0x41,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::SelectAll,
-    ),
-    (
-        0x5a,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::Undo,
-    ),
-    (
-        0x5a,
-        WebInputEvent::kControlKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::Redo,
-    ),
-    (
-        0x59,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::Redo,
-    ),
-    (0x2d, 0, EditorKeyboardCommand::OverWrite),
+const CONTROL: &[KeyBinding] = &[
+    (0x25, CTRL, Command::MoveWordLeft),
+    (0x25, CTRL | SHIFT, Command::MoveWordLeftAndModifySelection),
+    (0x27, CTRL, Command::MoveWordRight),
+    (0x27, CTRL | SHIFT, Command::MoveWordRightAndModifySelection),
+    (0x26, CTRL, Command::MoveParagraphBackward),
+    (0x28, CTRL, Command::MoveParagraphForward),
+    (0x26, CTRL | SHIFT, Command::MoveParagraphBackwardAndModifySelection),
+    (0x28, CTRL | SHIFT, Command::MoveParagraphForwardAndModifySelection),
+    (0x21, 0, Command::MovePageUp),
+    (0x22, 0, Command::MovePageDown),
+    (0x24, CTRL, Command::MoveToBeginningOfDocument),
+    (0x24, CTRL | SHIFT, Command::MoveToBeginningOfDocumentAndModifySelection),
+    (0x23, CTRL, Command::MoveToEndOfDocument),
+    (0x23, CTRL | SHIFT, Command::MoveToEndOfDocumentAndModifySelection),
+    (0x8, CTRL, Command::DeleteWordBackward),
+    (0x2e, CTRL, Command::DeleteWordForward),
+    (0x42, CTRL, Command::ToggleBold),
+    (0x49, CTRL, Command::ToggleItalic),
+    (0x55, CTRL, Command::ToggleUnderline),
+    (0x43, CTRL, Command::Copy),
+    (0x56, CTRL, Command::Paste),
+    (0x56, CTRL | SHIFT, Command::PasteAndMatchStyle),
+    (0x58, CTRL, Command::Cut),
+    (0x41, CTRL, Command::SelectAll),
+    (0x5a, CTRL, Command::Undo),
+    (0x5a, CTRL | SHIFT, Command::Redo),
+    (0x59, CTRL, Command::Redo),
 ];
 
-#[cfg(target_os = "android")]
-const KEY_DOWN: &[(i32, i32, EditorKeyboardCommand)] = &[
-    (0x25, 0, EditorKeyboardCommand::MoveLeft),
-    (
-        0x25,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveLeftAndModifySelection,
-    ),
-    (
-        0x25,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::MoveWordLeft,
-    ),
-    (
-        0x25,
-        WebInputEvent::kControlKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveWordLeftAndModifySelection,
-    ),
-    (0x27, 0, EditorKeyboardCommand::MoveRight),
-    (
-        0x27,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveRightAndModifySelection,
-    ),
-    (
-        0x27,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::MoveWordRight,
-    ),
-    (
-        0x27,
-        WebInputEvent::kControlKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveWordRightAndModifySelection,
-    ),
-    (
-        0x25,
-        WebInputEvent::kAltKey,
-        EditorKeyboardCommand::MoveToBeginningOfLine,
-    ),
-    (
-        0x27,
-        WebInputEvent::kAltKey,
-        EditorKeyboardCommand::MoveToEndOfLine,
-    ),
-    (
-        0x25,
-        WebInputEvent::kAltKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveToBeginningOfLineAndModifySelection,
-    ),
-    (
-        0x27,
-        WebInputEvent::kAltKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveToEndOfLineAndModifySelection,
-    ),
-    (0x26, 0, EditorKeyboardCommand::MoveUp),
-    (
-        0x26,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveUpAndModifySelection,
-    ),
-    (
-        0x21,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MovePageUpAndModifySelection,
-    ),
-    (0x28, 0, EditorKeyboardCommand::MoveDown),
-    (
-        0x28,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveDownAndModifySelection,
-    ),
-    (
-        0x22,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MovePageDownAndModifySelection,
-    ),
-    (
-        0x26,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::MoveParagraphBackward,
-    ),
-    (
-        0x28,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::MoveParagraphForward,
-    ),
-    (
-        0x26,
-        WebInputEvent::kControlKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveParagraphBackwardAndModifySelection,
-    ),
-    (
-        0x28,
-        WebInputEvent::kControlKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveParagraphForwardAndModifySelection,
-    ),
-    (0x21, 0, EditorKeyboardCommand::MovePageUp),
-    (0x22, 0, EditorKeyboardCommand::MovePageDown),
-    (0x24, 0, EditorKeyboardCommand::MoveToBeginningOfLine),
-    (
-        0x24,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveToBeginningOfLineAndModifySelection,
-    ),
-    (
-        0x24,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::MoveToBeginningOfDocument,
-    ),
-    (
-        0x24,
-        WebInputEvent::kControlKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveToBeginningOfDocumentAndModifySelection,
-    ),
-    (0x23, 0, EditorKeyboardCommand::MoveToEndOfLine),
-    (
-        0x23,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveToEndOfLineAndModifySelection,
-    ),
-    (
-        0x23,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::MoveToEndOfDocument,
-    ),
-    (
-        0x23,
-        WebInputEvent::kControlKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveToEndOfDocumentAndModifySelection,
-    ),
-    (0x8, 0, EditorKeyboardCommand::DeleteBackward),
-    (
-        0x8,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::DeleteBackward,
-    ),
-    (0x2e, 0, EditorKeyboardCommand::DeleteForward),
-    (
-        0x8,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::DeleteWordBackward,
-    ),
-    (
-        0x2e,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::DeleteWordForward,
-    ),
-    (
-        0x42,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::ToggleBold,
-    ),
-    (
-        0x49,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::ToggleItalic,
-    ),
-    (
-        0x55,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::ToggleUnderline,
-    ),
-    (0x1b, 0, EditorKeyboardCommand::Cancel),
-    (
-        0xbe,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::Cancel,
-    ),
-    (0x9, 0, EditorKeyboardCommand::InsertTab),
-    (
-        0x9,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::InsertBacktab,
-    ),
-    (0xd, 0, EditorKeyboardCommand::InsertNewline),
-    (
-        0xd,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::InsertNewline,
-    ),
-    (
-        0xd,
-        WebInputEvent::kAltKey,
-        EditorKeyboardCommand::InsertNewline,
-    ),
-    (
-        0xd,
-        WebInputEvent::kAltKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::InsertNewline,
-    ),
-    (
-        0xd,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::InsertLineBreak,
-    ),
-    (
-        0x2d,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::Copy,
-    ),
-    (0x2d, WebInputEvent::kShiftKey, EditorKeyboardCommand::Paste),
-    (0x2e, WebInputEvent::kShiftKey, EditorKeyboardCommand::Cut),
-    (
-        0x43,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::Copy,
-    ),
-    (
-        0x56,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::Paste,
-    ),
-    (
-        0x56,
-        WebInputEvent::kControlKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::PasteAndMatchStyle,
-    ),
-    (0x58, WebInputEvent::kControlKey, EditorKeyboardCommand::Cut),
-    (
-        0x41,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::SelectAll,
-    ),
-    (
-        0x5a,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::Undo,
-    ),
-    (
-        0x5a,
-        WebInputEvent::kControlKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::Redo,
-    ),
-    (
-        0x59,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::Redo,
-    ),
-    (0x2d, 0, EditorKeyboardCommand::OverWrite),
-    (
-        0x8,
-        WebInputEvent::kAltKey,
-        EditorKeyboardCommand::DeleteToBeginningOfLine,
-    ),
+const WINDOWS: &[KeyBinding] = &[
+    (0x8, ALT, Command::Undo),
+    (0x8, ALT | SHIFT, Command::Redo),
 ];
 
-#[cfg(not(any(
-    target_os = "macos",
-    target_os = "windows",
-    target_os = "linux",
-    target_os = "android"
-)))]
-const KEY_DOWN: &[(i32, i32, EditorKeyboardCommand)] = &[
-    (0x25, 0, EditorKeyboardCommand::MoveLeft),
-    (
-        0x25,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveLeftAndModifySelection,
-    ),
-    (
-        0x25,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::MoveWordLeft,
-    ),
-    (
-        0x25,
-        WebInputEvent::kControlKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveWordLeftAndModifySelection,
-    ),
-    (0x27, 0, EditorKeyboardCommand::MoveRight),
-    (
-        0x27,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveRightAndModifySelection,
-    ),
-    (
-        0x27,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::MoveWordRight,
-    ),
-    (
-        0x27,
-        WebInputEvent::kControlKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveWordRightAndModifySelection,
-    ),
-    (0x26, 0, EditorKeyboardCommand::MoveUp),
-    (
-        0x26,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveUpAndModifySelection,
-    ),
-    (
-        0x21,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MovePageUpAndModifySelection,
-    ),
-    (0x28, 0, EditorKeyboardCommand::MoveDown),
-    (
-        0x28,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveDownAndModifySelection,
-    ),
-    (
-        0x22,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MovePageDownAndModifySelection,
-    ),
-    (
-        0x26,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::MoveParagraphBackward,
-    ),
-    (
-        0x28,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::MoveParagraphForward,
-    ),
-    (
-        0x26,
-        WebInputEvent::kControlKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveParagraphBackwardAndModifySelection,
-    ),
-    (
-        0x28,
-        WebInputEvent::kControlKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveParagraphForwardAndModifySelection,
-    ),
-    (0x21, 0, EditorKeyboardCommand::MovePageUp),
-    (0x22, 0, EditorKeyboardCommand::MovePageDown),
-    (0x24, 0, EditorKeyboardCommand::MoveToBeginningOfLine),
-    (
-        0x24,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveToBeginningOfLineAndModifySelection,
-    ),
-    (
-        0x24,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::MoveToBeginningOfDocument,
-    ),
-    (
-        0x24,
-        WebInputEvent::kControlKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveToBeginningOfDocumentAndModifySelection,
-    ),
-    (0x23, 0, EditorKeyboardCommand::MoveToEndOfLine),
-    (
-        0x23,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveToEndOfLineAndModifySelection,
-    ),
-    (
-        0x23,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::MoveToEndOfDocument,
-    ),
-    (
-        0x23,
-        WebInputEvent::kControlKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::MoveToEndOfDocumentAndModifySelection,
-    ),
-    (0x8, 0, EditorKeyboardCommand::DeleteBackward),
-    (
-        0x8,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::DeleteBackward,
-    ),
-    (0x2e, 0, EditorKeyboardCommand::DeleteForward),
-    (
-        0x8,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::DeleteWordBackward,
-    ),
-    (
-        0x2e,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::DeleteWordForward,
-    ),
-    (
-        0x42,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::ToggleBold,
-    ),
-    (
-        0x49,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::ToggleItalic,
-    ),
-    (
-        0x55,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::ToggleUnderline,
-    ),
-    (0x1b, 0, EditorKeyboardCommand::Cancel),
-    (
-        0xbe,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::Cancel,
-    ),
-    (0x9, 0, EditorKeyboardCommand::InsertTab),
-    (
-        0x9,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::InsertBacktab,
-    ),
-    (0xd, 0, EditorKeyboardCommand::InsertNewline),
-    (
-        0xd,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::InsertNewline,
-    ),
-    (
-        0xd,
-        WebInputEvent::kAltKey,
-        EditorKeyboardCommand::InsertNewline,
-    ),
-    (
-        0xd,
-        WebInputEvent::kAltKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::InsertNewline,
-    ),
-    (
-        0xd,
-        WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::InsertLineBreak,
-    ),
-    (
-        0x2d,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::Copy,
-    ),
-    (0x2d, WebInputEvent::kShiftKey, EditorKeyboardCommand::Paste),
-    (0x2e, WebInputEvent::kShiftKey, EditorKeyboardCommand::Cut),
-    (
-        0x43,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::Copy,
-    ),
-    (
-        0x56,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::Paste,
-    ),
-    (
-        0x56,
-        WebInputEvent::kControlKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::PasteAndMatchStyle,
-    ),
-    (0x58, WebInputEvent::kControlKey, EditorKeyboardCommand::Cut),
-    (
-        0x41,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::SelectAll,
-    ),
-    (
-        0x5a,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::Undo,
-    ),
-    (
-        0x5a,
-        WebInputEvent::kControlKey | WebInputEvent::kShiftKey,
-        EditorKeyboardCommand::Redo,
-    ),
-    (
-        0x59,
-        WebInputEvent::kControlKey,
-        EditorKeyboardCommand::Redo,
-    ),
-    (0x2d, 0, EditorKeyboardCommand::OverWrite),
+const LINUX: &[KeyBinding] = &[
+    (0x8, CTRL | SHIFT, Command::DeleteToBeginningOfLine),
 ];
+
+const ANDROID: &[KeyBinding] = &[
+    (0x25, ALT, Command::MoveToBeginningOfLine),
+    (0x27, ALT, Command::MoveToEndOfLine),
+    (0x25, ALT | SHIFT, Command::MoveToBeginningOfLineAndModifySelection),
+    (0x27, ALT | SHIFT, Command::MoveToEndOfLineAndModifySelection),
+    (0x8, ALT, Command::DeleteToBeginningOfLine),
+];
+
+fn KeyDownCommand(bindings: KeyBindings, code: i32, modifiers: i32) -> Option<Command> {
+    let (standard, extra): (&[KeyBinding], &[KeyBinding]) = match bindings {
+        KeyBindings::Mac => (COMMAND, &[]),
+        KeyBindings::Windows => (CONTROL, WINDOWS),
+        KeyBindings::Linux => (CONTROL, LINUX),
+        KeyBindings::Android => (CONTROL, ANDROID),
+        KeyBindings::Standard => (CONTROL, &[]),
+    };
+    COMMON.iter().chain(standard).chain(extra)
+        .find(|(key, mods, _)| *key == code && *mods == modifiers)
+        .map(|(_, _, command)| *command)
+}
 
 pub fn InterpretKeyEvent(
     event: &KeyboardEvent,
@@ -1243,11 +275,8 @@ pub fn InterpretKeyEvent(
             0x28 => mapping.Bottom(),
             code => code,
         };
-        if let Some((_, _, command)) = KEY_DOWN
-            .iter()
-            .find(|(key, mods, _)| *key == code && *mods == modifiers)
-        {
-            return Some(*command);
+        if let Some(command) = KeyDownCommand(key.preferences.bindings, code, modifiers) {
+            return Some(command);
         }
         if modifiers == 0 {
             return match event.key() {
@@ -1278,21 +307,15 @@ pub fn ShouldInsertCharacter(event: &KeyboardEvent) -> bool {
     if ch < 0x20 {
         return false;
     }
-    #[cfg(target_os = "linux")]
-    if event.ctrlKey() {
-        return false;
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-    if ch < 0x80 {
-        if event.ctrlKey() && !event.altKey() {
-            return false;
+    match key.preferences.bindings {
+        KeyBindings::Linux => !event.ctrlKey(),
+        KeyBindings::Windows => true,
+        _ if ch < 0x80 => {
+            !(event.ctrlKey() && !event.altKey()
+                || key.preferences.meta_accelerator && event.metaKey())
         }
-        #[cfg(target_os = "macos")]
-        if event.metaKey() {
-            return false;
-        }
+        _ => true,
     }
-    true
 }
 
 /// Source mojom::EditingBehavior and its editing_behavior.h predicates, and

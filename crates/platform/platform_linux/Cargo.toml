@@ -1,0 +1,13 @@
+[package]
+name = "platform_linux"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[features]
+desktop = ["dep:x11rb"]
+
+[dependencies]
+x11rb = { version = "0.13", features = ["randr"], optional = true }
+platform = { path = "../platform" }
+font_engine = { path = "../../text/font_engine" }

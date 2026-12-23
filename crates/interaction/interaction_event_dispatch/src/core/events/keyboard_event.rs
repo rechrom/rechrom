@@ -178,8 +178,7 @@ impl KeyboardEvent {
         } else {
             event.key_code_ = event.char_code_;
         }
-        #[cfg(target_os = "android")]
-        if key.native_key_code == 0xe5 {
+        if key.preferences.native_process_key && key.native_key_code == 0xe5 {
             event.key_code_ = 0xe5;
         }
         event

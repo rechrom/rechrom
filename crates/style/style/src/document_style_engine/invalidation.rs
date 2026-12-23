@@ -745,7 +745,7 @@ pub(super) fn ContainerConditionsMatch(
                     })
                     .unwrap_or(style);
                 let values = values.WithRootStyle(root);
-                let environment = CascadeEnvironment::new(environment_variables);
+                let environment = CascadeEnvironment::new(environment_variables, media);
                 let attribute_source = PersistentAttributeSource::new(
                     document,
                     index,

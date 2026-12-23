@@ -37,15 +37,6 @@ pub fn LookupCompressionFormat(format: &str) -> Result<CompressionFormat, String
     }
 }
 
-/// zlib's OS_CODE in the gzip header it writes (zutil.h).
-const GZIP_OS_CODE: u8 = if cfg!(windows) {
-    10
-} else if cfg!(target_vendor = "apple") {
-    19
-} else {
-    3
-};
-
 /// Splits `bytes` into buffers of at most BUFFER_SIZE bytes.
 fn Split(bytes: Vec<u8>, buffers: &mut Vec<Vec<u8>>) {
     if bytes.is_empty() {
@@ -62,6 +53,7 @@ fn Split(bytes: Vec<u8>, buffers: &mut Vec<Vec<u8>>) {
 pub struct Deflater {
     format: CompressionFormat,
     stream: Compress,
+    gzip_os_code: u8,
     /// The gzip wrapper: whether the header is written, and the CRC-32 of
     /// the uncompressed bytes with their count.
     header_written: bool,
@@ -70,9 +62,10 @@ pub struct Deflater {
 
 impl Deflater {
     /// DeflateTransformer::DeflateTransformer: deflateInit2 with `level`.
-    pub fn new(format: CompressionFormat, level: u32) -> Self {
+    pub fn new(format: CompressionFormat, level: u32, gzip_os_code: u8) -> Self {
         Self {
             format,
+            gzip_os_code,
             stream: Compress::new(Compression::new(level), format == CompressionFormat::Deflate),
             header_written: false,
             crc: Crc::new(),
@@ -89,7 +82,7 @@ impl Deflater {
                 self.header_written = true;
                 // ID1 ID2 CM FLG MTIME(4) XFL OS: zlib's header with no
                 // name and no time.
-                output.extend_from_slice(&[0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, GZIP_OS_CODE]);
+                output.extend_from_slice(&[0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, self.gzip_os_code]);
             }
             self.crc.update(input);
         }

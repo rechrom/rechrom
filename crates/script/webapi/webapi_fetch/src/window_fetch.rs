@@ -1006,8 +1006,8 @@ pub trait WindowFetch: WindowFetchStore + Sized {
     // ---- dedicated workers (core/workers) ----
 
     /// The Page's worker thread service (`doors::WorkerThreadHost`).
-    fn BindWorkerThreadHost(&self, host: std::sync::Arc<dyn crate::doors::WorkerThreadHost>) {
-        crate::workers::dedicated_worker::BindWorkerThreadHost(self, host);
+    fn BindWorkerThreadHost(&self, environment: crate::workers::dedicated_worker::WorkerEnvironment) {
+        crate::workers::dedicated_worker::BindWorkerThreadHost(self, environment);
     }
     /// The Window's task runner for its workers' parent tasks.
     fn BindWorkerTaskRunner(&self, runner: crate::workers::WorkerTaskRunner) {

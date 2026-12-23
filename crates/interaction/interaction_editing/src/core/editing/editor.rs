@@ -52,8 +52,7 @@ pub struct TextEventData<F, D> {
     pub pasting_fragment: Option<F>,
     pub data_transfer: Option<D>,
     // editor.cc:183-196; WebKeyboardEvent's confirmation fact is Android-only.
-    #[cfg(target_os = "android")]
-    pub confirmed_physical_keyboard: bool,
+    pub use_physical_echo: bool,
 }
 // Source editor_paragraph_separator.h; editor.h:233-238,263-264.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -499,10 +498,7 @@ impl<'scope> Editor<'scope> {
         }
         // Source editor.cc:181-197 uses the physical echo policy by default;
         // only Android consults its explicit physical-keyboard input fact.
-        #[cfg(not(target_os = "android"))]
-        let echo = PasswordEchoBehavior::kEchoIfPasswordEchoPhysicalEnabled;
-        #[cfg(target_os = "android")]
-        let echo = if event.confirmed_physical_keyboard {
+        let echo = if event.use_physical_echo {
             PasswordEchoBehavior::kEchoIfPasswordEchoPhysicalEnabled
         } else {
             PasswordEchoBehavior::kEchoIfPasswordEchoTouchEnabled

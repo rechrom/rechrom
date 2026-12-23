@@ -1019,6 +1019,8 @@ pub struct FrameLayoutState {
     pub viewport: Option<ViewportGeometry>,
     pub media_panel_page: Option<MediaPanelPageFacts>,
     pub control_theme: ControlThemeMetrics,
+    pub theme: style_values::RendererTheme,
+    pub raster_inducing_scroll: bool,
     pub hyphenation: Option<std::sync::Arc<dyn HyphenationProvider>>,
     pub phrase_break: Option<std::sync::Arc<dyn PhraseBreakProvider>>,
     pub font_backend_factory:
@@ -1061,6 +1063,8 @@ impl Default for FrameLayoutState {
             viewport: None,
             media_panel_page: None,
             control_theme: ControlThemeMetrics::default(),
+            theme: Default::default(),
+            raster_inducing_scroll: false,
             hyphenation: None,
             phrase_break: None,
             font_backend_factory: None,
@@ -1104,6 +1108,8 @@ impl FrameLayoutState {
             && self.vertical_scroll_enforced == environment.vertical_scroll_enforced
             && self.scrollbar_theme == environment.scrollbar_theme
             && self.control_theme == environment.control_theme
+            && self.theme == environment.theme
+            && self.raster_inducing_scroll == environment.raster_inducing_scroll
             && self.minimum_font_physical_size == environment.minimum_font_physical_size
             && self.canvas_draw_element_enabled == environment.canvas_draw_element_enabled
             && self.prefer_non_composited_scrolling_enabled
@@ -1127,6 +1133,8 @@ impl FrameLayoutState {
         self.vertical_scroll_enforced = environment.vertical_scroll_enforced;
         self.scrollbar_theme = environment.scrollbar_theme.clone();
         self.control_theme = environment.control_theme.clone();
+        self.theme = environment.theme;
+        self.raster_inducing_scroll = environment.raster_inducing_scroll;
         self.minimum_font_physical_size = environment.minimum_font_physical_size;
         self.canvas_draw_element_enabled = environment.canvas_draw_element_enabled;
         self.prefer_non_composited_scrolling_enabled =
@@ -1159,6 +1167,8 @@ impl FrameLayoutState {
 /// catalogs are per-frame facts with their own doors.
 #[derive(Clone)]
 pub struct FrameEnvironment {
+    /// cc/input/scroll_utils.h:23-27, inherited from the owning widget.
+    pub page_overlap_limit: Option<u32>,
     pub device_pixel_ratio: f64,
     pub layout_zoom_factor: f64,
     /// ContainerKey encoding: 0 is light, 1 is dark.
@@ -1169,6 +1179,9 @@ pub struct FrameEnvironment {
     pub vertical_scroll_enforced: bool,
     pub scrollbar_theme: Option<ScrollbarThemeMetrics>,
     pub control_theme: ControlThemeMetrics,
+    pub screen_info: Option<display_values::ScreenInfo>,
+    pub theme: style_values::RendererTheme,
+    pub raster_inducing_scroll: bool,
     pub minimum_font_physical_size: Option<f32>,
     pub canvas_draw_element_enabled: bool,
     pub prefer_non_composited_scrolling_enabled: bool,
@@ -1191,6 +1204,7 @@ impl Default for FrameEnvironment {
     /// and zoom 1, light color scheme, no scrollbar theme, no FontCache.
     fn default() -> Self {
         Self {
+            page_overlap_limit: None,
             device_pixel_ratio: 1.0,
             layout_zoom_factor: 1.0,
             preferred_color_scheme: 0,
@@ -1200,6 +1214,9 @@ impl Default for FrameEnvironment {
             vertical_scroll_enforced: false,
             scrollbar_theme: None,
             control_theme: ControlThemeMetrics::default(),
+            screen_info: None,
+            theme: Default::default(),
+            raster_inducing_scroll: false,
             minimum_font_physical_size: None,
             canvas_draw_element_enabled: false,
             prefer_non_composited_scrolling_enabled: false,

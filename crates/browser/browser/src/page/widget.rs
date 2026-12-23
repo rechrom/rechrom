@@ -38,8 +38,8 @@ use super::synchronous_presenter::SynchronousPresenter;
 /// settings' LCD flag; kPreferCompositingToLCDText is disabled by default on
 /// desktop (features.cc:1752-1760) and Rechrom has neither command-line
 /// switch.
-fn ComputeLCDTextPreference(device_scale_factor: f64) -> LcdTextPreference {
-    if !platform::system_font_provider::PlatformSystemFontSettings().LcdTextEnabled() {
+fn ComputeLCDTextPreference(device_scale_factor: f64, lcd_enabled: bool) -> LcdTextPreference {
+    if !lcd_enabled {
         return LcdTextPreference::kIgnored;
     }
     if device_scale_factor >= 1.5 {
@@ -107,11 +107,14 @@ pub(super) fn InitialCompositorViewport(
 /// base background (LocalFrameView::ShouldPaintBaseBackgroundColor) has a
 /// transparent one, so cc does not fill its root opaque over the parent's
 /// backdrop.
-pub(super) fn CompositorConfigWith(
+fn CompositorConfigWith(
     viewport: CompositorViewportState,
+    settings: &PageSettings,
     transparent_background: bool,
 ) -> CompositorConfig {
     CompositorConfig {
+        preferences: settings.compositor,
+        page_overlap_limit: settings.input.scroll.page_overlap_limit,
         transparent_background,
         initial_viewport_size: viewport.size,
         initial_device_scale_factor: viewport.device_scale_factor,
@@ -137,6 +140,7 @@ struct LayerTreeHost {
 /// Blink's LayerTreeView: the widget's main LayerTreeHost and the
 /// VisualProperties it last applied.
 pub(super) struct LayerTreeView {
+    lcd_enabled: bool,
     host: std::cell::OnceCell<LayerTreeHost>,
     shut_down: Cell<bool>,
     // ProxyMain::BeginMainFrame is running (PaintArtifactCompositor::Update
@@ -163,8 +167,9 @@ pub(super) struct LayerTreeView {
 }
 
 impl LayerTreeView {
-    fn new() -> Self {
+    fn new(lcd_enabled: bool) -> Self {
         Self {
+            lcd_enabled,
             host: Default::default(),
             shut_down: Cell::new(false),
             in_main_frame: Cell::new(false),
@@ -396,7 +401,7 @@ impl LayerTreeView {
             .borrow_mut()
             .Update(LayerizeUpdateInput {
                 artifact,
-                lcd_text_preference: ComputeLCDTextPreference(scale),
+                lcd_text_preference: ComputeLCDTextPreference(scale, self.lcd_enabled),
             })
             .map_err(|error| io::Error::other(error.to_string()))?;
         self.input_scale.set(layout_zoom);
@@ -653,13 +658,14 @@ impl WebFrameWidget {
     pub(super) fn new(
         compositor_executor: Arc<PageCompositorExecutor>,
         compositor_raster_executor: Arc<PageCompositorExecutor>,
+        lcd_enabled: bool,
     ) -> Self {
         Self {
             needs_begin_main_frame: Cell::new(true),
             local_root: RefCell::new(Weak::new()),
             compositor_executor,
             compositor_raster_executor,
-            layer_tree: LayerTreeView::new(),
+            layer_tree: LayerTreeView::new(lcd_enabled),
             task_runner: RefCell::new(CompositorTaskRunner::default()),
             input_blocking_task_runner: RefCell::new(None),
             external: Cell::new(false),
@@ -1307,14 +1313,6 @@ impl LayerTreeHostClient for WidgetClient<'_> {
 // The widget entry points the Page's lifecycle, frames and resources reach
 // (LocalFrameView / ChromeClient -> WebFrameWidgetImpl / LayerTreeView).
 impl WebFrameWidget {
-    fn CompositorConfig(&self, viewport: CompositorViewportState) -> CompositorConfig {
-        // WebViewImpl::BackgroundColor of the local root's LocalFrameView.
-        let transparent = self
-            .Page()
-            .is_some_and(|page| !page.should_paint_base_background_color.get());
-        CompositorConfigWith(viewport, transparent)
-    }
-
     fn MainTaskRunner(&self) -> layerize::commit::main_callbacks::TaskRunner {
         Arc::new(PageMainTaskRunner(self.compositor_executor.clone()))
     }
@@ -1348,19 +1346,22 @@ impl WebFrameWidget {
         let to_impl = MainToImplQueue::default();
         let to_main = ImplToMainQueue::default();
         let init = self.layer_tree.Initialize(
-            &self.CompositorConfig(viewport),
+            &CompositorConfigWith(
+                viewport, &page.settings, !page.should_paint_base_background_color.get(),
+            ),
             to_impl.clone(),
             self.MainTaskRunner(),
         )?;
         self.layer_tree.Start(None);
         let presenter = SynchronousPresenter::new(
-            self.CompositorConfig(viewport),
+            page.settings.input.scroll,
             init,
             to_impl,
             to_main,
             self.compositor_executor.clone(),
             self.compositor_raster_executor.clone(),
             &page.raster_engine,
+            page.font_render,
         )?;
         *self.presenter.borrow_mut() = Some(presenter);
         Ok(())
@@ -1899,7 +1900,9 @@ impl Page {
         }
         let viewport = InitialCompositorViewport(width, height, scale)?;
         let init = widget.layer_tree.Initialize(
-            &widget.CompositorConfig(viewport),
+            &CompositorConfigWith(
+                viewport, &state.settings, !state.should_paint_base_background_color.get(),
+            ),
             to_impl,
             widget.MainTaskRunner(),
         )?;
@@ -2046,7 +2049,7 @@ impl WebFrameWidget {
 #[test]
 fn external_scroll_hit_test_uses_the_input_router_scale() {
     let executor = Arc::new(PageCompositorExecutor::new(Arc::new(executor::InlineExecutor)));
-    let widget = WebFrameWidget::new(executor.clone(), executor);
+    let widget = WebFrameWidget::new(executor.clone(), executor, false);
     widget.external.set(true);
     // No synchronous presenter exists when the embedder owns the impl thread.
     // A widget point (1488, 800) must land inside the 1280x800 CSS viewport.

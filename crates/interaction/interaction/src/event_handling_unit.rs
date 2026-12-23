@@ -71,6 +71,7 @@ use crate::InteractionFrameId;
 /// (`LocalFramePage::GetDragController` / `GetAutoscrollController`).
 #[derive(Default)]
 pub struct PageInputControllers {
+    pub(crate) preferences: crate::embedder::InputPreferences,
     /// Page::GetDragController() (drag_controller.h).
     pub drag_controller: Rc<interaction_default::core::page::drag_controller::DragController>,
     /// Page::GetAutoscrollController() (autoscroll_controller.h); its
@@ -636,10 +637,17 @@ impl EventHandlingUnit {
     /// WidgetBase::InitializeCompositing creates the widget's
     /// WidgetInputHandlerManager (widget_base.cc:264-269), which constructs
     /// its MainThreadEventQueue over the embedding's input clock.
-    pub fn new(input_clock: std::sync::Arc<dyn host_event_clock::HostInputClock>) -> Self {
+    pub fn new(
+        input_clock: std::sync::Arc<dyn host_event_clock::HostInputClock>,
+        preferences: crate::embedder::InputPreferences,
+    ) -> Self {
         Self {
             frames: Default::default(),
-            page: Default::default(),
+            page: Rc::new(PageInputControllers {
+                drag_controller: Rc::new(interaction_default::core::page::drag_controller::DragController::new(preferences.drag)),
+                preferences,
+                ..Default::default()
+            }),
             main_thread_event_queue: frame_aligned_input_queue::FrameAlignedInputQueue::new(
                 input_clock,
             ),
@@ -656,6 +664,15 @@ impl EventHandlingUnit {
     /// the frame's GetPage() is this unit's Page.
     pub(crate) fn AttachFrame(&self, frame: InteractionFrameId, handling: Rc<FrameEventHandling>) {
         *handling.page.borrow_mut() = self.page.clone();
+        // WebViewImpl::ApplyWebPreferences (web_view_impl.cc:1884).
+        // Install defaults for each new frame before receiving input.
+        let input = &handling.source_input;
+        let mut settings = input.frame_view.settings.get();
+        settings.show_context_menu_on_mouse_up = self.page.preferences.context_menu_on_mouse_up;
+        settings.touch_drag_on_short_press = self.page.preferences.touch_drag_on_short_press;
+        settings.text_fragment_tap_opens_context_menu = self.page.preferences.text_fragment_tap_opens_context_menu;
+        input.frame_view.settings.set(settings);
+        input.mouse.SetInputPreferences(self.page.preferences);
         self.page
             .frames
             .borrow_mut()

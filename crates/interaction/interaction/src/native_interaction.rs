@@ -144,10 +144,6 @@ impl WidgetInputView {
     pub(crate) fn HasLocalRoot(&self) -> bool {
         self.RootView(|view| view.IsAttached()).unwrap_or(false)
     }
-    /// RuntimeEnabledFeatures::PagePopupCopyPasteEnabled.
-    pub(crate) fn PagePopupCopyPasteEnabled(&self) -> bool {
-        foundation::RuntimeEnabledFeatures::PagePopupCopyPasteEnabled()
-    }
     /// LocalFrameView's input conversion facts of the local root: its
     /// InputEventsScaleFactor; it has no active VisualViewport offset or
     /// elastic overscroll.
@@ -274,9 +270,9 @@ fn ShowContextMenuOnMouseUp<'scope>(
 
 /// The mouse-down buttons that raise the context menu
 /// (web_frame_widget_impl.cc:1202-1210).
-fn IsContextMenuMouseDown(event: &WebMouseEvent) -> bool {
+fn IsContextMenuMouseDown(event: &WebMouseEvent, control_click: bool) -> bool {
     let button = event.pointer_properties.button;
-    if cfg!(target_os = "macos") {
+    if control_click {
         button == MouseButton::kRight
             || (button == MouseButton::kLeft
                 && event.GetModifiers() & WebInputEvent::kControlKey != 0)
@@ -410,11 +406,26 @@ impl<'scope> Interaction<'scope> {
         if let Some(target) = target {
             return Err(InteractionError::TargetedRawInput(target));
         }
-        let converted = if let Some(packet) = packet {
+        let mut converted = if let Some(packet) = packet {
             ConvertedPacket(input, packet)?
         } else {
             input.ToWebEvent(owners.widget_source.InputTimestamp(input)?)?
         };
+        // Stamp both queued packets and direct dispatch before cloning the
+        // CurrentInputEvent. Reentrant listeners see the same widget facts
+        // as the default handler, even when focus moves to another frame.
+        let page = owners.widget_source.interaction.units.event_handling.Page();
+        match &mut converted {
+            ConvertedWebInputEvent::Keyboard(event) => {
+                event.preferences = page.preferences.keyboard;
+            }
+            ConvertedWebInputEvent::Wheel(event) => {
+                event.event_action = WebMouseWheelEvent::GetPlatformSpecificDefaultEventAction(
+                    event, page.preferences.scroll.handle_wheel_modifiers,
+                );
+            }
+            _ => {}
+        }
         let timestamp = ConvertedTimestamp(&converted);
         let _current_input = EnterCurrentInputEvent(&converted);
         let result = match converted {
@@ -481,7 +492,7 @@ impl<'scope> Interaction<'scope> {
                         // event regardless of if the click was swallowed.
                         if owners.widget.HasRootView()
                             && !ShowContextMenuOnMouseUp(owners, &*turn)
-                            && IsContextMenuMouseDown(&event)
+                            && IsContextMenuMouseDown(&event, page.preferences.control_click_context_menu)
                         {
                             MouseContextMenu(owners, &*turn, &event);
                         }

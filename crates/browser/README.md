@@ -5,6 +5,129 @@ document-side engines, routes external inputs to them and runs the document
 lifecycle. It must not copy Style/Layout/Paint decisions or write another
 engine's fields.
 
+## Embedding an independent Page
+
+The desktop and headless hosts use `BrowserContext::create_page`. A minimal
+host can use it on its document sequence without creating a window, tab strip
+or display clock.
+
+```rust
+fn open(context: &browser::BrowserContext, url: &str) -> std::io::Result<browser::page::Page> {
+    let view = context.page_environment(layout::values::Size { width: 800.0, height: 600.0 });
+    let mut page = context.create_page(view, None, None)?;
+    page.Open(url, 16384, 4096)?;
+    Ok(page)
+}
+```
+
+`Open` starts navigation. The host drives the Page task loop and supplies
+input and presentation. This example uses the default client and disables
+scripting. Pass a `PageClient` and a `browser::browser_context::PageScripting`
+with a fresh runtime and optional worker host to enable those services.
+The context supplies network options, platform services and executors.
+Each Page has its own loader and decoders. Custom backends can use
+`Page::CreateWithThreads` directly.
+
+## Selecting providers
+
+An embedder that wants system discovery adds `platform_system` at its entry
+point. The normal dependency graph of `browser` reaches only the `platform`
+contracts. A host can replace one capability
+while keeping the others. For example, a displayless host can keep the
+system fonts and use its own thread initializer.
+
+```rust
+fn context(start_thread: platform::ThreadInitializer) -> browser::BrowserContext {
+    let mut platform = platform_system::services();
+    platform.presentation_thread = start_thread;
+    browser::BrowserContext {
+        network: Default::default(),
+        platform,
+        threads: Default::default(),
+    }
+}
+```
+
+Create the view through the same context that creates the Page. That step
+samples pointer capabilities and system colors. Audio output and video decoder
+factories belong to the context and reach each Window through its Page.
+Each Page and worker calls `fonts.create_provider` on its own sequence.
+Pass the context's `fonts` to `CreateWorkerCanvasServicesWithFonts` and
+`fonts.render` to `NewCompositorServices` and the window renderer. The
+standalone constructors use `platform::PlatformServices::default()`. This
+keeps bundled and document fonts, a fine hover pointer and silent media
+defaults without querying the OS. To opt into native services use
+`CreatePageHostEnvironmentWithPlatform` or `BrowserContext::page_environment`.
+
+The host supplies the UA string and matching client hints in
+`BrowserContext::network`. The standalone transport uses the Rechrom
+product token and omits client hints. The app samples the platform once
+when constructing a context. Page, worker and XHR share that context.
+Set `platform.user_agent.navigator` for the legacy `navigator.platform`
+value. A dedicated worker inherits this value and the UA string from its
+creating Window. The thread provider only needs to start the thread and
+supply its runtime services.
+The widget receives `input` preferences when it is built. Each frame uses
+them across navigation, independently of live editing behavior and locale.
+`media.first_frame` accepts bytes and a MIME type and returns owned
+software pixels and the compositor frame. DecodeEngine schedules the job,
+validates the result and retains no native decoder handles.
+
+For history across navigations, keep a `WebContents<P>` where `P` is the
+host's Page handle. Bind its session storage namespace to each replacement
+before navigation. Keep the primary Page visible while the pending one loads.
+Use the generation returned by `begin_navigation` to attach the pending handle,
+then commit it or discard it on cancellation. See `apps/rechrom/src/browser_host.rs`
+for asynchronous delivery.
+
+For animation, connect `browser::begin_frame_source::ExternalBeginFrameSource`
+to `platform_system::vsync::display`, `platform_system::vsync::timer` or an injected
+`VSyncProvider`. The provider reports timestamps and intervals. The browser
+assigns one frame identity per pulse and coalesces requests. Its callback
+only posts work to the host queue. The desktop host uses CoreVideo on macOS
+and a timer at the monitor's nominal rate on Linux and Windows. Offscreen
+windows use a 60 Hz timer.
+
+## Native window boundary
+
+The application entry point supplies a `WindowEventLoop` for desktop or
+a clock and window services for headless. The app consumes one ordered
+stream of `WindowEvent` values on the UI sequence. During each event it can
+issue commands through a borrowed `PlatformWindow`. The application publishes
+caption regions after presentation and clears stale geometry on resize or
+changes to the controls. Each active window has its own `WindowControls` for
+these regions and its deadline. Keyboard input keeps a physical key and its
+optional character together so an accelerator consumes both.
+
+`WindowServices` accepts stateful device, locale, clipboard, file access and
+chooser implementations. A chooser receives parameters and a one-shot
+`Reply`. The platform chooses the execution sequence. Completing or abandoning
+the reply posts a result or cancellation back to the document queue. The app
+retains the document and chooser identities.
+
+| Boundary | Platform supplies | Common code owns |
+| --- | --- | --- |
+| `WindowBinding` | Current metrics, display clock connection, output device and window services on resume | Starting the browser host, resizing the viewport and stopping it on suspension |
+| `WindowEvent` | Focus, resize, pointer, keyboard, touch, IME, wheel, drag and lifecycle events | Target selection, editing, scrolling and navigation |
+| `WindowServices` | Clipboard, input preferences and cursor observer, dialogs, file reader factory, clock zone and theme metrics | Page bindings and dispatch of asynchronous results to the originating document |
+| `OutputDevice` | A host pixel buffer with format, stride and retention, followed by independent swap and presentation callbacks | Viz aggregation, rendering, screenshots and presentation routing |
+
+The packages under `crates/platform/` share the `platform` contracts.
+`platform_system` selects the target's providers and keeps font identities,
+caches and timer fallback independent of the window loop. `platform_desktop`
+binds the desktop event loop and software output. Both select the relevant
+`platform_linux`, `platform_macos` or `platform_windows` provider through
+Cargo. The native Objective-C and C++ bridges build only with the desktop
+feature. None of those providers depends on the browser library.
+
+An embedder can supply a different `WindowBinding` and send `WindowEvent`
+values to the application. Browser policy still assigns frame IDs,
+handles wheel phases and routes chooser results to the originating Page.
+The browser library has no dependency on the desktop backend. The headless
+launcher uses the same Page services with an in-memory clipboard, no dialogs
+or native drag session, a timer and a memory target. It never starts the
+desktop window event loop.
+
 ## Lifecycle invalidation: dissolving `page_mutation`
 
 `crates/page_mutation` was an umbrella enum (`PageMutation { DOMMutation,

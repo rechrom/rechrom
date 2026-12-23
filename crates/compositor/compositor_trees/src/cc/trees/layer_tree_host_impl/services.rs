@@ -1287,13 +1287,6 @@ pub mod host_impl_chunk_c {
             args: &BeginFrameArgs,
             latencies: Vec<crate::runtime::host_metrics::EventLatencyData>,
         );
-        #[cfg(target_os = "android")]
-        fn RenderFrameMetadataObserverReportScrollJankStats(
-            &mut self,
-            observer: &mut crate::runtime::host_owners::RenderFrameMetadataObserver,
-            total: u32,
-            janky: u32,
-        );
     }
 
     // Move the existing MainThreadTaskRunner/ImplThreadTaskRunner/HasImplThread

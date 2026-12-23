@@ -1261,7 +1261,9 @@
                     .services
                     .DelegateSetWaitingForScrollEvent(*self.core.delegate_, false);
             }
-            #[cfg(any(target_os = "android", target_os = "ios"))]
+            if self.core.settings_.browser_controls == compositor_values::compositor_config::BrowserControlsMode::Top {
+                return;
+            }
             if let Some(observer) = self.core.render_frame_metadata_observer_.as_mut() {
                 self.context
                     .services

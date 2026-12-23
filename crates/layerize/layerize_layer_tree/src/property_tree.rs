@@ -651,41 +651,26 @@ impl<T: PropertyTreeTransform> TransformTree<T> {
             y_adjustment += context.state.transform_delta_by_safe_area_inset_bottom_;
         }
         let mut position_adjustment = Vector2dF::new(0.0, y_adjustment);
-        #[cfg(not(target_os = "android"))]
-        {
-            if self.Node(node_id).should_undo_overscroll {
-                self.UndoOverscroll(
-                    node_id,
-                    &mut position_adjustment,
-                    viewport_property_ids,
-                    context,
-                );
-            }
+        if !context.state.stretch_overscroll && self.Node(node_id).should_undo_overscroll {
+            self.UndoOverscroll(node_id, &mut position_adjustment, viewport_property_ids, context);
         }
-        let elastic_overscroll =
+        let (element, offset) =
             self.FindDrawnElasticOverscrollFromTransformId(node_id, viewport_property_ids, context);
-        #[cfg(not(target_os = "android"))]
-        let elastic_overscroll_transform = if elastic_overscroll.1.IsZero() {
+        let elastic_overscroll_transform = if context.state.stretch_overscroll {
+            context.scroll_tree.FindNodeFromElementId(element)
+                .map_or(ElasticOverscrollTransform::None, |scroll_node| {
+                    ElasticOverscrollTransform::Stretch {
+                        offset,
+                        scroller_size: context.scroll_tree.container_bounds(scroll_node.id, context.state),
+                        scrolls_inner_viewport: scroll_node.scrolls_inner_viewport,
+                        page_scale_factor: self.page_scale_factor(),
+                    }
+                })
+        } else if offset.IsZero() {
             ElasticOverscrollTransform::None
         } else {
-            ElasticOverscrollTransform::Translate {
-                offset: elastic_overscroll.1,
-            }
+            ElasticOverscrollTransform::Translate { offset }
         };
-        #[cfg(target_os = "android")]
-        let elastic_overscroll_transform = context
-            .scroll_tree
-            .FindNodeFromElementId(elastic_overscroll.0)
-            .map_or(ElasticOverscrollTransform::None, |scroll_node| {
-                ElasticOverscrollTransform::Stretch {
-                    offset: elastic_overscroll.1,
-                    scroller_size: context
-                        .scroll_tree
-                        .container_bounds(scroll_node.id, context.state),
-                    scrolls_inner_viewport: scroll_node.scrolls_inner_viewport,
-                    page_scale_factor: self.page_scale_factor(),
-                }
-            });
         let sticky_offset = self.StickyPositionOffset(node_id, context);
         let has_anchor_offset = self.Node(node_id).anchor_position_scroll_data_id >= 0;
         let anchor_offset = if has_anchor_offset {
@@ -2589,6 +2574,9 @@ impl<
         (&mut self.effect_tree_, &mut self.state_)
     }
     /// Rust ownership bridge: borrows resident state; no data is copied.
+    pub fn SetStretchOverscroll(&mut self, enabled: bool) {
+        self.state_.stretch_overscroll = enabled;
+    }
     pub fn state(&self) -> &PropertyTreesState {
         &self.state_
     }
@@ -2609,6 +2597,7 @@ impl<
         self.clip_tree_.AssignFrom(&from.clip_tree_);
         self.scroll_tree_
             .AssignFrom(&from.scroll_tree_, &from.state_);
+        self.SetStretchOverscroll(from.state_.stretch_overscroll);
         self.set_needs_rebuild(from.needs_rebuild());
         self.set_changed(from.changed());
         self.set_full_tree_damaged(from.full_tree_damaged());
@@ -2657,6 +2646,7 @@ impl<
             tree.scroll_tree_
                 .AssignFrom(&self.scroll_tree_, &self.state_);
             tree.scroll_tree_.CopyCompleteTreeState(&self.scroll_tree_);
+            tree.SetStretchOverscroll(self.state_.stretch_overscroll);
             tree.set_sequence_number(self.sequence_number());
             tree.set_is_main_thread(self.is_main_thread());
             tree.set_is_active(self.is_active());

@@ -12,6 +12,8 @@ pub struct PaintFeatureValues {
     pub singular_transform_fix: bool,
     pub merge_fixed_layers: bool,
     pub merge_sticky_layers: bool,
+    pub xr_hit_testing: bool,
+    pub opaque_solid_color_layers_only: bool,
     pub raster_inducing_scroll: bool,
     pub scrolling_contents_cull_rect: bool,
     pub remove_scroll_node_workaround: bool,

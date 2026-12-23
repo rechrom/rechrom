@@ -38,6 +38,7 @@ pub fn Implements(object: &dyn ScriptNativeObject, interface: &str) -> bool {
 
 /// The receiver of one generated GPU member: the realm runtime (promises).
 pub struct GPUBinding<'a> {
+    pub(crate) prefer_rgba8: bool,
     pub runtime: &'a mut dyn JavaScriptHostRuntime,
 }
 
@@ -71,7 +72,7 @@ impl idl::GPUImpl for GPUBinding<'_> {
     /// GPU::getPreferredCanvasFormat (gpu.cc:399-411): RGBA8Unorm on
     /// Android and Linux (mesa BGRA interop bugs), BGRA8Unorm elsewhere.
     fn getPreferredCanvasFormat(&mut self) -> IDLResult<idl::GPUTextureFormat> {
-        if cfg!(any(target_os = "android", target_os = "linux")) {
+        if self.prefer_rgba8 {
             Ok(idl::GPUTextureFormat::Rgba8unorm)
         } else {
             Ok(idl::GPUTextureFormat::Bgra8unorm)

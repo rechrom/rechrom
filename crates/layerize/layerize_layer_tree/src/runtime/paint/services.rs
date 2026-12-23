@@ -117,6 +117,7 @@ impl CpuPaintAnalysisTrace for AnalysisTrace {
 }
 
 pub struct SkiaPaintValueServices {
+    opaque_solid_color_layers_only: bool,
     diagnostics: Arc<Diagnostics>,
 }
 impl CpuPaintValueServices for SkiaPaintValueServices {
@@ -172,6 +173,7 @@ impl CpuPaintValueServices for SkiaPaintValueServices {
             ),
             max,
             offsets,
+            self.opaque_solid_color_layers_only,
             &CpuSolidColorBackend::new(Arc::new(AnalysisTrace(self.diagnostics.clone()))),
         )
         .map(|c| Color4f {
@@ -540,6 +542,7 @@ impl SkiaPaintPlatform {
     /// services.
     pub fn Create(
         diagnostics: SkiaPaintDiagnostics,
+        opaque_solid_color_layers_only: bool,
     ) -> Result<Arc<SkiaPaintPlatform>, PaintConfigurationError> {
         let mut seed = [0u8; 8];
         getrandom::fill(&mut seed)
@@ -551,6 +554,7 @@ impl SkiaPaintPlatform {
             diagnostic_dump_count: AtomicU64::new(0),
         });
         let values = Arc::new(SkiaPaintValueServices {
+            opaque_solid_color_layers_only,
             diagnostics: diagnostics.clone(),
         });
         Ok(Arc::new(SkiaPaintPlatform {

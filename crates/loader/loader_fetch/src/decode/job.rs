@@ -81,6 +81,11 @@ mod tests {
             self.0.lock().unwrap().push(task);
             Ok(())
         }
+
+        fn execute_after(&self, delay: std::time::Duration, task: executor::Task) -> io::Result<()> {
+            assert!(delay.is_zero(), "decode work must be queued immediately");
+            self.execute(task)
+        }
     }
     #[test]
     fn injected_execution_handles_inline_completion_pending_cancellation_and_failure() {
@@ -117,6 +122,10 @@ mod tests {
         impl Executor for Reject {
             fn execute(&self, _: executor::Task) -> io::Result<()> {
                 Err(io::Error::other("rejected"))
+            }
+
+            fn execute_after(&self, _: std::time::Duration, task: executor::Task) -> io::Result<()> {
+                self.execute(task)
             }
         }
         let mut failed = DecodeJob::start(&Reject, wake, "failed", || Ok(1));

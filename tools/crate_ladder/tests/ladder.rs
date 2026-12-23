@@ -35,6 +35,7 @@ const ROOTS: &[(&str, Root)] = &[
     ("weborigin", Root::Value),
     // CSS and ComputedStyle values more than one engine names (crates/base/style_values).
     ("style_values", Root::Value),
+    ("display_values", Root::Value),
     // core/dom, core/html and core/editing values (crates/base/dom_values).
     ("dom_values", Root::Value),
     // ui/gfx values (crates/base/gfx): geometry, transform facets,
@@ -476,9 +477,13 @@ const ASSEMBLY: &[&str] = &[
     "url_formatter",
     "rechrom_app",
     "devtools",
-    // Embedding platform services (system fonts, font catalog) the Page and
-    // the app inject.
+    // Shared host contracts, provider selection and native implementations.
     "platform",
+    "platform_system",
+    "platform_desktop",
+    "platform_linux",
+    "platform_macos",
+    "platform_windows",
     "document",
     // Document-side ResourceClients (LinkStyle, ImageLoader, FontFace,
     // ModuleScriptLoader): they parse CSS, admit fonts and images into the
@@ -717,6 +722,129 @@ fn graph() -> BTreeMap<String, BTreeSet<String>> {
             (manifest.name.clone(), deps)
         })
         .collect()
+}
+
+/// Only assembly selects the host. These consumers must also work with
+/// services supplied by a standalone embedder or by a different window.
+#[test]
+fn runtime_consumers_use_injected_platform_services() {
+    // The rendering pipeline, input and shared UI use host preferences even when
+    // several differently configured Pages run in one process.
+    let mut consumers = Vec::new();
+    for dir in [
+        "crates/interaction", "crates/browser/browser/src", "apps/rechrom/src",
+        "crates/style", "crates/layout", "crates/paint", "crates/layerize",
+        "crates/compositor", "crates/viz", "crates/text/font_engine", "crates/base/executor",
+        "crates/script/webapi/webapi_fetch", "crates/script/webapi/webapi_webgpu",
+    ] {
+        rust_files(&root().join(dir), &mut consumers);
+    }
+    for path in consumers {
+        let relative = path.strip_prefix(root()).unwrap();
+        if relative.components().any(|part| part.as_os_str() == "tests")
+            || relative.file_name().unwrap() == "test_thread.rs"
+            || relative.to_string_lossy().ends_with("_tests.rs")
+        {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap();
+        for line in source.lines().map(strip_rust_line_comment) {
+            if line.contains("cfg") {
+                for key in ["unix", "windows"] {
+                    assert!(!names_identifier(line, key), "{} selects a platform: {line}", relative.display());
+                }
+            }
+            for key in ["target_os", "target_vendor", "target_family"] {
+                assert!(!names_identifier(line, key), "{} selects a platform: {line}", relative.display());
+            }
+        }
+    }
+
+    for path in [
+        "apps/rechrom/src/app.rs",
+        "apps/rechrom/src/headless.rs",
+        "apps/rechrom/src/profile.rs",
+        "apps/rechrom/src/user_agent_metadata.rs",
+        "apps/rechrom/src/browser_context.rs",
+        "apps/rechrom/src/browser_host.rs",
+        "apps/rechrom/src/display.rs",
+        "apps/rechrom/src/engine.rs",
+        "apps/rechrom/src/page_runtime.rs",
+        "apps/rechrom/src/window_runtime.rs",
+        "apps/rechrom/src/worker_threads.rs",
+        "crates/browser/browser/src/lib.rs",
+        "crates/browser/browser/src/browser_context.rs",
+        "crates/browser/browser/src/page/canvas_2d.rs",
+        "crates/browser/browser/src/page/construction.rs",
+        "crates/browser/browser/src/page/local_frame.rs",
+        "crates/browser/browser/src/page/widget.rs",
+        "crates/browser/browser/src/page/compositor_input.rs",
+    ] {
+        let source = std::fs::read_to_string(root().join(path)).unwrap();
+        for line in source.lines().map(strip_rust_line_comment) {
+            for backend in ["platform_system", "platform_desktop", "platform_macos", "platform_windows", "platform_linux"] {
+                assert!(!names_identifier(line, backend), "{path} selected {backend}: {line}");
+            }
+        }
+    }
+}
+
+/// Window handles and system event types are confined to the desktop backend.
+/// The shared UI can assemble a different backend without porting its controls.
+#[test]
+fn desktop_window_dependencies_stay_at_the_platform_boundary() {
+    let graph = graph();
+    let providers = ["platform_linux", "platform_macos", "platform_windows"];
+    let mut shared = vec!["apps/rechrom".to_owned(), "crates/browser/browser".to_owned()];
+    for library in ["platform", "platform_system", "platform_desktop"].into_iter().chain(providers) {
+        let deps = &graph[library];
+        assert!(!deps.contains("browser") && !deps.contains("rechrom_app"),
+            "{library} calls back into the browser or application");
+        if library != "platform_desktop" {
+            assert!(!deps.contains("platform_desktop"), "{library} owns a desktop backend");
+            shared.push(format!("crates/platform/{library}"));
+        }
+        if library == "platform" || providers.contains(&library) {
+            assert!(!deps.contains("platform_system") && providers.iter().all(|name| !deps.contains(*name)),
+                "{library} selects a concrete system backend");
+        }
+    }
+    // Normal and build dependencies, including target-specific sections.
+    // Standalone Pages may depend on the contracts, never a concrete provider.
+    let mut pending = vec!["browser"];
+    let mut seen = BTreeSet::new();
+    while let Some(name) = pending.pop() {
+        if seen.insert(name) {
+            for dependency in &graph[name] {
+                assert!(
+                    !matches!(dependency.as_str(), "platform_system" | "platform_desktop")
+                        && !providers.contains(&dependency.as_str()),
+                    "browser reaches a concrete platform via {name} -> {dependency}",
+                );
+                pending.push(dependency.as_str());
+            }
+        }
+    }
+    for engine in ["layout", "paint", "renderer_skia"] {
+        assert!(!graph["platform"].contains(engine), "platform directly depends on {engine}");
+    }
+    for provider in providers {
+        assert!(!graph["browser"].contains(provider) && !graph["rechrom_app"].contains(provider),
+            "select {provider} through the system or desktop backend");
+    }
+    for member in shared {
+        let manifest = std::fs::read_to_string(root().join(&member).join("Cargo.toml")).unwrap();
+        for line in manifest.lines().map(str::trim) {
+            let name = line.split_once('=').map(|(name, _)| name.trim()).unwrap_or("");
+            for native in ["winit", "softbuffer", "raw-window-handle"] {
+                assert!(
+                    name != native && !line.ends_with(&format!(".{native}]"))
+                        && quoted_value(line, "package").as_deref() != Some(native),
+                    "{member} should receive window services from its embedder: {line}",
+                );
+            }
+        }
+    }
 }
 
 #[test]

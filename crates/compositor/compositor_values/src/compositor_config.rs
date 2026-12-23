@@ -11,8 +11,39 @@
 //!         visibility).
 use compositor_tree::geometry::Size;
 
+/// Browser controls and LocalSurfaceId allocation follow the embedding
+/// contract (layer_tree_host_impl.cc GenerateRenderFrameMetadata).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BrowserControlsMode {
+    #[default]
+    Top,
+    TopAndBottom,
+    OffsetTags,
+}
+
+/// Renderer widget defaults selected by the embedder. The layer tree owns
+/// the scale, memory and scheduling algorithms (layer_tree_settings.cc).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CompositorPreferences {
+    pub browser_controls: BrowserControlsMode,
+    pub short_scroll_animations: bool,
+    pub stretch_overscroll: bool,
+    pub bgra_output: bool,
+    pub xr_hit_testing: bool,
+    pub opaque_solid_color_layers_only: bool,
+    pub uniform_corner_radii_only: bool,
+    pub elastic_overscroll_on_root: bool,
+    pub high_dpi_tile_size: Option<u16>,
+    pub painted_overlay_scrollbars: bool,
+    pub fluent_scrollbars: bool,
+    pub raster_inducing_scroll: bool,
+    pub android_frame_throttling: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct CompositorConfig {
+    pub preferences: CompositorPreferences,
+    pub page_overlap_limit: Option<u32>,
     pub thread: bool,
     /// Whether the root render pass preserves alpha instead of filling the
     /// viewport with the default opaque background.
@@ -30,6 +61,8 @@ pub struct CompositorConfig {
 impl Default for CompositorConfig {
     fn default() -> Self {
         Self {
+            preferences: Default::default(),
+            page_overlap_limit: None,
             thread: false,
             transparent_background: false,
             initial_viewport_size: Size::default(),

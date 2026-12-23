@@ -854,7 +854,9 @@ impl ScrollbarController {
                             snapport.y()
                         } as i32;
                     }
-                    scroll_delta = ScrollUtils::CalculatePageStep(snapport_length) as f32;
+                    scroll_delta = ScrollUtils::CalculatePageStep(
+                        snapport_length, host.PageOverlapLimit(),
+                    ) as f32;
                 }
             }
             _ => {

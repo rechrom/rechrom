@@ -176,6 +176,10 @@ impl FontPlatformData {
     pub fn SyntheticItalic(&self) -> bool {
         self.synthetic_italic_
     }
+    pub fn MetricPolicy(&self) -> super::font_backend::FontMetricPolicy {
+        self.Backend().map(|backend| backend.MetricPolicy()).unwrap_or_default()
+    }
+
     pub fn Backend(&self) -> Option<&dyn FontBackend> {
         self.backend_.as_deref()
     }

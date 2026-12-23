@@ -1019,7 +1019,7 @@ pub fn serve(port: u16) -> io::Result<String> {
 /// Chromium dispatches DevTools input (InputHandler) on the browser UI thread,
 /// a kPresentation thread; the embedding passes its platform thread-type hook
 /// so injected input is not starved behind the page it drives.
-pub fn serve_with_thread_start(port: u16, thread_start: fn()) -> io::Result<String> {
+pub fn serve_with_thread_start(port: u16, thread_start: impl Fn() + Send + Clone + 'static) -> io::Result<String> {
     let listener = TcpListener::bind(("127.0.0.1", port))?;
     let port = listener.local_addr()?.port();
     let clients = Arc::new(AtomicUsize::new(0));
@@ -1044,6 +1044,7 @@ pub fn serve_with_thread_start(port: u16, thread_start: fn()) -> io::Result<Stri
                     continue;
                 }
                 let guard = ClientGuard(clients.clone());
+                let thread_start = thread_start.clone();
                 let _ = std::thread::Builder::new()
                     .name("devtools-request".into())
                     .spawn(move || {

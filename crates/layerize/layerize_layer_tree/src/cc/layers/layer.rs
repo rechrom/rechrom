@@ -245,7 +245,6 @@ struct RareInputs {
     main_thread_scroll_hit_test_region: Region,
     non_composited_scroll_hit_test_rects: Vec<ScrollHitTestRect>,
     wheel_event_region: Region,
-    #[cfg(target_os = "android")]
     xr_hit_test_order: Vec<ElementId>,
     canvas_child_id: ElementId,
     filter_quality: CpuFilterQuality,
@@ -259,7 +258,6 @@ impl Default for RareInputs {
             main_thread_scroll_hit_test_region: Default::default(),
             non_composited_scroll_hit_test_rects: Vec::new(),
             wheel_event_region: Default::default(),
-            #[cfg(target_os = "android")]
             xr_hit_test_order: Vec::new(),
             canvas_child_id: Default::default(),
             filter_quality: Default::default(),
@@ -2770,7 +2768,6 @@ impl Layer {
         self.SetNeedsCommit(c);
     }
     // Source: cc/layers/layer.cc:1238-1250 (BUILDFLAG(IS_ANDROID)).
-    #[cfg(target_os = "android")]
     pub fn SetXrHitTestOrder(&self, order: Vec<ElementId>, c: &LayerContext<'_>) {
         assert!(self.IsPropertyChangeAllowed(c));
         {
@@ -3351,7 +3348,6 @@ impl Layer {
         }
     }
     // Source: cc/layers/layer.h:596-604 (BUILDFLAG(IS_ANDROID)).
-    #[cfg(target_os = "android")]
     pub fn xr_hit_test_order(
         &self,
         c: &LayerContext<'_>,

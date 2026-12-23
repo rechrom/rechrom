@@ -12,7 +12,7 @@ use super::super::widget::{ImplToMainQueue, LayerTreeView, MainToImplQueue, Widg
 use super::super::*;
 use compositor::{
     frame::CompositorFrameSubmission, input::CompositorInput, mutation::CompositorMutation,
-    output::CompositorOutput, CompositorConfig, CompositorEngine,
+    output::CompositorOutput, CompositorEngine,
 };
 use compositor_values::begin_frame::{BeginFrameArgs, BeginFrameArgsType};
 use renderer_skia::RendererSkiaBackend;
@@ -47,6 +47,7 @@ pub(in crate::page) struct SynchronousPresenter {
     // The layout zoom of the active tree's artifact (InputRouter's widget
     // scale).
     input_scale: f64,
+    scroll: platform::ScrollPreferences,
     // Manual driving of the synchronous presenter: the synthetic input
     // BeginFrame may need one or more owner-sequence Polls to reach
     // ScheduledActionDraw. Keep those Polls runnable, then hold later input
@@ -62,16 +63,16 @@ impl SynchronousPresenter {
     /// LayerTreeView::Initialize) over the in-process queues, with the
     /// Page's executors and RasterEngine as its injected services.
     pub(in crate::page) fn new(
-        config: CompositorConfig,
+        scroll: platform::ScrollPreferences,
         init: Box<layerize::commit::proxy::ProxyImplInit>,
         to_impl: MainToImplQueue,
         to_main: ImplToMainQueue,
         executor: Arc<PageCompositorExecutor>,
         raster_executor: Arc<PageCompositorExecutor>,
         raster_engine: &RasterEngine,
+        font_render: raster::FontRenderSettings,
     ) -> io::Result<Self> {
         let compositor = CompositorEngine::new(
-            config,
             compositor_input::CompositorServicesFor(executor.clone(), raster_executor, raster_engine),
             init,
             to_main.clone(),
@@ -86,7 +87,7 @@ impl SynchronousPresenter {
             viz: viz::adapter::VizEngine::New(),
             renderer: renderer::Renderer::new(
                 RendererSkiaBackend::default().WithFontRenderSettings(
-                    platform::system_font_provider::PlatformFontRenderSettings(),
+                    font_render,
                 ),
             ),
             surface: viz::adapter::SurfaceId(1),
@@ -102,6 +103,7 @@ impl SynchronousPresenter {
             work_pending: false,
             main_commit_pending: false,
             input_scale: 1.0,
+            scroll,
             input_frame_issued_since_physical: false,
             input_frame_pump_pending: false,
             owner_turn_pending: false,
@@ -478,6 +480,7 @@ impl SynchronousPresenter {
             wheel,
             timestamp,
             compositor_input::InputWidgetScale(self.input_scale),
+            self.scroll,
         );
         self.WheelInput(host, client, input, has_delta)
     }

@@ -121,6 +121,7 @@ impl ImageDecodeJob {
 }
 
 pub struct DecodeEngine {
+    video_frame_decoder: Option<Arc<image_resource::VideoFrameDecoder>>,
     execution: Option<(Arc<dyn executor::Executor>, BitmapDecoderFactory)>,
     bitmap_decoder: Option<Rc<RefCell<dyn ImageDecoder>>>,
     document_image_decoder: Option<Rc<RefCell<dyn DocumentImageDecoder>>>,
@@ -146,6 +147,7 @@ impl DecodeEngine {
             web_font_decoder: web_font::WebFontDecoder::new(),
             document_images: RefCell::new(BTreeMap::new()),
             bitmap_rasterizer: None,
+            video_frame_decoder: None,
         }
     }
 
@@ -160,7 +162,12 @@ impl DecodeEngine {
             web_font_decoder: web_font::WebFontDecoder::new(),
             document_images: RefCell::new(BTreeMap::new()),
             bitmap_rasterizer: None,
+            video_frame_decoder: None,
         }
+    }
+
+    pub fn SetVideoFrameDecoder(&mut self, decoder: Option<Arc<image_resource::VideoFrameDecoder>>) {
+        self.video_frame_decoder = decoder;
     }
 
     /// Injection occurs before Page starts loading. The factory creates a
@@ -304,8 +311,9 @@ impl DecodeEngine {
             .as_ref()
             .map_or(&inline, |(executor, _)| executor.as_ref());
         let mime_type = mime_type.to_owned();
+        let decoder = self.video_frame_decoder.clone();
         let job = DecodeJob::start(executor, wake, "VideoFrameDecode", move || {
-            image_decoders::video_frame_decoder::DecodeVideoFirstFrame(&bytes, &mime_type)
+            image_decoders::video_frame_decoder::DecodeVideoFirstFrame(&bytes, &mime_type, decoder.as_deref())
         });
         VideoDecodeJob { resource_id, job }
     }
@@ -584,6 +592,45 @@ impl image_resource::ImageBitmapProvider for DecodedImageBitmapProvider {
 mod tests {
     use super::*;
     use image_resource::{CreatedDocumentImage, MutationCause};
+
+    #[test]
+    fn video_frame_decode_job_uses_only_its_injected_provider() {
+        use image_resource::{
+            VideoColorMatrix, VideoColorPrimaries, VideoColorRange, VideoColorSpace,
+            VideoFramePixels, VideoFrameResource, VideoPixelFormat, VideoTransferFunction,
+        };
+        let mut engine = DecodeEngine::new();
+        engine.SetVideoFrameDecoder(Some(Arc::new(|bytes, _| {
+            Ok(VideoFramePixels {
+                rgba8: bytes.to_vec(),
+                resource: VideoFrameResource {
+                    width: 1,
+                    height: 1,
+                    orientation: Default::default(),
+                    format: VideoPixelFormat::Nv12,
+                    color_space: VideoColorSpace {
+                        matrix: VideoColorMatrix::Bt709,
+                        primaries: VideoColorPrimaries::Bt709,
+                        transfer: VideoTransferFunction::Bt709Apple,
+                        range: VideoColorRange::Limited,
+                    },
+                    y_stride: 1,
+                    uv_stride: 2,
+                    y_plane: Arc::new(vec![16]),
+                    uv_plane: Arc::new(vec![128, 128]),
+                },
+            })
+        })));
+        let decode = |engine: &DecodeEngine, bytes: &[u8]| {
+            engine.BeginVideoFrameDecode(Default::default(), 7, bytes.into(), "video/mp4")
+                .poll().expect("inline completion")
+        };
+        let frame = decode(&engine, &[0, 0, 0, 255]).unwrap();
+        assert_eq!(frame.image.rgba8, [0, 0, 0, 255]);
+        assert_eq!(&*frame.resource.uv_plane, &[128, 128]);
+        assert_eq!(decode(&engine, &[1]).err().unwrap().kind(), io::ErrorKind::InvalidData);
+        assert_eq!(decode(&DecodeEngine::new(), &[1]).err().unwrap().kind(), io::ErrorKind::Unsupported);
+    }
 
     struct Bitmap;
     impl ImageDecoder for Bitmap {

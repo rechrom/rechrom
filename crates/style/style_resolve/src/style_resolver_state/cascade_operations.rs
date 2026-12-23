@@ -269,55 +269,36 @@ fn DefaultFontSize(document: &dom::Document) -> f32 {
 // cpp: layout_theme_font_provider_win.cc:43-56. FontCache's system font
 // settings are sent by the embedding from the NONCLIENTMETRICS system fonts
 // (FontMutation::SystemSettingsChanged) and read back through the font engine.
-#[cfg(target_os = "windows")]
-fn SystemFontFamily(
+fn SystemFontMetrics(
     system_font: CSSValueID,
-    font_cache: &font_engine::system::SystemFontSettings,
-) -> std::string::String {
-    match system_font {
-        CSSValueID::kSmallCaption => font_cache.SmallCaptionFontFamily().to_owned(),
-        CSSValueID::kMenu => font_cache.MenuFontFamily().to_owned(),
-        CSSValueID::kStatusBar => font_cache.StatusFontFamily().to_owned(),
-        _ => DefaultGUIFont(),
-    }
+    settings: &font_engine::system::SystemFontSettings,
+) -> Option<(&str, i32)> {
+    let metrics = match system_font {
+        CSSValueID::kSmallCaption => (settings.SmallCaptionFontFamily(), settings.SmallCaptionFontHeight()),
+        CSSValueID::kMenu => (settings.MenuFontFamily(), settings.MenuFontHeight()),
+        CSSValueID::kStatusBar => (settings.StatusFontFamily(), settings.StatusFontHeight()),
+        _ => return None,
+    };
+    (!metrics.0.is_empty()).then_some(metrics)
 }
 
-// cpp: layout_theme_font_provider_win.cc:59-75
-#[cfg(target_os = "windows")]
+// layout_theme_font_provider_win.cc:43-75 and layout_theme_font_provider_default.cc:34-56.
+fn SystemFontFamily(
+    system_font: CSSValueID,
+    settings: &font_engine::system::SystemFontSettings,
+) -> std::string::String {
+    SystemFontMetrics(system_font, settings)
+        .map_or_else(DefaultGUIFont, |(name, _)| name.to_owned())
+}
+
 fn SystemFontSize(
     system_font: CSSValueID,
     document: &dom::Document,
-    font_cache: &font_engine::system::SystemFontSettings,
+    settings: &font_engine::system::SystemFontSettings,
 ) -> f32 {
-    match system_font {
-        CSSValueID::kSmallCaption => font_cache.SmallCaptionFontHeight() as f32,
-        CSSValueID::kMenu => font_cache.MenuFontHeight() as f32,
-        CSSValueID::kStatusBar => font_cache.StatusFontHeight() as f32,
-        // Why 2 points smaller? Because that's what Gecko does.
-        CSSValueID::kWebkitMiniControl
-        | CSSValueID::kWebkitSmallControl
-        | CSSValueID::kWebkitControl => DefaultFontSize(document) - PointsToPixels(2.0),
-        _ => DefaultFontSize(document),
+    if let Some((_, height)) = SystemFontMetrics(system_font, settings) {
+        return height as f32;
     }
-}
-
-// cpp: layout_theme_font_provider_default.cc:34-56. The default provider does
-// not read FontCache's system font settings.
-#[cfg(not(target_os = "windows"))]
-fn SystemFontFamily(
-    _system_font: CSSValueID,
-    _font_cache: &font_engine::system::SystemFontSettings,
-) -> std::string::String {
-    DefaultGUIFont()
-}
-
-// cpp: layout_theme_font_provider_default.cc:34-56
-#[cfg(not(target_os = "windows"))]
-fn SystemFontSize(
-    system_font: CSSValueID,
-    document: &dom::Document,
-    _font_cache: &font_engine::system::SystemFontSettings,
-) -> f32 {
     match system_font {
         CSSValueID::kWebkitMiniControl
         | CSSValueID::kWebkitSmallControl
@@ -2242,7 +2223,7 @@ impl<'a> StyleResolverState<'a> {
                 if identifier.0 == CSSValueID::kWebkitFocusRingColor {
                     let used_color_scheme = state.StyleBuilder().UsedColorScheme();
                     let color = StyleColor::from_color(crate::layout_theme::FocusRingColor(
-                        used_color_scheme,
+                        used_color_scheme, self.media.theme.focus_ring,
                     ));
                     let mut builder = state.StyleBuilderMut();
                     if property.PropertyID() == CSSPropertyID::kColor {

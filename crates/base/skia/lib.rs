@@ -215,6 +215,7 @@ pub mod src {
         pub mod SkOSFile_win;
         pub mod fontations;
         pub mod SkTypeface_fontations;
+        pub mod typeface_from_data;
         #[cfg(target_vendor = "apple")]
         pub mod SkScalerContext_mac_ct;
         #[cfg(target_vendor = "apple")]

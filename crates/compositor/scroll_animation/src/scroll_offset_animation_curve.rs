@@ -32,15 +32,18 @@ pub struct ScrollCurveConfig {
 }
 impl Default for ScrollCurveConfig {
     fn default() -> Self {
-        #[cfg(target_os = "android")]
-        let (programmatic_control_points, maximum_animation_duration) =
-            ([0.42, 0.0, 0.58, 1.0], TimeDelta::Milliseconds(700));
-        #[cfg(not(target_os = "android"))]
-        let (programmatic_control_points, maximum_animation_duration) =
-            ([0.4, 0.0, 0.0, 1.0], TimeDelta::Milliseconds(1500));
         Self {
-            programmatic_control_points,
-            maximum_animation_duration,
+            programmatic_control_points: [0.4, 0.0, 0.0, 1.0],
+            maximum_animation_duration: TimeDelta::Milliseconds(1500),
+        }
+    }
+}
+
+impl ScrollCurveConfig {
+    pub fn ShortDuration() -> Self {
+        Self {
+            programmatic_control_points: [0.42, 0.0, 0.58, 1.0],
+            maximum_animation_duration: TimeDelta::Milliseconds(700),
         }
     }
 }

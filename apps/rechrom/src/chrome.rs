@@ -161,8 +161,8 @@ pub fn tab_strip<P>(tabs: &crate::tabs::Tabs<P>) -> String {
         let active = tab.id == tabs.active.id;
         let before_active = ordered.get(index + 1).is_some_and(|next| next.id == tabs.active.id);
         format!(r##"<div id="tab-{}" class="tab{}{}" title="{}"><span class="hoverbackdrop"></span><svg class="shoulder left" width="12" height="12" viewBox="0 0 12 12"><path fill="#fff" d="M0 12 A12 12 0 0 0 12 0 L12 12 Z"/></svg><svg class="shoulder right" width="12" height="12" viewBox="0 0 12 12"><path fill="#fff" d="M0 0 A12 12 0 0 0 12 12 L0 12 Z"/></svg><span id="favicon-{}" class="favicon">{}</span><span class="title"><span id="title-{}">{}</span></span><button id="close-{}" class="close" aria-label="Close tab">{}</button><span class="separator"></span></div>"##,
-            tab.id, if active { " active" } else { "" }, if before_active { " beforeactive" } else { "" }, escape(&tab.location),
-            tab.id, TabIcon::for_tab(tab).html(index), tab.id, escape(&tab.title), tab.id, include_str!("chrome_icons/close.svg"))
+            tab.id, if active { " active" } else { "" }, if before_active { " beforeactive" } else { "" }, escape(&tab.contents.status.location),
+            tab.id, TabIcon::for_tab(tab).html(index), tab.id, escape(&tab.contents.status.title), tab.id, include_str!("chrome_icons/close.svg"))
     }).collect()
 }
 
@@ -177,7 +177,7 @@ pub(crate) enum TabIcon {
 
 impl TabIcon {
     pub fn for_tab<P>(tab: &crate::tabs::Tab<P>) -> Self {
-        if tab.loading {
+        if tab.contents.status.loading {
             Self::Loading
         } else {
             tab.favicon.clone().map_or(Self::Default, Self::Site)
@@ -429,18 +429,7 @@ mod tests {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct DragRegion {
-    pub x: f64,
-    pub y: f64,
-    pub width: f64,
-    pub height: f64,
-}
-impl DragRegion {
-    pub fn contains(&self, x: f64, y: f64) -> bool {
-        x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
-    }
-}
+pub use platform::host::window::DragRegion;
 
 /// ValidationMessageOverlayDelegate's separate, transparent document. Retain
 /// Chromium's resource styling; animation integration can use this Page's own

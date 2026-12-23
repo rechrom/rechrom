@@ -1,0 +1,23 @@
+[package]
+name = "platform_windows"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+platform = { path = "../platform" }
+font_engine = { path = "../../text/font_engine" }
+foundation = { path = "../../base/foundation" }
+style_values = { path = "../../base/style_values" }
+icu = { path = "../../base/icu" }
+text_break = { path = "../../text/text_break" }
+interaction = { path = "../../interaction/interaction", optional = true }
+webaudio = { path = "../../media/webaudio", optional = true }
+media = { path = "../../media/media", optional = true }
+image_resource = { path = "../../base/image_resource", optional = true }
+
+[build-dependencies]
+cc = { version = "1", optional = true }
+
+[features]
+desktop = ["dep:cc", "dep:interaction", "dep:webaudio", "dep:media", "dep:image_resource"]

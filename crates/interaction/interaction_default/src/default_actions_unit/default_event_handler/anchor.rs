@@ -54,6 +54,7 @@ pub(super) fn HandleDefaultEvent(
     };
     let anchor = context.default_action_state.Anchor(owner, || {
         HTMLAnchorElementBase::new(Rc::new(AnchorEnvironment {
+            meta_accelerator: context.default_action_state.input_preferences.get().keyboard.meta_accelerator,
             document: context.document.clone(),
             node,
             targets: context.event_targets.clone(),
@@ -124,6 +125,7 @@ impl DefaultActions<'_, '_> {
 }
 
 pub(crate) struct AnchorEnvironment {
+    meta_accelerator: bool,
     document: super::super::InteractionDocument,
     node: u64,
     targets: Rc<interaction_event_dispatch::core::dom::events::node_event_targets::DomEventTargets>,
@@ -236,11 +238,11 @@ impl AnchorEnvironment {
     pub(crate) fn CurrentInputNavigationModifiers(&self) -> Option<NavigationEventModifiers> {
         self.host.CurrentInputNavigationModifiers()
     }
-    pub(crate) fn IsMac(&self) -> bool {
-        cfg!(target_os = "macos")
+    pub(crate) fn UsesMetaAccelerator(&self) -> bool {
+        self.meta_accelerator
     }
     pub(crate) fn NewTabModifierSetFromIsolatedWorld(&self) -> bool {
-        interaction_event_dispatch::core::events::ui_event_with_key_state::UIEventWithKeyState::NewTabModifierSetFromIsolatedWorld()
+        interaction_event_dispatch::core::events::ui_event_with_key_state::UIEventWithKeyState::NewTabModifierSetFromIsolatedWorld(self.meta_accelerator)
     }
     pub(crate) fn DownloadAttribute(&self) -> Option<String> {
         self.Attribute("download")

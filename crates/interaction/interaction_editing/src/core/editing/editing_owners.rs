@@ -52,6 +52,8 @@ fn HasAttribute(document: &InteractionDocument, id: u64, name: &str) -> bool {
 
 #[derive(Default)]
 pub struct PageEditingOwners {
+    pub keyboard_preferences: std::cell::Cell<interaction_input::host::input_preferences::KeyboardPreferences>,
+    pub page_overlap_limit: std::cell::Cell<Option<u32>>,
     // The frame's active-selection discriminator; the cached offsets are read
     // from and written to the text control element.
     selections: Rc<SelectionState>,
@@ -196,7 +198,7 @@ impl PageEditingOwners {
     pub fn WithSelectionState(selections: Rc<SelectionState>) -> Self {
         Self {
             selections,
-            ime_typing: Default::default(),
+            ..Default::default()
         }
     }
 

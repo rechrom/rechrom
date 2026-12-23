@@ -13,7 +13,7 @@ use super::font_orientation::FontOrientation;
 use super::font_platform_data::FontPlatformData;
 use super::font_vertical_position_type::FontVerticalPositionType;
 use super::glyph::Glyph;
-#[cfg(target_vendor = "apple")]
+use super::font_backend::FontMetricPolicy;
 use super::glyph_metrics_map::GlyphMetricsMap;
 use super::shaping::han_kerning::FontData as HanKerningFontData;
 use super::shaping::ng_shape_cache::NGShapeCache;
@@ -85,8 +85,7 @@ pub struct SimpleFontData {
     ideographic_advance_height_: OnceLock<Option<f32>>,
     normalized_typo_ascent_descent_: RefCell<FontHeight>,
     han_kerning_cache_: RefCell<[Option<HanKerningCacheEntry>; 2]>,
-    #[cfg(target_vendor = "apple")]
-    glyph_to_bounds_map_: RefCell<Option<GlyphMetricsMap>>,
+    glyph_to_bounds_map_: RefCell<Option<Box<GlyphMetricsMap>>>,
 }
 
 // cpp: font_engine/fonts/simple_font_data.cc:30-54
@@ -126,7 +125,6 @@ impl SimpleFontData {
             ideographic_advance_height_: OnceLock::new(),
             normalized_typo_ascent_descent_: RefCell::new(FontHeight::default()),
             han_kerning_cache_: RefCell::new([None, None]),
-            #[cfg(target_vendor = "apple")]
             glyph_to_bounds_map_: RefCell::new(None),
         };
         let ptr = MakeGarbageCollected(data);
@@ -252,8 +250,8 @@ impl SimpleFontData {
             ascent = ascent.round();
             descent = descent.round();
         }
-        #[cfg(target_vendor = "apple")]
-        {
+        let policy = platform.MetricPolicy();
+        if policy == FontMetricPolicy::CoreText {
             let family = raw.FamilyName();
             if family == "Times" || family == "Helvetica" || family == "Courier" {
                 ascent += ((ascent + descent) * 0.15 + 0.5).floor();
@@ -280,8 +278,7 @@ impl SimpleFontData {
         // cpp: simple_font_data.cc:146-161. Only Apple replaces a reported
         // x-height with the 'x' glyph's ink top (CTFontGetXHeight reports the
         // whole bounding box); other platforms use the font's value as is.
-        #[cfg(target_vendor = "apple")]
-        if backend_metrics.is_some_and(|metrics| metrics.x_height != 0.0) {
+        if policy == FontMetricPolicy::CoreText && backend_metrics.is_some_and(|metrics| metrics.x_height != 0.0) {
             let x_glyph = self.GlyphForCharacter('x' as u32);
             if x_glyph != 0 {
                 x_height = platform.Backend().map_or(x_height, |backend| {
@@ -322,24 +319,18 @@ impl SimpleFontData {
         // these (TextFieldIntrinsicInlineSize), per Chromium's platform split.
         // Chromium's metrics are in the zoomed (device) font size, so round
         // there and convert back to CSS pixels.
-        #[cfg(not(target_vendor = "apple"))]
         let backend = backend_metrics.unwrap_or_default();
-        #[cfg(windows)]
-        {
+        if policy == FontMetricPolicy::DirectWrite {
             self.max_char_width_ = backend.max_char_width.round() * to_css;
             // Older DirectWrite has no max char width: a multiple of ascent.
             if self.max_char_width_ < 1.0 {
                 self.max_char_width_ = ascent * to_css * 2.0;
             }
-        }
-        #[cfg(not(any(windows, target_vendor = "apple")))]
-        {
+        } else if policy == FontMetricPolicy::OpenType {
             self.max_char_width_ = (backend.x_max - backend.x_min).round() * to_css;
         }
-        #[cfg(not(target_vendor = "apple"))]
-        let platform_avg = (backend.avg_char_width != 0.0).then_some(backend.avg_char_width * to_css);
-        #[cfg(target_vendor = "apple")]
-        let platform_avg: Option<f32> = None;
+        let platform_avg = (policy != FontMetricPolicy::CoreText && backend.avg_char_width != 0.0)
+            .then_some(backend.avg_char_width * to_css);
         if let Some(avg) = platform_avg {
             self.avg_char_width_ = avg;
         } else {
@@ -350,8 +341,7 @@ impl SimpleFontData {
             }
         }
         // Apple: max(avg, ascent) (crbug.com/420901).
-        #[cfg(target_vendor = "apple")]
-        {
+        if policy == FontMetricPolicy::CoreText {
             self.max_char_width_ = self.avg_char_width_.max(ascent * to_css);
         }
     }
@@ -626,24 +616,17 @@ impl SimpleFontData {
 
     // cpp: font_engine/fonts/simple_font_data.h:241-259
     pub fn BoundsForGlyph(&self, glyph: Glyph) -> RectF {
-        #[cfg(not(target_vendor = "apple"))]
-        {
-            self.PlatformBoundsForGlyph(glyph)
+        if self.PlatformData().MetricPolicy() != FontMetricPolicy::CoreText {
+            return self.PlatformBoundsForGlyph(glyph);
         }
-        #[cfg(target_vendor = "apple")]
-        {
-            let mut cache = self.glyph_to_bounds_map_.borrow_mut();
-            if let Some(map) = cache.as_mut() {
-                if let Some(bounds) = map.MetricsForGlyph(glyph) {
-                    return bounds;
-                }
-            }
-            let bounds = self.PlatformBoundsForGlyph(glyph);
-            cache
-                .get_or_insert_with(GlyphMetricsMap::new)
-                .SetMetricsForGlyph(glyph, bounds);
-            bounds
+        let mut cache = self.glyph_to_bounds_map_.borrow_mut();
+        if let Some(bounds) = cache.as_mut().and_then(|map| map.MetricsForGlyph(glyph)) {
+            return bounds;
         }
+        let bounds = self.PlatformBoundsForGlyph(glyph);
+        cache.get_or_insert_with(|| Box::new(GlyphMetricsMap::new()))
+            .SetMetricsForGlyph(glyph, bounds);
+        bounds
     }
 }
 

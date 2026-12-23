@@ -154,14 +154,14 @@ impl LocalFrame {
         doc: &Rc<FrameDocument>,
     ) -> DOMBindingsHost {
         let invalidation_frame = Rc::downgrade(self);
+        let page = self.Page().expect("live Window Page");
         super::frame_dom_host::FrameWindowDOMHost(
             doc.clone(),
             agent,
             self.domain.clone(),
             self.state.Identity(),
-            self.Page()
-                .expect("live Window Page")
-                .InteractionEventClock(),
+            page.InteractionEventClock(),
+            &page.media,
             // The frame's DocumentResourceHost::InvalidateLifecycle.
             Rc::new(move |invalidation: LifecycleInvalidation| {
                 if let Some(frame) = invalidation_frame.upgrade() {
@@ -187,6 +187,7 @@ impl LocalFrame {
                 width: size.width,
                 height: size.height,
                 scale: page.FrameEnvironment().device_pixel_ratio,
+                screen_info: page.FrameEnvironment().screen_info,
                 preferred_color_scheme: Some(page.settings.preferred_color_scheme.get()),
                 forced_colors: Some(page.settings.forced_colors.get()),
                 // MediaValues::CalculatePrefersReducedMotion reads the

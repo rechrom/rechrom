@@ -15,7 +15,6 @@ pub struct PresentationFeedback {
     pub ready_timestamp: TimeTicks,
     pub latch_timestamp: TimeTicks,
     pub writes_done_timestamp: TimeTicks,
-    #[cfg(target_vendor = "apple")]
     pub ca_layer_error_code: i32,
     pub display_trace_id: Option<i64>,
 }

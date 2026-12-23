@@ -19,10 +19,16 @@ pub struct RasterDisplayColorSpaces {
 impl Default for RasterDisplayColorSpaces {
     // Source: ui/gfx/display_color_spaces.cc:17-56.
     fn default() -> Self {
-        #[cfg(any(target_os = "macos", feature = "chromeos"))]
-        let format = SinglePlaneFormat::BGRA_8888;
-        #[cfg(not(any(target_os = "macos", feature = "chromeos")))]
-        let format = SinglePlaneFormat::RGBA_8888;
+        Self::ForOutput(false)
+    }
+}
+impl RasterDisplayColorSpaces {
+    pub fn ForOutput(bgra: bool) -> Self {
+        let format = if bgra || cfg!(feature = "chromeos") {
+            SinglePlaneFormat::BGRA_8888
+        } else {
+            SinglePlaneFormat::RGBA_8888
+        };
         Self {
             color_spaces: std::array::from_fn(|_| RasterColorSpace::CreateSRGB()),
             formats: [format; 6],

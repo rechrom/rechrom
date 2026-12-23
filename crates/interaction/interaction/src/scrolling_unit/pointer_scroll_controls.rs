@@ -692,7 +692,10 @@ impl NativePointerScrollbar {
             || foundation::scrollbar_theme_settings::ScrollbarThemeSettings::FluentScrollbarsEnabled(
             )
         {
-            scrollbar_theme::MouseTheme::Aura
+            let preferences = self.frame.units.upgrade()
+                .map(|units| units.event_handling.Page().preferences.scroll)
+                .unwrap_or_default();
+            scrollbar_theme::MouseTheme::Aura(preferences)
         } else {
             scrollbar_theme::MouseTheme::Base
         }

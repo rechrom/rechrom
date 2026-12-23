@@ -266,7 +266,7 @@ pub(super) fn Apply(
                 let (family, generic) = if inherited {
                     (p.unwrap().Family().clone(), p.unwrap().GenericFamily())
                 } else {
-                    Family(id, v)?
+                    Family(id, v, media.theme.system_ui_alias)?
                 };
                 d.SetFamily(&family);
                 d.SetGenericFamily(generic);
@@ -488,6 +488,7 @@ fn Degrees(
 fn Family(
     id: CSSPropertyID,
     v: &Value,
+    system_ui_alias: Option<&str>,
 ) -> std::result::Result<(FontFamily, GenericFamilyType), LonghandApplicationError> {
     let CSSValuePayload::kValueListClass(list) = v.Payload() else {
         return Err(LonghandApplicationError::InvalidValue(id));
@@ -501,14 +502,11 @@ fn Family(
                 // cpp: style_builder_converter.cc:494-578 ConvertFontFamily. On macOS
                 // BlinkMacSystemFont is the legacy spelling of system-ui; it
                 // remains an ordinary family token on other platforms.
-                #[cfg(target_os = "macos")]
-                let family = if family.eq_ignore_ascii_case("BlinkMacSystemFont") {
+                let family = if system_ui_alias.is_some_and(|alias| family.eq_ignore_ascii_case(alias)) {
                     "system-ui"
                 } else {
                     family.as_str()
                 };
-                #[cfg(not(target_os = "macos"))]
-                let family = family.as_str();
                 (
                     foundation::AtomicString::from_str(family),
                     FontFamilyType::kFamilyName,

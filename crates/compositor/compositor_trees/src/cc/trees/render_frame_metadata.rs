@@ -5,7 +5,6 @@
 // Source: cc/trees/render_frame_metadata.h:1-159;
 //         cc/trees/render_frame_metadata.cc:1-24.
 use compositor_draw::Color4f;
-#[cfg(any(target_os = "android", target_os = "ios"))]
 use compositor_tree::geometry::SizeF;
 use compositor_tree::geometry::{PointF, Size};
 // Source dependency: components/viz/common/vertical_scroll_direction.h:13.
@@ -29,6 +28,9 @@ impl DelegatedInkBrowserMetadata {
     }
 }
 // Source: cc/trees/render_frame_metadata.h:49-155.
+// Mobile values stay at their defaults for top-only controls. A shared
+// shape lets embedders select the policy per widget on any host.
+#[derive(Clone)]
 pub struct RenderFrameMetadata {
     // Source: cc/trees/render_frame_metadata.h:63.
     pub is_scroll_offset_at_top: bool,
@@ -62,37 +64,26 @@ pub struct RenderFrameMetadata {
     pub primary_main_frame_item_sequence_number: i64,
     // Source: cc/trees/render_frame_metadata.h:14.
     pub tracked_element_rects: crate::runtime::metadata::TrackedElementRects,
-    #[cfg(any(target_os = "android", target_os = "ios"))]
     // Source: cc/trees/render_frame_metadata.h:132.
     pub bottom_controls_height: f32,
-    #[cfg(any(target_os = "android", target_os = "ios"))]
     // Source: cc/trees/render_frame_metadata.h:133.
     pub bottom_controls_shown_ratio: f32,
-    #[cfg(any(target_os = "android", target_os = "ios"))]
     // Source: cc/trees/render_frame_metadata.h:137.
     pub top_controls_min_height_offset: f32,
-    #[cfg(any(target_os = "android", target_os = "ios"))]
     // Source: cc/trees/render_frame_metadata.h:138.
     pub bottom_controls_min_height_offset: f32,
-    #[cfg(any(target_os = "android", target_os = "ios"))]
     // Source: cc/trees/render_frame_metadata.h:142.
     pub min_page_scale_factor: f32,
-    #[cfg(any(target_os = "android", target_os = "ios"))]
     // Source: cc/trees/render_frame_metadata.h:143.
     pub max_page_scale_factor: f32,
-    #[cfg(any(target_os = "android", target_os = "ios"))]
     // Source: cc/trees/render_frame_metadata.h:144.
     pub root_overflow_y_hidden: bool,
-    #[cfg(any(target_os = "android", target_os = "ios"))]
     // Source: cc/trees/render_frame_metadata.h:146.
     pub scrollable_viewport_size: SizeF,
-    #[cfg(any(target_os = "android", target_os = "ios"))]
     // Source: cc/trees/render_frame_metadata.h:147.
     pub root_layer_size: SizeF,
-    #[cfg(any(target_os = "android", target_os = "ios"))]
     // Source: cc/trees/render_frame_metadata.h:151.
     pub has_transparent_background: bool,
-    #[cfg(any(target_os = "android", target_os = "ios"))]
     // Source: cc/trees/render_frame_metadata.h:153.
     pub has_offset_tag: bool,
 }
@@ -125,79 +116,20 @@ impl Default for RenderFrameMetadata {
             new_vertical_scroll_direction: VerticalScrollDirection::kNull,
             primary_main_frame_item_sequence_number: Self::kInvalidItemSequenceNumber,
             tracked_element_rects: crate::runtime::metadata::TrackedElementRects::default(),
-            #[cfg(any(target_os = "android", target_os = "ios"))]
             bottom_controls_height: 0.0,
-            #[cfg(any(target_os = "android", target_os = "ios"))]
             bottom_controls_shown_ratio: 0.0,
-            #[cfg(any(target_os = "android", target_os = "ios"))]
             top_controls_min_height_offset: 0.0,
-            #[cfg(any(target_os = "android", target_os = "ios"))]
             bottom_controls_min_height_offset: 0.0,
-            #[cfg(any(target_os = "android", target_os = "ios"))]
             min_page_scale_factor: 0.0,
-            #[cfg(any(target_os = "android", target_os = "ios"))]
             max_page_scale_factor: 0.0,
-            #[cfg(any(target_os = "android", target_os = "ios"))]
             root_overflow_y_hidden: false,
-            #[cfg(any(target_os = "android", target_os = "ios"))]
             scrollable_viewport_size: SizeF::default(),
-            #[cfg(any(target_os = "android", target_os = "ios"))]
             root_layer_size: SizeF::default(),
-            #[cfg(any(target_os = "android", target_os = "ios"))]
             has_transparent_background: false,
-            #[cfg(any(target_os = "android", target_os = "ios"))]
             has_offset_tag: false,
         }
     }
 }
-// Source: cc/trees/render_frame_metadata.cc:13-24 (memberwise copy/move/drop).
-impl Clone for RenderFrameMetadata {
-    fn clone(&self) -> Self {
-        Self {
-            is_scroll_offset_at_top: self.is_scroll_offset_at_top.clone(),
-            root_background_color: self.root_background_color.clone(),
-            root_scroll_offset: self.root_scroll_offset.clone(),
-            selection: self.selection.clone(),
-            is_mobile_optimized: self.is_mobile_optimized.clone(),
-            delegated_ink_metadata: self.delegated_ink_metadata.clone(),
-            device_scale_factor: self.device_scale_factor.clone(),
-            viewport_size_in_pixels: self.viewport_size_in_pixels.clone(),
-            local_surface_id: self.local_surface_id.clone(),
-            page_scale_factor: self.page_scale_factor.clone(),
-            external_page_scale_factor: self.external_page_scale_factor.clone(),
-            top_controls_height: self.top_controls_height.clone(),
-            top_controls_shown_ratio: self.top_controls_shown_ratio.clone(),
-            new_vertical_scroll_direction: self.new_vertical_scroll_direction.clone(),
-            primary_main_frame_item_sequence_number: self
-                .primary_main_frame_item_sequence_number
-                .clone(),
-            tracked_element_rects: self.tracked_element_rects.clone(),
-            #[cfg(any(target_os = "android", target_os = "ios"))]
-            bottom_controls_height: self.bottom_controls_height.clone(),
-            #[cfg(any(target_os = "android", target_os = "ios"))]
-            bottom_controls_shown_ratio: self.bottom_controls_shown_ratio.clone(),
-            #[cfg(any(target_os = "android", target_os = "ios"))]
-            top_controls_min_height_offset: self.top_controls_min_height_offset.clone(),
-            #[cfg(any(target_os = "android", target_os = "ios"))]
-            bottom_controls_min_height_offset: self.bottom_controls_min_height_offset.clone(),
-            #[cfg(any(target_os = "android", target_os = "ios"))]
-            min_page_scale_factor: self.min_page_scale_factor.clone(),
-            #[cfg(any(target_os = "android", target_os = "ios"))]
-            max_page_scale_factor: self.max_page_scale_factor.clone(),
-            #[cfg(any(target_os = "android", target_os = "ios"))]
-            root_overflow_y_hidden: self.root_overflow_y_hidden.clone(),
-            #[cfg(any(target_os = "android", target_os = "ios"))]
-            scrollable_viewport_size: self.scrollable_viewport_size.clone(),
-            #[cfg(any(target_os = "android", target_os = "ios"))]
-            root_layer_size: self.root_layer_size.clone(),
-            #[cfg(any(target_os = "android", target_os = "ios"))]
-            has_transparent_background: self.has_transparent_background.clone(),
-            #[cfg(any(target_os = "android", target_os = "ios"))]
-            has_offset_tag: self.has_offset_tag.clone(),
-        }
-    }
-}
-// Source: cc/trees/render_frame_metadata.cc:26-58.
 impl PartialEq for RenderFrameMetadata {
     fn eq(&self, other: &Self) -> bool {
         let equal = true;
@@ -213,27 +145,17 @@ impl PartialEq for RenderFrameMetadata {
         let equal = equal && self.external_page_scale_factor == other.external_page_scale_factor;
         let equal = equal && self.top_controls_height == other.top_controls_height;
         let equal = equal && self.top_controls_shown_ratio == other.top_controls_shown_ratio;
-        #[cfg(any(target_os = "android", target_os = "ios"))]
         let equal = equal && self.bottom_controls_height == other.bottom_controls_height;
-        #[cfg(any(target_os = "android", target_os = "ios"))]
         let equal = equal && self.bottom_controls_shown_ratio == other.bottom_controls_shown_ratio;
-        #[cfg(any(target_os = "android", target_os = "ios"))]
         let equal =
             equal && self.top_controls_min_height_offset == other.top_controls_min_height_offset;
-        #[cfg(any(target_os = "android", target_os = "ios"))]
         let equal = equal
             && self.bottom_controls_min_height_offset == other.bottom_controls_min_height_offset;
-        #[cfg(any(target_os = "android", target_os = "ios"))]
         let equal = equal && self.min_page_scale_factor == other.min_page_scale_factor;
-        #[cfg(any(target_os = "android", target_os = "ios"))]
         let equal = equal && self.max_page_scale_factor == other.max_page_scale_factor;
-        #[cfg(any(target_os = "android", target_os = "ios"))]
         let equal = equal && self.root_overflow_y_hidden == other.root_overflow_y_hidden;
-        #[cfg(any(target_os = "android", target_os = "ios"))]
         let equal = equal && self.scrollable_viewport_size == other.scrollable_viewport_size;
-        #[cfg(any(target_os = "android", target_os = "ios"))]
         let equal = equal && self.root_layer_size == other.root_layer_size;
-        #[cfg(any(target_os = "android", target_os = "ios"))]
         let equal = equal && self.has_transparent_background == other.has_transparent_background;
         let equal = equal && self.tracked_element_rects == other.tracked_element_rects;
         let equal = equal && self.local_surface_id == other.local_surface_id;

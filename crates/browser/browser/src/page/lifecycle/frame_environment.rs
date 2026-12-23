@@ -28,14 +28,16 @@ pub(crate) fn FrameMediaFactsFor(
     forced_colors: style::media_queries::forced_colors::ForcedColors,
     pointer_device: PointerDeviceSettings,
 ) -> style::media_queries::FrameMediaFacts {
-    MediaFactsForLayoutSize(
+    let mut facts = MediaFactsForLayoutSize(
         view.layout_size.get(),
         view.layout_viewport.get(),
         environment,
         preferred_color_scheme,
         forced_colors,
         pointer_device,
-    )
+    );
+    facts.safe_area = view.safe_area.get();
+    facts
 }
 
 /// `FrameMediaFactsFor` over a layout size and viewport geometry that no
@@ -51,6 +53,8 @@ pub(crate) fn MediaFactsForLayoutSize(
     let scrollbar_theme = environment.scrollbar_theme.as_ref();
     style::media_queries::FrameMediaFacts {
         viewport_width: size.width,
+        screen_info: environment.screen_info,
+        safe_area: None,
         viewport_height: size.height,
         // LocalFrame::DevicePixelRatio multiplies the screen scale by
         // LayoutZoomFactor; the environment stores that product.
@@ -78,6 +82,7 @@ pub(crate) fn MediaFactsForLayoutSize(
         // The Page's ColorProvider (Page::UpdateColorProviders from the
         // renderer color maps) maps these onto the CSS system colors.
         native_system_colors: environment.native_system_colors,
+        theme: environment.theme,
     }
 }
 

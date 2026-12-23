@@ -127,6 +127,7 @@ use std::{cell::Cell, collections::HashMap, rc::Weak};
 /// (web_frame_widget_impl.cc), over the local root's keyboard state.
 pub(crate) struct WidgetKeyboardBinding<'scope> {
     registry: Weak<BindingRegistry<'scope>>,
+    preferences: crate::embedder::InputPreferences,
     domain: PageEventHandlerFrameDomain,
     /// Page::GetChromeClient() (the focused plugin's keyboard support).
     chrome: Rc<dyn ChromeClient>,
@@ -141,7 +142,7 @@ impl WidgetKeyboardBinding<'_> {
         if event.GetType() == Type::kChar {
             self.state.HandleCharEvent(self, event)
         } else {
-            self.state.HandleKeyEvent(self, event)
+            self.state.HandleKeyEvent(self, &self.preferences, event)
         }
     }
 }
@@ -165,7 +166,7 @@ impl<'scope> WidgetKeyboardContext for WidgetKeyboardBinding<'scope> {
         Ok(None)
     }
     fn PagePopupCopyPasteEnabled(&self) -> bool {
-        self.widget.PagePopupCopyPasteEnabled()
+        self.preferences.page_popup_copy_paste
     }
     fn FocusedCoreFrame(&self) -> Result<Option<Self::Frame>, Self::Error> {
         let Some(identity) = self.domain.FocusedCoreFrameIdentity() else {
@@ -495,6 +496,7 @@ impl<'scope> BindingRegistry<'scope> {
             dispatcher: dispatcher.clone(),
             completion: completion.clone(),
             keyboard: Rc::new(WidgetKeyboardBinding {
+                preferences: source.interaction.units.event_handling.Page().preferences,
                 registry: self.self_.clone(),
                 domain: domain.clone(),
                 chrome: source.chrome.clone(),

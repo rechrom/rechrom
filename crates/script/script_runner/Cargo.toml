@@ -11,6 +11,7 @@ edition = "2021"
 # ScriptEngine, the Window registry, InitializeWindow), with the Window's
 # interaction services over `interaction`.
 [dependencies]
+display_values = { path = "../../base/display_values" }
 foundation = { path = "../../base/foundation" }
 browser_tracing = { path = "../../base/tracing" }
 cssom = { path = "../../dom/cssom" }

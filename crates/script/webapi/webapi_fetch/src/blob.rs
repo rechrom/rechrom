@@ -144,9 +144,9 @@ impl ScriptNativeObject for Blob {
 /// BlobData::AppendText's line-ending normalization
 /// (NormalizeLineEndingsToNative, platform/text/line_ending.cc): CRLF on
 /// Windows, LF elsewhere.
-fn NormalizeLineEndingsToNative(text: &str) -> String {
+fn NormalizeLineEndingsToNative(text: &str, crlf: bool) -> String {
     let lf = text.replace("\r\n", "\n").replace('\r', "\n");
-    if cfg!(windows) {
+    if crlf {
         lf.replace('\n', "\r\n")
     } else {
         lf
@@ -175,16 +175,18 @@ pub fn PopulateBlobData(
     normalize_line_endings_to_native: bool,
 ) -> IDLResult<Vec<u8>> {
     let mut data = Vec::new();
+    let crlf = store.Preferences().native_crlf;
     for part in parts {
         match part {
             HostValue::Bytes(bytes) => data.extend_from_slice(bytes),
             HostValue::String(text) => {
-                AppendText(&mut data, text, normalize_line_endings_to_native)
+                AppendText(&mut data, text, normalize_line_endings_to_native, crlf)
             }
             HostValue::String16(units) => AppendText(
                 &mut data,
                 &String::from_utf16_lossy(units),
                 normalize_line_endings_to_native,
+                crlf,
             ),
             value => {
                 let blob = FromValue(store, value).ok_or_else(|| {
@@ -201,9 +203,9 @@ pub fn PopulateBlobData(
 }
 
 /// BlobData::AppendText: the UTF-8 bytes of `text`.
-fn AppendText(data: &mut Vec<u8>, text: &str, normalize_line_endings_to_native: bool) {
+fn AppendText(data: &mut Vec<u8>, text: &str, normalize_line_endings_to_native: bool, crlf: bool) {
     if normalize_line_endings_to_native {
-        data.extend_from_slice(NormalizeLineEndingsToNative(text).as_bytes());
+        data.extend_from_slice(NormalizeLineEndingsToNative(text, crlf).as_bytes());
     } else {
         data.extend_from_slice(text.as_bytes());
     }

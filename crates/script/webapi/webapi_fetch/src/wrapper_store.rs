@@ -83,6 +83,7 @@ pub trait NativeEventWrappers {
 
 /// The Window ExecutionContext facts the fetch area reads.
 pub trait FetchExecutionContext {
+    fn Preferences(&self) -> webapi_bindings::ExecutionContextPreferences;
     /// ExecutionContext::IsContextDestroyed.
     fn IsContextDestroyed(&self) -> bool;
     /// The Window's current Document.

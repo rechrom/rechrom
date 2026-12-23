@@ -99,47 +99,6 @@ fn ProcessLocalStorage() -> std::sync::Arc<webapi::dom_storage::LocalStorageImpl
         .clone()
 }
 
-/// The process's audio output (Blink's Platform::CreateAudioDevice: the
-/// renderer's one WebAudioDevice factory over the audio service). The
-/// embedding installs its device factory before the first Page (WASAPI on
-/// Windows); without one every AudioContext renders to the null device,
-/// which advances on a timer and discards the samples, as headless Chrome's
-/// fake audio output does.
-static AUDIO_OUTPUT: std::sync::OnceLock<std::sync::Arc<dyn webapi::webaudio::platform::AudioDeviceFactory>> =
-    std::sync::OnceLock::new();
-
-/// Install the embedding's audio output devices. Returns false if one was
-/// already in use.
-pub fn InitializeAudioOutput(devices: std::sync::Arc<dyn webapi::webaudio::platform::AudioDeviceFactory>) -> bool {
-    AUDIO_OUTPUT.set(devices).is_ok()
-}
-
-fn ProcessAudioOutput() -> std::sync::Arc<dyn webapi::webaudio::platform::AudioDeviceFactory> {
-    AUDIO_OUTPUT
-        .get_or_init(|| std::sync::Arc::new(webapi::webaudio::platform::NullAudioDeviceFactory))
-        .clone()
-}
-
-/// The process's platform video decoders (Chromium's renderer reaches the
-/// GPU process's platform decoders through its InterfaceFactory). The
-/// embedding installs its service before the first Page (Media Foundation
-/// on Windows, headless runs included); without one every video element
-/// decodes with the software decoders only.
-static VIDEO_DECODERS: std::sync::OnceLock<std::sync::Arc<dyn webapi::media::VideoDecoderService>> =
-    std::sync::OnceLock::new();
-
-/// Install the embedding's platform video decoders. Returns false if a
-/// service was already in use.
-pub fn InitializeVideoDecoders(decoders: std::sync::Arc<dyn webapi::media::VideoDecoderService>) -> bool {
-    VIDEO_DECODERS.set(decoders).is_ok()
-}
-
-fn ProcessVideoDecoders() -> std::sync::Arc<dyn webapi::media::VideoDecoderService> {
-    VIDEO_DECODERS
-        .get_or_init(|| std::sync::Arc::new(webapi::media::NullVideoDecoderService))
-        .clone()
-}
-
 /// HTMLMediaElement::Repaint / SetCcLayer and HTMLVideoElement's
 /// UpdateLayoutObject for this Document's video elements: a presented
 /// frame goes to the local root's VideoFrameSubmitter for the element (its
@@ -188,6 +147,7 @@ pub(super) fn FrameWindowDOMHost(
     domain: Weak<FrameTree>,
     frame: u64,
     event_clock: Rc<dyn interaction::events::EventClock>,
+    media: &platform::MediaServices,
     invalidate: Rc<dyn Fn(LifecycleInvalidation)>,
     event_handler_registry: Option<Rc<interaction::events::EventHandlerRegistryTargets>>,
 ) -> DOMBindingsHost {
@@ -219,11 +179,8 @@ pub(super) fn FrameWindowDOMHost(
         // From(page), dom_window_storage.cc:134-136), shared by its frames
         // and kept across their navigations.
         session_storage: domain.upgrade().map(|tree| tree.session_storage.borrow().clone()),
-        // Every Window's AudioContexts open the process's audio output.
-        audio_output: Some(ProcessAudioOutput()),
-        // Every Window's video elements decode with the process's platform
-        // decoders first.
-        video_decoders: Some(ProcessVideoDecoders()),
+        audio_output: Some(media.audio.clone()),
+        video_decoders: Some(media.video.clone()),
         present_video_frame: Some(FrameVideoPresentation(&doc)),
         project_window_view: Some(agent.WindowViewProjector()),
         read_layout_zoom: Some({

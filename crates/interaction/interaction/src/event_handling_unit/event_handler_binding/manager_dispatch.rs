@@ -675,10 +675,12 @@ impl LocalFramePage for PageLocalFramePage<'_, '_> {
     fn GetMouseSelectionSettings(
         &self,
     ) -> interaction_editing::core::editing::frame_mouse_selection::MouseSelectionSettings {
-        // Settings.json5:431,979,1260: these are the frame's current platform
-        // defaults; the embedding has no overriding Settings mutation today.
+        // Settings.json5:431,979,1260. A Page keeps its preferences across
+        // LocalFrame and Document replacements.
+        let page = self.bound.dispatcher.units.event_handling.Page();
         interaction_editing::core::editing::frame_mouse_selection::MouseSelectionSettings {
-            select_trailing_whitespace: cfg!(target_os = "windows"),
+            select_trailing_whitespace: page.preferences.select_trailing_whitespace,
+            left_click_to_handle_suggestion: page.preferences.left_click_to_handle_suggestion,
             spellcheck_enabled_by_default: true,
             middle_click_paste_allowed: true,
         }

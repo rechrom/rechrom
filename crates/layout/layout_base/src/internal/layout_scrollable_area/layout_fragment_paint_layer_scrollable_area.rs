@@ -3045,13 +3045,11 @@ impl PaintLayerScrollableArea {
         self.scrollbar_captured_
     }
     pub fn UsesCompositedOverlayScrollbars(&self) -> bool {
-        if !unsafe { &*self.GetLayoutBox() }
-            .ScrollbarThemeForLayout()
-            .uses_overlay_scrollbars
-        {
+        let box_ = unsafe { &*self.GetLayoutBox() };
+        if !box_.ScrollbarThemeForLayout().uses_overlay_scrollbars {
             return false;
         }
-        if !foundation::RuntimeEnabledFeatures::RasterInducingScrollEnabled()
+        if !box_.RasterInducingScrollEnabled()
             && !self.UsesCompositedScrolling()
         {
             return false;

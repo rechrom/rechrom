@@ -113,22 +113,22 @@ pub use layerize_commit::proxy::ProxyImplInit;
 /// ProxyImpl construction on the impl thread (proxy_main.cc:80-89 ->
 /// proxy_impl.cc:65-137): LayerTreeHostImpl, Scheduler and their services.
 pub(crate) fn CreateImpl(
-    config: CompositorConfig,
     injected: CompositorServices,
     init: Box<ProxyImplInit>,
     to_main: layerize_commit::proxy::ProxyTaskQueue<crate::engine::ImplToMainTask>,
 ) -> Result<super::engine_assembly::EngineAssembly, CompositorError> {
-    if config.thread {
+    if init.config.thread {
         return Err(CompositorError::UnsupportedExecutionConfiguration {
             reason: "CompositorConfig::thread is not a supported mode",
         });
     }
-    let options = FactoryOptions::cpu_default(&config);
     let ProxyImplInit {
+        config,
         owner,
         impl_animations,
         paint_values,
     } = *init;
+    let options = FactoryOptions::cpu_default(&config);
     let commands = EngineTaskQueue::default();
     let lifecycle_effects = HostLifecycleEffects::default();
     let lifecycle = Arc::new(HostLifecycle::new(lifecycle_effects.clone()));
@@ -421,12 +421,12 @@ impl FactoryOptions {
             },
             scheduler: SchedulerConfig {
                 features: compositor_scheduler::services::SchedulerFeatures {
-                    is_android: cfg!(target_os = "android"),
+                    is_android: config.preferences.android_frame_throttling,
                     is_desktop_android: false,
                     is_eligible_for_throttle_main_frame_to_60hz: false,
                     kThrottleMainFrameTo60HzDesktopAndroid: false,
                     kThrottleMainFrameTo60HzWebView: false,
-                    kThrottleMainFrameTo60Hz: cfg!(target_os = "android"),
+                    kThrottleMainFrameTo60Hz: config.preferences.android_frame_throttling,
                     kThrottleRepeatedNoDamageFrames: false,
                     kThrottleRepeatedNoDamageFramesThreshold1: 90,
                     kThrottleRepeatedNoDamageFramesThreshold2: 90,

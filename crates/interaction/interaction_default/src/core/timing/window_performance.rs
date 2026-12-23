@@ -22,6 +22,7 @@ use std::{
 };
 // Kept: Blink WebFrameWidget presentation-time and pseudo-wall clocks of WindowPerformance (window_performance.cc), impl in browser (event_timing).
 pub trait EventTimingEnvironment {
+    fn UseArtificialPointerEventFallback(&self) -> bool;
     fn MonotonicTimeToPseudoWallMicroseconds(&self, time: TimeTicks) -> Option<i64>;
     fn ResourceTimeToPseudoWallMicroseconds(&self, time: std::time::Instant) -> Option<i64>;
     fn HasFrame(&self) -> bool;
@@ -279,7 +280,7 @@ impl WindowPerformance {
             self.effects
                 .borrow_mut()
                 .push(WindowPerformanceEffect::ArtificialPointerupOrClick);
-            if cfg!(target_os = "macos") {
+            if self.Environment().UseArtificialPointerEventFallback() {
                 entry.UpdateFallbackTime(end, FallbackReason::MacOSArtificialEvent);
             }
         }

@@ -17,6 +17,7 @@ fn text(value: &str) -> IDLResult<DOMString> {
 /// The Window's Navigator for a Window whose user agent is `user_agent`.
 pub struct NavigatorBinding<'a> {
     pub user_agent: &'a str,
+    pub navigator_platform: &'a str,
     /// The Window's current Document, if it has one.
     pub document: Option<&'a dyn crate::doors::WindowDocument>,
     /// The frame's Settings::GetMaxTouchPoints (the host's
@@ -60,16 +61,9 @@ impl NavigatorImpl for NavigatorBinding<'_> {
             .into_owned(),
         ))
     }
-    // navigator_id.cc:61-84 NavigatorID::platform: "MacIntel" on Mac,
-    // "Win32" on Windows, uname's "<sysname> <machine>" elsewhere.
+    // navigator_id.cc:61-84. The embedding supplies this once per context.
     fn platform(&self) -> IDLResult<DOMString> {
-        if cfg!(target_os = "macos") {
-            text("MacIntel")
-        } else if cfg!(target_os = "windows") {
-            text("Win32")
-        } else {
-            text(&format!("Linux {}", std::env::consts::ARCH))
-        }
+        text(self.navigator_platform)
     }
     fn product(&self) -> IDLResult<DOMString> {
         text("Gecko")
@@ -155,35 +149,34 @@ impl MimeTypeArrayImpl for EmptyPluginArray {
     }
 }
 
-/// `screen`: the screen is the injected viewport, 24-bit colour.
+/// Screen::GetRect reads DIPs from the current widget (core/frame/screen.cc).
 pub struct ScreenBinding {
-    pub width: f64,
-    pub height: f64,
+    pub screen: display_values::ScreenInfo,
 }
 
 impl ScreenImpl for ScreenBinding {
     fn availWidth(&self) -> IDLResult<i32> {
-        Ok(self.width as i32)
+        Ok(self.screen.available_rect.width)
     }
     fn availHeight(&self) -> IDLResult<i32> {
-        Ok(self.height as i32)
+        Ok(self.screen.available_rect.height)
     }
     fn width(&self) -> IDLResult<i32> {
-        Ok(self.width as i32)
+        Ok(self.screen.rect.width)
     }
     fn height(&self) -> IDLResult<i32> {
-        Ok(self.height as i32)
+        Ok(self.screen.rect.height)
     }
     fn colorDepth(&self) -> IDLResult<u32> {
-        Ok(24)
+        Ok(match self.screen.depth { 0 => 24, depth => u32::from(depth) })
     }
     fn pixelDepth(&self) -> IDLResult<u32> {
-        Ok(24)
+        self.colorDepth()
     }
     fn availLeft(&self) -> IDLResult<i32> {
-        Ok(0)
+        Ok(self.screen.available_rect.x)
     }
     fn availTop(&self) -> IDLResult<i32> {
-        Ok(0)
+        Ok(self.screen.available_rect.y)
     }
 }

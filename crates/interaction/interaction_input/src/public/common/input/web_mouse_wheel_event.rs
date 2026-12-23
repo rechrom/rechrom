@@ -272,17 +272,9 @@ impl WebMouseWheelEvent {
 
     // Source: third_party/blink/public/common/input/web_mouse_wheel_event.h:116-119
     // Source: third_party/blink/common/input/web_mouse_wheel_event.cc:115-141
-    pub fn GetPlatformSpecificDefaultEventAction(event: &Self) -> EventAction {
-        // Source: build/config/ui.gni:27 and build/config/BUILD.gn:58-60
-        // Chromium enables USE_AURA on Windows/Linux/ChromeOS/Fuchsia. ChromeOS
-        // is covered by Rust's Linux target; Android has its own source branch.
-        #[cfg(any(
-            target_os = "windows",
-            target_os = "linux",
-            target_os = "fuchsia",
-            target_os = "android"
-        ))]
-        {
+    pub fn GetPlatformSpecificDefaultEventAction(event: &Self, handle_modifiers: bool) -> EventAction {
+        // build/config/ui.gni:27 and build/config/BUILD.gn:58-60.
+        if handle_modifiers {
             if event.delta_units != ScrollGranularity::kScrollByPrecisePixel
                 && event.GetModifiers() & WebInputEvent::kControlKey != 0
             {

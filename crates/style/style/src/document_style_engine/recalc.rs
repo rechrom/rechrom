@@ -692,7 +692,7 @@ impl DocumentStyleEngine {
                         self.translated_rule_shadow_stats.elements_probed += 1;
                         self.translated_rule_shadow_stats
                             .translated_style_resolver_attempts += 1;
-                        let resolver_environment = CascadeEnvironment::new(environment_variables);
+                        let resolver_environment = CascadeEnvironment::new(environment_variables, media);
                         let resolver_attribute_source =
                             PersistentAttributeSource::new(document, index, true);
                         let resolver_attribute_state = AttributeResolutionState::new();
@@ -1244,7 +1244,7 @@ impl DocumentStyleEngine {
                                         requests
                                     {
                                         let resolver_environment =
-                                            CascadeEnvironment::new(environment_variables);
+                                            CascadeEnvironment::new(environment_variables, media);
                                         let resolver_attribute_source =
                                             PersistentAttributeSource::new(document, index, true);
                                         let resolver_attribute_state = AttributeResolutionState::new();

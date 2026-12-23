@@ -79,8 +79,16 @@ fn fixture(html: &str) -> (Page, Turns) {
 }
 
 fn fixture_at(url: &str, html: &str) -> (Page, Turns) {
+    fixture_with_platform(url, html, &platform::PlatformServices::default())
+}
+
+fn fixture_with_platform(
+    url: &str,
+    html: &str,
+    services: &platform::PlatformServices,
+) -> (Page, Turns) {
     let registry = browser::CreateLayoutRegistry();
-    let mut space = browser::CreatePageHostEnvironment(400, 300);
+    let mut space = browser::CreatePageHostEnvironmentWithPlatform(400, 300, services);
     space.fonts = vec![FontFace {
         family: "IframeLifecycleFixture".into(),
         bytes: include_bytes!("../../../../assets/fonts/Roboto-Regular.ttf")
@@ -94,7 +102,7 @@ fn fixture_at(url: &str, html: &str) -> (Page, Turns) {
         Rc::new(RefCell::new(
             image_decoders::skia_image_decoder::SkiaImageDecoder,
         )),
-        Rc::new(RefCell::new(browser::CreateSVGImageDecoder(&registry))),
+        Rc::new(RefCell::new(browser::CreateSVGImageDecoderWithEnvironment(&registry, &space))),
         space,
         Some(browser::page::ScriptEnvironment {
             runtime: Box::new(
@@ -682,5 +690,174 @@ fn reused_window_keeps_its_fetch_loader_and_processes_late_images() {
                 throw Error('fetch and image: ' + initial.responseText + '/' + initial.imageState);
         "#,
         );
+    });
+}
+
+#[test]
+fn control_click_uses_the_owning_pages_preferences_after_child_navigation() {
+    use browser::page::PageHostInput;
+    use interaction::input_events::{
+        EventModifiers, InputEvent, MouseButton, MouseEvent, MouseEventType, Offset,
+    };
+    test_thread::run(|| {
+        let open = |control_click_context_menu| {
+            let mut services = platform::PlatformServices::default();
+            services.input.control_click_context_menu = control_click_context_menu;
+            services.input.keyboard.meta_accelerator = control_click_context_menu;
+            services.execution_context.native_crlf = control_click_context_menu;
+            services.execution_context.prefer_rgba8_canvas = control_click_context_menu;
+            services.theme.focus_ring = if control_click_context_menu { 0xff12_3456 } else { 0xff65_4321 };
+            services.user_agent.navigator = if control_click_context_menu { "Host A" } else { "Host B" }.into();
+            let (mut page, mut turns) = fixture_with_platform(
+                "https://page.test/frame.html", DYNAMIC, &services,
+            );
+            // Editing behavior is deliberately identical in both Pages.
+            page.Apply(PageHostInput::InteractionTextSettings {
+                editing_behavior: interaction::embedder::editing::EditingBehaviorType::Unix,
+                ui_locale: c"en-US".to_owned(),
+                smart_insert_delete_enabled: false,
+            }).unwrap();
+            page.Apply(PageHostInput::SystemCursorSize {
+                width_dip: 0.0,
+                height_dip: 0.0,
+            }).unwrap();
+            page.Apply(PageHostInput::Active(true)).unwrap();
+            navigate_child(&mut page, &mut turns, "/child");
+            check(&mut page, r#"
+                initial.menus = 0;
+                initial.document.body.addEventListener('contextmenu', event => {
+                    ++initial.menus;
+                    event.preventDefault();
+                });
+            "#);
+            page
+        };
+        let mut contextual = open(true);
+        let mut ordinary = open(false);
+        // Both widgets live on this thread. JS-created events in the initial
+        // Window and the replaced child must read their own widget's settings.
+        for (page, meta) in [(&mut contextual, true), (&mut ordinary, false)] {
+            check(page, &format!(r#"
+                for (const realm of [window, initial]) {{
+                    const blob = new realm.Blob(['a\nb'], {{endings:'native'}});
+                    if (blob.size !== ({meta} ? 4 : 3))
+                        throw Error('wrong native line endings ' + blob.size);
+                    if (realm.navigator.gpu && realm.navigator.gpu.getPreferredCanvasFormat() !==
+                        ({meta} ? 'rgba8unorm' : 'bgra8unorm'))
+                        throw Error('wrong preferred canvas format');
+                    const mark = realm.document.createElement('div');
+                    mark.style.outlineColor = '-webkit-focus-ring-color';
+                    realm.document.body.appendChild(mark);
+                    const color = realm.getComputedStyle(mark).outlineColor;
+                    if (color !== ({meta} ? 'rgb(18, 52, 86)' : 'rgb(101, 67, 33)'))
+                        throw Error('wrong focus ring in ' + realm.location.href + ' ' + color);
+                    mark.remove();
+                    for (const EventType of [realm.KeyboardEvent, realm.MouseEvent]) {{
+                        const ctrl = new EventType('test', {{ctrlKey: true}});
+                        const cmd = new EventType('test', {{metaKey: true}});
+                        if (cmd.getModifierState('Accel') !== {meta} ||
+                            ctrl.getModifierState('Accel') === {meta} ||
+                            !ctrl.getModifierState('Control') || !cmd.getModifierState('Meta'))
+                            throw Error('wrong accelerator on ' + realm.navigator.platform);
+                    }}
+                }}
+            "#));
+            for (kind, buttons) in [(MouseEventType::kDown, 1), (MouseEventType::kUp, 0)] {
+                page.Dispatch(&InputEvent::Mouse(MouseEvent {
+                    r#type: kind,
+                    position: Offset { x: 72.0, y: 60.0 },
+                    button: MouseButton::kPrimary,
+                    buttons,
+                    click_count: 1,
+                    modifiers: EventModifiers { control: true, ..Default::default() },
+                    ..Default::default()
+                })).unwrap();
+            }
+        }
+        check(&mut contextual, "if (navigator.platform !== 'Host A' || initial.navigator.platform !== 'Host A') throw Error(initial.navigator.platform);");
+        check(&mut ordinary, "if (navigator.platform !== 'Host B' || initial.navigator.platform !== 'Host B') throw Error(initial.navigator.platform);");
+        check(&mut contextual, "if (initial.menus !== 1 || initial.clicked) throw Error([initial.menus,initial.clicked]);");
+        check(&mut ordinary, "if (initial.menus !== 0 || !initial.clicked) throw Error([initial.menus,initial.clicked]);");
+    });
+}
+
+#[test]
+fn screen_metrics_follow_the_widget_across_navigation_and_monitor_changes() {
+    use browser::page::PageHostInput;
+    use platform::display::{ColorGamut, SafeAreaInsets, ScreenInfo, ScreenRect};
+
+    test_thread::run(|| {
+        let (mut page, mut turns) = loaded(DYNAMIC);
+        let mut info = ScreenInfo::new(ScreenRect::new(-1600, 0, 1600, 900), 2.0);
+        info.available_rect = ScreenRect::new(-1600, 24, 1600, 836);
+        info.depth = 30;
+        info.depth_per_component = 10;
+        info.gamut = ColorGamut::DisplayP3;
+        page.Apply(PageHostInput::ScreenInfo(info)).unwrap();
+        page.ResizeViewport(400.0, 300.0, 2.0).unwrap();
+        navigate_child(&mut page, &mut turns, "/child");
+        check(&mut page, r#"
+            var childScreen = initial.screen;
+            var displayQuery = initial.matchMedia('(device-width: 1600px)');
+            function verifyScreen(win, expected) {
+                const s = win.screen;
+                const result = [s.width, s.height, s.availLeft, s.availTop,
+                    s.availWidth, s.availHeight, s.colorDepth, s.pixelDepth,
+                    s.orientation.angle, s.orientation.type];
+                if (result.join() !== expected.join())
+                    throw Error('wrong screen ' + win.location.href + ' ' + result);
+                if (!win.matchMedia('(device-width: ' + expected[0] + 'px)').matches ||
+                    !win.matchMedia('(device-height: ' + expected[1] + 'px)').matches)
+                    throw Error('wrong media screen ' + win.location.href);
+            }
+            for (const win of [window, initial]) {
+                verifyScreen(win, [1600,900,-1600,24,1600,836,30,30,0,'landscape-primary']);
+                if (!win.matchMedia('(color-gamut: p3)').matches || !win.matchMedia('(color: 10)').matches)
+                    throw Error('wrong screen color');
+            }
+            if (initial.innerWidth !== 300 || initial.devicePixelRatio !== 2 || !displayQuery.matches)
+                throw Error('screen size or scale applied to iframe geometry');
+            const css = initial.document.createElement('style');
+            css.textContent = '#probe{width:13px}@media(device-width:1600px){#probe{width:27px}}';
+            initial.document.head.appendChild(css);
+            var probe = initial.document.createElement('div');
+            probe.id = 'probe';
+            initial.document.body.appendChild(probe);
+            if (probe.offsetWidth !== 27) throw Error('initial device media ' + probe.offsetWidth);
+        "#);
+
+        // A same-DPR move to a portrait display does not resize either frame.
+        let mut next = ScreenInfo::new(ScreenRect::new(0, 0, 900, 1600), 2.0);
+        next.orientation_angle = 90;
+        page.Apply(PageHostInput::ScreenInfo(next)).unwrap();
+        for _ in 0..3 { turns.Run(&mut page); }
+        check(&mut page, r#"
+            for (const win of [window, initial]) {
+                verifyScreen(win, [900,1600,0,0,900,1600,24,24,90,'portrait-secondary']);
+                if (win.matchMedia('(color-gamut: p3)').matches) throw Error('old color gamut');
+            }
+            if (childScreen !== initial.screen || displayQuery.matches || initial.innerWidth !== 300)
+                throw Error('stale screen or resized child');
+            if (probe.offsetWidth !== 13) throw Error('stale device media ' + probe.offsetWidth);
+        "#);
+        page.Apply(PageHostInput::SafeAreaInsets(SafeAreaInsets {
+            top: 27, bottom: 11, ..Default::default()
+        })).unwrap();
+        check(&mut page, r#"
+            var inset = document.createElement('div');
+            inset.style.cssText = 'padding-top:env(safe-area-inset-top,1px);padding-bottom:env(safe-area-inset-bottom,1px)';
+            document.body.appendChild(inset);
+            const value = getComputedStyle(inset);
+            if (value.paddingTop !== '27px' || value.paddingBottom !== '11px')
+                throw Error('wrong safe area ' + value.paddingTop + ' ' + value.paddingBottom);
+        "#);
+        page.Apply(PageHostInput::SafeAreaInsets(Default::default())).unwrap();
+        page.ResizeViewport(420.0, 360.0, 2.0).unwrap();
+        for _ in 0..3 { turns.Run(&mut page); }
+        check(&mut page, r#"
+            if (getComputedStyle(inset).paddingTop !== '0px' || screen.width !== 900 ||
+                initial.screen.height !== 1600 || innerWidth !== 420)
+                throw Error('viewport resize changed monitor or retained old safe area');
+        "#);
     });
 }

@@ -372,6 +372,7 @@ impl PaintLayerScrollableArea {
     pub fn ScrollByPageWithSnap(
         &mut self,
         direction: foundation::PhysicalDirection,
+        page_overlap_limit: Option<u32>,
         fractional_offsets_enabled: bool,
     ) -> NativePageScrollRequest {
         use foundation::PhysicalDirection::*;
@@ -389,6 +390,7 @@ impl PaintLayerScrollableArea {
             Point(current),
             cc_gfx::Vector2dF::new(dx, dy),
             cc_gfx::Size::new(size.width(), size.height()),
+            page_overlap_limit,
             fractional_offsets_enabled,
             SnapStopAlwaysFilter::kIgnore,
         );
@@ -396,8 +398,8 @@ impl PaintLayerScrollableArea {
             .GetSnapPositionAndSetTarget(strategy.as_ref())
             .unwrap_or_else(|| {
                 gfx::PointF::new(
-                    current.x() + dx * ScrollUtils::CalculatePageStep(size.width()) as f32,
-                    current.y() + dy * ScrollUtils::CalculatePageStep(size.height()) as f32,
+                    current.x() + dx * ScrollUtils::CalculatePageStep(size.width(), page_overlap_limit) as f32,
+                    current.y() + dy * ScrollUtils::CalculatePageStep(size.height(), page_overlap_limit) as f32,
                 )
             });
         self.ProgrammaticScrollRequest(
@@ -601,6 +603,7 @@ impl PaintLayerScrollableArea {
         kind: NativeUserSnapScrollKind,
         direction: foundation::PhysicalDirection,
         line_step: f32,
+        page_overlap_limit: Option<u32>,
         animation: NativeSnapAnimationState,
     ) -> (bool, NativeLayoutSnapPlan) {
         use foundation::PhysicalDirection::*;
@@ -631,6 +634,7 @@ impl PaintLayerScrollableArea {
                         current,
                         cc_gfx::Vector2dF::new(dx, dy),
                         cc_gfx::Size::new(size.width(), size.height()),
+                        page_overlap_limit,
                         fractional,
                         SnapStopAlwaysFilter::kIgnore,
                     ),

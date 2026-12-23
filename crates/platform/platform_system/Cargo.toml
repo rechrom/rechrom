@@ -1,0 +1,27 @@
+[package]
+name = "platform_system"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+# System defaults are available to standalone Pages without a window library.
+[dependencies]
+foundation = { path = "../../base/foundation" }
+platform = { path = "../platform" }
+font_engine = { path = "../../text/font_engine" }
+browser_tracing = { path = "../../base/tracing" }
+raster = { path = "../../graphics/raster" }
+web_font = { path = "../../text/web_font" }
+style_values = { path = "../../base/style_values" }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+platform_linux = { path = "../platform_linux" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+platform_macos = { path = "../platform_macos" }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+platform_windows = { path = "../platform_windows" }

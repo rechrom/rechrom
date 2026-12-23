@@ -10,6 +10,8 @@ use interaction_input::public::common::input::{
 };
 use std::cell::Cell;
 
+use interaction_input::host::input_preferences::InputPreferences;
+
 #[derive(Default)]
 pub struct WidgetKeyboardState {
     suppress_next_keypress_event: Cell<bool>,
@@ -44,6 +46,7 @@ impl WidgetKeyboardState {
     pub fn HandleKeyEvent<C: WidgetKeyboardContext>(
         &self,
         context: &C,
+        preferences: &InputPreferences,
         event: &WebKeyboardEvent,
     ) -> Result<WebInputEventResult, C::Error> {
         debug_assert!(matches!(
@@ -85,14 +88,14 @@ impl WidgetKeyboardState {
             }
             return Ok(result);
         }
-        let menu_type = if cfg!(target_os = "windows") {
+        let menu_type = if preferences.menu_key_on_key_up {
             Type::kKeyUp
         } else {
             Type::kRawKeyDown
         };
         let modifiers = event.GetModifiers() & WebInputEvent::kInputModifiers;
         let menu_key = modifiers == 0 && event.windows_key_code == 0x5d;
-        let shift_f10 = !cfg!(target_os = "macos")
+        let shift_f10 = preferences.shift_f10_context_menu
             && modifiers == WebInputEvent::kShiftKey
             && event.windows_key_code == 0x79;
         if (menu_key && event.GetType() == menu_type)

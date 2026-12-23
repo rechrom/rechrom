@@ -18,6 +18,9 @@ const WORKER_VM_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 pub(crate) struct WorkerThreads {
     options: loader::network::DefaultURLLoaderOptions,
+    locale: Arc<dyn platform::host::LocaleProvider>,
+    fonts: platform::font::FontServices,
+    available_parallelism: Option<std::num::NonZeroUsize>,
     /// The Page's document thread wake (`page_runtime`'s
     /// `loading_wake_callback`: a `Command::Wake` on the document queue,
     /// whose turn runs `Page::RunTask`).
@@ -27,10 +30,16 @@ pub(crate) struct WorkerThreads {
 impl WorkerThreads {
     pub(crate) fn new(
         options: loader::network::DefaultURLLoaderOptions,
+        locale: Arc<dyn platform::host::LocaleProvider>,
+        fonts: platform::font::FontServices,
+        available_parallelism: Option<std::num::NonZeroUsize>,
         document_wake: loader::network::URLWakeCallback,
     ) -> Arc<Self> {
         Arc::new(Self {
             options,
+            locale,
+            fonts,
+            available_parallelism,
             document_wake,
         })
     }
@@ -50,9 +59,11 @@ impl browser::page::WorkerThreadHost for WorkerThreads {
             javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime::with_max_stack_size(
                 WORKER_VM_STACK_BYTES,
             )
-            .with_intl_environment(javascript::quickjs_javascript_runtime::IntlEnvironment {
-                default_time_zone: crate::host_time_zone::current(),
-            }),
+            .with_intl_environment(
+                javascript::quickjs_javascript_runtime::IntlEnvironment {
+                    default_time_zone: self.locale.time_zone(),
+                },
+            ),
         )
     }
     fn CreateWorkerTransport(
@@ -66,17 +77,16 @@ impl browser::page::WorkerThreadHost for WorkerThreads {
     fn DocumentThreadWake(&self) -> Arc<dyn Fn() + Send + Sync> {
         self.document_wake.clone()
     }
-    fn UserAgent(&self) -> String {
-        self.options.user_agent.clone()
-    }
     fn HardwareConcurrency(&self) -> u32 {
-        std::thread::available_parallelism()
+        self.available_parallelism
             .map_or(1, |count| u32::try_from(count.get()).unwrap_or(u32::MAX))
     }
     /// The worker's OffscreenCanvas backend and FontCache, created on the
     /// worker thread (the renderer's raster service and a worker
     /// FontSelector over the platform fonts).
     fn CreateWorkerCanvasServices(&self) -> Option<browser::page::WorkerCanvasServices> {
-        Some(browser::page::CreateWorkerCanvasServices())
+        Some(browser::page::CreateWorkerCanvasServicesWithFonts(
+            &self.fonts,
+        ))
     }
 }

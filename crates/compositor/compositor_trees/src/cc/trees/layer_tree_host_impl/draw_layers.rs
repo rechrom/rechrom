@@ -623,15 +623,8 @@
             _context: &mut HostImplContext<'_>,
         ) {
             assert!(janky_frames <= total_frames);
-            #[cfg(target_os = "android")]
             if let Some(observer) = self.render_frame_metadata_observer_.as_mut() {
-                _context
-                    .services
-                    .RenderFrameMetadataObserverReportScrollJankStats(
-                        observer,
-                        total_frames,
-                        janky_frames,
-                    );
+                observer.ReportScrollJankStats(total_frames, janky_frames);
             }
         }
         // Source: cc/trees/layer_tree_host_impl.cc:2393-2395.

@@ -40,9 +40,9 @@ pub struct WebKeyboardEvent {
     pub is_browser_shortcut: bool,
 
     // Source: third_party/blink/public/common/input/web_keyboard_event.h:58-79
-    // BUILDFLAG(IS_ANDROID) maps to Rust's target OS condition. A true value
-    // guarantees physical keyboard input; false leaves the source ambiguous.
-    #[cfg(target_os = "android")]
+    // The widget stamps its policy at dispatch. A key's DOM event and
+    // default action must keep using that policy through script reentry.
+    pub preferences: crate::host::input_preferences::KeyboardPreferences,
     pub is_confirmed_physical_keyboard_input: bool,
 
     // Source: third_party/blink/public/common/input/web_keyboard_event.h:81-88
@@ -75,7 +75,7 @@ impl WebKeyboardEvent {
             dom_key: 0,
             is_system_key: false,
             is_browser_shortcut: false,
-            #[cfg(target_os = "android")]
+            preferences: Default::default(),
             is_confirmed_physical_keyboard_input: false,
             text: [0; Self::kTextLengthCap],
             unmodified_text: [0; Self::kTextLengthCap],

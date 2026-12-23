@@ -725,6 +725,8 @@ pub struct DocumentLayoutFacts {
     pub minimum_font_physical_size: Option<f32>,
     pub scrollbar_theme: Option<ScrollbarThemeMetrics>,
     pub control_theme: ControlThemeMetrics,
+    pub text_theme: style_values::TextTheme,
+    pub raster_inducing_scroll: bool,
     /// StyleEngine::UsesFirstLineRules: some attached element has a
     /// ::first-line style.
     pub has_first_line_styles: bool,
@@ -766,6 +768,8 @@ impl Default for DocumentLayoutFacts {
             minimum_font_physical_size: None,
             scrollbar_theme: None,
             control_theme: ControlThemeMetrics::default(),
+            text_theme: Default::default(),
+            raster_inducing_scroll: false,
             has_first_line_styles: false,
             viewport_defining_element: None,
             prepared: false,
@@ -1868,6 +1872,13 @@ impl LayoutObject {
     pub fn MinimumFontPhysicalSizeForLayout(&self) -> Option<f32> {
         self.CheckIsNotDestroyed();
         self.FrameLayoutFacts().minimum_font_physical_size
+    }
+
+    pub(crate) fn RasterInducingScrollEnabled(&self) -> bool {
+        self.FrameLayoutFacts().raster_inducing_scroll
+    }
+    pub(crate) fn TextTheme(&self) -> crate::internal::layout_theme::LayoutTheme {
+        crate::internal::layout_theme::LayoutTheme(self.FrameLayoutFacts().text_theme)
     }
 
     // cpp: layoutng/internal/layout_node_data.cc:111-114

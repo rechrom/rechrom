@@ -103,6 +103,7 @@ impl<H: ScrollbarHost + ?Sized> ScrollbarRegistrationHost for H {
 // LayerTreeHostImpl.
 // Kept: ScrollbarController's LayerTreeHostImpl* upward facet, impl in compositor_trees
 pub trait ScrollbarHost: ScrollbarLayerAccess {
+    fn PageOverlapLimit(&self) -> Option<u32>;
     fn ScrollbarsFor(&mut self, element: ElementId) -> Vec<InputLayerId>;
     fn IsScrollbarLayer(&mut self, layer: &InputLayerId) -> bool;
     fn FindLayerThatIsHitByPoint(&mut self, point: PointF) -> Option<InputLayerId>;

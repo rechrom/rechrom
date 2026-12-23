@@ -215,7 +215,8 @@ impl ScrollingUnit {
         interaction.BindNativeWheelEventHandler(
             owners.clone(),
             interaction_scrolling::core::input::mouse_wheel_event_manager::MouseWheelFeatures {
-                fade_in_scrollbar_when_mouse_wheel_may_begin: cfg!(target_os = "macos"),
+                fade_in_scrollbar_when_mouse_wheel_may_begin: interaction.units.event_handling
+                    .Page().preferences.fade_scrollbar_on_wheel_may_begin,
                 defer_fade_out_scrollbar_until_mouse_wheel_ended: true,
             },
         );

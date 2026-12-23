@@ -257,40 +257,18 @@ fn MakeSpellingGrammarWave(effective_zoom: f32) -> WaveDefinition {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SpellingGrammarPlatform {
-    Android { native_ui: bool },
-    Apple,
-    Other,
-}
-
-fn CurrentSpellingGrammarPlatform() -> SpellingGrammarPlatform {
-    #[cfg(target_os = "android")]
-    {
-        return SpellingGrammarPlatform::Android {
-            native_ui: foundation::blink_features::AndroidSpellcheckNativeUiEnabled(),
-        };
-    }
-    #[cfg(all(not(target_os = "android"), target_vendor = "apple"))]
-    {
-        return SpellingGrammarPlatform::Apple;
-    }
-    #[cfg(all(not(target_os = "android"), not(target_vendor = "apple")))]
-    {
-        SpellingGrammarPlatform::Other
-    }
-}
+use style_values::MarkerStyle;
 
 fn SpellingGrammarLineStyle(
-    platform: SpellingGrammarPlatform,
+    markers: MarkerStyle,
     effective_zoom: f32,
 ) -> (StrokeStyle, bool, Option<WaveDefinition>) {
-    match platform {
-        SpellingGrammarPlatform::Android { native_ui: true } => {
+    match markers {
+        MarkerStyle::NativeSpellcheck => {
             (StrokeStyle::kSolidStroke, true, None)
         }
-        SpellingGrammarPlatform::Apple => (StrokeStyle::kDottedStroke, true, None),
-        SpellingGrammarPlatform::Android { native_ui: false } | SpellingGrammarPlatform::Other => (
+        MarkerStyle::Dotted => (StrokeStyle::kDottedStroke, true, None),
+        MarkerStyle::Wavy => (
             StrokeStyle::kWavyStroke,
             false,
             Some(MakeSpellingGrammarWave(effective_zoom)),
@@ -298,28 +276,30 @@ fn SpellingGrammarLineStyle(
     }
 }
 
-fn SpellingGrammarThickness(platform: SpellingGrammarPlatform, effective_zoom: f32) -> f32 {
-    match platform {
-        SpellingGrammarPlatform::Android { native_ui: true } => 2.5 * effective_zoom,
-        SpellingGrammarPlatform::Apple => 2.0 * effective_zoom,
-        SpellingGrammarPlatform::Android { native_ui: false } | SpellingGrammarPlatform::Other => {
+fn SpellingGrammarThickness(markers: MarkerStyle, effective_zoom: f32) -> f32 {
+    match markers {
+        MarkerStyle::NativeSpellcheck => 2.5 * effective_zoom,
+        MarkerStyle::Dotted => 2.0 * effective_zoom,
+        MarkerStyle::Wavy => {
             effective_zoom
         }
     }
 }
 
 pub fn CurrentSpellingGrammarLineStyle(
+    theme: LayoutTheme,
     effective_zoom: f32,
 ) -> (StrokeStyle, bool, Option<WaveDefinition>) {
-    SpellingGrammarLineStyle(CurrentSpellingGrammarPlatform(), effective_zoom)
+    SpellingGrammarLineStyle(theme.0.markers, effective_zoom)
 }
 
-pub fn CurrentSpellingGrammarThickness(effective_zoom: f32) -> f32 {
-    SpellingGrammarThickness(CurrentSpellingGrammarPlatform(), effective_zoom)
+pub fn CurrentSpellingGrammarThickness(theme: LayoutTheme, effective_zoom: f32) -> f32 {
+    SpellingGrammarThickness(theme.0.markers, effective_zoom)
 }
 
 // Source: third_party/blink/renderer/core/paint/text_decoration_info.h:106-248.
 pub struct TextDecorationInfo<'a> {
+    theme: LayoutTheme,
     target_style_: &'a ComputedStyle,
     decorating_box_style_: *const ComputedStyle,
     inline_context_: Option<&'a InlinePaintContext>,
@@ -358,6 +338,7 @@ impl<'a> TextDecorationInfo<'a> {
         svg_resource_scaling_factor: f32,
         fragment_context: TextDecorationFragmentContext,
         conservative_inset_bounds: bool,
+        theme: LayoutTheme,
     ) -> Self {
         let use_decorating_box = inline_context.is_some()
             && decoration_override.is_none()
@@ -366,6 +347,7 @@ impl<'a> TextDecorationInfo<'a> {
                 target_style.StyleType(),
             );
         let mut result = Self {
+            theme,
             target_style_: target_style,
             decorating_box_style_: std::ptr::null(),
             inline_context_: inline_context,
@@ -658,7 +640,7 @@ impl<'a> TextDecorationInfo<'a> {
     // Source: third_party/blink/renderer/core/paint/text_decoration_info.cc:658-681.
     fn ComputeThickness(&self, decoration: &ResolvedDecoration<'_>) -> f32 {
         if decoration.HasSpellingOrGrammarError() {
-            return CurrentSpellingGrammarThickness(decoration.effective_zoom);
+            return CurrentSpellingGrammarThickness(self.theme, decoration.effective_zoom);
         }
         let thickness = ComputeDecorationThickness(
             &decoration.applied_text_decoration.Thickness(),
@@ -694,7 +676,7 @@ impl<'a> TextDecorationInfo<'a> {
             || line == TextDecorationLine::kGrammarError
         {
             let (style, force_antialias, wave) =
-                CurrentSpellingGrammarLineStyle(decoration.effective_zoom);
+                CurrentSpellingGrammarLineStyle(self.theme, decoration.effective_zoom);
             antialias |= force_antialias;
             custom_wave = wave;
             style
@@ -826,10 +808,10 @@ impl<'a> TextDecorationInfo<'a> {
     // Source: third_party/blink/renderer/core/paint/text_decoration_info.cc:637-656.
     pub fn LineColor(&self, decoration: &ResolvedDecoration<'_>) -> Color {
         if decoration.HasSpellingError() {
-            return LayoutTheme::GetTheme().PlatformSpellingMarkerUnderlineColor();
+            return self.theme.PlatformSpellingMarkerUnderlineColor();
         }
         if decoration.HasGrammarError() {
-            return LayoutTheme::GetTheme().PlatformGrammarMarkerUnderlineColor();
+            return self.theme.PlatformGrammarMarkerUnderlineColor();
         }
         if let Some(color) = self.highlight_override_ {
             return color;
@@ -946,6 +928,7 @@ use foundation::{Length};
             1.0,
             TextDecorationFragmentContext::default(),
             false,
+            LayoutTheme::default(),
         );
         let mut resolved = ResolvedDecoration::new(&used_font, &applied);
         resolved.resolved_thickness = 2.0;
@@ -972,17 +955,17 @@ use foundation::{Length};
     fn spelling_grammar_platform_styles_and_thickness_match_source() {
         let zoom = 2.0;
         let (style, antialias, wave) =
-            SpellingGrammarLineStyle(SpellingGrammarPlatform::Android { native_ui: true }, zoom);
+            SpellingGrammarLineStyle(MarkerStyle::NativeSpellcheck, zoom);
         assert_eq!(style, StrokeStyle::kSolidStroke);
         assert!(antialias);
         assert!(wave.is_none());
         assert_eq!(
-            SpellingGrammarThickness(SpellingGrammarPlatform::Android { native_ui: true }, zoom),
+            SpellingGrammarThickness(MarkerStyle::NativeSpellcheck, zoom),
             5.0
         );
 
         let (style, antialias, wave) =
-            SpellingGrammarLineStyle(SpellingGrammarPlatform::Android { native_ui: false }, zoom);
+            SpellingGrammarLineStyle(MarkerStyle::Wavy, zoom);
         assert_eq!(style, StrokeStyle::kWavyStroke);
         assert!(!antialias);
         let wave = wave.expect("legacy Android spelling marker is wavy");
@@ -990,28 +973,18 @@ use foundation::{Length};
         assert_eq!(wave.control_point_distance, 10.0);
         assert_eq!(wave.phase, -9.0);
         assert_eq!(
-            SpellingGrammarThickness(SpellingGrammarPlatform::Android { native_ui: false }, zoom),
+            SpellingGrammarThickness(MarkerStyle::Wavy, zoom),
             2.0
         );
 
         let (style, antialias, wave) =
-            SpellingGrammarLineStyle(SpellingGrammarPlatform::Apple, zoom);
+            SpellingGrammarLineStyle(MarkerStyle::Dotted, zoom);
         assert_eq!(style, StrokeStyle::kDottedStroke);
         assert!(antialias);
         assert!(wave.is_none());
         assert_eq!(
-            SpellingGrammarThickness(SpellingGrammarPlatform::Apple, zoom),
+            SpellingGrammarThickness(MarkerStyle::Dotted, zoom),
             4.0
-        );
-
-        let (style, antialias, wave) =
-            SpellingGrammarLineStyle(SpellingGrammarPlatform::Other, zoom);
-        assert_eq!(style, StrokeStyle::kWavyStroke);
-        assert!(!antialias);
-        assert!(wave.is_some());
-        assert_eq!(
-            SpellingGrammarThickness(SpellingGrammarPlatform::Other, zoom),
-            2.0
         );
     }
 
@@ -1070,6 +1043,7 @@ use foundation::{Length};
             1.0,
             TextDecorationFragmentContext::default(),
             false,
+            LayoutTheme::default(),
         );
         let mut resolved = ResolvedDecoration::new(&used_font, &applied);
 
@@ -1083,12 +1057,12 @@ use foundation::{Length};
         resolved.lines = TextDecorationLine::kSpellingError;
         assert_eq!(
             info.LineColor(&resolved),
-            LayoutTheme::GetTheme().PlatformSpellingMarkerUnderlineColor()
+            LayoutTheme::default().PlatformSpellingMarkerUnderlineColor()
         );
         resolved.lines = TextDecorationLine::kGrammarError;
         assert_eq!(
             info.LineColor(&resolved),
-            LayoutTheme::GetTheme().PlatformGrammarMarkerUnderlineColor()
+            LayoutTheme::default().PlatformGrammarMarkerUnderlineColor()
         );
     }
 }

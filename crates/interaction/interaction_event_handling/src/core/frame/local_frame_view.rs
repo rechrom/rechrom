@@ -239,11 +239,6 @@ impl Default for LocalFrameViewOwners {
             scrollable_areas: Default::default(),
             settings: Cell::new(GestureSettings {
                 modal_context_menu: true,
-                // WebViewImpl::ApplyWebPreferences (web_view_impl.cc:1884)
-                // sets showContextMenuOnMouseUp from
-                // WebPreferences::context_menu_on_mouse_up, which is
-                // BUILDFLAG(IS_WIN) (web_preferences.h:64).
-                show_context_menu_on_mouse_up: cfg!(target_os = "windows"),
                 ..Default::default()
             }),
         }

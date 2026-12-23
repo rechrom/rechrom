@@ -4,7 +4,7 @@
 //! Chromium performs them in InputRouter (ui::ScaleWebInputEvent) and
 //! InputHandlerProxy before cc's InputHandler sees the event.
 use super::*;
-use compositor::{input::CompositorInput, CompositorConfig, CompositorExecutor};
+use compositor::{input::CompositorInput, CompositorExecutor};
 
 /// The move-only frame an impl owner presents (CompositorEngine output).
 pub type PageCompositorFrame = compositor::frame::CompositorFrameSubmission;
@@ -137,13 +137,14 @@ pub fn InputWidgetScale(scale: f64) -> f32 {
 /// compositor boundary and the document's canonical input packet. Returns
 /// the host wheel and its impl input.
 pub fn CanonicalFlingWheelInput(
+    scroll: platform::ScrollPreferences,
     event: &interaction::input_events::web::WebMouseWheelEvent,
 ) -> (interaction::input_events::WheelEvent, CompositorInput) {
     let wheel = interaction::input_events::WheelHostSidecar(event);
     let timestamp = CompositorTimeTicks::FromMicroseconds(event.TimeStamp().ToInternalValue());
     // FlingController's canonical WebMouseWheelEvent already carries the
     // root-widget position produced by InputRouter's one-time scaling.
-    let (input, _) = WheelCompositorInput(&wheel, timestamp, 1.0);
+    let (input, _) = WheelCompositorInput(&wheel, timestamp, 1.0, scroll);
     (wheel, input)
 }
 
@@ -200,6 +201,7 @@ pub fn PresentationFeedbackDetails(
 pub fn NewCompositorServices(
     compositor: Arc<dyn executor::Executor>,
     raster: Arc<dyn executor::Executor>,
+    font_render: raster::FontRenderSettings,
 ) -> (compositor::CompositorServices, PageCompositorClockMapping) {
     let executor = Arc::new(PageCompositorExecutor::new(compositor));
     let clock = PageCompositorClockMapping {
@@ -209,32 +211,20 @@ pub fn NewCompositorServices(
         CompositorServicesFor(
             executor,
             Arc::new(PageCompositorExecutor::new(raster)),
-            &NewPageRasterEngine(),
+            &NewPageRasterEngine(font_render),
         ),
         clock,
     )
 }
 
-/// The impl half's configuration for an embedding's initial
-/// `width`x`height`@`scale` widget.
-pub fn EmbedderCompositorConfig(
-    width: u32,
-    height: u32,
-    scale: f64,
-    transparent_background: bool,
-) -> io::Result<CompositorConfig> {
-    let viewport = widget::InitialCompositorViewport(width, height, scale)?;
-    Ok(widget::CompositorConfigWith(viewport, transparent_background))
-}
-
 /// A Page's RasterEngine (one command-buffer identity per engine).
-pub(super) fn NewPageRasterEngine() -> RasterEngine {
+pub(super) fn NewPageRasterEngine(font_render: raster::FontRenderSettings) -> RasterEngine {
     static NEXT_COMMAND_BUFFER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let command_buffer = NEXT_COMMAND_BUFFER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     RasterEngine::new(
         command_buffer,
         64 * 1024 * 1024,
-        platform::system_font_provider::PlatformFontRenderSettings(),
+        font_render,
     )
 }
 
@@ -258,6 +248,7 @@ pub fn WheelCompositorInput(
     wheel: &interaction::input_events::WheelEvent,
     event_timestamp: CompositorTimeTicks,
     position_scale: f32,
+    scroll: platform::ScrollPreferences,
 ) -> (CompositorInput, bool) {
     use interaction::input_events::{ScrollGranularity, WheelPhase};
     let phase = match wheel.phase {
@@ -265,7 +256,7 @@ pub fn WheelCompositorInput(
         WheelPhase::kEnded | WheelPhase::kCancelled => ScrollPhase::End,
         WheelPhase::kNone | WheelPhase::kChanged => ScrollPhase::Update,
     };
-    let (mut delta, mut unconstrained) = wheel.GestureScrollDelta();
+    let (mut delta, mut unconstrained) = wheel.GestureScrollDelta(scroll.native_shift_wheel);
     let granularity = match wheel.delta_units {
         ScrollGranularity::kScrollByPrecisePixel => {
             compositor::input::ScrollGranularity::kScrollByPrecisePixel
@@ -447,4 +438,31 @@ pub fn GestureCompositorInput(
             phase,
         },
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use interaction::input_events::{EventModifiers, Offset, WheelEvent};
+
+    #[test]
+    fn shift_wheel_uses_the_widgets_host_convention_before_scaling() {
+        let wheel = WheelEvent {
+            modifiers: EventModifiers { shift: true, ..Default::default() },
+            delta: Offset { x: 0., y: 12. },
+            ..Default::default()
+        };
+        for (native_shift_wheel, expected) in [(false, (24., 0.)), (true, (0., 24.))] {
+            let scroll = platform::ScrollPreferences { native_shift_wheel, ..Default::default() };
+            let (input, has_delta) = WheelCompositorInput(
+                &wheel, CompositorTimeTicks::FromMicroseconds(1), 2., scroll,
+            );
+            assert!(has_delta);
+            let CompositorInput::Wheel { delta, unconstrained_delta, .. } = input else {
+                panic!("expected a wheel input");
+            };
+            assert_eq!((delta.x(), delta.y()), expected);
+            assert_eq!((unconstrained_delta.x(), unconstrained_delta.y()), expected);
+        }
+    }
 }

@@ -27,11 +27,11 @@ pub enum CompressionCodec {
 }
 
 impl CompressionCodec {
-    pub fn new(format: CompressionFormat, decompress: bool) -> Self {
+    pub fn new(format: CompressionFormat, decompress: bool, gzip_os_code: u8) -> Self {
         if decompress {
             Self::Inflate(Inflater::new(format))
         } else {
-            Self::Deflate(Deflater::new(format, DEFLATE_LEVEL))
+            Self::Deflate(Deflater::new(format, DEFLATE_LEVEL, gzip_os_code))
         }
     }
 

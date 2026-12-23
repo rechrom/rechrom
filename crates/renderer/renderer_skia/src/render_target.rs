@@ -5,15 +5,7 @@ use std::{
     ops::{Deref, DerefMut},
 };
 
-/// Host-visible N32 byte layout. Concrete Skia implementations convert this
-/// value inside the renderer package; the browser/window embedding does not
-/// depend on either Skia crate's pixel-format vocabulary.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PixelFormat {
-    Rgba8888,
-    Bgra8888,
-    Bgrx8888,
-}
+pub use renderer::{HostPixelStorage, PixelFormat};
 
 /// Convert native little-endian N32/BGRA pixels to RGBA bytes for host
 /// readback. Chromium's Skia swizzle is involutive: the same translated
@@ -75,14 +67,6 @@ mod swizzle_tests {
         assert_eq!(output, expected);
         assert!(!swizzle_bgra_to_rgba(&source, &mut output[..4]));
     }
-}
-
-/// Storage supplied by the embedding. The renderer borrows its pixels while
-/// drawing and returns the same owner after the synchronous Render call.
-pub trait HostPixelStorage: Any {
-    fn pixels(&self) -> &[u32];
-    fn pixels_mut(&mut self) -> &mut [u32];
-    fn into_any(self: Box<Self>) -> Box<dyn Any>;
 }
 
 /// A render-pass backing can temporarily exchange its owned pixels with the

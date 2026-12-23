@@ -32,6 +32,7 @@ use loader::fetch::xhr_transport::XMLHttpRequestTransport;
 pub enum WebApiMutation {
     SetURL(String),
     SetViewport { width: f64, height: f64, scale: f64 },
+    SetScreenInfo(display_values::ScreenInfo),
     SetPreferredColorScheme(style::PreferredColorScheme),
     SetPrefersReducedMotion(bool),
     SetForcedColors(style::media_queries::forced_colors::ForcedColors),
@@ -40,10 +41,11 @@ pub enum WebApiMutation {
     SetPointerDeviceSettings(style::media_queries::web_preferences::PointerDeviceSettings),
     SetBeginFrameSource(Option<Arc<dyn BeginFrameSource>>),
     SetDocumentReadyState(String),
+    SetExecutionContextPreferences(crate::ExecutionContextPreferences),
     /// The embedder's User-Agent Client Hints metadata the Window's
     /// NavigatorUA::userAgentData reads (Platform::UserAgentMetadata,
     /// navigator_ua.cc:14-38), set when the Window is created.
-    SetUserAgentMetadata(Rc<weborigin::user_agent_metadata::UserAgentMetadata>),
+    SetUserAgentMetadata(Rc<weborigin::user_agent_metadata::UserAgentMetadata>, Rc<str>),
 }
 
 /// Work made observable outside the JavaScript/Web API boundary.
@@ -322,7 +324,15 @@ impl WebApiEngine {
     /// runs on; `webapi_fetch::workers`). A Window without one throws
     /// NotSupportedError from `new Worker()`.
     pub fn BindWorkerThreadHost(&self, host: Arc<dyn crate::WorkerThreadHost>) {
-        self.dom.borrow().BindWorkerThreadHost(host);
+        // GlobalScopeCreationParams inherit the creating Window's identity.
+        // The thread factory need not know about navigator or HTTP branding.
+        let window = self.window.borrow();
+        self.dom.borrow().BindWorkerThreadHost(webapi_fetch::workers::dedicated_worker::WorkerEnvironment {
+            host,
+            user_agent: window.scope.user_agent.clone(),
+            navigator_platform: window.scope.navigator_platform.clone(),
+            gzip_os_code: self.dom.borrow().ExecutionContextPreferences().gzip_os_code,
+        });
     }
     /// The Page's document thread wake (the embedding's `URLWakeCallback`,
     /// shared by every Window of the Page): each XMLHttpRequest and fetch()
@@ -600,6 +610,11 @@ impl WebApiEngine {
                 self.viewport.borrow_mut().forced_colors = forced_colors;
                 self.MediaFeaturesChanged();
             }
+            WebApiMutation::SetScreenInfo(screen) => {
+                if self.viewport.borrow_mut().screen_info.replace(screen) != Some(screen) {
+                    self.MediaFeaturesChanged();
+                }
+            }
             WebApiMutation::SetPointerDeviceSettings(settings) => {
                 self.viewport.borrow_mut().pointer_device = settings;
                 self.MediaFeaturesChanged();
@@ -607,8 +622,11 @@ impl WebApiEngine {
             WebApiMutation::SetBeginFrameSource(source) => {
                 self.window.borrow_mut().SetBeginFrameSource(source)
             }
-            WebApiMutation::SetUserAgentMetadata(metadata) => {
-                self.window.borrow_mut().SetUserAgentMetadata(metadata)
+            WebApiMutation::SetExecutionContextPreferences(preferences) => {
+                self.dom.borrow().SetExecutionContextPreferences(preferences)
+            }
+            WebApiMutation::SetUserAgentMetadata(metadata, platform) => {
+                self.window.borrow_mut().SetUserAgentMetadata(metadata, platform)
             }
             WebApiMutation::SetDocumentReadyState(state) => {
                 self.dom.borrow_mut().SetReadyState(state)

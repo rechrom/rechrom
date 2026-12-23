@@ -545,6 +545,7 @@ impl<'d> dyn EditingEventDispatch + 'd {
                     EditorCommandError::RequiredPort("page movement environment"),
                 )?;
                 let ER::Selection(selection) = self.EditorSelectionGeometry(EQ::Page {
+                    page_overlap_limit: self.FrameSelection().PageOverlapLimit(),
                     selection,
                     directional: self.FrameSelection().SelectionIsDirectional(),
                     focused: self.KeyboardState().borrow().focused_element.map(dom::Element::Id),

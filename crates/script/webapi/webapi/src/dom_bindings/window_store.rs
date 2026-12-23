@@ -63,6 +63,7 @@ pub(super) struct WindowWrapperStore {
     window: WindowAreaState,
     fetch: WindowFetchState,
     gpu: webapi_webgpu::window_gpu::WindowGPUState,
+    preferences: std::cell::Cell<crate::ExecutionContextPreferences>,
     pub(super) observers: webapi_dom::observers::WindowObservers,
     // LocalDOMWindow::GetFrame()'s Interaction, which the areas call
     // directly (form construction, the CloseWatcher stack, focus, click,
@@ -158,6 +159,7 @@ impl WindowWrapperStore {
             window: Default::default(),
             fetch: Default::default(),
             gpu: Default::default(),
+            preferences: Default::default(),
             observers: Default::default(),
             frame_interaction: Default::default(),
             custom_elements: Default::default(),
@@ -449,6 +451,7 @@ impl webapi_fetch::wrapper_store::NativeEventWrappers for WindowWrapperStore {
     fn CreateEventTarget(&self, id: u64) -> Option<Rc<EventTarget>> { (!self.wrappers.IsContextDestroyed()).then(|| self.events.CreateEventTarget(id)) }
 }
 impl webapi_fetch::wrapper_store::FetchExecutionContext for WindowWrapperStore {
+    fn Preferences(&self) -> crate::ExecutionContextPreferences { self.preferences.get() }
     fn IsContextDestroyed(&self) -> bool { self.wrappers.IsContextDestroyed() }
     fn Document(&self) -> Option<Rc<RefCell<DOM>>> { self.events.Document().borrow().upgrade() }
     fn Clock(&self) -> Option<Rc<dyn EventClock>> { self.events.Clock() }
@@ -532,6 +535,7 @@ impl webapi_canvas::CanvasStore for WindowWrapperStore {
     }
 }
 impl webapi_webgpu::window_gpu::GPUStore for WindowWrapperStore {
+    fn PreferRgba8Canvas(&self) -> bool { self.preferences.get().prefer_rgba8_canvas }
     fn GPUState(&self) -> &webapi_webgpu::window_gpu::WindowGPUState { &self.gpu }
 }
 impl WindowAreaStore for WindowWrapperStore {
@@ -595,6 +599,15 @@ impl webapi_html::close_watcher::CloseWatcherBindings for WindowWrapperStore {
 
 // ---- Page edges: the Window's Navigation and History owners and invocations ----
 impl DOMJavaScriptBindings {
+    pub(crate) fn SetExecutionContextPreferences(&self, preferences: crate::ExecutionContextPreferences) {
+        // Each document has a native store. A reused Window also retains
+        // the store of its initial empty Document.
+        self.native_store.preferences.set(preferences);
+        self.window_store.preferences.set(preferences);
+    }
+    pub(crate) fn ExecutionContextPreferences(&self) -> crate::ExecutionContextPreferences {
+        self.window_store.preferences.get()
+    }
     /// ClearForReuse changes only this Window's current Document. Its native
     /// namespace, tracing graph, object IDs and EventTarget owners stay live.
     pub fn RebindForWindowReuse(&self) {

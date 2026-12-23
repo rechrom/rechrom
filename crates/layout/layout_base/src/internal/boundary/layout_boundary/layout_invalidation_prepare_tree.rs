@@ -364,6 +364,8 @@ fn install_document_layout_facts(
             minimum_font_physical_size: input.minimum_font_physical_size,
             scrollbar_theme: input.scrollbar_theme,
             control_theme: input.control_theme,
+            text_theme: input.theme.text,
+            raster_inducing_scroll: input.raster_inducing_scroll,
             has_first_line_styles,
             viewport_defining_element,
             prepared: true,

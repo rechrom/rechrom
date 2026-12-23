@@ -125,6 +125,7 @@ impl CompressionStream {
         i: &dyn ScriptInvocation,
         format: &str,
         decompress: bool,
+        gzip_os_code: u8,
         abort: Rc<AbortController>,
     ) -> Result<Rc<Self>, Value> {
         let format = LookupCompressionFormat(format).map_err(|message| i.TypeError(&Units(&message)))?;
@@ -134,7 +135,7 @@ impl CompressionStream {
             })
         } else {
             Rc::new(DeflateTransformer {
-                deflater: RefCell::new(Deflater::new(format, 6)),
+                deflater: RefCell::new(Deflater::new(format, 6, gzip_os_code)),
             })
         };
         let transform = crate::streams::CreateTransformStreamWithTransformer(i, transformer, abort)?;

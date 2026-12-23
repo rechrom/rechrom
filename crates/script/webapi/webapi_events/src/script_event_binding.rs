@@ -766,7 +766,7 @@ impl<H: EventBindingHost + ?Sized> idl::MouseEventImpl for ScriptEventBinding<'_
     // ui_event_with_key_state.cc getModifierState
     fn getModifierState(&mut self, key: DOMString) -> IDLResult<bool> {
         let key = key.ToText();
-        self.KeyState(|keys| keys.getModifierState(&key))
+        self.KeyState(|keys| keys.getModifierState(&key, self.host.UsesMetaAccelerator()))
     }
     // mouse_event.cc:218-247
     #[allow(clippy::too_many_arguments)]
@@ -943,6 +943,6 @@ impl<H: EventBindingHost + ?Sized> idl::KeyboardEventImpl for ScriptEventBinding
     }
     fn getModifierState(&mut self, key: DOMString) -> IDLResult<bool> {
         let key = key.ToText();
-        self.KeyState(|keys| keys.getModifierState(&key))
+        self.KeyState(|keys| keys.getModifierState(&key, self.host.UsesMetaAccelerator()))
     }
 }

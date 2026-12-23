@@ -56,8 +56,7 @@ fn ApplyDrawnStretchAmount<T: PropertyTreeTransform>(
     let is_root = node.scrolls_inner_viewport || node.scrolls_outer_viewport;
     if node.transform_id != kInvalidPropertyNodeId {
         let transform = tree.MutableNode(node.transform_id);
-        #[cfg(target_os = "android")]
-        {
+        if context.state.stretch_overscroll {
             let has_stretch = !amount.IsZero();
             transform.has_potential_animation = has_stretch;
         }

@@ -1,6 +1,6 @@
 //! Public host boundary smoke tests. This target is independent of historical
 //! browser unit-test fixtures that are absent from source-only checkouts.
-use platform::system_font_provider::BrowserSystemFontProvider;
+use platform_system::system_font_provider::BrowserSystemFontProvider;
 use font_engine::{
     embedder::SharedFontBytes,
     mutation::FontContextVersion,
@@ -155,7 +155,7 @@ fn page_settles_system_font_requests_before_publishing_glyphs() {
             }
         }
         let registry = browser::CreateLayoutRegistry();
-        let constraints = browser::CreatePageHostEnvironment(320, 120);
+        let constraints = browser::CreatePageHostEnvironmentWithPlatform(320, 120, &platform_system::services());
         let emergency = constraints.fonts[0].bytes.clone();
         assert_eq!(
             constraints.fonts.len(),
@@ -214,7 +214,7 @@ fn page_settles_system_font_requests_before_publishing_glyphs() {
             Rc::new(RefCell::new(
                 image_decoders::skia_image_decoder::SkiaImageDecoder,
             )),
-            Rc::new(RefCell::new(browser::CreateSVGImageDecoder(&registry))),
+            Rc::new(RefCell::new(browser::CreateSVGImageDecoderWithEnvironment(&registry, &constraints))),
             constraints,
             None,
             Some(Rc::new(RefCell::new(Client {

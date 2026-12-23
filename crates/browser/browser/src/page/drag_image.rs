@@ -368,10 +368,12 @@ impl local_frame::LocalFrame {
             (image.width, image.height)
         };
         // Pinned DragImageForLargeImages is stable: clamp before allocating.
+        let page = self.Page().ok_or_else(|| io::Error::other("drag image of a detached frame"))?;
         let scale = source::ClampedImageScale(
             natural,
             size,
-            self.Page().map_or(1.0, |page| page.FrameEnvironment().device_pixel_ratio) as f32,
+            page.FrameEnvironment().device_pixel_ratio as f32,
+            page.settings.input.drag.max_image_size_dip,
         );
         let nearest = matches!(
             facts.image_rendering,

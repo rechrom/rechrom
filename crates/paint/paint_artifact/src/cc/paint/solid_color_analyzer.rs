@@ -125,16 +125,14 @@ fn ActsLikeClear(mode: BlendMode, src_alpha: f32) -> bool {
 fn IsSolidColorBlendMode(mode: BlendMode) -> bool {
     mode == BlendMode::kSrc || mode == BlendMode::kSrcOver
 }
-fn IsSolidColorPaint(flags: &impl AnalysisFlags) -> bool {
+fn IsSolidColorPaint(flags: &impl AnalysisFlags, opaque_only: bool) -> bool {
     let solid = IsSolidColorBlendMode(flags.getBlendMode())
         && !flags.HasShader()
         && !flags.getLooper()
         && !flags.getColorFilter()
         && !flags.getImageFilter()
         && flags.isFill();
-    #[cfg(target_os = "macos")]
-    let solid = solid && flags.getColor4f()[3] == 1.;
-    solid
+    solid && (!opaque_only || flags.getColor4f()[3] == 1.)
 }
 // Source: cc/paint/solid_color_analyzer.cc:86-122.
 fn IsFullQuad(canvas: &impl AnalysisCanvas, drawn_shape: &impl AnalysisShape) -> bool {
@@ -197,6 +195,7 @@ fn CalculateSolidColor(src: Color, blend: BlendMode, dst: &mut Color, is_solid: 
 }
 // Source: cc/paint/solid_color_analyzer.cc:146-181.
 fn CheckIfSolidColor(
+    opaque_only: bool,
     canvas: &impl AnalysisCanvas,
     color: Color,
     blend: BlendMode,
@@ -216,9 +215,7 @@ fn CheckIfSolidColor(
         *is_transparent = false
     }
     let candidate = covers && IsSolidColorBlendMode(blend);
-    #[cfg(target_os = "macos")]
-    let candidate = candidate && color[3] == 1.;
-    if candidate {
+    if candidate && (!opaque_only || color[3] == 1.) {
         CalculateSolidColor(color, blend, out, is_solid)
     } else {
         *is_solid = false
@@ -226,6 +223,7 @@ fn CheckIfSolidColor(
 }
 // Source: cc/paint/solid_color_analyzer.cc:183-210.
 fn CheckIfSolidShape(
+    opaque_only: bool,
     canvas: &impl AnalysisCanvas,
     shape: &impl AnalysisShape,
     flags: &impl AnalysisFlags,
@@ -243,7 +241,7 @@ fn CheckIfSolidShape(
     } else if !flags.isFullyTransparent() || blend != BlendMode::kSrc {
         *is_transparent = false
     }
-    if covers && IsSolidColorPaint(flags) {
+    if covers && IsSolidColorPaint(flags, opaque_only) {
         CalculateSolidColor(flags.getColor4f(), blend, color, is_solid)
     } else {
         *is_solid = false
@@ -262,6 +260,7 @@ impl SolidColorAnalyzer {
         rect: gfx::Rect,
         max_ops_to_analyze: i32,
         offsets: Option<&[usize]>,
+        opaque_only: bool,
         backend: &A,
     ) -> Option<Color> {
         if buffer.Used() == 0 || offsets.is_some_and(|o| o.is_empty()) {
@@ -337,6 +336,7 @@ impl SolidColorAnalyzer {
                     }
                     let _trace = backend.TraceCheckIfSolidShape();
                     CheckIfSolidShape(
+                        opaque_only,
                         &canvas,
                         &backend.RRect(op),
                         &backend.Flags(op),
@@ -360,6 +360,7 @@ impl SolidColorAnalyzer {
                     }
                     let _trace = backend.TraceCheckIfSolidShape();
                     CheckIfSolidShape(
+                        opaque_only,
                         &canvas,
                         &backend.Rect(op),
                         &backend.Flags(op),
@@ -375,6 +376,7 @@ impl SolidColorAnalyzer {
                     }
                     let (c, b) = backend.DrawColor(op);
                     CheckIfSolidColor(
+                        opaque_only,
                         &canvas,
                         c,
                         b,

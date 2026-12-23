@@ -142,6 +142,11 @@ pub struct NativeUserScrollAreaDisposal {
     pub scroll_element_id: foundation::CompositorElementId,
 }
 impl LayoutEngine {
+    pub(super) fn PageOverlapLimit(&self) -> Option<u32> {
+        self.frame_environment_.as_ref().and_then(|env| env.page_overlap_limit)
+    }
+
+
     pub fn TakeDisposedUserScrollAreas(&mut self) -> Vec<NativeUserScrollAreaDisposal> {
         let mut disposed = Vec::new();
         self.user_scroll_disposal_queues_.retain(|_, queue| {
@@ -270,11 +275,9 @@ impl NativeUserScrollSource<'_> {
                 let size = area
                     .VisibleScrollSnapportRect(IncludeScrollbarsInRect::kExcludeScrollbars)
                     .PixelSnappedSize();
-                scroll_snap::scroll_utils::ScrollUtils::CalculatePageStep(if horizontal {
-                    size.width()
-                } else {
-                    size.height()
-                }) as f32
+                let length = if horizontal { size.width() } else { size.height() };
+                let limit = self._engine.PageOverlapLimit();
+                scroll_snap::scroll_utils::ScrollUtils::CalculatePageStep(length, limit) as f32
             }
             NativeUserScrollGranularity::Document => area.ScrollSize(orientation) as f32,
         }
@@ -457,7 +460,7 @@ impl NativeUserScrollSource<'_> {
         animation: crate::engine::scroll::scroll_source::NativeSnapAnimationState,
     ) -> (bool, crate::engine::scroll::scroll_source::NativeLayoutSnapPlan) {
         unsafe { &mut *self.native.AreaPointer() }
-            .PlanSnapForUserScroll(kind, direction, line_step, animation)
+            .PlanSnapForUserScroll(kind, direction, line_step, self._engine.PageOverlapLimit(), animation)
     }
 }
 

@@ -847,7 +847,6 @@ fn raster_typeface(
 /// raster.  Retain Blink's macOS scaler configuration here so replay does not
 /// silently change subpixel positioning, linear metrics, or the default
 /// smoothing selected by `-webkit-font-smoothing: auto`.
-#[cfg(target_vendor = "apple")]
 fn ConfigureAppleFont(font: &mut SkFont, smoothing: FontSmoothing) {
     let (antialias, smooth) = match smoothing {
         FontSmoothing::kNone => (false, false),
@@ -883,6 +882,7 @@ fn ConfigureAppleFont(font: &mut SkFont, smoothing: FontSmoothing) {
 /// keep their own render style.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FontRenderSettings {
+    pub metric_policy: font_engine::embedder::FontMetricPolicy,
     /// Renderer preference `should_antialias_text`.
     pub antialiased_text_enabled: bool,
     /// Renderer preference `subpixel_rendering != SUBPIXEL_RENDERING_NONE`.
@@ -901,6 +901,7 @@ impl Default for FontRenderSettings {
     /// ui/gfx/font_render_params.h:73-78 defaults.
     fn default() -> Self {
         Self {
+            metric_policy: Default::default(),
             antialiased_text_enabled: false,
             lcd_text_enabled: false,
             lcd_bgr_order: false,
@@ -914,7 +915,6 @@ impl Default for FontRenderSettings {
 /// `FontPlatformData::CreateSkFont` with the `QuerySystemForRenderStyle`
 /// style. Windows ignores `-webkit-font-smoothing`: edging follows the system
 /// antialiasing and ClearType settings carried in FontCache.
-#[cfg(windows)]
 fn ConfigureWindowsFont(font: &mut SkFont, settings: FontRenderSettings) {
     let use_anti_alias = settings.antialiased_text_enabled;
     let use_subpixel_rendering = use_anti_alias && settings.lcd_text_enabled;
@@ -932,6 +932,25 @@ fn ConfigureWindowsFont(font: &mut SkFont, settings: FontRenderSettings) {
     }
     // !avoid_embedded_bitmaps_ for every face this host selects.
     font.setEmbeddedBitmaps(true);
+}
+
+impl FontRenderSettings {
+    // The strike used to measure a glyph must agree with the one that draws it.
+    fn ConfigureFont(self, font: &mut SkFont, smoothing: Option<FontSmoothing>) {
+        use font_engine::embedder::FontMetricPolicy;
+        match self.metric_policy {
+            FontMetricPolicy::CoreText => ConfigureAppleFont(font, smoothing.unwrap_or(FontSmoothing::kAuto)),
+            FontMetricPolicy::DirectWrite => ConfigureWindowsFont(font, self),
+            FontMetricPolicy::OpenType => {
+                font.setSubpixel(smoothing.is_none() || smoothing == Some(FontSmoothing::kSubpixelAntialiased));
+                font.setEdging(match smoothing.unwrap_or(FontSmoothing::kAuto) {
+                    FontSmoothing::kNone => Edging::kAlias,
+                    FontSmoothing::kSubpixelAntialiased => Edging::kSubpixelAntiAlias,
+                    FontSmoothing::kAuto | FontSmoothing::kAntialiased => Edging::kAntiAlias,
+                });
+            }
+        }
+    }
 }
 
 /// Source: third_party/blink/renderer/platform/fonts/simple_font_data.cc and
@@ -1066,12 +1085,7 @@ impl SkiaFontBackend {
         let mut font = SkFont::with_size(Some(self.Typeface(size)), size);
         font.setEmbolden(synthetic_bold);
         font.setSkewX(if synthetic_italic { -0.25 } else { 0.0 });
-        #[cfg(target_vendor = "apple")]
-        ConfigureAppleFont(&mut font, FontSmoothing::kAuto);
-        // The Windows strike is the DirectWrite typeface's SkScalerContext_DW,
-        // which selects its own NATURAL / GDI_CLASSIC measuring mode.
-        #[cfg(windows)]
-        ConfigureWindowsFont(&mut font, self.render_settings);
+        self.render_settings.ConfigureFont(&mut font, None);
         font
     }
 }
@@ -1117,6 +1131,10 @@ impl font_engine::embedder::FontBackendFactory for SkiaFontBackendFactory {
 
 #[cfg(any(target_vendor = "apple", windows))]
 impl font_engine::embedder::FontBackend for SkiaFontBackend {
+    fn MetricPolicy(&self) -> font_engine::embedder::FontMetricPolicy {
+        self.render_settings.metric_policy
+    }
+
     fn Metrics(
         &self,
         size: f32,
@@ -1363,21 +1381,9 @@ fn create_raster_typeface(
         coordinates: coordinates.as_ptr(),
         coordinateCount: coordinates.len() as i32,
     });
-    if !WindowsPrefersFontations(face.bytes, face.face_index) {
-        // DirectWrite's collection index is the face index alone; a named
-        // instance arrives as explicit variation coordinates.
-        arguments.setCollectionIndex((face.face_index & 0xffff) as i32);
-        if let Some(typeface) =
-            skia::src::ports::SkTypeface_win_dw::DWriteFontTypeface::MakeFromData(
-                data.clone(),
-                &arguments,
-            )
-        {
-            return Ok(typeface);
-        }
-    }
-    arguments.setCollectionIndex(face.face_index as i32);
-    skia::src::ports::SkTypeface_fontations::SkTypeface_Make_Fontations(data, &arguments)
+    skia::src::ports::typeface_from_data::make(
+        data, arguments, face.face_index, WindowsPrefersFontations(face.bytes, face.face_index),
+    )
         .ok_or_else(|| io::Error::other("translated Fontations typeface creation failed"))
 }
 
@@ -6260,15 +6266,7 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
             let mut font = SkFont::with_size(Some(typeface), run.font_size as f32);
             font.setEmbolden(run.synthetic_bold);
             font.setSkewX(if run.synthetic_italic { -0.25 } else { 0.0 });
-            #[cfg(target_vendor = "apple")]
-            ConfigureAppleFont(&mut font, FontSmoothing::kAuto);
-            #[cfg(windows)]
-            ConfigureWindowsFont(&mut font, self.font_render_settings);
-            #[cfg(not(any(target_vendor = "apple", windows)))]
-            {
-                font.setSubpixel(true);
-                font.setEdging(Edging::kAntiAlias);
-            }
+            self.font_render_settings.ConfigureFont(&mut font, None);
             let glyphs = run
                 .glyphs
                 .iter()
@@ -6615,23 +6613,7 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
                     font.setEdging(Edging::kAntiAlias);
                     font.setSubpixel(true);
                 } else {
-                    #[cfg(target_vendor = "apple")]
-                    ConfigureAppleFont(&mut font, item.font_smoothing);
-                    #[cfg(windows)]
-                    ConfigureWindowsFont(&mut font, self.font_render_settings);
-                    #[cfg(not(any(target_vendor = "apple", windows)))]
-                    {
-                        font.setSubpixel(
-                            item.font_smoothing == FontSmoothing::kSubpixelAntialiased,
-                        );
-                        font.setEdging(match item.font_smoothing {
-                            FontSmoothing::kNone => Edging::kAlias,
-                            FontSmoothing::kSubpixelAntialiased => Edging::kSubpixelAntiAlias,
-                            FontSmoothing::kAuto | FontSmoothing::kAntialiased => {
-                                Edging::kAntiAlias
-                            }
-                        });
-                    }
+                    self.font_render_settings.ConfigureFont(&mut font, Some(item.font_smoothing));
                 }
                 let glyphs = item
                     .glyphs

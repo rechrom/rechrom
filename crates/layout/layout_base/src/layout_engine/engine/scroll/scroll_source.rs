@@ -1096,6 +1096,7 @@ impl NativeScrollSource<'_> {
         &mut self,
         command: NativePageScrollCommand,
     ) -> Option<NativePageScrollRequest> {
+        let page_overlap_limit = self._engine.PageOverlapLimit();
         // Exact source box; ordinary inline elements never page an ancestor.
         let content = self.BoxForScrolling()?;
         let area = unsafe { content.GetScrollableArea().as_mut()? };
@@ -1114,6 +1115,7 @@ impl NativeScrollSource<'_> {
         };
         Some(area.ScrollByPageWithSnap(
             direction,
+            page_overlap_limit,
             foundation::RuntimeEnabledFeatures::FractionalScrollOffsetsEnabled(),
         ))
     }

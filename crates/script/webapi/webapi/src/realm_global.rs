@@ -410,7 +410,9 @@ impl WindowJavaScriptBindings {
     pub fn SetUserAgentMetadata(
         &mut self,
         metadata: Rc<weborigin::user_agent_metadata::UserAgentMetadata>,
+        platform: Rc<str>,
     ) {
+        self.scope.navigator_platform = platform;
         self.scope.user_agent_metadata = metadata;
     }
     pub fn BootstrapSource() -> String {

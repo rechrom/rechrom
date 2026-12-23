@@ -1,0 +1,24 @@
+[package]
+name = "platform"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+display_values = { path = "../../base/display_values" }
+webapi_bindings = { path = "../../script/webapi/webapi_bindings" }
+executor = { path = "../../base/executor" }
+compositor_values = { path = "../../compositor/compositor_values" }
+image_resource = { path = "../../base/image_resource" }
+compositor_tree = { path = "../../compositor/compositor_tree" }
+font_engine = { path = "../../text/font_engine" }
+interaction = { path = "../../interaction/interaction" }
+fileapi = { path = "../../script/webapi/fileapi" }
+javascript = { path = "../../script/javascript" }
+paint_input_types = { path = "../../layout/paint_input_types" }
+foundation = { path = "../../base/foundation" }
+renderer = { path = "../../renderer/renderer" }
+raster = { path = "../../graphics/raster" }
+style_values = { path = "../../base/style_values" }
+media = { path = "../../media/media" }
+webaudio = { path = "../../media/webaudio" }

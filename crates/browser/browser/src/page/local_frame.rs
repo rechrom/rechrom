@@ -108,6 +108,7 @@ pub(super) struct LocalFrameView {
     pub layout_size: Cell<layout::values::Size>,
     /// The view's viewport geometry Layout reads with its layout size.
     pub layout_viewport: Cell<Option<layout::values::ViewportGeometry>>,
+    pub safe_area: Cell<Option<platform::display::SafeAreaInsets>>,
     /// The resident layout result's identity: advanced only when
     /// LocalFrameView::UpdateLayout ran (the LayoutView needed layout), not
     /// when a layout-clean result's PrePaint inputs are published.
@@ -151,6 +152,7 @@ impl LocalFrameView {
             size: Cell::new(gfx::Size::default()),
             layout_size: Cell::new(Default::default()),
             layout_viewport: Cell::new(None),
+            safe_area: Cell::new(None),
             revision: Cell::new(1),
             painted_revision: Cell::new(0),
             should_throttle: Cell::new(false),
@@ -927,7 +929,7 @@ impl LocalFrame {
             .expect("initial font catalog mutation");
         font_engine
             .Apply(font_engine::mutation::FontMutation::SystemSettingsChanged(
-                platform::system_font_provider::PlatformSystemFontSettings().clone(),
+                page.font_settings.clone(),
             ))
             .expect("system font settings mutation");
         font_engine

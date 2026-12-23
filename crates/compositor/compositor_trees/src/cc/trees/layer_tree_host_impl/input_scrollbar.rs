@@ -190,6 +190,9 @@
         }
     }
     impl ScrollbarHost for HostImplInputScrollbarHost<'_, '_> {
+        fn PageOverlapLimit(&self) -> Option<u32> {
+            self.host.GetSettings().page_overlap_limit
+        }
         fn ScrollbarsFor(&mut self, element: ElementId) -> Vec<InputLayerId> {
             let tree = self.host.active_tree_.as_ref().unwrap();
             tree.ScrollbarsFor(element)

@@ -10,13 +10,19 @@ use std::io;
 #[cfg(any(test, feature = "synchronous_presenter"))]
 use std::path::Path;
 
+pub mod begin_frame_source;
+pub mod browser_context;
+pub use browser_context::BrowserContext;
 pub mod dom_mutation;
 mod form_submission;
 mod image_bitmap_service;
 #[cfg(test)]
 mod incremental_style_tests;
 mod markup_sanitization;
+pub mod mouse_wheel_phase_handler;
 pub mod page;
+pub mod web_contents;
+pub use web_contents::WebContents;
 #[cfg(test)]
 mod page_parser_invalidation_tests;
 #[cfg(test)]
@@ -172,19 +178,10 @@ pub fn CreateSVGImageDecoderWithEnvironment(
 /// keeps its own FontEngine, selection and layout state.
 pub type BrowserFontBackendFactory = Option<std::sync::Arc<dyn font_engine::embedder::FontBackendFactory>>;
 
+/// Standalone frames use the built-in font backend. Native hosts pass
+/// their backend through PlatformServices::fonts instead.
 pub fn CreateBrowserFontBackendFactory() -> BrowserFontBackendFactory {
-    #[cfg(any(target_vendor = "apple", windows))]
-    {
-        Some(std::sync::Arc::new(
-            raster::SkiaFontBackendFactory::new(
-                platform::system_font_provider::PlatformFontRenderSettings(),
-            ),
-        ))
-    }
-    #[cfg(not(any(target_vendor = "apple", windows)))]
-    {
-        None
-    }
+    None
 }
 
 /// WebThemeEngine::GetSize(kPartScrollbarUpArrow) for the renderer's web
@@ -205,8 +202,9 @@ pub fn CreateBrowserFontBackendFactory() -> BrowserFontBackendFactory {
 ///   kScrollbarThickness x kScrollbarButtonSideLength = 15x18
 ///   (native_theme_fluent.cc:75-77, native_theme_fluent.h:35-39).
 pub fn UpdateWebNativeThemeScrollbarPartSizes(environment: &mut FrameEnvironment) {
-    #[cfg(target_os = "macos")]
-    let up_arrow = {
+    let up_arrow = if environment.scrollbar_theme.as_ref()
+        .is_some_and(|theme| theme.uses_macos_painted_scrollbars)
+    {
         let overlay = environment
             .scrollbar_theme
             .as_ref()
@@ -222,11 +220,8 @@ pub fn UpdateWebNativeThemeScrollbarPartSizes(environment: &mut FrameEnvironment
                 height: 14,
             }
         }
-    };
-    #[cfg(not(target_os = "macos"))]
-    let up_arrow = IntSize {
-        width: 15,
-        height: 18,
+    } else {
+        IntSize { width: 15, height: 18 }
     };
     environment.control_theme.scrollbar_up_arrow = Some(up_arrow);
 }
@@ -239,6 +234,12 @@ pub fn UpdateWebNativeThemeScrollbarPartSizes(environment: &mut FrameEnvironment
 /// the platform face catalog each Document's FontCache starts from.
 #[derive(Clone)]
 pub struct PageHostEnvironment {
+    pub font_services: platform::font::FontServices,
+    pub input: platform::InputPreferences,
+    pub compositor: platform::CompositorPreferences,
+    pub navigator_platform: String,
+    pub execution_context: platform::ExecutionContextPreferences,
+    pub media: platform::MediaServices,
     pub environment: FrameEnvironment,
     /// LocalFrameView::SetLayoutSize: the initial containing block size.
     pub layout_size: Size,
@@ -254,29 +255,34 @@ pub struct PageHostEnvironment {
     pub pointer_device: style::media_queries::web_preferences::PointerDeviceSettings,
 }
 
+/// Portable single-pointer defaults for standalone frame fixtures.
+pub fn LoadPointerDeviceSettings() -> style::media_queries::web_preferences::PointerDeviceSettings {
+    pointer_settings(Default::default())
+}
+
 /// SlowWebPreferenceCache::Update's pointer fields
 /// (content/browser/web_contents/slow_web_preference_cache.cc:179-186): the
 /// host's available pointer and hover types (ui::
 /// GetAvailablePointerAndHoverTypes), the primary types chosen from them
 /// (ui::GetPrimaryPointerType / GetPrimaryHoverType) and ui::MaxTouchPoints,
 /// each asked of the platform's ui/base/pointer implementation.
-pub fn LoadPointerDeviceSettings() -> style::media_queries::web_preferences::PointerDeviceSettings {
-    use platform::pointer_device as ui;
+fn pointer_settings(devices: platform::pointer_device::PointerDevices)
+    -> style::media_queries::web_preferences::PointerDeviceSettings
+{
     use style::media_queries::web_preferences::{HoverType, PointerDeviceSettings, PointerType};
-    let (available_pointer_types, available_hover_types) = ui::GetAvailablePointerAndHoverTypes();
     PointerDeviceSettings {
-        primary_pointer_type: PointerType::FromUiPointerType(ui::GetPrimaryPointerType()),
-        available_pointer_types,
-        primary_hover_type: HoverType::FromUiHoverType(ui::GetPrimaryHoverType()),
-        available_hover_types,
-        max_touch_points: ui::MaxTouchPoints(),
+        primary_pointer_type: PointerType::FromUiPointerType(devices.primary_pointer),
+        available_pointer_types: devices.pointer_types,
+        primary_hover_type: HoverType::FromUiHoverType(devices.primary_hover),
+        available_hover_types: devices.hover_types,
+        max_touch_points: devices.max_touch_points,
     }
 }
 
-/// Host viewport, system fonts and theme inputs shared by Page and
-/// isolated-document layout.
+/// Create a standalone environment using bundled fonts and portable defaults.
+/// Hosts supply their services via CreatePageHostEnvironmentWithPlatform.
 pub fn CreatePageHostEnvironment(width: u32, height: u32) -> PageHostEnvironment {
-    CreatePageHostEnvironmentWithFontBackendFactory(width, height, CreateBrowserFontBackendFactory())
+    CreatePageHostEnvironmentWithPlatform(width, height, &platform::PlatformServices::default())
 }
 
 pub fn CreatePageHostEnvironmentWithFontBackendFactory(
@@ -284,15 +290,39 @@ pub fn CreatePageHostEnvironmentWithFontBackendFactory(
     height: u32,
     font_backend_factory: BrowserFontBackendFactory,
 ) -> PageHostEnvironment {
+    let mut services = platform::PlatformServices::default();
+    services.fonts.backend = font_backend_factory;
+    CreatePageHostEnvironmentWithPlatform(width, height, &services)
+}
+
+pub fn CreatePageHostEnvironmentWithPlatform(
+    width: u32,
+    height: u32,
+    services: &platform::PlatformServices,
+) -> PageHostEnvironment {
     PageHostEnvironment {
-        environment: CreateFrameEnvironmentWithFontBackendFactory(font_backend_factory),
+        font_services: services.fonts.clone(),
+        input: services.input,
+        compositor: services.compositor,
+        navigator_platform: services.user_agent.navigator.clone(),
+        execution_context: services.execution_context,
+        media: services.media.clone(),
+        environment: FrameEnvironment {
+            // Standalone Pages have one virtual display until the embedder
+            // supplies its own. Child frames never create another screen.
+            screen_info: Some(platform::display::ScreenInfo::new(
+                platform::display::ScreenRect::new(0, 0, width as i32, height as i32),
+                1.0,
+            )),
+            ..frame_environment(services.fonts.backend.clone(), (services.system_colors)(), services.theme)
+        },
         layout_size: Size {
             width: f64::from(width),
             height: f64::from(height),
         },
         viewport: Some(CreateViewportGeometry(width, height)),
         fonts: CreatePlatformFontCatalog(),
-        pointer_device: LoadPointerDeviceSettings(),
+        pointer_device: pointer_settings((services.pointer_devices)()),
     }
 }
 
@@ -319,6 +349,14 @@ pub fn CreateFrameEnvironment() -> FrameEnvironment {
 pub fn CreateFrameEnvironmentWithFontBackendFactory(
     font_backend_factory: BrowserFontBackendFactory,
 ) -> FrameEnvironment {
+    frame_environment(font_backend_factory, None, Default::default())
+}
+
+fn frame_environment(
+    font_backend_factory: BrowserFontBackendFactory,
+    colors: Option<style_values::NativeSystemColors>,
+    theme: platform::RendererTheme,
+) -> FrameEnvironment {
     let started = browser_tracing::profile_input()
         .then(std::time::Instant::now);
     let mut environment = FrameEnvironment::default();
@@ -334,7 +372,7 @@ pub fn CreateFrameEnvironmentWithFontBackendFactory(
         has_buttons: false,
         uses_overlay_scrollbars: true,
         is_solid_color: false,
-        uses_macos_painted_scrollbars: true,
+        uses_macos_painted_scrollbars: false,
         ..ScrollbarThemeMetrics::default()
     });
     environment.control_theme = ControlThemeMetrics {
@@ -352,7 +390,8 @@ pub fn CreateFrameEnvironmentWithFontBackendFactory(
     // The browser's ColorProvider (AddCssSystemColorMixer,
     // ui/color/css_system_color_mixer.cc:111-123) maps the platform's native
     // colors onto the CSS system colors the renderer's color maps carry.
-    environment.native_system_colors = platform::native_system_colors::GetCurrentSysColors();
+    environment.native_system_colors = colors;
+    environment.theme = theme;
     environment.font_queries = Some(font_engine::system::FontQueryCollector::default());
     if let Some(started) = started {
         eprintln!(
@@ -390,6 +429,16 @@ pub fn CreatePlatformFontCatalog() -> FontFaceCatalog {
 /// navigation. A hierarchical in-memory document URL preserves the source
 /// URL semantics required by same-document SVG/CSS fragment references.
 pub fn RenderHtml(source: &str, width: u32, height: u32) -> Vec<u8> {
+    RenderHtmlWithPlatform(source, width, height, &platform::PlatformServices::default())
+}
+
+#[cfg(any(test, feature = "synchronous_presenter"))]
+pub fn RenderHtmlWithPlatform(
+    source: &str,
+    width: u32,
+    height: u32,
+    platform: &platform::PlatformServices,
+) -> Vec<u8> {
     let options = loader::network::DefaultURLLoaderOptions::default();
     let mut loader = loader::network::DefaultURLLoader::new(options.clone())
         .expect("HTML render URL loader creation failed");
@@ -404,8 +453,7 @@ pub fn RenderHtml(source: &str, width: u32, height: u32) -> Vec<u8> {
         .expect("HTML render source registration failed");
     let mut page = page::OpenUrlWithDefaultLoader(
         url,
-        width,
-        height,
+        CreatePageHostEnvironmentWithPlatform(width, height, platform),
         std::rc::Rc::new(RefCell::new(page::NullPageClient::default())),
         options,
         loader,

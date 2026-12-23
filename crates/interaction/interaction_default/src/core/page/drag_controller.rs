@@ -21,19 +21,20 @@ use std::{
 };
 
 // Source: drag_controller.cc:1023-1031.
-fn MaxDragImageSize(device_scale: f32) -> (f32, f32) {
-    #[cfg(target_os = "macos")]
-    let max = 400.;
-    #[cfg(not(target_os = "macos"))]
-    let max = 200.;
-    let max = (max * device_scale).floor();
+fn MaxDragImageSize(device_scale: f32, max_size_dip: u32) -> (f32, f32) {
+    let max = (max_size_dip as f32 * device_scale).floor();
     (max, max)
 }
 
 // Source: drag_controller.cc:1077-1079. The clamping algorithm belongs to
 // DragImage; this controller supplies the platform-specific maximum size.
-pub fn ClampedImageScale(image: (u32, u32), element: (i32, i32), device_scale: f32) -> (f32, f32) {
-    super::drag_image::ClampedImageScaleForSize(image, element, MaxDragImageSize(device_scale))
+pub fn ClampedImageScale(
+    image: (u32, u32),
+    element: (i32, i32),
+    device_scale: f32,
+    max_size_dip: u32,
+) -> (f32, f32) {
+    super::drag_image::ClampedImageScaleForSize(image, element, MaxDragImageSize(device_scale, max_size_dip))
 }
 
 // Source: drag_controller.cc:1085-1102.
@@ -58,6 +59,7 @@ pub fn DragRectForImage(
 
 #[derive(Default)]
 pub struct DragController {
+    preferences: interaction_input::host::input_preferences::DragPreferences,
     drag_state: RefCell<Option<Rc<DragState>>>,
     did_initiate_drag: Cell<bool>,
     drag_pointer_id: Cell<Option<i32>>,
@@ -74,6 +76,10 @@ pub struct DragController {
     execution_context: Cell<Option<usize>>,
 }
 impl DragController {
+    pub fn new(preferences: interaction_input::host::input_preferences::DragPreferences) -> Self {
+        Self { preferences, ..Self::default() }
+    }
+
     /// ExecutionContextLifecycleObserver::SetExecutionContext: the drag
     /// transaction of the frame `context` now runs over this controller.
     pub fn SetExecutionContext(&self, context: usize) {
@@ -306,7 +312,7 @@ impl DragController {
             Self::WriteURL(context, &transfer, &source, &hit);
         }
         match state.drag_type.get() {
-            DragSourceAction::Selection => Self::WriteSelection(context, &transfer),
+            DragSourceAction::Selection => self.WriteSelection(context, &transfer),
             DragSourceAction::Image => {
                 if image_url.is_none()
                     || (context.GenerateOverlayBeforeDragStart()
@@ -529,7 +535,7 @@ impl DragController {
     // drag_controller.cc:1326-1336: DataTransfer::WriteSelection(
     // src->Selection()) (data_transfer.cc): the selected text for the
     // clipboard, and its HTML unless the selection is in a text control.
-    fn WriteSelection(context: &dyn DragSourceContext, transfer: &DataTransfer) {
+    fn WriteSelection(&self, context: &dyn DragSourceContext, transfer: &DataTransfer) {
         use interaction_editing::core::editing::editing_position_context::{
             CompositionTextQuery as Q, CompositionTextResult as V,
         };
@@ -563,7 +569,11 @@ impl DragController {
                 }
             }
         };
-        transfer.WriteSelectionUTF16(html.as_deref().map(|html| (html, base.as_str())), &text);
+        transfer.WriteSelectionUTF16(
+            html.as_deref().map(|html| (html, base.as_str())),
+            &text,
+            self.preferences.selection_crlf,
+        );
     }
     // Source: drag_controller.cc:1033-1050 (CanDragImage). The filename
     // extension Blink DCHECKs is required here as the early detection of a

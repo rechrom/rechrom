@@ -23,3 +23,22 @@ pub mod typed_array;
 pub mod url_record;
 pub mod web_crypto;
 pub mod wrapper_store;
+
+/// Native conventions exposed by Window and worker APIs. These are
+/// independent of the User-Agent and the compositor's output buffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExecutionContextPreferences {
+    pub native_crlf: bool,
+    pub gzip_os_code: u8,
+    pub prefer_rgba8_canvas: bool,
+}
+
+impl Default for ExecutionContextPreferences {
+    fn default() -> Self {
+        Self {
+            native_crlf: false,
+            gzip_os_code: 3,
+            prefer_rgba8_canvas: false,
+        }
+    }
+}

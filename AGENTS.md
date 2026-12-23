@@ -65,7 +65,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 
 | Folder | Packages |
 |---|---|
-| `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values` and `dom_values`, `browser_tracing`, `executor`, `skia`, `icu`, `image_resource`, `navigation_history`, `record_log` (the checksummed append log under the profile's IndexedDB and cookie files), `liburlpattern` (third_party/liburlpattern, under URLPattern) |
+| `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values`, `display_values` and `dom_values`, `browser_tracing`, `executor`, `skia`, `icu`, `image_resource`, `navigation_history`, `record_log` (the checksummed append log under the profile's IndexedDB and cookie files), `liburlpattern` (third_party/liburlpattern, under URLPattern) |
 | `loader/` | `loader`, `html_parser`, `loader_fetch`, `loader_network`, `image_decoders` |
 | `dom/` | `dom`, `dom_node`, `cssom`, `css_parser` |
 | `style/`, `layout/`, `paint/`, `layerize/`, `compositor/` | that stage's packages and shared roots |
@@ -77,7 +77,8 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | `script/` | `javascript`, `script_runner`, `quickjs`, `quickjs_tools`, `wasm_engine`, `webapi/*` |
 | `graphics/` | `raster`, `canvas/*`, `gpu/*` |
 | `media/` | `webaudio` (Blink modules/webaudio + platform/audio), `media` (Chromium media/ playback + Blink platform/media WebMediaPlayerImpl) |
-| `browser/` | the assembly: `browser`, `platform` (system fonts, the font catalog and the pointer devices), `url_formatter`, `document`, `document_resources`, `document_image`, `event_loop`, `devtools` |
+| `platform/` | `platform` (host contracts), `platform_system` (system defaults), `platform_desktop` (shared window backend), `platform_linux`, `platform_macos`, `platform_windows` (native providers) |
+| `browser/` | the assembly: `browser`, `url_formatter`, `document`, `document_resources`, `document_image`, `event_loop`, `devtools` |
 
 `browser::Page` is the assembly root. It owns the document-side engines,
 routes their mutations and effects in this order, and passes each engine's
@@ -926,6 +927,16 @@ swap/present are host responsibilities.
 
 ### 1.5 Page domains and the embedding
 
+- The embedder supplies a shared `browser::BrowserContext` with network
+  options and cookie store, injected `platform::PlatformServices` and finite
+  worker pools. The context supplies media factories and font preferences.
+  Each Page and worker creates its own system font provider on its owning
+  sequence. Pass only the relevant services or values to each engine.
+  Each Page binds its own loader, script runtime and wake callbacks.
+- `browser::WebContents<P>` holds the primary and optional pending Page
+  handles, navigation history and session storage across replacements.
+  Only the current pending generation can attach or commit a new producer.
+  The embedder chooses the handle type and owns tab UI and window policy.
 - Each `browser::Page` is an independent domain. Pages never reference or
   invoke each other or share mutable document/rendering state. The embedding
   owns their execution placement, lifetime, input routing and surface
@@ -939,9 +950,15 @@ swap/present are host responsibilities.
   a Page synchronously or waits for its JavaScript. Page outputs (frames,
   title, errors) reach the host as values; the host does not walk a Page's
   DOM.
-- Shared physical BeginFrame delivery is an enqueue-only clock fanout. Each
-  visible Page schedules frames independently; a blocked Page cannot stall
-  another Page or the window's Viz/Renderer deadlines.
+- The window binds the current screen, display target and frame source
+  independently. The UI sequence reads `DisplayProvider` and sends screen
+  values to every widget. The presentation sequence owns the surface's
+  `OutputDevice` across monitor changes. A platform
+  `VSyncProvider` reports physical timing. The browser library's
+  `ExternalBeginFrameSource` coalesces demand and assigns frame identities.
+  The host enqueues input, compositor and display work in that order.
+  Each visible Page schedules frames independently. A blocked Page cannot
+  stall another Page or the window's Viz/Renderer deadlines.
 - Returned errors and unwind panics from a Page's document, compositor or
   raster executor terminate only that Page's producer. Emit a typed PageError
   (view/document identity, URL, stage, kind, terminal state); native and
@@ -950,9 +967,29 @@ swap/present are host responsibilities.
 - Browser chrome and popups use the same Page presentation contract;
   window-level Viz/Renderer consume their frames without reaching back into
   Pages.
-- Platform code (fonts, MIME, clipboard, input, vsync, presentation) lives in
-  the embedding layer (`browser` platform modules, `apps/rechrom`) as small
-  per-OS modules with equivalent behaviour on every supported platform.
+- `crates/platform/platform` defines the window, input, output and VSync
+  contracts. Keep native provider selection at the embedding entry point.
+  The normal dependency graph of `browser` must stay independent of
+  `platform_system`, `platform_desktop` and target crates. Standalone
+  constructors use portable defaults. `platform_system` supplies font,
+  input, color, video frame, priority and clock providers for the target.
+  `platform_desktop` translates desktop events and binds
+  clipboard, drag, dialogs, file access and presentation. Keep `winit`,
+  `softbuffer` and raw window handles inside this backend.
+- `platform_linux`, `platform_macos` and `platform_windows` own native
+  providers. Select these crates with target-specific Cargo dependencies.
+  Keep platform packages independent of `browser` and `rechrom_app`.
+  The application assembles the host, installs media services and owns
+  common chrome, accelerators, navigation, input routing and hit testing.
+- The UI sequence consumes ordered `WindowEvent` values and issues commands
+  through a borrowed `PlatformWindow`. The app publishes caption regions
+  and deadlines in per-window controls. Keep native hit testing independent
+  of app callbacks. Key and character delivery share one shortcut decision.
+  File and color choosers complete asynchronously through a one-shot reply.
+- The platform reports wheel samples. Native input and replay share one
+  `MouseWheelPhaseHandler` on the browser sequence. A window output device
+  lends its buffer to Renderer. Swap acknowledgement and actual display
+  feedback are independent notifications.
   Engines receive platform facts as typed values. Platform interfaces are
   declared directly against the OS API (as the Fontconfig, CoreText and
   DirectWrite hosts do) rather than through extra binding crates.

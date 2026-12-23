@@ -1,19 +1,19 @@
-//! Software window target backed by softbuffer and winit native handles.
-use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
+//! Display capture and memory output. The native device is supplied by the host.
+use platform::host::output::{OutputBuffer, OutputDevice, OutputSize, Presentation, SwapAck};
 use renderer_skia::{HostPixelStorage, PixelFormat};
-use std::{any::Any, io, num::NonZeroU32, sync::Arc};
-pub(crate) type WindowTarget =
-    WindowSurface<std::sync::Arc<winit::window::Window>, std::sync::Arc<winit::window::Window>>;
+#[cfg(test)]
+use std::sync::Arc;
+use std::{any::Any, io};
 
 /// Host allocation/presentation choice. Both targets consume the one completed
 /// window-level Renderer output; offscreen owns ordinary CPU memory.
 pub(crate) enum DisplayTarget {
-    Window(WindowTarget),
+    Window(Box<dyn OutputDevice>),
     Offscreen { pixels: Vec<u32> },
 }
 
 pub(crate) enum PreparedDisplayTarget {
-    Window(PreparedWindowFrame),
+    Window(Box<dyn OutputBuffer>),
     Offscreen {
         pixels: Vec<u32>,
         row_stride: usize,
@@ -86,7 +86,12 @@ impl PreparedDisplayTarget {
         viewport: crate::engine::Viewport,
     ) -> io::Result<crate::engine::WindowFrame> {
         match self {
-            Self::Window(frame) => frame.readback_rgba(viewport),
+            Self::Window(frame) => readback_pixels(
+                frame.pixels(),
+                frame.row_stride(),
+                matches!(frame.format(), PixelFormat::Bgra8888),
+                viewport,
+            ),
             Self::Offscreen {
                 pixels, row_stride, ..
             } => readback_pixels(pixels, *row_stride, true, viewport),
@@ -109,17 +114,6 @@ impl HostPixelStorage for PreparedDisplayTarget {
 }
 
 impl DisplayTarget {
-    pub(crate) fn primary_clipboard(&self) -> Arc<crate::primary_clipboard::PrimaryClipboard> {
-        match self {
-            Self::Window(target) => crate::primary_clipboard::PrimaryClipboard::for_window(
-                target.surface.window().clone(),
-            ),
-            // Headless: components/headless/clipboard/headless_clipboard.cc
-            // installs an in-process ui::ClipboardNonBacked.
-            Self::Offscreen { .. } => crate::primary_clipboard::PrimaryClipboard::headless(),
-        }
-    }
-
     pub(crate) fn is_window(&self) -> bool {
         matches!(self, Self::Window(_))
     }
@@ -196,7 +190,15 @@ impl DisplayTarget {
     ) -> io::Result<PreparedDisplayTarget> {
         match self {
             Self::Window(target) => target
-                .prepare_render_target(viewport, present_sequence, damage)
+                .prepare_render_target(
+                    OutputSize {
+                        width: viewport.width,
+                        height: viewport.height,
+                        scale: viewport.scale,
+                    },
+                    present_sequence,
+                    damage,
+                )
                 .map(PreparedDisplayTarget::Window),
             Self::Offscreen { pixels } => {
                 let length = viewport.width as usize * viewport.height as usize;
@@ -216,8 +218,8 @@ impl DisplayTarget {
         &mut self,
         prepared: PreparedDisplayTarget,
         sequence: u64,
-        on_complete: softbuffer::PresentCallback,
-        on_presentation: softbuffer::PresentationCallback,
+        on_complete: SwapAck,
+        on_presentation: Presentation,
     ) -> io::Result<()> {
         match (self, prepared) {
             (Self::Window(target), PreparedDisplayTarget::Window(frame)) => {
@@ -240,8 +242,8 @@ impl DisplayTarget {
                 );
                 *pixels = completed;
                 on_complete(now, now);
-                on_presentation(softbuffer::PresentationFeedback::Unavailable(
-                    softbuffer::PresentationUnavailableReason::OffscreenTarget,
+                on_presentation(browser::page::PagePresentationOutcome::Unavailable(
+                    browser::page::PagePresentationUnavailableReason::OffscreenTarget,
                 ));
                 Ok(())
             }
@@ -379,96 +381,6 @@ pub struct SurfaceLayer<'a> {
     pub y: u32,
 }
 
-pub struct WindowSurface<D, W> {
-    surface: softbuffer::Surface<D, W>,
-    _context: softbuffer::Context<D>,
-    width: u32,
-    height: u32,
-}
-
-pub(crate) struct PreparedWindowFrame {
-    #[cfg(target_os = "macos")]
-    buffer: softbuffer::PreparedBuffer,
-    #[cfg(not(target_os = "macos"))]
-    pixels: Vec<u32>,
-    #[cfg(not(target_os = "macos"))]
-    row_stride: usize,
-}
-
-impl PreparedWindowFrame {
-    fn pixels(&self) -> &[u32] {
-        #[cfg(target_os = "macos")]
-        {
-            self.buffer.pixels()
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            &self.pixels
-        }
-    }
-
-    fn pixels_mut(&mut self) -> &mut [u32] {
-        #[cfg(target_os = "macos")]
-        {
-            self.buffer.pixels_mut()
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            &mut self.pixels
-        }
-    }
-
-    fn row_stride(&self) -> usize {
-        #[cfg(target_os = "macos")]
-        {
-            self.buffer.row_stride()
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            self.row_stride
-        }
-    }
-
-    fn format(&self) -> PixelFormat {
-        #[cfg(target_os = "macos")]
-        {
-            match self.buffer.pixel_format() {
-                softbuffer::BufferFormat::Xrgb8888 => PixelFormat::Bgrx8888,
-                softbuffer::BufferFormat::Argb8888 => PixelFormat::Bgra8888,
-            }
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            PixelFormat::Bgrx8888
-        }
-    }
-
-    fn retained(&self) -> bool {
-        #[cfg(target_os = "macos")]
-        {
-            self.buffer.retained()
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            false
-        }
-    }
-
-    /// Copy the completed software compositor target before native color
-    /// management/presentation. This is enabled only by headless diagnostics.
-    pub(crate) fn readback_rgba(
-        &self,
-        viewport: crate::engine::Viewport,
-    ) -> io::Result<crate::engine::WindowFrame> {
-        #[cfg(target_os = "macos")]
-        let (pixels, row_stride, has_alpha) =
-            (self.buffer.pixels(), self.buffer.row_stride(), true);
-        #[cfg(not(target_os = "macos"))]
-        let (pixels, row_stride, has_alpha) = (self.pixels.as_slice(), self.row_stride, false);
-        readback_pixels(pixels, row_stride, has_alpha, viewport)
-    }
-}
-
 fn readback_pixels(
     pixels: &[u32],
     row_stride: usize,
@@ -543,224 +455,6 @@ fn readback_region(
         }
     }
     Ok(rgba)
-}
-
-fn error(error: softbuffer::SoftBufferError) -> io::Error {
-    io::Error::other(error.to_string())
-}
-
-impl<D: HasDisplayHandle, W: HasWindowHandle> WindowSurface<D, W> {
-    pub fn new(display: D, window: W) -> io::Result<Self> {
-        let context = softbuffer::Context::new(display).map_err(error)?;
-        let surface = softbuffer::Surface::new(&context, window).map_err(error)?;
-        Ok(Self {
-            surface,
-            _context: context,
-            width: 0,
-            height: 0,
-        })
-    }
-
-    pub fn resize(&mut self, width: u32, height: u32) -> io::Result<()> {
-        self.width = width;
-        self.height = height;
-        if let (Some(w), Some(h)) = (NonZeroU32::new(width), NonZeroU32::new(height)) {
-            self.surface.resize(w, h).map_err(error)?;
-        }
-        Ok(())
-    }
-
-    pub(crate) fn invalidate_pending_presentations(&mut self) {
-        #[cfg(target_os = "macos")]
-        self.surface.invalidate_pending_prepared_presentations();
-    }
-
-    /// Acquire the host-owned target that Renderer will bind directly.
-    pub(crate) fn prepare_render_target(
-        &mut self,
-        viewport: crate::engine::Viewport,
-        present_sequence: u64,
-        damage: &[compositor::frame::Rect],
-    ) -> io::Result<PreparedWindowFrame> {
-        let mut frame_trace = browser_tracing::span("present", "PrepareWindowFrame");
-        frame_trace.set("present_sequence", present_sequence as f64);
-        frame_trace.set("width", viewport.width as f64);
-        frame_trace.set("height", viewport.height as f64);
-        frame_trace.set("device_scale", viewport.scale);
-        frame_trace.set("succeeded", 0.0);
-        if self.width != viewport.width || self.height != viewport.height {
-            self.resize(viewport.width, viewport.height)?;
-        }
-        let acquire_trace = browser_tracing::span("present", "AcquirePreparedBuffer");
-        #[cfg(target_os = "macos")]
-        let buffer = {
-            let bounds = compositor::frame::Rect::FromXYWH(
-                0,
-                0,
-                viewport.width as i32,
-                viewport.height as i32,
-            );
-            let native_damage: Vec<_> = damage
-                .iter()
-                .filter_map(|damage| {
-                    let mut damage = *damage;
-                    damage.Intersect(bounds);
-                    (!damage.IsEmpty()).then(|| softbuffer::Rect {
-                        x: damage.x() as u32,
-                        y: damage.y() as u32,
-                        width: NonZeroU32::new(damage.width() as u32)
-                            .expect("non-empty damage width"),
-                        height: NonZeroU32::new(damage.height() as u32)
-                            .expect("non-empty damage height"),
-                    })
-                })
-                .collect();
-            let buffer = self
-                .surface
-                .prepared_buffer_with_damage(&native_damage)
-                .map_err(error)?;
-            buffer
-        };
-        #[cfg(not(target_os = "macos"))]
-        let buffer = vec![0u32; self.width as usize * self.height as usize];
-        #[cfg(not(target_os = "macos"))]
-        let row_stride = self.width as usize;
-        drop(acquire_trace);
-        frame_trace.set(
-            "damage_pixels",
-            damage
-                .iter()
-                .map(|damage| damage.width().max(0) as f64 * damage.height().max(0) as f64)
-                .sum(),
-        );
-
-        frame_trace.set("succeeded", 1.0);
-        #[cfg(target_os = "macos")]
-        {
-            Ok(PreparedWindowFrame { buffer })
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            Ok(PreparedWindowFrame {
-                pixels: buffer,
-                row_stride,
-            })
-        }
-    }
-
-    /// Submit a complete frame. No page, tile, raster or composition work is
-    /// performed here; macOS transfers the prepared IOSurface without a copy.
-    pub(crate) fn present_prepared(
-        &mut self,
-        prepared: PreparedWindowFrame,
-        present_sequence: u64,
-        on_swap_ack: softbuffer::PresentCallback,
-        on_presentation: softbuffer::PresentationCallback,
-    ) -> io::Result<()> {
-        let context = browser_tracing::context();
-        let ready_at = std::time::Instant::now();
-        let mut trace = browser_tracing::span("present", "PresentPreparedFrame");
-        trace.set("present_sequence", present_sequence as f64);
-        trace.set("succeeded", 0.0);
-        let callback: softbuffer::PresentCallback = Box::new(move |started, finished| {
-            let _context = browser_tracing::scope(context);
-            browser_tracing::interval("present", "PresentQueue", ready_at, started, &[]);
-            browser_tracing::interval(
-                "present",
-                "PresentReturn",
-                started,
-                finished,
-                &[
-                    ("succeeded", 1.0),
-                    ("window_thread", cfg!(target_os = "macos") as u8 as f64),
-                    ("present_sequence", present_sequence as f64),
-                ],
-            );
-            on_swap_ack(started, finished);
-        });
-        static OPTICAL_PROBE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let optical_probe = *OPTICAL_PROBE.get_or_init(|| {
-            std::env::var_os("BROWSER_PRESENTATION_PROBE").is_some_and(|v| v == "1")
-        });
-        #[cfg(target_os = "macos")]
-        if optical_probe {
-            self.surface
-                .present_prepared_with_presentation_feedback(
-                    prepared.buffer,
-                    callback,
-                    on_presentation,
-                    Some(transaction_observer(context, present_sequence)),
-                )
-                .map_err(error)?;
-        } else {
-            self.surface
-                .present_prepared_with_presentation_feedback(
-                    prepared.buffer,
-                    callback,
-                    on_presentation,
-                    None,
-                )
-                .map_err(error)?;
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let mut buffer = self.surface.buffer_mut().map_err(error)?;
-            let target_stride = buffer.row_stride();
-            if target_stride == prepared.row_stride {
-                buffer.copy_from_slice(&prepared.pixels);
-            } else {
-                for (source, target) in prepared
-                    .pixels
-                    .chunks_exact(prepared.row_stride)
-                    .zip(buffer.chunks_exact_mut(target_stride))
-                {
-                    target[..self.width as usize].copy_from_slice(&source[..self.width as usize]);
-                }
-            }
-            buffer
-                .present_with_presentation_feedback(callback, on_presentation)
-                .map_err(error)?;
-        }
-        trace.set("succeeded", 1.0);
-        Ok(())
-    }
-}
-
-fn transaction_observer(
-    context: browser_tracing::Context,
-    present_sequence: u64,
-) -> softbuffer::NativeTransactionObserver {
-    Arc::new(move |phase, surface_id, at| {
-        // CA handlers can run after another BeginFrame has started.
-        // They observe a transaction phase, not WindowServer presentation.
-        // Associate the registration with its immutable originating update.
-        let _context = browser_tracing::scope(context);
-        #[cfg(target_os = "macos")]
-        let host_time_ns = {
-            let (sample_at, host_ns) = crate::begin_frame_source::sample_host_clock();
-            if at >= sample_at {
-                host_ns + at.duration_since(sample_at).as_nanos() as f64
-            } else {
-                host_ns - sample_at.duration_since(at).as_nanos() as f64
-            }
-        };
-        #[cfg(not(target_os = "macos"))]
-        let host_time_ns = f64::NAN;
-        let name = match phase {
-            softbuffer::NativeTransactionPhase::PreCommit => "CAPreCommitHandler",
-            softbuffer::NativeTransactionPhase::PostCommit => "CAPostCommitHandler",
-        };
-        browser_tracing::instant_at(
-            "present",
-            name,
-            at,
-            &[
-                ("present_sequence", present_sequence as f64),
-                ("iosurface_id", surface_id as f64),
-                ("host_time_ns", host_time_ns),
-            ],
-        );
-    })
 }
 
 fn paint_optical_sequence(
@@ -1130,8 +824,8 @@ mod tests {
                 Box::new(|feedback| {
                     assert!(matches!(
                         feedback,
-                        softbuffer::PresentationFeedback::Unavailable(
-                            softbuffer::PresentationUnavailableReason::OffscreenTarget
+                        browser::page::PagePresentationOutcome::Unavailable(
+                            browser::page::PagePresentationUnavailableReason::OffscreenTarget
                         )
                     ));
                 }),

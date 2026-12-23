@@ -81,14 +81,14 @@ fn IsPageUpOrDownKeyEvent(key_code: i32, modifiers: i32) -> bool {
 fn MapKeyCodeForScroll(
     mut key_code: i32,
     modifiers: i32,
-    mac_disable_ctrl_home_end: bool,
+    disable_ctrl_home_end: bool,
+    control_alt_document_scroll: bool,
 ) -> Option<(ScrollDirection, ScrollGranularity)> {
     if modifiers & (WebInputEvent::kShiftKey | WebInputEvent::kMetaKey) != 0 {
         return None;
     }
     // Source: keyboard_event_manager.cc:76-97
-    #[cfg(target_os = "android")]
-    if modifiers & WebInputEvent::kKeyModifiers
+    if control_alt_document_scroll && modifiers & WebInputEvent::kKeyModifiers
         == (WebInputEvent::kControlKey | WebInputEvent::kAltKey)
     {
         let direction = match key_code {
@@ -110,15 +110,13 @@ fn MapKeyCodeForScroll(
         };
     }
     if modifiers & WebInputEvent::kControlKey != 0 {
-        #[cfg(target_os = "macos")]
-        if mac_disable_ctrl_home_end {
+        if disable_ctrl_home_end {
             return None;
         }
         if key_code != VKEY_HOME && key_code != VKEY_END {
             return None;
         }
     }
-    let _ = mac_disable_ctrl_home_end;
     // Source: keyboard_event_manager.cc:124-133
     // TODO(instrumentation): Android PageUp/PageDown shortcut recorder.
     // Source: keyboard_event_manager.cc:135-188
@@ -514,12 +512,6 @@ impl std::ops::Deref for KeyboardEventManager<'_> {
 }
 
 impl<'scope> KeyboardEventManager<'scope> {
-    // Source: keyboard_event_manager.h:31-37
-    #[cfg(target_os = "macos")]
-    pub const kAccessKeyModifiers: i32 = WebInputEvent::kControlKey | WebInputEvent::kAltKey;
-    #[cfg(not(target_os = "macos"))]
-    pub const kAccessKeyModifiers: i32 = WebInputEvent::kAltKey;
-
     // Source: keyboard_event_manager.h:39-42,75-86; .cc:193-201
     // Rc replaces Blink's fixed frame/scroll/service Members; Weak retains the
     // source scroll-area lifetime. Rust destruction replaces Trace, not a
@@ -553,9 +545,14 @@ impl<'scope> KeyboardEventManager<'scope> {
     // Source: keyboard_event_manager.cc:203-224
     pub fn HandleAccessKey(&self, evt: &WebKeyboardEvent) -> bool {
         let _handling = self.state.EnterKeyEvent();
-        debug_assert_eq!(Self::kAccessKeyModifiers & WebInputEvent::kShiftKey, 0);
+        // Source: keyboard_event_manager.h:31-37.
+        let access_key_modifiers = if evt.preferences.control_alt_access_keys {
+            WebInputEvent::kControlKey | WebInputEvent::kAltKey
+        } else {
+            WebInputEvent::kAltKey
+        };
         if evt.GetModifiers() & (WebInputEvent::kKeyModifiers & !WebInputEvent::kShiftKey)
-            != Self::kAccessKeyModifiers
+            != access_key_modifiers
         {
             return false;
         }
@@ -711,8 +708,9 @@ impl<'scope> KeyboardEventManager<'scope> {
                     None => return WebInputEventResult::kNotHandled,
                 };
                 // Source: keyboard_event_manager.cc:386-399
-                #[cfg(target_os = "macos")]
-                if (0xf700..=0xf7ff).contains(&initial_key_event.text[0]) {
+                if initial_key_event.preferences.filter_private_function_keys
+                    && (0xf700..=0xf7ff).contains(&initial_key_event.text[0])
+                {
                     return WebInputEventResult::kNotHandled;
                 }
                 if initial_key_event.text[0] == 0 {
@@ -932,13 +930,17 @@ impl<'scope> KeyboardEventManager<'scope> {
         {
             return;
         }
-        let (key_code, modifiers) = {
+        let (key_code, modifiers, preferences) = {
             let event = event.borrow();
-            (event.keyCode(), event.GetModifiers())
+            let preferences = event.KeyEvent().map(|key| key.preferences).unwrap_or_default();
+            (event.keyCode(), event.GetModifiers(), preferences)
         };
-        let disable_ctrl_home_end = self.frame_.MacDisableCtrlHomeEndEnabled();
-        let Some((direction, granularity)) =
-            MapKeyCodeForScroll(key_code, modifiers, disable_ctrl_home_end)
+        let Some((direction, granularity)) = MapKeyCodeForScroll(
+            key_code,
+            modifiers,
+            preferences.reserve_control_home_end && self.frame_.MacDisableCtrlHomeEndEnabled(),
+            preferences.control_alt_document_scroll,
+        )
         else {
             return;
         };
@@ -971,8 +973,9 @@ impl<'scope> KeyboardEventManager<'scope> {
         if event.borrow().ctrlKey() || event.borrow().metaKey() {
             return false;
         }
-        #[cfg(not(target_os = "macos"))]
-        if event.borrow().altKey() {
+        if event.borrow().altKey()
+            && !event.borrow().KeyEvent().is_some_and(|key| key.preferences.allow_alt_tab)
+        {
             return false;
         }
         let Some(page) = self.frame_.GetPage() else {
@@ -1050,15 +1053,7 @@ impl<'scope> KeyboardEventManager<'scope> {
     ) -> Result<bool, &'static str> {
         match g_override_caps_lock_state.load(Ordering::Relaxed) {
             value if value == OverrideCapsLockState::kDefault as u8 => {
-                #[cfg(target_os = "macos")]
-                {
-                    Ok(current_key_modifiers()?.alpha_lock)
-                }
-                #[cfg(not(target_os = "macos"))]
-                {
-                    let _ = current_key_modifiers;
-                    Ok(false)
-                }
+                Ok(current_key_modifiers()?.alpha_lock)
             }
             value if value == OverrideCapsLockState::kOn as u8 => Ok(true),
             _ => Ok(false),
@@ -1069,29 +1064,13 @@ impl<'scope> KeyboardEventManager<'scope> {
     pub fn GetCurrentModifierState(
         current_key_modifiers: impl FnOnce() -> Result<NativeKeyboardModifiers, &'static str>,
     ) -> Result<i32, &'static str> {
-        #[cfg(target_os = "macos")]
-        {
-            let current = current_key_modifiers()?;
-            let mut modifiers = 0;
-            if current.shift {
-                modifiers |= WebInputEvent::kShiftKey;
-            }
-            if current.control {
-                modifiers |= WebInputEvent::kControlKey;
-            }
-            if current.option {
-                modifiers |= WebInputEvent::kAltKey;
-            }
-            if current.command {
-                modifiers |= WebInputEvent::kMetaKey;
-            }
-            Ok(modifiers)
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = current_key_modifiers;
-            Ok(0)
-        }
+        let current = current_key_modifiers()?;
+        let mut modifiers = 0;
+        if current.shift { modifiers |= WebInputEvent::kShiftKey; }
+        if current.control { modifiers |= WebInputEvent::kControlKey; }
+        if current.option { modifiers |= WebInputEvent::kAltKey; }
+        if current.command { modifiers |= WebInputEvent::kMetaKey; }
+        Ok(modifiers)
     }
 
     // Source: keyboard_event_manager.h:51-58

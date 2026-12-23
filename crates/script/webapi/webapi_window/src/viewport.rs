@@ -17,6 +17,7 @@ pub type MediaQuerySet = style::media_queries::media_query_set::MediaQuerySet<
 
 #[derive(Clone)]
 pub struct WindowViewport {
+    pub screen_info: Option<display_values::ScreenInfo>,
     pub width: f64,
     pub height: f64,
     pub scale: f64,
@@ -31,6 +32,7 @@ pub struct WindowViewport {
 impl Default for WindowViewport {
     fn default() -> Self {
         Self {
+            screen_info: None,
             width: 0.0,
             height: 0.0,
             scale: 1.0,
@@ -43,6 +45,15 @@ impl Default for WindowViewport {
 }
 
 impl WindowViewport {
+    /// Only an unbound Window lacks a widget. A viewport resize never
+    /// changes an installed display, including in a nested LocalFrame.
+    pub fn ScreenInfo(&self) -> display_values::ScreenInfo {
+        self.screen_info.unwrap_or_else(|| display_values::ScreenInfo::new(
+            display_values::ScreenRect::new(0, 0, self.width.round() as i32, self.height.round() as i32),
+            self.scale,
+        ))
+    }
+
     pub fn SetViewport(&mut self, width: f64, height: f64, scale: f64) {
         self.width = width;
         self.height = height;
@@ -50,7 +61,7 @@ impl WindowViewport {
     }
 
     /// MediaQueryList::matches for `query` against this Window's media
-    /// values (the screen is the viewport).
+    /// values and the widget's screen information.
     pub fn MediaQueryMatches(&self, query: &str) -> bool {
         use style::parser::media_query_parser::ParseMediaQuerySet;
         self.Evaluate(&ParseMediaQuerySet(query))
@@ -67,6 +78,7 @@ impl WindowViewport {
         use style::media_queries::MediaQueryEvaluator;
         use style::media_queries::{FrameMediaFacts, MediaValuesCached, MediaValuesCachedData};
         let values = MediaValuesCached::new(&MediaValuesCachedData::FromFrame(&FrameMediaFacts {
+            screen_info: self.screen_info,
             viewport_width: self.width,
             viewport_height: self.height,
             device_pixel_ratio: self.scale as f32,

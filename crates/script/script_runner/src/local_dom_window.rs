@@ -230,6 +230,9 @@ impl LocalDOMWindow {
     pub fn SetURL(&self, url: String) {
         self.web_api.ApplyMutation(WebApiMutation::SetURL(url));
     }
+    pub fn SetScreenInfo(&self, info: display_values::ScreenInfo) {
+        self.web_api.ApplyMutation(WebApiMutation::SetScreenInfo(info));
+    }
     pub fn SetPreferredColorScheme(&self, preference: style::PreferredColorScheme) {
         self.web_api
             .ApplyMutation(WebApiMutation::SetPreferredColorScheme(preference));
@@ -844,6 +847,8 @@ pub(crate) fn PopupMutationError(
 pub struct WindowScriptFactory {
     xhr: Rc<RefCell<Box<dyn XMLHttpRequestTransport>>>,
     user_agent: String,
+    navigator_platform: Rc<str>,
+    execution_context: webapi::ExecutionContextPreferences,
     /// The embedder's User-Agent Client Hints metadata, which every
     /// Window's NavigatorUA::userAgentData reads (Platform::UserAgent
     /// Metadata, navigator_ua.cc:14-38).
@@ -862,11 +867,15 @@ impl WindowScriptFactory {
         xhr: Box<dyn XMLHttpRequestTransport>,
         user_agent: String,
         user_agent_metadata: weborigin::user_agent_metadata::UserAgentMetadata,
+        navigator_platform: String,
+        execution_context: webapi::ExecutionContextPreferences,
     ) -> Self {
         Self {
             xhr: Rc::new(RefCell::new(xhr)),
             user_agent,
             user_agent_metadata: Rc::new(user_agent_metadata),
+            navigator_platform: navigator_platform.into(),
+            execution_context,
             workers: None,
             document_wake: Rc::default(),
         }
@@ -908,8 +917,10 @@ impl WindowScriptFactory {
             effects,
             timing,
         );
+        web_api.ApplyMutation(WebApiMutation::SetExecutionContextPreferences(self.execution_context));
         web_api.ApplyMutation(WebApiMutation::SetUserAgentMetadata(
             self.user_agent_metadata.clone(),
+            self.navigator_platform.clone(),
         ));
         if let Some(workers) = &self.workers {
             web_api.BindWorkerThreadHost(workers.clone());
@@ -936,6 +947,7 @@ impl WindowScriptFactory {
 /// viewport, device scale and the Page's preferences).
 #[derive(Clone, Copy)]
 pub struct WindowEnvironment {
+    pub screen_info: Option<display_values::ScreenInfo>,
     pub width: f64,
     pub height: f64,
     /// LocalFrame::DevicePixelRatio: the inspector override (host DSF /
@@ -956,6 +968,9 @@ pub(crate) fn ApplyWindowEnvironment(web_api: &WebApiEngine, environment: Window
         height: environment.height,
         scale: environment.scale,
     });
+    if let Some(screen) = environment.screen_info {
+        web_api.ApplyMutation(WebApiMutation::SetScreenInfo(screen));
+    }
     if let Some(reduced) = environment.prefers_reduced_motion {
         web_api.ApplyMutation(WebApiMutation::SetPrefersReducedMotion(reduced));
     }

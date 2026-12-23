@@ -29,6 +29,7 @@ pub struct WindowGPUState {
 pub trait GPUStore: NativeObjectStore<Native = dyn ScriptNativeObject> {
     /// The GPU state of this Window.
     fn GPUState(&self) -> &WindowGPUState;
+    fn PreferRgba8Canvas(&self) -> bool;
 }
 
 fn IllegalInvocation() -> HostResult {
@@ -94,7 +95,7 @@ pub trait WindowGPU: GPUStore + Sized {
         if self.GPUOf(receiver).is_none() {
             return IllegalInvocation();
         }
-        let mut binding = GPUBinding { runtime };
+        let mut binding = GPUBinding { runtime, prefer_rgba8: self.PreferRgba8Canvas() };
         DispatchGPU(&mut binding, operation, member, args)
             .filter(|result| result.handled)
             .unwrap_or_else(IllegalInvocation)

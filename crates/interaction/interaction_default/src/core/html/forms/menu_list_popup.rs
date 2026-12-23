@@ -17,7 +17,6 @@ use crate::default_actions_unit::input_types::PageSelectOperations;
 use interaction_output::core::page::popup_menu::{
     PopupMenuClose, PopupMenuRequest, PopupMenuShowEventType,
 };
-use layout_style::style::menu_list_inner_style::MenuListPopupTheme;
 
 pub struct MenuListPopup;
 impl MenuListPopup {
@@ -55,16 +54,16 @@ impl MenuListPopup {
         if owner.IsAppearanceBase() && (vertical || key == "ArrowLeft" || key == "ArrowRight") {
             return true;
         }
-        (MenuListPopupTheme::PopsMenuByArrowKeys() && vertical)
+        (owner.PopsMenuByArrowKeys() && vertical)
             || (vertical && event.alt)
             || (!event.alt && !event.ctrl && key == "F4")
     }
 
     /// MenuListSelectType::ShouldOpenPopupForKeyPressEvent
     /// (select_type.cc:568-574).
-    pub(crate) fn ShouldOpenPopupForKeyPressEvent(type_ahead: &TypeAhead, event: &SelectEvent) -> bool {
+    pub(crate) fn ShouldOpenPopupForKeyPressEvent(owner: &PageSelectOperations<'_, '_>, type_ahead: &TypeAhead, event: &SelectEvent) -> bool {
         (event.key_code == i32::from(b' ') && !type_ahead.HasActiveSession(event))
-            || (MenuListPopupTheme::PopsMenuByReturnKey() && event.key_code == i32::from(b'\r'))
+            || (owner.PopsMenuByReturnKey() && event.key_code == i32::from(b'\r'))
     }
 
     /// MenuListSelectType::HandlePopupOpenKeyboardEvent

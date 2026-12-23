@@ -82,10 +82,9 @@ pub fn EditorHandleTextEvent(
             host.Fault(TextInputError::NotTextEvent);
             return false;
         };
-        // editor.cc:183-196 reads this Android-only WebKeyboardEvent fact
-        // under the same platform guard as the original source field.
-        #[cfg(target_os = "android")]
-        let physical = native
+        // editor.cc:183-196. Only touch-aware hosts distinguish physical input.
+        let keyboard = dispatcher.EditingOwners().keyboard_preferences.get();
+        let use_physical_echo = !keyboard.touch_password_echo || native
             .BaseEvent()
             .UnderlyingEvent()
             .is_some_and(|underlying| {
@@ -108,8 +107,7 @@ pub fn EditorHandleTextEvent(
             pasting_fragment: text
                 .PastingFragment::<crate::core::editing::serializers::selection_markup::RetainedFragment>(),
             data_transfer: text.DataTransfer(),
-            #[cfg(target_os = "android")]
-            confirmed_physical_keyboard: physical,
+            use_physical_echo,
         }
     };
     // editor.cc:145-158: drop/incremental events leave their defaults with
