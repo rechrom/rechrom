@@ -20,7 +20,7 @@ unsafe extern "C" {
     fn _wfopen(path: *const u16, mode: *const u16) -> *mut FILE;
     fn _mkdir(path: *const c_char) -> i32;
 }
-unsafe fn stderr() -> *mut FILE {
+unsafe fn stderr_stream() -> *mut FILE {
     #[cfg(target_vendor = "apple")]
     {
         __stderrp
@@ -188,7 +188,7 @@ pub unsafe fn sk_mkdir(path: *const c_char) -> bool {
     // Native default argument is zero (existence only).
     if crate::src::core::SkOSFile::sk_exists(path, 0) {
         libc::fprintf(
-            stderr(),
+            stderr_stream(),
             b"sk_mkdir: path '%s' already exists but is not a directory\n\0"
                 .as_ptr()
                 .cast(),

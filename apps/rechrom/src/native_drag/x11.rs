@@ -2,7 +2,7 @@
 //! it never drains winit's X event queue or impersonates clipboard ownership.
 use super::*;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
-use std::{collections::HashMap, ffi::CStr, time::Duration};
+use std::{collections::HashMap, ffi::CStr, sync::Arc, time::Duration};
 use x11rb::protocol::shape::{self, ConnectionExt as _};
 use x11rb::{
     connection::{Connection, RequestConnection},
