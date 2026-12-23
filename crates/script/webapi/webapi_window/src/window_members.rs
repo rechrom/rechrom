@@ -148,12 +148,14 @@ pub trait WindowAreaStore: NativeObjectStore<Native = dyn ScriptNativeObject> {
     /// DOMRectReadOnly::FromRectF (the DOM area's geometry object) for a
     /// timing entry's rect (LayoutShiftAttribution, PerformanceElementTiming).
     fn CreateDOMRectReadOnly(&self, x: f64, y: f64, width: f64, height: f64) -> Rc<dyn ScriptNativeObject>;
-    /// The shared area the Window's StorageArea of `storage_type` reads:
-    /// DOMWindowStorage::GetOrCreateLocalStorage's StorageController::
-    /// GetLocalStorageArea, GetOrCreateSessionStorage's StorageNamespace::
-    /// From(page)->GetCachedArea, for the Window's storage key
-    /// (dom_window_storage.cc:134-148, 182-185).
-    fn StorageCachedArea(&self, storage_type: StorageType) -> std::sync::Arc<dom_storage::StorageAreaImpl>;
+    /// The Window's new StorageArea of `storage_type` (StorageArea::Create)
+    /// over the shared area it reads: DOMWindowStorage::
+    /// GetOrCreateLocalStorage's StorageController::GetLocalStorageArea,
+    /// GetOrCreateSessionStorage's StorageNamespace::From(page)->
+    /// GetCachedArea, for the Window's storage key (dom_window_storage.cc:
+    /// 134-148, 182-185), registered as a source of that area whose storage
+    /// events become this Window's tasks.
+    fn CreateStorageArea(&self, storage_type: StorageType) -> Rc<StorageArea>;
 }
 
 impl<S: WindowAreaStore> PerformanceWrapperStore for S {
@@ -604,6 +606,31 @@ pub trait WindowMembers: WindowAreaStore + Sized {
         Native::<StorageArea>(self, id)
     }
 
+    /// DOMWindowStorage::GetOrCreateLocalStorage / GetOrCreateSessionStorage
+    /// (dom_window_storage.cc:109-187): the Window's StorageArea of
+    /// `storage_type`, created on first use, without its wrapper; None
+    /// once the context is destroyed.
+    fn GetOrCreateStorageArea(&self, storage_type: StorageType) -> Option<Rc<StorageArea>> {
+        if self.IsContextDestroyed() {
+            return None;
+        }
+        Some(
+            self.WindowState()
+                .storage
+                .GetOrCreate(storage_type, || self.CreateStorageArea(storage_type)),
+        )
+    }
+
+    /// ExecutionContext teardown: the Window's StorageAreas leave their
+    /// areas' sources (StorageArea::EnqueueStorageEvent returns false
+    /// without a DomWindow, storage_area.cc:220-221, and the area forgets
+    /// the source, cached_storage_area.cc:703-711).
+    fn StorageContextDestroyed(&self) {
+        for area in self.WindowState().storage.Existing() {
+            area.DetachSource();
+        }
+    }
+
     /// DOMWindowStorage::localStorage / sessionStorage: the Window's one
     /// StorageArea of each kind, over the shared area of its storage key
     /// (dom_window_storage.cc:76-91, 109-187). Its wrapper is a platform object with Storage's
@@ -615,18 +642,15 @@ pub trait WindowMembers: WindowAreaStore + Sized {
         prototype: Option<JavaScriptValue>,
         runtime: &mut dyn JavaScriptHostRuntime,
     ) -> HostResult {
-        if self.IsContextDestroyed() {
-            return HostResult::default();
-        }
-        let state = self.WindowState();
         let storage_type = if local {
             StorageType::LocalStorage
         } else {
             StorageType::SessionStorage
         };
-        let area = state
-            .storage
-            .GetOrCreate(storage_type, || self.StorageCachedArea(storage_type));
+        let Some(area) = WindowMembers::GetOrCreateStorageArea(self, storage_type) else {
+            return HostResult::default();
+        };
+        let state = self.WindowState();
         let id = NativeObjectStore::EnsureObject(self, area);
         if state.storage_wrappers.borrow().contains(&id) {
             return HostResult {

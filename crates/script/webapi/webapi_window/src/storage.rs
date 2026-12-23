@@ -13,10 +13,19 @@
 //! the same items. The per-area quota and the QuotaExceededError are
 //! Blink's.
 //!
-//! Not yet: the `storage` event fan-out to the other Windows of an area
-//! (CachedStorageArea::EnqueueStorageEvent, cached_storage_area.cc) and
-//! CanAccessStorage's SecurityError for opaque origins (dom_window_storage.
-//! cc:117-125, 161-169): a Window of an opaque origin keeps its own areas.
+//! Storage events: each StorageArea is a registered source of its shared
+//! area (CachedStorageArea::RegisterSource from the StorageArea
+//! constructor, storage_area.cc:89) and passes that registration with each
+//! mutation, so the area enqueues the `storage` event on every other
+//! Window's StorageArea and none on this one (CachedStorageArea::
+//! EnqueueStorageEvent, cached_storage_area.cc:694-711). The facade creates
+//! the StorageArea with its source and queues the received events as
+//! Window tasks (StorageArea::EnqueueStorageEvent, storage_area.cc:
+//! 214-227); a destroyed Window's areas drop their sources.
+//!
+//! Not yet: CanAccessStorage's SecurityError for opaque origins
+//! (dom_window_storage.cc:117-125, 161-169): a Window of an opaque origin
+//! keeps its own areas.
 //!
 //! Routed: Window.localStorage / sessionStorage are host members of the
 //! generated Window; the facade keeps both areas in the Window's wrapper
@@ -25,11 +34,11 @@
 //! enumerator).
 
 use crate::idl::StorageImpl;
-use dom_storage::StorageAreaImpl;
+use dom_storage::{StorageAreaImpl, StorageAreaSource};
 use interaction::script::ScriptNativeObject;
 use std::{
     any::Any,
-    cell::OnceCell,
+    cell::{OnceCell, RefCell},
     rc::Rc,
     sync::Arc,
 };
@@ -50,18 +59,43 @@ pub enum StorageType {
 pub struct StorageArea {
     storage_type: StorageType,
     cached_area: Arc<StorageAreaImpl>,
+    /// This StorageArea's registration as a source of `cached_area`
+    /// (CachedStorageArea::RegisterSource, storage_area.cc:89); None once
+    /// the Window's context is destroyed (StorageArea::DomWindow() is null,
+    /// storage_area.cc:220-221).
+    source: RefCell<Option<StorageAreaSource>>,
+    /// StorageArea::GetPageUrl (storage_area.cc:210-212): the Window's URL,
+    /// read when a mutation enqueues a storage event.
+    page_url: Box<dyn Fn() -> String>,
 }
 
 impl StorageArea {
-    /// StorageArea::Create (storage_area.cc).
-    pub fn new(storage_type: StorageType, cached_area: Arc<StorageAreaImpl>) -> Rc<Self> {
+    /// StorageArea::Create / the StorageArea constructor (storage_area.cc:
+    /// 79-95): `source` is the area's registration of this StorageArea,
+    /// `page_url` reads its Window's URL.
+    pub fn new(
+        storage_type: StorageType,
+        cached_area: Arc<StorageAreaImpl>,
+        source: Option<StorageAreaSource>,
+        page_url: Box<dyn Fn() -> String>,
+    ) -> Rc<Self> {
         Rc::new(Self {
             storage_type,
             cached_area,
+            source: RefCell::new(source),
+            page_url,
         })
     }
     pub fn StorageType(&self) -> StorageType {
         self.storage_type
+    }
+    /// The Window's context is destroyed: the area drops this source, so
+    /// no later storage event reaches it (the `keep == false` removal of
+    /// CachedStorageArea::EnqueueStorageEvent, cached_storage_area.cc:
+    /// 703-711).
+    pub fn DetachSource(&self) {
+        let source = self.source.borrow_mut().take();
+        drop(source);
     }
     /// CachedStorageArea::GetLength.
     pub fn GetLength(&self) -> u32 {
@@ -75,18 +109,23 @@ impl StorageArea {
     pub fn GetItem(&self, key: &[u16]) -> Option<Vec<u16>> {
         self.cached_area.GetItem(key)
     }
-    /// CachedStorageArea::SetItem: false when the new value would exceed
-    /// the area's quota.
+    /// CachedStorageArea::SetItem(key, value, this) (storage_area.cc:130):
+    /// false when the new value would exceed the area's quota.
     pub fn SetItem(&self, key: Vec<u16>, value: Vec<u16>) -> bool {
-        self.cached_area.SetItem(key, value)
+        let source = self.source.borrow();
+        self.cached_area
+            .SetItem(key, value, source.as_ref(), &*self.page_url)
     }
-    /// CachedStorageArea::RemoveItem.
+    /// CachedStorageArea::RemoveItem(key, this) (storage_area.cc:146).
     pub fn RemoveItem(&self, key: &[u16]) {
-        self.cached_area.RemoveItem(key)
+        let source = self.source.borrow();
+        self.cached_area
+            .RemoveItem(key, source.as_ref(), &*self.page_url)
     }
-    /// CachedStorageArea::Clear.
+    /// CachedStorageArea::Clear(this) (storage_area.cc:155).
     pub fn Clear(&self) {
-        self.cached_area.Clear()
+        let source = self.source.borrow();
+        self.cached_area.Clear(source.as_ref(), &*self.page_url)
     }
     /// StorageArea::NamedPropertyEnumerator (storage_area.cc:150-167): the
     /// keys in order, for the facade's named-property interceptor.
@@ -120,19 +159,23 @@ pub struct WindowStorage {
 }
 
 impl WindowStorage {
-    /// The Window's StorageArea of `storage_type`; the first access binds
-    /// it to the shared area `cached_area` gives.
+    /// The Window's StorageArea of `storage_type`; the first access creates
+    /// it with `create` (StorageArea::Create over the shared area).
     pub fn GetOrCreate(
         &self,
         storage_type: StorageType,
-        cached_area: impl FnOnce() -> Arc<StorageAreaImpl>,
+        create: impl FnOnce() -> Rc<StorageArea>,
     ) -> Rc<StorageArea> {
         let slot = match storage_type {
             StorageType::LocalStorage => &self.local,
             StorageType::SessionStorage => &self.session,
         };
-        slot.get_or_init(|| StorageArea::new(storage_type, cached_area()))
-            .clone()
+        slot.get_or_init(create).clone()
+    }
+
+    /// The StorageAreas created so far.
+    pub fn Existing(&self) -> impl Iterator<Item = &Rc<StorageArea>> {
+        self.local.get().into_iter().chain(self.session.get())
     }
 }
 

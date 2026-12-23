@@ -84,7 +84,12 @@ impl EventTargetBindingHost for DOMJavaScriptBindings {
         ));
         if !target.addEventListenerWithOptions(event_type, Some(listener.clone()), resolved) {
             self.RemoveListenerReference(&listener);
+            return Ok(());
         }
+        // LocalDOMWindow::AddedEventListener's DOMWindowStorageController::
+        // DidAddEventListener (local_dom_window.cc, dom_window_storage_
+        // controller.cc:37-50).
+        self.DidAddWindowEventListener(receiver, event_type);
         Ok(())
     }
     // event_target.cc:760-772: the registration with an equal callback and

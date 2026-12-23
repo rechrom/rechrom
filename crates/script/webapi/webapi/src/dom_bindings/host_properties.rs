@@ -247,7 +247,15 @@ impl DOMJavaScriptBindings {
         } else {
             None
         };
+        let added = listener.is_some();
         target.SetAttributeEventListener(event_type, listener);
+        // EventTarget::SetAttributeEventListener adds the listener through
+        // AddEventListenerInternal, so LocalDOMWindow::AddedEventListener
+        // runs DOMWindowStorageController::DidAddEventListener
+        // (dom_window_storage_controller.cc:37-50).
+        if added && previous.is_none() {
+            self.DidAddWindowEventListener(receiver, event_type);
+        }
         // Replacing the callback keeps the RegisteredEventListener's place
         // in every source snapshot while updating its one traced edge.
         if let Some(previous) = previous {

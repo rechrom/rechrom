@@ -30,6 +30,24 @@
 //! Storage keys are the Window's serialized origin (the BlinkStorageKey of
 //! a first-party context, LocalDOMWindow::GetStorageKey).
 //!
+//! Storage events. Each Window's StorageArea registers itself as a source
+//! of the area it reads (CachedStorageArea::RegisterSource,
+//! cached_storage_area.cc:175-179, from the StorageArea constructor,
+//! storage_area.cc:89) and passes its registration to every mutation. A
+//! mutation that changes the area enqueues one [`StorageEventRecord`] on
+//! every other source (CachedStorageArea::EnqueueStorageEvent,
+//! cached_storage_area.cc:694-711): the localStorage area of a storage key
+//! reaches every Window of the process with that key (Chromium's browser
+//! StorageAreaImpl sends KeyChanged / KeyDeleted / AllDeleted to the
+//! CachedStorageArea of every renderer, storage_area_impl.cc:255-502,
+//! which forwards them to its sources, cached_storage_area.cc:333-495), the
+//! sessionStorage area the Page's Windows with that key (cached_storage_
+//! area.cc:105-108, 131-134, 169-172). A source's [`StorageEventInbox`] is
+//! the receiving end of that observer pipe: the record is queued and the
+//! owning document thread woken; that thread queues the `storage` event
+//! task itself (StorageArea::EnqueueStorageEvent, storage_area.cc:214-227).
+//! Only owned values cross threads; no Page calls into another.
+//!
 //! The localStorage file. Its magic is [`MAGIC`]; its first record is a
 //! snapshot of every area, each later record one committed change (Put,
 //! Delete or DeleteAll of one storage key). Chromium batches an area's
@@ -44,10 +62,11 @@
 #![allow(non_upper_case_globals)]
 
 use record_log::AppendLog;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 /// mojom::blink::StorageArea::kPerStorageAreaQuota (storage_area.mojom):
@@ -86,8 +105,14 @@ impl StorageAreaMap {
 
     /// StorageAreaMap::SetItemInternal / StorageAreaImpl::Put
     /// (storage_area_impl.cc:331-347): only a size increase past the quota
-    /// fails. `check_quota` is off for the replay of what was stored.
-    fn SetItem(&mut self, key: Vec<u16>, value: Vec<u16>, check_quota: bool) -> bool {
+    /// fails. `check_quota` is off for the replay of what was stored. The
+    /// stored value it replaced (StorageAreaMap::SetItem's `old_value`).
+    fn SetItem(
+        &mut self,
+        key: Vec<u16>,
+        value: Vec<u16>,
+        check_quota: bool,
+    ) -> Result<Option<Vec<u16>>, QuotaExceeded> {
         let new_size = (key.len() + value.len()) * 2;
         let old = self.Find(&key);
         let old_size = old.map_or(0, |index| {
@@ -96,24 +121,24 @@ impl StorageAreaMap {
         });
         let quota_used = self.quota_used - old_size + new_size;
         if check_quota && new_size > old_size && quota_used > kPerStorageAreaQuota {
-            return false;
+            return Err(QuotaExceeded);
         }
         self.quota_used = quota_used;
-        match old {
-            Some(index) => self.entries[index].1 = value,
-            None => self.entries.push((key, value)),
-        }
-        true
+        Ok(match old {
+            Some(index) => Some(std::mem::replace(&mut self.entries[index].1, value)),
+            None => {
+                self.entries.push((key, value));
+                None
+            }
+        })
     }
 
-    /// StorageAreaImpl::Delete: whether the key was there.
-    fn RemoveItem(&mut self, key: &[u16]) -> bool {
-        let Some(index) = self.Find(key) else {
-            return false;
-        };
+    /// StorageAreaImpl::Delete: the removed value, None without the key.
+    fn RemoveItem(&mut self, key: &[u16]) -> Option<Vec<u16>> {
+        let index = self.Find(key)?;
         let (k, v) = self.entries.remove(index);
         self.quota_used -= (k.len() + v.len()) * 2;
-        true
+        Some(v)
     }
 
     /// StorageAreaImpl::DeleteAll: whether the map had entries.
@@ -121,6 +146,110 @@ impl StorageAreaMap {
         let had_entries = !self.entries.is_empty();
         *self = StorageAreaMap::default();
         had_entries
+    }
+}
+
+/// A set that would grow the area past kPerStorageAreaQuota.
+struct QuotaExceeded;
+
+// ---- Storage event sources ----
+
+/// The wake of the thread that owns a source (callable from any thread).
+pub type StorageEventWake = Arc<dyn Fn() + Send + Sync>;
+
+/// One storage event for a source's Window: the arguments of
+/// CachedStorageArea::EnqueueStorageEvent (cached_storage_area.cc:694-698)
+/// as StorageArea::EnqueueStorageEvent receives them (storage_area.cc:
+/// 214-217). A null key (None) is a clear(); a null value is a missing
+/// item. `url` is the mutating Window's URL (StorageArea::GetPageUrl,
+/// storage_area.cc:210-212).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StorageEventRecord {
+    pub key: Option<Vec<u16>>,
+    pub old_value: Option<Vec<u16>>,
+    pub new_value: Option<Vec<u16>>,
+    pub url: String,
+}
+
+/// The storage events queued for one source and its owning thread's wake
+/// (the receiving end of the StorageAreaObserver pipe).
+pub struct StorageEventInbox {
+    queue: Mutex<VecDeque<StorageEventRecord>>,
+    wake: Option<StorageEventWake>,
+    closed: AtomicBool,
+}
+
+impl StorageEventInbox {
+    fn new(wake: Option<StorageEventWake>) -> Arc<Self> {
+        Arc::new(Self {
+            queue: Mutex::new(VecDeque::new()),
+            wake,
+            closed: AtomicBool::new(false),
+        })
+    }
+
+    fn Deliver(&self, record: StorageEventRecord) {
+        if self.closed.load(Ordering::Acquire) {
+            return;
+        }
+        Lock(&self.queue).push_back(record);
+        if let Some(wake) = &self.wake {
+            wake();
+        }
+    }
+
+    /// The oldest storage event delivered to this source.
+    pub fn TakeEvent(&self) -> Option<StorageEventRecord> {
+        if self.closed.load(Ordering::Acquire) {
+            return None;
+        }
+        Lock(&self.queue).pop_front()
+    }
+
+    pub fn HasEvent(&self) -> bool {
+        !self.closed.load(Ordering::Acquire) && !Lock(&self.queue).is_empty()
+    }
+
+    fn Close(&self) {
+        self.closed.store(true, Ordering::Release);
+        Lock(&self.queue).clear();
+    }
+}
+
+/// One registered source of an area (an entry of CachedStorageArea::
+/// areas_, cached_storage_area.h, keyed by its id).
+struct RegisteredSource {
+    id: u64,
+    inbox: Arc<StorageEventInbox>,
+}
+
+/// base::Token::CreateRandom for a source id (cached_storage_area.cc:176):
+/// unique in the process.
+static NEXT_SOURCE_ID: AtomicU64 = AtomicU64::new(1);
+
+/// A Window StorageArea's registration as a source of its area
+/// (CachedStorageArea::RegisterSource, cached_storage_area.cc:175-179).
+/// Dropping it unregisters the source (a StorageArea whose Window is gone
+/// is removed from areas_, cached_storage_area.cc:703-711).
+pub struct StorageAreaSource {
+    id: u64,
+    area: Weak<StorageAreaImpl>,
+    inbox: Arc<StorageEventInbox>,
+}
+
+impl StorageAreaSource {
+    /// The storage events other sources' mutations queued for this one.
+    pub fn Inbox(&self) -> &Arc<StorageEventInbox> {
+        &self.inbox
+    }
+}
+
+impl Drop for StorageAreaSource {
+    fn drop(&mut self) {
+        self.inbox.Close();
+        if let Some(area) = self.area.upgrade() {
+            Lock(&area.sources).retain(|source| source.id != self.id);
+        }
     }
 }
 
@@ -133,6 +262,9 @@ pub struct StorageAreaImpl {
     /// (LocalStorageImpl::StorageAreaHolder, local_storage_impl.cc:72-170);
     /// None for a session area or an unshared one.
     database: Option<(Weak<LocalStorageImpl>, String)>,
+    /// CachedStorageArea::areas_: the Window StorageAreas registered as
+    /// sources, in registration order.
+    sources: Mutex<Vec<RegisteredSource>>,
 }
 
 impl StorageAreaImpl {
@@ -146,7 +278,53 @@ impl StorageAreaImpl {
         Arc::new(Self {
             map: Mutex::new(map),
             database,
+            sources: Mutex::new(Vec::new()),
         })
+    }
+
+    /// CachedStorageArea::RegisterSource (cached_storage_area.cc:175-179):
+    /// register a Window's StorageArea; `wake` is its document thread's
+    /// wake, called after each storage event queued for it.
+    pub fn RegisterSource(self: &Arc<Self>, wake: Option<StorageEventWake>) -> StorageAreaSource {
+        let id = NEXT_SOURCE_ID.fetch_add(1, Ordering::Relaxed);
+        let inbox = StorageEventInbox::new(wake);
+        Lock(&self.sources).push(RegisteredSource {
+            id,
+            inbox: inbox.clone(),
+        });
+        StorageAreaSource {
+            id,
+            area: Arc::downgrade(self),
+            inbox,
+        }
+    }
+
+    /// The inboxes of every source but `source` (the `area.value !=
+    /// source_id` filter of CachedStorageArea::EnqueueStorageEvent,
+    /// cached_storage_area.cc:704-705).
+    fn OtherSources(&self, source: Option<&StorageAreaSource>) -> Vec<Arc<StorageEventInbox>> {
+        let source_id = source.map(|source| source.id);
+        Lock(&self.sources)
+            .iter()
+            .filter(|registered| Some(registered.id) != source_id)
+            .map(|registered| registered.inbox.clone())
+            .collect()
+    }
+
+    /// CachedStorageArea::EnqueueStorageEvent (cached_storage_area.cc:
+    /// 694-711) on the sources `others` selected before the mutation: a
+    /// key change that leaves the value as it was enqueues nothing.
+    fn EnqueueStorageEvent(others: Vec<Arc<StorageEventInbox>>, record: StorageEventRecord) {
+        if record.key.is_some() && record.new_value == record.old_value {
+            return;
+        }
+        let Some((last, rest)) = others.split_last() else {
+            return;
+        };
+        for inbox in rest {
+            inbox.Deliver(record.clone());
+        }
+        last.Deliver(record);
     }
 
     /// CachedStorageArea::GetLength.
@@ -184,48 +362,119 @@ impl StorageAreaImpl {
         Some((database.upgrade()?, storage_key.as_str()))
     }
 
-    /// CachedStorageArea::SetItem -> StorageAreaImpl::Put: false when the
-    /// new value would exceed the area's quota (storage_area_impl.cc:
-    /// 331-347); a stored change is committed (:349-358).
-    pub fn SetItem(&self, key: Vec<u16>, value: Vec<u16>) -> bool {
-        let Some((database, storage_key)) = self.Database() else {
-            return Lock(&self.map).SetItem(key, value, true);
+    /// CachedStorageArea::SetItem (cached_storage_area.cc:74-110) ->
+    /// StorageAreaImpl::Put: false when the new value would exceed the
+    /// area's quota (storage_area_impl.cc:331-347); a stored change is
+    /// committed (:349-358) and enqueued as a storage event on every other
+    /// source (KeyChanged, storage_area_impl.cc:368; cached_storage_area.cc:
+    /// 107-108, 333-365). `source` is the mutating Window's registration,
+    /// `page_url` its URL (StorageArea::GetPageUrl).
+    pub fn SetItem(
+        &self,
+        key: Vec<u16>,
+        value: Vec<u16>,
+        source: Option<&StorageAreaSource>,
+        page_url: &dyn Fn() -> String,
+    ) -> bool {
+        let others = self.OtherSources(source);
+        // The event's key and new value, kept only when a source listens.
+        let event = (!others.is_empty()).then(|| (key.clone(), value.clone()));
+        let old_value = match self.Database() {
+            None => Lock(&self.map).SetItem(key, value, true),
+            Some((database, storage_key)) => {
+                // Lock order: the file, then the map, so the file's records
+                // follow the maps' order.
+                let mut log = Lock(&database.log);
+                let record = EncodeChange(storage_key, &Change::Put(&key, &value));
+                let stored = Lock(&self.map).SetItem(key, value, true);
+                if stored.is_ok() {
+                    database.Commit(&mut log, &record);
+                }
+                stored
+            }
         };
-        // Lock order: the file, then the map, so the file's records follow
-        // the maps' order.
-        let mut log = Lock(&database.log);
-        let record = EncodeChange(storage_key, &Change::Put(&key, &value));
-        if !Lock(&self.map).SetItem(key, value, true) {
+        let Ok(old_value) = old_value else {
             return false;
+        };
+        if let Some((key, new_value)) = event {
+            Self::EnqueueStorageEvent(
+                others,
+                StorageEventRecord {
+                    key: Some(key),
+                    old_value,
+                    new_value: Some(new_value),
+                    url: page_url(),
+                },
+            );
         }
-        database.Commit(&mut log, &record);
         true
     }
 
-    /// CachedStorageArea::RemoveItem -> StorageAreaImpl::Delete
-    /// (storage_area_impl.cc:372-452).
-    pub fn RemoveItem(&self, key: &[u16]) {
-        let Some((database, storage_key)) = self.Database() else {
-            Lock(&self.map).RemoveItem(key);
+    /// CachedStorageArea::RemoveItem (cached_storage_area.cc:112-135) ->
+    /// StorageAreaImpl::Delete (storage_area_impl.cc:372-452): removing a
+    /// missing key changes nothing and enqueues no event; removing an item
+    /// enqueues one on every other source (KeyDeleted, cached_storage_
+    /// area.cc:419-448).
+    pub fn RemoveItem(&self, key: &[u16], source: Option<&StorageAreaSource>, page_url: &dyn Fn() -> String) {
+        let others = self.OtherSources(source);
+        let old_value = match self.Database() {
+            None => Lock(&self.map).RemoveItem(key),
+            Some((database, storage_key)) => {
+                let mut log = Lock(&database.log);
+                let removed = Lock(&self.map).RemoveItem(key);
+                if removed.is_some() {
+                    database.Commit(&mut log, &EncodeChange(storage_key, &Change::Delete(key)));
+                }
+                removed
+            }
+        };
+        let Some(old_value) = old_value else {
             return;
         };
-        let mut log = Lock(&database.log);
-        if Lock(&self.map).RemoveItem(key) {
-            database.Commit(&mut log, &EncodeChange(storage_key, &Change::Delete(key)));
+        if others.is_empty() {
+            return;
         }
+        Self::EnqueueStorageEvent(
+            others,
+            StorageEventRecord {
+                key: Some(key.to_vec()),
+                old_value: Some(old_value),
+                new_value: None,
+                url: page_url(),
+            },
+        );
     }
 
-    /// CachedStorageArea::Clear -> StorageAreaImpl::DeleteAll
-    /// (storage_area_impl.cc:454-502).
-    pub fn Clear(&self) {
-        let Some((database, storage_key)) = self.Database() else {
-            Lock(&self.map).Clear();
-            return;
+    /// CachedStorageArea::Clear (cached_storage_area.cc:137-173) ->
+    /// StorageAreaImpl::DeleteAll (storage_area_impl.cc:454-502): clearing
+    /// a non-empty area enqueues one event with a null key on every other
+    /// source (AllDeleted with was_nonempty, cached_storage_area.cc:
+    /// 450-495); clearing an empty one enqueues none.
+    pub fn Clear(&self, source: Option<&StorageAreaSource>, page_url: &dyn Fn() -> String) {
+        let others = self.OtherSources(source);
+        let was_nonempty = match self.Database() {
+            None => Lock(&self.map).Clear(),
+            Some((database, storage_key)) => {
+                let mut log = Lock(&database.log);
+                let was_nonempty = Lock(&self.map).Clear();
+                if was_nonempty {
+                    database.Commit(&mut log, &EncodeChange(storage_key, &Change::DeleteAll));
+                }
+                was_nonempty
+            }
         };
-        let mut log = Lock(&database.log);
-        if Lock(&self.map).Clear() {
-            database.Commit(&mut log, &EncodeChange(storage_key, &Change::DeleteAll));
+        if !was_nonempty || others.is_empty() {
+            return;
         }
+        Self::EnqueueStorageEvent(
+            others,
+            StorageEventRecord {
+                key: None,
+                old_value: None,
+                new_value: None,
+                url: page_url(),
+            },
+        );
     }
 }
 
@@ -489,7 +738,7 @@ fn Replay(payload: &[u8], maps: &mut HashMap<String, StorageAreaMap>) -> Result<
                 for _ in 0..decoder.U32()? {
                     let key = decoder.Units()?;
                     let value = decoder.Units()?;
-                    map.SetItem(key, value, false);
+                    let _ = map.SetItem(key, value, false);
                 }
                 snapshot.insert(storage_key, map);
             }
@@ -499,7 +748,7 @@ fn Replay(payload: &[u8], maps: &mut HashMap<String, StorageAreaMap>) -> Result<
             let storage_key = decoder.Str()?;
             let key = decoder.Units()?;
             let value = decoder.Units()?;
-            maps.entry(storage_key).or_default().SetItem(key, value, false);
+            let _ = maps.entry(storage_key).or_default().SetItem(key, value, false);
         }
         RECORD_DELETE => {
             let storage_key = decoder.Str()?;

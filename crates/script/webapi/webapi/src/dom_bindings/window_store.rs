@@ -403,6 +403,8 @@ impl WindowWrapperStore {
         // DedicatedWorker::ContextDestroyed: the Window's workers terminate.
         self.WorkersContextDestroyed();
         self.MediaQueryContextDestroyed();
+        // The Window's StorageAreas leave their areas' sources.
+        self.StorageEventsContextDestroyed();
         if self.wrappers.MarkContextDestroyed() {
             return;
         }
@@ -556,12 +558,14 @@ impl WindowAreaStore for WindowWrapperStore {
             DOMRectNative::new(x, y, width, height, false),
         ))))
     }
-    // The Page's shared Web Storage area of the Window's storage key.
-    fn StorageCachedArea(
+    // The Window's StorageArea over the Page's shared Web Storage area of
+    // the Window's storage key, registered as a source of its storage
+    // events (`storage_port`).
+    fn CreateStorageArea(
         &self,
         storage_type: webapi_window::storage::StorageType,
-    ) -> Arc<dom_storage::StorageAreaImpl> {
-        self.StorageCachedAreaFor(storage_type)
+    ) -> Rc<webapi_window::storage::StorageArea> {
+        self.CreateStorageAreaFor(storage_type)
     }
 }
 /// The fetch area's script values, for the Window area.

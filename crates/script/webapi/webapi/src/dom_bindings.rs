@@ -330,7 +330,10 @@ impl DOMJavaScriptBindings {
     }
     /// The Window's task runner for its dedicated workers' parent tasks
     /// (DedicatedWorkerObjectProxy's parent ExecutionContext task runners).
+    /// The same host task runner carries the storage events other Windows'
+    /// mutations send this Window (`window_store::storage_port`).
     pub(crate) fn BindWorkerTaskRunner(&self, runner: webapi_fetch::workers::WorkerTaskRunner) {
+        self.window_store.BindStorageTaskRunner(runner.clone());
         self.window_store.BindWorkerTaskRunner(runner);
     }
     /// Whether one of the Window's dedicated workers registered an
