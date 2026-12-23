@@ -362,6 +362,13 @@ pub fn AutoAppearanceFor(document: &Document, element: usize) -> Result<Appearan
     if document.TextFieldSpinButtonHost(element).is_some() {
         return Ok(AppearanceValue::kInnerSpinButton);
     }
+    // layout_theme.cc AutoAppearanceFor: a user-agent shadow element whose id
+    // is shadow_element_names::kIdSearchClearButton ("search-clear", the
+    // search field's SearchFieldCancelButtonElement) is
+    // kSearchFieldCancelButton, whose AdjustStyle sizes it from the font.
+    if document.SearchCancelButtonHost(element).is_some() {
+        return Ok(AppearanceValue::kSearchFieldCancelButton);
+    }
     Ok(match node.Name() {
         "button" => AppearanceValue::kButton,
         "meter" => AppearanceValue::kMeter,
