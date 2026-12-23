@@ -82,18 +82,10 @@ pub struct HarfBuzzFace {
 
 impl HarfBuzzFace {
     pub fn new(platform_data: &FontPlatformData) -> Self {
-        let uses_backend_advances = platform_data.Backend().is_some() && {
-            #[cfg(target_vendor = "apple")]
-            {
-                // Chromium keeps HarfBuzz advances for AAT trak unless
-                // sbix requires the Skia strike path.
-                !platform_data.RawFont().UsesOpenTypeHorizontalAdvances()
-            }
-            #[cfg(not(target_vendor = "apple"))]
-            {
-                true
-            }
-        };
+        // Keep HarfBuzz advances for AAT trak unless sbix requires a strike.
+        let uses_backend_advances = platform_data.Backend().is_some()
+            && (platform_data.MetricPolicy() != crate::fonts::font_backend::FontMetricPolicy::CoreText
+                || !platform_data.RawFont().UsesOpenTypeHorizontalAdvances());
         Self {
             platform_data_: Member::from_ptr(
                 platform_data as *const FontPlatformData as *mut FontPlatformData,

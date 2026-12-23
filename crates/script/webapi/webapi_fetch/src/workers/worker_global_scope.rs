@@ -416,6 +416,8 @@ pub struct WorkerGlobalScopeParams {
     pub url: Url,
     pub name: String,
     pub user_agent: String,
+    pub navigator_platform: String,
+    pub gzip_os_code: u8,
     pub hardware_concurrency: u32,
     /// The parent Document's URL (the worker's referrer).
     pub referrer: String,
@@ -435,6 +437,8 @@ pub struct WorkerGlobalScopeState {
     url: RefCell<Url>,
     name: String,
     user_agent: String,
+    navigator_platform: String,
+    gzip_os_code: u8,
     hardware_concurrency: u32,
     referrer: String,
     secure_context: bool,
@@ -549,6 +553,8 @@ impl WorkerGlobalScopeState {
             url: RefCell::new(params.url),
             name: params.name,
             user_agent: params.user_agent,
+            navigator_platform: params.navigator_platform,
+            gzip_os_code: params.gzip_os_code,
             hardware_concurrency: params.hardware_concurrency,
             referrer: params.referrer,
             secure_context: params.secure_context,
@@ -1089,17 +1095,6 @@ fn URLParts(url: &Url) -> HostValue {
     )
 }
 
-/// NavigatorID::platform (navigator_id.cc:61-84).
-fn Platform() -> String {
-    if cfg!(target_os = "macos") {
-        "MacIntel".into()
-    } else if cfg!(target_os = "windows") {
-        "Win32".into()
-    } else {
-        format!("Linux {}", std::env::consts::ARCH)
-    }
-}
-
 /// One native member call, outside the host's borrow.
 fn InvokeNative(
     state: &Rc<WorkerGlobalScopeState>,
@@ -1380,7 +1375,7 @@ fn InvokeNative(
             state
                 .compressors
                 .borrow_mut()
-                .insert(id, CompressionCodec::new(parsed, decompress));
+                .insert(id, CompressionCodec::new(parsed, decompress, state.gzip_os_code));
             Value(HostValue::Number(id as f64))
         }
         // DeflateTransformer / InflateTransformer::Transform (id, bytes) and
@@ -1626,7 +1621,7 @@ fn InvokeNative(
                 HostValue::String(state.Url().origin().ascii_serialization()),
             ),
             ("userAgent".into(), HostValue::String(state.user_agent.clone())),
-            ("platform".into(), HostValue::String(Platform())),
+            ("platform".into(), HostValue::String(state.navigator_platform.clone())),
             (
                 "hardwareConcurrency".into(),
                 HostValue::Number(f64::from(state.hardware_concurrency)),

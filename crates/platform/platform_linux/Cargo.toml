@@ -1,0 +1,9 @@
+[package]
+name = "platform_linux"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+platform = { path = "../platform" }
+font_engine = { path = "../../text/font_engine" }

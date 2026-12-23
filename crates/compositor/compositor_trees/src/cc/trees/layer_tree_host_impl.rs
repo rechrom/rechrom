@@ -828,7 +828,6 @@ impl LayerTreeHostImpl {
                     id,
                     is_trees_in_viz_client,
                 ));
-            #[cfg(target_os = "android")]
             if context
                 .services
                 .ShouldScrollJankV4MetricReportAndroidAppJankStats()

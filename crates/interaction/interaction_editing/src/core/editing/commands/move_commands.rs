@@ -125,11 +125,14 @@ pub fn VerticalScrollDistance(
     editable: bool,
     padding_height: i32,
     visible_height: i32,
+    page_overlap_limit: Option<u32>,
 ) -> i32 {
     if !overflow_scrollable && !editable {
         return 0;
     }
-    interaction_scrolling::cc::input::scroll_utils::CalculatePageStep(padding_height.min(visible_height))
+    interaction_scrolling::cc::input::scroll_utils::ScrollUtils::CalculatePageStep(
+        padding_height.min(visible_height), page_overlap_limit,
+    )
 }
 pub fn PageMovementSelectionOptions(
     alter: A,

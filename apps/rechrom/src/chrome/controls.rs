@@ -202,14 +202,14 @@ mod tests {
             None,
             None,
         );
-        let settings = crate::interaction_text_settings::current().unwrap();
+        let settings = platform_desktop::interaction_text_settings::current().unwrap();
         page.Apply(browser::page::PageHostInput::InteractionTextSettings {
             editing_behavior: settings.editing_behavior,
             ui_locale: settings.ui_locale,
             smart_insert_delete_enabled: settings.smart_insert_delete_enabled,
         })
         .unwrap();
-        let cursor = crate::cursor_screen_info::current();
+        let cursor = platform_desktop::cursor_screen_info::current();
         page.Apply(browser::page::PageHostInput::SystemCursorSize {
             width_dip: cursor.width_dip as f32,
             height_dip: cursor.height_dip as f32,

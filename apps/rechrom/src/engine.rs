@@ -18,7 +18,7 @@ use std::{
     io,
     rc::Rc,
     sync::{mpsc, Arc, Mutex},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 #[cfg(test)]
@@ -174,7 +174,7 @@ impl FatalError {
 }
 #[derive(Debug)]
 pub enum UserEvent {
-    StartSystemDrag(crate::native_drag::Start),
+    StartSystemDrag(platform::host::drag::Start),
     OpenDevTools,
     CloseWindow,
     FrameReady,
@@ -213,9 +213,9 @@ pub enum Command {
         scale: f64,
     },
     Redraw,
-    TargetDrag(crate::native_drag::Target),
+    TargetDrag(platform::host::drag::Target),
     Input(InputEvent),
-    Wheel(crate::input::WheelSample),
+    Wheel(platform::host::wheel::WheelSample),
     QueuedInput {
         input: InputEvent,
         queued_at: Instant,
@@ -338,160 +338,6 @@ impl Output {
         (self.notify)(UserEvent::Message(error.to_string()));
     }
 }
-// MainThreadSchedulerImpl keeps a presentation ThreadType lease on its page
-// thread. PlatformThreadApple maps that type to USER_INTERACTIVE; an ordinary
-// std::thread otherwise inherits default QoS, even while composing a window.
-// Windows and Linux map ThreadType::kPresentation as well:
-// base/threading/platform_thread_win.cc:386-387 (THREAD_PRIORITY_ABOVE_NORMAL)
-// and platform_thread_linux.cc:296-298 (nice -8, which an unprivileged
-// process may be refused; Chromium only logs that failure).
-pub(crate) fn set_presentation_thread_priority() {
-    #[cfg(target_os = "windows")]
-    {
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn GetCurrentThread() -> *mut std::ffi::c_void;
-            fn SetThreadPriority(thread: *mut std::ffi::c_void, priority: i32) -> i32;
-        }
-        const THREAD_PRIORITY_ABOVE_NORMAL: i32 = 1;
-        if unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL) } == 0 {
-            eprintln!("page-thread-priority: {}", io::Error::last_os_error());
-        }
-    }
-    #[cfg(target_os = "linux")]
-    {
-        unsafe extern "C" {
-            fn setpriority(which: i32, who: u32, prio: i32) -> i32;
-        }
-        const PRIO_PROCESS: i32 = 0;
-        const PRESENTATION_NICE_VALUE: i32 = -8;
-        // `who == 0` names the calling thread: the nice value is per-thread
-        // under NPTL. Lacking CAP_SYS_NICE is expected and left at default.
-        let _ = unsafe { setpriority(PRIO_PROCESS, 0, PRESENTATION_NICE_VALUE) };
-    }
-    #[cfg(target_os = "macos")]
-    {
-        unsafe extern "C" {
-            fn pthread_set_qos_class_self_np(qos_class: u32, relative_priority: i32) -> i32;
-        }
-        const QOS_CLASS_USER_INTERACTIVE: u32 = 0x21;
-        // Call only on workers that deliver or consume the presentation
-        // deadline. This changes scheduling class, never realtime policy.
-        let result = unsafe { pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) };
-        if result != 0 {
-            eprintln!(
-                "page-thread-priority: {}",
-                io::Error::from_raw_os_error(result)
-            );
-        }
-    }
-}
-
-pub fn spawn(
-    viewport: Viewport,
-    address: String,
-    output: Output,
-    window_target: crate::window_surface::DisplayTarget,
-    fallback_interval: Duration,
-    display_id: Option<u32>,
-    presentation_config: crate::presentation_runtime::Config,
-    prefers_reduced_motion: bool,
-) -> io::Result<mpsc::Sender<Command>> {
-    crate::browser_host::spawn(
-        viewport,
-        address,
-        output,
-        window_target,
-        fallback_interval,
-        display_id,
-        presentation_config,
-        prefers_reduced_motion,
-    )
-}
-
-/// The web scrollbar theme Blink selects on this platform
-/// (ScrollbarTheme::NativeTheme, scrollbar_theme_aura.cc:109-120).
-///
-/// Windows and Linux: IsFluentScrollbarEnabled() is true
-/// (native_theme_features.cc:68-75) and kOverlayScrollbar is disabled by
-/// default there (native_theme_features.cc:19-26, 81-89), so the theme is a
-/// classic, non-overlay ScrollbarThemeFluent whose scrollbars take layout
-/// space: thickness = the Fluent track part width, kScrollbarThickness 15
-/// (scrollbar_theme_fluent.cc:55-60, native_theme_fluent.h:35), times
-/// Proportion 2/3 for `scrollbar-width: thin` (scrollbar_theme_aura.cc:61-62,
-/// 448-454); MinimumThumbLength is the thumb part length, 17
-/// (scrollbar_theme_aura.cc:192-204, native_theme_fluent.cc:79-81); it has
-/// arrow buttons and is not a solid-color theme.
-/// The colors are the default light/dark Fluent ColorProvider values
-/// (ScrollbarColors::FluentLight/FluentDark: fluent_ui_color_mixer.cc:16-37,
-/// color_provider_utils.cc:527-542).
-/// ScrollbarThemeFluent's own geometry: scrollbar_button_length_ is the
-/// kPartScrollbarUpArrow height, kScrollbarButtonSideLength 18, and
-/// scrollbar_thumb_thickness_ the kPartScrollbarVerticalThumb width, 9
-/// (scrollbar_theme_fluent.cc:26-40, native_theme_fluent.h:35-39,
-/// native_theme_fluent.cc:75-81).
-/// The arrow icon typeface is NativeThemeFluent::GetArrowIconTypeface's
-/// "Segoe Fluent Icons" match (native_theme_fluent.cc:339-345), found through
-/// the platform font service; without it (Linux, older Windows) arrows are
-/// the triangle branch (lines 256-259).
-/// TODO: the forced-colors ColorProvider is not connected.
-///
-/// macOS keeps the established ScrollbarThemeMac metrics.
-fn configure_platform_scrollbar_theme(metrics: &mut layout::values::ScrollbarThemeMetrics) {
-    #[cfg(not(target_os = "macos"))]
-    {
-        const FLUENT_SCROLLBAR_THICKNESS: i32 = 15;
-        *metrics = layout::values::ScrollbarThemeMetrics {
-            auto_thickness: FLUENT_SCROLLBAR_THICKNESS,
-            thin_thickness: (FLUENT_SCROLLBAR_THICKNESS as f32 * 2.0 / 3.0).round() as i32,
-            minimum_thumb_length: 17,
-            has_buttons: true,
-            uses_overlay_scrollbars: false,
-            is_solid_color: false,
-            uses_macos_painted_scrollbars: false,
-            uses_fluent_scrollbars: true,
-            fluent_thumb_thickness: 9,
-            fluent_button_length: 18,
-            arrow_icon_typeface: FluentArrowIconTypeface(),
-            ..layout::values::ScrollbarThemeMetrics::default()
-        };
-    }
-    #[cfg(target_os = "macos")]
-    let _ = metrics;
-}
-
-/// NativeThemeFluent::GetArrowIconTypeface (native_theme_fluent.cc:339-345):
-/// matched once and kept for the process, as the NativeTheme singleton keeps
-/// typeface_, with the glyphs of the kCodePointMap code points PaintArrowButton
-/// draws (lines 236-241).
-#[cfg(not(target_os = "macos"))]
-#[allow(non_snake_case)]
-fn FluentArrowIconTypeface() -> Option<&'static layout::values::ScrollbarArrowIconTypeface> {
-    use layout::values::{ScrollbarArrowIconTypeface, ScrollbarArrowPart};
-    static TYPEFACE: std::sync::OnceLock<Option<ScrollbarArrowIconTypeface>> =
-        std::sync::OnceLock::new();
-    TYPEFACE
-        .get_or_init(|| {
-            let face =
-                platform::system_font_provider::MatchFamilyStyle(ScrollbarArrowIconTypeface::kFamily)?;
-            // Indexed by ScrollbarArrowPart, as ScrollbarArrowIconTypeface::glyphs.
-            let characters = [
-                ScrollbarArrowPart::kScrollbarDownArrow,
-                ScrollbarArrowPart::kScrollbarLeftArrow,
-                ScrollbarArrowPart::kScrollbarRightArrow,
-                ScrollbarArrowPart::kScrollbarUpArrow,
-            ]
-            .map(ScrollbarArrowIconTypeface::CodePoint);
-            let glyphs =
-                platform::system_font_provider::CharactersToGlyphs(&face, &characters)?;
-            Some(ScrollbarArrowIconTypeface {
-                face,
-                glyphs: [glyphs[0], glyphs[1], glyphs[2], glyphs[3]],
-            })
-        })
-        .as_ref()
-}
-
 fn configure_scrollbar_mode(
     metrics: &mut layout::values::ScrollbarThemeMetrics,
     mode: Option<&str>,
@@ -516,52 +362,16 @@ pub(crate) fn create_document(
     scale: f64,
     scripting: bool,
     prefers_reduced_motion: bool,
-    text_settings: &crate::interaction_text_settings::InteractionTextSettings,
-    font_backend_factory: browser::BrowserFontBackendFactory,
-    cookie_store: std::sync::Arc<loader::network::cookies::CookieMonster>,
+    text_settings: &platform::host::InteractionTextSettings,
+    services: &platform::host::WindowServices,
+    context: &browser::BrowserContext,
     client: Rc<RefCell<dyn PageClient>>,
-    threads: browser::page::PageThreads,
     document_wake: loader::network::URLWakeCallback,
 ) -> io::Result<Page> {
-    let mut options = loader::network::DefaultURLLoaderOptions::default();
-    // One cookie store per profile: StoragePartitionImpl's NetworkContext
-    // owns the URLRequestContext whose cookie_store every renderer's
-    // RestrictedCookieManager and every URLLoader of that partition use
-    // (services/network/network_context.cc). A navigation's new Page reads
-    // and writes the same store as the Page it replaces.
-    options.cookie_store = Some(cookie_store);
-    // Keep the process-wide admission window bounded. Letting every discovered
-    // subresource enter one HTTP/2 connection at once can exhaust the peer's
-    // active stream window: late critical resources receive headers but never
-    // make body progress. The scheduler partitions these slots by priority, so
-    // fonts and render-blocking CSS still bypass ordinary scripts and media.
-    options.max_parallel_requests = 32;
-    options.trace_requests = std::env::var_os("BROWSER_APP_TRACE_NETWORK").is_some();
-    // embedder_support::GetUserAgentInternal (user_agent_utils.cc:216-220):
-    // `if (HasSwitch(kHeadless)) product.insert(0, "Headless");`. The same
-    // string reaches the loader, XHR and navigator.userAgent below.
-    if crate::options::has_headless_switch() {
-        options.user_agent = options.user_agent.replacen(" Chrome/", " HeadlessChrome/", 1);
-    }
-    // ContentBrowserClient::GetUserAgentMetadata (embedder_support::
-    // GetUserAgentMetadata): the network service's Sec-CH-UA headers and the
-    // Window's navigator.userAgentData read the same metadata.
-    options.user_agent_metadata = Some(crate::user_agent_metadata::GetUserAgentMetadata());
-    let loader = Rc::new(RefCell::new(loader::network::DefaultURLLoader::new(
-        options.clone(),
-    )?));
-    let images = Rc::new(RefCell::new(
-        image_decoders::skia_image_decoder::SkiaImageDecoder,
-    ));
-    let registry = browser::CreateLayoutRegistry();
-    let mut host = browser::CreatePageHostEnvironmentWithFontBackendFactory(
-        width.ceil() as u32,
-        height.ceil() as u32,
-        font_backend_factory,
-    );
+    let mut host = context.page_environment(Size { width, height });
     // The host selects a theme; pure layout receives only immutable metrics.
     // The platform's web theme first, then an explicit overlay override.
-    configure_platform_scrollbar_theme(
+    (services.scrollbar_theme)(
         host.environment
             .scrollbar_theme
             .as_mut()
@@ -585,7 +395,6 @@ pub(crate) fn create_document(
     )?;
     // The web NativeTheme's overlay bit follows the same preference.
     browser::UpdateWebNativeThemeScrollbarPartSizes(&mut host.environment);
-    host.layout_size = Size { width, height };
     host.environment.device_pixel_ratio = scale;
     host.environment.prefers_reduced_motion = prefers_reduced_motion;
     // Source: WebFrameWidgetImpl::SetZoomInternal. Chromium's layout zoom is
@@ -595,48 +404,26 @@ pub(crate) fn create_document(
     // the same factor before raster. Keeping DSF in this source path preserves
     // LayoutUnit precision at high DPI instead of scaling a DPR-1 layout.
     host.environment.layout_zoom_factor = scale;
-    let document_images = Rc::new(RefCell::new(browser::CreateSVGImageDecoderWithEnvironment(
-        &registry,
-        &host,
-    )));
-    // Dedicated workers' backing threads, runtimes and transports (the
-    // renderer's Platform::CreateThread and the worker's URLLoaderFactory
-    // over the same network options).
-    let mut threads = threads;
-    if scripting {
-        threads.workers = Some(crate::worker_threads::WorkerThreads::new(
-            options.clone(),
-            document_wake,
-        ));
-    }
-    let environment = if scripting {
-        Some(browser::page::ScriptEnvironment {
-            // This embedding owns a 16 MiB thread. The unoptimized translated
-            // VM uses about 87 KiB per call; retain 8 MiB for host/layout frames.
-            // The OS default time zone reaches ECMA-402 as a typed value.
-            runtime: Box::new(
-                javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime::with_max_stack_size(8 * 1024 * 1024)
-                    .with_intl_environment(javascript::quickjs_javascript_runtime::IntlEnvironment {
-                        default_time_zone: crate::host_time_zone::current(),
-                    }),
-            ),
-            xhr: loader::fetch::xhr_transport::CreateHTTPXMLHttpRequestTransport(&options)?,
-            user_agent_metadata: options.user_agent_metadata.clone().unwrap_or_default(),
-            user_agent: options.user_agent,
-        })
-    } else {
-        None
-    };
-    let mut page = Page::CreateWithThreads(
-        loader,
-        images,
-        document_images,
-        host,
-        environment,
-        Some(client),
-        threads,
-    );
-    page.Apply(browser::page::PageHostInput::NativeFileReader(crate::native_file::create()?)).expect("page host input");
+    let page_scripting = scripting.then(|| {
+        use javascript::quickjs_javascript_runtime::{IntlEnvironment, QuickJsJavaScriptRuntime};
+        // This embedding owns a 16 MiB thread. Retain 8 MiB for host/layout frames.
+        let runtime = QuickJsJavaScriptRuntime::with_max_stack_size(8 * 1024 * 1024)
+            .with_intl_environment(IntlEnvironment {
+                default_time_zone: services.locale.time_zone(),
+            });
+        browser::browser_context::PageScripting {
+            runtime: Box::new(runtime),
+            workers: Some(crate::worker_threads::WorkerThreads::new(
+                context.network.clone(),
+                services.locale.clone(),
+                context.platform.fonts.clone(),
+                context.platform.available_parallelism,
+                document_wake,
+            )),
+        }
+    });
+    let mut page = context.create_page(host, Some(client), page_scripting)?;
+    page.Apply(browser::page::PageHostInput::NativeFileReader(services.files.create_reader()?)).expect("page host input");
     page.Apply(browser::page::PageHostInput::InteractionTextSettings {
         editing_behavior: text_settings.editing_behavior,
         ui_locale: text_settings.ui_locale.clone(),
@@ -645,7 +432,7 @@ pub(crate) fn create_document(
     if let Some(locale) = &text_settings.temporal_locale {
         page.Apply(browser::page::PageHostInput::TemporalInputLocale(locale.clone())).expect("page host input");
     }
-    page.Apply(browser::page::PageHostInput::KillRing(Rc::new(crate::native_kill_ring::NativeKillRing))).expect("page host input");
+    page.Apply(browser::page::PageHostInput::KillRing((services.kill_ring)())).expect("page host input");
     page.Apply(browser::page::PageHostInput::ScrollAnimatorEnabled(
         crate::options::scroll_animator_enabled(),
     ))

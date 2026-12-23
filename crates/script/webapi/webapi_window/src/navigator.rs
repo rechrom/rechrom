@@ -17,6 +17,7 @@ fn text(value: &str) -> IDLResult<DOMString> {
 /// The Window's Navigator for a Window whose user agent is `user_agent`.
 pub struct NavigatorBinding<'a> {
     pub user_agent: &'a str,
+    pub navigator_platform: &'a str,
     /// The Window's current Document, if it has one.
     pub document: Option<&'a dyn crate::doors::WindowDocument>,
     /// The frame's Settings::GetMaxTouchPoints (the host's
@@ -60,16 +61,9 @@ impl NavigatorImpl for NavigatorBinding<'_> {
             .into_owned(),
         ))
     }
-    // navigator_id.cc:61-84 NavigatorID::platform: "MacIntel" on Mac,
-    // "Win32" on Windows, uname's "<sysname> <machine>" elsewhere.
+    // navigator_id.cc:61-84. The embedding supplies this once per context.
     fn platform(&self) -> IDLResult<DOMString> {
-        if cfg!(target_os = "macos") {
-            text("MacIntel")
-        } else if cfg!(target_os = "windows") {
-            text("Win32")
-        } else {
-            text(&format!("Linux {}", std::env::consts::ARCH))
-        }
+        text(self.navigator_platform)
     }
     fn product(&self) -> IDLResult<DOMString> {
         text("Gecko")

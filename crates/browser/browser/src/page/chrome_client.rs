@@ -209,6 +209,9 @@ impl interaction::embedder::frame::doors::ChromeClient for ChromeClientImpl {
         &self,
     ) -> Result<interaction::embedder::event_handler::NativeKeyboardModifiers, &'static str> {
         let page = self.Page().ok_or("keyboard modifiers on a detached Page")?;
+        if !page.settings.input.keyboard.read_native_modifiers {
+            return Ok(Default::default());
+        }
         let result = page.view_client.borrow().CurrentKeyboardModifiers();
         result
     }

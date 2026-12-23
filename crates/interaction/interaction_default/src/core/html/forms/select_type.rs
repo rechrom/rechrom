@@ -454,7 +454,7 @@ impl ListBoxSelectionState {
             {
                 return false;
             }
-            let control = if cfg!(target_os = "macos") {
+            let control = if owner.UsesMetaAccelerator() {
                 input.meta
             } else {
                 input.ctrl

@@ -150,7 +150,7 @@ impl DocumentStyleEngine {
         self.ConsumeFontsNeedUpdate(document);
         let media = self.media_values.clone();
         let user_agent = self.UserAgentStyleSheets();
-        let sheets = user_agent.ForDocument(document.GetDocument());
+        let sheets = user_agent.ForDocument(document.GetDocument(), media.theme.mobile_media_controls);
         self.UpdateForStyleRequest(document.GetDocumentMut(), &media, sheets.into(), None, None)
     }
 
@@ -182,7 +182,7 @@ impl DocumentStyleEngine {
         self.ConsumeFontsNeedUpdate(document);
         let media = self.media_values.clone();
         let user_agent = self.UserAgentStyleSheets();
-        let sheets = user_agent.ForDocument(document.GetDocument());
+        let sheets = user_agent.ForDocument(document.GetDocument(), media.theme.mobile_media_controls);
         self.EnsureComputedStyle(document, &media, sheets, node)
     }
 

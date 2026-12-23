@@ -23,7 +23,6 @@ use paint_input_types::layout_input::{
 use paint_input_types::layout_input_types::Color;
 // Chromium reads LayoutTheme's platform marker colours directly while painting
 // spelling/grammar decorations (core/paint/text_decoration_info.cc:637-656).
-use layout::object::LayoutTheme;
 use paint_input_types::paint_input::SvgPaintComponent;
 use layout::result::{CurrentSpellingGrammarLineStyle, CurrentSpellingGrammarThickness};
 use crate::paint_object::PaintObject;
@@ -220,6 +219,7 @@ impl<'n, 'f, 'c, 'o> TextDecorationLines<'_, 'n, 'f, 'c, 'o> {
         // The painted fragment's live style: its ::first-line variant for
         // first-line items (text_fragment_painter.cc reads `fragment.Style()`).
         let style = DecorationTextStyle(self.node);
+        let theme = fragment.paint.TextTheme();
         // GraphicsContext's ScopedAutoDarkModeState, which PrePaint applies to
         // the node; it is paint state, not a ComputedStyle value.
         let auto_dark_mode_paused = fragment.AutoDarkModePaused();
@@ -341,9 +341,9 @@ impl<'n, 'f, 'c, 'o> TextDecorationLines<'_, 'n, 'f, 'c, 'o> {
                 let skip_ink = decoration_skip_ink;
                 let originating_color = if spelling_or_grammar {
                     let marker = if spelling_error {
-                        LayoutTheme::GetTheme().PlatformSpellingMarkerUnderlineColor()
+                        theme.PlatformSpellingMarkerUnderlineColor()
                     } else {
-                        LayoutTheme::GetTheme().PlatformGrammarMarkerUnderlineColor()
+                        theme.PlatformGrammarMarkerUnderlineColor()
                     };
                     let (red, green, blue) = marker.ToSRGB();
                     Color {
@@ -367,7 +367,7 @@ impl<'n, 'f, 'c, 'o> TextDecorationLines<'_, 'n, 'f, 'c, 'o> {
                 let color = LineColorForPhase(phase_color, shadow_filters.is_some(), text_clip);
                 let auto_thickness = font_size / 10.0;
                 let used_thickness = if spelling_or_grammar {
-                    f64::from(CurrentSpellingGrammarThickness(effective_zoom))
+                    f64::from(CurrentSpellingGrammarThickness(theme, effective_zoom))
                 } else {
                     ResolveDecorationThickness(
                         &decoration.Thickness(),
@@ -377,7 +377,7 @@ impl<'n, 'f, 'c, 'o> TextDecorationLines<'_, 'n, 'f, 'c, 'o> {
                     )
                 };
                 let (resolved_style, marker_antialias, marker_wave) = if spelling_or_grammar {
-                    let (style, antialias, wave) = CurrentSpellingGrammarLineStyle(effective_zoom);
+                    let (style, antialias, wave) = CurrentSpellingGrammarLineStyle(theme, effective_zoom);
                     let style = match style {
                         StrokeStyle::kSolidStroke => TextDecorationStyle::kSolid,
                         StrokeStyle::kDottedStroke => TextDecorationStyle::kDotted,
@@ -1117,36 +1117,20 @@ use foundation::{Length};
     }
 
     #[test]
-    fn current_platform_spelling_marker_policy_is_reachable_from_recording() {
-        let (style, antialias, wave) = CurrentSpellingGrammarLineStyle(2.0);
-        #[cfg(target_vendor = "apple")]
-        {
-            assert_eq!(style, StrokeStyle::kDottedStroke);
-            assert!(antialias);
-            assert!(wave.is_none());
-            assert_eq!(CurrentSpellingGrammarThickness(2.0), 4.0);
-        }
-        #[cfg(all(not(target_vendor = "apple"), not(target_os = "android")))]
-        {
-            assert_eq!(style, StrokeStyle::kWavyStroke);
-            assert!(!antialias);
-            assert!(wave.is_some());
-            assert_eq!(CurrentSpellingGrammarThickness(2.0), 2.0);
-        }
-        #[cfg(target_os = "android")]
-        {
-            foundation::blink_features::SetAndroidSpellcheckNativeUiEnabled(false);
-            assert_eq!(style, StrokeStyle::kWavyStroke);
-            assert!(!antialias);
-            assert!(wave.is_some());
-            assert_eq!(CurrentSpellingGrammarThickness(2.0), 2.0);
-            foundation::blink_features::SetAndroidSpellcheckNativeUiEnabled(true);
-            let (style, antialias, wave) = CurrentSpellingGrammarLineStyle(2.0);
-            assert_eq!(style, StrokeStyle::kSolidStroke);
-            assert!(antialias);
-            assert!(wave.is_none());
-            assert_eq!(CurrentSpellingGrammarThickness(2.0), 5.0);
-            foundation::blink_features::SetAndroidSpellcheckNativeUiEnabled(false);
+    fn marker_geometry_uses_each_frames_theme() {
+        use ::style_values::{MarkerStyle, TextTheme};
+        use layout::object::LayoutTheme;
+        for (markers, expected, thickness) in [
+            (MarkerStyle::Wavy, StrokeStyle::kWavyStroke, 2.0),
+            (MarkerStyle::NativeSpellcheck, StrokeStyle::kSolidStroke, 5.0),
+            (MarkerStyle::Dotted, StrokeStyle::kDottedStroke, 4.0),
+        ] {
+            let theme = LayoutTheme(TextTheme { markers, ..Default::default() });
+            let (style, antialias, wave) = CurrentSpellingGrammarLineStyle(theme, 2.0);
+            assert_eq!(style, expected);
+            assert_eq!(antialias, markers != MarkerStyle::Wavy);
+            assert_eq!(wave.is_some(), markers == MarkerStyle::Wavy);
+            assert_eq!(CurrentSpellingGrammarThickness(theme, 2.0), thickness);
         }
     }
 }

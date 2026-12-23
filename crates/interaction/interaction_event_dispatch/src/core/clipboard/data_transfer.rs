@@ -447,15 +447,14 @@ impl DataTransfer {
         }
         self.data_object.SetDataUTF16("text/html", markup);
     }
-    pub fn WriteSelectionUTF16(&self, html: Option<(&[u16], &str)>, text: &[u16]) {
+    pub fn WriteSelectionUTF16(&self, html: Option<(&[u16], &str)>, text: &[u16], crlf: bool) {
         if let Some((html, base)) = html {
             self.data_object.SetHTMLAndBaseURLUTF16(html, base);
         }
         let mut value = Vec::with_capacity(text.len());
         for (i, &unit) in text.iter().enumerate() {
             let unit = if unit == 0xa0 { 0x20 } else { unit };
-            #[cfg(target_os = "windows")]
-            {
+            if crlf {
                 if unit == 13 {
                     value.extend_from_slice(&[13, 10]);
                     continue;
@@ -489,17 +488,11 @@ impl DataTransfer {
         self.data_object.SetData("text/html", resolved_markup);
     }
     // Source: data_transfer.cc:580-597. HTML is omitted for text controls.
-    pub fn WriteSelection(&self, html: Option<(&str, &str)>, text: &str) {
+    pub fn WriteSelection(&self, html: Option<(&str, &str)>, text: &str, crlf: bool) {
         if let Some((html, base)) = html {
             self.data_object.SetHTMLAndBaseURL(html, base);
         }
-        let text = text.replace('\u{a0}', " ");
-        #[cfg(target_os = "windows")]
-        let text = text
-            .replace("\r\n", "\n")
-            .replace('\r', "\n")
-            .replace('\n', "\r\n");
-        self.data_object.SetData("text/plain", &text);
+        self.WriteSelectionUTF16(None, &text.encode_utf16().collect::<Vec<_>>(), crlf);
     }
 }
 

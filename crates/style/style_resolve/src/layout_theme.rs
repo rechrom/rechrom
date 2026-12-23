@@ -226,18 +226,13 @@ fn DefaultForcedSystemColor(keyword: CSSValueID, scheme: ColorScheme) -> Option<
 /// renderer preferences set per platform (chrome/browser/
 /// renderer_preferences_util.cc:118-119: #005FCC on macOS, #101010
 /// elsewhere) and WebViewImpl::SetRendererPreferences installs
-/// (web_view_impl.cc:3804-3806). Rechrom's embedding has no renderer
-/// preference channel to the theme yet, so that platform value is selected
-/// here, as Chrome selects it.
-pub fn FocusRingColor(scheme: ColorScheme) -> foundation::Color {
-    if scheme == ColorScheme::kDark {
-        return foundation::Color::FromRGBA32(0xFFEEEEEE);
-    }
-    if cfg!(target_os = "macos") {
-        foundation::Color::FromRGBA32(0xFF005FCC)
+/// (web_view_impl.cc:3804-3806).
+pub fn FocusRingColor(scheme: ColorScheme, focus_ring: u32) -> foundation::Color {
+    foundation::Color::FromRGBA32(if scheme == ColorScheme::kDark {
+        0xFFEEEEEE
     } else {
-        foundation::Color::FromRGBA32(0xFF101010)
-    }
+        focus_ring
+    })
 }
 
 /// The CSS system color ids of the page's ui::ColorProvider that

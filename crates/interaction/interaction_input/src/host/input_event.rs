@@ -329,10 +329,9 @@ pub enum ScrollGranularity {
 impl WheelEvent {
     /// MouseWheelEventQueue.cc:141-229. Host deltas already use scroll-offset
     /// sign; source wheel-to-gesture conversion preserves that sign roundtrip.
-    pub fn GestureScrollDelta(&self) -> (Offset, Offset) {
+    pub fn GestureScrollDelta(&self, native_shift_wheel: bool) -> (Offset, Offset) {
         let mut delta = self.delta;
-        #[cfg(not(target_os = "macos"))]
-        if self.modifiers.shift && delta.x == 0.0 {
+        if !native_shift_wheel && self.modifiers.shift && delta.x == 0.0 {
             std::mem::swap(&mut delta.x, &mut delta.y);
         }
         if self.delta_units == ScrollGranularity::kScrollByPage {
@@ -396,6 +395,8 @@ impl WheelEvent {
 }
 #[derive(Clone, Debug, Default)]
 pub struct KeyEvent {
+    /// WebKeyboardEvent.h:58-79. False also covers unknown input devices.
+    pub is_confirmed_physical_keyboard_input: bool,
     /// Explicit protocol Char input may target the current widget without a
     /// matching native RawKeyDown. Native paired Char events leave this false.
     pub is_standalone_char: bool,
@@ -1153,6 +1154,7 @@ impl KeyEvent {
             self.key_code as i32
         };
         event.native_key_code = self.native_key_code;
+        event.is_confirmed_physical_keyboard_input = self.is_confirmed_physical_keyboard_input;
         event.is_system_key = self.is_system_key;
         event.is_browser_shortcut = self.is_browser_shortcut;
         event.dom_code = WebDomCode(&self.code);

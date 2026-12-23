@@ -40,6 +40,8 @@ impl ReusableLayoutEnvironment {
                     .prefer_non_composited_scrolling_enabled,
                 viewport: input.viewport,
                 control_theme: input.control_theme,
+                theme: input.theme,
+                raster_inducing_scroll: input.raster_inducing_scroll,
                 hyphenation: input.hyphenation.clone(),
                 phrase_break: input.phrase_break.clone(),
                 font_backend_factory: input.font_backend_factory.clone(),
@@ -96,6 +98,8 @@ impl ReusableLayoutEnvironment {
             && self.snapshot.canvas_draw_element_enabled == space.canvas_draw_element_enabled
             && self.snapshot.prefer_non_composited_scrolling_enabled == space.prefer_non_composited_scrolling_enabled
             && self.snapshot.control_theme == space.control_theme
+            && self.snapshot.theme == space.theme
+            && self.snapshot.raster_inducing_scroll == space.raster_inducing_scroll
             && match (
                 &self.snapshot.font_backend_factory,
                 &space.font_backend_factory,

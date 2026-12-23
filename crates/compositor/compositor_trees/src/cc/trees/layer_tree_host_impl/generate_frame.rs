@@ -1,5 +1,6 @@
 // LayerTreeHostImpl: GenerateCompositorFrame and frame submission
 // (cc/trees/layer_tree_host_impl.cc:2396-3491).
+    use compositor_values::compositor_config::BrowserControlsMode;
     use super::*;
     // The phase bodies of GenerateCompositorFrame / DrawLayers, each over the
     // borrow split of LayerTreeHostImpl defined below.
@@ -351,8 +352,7 @@
                             manager.TopControlsShownRatio(client)
                         });
                 metadata.top_controls_visible_height = Some(visible);
-                #[cfg(target_os = "android")]
-                {
+                if self.host.settings_.browser_controls == BrowserControlsMode::OffsetTags {
                     let top_tag = self
                         .host
                         .browser_controls_offset_manager_
@@ -401,8 +401,7 @@
                     }
                 }
             }
-            #[cfg(target_os = "android")]
-            if self
+            if self.host.settings_.browser_controls == BrowserControlsMode::OffsetTags && self
                 .host
                 .WithBrowserControls(self.context, |manager, client| {
                     manager.BottomControlsHeight(client)
@@ -614,8 +613,7 @@
                 .WithBrowserControls(self.context, |manager, client| {
                     manager.TopControlsShownRatio(client)
                 });
-            #[cfg(any(target_os = "android", target_os = "ios"))]
-            {
+            if self.host.settings_.browser_controls != BrowserControlsMode::Top {
                 metadata.bottom_controls_height = self
                     .host
                     .WithBrowserControls(self.context, |manager, client| {
@@ -754,40 +752,22 @@
                 .last_draw_render_frame_metadata_
                 .as_ref()
                 .expect("previous metadata");
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            {
-                last.top_controls_height != metadata.top_controls_height
-                    || last.top_controls_shown_ratio != metadata.top_controls_shown_ratio
-                    || last.tracked_element_rects != metadata.tracked_element_rects
+            let controls = self.host.settings_.browser_controls;
+            let top_changed = last.top_controls_height != metadata.top_controls_height;
+            let ratio_changed = last.top_controls_shown_ratio != metadata.top_controls_shown_ratio;
+            if controls == BrowserControlsMode::Top {
+                return top_changed || ratio_changed
+                    || last.tracked_element_rects != metadata.tracked_element_rects;
             }
-            #[cfg(target_os = "android")]
-            {
-                let mut allocate = last.top_controls_height != metadata.top_controls_height
-                    || last.bottom_controls_height != metadata.bottom_controls_height
-                    || last.selection != metadata.selection
-                    || last.has_transparent_background != metadata.has_transparent_background;
-                allocate |= last.has_offset_tag && !metadata.has_offset_tag;
-                if !self
-                    .host
-                    .browser_controls_offset_manager_
-                    .as_deref()
-                    .unwrap()
-                    .HasOffsetTag()
-                {
-                    allocate |= last.top_controls_shown_ratio != metadata.top_controls_shown_ratio
-                        || last.bottom_controls_shown_ratio != metadata.bottom_controls_shown_ratio;
-                }
-                allocate
-            }
-            #[cfg(target_os = "ios")]
-            {
-                last.top_controls_height != metadata.top_controls_height
-                    || last.top_controls_shown_ratio != metadata.top_controls_shown_ratio
-                    || last.bottom_controls_height != metadata.bottom_controls_height
-                    || last.bottom_controls_shown_ratio != metadata.bottom_controls_shown_ratio
-                    || last.selection != metadata.selection
-                    || last.has_transparent_background != metadata.has_transparent_background
-            }
+            let bounds_changed = top_changed
+                || last.bottom_controls_height != metadata.bottom_controls_height
+                || last.selection != metadata.selection
+                || last.has_transparent_background != metadata.has_transparent_background;
+            let tagged = controls == BrowserControlsMode::OffsetTags;
+            bounds_changed
+                || (tagged && last.has_offset_tag && !metadata.has_offset_tag)
+                || ((!tagged || !metadata.has_offset_tag)
+                    && (ratio_changed || last.bottom_controls_shown_ratio != metadata.bottom_controls_shown_ratio))
         }
 
         fn current_local_surface_id_is_valid(&mut self) -> bool {

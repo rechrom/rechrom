@@ -19,6 +19,7 @@ pub enum EditorSelectionGeometryQuery {
     },
     Transpose(DOMSelection),
     Page {
+        page_overlap_limit: Option<u32>,
         selection: DOMSelection,
         directional: bool,
         focused: Option<u64>,
@@ -111,6 +112,7 @@ pub fn Query(
             ),
         ),
         Q::Page {
+            page_overlap_limit,
             selection,
             directional,
             focused,
@@ -128,6 +130,7 @@ pub fn Query(
                                 dom.IsEditableNodeValue(&id),
                                 padding,
                                 height,
+                                page_overlap_limit,
                             )
                         })
                 })

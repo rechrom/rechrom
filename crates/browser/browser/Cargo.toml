@@ -4,7 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
-platform = { path = "../platform" }
+platform = { path = "../../platform/platform" }
 dom_values = { path = "../../base/dom_values" }
 style_values = { path = "../../base/style_values" }
 weborigin = { path = "../../base/weborigin" }
@@ -59,6 +59,8 @@ layerize = { path = "../../layerize/layerize" }
 viz = { path = "../../viz/viz" }
 
 [dev-dependencies]
+# Native provider integration tests only.
+platform_system = { path = "../../platform/platform_system" }
 loader = { path = "../../loader/loader", features = ["test_support"] }
 # The integration tests render through the in-Page presenter.
 browser = { path = ".", features = ["synchronous_presenter"] }

@@ -141,6 +141,7 @@ pub struct WindowGlobalScope {
     /// Location::SetLocation's FrameLoader door.
     pub location_navigator: Option<LocationNavigator>,
     pub user_agent: String,
+    pub navigator_platform: Rc<str>,
     /// The embedder's User-Agent Client Hints metadata
     /// (NavigatorUA::userAgentData); blank until the Window's creator sets
     /// it (`WebApiMutation::SetUserAgentMetadata`).
@@ -186,6 +187,7 @@ impl WindowGlobalScope {
             location_navigator: None,
             user_agent,
             user_agent_metadata: Rc::default(),
+            navigator_platform: Rc::default(),
             viewport: Default::default(),
             performance_timing,
             document: None,
@@ -224,6 +226,7 @@ impl WindowGlobalScope {
         WindowObjects {
             location: &self.location,
             user_agent: &self.user_agent,
+            navigator_platform: &self.navigator_platform,
             screen_width: self.viewport.borrow().width,
             screen_height: self.viewport.borrow().height,
             time_origin: self.performance_timing.TimeOrigin(),

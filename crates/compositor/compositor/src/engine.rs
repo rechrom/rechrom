@@ -355,12 +355,11 @@ impl CompositorEngine {
     /// ProxyMain::InitializeOnImplThread -> ProxyImpl construction
     /// (proxy_main.cc:80-89) from the values ProxyMain::Start posted.
     pub fn new(
-        config: CompositorConfig,
         services: CompositorServices,
         init: Box<ProxyImplInit>,
         to_main: layerize_commit::proxy::ProxyTaskQueue<ImplToMainTask>,
     ) -> Result<Self, CompositorError> {
-        crate::runtime::engine_factory::CreateImpl(config, services, init, to_main)
+        crate::runtime::engine_factory::CreateImpl(services, init, to_main)
             .map(|assembly| Self { assembly })
     }
     /// ProxyMain::Stop -> DestroyProxyImplOnImplThread.

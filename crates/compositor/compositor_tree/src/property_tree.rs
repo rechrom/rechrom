@@ -115,6 +115,7 @@ pub fn RunTransformUpdatePasses(
 // Source: cc/trees/property_tree.h:1007-1031.
 // This is the canonical retained state shared by transform/effect/scroll trees.
 pub struct PropertyTreesState {
+    pub stretch_overscroll: bool,
     pub needs_rebuild_: bool,
     pub changed_: bool,
     pub full_tree_damaged_: bool,
@@ -155,6 +156,7 @@ impl Default for PropertyTreesState {
             sequence_number_: 0,
             inner_viewport_container_bounds_delta_: Vector2dF::default(),
             outer_viewport_container_bounds_delta_: Vector2dF::default(),
+            stretch_overscroll: false,
             transform_delta_by_safe_area_inset_bottom_: 0.0,
         }
     }

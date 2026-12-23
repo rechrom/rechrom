@@ -26,7 +26,7 @@
 // Embedded state and Rust modules replace inheritance/includes/namespaces.
 
 use std::ops::{Deref, DerefMut};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use interaction_input::base::time::time::TimeTicks;
 use interaction_input::public::common::input::web_input_event::WebInputEvent;
@@ -59,11 +59,12 @@ impl UIEventWithKeyState {
     }
 
     // Source: ui_event_with_key_state.h:42-52
-    pub fn NewTabModifierSetFromIsolatedWorld() -> bool {
-        NEW_TAB_MODIFIER_SET_FROM_ISOLATED_WORLD.load(Ordering::Relaxed)
+    pub fn NewTabModifierSetFromIsolatedWorld(meta_accelerator: bool) -> bool {
+        let mask = if meta_accelerator { META } else { CONTROL };
+        ISOLATED_WORLD_MODIFIERS.load(Ordering::Relaxed) & mask != 0
     }
     pub fn ClearNewTabModifierSetFromIsolatedWorld() {
-        NEW_TAB_MODIFIER_SET_FROM_ISOLATED_WORLD.store(false, Ordering::Relaxed);
+        ISOLATED_WORLD_MODIFIERS.store(0, Ordering::Relaxed);
     }
 
     // Source: ui_event_with_key_state.h:63-65
@@ -159,12 +160,8 @@ impl UIEventWithKeyState {
         _alt_key: bool,
         meta_key: bool,
     ) {
-        #[cfg(target_os = "macos")]
-        let new_tab_modifier_set = meta_key;
-        #[cfg(not(target_os = "macos"))]
-        let new_tab_modifier_set = ctrl_key;
-        let _ = (ctrl_key, meta_key);
-        NEW_TAB_MODIFIER_SET_FROM_ISOLATED_WORLD.fetch_or(new_tab_modifier_set, Ordering::Relaxed);
+        let bits = (u8::from(ctrl_key) * CONTROL) | (u8::from(meta_key) * META);
+        ISOLATED_WORLD_MODIFIERS.fetch_or(bits, Ordering::Relaxed);
     }
 
     // Source: ui_event_with_key_state.h:58-59; ui_event_with_key_state.cc:87-110
@@ -202,18 +199,20 @@ impl UIEventWithKeyState {
     }
 
     // Source: ui_event_with_key_state.h:61; ui_event_with_key_state.cc:112-141
-    pub fn getModifierState(&self, key_identifier: &str) -> bool {
-        #[cfg(target_os = "macos")]
-        const ACCEL: i32 = WebInputEvent::kMetaKey;
-        #[cfg(not(target_os = "macos"))]
-        const ACCEL: i32 = WebInputEvent::kControlKey;
+    pub fn getModifierState(&self, key_identifier: &str, meta_accelerator: bool) -> bool {
+        if key_identifier == "Accel" {
+            return if meta_accelerator { self.metaKey() } else { self.ctrlKey() };
+        }
+        self.NamedModifierState(key_identifier)
+    }
+
+    pub fn NamedModifierState(&self, key_identifier: &str) -> bool {
         const IDENTIFIERS: &[(&str, i32)] = &[
             ("Shift", WebInputEvent::kShiftKey),
             ("Control", WebInputEvent::kControlKey),
             ("Alt", WebInputEvent::kAltKey),
             ("Meta", WebInputEvent::kMetaKey),
             ("AltGraph", WebInputEvent::kAltGrKey),
-            ("Accel", ACCEL),
             ("Fn", WebInputEvent::kFnKey),
             ("CapsLock", WebInputEvent::kCapsLockOn),
             ("ScrollLock", WebInputEvent::kScrollLockOn),
@@ -253,9 +252,11 @@ impl UIEventWithKeyState {
 }
 
 // Source: ui_event_with_key_state.h:92; ui_event_with_key_state.cc:73
-// This source process-wide flag is a single atomic value; no event owner or
-// additional scheduling state is introduced by the Rust synchronization.
-static NEW_TAB_MODIFIER_SET_FROM_ISOLATED_WORLD: AtomicBool = AtomicBool::new(false);
+// Preserve Chromium's sticky bits until Clear. Only the receiving widget
+// knows which of the modifiers requests a new tab.
+const CONTROL: u8 = 1;
+const META: u8 = 2;
+static ISOLATED_WORLD_MODIFIERS: AtomicU8 = AtomicU8::new(0);
 
 // Source: ui_event_with_key_state.h:95; ui_event_with_key_state.cc:158-164
 // Returning the original EventRef retains the same derived owner. Its key-state

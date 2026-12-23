@@ -461,7 +461,7 @@ pub fn ScriptUIEventMember<H: ScriptEventHost + ?Sized>(
             _ => None,
         };
         if let Some(key) = key {
-            return Some(HostValue::Boolean(keys.getModifierState(key)));
+            return Some(HostValue::Boolean(keys.NamedModifierState(key)));
         }
     }
     let ui = owner.AsUIEvent()?;

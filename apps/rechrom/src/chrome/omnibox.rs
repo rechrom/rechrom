@@ -312,32 +312,32 @@ mod tests {
         let mut tabs = crate::tabs::Tabs::<()>::new();
         let original = tabs.active.id;
         let tab = &mut tabs.active;
-        tab.location = "https://example.test".into();
+        tab.contents.status.location = "https://example.test".into();
         let selection = Selection {
             start: 1,
             end: 3,
             backward: true,
         };
-        tab.omnibox.changed(&tab.location, "a🙂b".into(), selection);
+        tab.omnibox.changed(&tab.contents.status.location, "a🙂b".into(), selection);
         assert!(!tab.omnibox.location_changed());
         let second = tabs.add();
         tabs.active.omnibox.reset(true);
         let new_tab = tabs
             .active
             .omnibox
-            .presentation((second, 1), &tabs.active.location);
+            .presentation((second, 1), &tabs.active.contents.status.location);
         assert_eq!(new_tab.value, "");
         assert_eq!(new_tab.selection, Some(select_all(0)));
         assert!(tabs.activate(original));
         let tab = &mut tabs.active;
         tab.omnibox.restore();
-        let state = tab.omnibox.presentation((original, 1), &tab.location);
+        let state = tab.omnibox.presentation((original, 1), &tab.contents.status.location);
         assert_eq!(state.value, "a🙂b");
         assert_eq!(state.selection, Some(selection));
         tab.omnibox.focus_all();
         assert_eq!(
             tab.omnibox
-                .presentation((original, 1), &tab.location)
+                .presentation((original, 1), &tab.contents.status.location)
                 .selection,
             Some(select_all(4))
         );

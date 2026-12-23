@@ -29,16 +29,13 @@ pub use crate::core::editing::editing_position_context::{
 #[derive(Clone, Copy, Default)]
 pub struct FrameSelectionSettings {
     pub features: FrameSelectionFeatures,
-    pub always_use_directional_selection: bool,
-    pub center_align_revealed_selection: bool,
     pub remove_visible_selection_in_dom_selection: bool,
     pub text_overflow_clip_with_selection: bool,
 }
 
 impl FrameSelectionSettings {
     /// The Settings and RuntimeEnabledFeatures FrameSelection reads
-    /// (frame_selection.cc, editing_behavior.cc; the platform split follows
-    /// Settings::GetEditingBehaviorType's macOS default).
+    /// (frame_selection.cc). EditingBehavior is read from the live Page.
     pub fn FromRuntimeFeatures() -> Self {
         Self {
             features: FrameSelectionFeatures {
@@ -48,8 +45,6 @@ impl FrameSelectionSettings {
                 per_element_selectionchange:
                     foundation::RuntimeEnabledFeatures::DispatchSelectionchangeEventPerElementEnabled(),
             },
-            always_use_directional_selection: !cfg!(target_os = "macos"),
-            center_align_revealed_selection: cfg!(target_os = "macos"),
             remove_visible_selection_in_dom_selection:
                 foundation::RuntimeEnabledFeatures::RemoveVisibleSelectionInDOMSelectionEnabled(),
             text_overflow_clip_with_selection:
@@ -434,8 +429,13 @@ impl NativeSelectionEffects {
     }
 }
 impl NativeSelectionEffects {
+    fn EditingBehavior(&self) -> super::editing_behavior::EditingBehaviorType {
+        self.host.InteractionTextSettings()
+            .map_or(super::editing_behavior::EditingBehaviorType::Unix, |s| s.editing_behavior)
+    }
+    // Source: frame_selection.cc:136,427.
     pub(crate) fn AlwaysUseDirectionalSelection(&self) -> bool {
-        FrameSelectionSettings::FromRuntimeFeatures().always_use_directional_selection
+        self.EditingBehavior().ShouldConsiderSelectionAsDirectional()
     }
     pub(crate) fn CloseTyping(&self) {
         if let Some(owner) = self.owner.upgrade() {
@@ -496,7 +496,7 @@ impl NativeSelectionEffects {
         self.Emit(FrameSelectionEffect::NotifyTextControlOfSelectionChange(by));
     }
     pub(crate) fn CenterAlignRevealedSelection(&self) -> bool {
-        FrameSelectionSettings::FromRuntimeFeatures().center_align_revealed_selection
+        self.EditingBehavior().ShouldCenterAlignWhenSelectionIsRevealed()
     }
     pub(crate) fn RevealSelection(&self, alignment: SelectionAlignment, extent: RevealExtentOption) {
         self.owner
@@ -1589,4 +1589,14 @@ pub fn NativeEditingBoundaryPoint(
         }
     };
     Some(dom::DOMBoundaryPoint { node_id, offset })
+}
+
+impl PageFrameSelection {
+    pub(crate) fn PageOverlapLimit(&self) -> Option<u32> {
+        self.editor.page_overlap_limit.get()
+    }
+
+    pub(crate) fn SmartReplaceUsesMacCharacterSets(&self) -> bool {
+        self.editor.keyboard_preferences.get().smart_replace_character_sets
+    }
 }

@@ -3156,6 +3156,8 @@ mod custom_data_tests {
                 singular_transform_fix: false,
                 merge_fixed_layers: false,
                 merge_sticky_layers: false,
+                xr_hit_testing: false,
+                opaque_solid_color_layers_only: false,
                 raster_inducing_scroll: false,
                 scrolling_contents_cull_rect: false,
                 remove_scroll_node_workaround: false,

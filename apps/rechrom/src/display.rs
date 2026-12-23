@@ -122,14 +122,17 @@ pub(crate) struct Display {
 }
 
 impl Display {
-    pub(crate) fn New(target: DisplayTarget, output: Output, capture_frames: bool) -> Self {
+    pub(crate) fn New(
+        target: DisplayTarget,
+        output: Output,
+        capture_frames: bool,
+        font_render: platform::font::FontRenderSettings,
+    ) -> Self {
         Self {
             target,
             viz: viz::adapter::VizEngine::New(),
             renderer: renderer::Renderer::new(
-                RendererSkiaBackend::default().WithFontRenderSettings(
-                    platform::system_font_provider::PlatformFontRenderSettings(),
-                ),
+                RendererSkiaBackend::default().WithFontRenderSettings(font_render),
             ),
             pages: BTreeMap::new(),
             scene: None,
@@ -1020,16 +1023,7 @@ impl Display {
                 }
                 (post_swap_ack)(sequence);
             }),
-            Box::new(move|feedback|{
-                use browser::page::{PagePresentationOutcome as Outcome,PagePresentationUnavailableReason as Reason};
-                let outcome=match feedback{
-                    softbuffer::PresentationFeedback::Presented{timestamp,interval,flags}=>Outcome::Presented{timestamp,interval,flags},
-                    softbuffer::PresentationFeedback::Unavailable(reason)=>Outcome::Unavailable(match reason{
-                        softbuffer::PresentationUnavailableReason::BackendHasNoTimestamp=>Reason::BackendHasNoTimestamp,
-                        softbuffer::PresentationUnavailableReason::DiscardedBeforePresentation=>Reason::DiscardedBeforePresentation,
-                        softbuffer::PresentationUnavailableReason::OffscreenTarget=>Reason::OffscreenTarget,
-                    }),
-                };
+            Box::new(move |outcome| {
                 for participant in participants{
                     (participant.notify)(browser::page::PageFramePresentationFeedback{surface_id:participant.frame.surface_id.0,viz_submission:participant.frame.submission,frame_token:participant.frame.frame_token,frame_id:participant.frame.frame_id,outcome});
                 }
@@ -1238,6 +1232,7 @@ mod tests {
             },
             output(),
             true,
+            Default::default(),
         );
         display.scene = Some(scene(old));
         display.last_presented_frame = Some((old, provenance()));
@@ -1290,6 +1285,7 @@ mod tests {
             DisplayTarget::Offscreen { pixels: Vec::new() },
             output(),
             true,
+            Default::default(),
         );
         display.scene = Some(scene(expected));
         let (reply, result) = mpsc::channel();

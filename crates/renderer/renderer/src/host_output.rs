@@ -6,8 +6,26 @@ use crate::components::viz::{
         occlusion_culler::OcclusionCuller,
     },
 };
-use std::io;
+use std::{any::Any, io};
 use viz::adapter::VizOutput;
+
+/// Host-visible N32 byte layout. Concrete Skia implementations convert this
+/// value inside the renderer package; the browser/window embedding does not
+/// depend on either Skia crate's pixel-format vocabulary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PixelFormat {
+    Rgba8888,
+    Bgra8888,
+    Bgrx8888,
+}
+
+/// Storage supplied by the embedding. The renderer borrows its pixels while
+/// drawing and returns the same owner after the synchronous Render call.
+pub trait HostPixelStorage: Any {
+    fn pixels(&self) -> &[u32];
+    fn pixels_mut(&mut self) -> &mut [u32];
+    fn into_any(self: Box<Self>) -> Box<dyn Any>;
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RenderUpdate {

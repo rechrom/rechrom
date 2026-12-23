@@ -55,13 +55,13 @@ pub fn CurrentInputNavigationModifiers(
 
 pub fn NavigationPolicyFromEventModifiers(
     event: Option<NavigationEventModifiers>,
-    is_mac: bool,
+    meta_accelerator: bool,
 ) -> NavigationPolicy {
     use NavigationPolicy::*;
     let Some(event) = event else {
         return kNavigationPolicyCurrentTab;
     };
-    let new_tab_modifier = event.button == 1 || if is_mac { event.meta } else { event.ctrl };
+    let new_tab_modifier = event.button == 1 || if meta_accelerator { event.meta } else { event.ctrl };
     if new_tab_modifier && event.alt && !event.shift {
         return kNavigationPolicySplitView;
     }
@@ -83,12 +83,12 @@ pub fn NavigationPolicyFromEventModifiers(
 pub fn NavigationPolicyFromEvent(
     event: Option<NavigationEventModifiers>,
     current_input: Option<NavigationEventModifiers>,
-    is_mac: bool,
+    meta_accelerator: bool,
     new_tab_modifier_set_from_isolated_world: bool,
 ) -> NavigationPolicy {
     use NavigationPolicy::*;
-    let event_policy = NavigationPolicyFromEventModifiers(event, is_mac);
-    let input_policy = NavigationPolicyFromEventModifiers(current_input, is_mac);
+    let event_policy = NavigationPolicyFromEventModifiers(event, meta_accelerator);
+    let input_policy = NavigationPolicyFromEventModifiers(current_input, meta_accelerator);
     if event_policy == kNavigationPolicyDownload && input_policy != kNavigationPolicyDownload {
         return kNavigationPolicyCurrentTab;
     }

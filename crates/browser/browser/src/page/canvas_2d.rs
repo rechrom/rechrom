@@ -283,7 +283,7 @@ fn ShapeWithFontEngine(
 /// is black and `direction: inherit` is ltr.
 struct WorkerCanvasTextHost {
     engine: font_engine::FontEngineHandle,
-    system_fonts: std::cell::RefCell<platform::system_font_provider::BrowserSystemFontProvider>,
+    system_fonts: std::cell::RefCell<Box<dyn font_engine::system::SystemFontProvider>>,
 }
 impl DrawElementImageGeometryHost for WorkerCanvasTextHost {
     fn CanvasIdentity(&self) -> CanvasElementIdentity {
@@ -334,7 +334,7 @@ impl Canvas2DHost for WorkerCanvasTextHost {
     ) -> Option<Canvas2DShapedText> {
         ShapeWithFontEngine(&self.engine, font, text, direction, &mut |engine, pending| {
             let mut provider = self.system_fonts.borrow_mut();
-            CompletePendingFontQueries(engine, pending, &mut *provider)
+            CompletePendingFontQueries(engine, pending, &mut **provider)
         })
     }
 }
@@ -345,16 +345,20 @@ impl Canvas2DHost for WorkerCanvasTextHost {
 /// settings and a system font provider of the worker thread; a system-font
 /// lookup completes on the worker thread itself).
 pub fn CreateWorkerCanvasServices() -> webapi::WorkerCanvasServices {
+    CreateWorkerCanvasServicesWithFonts(&platform::font::FontServices::default())
+}
+
+pub fn CreateWorkerCanvasServicesWithFonts(fonts: &platform::font::FontServices) -> webapi::WorkerCanvasServices {
     let mut engine = font_engine::FontEngine::new(
         font_engine::mutation::FontContextVersion::default(),
-        crate::CreateBrowserFontBackendFactory(),
+        fonts.backend.clone(),
     );
     let mutations = [
         font_engine::mutation::FontMutation::SetFaces(
             crate::CreatePlatformFontCatalog().iter().cloned().collect(),
         ),
         font_engine::mutation::FontMutation::SystemSettingsChanged(
-            platform::system_font_provider::PlatformSystemFontSettings().clone(),
+            fonts.settings.clone(),
         ),
         font_engine::mutation::FontMutation::BindQueryCollector(Some(
             font_engine::system::FontQueryCollector::default(),
@@ -368,13 +372,13 @@ pub fn CreateWorkerCanvasServices() -> webapi::WorkerCanvasServices {
         Rc::new(WorkerCanvasTextHost {
             engine: font_engine::FontEngineHandle::new(engine),
             system_fonts: std::cell::RefCell::new(
-                platform::system_font_provider::BrowserSystemFontProvider::default(),
+                (fonts.create_provider)(),
             ),
         }) as Rc<dyn Canvas2DHost>
     });
     webapi::WorkerCanvasServices {
         backend: Rc::new(raster::Canvas2DRasterBackendFactory::new(
-            platform::system_font_provider::PlatformFontRenderSettings(),
+            fonts.render,
         )),
         text,
     }
@@ -550,7 +554,7 @@ impl FrameDocument {
                 geometry,
             }),
             Rc::new(raster::Canvas2DRasterBackendFactory::new(
-                platform::system_font_provider::PlatformFontRenderSettings(),
+                self.Frame()?.Page()?.font_render,
             )),
         ))
     }
@@ -571,7 +575,7 @@ impl FrameDocument {
                 placeholder,
             }),
             Rc::new(raster::Canvas2DRasterBackendFactory::new(
-                platform::system_font_provider::PlatformFontRenderSettings(),
+                self.Frame()?.Page()?.font_render,
             )),
         ))
     }

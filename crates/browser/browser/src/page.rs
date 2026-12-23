@@ -22,8 +22,6 @@ pub use frame_dom_host::InitializeIndexedDB;
 pub use frame_dom_host::InitializeLocalStorage;
 /// The tab's session storage namespace (SessionStorageNamespaceImpl).
 pub use webapi::dom_storage::SessionStorageNamespace;
-pub use frame_dom_host::InitializeAudioOutput;
-pub use frame_dom_host::InitializeVideoDecoders;
 mod code_cache_host;
 pub use code_cache_host::InitializeCodeCache;
 mod frame_events;
@@ -270,21 +268,10 @@ impl PageCompositorClockMapping {
         CompositorTimeTicks::FromMicroseconds(value.max(1))
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PagePresentationUnavailableReason {
-    BackendHasNoTimestamp,
-    OffscreenTarget,
-    DiscardedBeforePresentation,
-}
-#[derive(Clone, Copy, Debug)]
-pub enum PagePresentationOutcome {
-    Presented {
-        timestamp: std::time::Instant,
-        interval: std::time::Duration,
-        flags: u32,
-    },
-    Unavailable(PagePresentationUnavailableReason),
-}
+pub use platform::host::output::{
+    PresentationOutcome as PagePresentationOutcome,
+    PresentationUnavailableReason as PagePresentationUnavailableReason,
+};
 #[derive(Clone, Copy, Debug)]
 pub struct PageFramePresentationFeedback {
     pub surface_id: u64,
@@ -956,6 +943,9 @@ struct PageState {
     /// (`PageState::SetFrameEnvironment`).
     frame_environment: RefCell<Arc<layout::values::FrameEnvironment>>,
     platform_fonts: font_engine::description::FontFaceCatalog,
+    font_settings: font_engine::system::SystemFontSettings,
+    font_render: raster::FontRenderSettings,
+    media: platform::MediaServices,
     /// The Page's ChromeClient (chrome_client.h, `Page::GetChromeClient`).
     view_client: Rc<RefCell<dyn WebViewClient>>,
     should_paint_base_background_color: Rc<Cell<bool>>,
@@ -1002,6 +992,8 @@ struct PageState {
 /// behavior and UI locale (Settings::GetEditingBehaviorType,
 /// Platform::DefaultLocale). A navigation keeps them.
 pub(super) struct PageSettings {
+    pub(super) input: platform::InputPreferences,
+    pub(super) compositor: platform::CompositorPreferences,
     pub(super) preferred_color_scheme: Cell<PreferredColorScheme>,
     pub(super) forced_colors: Cell<ForcedColors>,
     pub(super) interaction_text_settings:
@@ -1521,7 +1513,7 @@ pub(crate) mod synchronous_presenter;
 pub(crate) mod compositor_input;
 pub use compositor_input::{
     CanonicalFlingWheelInput, CompositorWheelResult, GestureCompositorInput,
-    EmbedderCompositorConfig, GestureCompositorInputWithDispatchId, InputWidgetScale,
+    GestureCompositorInputWithDispatchId, InputWidgetScale,
     NewCompositorServices, PageCompositorFrame,
     ImplInput, PresentationFeedbackDetails, WheelCompositorInput, FindScrollTargetRequest,
 };
@@ -1565,7 +1557,7 @@ pub struct PageThreads {
 pub use webapi::{WorkerCanvasServices, WorkerThreadHost};
 /// A worker thread's canvas services (WorkerThreadHost::
 /// CreateWorkerCanvasServices): the raster backend and a worker FontCache.
-pub use canvas_2d::CreateWorkerCanvasServices;
+pub use canvas_2d::{CreateWorkerCanvasServices, CreateWorkerCanvasServicesWithFonts};
 impl Default for PageThreads {
     fn default() -> Self {
         let executor = executor::inline();
@@ -2343,13 +2335,12 @@ pub fn OpenUrl(
 ) -> io::Result<Page> {
     let options = loader::network::DefaultURLLoaderOptions::default();
     let loader = loader::network::DefaultURLLoader::new(options.clone())?;
-    OpenUrlWithDefaultLoader(url, width, height, client, options, loader)
+    OpenUrlWithDefaultLoader(url, crate::CreatePageHostEnvironment(width, height), client, options, loader)
 }
 
 pub(crate) fn OpenUrlWithDefaultLoader(
     url: &str,
-    width: u32,
-    height: u32,
+    host: crate::PageHostEnvironment,
     client: Rc<RefCell<dyn PageClient>>,
     options: loader::network::DefaultURLLoaderOptions,
     loader: loader::network::DefaultURLLoader,
@@ -2362,8 +2353,8 @@ pub(crate) fn OpenUrlWithDefaultLoader(
         Rc::new(RefCell::new(
             image_decoders::skia_image_decoder::SkiaImageDecoder,
         )),
-        Rc::new(RefCell::new(crate::CreateSVGImageDecoder(&registry))),
-        crate::CreatePageHostEnvironment(width, height),
+        Rc::new(RefCell::new(crate::CreateSVGImageDecoderWithEnvironment(&registry, &host))),
+        host,
         Some(ScriptEnvironment {
             runtime: Box::new(
                 javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime::new(),

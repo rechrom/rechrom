@@ -54,6 +54,7 @@ pub fn DispatchMostDerived<H: EventBindingHost + EventTargetBindingHost + ?Sized
 /// What the generated Event-family interfaces need beyond
 /// `ScriptEventHost`. The facade implements it.
 pub trait EventBindingHost: ScriptEventHost {
+    fn UsesMetaAccelerator(&self) -> bool;
     /// The realm's Event wrapper table (the facade's `DOMServices::events`).
     fn BoundEvents(&self) -> &RefCell<BoundEvents>;
     /// CustomEvent::detail_ of Event wrapper `event` (custom_event.cc:

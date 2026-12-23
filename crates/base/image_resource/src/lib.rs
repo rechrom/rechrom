@@ -266,6 +266,18 @@ pub struct VideoFrameResource {
     pub uv_plane: Arc<Vec<u8>>,
 }
 
+/// One decode produces both the software painter's exact RGBA conversion
+/// and the compositor's original NV12 planes, with the same orientation.
+#[derive(Debug)]
+pub struct VideoFramePixels {
+    pub rgba8: Vec<u8>,
+    pub resource: VideoFrameResource,
+}
+
+/// Immutable encoded bytes and MIME type in, owned pixels out. No document
+/// or media timeline crosses onto the decoder's sequence.
+pub type VideoFrameDecoder = dyn Fn(&[u8], &str) -> io::Result<VideoFramePixels> + Send + Sync;
+
 impl VideoFrameResource {
     /// PaintCanvasVideoRenderer::ConvertVideoFrameToRGBPixels
     /// (media/renderers/paint_canvas_video_renderer.cc) for a CPU NV12

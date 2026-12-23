@@ -1,7 +1,11 @@
 // These are rendering-path checks, not a Chromium pixel-parity oracle.
+fn render(html: &str, width: u32, height: u32) -> Vec<u8> {
+    browser::RenderHtmlWithPlatform(html, width, height, &platform_system::services())
+}
+
 #[test]
 fn default_font_metrics_use_the_translated_skia_backend_on_apple_and_windows() {
-    let constraints = browser::CreatePageHostEnvironment(320, 200);
+    let constraints = browser::CreatePageHostEnvironmentWithPlatform(320, 200, &platform_system::services());
     #[cfg(any(target_vendor = "apple", windows))]
     assert!(constraints.environment.font_backend_factory.is_some());
     #[cfg(not(any(target_vendor = "apple", windows)))]
@@ -16,9 +20,9 @@ fn translated_text_raster_is_visible_and_repeatable() {
         .spawn(|| {
             let blank = "<html><body style='margin:0;background:white'></body></html>";
             let text = "<html><body style='margin:0;background:white;color:black;font:48px sans-serif'>Rechrom text</body></html>";
-            let empty = browser::RenderHtml(blank, 320, 200);
-            let first = browser::RenderHtml(text, 320, 200);
-            let second = browser::RenderHtml(text, 320, 200);
+            let empty = render(blank, 320, 200);
+            let first = render(text, 320, 200);
+            let second = render(text, 320, 200);
             assert_ne!(first, empty, "translated text must produce visible pixels");
             assert_eq!(first, second, "unchanged text must rasterize repeatably");
             let decoder = png::Decoder::new(std::io::Cursor::new(first));
@@ -63,9 +67,9 @@ fn installed_cjk_fonts_produce_distinct_translated_glyphs() {
         .stack_size(16 * 1024 * 1024)
         .spawn(|| {
             let page = |text| format!("<html><body style='margin:0;background:white;color:black;font:48px Arial'>{text}</body></html>");
-            let first = browser::RenderHtml(&page("中"), 320, 200);
-            let second = browser::RenderHtml(&page("水"), 320, 200);
-            let empty = browser::RenderHtml(&page(""), 320, 200);
+            let first = render(&page("中"), 320, 200);
+            let second = render(&page("水"), 320, 200);
+            let empty = render(&page(""), 320, 200);
             assert_ne!(first, empty, "the CJK glyph must be visible");
             assert_ne!(second, empty, "the CJK glyph must be visible");
             assert_ne!(first, second, "distinct installed CJK glyphs must not collapse to the same missing-glyph box");

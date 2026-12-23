@@ -2133,16 +2133,6 @@ impl HostImplCServices for CpuHostServices {
         self.resources
             .CustomMetricRecorderReportEventLatency(args, latencies)
     }
-    #[cfg(target_os = "android")]
-    fn RenderFrameMetadataObserverReportScrollJankStats(
-        &mut self,
-        observer: &mut crate::runtime::host_owners::RenderFrameMetadataObserver,
-        total: u32,
-        janky: u32,
-    ) {
-        self.resources
-            .RenderFrameMetadataObserverReportScrollJankStats(observer, total, janky)
-    }
 }
 impl HostImplGServices for CpuHostServices {
     fn MutatorSetLayerTreeMutator(

@@ -36,6 +36,7 @@ impl PageEventTimingWidget {
     }
 }
 struct WindowEventTimingEnvironment {
+    artificial_pointer_event_fallback: bool,
     /// The frame tree of the Window's frame (LocalDOMWindow::GetFrame).
     domain: Weak<super::local_frame::FrameTree>,
     document: Weak<DocumentEngine>,
@@ -59,6 +60,9 @@ impl WindowEventTimingEnvironment {
     }
 }
 impl EventTimingEnvironment for WindowEventTimingEnvironment {
+    fn UseArtificialPointerEventFallback(&self) -> bool {
+        self.artificial_pointer_event_fallback
+    }
     fn MonotonicTimeToPseudoWallMicroseconds(&self, time: TimeTicks) -> Option<i64> {
         if time.is_null() {
             return Some(0);
@@ -121,6 +125,7 @@ impl super::local_frame::LocalFrame {
             return;
         };
         let environment = Rc::new(WindowEventTimingEnvironment {
+            artificial_pointer_event_fallback: page.settings.input.artificial_pointer_event_fallback,
             domain: Rc::downgrade(&tree),
             document: Rc::downgrade(document),
             frame: self.state.Identity(),

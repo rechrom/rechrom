@@ -77,7 +77,7 @@ impl MainLayerServices {
         features: PaintFeatureValues,
         diagnostics: SkiaPaintDiagnostics,
     ) -> Result<MainLayerServices, PaintConfigurationError> {
-        let platform = SkiaPaintPlatform::Create(diagnostics)?;
+        let platform = SkiaPaintPlatform::Create(diagnostics, features.opaque_solid_color_layers_only)?;
         Ok(MainLayerServices::new(features, platform.Values(), platform))
     }
 }

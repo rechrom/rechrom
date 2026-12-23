@@ -50,6 +50,7 @@ struct SelectFrame {
 /// here, keyed by canonical identities. No DOM tree, control value, fragment
 /// geometry or selection is copied into these maps.
 pub struct DefaultActionState {
+    pub input_preferences: std::cell::Cell<interaction_input::host::input_preferences::InputPreferences>,
     anchors: RefCell<
         HashMap<
             dom::Node,
@@ -103,6 +104,7 @@ struct RetainedSelectState {
 impl Default for DefaultActionState {
     fn default() -> Self {
         Self {
+            input_preferences: Default::default(),
             anchors: RefCell::new(HashMap::new()),
             select_host: RefCell::new(None),
             select_lifecycle: RefCell::new(None),
@@ -635,6 +637,18 @@ pub(crate) struct PageSelectOperations<'a, 'b> {
     state: Rc<ListBoxSelectionState>,
 }
 impl PageSelectOperations<'_, '_> {
+    // LayoutTheme h:168-169; LayoutThemeMac h:50-51.
+    pub(crate) fn PopsMenuByArrowKeys(&self) -> bool {
+        self.c.default_action_state.input_preferences.get().open_select_with_arrows
+    }
+
+    pub(crate) fn PopsMenuByReturnKey(&self) -> bool {
+        !self.PopsMenuByArrowKeys()
+    }
+
+    pub(crate) fn UsesMetaAccelerator(&self) -> bool {
+        self.c.default_action_state.input_preferences.get().keyboard.meta_accelerator
+    }
     fn Host(&self) -> Rc<dyn super::select_control::SelectControlHost> {
         self.c
             .default_action_state
@@ -1090,7 +1104,7 @@ impl PageSelectOperations<'_, '_> {
         MenuListPopup::PickerIsPopoverWithFacts(
             base_picker,
             self.IsMultiple(),
-            cfg!(target_os = "android"),
+            self.c.default_action_state.input_preferences.get().use_touch_select_menu,
         )
     }
     /// MenuListSelectType::SetNativePopupIsVisible (select_type.cc:892-899).
@@ -1495,7 +1509,7 @@ impl PageSelectOperations<'_, '_> {
             MenuListPopup::PickerIsPopoverWithFacts(
                 base_picker,
                 self.IsMultiple(),
-                cfg!(target_os = "android"),
+                self.c.default_action_state.input_preferences.get().use_touch_select_menu,
             ) && d.SelectPopupIsVisible(select)
         })
         .unwrap_or(false)

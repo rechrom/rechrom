@@ -32,6 +32,7 @@ use std::rc::Rc;
 #[derive(Clone, Copy)]
 pub struct MouseSelectionSettings {
     pub select_trailing_whitespace: bool,
+    pub left_click_to_handle_suggestion: bool,
     pub spellcheck_enabled_by_default: bool,
     pub middle_click_paste_allowed: bool,
 }
@@ -84,7 +85,7 @@ impl<'a> FrameMouseSelection<'a> {
         source::SelectionController::WithSharedState(
             self.clone(),
             self.clone(),
-            foundation::RuntimeEnabledFeatures::LeftClickToHandleSuggestionEnabled(),
+            self.services.Settings().left_click_to_handle_suggestion,
             self.positions.selection.clone(),
             &self.positions.state,
         )

@@ -6,6 +6,10 @@
 //!
 //! Each item is listed by name; this topic never re-exports a whole crate.
 
+pub use interaction_input::host::input_preferences::{
+    DragPreferences, InputPreferences, KeyBindings, KeyboardPreferences, ScrollPreferences,
+};
+
 /// DragController and DataTransfer values of a system drag the embedding starts or
     /// receives (core/page/drag_controller.cc, drag_image.cc; core/clipboard).
 pub mod drag {

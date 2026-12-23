@@ -9,7 +9,7 @@ use interaction_input::public::common::input::{
 pub enum MouseTheme {
     Base,
     Mac,
-    Aura,
+    Aura(interaction_input::host::input_preferences::ScrollPreferences),
 }
 pub fn ShouldCenterOnThumb(theme: MouseTheme, event: &WebMouseEvent) -> bool {
     let button = event.pointer_properties.button;
@@ -20,8 +20,8 @@ pub fn ShouldCenterOnThumb(theme: MouseTheme, event: &WebMouseEvent) -> bool {
                 && ScrollbarThemeSettings::MacJumpOnTrackClick()
                     != (event.GetModifiers() & WebInputEvent::kAltKey != 0)
         }
-        MouseTheme::Aura => {
-            (cfg!(target_os = "linux") && button == Button::kMiddle)
+        MouseTheme::Aura(settings) => {
+            (settings.center_on_middle_click && button == Button::kMiddle)
                 || (button == Button::kLeft && event.GetModifiers() & WebInputEvent::kShiftKey != 0)
         }
     }
@@ -35,7 +35,7 @@ pub fn ShouldSnapBackToDragOrigin(
     thickness: i32,
     local: Point,
 ) -> bool {
-    if !matches!(theme, MouseTheme::Aura) || cfg!(target_os = "linux") {
+    if !matches!(theme, MouseTheme::Aura(settings) if !settings.disable_thumb_snap_back) {
         return false;
     }
     let expansion = 8 * thickness.max(17);

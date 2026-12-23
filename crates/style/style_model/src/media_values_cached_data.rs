@@ -40,6 +40,7 @@ pub struct MediaValuesCachedData {
     /// LocalFrame::DevicePixelRatio: host/inspector device scale multiplied by
     /// LayoutZoomFactor. Consumers must not multiply zoom a second time.
     pub device_pixel_ratio: f32,
+    pub theme: style_values::RendererTheme,
     /// LocalFrame::LayoutZoomFactor retained independently for CSS coordinate
     /// conversion; it is already represented in `device_pixel_ratio` above.
     pub layout_zoom_factor: f32,
@@ -125,6 +126,7 @@ impl Default for MediaValuesCachedData {
             device_width: 0,
             device_height: 0,
             device_pixel_ratio: 1.0,
+            theme: Default::default(),
             layout_zoom_factor: 1.0,
             device_supports_hdr: false,
             color_bits_per_component: 24,
@@ -193,6 +195,7 @@ pub struct FrameMediaFacts {
     /// CalculateDevicePixelRatio: LocalFrame::DevicePixelRatio, the screen
     /// device scale already multiplied by LayoutZoomFactor.
     pub device_pixel_ratio: f32,
+    pub theme: style_values::RendererTheme,
     /// LocalFrame::LayoutZoomFactor, kept separately for CSS coordinate
     /// conversion; it is already represented in `device_pixel_ratio`.
     pub layout_zoom_factor: f32,
@@ -237,6 +240,7 @@ impl Default for FrameMediaFacts {
             viewport_width: 0.0,
             viewport_height: 0.0,
             device_pixel_ratio: 1.0,
+            theme: Default::default(),
             layout_zoom_factor: 1.0,
             printing: false,
             preferred_color_scheme: PreferredColorScheme::kLight,
@@ -276,6 +280,7 @@ impl MediaValuesCachedData {
             device_width: width.round() as i32,
             device_height: height.round() as i32,
             device_pixel_ratio: frame.device_pixel_ratio,
+            theme: frame.theme,
             layout_zoom_factor: frame.layout_zoom_factor,
             // CalculateDefaultFontSize: Settings::GetDefaultFontSize.
             em_size: 16.0,

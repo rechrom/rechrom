@@ -53,6 +53,8 @@ pub struct GestureSettings {
     pub touch_drag_end_context_menu: bool,
     pub modal_context_menu: bool,
     pub show_context_menu_on_mouse_up: bool,
+    pub touch_drag_on_short_press: bool,
+    pub text_fragment_tap_opens_context_menu: bool,
 }
 #[derive(Clone, Copy, Default)]
 pub struct GestureFeatures {

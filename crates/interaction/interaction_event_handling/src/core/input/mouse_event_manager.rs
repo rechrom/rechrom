@@ -276,6 +276,7 @@ pub struct MouseDragTransactionPorts<'a, 'd, 'scope> {
 }
 // Source: mouse_event_manager.h:224-267
 pub struct MouseEventManagerState {
+    preferences: Cell<interaction_input::host::input_preferences::InputPreferences>,
     element_under_mouse_: RefCell<Option<EventTargetRef>>,
     original_element_under_mouse_removed_: Cell<bool>,
     last_known_mouse_position_in_root_frame_: Cell<PointF>,
@@ -300,6 +301,10 @@ pub struct MouseEventManagerState {
 // Rust ownership refinement: the facade and full manager retain this same
 // source state owner. There is no separate cursor-state projection.
 impl MouseEventManagerState {
+    pub fn SetInputPreferences(&self, preferences: interaction_input::host::input_preferences::InputPreferences) {
+        self.preferences.set(preferences);
+    }
+
     // Source: mouse_event_manager.cc:528-530. Both full and borrowed manager
     // assembly read the same retained EventTarget identity.
     pub fn GetElementUnderMouse(&self) -> Option<EventTargetRef> {
@@ -308,6 +313,7 @@ impl MouseEventManagerState {
     // Source: mouse_event_manager.cc:127-133 (field initialization).
     pub fn new() -> Self {
         Self {
+            preferences: Cell::default(),
             element_under_mouse_: RefCell::new(None),
             original_element_under_mouse_removed_: Cell::new(false),
             last_known_mouse_position_in_root_frame_: Cell::new(PointF::default()),
@@ -402,15 +408,6 @@ fn SetMouseEventAttributes(
         .map(|window| dispatch.SourceCapabilities(window, event.FromTouch()));
     ui.view = window;
 }
-
-// Source: mouse_event_manager.cc:114-123
-const kDragThresholdX: i32 = if cfg!(target_os = "macos") { 3 } else { 4 };
-const kDragThresholdY: i32 = if cfg!(target_os = "macos") { 3 } else { 4 };
-const kTextDragDelayMicros: i64 = if cfg!(target_os = "macos") {
-    150_000
-} else {
-    0
-};
 
 impl MouseEventManager {
 
@@ -641,7 +638,7 @@ impl MouseEventManager {
         pointer_down_target: Option<&PointerTargetRef>,
         pointer_up_target: Option<&PointerTargetRef>,
     ) -> WebInputEventResult {
-        let context_menu_event = cfg!(target_os = "macos")
+        let context_menu_event = self.preferences.get().control_click_context_menu
             && event.pointer_properties.button == Button::kLeft
             && event.GetModifiers() & WebInputEvent::kControlKey != 0;
         let down = self.mousedown_element_.borrow().clone();
@@ -1141,7 +1138,7 @@ impl MouseEventManager {
         if !self.mouse_pressed_.get() || mouse.GetType() == Type::kMouseLeave {
             return WebInputEventResult::kNotHandled;
         }
-        let should_handle_drag = !cfg!(target_os = "windows") || !is_pen;
+        let should_handle_drag = self.preferences.get().pen_drag_enabled || !is_pen;
         if should_handle_drag
             && handle_drag(
                 event,
@@ -1209,7 +1206,7 @@ impl MouseEventManager {
             {
                 let delayed = event.DragEvent().TimeStamp().ToInternalValue()
                     - self.mouse_down_timestamp_.get().ToInternalValue()
-                    < kTextDragDelayMicros;
+                    < i64::try_from(self.preferences.get().text_drag_delay.as_micros()).unwrap_or(i64::MAX);
                 let source = ports
                     .drag
                     .DraggableNode(&node, self.mouse_down_pos_.get(), delayed);
@@ -1482,8 +1479,8 @@ impl MouseEventManager {
         }
         let location = view.ConvertIntPointFromRootFrame(location_in_root);
         let down = self.mouse_down_pos_.get();
-        (location.x() as i32 - down.x() as i32).unsigned_abs() >= kDragThresholdX as u32
-            || (location.y() as i32 - down.y() as i32).unsigned_abs() >= kDragThresholdY as u32
+        (location.x() as i32 - down.x() as i32).unsigned_abs() >= self.preferences.get().drag_threshold
+            || (location.y() as i32 - down.y() as i32).unsigned_abs() >= self.preferences.get().drag_threshold
     }
 
     // Source: mouse_event_manager.cc:1256-1263

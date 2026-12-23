@@ -154,14 +154,14 @@ impl LocalFrame {
         doc: &Rc<FrameDocument>,
     ) -> DOMBindingsHost {
         let invalidation_frame = Rc::downgrade(self);
+        let page = self.Page().expect("live Window Page");
         super::frame_dom_host::FrameWindowDOMHost(
             doc.clone(),
             agent,
             self.domain.clone(),
             self.state.Identity(),
-            self.Page()
-                .expect("live Window Page")
-                .InteractionEventClock(),
+            page.InteractionEventClock(),
+            &page.media,
             // The frame's DocumentResourceHost::InvalidateLifecycle.
             Rc::new(move |invalidation: LifecycleInvalidation| {
                 if let Some(frame) = invalidation_frame.upgrade() {

@@ -290,6 +290,7 @@ dependencies = [
  "paint",
  "paint_skia",
  "platform",
+ "platform_system",
  "raster",
  "renderer",
  "renderer_skia",
@@ -1268,9 +1269,6 @@ version = "0.0.1"
 [[package]]
 name = "executor"
 version = "0.0.1"
-dependencies = [
- "libc",
-]
 
 [[package]]
 name = "exr"
@@ -1406,7 +1404,6 @@ dependencies = [
  "harfrust",
  "icu",
  "icu_properties",
- "libc",
  "read-fonts 0.47.0",
  "text_break",
  "ttf-parser",
@@ -2263,7 +2260,6 @@ name = "image_decoders"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
- "cc",
  "crabby-avif",
  "gfx",
  "image",
@@ -4079,14 +4075,111 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 name = "platform"
 version = "0.0.1"
 dependencies = [
+ "compositor_tree",
+ "compositor_values",
+ "executor",
+ "fileapi",
+ "font_engine",
+ "foundation",
+ "image_resource",
+ "interaction",
+ "javascript",
+ "media",
+ "paint_input_types",
+ "raster",
+ "renderer",
+ "style_values",
+ "webapi_bindings",
+ "webaudio",
+]
+
+[[package]]
+name = "platform_desktop"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "compositor_tree",
+ "executor",
+ "fileapi",
+ "foundation",
+ "gfx",
+ "icu",
+ "interaction",
+ "javascript",
+ "libc",
+ "loader",
+ "media",
+ "paint_input_types",
+ "platform",
+ "platform_linux",
+ "platform_macos",
+ "platform_system",
+ "platform_windows",
+ "raw-window-handle",
+ "renderer",
+ "serde_json",
+ "smithay-clipboard",
+ "softbuffer",
+ "url",
+ "wayland-backend",
+ "wayland-client",
+ "webaudio",
+ "winit",
+ "x11-dl",
+ "x11rb",
+]
+
+[[package]]
+name = "platform_linux"
+version = "0.0.1"
+dependencies = [
+ "font_engine",
+ "platform",
+]
+
+[[package]]
+name = "platform_macos"
+version = "0.0.1"
+dependencies = [
+ "cc",
+ "font_engine",
+ "image_resource",
+ "libc",
+ "platform",
+]
+
+[[package]]
+name = "platform_system"
+version = "0.0.1"
+dependencies = [
  "browser_tracing",
  "font_engine",
  "foundation",
- "icu",
+ "libc",
+ "platform",
+ "platform_linux",
+ "platform_macos",
+ "platform_windows",
  "raster",
  "style_values",
- "text_break",
  "web_font",
+]
+
+[[package]]
+name = "platform_windows"
+version = "0.0.1"
+dependencies = [
+ "cc",
+ "font_engine",
+ "foundation",
+ "icu",
+ "image_resource",
+ "interaction",
+ "media",
+ "platform",
+ "style_values",
+ "text_break",
+ "webaudio",
 ]
 
 [[package]]
@@ -4432,44 +4525,33 @@ dependencies = [
  "browser",
  "browser_tracing",
  "bytemuck",
- "cc",
  "compositor",
  "devtools",
  "document_image",
  "dom",
  "event_loop",
  "executor",
- "fileapi",
  "foundation",
  "gfx",
- "icu",
+ "image",
  "image_decoders",
  "image_resource",
  "interaction",
  "javascript",
  "layout",
- "libc",
  "loader",
- "media",
  "navigation_history",
  "paint",
  "platform",
+ "platform_desktop",
+ "platform_system",
  "png",
- "raw-window-handle",
  "renderer",
  "renderer_skia",
  "serde_json",
- "smithay-clipboard",
- "softbuffer",
  "url",
  "viz",
- "wayland-backend",
- "wayland-client",
- "webaudio",
  "weborigin",
- "winit",
- "x11-dl",
- "x11rb",
 ]
 
 [[package]]

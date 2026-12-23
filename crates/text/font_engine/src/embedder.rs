@@ -6,7 +6,7 @@
 /// The glyph backend the engine samples metrics through. Browser and Raster
 /// implement it; `FontEngine::new` takes the factory.
 pub use crate::fonts::font_backend::{
-    FontBackend, FontBackendFactory, FontBackendGlyphMetrics, FontBackendMetrics,
+    FontBackend, FontBackendFactory, FontBackendGlyphMetrics, FontBackendMetrics, FontMetricPolicy,
 };
 /// Face bytes shared by `Arc` (or mapped). Browser's providers and Raster
 /// hold them.

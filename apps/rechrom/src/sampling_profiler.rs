@@ -15,6 +15,7 @@
 //! unsupported.
 
 use devtools::SamplingOptions;
+use platform_desktop::sampling::{start_sampler, Capture, Symbolizer};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{
@@ -24,49 +25,10 @@ use std::sync::{
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-mod windows;
-
-#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-use windows::{start as start_sampler, Symbolizer};
-
 /// Entries in each `top_self` / `top_total` list.
 const TOP_ENTRIES: usize = 60;
 /// Lines in each thread's collapsed-stack text.
 const FOLDED_LINES: usize = 2000;
-
-/// Samples of one thread. Each sample is a leaf-first run of program
-/// counters in `frames`; return addresses are already moved back into their
-/// call instruction so they symbolize to the calling function.
-#[cfg_attr(
-    not(all(target_os = "windows", target_arch = "x86_64")),
-    allow(dead_code)
-)]
-pub(crate) struct ThreadSamples {
-    pub(crate) name: String,
-    pub(crate) tid: u64,
-    /// Samples with a recorded stack.
-    pub(crate) samples: u64,
-    /// Ticks skipped because the thread used no CPU since its last sample.
-    pub(crate) idle_samples: u64,
-    /// Ticks whose stack could not be captured.
-    pub(crate) failed_samples: u64,
-    pub(crate) frames: Vec<u64>,
-    /// End index in `frames` of each sample.
-    pub(crate) stack_ends: Vec<usize>,
-}
-
-#[cfg_attr(
-    not(all(target_os = "windows", target_arch = "x86_64")),
-    allow(dead_code)
-)]
-pub(crate) struct Capture {
-    pub(crate) threads: Vec<ThreadSamples>,
-    /// Sampling rounds run.
-    pub(crate) ticks: u64,
-    /// The frame budget filled up and later samples were dropped.
-    pub(crate) truncated: bool,
-}
 
 struct Session {
     stop: Arc<AtomicBool>,
@@ -93,7 +55,7 @@ fn handle(request: Option<SamplingOptions>) -> Result<Value, String> {
                 return Err("sampling is already running".into());
             }
             let stop = Arc::new(AtomicBool::new(false));
-            let sampler = start_sampler(&options, stop.clone())?;
+            let sampler = start_sampler(options.threads.clone(), options.interval_us, options.include_idle, stop.clone())?;
             *current = Some(Session {
                 stop,
                 sampler,
@@ -118,27 +80,6 @@ fn handle(request: Option<SamplingOptions>) -> Result<Value, String> {
                 .map_err(|_| "the sampler thread panicked".to_owned())?;
             build_report(capture, running.interval_us, running.folded, duration)
         }
-    }
-}
-
-#[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
-fn start_sampler(
-    _options: &SamplingOptions,
-    _stop: Arc<AtomicBool>,
-) -> Result<JoinHandle<Capture>, String> {
-    Err("the native sampling profiler is unsupported on this platform (Windows x86-64 only)".into())
-}
-
-#[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
-struct Symbolizer;
-
-#[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
-impl Symbolizer {
-    fn new() -> Result<Self, String> {
-        Err("the native sampling profiler is unsupported on this platform".into())
-    }
-    fn symbol(&mut self, address: u64) -> String {
-        format!("0x{address:x}")
     }
 }
 
@@ -285,39 +226,6 @@ fn folded_text(stacks: HashMap<Vec<u32>, u64>, names: &[String]) -> String {
         text.push('\n');
     }
     text
-}
-
-/// Thread-name pattern match; `*` matches any run of characters.
-#[cfg_attr(
-    not(all(target_os = "windows", target_arch = "x86_64")),
-    allow(dead_code)
-)]
-pub(crate) fn pattern_matches(pattern: &str, name: &str) -> bool {
-    let pattern = pattern.as_bytes();
-    let name = name.as_bytes();
-    let (mut p, mut n) = (0, 0);
-    let mut star: Option<usize> = None;
-    let mut mark = 0;
-    while n < name.len() {
-        if p < pattern.len() && pattern[p] == b'*' {
-            star = Some(p);
-            mark = n;
-            p += 1;
-        } else if p < pattern.len() && pattern[p] == name[n] {
-            p += 1;
-            n += 1;
-        } else if let Some(star) = star {
-            p = star + 1;
-            mark += 1;
-            n = mark;
-        } else {
-            return false;
-        }
-    }
-    while p < pattern.len() && pattern[p] == b'*' {
-        p += 1;
-    }
-    p == pattern.len()
 }
 
 /// MSVC-target Rust PDBs usually carry demangled names already; legacy

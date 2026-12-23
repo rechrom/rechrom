@@ -444,7 +444,7 @@ impl StructuralCommand {
         self.dom.Read(node, |_, _, _| node).ok_or(EditingAborted)
     }
     pub(crate) fn SmartReplaceUsesMacCharacterSets(&self) -> bool {
-        cfg!(target_os = "macos")
+        self.dom.frame.upgrade().is_some_and(|frame| frame.SmartReplaceUsesMacCharacterSets())
     }
 }
 impl StructuralCommand {

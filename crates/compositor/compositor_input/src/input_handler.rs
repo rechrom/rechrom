@@ -875,6 +875,7 @@ impl InputHandler {
                 current,
                 Vector2dF::new(state.delta_x() as f32, state.delta_y() as f32),
                 self.PageSize(host, &node),
+                host.GetSettings().page_overlap_limit,
                 true,
                 SnapStopAlwaysFilter::kIgnore,
             )

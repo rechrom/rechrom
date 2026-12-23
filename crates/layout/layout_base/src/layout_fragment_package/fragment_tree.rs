@@ -2338,6 +2338,7 @@ type PaintColorValue = paint_input_types::layout_input_types::Color;
 /// getter resolves its value when called; nothing is stored.
 #[derive(Clone, Copy)]
 pub struct SelectionPaintingStyle<'a> {
+    theme: crate::internal::layout_theme::LayoutTheme,
     originating: &'a layout_style::style::computed_style::ComputedStyle,
     selection: Option<&'a layout_style::style::computed_style::ComputedStyle>,
 }
@@ -2345,11 +2346,15 @@ pub struct SelectionPaintingStyle<'a> {
 impl<'a> SelectionPaintingStyle<'a> {
     /// The ::selection painting style of `originating` (the painted
     /// fragment's `Style()`).
-    pub fn new(originating: &'a layout_style::style::computed_style::ComputedStyle) -> Self {
+    pub fn new(
+        originating: &'a layout_style::style::computed_style::ComputedStyle,
+        theme: crate::internal::layout_theme::LayoutTheme,
+    ) -> Self {
         let selection: *const layout_style::style::computed_style::ComputedStyle =
             originating.HighlightData().Selection();
         Self {
             originating,
+            theme,
             selection: unsafe { selection.as_ref() },
         }
     }
@@ -2366,19 +2371,12 @@ impl<'a> SelectionPaintingStyle<'a> {
     /// ActiveSelectionForegroundColor, which the macOS theme leaves to the
     /// originating color).
     fn DefaultForeground(&self) -> PaintColorValue {
-        #[cfg(target_vendor = "apple")]
-        {
-            layout_style_paint::style_paint_values::StyleColor(
+        match self.theme.ActiveSelectionForegroundColor() {
+            Some(color) => layout_style_paint::style_paint_values::ColorValue(color),
+            None => layout_style_paint::style_paint_values::StyleColor(
                 self.originating,
                 self.originating.Color(),
-            )
-        }
-        #[cfg(not(target_vendor = "apple"))]
-        {
-            layout_style_paint::style_paint_values::ColorValue(
-                crate::internal::layout_theme::LayoutTheme::GetTheme()
-                    .ActiveSelectionForegroundColor(),
-            )
+            ),
         }
     }
 
@@ -2390,8 +2388,7 @@ impl<'a> SelectionPaintingStyle<'a> {
                 pseudo.BackgroundColor(),
             ),
             None => layout_style_paint::style_paint_values::ColorValue(
-                crate::internal::layout_theme::LayoutTheme::GetTheme()
-                    .ActiveSelectionBackgroundColor(),
+                self.theme.ActiveSelectionBackgroundColor(),
             ),
         }
     }
@@ -2794,6 +2791,12 @@ impl PaintProperties {
         } else {
             std::ptr::null_mut()
         }
+    }
+
+    /// Selection and decoration painting use the theme that was used to
+    /// compute the text fragment's ink overflow.
+    pub fn TextTheme(&self) -> crate::internal::layout_theme::LayoutTheme {
+        self.SourceObject().map(LayoutObject::TextTheme).unwrap_or_default()
     }
 
     fn SourceObject(&self) -> Option<&LayoutObject> {

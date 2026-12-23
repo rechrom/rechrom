@@ -134,6 +134,9 @@ use scroll_animation::TimeTicks;
 /// tiles and images replay committed records with. Moved from
 /// compositor/src/runtime/engine_factory.rs.
 pub struct ProxyImplInit {
+    /// The exact initial widget facts used by the main host. Reconstructing
+    /// them on the impl thread can race a resize or a background change.
+    pub config: compositor_values::compositor_config::CompositorConfig,
     pub owner: u64,
     pub impl_animations: crate::animation_host::AnimationHostOwner,
     pub paint_values:
@@ -145,6 +148,7 @@ impl ProxyImplInit {
     /// `id`, the impl AnimationHost created from its main instance and the
     /// main half's shared paint value capability.
     pub fn new(
+        config: compositor_values::compositor_config::CompositorConfig,
         id: u64,
         main_animation_host: &crate::animation_host::AnimationHostOwner,
         paint_values: Arc<
@@ -152,6 +156,7 @@ impl ProxyImplInit {
         >,
     ) -> Self {
         Self {
+            config,
             owner: id,
             impl_animations: main_animation_host.CreateImplInstance(),
             paint_values,

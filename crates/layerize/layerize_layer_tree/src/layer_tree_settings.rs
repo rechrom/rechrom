@@ -22,6 +22,10 @@ pub enum ScrollbarAnimator {
 // Source: cc/trees/layer_tree_settings.cc:27-28 (defaulted copy/destruction).
 #[derive(Clone, Debug)]
 pub struct LayerTreeSettings {
+    pub browser_controls: compositor_values::compositor_config::BrowserControlsMode,
+    pub stretch_overscroll: bool,
+    pub bgra_output: bool,
+    pub uniform_corner_radii_only: bool,
     // Source: cc/trees/layer_tree_settings.h:50.
     pub trees_in_viz_in_viz_process: bool,
     // Source: cc/trees/layer_tree_settings.h:53.
@@ -94,6 +98,8 @@ pub struct LayerTreeSettings {
     pub use_zero_copy: bool,
     // Source: cc/trees/layer_tree_settings.h:112.
     pub use_partial_raster: bool,
+    /// Widget preference used by ScrollUtils::CalculatePageStep.
+    pub page_overlap_limit: Option<u32>,
     // Source: cc/trees/layer_tree_settings.h:115.
     pub enable_elastic_overscroll_on_root: bool,
     // Source: cc/trees/layer_tree_settings.h:118.
@@ -213,6 +219,11 @@ impl LayerTreeSettings {
             max_memory_for_prepaint_percentage: 100,
             use_zero_copy: false,
             use_partial_raster: false,
+            browser_controls: Default::default(),
+            stretch_overscroll: false,
+            bgra_output: false,
+            uniform_corner_radii_only: false,
+            page_overlap_limit: None,
             enable_elastic_overscroll_on_root: false,
             enable_elastic_overscroll_for_subscroll: false,
             scheduled_raster_task_limit: 32,
@@ -333,23 +344,29 @@ pub fn GenerateLayerTreeSettings(
     features: &(impl LayerTreeSettingsFeatures + ?Sized),
 ) -> LayerTreeSettings {
     let mut settings = LayerTreeSettings::new(features);
+    settings.browser_controls = config.preferences.browser_controls;
+    settings.stretch_overscroll = config.preferences.stretch_overscroll;
+    settings.bgra_output = config.preferences.bgra_output;
+    settings.uniform_corner_radii_only = config.preferences.uniform_corner_radii_only;
+    settings.page_overlap_limit = config.page_overlap_limit;
     // Source: ui/base/ui_base_switches_util.cc:18-40 and Blink's
     // layer_tree_settings.cc:331-338. Apple platforms enable root elastic
     // overscroll; the compositor keeps the live helper/controller state.
-    settings.enable_elastic_overscroll_on_root = cfg!(target_vendor = "apple");
+    settings.enable_elastic_overscroll_on_root = config.preferences.elastic_overscroll_on_root;
     // Source: layer_tree_settings.cc:456 enable_fluent_scrollbar =
     // ui::IsFluentScrollbarEnabled(), true on Windows and Linux
     // (native_theme_features.cc:68-75). PaintedScrollbarLayerImpl rounds the
     // solid-color Fluent thumb with it (painted_scrollbar_layer_impl.cc:
     // 134-147).
-    settings.enable_fluent_scrollbar = cfg!(any(target_os = "windows", target_os = "linux"));
+    settings.enable_fluent_scrollbar = config.preferences.fluent_scrollbars;
     // Source: third_party/blink/renderer/platform/widget/compositing/
     //         layer_tree_settings.cc:245-274. macOS uses 512 px tiles on
     // high-DPI displays. This is selected from the initial DSF, independent
     // of whether the tile buffer is GPU- or CPU-backed.
-    #[cfg(target_vendor = "apple")]
     if config.initial_device_scale_factor >= 2.0 {
-        settings.default_tile_size = Size::new(512, 512);
+        if let Some(size) = config.preferences.high_dpi_tile_size.filter(|size| *size > 0) {
+            settings.default_tile_size = Size::new(i32::from(size), i32::from(size));
+        }
     }
     // Source: third_party/blink/renderer/platform/widget/compositing/
     //         layer_tree_settings.cc:135-204,559-561. Desktop renderers
@@ -402,14 +419,11 @@ pub fn GenerateLayerTreeSettings(
     // Aura's thinning controller is selected only by Chromium's desktop
     // overlay-scrollbar branch. macOS uses Blink-painted scrollbars and
     // must not apply Aura's idle_thickness_scale to their native bitmap.
-    #[cfg(target_vendor = "apple")]
-    {
-        settings.scrollbar_animator = ScrollbarAnimator::ANDROID_OVERLAY;
-    }
-    #[cfg(not(target_vendor = "apple"))]
-    {
-        settings.scrollbar_animator = ScrollbarAnimator::AURA_OVERLAY;
-    }
+    settings.scrollbar_animator = if config.preferences.painted_overlay_scrollbars {
+        ScrollbarAnimator::ANDROID_OVERLAY
+    } else {
+        ScrollbarAnimator::AURA_OVERLAY
+    };
     settings.scrollbar_fade_delay = TimeDelta::Milliseconds(500);
     settings.scrollbar_fade_duration = TimeDelta::Milliseconds(200);
     settings.scrollbar_thinning_duration = TimeDelta::Milliseconds(200);
@@ -470,5 +484,34 @@ impl LayerTreeSettings {
     }
     pub fn scrollbar_flash_after_any_scroll_update(&self) -> bool {
         self.scrollbar_flash_after_any_scroll_update
+    }
+}
+
+#[cfg(test)]
+mod host_preferences_tests {
+    use super::*;
+    use compositor_values::compositor_config::{BrowserControlsMode, CompositorConfig};
+    use compositor_values::layer_tree_settings_features::LayerTreeSettingsFeatureValues;
+
+    #[test]
+    fn widget_preferences_keep_their_own_controls_and_scale_policy() {
+        let features = LayerTreeSettingsFeatureValues::CpuDesktop();
+        let mut config = CompositorConfig::default();
+        config.preferences.high_dpi_tile_size = Some(512);
+        config.preferences.browser_controls = BrowserControlsMode::TopAndBottom;
+        let normal = GenerateLayerTreeSettings(&config, &features);
+        config.initial_device_scale_factor = 2.0;
+        config.preferences.browser_controls = BrowserControlsMode::OffsetTags;
+        config.preferences.stretch_overscroll = true;
+        let tagged = GenerateLayerTreeSettings(&config, &features);
+        let portable = GenerateLayerTreeSettings(&CompositorConfig::default(), &features);
+
+        assert_eq!(normal.browser_controls, BrowserControlsMode::TopAndBottom);
+        assert_eq!(normal.default_tile_size, Size::new(256, 256));
+        assert_eq!(tagged.browser_controls, BrowserControlsMode::OffsetTags);
+        assert_eq!(tagged.default_tile_size, Size::new(512, 512));
+        assert!(tagged.stretch_overscroll);
+        assert_eq!(portable.browser_controls, BrowserControlsMode::Top);
+        assert!(!portable.stretch_overscroll);
     }
 }

@@ -355,12 +355,12 @@ impl DragController {
 
     fn DragIsMove(&self, context: &dyn DragTargetContext, event: &WebMouseEvent) -> bool {
         let f = self.SelectionFacts(context);
-        #[cfg(target_os = "macos")]
-        let copy =
-            interaction_input::public::common::input::web_input_event::WebInputEvent::kAltKey;
-        #[cfg(not(target_os = "macos"))]
-        let copy =
-            interaction_input::public::common::input::web_input_event::WebInputEvent::kControlKey;
+        use interaction_input::public::common::input::web_input_event::WebInputEvent;
+        let copy = if self.preferences.copy_with_alt {
+            WebInputEvent::kAltKey
+        } else {
+            WebInputEvent::kControlKey
+        };
         self.DidInitiateDrag()
             && f.same_document
             && f.has_focus

@@ -73,11 +73,19 @@ pub struct WorkerTaskRunner {
     pub unregister: Rc<dyn Fn(u64)>,
 }
 
+/// Bound once per Window. Only owned strings travel to WorkerGlobalScope.
+pub struct WorkerEnvironment {
+    pub host: Arc<dyn WorkerThreadHost>,
+    pub user_agent: String,
+    pub navigator_platform: Rc<str>,
+    pub gzip_os_code: u8,
+}
+
 /// The dedicated workers of one Window (its ExecutionContext's workers).
 #[derive(Default)]
 pub struct WindowWorkersState {
     /// The Page's worker thread service.
-    host: OnceCell<Arc<dyn WorkerThreadHost>>,
+    environment: OnceCell<WorkerEnvironment>,
     /// The Window's task runner for its workers' parent tasks.
     task_runner: OnceCell<WorkerTaskRunner>,
     /// Every Worker this Window created (ContextLifecycleObserver).
@@ -87,14 +95,11 @@ pub struct WindowWorkersState {
 }
 
 impl WindowWorkersState {
-    pub fn BindHost(&self, host: Arc<dyn WorkerThreadHost>) {
-        let _ = self.host.set(host);
-    }
     pub fn BindTaskRunner(&self, runner: WorkerTaskRunner) {
         let _ = self.task_runner.set(runner);
     }
     pub(crate) fn Host(&self) -> Option<Arc<dyn WorkerThreadHost>> {
-        self.host.get().cloned()
+        self.environment.get().map(|env| env.host.clone())
     }
     pub(crate) fn TaskRunner(&self) -> Option<WorkerTaskRunner> {
         self.task_runner.get().cloned()
@@ -326,7 +331,7 @@ impl<S: WindowFetchStore> WorkerImpl for WorkerBinding<'_, S> {
             _ => WorkerCredentials::SameOrigin,
         };
         let state = &self.store.FetchState().workers;
-        let Some(host) = state.host.get().cloned() else {
+        let Some(environment) = state.environment.get() else {
             return Err(IDLException::DOM(
                 "NotSupportedError",
                 "Dedicated workers are not available in this browsing context.".to_owned(),
@@ -338,6 +343,7 @@ impl<S: WindowFetchStore> WorkerImpl for WorkerBinding<'_, S> {
         })?;
         // The worker's posts to its parent wake this document thread
         // through the Page's wake (WorkerThreadHost::DocumentThreadWake).
+        let host = &environment.host;
         let channels = WorkerChannels::new(host.DocumentThreadWake());
         let (proxy, inbox) = DedicatedWorkerMessagingProxy::new(channels.clone());
         let worker = Rc::new(DedicatedWorker {
@@ -392,7 +398,9 @@ impl<S: WindowFetchStore> WorkerImpl for WorkerBinding<'_, S> {
                 params: WorkerGlobalScopeParams {
                     url,
                     name: options.name.ToText(),
-                    user_agent: host.UserAgent(),
+                    user_agent: environment.user_agent.clone(),
+                    navigator_platform: environment.navigator_platform.to_string(),
+                    gzip_os_code: environment.gzip_os_code,
                     hardware_concurrency: host.HardwareConcurrency(),
                     referrer: document_url,
                     secure_context,
@@ -700,8 +708,8 @@ pub fn WorkersContextDestroyed<S: WindowFetchStore>(store: &S) {
 }
 
 /// The Window store's binding of the Page's worker thread service.
-pub fn BindWorkerThreadHost<S: WindowFetchStore>(store: &S, host: Arc<dyn WorkerThreadHost>) {
-    store.FetchState().workers.BindHost(host);
+pub fn BindWorkerThreadHost<S: WindowFetchStore>(store: &S, environment: WorkerEnvironment) {
+    let _ = store.FetchState().workers.environment.set(environment);
 }
 
 /// The Window store's binding of its workers' parent task runner.

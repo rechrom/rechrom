@@ -67,11 +67,11 @@ pub fn CreateMainHostParams(config: &CompositorConfig) -> std::io::Result<MainHo
         id: owner,
         first_property_owner: owner + 1,
         settings: GenerateLayerTreeSettings(config, &LayerTreeSettingsFeatureValues::CpuDesktop()),
-        paint_features: DefaultPaintFeatures(),
+        paint_features: DefaultPaintFeatures(config),
         paint_diagnostics: DefaultPaintDiagnostics(),
         // Source: cc/animation/animation_host.cc:55-57. The main instance
         // is owned by the main half (LayerizeEngine).
-        animation_host: AnimationHostOwner::CreateMainInstance(),
+        animation_host: AnimationHostOwner::CreateMainInstance(config.preferences.short_scroll_animations),
         background_color: config.transparent_background.then_some(Color4f {
             red: 0.0,
             green: 0.0,
@@ -86,13 +86,15 @@ pub fn CreateMainHostParams(config: &CompositorConfig) -> std::io::Result<MainHo
 }
 
 /// The Blink paint feature state of the main half's PAC/conversion owner.
-fn DefaultPaintFeatures() -> PaintFeatureValues {
+fn DefaultPaintFeatures(config: &CompositorConfig) -> PaintFeatureValues {
     PaintFeatureValues {
         cc_slimming: true,
         singular_transform_fix: true,
         merge_fixed_layers: true,
         merge_sticky_layers: true,
-        raster_inducing_scroll: cfg!(any(target_os = "linux", target_os = "windows")),
+        xr_hit_testing: config.preferences.xr_hit_testing,
+        opaque_solid_color_layers_only: config.preferences.opaque_solid_color_layers_only,
+        raster_inducing_scroll: config.preferences.raster_inducing_scroll,
         scrolling_contents_cull_rect: true,
         remove_scroll_node_workaround: true,
         selection_edge_visibility_uses_full_edge: true,
@@ -171,6 +173,7 @@ pub fn CreateThreaded(
     .map_err(|error| std::io::Error::other(error.to_string()))?;
     let proxy = super::proxy_main::ProxyMain::new(endpoint, params.first_property_owner);
     let init = Box::new(crate::commit::proxy::ProxyImplInit::new(
+        config.clone(),
         params.id,
         &params.animation_host,
         layerize.Query().PaintValues(),

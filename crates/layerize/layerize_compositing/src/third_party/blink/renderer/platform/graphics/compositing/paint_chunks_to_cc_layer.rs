@@ -140,7 +140,6 @@ pub(super) fn touch_action_rects(data: &PaintHitTestData) -> impl Iterator<Item 
 pub(super) fn wheel_event_rects(data: &PaintHitTestData) -> impl Iterator<Item = Rect> + '_ {
     data.wheel_event_rects.iter().copied().map(rect)
 }
-#[cfg(target_os = "android")]
 fn xr_regions(data: &PaintHitTestData) -> impl Iterator<Item = ElementId> + '_ {
     data.xr_regions
         .iter()
@@ -279,7 +278,6 @@ struct LayerPropertiesUpdater<'a, 'c> {
     last_disable_cursor_control_: TouchAction,
     last_disable_cursor_control_scroll_: Option<ScrollNode>,
     wheel_event_region_: Region,
-    #[cfg(target_os = "android")]
     xr_hit_test_order_: Vec<ElementId>,
     main_thread_scroll_hit_test_region_: Region,
     capture_bounds_: metadata::RegionCaptureBounds,
@@ -314,7 +312,6 @@ impl<'a, 'c> LayerPropertiesUpdater<'a, 'c> {
             last_disable_cursor_control_: TouchAction::kNone,
             last_disable_cursor_control_scroll_: None,
             wheel_event_region_: Region::default(),
-            #[cfg(target_os = "android")]
             xr_hit_test_order_: Vec::new(),
             main_thread_scroll_hit_test_region_: Region::default(),
             capture_bounds_: Default::default(),
@@ -376,7 +373,6 @@ impl<'a, 'c> LayerPropertiesUpdater<'a, 'c> {
         }
     }
     // Source: third_party/blink/renderer/platform/graphics/compositing/paint_chunks_to_cc_layer.cc:1394-1399.
-    #[cfg(target_os = "android")]
     fn UpdateXrTargetRegion(&mut self, data: &PaintHitTestData) {
         self.xr_hit_test_order_.extend(xr_regions(data));
     }
@@ -679,8 +675,9 @@ impl<'a, 'c> LayerPropertiesUpdater<'a, 'c> {
                 if let Some(data) = hit_test_data(chunk) {
                     self.UpdateTouchActionRegion(data);
                     self.UpdateWheelEventRegion(data);
-                    #[cfg(target_os = "android")]
-                    self.UpdateXrTargetRegion(data);
+                    if self.services.features.xr_hit_testing {
+                        self.UpdateXrTargetRegion(data);
+                    }
                     self.UpdateScrollHitTestData(chunk);
                 }
                 self.UpdatePreviousNonCompositedScrolls(chunk);
@@ -704,9 +701,10 @@ impl<'a, 'c> LayerPropertiesUpdater<'a, 'c> {
                 .SetTouchActionRegion(std::mem::take(&mut self.touch_action_region_), self.c);
             self.layer_
                 .SetWheelEventRegion(std::mem::take(&mut self.wheel_event_region_), self.c);
-            #[cfg(target_os = "android")]
-            self.layer_
-                .SetXrHitTestOrder(std::mem::take(&mut self.xr_hit_test_order_), self.c);
+            if self.services.features.xr_hit_testing {
+                self.layer_
+                    .SetXrHitTestOrder(std::mem::take(&mut self.xr_hit_test_order_), self.c);
+            }
             self.layer_
                 .SetCaptureBounds(std::mem::take(&mut self.capture_bounds_), self.c);
             self.layer_

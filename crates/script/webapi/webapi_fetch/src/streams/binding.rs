@@ -515,7 +515,9 @@ impl StreamsBinding<'_> {
 impl CompressionStreamImpl for StreamsBinding<'_> {
     fn Constructor(&mut self, format: DOMString) -> IDLResult<HostObjectRef> {
         let abort = self.NewAbortController();
-        let stream = CompressionStream::Create(self.invocation, &format.ToText(), false, abort).map_err(Thrown)?;
+        let stream = CompressionStream::Create(
+            self.invocation, &format.ToText(), false, self.store.Preferences().gzip_os_code, abort,
+        ).map_err(Thrown)?;
         Ok(self.Wrap(stream))
     }
     fn readable(&self) -> IDLResult<HostObjectRef> {
@@ -532,7 +534,9 @@ impl CompressionStreamImpl for StreamsBinding<'_> {
 impl DecompressionStreamImpl for StreamsBinding<'_> {
     fn Constructor(&mut self, format: DOMString) -> IDLResult<HostObjectRef> {
         let abort = self.NewAbortController();
-        let stream = CompressionStream::Create(self.invocation, &format.ToText(), true, abort).map_err(Thrown)?;
+        let stream = CompressionStream::Create(
+            self.invocation, &format.ToText(), true, self.store.Preferences().gzip_os_code, abort,
+        ).map_err(Thrown)?;
         Ok(self.Wrap(stream))
     }
     fn readable(&self) -> IDLResult<HostObjectRef> {

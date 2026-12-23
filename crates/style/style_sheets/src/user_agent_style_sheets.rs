@@ -32,11 +32,9 @@ const MEDIA_INTERSTITIALS_CSS: &str =
     include_str!("../resources/user_agent/media_interstitials.css");
 struct MediaControlsResourceLoader;
 impl MediaControlsResourceLoader {
-    fn GetUAStyleSheet(&self) -> CSSStyleSheet {
+    fn GetUAStyleSheet(&self, mobile: bool) -> CSSStyleSheet {
         let mut source = String::from(MEDIA_CONTROLS_CSS);
-        if cfg!(target_os = "android")
-            || foundation::RuntimeEnabledFeatures::MobileLayoutThemeEnabled()
-        {
+        if mobile {
             source.push_str(MEDIA_CONTROLS_ANDROID_CSS);
         }
         source.push_str(MEDIA_INTERSTITIALS_CSS);
@@ -47,12 +45,14 @@ impl MediaControlsResourceLoader {
 // cpp: browser/user_agent_styles.h:14-25
 pub struct UserAgentStyleSheets {
     sheets_: Rc<Vec<Rc<CSSStyleSheet>>>,
-    media_sheets_: OnceCell<Rc<Vec<Rc<CSSStyleSheet>>>>,
+    media_sheets_: [OnceCell<Rc<Vec<Rc<CSSStyleSheet>>>>; 2],
 }
 
 thread_local! {
     static MEDIA_LOADER: OnceCell<MediaControlsResourceLoader> = const { OnceCell::new() };
-    static MEDIA_SHEETS: OnceCell<Rc<Vec<Rc<CSSStyleSheet>>>> = const { OnceCell::new() };
+    // Two Pages on one thread may use different media controls.
+    static MEDIA_SHEETS: [OnceCell<Rc<Vec<Rc<CSSStyleSheet>>>>; 2] =
+        const { [OnceCell::new(), OnceCell::new()] };
     // Blink's StyleSheetContents and CSSStyleSheet live on the document/style
     // thread. Keep one parsed UA owner per thread and cheaply clone its Rc
     // backing into each StyleEngine instead of requiring CSSOM to be Sync.
@@ -97,26 +97,28 @@ impl UserAgentStyleSheets {
         Self::InjectMediaControlsUAStyleSheet();
         Self {
             sheets_: SHEETS.with(Clone::clone),
-            media_sheets_: OnceCell::new(),
+            media_sheets_: Default::default(),
         }
     }
 
     // cpp: browser/user_agent_styles.cc:49-52
-    pub fn ForDocument(&self, document: &dom::Document) -> &[Rc<CSSStyleSheet>] {
+    pub fn ForDocument(&self, document: &dom::Document, mobile_controls: bool) -> &[Rc<CSSStyleSheet>] {
         if !document.HasMediaElementsForStyle() {
             return self.sheets_.as_slice();
         }
-        self.media_sheets_
+        let mobile = mobile_controls || foundation::RuntimeEnabledFeatures::MobileLayoutThemeEnabled();
+        let index = usize::from(mobile);
+        self.media_sheets_[index]
             .get_or_init(|| {
                 MEDIA_SHEETS.with(|owner| {
-                    owner
+                    owner[index]
                         .get_or_init(|| {
                             let mut sheets = self.sheets_.as_ref().clone();
                             sheets.push(Rc::new(MEDIA_LOADER.with(|loader| {
                                 loader
                                     .get()
                                     .expect("installed modules UA loader")
-                                    .GetUAStyleSheet()
+                                    .GetUAStyleSheet(mobile)
                             })));
                             Rc::new(sheets)
                         })

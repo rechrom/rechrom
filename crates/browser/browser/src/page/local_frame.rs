@@ -927,7 +927,7 @@ impl LocalFrame {
             .expect("initial font catalog mutation");
         font_engine
             .Apply(font_engine::mutation::FontMutation::SystemSettingsChanged(
-                platform::system_font_provider::PlatformSystemFontSettings().clone(),
+                page.font_settings.clone(),
             ))
             .expect("system font settings mutation");
         font_engine

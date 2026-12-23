@@ -40,6 +40,7 @@ impl Page {
         // their lifetime and routing.
         let client = client.unwrap_or_else(|| Rc::new(RefCell::new(NullPageClient::default())));
         let mut decode_engine = loader::fetch::decode::DecodeEngine::WithDecoders(images.clone(), document_images);
+        decode_engine.SetVideoFrameDecoder(host.media.first_frame.clone());
         decode_engine.SetImageBitmapRasterizer(Rc::new(
             crate::image_bitmap_service::RasterImageBitmapService,
         ));
@@ -122,6 +123,12 @@ impl PageState {
             layout_size: main_layout_size,
             viewport: main_layout_viewport,
             fonts: platform_fonts,
+            font_services,
+            input,
+            compositor,
+            navigator_platform,
+            execution_context,
+            media,
             pointer_device,
         } = host;
         let preferred_color_scheme = if environment.preferred_color_scheme == 1 {
@@ -135,10 +142,14 @@ impl PageState {
         let compositor_raster_executor = Arc::new(PageCompositorExecutor::new(
             compositor_executors.1.clone(),
         ));
-        let raster_engine = compositor_input::NewPageRasterEngine();
+        let raster_engine = compositor_input::NewPageRasterEngine(font_services.render);
         // The host's initial values: the Page's environment (one Arc every
         // frame's Layout holds) and the main LocalFrameView's widget size.
-        let frame_environment = Arc::new(environment);
+        let frame_environment = Arc::new(layout::values::FrameEnvironment {
+            page_overlap_limit: input.scroll.page_overlap_limit,
+            raster_inducing_scroll: compositor.raster_inducing_scroll,
+            ..environment
+        });
         // The Page's one InteractionEngine, created with the Page as Blink's
         // Page-level controllers are (Page::Page: FocusController,
         // DragController, AutoscrollController; ChromeClient). Its
@@ -147,7 +158,7 @@ impl PageState {
         // widget_base.cc:264-269). Every frame's Interaction attaches to it
         // at its Document's install (InteractionEngine::Attach).
         let interaction_engine =
-            interaction::InteractionEngine::ForWidget(compositor_executor.clone());
+            interaction::InteractionEngine::ForWidget(compositor_executor.clone(), input);
         // The Page's CodeCacheHost (CodeCacheHostImpl, bound for the
         // Page's frames): its scripts consume and produce through it.
         let code_cache_host = scripting
@@ -170,6 +181,8 @@ impl PageState {
                     xhr,
                     user_agent,
                     user_agent_metadata,
+                    navigator_platform,
+                    execution_context,
                 )
                 // Dedicated workers' threads (PageThreads::workers).
                 .WithWorkerThreadHost(workers),
@@ -186,6 +199,7 @@ impl PageState {
             widget: widget::WebFrameWidget::new(
                 compositor_executor.clone(),
                 compositor_raster_executor.clone(),
+                font_services.settings.LcdTextEnabled(),
             ),
             compositor_executor,
             compositor_raster_executor,
@@ -211,6 +225,8 @@ impl PageState {
             has_begin_frame_source: Rc::new(Cell::new(false)),
             begin_frame_source: RefCell::new(None),
             settings: PageSettings {
+                input,
+                compositor,
                 preferred_color_scheme: Cell::new(preferred_color_scheme),
                 forced_colors: Cell::new(ForcedColors::kNone),
                 // Editing behavior and the UI locale are Page/embedder
@@ -224,9 +240,10 @@ impl PageState {
             },
             interaction_engine,
             paint_engine: RefCell::new(paint_engine),
-            system_fonts: RefCell::new(Box::new(
-                platform::system_font_provider::BrowserSystemFontProvider::default(),
-            )),
+            system_fonts: RefCell::new((font_services.create_provider)()),
+            font_settings: font_services.settings,
+            font_render: font_services.render,
+            media,
             paint_resources_dirty: Cell::new(false),
             animation_begin_frame_requested: Cell::new(false),
             // Page::GetChromeClient: the Page's one ChromeClientImpl.

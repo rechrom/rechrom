@@ -1372,6 +1372,7 @@ impl<'manager, 'context, 'client> PropertyTreeManager<'manager, 'context, 'clien
 
     // Source: third_party/blink/renderer/platform/graphics/compositing/property_tree_manager.cc:984-1036.
     fn ShaderBasedRRect(
+        &self,
         clip: &ClipPaintPropertyNode,
         effect_type: CcEffectType,
         transform: &TransformPaintPropertyNode,
@@ -1388,10 +1389,8 @@ impl<'manager, 'context, 'client> PropertyTreeManager<'manager, 'context, 'clien
         {
             return None;
         }
-        #[cfg(target_os = "macos")]
-        if rrect.corner_radii[0] != rrect.corner_radii[1]
-            || rrect.corner_radii[0] != rrect.corner_radii[2]
-            || rrect.corner_radii[0] != rrect.corner_radii[3]
+        if self.layer_context_.Host(self.host_id_).GetSettings().uniform_corner_radii_only
+            && rrect.corner_radii[1..].iter().any(|radius| *radius != rrect.corner_radii[0])
         {
             return None;
         }
@@ -1534,7 +1533,7 @@ impl<'manager, 'context, 'client> PropertyTreeManager<'manager, 'context, 'clien
                 }
 
                 if let Some(rrect) =
-                    Self::ShaderBasedRRect(&pending_clip, effect_type, &clip_transform, next_effect)
+                    self.ShaderBasedRRect(&pending_clip, effect_type, &clip_transform, next_effect)
                 {
                     let mask_clip_id = self.EnsureCompositorClipNode(&pending_clip);
                     let synthetic_effect = self

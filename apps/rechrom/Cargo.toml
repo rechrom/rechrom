@@ -8,27 +8,25 @@ publish = false
 name = "rechrom"
 path = "src/main.rs"
 
-[build-dependencies]
-cc = "1"
-
 [features]
 default = []
 allocation_diagnostics = ["browser_tracing/allocation_diagnostics"]
 # ChromeOS uses Rust's Linux target and Chromium's distinct editing behavior.
-chromeos = []
+chromeos = ["platform_desktop/chromeos"]
 webgl_vertical_slice = ["browser/webgl_vertical_slice"]
 
 [dev-dependencies]
+image = { version = "0.25.10", default-features = false, features = ["png"] }
 foundation = { path = "../../crates/base/foundation" }
 # browser::RenderHtml in the platform text tests.
 browser = { path = "../../crates/browser/browser", features = ["synchronous_presenter"] }
 
 [dependencies]
-platform = { path = "../../crates/browser/platform" }
+platform_desktop = { path = "../../crates/platform/platform_desktop" }
+platform = { path = "../../crates/platform/platform" }
+platform_system = { path = "../../crates/platform/platform_system" }
 gfx = { path = "../../crates/base/gfx" }
 loader = { path = "../../crates/loader/loader" }
-icu = { path = "../../crates/base/icu" }
-fileapi = { path = "../../crates/script/webapi/fileapi" }
 bytemuck = "1.24"
 executor = { path = "../../crates/base/executor" }
 browser_tracing = { path = "../../crates/base/tracing" }
@@ -51,27 +49,6 @@ document_image = { path = "../../crates/browser/document_image" }
 image_resource = { path = "../../crates/base/image_resource" }
 javascript = { path = "../../crates/script/javascript" }
 layout = { path = "../../crates/layout/layout" }
-# The Web Audio engine's output device boundary (audio_output.rs implements
-# its AudioDeviceFactory over WASAPI).
-webaudio = { path = "../../crates/media/webaudio" }
-# The media engine's video decoder boundary (video_decoder.rs implements its
-# VideoDecoderService over Media Foundation).
-media = { path = "../../crates/media/media" }
 url = "2.5"
 serde_json = "1"
 png = "0.18"
-winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
-softbuffer = { version = "0.4.8", features = ["native-iosurface"] }
-raw-window-handle = "0.6.2"
-
-[target.'cfg(target_os = "macos")'.dependencies]
-libc = "0.2"
-
-[target.'cfg(target_os = "linux")'.dependencies]
-libc = "0.2"
-# Pinned upstream v0.7.2; provenance and MIT license are retained in vendor.
-smithay-clipboard = { path = "../../vendor/smithay-clipboard" }
-x11rb = { version = "0.13", features = ["shape"] }
-x11-dl = "2.21"
-wayland-client = "0.31.15"
-wayland-backend = { version = "0.3.17", default-features = false, features = ["client_system", "dlopen"] }

@@ -78,6 +78,7 @@ pub(crate) fn MediaFactsForLayoutSize(
         // The Page's ColorProvider (Page::UpdateColorProviders from the
         // renderer color maps) maps these onto the CSS system colors.
         native_system_colors: environment.native_system_colors,
+        theme: environment.theme,
     }
 }
 

@@ -350,9 +350,9 @@ impl DOMJavaScriptBindings {
     /// their threads through.
     pub fn BindWorkerThreadHost(
         &self,
-        host: std::sync::Arc<dyn webapi_fetch::doors::WorkerThreadHost>,
+        environment: webapi_fetch::workers::dedicated_worker::WorkerEnvironment,
     ) {
-        self.window_store.BindWorkerThreadHost(host);
+        self.window_store.BindWorkerThreadHost(environment);
     }
     pub fn EventListenerInterest(&self) -> DOMEventListenerInterest {
         DOMEventListenerInterest::new(

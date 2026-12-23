@@ -13,14 +13,19 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) fn run(
+    options: Options,
+    context: Arc<browser::BrowserContext>,
+    services: Arc<platform::host::WindowServices>,
+    frame_source: crate::begin_frame_source::OrderedBeginFrameSource,
+) -> Result<(), Box<dyn std::error::Error>> {
     let viewport = viewport(options.width, options.height, options.device_scale_factor);
     if !viewport.valid() {
         return Err(
             io::Error::other("headless device viewport exceeds render target limits").into(),
         );
     }
-    let _devtools_url = crate::devtools_host::serve(options.devtools_port, &options.address)?;
+    let _devtools_url = crate::devtools_host::serve(options.devtools_port, &options.address, context.platform.presentation_thread.clone())?;
     let mailbox: engine::FrameMailbox = Arc::new(Mutex::new(None));
     let (events, receiver) = mpsc::channel();
     let output = Output {
@@ -29,14 +34,18 @@ pub(crate) fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
             let _ = events.send(event);
         }),
     };
-    let commands = engine::spawn(
+    let window = crate::browser_host::BrowserWindow {
+        services,
         viewport,
-        options.address.clone(),
         output,
-        DisplayTarget::Offscreen { pixels: Vec::new() },
-        Duration::from_secs_f64(1.0 / 60.0),
-        None,
-        crate::app::presentation_config(true),
+        target: DisplayTarget::Offscreen { pixels: Vec::new() },
+        frame_source,
+        config: crate::app::presentation_config(true),
+    };
+    let commands = crate::browser_host::spawn(
+        context,
+        window,
+        options.address.clone(),
         options.prefers_reduced_motion,
     )?;
     // Headless Chromium places its window at the screen origin
@@ -113,7 +122,7 @@ fn pump_events(
         };
         match event {
             UserEvent::StartSystemDrag(start) => {
-                start.fail(crate::native_drag::Failure::Unsupported)
+                start.fail(platform::host::drag::Failure::Unsupported)
             }
             UserEvent::CloseWindow => break Ok(()),
             UserEvent::FrameReady => {

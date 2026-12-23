@@ -9,11 +9,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) fn serve(port: u16, address: &str) -> io::Result<String> {
+pub(crate) fn serve(port: u16, address: &str, initialize: platform::ThreadInitializer) -> io::Result<String> {
     browser_tracing::register_target(1, "Page", address);
     browser_tracing::register_target(2, "Browser toolbar", "browser://toolbar");
-    let thread_start = crate::engine::set_presentation_thread_priority;
-    let url = devtools::serve_with_thread_start(port, thread_start).or_else(|error| {
+    let thread_start = move || initialize();
+    let url = devtools::serve_with_thread_start(port, thread_start.clone()).or_else(|error| {
         if error.kind() == io::ErrorKind::AddrInUse {
             devtools::serve_with_thread_start(0, thread_start)
         } else {
@@ -248,10 +248,10 @@ fn attach_commands_with_expected_viewport(
         use interaction::input_events::EventModifiers;
         use interaction::input_events::Offset;
         let phase = match wheel.phase.as_str() {
-            "began" => winit::event::TouchPhase::Started,
-            "changed" | "none" => winit::event::TouchPhase::Moved,
-            "ended" => winit::event::TouchPhase::Ended,
-            "cancelled" => winit::event::TouchPhase::Cancelled,
+            "began" => interaction::input_events::WheelPhase::kBegan,
+            "changed" | "none" => interaction::input_events::WheelPhase::kChanged,
+            "ended" => interaction::input_events::WheelPhase::kEnded,
+            "cancelled" => interaction::input_events::WheelPhase::kCancelled,
             _ => return Err("Unsupported wheel phase".into()),
         };
         let scale = wheel.scale_factor.unwrap_or(1.0);
@@ -261,19 +261,10 @@ fn attach_commands_with_expected_viewport(
             wheel.momentum_phase,
         ) {
             (Some(timestamp_seconds), Some(phase), Some(momentum_phase)) => {
-                Some(winit::event::MacOSMouseWheelMetadata {
+                Some(interaction::input_events::WheelMetadata {
                     timestamp_seconds,
                     phase,
                     momentum_phase,
-                    is_continuous: Some(wheel.precise),
-                    point_delta_x: None,
-                    point_delta_y: None,
-                    cocoa_delta_x: -wheel.delta_x,
-                    cocoa_delta_y: -wheel.delta_y,
-                    precise: wheel.precise,
-                    position_x: wheel.x,
-                    position_y: wheel.y,
-                    scale_factor: scale,
                 })
             }
             (None, None, None) => None,
@@ -285,13 +276,11 @@ fn attach_commands_with_expected_viewport(
         };
         // Both synthetic control input and captured platform replay enter before
         // the common phase handler, rails filter and frame-aligned queue.
-        let sample = crate::input::WheelSample {
-            delta: winit::event::MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(
-                -wheel.delta_x * scale,
-                -wheel.delta_y * scale,
-            )),
+        let sample = platform::host::wheel::WheelSample {
+            delta: Offset { x: -wheel.delta_x * scale, y: -wheel.delta_y * scale },
+            precise: true,
             phase,
-            macos_metadata: platform_metadata,
+            native: platform_metadata,
             position: Offset {
                 x: wheel.x,
                 y: wheel.y,

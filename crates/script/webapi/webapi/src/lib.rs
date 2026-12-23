@@ -2,6 +2,7 @@
 
 pub mod dom_bindings;
 pub mod web_api_engine;
+pub use webapi_bindings::ExecutionContextPreferences;
 pub mod realm_global;
 mod media_host;
 mod window_task_turn;

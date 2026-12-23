@@ -41,11 +41,24 @@ pub struct FontBackendGlyphMetrics {
     pub advance: f32,
 }
 
+/// Strike metrics and smoothing conventions. These follow the injected
+/// backend even if several font backends coexist in one process.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FontMetricPolicy {
+    #[default]
+    OpenType,
+    CoreText,
+    DirectWrite,
+}
+
 // cpp: font_engine/fonts/font_backend.h:34-45
 // Kept: embedder service. The glyph metrics and advances Chromium reads from
 // the platform SkTypeface/SkFont (skia_text_metrics.cc); Raster implements it
 // over Skia so font_engine names no Skia.
 pub trait FontBackend: Send + Sync {
+    fn MetricPolicy(&self) -> FontMetricPolicy {
+        FontMetricPolicy::default()
+    }
     fn Metrics(
         &self,
         size: f32,

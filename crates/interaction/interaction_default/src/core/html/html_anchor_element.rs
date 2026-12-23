@@ -159,7 +159,7 @@ impl HTMLAnchorElementBase {
         let policy = NavigationPolicyFromEvent(
             self.environment.EventNavigationModifiers(event),
             self.environment.CurrentInputNavigationModifiers(),
-            self.environment.IsMac(),
+            self.environment.UsesMetaAccelerator(),
             self.environment.NewTabModifierSetFromIsolatedWorld(),
         );
         let (is_trusted, time) = {

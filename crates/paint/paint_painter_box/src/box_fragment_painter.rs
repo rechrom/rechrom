@@ -4519,7 +4519,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         // HighlightPainter's ::selection layer style
         // (HighlightStyleUtils::HighlightPaintingStyle), each value read from
         // the live styles only while painting selected content.
-        let selection_style = &layout::result::SelectionPaintingStyle::new(style);
+        let selection_style = &layout::result::SelectionPaintingStyle::new(style, fragment.paint.TextTheme());
         let text_clip = phase == PaintPhase::kTextClip;
         let svg = fragment.SvgTextPaint();
         if svg.as_ref().is_some_and(|svg| svg.hidden) {
@@ -6306,7 +6306,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
             // HighlightStyleUtils::HighlightBackgroundColor over the
             // replaced object's live style (replaced_painter.cc
             // PaintSelectionTint path).
-            layout::result::SelectionPaintingStyle::new(FragmentStyle(fragment))
+            layout::result::SelectionPaintingStyle::new(FragmentStyle(fragment), fragment.paint.TextTheme())
                 .background_color(),
             ElementRole::kBackground,
         );

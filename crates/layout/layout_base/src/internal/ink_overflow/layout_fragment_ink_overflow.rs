@@ -723,6 +723,10 @@ fn ComputeAppliedDecorationOverflow(
         1.0,
         fragment_context.unwrap_or_else(TextDecorationFragmentContext::default),
         fragment_context.is_none(),
+        fragment_cursor
+            .and_then(|cursor| unsafe { cursor.Current().GetLayoutObject().as_ref() })
+            .map(|object| object.TextTheme())
+            .unwrap_or_default(),
     );
     let decoration_offset = TextDecorationOffset::new(style);
     let mut accumulated_bound = gfx::RectF::default();

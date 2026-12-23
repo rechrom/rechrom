@@ -124,16 +124,21 @@ pub struct AnimationHostOwner {
 
 impl AnimationHostOwner {
     // Source: cc/animation/animation_host.cc:55-57.
-    pub fn CreateMainInstance() -> Self {
-        Self::new(ThreadInstance::kMain)
+    pub fn CreateMainInstance(short_scroll_animations: bool) -> Self {
+        let config = if short_scroll_animations {
+            ScrollCurveConfig::ShortDuration()
+        } else {
+            ScrollCurveConfig::default()
+        };
+        Self::new(ThreadInstance::kMain, Arc::new(config))
     }
     // Source: cc/animation/animation_host.cc:74-79.
     pub fn CreateImplInstance(&self) -> Self {
         debug_assert_eq!(self.thread_instance, ThreadInstance::kMain);
-        Self::new(ThreadInstance::kImpl)
+        Self::new(ThreadInstance::kImpl, self.config.clone())
     }
     // Source: cc/animation/animation_host.cc:66-67.
-    fn new(thread_instance: ThreadInstance) -> Self {
+    fn new(thread_instance: ThreadInstance, config: Arc<ScrollCurveConfig>) -> Self {
         static NEXT_ID: AtomicU64 = AtomicU64::new(1);
         let raw = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         assert_ne!(raw, 0, "native animation identity exhausted");
@@ -165,7 +170,7 @@ impl AnimationHostOwner {
                 needs_commit: false,
                 delegate: None,
             })),
-            config: Arc::new(ScrollCurveConfig::default()),
+            config,
             trace: Arc::new(KeyframeTraceScope),
         }
     }

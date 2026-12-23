@@ -29,13 +29,6 @@ pub struct MenuListPopupTheme {
     cached_arrow_padding: Cell<f32>,
 }
 impl MenuListPopupTheme {
-    // LayoutTheme base h:168-169; LayoutThemeMac h:50-51.
-    pub const fn PopsMenuByArrowKeys() -> bool {
-        cfg!(target_os = "macos")
-    }
-    pub const fn PopsMenuByReturnKey() -> bool {
-        !cfg!(target_os = "macos")
-    }
     fn InternalPadding(style: &ComputedStyle, padding: i32) -> i32 {
         if !style.HasEffectiveAppearance() {
             return 0;

@@ -26,40 +26,6 @@ use std::sync::{Arc, OnceLock};
 /// cookie store), one for the browser's lifetime.
 static COOKIE_STORE: OnceLock<Arc<CookieMonster>> = OnceLock::new();
 
-/// The application folder name under the platform's per-user data folder
-/// (Chromium uses "Chromium" / "chromium").
-#[cfg(any(target_os = "windows", target_os = "macos"))]
-const PRODUCT_DIRECTORY: &str = "Rechrom";
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
-const PRODUCT_DIRECTORY: &str = "rechrom";
-
-/// chrome::GetDefaultUserDataDirectory for the platform:
-/// - Windows (chrome_paths_win.cc): `%LOCALAPPDATA%\Rechrom\User Data`;
-/// - macOS (chrome_paths_mac.mm): `~/Library/Application Support/Rechrom`;
-/// - Linux (chrome_paths_linux.cc): `$XDG_CONFIG_HOME/rechrom`, else
-///   `~/.config/rechrom`.
-fn DefaultUserDataDirectory() -> Option<PathBuf> {
-    let non_empty = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
-    #[cfg(target_os = "windows")]
-    {
-        non_empty("LOCALAPPDATA").map(|base| base.join(PRODUCT_DIRECTORY).join("User Data"))
-    }
-    #[cfg(target_os = "macos")]
-    {
-        non_empty("HOME").map(|home| {
-            home.join("Library")
-                .join("Application Support")
-                .join(PRODUCT_DIRECTORY)
-        })
-    }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    {
-        non_empty("XDG_CONFIG_HOME")
-            .or_else(|| non_empty("HOME").map(|home| home.join(".config")))
-            .map(|base| base.join(PRODUCT_DIRECTORY))
-    }
-}
-
 /// The profile directory the browser keeps its data in, or None for an
 /// ephemeral profile whose data lives only in memory.
 ///
@@ -67,19 +33,26 @@ fn DefaultUserDataDirectory() -> Option<PathBuf> {
 /// as headless Chrome gives such a run a temporary profile that is gone
 /// when it exits, so test runs never see each other's (or the user's)
 /// data. Otherwise the platform's default user data directory is used.
-pub(crate) fn ProfileDirectory(options: &crate::options::Options) -> Option<PathBuf> {
+fn ProfileDirectory(
+    options: &crate::options::Options,
+    default_directory: impl FnOnce() -> Option<PathBuf>,
+) -> Option<PathBuf> {
     let user_data_dir = match &options.user_data_dir {
         Some(directory) => Some(directory.clone()),
         None if options.headless => None,
-        None => DefaultUserDataDirectory(),
+        None => default_directory(),
     }?;
     Some(user_data_dir.join("Default"))
 }
 
 /// Select the profile's storage before the first Page exists
 /// (StoragePartitionImpl::Initialize).
-pub(crate) fn InitializeStorage(options: &crate::options::Options) {
-    let indexed_db = ProfileDirectory(options).map(|profile| profile.join("IndexedDB"));
+pub(crate) fn InitializeStorage(
+    options: &crate::options::Options,
+    default_directory: impl FnOnce() -> Option<PathBuf>,
+) {
+    let profile = ProfileDirectory(options, default_directory);
+    let indexed_db = profile.as_ref().map(|profile| profile.join("IndexedDB"));
     if let Some(directory) = &indexed_db {
         eprintln!("rechrom-profile\tindexeddb={}", directory.display());
     }
@@ -87,7 +60,7 @@ pub(crate) fn InitializeStorage(options: &crate::options::Options) {
     // localStorage: `<profile>/Local Storage` (content's kLocalStoragePath
     // under the partition path, the directory LocalStorageImpl opens). In
     // memory only for an ephemeral profile.
-    let local_storage = ProfileDirectory(options).map(|profile| profile.join("Local Storage"));
+    let local_storage = profile.as_ref().map(|profile| profile.join("Local Storage"));
     if let Some(directory) = &local_storage {
         eprintln!("rechrom-profile\tlocal_storage={}", directory.display());
     }
@@ -96,14 +69,14 @@ pub(crate) fn InitializeStorage(options: &crate::options::Options) {
     // kCodeCacheDirectory under the partition path; its `js` directory
     // holds the GeneratedCodeCache for JavaScript). In memory only for an
     // ephemeral profile.
-    let code_cache = ProfileDirectory(options).map(|profile| profile.join("Code Cache"));
+    let code_cache = profile.as_ref().map(|profile| profile.join("Code Cache"));
     if let Some(directory) = &code_cache {
         eprintln!("rechrom-profile\tcode_cache={}", directory.join("js").display());
     }
     browser::page::InitializeCodeCache(code_cache);
     // NetworkContext::MakeSessionCleanupCookieStore: a store only when the
     // context has a cookie file path; an in-memory CookieMonster otherwise.
-    let cookie_path = ProfileDirectory(options).map(|profile| profile.join("Network").join("Cookies"));
+    let cookie_path = profile.as_ref().map(|profile| profile.join("Network").join("Cookies"));
     let store = cookie_path.and_then(|path| match PersistentCookieStore::new(&path) {
         Ok(store) => {
             eprintln!("rechrom-profile\tcookies={}", path.display());

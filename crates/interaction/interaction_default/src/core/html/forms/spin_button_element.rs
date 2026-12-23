@@ -99,15 +99,15 @@ impl Default for SpinButtonState {
 /// kInitialAutoscrollTimerDelay, 250 ms, and 1 / kAutoscrollMultiplier
 /// seconds, 50 ms); ScrollbarThemeMac overrides both with its NSDefaults
 /// values (scrollbar_theme_mac.mm, `ScrollbarThemeSettings`).
-fn InitialAutoscrollTimerDelay() -> Duration {
-    if cfg!(target_os = "macos") {
+fn InitialAutoscrollTimerDelay(system_timing: bool) -> Duration {
+    if system_timing {
         foundation::scrollbar_theme_settings::ScrollbarThemeSettings::MacInitialAutoscrollTimerDelay()
     } else {
         Duration::from_millis(250)
     }
 }
-fn AutoscrollTimerDelay() -> Duration {
-    if cfg!(target_os = "macos") {
+fn AutoscrollTimerDelay(system_timing: bool) -> Duration {
+    if system_timing {
         foundation::scrollbar_theme_settings::ScrollbarThemeSettings::MacAutoscrollTimerDelay()
     } else {
         Duration::from_millis(50)
@@ -350,7 +350,9 @@ impl<'a> SpinButtonElement<'a> {
         let up_down_state = self.GetUpDownState();
         self.State(|state| state.press_starting_state_ = up_down_state);
         self.StopRepeatingTimer();
-        self.PostRepeatingTimer(InitialAutoscrollTimerDelay());
+        self.PostRepeatingTimer(InitialAutoscrollTimerDelay(
+            self.context.default_action_state.input_preferences.get().use_system_repeat_timing,
+        ));
     }
     fn PostRepeatingTimer(&self, delay: Duration) {
         let Some(runner) = DocumentTaskRunner(&self.context.document) else {
@@ -389,7 +391,9 @@ impl<'a> SpinButtonElement<'a> {
         if self.State(|state| state.repeating_timer_.take()).is_none() {
             return;
         }
-        self.PostRepeatingTimer(AutoscrollTimerDelay());
+        self.PostRepeatingTimer(AutoscrollTimerDelay(
+            self.context.default_action_state.input_preferences.get().use_system_repeat_timing,
+        ));
         let up = self.GetUpDownState() == UpDownState::kUp;
         self.Step(if up { 1 } else { -1 });
     }

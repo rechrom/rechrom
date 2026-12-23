@@ -110,7 +110,6 @@ impl HTMLSelectElement {
             return false;
         }
         use super::menu_list_popup::MenuListPopup;
-        use layout_style::style::menu_list_inner_style::MenuListPopupTheme;
         let handled = if owner.IsAppearanceBase() {
             false
         } else if owner.UsesMenuList() {
@@ -118,7 +117,7 @@ impl HTMLSelectElement {
             if input.kind == "keydown" && input.keyboard {
                 if MenuListPopup::ShouldOpenPopupForKeyDownEvent(owner, input) {
                     MenuListPopup::HandlePopupOpenKeyboardEvent(owner)
-                } else if MenuListPopupTheme::PopsMenuByArrowKeys()
+                } else if owner.PopsMenuByArrowKeys()
                     && !owner.SpatialNavigationEnabled()
                 {
                     // The key handling below isn't used for non spatial
@@ -130,9 +129,9 @@ impl HTMLSelectElement {
                     false
                 }
             } else if input.kind == "keypress" && input.keyboard {
-                if MenuListPopup::ShouldOpenPopupForKeyPressEvent(type_ahead, input) {
+                if MenuListPopup::ShouldOpenPopupForKeyPressEvent(owner, type_ahead, input) {
                     MenuListPopup::HandlePopupOpenKeyboardEvent(owner)
-                } else if !MenuListPopupTheme::PopsMenuByReturnKey() && input.key_code == 13 {
+                } else if !owner.PopsMenuByReturnKey() && input.key_code == 13 {
                     owner.SubmitImplicitly();
                     Self::DispatchEventsIfSelectedOptionChangedWithOperations(owner);
                     true

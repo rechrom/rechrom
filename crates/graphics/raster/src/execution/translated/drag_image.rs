@@ -421,9 +421,6 @@ pub(super) fn RasterLinkDragImage(
                     synthetic_italic: run.synthetic_italic,
                     ..Default::default()
                 };
-                #[cfg(target_vendor = "apple")]
-                let typeface = cache.GetOrCreate(&item, &face)?;
-                #[cfg(not(target_vendor = "apple"))]
                 let typeface = cache.GetOrCreate(&item, &face)?;
                 let mut font = SkFont::with_size(Some(typeface), run.size);
                 font.setEmbolden(run.synthetic_bold);

@@ -15,7 +15,7 @@ pub use components::viz::{
         render_pass_alpha_type::RenderPassAlphaType,
     },
 };
-pub use host_output::{RenderUpdate, Renderer};
+pub use host_output::{HostPixelStorage, PixelFormat, RenderUpdate, Renderer};
 mod components {
     pub(crate) mod viz {
         pub(crate) mod common {

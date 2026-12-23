@@ -63,8 +63,11 @@ impl InteractionEngine {
     /// constructs the widget's MainThreadEventQueue over `input_clock`.
     pub fn ForWidget(
         input_clock: std::sync::Arc<dyn crate::host_event_clock::HostInputClock>,
+        preferences: crate::embedder::InputPreferences,
     ) -> Self {
-        Self::WithEventHandling(crate::event_handling_unit::EventHandlingUnit::new(input_clock))
+        Self::WithEventHandling(crate::event_handling_unit::EventHandlingUnit::new(
+            input_clock, preferences,
+        ))
     }
 
     fn WithEventHandling(event_handling: crate::event_handling_unit::EventHandlingUnit) -> Self {
@@ -122,11 +125,18 @@ impl InteractionEngine {
     /// LocalFrame::Init / DocumentLoader::InstallNewDocument: the frame's
     /// document is ready for input.
     pub fn AttachFrame(&self, frame: InteractionFrameId, interaction: Interaction<'static>) {
+        // LocalFrame::DidAttachDocument. A replacement Document inherits
+        // the owning widget's settings, including in child frames.
+        let preferences = self.event_handling.Page().preferences;
+        let editing = interaction.FrameEditing();
+        editing.editor.keyboard_preferences.set(preferences.keyboard);
+        editing.editor.page_overlap_limit.set(preferences.scroll.page_overlap_limit);
+        interaction.FormControlState().input_preferences.set(preferences);
         self.event_handling
             .AttachFrame(frame, interaction.FrameEventHandling());
         self.event_dispatch
             .AttachFrame(frame, interaction.FrameEventDispatch());
-        self.editing.AttachFrame(frame, interaction.FrameEditing());
+        self.editing.AttachFrame(frame, editing);
         interaction.SetOutput(self.output.Emitter());
         // The frame's focus owners reach the Page's other frames' Documents
         // (FocusController dispatching into another frame).

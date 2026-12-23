@@ -844,6 +844,8 @@ pub(crate) fn PopupMutationError(
 pub struct WindowScriptFactory {
     xhr: Rc<RefCell<Box<dyn XMLHttpRequestTransport>>>,
     user_agent: String,
+    navigator_platform: Rc<str>,
+    execution_context: webapi::ExecutionContextPreferences,
     /// The embedder's User-Agent Client Hints metadata, which every
     /// Window's NavigatorUA::userAgentData reads (Platform::UserAgent
     /// Metadata, navigator_ua.cc:14-38).
@@ -862,11 +864,15 @@ impl WindowScriptFactory {
         xhr: Box<dyn XMLHttpRequestTransport>,
         user_agent: String,
         user_agent_metadata: weborigin::user_agent_metadata::UserAgentMetadata,
+        navigator_platform: String,
+        execution_context: webapi::ExecutionContextPreferences,
     ) -> Self {
         Self {
             xhr: Rc::new(RefCell::new(xhr)),
             user_agent,
             user_agent_metadata: Rc::new(user_agent_metadata),
+            navigator_platform: navigator_platform.into(),
+            execution_context,
             workers: None,
             document_wake: Rc::default(),
         }
@@ -908,8 +914,10 @@ impl WindowScriptFactory {
             effects,
             timing,
         );
+        web_api.ApplyMutation(WebApiMutation::SetExecutionContextPreferences(self.execution_context));
         web_api.ApplyMutation(WebApiMutation::SetUserAgentMetadata(
             self.user_agent_metadata.clone(),
+            self.navigator_platform.clone(),
         ));
         if let Some(workers) = &self.workers {
             web_api.BindWorkerThreadHost(workers.clone());

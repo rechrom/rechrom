@@ -146,7 +146,12 @@ members = [
     "crates/animation",
     "crates/browser/url_formatter",
     "crates/browser/browser",
-    "crates/browser/platform",
+    "crates/platform/platform",
+    "crates/platform/platform_system",
+    "crates/platform/platform_desktop",
+    "crates/platform/platform_linux",
+    "crates/platform/platform_macos",
+    "crates/platform/platform_windows",
     "apps/rechrom",
     "tools/crate_ladder",
 ]

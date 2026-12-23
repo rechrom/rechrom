@@ -562,15 +562,14 @@ impl<'t, 'scope> GestureLocalFrame<'t, 'scope> {
         self.dispatcher.GetPage().GetSettings()
     }
     pub(crate) fn Features(&self) -> GestureFeatures {
+        let settings = self.Settings().unwrap_or_default();
         GestureFeatures {
             touch_text_editing_redesign:
                 foundation::RuntimeEnabledFeatures::TouchTextEditingRedesignEnabled(),
-            touch_drag_on_short_press:
-                foundation::RuntimeEnabledFeatures::TouchDragOnShortPressEnabled(),
+            touch_drag_on_short_press: settings.touch_drag_on_short_press,
             touch_drag_and_context_menu:
                 foundation::RuntimeEnabledFeatures::TouchDragAndContextMenuEnabled(),
-            text_fragment_tap_opens_context_menu:
-                foundation::RuntimeEnabledFeatures::TextFragmentTapOpensContextMenuEnabled(),
+            text_fragment_tap_opens_context_menu: settings.text_fragment_tap_opens_context_menu,
             enable_unhandled_tap: false,
         }
     }

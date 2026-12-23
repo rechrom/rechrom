@@ -110,7 +110,7 @@ pub(crate) enum Event {
     Navigate(browser::page::NavigationRequest),
     AuxiliaryNavigationTarget(browser::page::AuxiliaryNavigationTargetRequest),
     DropNavigate(browser::page::DropNavigationRequest),
-    StartSystemDrag(crate::native_drag::Start),
+    StartSystemDrag(platform::host::drag::Start),
     Chrome(crate::chrome::controls::Action),
     ValidationMessage(browser::page::ValidationMessageUpdate),
     ValidationMessageVisibility(browser::page::ValidationMessageVisibility),
@@ -218,10 +218,10 @@ pub(crate) enum Command {
         close: interaction::embedder::popup::PopupMenuClose,
     },
     SystemDragTarget {
-        target: crate::native_drag::Target,
+        target: platform::host::drag::Target,
         action: interaction::mutation::DragTargetAction,
     },
-    SystemDragEnded(crate::native_drag::Completion),
+    SystemDragEnded(platform::host::drag::Completion),
     BindCompositorPresentationClock(browser::page::PageCompositorClockMapping),
     EventTimingDidSwap {
         requests: Vec<u64>,
@@ -264,9 +264,9 @@ pub(crate) enum Command {
     /// A ProxyImpl -> ProxyMain task other than BeginMainFrame.
     ProxyMain(compositor::ImplToMainTask),
     Resize(ResizeRequest),
-    SystemCursorSize(crate::cursor_screen_info::SystemCursorSize),
+    SystemCursorSize(platform::host::SystemCursorSize),
     ContextMenuWidgetGeometry(interaction::embedder::event_handler::NativeContextMenuWidgetGeometry),
-    InteractionTextSettings(crate::interaction_text_settings::InteractionTextSettings),
+    InteractionTextSettings(platform::host::InteractionTextSettings),
     ResizeTask,
     Active(bool),
     Patch(Vec<(u64, Patch)>),
@@ -701,23 +701,16 @@ pub(crate) struct Params {
     pub request: loader::network::URLRequest,
     pub scripting: bool,
     pub prefers_reduced_motion: bool,
-    pub system_cursor_size: crate::cursor_screen_info::SystemCursorSize,
-    pub text_settings: crate::interaction_text_settings::InteractionTextSettings,
-    pub font_backend_factory: browser::BrowserFontBackendFactory,
-    pub primary_clipboard: Arc<crate::primary_clipboard::PrimaryClipboard>,
-    /// The profile's cookie store (StoragePartition's NetworkContext
-    /// URLRequestContext::cookie_store), shared by every Page the browser
-    /// creates, so a navigation's new Page sees the cookies earlier Pages
-    /// stored.
-    pub cookie_store: Arc<loader::network::cookies::CookieMonster>,
+    pub system_cursor_size: platform::host::SystemCursorSize,
+    pub text_settings: platform::host::InteractionTextSettings,
+    pub context: Arc<browser::BrowserContext>,
+    pub services: Arc<platform::host::WindowServices>,
     /// The tab's session storage namespace (SessionStorageNamespaceImpl of
     /// the WebContents), shared by every Page of the tab; None for Pages
     /// outside a tab.
     pub session_storage: Option<Arc<browser::page::SessionStorageNamespace>>,
     /// ContentFaviconDriver is installed for tab WebContents only.
     pub load_favicon: bool,
-    pub native_drag_window: bool,
-    pub threads: browser::page::PageThreads,
     pub transparent: bool,
     pub controls: bool,
     pub source: Arc<dyn BeginFrameSource>,
@@ -726,7 +719,6 @@ pub(crate) struct Params {
     pub events: Arc<dyn Fn(Document, Event) + Send + Sync>,
 }
 pub(crate) fn spawn(params: Params) -> io::Result<Handle> {
-    let threads = params.threads.clone();
     let document = params.document;
     let controls = params.controls;
     let (doc_sender, doc_receiver) = mpsc::channel();
@@ -773,26 +765,29 @@ pub(crate) fn spawn(params: Params) -> io::Result<Handle> {
     let impl_source = params.source.clone();
     let impl_frames = params.frames.clone();
     let impl_events = params.events.clone();
-    let impl_raster_executor = threads.raster_executor.clone();
+    let impl_raster_executor = params.context.threads.raster_executor.clone();
     let impl_viewport = params.viewport;
-    let impl_transparent = params.transparent;
+    let initialize_impl = params.context.platform.presentation_thread.clone();
+    let font_render = params.context.platform.fonts.render;
+    let scroll = params.context.platform.input.scroll;
     std::thread::Builder::new()
         .name(format!("page-compositor-{}-{}", document.0, document.1))
         .stack_size(16 * 1024 * 1024)
         .spawn(move || {
-            crate::engine::set_presentation_thread_priority();
+            initialize_impl();
             let _scope = browser_tracing::scope(browser_tracing::Context {
                 target_id: if document.0 == 0 { 2 } else { 1 },
                 ..Default::default()
             });
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 run_impl(
+                    scroll,
+                    font_render,
                     impl_receiver,
                     impl_self,
                     main_sender,
                     document,
                     impl_viewport,
-                    impl_transparent,
                     impl_raster_executor,
                     impl_source,
                     impl_frames,
@@ -821,7 +816,7 @@ pub(crate) fn spawn(params: Params) -> io::Result<Handle> {
         .name(format!("page-document-{}-{}", document.0, document.1))
         .stack_size(16 * 1024 * 1024)
         .spawn(move || {
-            crate::engine::set_presentation_thread_priority();
+            (params.context.platform.presentation_thread)();
             let _scope = browser_tracing::scope(browser_tracing::Context {
                 target_id: if document.0 == 0 { 2 } else { 1 },
                 ..Default::default()
@@ -833,7 +828,6 @@ pub(crate) fn spawn(params: Params) -> io::Result<Handle> {
                     wake,
                     doc_source,
                     &doc_reporter,
-                    threads,
                     doc_impl_sender,
                 )
             }));
@@ -975,6 +969,7 @@ impl From<io::Error> for RuntimeFailure {
     }
 }
 struct ImplPresentation {
+    scroll: platform::ScrollPreferences,
     input_document_generation: u64,
     cursor_control:
         interaction::input_events::web::CursorControlHandler,
@@ -1029,6 +1024,7 @@ struct ImplPresentation {
 
 impl ImplPresentation {
     fn new(
+        scroll: platform::ScrollPreferences,
         services: compositor::CompositorServices,
         clock: browser::page::PageCompositorClockMapping,
         frames: mpsc::Sender<window_runtime::Command>,
@@ -1057,6 +1053,7 @@ impl ImplPresentation {
             work_pending: false,
             owner_turn_pending: false,
             input_scale: 1.0,
+            scroll,
             frames,
             document,
             document_sender,
@@ -1081,20 +1078,12 @@ impl ImplPresentation {
     /// ProxyMain::InitializeOnImplThread (proxy_main.cc:80-89).
     fn initialize_impl(
         &mut self,
-        viewport: Viewport,
-        transparent: bool,
         init: Box<compositor::ProxyImplInit>,
         to_main: browser::page::ImplToMainQueue,
     ) -> io::Result<()> {
         assert!(self.compositor.is_none());
-        let config = browser::page::EmbedderCompositorConfig(
-            viewport.width,
-            viewport.height,
-            viewport.scale,
-            transparent,
-        )?;
         let compositor =
-            compositor::CompositorEngine::new(config, self.services.clone(), init, to_main)
+            compositor::CompositorEngine::new(self.services.clone(), init, to_main)
                 .map_err(|error| io::Error::other(error.to_string()))?;
         self.compositor = Some(compositor);
         Ok(())
@@ -1326,6 +1315,7 @@ impl ImplPresentation {
             wheel,
             timestamp,
             browser::page::InputWidgetScale(self.input_scale),
+            self.scroll,
         );
         self.compositor_input(compositor::mutation::CompositorMutation::Input(input))
     }
@@ -1383,7 +1373,7 @@ impl ImplPresentation {
                     }
                 }
                 GeneratedFlingEvent::Wheel(event) => {
-                    let (mut wheel, input) = browser::page::CanonicalFlingWheelInput(&event);
+                    let (mut wheel, input) = browser::page::CanonicalFlingWheelInput(self.scroll, &event);
                     let result =
                         self.compositor_input(compositor::mutation::CompositorMutation::Input(input))?;
                     wheel.compositor_owned = result.compositor_owned;
@@ -1689,12 +1679,13 @@ fn merge_resize(target: &mut Option<ResizeProvenance>, incoming: Option<ResizePr
 // move-only frame output crosses the Page FrameSink queue to the
 // window-owned Viz sequence.
 fn run_impl(
+    scroll: platform::ScrollPreferences,
+    font_render: platform::font::FontRenderSettings,
     receiver: mpsc::Receiver<ImplCommand>,
     self_sender: mpsc::Sender<ImplCommand>,
     main: mpsc::Sender<Command>,
     document: Document,
     viewport: Viewport,
-    transparent: bool,
     raster_executor: Arc<dyn executor::Executor>,
     source: Arc<dyn BeginFrameSource>,
     frames: mpsc::Sender<window_runtime::Command>,
@@ -1727,7 +1718,7 @@ fn run_impl(
     // ProxyMain's Initialize arrives; external Pages stop at
     // CompositorFrame and submit into the window-owned shared Viz service.
     let (services, clock) =
-        browser::page::NewCompositorServices(compositor_executor, raster_executor);
+        browser::page::NewCompositorServices(compositor_executor, raster_executor, font_render);
     let _ = main.send(Command::BindCompositorPresentationClock(clock));
     // ProxyImpl -> ProxyMain: the posted tasks reach the document queue; a
     // BeginMainFrame becomes its rendering opportunity with the physical
@@ -1768,6 +1759,7 @@ fn run_impl(
         let _ = presentation_sender.send(ImplCommand::PresentationFeedback(feedback));
     });
     let mut presentation = ImplPresentation::new(
+        scroll,
         services,
         clock,
         frames,
@@ -2054,8 +2046,6 @@ fn run_impl(
                     // ProxyMain::InitializeOnImplThread (proxy_main.cc:80-89).
                     compositor::MainToImplTask::Initialize { completion, init } => {
                         presentation.initialize_impl(
-                            viewport,
-                            transparent,
                             init,
                             to_main.clone(),
                         )?;
@@ -2553,9 +2543,8 @@ impl DocumentQueue {
 struct Client {
     document_sender: mpsc::Sender<Command>,
     controls: bool,
-    native_drag_window: bool,
     accepts_load_drops: bool,
-    primary_clipboard: Arc<crate::primary_clipboard::PrimaryClipboard>,
+    services: Arc<platform::host::WindowServices>,
     document: Document,
     events: Arc<dyn Fn(Document, Event) + Send + Sync>,
     reporter: ErrorReporter,
@@ -2592,7 +2581,7 @@ impl WebViewClient for Client {
         interaction::embedder::event_handler::NativeKeyboardModifiers,
         &'static str,
     > {
-        crate::native_keyboard_modifiers::current()
+        self.services.input.modifiers()
     }
     fn DidChangeValidationMessageVisibility(
         &mut self,
@@ -2683,7 +2672,7 @@ impl WebViewClient for Client {
         if self.controls {
             return false;
         }
-        crate::file_chooser::run(request, self.native_drag_window, self.document_sender.clone());
+        crate::file_chooser::run(request, &self.services, self.document_sender.clone());
         true
     }
     /// WebContentsDelegate::OpenColorChooser: the host's color chooser runs
@@ -2693,7 +2682,7 @@ impl WebViewClient for Client {
         if self.controls {
             return false;
         }
-        crate::color_chooser::run(request, self.native_drag_window, self.document_sender.clone());
+        crate::color_chooser::run(request, &self.services, self.document_sender.clone());
         true
     }
     fn StartSystemDrag(
@@ -2701,15 +2690,21 @@ impl WebViewClient for Client {
         request: interaction::embedder::drag::SystemDragRequest,
     ) -> interaction::embedder::drag::SystemDragSupport {
         use interaction::embedder::drag::SystemDragSupport;
-        let support = crate::native_drag::support(self.native_drag_window, &request);
+        let support = self.services.drag_support.as_ref()
+            .map_or(SystemDragSupport::Unsupported, |support| support(&request));
         if support == SystemDragSupport::Supported {
             (self.events)(
                 self.document,
-                Event::StartSystemDrag(crate::native_drag::Start {
+                Event::StartSystemDrag(platform::host::drag::Start {
                     document: self.document,
                     request: Arc::new(request),
                     origin: (0., 0.),
-                    reply: self.document_sender.clone(),
+                    reply: {
+                        let sender = self.document_sender.clone();
+                        Arc::new(move |result| {
+                            let _ = sender.send(Command::SystemDragEnded(result));
+                        })
+                    },
                 }),
             );
             return support;
@@ -2718,7 +2713,7 @@ impl WebViewClient for Client {
         // through the DevTools protocol: InputHandler::StartDragging
         // intercepts a drag its mouse press started (input_handler.cc:
         // 1583-1590) and emulates it (crate::devtools_drag).
-        if !self.native_drag_window && self.devtools_drag.borrow_mut().Intercept(request) {
+        if self.services.drag_support.is_none() && self.devtools_drag.borrow_mut().Intercept(request) {
             return SystemDragSupport::Supported;
         }
         SystemDragSupport::Unsupported
@@ -2775,8 +2770,7 @@ impl WebLocalFrameClient for Client {
         interaction::embedder::editing::PrimaryClipboardSnapshot,
         interaction::embedder::editing::ClipboardHostError,
     > {
-        use interaction::embedder::editing::ClipboardHost;
-        self.primary_clipboard.ReadPrimarySelection()
+        self.services.clipboard.ReadPrimarySelection()
     }
     fn ReadClipboard(
         &self,
@@ -2784,8 +2778,7 @@ impl WebLocalFrameClient for Client {
         interaction::embedder::editing::PrimaryClipboardSnapshot,
         interaction::embedder::editing::ClipboardHostError,
     > {
-        use interaction::embedder::editing::ClipboardHost;
-        self.primary_clipboard.ReadClipboard()
+        self.services.clipboard.ReadClipboard()
     }
     fn WriteClipboard(
         &self,
@@ -2794,8 +2787,7 @@ impl WebLocalFrameClient for Client {
         (),
         interaction::embedder::editing::ClipboardHostError,
     > {
-        use interaction::embedder::editing::ClipboardHost;
-        self.primary_clipboard.WriteClipboard(snapshot)
+        self.services.clipboard.WriteClipboard(snapshot)
     }
     fn DidRequestDropNavigation(&mut self, request: &browser::page::DropNavigationRequest) {
         (self.events)(self.document, Event::DropNavigate(request.clone()));
@@ -2895,6 +2887,7 @@ impl WebLocalFrameClient for Client {
 /// A webkitdirectory input's directory is enumerated off this sequence and
 /// applied when the enumeration returns.
 fn set_file_input_files(
+    services: &platform::host::WindowServices,
     page: &mut Page,
     request: devtools::FileInputFiles,
     wake: &mpsc::Sender<Command>,
@@ -2916,7 +2909,7 @@ fn set_file_input_files(
             Err("Node is not a file input element".into())
         }
         browser::page::SetFileInputFilesOutcome::EnumerateDirectory { directory } => {
-            crate::file_chooser::enumerate_for_input(frame, input, directory, wake.clone());
+            crate::file_chooser::enumerate_for_input(services, frame, input, directory, wake.clone());
             Ok(())
         }
     }
@@ -3015,12 +3008,14 @@ fn run_document(
     wake: mpsc::Sender<Command>,
     source: Arc<FrameDemand>,
     reporter: &ErrorReporter,
-    threads: browser::page::PageThreads,
     impl_sender: mpsc::Sender<ImplCommand>,
 ) -> io::Result<()> {
     let mut viewport = params.viewport;
-    let _cursor_metrics_subscription =
-        crate::cursor_screen_info::subscribe(wake.clone(), params.system_cursor_size);
+    let cursor_wake = wake.clone();
+    let _cursor_metrics_subscription = params.services.input.subscribe_cursor(
+        Box::new(move |size| cursor_wake.send(Command::SystemCursorSize(size)).is_ok()),
+        params.system_cursor_size,
+    );
     let devtools_drag_shared = Rc::new(RefCell::new(
         crate::devtools_drag::DevToolsDragShared::default(),
     ));
@@ -3029,9 +3024,8 @@ fn run_document(
     let client = Rc::new(RefCell::new(Client {
         document_sender: wake.clone(),
         controls: params.controls,
-        native_drag_window: params.native_drag_window,
-        accepts_load_drops: params.native_drag_window && !params.controls,
-        primary_clipboard: params.primary_clipboard.clone(),
+        accepts_load_drops: params.services.drag_support.is_some() && !params.controls,
+        services: params.services.clone(),
         document: params.document,
         events: params.events.clone(),
         reporter: reporter.clone(),
@@ -3044,10 +3038,9 @@ fn run_document(
         params.scripting,
         params.prefers_reduced_motion,
         &params.text_settings,
-        params.font_backend_factory.clone(),
-        params.cookie_store.clone(),
+        &params.services,
+        &params.context,
         client,
-        threads,
         // Dedicated workers post their parent tasks with the same document
         // wake the loading completions use (one Command::Wake per post).
         loading_wake_callback(wake.clone()),
@@ -3224,7 +3217,7 @@ fn run_document(
             }
             Ok(Command::SetFileInputFiles { request, reply }) => {
                 let _task = browser_tracing::span("owner_task", "Page.SetFileInputFiles");
-                let result = set_file_input_files(&mut page, request, &wake);
+                let result = set_file_input_files(&params.services, &mut page, request, &wake);
                 let _ = reply.send(result);
             }
             Ok(Command::FileInputDirectoryFiles {
@@ -3272,11 +3265,11 @@ fn run_document(
             Ok(Command::SystemDragEnded(completion)) => {
                 if completion.document == params.document {
                     let operation = match completion.outcome {
-                        crate::native_drag::Outcome::Ended(operation) => operation,
-                        crate::native_drag::Outcome::Cancelled | crate::native_drag::Outcome::Failed(_) =>
+                        platform::host::drag::Outcome::Ended(operation) => operation,
+                        platform::host::drag::Outcome::Cancelled | platform::host::drag::Outcome::Failed(_) =>
                             interaction::mutation::DragOperation::None,
                     };
-                    if let crate::native_drag::Outcome::Failed(failure) = completion.outcome {
+                    if let platform::host::drag::Outcome::Failed(failure) = completion.outcome {
                         eprintln!(
                             "rechrom-native-drag-failed document={:?} reason={failure:?}",
                             completion.document
@@ -3480,7 +3473,7 @@ fn run_document(
                 // to its DragController first: during an intercepted drag the
                 // moves and the release drive the drag instead of the page
                 // (input_handler.cc:912-981).
-                if !params.native_drag_window {
+                if params.services.drag_support.is_none() {
                     if let InputEvent::Mouse(event) = &input {
                         if devtools_drag.HandleMouseEvent(&mut page, event, queued_at)? {
                             continue;
