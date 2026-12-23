@@ -1792,6 +1792,23 @@ impl SelectorDocumentState {
         })
     }
 
+    /// The Element flag setters StyleEngine calls outside selector matching
+    /// (Element::SetAncestorsOrAncestorSiblingsAffectedByHas from
+    /// StyleEngine::ScheduleInvalidationsForHasPseudoAffectedByInsertion,
+    /// style_engine.cc:2321-2359).
+    pub fn SetElementInvalidationFlag(&self, element: usize, flag: ElementInvalidationFlag) {
+        let mut all = self.element_flags.borrow_mut();
+        let flags = all.entry(element).or_default();
+        if !flags.contains(&flag) {
+            flags.push(flag);
+        }
+    }
+    /// cpp: Element::SetSiblingsAffectedByHasFlags, from
+    /// StyleEngine::ScheduleInvalidationsForHasPseudoAffectedByInsertion
+    /// (style_engine.cc:2312-2320).
+    pub fn SetSiblingsAffectedByHasFlags(&self, element: usize, flags: u8) {
+        *self.sibling_has_flags.borrow_mut().entry(element).or_default() |= flags;
+    }
     pub fn ElementHasInvalidationFlag(&self, element: usize, flag: ElementInvalidationFlag) -> bool {
         self.element_flags
             .borrow()

@@ -1136,19 +1136,24 @@ impl DocumentStyleEngine {
         changed: usize,
         candidates: &mut HashSet<usize>,
     ) {
-        self.InvalidateHasForAttributeInto(document, changed, candidates, None);
+        self.InvalidateHasForAttributeInto(document, changed, candidates, None, false);
     }
 
     /// InvalidateHasForAttribute writing the elements Chromium marks for
     /// recalc (InvalidateElementAffectedByHas and the :has() invalidation
     /// sets) into 	argets, and the Rechrom-only document-wide fallback of
     /// InvalidateNonSubjectHas into allback when given.
+    /// `pseudo_only` is PseudoHasInvalidationTraversalContext::
+    /// SetForElementAffectedByPseudoInHas: StyleEngine::
+    /// InvalidateElementAffectedByHas skips every element without the
+    /// AffectedByPseudoInHas flag (style_engine.cc:1511-1517).
     pub(super) fn InvalidateHasForAttributeInto(
         &self,
         document: &Document,
         changed: usize,
         candidates: &mut HashSet<usize>,
         mut fallback: Option<&mut HashSet<usize>>,
+        pseudo_only: bool,
     ) {
         use crate::selector_checker::ElementInvalidationFlag as F;
         let selectors = self.selectors.borrow();
@@ -1183,6 +1188,9 @@ impl DocumentStyleEngine {
         let invalidate = |index,
                           candidates: &mut HashSet<usize>,
                           fallback: Option<&mut HashSet<usize>>| {
+            if pseudo_only && !flag(index, F::AffectedByPseudoInHas) {
+                return;
+            }
             if flag(index, F::AffectedBySubjectHas) {
                 candidates.insert(index);
             }
@@ -1224,10 +1232,13 @@ impl DocumentStyleEngine {
     /// SetNeedsStyleRecalc does); allback receives the Rechrom-only
     /// document-wide fallback of InvalidateNonSubjectHas, counted apart
     /// because it is broader than Chromium's sets.
+    /// `pseudo_only` restricts the walk to AffectedByPseudoInHas elements
+    /// (PseudoHasInvalidationTraversalContext::SetForElementAffectedByPseudoInHas).
     pub(super) fn InvalidateHasAncestors(
         &self,
         document: &Document,
         index: usize,
+        pseudo_only: bool,
         targets: &mut HashSet<usize>,
         fallback: &mut HashSet<usize>,
     ) {
@@ -1247,8 +1258,12 @@ impl DocumentStyleEngine {
             return;
         }
         let selectors = self.selectors.borrow();
-        let subject = selectors.ElementHasInvalidationFlag(index, F::AffectedBySubjectHas);
-        let non_subject = selectors.ElementHasInvalidationFlag(index, F::AffectedByNonSubjectHas);
+        let skip_self = pseudo_only
+            && !selectors.ElementHasInvalidationFlag(index, F::AffectedByPseudoInHas);
+        let subject =
+            !skip_self && selectors.ElementHasInvalidationFlag(index, F::AffectedBySubjectHas);
+        let non_subject =
+            !skip_self && selectors.ElementHasInvalidationFlag(index, F::AffectedByNonSubjectHas);
         let sibling_sources = document
             .Node(index)
             .Children()
@@ -1266,10 +1281,218 @@ impl DocumentStyleEngine {
         if non_subject {
             self.InvalidateNonSubjectHasInto(document, index, targets, Some(&mut *fallback));
         }
-        self.InvalidateHasForAttributeInto(document, index, targets, Some(&mut *fallback));
+        self.InvalidateHasForAttributeInto(
+            document,
+            index,
+            targets,
+            Some(&mut *fallback),
+            pseudo_only,
+        );
         for child in sibling_sources {
-            self.InvalidateHasForAttributeInto(document, child, targets, Some(&mut *fallback));
+            self.InvalidateHasForAttributeInto(
+                document,
+                child,
+                targets,
+                Some(&mut *fallback),
+                pseudo_only,
+            );
         }
+    }
+
+    /// cpp: RuleInvalidationData::NeedsHasInvalidationForInsertedOrRemovedElement
+    /// (rule_invalidation_data.cc:329-352) over every active RuleSet: an
+    /// inserted or removed element can change a :has() state only through a
+    /// :not(), its id, a class, an attribute (when some argument names one),
+    /// its tag name or a universal argument compound.
+    pub(super) fn NeedsHasInvalidationForInsertedOrRemovedElement(
+        document: &Document,
+        element: usize,
+        rule_sets: &[RetainedRuleSet],
+    ) -> bool {
+        use style_sheets::rule_feature_set::AttributeInvalidationKey as Key;
+        let node = document.Node(element);
+        if node.Type() != DOMNodeType::kElement {
+            return false;
+        }
+        // Element::IdForStyleResolution / ClassNames fold case in quirks
+        // mode, as the quirks-mode selector values are folded.
+        let quirks = document.GetCompatibilityMode() == CompatibilityMode::kQuirks;
+        let fold = |value: &str| {
+            if quirks {
+                AtomicString::from_str(&value.to_ascii_lowercase())
+            } else {
+                AtomicString::from_str(value)
+            }
+        };
+        let id = node
+            .FindAttribute("id")
+            .filter(|attribute| !attribute.value.is_empty())
+            .map(|attribute| Key::Id(fold(&attribute.value)));
+        let classes = node
+            .FindAttribute("class")
+            .map(|attribute| {
+                attribute
+                    .value
+                    .split_ascii_whitespace()
+                    .map(|class| Key::Class(fold(class)))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let has_attributes = !node.Attributes().is_empty();
+        let tag = AtomicString::from_str(node.Name());
+        rule_sets.iter().any(|rules| {
+            let features = rules.Features();
+            features.not_pseudo_in_has_argument
+                || features.universal_in_has_argument
+                || id
+                    .as_ref()
+                    .is_some_and(|id| features.has_argument_keys.contains(id))
+                || classes
+                    .iter()
+                    .any(|class| features.has_argument_keys.contains(class))
+                || (has_attributes
+                    && features
+                        .has_argument_keys
+                        .iter()
+                        .any(|key| matches!(key, Key::Attribute(_))))
+                || features.has_argument_tag_names.contains(&tag)
+        })
+    }
+
+    /// cpp: StyleEngine::ScheduleInvalidationsForHasPseudoAffectedByInsertion /
+    /// ...ByRemoval (style_engine.cc:2304-2423) for the element children
+    /// `parent` gained or lost in this batch (StyleState::
+    /// has_changed_children). Propagates the :has() flags onto inserted
+    /// subtrees as Blink does at insertion, and returns which :has()
+    /// invalidation the change needs: None for none, Some(false) for the
+    /// ordinary walk (ForInsertion / ForRemoval), Some(true) for the walk
+    /// limited to AffectedByPseudoInHas elements.
+    pub(super) fn HasInvalidationForChildrenChange(
+        &self,
+        document: &Document,
+        parent: usize,
+        changed: Option<&Option<Vec<usize>>>,
+        rule_sets: Option<&[RetainedRuleSet]>,
+    ) -> Option<bool> {
+        use crate::selector_checker::{
+            ContainerInvalidationFlag as C, ElementInvalidationFlag as F,
+        };
+        // kFlagForSiblingDescendantRelationship (SiblingsAffectedByHasFlags;
+        // CheckPseudoHasArgumentContext::GetSiblingsAffectedByHasFlags).
+        const SIBLING_DESCENDANT: u8 = 2;
+        // A change that is not a known element insertion or removal, or a
+        // sheet without a retained RuleSet, keeps the ordinary walk.
+        let (Some(Some(children)), Some(rule_sets)) = (changed, rule_sets) else {
+            return Some(false);
+        };
+        if document.Node(parent).Type() != DOMNodeType::kElement {
+            return Some(false);
+        }
+        let selectors = self.selectors.borrow();
+        // InsertionOrRemovalPossiblyAffectHasStateOfAncestorsOrAncestorSiblings
+        // (style_engine.cc:1461-1472).
+        let parent_affects = selectors
+            .ElementHasInvalidationFlag(parent, F::AncestorsOrAncestorSiblingsAffectedByHas)
+            || selectors.SiblingsAffectedByHasFlags(parent) & SIBLING_DESCENDANT != 0;
+        // '.a:has(+ .b)': any insertion or removal before '.b' changes the
+        // sibling order the compound after the direct adjacent combinator
+        // reads (style_engine.cc:2335-2346, 2389-2399).
+        let direct_adjacent =
+            selectors.ContainerHasInvalidationFlag(parent, C::ChildrenAffectedByDirectAdjacentRules);
+        let previous_element = |index: usize| {
+            let mut sibling = document.Node(index).PreviousSibling();
+            while let Some(current) = sibling {
+                if document.Node(current).Type() == DOMNodeType::kElement {
+                    return Some(current);
+                }
+                sibling = document.Node(current).PreviousSibling();
+            }
+            None
+        };
+        // A removed element's previous sibling at removal time is not
+        // retained (nor that of an element removed and reinserted in this
+        // batch); the current children carrying sibling :has() flags stand
+        // in for it, as InvalidateHasAncestors visits them.
+        let any_child_sibling_flags = document.Node(parent).Children().iter().any(|&child| {
+            document.Node(child).Type() == DOMNodeType::kElement
+                && selectors.SiblingsAffectedByHasFlags(child) != 0
+        });
+        let mut possibly_affecting = false;
+        let mut needs_full = false;
+        for &child in children {
+            let inserted = document.Node(child).Parent() == Some(parent)
+                && document.IsConnectedToDocument(child);
+            let mut descendants_affect = false;
+            let child_affects = if inserted {
+                // InsertionOrRemovalPossiblyAffectHasStateOfPreviousSiblings
+                // (style_engine.cc:1474-1480, 2312-2320).
+                let previous_flags = previous_element(child)
+                    .map_or(0, |previous| selectors.SiblingsAffectedByHasFlags(previous));
+                if previous_flags != 0 {
+                    selectors.SetSiblingsAffectedByHasFlags(child, previous_flags);
+                    descendants_affect |= previous_flags & SIBLING_DESCENDANT != 0;
+                }
+                if parent_affects {
+                    selectors.SetElementInvalidationFlag(
+                        child,
+                        F::AncestorsOrAncestorSiblingsAffectedByHas,
+                    );
+                    descendants_affect = true;
+                }
+                previous_flags != 0 || parent_affects || any_child_sibling_flags
+            } else {
+                parent_affects || any_child_sibling_flags
+            };
+            if !child_affects {
+                continue;
+            }
+            possibly_affecting = true;
+            // An insertion tests the inserted element, and its descendants
+            // only when they may affect :has() states; a removal tests the
+            // inclusive descendants (style_engine.cc:2342-2359, 2404-2414).
+            // ElementTraversal does not enter shadow trees.
+            let traverse_descendants = !inserted || descendants_affect;
+            let mut stack = vec![child];
+            while let Some(element) = stack.pop() {
+                if document.Node(element).Type() != DOMNodeType::kElement {
+                    continue;
+                }
+                if element != child && inserted {
+                    // style_engine.cc:2348-2359: every inserted descendant
+                    // carries the flag; the walk does not stop early.
+                    selectors.SetElementInvalidationFlag(
+                        element,
+                        F::AncestorsOrAncestorSiblingsAffectedByHas,
+                    );
+                }
+                if !needs_full
+                    && (direct_adjacent
+                        || Self::NeedsHasInvalidationForInsertedOrRemovedElement(
+                            document, element, rule_sets,
+                        ))
+                {
+                    needs_full = true;
+                }
+                if needs_full && !inserted {
+                    break;
+                }
+                if traverse_descendants {
+                    stack.extend(document.Node(element).Children().iter().copied());
+                }
+            }
+        }
+        if !possibly_affecting {
+            return None;
+        }
+        if needs_full {
+            return Some(false);
+        }
+        // NeedsHasInvalidationForPseudoStateChange (style_engine.cc:2368-2373,
+        // 2416-2422).
+        rule_sets
+            .iter()
+            .any(|rules| !rules.Features().has_argument_pseudos.is_empty())
+            .then_some(true)
     }
 
     // cpp: StyleEngine::InvalidateElementAffectedByHas (style_engine.cc:

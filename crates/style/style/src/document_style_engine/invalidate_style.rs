@@ -343,6 +343,7 @@ impl DocumentStyleEngine {
                                 self.InvalidateHasAncestors(
                                     document,
                                     parent,
+                                    false,
                                     &mut dirty,
                                     &mut candidates,
                                 );
@@ -640,6 +641,10 @@ impl DocumentStyleEngine {
                             }
                         }
                         children_sources[0] += candidates.len() - step;
+                        // The new first / last children whose
+                        // Element::PseudoStateChanged(kPseudoFirstChild /
+                        // kPseudoLastChild, kPseudoOnlyChild) runs below.
+                        let mut child_position_changes = Vec::new();
                         // cpp: ContainerNode::CheckForSiblingStyleChanges.
                         // End insertion/removal has no succeeding sibling, so
                         // forward positional and adjacent rules cannot change
@@ -678,22 +683,30 @@ impl DocumentStyleEngine {
                                 children_sources[1] += candidates.len() - step;
                                 let step = candidates.len();
                                 // cpp: ContainerNode::CheckForSiblingStyleChanges
-                                // (container_node.cc:1663-1730) reaches the new
+                                // (container_node.cc:1696-1709) reaches the new
                                 // first / last child only when that element
                                 // itself is AffectedByFirstChildRules /
-                                // AffectedByLastChildRules.
+                                // AffectedByLastChildRules, and calls
+                                // Element::PseudoStateChanged on it: its
+                                // :first-child / :last-child / :only-child
+                                // invalidation sets are scheduled on it
+                                // (StyleEngine::PseudoStateChangedForElement,
+                                // style_engine.cc:1982-2021), not its whole
+                                // subtree.
                                 if first && boundary.before.is_none() {
                                     if let Some(after) = boundary.after.filter(|&after| {
                                         element_flag(after, E::AffectedByFirstChildRules)
                                     }) {
-                                        AddSubtree(document, after, &mut candidates);
+                                        child_position_changes
+                                            .push((after, PseudoType::kPseudoFirstChild));
                                     }
                                 }
                                 if last && boundary.after.is_none() {
                                     if let Some(before) = boundary.before.filter(|&before| {
                                         element_flag(before, E::AffectedByLastChildRules)
                                     }) {
-                                        AddSubtree(document, before, &mut candidates);
+                                        child_position_changes
+                                            .push((before, PseudoType::kPseudoLastChild));
                                     }
                                 }
                                 children_sources[2] += candidates.len() - step;
@@ -718,6 +731,22 @@ impl DocumentStyleEngine {
                             let step = candidates.len();
                             AddSubtree(document, parent, &mut candidates);
                             children_sources[4] += candidates.len() - step;
+                        }
+                        // Element::PseudoStateChanged(kPseudoFirstChild /
+                        // kPseudoLastChild) and (kPseudoOnlyChild): the element
+                        // recalcs, and the interaction pass below schedules
+                        // the pseudo's descendant and sibling invalidation
+                        // sets on it, as for any other pseudo-state change.
+                        for (element, pseudo) in child_position_changes {
+                            let id = document.Node(element).Id();
+                            self.interaction_changed_nodes.insert(id);
+                            for pseudo in [pseudo, PseudoType::kPseudoOnlyChild] {
+                                self.interaction_changed_pseudos.insert(pseudo);
+                                self.interaction_invalidation_roots
+                                    .entry(pseudo)
+                                    .or_default()
+                                    .insert(element);
+                            }
                         }
                         if browser_tracing::enabled() {
                             browser_tracing::instant(
@@ -744,12 +773,43 @@ impl DocumentStyleEngine {
                         if dependencies.has {
                             let step = dirty.len();
                             let fallback_step = candidates.len();
-                            self.InvalidateHasAncestors(
-                                document,
-                                parent,
-                                &mut dirty,
-                                &mut candidates,
-                            );
+                            // An inserted or removed element whose subtree
+                            // names no :has() argument feature leaves the
+                            // :has() anchors alone, or reaches only the
+                            // AffectedByPseudoInHas ones
+                            // (style_engine.cc:2304-2423). A parent whose
+                            // :empty state is read keeps the ordinary walk:
+                            // Element::CheckForEmptyStyleChange reports its
+                            // PseudoStateChanged(kPseudoEmpty) to the :has()
+                            // anchors too (element.cc, style_engine.cc:
+                            // 1982-2009).
+                            let pseudo_only = if empty {
+                                Some(false)
+                            } else {
+                                self.HasInvalidationForChildrenChange(
+                                    document,
+                                    parent,
+                                    state.has_changed_children.get(&parent),
+                                    attribute_invalidation_rules
+                                        .get_or_init(|| {
+                                            AttributeInvalidationRuleSets(
+                                                &self.translated_rule_sets,
+                                                &active_sheets,
+                                                old_rule_sets.as_deref(),
+                                            )
+                                        })
+                                        .as_deref(),
+                                )
+                            };
+                            if let Some(pseudo_only) = pseudo_only {
+                                self.InvalidateHasAncestors(
+                                    document,
+                                    parent,
+                                    pseudo_only,
+                                    &mut dirty,
+                                    &mut candidates,
+                                );
+                            }
                             has_dirty += dirty.len() - step;
                             has_fallback += candidates.len() - fallback_step;
                             children_sources[5] += candidates.len() - fallback_step;

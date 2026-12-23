@@ -1560,3 +1560,78 @@ fn parent_changed_bypasses_resource_only_shortcut_when_inherited_inputs_change()
         assert_full_recalc_equal(&mut owner);
     });
 }
+
+#[test]
+fn appending_and_removing_a_body_child_recalculates_only_what_blink_invalidates() {
+    crate::test_thread::run(|| {
+        use dom::persistent_document::{DOMAttribute, DOMNamespace};
+        // A VitePress-shaped page: :has() anchors on the root and on <body>,
+        // and a universal :last-child subject that flags every child of
+        // <body>. Appending or removing a plain element at the end of <body>
+        // runs StyleEngine::ScheduleInvalidationsForHasPseudoAffectedByInsertion
+        // / ...ByRemoval, whose NeedsHasInvalidationForInsertedOrRemovedElement
+        // gate leaves the :has() anchors alone (style_engine.cc:2304-2423),
+        // and ContainerNode::CheckForSiblingStyleChanges, which calls
+        // PseudoStateChanged(kPseudoLastChild) on the old / new last child
+        // (container_node.cc:1704-1709): that element and the descendants its
+        // :last-child invalidation set names recalc, not its whole subtree.
+        let rows = "<div class=row></div>".repeat(20);
+        let mut owner = html_parser::html_parser::ParseHTML(&format!(
+            "<html><body><section id=left><div id=a class=box><span id=leaf>text</span></div></section><section id=right>{rows}<span id=other>text</span></section></body></html>"
+        ));
+        owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS(
+            "body:has(.graded){outline:3px solid}:root:where(:has(.missing)){--g:1px}:last-child{z-index:1}section:last-child{width:50px}section:last-child span{height:7px}.row:last-child{height:33px}.row + .row{padding:1px}",
+        ));
+        update(&mut owner);
+        let body = (0..owner.GetDocument().NodeCount())
+            .find(|&i| owner.GetDocument().Node(i).IsHTMLElement("body"))
+            .unwrap();
+        let right = element(owner.GetDocument(), "right");
+        let other = element(owner.GetDocument(), "other");
+        assert_eq!(width(owner.GetDocument(), right), Some(50.));
+        assert_eq!(height(owner.GetDocument(), other), Some(7.));
+
+        // An element no :has() argument names.
+        let hidden = owner
+            .GetDocumentMut()
+            .CreateElementDefault(DOMNamespace::kHTML, "textarea".into());
+        owner.GetDocumentMut().AppendChild(body, hidden);
+        update(&mut owner);
+        let resolved = owner.GetDocument().StyleState().stats.resolved_nodes;
+        // The textarea and its UA inner editor, the old last child #right and
+        // the span `section:last-child span` names. The 20 rows under #right
+        // and the :has() anchors <html> / <body> keep their styles.
+        assert!(resolved <= 8, "append recalculated {resolved} elements");
+        assert_eq!(width(owner.GetDocument(), right), None);
+        assert_eq!(height(owner.GetDocument(), other), None);
+        assert_full_recalc_equal(&mut owner);
+        owner.GetDocumentMut().Remove(hidden);
+        update(&mut owner);
+        let resolved = owner.GetDocument().StyleState().stats.resolved_nodes;
+        assert!(resolved <= 4, "removal recalculated {resolved} elements");
+        assert_eq!(width(owner.GetDocument(), right), Some(50.));
+        assert_eq!(height(owner.GetDocument(), other), Some(7.));
+        assert_full_recalc_equal(&mut owner);
+
+        // An element a :has() argument names: <body> (the anchor) recalcs on
+        // insertion and on removal.
+        let graded = owner.GetDocumentMut().CreateElement(
+            DOMNamespace::kHTML,
+            "div".into(),
+            vec![DOMAttribute {
+                prefix: String::new(),
+                local_name: "class".into(),
+                namespace_uri: String::new(),
+                value: "graded".into(),
+            }],
+        );
+        owner.GetDocumentMut().AppendChild(body, graded);
+        update(&mut owner);
+        assert_eq!(width(owner.GetDocument(), right), None);
+        assert_full_recalc_equal(&mut owner);
+        owner.GetDocumentMut().Remove(graded);
+        update(&mut owner);
+        assert_eq!(width(owner.GetDocument(), right), Some(50.));
+        assert_full_recalc_equal(&mut owner);
+    });
+}

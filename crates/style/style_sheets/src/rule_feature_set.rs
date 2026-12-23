@@ -47,6 +47,22 @@ pub struct RuleFeatureSet {
     /// (RuleInvalidationData::NeedsHasInvalidationForClass / ForAttribute,
     /// StyleEngine::{Class,Id,Attribute}ChangedForElement).
     pub has_argument_keys: HashSet<AttributeInvalidationKey>,
+    /// RuleInvalidationData::tag_names_in_has_argument_ (rule_invalidation_
+    /// data.h), read by NeedsHasInvalidationForTagName for an inserted or
+    /// removed element.
+    pub has_argument_tag_names: HashSet<AtomicString>,
+    /// RuleInvalidationData::universal_in_has_argument_: a compound of a
+    /// :has() argument with no class, id, attribute, tag or pseudo-class, so
+    /// any inserted or removed element may change the :has() state.
+    pub universal_in_has_argument: bool,
+    /// RuleInvalidationData::not_pseudo_in_has_argument_.
+    pub not_pseudo_in_has_argument: bool,
+    /// RuleInvalidationData::pseudos_in_has_argument_: a non-empty set is
+    /// NeedsHasInvalidationForPseudoStateChange, which keeps the
+    /// AffectedByPseudoInHas invalidation of an insertion or removal whose
+    /// elements match no other :has() argument feature
+    /// (style_engine.cc:2368-2373, 2416-2422).
+    pub has_argument_pseudos: BTreeSet<PseudoType>,
     pub scope_pseudo_states: BTreeSet<PseudoType>,
     pub non_descendant_pseudo_states: BTreeSet<PseudoType>,
     pub media_query_result_flags: MediaQueryResultFlags,
@@ -87,7 +103,102 @@ impl RuleFeatureSet {
         self.uses_window_inactive_selector |= uses_window_inactive(selector);
         collect_user_action_features(self, selector, scope);
         collect_attribute_features(self, selector, scope);
+        collect_has_argument_values(self, selector);
         SelectorPreMatch::kMayMatch
+    }
+}
+
+/// RuleInvalidationDataVisitor::CollectValuesInHasArgument
+/// (rule_invalidation_data_visitor.cc:1189-1219), run for every :has() the
+/// visitor reaches, including those inside :is() / :where() / :not()
+/// arguments: per compound of each relative selector, a compound without a
+/// class, id, attribute, tag or pseudo-class value makes the argument
+/// universal. Classes, ids and attributes are `has_argument_keys`.
+fn collect_has_argument_values(features: &mut RuleFeatureSet, selector: CSSSelectorComplex<'_>) {
+    use crate::css_selector::RelationType;
+    for simple in selector.SimpleSelectors() {
+        let Some(list) = simple.SelectorListOrParent() else {
+            continue;
+        };
+        if simple.Match() == MatchType::kPseudoClass
+            && simple.GetPseudoType() == PseudoType::kPseudoHas
+        {
+            for relative in list.ComplexSelectors() {
+                let mut value_added = false;
+                for argument_simple in relative.SimpleSelectors() {
+                    if argument_simple.GetPseudoType() == PseudoType::kPseudoRelativeAnchor {
+                        break;
+                    }
+                    value_added |= add_value_of_simple_selector_in_has_argument(
+                        features,
+                        argument_simple,
+                    );
+                    if argument_simple.Relation() != RelationType::kSubSelector {
+                        if !value_added {
+                            features.universal_in_has_argument = true;
+                        }
+                        value_added = false;
+                    }
+                }
+            }
+        } else {
+            for nested in list.ComplexSelectors() {
+                collect_has_argument_values(features, nested);
+            }
+        }
+    }
+}
+
+/// RuleInvalidationDataVisitor::AddValueOfSimpleSelectorInHasArgument
+/// (rule_invalidation_data_visitor.cc:1126-1187).
+fn add_value_of_simple_selector_in_has_argument(
+    features: &mut RuleFeatureSet,
+    simple: &crate::css_selector::CSSSelector,
+) -> bool {
+    if matches!(simple.Match(), MatchType::kClass | MatchType::kId) || simple.IsAttributeSelector() {
+        // classes_in_has_argument_ / ids_in_has_argument_ /
+        // attributes_in_has_argument_ are `has_argument_keys`.
+        return true;
+    }
+    match simple.Match() {
+        MatchType::kTag => {
+            let name = simple.TagQName().LocalName().clone();
+            // The universal type selector names no element: the compound
+            // stays universal, so every inserted element is tested.
+            if name.Utf8() == "*" {
+                return false;
+            }
+            features.has_argument_tag_names.insert(name);
+            true
+        }
+        MatchType::kPseudoClass => {
+            match simple.GetPseudoType() {
+                pseudo @ (PseudoType::kPseudoNot
+                | PseudoType::kPseudoIs
+                | PseudoType::kPseudoWhere
+                | PseudoType::kPseudoParent) => {
+                    if pseudo == PseudoType::kPseudoNot {
+                        features.not_pseudo_in_has_argument = true;
+                    }
+                    // AddValuesInComplexSelectorInsideIsWhereNot (1111-1124).
+                    if let Some(list) = simple.SelectorListOrParent() {
+                        for complex in list.ComplexSelectors() {
+                            for nested in complex.SimpleSelectors() {
+                                add_value_of_simple_selector_in_has_argument(features, nested);
+                            }
+                        }
+                    }
+                }
+                // :visited is ignored to prevent history leakage; :scope
+                // inside :has() matches no argument element.
+                PseudoType::kPseudoVisited | PseudoType::kPseudoScope => {}
+                pseudo => {
+                    features.has_argument_pseudos.insert(pseudo);
+                }
+            }
+            true
+        }
+        _ => false,
     }
 }
 
@@ -146,6 +257,14 @@ fn user_action_features(
                 | PseudoType::kPseudoStalled
                 | PseudoType::kPseudoMuted
                 | PseudoType::kPseudoSeeking
+                // SupportsInvalidation: ContainerNode::
+                // CheckForSiblingStyleChanges reports a new first / last
+                // child through Element::PseudoStateChanged
+                // (container_node.cc:1696-1709), so a relational
+                // `li:first-child .x` or `li:last-child + li` gets sets too.
+                | PseudoType::kPseudoFirstChild
+                | PseudoType::kPseudoLastChild
+                | PseudoType::kPseudoOnlyChild
         ) {
             any.insert(pseudo);
             if !subject {

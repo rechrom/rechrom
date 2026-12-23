@@ -6531,7 +6531,7 @@ impl PersistentDocument {
             return false;
         }
         for changed_slot in changed_slots {
-            self.RecordNonAppendChildrenChange(changed_slot, None);
+            self.RecordNonAppendChildrenChange(changed_slot, None, None);
         }
         true
     }
@@ -7167,7 +7167,7 @@ impl PersistentDocument {
             detached.extend_from_slice(&self.arena[node].children);
         }
         self.UpdateDirectionalitySubtree(child);
-        self.RecordNonAppendChildrenChange(parent, Some(boundary));
+        self.RecordNonAppendChildrenChange(parent, Some(boundary), Some(child));
     }
 
     /// Installs Document's script-free EventHandler removal endpoint. The
@@ -7377,7 +7377,7 @@ impl PersistentDocument {
         self.UpdateDirectionalitySubtree(child);
         self.HTMLElementSubtreeInserted(child);
         self.StyleSheetConnectivityChanged(child);
-        self.RecordNonAppendChildrenChange(parent, Some(boundary));
+        self.RecordNonAppendChildrenChange(parent, Some(boundary), Some(child));
         // InsertBefore attaches the same fresh/stale-free subtree as
         // AppendChild. Record it explicitly so style invalidation resolves the
         // inserted branch and treats existing siblings through selector
@@ -11879,6 +11879,7 @@ impl PersistentDocument {
         self.style_state.append_only_children.clear();
         self.style_state.non_append_children.clear();
         self.style_state.child_change_boundaries.clear();
+        self.style_state.has_changed_children.clear();
         self.style_state.inserted_style_subtrees.clear();
         self.style_state.append_affected_subtrees.clear();
         self.RequireLayoutTree("InvalidateAllStyles");
@@ -12252,13 +12253,43 @@ impl PersistentDocument {
             *entry = None;
         }
     }
+    // cpp: ContainerNode::ChildrenChanged / RemoveChild ->
+    // StyleEngine::ScheduleInvalidationsForHasPseudoAffectedByInsertionOrRemoval
+    // (style_engine.cc:2263-2302) names the inserted or removed element. DOM
+    // keeps that element per parent; StyleEngine tests its subtree against
+    // the :has() argument features when it consumes the batch. `changed` is
+    // None for a change that is not one node's insertion or removal.
+    fn RecordHasChangedChild(&mut self, parent: usize, changed: Option<usize>) {
+        if !self.ShouldRecordStyleChange(parent) {
+            return;
+        }
+        let entry = self
+            .style_state
+            .has_changed_children
+            .entry(parent)
+            .or_insert_with(|| Some(Vec::new()));
+        match changed {
+            Some(child) => {
+                if self.arena[child].node_type == DOMNodeType::kElement {
+                    if let Some(children) = entry {
+                        if !children.contains(&child) {
+                            children.push(child);
+                        }
+                    }
+                }
+            }
+            None => *entry = None,
+        }
+    }
     fn RecordNonAppendChildrenChange(
         &mut self,
         parent: usize,
         boundary: Option<crate::style_state::ChildrenChangeBoundary>,
+        changed: Option<usize>,
     ) {
         self.RecordChildrenChange(parent);
         self.RecordChildrenBoundary(parent, boundary);
+        self.RecordHasChangedChild(parent, changed);
         if !self.ShouldRecordStyleChange(parent) {
             return;
         }
@@ -12282,6 +12313,7 @@ impl PersistentDocument {
                 after: None,
             }),
         );
+        self.RecordHasChangedChild(parent, Some(child));
         if !self.ShouldRecordStyleChange(parent) {
             return;
         }

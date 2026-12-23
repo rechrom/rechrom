@@ -242,6 +242,7 @@ pub(super) fn FinishUpdate(
     state.append_only_children.clear();
     state.non_append_children.clear();
     state.child_change_boundaries.clear();
+    state.has_changed_children.clear();
     state.inserted_style_subtrees.clear();
     state.append_affected_subtrees.clear();
     state.stats = stats;

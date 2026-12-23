@@ -240,6 +240,16 @@ pub struct StyleState {
     pub append_only_children: HashSet<usize>,
     pub non_append_children: HashSet<usize>,
     pub child_change_boundaries: HashMap<usize, Option<Vec<ChildrenChangeBoundary>>>,
+    /// The element children each parent gained or lost in this batch: the
+    /// `changed_element` of StyleEngine::
+    /// ScheduleInvalidationsForHasPseudoAffectedByInsertionOrRemoval
+    /// (style_engine.cc:2263-2302), which ContainerNode reports for every
+    /// inserted or removed element. Style tests these subtrees against the
+    /// :has() argument features (RuleInvalidationData::
+    /// NeedsHasInvalidationForInsertedOrRemovedElement). None when the change
+    /// is not a known element insertion or removal (a slot's flat-tree
+    /// reassignment), which keeps the conservative :has() invalidation.
+    pub has_changed_children: HashMap<usize, Option<Vec<usize>>>,
     /// Newly connected element subtrees and existing last/last-of-type roots
     /// whose structural pseudo state may have changed after an append.
     pub inserted_style_subtrees: HashSet<usize>,
@@ -299,6 +309,7 @@ impl Default for StyleState {
             append_only_children: Default::default(),
             non_append_children: Default::default(),
             child_change_boundaries: Default::default(),
+            has_changed_children: Default::default(),
             inserted_style_subtrees: Default::default(),
             append_affected_subtrees: Default::default(),
             layout_inputs_require_tree: true,
