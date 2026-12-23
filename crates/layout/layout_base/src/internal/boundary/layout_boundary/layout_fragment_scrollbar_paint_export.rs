@@ -150,6 +150,7 @@ pub(crate) fn LiveScrollbarPaintAxis(
         ..ScrollbarPaintAxis::default()
     };
     SetScrollbarThumb(&mut axis, scrollbar);
+    axis.custom_parts = CustomScrollbarPartsPaint(scrollbar);
     // ScrollbarThemeAura::PaintButton (scrollbar_theme_aura.cc:308-339)
     // paints each button in ButtonPartPaintingParams' part and state
     // (lines 88-105) through NativeThemeFluent::PaintArrowButton
@@ -216,6 +217,103 @@ pub(crate) fn LiveScrollbarPaintAxis(
         }
     }
     Some(axis)
+}
+
+/// The LayoutCustomScrollbarParts of a custom scrollbar in the order
+/// CustomScrollbar::Paint paints them: CustomScrollbarTheme::
+/// PaintTrackBackgroundAndButtons (custom_scrollbar_theme.cc:154-186: the
+/// scrollbar background, the four buttons, the track background, the two
+/// track pieces) under kScrollbarTrackAndButtons, then PaintThumb
+/// (custom_scrollbar_theme.cc:195-199) under kScrollbarThumb. Each part's
+/// rect is CustomScrollbar::PositionScrollbarParts' (custom_scrollbar.cc:
+/// 377-424).
+// TODO(custom-scrollbar): CustomScrollbarTheme::PaintIntoRect paints every
+// phase of the part (ObjectPainter::PaintAllPhasesAtomically,
+// custom_scrollbar_theme.cc:207-227): background images, background-clip,
+// borders, box-shadow and outline are not carried yet; only the background
+// color in the rounded border box is.
+fn CustomScrollbarPartsPaint(scrollbar: &Scrollbar) -> Option<Arc<[crate::boundary_types::CustomScrollbarPartPaint]>> {
+    if !scrollbar.IsCustomScrollbar() {
+        return None;
+    }
+    const ORDER: [ScrollbarPart; 9] = [
+        ScrollbarPart::kScrollbarBGPart,
+        ScrollbarPart::kBackButtonStartPart,
+        ScrollbarPart::kBackButtonEndPart,
+        ScrollbarPart::kForwardButtonStartPart,
+        ScrollbarPart::kForwardButtonEndPart,
+        ScrollbarPart::kTrackBGPart,
+        ScrollbarPart::kBackTrackPart,
+        ScrollbarPart::kForwardTrackPart,
+        ScrollbarPart::kThumbPart,
+    ];
+    let mut parts = Vec::new();
+    for part in ORDER {
+        let Some(style) = scrollbar.CustomPartStyle(part) else {
+            continue;
+        };
+        let Some(rect) = scrollbar.CustomPartRect(part) else {
+            continue;
+        };
+        // CustomScrollbarTheme::HasThumb / SplitTrack: an empty thumb or
+        // track piece paints nothing; neither does a hidden part
+        // (BoxFragmentPainter skips a non-visible box's decorations).
+        if rect.IsEmpty() || style.Visibility() != style_values::EVisibility::kVisible {
+            continue;
+        }
+        let width = rect.width() as f32;
+        let height = rect.height() as f32;
+        let radius = |size: &foundation::LengthSize| {
+            [
+                foundation::FloatValueForLength(size.Width(), width).max(0.0) as f64,
+                foundation::FloatValueForLength(size.Height(), height).max(0.0) as f64,
+            ]
+        };
+        let mut radii = [
+            radius(style.BorderTopLeftRadius()),
+            radius(style.BorderTopRightRadius()),
+            radius(style.BorderBottomRightRadius()),
+            radius(style.BorderBottomLeftRadius()),
+        ];
+        // FloatRoundedRect::ConstrainRadii (float_rounded_rect.cc): scale
+        // every radius by the smallest side / sum-of-radii factor.
+        let (w, h) = (width as f64, height as f64);
+        let factor = [
+            (w, radii[0][0] + radii[1][0]),
+            (h, radii[1][1] + radii[2][1]),
+            (w, radii[2][0] + radii[3][0]),
+            (h, radii[3][1] + radii[0][1]),
+        ]
+        .into_iter()
+        .filter(|&(_, sum)| sum > 0.0)
+        .map(|(side, sum)| side / sum)
+        .fold(1.0f64, f64::min);
+        if factor < 1.0 {
+            for corner in &mut radii {
+                corner[0] *= factor;
+                corner[1] *= factor;
+            }
+        }
+        parts.push(crate::boundary_types::CustomScrollbarPartPaint {
+            thumb: part == ScrollbarPart::kThumbPart,
+            offset: Offset {
+                x: rect.x() as f64,
+                y: rect.y() as f64,
+            },
+            size: Size {
+                width: w,
+                height: h,
+            },
+            background_color: layout_style_paint::style_paint_values::ColorValue(
+                layout_style_paint::visited_dependent_color::VisitedDependentColorFast(
+                    style,
+                    layout_style_paint::visited_dependent_color::ColorLonghand::kBackgroundColor,
+                ),
+            ),
+            radii,
+        });
+    }
+    Some(parts.into())
 }
 
 /// The `scrollbar-color` extra params of one scrollbar's parts
