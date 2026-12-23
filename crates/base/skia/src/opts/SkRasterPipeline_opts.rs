@@ -96942,9 +96942,13 @@ pub mod x86_avx2_color {
         *b = F_(1.0);
         *a = F_(1.0);
     }
+    // Source: src/opts/SkRasterPipeline_opts.h:1748,2382-2425.
+    // Each channel occupies one full highp vector in the slot buffer.
+    const N: usize = core::mem::size_of::<F>() / core::mem::size_of::<f32>();
+
     // Source: src/opts/SkRasterPipeline_opts.h:2382-2387
     /// Safety: ptr covers the stage's initialized readable or exclusively writable
-    /// complete4lane vectors (up to64bytes),disjoint from registers/context.
+    /// N-lane vectors, disjoint from registers/context.
     /// Unaligned source/destination bytes are admitted;no lease is retained.
     #[inline]
     #[target_feature(enable = "avx2,fma,f16c")]
@@ -96959,14 +96963,14 @@ pub mod x86_avx2_color {
         db: &mut F,
         da: &mut F,
     ) {
-        *r = load::<F, f32>(ptr.add(0 * 4));
-        *g = load::<F, f32>(ptr.add(1 * 4));
-        *b = load::<F, f32>(ptr.add(2 * 4));
-        *a = load::<F, f32>(ptr.add(3 * 4));
+        *r = load::<F, f32>(ptr);
+        *g = load::<F, f32>(ptr.add(N));
+        *b = load::<F, f32>(ptr.add(2 * N));
+        *a = load::<F, f32>(ptr.add(3 * N));
     }
     // Source: src/opts/SkRasterPipeline_opts.h:2390-2395
     /// Safety: ptr covers the stage's initialized readable or exclusively writable
-    /// complete4lane vectors (up to64bytes),disjoint from registers/context.
+    /// N-lane vectors, disjoint from registers/context.
     /// Unaligned source/destination bytes are admitted;no lease is retained.
     #[inline]
     #[target_feature(enable = "avx2,fma,f16c")]
@@ -96981,14 +96985,14 @@ pub mod x86_avx2_color {
         db: &mut F,
         da: &mut F,
     ) {
-        store(ptr.add(0 * 4), *r);
-        store(ptr.add(1 * 4), *g);
-        store(ptr.add(2 * 4), *b);
-        store(ptr.add(3 * 4), *a);
+        store(ptr, *r);
+        store(ptr.add(N), *g);
+        store(ptr.add(2 * N), *b);
+        store(ptr.add(3 * N), *a);
     }
     // Source: src/opts/SkRasterPipeline_opts.h:2397-2400
     /// Safety: ptr covers the stage's initialized readable or exclusively writable
-    /// complete4lane vectors (up to64bytes),disjoint from registers/context.
+    /// N-lane vectors, disjoint from registers/context.
     /// Unaligned source/destination bytes are admitted;no lease is retained.
     #[inline]
     #[target_feature(enable = "avx2,fma,f16c")]
@@ -97003,12 +97007,12 @@ pub mod x86_avx2_color {
         db: &mut F,
         da: &mut F,
     ) {
-        store(ptr.add(0 * 4), *r);
-        store(ptr.add(1 * 4), *g);
+        store(ptr, *r);
+        store(ptr.add(N), *g);
     }
     // Source: src/opts/SkRasterPipeline_opts.h:2402-2405
     /// Safety: ptr covers the stage's initialized readable or exclusively writable
-    /// complete4lane vectors (up to64bytes),disjoint from registers/context.
+    /// N-lane vectors, disjoint from registers/context.
     /// Unaligned source/destination bytes are admitted;no lease is retained.
     #[inline]
     #[target_feature(enable = "avx2,fma,f16c")]
@@ -97023,12 +97027,12 @@ pub mod x86_avx2_color {
         db: &mut F,
         da: &mut F,
     ) {
-        *r = load::<F, f32>(ptr.add(0 * 4));
-        *g = load::<F, f32>(ptr.add(1 * 4));
+        *r = load::<F, f32>(ptr);
+        *g = load::<F, f32>(ptr.add(N));
     }
     // Source: src/opts/SkRasterPipeline_opts.h:2407-2409
     /// Safety: ptr covers the stage's initialized readable or exclusively writable
-    /// complete4lane vectors (up to64bytes),disjoint from registers/context.
+    /// N-lane vectors, disjoint from registers/context.
     /// Unaligned source/destination bytes are admitted;no lease is retained.
     #[inline]
     #[target_feature(enable = "avx2,fma,f16c")]
@@ -97043,11 +97047,11 @@ pub mod x86_avx2_color {
         db: &mut F,
         da: &mut F,
     ) {
-        store(ptr.add(0 * 4), *a);
+        store(ptr, *a);
     }
     // Source: src/opts/SkRasterPipeline_opts.h:2412-2417
     /// Safety: ptr covers the stage's initialized readable or exclusively writable
-    /// complete4lane vectors (up to64bytes),disjoint from registers/context.
+    /// N-lane vectors, disjoint from registers/context.
     /// Unaligned source/destination bytes are admitted;no lease is retained.
     #[inline]
     #[target_feature(enable = "avx2,fma,f16c")]
@@ -97062,14 +97066,14 @@ pub mod x86_avx2_color {
         db: &mut F,
         da: &mut F,
     ) {
-        *dr = load::<F, f32>(ptr.add(0 * 4));
-        *dg = load::<F, f32>(ptr.add(1 * 4));
-        *db = load::<F, f32>(ptr.add(2 * 4));
-        *da = load::<F, f32>(ptr.add(3 * 4));
+        *dr = load::<F, f32>(ptr);
+        *dg = load::<F, f32>(ptr.add(N));
+        *db = load::<F, f32>(ptr.add(2 * N));
+        *da = load::<F, f32>(ptr.add(3 * N));
     }
     // Source: src/opts/SkRasterPipeline_opts.h:2420-2425
     /// Safety: ptr covers the stage's initialized readable or exclusively writable
-    /// complete4lane vectors (up to64bytes),disjoint from registers/context.
+    /// N-lane vectors, disjoint from registers/context.
     /// Unaligned source/destination bytes are admitted;no lease is retained.
     #[inline]
     #[target_feature(enable = "avx2,fma,f16c")]
@@ -97084,10 +97088,10 @@ pub mod x86_avx2_color {
         db: &mut F,
         da: &mut F,
     ) {
-        store(ptr.add(0 * 4), *dr);
-        store(ptr.add(1 * 4), *dg);
-        store(ptr.add(2 * 4), *db);
-        store(ptr.add(3 * 4), *da);
+        store(ptr, *dr);
+        store(ptr.add(N), *dg);
+        store(ptr.add(2 * N), *db);
+        store(ptr.add(3 * N), *da);
     }
 }
 
@@ -137295,9 +137299,13 @@ pub mod x86_ml4_color {
         *b = F_(1.0);
         *a = F_(1.0);
     }
+    // Source: src/opts/SkRasterPipeline_opts.h:1748,2382-2425.
+    // Each channel occupies one full highp vector in the slot buffer.
+    const N: usize = core::mem::size_of::<F>() / core::mem::size_of::<f32>();
+
     // Source: src/opts/SkRasterPipeline_opts.h:2382-2387
     /// Safety: ptr covers the stage's initialized readable or exclusively writable
-    /// complete4lane vectors (up to64bytes),disjoint from registers/context.
+    /// N-lane vectors, disjoint from registers/context.
     /// Unaligned source/destination bytes are admitted;no lease is retained.
     #[inline]
     #[target_feature(enable = "avx2,fma,f16c,avx512f,avx512dq,avx512vl,avx512bw")]
@@ -137312,14 +137320,14 @@ pub mod x86_ml4_color {
         db: &mut F,
         da: &mut F,
     ) {
-        *r = load::<F, f32>(ptr.add(0 * 4));
-        *g = load::<F, f32>(ptr.add(1 * 4));
-        *b = load::<F, f32>(ptr.add(2 * 4));
-        *a = load::<F, f32>(ptr.add(3 * 4));
+        *r = load::<F, f32>(ptr);
+        *g = load::<F, f32>(ptr.add(N));
+        *b = load::<F, f32>(ptr.add(2 * N));
+        *a = load::<F, f32>(ptr.add(3 * N));
     }
     // Source: src/opts/SkRasterPipeline_opts.h:2390-2395
     /// Safety: ptr covers the stage's initialized readable or exclusively writable
-    /// complete4lane vectors (up to64bytes),disjoint from registers/context.
+    /// N-lane vectors, disjoint from registers/context.
     /// Unaligned source/destination bytes are admitted;no lease is retained.
     #[inline]
     #[target_feature(enable = "avx2,fma,f16c,avx512f,avx512dq,avx512vl,avx512bw")]
@@ -137334,14 +137342,14 @@ pub mod x86_ml4_color {
         db: &mut F,
         da: &mut F,
     ) {
-        store(ptr.add(0 * 4), *r);
-        store(ptr.add(1 * 4), *g);
-        store(ptr.add(2 * 4), *b);
-        store(ptr.add(3 * 4), *a);
+        store(ptr, *r);
+        store(ptr.add(N), *g);
+        store(ptr.add(2 * N), *b);
+        store(ptr.add(3 * N), *a);
     }
     // Source: src/opts/SkRasterPipeline_opts.h:2397-2400
     /// Safety: ptr covers the stage's initialized readable or exclusively writable
-    /// complete4lane vectors (up to64bytes),disjoint from registers/context.
+    /// N-lane vectors, disjoint from registers/context.
     /// Unaligned source/destination bytes are admitted;no lease is retained.
     #[inline]
     #[target_feature(enable = "avx2,fma,f16c,avx512f,avx512dq,avx512vl,avx512bw")]
@@ -137356,12 +137364,12 @@ pub mod x86_ml4_color {
         db: &mut F,
         da: &mut F,
     ) {
-        store(ptr.add(0 * 4), *r);
-        store(ptr.add(1 * 4), *g);
+        store(ptr, *r);
+        store(ptr.add(N), *g);
     }
     // Source: src/opts/SkRasterPipeline_opts.h:2402-2405
     /// Safety: ptr covers the stage's initialized readable or exclusively writable
-    /// complete4lane vectors (up to64bytes),disjoint from registers/context.
+    /// N-lane vectors, disjoint from registers/context.
     /// Unaligned source/destination bytes are admitted;no lease is retained.
     #[inline]
     #[target_feature(enable = "avx2,fma,f16c,avx512f,avx512dq,avx512vl,avx512bw")]
@@ -137376,12 +137384,12 @@ pub mod x86_ml4_color {
         db: &mut F,
         da: &mut F,
     ) {
-        *r = load::<F, f32>(ptr.add(0 * 4));
-        *g = load::<F, f32>(ptr.add(1 * 4));
+        *r = load::<F, f32>(ptr);
+        *g = load::<F, f32>(ptr.add(N));
     }
     // Source: src/opts/SkRasterPipeline_opts.h:2407-2409
     /// Safety: ptr covers the stage's initialized readable or exclusively writable
-    /// complete4lane vectors (up to64bytes),disjoint from registers/context.
+    /// N-lane vectors, disjoint from registers/context.
     /// Unaligned source/destination bytes are admitted;no lease is retained.
     #[inline]
     #[target_feature(enable = "avx2,fma,f16c,avx512f,avx512dq,avx512vl,avx512bw")]
@@ -137396,11 +137404,11 @@ pub mod x86_ml4_color {
         db: &mut F,
         da: &mut F,
     ) {
-        store(ptr.add(0 * 4), *a);
+        store(ptr, *a);
     }
     // Source: src/opts/SkRasterPipeline_opts.h:2412-2417
     /// Safety: ptr covers the stage's initialized readable or exclusively writable
-    /// complete4lane vectors (up to64bytes),disjoint from registers/context.
+    /// N-lane vectors, disjoint from registers/context.
     /// Unaligned source/destination bytes are admitted;no lease is retained.
     #[inline]
     #[target_feature(enable = "avx2,fma,f16c,avx512f,avx512dq,avx512vl,avx512bw")]
@@ -137415,14 +137423,14 @@ pub mod x86_ml4_color {
         db: &mut F,
         da: &mut F,
     ) {
-        *dr = load::<F, f32>(ptr.add(0 * 4));
-        *dg = load::<F, f32>(ptr.add(1 * 4));
-        *db = load::<F, f32>(ptr.add(2 * 4));
-        *da = load::<F, f32>(ptr.add(3 * 4));
+        *dr = load::<F, f32>(ptr);
+        *dg = load::<F, f32>(ptr.add(N));
+        *db = load::<F, f32>(ptr.add(2 * N));
+        *da = load::<F, f32>(ptr.add(3 * N));
     }
     // Source: src/opts/SkRasterPipeline_opts.h:2420-2425
     /// Safety: ptr covers the stage's initialized readable or exclusively writable
-    /// complete4lane vectors (up to64bytes),disjoint from registers/context.
+    /// N-lane vectors, disjoint from registers/context.
     /// Unaligned source/destination bytes are admitted;no lease is retained.
     #[inline]
     #[target_feature(enable = "avx2,fma,f16c,avx512f,avx512dq,avx512vl,avx512bw")]
@@ -137437,10 +137445,10 @@ pub mod x86_ml4_color {
         db: &mut F,
         da: &mut F,
     ) {
-        store(ptr.add(0 * 4), *dr);
-        store(ptr.add(1 * 4), *dg);
-        store(ptr.add(2 * 4), *db);
-        store(ptr.add(3 * 4), *da);
+        store(ptr, *dr);
+        store(ptr.add(N), *dg);
+        store(ptr.add(2 * N), *db);
+        store(ptr.add(3 * N), *da);
     }
 }
 
@@ -293466,9 +293474,13 @@ pub mod lasx_pipe_color {
         *b = F_(1.0);
         *a = F_(1.0);
     }
+    // Source: src/opts/SkRasterPipeline_opts.h:1748,2382-2425.
+    // Each channel occupies one full highp vector in the slot buffer.
+    const N: usize = core::mem::size_of::<F>() / core::mem::size_of::<f32>();
+
     // Source: src/opts/SkRasterPipeline_opts.h:2382-2387
     /// Safety: ptr covers the stage's initialized readable or exclusively writable
-    /// complete4lane vectors (up to64bytes),disjoint from registers/context.
+    /// N-lane vectors, disjoint from registers/context.
     /// Unaligned source/destination bytes are admitted;no lease is retained.
     pub unsafe fn load_src_k(
         ptr: *const f32,
@@ -293481,14 +293493,14 @@ pub mod lasx_pipe_color {
         db: &mut F,
         da: &mut F,
     ) {
-        *r = load::<F, f32>(ptr.add(0 * 4));
-        *g = load::<F, f32>(ptr.add(1 * 4));
-        *b = load::<F, f32>(ptr.add(2 * 4));
-        *a = load::<F, f32>(ptr.add(3 * 4));
+        *r = load::<F, f32>(ptr);
+        *g = load::<F, f32>(ptr.add(N));
+        *b = load::<F, f32>(ptr.add(2 * N));
+        *a = load::<F, f32>(ptr.add(3 * N));
     }
     // Source: src/opts/SkRasterPipeline_opts.h:2390-2395
     /// Safety: ptr covers the stage's initialized readable or exclusively writable
-    /// complete4lane vectors (up to64bytes),disjoint from registers/context.
+    /// N-lane vectors, disjoint from registers/context.
     /// Unaligned source/destination bytes are admitted;no lease is retained.
     pub unsafe fn store_src_k(
         ptr: *mut f32,
@@ -293501,14 +293513,14 @@ pub mod lasx_pipe_color {
         db: &mut F,
         da: &mut F,
     ) {
-        store(ptr.add(0 * 4), *r);
-        store(ptr.add(1 * 4), *g);
-        store(ptr.add(2 * 4), *b);
-        store(ptr.add(3 * 4), *a);
+        store(ptr, *r);
+        store(ptr.add(N), *g);
+        store(ptr.add(2 * N), *b);
+        store(ptr.add(3 * N), *a);
     }
     // Source: src/opts/SkRasterPipeline_opts.h:2397-2400
     /// Safety: ptr covers the stage's initialized readable or exclusively writable
-    /// complete4lane vectors (up to64bytes),disjoint from registers/context.
+    /// N-lane vectors, disjoint from registers/context.
     /// Unaligned source/destination bytes are admitted;no lease is retained.
     pub unsafe fn store_src_rg_k(
         ptr: *mut f32,
@@ -293521,12 +293533,12 @@ pub mod lasx_pipe_color {
         db: &mut F,
         da: &mut F,
     ) {
-        store(ptr.add(0 * 4), *r);
-        store(ptr.add(1 * 4), *g);
+        store(ptr, *r);
+        store(ptr.add(N), *g);
     }
     // Source: src/opts/SkRasterPipeline_opts.h:2402-2405
     /// Safety: ptr covers the stage's initialized readable or exclusively writable
-    /// complete4lane vectors (up to64bytes),disjoint from registers/context.
+    /// N-lane vectors, disjoint from registers/context.
     /// Unaligned source/destination bytes are admitted;no lease is retained.
     pub unsafe fn load_src_rg_k(
         ptr: *const f32,
@@ -293539,12 +293551,12 @@ pub mod lasx_pipe_color {
         db: &mut F,
         da: &mut F,
     ) {
-        *r = load::<F, f32>(ptr.add(0 * 4));
-        *g = load::<F, f32>(ptr.add(1 * 4));
+        *r = load::<F, f32>(ptr);
+        *g = load::<F, f32>(ptr.add(N));
     }
     // Source: src/opts/SkRasterPipeline_opts.h:2407-2409
     /// Safety: ptr covers the stage's initialized readable or exclusively writable
-    /// complete4lane vectors (up to64bytes),disjoint from registers/context.
+    /// N-lane vectors, disjoint from registers/context.
     /// Unaligned source/destination bytes are admitted;no lease is retained.
     pub unsafe fn store_src_a_k(
         ptr: *mut f32,
@@ -293557,11 +293569,11 @@ pub mod lasx_pipe_color {
         db: &mut F,
         da: &mut F,
     ) {
-        store(ptr.add(0 * 4), *a);
+        store(ptr, *a);
     }
     // Source: src/opts/SkRasterPipeline_opts.h:2412-2417
     /// Safety: ptr covers the stage's initialized readable or exclusively writable
-    /// complete4lane vectors (up to64bytes),disjoint from registers/context.
+    /// N-lane vectors, disjoint from registers/context.
     /// Unaligned source/destination bytes are admitted;no lease is retained.
     pub unsafe fn load_dst_k(
         ptr: *const f32,
@@ -293574,14 +293586,14 @@ pub mod lasx_pipe_color {
         db: &mut F,
         da: &mut F,
     ) {
-        *dr = load::<F, f32>(ptr.add(0 * 4));
-        *dg = load::<F, f32>(ptr.add(1 * 4));
-        *db = load::<F, f32>(ptr.add(2 * 4));
-        *da = load::<F, f32>(ptr.add(3 * 4));
+        *dr = load::<F, f32>(ptr);
+        *dg = load::<F, f32>(ptr.add(N));
+        *db = load::<F, f32>(ptr.add(2 * N));
+        *da = load::<F, f32>(ptr.add(3 * N));
     }
     // Source: src/opts/SkRasterPipeline_opts.h:2420-2425
     /// Safety: ptr covers the stage's initialized readable or exclusively writable
-    /// complete4lane vectors (up to64bytes),disjoint from registers/context.
+    /// N-lane vectors, disjoint from registers/context.
     /// Unaligned source/destination bytes are admitted;no lease is retained.
     pub unsafe fn store_dst_k(
         ptr: *mut f32,
@@ -293594,10 +293606,10 @@ pub mod lasx_pipe_color {
         db: &mut F,
         da: &mut F,
     ) {
-        store(ptr.add(0 * 4), *dr);
-        store(ptr.add(1 * 4), *dg);
-        store(ptr.add(2 * 4), *db);
-        store(ptr.add(3 * 4), *da);
+        store(ptr, *dr);
+        store(ptr.add(N), *dg);
+        store(ptr.add(2 * N), *db);
+        store(ptr.add(3 * N), *da);
     }
 }
 

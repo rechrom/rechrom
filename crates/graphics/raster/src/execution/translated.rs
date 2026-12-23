@@ -5464,17 +5464,54 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
         Ok(paint)
     }
 
-    /// The paint of a converted DrawRect/DrawPath op. A mask layer whose
-    /// authored shader is an SVG `<mask>` record (SVGMaskPainter painting the
-    /// LayoutSVGResourceMasker's PaintRecord into the mask plane,
-    /// svg_mask_painter.cc) plays that frozen record as an SkPictureShader
-    /// placed at the layer's resolved mask region; other generated shaders
-    /// keep the gradient path.
-    fn converted_shader_paint(
+    // SVGMaskPainter::PaintSVGMaskLayer (core/paint/svg_mask_painter.cc:273-306).
+    // LowerMask and draw_mask_layers already isolate the mask and clip its region.
+    // DrawRecord uses the client's CTM. Rasterizing a tile first would resample
+    // the mask edges when the region has a fractional origin or extent.
+    fn draw_svg_mask_record(
         &mut self,
+        shader: &command::PaintShader,
+        resources: &ResourceContext<'_>,
+        alpha: f32,
+        blend: SkBlendMode,
+    ) -> io::Result<()> {
+        let record = shader
+            .pattern
+            .as_ref()
+            .ok_or_else(|| io::Error::other("SVG mask has no frozen record"))?;
+        let save_count = self.target.save_count();
+        let opacity = alpha * record.opacity;
+        if opacity != 1. || blend != SkBlendMode::kSrcOver {
+            let mut paint = SkPaint::default();
+            paint.setAlphaf(opacity);
+            paint.setBlendMode(blend);
+            self.target
+                .save_layer(None, Some(&paint))
+                .map_err(|error| raster_error("SVG mask record layer failed", error))?;
+        } else {
+            self.target.save();
+        }
+        self.target.concat44(&SkM44::ColMajor(
+            &record.content_transform.values.map(|value| value as f32),
+        ));
+        let mut replay = TranslatedCanvas::new(self.target, false, 1.)
+            .with_font_render_settings(self.font_render_settings);
+        let draw = replay
+            .replay_svg_pattern_commands(&record.commands, resources)
+            .and_then(|()| replay.finish_replay());
+        let restore = self
+            .target
+            .restore_to_count(save_count)
+            .map_err(|error| raster_error("SVG mask record restore failed", error));
+        draw.and(restore)
+    }
+
+    fn draw_converted_rect(
+        &mut self,
+        value: &gfx::geometry::RectF,
         flags: &CpuPaintFlags,
         alpha: f32,
-    ) -> io::Result<SkPaint> {
+    ) -> io::Result<()> {
         let svg_mask = match flags.shader.as_deref() {
             Some(CpuPaintShader::GeneratedPattern {
                 source,
@@ -5483,48 +5520,36 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
                 .op()
                 .mask_layers
                 .get(*index)
-                .filter(|layer| {
-                    layer.paint_shader.as_ref().is_some_and(|shader| {
-                        shader.kind == paint_input_types::paint_input::PaintShaderKind::kPattern
-                    })
+                .and_then(|layer| layer.paint_shader.as_ref())
+                .filter(|shader| {
+                    shader.kind == paint_input_types::paint_input::PaintShaderKind::kPattern
                 })
-                .map(|layer| (source, layer)),
+                .map(|shader| (source, shader)),
             _ => None,
         };
-        let Some((source, layer)) = svg_mask else {
-            return generated_shader_paint(flags, alpha);
-        };
-        if flags.image_filter.is_some() || flags.color_filter.is_some() || flags.looper.is_some() {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "translated SVG mask record with filter or looper is not connected",
-            ));
+        if let Some((source, shader)) = svg_mask {
+            if flags.image_filter.is_some() || flags.color_filter.is_some() || flags.looper.is_some()
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "translated SVG mask record with filter or looper is not connected",
+                ));
+            }
+            return self.draw_svg_mask_record(
+                &shader.to_skia(),
+                &record_resources(source.record().resources().map(|r| &**r)),
+                flags.getAlphaf() * alpha,
+                sk_blend_mode(flags.getBlendMode()),
+            );
         }
-        let mut shader = layer
-            .paint_shader
-            .as_ref()
-            .expect("filtered SVG mask pattern")
-            .to_skia();
-        // The record's content transform is relative to the mask region's
-        // origin (ResolveLocalSvgMask); place its single tile there, as the
-        // tiled paint-server playback places each tile at its destination.
-        shader.transform.values[12] += layer.tile_rect.x;
-        shader.transform.values[13] += layer.tile_rect.y;
-        let resources = record_resources(source.record().resources().map(|r| &**r));
-        let mut paint = converted_paint_core(flags, alpha);
-        paint.setShader(Some(self.svg_pattern_shader(&shader, &resources)?));
-        paint.setColor4f(
-            &SkColor4f {
-                fR: 1.,
-                fG: 1.,
-                fB: 1.,
-                fA: flags.getAlphaf()
-                    * alpha
-                    * shader.pattern.as_ref().map_or(1., |pattern| pattern.opacity),
-            },
-            None,
-        );
-        Ok(paint)
+        let paint = generated_shader_paint(flags, alpha)?;
+        unsafe {
+            self.target.draw_rect(
+                &SkRect::MakeLTRB(value.x(), value.y(), value.right(), value.bottom()),
+                &paint,
+            )
+        }
+        .map_err(|error| raster_error("translated converted drawRect failed", error))
     }
 
     fn draw_record_shader_rect(
@@ -6086,6 +6111,11 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
                     }
                 }
                 if let Some(shader) = &layer.paint_shader {
+                    if shader.kind == command::PaintShaderKind::kPattern {
+                        return self.draw_svg_mask_record(
+                            shader, resources, 1., SkBlendMode::kSrcOver,
+                        );
+                    }
                     self.draw_gradient(&DrawCommand {
                         r#type: CommandKind::kDrawTiledGradient,
                         rect: layer.clip_rect,
@@ -7058,32 +7088,12 @@ impl CpuPaintCanvas for TranslatedCanvas<'_, '_> {
                                 continue;
                             }
                         }
-                        let paint = match self.converted_shader_paint(flags, draw_alpha) {
-                            Ok(paint) => paint,
-                            Err(error) => {
-                                self.error.get_or_insert(error);
-                                continue;
-                            }
-                        };
-                        if let Err(error) = unsafe {
-                            self.target.draw_rect(
-                                &SkRect::MakeLTRB(
-                                    value.x(),
-                                    value.y(),
-                                    value.right(),
-                                    value.bottom(),
-                                ),
-                                &paint,
-                            )
-                        } {
-                            self.error.get_or_insert(raster_error(
-                                "translated converted drawRect failed",
-                                error,
-                            ));
+                        if let Err(error) = self.draw_converted_rect(value, flags, draw_alpha) {
+                            self.error.get_or_insert(error);
                         }
                     }
                     CpuPaintOp::DrawPath { path: value, flags } => {
-                        let paint = match self.converted_shader_paint(flags, draw_alpha) {
+                        let paint = match generated_shader_paint(flags, draw_alpha) {
                             Ok(paint) => paint,
                             Err(error) => {
                                 self.error.get_or_insert(error);

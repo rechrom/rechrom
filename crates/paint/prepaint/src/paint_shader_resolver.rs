@@ -1758,8 +1758,8 @@ fn pattern_document_container_uses_embedding_environment_not_last_resource_use()
     }
 }
 
-/// SVGMaskPainter's resource-record route. CSS background tiling does not
-/// participate; replay consumes the existing non-repeating pattern record.
+/// SVGMaskPainter::PaintSVGMaskLayer (svg_mask_painter.cc:273-306).
+/// The mask region clips the record. Its origin does not move the content.
 pub(crate) fn ResolveLocalSvgMask(
     graph: &paint_input_types::paint_input::SvgMaskGraph,
     object: paint_artifact::PaintRect,
@@ -1794,10 +1794,7 @@ pub(crate) fn ResolveLocalSvgMask(
         &TranslationTransform(offset.x, offset.y),
         &ScaleTransform(zoom, zoom),
     );
-    let content_transform = MultiplyTransforms(
-        &TranslationTransform(-region.x, -region.y),
-        &MultiplyTransforms(&to_paint, &mask_content_transform),
-    );
+    let content_transform = MultiplyTransforms(&to_paint, &mask_content_transform);
     let commands = ResolvePatternCommands(
         graph.commands.clone(),
         resources,

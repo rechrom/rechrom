@@ -797,9 +797,6 @@ fn ValidateMaskContent(element: ContentElement<'_>) -> Result<(), String> {
     {
         return Err("mask percentage/expression stroke metrics".into());
     }
-    if style.EffectiveZoom() != 1.0 {
-        return Err("zoomed mask content recording".into());
-    }
     if style.HasOffset() {
         return Err("offset mask content recording".into());
     }
@@ -860,6 +857,9 @@ fn RecordMaskContent(
         return Ok(());
     };
     ValidateMaskContent(element)?;
+    // LayoutSVGResourceMasker::CreatePaintRecord (layout_svg_resource_masker.cc:47-73)
+    // records in SVG user space. The client's transform or MaskToContentTransform
+    // (svg_mask_painter.cc:34-46,119-134) accounts for zoom at paint time.
     let mut transform = parent;
     transform.PreConcat(object.LocalToSVGParentTransform());
     let opacity = style.Opacity();
@@ -997,10 +997,21 @@ fn MaskPrimitive(
     shape: SvgShapeData,
     transform: foundation::blink_geometry::transforms::affine_transform::AffineTransform,
 ) -> SvgMarkerPrimitive {
+    use crate::svg_length_functions::{ValueForLengthWithStyle, ValueForUnzoomedLength};
     use layout_base::internal::svg_resource_hooks::SvgPaintSlot;
     use layout_style_paint::style_paint_values as values;
     let fill_opacity = style.FillOpacity();
     let stroke_opacity = style.StrokeOpacity();
+    // SVGLayoutSupport::ApplyStrokeStyleToStrokeData (svg_layout_support.cc:281-321).
+    // StrokeWidth is an UnzoomedLength, while dash lengths include style zoom.
+    // ValidateMaskContent admits only fixed lengths, so the viewport dimension
+    // is zero (svg_length_functions.cc:109-143).
+    let dash = |length: &foundation::Length| {
+        f64::from(ValueForLengthWithStyle(length, style, 0.0))
+    };
+    let stroke_dash_array = unsafe { style.StrokeDashArray().as_ref() }
+        .map(|array| array.iter().map(dash).collect())
+        .unwrap_or_default();
     SvgMarkerPrimitive {
         shape,
         fill: values::SvgFill(style),
@@ -1017,9 +1028,13 @@ fn MaskPrimitive(
             .flatten(),
         fill_server_reference_box: None,
         stroke_server_reference_box: None,
-        stroke_width: values::SvgStrokeWidth(style),
-        stroke_dash_array: values::SvgStrokeDashArray(style),
-        stroke_dash_offset: values::SvgStrokeDashOffset(style),
+        stroke_width: f64::from(ValueForUnzoomedLength(
+            style.StrokeWidth(),
+            style.EffectiveZoom(),
+            0.0,
+        )),
+        stroke_dash_array,
+        stroke_dash_offset: dash(style.StrokeDashOffset()),
         stroke_line_cap: values::SvgStrokeLineCapValue(style),
         stroke_line_join: values::SvgStrokeLineJoinValue(style),
         stroke_miter_limit: values::SvgStrokeMiterLimit(style),

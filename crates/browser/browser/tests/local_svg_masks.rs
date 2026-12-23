@@ -538,6 +538,55 @@ fn mask_record_uses_canonical_stroke_fillrule_and_suppression() {
     });
 }
 #[test]
+fn zoomed_mask_records_stroke_in_svg_user_space() {
+    test_thread::run(|| {
+        let _h = foundation::LayoutHeapScope::new();
+        let (page, _) = fixture(
+            r##"<svg style="zoom:125%" width="100" height="60">
+                <mask id="left" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="60">
+                    <path d="M8 20 H96" fill="none" stroke="white" stroke-width="8"
+                          stroke-dasharray="16 8" stroke-dashoffset="4"/>
+                </mask>
+                <rect id="target" width="100" height="60" fill="red" mask="url(#left)"/>
+            </svg>"##,
+        );
+        let mask = graph(&page);
+        let layout::values::SvgPatternCommand::DrawShape(shape) = &mask.commands[0] else {
+            panic!("expected a mask path")
+        };
+        assert_eq!(shape.stroke_width, 8.);
+        assert_eq!(shape.stroke_dash_array, [16., 8.]);
+        assert_eq!(shape.stroke_dash_offset, 4.);
+
+        // At 125% the first dash covers x=[10,25), y=[20,30). The next starts at 35.
+        let image = pixels(&page);
+        assert_eq!(px(&image, 15, 25), [255, 0, 0, 255]);
+        assert_eq!(px(&image, 28, 25), [255, 255, 255, 255]);
+        assert_eq!(px(&image, 38, 25), [255, 0, 0, 255]);
+        assert_eq!(px(&image, 15, 18), [255, 255, 255, 255]);
+    });
+}
+#[test]
+fn fractional_mask_region_does_not_resample_zoomed_content() {
+    test_thread::run(|| {
+        let _h = foundation::LayoutHeapScope::new();
+        let (page, _) = fixture(
+            r##"<svg style="zoom:2" width="64" height="32">
+                <mask id="left" maskContentUnits="objectBoundingBox">
+                    <rect x=".25" y=".25" width=".5" height=".5" fill="white"/>
+                </mask>
+                <rect width="64" height="32" fill="red" mask="url(#left)"/>
+            </svg>"##,
+        );
+        // The default -10% mask origin is fractional. The actual edges are integral.
+        let image = pixels(&page);
+        assert_eq!(px(&image, 31, 32), [255, 255, 255, 255]);
+        assert_eq!(px(&image, 32, 32), [255, 0, 0, 255]);
+        assert_eq!(px(&image, 64, 47), [255, 0, 0, 255]);
+        assert_eq!(px(&image, 64, 48), [255, 255, 255, 255]);
+    });
+}
+#[test]
 fn unsupported_group_mask_fails_before_empty_bounds_culling() {
     test_thread::run(|| {
         let _h = foundation::LayoutHeapScope::new();
