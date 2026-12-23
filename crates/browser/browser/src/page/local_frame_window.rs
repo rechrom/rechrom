@@ -189,7 +189,10 @@ impl LocalFrame {
                 scale: page.FrameEnvironment().device_pixel_ratio,
                 preferred_color_scheme: Some(page.settings.preferred_color_scheme.get()),
                 forced_colors: Some(page.settings.forced_colors.get()),
-                prefers_reduced_motion: None,
+                // MediaValues::CalculatePrefersReducedMotion reads the
+                // Page's Settings; matchMedia must see the same preference
+                // as the frame's stylesheets.
+                prefers_reduced_motion: Some(page.FrameEnvironment().prefers_reduced_motion),
                 pointer_device: Some(page.settings.pointer_device.get()),
             }
         };
