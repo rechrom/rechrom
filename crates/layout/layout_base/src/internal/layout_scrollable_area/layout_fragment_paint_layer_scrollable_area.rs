@@ -2869,6 +2869,11 @@ impl PaintLayerScrollableArea {
         (box_.IsScrollContainer() && !unsafe { &*source }.StyleRef().UsesStandardScrollbarStyle())
             .then_some(source)
     }
+    /// PaintLayerScrollableArea::ScrollCorner()->StyleRef(): the
+    /// ::-webkit-scrollbar-corner part's style, when it has one.
+    pub fn ScrollCornerPartStyle(&self) -> Option<&ComputedStyle> {
+        unsafe { self.scroll_corner_.get().Get().as_ref() }.map(|corner| corner.StyleRef())
+    }
     pub fn ScrollCornerStyleUpdatePending(&self) -> bool {
         self.scroll_corner_style_pending_.get()
     }
@@ -2889,6 +2894,15 @@ impl PaintLayerScrollableArea {
         }
         if let Some(corner) = unsafe { self.scroll_corner_.get().Get().as_mut() } {
             corner.SetPartFrameRect(&self.ScrollCornerRect());
+        }
+        // LayoutCustomScrollbarPart::StyleDidChange -> SetNeedsPaintInvalidation
+        // of the corner (layout_custom_scrollbar_part.cc): the corner client
+        // repaints with the new part style.
+        let client = self.scroll_corner_client_.Get();
+        if !client.is_null() {
+            unsafe { &*client }
+                .DisplayItemClient()
+                .Invalidate(PaintInvalidationReason::kScrollControl);
         }
         self.scroll_corner_style_pending_.set(false);
     }

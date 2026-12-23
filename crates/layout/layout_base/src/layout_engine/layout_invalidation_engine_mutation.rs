@@ -92,6 +92,17 @@ impl LayoutEngine {
             LayoutMutation::SVGResourceInvalidation(invalidation) => {
                 return apply_svg_resource_invalidation(self, invalidation);
             }
+            LayoutMutation::CustomScrollbarStyles { request, styles } => {
+                let applied = self.ApplyCustomScrollbarStyles(request, styles);
+                self.last_custom_scrollbar_style_needs_layout_ = applied == Some(true);
+                if applied == Some(true) {
+                    // custom_scrollbar.cc:189-203: the box needs layout; the
+                    // resident result stays only as reuse input, as for a
+                    // font update (LayoutView::InvalidateSubtreeLayoutForFontUpdates).
+                    retain_invalidated_layout_result(self);
+                }
+                return applied.is_some();
+            }
             // The frame's own facts. Each typed door is sent once by its
             // Blink writer, writes its field of Layout's FrameLayoutState in
             // place and invalidates only the clients of that field.
@@ -462,7 +473,8 @@ impl LayoutEngine {
             | LayoutMutation::Scroll(_)
             | LayoutMutation::Selection(_)
             | LayoutMutation::Pointer(_)
-            | LayoutMutation::SVGResourceInvalidation(_) => {
+            | LayoutMutation::SVGResourceInvalidation(_)
+            | LayoutMutation::CustomScrollbarStyles { .. } => {
                 unreachable!("Wave E command mutations return before bookkeeping")
             }
         }

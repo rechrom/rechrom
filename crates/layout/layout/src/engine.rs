@@ -195,8 +195,14 @@ impl LayoutEngine {
         let _lease = DocumentLease::new(document);
         let invalidation = MutationInvalidation(&mutation);
         let images = matches!(mutation, LayoutMutation::ImagesChanged(_));
+        let custom_scrollbar = matches!(mutation, LayoutMutation::CustomScrollbarStyles { .. });
         if !self.engine.ApplyMutation(mutation) {
             return LifecycleInvalidation::NONE;
+        }
+        // CustomScrollbar::UpdateScrollbarParts (custom_scrollbar.cc:180-214):
+        // only a thickness change needs layout; new part styles repaint.
+        if custom_scrollbar && !self.engine.LastCustomScrollbarStyleNeedsLayout() {
+            return LifecycleInvalidation::PAINT;
         }
         // LayoutImage::ImageChanged (layout_image.cc:139-196): only an
         // intrinsic-size change needs layout; new content repaints.
@@ -362,6 +368,10 @@ fn MutationInvalidation(mutation: &LayoutMutation<'_>) -> LifecycleInvalidation 
         // invalidation and paint property updates, layout for a marker
         // client (svg_resources.cc:279-345).
         LayoutMutation::SVGResourceInvalidation(_) => LifecycleInvalidation::LAYOUT,
+        // CustomScrollbar::UpdateScrollbarParts: a thickness change marks the
+        // box for layout (custom_scrollbar.cc:189-203); refined to PAINT in
+        // `Apply` when only part styles changed.
+        LayoutMutation::CustomScrollbarStyles { .. } => LifecycleInvalidation::LAYOUT,
     }
 }
 

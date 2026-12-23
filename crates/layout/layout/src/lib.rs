@@ -64,6 +64,12 @@ pub mod mutation {
     };
     // Read by browser (pointer family commands).
     pub use layout_base::engine::pointer::pointer_scroll_controls::PointerMutation;
+    // Read by browser: the custom scrollbar part-style requests
+    // (`LayoutQuery::PendingCustomScrollbarStyleRequests`) it answers with
+    // `LayoutMutation::CustomScrollbarStyles` (custom_scrollbar.cc:137-288).
+    pub use layout_base::engine::scroll::custom_scrollbar_style::{
+        CustomScrollbarSlot, CustomScrollbarStyleRequest, CUSTOM_SCROLLBAR_PARTS,
+    };
 }
 
 /// Lifecycle results and errors.
