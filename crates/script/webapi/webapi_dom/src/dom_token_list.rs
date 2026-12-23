@@ -1,6 +1,7 @@
 //! DOMTokenList (Blink core/dom/dom_token_list.cc; idl/dom_token_list.idl)
 //! behind the generated `DOMTokenListImpl`, over an element's attribute
-//! (Element.classList: `class`; Element.part: `part`). The token set is the attribute's
+//! (Element.classList: `class`; Element.part: `part`; the HTML elements'
+//! relList, sizes, blocking, htmlFor and sandbox). The token set is the attribute's
 //! SpaceSplitString, read from the live attribute at each call (Blink
 //! keeps `token_set_` in sync through DidUpdateAttributeValue); every
 //! update step is one setAttribute mutation (DOMTokenList::setValue), which
@@ -9,7 +10,7 @@
 //! The list is a wrapper object of the Window's store; the facade keeps
 //! the element's one list ([SameObject]).
 
-use dom::persistent_document::DOMNodeType;
+use dom::persistent_document::{DOMNamespace, DOMNodeType};
 use dom::Document;
 use javascript::javascript_runtime::{HostResult, HostValue};
 use webapi_bindings::idl::{DOMString, IDLException, IDLOperation, IDLResult};
@@ -116,7 +117,78 @@ impl DOMTokenListBinding<'_> {
     fn Update(&mut self, tokens: &[String]) -> IDLResult<()> {
         self.SetValue(tokens.join(" "))
     }
+    /// The virtual ValidateTokenValue of the list's Blink class, chosen by
+    /// its attribute: RelList over `rel`, BlockingAttribute over
+    /// `blocking`, HTMLIFrameElementSandbox over `sandbox`; every other list
+    /// (classList, part, HTMLLinkElement.sizes, HTMLOutputElement.htmlFor)
+    /// is a plain DOMTokenList (dom_token_list.cc:91-95).
+    fn ValidateTokenValue(&self, token: &str) -> IDLResult<bool> {
+        match self.list.attribute {
+            "rel" => {
+                let node = self.document.Node(self.Element()?);
+                // rel_list.cc:67-82 RelList::ValidateTokenValue.
+                if node.IsHTMLElement("link") && SUPPORTED_TOKENS_LINK.contains(&token) {
+                    return Ok(true);
+                }
+                let anchor_area_or_form = node.IsHTMLElement("a")
+                    || node.IsHTMLElement("area")
+                    || node.IsHTMLElement("form")
+                    || node.IsElement("a", DOMNamespace::kSVG)
+                    || node.IsElement("a", DOMNamespace::kMathML);
+                Ok(anchor_area_or_form && SUPPORTED_TOKENS_ANCHOR_AND_AREA_AND_FORM.contains(&token))
+            }
+            // blocking_attribute.cc:17-23, 34-37: keywords::kRender.
+            "blocking" => Ok(token == "render"),
+            // html_iframe_element_sandbox.cc:41-47, 58-62. The
+            // allow-same-site-none-cookies token is gated on
+            // AllowSameSiteNoneCookiesInSandbox, which has no default status
+            // (runtime_enabled_features.json5), so it is not supported.
+            "sandbox" => Ok(SUPPORTED_SANDBOX_TOKENS.contains(&token)),
+            _ => Err(IDLException::TypeError("DOMTokenList has no supported tokens.".into())),
+        }
+    }
 }
+
+/// rel_list.cc:27-54 SupportedTokensLink (no "monetization": not
+/// implemented, crbug.com/1031476).
+const SUPPORTED_TOKENS_LINK: [&str; 16] = [
+    "preload",
+    "preconnect",
+    "dns-prefetch",
+    "stylesheet",
+    "icon",
+    "alternate",
+    "prefetch",
+    "prerender",
+    "next",
+    "manifest",
+    "apple-touch-icon",
+    "apple-touch-icon-precomposed",
+    "canonical",
+    "modulepreload",
+    "allowed-alt-sxg",
+    "compression-dictionary",
+];
+
+/// rel_list.cc:56-65 SupportedTokensAnchorAndAreaAndForm.
+const SUPPORTED_TOKENS_ANCHOR_AND_AREA_AND_FORM: [&str; 3] = ["noreferrer", "noopener", "opener"];
+
+/// html_iframe_element_sandbox.cc:21-34 kSupportedSandboxTokens.
+const SUPPORTED_SANDBOX_TOKENS: [&str; 13] = [
+    "allow-downloads",
+    "allow-forms",
+    "allow-modals",
+    "allow-orientation-lock",
+    "allow-pointer-lock",
+    "allow-popups",
+    "allow-popups-to-escape-sandbox",
+    "allow-presentation",
+    "allow-same-origin",
+    "allow-scripts",
+    "allow-storage-access-by-user-activation",
+    "allow-top-navigation",
+    "allow-top-navigation-by-user-activation",
+];
 
 // cpp: third_party/blink/renderer/core/dom/dom_token_list.cc
 impl DOMTokenListImpl for DOMTokenListBinding<'_> {
@@ -219,9 +291,11 @@ impl DOMTokenListImpl for DOMTokenListBinding<'_> {
         self.Update(&set)?;
         Ok(true)
     }
-    /// DOMTokenList::ValidateTokenValue: classList has no supported tokens.
-    fn supports(&mut self, _token: DOMString) -> IDLResult<bool> {
-        Err(IDLException::TypeError("DOMTokenList has no supported tokens.".into()))
+    /// dom_token_list.cc:232-235 DOMTokenList::supports: the ASCII-lowercased
+    /// token through the list's ValidateTokenValue.
+    fn supports(&mut self, token: DOMString) -> IDLResult<bool> {
+        let token = token.ToText().to_ascii_lowercase();
+        self.ValidateTokenValue(&token)
     }
     fn value(&self) -> IDLResult<DOMString> {
         Ok(DOMString::Text(self.Value()?.unwrap_or_default()))

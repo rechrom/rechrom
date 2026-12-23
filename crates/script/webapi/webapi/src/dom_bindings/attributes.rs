@@ -379,8 +379,9 @@ impl DOMJavaScriptBindings {
     /// build.rs `host` lists) that the facade answers: HTMLElement's CSSOM
     /// View offsets (the Layout metric door), the listed elements'
     /// ValidityState, HTMLFormElement's elements / length (the
-    /// form-controls collection), HTMLIFrameElement.sandbox (the element's
-    /// DOMTokenList over `sandbox`).
+    /// form-controls collection), HTMLIFrameElement.sandbox and the
+    /// relList / sizes / blocking / htmlFor lists (the element's
+    /// DOMTokenLists over their attributes).
     fn HTMLHostAttribute(
         &mut self,
         receiver: HostObjectId,
@@ -438,6 +439,26 @@ impl DOMJavaScriptBindings {
                 Some(Self::value(HostValue::Number(length as f64)))
             }
             ("HTMLIFrameElement", "sandbox") => Some(self.TokenListFor(receiver, "sandbox")),
+            // relList: the element's [SameObject] RelList over `rel`
+            // (html_link_element.cc:66; html_anchor_element.cc:94, the
+            // HTMLAnchorElementBase of <a> and <area>;
+            // html_form_element.cc:126; rel_list.cc:21-22).
+            (
+                "HTMLLinkElement" | "HTMLAnchorElement" | "HTMLAreaElement" | "HTMLFormElement",
+                "relList",
+            ) => Some(self.TokenListFor(receiver, "rel")),
+            // HTMLLinkElement::sizes: a plain DOMTokenList over `sizes`
+            // (html_link_element.cc:65).
+            ("HTMLLinkElement", "sizes") => Some(self.TokenListFor(receiver, "sizes")),
+            // blocking: the element's BlockingAttribute over `blocking`
+            // (html_link_element.cc:67, html_script_element.cc:60,
+            // html_style_element.cc:40).
+            ("HTMLLinkElement" | "HTMLScriptElement" | "HTMLStyleElement", "blocking") => {
+                Some(self.TokenListFor(receiver, "blocking"))
+            }
+            // HTMLOutputElement::htmlFor: a plain DOMTokenList over `for`
+            // (html_output_element.cc:44).
+            ("HTMLOutputElement", "htmlFor") => Some(self.TokenListFor(receiver, "for")),
             // HTMLMediaElement::textTracks ([SameObject], `text_tracks`) and
             // the empty TextTrackList's length (text_track_list.cc length:
             // no TextTrack exists).

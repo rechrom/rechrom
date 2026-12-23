@@ -47,6 +47,9 @@
     [CEReactions, Reflect, ReflectMissing="", ReflectInvalid=""] attribute DOMString? referrerPolicy;
     [CEReactions, MeasureAs=PriorityHints, Reflect, ReflectMissing="auto", ReflectInvalid="auto"] attribute DOMString fetchPriority;
 
+    // https://html.spec.whatwg.org/multipage/scripting.html#dom-script-blocking
+    [SameObject, PutForwards=value] readonly attribute DOMTokenList blocking;
+
     // obsolete members
     // https://html.spec.whatwg.org/C/#HTMLScriptElement-partial
     [CEReactions, Reflect] attribute DOMString event;

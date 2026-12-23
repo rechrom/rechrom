@@ -183,7 +183,7 @@ fn main() {
                 "acceptCharset", "action", "autocomplete", "enctype", "encoding", "method",
                 "name", "noValidate", "target", "rel", "checkValidity", "reportValidity",
             ],
-            host: &["elements", "length", "submit", "requestSubmit"],
+            host: &["elements", "length", "submit", "requestSubmit", "relList"],
         },
         Binding {
             interface: "HTMLLabelElement",
@@ -232,12 +232,12 @@ fn main() {
                 "src", "type", "noModule", "charset", "async", "defer", "crossOrigin", "text",
                 "referrerPolicy", "fetchPriority", "event", "htmlFor", "integrity",
             ],
-            host: &[],
+            host: &["blocking"],
         },
         Binding {
             interface: "HTMLStyleElement",
             native: &["media", "type"],
-            host: &["sheet"],
+            host: &["sheet", "blocking"],
         },
         Binding {
             interface: "HTMLLinkElement",
@@ -246,7 +246,9 @@ fn main() {
                 "referrerPolicy", "fetchPriority", "imageSrcset", "imageSizes", "charset",
                 "rev", "target", "integrity",
             ],
-            host: &["sheet"],
+            // relList / sizes / blocking: the element's DOMTokenLists over
+            // rel / sizes / blocking (the facade's token lists).
+            host: &["sheet", "relList", "sizes", "blocking"],
         },
         Binding {
             interface: "HTMLMetaElement",
@@ -300,7 +302,7 @@ fn main() {
                 "username", "password", "host", "hostname", "port", "pathname", "search",
                 "hash", "hreflang", "type",
             ],
-            host: &[],
+            host: &["relList"],
         },
         // `media_element`: the reflected attributes. The playback members
         // (currentSrc, networkState, load, canPlayType, readyState, seeking,
@@ -343,7 +345,7 @@ fn main() {
                 "href", "toString", "target", "origin", "protocol", "username", "password",
                 "host", "hostname", "port", "pathname", "search", "hash",
             ],
-            host: &[],
+            host: &["relList"],
         },
         Binding {
             interface: "HTMLBaseElement",
@@ -448,7 +450,7 @@ fn main() {
         Binding {
             interface: "HTMLOutputElement",
             native: output.leak(),
-            host: &["validity", "labels"],
+            host: &["validity", "labels", "htmlFor"],
         },
         Binding {
             interface: "HTMLParagraphElement",

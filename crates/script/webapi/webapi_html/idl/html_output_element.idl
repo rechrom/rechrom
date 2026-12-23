@@ -33,6 +33,7 @@
     Exposed=Window
 ] interface HTMLOutputElement : HTMLElement {
     [HTMLConstructor] constructor();
+    [PutForwards=value] readonly attribute DOMTokenList htmlFor;
     [ImplementedAs=formForBinding] readonly attribute HTMLElement? form;
     [CEReactions, Reflect] attribute DOMString name;
 
