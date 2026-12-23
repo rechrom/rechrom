@@ -40,13 +40,28 @@ impl VisualViewport {
     }
 }
 
+impl PageState {
+    /// WebFrameWidgetImpl::ApplyVisualPropertiesSizing (web_frame_widget_impl.cc:
+    /// 2105-2162) supplies the widget and visible viewport in Blink coordinates.
+    /// The host keeps the main frame's layout size in CSS pixels. Apply layout
+    /// zoom once, before rounding, just as for the widget's paint geometry.
+    pub(super) fn WidgetViewportSize(&self) -> gfx::Size {
+        let size = self.MainFrame().View().layout_size.get();
+        let zoom = self.FrameEnvironment().layout_zoom_factor;
+        gfx::Size::new(
+            (size.width * zoom).round() as i32,
+            (size.height * zoom).round() as i32,
+        )
+    }
+}
+
 // VisualViewport reads its main frame (VisualViewport::MainFrame, the
 // Page's main LocalFrame) for the layout viewport and LocalFrameView size.
 impl VisualViewport {
     /// The visual viewport's geometry over the main frame's LayoutView and
     /// LocalFrameView size.
     pub(super) fn ViewportFacts(&self, main_frame: &local_frame::LocalFrame) -> Option<ViewportFacts> {
-        main_frame.Page()?;
+        let page = main_frame.Page()?;
         let main = main_frame.CurrentDocument()?;
         let layout = main.layout.borrow();
         let native = {
@@ -54,8 +69,8 @@ impl VisualViewport {
             layout.Query().PageScaleGeometry()?
         };
         // LocalFrameView::Size of the main frame.
-        let viewport = main_frame.View().layout_viewport.get()?;
-        let frame_view_size = gfx::Size::new(viewport.size.width, viewport.size.height);
+        main_frame.View().layout_viewport.get()?;
+        let frame_view_size = page.WidgetViewportSize();
         Some(ViewportFacts {
             size: frame_view_size,
             document_size: native.document_size,
@@ -83,12 +98,13 @@ impl VisualViewport {
         let Some(page) = main_frame.Page() else {
             return;
         };
-        let size = {
-            let Some(viewport) = main_frame.View().layout_viewport.get() else {
-                return;
-            };
-            gfx::Size::new(viewport.size.width, viewport.size.height)
-        };
+        if main_frame.View().layout_viewport.get().is_none() {
+            return;
+        }
+        // visual_viewport.cc:249-252,951-959. Both scroll node rects use
+        // the full frame view here. GeometryMapper::VisibilityLimit clips
+        // layers in this transform space to the scroll contents.
+        let size = page.WidgetViewportSize();
         let zoom = self.zoom.borrow();
         let facts = ViewportFacts {
             size,

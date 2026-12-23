@@ -115,14 +115,7 @@ fn PageView(frame: &LocalFrame) -> Option<PageViewState> {
         .is_ok_and(|client| client.AcceptsLoadDrops());
     // The outermost main frame's widget size (the Page's available size at
     // its layout zoom), as the non-located context menu reads it.
-    let widget_viewport_size = {
-        let size = page.MainFrame().View().layout_size.get();
-        let zoom = page.FrameEnvironment().layout_zoom_factor;
-        gfx::Size::new(
-            (size.width * zoom).round() as i32,
-            (size.height * zoom).round() as i32,
-        )
-    };
+    let widget_viewport_size = page.WidgetViewportSize();
     // ChromeClient::GetScreenInfo and the preferred color scheme the cursor
     // reads; the native cursor size is part of it.
     let cursor_screen_info = page.CursorScreenInfo();
