@@ -172,8 +172,6 @@ pub(super) fn MediaDiffersOnlyByViewport(
     normalized.large_viewport_height = current.large_viewport_height;
     normalized.dynamic_viewport_width = current.dynamic_viewport_width;
     normalized.dynamic_viewport_height = current.dynamic_viewport_height;
-    normalized.device_width = current.device_width;
-    normalized.device_height = current.device_height;
     normalized == *current
 }
 

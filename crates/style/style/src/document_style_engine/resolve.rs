@@ -28,14 +28,20 @@ pub(super) fn CachedMediaQuerySet<V>(
 // from retaining or mutating a builder after the call returns.
 pub(super) struct CascadeEnvironment<'a> {
     pub(super) upstream: Option<&'a dyn EnvironmentVariableResolver>,
+    insets: [u32; 4],
     pub(super) has_env: Cell<bool>,
     pub(super) has_safe_area_bottom: Cell<bool>,
 }
 
 impl<'a> CascadeEnvironment<'a> {
-    pub(super) fn new(upstream: Option<&'a dyn EnvironmentVariableResolver>) -> Self {
+    pub(super) fn new(
+        upstream: Option<&'a dyn EnvironmentVariableResolver>,
+        media: &MediaValuesCachedData,
+    ) -> Self {
+        let area = media.safe_area.unwrap_or_default();
         Self {
             upstream,
+            insets: [area.top, area.right, area.bottom, area.left],
             has_env: Cell::new(false),
             has_safe_area_bottom: Cell::new(false),
         }
@@ -64,8 +70,29 @@ impl EnvironmentVariableResolver for CascadeEnvironment<'_> {
         if name == &foundation::AtomicString::from_str("safe-area-inset-bottom") {
             self.has_safe_area_bottom.set(true);
         }
-        self.upstream
-            .and_then(|source| source.ResolveEnvironmentVariable(name, indices))
+        if let Some(source) = self.upstream {
+            return source.ResolveEnvironmentVariable(name, indices);
+        }
+        // StyleEnvironmentVariables::ResolveVariable. Insets belong to the
+        // view. An unobstructed view supplies zero for each of the four sides.
+        use crate::css_value::CSSValuePayload;
+        use crate::parser::{css_parser_mode::CSSParserMode, property_parser::ParseCustomProperty};
+        if !indices.is_empty() {
+            return None;
+        }
+        let index = [
+            "safe-area-inset-top", "safe-area-inset-right",
+            "safe-area-inset-bottom", "safe-area-inset-left",
+        ].iter().position(|key| name == &foundation::AtomicString::from_str(key))?;
+        let text = format!("{}px", self.insets[index]);
+        let property = ParseCustomProperty(
+            "--safe-area", &foundation::String::from(text.as_str()), false,
+            CSSParserMode::kHTMLStandardMode,
+        ).ok()?;
+        let CSSValuePayload::kUnparsedDeclarationClass(value) = property.Value().Payload() else {
+            return None;
+        };
+        Some(value.data.clone())
     }
     fn HasEnvironmentVariableReference(&self) -> bool {
         self.has_env.get()
@@ -1177,7 +1204,7 @@ impl DocumentStyleEngine {
         );
         let attribute_state = AttributeResolutionState::new();
         let attributes = AttributeResolver::new(&attribute_source, &attribute_state, false);
-        let environment_state = CascadeEnvironment::new(environment);
+        let environment_state = CascadeEnvironment::new(environment, media);
         let mut collaborators =
             crate::resolver::style_resolver::StyleResolverInputs::ordinary(
                 font_root,
@@ -1344,7 +1371,7 @@ impl DocumentStyleEngine {
         // its span, opened once the result is ready, covers their teardown.
         let mut inputs_drop = DeferredSpan::default();
         let setup_trace = browser_tracing::span("style_resolve", "StyleEngine.PseudoStyleSetup");
-        let resolver_environment = CascadeEnvironment::new(environment_variables);
+        let resolver_environment = CascadeEnvironment::new(environment_variables, media);
         let resolver_attribute_source = PersistentAttributeSource::new(document, index, true);
         let resolver_attribute_state = AttributeResolutionState::new();
         let resolver_attributes =
@@ -1884,7 +1911,7 @@ impl DocumentStyleEngine {
                 || unsafe { &*source_style.Get() }.GetFontDescription().ComputedSize(),
                 |style| unsafe { &*style.Get() }.GetFontDescription().ComputedSize(),
             );
-            let environment = CascadeEnvironment::new(None);
+            let environment = CascadeEnvironment::new(None, media);
             let attribute_source = PersistentAttributeSource::new(
                 document,
                 element,

@@ -1868,6 +1868,35 @@ impl Page {
             .widget.InvalidatePreparedArtifact();
         self.RequestBeginFrameIfNeeded();
     }
+    // WebFrameWidgetImpl::UpdateScreenInfo and WebViewImpl::SetScreenInfos.
+    // A monitor transition need not change the viewport or invalidate layout.
+    pub(crate) fn SetScreenInfo(&mut self, info: platform::display::ScreenInfo) -> io::Result<()> {
+        if !info.valid() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid screen information"));
+        }
+        if self.state.FrameEnvironment().screen_info == Some(info) {
+            return Ok(());
+        }
+        self.state.UpdateFrameEnvironment(|environment| environment.screen_info = Some(info));
+        for frame in self.state.FrameTree().FramesInTreeOrder() {
+            if let Some(window) = frame.DomWindow() {
+                window.SetScreenInfo(info);
+            }
+        }
+        self.state.MediaQueryAffectingValueChangedForLocalSubtree();
+        self.RequestBeginFrameIfNeeded();
+        Ok(())
+    }
+
+    pub(crate) fn SetSafeAreaInsets(&mut self, insets: platform::display::SafeAreaInsets) {
+        let root = self.state.MainFrame();
+        if root.View().safe_area.replace(Some(insets)) != Some(insets) {
+            self.state.MediaQueryAffectingValueChangedForLocalSubtree();
+            root.InvalidateStyle();
+            self.RequestBeginFrameIfNeeded();
+        }
+    }
+
     pub(crate) fn SetPreferredColorScheme(&mut self, preference: PreferredColorScheme) {
         // Page::SetPreferredColorScheme reaches every local frame's Window.
         for frame in self.state.FrameTree().FramesInTreeOrder() {

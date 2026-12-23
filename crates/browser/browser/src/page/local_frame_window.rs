@@ -187,6 +187,7 @@ impl LocalFrame {
                 width: size.width,
                 height: size.height,
                 scale: page.FrameEnvironment().device_pixel_ratio,
+                screen_info: page.FrameEnvironment().screen_info,
                 preferred_color_scheme: Some(page.settings.preferred_color_scheme.get()),
                 forced_colors: Some(page.settings.forced_colors.get()),
                 // MediaValues::CalculatePrefersReducedMotion reads the

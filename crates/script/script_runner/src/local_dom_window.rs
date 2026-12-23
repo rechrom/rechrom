@@ -230,6 +230,9 @@ impl LocalDOMWindow {
     pub fn SetURL(&self, url: String) {
         self.web_api.ApplyMutation(WebApiMutation::SetURL(url));
     }
+    pub fn SetScreenInfo(&self, info: display_values::ScreenInfo) {
+        self.web_api.ApplyMutation(WebApiMutation::SetScreenInfo(info));
+    }
     pub fn SetPreferredColorScheme(&self, preference: style::PreferredColorScheme) {
         self.web_api
             .ApplyMutation(WebApiMutation::SetPreferredColorScheme(preference));
@@ -944,6 +947,7 @@ impl WindowScriptFactory {
 /// viewport, device scale and the Page's preferences).
 #[derive(Clone, Copy)]
 pub struct WindowEnvironment {
+    pub screen_info: Option<display_values::ScreenInfo>,
     pub width: f64,
     pub height: f64,
     /// LocalFrame::DevicePixelRatio: the inspector override (host DSF /
@@ -964,6 +968,9 @@ pub(crate) fn ApplyWindowEnvironment(web_api: &WebApiEngine, environment: Window
         height: environment.height,
         scale: environment.scale,
     });
+    if let Some(screen) = environment.screen_info {
+        web_api.ApplyMutation(WebApiMutation::SetScreenInfo(screen));
+    }
     if let Some(reduced) = environment.prefers_reduced_motion {
         web_api.ApplyMutation(WebApiMutation::SetPrefersReducedMotion(reduced));
     }

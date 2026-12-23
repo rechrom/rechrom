@@ -41,22 +41,25 @@ pub struct WindowOptions {
 pub struct WindowMetrics {
     pub pixels: OutputSize,
     pub origin_dip: Option<(i32, i32)>,
-    pub display: Option<u32>,
+    /// Insets of the embedded content view in CSS pixels, if supplied.
+    pub content_safe_area: Option<crate::display::SafeAreaInsets>,
 }
 
 /// Supplied once per active window lifetime, on the UI sequence.
 pub struct WindowBinding {
     pub metrics: WindowMetrics,
+    pub display: Box<dyn crate::display::DisplayProvider>,
     pub controls: Rc<WindowControls>,
     pub services: Arc<WindowServices>,
     pub output: Box<dyn OutputDevice>,
-    pub connect_vsync: Box<dyn FnOnce(VSyncCallback) -> io::Result<Box<dyn VSyncProvider>>>,
+    pub connect_vsync: Box<dyn FnOnce(crate::display::ScreenInfo, VSyncCallback) -> io::Result<Box<dyn VSyncProvider>>>,
 }
 
 pub enum WindowEvent<T> {
     Resumed(WindowBinding),
     Suspended,
     Moved(WindowMetrics),
+    DisplayChanged(WindowMetrics),
     Resized(WindowMetrics),
     Redraw,
     Focused(bool),

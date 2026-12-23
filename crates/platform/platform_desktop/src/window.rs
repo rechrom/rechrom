@@ -123,13 +123,6 @@ impl PlatformWindow for ActiveWindow<'_> {
 fn metrics(window: &Window) -> WindowMetrics {
     let size = window.inner_size();
     let scale = window.scale_factor();
-    #[cfg(target_os = "macos")]
-    let display = {
-        use winit::platform::macos::MonitorHandleExtMacOS;
-        window.current_monitor().map(|monitor| monitor.native_id())
-    };
-    #[cfg(not(target_os = "macos"))]
-    let display = None;
     WindowMetrics {
         pixels: OutputSize {
             width: size.width,
@@ -142,7 +135,7 @@ fn metrics(window: &Window) -> WindowMetrics {
                 (f64::from(p.y) / scale).round() as i32,
             )
         }),
-        display,
+        content_safe_area: None,
     }
 }
 
@@ -188,24 +181,19 @@ impl<T> Desktop<'_, T> {
         native_keyboard_modifiers::update(None);
         let window = self.window.as_ref().unwrap().clone();
         let metrics = metrics(&window);
-        let display_id = metrics.display;
-        let interval = window
-            .current_monitor()
-            .and_then(|monitor| monitor.refresh_rate_millihertz())
-            .filter(|rate| *rate != 0)
-            .map(|rate| Duration::from_secs_f64(1000.0 / f64::from(rate)))
-            .unwrap_or(Duration::from_secs_f64(1.0 / 60.0));
         let create_timer = self.create_timer.clone();
         Ok(WindowBinding {
             metrics,
+            display: Box::new(crate::display::DesktopDisplay::new(window.clone())),
             controls: self.controls.clone(),
             services: crate::window_services(Some(window.clone())),
             output: Box::new(crate::window_surface::WindowSurface::new(
                 window.clone(),
                 window,
             )?),
-            connect_vsync: Box::new(move |notify| {
-                platform_system::vsync::display(display_id, interval, &create_timer, notify)
+            connect_vsync: Box::new(move |screen, notify| {
+                let interval = screen.interval().unwrap_or(Duration::from_secs_f64(1.0 / 60.0));
+                platform_system::vsync::display(screen.display_id, interval, &create_timer, notify)
             }),
         })
     }

@@ -780,3 +780,84 @@ fn control_click_uses_the_owning_pages_preferences_after_child_navigation() {
         check(&mut ordinary, "if (initial.menus !== 0 || !initial.clicked) throw Error([initial.menus,initial.clicked]);");
     });
 }
+
+#[test]
+fn screen_metrics_follow_the_widget_across_navigation_and_monitor_changes() {
+    use browser::page::PageHostInput;
+    use platform::display::{ColorGamut, SafeAreaInsets, ScreenInfo, ScreenRect};
+
+    test_thread::run(|| {
+        let (mut page, mut turns) = loaded(DYNAMIC);
+        let mut info = ScreenInfo::new(ScreenRect::new(-1600, 0, 1600, 900), 2.0);
+        info.available_rect = ScreenRect::new(-1600, 24, 1600, 836);
+        info.depth = 30;
+        info.depth_per_component = 10;
+        info.gamut = ColorGamut::DisplayP3;
+        page.Apply(PageHostInput::ScreenInfo(info)).unwrap();
+        page.ResizeViewport(400.0, 300.0, 2.0).unwrap();
+        navigate_child(&mut page, &mut turns, "/child");
+        check(&mut page, r#"
+            var childScreen = initial.screen;
+            var displayQuery = initial.matchMedia('(device-width: 1600px)');
+            function verifyScreen(win, expected) {
+                const s = win.screen;
+                const result = [s.width, s.height, s.availLeft, s.availTop,
+                    s.availWidth, s.availHeight, s.colorDepth, s.pixelDepth,
+                    s.orientation.angle, s.orientation.type];
+                if (result.join() !== expected.join())
+                    throw Error('wrong screen ' + win.location.href + ' ' + result);
+                if (!win.matchMedia('(device-width: ' + expected[0] + 'px)').matches ||
+                    !win.matchMedia('(device-height: ' + expected[1] + 'px)').matches)
+                    throw Error('wrong media screen ' + win.location.href);
+            }
+            for (const win of [window, initial]) {
+                verifyScreen(win, [1600,900,-1600,24,1600,836,30,30,0,'landscape-primary']);
+                if (!win.matchMedia('(color-gamut: p3)').matches || !win.matchMedia('(color: 10)').matches)
+                    throw Error('wrong screen color');
+            }
+            if (initial.innerWidth !== 300 || initial.devicePixelRatio !== 2 || !displayQuery.matches)
+                throw Error('screen size or scale applied to iframe geometry');
+            const css = initial.document.createElement('style');
+            css.textContent = '#probe{width:13px}@media(device-width:1600px){#probe{width:27px}}';
+            initial.document.head.appendChild(css);
+            var probe = initial.document.createElement('div');
+            probe.id = 'probe';
+            initial.document.body.appendChild(probe);
+            if (probe.offsetWidth !== 27) throw Error('initial device media ' + probe.offsetWidth);
+        "#);
+
+        // A same-DPR move to a portrait display does not resize either frame.
+        let mut next = ScreenInfo::new(ScreenRect::new(0, 0, 900, 1600), 2.0);
+        next.orientation_angle = 90;
+        page.Apply(PageHostInput::ScreenInfo(next)).unwrap();
+        for _ in 0..3 { turns.Run(&mut page); }
+        check(&mut page, r#"
+            for (const win of [window, initial]) {
+                verifyScreen(win, [900,1600,0,0,900,1600,24,24,90,'portrait-secondary']);
+                if (win.matchMedia('(color-gamut: p3)').matches) throw Error('old color gamut');
+            }
+            if (childScreen !== initial.screen || displayQuery.matches || initial.innerWidth !== 300)
+                throw Error('stale screen or resized child');
+            if (probe.offsetWidth !== 13) throw Error('stale device media ' + probe.offsetWidth);
+        "#);
+        page.Apply(PageHostInput::SafeAreaInsets(SafeAreaInsets {
+            top: 27, bottom: 11, ..Default::default()
+        })).unwrap();
+        check(&mut page, r#"
+            var inset = document.createElement('div');
+            inset.style.cssText = 'padding-top:env(safe-area-inset-top,1px);padding-bottom:env(safe-area-inset-bottom,1px)';
+            document.body.appendChild(inset);
+            const value = getComputedStyle(inset);
+            if (value.paddingTop !== '27px' || value.paddingBottom !== '11px')
+                throw Error('wrong safe area ' + value.paddingTop + ' ' + value.paddingBottom);
+        "#);
+        page.Apply(PageHostInput::SafeAreaInsets(Default::default())).unwrap();
+        page.ResizeViewport(420.0, 360.0, 2.0).unwrap();
+        for _ in 0..3 { turns.Run(&mut page); }
+        check(&mut page, r#"
+            if (getComputedStyle(inset).paddingTop !== '0px' || screen.width !== 900 ||
+                initial.screen.height !== 1600 || innerWidth !== 420)
+                throw Error('viewport resize changed monitor or retained old safe area');
+        "#);
+    });
+}

@@ -53,7 +53,7 @@ impl OrderedFrameDispatch {
 /// Logical sources share frame identity and demand; their index controls only
 /// delivery order: input (0), compositor (1), display scheduler (2).
 pub struct OrderedBeginFrameSource {
-    source: Arc<dyn BeginFrameSource>,
+    source: Arc<ExternalBeginFrameSource>,
     dispatch: Arc<OrderedFrameDispatch>,
 }
 
@@ -98,11 +98,15 @@ impl BeginFrameSource for OrderedBeginFrameSource {
 
 pub struct LogicalBeginFrameSource {
     index: usize,
-    source: Arc<dyn BeginFrameSource>,
+    source: Arc<ExternalBeginFrameSource>,
     dispatch: Arc<OrderedFrameDispatch>,
 }
 
 impl LogicalBeginFrameSource {
+    pub fn update_display(&self, screen: platform::display::ScreenInfo) {
+        self.source.update_display(screen.display_id, screen.interval());
+    }
+
     pub fn SetClient(&self, client: QueuedFrameNotify) -> io::Result<()> {
         self.dispatch.set_client(self.index, client)
     }

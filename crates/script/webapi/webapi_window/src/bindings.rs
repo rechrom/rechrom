@@ -82,9 +82,7 @@ pub struct WindowObjects<'a> {
     pub location: &'a Location,
     pub user_agent: &'a str,
     pub navigator_platform: &'a str,
-    /// The injected viewport size, which is the screen's.
-    pub screen_width: f64,
-    pub screen_height: f64,
+    pub screen: display_values::ScreenInfo,
     /// The Window's time origin in milliseconds since the epoch
     /// (Performance's), which PerformanceTiming's attributes read.
     pub time_origin: f64,
@@ -163,8 +161,7 @@ pub fn Dispatch(
         )),
         SCREEN => done(idl::DispatchScreen(
             &mut ScreenBinding {
-                width: objects.screen_width,
-                height: objects.screen_height,
+                screen: objects.screen,
             },
             operation,
             member,

@@ -32,6 +32,7 @@ use loader::fetch::xhr_transport::XMLHttpRequestTransport;
 pub enum WebApiMutation {
     SetURL(String),
     SetViewport { width: f64, height: f64, scale: f64 },
+    SetScreenInfo(display_values::ScreenInfo),
     SetPreferredColorScheme(style::PreferredColorScheme),
     SetPrefersReducedMotion(bool),
     SetForcedColors(style::media_queries::forced_colors::ForcedColors),
@@ -608,6 +609,11 @@ impl WebApiEngine {
             WebApiMutation::SetForcedColors(forced_colors) => {
                 self.viewport.borrow_mut().forced_colors = forced_colors;
                 self.MediaFeaturesChanged();
+            }
+            WebApiMutation::SetScreenInfo(screen) => {
+                if self.viewport.borrow_mut().screen_info.replace(screen) != Some(screen) {
+                    self.MediaFeaturesChanged();
+                }
             }
             WebApiMutation::SetPointerDeviceSettings(settings) => {
                 self.viewport.borrow_mut().pointer_device = settings;

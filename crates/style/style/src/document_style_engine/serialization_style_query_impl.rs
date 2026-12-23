@@ -131,7 +131,7 @@ impl DocumentStyleEngine {
         let root_font_size = unsafe { &*root_style.as_ref().unwrap_or(&base).Get() }
             .GetFontDescription()
             .ComputedSize();
-        let environment = CascadeEnvironment::new(environment_variables);
+        let environment = CascadeEnvironment::new(environment_variables, &media);
         let attribute_source = PersistentAttributeSource::new(
             document,
             index,

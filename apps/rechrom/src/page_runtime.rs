@@ -264,6 +264,7 @@ pub(crate) enum Command {
     /// A ProxyImpl -> ProxyMain task other than BeginMainFrame.
     ProxyMain(compositor::ImplToMainTask),
     Resize(ResizeRequest),
+    DisplayChanged(crate::engine::DisplayProperties),
     SystemCursorSize(platform::host::SystemCursorSize),
     ContextMenuWidgetGeometry(interaction::embedder::event_handler::NativeContextMenuWidgetGeometry),
     InteractionTextSettings(platform::host::InteractionTextSettings),
@@ -701,6 +702,7 @@ pub(crate) struct Params {
     pub request: loader::network::URLRequest,
     pub scripting: bool,
     pub prefers_reduced_motion: bool,
+    pub display: crate::engine::DisplayProperties,
     pub system_cursor_size: platform::host::SystemCursorSize,
     pub text_settings: platform::host::InteractionTextSettings,
     pub context: Arc<browser::BrowserContext>,
@@ -3011,6 +3013,7 @@ fn run_document(
     impl_sender: mpsc::Sender<ImplCommand>,
 ) -> io::Result<()> {
     let mut viewport = params.viewport;
+    let mut safe_area = params.display.safe_area;
     let cursor_wake = wake.clone();
     let _cursor_metrics_subscription = params.services.input.subscribe_cursor(
         Box::new(move |size| cursor_wake.send(Command::SystemCursorSize(size)).is_ok()),
@@ -3048,6 +3051,11 @@ fn run_document(
     // The tab's session storage namespace, before the first Window exists.
     if let Some(namespace) = params.session_storage.clone() {
         page.Apply(browser::page::PageHostInput::SessionStorageNamespace(namespace))?;
+    }
+    // Install screen geometry before opening the initial document.
+    page.Apply(browser::page::PageHostInput::ScreenInfo(params.display.screen))?;
+    if let Some(insets) = safe_area.filter(|_| !params.controls) {
+        page.Apply(browser::page::PageHostInput::SafeAreaInsets(insets))?;
     }
     // Source ScreenInfos is present before the first document query, including
     // the empty macOS/Linux source size. Windows updates arrive as host tasks.
@@ -3653,6 +3661,15 @@ fn run_document(
             }
             Ok(Command::ContextMenuWidgetGeometry(geometry)) => {
                 page.Apply(browser::page::PageHostInput::ContextMenuWidgetGeometry(geometry))?;
+            }
+            Ok(Command::DisplayChanged(display)) => {
+                page.Apply(browser::page::PageHostInput::ScreenInfo(display.screen))?;
+                if !params.controls && safe_area != display.safe_area {
+                    page.Apply(browser::page::PageHostInput::SafeAreaInsets(
+                        display.safe_area.unwrap_or_default(),
+                    ))?;
+                }
+                safe_area = display.safe_area;
             }
             Ok(Command::SystemCursorSize(size)) => {
                 page.Apply(browser::page::PageHostInput::SystemCursorSize {

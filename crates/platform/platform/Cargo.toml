@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+display_values = { path = "../../base/display_values" }
 webapi_bindings = { path = "../../script/webapi/webapi_bindings" }
 executor = { path = "../../base/executor" }
 compositor_values = { path = "../../compositor/compositor_values" }

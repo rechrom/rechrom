@@ -23,6 +23,7 @@ pub mod system_info;
 mod temporal_input_locale;
 pub mod window;
 mod window_surface;
+mod display;
 
 use platform::host::{self, WindowServices};
 use std::{rc::Rc, sync::Arc};

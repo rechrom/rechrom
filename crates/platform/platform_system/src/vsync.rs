@@ -68,6 +68,23 @@ mod tests {
     }
 
     #[test]
+    fn monitor_change_retimes_an_outstanding_pulse_without_another_request() {
+        let (tx, rx) = mpsc::channel();
+        let source = timer(
+            Duration::from_secs(30),
+            &platform::portable_timer_provider(),
+            Arc::new(move |tick| tx.send(tick).unwrap()),
+        )
+        .unwrap();
+        source.request_vsync();
+        let interval = Duration::from_millis(8);
+        source.set_interval(interval);
+        let tick = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(tick.interval, interval);
+        assert!(rx.recv_timeout(interval * 3).is_err());
+    }
+
+    #[test]
     fn offscreen_pulses_require_demand_and_stop_on_drop() {
         let (tx, rx) = mpsc::channel();
         let interval = Duration::from_millis(4);

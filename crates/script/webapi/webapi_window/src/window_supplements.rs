@@ -344,26 +344,22 @@ impl VisualViewportImpl for VisualViewportBinding<'_> {
     }
 }
 
-/// ScreenOrientation of the Window's Screen (the screen is the injected
-/// viewport, as Screen's members read it).
+/// ScreenOrientation uses the same current display as Screen.
 struct ScreenOrientationBinding<'a> {
     viewport: &'a WindowViewport,
 }
 
 impl ScreenOrientationImpl for ScreenOrientationBinding<'_> {
-    // ScreenOrientation::angle: the ScreenInfo's orientation angle, 0 for
-    // an unrotated desktop screen.
     fn angle(&self) -> IDLResult<u16> {
-        Ok(0)
+        Ok(self.viewport.ScreenInfo().orientation_angle)
     }
-    // ScreenOrientation::type -> ScreenOrientationController::
-    // ComputeOrientation(rect, 0): a taller-than-wide screen is
-    // portrait-primary, any other landscape-primary.
     fn r#type(&self) -> IDLResult<OrientationType> {
-        Ok(if self.viewport.height > self.viewport.width {
-            OrientationType::PortraitPrimary
-        } else {
-            OrientationType::LandscapePrimary
+        use display_values::Orientation;
+        Ok(match self.viewport.ScreenInfo().orientation() {
+            Orientation::PortraitPrimary => OrientationType::PortraitPrimary,
+            Orientation::PortraitSecondary => OrientationType::PortraitSecondary,
+            Orientation::LandscapePrimary => OrientationType::LandscapePrimary,
+            Orientation::LandscapeSecondary => OrientationType::LandscapeSecondary,
         })
     }
     // ScreenOrientation::lock: the browser's ScreenOrientationProvider has

@@ -65,7 +65,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 
 | Folder | Packages |
 |---|---|
-| `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values` and `dom_values`, `browser_tracing`, `executor`, `skia`, `icu`, `image_resource`, `navigation_history`, `record_log` (the checksummed append log under the profile's IndexedDB and cookie files), `liburlpattern` (third_party/liburlpattern, under URLPattern) |
+| `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values`, `display_values` and `dom_values`, `browser_tracing`, `executor`, `skia`, `icu`, `image_resource`, `navigation_history`, `record_log` (the checksummed append log under the profile's IndexedDB and cookie files), `liburlpattern` (third_party/liburlpattern, under URLPattern) |
 | `loader/` | `loader`, `html_parser`, `loader_fetch`, `loader_network`, `image_decoders` |
 | `dom/` | `dom`, `dom_node`, `cssom`, `css_parser` |
 | `style/`, `layout/`, `paint/`, `layerize/`, `compositor/` | that stage's packages and shared roots |
@@ -950,7 +950,10 @@ swap/present are host responsibilities.
   a Page synchronously or waits for its JavaScript. Page outputs (frames,
   title, errors) reach the host as values; the host does not walk a Page's
   DOM.
-- The window supplies a display target and frame source. A platform
+- The window binds the current screen, display target and frame source
+  independently. The UI sequence reads `DisplayProvider` and sends screen
+  values to every widget. The presentation sequence owns the surface's
+  `OutputDevice` across monitor changes. A platform
   `VSyncProvider` reports physical timing. The browser library's
   `ExternalBeginFrameSource` coalesces demand and assigns frame identities.
   The host enqueues input, compositor and display work in that order.

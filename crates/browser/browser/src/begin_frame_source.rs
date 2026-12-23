@@ -227,6 +227,12 @@ impl BeginFrameSource for ExternalBeginFrameSource {
     }
 
     fn set_display(&self, display_id: u32) {
+        self.update_display(Some(display_id), None);
+    }
+}
+
+impl ExternalBeginFrameSource {
+    pub fn update_display(&self, display_id: Option<u32>, interval: Option<std::time::Duration>) {
         let _change = self.display_change.lock().unwrap();
         {
             let mut frames = self.demand.lock().unwrap();
@@ -235,8 +241,13 @@ impl BeginFrameSource for ExternalBeginFrameSource {
         }
         // Stopping the old link can wait for a callback. Never hold the
         // demand lock across a platform call. Keep requests made mid-switch.
-        if let Err(error) = self.provider.set_display(display_id) {
-            eprintln!("begin_frame_source: display {display_id} binding failed; retaining previous display: {error}");
+        if let Some(id) = display_id {
+            if let Err(error) = self.provider.set_display(id) {
+                eprintln!("begin_frame_source: display {id} binding failed; retaining previous display: {error}");
+            }
+        }
+        if let Some(interval) = interval {
+            self.provider.set_interval(interval);
         }
         let mut frames = self.demand.lock().unwrap();
         frames.switching_display = false;

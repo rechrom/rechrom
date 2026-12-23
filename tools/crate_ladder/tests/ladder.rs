@@ -35,6 +35,7 @@ const ROOTS: &[(&str, Root)] = &[
     ("weborigin", Root::Value),
     // CSS and ComputedStyle values more than one engine names (crates/base/style_values).
     ("style_values", Root::Value),
+    ("display_values", Root::Value),
     // core/dom, core/html and core/editing values (crates/base/dom_values).
     ("dom_values", Root::Value),
     // ui/gfx values (crates/base/gfx): geometry, transform facets,

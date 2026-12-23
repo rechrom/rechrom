@@ -19,6 +19,7 @@ fn finish_worker(worker: &mut Option<JoinHandle<()>>) {
 
 #[derive(Default)]
 struct TimerDemand {
+    interval: Duration,
     requested: bool,
     stopped: bool,
 }
@@ -57,11 +58,10 @@ fn deliver_timer_tick(frame_time: Instant, interval: Duration, notify: &VSyncCal
 fn run_timer_worker(
     state: &Mutex<TimerDemand>,
     notify: VSyncCallback,
-    interval: Duration,
     timer: &dyn DeadlineTimer,
 ) -> io::Result<()> {
     let timebase = Instant::now();
-    loop {
+    'schedule: loop {
         let demand = state.lock().unwrap();
         if demand.stopped {
             return Ok(());
@@ -71,6 +71,7 @@ fn run_timer_worker(
             timer.wait_until(None)?;
             continue;
         }
+        let interval = demand.interval;
         drop(demand);
 
         // A wake can race the initial arm. Retain this frame's target
@@ -80,6 +81,10 @@ fn run_timer_worker(
             let mut demand = state.lock().unwrap();
             if demand.stopped {
                 return Ok(());
+            }
+            if demand.interval != interval {
+                // Keep the outstanding request, but retire the old deadline.
+                continue 'schedule;
             }
             if Instant::now() >= frame_time {
                 demand.requested = false;
@@ -98,7 +103,10 @@ impl TimerSource {
         interval: Duration,
         timer: Arc<dyn DeadlineTimer>,
     ) -> io::Result<Box<dyn VSyncProvider>> {
-        let shared = Arc::new(Mutex::new(TimerDemand::default()));
+        let shared = Arc::new(Mutex::new(TimerDemand {
+            interval,
+            ..Default::default()
+        }));
         let state = shared.clone();
         let worker_timer = timer.clone();
         let worker = thread::Builder::new()
@@ -108,7 +116,7 @@ impl TimerSource {
                 // Chromium. Keep the fallback pulse on the same scheduling
                 // class as the workers that consume its frame deadline.
                 crate::thread_priority::set_presentation_thread_priority();
-                if let Err(error) = run_timer_worker(&state, notify, interval, &*worker_timer) {
+                if let Err(error) = run_timer_worker(&state, notify, &*worker_timer) {
                     eprintln!("begin-frame-timer-fallback: {error}");
                 }
             })?;
@@ -121,6 +129,20 @@ impl TimerSource {
 }
 
 impl VSyncProvider for TimerSource {
+    fn set_interval(&self, interval: Duration) {
+        if super::validate_interval(interval).is_err() {
+            return;
+        }
+        let mut demand = self.shared.lock().unwrap();
+        if demand.interval != interval {
+            demand.interval = interval;
+            if demand.requested {
+                drop(demand);
+                self.timer.wake();
+            }
+        }
+    }
+
     fn request_vsync(&self) {
         let mut demand = self.shared.lock().unwrap();
         if !demand.stopped && !demand.requested {

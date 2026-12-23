@@ -10,6 +10,7 @@ default = []
 webgl_vertical_slice = ["webapi_webgl/webgl_vertical_slice"]
 
 [dependencies]
+display_values = { path = "../../../base/display_values" }
 dom_values = { path = "../../../base/dom_values" }
 weborigin = { path = "../../../base/weborigin" }
 loader = { path = "../../../loader/loader" }

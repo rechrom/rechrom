@@ -31,6 +31,28 @@ use std::{
 };
 
 pub const TOOLBAR_HEIGHT: f64 = crate::chrome::HEIGHT;
+
+/// The screen and content view fields of widget VisualProperties. A monitor
+/// transition can change them without resizing the widget.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DisplayProperties {
+    pub screen: platform::display::ScreenInfo,
+    pub safe_area: Option<platform::display::SafeAreaInsets>,
+}
+
+impl DisplayProperties {
+    pub fn virtual_display(viewport: Viewport) -> Self {
+        let rect = platform::display::ScreenRect::new(
+            0, 0, viewport.logical_width().round() as i32,
+            (f64::from(viewport.height) / viewport.scale).round() as i32,
+        );
+        Self {
+            screen: platform::display::ScreenInfo::new(rect, viewport.scale),
+            safe_area: None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Viewport {
     pub width: u32,
@@ -206,7 +228,7 @@ const OPEN_ENGINE_WAKE: EngineWakeToken = EngineWakeToken(1);
 pub enum Command {
     Navigate(String),
     Resize(ResizeRequest),
-    VSyncDisplayChanged(u32),
+    DisplayChanged(DisplayProperties),
     WidgetScreenOrigin {
         x_dip: i32,
         y_dip: i32,
@@ -262,7 +284,7 @@ impl Command {
         match self {
             Self::Navigate(_) => "Host.Navigate",
             Self::Resize(_) => "Host.Resize",
-            Self::VSyncDisplayChanged(_) => "Host.VSyncDisplayChanged",
+            Self::DisplayChanged(_) => "Host.DisplayChanged",
             Self::WidgetScreenOrigin { .. } => "Host.WidgetScreenOrigin",
             Self::Redraw => "Host.Redraw",
             Self::TargetDrag(_) => "Host.TargetDrag",

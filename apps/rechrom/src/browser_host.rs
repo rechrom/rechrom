@@ -9,7 +9,6 @@ use crate::{
     page_runtime::{self as page, Event, Handle, Patch},
     window_runtime,
 };
-use foundation::begin_frame::BeginFrameSource;
 use interaction::input_events::*;
 use navigation_history::FrameLoadType;
 use std::{
@@ -106,6 +105,7 @@ struct NativeDropRoute {
 }
 struct Host {
     target_drag: Option<NativeDropRoute>,
+    display: crate::engine::DisplayProperties,
     widget_screen_origin: Option<(i32, i32, f64)>,
     viewport: Viewport,
     output: Output,
@@ -121,7 +121,7 @@ struct Host {
     input_surfaces: InputSurfaceRouting,
     active: bool,
     routes: page::FrameRoutes,
-    source: Arc<dyn BeginFrameSource>,
+    source: Arc<begin_frame_source::LogicalBeginFrameSource>,
     frames: mpsc::Sender<window_runtime::Command>,
     events: Arc<dyn Fn(Document, Event) + Send + Sync>,
     context: Arc<browser::BrowserContext>,
@@ -262,7 +262,9 @@ mod tests {
         };
         let request = ResizeRequest::new(viewport, Instant::now());
         sender
-            .send(Message::Host(Command::VSyncDisplayChanged(42)))
+            .send(Message::Host(Command::DisplayChanged(
+                crate::engine::DisplayProperties::virtual_display(viewport),
+            )))
             .unwrap();
         sender
             .send(Message::Host(Command::Resize(request)))
@@ -277,7 +279,7 @@ mod tests {
         assert!(matches!(resize, Message::Host(Command::Resize(_))));
         assert!(matches!(
             pending,
-            Some(Message::Host(Command::VSyncDisplayChanged(42)))
+            Some(Message::Host(Command::DisplayChanged(_)))
         ));
         assert!(matches!(
             inbox.recv().unwrap(),
@@ -295,6 +297,7 @@ pub(crate) struct BrowserWindow {
     pub output: Output,
     pub target: crate::window_surface::DisplayTarget,
     pub frame_source: begin_frame_source::OrderedBeginFrameSource,
+    pub display: crate::engine::DisplayProperties,
     pub config: crate::presentation_runtime::Config,
 }
 
@@ -310,6 +313,7 @@ pub(crate) fn spawn(
         output,
         target,
         frame_source,
+        display,
         config,
     } = window;
     if !viewport.valid() {
@@ -364,7 +368,7 @@ pub(crate) fn spawn(
                 }
             }
         })?;
-    let source: Arc<dyn BeginFrameSource> = compositor_source;
+    let source = compositor_source;
     // BrowserView constructs the initial TabView before its first layout. Keep
     // the same ownership boundary here: the toolbar parser receives the first
     // tab in its initial document, so startup metadata changes update existing
@@ -391,6 +395,7 @@ pub(crate) fn spawn(
         },
         scripting: false,
         prefers_reduced_motion,
+        display,
         system_cursor_size: services.input.cursor_size(),
         text_settings: text_settings.clone(),
         context: context.clone(),
@@ -418,6 +423,7 @@ pub(crate) fn spawn(
             });
             let mut host = Host {
                 target_drag: None,
+                display,
                 widget_screen_origin: None,
                 viewport,
                 output,
@@ -579,6 +585,7 @@ impl Host {
             request,
             scripting: !controls,
             prefers_reduced_motion: self.prefers_reduced_motion,
+            display: self.display,
             system_cursor_size: self.services.input.cursor_size(),
             text_settings: self.text_settings.clone(),
             context: self.context.clone(),
@@ -1773,8 +1780,30 @@ impl Host {
                 self.publish_widget_screen_geometry();
                 Ok(())
             }
-            Command::VSyncDisplayChanged(id) => {
-                self.source.set_display(id);
+            Command::DisplayChanged(next) => {
+                let previous = self.display.screen;
+                self.display = next;
+                if previous.display_id != next.screen.display_id ||
+                    previous.refresh_rate_millihertz != next.screen.refresh_rate_millihertz {
+                    self.source.update_display(next.screen);
+                }
+                // Pending producers and hidden tabs can outlive the current
+                // window geometry without receiving a resize.
+                self.toolbar.send(page::Command::DisplayChanged(next));
+                for tab in self.tabs.ordered() {
+                    for page in [tab.contents.primary_page(), tab.contents.pending_page()]
+                        .into_iter()
+                        .flatten()
+                    {
+                        page.send(page::Command::DisplayChanged(next));
+                    }
+                }
+                if let Some(popup) = &self.popup {
+                    popup.page.send(page::Command::DisplayChanged(next));
+                }
+                if let Some(overlay) = &self.validation_overlay {
+                    overlay.page.send(page::Command::DisplayChanged(next));
+                }
                 Ok(())
             }
             Command::Redraw => {

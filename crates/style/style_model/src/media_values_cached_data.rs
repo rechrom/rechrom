@@ -27,6 +27,7 @@ pub struct FontRelativeLengthMetrics {
 // cpp: third_party/blink/renderer/core/css/media_values_cached.h:28-88
 #[derive(Clone, Debug, PartialEq)]
 pub struct MediaValuesCachedData {
+    pub safe_area: Option<display_values::SafeAreaInsets>,
     pub viewport_width: f64,
     pub viewport_height: f64,
     pub small_viewport_width: f64,
@@ -115,6 +116,7 @@ impl Default for MediaValuesCachedData {
     // cpp: third_party/blink/renderer/core/css/media_values_cached.cc:13
     fn default() -> Self {
         Self {
+            safe_area: None,
             viewport_width: 0.0,
             viewport_height: 0.0,
             small_viewport_width: 0.0,
@@ -129,7 +131,7 @@ impl Default for MediaValuesCachedData {
             theme: Default::default(),
             layout_zoom_factor: 1.0,
             device_supports_hdr: false,
-            color_bits_per_component: 24,
+            color_bits_per_component: 8,
             monochrome_bits_per_component: 0,
             inverted_colors: false,
             primary_pointer_type: PointerType::kPointerNone,
@@ -186,10 +188,12 @@ impl Default for MediaValuesCachedData {
 /// calls on the Document's LocalFrame.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FrameMediaFacts {
+    pub screen_info: Option<display_values::ScreenInfo>,
+    pub safe_area: Option<display_values::SafeAreaInsets>,
     /// CalculateViewportWidth / CalculateViewportHeight: LocalFrameView's
     /// layout size in CSS pixels. Rechrom has no browser-controls or
-    /// virtual-keyboard insets, so the small / large / dynamic viewport and
-    /// the device size are this size as well.
+    /// virtual-keyboard insets, so the small / large / dynamic viewports
+    /// share this size. The device size comes from the widget screen.
     pub viewport_width: f64,
     pub viewport_height: f64,
     /// CalculateDevicePixelRatio: LocalFrame::DevicePixelRatio, the screen
@@ -237,6 +241,8 @@ pub struct FrameMediaFacts {
 impl Default for FrameMediaFacts {
     fn default() -> Self {
         Self {
+            screen_info: None,
+            safe_area: None,
             viewport_width: 0.0,
             viewport_height: 0.0,
             device_pixel_ratio: 1.0,
@@ -266,7 +272,12 @@ impl MediaValuesCachedData {
     pub fn FromFrame(frame: &FrameMediaFacts) -> Self {
         let width = frame.viewport_width;
         let height = frame.viewport_height;
+        let screen = frame.screen_info.unwrap_or_else(|| display_values::ScreenInfo::new(
+            display_values::ScreenRect::new(0, 0, width.round() as i32, height.round() as i32),
+            f64::from(frame.device_pixel_ratio),
+        ));
         Self {
+            safe_area: frame.safe_area,
             viewport_width: width,
             viewport_height: height,
             small_viewport_width: width,
@@ -275,10 +286,18 @@ impl MediaValuesCachedData {
             large_viewport_height: height,
             dynamic_viewport_width: width,
             dynamic_viewport_height: height,
-            // CalculateDeviceWidth / CalculateDeviceHeight: the screen size;
-            // the headless and windowed hosts report the view size.
-            device_width: width.round() as i32,
-            device_height: height.round() as i32,
+            // MediaValues::CalculateDeviceWidth/Height use the screen rect
+            // in DIPs. Resolution still uses the frame's effective zoom.
+            device_width: screen.rect.width,
+            device_height: screen.rect.height,
+            device_supports_hdr: screen.supports_hdr,
+            color_bits_per_component: if screen.monochrome { 0 } else { i32::from(screen.depth_per_component) },
+            monochrome_bits_per_component: if screen.monochrome { i32::from(screen.depth_per_component) } else { 0 },
+            color_gamut: match screen.gamut {
+                display_values::ColorGamut::Srgb => ColorSpaceGamut::SRGB,
+                display_values::ColorGamut::DisplayP3 => ColorSpaceGamut::P3,
+                display_values::ColorGamut::Bt2020 => ColorSpaceGamut::BT2020,
+            },
             device_pixel_ratio: frame.device_pixel_ratio,
             theme: frame.theme,
             layout_zoom_factor: frame.layout_zoom_factor,

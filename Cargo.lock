@@ -975,6 +975,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "display_values"
+version = "0.0.1"
+
+[[package]]
 name = "displaydoc"
 version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2948,6 +2952,7 @@ version = "0.0.1"
 dependencies = [
  "browser_tracing",
  "cssom",
+ "display_values",
  "dom_node",
  "dom_values",
  "font_engine",
@@ -4077,6 +4082,7 @@ version = "0.0.1"
 dependencies = [
  "compositor_tree",
  "compositor_values",
+ "display_values",
  "executor",
  "fileapi",
  "font_engine",
@@ -4135,6 +4141,7 @@ version = "0.0.1"
 dependencies = [
  "font_engine",
  "platform",
+ "x11rb",
 ]
 
 [[package]]
@@ -4869,6 +4876,7 @@ version = "0.0.1"
 dependencies = [
  "browser_tracing",
  "cssom",
+ "display_values",
  "document",
  "document_resources",
  "dom",
@@ -5252,6 +5260,7 @@ dependencies = [
 name = "style_model"
 version = "0.0.1"
 dependencies = [
+ "display_values",
  "foundation",
  "layout_style",
  "style_values",
@@ -6150,6 +6159,7 @@ dependencies = [
  "browser_tracing",
  "canvas",
  "cssom",
+ "display_values",
  "dom",
  "dom_storage",
  "dom_values",
@@ -6359,6 +6369,7 @@ name = "webapi_window"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
+ "display_values",
  "dom_storage",
  "foundation",
  "getrandom 0.4.3",

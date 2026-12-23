@@ -24,6 +24,9 @@ pub type VSyncCallback = Arc<dyn Fn(VSyncTick) + Send + Sync>;
 pub trait VSyncProvider: Send + Sync {
     /// Arm one pulse. Continuous display links already deliver idle cycles.
     fn request_vsync(&self);
+    /// Timer-backed clocks track the monitor's nominal interval. Hardware
+    /// clocks measure the actual interval in their callbacks.
+    fn set_interval(&self, _interval: Duration) {}
     /// A successful rebind retires callbacks from the old display before
     /// returning. A failed rebind leaves the previous display usable.
     fn set_display(&self, _display_id: u32) -> io::Result<()> {

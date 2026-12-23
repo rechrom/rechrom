@@ -3,12 +3,14 @@ fn desktop() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
         return;
     }
+    println!("cargo:rerun-if-changed=src/display.m");
     println!("cargo:rerun-if-changed=src/devtools_window.m");
     println!("cargo:rerun-if-changed=src/native_clipboard.m");
     println!("cargo:rerun-if-changed=src/native_drag.m");
     println!("cargo:rerun-if-changed=src/native_keyboard_modifiers.m");
     println!("cargo:rerun-if-changed=src/native_kill_ring.m");
     cc::Build::new()
+        .file("src/display.m")
         .file("src/devtools_window.m")
         .file("src/native_drag.m")
         .file("src/native_kill_ring.m")

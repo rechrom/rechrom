@@ -35,6 +35,7 @@ pub(crate) fn run(
         }),
     };
     let window = crate::browser_host::BrowserWindow {
+        display: engine::DisplayProperties::virtual_display(viewport),
         services,
         viewport,
         output,

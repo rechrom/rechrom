@@ -53,7 +53,8 @@ pub fn run(
         error: None,
         presented: 0,
         drag_frame_sequence: 0,
-        last_requested_display: None,
+        display: None,
+        display_properties: None,
     };
     events.run(options_for_window, |window, event| app.event(window, event))?;
     if let Some(error) = app.error {
@@ -90,7 +91,8 @@ struct App {
     error: Option<String>,
     presented: u64,
     drag_frame_sequence: u64,
-    last_requested_display: Option<u32>,
+    display: Option<Box<dyn platform::display::DisplayProvider>>,
+    display_properties: Option<engine::DisplayProperties>,
 }
 impl App {
     fn open_devtools(&self) {
@@ -132,6 +134,19 @@ impl App {
         self.error = Some(format!("{source}: {message}"));
         window.exit();
     }
+    fn refresh_display(&mut self, insets: Option<platform::display::SafeAreaInsets>) {
+        let Some(previous) = self.display_properties else { return };
+        let screen = self.display.as_ref()
+            .and_then(|display| display.screen_info())
+            .filter(|info| info.valid())
+            .unwrap_or(previous.screen);
+        let next = engine::DisplayProperties { screen, safe_area: insets };
+        if next != previous {
+            self.display_properties = Some(next);
+            self.send(Command::DisplayChanged(next));
+        }
+    }
+
     fn update_metrics(&mut self, metrics: WindowMetrics, resized: bool) {
         let size = metrics.pixels;
         let viewport = Viewport {
@@ -145,11 +160,6 @@ impl App {
                 y_dip,
                 scale: size.scale,
             });
-        }
-        if let Some(display) = metrics.display {
-            if self.last_requested_display.replace(display) != Some(display) {
-                self.send(Command::VSyncDisplayChanged(display));
-            }
         }
         if resized {
             self.viewport = Some(viewport);
@@ -222,17 +232,18 @@ impl App {
     fn resume(&mut self, binding: WindowBinding) -> io::Result<()> {
         let metrics = binding.metrics;
         let size = metrics.pixels;
+        let viewport = Viewport { width: size.width, height: size.height, scale: size.scale };
+        let screen = binding.display.screen_info().filter(|info| info.valid())
+            .unwrap_or_else(|| engine::DisplayProperties::virtual_display(viewport).screen);
+        let display = engine::DisplayProperties { screen, safe_area: metrics.content_safe_area };
         let window = crate::browser_host::BrowserWindow {
             services: binding.services,
-            viewport: Viewport {
-                width: size.width,
-                height: size.height,
-                scale: size.scale,
-            },
+            display,
+            viewport,
             output: self.output.clone(),
             target: DisplayTarget::Window(binding.output),
             frame_source: crate::begin_frame_source::OrderedBeginFrameSource::new(
-                binding.connect_vsync,
+                |notify| (binding.connect_vsync)(screen, notify),
             )?,
             config: presentation_config(std::env::var_os("RECHROM_CAPTURE_FRAMES").is_some()),
         };
@@ -245,7 +256,8 @@ impl App {
         crate::devtools_host::attach_commands(&commands);
         self.commands = Some(commands);
         self.controls = Some(binding.controls.clone());
-        self.last_requested_display = metrics.display;
+        self.display = Some(binding.display);
+        self.display_properties = Some(display);
         self.update_metrics(metrics, true);
         binding.controls.set_deadline(
             self.options
@@ -317,13 +329,26 @@ impl App {
             WindowEvent::Suspended => {
                 self.send(Command::Stop);
                 self.commands = None;
+                self.display = None;
+                self.display_properties = None;
                 self.controls = None;
                 self.viewport = None;
                 self.drag_frame_sequence = 0;
             }
-            WindowEvent::Moved(metrics) => self.update_metrics(metrics, false),
-            WindowEvent::Resized(metrics) => self.update_metrics(metrics, true),
-            WindowEvent::Focused(active) => self.send(Command::SetActive(active)),
+            WindowEvent::Moved(metrics) | WindowEvent::DisplayChanged(metrics) => {
+                self.refresh_display(metrics.content_safe_area);
+                self.update_metrics(metrics, false);
+            }
+            WindowEvent::Resized(metrics) => {
+                self.refresh_display(metrics.content_safe_area);
+                self.update_metrics(metrics, true);
+            }
+            WindowEvent::Focused(active) => {
+                if active {
+                    self.refresh_display(self.display_properties.and_then(|p| p.safe_area));
+                }
+                self.send(Command::SetActive(active));
+            }
             WindowEvent::Keyboard(key) => {
                 if !key.can_accelerate() || !self.accelerator(&key.key) {
                     for event in key.into_events() {

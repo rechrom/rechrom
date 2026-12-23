@@ -149,35 +149,34 @@ impl MimeTypeArrayImpl for EmptyPluginArray {
     }
 }
 
-/// `screen`: the screen is the injected viewport, 24-bit colour.
+/// Screen::GetRect reads DIPs from the current widget (core/frame/screen.cc).
 pub struct ScreenBinding {
-    pub width: f64,
-    pub height: f64,
+    pub screen: display_values::ScreenInfo,
 }
 
 impl ScreenImpl for ScreenBinding {
     fn availWidth(&self) -> IDLResult<i32> {
-        Ok(self.width as i32)
+        Ok(self.screen.available_rect.width)
     }
     fn availHeight(&self) -> IDLResult<i32> {
-        Ok(self.height as i32)
+        Ok(self.screen.available_rect.height)
     }
     fn width(&self) -> IDLResult<i32> {
-        Ok(self.width as i32)
+        Ok(self.screen.rect.width)
     }
     fn height(&self) -> IDLResult<i32> {
-        Ok(self.height as i32)
+        Ok(self.screen.rect.height)
     }
     fn colorDepth(&self) -> IDLResult<u32> {
-        Ok(24)
+        Ok(match self.screen.depth { 0 => 24, depth => u32::from(depth) })
     }
     fn pixelDepth(&self) -> IDLResult<u32> {
-        Ok(24)
+        self.colorDepth()
     }
     fn availLeft(&self) -> IDLResult<i32> {
-        Ok(0)
+        Ok(self.screen.available_rect.x)
     }
     fn availTop(&self) -> IDLResult<i32> {
-        Ok(0)
+        Ok(self.screen.available_rect.y)
     }
 }

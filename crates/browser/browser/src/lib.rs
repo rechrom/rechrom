@@ -307,7 +307,15 @@ pub fn CreatePageHostEnvironmentWithPlatform(
         navigator_platform: services.user_agent.navigator.clone(),
         execution_context: services.execution_context,
         media: services.media.clone(),
-        environment: frame_environment(services.fonts.backend.clone(), (services.system_colors)(), services.theme),
+        environment: FrameEnvironment {
+            // Standalone Pages have one virtual display until the embedder
+            // supplies its own. Child frames never create another screen.
+            screen_info: Some(platform::display::ScreenInfo::new(
+                platform::display::ScreenRect::new(0, 0, width as i32, height as i32),
+                1.0,
+            )),
+            ..frame_environment(services.fonts.backend.clone(), (services.system_colors)(), services.theme)
+        },
         layout_size: Size {
             width: f64::from(width),
             height: f64::from(height),

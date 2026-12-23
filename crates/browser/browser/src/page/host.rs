@@ -51,6 +51,10 @@ pub enum PageHostInput {
     TemporalInputLocale(interaction::embedder::forms::TemporalInputLocaleData),
     /// The native context-menu widget geometry (WebFrameWidgetImpl).
     ContextMenuWidgetGeometry(interaction::embedder::event_handler::NativeContextMenuWidgetGeometry),
+    /// VisualProperties::screen_infos for this widget and all its local frames.
+    ScreenInfo(platform::display::ScreenInfo),
+    /// The content view's insets in CSS pixels, independent of display work area.
+    SafeAreaInsets(platform::display::SafeAreaInsets),
     /// ScreenInfo's system cursor size in DIPs.
     SystemCursorSize { width_dip: f32, height_dip: f32 },
     /// The BeginFrame source the embedding delivers frames from.
@@ -109,6 +113,8 @@ impl Page {
             PageHostInput::ContextMenuWidgetGeometry(geometry) => {
                 return self.SetContextMenuWidgetGeometry(geometry);
             }
+            PageHostInput::ScreenInfo(info) => self.SetScreenInfo(info)?,
+            PageHostInput::SafeAreaInsets(insets) => self.SetSafeAreaInsets(insets),
             PageHostInput::SystemCursorSize {
                 width_dip,
                 height_dip,

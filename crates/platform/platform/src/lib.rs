@@ -2,6 +2,7 @@
 //! Native window libraries and concrete system providers stay above this crate.
 #![allow(non_snake_case)]
 
+pub mod display;
 pub mod font;
 pub mod host;
 pub mod pointer_device;
