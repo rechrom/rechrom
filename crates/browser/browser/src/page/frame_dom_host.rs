@@ -339,10 +339,16 @@ pub(super) fn FrameWindowDOMHost(
                     return;
                 };
                 let mut heap_scope = foundation::LayoutHeapScope::new();
-                doc.style
-                    .borrow_mut()
-                    .UpdateForElement(&mut document, element)
-                    .unwrap_or_else(|error| panic!("computed style ensure failed: {error}"));
+                match doc.style.borrow_mut().UpdateForElement(&mut document, element) {
+                    Ok(_) => {}
+                    // Element::EnsureComputedStyle returns no style outside an
+                    // active document (element.cc: !InActiveDocument()), and
+                    // Document::UpdateStyleAndLayoutTreeForElement returns
+                    // early for an inactive one: script holding an element of
+                    // a navigated-away Document reads an empty style.
+                    Err(style::DocumentStyleError::DetachedDocument) => {}
+                    Err(error) => panic!("computed style ensure failed: {error}"),
+                }
                 heap_scope.DeferCollection();
             })
         }),
