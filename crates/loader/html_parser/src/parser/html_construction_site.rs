@@ -696,6 +696,14 @@ impl<'a> HTMLConstructionSite<'a> {
             .unwrap_or(current)
     }
 
+    // cpp: html/parser/html_construction_site.cc:1367-1389
+    // OwnerDocumentForCurrentNode. CurrentNode already resolves a template
+    // to its InsertionTarget (the content, owned by the template document),
+    // so the current node's node document is the one Blink returns.
+    fn OwnerDocumentForCurrentNode(&self) -> dom::Node {
+        self.document_.NodeDocumentHandle(self.CurrentNode())
+    }
+
     // cpp: html/parser/html_construction_site.h:25
     // cpp: html/parser/html_construction_site.cc:228-230
     pub fn CurrentElement(&self) -> Option<usize> {
@@ -822,7 +830,12 @@ impl<'a> HTMLConstructionSite<'a> {
             DOMNamespace::kMathML => "http://www.w3.org/1998/Math/MathML",
             DOMNamespace::kNone => "",
         };
-        let element = self.document_.CreateElementWithQualifiedName(
+        // html_construction_site.cc:1421-1422: "Let document be intended
+        // parent's node document" (OwnerDocumentForCurrentNode): inside a
+        // template that is its content's template document.
+        let document = self.OwnerDocumentForCurrentNode();
+        let element = self.document_.CreateElementWithQualifiedNameInDocument(
+            Some(document),
             node_namespace,
             foundation::QualifiedName::new(
                 foundation::AtomicString::default(),

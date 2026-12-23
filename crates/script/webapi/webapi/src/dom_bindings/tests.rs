@@ -263,7 +263,7 @@
             const missing = document.getElementById('missing'), blank = document.getElementById('blank');
             check(missing.complete === false && missing.naturalWidth === 0 && missing.naturalHeight === 0 && missing.currentSrc === 'x.png' && blank.complete === true, 'unloaded images');
             const template = document.getElementById('tpl');
-            check(template.content.nodeType === 11 && template.content.ownerDocument === document && template.textContent === '', 'template ownership');
+            check(template.content.nodeType === 11 && template.content.ownerDocument !== document && template.content.ownerDocument.defaultView === null && template.content.ownerDocument === template.content.firstChild.ownerDocument && template.textContent === '', 'template ownership');
             check(template.innerHTML === '<span data-quote="&quot;&amp;&lt;&gt;">nested &amp;&lt;&gt;</span><!-- c --><br>', 'template serialization');
             check(template.outerHTML === '<template id="tpl"><span data-quote="&quot;&amp;&lt;&gt;">nested &amp;&lt;&gt;</span><!-- c --><br></template>', 'outerHTML serializes the element and template contents');
             check(document.getElementById('vector').outerHTML === '<svg id="vector"></svg>', 'SVG outerHTML serialization');
