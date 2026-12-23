@@ -178,6 +178,31 @@ impl DecodeEngine {
     ) {
         self.bitmap_rasterizer = Some(rasterizer);
     }
+    // WebImage::DecodeSVG / FramesFromData (image_downloader_impl.cc:38-54).
+    // Return a detached bitmap through the already installed raster service.
+    pub(crate) fn DownloadedBitmap(
+        &self,
+        image: DecodedImageResource,
+        size: u32,
+    ) -> io::Result<image_resource::ImmutableImageBitmap> {
+        use image_resource::{DocumentImageBitmapFrame, PaintImage, PaintImageContent};
+        let service = self.bitmap_rasterizer.as_ref()
+            .ok_or_else(|| io::Error::other("missing image bitmap service"))?;
+        match image {
+            DecodedImageResource::Document { frame, .. } => service.Document(
+                &DocumentImageBitmapFrame { frame, width: size, height: size },
+            ),
+            DecodedImageResource::Bitmap { resource_id, image, .. } => service.Bitmap(&PaintImage {
+                id: resource_id,
+                width: image.width,
+                height: image.height,
+                orientation: image.orientation,
+                alpha_type: image.alpha_type,
+                content: PaintImageContent::Bitmap(Arc::new(image.rgba8)),
+                ..Default::default()
+            }),
+        }
+    }
     pub fn ImageBitmapProvider(
         &self,
         resource_id: ImageId,

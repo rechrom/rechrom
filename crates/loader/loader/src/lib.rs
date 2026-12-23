@@ -66,6 +66,7 @@ use crate::document_loader::{
 };
 use dom::DOM;
 use loader_fetch::ResourceFetcher;
+pub use loader_fetch::{ImageDownloadId, ImageDownloadResult};
 use std::{
     cell::{Cell, RefCell},
     io,
@@ -243,6 +244,12 @@ pub struct LoaderResourceReport {
 }
 
 pub enum LoaderMutation {
+    /// WebContents::DownloadImage -> ImageDownloaderImpl::DownloadImage
+    /// (modules/image_downloader/image_downloader_impl.cc:181-230).
+    DownloadImage { request: URLRequest, preferred_size: u32 },
+    /// TabIcon::SetData (tab_icon.cc:157-181) supplies a decoded image
+    /// to the UI. Register it in the receiving document's resource namespace.
+    RegisterEmbeddedImage,
     /// FrameLoader::StartNavigation → DocumentLoader::StartLoading.
     Open {
         request: URLRequest,
@@ -348,6 +355,9 @@ impl LoaderReadiness {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LoaderEffect {
+    /// Opaque client identity. Only Query exposes the completed bitmap.
+    ImageDownloadStarted(ImageDownloadId),
+    EmbeddedImageRegistered(u64),
     LoadingStarted,
     URLCommitted(String),
     /// The host must commit the document, then reply with
@@ -395,6 +405,7 @@ impl LoaderDocumentLifecycleState {
     }
 }
 pub struct LoaderEngine {
+    image_downloads: loader_fetch::ImageDownloads,
     resources: Rc<ResourceFetcher>,
     loader: DocumentLoader,
     current_url: String,
@@ -452,6 +463,9 @@ impl<'a> LoaderQuery<'a> {
     pub fn CurrentURL(&self) -> &'a str {
         self.0.CurrentURL()
     }
+    pub fn ImageDownloadResult(&self, id: &ImageDownloadId) -> ImageDownloadResult {
+        self.0.image_downloads.Result(id)
+    }
     pub fn Resources(&self) -> Rc<ResourceFetcher> {
         self.0.Resources()
     }
@@ -497,6 +511,7 @@ impl LoaderEngine {
         script_executor: Option<ScriptExecutor>,
     ) -> Self {
         Self {
+            image_downloads: Default::default(),
             loader: DocumentLoader::WithResourceEngine(resources.clone()),
             resources,
             current_url: String::new(),
@@ -615,6 +630,17 @@ impl LoaderEngine {
 
     fn ApplyOne(&mut self, mutation: LoaderMutation) -> io::Result<LoaderEffect> {
         match mutation {
+            LoaderMutation::RegisterEmbeddedImage => {
+                let id = loader_fetch::RegisterEmbeddedImage(&self.resources)?;
+                Ok(LoaderEffect::EmbeddedImageRegistered(id))
+            }
+            LoaderMutation::DownloadImage { request, preferred_size } => {
+                if !self.document_started || self.stopped || self.failure.is_some() {
+                    return Err(io::Error::other("image download requires a live document"));
+                }
+                let id = self.image_downloads.Start(&self.resources, request, preferred_size)?;
+                Ok(LoaderEffect::ImageDownloadStarted(id))
+            }
             LoaderMutation::Open { request, budget } => {
                 if request.url.is_empty() {
                     return Err(io::Error::new(
@@ -709,12 +735,14 @@ impl LoaderEngine {
                 }
             }
             LoaderMutation::Stop => {
+                self.image_downloads = Default::default();
                 self.loader.StopLoading();
                 self.lifecycle.loading.set(false);
                 self.stopped = true;
                 Ok(LoaderEffect::Stopped)
             }
             LoaderMutation::Fail { kind, message } => {
+                self.image_downloads = Default::default();
                 if self.loader.Status() != DocumentLoaderStatus::kIdle {
                     self.loader.StopLoading();
                 }
@@ -1168,6 +1196,9 @@ impl LoaderEngine {
     /// Open owns the per-event-loop-turn admission budget used by script and
     /// resource completion scheduling.
     pub(crate) fn BeginTaskTurn(&mut self, milliseconds: f64) {
+        // The associated URL loader and the decode worker both wake this
+        // task runner, including after load. Never deliver from a read query.
+        self.image_downloads.Advance(&self.resources);
         self.resource_completion_budget = (!(milliseconds > 0.0)).then_some(1);
         if let Some(pipeline) = self.pipeline.as_mut() {
             pipeline.BeginTaskTurn(!(milliseconds > 0.0));

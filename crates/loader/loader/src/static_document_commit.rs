@@ -76,6 +76,8 @@ impl LoaderEngine {
     /// separately delivers XHR abort/microtask dispatch, which may remove the
     /// frame; BeginStaticDocumentCommit is never called after such removal.
     pub(crate) fn DetachDocumentLoader(&mut self) {
+        // ImageDownloaderImpl::ContextDestroyed cancels this document's clients.
+        self.image_downloads = Default::default();
         if let Some(pipeline) = &self.pipeline {
             pipeline.StopModuleLoading();
         }

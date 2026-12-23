@@ -112,21 +112,26 @@ impl DocumentResourceFetcher {
     ) {
         *self.html_images.finished.borrow_mut() = Some(completion);
     }
+    pub(super) fn ImageRequestOrigin(d: &Document) -> loader::network::FetchOrigin {
+        match d.SecurityContext().Origin().Tuple() {
+            Some(origin) => loader::network::FetchOrigin::Tuple {
+                scheme: origin.scheme.clone(),
+                host: origin.host.clone(),
+                port: origin.port,
+            },
+            None => loader::network::FetchOrigin::Opaque(
+                d.SecurityContext()
+                    .Origin()
+                    .OpaqueNonce()
+                    .expect("opaque origin nonce"),
+            ),
+        }
+    }
     fn ImageRequestKey(&self, request: &URLRequest) -> ImageRequestKey {
         let mut key = ImageRequestKey::FromRequest(request);
         if key.cors.is_none() {
             let owner = self.document.borrow();
-            let origin = owner.GetDocument().SecurityContext().Origin();
-            let origin = match origin.Tuple() {
-                Some(t) => loader::network::FetchOrigin::Tuple {
-                    scheme: t.scheme.clone(),
-                    host: t.host.clone(),
-                    port: t.port,
-                },
-                None => loader::network::FetchOrigin::Opaque(
-                    origin.OpaqueNonce().expect("opaque origin nonce"),
-                ),
-            };
+            let origin = Self::ImageRequestOrigin(owner.GetDocument());
             key.cors = Some((
                 loader::network::FetchMode::NoCors,
                 loader::network::FetchCredentialsMode::Include,
@@ -398,19 +403,7 @@ impl DocumentResourceFetcher {
                 } else {
                     weborigin::content_security_policy::CSPRequestContext::Image
                 },
-                match d.SecurityContext().Origin().Tuple() {
-                    Some(origin) => loader::network::FetchOrigin::Tuple {
-                        scheme: origin.scheme.clone(),
-                        host: origin.host.clone(),
-                        port: origin.port,
-                    },
-                    None => loader::network::FetchOrigin::Opaque(
-                        d.SecurityContext()
-                            .Origin()
-                            .OpaqueNonce()
-                            .expect("opaque origin nonce"),
-                    ),
-                },
+                Self::ImageRequestOrigin(d),
             )
         };
         if let ImageLoaderTaskKind::Decode(id) = task.kind {

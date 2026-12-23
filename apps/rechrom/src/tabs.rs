@@ -28,6 +28,7 @@ pub struct Tab<P> {
     pub location: String,
     pub omnibox: crate::chrome::omnibox::OmniboxState,
     pub title: String,
+    pub favicon: Option<image_resource::ImmutableImageBitmap>,
     pub loading: bool,
     pub history: Vec<Arc<HistoryItemSnapshot>>,
     /// Browser-owned about: pages load data: backing documents. Their public
@@ -105,6 +106,9 @@ impl<P> Tab<P> {
             return None;
         }
         let pending = self.pending_navigation.take().unwrap();
+        // ContentFaviconDriver::DidFinishNavigation. A pending or cancelled
+        // navigation still owns the previous committed entry's icon.
+        self.favicon = None;
         pending.page.and_then(|page| self.page.replace(page))
     }
 
@@ -328,6 +332,7 @@ impl<P> Tab<P> {
             location: "about:home".into(),
             omnibox: Default::default(),
             title: "New tab".into(),
+            favicon: None,
             loading: false,
             history: Vec::new(),
             history_display_urls: BTreeMap::new(),

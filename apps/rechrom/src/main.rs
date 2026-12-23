@@ -21,6 +21,7 @@ mod devtools_host;
 mod devtools_window;
 mod display;
 mod engine;
+mod favicon;
 mod file_chooser;
 mod headless;
 mod high_resolution_timer;

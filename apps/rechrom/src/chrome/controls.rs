@@ -181,6 +181,10 @@ mod tests {
     fn toolbar(scale: f64) -> Page {
         let mut tabs = crate::tabs::Tabs::<()>::new();
         tabs.add();
+        fixture(scale, &crate::chrome::document(&tabs))
+    }
+
+    fn fixture(scale: f64, html: &str) -> Page {
         let mut host = browser::CreatePageHostEnvironment(900, 86);
         host.environment.device_pixel_ratio = scale;
         host.environment.layout_zoom_factor = scale;
@@ -211,12 +215,7 @@ mod tests {
             height_dip: cursor.height_dip as f32,
         })
         .unwrap();
-        page.Open(
-            &crate::engine::data_url(&crate::chrome::document(&tabs)),
-            16384,
-            4096,
-        )
-        .unwrap();
+        page.Open(&crate::engine::data_url(html), 16384, 4096).unwrap();
         // BrowserView can activate a new-tab toolbar before the first
         // navigation commits. The new frame must dispatch focus on attach.
         page.Apply(browser::page::PageHostInput::Active(true))
@@ -277,7 +276,52 @@ mod tests {
     }
 
     #[test]
-    fn updated_title_centers_cap_height_in_the_full_tab() {
+    fn site_favicon_paints_the_entire_slot_after_downsampling() {
+        std::thread::Builder::new()
+            .stack_size(16 * 1024 * 1024)
+            .spawn(|| {
+                // A solid blue 32x32 PNG. The 1x tab must have no white stripes.
+                let mut site = fixture(1., concat!(
+                    "<!doctype html><head><link rel='shortcut icon' href='data:image/png;base64,",
+                    "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAL0lEQVR4nO3OMQEAMAyAMDb/nlsZ",
+                    "fYIB8mqmw/7lHAAAAAAAAAAAAAAAAAAAoGoBLuUCPh2ERB4AAAAASUVORK5CYII='></head>",
+                ));
+                let mut handler = crate::favicon::FaviconHandler::default();
+                let viewport = crate::engine::Viewport { width: 900, height: 86, scale: 1. };
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+                let bitmap = loop {
+                    if let Some(result) = handler.update(&site, viewport) {
+                        break result.expect("main document icon");
+                    }
+                    assert!(std::time::Instant::now() < deadline, "icon download timed out");
+                    site.RunTask().unwrap();
+                };
+                assert_eq!((bitmap.width, bitmap.height), (16, 16));
+                let mut page = toolbar(1.);
+                let source = crate::chrome::TabIcon::source(0);
+                page.SetEmbeddedImage(&source, &bitmap).unwrap();
+                let target = find_id(&page, "favicon-1").unwrap();
+                page.ApplyDOMMutation(dom::dom_mutation::DOMMutation {
+                    mutation_type: dom::dom_mutation::DOMMutationType::kSetInnerHTML,
+                    target_node_id: target,
+                    value: crate::chrome::TabIcon::Site(bitmap).html(0),
+                    ..Default::default()
+                }).unwrap();
+                let pixels = paint_toolbar(&mut page, 1);
+                for y in 15..31 {
+                    for x in 140..156 {
+                        let [r, g, b, _] = pixels[y * 900 + x].to_ne_bytes();
+                        assert!(r < 8 && g < 8 && b > 247, "pixel ({x}, {y}) = {r} {g} {b}");
+                    }
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn updated_title_centers_cap_height_with_the_icon_and_close_button() {
         std::thread::Builder::new()
             .stack_size(16 * 1024 * 1024)
             .spawn(|| {
@@ -303,8 +347,8 @@ mod tests {
                     let top = ink.next().expect("title must paint");
                     let bottom = ink.next_back().unwrap() + 1;
                     let center = (top + bottom) as f64 / (2 * scale) as f64;
-                    // The 35 DIP tab starts at y=6. Allow for glyph snapping.
-                    assert!((center - 23.5).abs() <= 0.75, "{top}..{bottom} at {scale}x");
+                    // The 34 DIP content band starts at y=6. Allow half a physical pixel.
+                    assert!((center - 23.).abs() <= 0.5 / scale as f64, "{top}..{bottom} at {scale}x");
                 }
             })
             .unwrap()
