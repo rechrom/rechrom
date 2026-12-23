@@ -1272,6 +1272,9 @@ impl Context {
             JS_SetMaxStackSize(rt, bytes);
             JS_EnableExceptionMetadata(rt, true);
             JS_SetExceptionMetadataStackReadPolicy(rt, true);
+            // Pages read `error.stack` as V8 formats it: String(error), then
+            // the frames; Error.captureStackTrace exists.
+            JS_SetV8ErrorStack(rt, true);
             let class = JSClassDef {
                 class_name: c"BrowserCapture".as_ptr(),
                 finalizer: Some(holder_finalizer),

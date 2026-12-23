@@ -49,6 +49,10 @@ pub struct JSRuntime {
     pub(crate) current_exception: JSValue,
     pub(crate) current_exception_is_uncatchable: i8,
     pub(crate) in_out_of_memory: i8,
+    // Embedder-only V8 error stacks (JS_SetV8ErrorStack): the
+    // ErrorUtils::FormatStackTrace header and Error.captureStackTrace. Zero
+    // retains official QuickJS semantics.
+    pub(crate) v8_error_stack: i8,
     pub(crate) current_stack_frame: *mut JSStackFrame,
     pub(crate) interrupt_handler: Option<JSInterruptHandler>,
     pub(crate) interrupt_opaque: *mut c_void,

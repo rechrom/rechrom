@@ -114,19 +114,27 @@ pub(crate) unsafe fn build_backtrace(
     filename: *const c_char,
     line_num: i32,
     col_num: i32,
-    mut backtrace_flags: i32,
+    backtrace_flags: i32,
 ) {
     js_host_error_creation(ctx, error_obj, filename, line_num, col_num);
-    use crate::cutils::{dbuf_error, dbuf_free, dbuf_printf_args, dbuf_putc};
+    use crate::cutils::{dbuf_printf_args, dbuf_putc};
     use crate::quickjs_atom::{
-        JS_ATOM_columnNumber, JS_ATOM_fileName, JS_ATOM_lineNumber, JS_ATOM_name, JS_ATOM_stack,
+        JS_ATOM_columnNumber, JS_ATOM_fileName, JS_ATOM_lineNumber, JS_ATOM_stack,
     };
     if JS_IsObject(error_obj) == 0 {
         return;
     }
+    let v8_stack = (*(*ctx).rt).v8_error_stack != 0;
     let mut dbuf: crate::cutils_header::DynBuf = core::mem::zeroed();
     js_dbuf_init(ctx, &mut dbuf);
     let flags = JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE;
+    if v8_stack {
+        // V8 ErrorUtils::FormatStackTrace: the header line, then one
+        // "\n    at ..." per frame. The separator written here is removed
+        // with the final frame's line end below when there is no frame.
+        append_v8_stack_header(ctx, &mut dbuf, error_obj);
+        dbuf_putc(&mut dbuf, b'\n');
+    }
     if !filename.is_null() {
         backtrace_printf_s(&mut dbuf, b"    at ", filename);
         if line_num != -1 {
@@ -160,6 +168,21 @@ pub(crate) unsafe fn build_backtrace(
             return;
         }
     }
+    append_backtrace_frames(ctx, &mut dbuf, backtrace_flags, ptr::null_mut());
+    let str = finish_backtrace_string(ctx, &mut dbuf, v8_stack);
+    JS_DefinePropertyValue(ctx, error_obj, JS_ATOM_stack, str, flags);
+}
+/// One "    at name (file:line:col)\n" line per stack frame, innermost
+/// first. `skip_until`, when not null, drops every frame up to and including
+/// the first one running that function (V8 FrameSkipMode SKIP_UNTIL_SEEN).
+unsafe fn append_backtrace_frames(
+    ctx: *mut JSContext,
+    dbuf: *mut crate::cutils_header::DynBuf,
+    mut backtrace_flags: i32,
+    mut skip_until: *mut JSObject,
+) {
+    use crate::cutils::{dbuf_printf_args, dbuf_putc};
+    use crate::quickjs_atom::JS_ATOM_name;
     let mut sf = (*(*ctx).rt).current_stack_frame;
     while !sf.is_null() {
         if (*sf).js_mode & JS_MODE_BACKTRACE_BARRIER != 0 {
@@ -170,13 +193,22 @@ pub(crate) unsafe fn build_backtrace(
             sf = (*sf).prev_frame;
             continue;
         }
+        if !skip_until.is_null() {
+            if JS_VALUE_GET_TAG((*sf).cur_func) == JS_TAG_OBJECT
+                && JS_VALUE_GET_PTR((*sf).cur_func).cast::<JSObject>() == skip_until
+            {
+                skip_until = ptr::null_mut();
+            }
+            sf = (*sf).prev_frame;
+            continue;
+        }
         let func_name_str = get_prop_string(ctx, (*sf).cur_func, JS_ATOM_name);
         let str1 = if func_name_str.is_null() || *func_name_str == 0 {
             c"<anonymous>".as_ptr()
         } else {
             func_name_str
         };
-        backtrace_printf_s(&mut dbuf, b"    at ", str1);
+        backtrace_printf_s(dbuf, b"    at ", str1);
         JS_FreeCString(ctx, func_name_str);
         let p = JS_VALUE_GET_PTR((*sf).cur_func).cast::<JSObject>();
         if js_class_has_bytecode((*p).class_id as u32) != 0 {
@@ -191,7 +223,7 @@ pub(crate) unsafe fn build_backtrace(
                 );
                 let atom_str = JS_AtomToCStringLen(ctx, ptr::null_mut(), (*b).debug.filename);
                 backtrace_printf_s(
-                    &mut dbuf,
+                    dbuf,
                     b" (",
                     if atom_str.is_null() {
                         c"<null>".as_ptr()
@@ -201,28 +233,138 @@ pub(crate) unsafe fn build_backtrace(
                 );
                 JS_FreeCString(ctx, atom_str);
                 if line_num1 != 0 {
-                    dbuf_printf_args(&mut dbuf, format_args!(":{}:{}", line_num1, col_num1));
+                    dbuf_printf_args(dbuf, format_args!(":{}:{}", line_num1, col_num1));
                 }
-                dbuf_putc(&mut dbuf, b')');
+                dbuf_putc(dbuf, b')');
             }
         } else {
-            backtrace_puts(&mut dbuf, c" (native)".as_ptr());
+            backtrace_puts(dbuf, c" (native)".as_ptr());
         }
-        dbuf_putc(&mut dbuf, b'\n');
+        dbuf_putc(dbuf, b'\n');
         sf = (*sf).prev_frame;
     }
-    dbuf_putc(&mut dbuf, 0);
-    let str = if dbuf_error(&dbuf) != 0 {
+}
+/// The stack string built in `dbuf`, which is freed. V8 stacks end with the
+/// last frame, without the line end QuickJS leaves after every frame.
+unsafe fn finish_backtrace_string(
+    ctx: *mut JSContext,
+    dbuf: *mut crate::cutils_header::DynBuf,
+    v8_stack: bool,
+) -> JSValue {
+    use crate::cutils::{dbuf_error, dbuf_free, dbuf_putc};
+    if v8_stack && (*dbuf).size > 0 && *(*dbuf).buf.add((*dbuf).size - 1) == b'\n' {
+        (*dbuf).size -= 1;
+    }
+    dbuf_putc(dbuf, 0);
+    let str = if dbuf_error(dbuf) != 0 {
         JS_NULL
     } else {
         JS_NewStringLen(
             ctx,
-            dbuf.buf.cast(),
-            core::ffi::CStr::from_ptr(dbuf.buf.cast()).to_bytes().len(),
+            (*dbuf).buf.cast(),
+            core::ffi::CStr::from_ptr((*dbuf).buf.cast()).to_bytes().len(),
         )
     };
-    dbuf_free(&mut dbuf);
-    JS_DefinePropertyValue(ctx, error_obj, JS_ATOM_stack, str, flags);
+    dbuf_free(dbuf);
+    str
+}
+/// V8 ErrorUtils::FormatStackTrace (v8/src/execution/messages.cc) starts the
+/// formatted stack with ErrorUtils::ToString(error), the
+/// Error.prototype.toString rule over the error's `name` and `message`. When
+/// that throws, V8 formats the thrown value instead as "<error: ...>", or
+/// writes "<error>" when that throws too. Any exception pending around the
+/// capture (the error being unwound) is kept.
+unsafe fn append_v8_stack_header(
+    ctx: *mut JSContext,
+    dbuf: *mut crate::cutils_header::DynBuf,
+    error_obj: JSValueConst,
+) {
+    use crate::cutils::{dbuf_put, dbuf_putc, dbuf_putstr};
+    let rt = (*ctx).rt;
+    let saved = (*rt).current_exception;
+    let saved_uncatchable = (*rt).current_exception_is_uncatchable;
+    (*rt).current_exception = JS_UNINITIALIZED;
+    let mut header = js_error_toString(ctx, error_obj, 0, ptr::null_mut());
+    let mut wrapped = false;
+    if JS_IsException(header) != 0 {
+        let thrown = (*rt).current_exception;
+        (*rt).current_exception = JS_UNINITIALIZED;
+        header = if JS_IsObject(thrown) != 0 {
+            js_error_toString(ctx, thrown, 0, ptr::null_mut())
+        } else {
+            JS_EXCEPTION
+        };
+        JS_FreeValue(ctx, thrown);
+        wrapped = true;
+    }
+    if JS_IsException(header) != 0 {
+        dbuf_putstr(dbuf, c"<error>".as_ptr());
+    } else {
+        let mut len = 0usize;
+        let text = JS_ToCStringLen2(ctx, &mut len, header, 0);
+        JS_FreeValue(ctx, header);
+        if wrapped {
+            dbuf_putstr(dbuf, c"<error: ".as_ptr());
+        }
+        if !text.is_null() {
+            dbuf_put(dbuf, text.cast(), len);
+            JS_FreeCString(ctx, text);
+        }
+        if wrapped {
+            dbuf_putc(dbuf, b'>');
+        }
+    }
+    JS_FreeValue(ctx, (*rt).current_exception);
+    (*rt).current_exception = saved;
+    (*rt).current_exception_is_uncatchable = saved_uncatchable;
+}
+/// V8 extension Error.captureStackTrace(targetObject[, constructorOpt])
+/// (v8/src/builtins/builtins-error.cc ErrorCaptureStackTrace): defines
+/// `stack` on the target, formatted as for an error created here; frames
+/// above and including `constructorOpt`, when it is a function, are omitted.
+pub(crate) unsafe fn js_error_captureStackTrace(
+    ctx: *mut JSContext,
+    _this_val: JSValueConst,
+    argc: i32,
+    argv: *mut JSValueConst,
+) -> JSValue {
+    let object = if argc > 0 { *argv } else { JS_UNDEFINED };
+    if JS_IsObject(object) == 0 {
+        // MessageTemplate::kInvalidArgument.
+        return JS_ThrowTypeError(ctx, c"invalid_argument".as_ptr());
+    }
+    let caller = if argc > 1 { *argv.add(1) } else { JS_UNDEFINED };
+    let skip_until = if JS_IsFunction(ctx, caller) != 0 {
+        JS_VALUE_GET_PTR(caller).cast::<JSObject>()
+    } else {
+        ptr::null_mut()
+    };
+    let mut dbuf: crate::cutils_header::DynBuf = core::mem::zeroed();
+    js_dbuf_init(ctx, &mut dbuf);
+    append_v8_stack_header(ctx, &mut dbuf, object);
+    crate::cutils::dbuf_putc(&mut dbuf, b'\n');
+    // The first frame is this builtin's own.
+    append_backtrace_frames(
+        ctx,
+        &mut dbuf,
+        JS_BACKTRACE_FLAG_SKIP_FIRST_LEVEL,
+        skip_until,
+    );
+    let stack = finish_backtrace_string(ctx, &mut dbuf, true);
+    if JS_IsException(stack) != 0 {
+        return JS_EXCEPTION;
+    }
+    if JS_DefinePropertyValue(
+        ctx,
+        object,
+        crate::quickjs_atom::JS_ATOM_stack,
+        stack,
+        JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE | JS_PROP_THROW,
+    ) < 0
+    {
+        return JS_EXCEPTION;
+    }
+    JS_UNDEFINED
 }
 pub(crate) unsafe fn is_backtrace_needed(_ctx: *mut JSContext, obj: JSValueConst) -> JS_BOOL {
     if JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT {

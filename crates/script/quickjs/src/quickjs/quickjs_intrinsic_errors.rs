@@ -216,6 +216,14 @@ pub(crate) static mut js_error_proto_funcs: [JSCFunctionListEntry; 3] = [
 ];
 pub(crate) static mut js_error_funcs: [JSCFunctionListEntry; 1] =
     [JS_CFUNC_DEF(c"isError".as_ptr(), 1, Some(js_error_isError))];
+// V8 extension installed only for runtimes with V8 error stacks
+// (JS_SetV8ErrorStack); v8/src/init/bootstrapper.cc installs
+// Error.captureStackTrace with length 2.
+pub(crate) static mut js_error_v8_funcs: [JSCFunctionListEntry; 1] = [JS_CFUNC_DEF(
+    c"captureStackTrace".as_ptr(),
+    2,
+    Some(js_error_captureStackTrace),
+)];
 pub(crate) static mut js_native_error_proto_funcs: [JSCFunctionListEntry; 16] = [
     JS_PROP_ATOM_DEF(
         c"name".as_ptr(),
