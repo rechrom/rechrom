@@ -37,6 +37,10 @@ impl local_frame::LocalFrame {
         let Some(page) = self.Page() else {
             return;
         };
+        let mut trace = browser_tracing::span("input", "Page.SetProgrammaticScrollOffset");
+        trace.set("node", node as f64);
+        trace.set("requested_y", offset.y);
+        trace.set("smooth", (behavior == ViewportScrollBehavior::Smooth) as u8 as f64);
         page.interaction_engine.Scrolling().SetProgrammaticScrollOffset(
             self.state.Identity(),
             node,

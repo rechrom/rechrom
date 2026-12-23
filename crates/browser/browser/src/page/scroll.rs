@@ -75,6 +75,10 @@ impl Page {
         requests: Vec<FindScrollTargetRequest>,
     ) -> io::Result<()> {
         for FindScrollTargetRequest { request, position } in requests {
+            let mut trace = browser_tracing::span("input", "Page.FindScrollTargetOnMainThread");
+            trace.set("request", request as f64);
+            trace.set("x", f64::from(position.x()));
+            trace.set("y", f64::from(position.y()));
             if browser_tracing::profile_input() {
                 eprintln!("page-find-scroll-target request={request} position={position:?}");
             }
@@ -90,6 +94,8 @@ impl Page {
                 x: f64::from(position.x()) / widget_scale,
                 y: f64::from(position.y()) / widget_scale,
             })?;
+            trace.set("widget_scale", widget_scale);
+            trace.set("element", scroll_element_id.map_or(0, |id| id.GetInternalValue()) as f64);
             let reply = InputToImpl::ContinueWheelScroll {
                 request,
                 scroll_element_id,

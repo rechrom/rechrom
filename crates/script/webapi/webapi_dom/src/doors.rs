@@ -45,9 +45,15 @@ pub type ReadRangeGeometry = Box<dyn FnMut(&[RangeQuadSource]) -> Vec<PaintRect>
 /// computed value.
 pub type ReadUsedMetric = Box<dyn FnMut(dom::Element, &str) -> Option<f64>>;
 
-/// Element::setScrollLeft / setScrollTop: the Page routes the new offset
-/// through the element's scrollable area.
-pub type WriteElementScroll = Box<dyn FnMut(dom::Element, LayoutOffset)>;
+/// Element::ScrollLayoutBoxTo/By and the scrollLeft/scrollTop setters.
+/// The target is already absolute, but the scroll source and behavior
+/// must survive the handoff to ScrollableArea.
+pub struct ElementScroll {
+    pub offset: LayoutOffset,
+    pub behavior: &'static str,
+    pub relative: bool,
+}
+pub type WriteElementScroll = Box<dyn FnMut(dom::Element, ElementScroll)>;
 
 /// One Element.scrollIntoView / scrollIntoViewIfNeeded request after the
 /// IDL conversion (element.cc:2263-2294, 2363-2385). `Options` carries the

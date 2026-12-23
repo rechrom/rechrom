@@ -1151,6 +1151,12 @@ impl NativeScrollSource<'_> {
         let box_ = self.BoxForScrolling()?;
         Some(unsafe { box_.GetScrollableArea().as_ref()? }.GetScrollElementId())
     }
+    /// ScrollAnimatorCompositorCoordinator::CompositorOffsetFromBlinkOffset.
+    /// The scroll tree stores positions relative to the area's scroll origin.
+    pub fn ScrollOffsetToPosition(&mut self, offset: gfx::Vector2dF) -> Option<gfx::PointF> {
+        let area = unsafe { self.BoxForScrolling()?.GetScrollableArea().as_ref()? };
+        Some(area.ScrollOffsetToPosition(&offset))
+    }
     pub fn ScrollFinishedSnapTargets(
         &mut self,
         expected: foundation::CompositorElementId,

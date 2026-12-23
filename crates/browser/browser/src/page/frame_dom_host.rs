@@ -321,19 +321,38 @@ pub(super) fn FrameWindowDOMHost(
                 );
             })
         }),
-        // Element::setScrollLeft / setScrollTop -> ScrollableArea::
-        // SetScrollOffset(kProgrammatic, instant): the area's
-        // ProgrammaticScrollAnimator::ScrollToOffsetWithoutAnimation, which
-        // cancels that area's running animation.
-        write_scroll: Some(Box::new(move |element: dom::Element, offset| {
+        // Element::setScrollLeft/Top, ScrollLayoutBoxBy and ScrollLayoutBoxTo
+        // (element.cc:2779,2837,2985-3091). Resolve auto against this scroller.
+        write_scroll: Some(Box::new(move |element: dom::Element, request| {
+            use compositor_values::scroll_source_type::ScrollSourceType;
+            use layout_style::style::scroll_enums::mojom::blink::ScrollBehavior;
             let Some(doc) = scroll.upgrade() else {
                 return;
             };
+            let mut behavior = ScrollBehaviorFor(request.behavior);
+            if behavior == ScrollBehavior::kAuto {
+                let owner = doc.document.borrow();
+                let tree = owner.GetDocument();
+                if let Some(style) = tree.FindNodeById(element.Id())
+                    .and_then(|node| tree.ResolvedStyleFor(node))
+                    .and_then(|resolved| resolved.ComputedStyle())
+                {
+                    behavior = style.GetScrollBehavior();
+                }
+            }
             doc.SetProgrammaticScrollOffset(
                 element.Id(),
-                offset,
-                ViewportScrollBehavior::Instant,
-                compositor_values::scroll_source_type::ScrollSourceType::kAbsoluteScroll,
+                request.offset,
+                if behavior == ScrollBehavior::kSmooth {
+                    ViewportScrollBehavior::Smooth
+                } else {
+                    ViewportScrollBehavior::Instant
+                },
+                if request.relative {
+                    ScrollSourceType::kRelativeScroll
+                } else {
+                    ScrollSourceType::kAbsoluteScroll
+                },
             );
         })),
         // Document::UpdateStyleAndLayoutTreeForElement (document.cc:2933-2954):

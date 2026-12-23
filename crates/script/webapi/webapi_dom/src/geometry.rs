@@ -459,7 +459,11 @@ pub fn ElementScrollOffset(
             offset.y = value * zoom
         }
         if let (Some(write), Some(element)) = (write_scroll, element) {
-            write(element, offset)
+            write(element, crate::doors::ElementScroll {
+                offset,
+                behavior: "auto",
+                relative: false,
+            })
         }
     }
     // AdjustForAbsoluteZoom::AdjustScroll (adjust_for_absolute_zoom.h):
@@ -614,10 +618,13 @@ pub fn ScrollElementBox(
     let mut offset = current;
     offset.x = axis(request.left, current.x, horizontal);
     offset.y = axis(request.top, current.y, vertical);
-    if offset == current {
-        return;
-    }
+    // The scrollable area also handles no-ops: they cancel an outstanding
+    // programmatic animation on this element.
     if let (Some(write), Some(element)) = (write_scroll, element) {
-        write(element, offset)
+        write(element, crate::doors::ElementScroll {
+            offset,
+            behavior: request.behavior,
+            relative: request.relative,
+        })
     }
 }

@@ -6,6 +6,7 @@ use super::scrollable_area::{ScrollCallback, ScrollCompletionMode};
 use crate::cc::trees::scroll_source_type::ScrollSourceType;
 use foundation::{ CompositorElementId};
 use gfx::Vector2dF;
+pub use scroll_animation::compositor_mutation::ScrollAnimationCompletion;
 use scroll_animation::{
     animation_id_provider::AnimationIdProvider,
     scroll_offset_animation_curve::{ScrollCurveConfig, ScrollOffsetAnimationCurve, ScrollType},
@@ -16,6 +17,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ProgrammaticScrollAnimationToken {
+    pub animation: i32,
     pub model: i32,
     pub group: i32,
 }
@@ -60,6 +62,7 @@ pub trait ProgrammaticScrollAnimatorSink {
         element: CompositorElementId,
         token: ProgrammaticScrollAnimationToken,
     );
+    fn MainThreadTakeoverOffset(&self, request: ProgrammaticScrollRequest) -> Option<Vector2dF>;
     fn ApplyOffset(&self, offset: ProgrammaticScrollOffset);
 }
 struct Animation {
@@ -139,6 +142,7 @@ impl ProgrammaticScrollAnimator {
             self.config.clone(),
         );
         let token = ProgrammaticScrollAnimationToken {
+            animation: AnimationIdProvider::NextAnimationId(),
             model: AnimationIdProvider::NextKeyframeModelId(),
             group: AnimationIdProvider::NextGroupId(),
         };
@@ -164,6 +168,13 @@ impl ProgrammaticScrollAnimator {
             self.ResetAnimationState();
             return;
         }
+        if self.RunState() == ProgrammaticScrollRunState::RunningOnCompositor {
+            let request = self.state.borrow().animation.as_ref().unwrap().request;
+            if let Some(current) = self.sink.MainThreadTakeoverOffset(request) {
+                self.TakeOverCompositorAnimation(current);
+            }
+            return;
+        }
         let request = {
             let state = self.state.borrow();
             if state.run != ProgrammaticScrollRunState::WaitingToSendToCompositor {
@@ -182,20 +193,25 @@ impl ProgrammaticScrollAnimator {
             let mut state = self.state.borrow_mut();
             state.run = ProgrammaticScrollRunState::RunningOnMainThread;
             let animation = state.animation.as_mut().expect("main-thread source curve");
-            let current = animation.request.current_offset;
+            let request = animation.request;
+            let current = request.current_offset;
             animation.curve.SetInitialValue(
                 PointF::new(current.x(), current.y()),
                 TimeDelta::default(),
                 0.0,
             );
+            drop(state);
+            if !self.sink.ScheduleAnimation() {
+                self.Apply(request, request.target_offset);
+                self.ResetAnimationState();
+            }
         }
     }
     pub fn TickAnimation(&self, now: TimeTicks) -> bool {
-        self.UpdateCompositorAnimations();
         let sample = {
             let mut state = self.state.borrow_mut();
             if state.run != ProgrammaticScrollRunState::RunningOnMainThread {
-                return state.run == ProgrammaticScrollRunState::RunningOnCompositor;
+                return false;
             }
             let animation = state.animation.as_mut().expect("running source curve");
             let start = *animation.start.get_or_insert(now);
@@ -225,8 +241,11 @@ impl ProgrammaticScrollAnimator {
         !sample.2
     }
     pub fn NotifyCompositorAnimationFinished(&self, token: ProgrammaticScrollAnimationToken) {
-        let completion = {
+        let (element, completion) = {
             let mut state = self.state.borrow_mut();
+            if state.run != ProgrammaticScrollRunState::RunningOnCompositor {
+                return;
+            }
             let Some(animation) = state
                 .animation
                 .as_mut()
@@ -234,10 +253,11 @@ impl ProgrammaticScrollAnimator {
             else {
                 return;
             };
-            let completion = animation.completion.take();
+            let result = (animation.request.element, animation.completion.take());
             state.run = ProgrammaticScrollRunState::PostAnimationCleanup;
-            completion
+            result
         };
+        self.sink.RemoveCompositorAnimation(element, token);
         if let Some(completion) = completion {
             completion(ScrollCompletionMode::kFinished);
         }
@@ -351,6 +371,31 @@ impl ProgrammaticScrollAnimatorRegistry {
             owner.CancelAnimation();
         }
     }
+    pub fn UpdateCompositorAnimations(&self) {
+        let owners = self.owners.borrow().values().cloned().collect::<Vec<_>>();
+        for owner in owners {
+            owner.UpdateCompositorAnimations();
+        }
+    }
+    pub fn NotifyCompositorAnimation(&self, completion: ScrollAnimationCompletion) -> bool {
+        let (animation, group) = match completion {
+            ScrollAnimationCompletion::Finished { animation, group }
+            | ScrollAnimationCompletion::Aborted { animation, group } => (animation, group),
+        };
+        // A removed model can finish after replacement. Only its own
+        // compositor animation and group may consume the notification.
+        let matched = self.owners.borrow().values().find_map(|owner| {
+            let token = owner.state.borrow().animation.as_ref()?.token;
+            (token.animation == animation && token.group == group)
+                .then(|| (owner.clone(), token))
+        });
+        let Some((owner, token)) = matched else { return false };
+        match completion {
+            ScrollAnimationCompletion::Finished { .. } => owner.NotifyCompositorAnimationFinished(token),
+            ScrollAnimationCompletion::Aborted { .. } => owner.NotifyCompositorAnimationAborted(token),
+        }
+        true
+    }
     pub fn TickAnimations(&self, now: TimeTicks) -> bool {
         let owners = self.owners.borrow().values().cloned().collect::<Vec<_>>();
         let mut active = false;
@@ -367,24 +412,105 @@ mod tests {
     #[derive(Default)]
     struct Sink {
         offsets: RefCell<Vec<f32>>,
+        composited: std::cell::Cell<bool>,
+        models: RefCell<Vec<ProgrammaticScrollAnimationToken>>,
+        removals: RefCell<Vec<ProgrammaticScrollAnimationToken>>,
     }
     impl ProgrammaticScrollAnimatorSink for Sink {
         fn ScheduleAnimation(&self) -> bool {
             true
         }
-        fn AddCompositorAnimation(&self, _: ProgrammaticCompositorAnimation) -> bool {
-            false
+        fn AddCompositorAnimation(&self, model: ProgrammaticCompositorAnimation) -> bool {
+            if !self.composited.get() {
+                return false;
+            }
+            self.models.borrow_mut().push(model.token);
+            true
         }
         fn RemoveCompositorAnimation(
             &self,
             _: CompositorElementId,
-            _: ProgrammaticScrollAnimationToken,
+            token: ProgrammaticScrollAnimationToken,
         ) {
+            self.removals.borrow_mut().push(token);
+        }
+        fn MainThreadTakeoverOffset(&self, _: ProgrammaticScrollRequest) -> Option<Vector2dF> {
+            (!self.composited.get()).then(|| Vector2dF::new(0., 170.))
         }
         fn ApplyOffset(&self, value: ProgrammaticScrollOffset) {
             self.offsets.borrow_mut().push(value.offset.y());
         }
     }
+    #[test]
+    fn only_the_current_compositor_model_can_finish_the_scroll() {
+        let sink = Rc::new(Sink::default());
+        sink.composited.set(true);
+        let registry = ProgrammaticScrollAnimatorRegistry::new(sink.clone());
+        let element = CompositorElementId::new(17);
+        let animator = registry.GetOrCreate(element);
+        let completions = Rc::new(RefCell::new(Vec::new()));
+        for y in [300., 500.] {
+            let completed = completions.clone();
+            animator.AnimateToOffset(
+                ProgrammaticScrollRequest {
+                    node_id: 1,
+                    element,
+                    current_offset: Vector2dF::default(),
+                    target_offset: Vector2dF::new(0., y),
+                    source_type: ScrollSourceType::kAbsoluteScroll,
+                },
+                Some(Box::new(move |mode| completed.borrow_mut().push(mode))),
+            );
+            registry.UpdateCompositorAnimations();
+            assert!(!registry.TickAnimations(TimeTicks::FromMicroseconds(1_000_000)));
+        }
+        let finish = |index: usize| {
+            let token = sink.models.borrow()[index];
+            registry.NotifyCompositorAnimation(ScrollAnimationCompletion::Finished {
+                animation: token.animation,
+                group: token.group,
+            })
+        };
+        assert!(!finish(0));
+        assert_eq!(animator.RunState(), ProgrammaticScrollRunState::RunningOnCompositor);
+        assert!(finish(1));
+        registry.UpdateCompositorAnimations();
+        assert!(!finish(1));
+        assert_eq!(animator.RunState(), ProgrammaticScrollRunState::Idle);
+        assert!(sink.offsets.borrow().is_empty());
+        assert_eq!(*sink.models.borrow(), *sink.removals.borrow());
+        assert_eq!(*completions.borrow(), [
+            ScrollCompletionMode::kInterruptedByScroll,
+            ScrollCompletionMode::kFinished,
+        ]);
+    }
+
+    #[test]
+    fn main_thread_takeover_starts_at_the_current_compositor_position() {
+        let sink = Rc::new(Sink::default());
+        sink.composited.set(true);
+        let registry = ProgrammaticScrollAnimatorRegistry::new(sink.clone());
+        let element = CompositorElementId::new(27);
+        let animator = registry.GetOrCreate(element);
+        animator.AnimateToOffset(
+            ProgrammaticScrollRequest {
+                node_id: 2,
+                element,
+                current_offset: Vector2dF::default(),
+                target_offset: Vector2dF::new(0., 300.),
+                source_type: ScrollSourceType::kAbsoluteScroll,
+            },
+            None,
+        );
+        registry.UpdateCompositorAnimations();
+        sink.composited.set(false);
+        registry.UpdateCompositorAnimations();
+        assert_eq!(sink.removals.borrow().len(), 1);
+        assert!(registry.TickAnimations(TimeTicks::FromMicroseconds(1_000_000)));
+        assert!(!registry.TickAnimations(TimeTicks::FromMicroseconds(3_000_000)));
+        assert_eq!(*sink.offsets.borrow(), [170., 300.]);
+    }
+
     #[test]
     fn main_thread_programmatic_curve_retains_frames_and_finishes_once() {
         let sink = Rc::new(Sink::default());
@@ -401,6 +527,7 @@ mod tests {
             },
             Some(Box::new(move |mode| completed.borrow_mut().push(mode))),
         );
+        animator.UpdateCompositorAnimations();
         assert!(animator.TickAnimation(TimeTicks::FromMicroseconds(1_000_000)));
         assert!(animator.TickAnimation(TimeTicks::FromMicroseconds(1_050_000)));
         let middle = *sink.offsets.borrow().last().unwrap();

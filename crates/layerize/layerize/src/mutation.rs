@@ -81,6 +81,9 @@ pub enum LayerizeMutation<'a> {
     /// MutatorHostClient::SetMutatorsNeedCommit -> LayerTreeHost::
     /// SetNeedsCommit (cc/animation/animation_host.cc:485-518).
     PropertyAnimation(compositor_animation::compositor_mutation::PropertyAnimationMutation),
+    /// ScrollAnimatorCompositorCoordinator's CompositorAnimation on the same
+    /// main AnimationHost as the document's other keyframe models.
+    ScrollAnimation(scroll_animation::compositor_mutation::ScrollAnimationMutation),
     /// PaintArtifactCompositor::DirectlyUpdateTransform /
     /// DirectlyUpdateCompositedOpacityValue (paint_artifact_compositor.cc:
     /// 1458-1469,1479-1495), called by PaintPropertyTreeBuilder for a
