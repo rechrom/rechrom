@@ -1,0 +1,9 @@
+[package]
+name = "rechrom_mobile"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+browser_shell = { path = "../../crates/browser/browser_shell" }
+platform = { path = "../../crates/platform/platform" }

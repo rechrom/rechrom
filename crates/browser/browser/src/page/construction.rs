@@ -90,10 +90,9 @@ impl Page {
         );
         let begin_frame = widget::PageBeginFrame::default();
         Self {
-            previous_document_frame_sequence: 0,
             begin_frame,
             state,
-            painted_sequence: None,
+            presentation: Default::default(),
         }
     }
 }

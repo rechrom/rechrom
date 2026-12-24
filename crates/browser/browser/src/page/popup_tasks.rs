@@ -246,26 +246,26 @@ impl Page {
             .FrameTree();
         domain.SignalCloseWatchers(domain.root)
     }
-    pub(super) fn RunDuePopupTask(&mut self, now: Instant) -> io::Result<bool> {
+}
+
+impl super::tasks::PageScheduler<'_> {
+    pub(super) fn RunDuePopupTask(&self, now: Instant) -> io::Result<bool> {
         loop {
-            let Some(task) = self.state.chrome_client.popup_tasks.TakeDue(now) else {
+            let Some(task) = self.popup_tasks.TakeDue(now) else {
                 return Ok(false);
             };
             // A frame's FrameScheduler task runs in that frame while the
             // Document that posted it is the frame's active one.
+            let is_owner = |local: &super::local_frame::LocalFrame| {
+                local.CurrentDocument().is_some_and(|doc| {
+                    let owner = doc.document.borrow();
+                    owner.GetDocument().RootHandle() == task.document
+                        && owner.GetDocument().IsActive()
+                })
+            };
             if let PageInteractionTask::Interaction { frame, handle } = task.task {
-                let current = self
-                    .state
-                    .FrameTree()
-                    .FrameOrMain(frame)
-                    .and_then(|local| local.CurrentDocument())
-                    .is_some_and(|doc| {
-                        let owner = doc.document.borrow();
-                        owner.GetDocument().RootHandle() == task.document
-                            && owner.GetDocument().IsActive()
-                    });
-                if current {
-                    let result = self.state.WithFrameTurn(frame, |engine, document, script| {
+                if let Some(local) = self.frames.FrameOrMain(frame).filter(|local| is_owner(local)) {
+                    let result = local.WithFrameTurn(|engine, document, script| {
                         engine.Apply(
                             frame,
                             interaction::mutation::InteractionMutation::RunTask(handle),
@@ -274,7 +274,8 @@ impl Page {
                     });
                     match result {
                         // A detached frame's tasks run nothing.
-                        None | Some(Ok(_)) | Some(Err(interaction::output::InteractionError::DetachedFrame)) => {}
+                        None | Some(Ok(_))
+                        | Some(Err(interaction::output::InteractionError::DetachedFrame)) => {}
                         Some(Err(error)) => return Err(io::Error::other(error)),
                     }
                 }
@@ -282,20 +283,13 @@ impl Page {
             }
             // The task runs in the frame whose active Document posted it, in
             // that frame's Window's realm.
-            let posted_by = self.state.FrameTree().FramesInTreeOrder().into_iter().find(|local| {
-                local.CurrentDocument().is_some_and(|doc| {
-                    let owner = doc.document.borrow();
-                    owner.GetDocument().RootHandle() == task.document
-                        && owner.GetDocument().IsActive()
-                })
-            });
+            let posted_by = self.frames.FramesInTreeOrder().into_iter().find(|local| is_owner(local));
             let Some(local) = posted_by else {
                 continue;
             };
             let token = local.state.Identity();
-            let ran = self
-                .state
-                .WithFrameTurn(token, |engine, document, script| {
+            let ran = local
+                .WithFrameTurn(|engine, document, script| {
                     task.task.AdvanceInteraction(&mut |mutation| {
                         engine.Apply(
                             token,

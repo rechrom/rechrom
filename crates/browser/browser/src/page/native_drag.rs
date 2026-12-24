@@ -18,7 +18,7 @@ impl Page {
     ) -> io::Result<()> {
         let mut heap_scope = foundation::LayoutHeapScope::new();
         heap_scope.DeferCollection();
-        self.FlushFrameInputs()?;
+        self.Lifecycle().Input().FlushFrameInputs()?;
         self.state.UpdateStyleAndLayoutForFrame(self.state.FrameTree().root)?;
         // wl_data_source does not disclose final local/global drop coordinates.
         // Preserve the live MouseEventManager's last observed positions when
@@ -61,8 +61,8 @@ impl Page {
         // ignoring input even when the source turn failed.
         self.state.widget.SetDoingDragAndDrop(false);
         ended?;
-        self.UpdateFrameAndStartVisibleDeferredImages()?;
-        self.UpdateCursor();
+        self.Lifecycle().UpdateFrameAndStartVisibleDeferredImages()?;
+        self.Lifecycle().UpdateCursor();
         Ok(())
     }
 }
@@ -78,7 +78,7 @@ impl Page {
     ) -> io::Result<interaction::mutation::DragTargetOperation> {
         let mut heap_scope = foundation::LayoutHeapScope::new();
         heap_scope.DeferCollection();
-        self.FlushFrameInputs()?;
+        self.Lifecycle().Input().FlushFrameInputs()?;
         self.state.UpdateStyleAndLayoutForFrame(self.state.FrameTree().root)?;
         self.EnsureInteractionScrollOwners();
         let result = {
@@ -92,8 +92,8 @@ impl Page {
                 .take()
                 .ok_or_else(|| io::Error::other("drag target did not complete"))?
         };
-        self.UpdateFrameAndStartVisibleDeferredImages()?;
-        self.UpdateCursor();
+        self.Lifecycle().UpdateFrameAndStartVisibleDeferredImages()?;
+        self.Lifecycle().UpdateCursor();
         Ok(result)
     }
 }
@@ -184,6 +184,6 @@ impl Page {
                 files: result.files,
             })?;
         }
-        self.UpdateFrameAndStartVisibleDeferredImages()
+        self.Lifecycle().UpdateFrameAndStartVisibleDeferredImages()
     }
 }

@@ -28,7 +28,7 @@ use crate::{
     LoaderResourceCompletionScope, LoaderResourceReport, LoaderStatus, LoaderUpdate, ScriptHost,
 };
 use dom::document_base_url::DocumentURLValue;
-use dom::frame_owner_loading::FrameOwnerNavigation;
+use dom::frame_owner_loading::{FrameOwnerNavigation, FrameOwnerNavigationReason};
 use dom::load_event_delay_count::LoadEventDelayLease;
 use dom::persistent_document::{PersistentDocument, SecurityOrigin};
 use dom::public_url_manager::PublicURLManager;
@@ -147,6 +147,10 @@ pub struct FrameLoader {
     /// The parent Document's load-event delay while this child loads
     /// (HTMLFrameOwnerElement's IncrementLoadEventDelayCount).
     parent_load_delay: RefCell<Option<LoadEventDelayLease>>,
+    /// FrameLoader::IsOnInitialEmptyDocument (frame_loader.h:326-347).
+    /// This survives the first synchronous about:blank commit. The Document's
+    /// own initial flag only describes the actual initialization Document.
+    on_initial_empty_document: Cell<bool>,
     /// LocalFrame::IsLoading.
     is_loading: Cell<bool>,
     /// The frame's current committed Document (Document::CancelParsing in
@@ -211,6 +215,7 @@ impl FrameLoader {
             provisional: RefCell::new(None),
             stop_requested: Cell::new(false),
             parent_load_delay: RefCell::new(None),
+            on_initial_empty_document: Cell::new(true),
             is_loading: Cell::new(false),
             committed_document: RefCell::new(None),
         })
@@ -235,7 +240,15 @@ impl FrameLoader {
     /// FrameLoader::StartNavigation (frame_loader.cc): record the frame's
     /// provisional navigation, replacing any earlier one. It starts at the
     /// frame's next `RunTaskTurn`, after the current script has unwound.
-    pub fn StartNavigation(&self, navigation: ProvisionalNavigation) {
+    pub fn StartNavigation(&self, mut navigation: ProvisionalNavigation) {
+        // FrameLoader::StartNavigation (frame_loader.cc:773-776). Replace the
+        // initial entry even when its about:blank Window was already accessed.
+        if navigation.load_type == FrameLoadType::Standard && self.on_initial_empty_document.get() {
+            navigation.load_type = FrameLoadType::ReplaceCurrentItem;
+            if let Some(metadata) = navigation.request.navigation.as_mut() {
+                metadata.load_type = navigation.load_type;
+            }
+        }
         *self.provisional.borrow_mut() = Some(navigation);
     }
 
@@ -272,7 +285,7 @@ impl FrameLoader {
     ) -> io::Result<()> {
         self.Apply(LoaderMutation::PrepareForDocumentNavigation)?;
         let effects = self.Apply(LoaderMutation::PrepareSuppliedDocument)?;
-        self.RouteEffects(effects)?;
+        self.RouteEffects(effects, None)?;
         self.Update(LoaderUpdate::ParseSuppliedDocument {
             source,
             chunk_size,
@@ -355,7 +368,7 @@ impl FrameLoader {
     pub fn Advance(&self) -> io::Result<()> {
         let result = self
             .Update(LoaderUpdate::Advance)
-            .and_then(|effects| self.RouteEffects(effects));
+            .and_then(|effects| self.RouteEffects(effects, None));
         if let Err(error) = &result {
             self.RecordFailure(error);
         }
@@ -574,13 +587,17 @@ impl FrameLoader {
     /// answered in the same task and the engine resumes, preserving
     /// Chromium's single-task order; everything else is a notification. The
     /// client runs with the engine released.
-    fn RouteEffects(&self, mut effects: Vec<LoaderEffect>) -> io::Result<()> {
+    fn RouteEffects(
+        &self,
+        mut effects: Vec<LoaderEffect>,
+        synchronous_owner: Option<&FrameOwnerNavigation>,
+    ) -> io::Result<()> {
         loop {
             let mut resume = false;
             for effect in effects {
                 match effect {
                     LoaderEffect::CommitNavigation(request) => {
-                        let committed = self.CommitDocument(request)?;
+                        let committed = self.CommitDocument(request, synchronous_owner)?;
                         self.Apply(LoaderMutation::DocumentCommitted(committed))?;
                         resume = true;
                     }
@@ -609,8 +626,24 @@ impl FrameLoader {
     /// InstallNewDocument (previous Document retired, new Document and Window
     /// installed), then for a navigation commit the URL and the Window's
     /// navigation state, then the parser services.
-    fn CommitDocument(&self, request: LoaderCommitRequest) -> io::Result<LoaderCommittedDocument> {
+    fn CommitDocument(
+        &self,
+        request: LoaderCommitRequest,
+        synchronous_owner: Option<&FrameOwnerNavigation>,
+    ) -> io::Result<LoaderCommittedDocument> {
+        // RenderFrameImpl::BeginNavigation (render_frame_impl.cc:5876-5916)
+        // and FrameLoader::CommitNavigation (frame_loader.cc:1298-1320).
+        // Only the owner's first synchronous blank load preserves this state.
+        // Later explicit blank loads and restored entries are ordinary commits.
+        let initial_blank = self.committed_document.borrow().is_none()
+            && synchronous_owner.is_some_and(|owner| {
+                owner.reason == FrameOwnerNavigationReason::InitialFrameNavigation
+                    && owner.request.method == "GET"
+                    && !owner.load_type.IsTraversal()
+                    && request.url.split(['?', '#']).next() == Some("about:blank")
+            });
         let installation = self.client.InstallNewDocument(&request)?;
+        self.on_initial_empty_document.set(initial_blank);
         if request.commit_url {
             self.client
                 .DidCommitNavigation(&request.url, &request.owners.navigation);
@@ -683,7 +716,7 @@ impl FrameLoader {
         };
         self.Apply(LoaderMutation::AdmitSuppliedDocumentRequest(request))?;
         let committed = self.Apply(LoaderMutation::CommitURL(url))?;
-        self.RouteEffects(committed)?;
+        self.RouteEffects(committed, Some(&owner.navigation))?;
         self.Update(LoaderUpdate::ParseSuppliedDocument {
             source: &source,
             chunk_size: 4096,
@@ -691,7 +724,7 @@ impl FrameLoader {
         })?;
         self.Update(LoaderUpdate::FinishSuppliedStyleSheets)?;
         let finished = self.Update(LoaderUpdate::FinishSuppliedLoad)?;
-        self.RouteEffects(finished)
+        self.RouteEffects(finished, None)
     }
 
     fn OpenRequest(&self, request: URLRequest, budget: DocumentLoadBudget) -> io::Result<()> {

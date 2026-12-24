@@ -1,0 +1,268 @@
+//! Stable Page handles and joint navigation history, exercised without a shell.
+use browser::{navigation_controller::HistoryNavigation, web_contents::PageStatus, WebContents};
+use navigation_history::FrameLoadType;
+use std::sync::Arc;
+
+#[test]
+fn child_commits_keep_distinct_joint_entries_with_one_root_frame_item() {
+    let frame = |url: &str| {
+        let item = navigation_history::HistoryItemOwner::Create();
+        item.SetURL(url.into());
+        item.Snapshot()
+    };
+    let mut first = frame("https://root.test/");
+    Arc::make_mut(&mut first).children = vec![navigation_history::ChildHistoryItemSnapshot {
+        unique_name: "child".into(),
+        item: frame("https://child.test/first"),
+    }]
+    .into();
+    let mut tab = WebContents::new(Some(()), PageStatus::default());
+    tab.commit_history(first, FrameLoadType::Standard);
+    let first = tab.controller.history()[0].clone();
+    let mut second = first.clone();
+    Arc::make_mut(&mut second).children = vec![navigation_history::ChildHistoryItemSnapshot {
+        unique_name: "child".into(),
+        item: frame("https://child.test/second"),
+    }]
+    .into();
+    tab.commit_child_history(second, FrameLoadType::Standard);
+    let second = tab.controller.history()[1].clone();
+    assert_eq!(first.item_sequence_number, second.item_sequence_number);
+    assert_ne!(first.session_entry_id, second.session_entry_id);
+    assert_eq!(
+        (
+            tab.controller.history_index(),
+            tab.controller.history().len()
+        ),
+        (1, 2)
+    );
+
+    let Some(HistoryNavigation::Traverse(entry)) = tab.controller.go_to_offset(-1) else {
+        panic!("a subframe traversal should reuse the root document");
+    };
+    assert_eq!(entry.item.session_entry_id, first.session_entry_id);
+    assert_eq!((entry.state.offset, entry.state.length), (0, 2));
+
+    let mut request = loader::network::URLRequest::default();
+    tab.controller
+        .prepare_navigation(&mut request, FrameLoadType::BackForward);
+    request.navigation.as_mut().unwrap().history_item = Some(first.clone());
+    tab.controller
+        .prepare_navigation(&mut request, FrameLoadType::BackForward);
+    assert!(request.navigation.as_ref().unwrap().back_entries.is_empty());
+    assert_eq!(
+        request.navigation.as_ref().unwrap().forward_entries[0].session_entry_id,
+        second.session_entry_id
+    );
+    let generation = tab.begin_navigation(&request, request.url.clone(), String::new());
+    assert_eq!(tab.controller.current_history_index(), 0);
+    tab.discard_pending_navigation(generation);
+
+    tab.commit_child_history(first.clone(), FrameLoadType::BackForward);
+    assert_eq!(tab.controller.history_index(), 0);
+    tab.commit_child_history(first.clone(), FrameLoadType::ReplaceCurrentItem);
+    assert_eq!(
+        (
+            tab.controller.history_index(),
+            tab.controller.history().len()
+        ),
+        (0, 2)
+    );
+    assert_eq!(
+        tab.controller.history()[0].session_entry_id,
+        first.session_entry_id
+    );
+    tab.commit_child_history(second, FrameLoadType::BackForward);
+    assert_eq!(tab.controller.history_index(), 1);
+    tab.commit_child_history(first.clone(), FrameLoadType::BackForward);
+    let mut replacement = first.clone();
+    Arc::make_mut(&mut replacement).children = vec![navigation_history::ChildHistoryItemSnapshot {
+        unique_name: "child".into(),
+        item: frame("https://child.test/new"),
+    }]
+    .into();
+    tab.commit_child_history(replacement, FrameLoadType::Standard);
+    assert_eq!(
+        (
+            tab.controller.history_index(),
+            tab.controller.history().len()
+        ),
+        (1, 2)
+    );
+    assert_eq!(
+        tab.controller.history()[0].children[0].item.url,
+        "https://child.test/first"
+    );
+    assert_eq!(
+        tab.controller.history()[1].children[0].item.url,
+        "https://child.test/new"
+    );
+}
+#[test]
+fn committed_snapshots_preserve_identity_across_navigation_and_traversal() {
+    let snapshot = |url: &str| {
+        let owner = navigation_history::HistoryItemOwner::Create();
+        owner.SetURL(url.into());
+        owner.Snapshot()
+    };
+    let first = snapshot("https://first.test");
+    let second = snapshot("https://second.test");
+    let mut tab = WebContents::new(
+        Some(Box::new(String::from("third committed document"))),
+        PageStatus::default(),
+    );
+    tab.commit_history(first.clone(), FrameLoadType::Standard);
+    let first = tab.controller.history()[0].clone();
+    tab.commit_history(second.clone(), FrameLoadType::Standard);
+    let second = tab.controller.history()[1].clone();
+
+    let mut request = loader::network::URLRequest::default();
+    tab.controller
+        .prepare_navigation(&mut request, FrameLoadType::Standard);
+    let metadata = request.navigation.as_ref().unwrap();
+    assert!(Arc::ptr_eq(&metadata.back_entries[0], &first));
+    assert!(Arc::ptr_eq(&metadata.back_entries[1], &second));
+    assert!(metadata.forward_entries.is_empty());
+
+    let Some(HistoryNavigation::Load {
+        request: traversal, ..
+    }) = tab.controller.go_to_offset(-1)
+    else {
+        panic!("an unrelated document requires a new load");
+    };
+    assert_eq!(traversal.url, first.url);
+    let metadata = traversal.navigation.as_ref().unwrap();
+    assert!(metadata.back_entries.is_empty());
+    assert!(Arc::ptr_eq(&metadata.forward_entries[0], &second));
+    tab.commit_history(first.clone(), FrameLoadType::BackForward);
+    assert_eq!(tab.controller.history_index(), 0);
+
+    let replacement = navigation_history::HistoryItemOwner::Restore(&first);
+    replacement.SetURL("https://first.test#replacement".into());
+    let replacement = replacement.Snapshot();
+    tab.commit_history(replacement.clone(), FrameLoadType::ReplaceCurrentItem);
+    let replacement = tab.controller.history()[0].clone();
+    assert_eq!(first.url, "https://first.test");
+    assert!(Arc::ptr_eq(&tab.controller.history()[0], &replacement));
+    assert_eq!(tab.controller.history().len(), 2);
+
+    let third = snapshot("https://third.test");
+    tab.commit_history(third.clone(), FrameLoadType::Standard);
+    let third = tab.controller.history()[1].clone();
+    assert_eq!(tab.controller.history().len(), 2);
+    assert!(Arc::ptr_eq(&tab.controller.history()[1], &third));
+    let HistoryNavigation::Load {
+        request: mut reload,
+        ..
+    } = tab.controller.reload(&tab.status.location)
+    else {
+        panic!("reload requires a new load");
+    };
+    let metadata = reload.navigation.as_ref().unwrap();
+    assert!(Arc::ptr_eq(metadata.history_item.as_ref().unwrap(), &third));
+    assert!(Arc::ptr_eq(&metadata.back_entries[0], &replacement));
+    assert!(metadata.forward_entries.is_empty());
+
+    let refreshed = navigation_history::HistoryItemOwner::Restore(&third);
+    refreshed.SetDocumentState(vec![std::rc::Rc::<[u16]>::from([65u16])]);
+    let refreshed = refreshed.Snapshot();
+    tab.controller.update_history_state(refreshed.clone());
+    let refreshed = tab.controller.history()[1].clone();
+    assert_eq!(tab.controller.history_index(), 1);
+    assert_eq!(tab.controller.history().len(), 2);
+    tab.controller
+        .prepare_navigation(&mut reload, FrameLoadType::Reload);
+    assert!(Arc::ptr_eq(
+        reload
+            .navigation
+            .as_ref()
+            .unwrap()
+            .history_item
+            .as_ref()
+            .unwrap(),
+        &refreshed,
+    ));
+
+    let committed_identity = tab.primary_page().unwrap().as_ref() as *const String;
+    tab.status.location = third.url.clone();
+    tab.status.title = "Third document".into();
+    let mut new_navigation = loader::network::URLRequest {
+        url: "https://slow.test".into(),
+        ..Default::default()
+    };
+    tab.controller
+        .prepare_navigation(&mut new_navigation, FrameLoadType::Standard);
+    let generation =
+        tab.begin_navigation(&new_navigation, new_navigation.url.clone(), String::new());
+    assert_eq!(generation, 1);
+    tab.attach_pending_page(generation, Box::new("uncommitted new document".into()))
+        .unwrap();
+    assert_eq!(tab.controller.history().len(), 2);
+    assert_eq!(tab.controller.current_history_index(), 1);
+    assert_eq!(tab.controller.history_index_for_offset(-1), Some(0));
+    assert_eq!(tab.controller.history_index_for_offset(1), None);
+
+    // Replacing a pending new URL with Back uses an existing entry index,
+    // while retaining the original committed Page for cancellation.
+    let generation = tab.begin_navigation(&traversal, traversal.url.clone(), String::new());
+    assert_eq!(generation, 2);
+    // An outgoing producer can arrive after the next request. Neither
+    // attaching it nor a premature commit may consume the new slot.
+    assert!(tab
+        .attach_pending_page(1, Box::new("stale".into()))
+        .is_err());
+    assert!(tab.commit_pending_navigation(generation).is_none());
+    assert_eq!(tab.pending_generation(), Some(generation));
+    tab.attach_pending_page(
+        generation,
+        Box::new("uncommitted traversal document".into()),
+    )
+    .unwrap();
+    tab.controller.update_history_state(refreshed);
+    assert_eq!(tab.pending_generation(), Some(2));
+    assert_eq!(tab.controller.history_index(), 1);
+    assert_eq!(tab.controller.current_history_index(), 0);
+    assert_eq!(tab.controller.history_index_for_offset(-1), None);
+    assert_eq!(tab.controller.history_index_for_offset(1), Some(1));
+    assert!(matches!(
+        tab.controller.go_to_offset(1),
+        Some(HistoryNavigation::CancelPending)
+    ));
+    let HistoryNavigation::Load {
+        request,
+        cancel_pending,
+    } = tab.controller.reload(&tab.status.location)
+    else {
+        panic!("reload during traversal should select the committed entry");
+    };
+    assert!(cancel_pending);
+    assert_eq!(request.url, third.url);
+    assert!(!tab.discard_pending_navigation(1));
+    assert!(tab.commit_pending_navigation(1).is_none());
+    assert_eq!(
+        tab.primary_page().unwrap().as_ref() as *const String,
+        committed_identity
+    );
+    assert!(tab.discard_pending_navigation(2));
+    assert_eq!(tab.status.location, third.url);
+    assert_eq!(tab.status.title, "Third document");
+    assert!(!tab.status.loading);
+    assert_eq!(tab.controller.current_history_index(), 1);
+    assert_eq!(tab.document_generation(), 2);
+    assert_eq!(
+        tab.primary_page().unwrap().as_ref() as *const String,
+        committed_identity
+    );
+    assert_eq!(tab.controller.history().len(), 2);
+
+    let generation = tab.begin_navigation(&traversal, traversal.url.clone(), String::new());
+    assert_eq!(generation, 3);
+    tab.attach_pending_page(generation, Box::new("first committed document".into()))
+        .unwrap();
+    let previous = tab.commit_pending_navigation(3).unwrap();
+    assert_eq!(previous.as_ref() as *const String, committed_identity);
+    tab.commit_history(replacement, FrameLoadType::BackForward);
+    assert_eq!(tab.controller.history_index(), 0);
+    assert_eq!(tab.controller.history().len(), 2);
+    assert!(tab.pending_generation().is_none());
+}

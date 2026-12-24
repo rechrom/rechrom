@@ -1,0 +1,294 @@
+//! Page presentation of the native component tree. Only this adapter needs
+//! to know how a view is encoded for the script-disabled controls surface.
+use super::{
+    navigation::{ButtonContent, ButtonView},
+    tab_strip::{TabIcon, TabStrip, TabView},
+    BrowserView,
+};
+use crate::{
+    chrome::escape,
+    layout::{NavigationButton, TabStripLayout},
+};
+use crate::{page_runtime::Patch, tabs::Tab};
+use std::fmt::Write;
+
+impl BrowserView {
+    pub fn address<P>(tab: &Tab<P>) -> Patch {
+        Patch::Omnibox(tab.omnibox.presentation(
+            (tab.id, tab.contents.document_generation()),
+            &tab.contents.status.location,
+        ))
+    }
+
+    pub fn address_focus<P>(tab: &Tab<P>) -> Patch {
+        Patch::Attribute {
+            id: "omnibox".into(),
+            name: "class".into(),
+            value: Some(if tab.omnibox.focused { "focused" } else { "" }.into()),
+        }
+    }
+
+    pub fn document(&self) -> String {
+        let mut html = String::from(r#"<!doctype html><html><head><style>"#);
+        html.push_str(include_str!("controls.css"));
+        if let Some(strip) = self.layout.tab_strip {
+            strip_style(&mut html, strip, self.layout.strip_height());
+        }
+        let nav = self.layout.navigation;
+        let size = nav.button_size;
+        let fill = if self.tab_strip.is_some() {
+            "#f1f3f4"
+        } else {
+            "white"
+        };
+        let left = if nav.site_info { 0 } else { 12 };
+        write!(html, r#"
+#navigation{{display:flex;align-items:center;height:{height}px;padding:{padding}px;background:transparent}}
+.navbutton{{height:{size}px;width:{size}px;border-radius:{radius}px}}
+#omnibox{{display:flex;align-items:center;flex:1;min-width:48px;height:{size}px;border:2px solid transparent;border-radius:{radius}px;background:{fill};margin-right:{gap}px}}
+input{{flex:1;min-width:8px;width:100%;height:{input}px;padding:0 10px 0 {left}px;border:0;background:transparent;color:#202124;font:{font}px sans-serif;outline:none}}
+</style></head><body id="chrome">"#,
+            height=nav.height(),padding=nav.padding,radius=size/2,
+            gap=if nav.after_address.is_empty() { 0 } else { nav.address_gap },
+            input=size.saturating_sub(4),font=nav.font_size,
+        ).unwrap();
+
+        if let Some(strip) = &self.tab_strip {
+            write!(html, r#"<div id="dragstrip" data-window-drag></div><div id="tabrow"><button id="tabsearch" aria-label="Search tabs" title="Search tabs">{search}</button><div id="tabs">{tabs}</div><button id="newtab" aria-label="New tab" title="New tab (⌘T)">{add}</button><div id="dragspace" data-window-drag></div></div>"#,
+                search=include_str!("icons/chevron.svg"),tabs=strip.html(),add=include_str!("icons/add.svg")
+            ).unwrap();
+        }
+        html.push_str(r#"<div id="navigation">"#);
+        append_group(
+            &mut html,
+            &self.navigation.before,
+            nav.button_gap,
+            nav.address_gap,
+        );
+        html.push_str(r#"<div id="omnibox">"#);
+        if nav.site_info {
+            write!(html, r#"<button id="site" aria-label="Page information" title="Page information">{}</button>"#, include_str!("icons/site.svg")).unwrap();
+        }
+        html.push_str(r#"<input id="address" type="text" aria-label="Address" value=""></div>"#);
+        append_group(&mut html, &self.navigation.after, nav.button_gap, 0);
+        html.push_str("</div></body></html>");
+        html
+    }
+}
+
+fn append_group(html: &mut String, buttons: &[ButtonView], gap: u16, end: u16) {
+    for (index, button) in buttons.iter().enumerate() {
+        let margin = if index + 1 == buttons.len() { end } else { gap };
+        write!(html, r#"<button id="{id}" class="navbutton" style="margin-right:{margin}px" aria-label="{label}" title="{label}"{disabled}>{icon}</button>"#,
+            id=button.id(),label=button.label(),icon=button.icon(),
+            disabled=if button.enabled {""} else {" disabled"},
+        ).unwrap();
+    }
+}
+
+impl ButtonView {
+    pub(super) fn id(&self) -> &'static str {
+        use NavigationButton::*;
+        match self.button {
+            Back => "back",
+            Forward => "forward",
+            Reload => "reload",
+            TabCount => "tabsearch",
+            NewTab => "newtab",
+            Menu => "menu",
+        }
+    }
+
+    pub(super) fn label(&self) -> &'static str {
+        use ButtonContent::*;
+        match self.content {
+            Back => "Back",
+            Forward => "Forward",
+            Reload => "Reload",
+            Stop => "Stop",
+            TabCount(_) => "Tabs",
+            NewTab => "New tab",
+            Menu => "Browser menu",
+        }
+    }
+
+    pub(super) fn icon(&self) -> String {
+        use ButtonContent::*;
+        match self.content {
+            Back => include_str!("icons/back.svg"),
+            Forward => include_str!("icons/forward.svg"),
+            Reload => include_str!("icons/reload.svg"),
+            Stop => include_str!("icons/close.svg"),
+            NewTab => include_str!("icons/add.svg"),
+            Menu => include_str!("icons/menu.svg"),
+            TabCount(n) => return n.to_string(),
+        }
+        .into()
+    }
+}
+
+fn strip_style(html: &mut String, strip: TabStripLayout, row: u32) {
+    // HorizontalTabStripRegionView::IsPositionInWindowCaption
+    // (horizontal_tab_strip_region_view.cc:833-850). Only the empty strip
+    // above the tabs and the grab handle after the last button are draggable.
+    // Tab::CalculatePreferredSize / GetTabSizeInfo (tab.cc:869-873,953-958).
+    // Give each tab its own standard width in DIP. The flex layout can then
+    // shrink them together as space runs out, at any device scale.
+    // TabIcon::UpdateThrobber (chrome/browser/ui/views/tabs/tab/tab_icon.cc:
+    // 640-708) pairs an InterpolatedRotation with a transform about the
+    // layer's midpoint. Express that pivot in the two transform lists so
+    // it tracks the icon bounds and the full turn is interpolated.
+    // TabTitle uses the default 12 DIP system label (tab_title.cc:10-23,
+    // label.cc:73-84, chrome_typography_provider.cc:61-77). RenderText
+    // centers the cap box with integer division (render_text.cc:2076-2095).
+    // The extra DIP of the 35 DIP tab overlaps the toolbar (layout_constants.cc:
+    // 102-108,119-120). Center in the 34 DIP content band shared with the
+    // icon and close button so flex does not round that half DIP down-screen.
+    write!(
+        html,
+        include_str!("tab_strip.css.in"),
+        leading = strip.leading_inset,
+        top = strip.top_inset,
+        height = strip.tab_height,
+        width = strip.preferred_tab_width,
+        row = row,
+    )
+    .unwrap();
+}
+
+impl TabStrip {
+    pub(super) fn html(&self) -> String {
+        let mut html = String::new();
+        for (index, tab) in self.tabs.iter().enumerate() {
+            write!(html, r##"<div id="tab-{id}" class="{class}" title="{location}"><span class="hoverbackdrop"></span><svg class="shoulder left" width="12" height="12" viewBox="0 0 12 12"><path fill="#fff" d="M0 12 A12 12 0 0 0 12 0 L12 12 Z"/></svg><svg class="shoulder right" width="12" height="12" viewBox="0 0 12 12"><path fill="#fff" d="M0 0 A12 12 0 0 0 12 12 L0 12 Z"/></svg><span id="favicon-{id}" class="favicon">{icon}</span><span class="title"><span id="title-{id}">{title}</span></span><button id="close-{id}" class="close" aria-label="Close tab">{close}</button><span class="separator"></span></div>"##,
+                id=tab.id,class=tab.class(),location=escape(&tab.location),
+                icon=tab.icon.html(index),title=escape(&tab.title),close=include_str!("icons/close.svg")
+            ).unwrap();
+        }
+        html
+    }
+}
+
+impl TabView {
+    pub(super) fn class(&self) -> &'static str {
+        if self.active {
+            "tab active"
+        } else if self.before_active {
+            "tab beforeactive"
+        } else {
+            "tab"
+        }
+    }
+}
+
+// Only browser-owned slot URLs enter the toolbar markup.
+impl TabIcon {
+    pub fn source(slot: usize) -> String {
+        format!("rechrom://tab-icons/{slot}")
+    }
+    pub fn html(&self, slot: usize) -> String {
+        match self {
+            Self::Site(_) => format!(
+                r#"<span class="site-icon" style="background-image:url({})"></span>"#,
+                Self::source(slot)
+            ),
+            Self::Default => include_str!("icons/page.svg").into(),
+            Self::Loading => {
+                // ThrobberView::OnPaint (tab_icon.cc:74-89) and PaintArc
+                // (ui/gfx/paint_throbber.cc:30-63). Inset the centerline by half
+                // the stroke width and draw an open arc in the icon's coordinates.
+                r##"<svg class="throbber" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1A7 7 0 1 1 1 8" fill="none" stroke="#1a73e8" stroke-width="2" stroke-linecap="round"/></svg>"##.into()
+            }
+        }
+    }
+}
+
+/// Encode one component update as one revision on the controls Page.
+#[derive(Default)]
+pub(super) struct Changes(Vec<Patch>);
+
+impl Changes {
+    pub fn into_patches(self) -> Vec<Patch> {
+        self.0
+    }
+
+    pub fn button(&mut self, view: &ButtonView, next: &ButtonView) {
+        if next.enabled != view.enabled {
+            self.0.push(Patch::Attribute {
+                id: view.id().into(),
+                name: "disabled".into(),
+                value: (!next.enabled).then(String::new),
+            });
+        }
+        if next.content != view.content {
+            let id = view.id();
+            if let ButtonContent::TabCount(count) = next.content {
+                self.0.push(Patch::Text {
+                    id: id.into(),
+                    value: count.to_string(),
+                });
+            } else {
+                // Reload and stop share a button, including its press state.
+                self.0.push(Patch::Html {
+                    id: id.into(),
+                    value: next.icon(),
+                });
+                for name in ["title", "aria-label"] {
+                    self.0.push(Patch::Attribute {
+                        id: id.into(),
+                        name: name.into(),
+                        value: Some(next.label().into()),
+                    });
+                }
+            }
+        }
+    }
+
+    pub fn replace_tabs(&mut self, strip: &TabStrip) {
+        self.0.push(Patch::Html {
+            id: "tabs".into(),
+            value: strip.html(),
+        });
+    }
+
+    pub fn selection(&mut self, tab: &TabView) {
+        self.0.push(Patch::Attribute {
+            id: format!("tab-{}", tab.id),
+            name: "class".into(),
+            value: Some(tab.class().into()),
+        });
+    }
+
+    pub fn location(&mut self, tab: &TabView) {
+        self.0.push(Patch::Attribute {
+            id: format!("tab-{}", tab.id),
+            name: "title".into(),
+            value: Some(tab.location.clone()),
+        });
+    }
+
+    pub fn title(&mut self, tab: &TabView) {
+        self.0.push(Patch::Text {
+            id: format!("title-{}", tab.id),
+            value: tab.title.clone(),
+        });
+    }
+
+    pub fn publish_icon(&mut self, slot: usize, icon: &TabIcon) {
+        if let TabIcon::Site(bitmap) = icon {
+            self.0.push(Patch::Image {
+                id: "tabs".into(),
+                source: TabIcon::source(slot),
+                bitmap: bitmap.clone(),
+            });
+        }
+    }
+
+    pub fn icon(&mut self, slot: usize, tab: &TabView) {
+        self.publish_icon(slot, &tab.icon);
+        self.0.push(Patch::Html {
+            id: format!("favicon-{}", tab.id),
+            value: tab.icon.html(slot),
+        });
+    }
+}

@@ -103,7 +103,7 @@ struct Candidate {
     url: String,
 }
 
-impl Page {
+impl super::lifecycle::PageLifecycle<'_> {
     /// PaintTiming::NotifyPaint, the paint timing detectors and their
     /// presentation-time registration for the main frame's committed
     /// `artifact`, at the end of its rendering update.

@@ -1,0 +1,189 @@
+//! The public assembly options for an independent Page.
+use super::*;
+
+use platform::host::PageServices;
+
+/// Each scripted Page owns a fresh runtime on its document sequence.
+#[derive(Default)]
+pub enum ScriptConfig {
+    #[default]
+    Enabled,
+    Disabled,
+    QuickJs {
+        max_stack_size: std::num::NonZeroUsize,
+        workers: Option<Arc<dyn WorkerThreadHost>>,
+    },
+    Custom(crate::browser_context::PageScripting),
+}
+
+impl ScriptConfig {
+    fn create(
+        self,
+        context: &crate::BrowserContext,
+        services: Option<&PageServices>,
+    ) -> Option<crate::browser_context::PageScripting> {
+        use javascript::quickjs_javascript_runtime::{IntlEnvironment, QuickJsJavaScriptRuntime};
+        let (mut runtime, workers) = match self {
+            Self::Disabled => return None,
+            Self::Custom(scripting) => return Some(scripting),
+            Self::Enabled => (
+                QuickJsJavaScriptRuntime::new(),
+                context.threads.workers.clone(),
+            ),
+            Self::QuickJs {
+                max_stack_size,
+                workers,
+            } => (
+                QuickJsJavaScriptRuntime::with_max_stack_size(max_stack_size.get()),
+                workers,
+            ),
+        };
+        if let Some(services) = services {
+            runtime = runtime.with_intl_environment(IntlEnvironment {
+                default_time_zone: services.time_zone.clone(),
+            });
+        }
+        Some(crate::browser_context::PageScripting {
+            runtime: Box::new(runtime),
+            workers,
+        })
+    }
+}
+
+/// Settings selected by the embedder, independent of native platform services.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PagePreferences {
+    pub prefers_reduced_motion: bool,
+    pub smooth_scrolling: bool,
+    /// None preserves the scrollbar theme supplied by the platform.
+    pub overlay_scrollbars: Option<bool>,
+}
+
+impl Default for PagePreferences {
+    fn default() -> Self {
+        Self {
+            prefers_reduced_motion: false,
+            smooth_scrolling: true,
+            overlay_scrollbars: None,
+        }
+    }
+}
+
+/// Creation inputs for a single view. The initial size is in CSS pixels.
+/// Page borrows the context and platform only while assembling its engines.
+pub struct PageConfig<'a> {
+    pub context: &'a crate::BrowserContext,
+    pub size: layout::values::Size,
+    pub scale: f64,
+    pub platform: Option<&'a PageServices>,
+    pub display: Option<platform::display::DisplayProperties>,
+    pub preferences: PagePreferences,
+    pub scripts: ScriptConfig,
+    pub client: Option<Rc<RefCell<dyn PageClient>>>,
+    pub session_storage: Option<Arc<SessionStorageNamespace>>,
+    pub wake: Option<URLWakeCallback>,
+}
+
+impl<'a> PageConfig<'a> {
+    /// Pass the value captured by WindowServices::page_services on the UI sequence.
+    pub fn new(
+        context: &'a crate::BrowserContext,
+        width: f64,
+        height: f64,
+        platform: &'a PageServices,
+    ) -> Self {
+        Self {
+            platform: Some(platform),
+            ..Self::standalone(context, width, height)
+        }
+    }
+
+    /// Use the shared context without any window services.
+    pub fn standalone(context: &'a crate::BrowserContext, width: f64, height: f64) -> Self {
+        Self {
+            context,
+            size: layout::values::Size { width, height },
+            scale: 1.0,
+            platform: None,
+            display: None,
+            preferences: PagePreferences::default(),
+            scripts: ScriptConfig::default(),
+            client: None,
+            session_storage: None,
+            wake: None,
+        }
+    }
+}
+
+impl Page {
+    /// Assemble a standalone or hosted Page using one profile's services.
+    /// The caller drives task turns and supplies any external compositor.
+    pub fn new(config: PageConfig<'_>) -> io::Result<Self> {
+        let PageConfig {
+            context,
+            size,
+            scale,
+            platform,
+            display,
+            preferences,
+            scripts,
+            client,
+            session_storage,
+            wake,
+        } = config;
+        if !scale.is_finite()
+            || scale <= 0.0
+            || [size.width, size.height]
+                .iter()
+                .any(|v| !v.is_finite() || *v < 0.0)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid Page viewport or scale",
+            ));
+        }
+
+        let mut host = context.page_environment(size);
+        // WebFrameWidgetImpl::SetZoomInternal projects the CSS viewport into
+        // LayoutUnits once. The initial browser zoom is one.
+        host.environment.device_pixel_ratio = scale;
+        host.environment.layout_zoom_factor = scale;
+        host.environment.prefers_reduced_motion = preferences.prefers_reduced_motion;
+        if let Some(metrics) = host.environment.scrollbar_theme.as_mut() {
+            if let Some(services) = platform {
+                (services.scrollbar_theme)(metrics);
+            }
+            if let Some(overlay) = preferences.overlay_scrollbars {
+                metrics.uses_overlay_scrollbars = overlay;
+            }
+        }
+        crate::UpdateWebNativeThemeScrollbarPartSizes(&mut host.environment);
+
+        let scripting = scripts.create(context, platform);
+        let mut page = context.create_page(host, client, scripting)?;
+        if let Some(services) = platform {
+            page.Apply(PageHostInput::NativeFileReader(
+                services.files.create_reader()?,
+            ))?;
+            page.Apply(PageHostInput::TextPreferences(services.text.clone()))?;
+            page.Apply(PageHostInput::KillRing((services.kill_ring)()))?;
+            page.Apply(services.cursor_size.into())?;
+        }
+        if let Some(display) = display {
+            page.Apply(PageHostInput::ScreenInfo(display.screen))?;
+            if let Some(insets) = display.safe_area {
+                page.Apply(PageHostInput::SafeAreaInsets(insets))?;
+            }
+        }
+        page.Apply(PageHostInput::ScrollAnimatorEnabled(
+            preferences.smooth_scrolling,
+        ))?;
+        if let Some(namespace) = session_storage {
+            page.Apply(PageHostInput::SessionStorageNamespace(namespace))?;
+        }
+        if let Some(wake) = wake {
+            page.Apply(PageHostInput::LoadingWakeCallback(wake))?;
+        }
+        Ok(page)
+    }
+}

@@ -31,7 +31,7 @@ impl Page {
             chrome.DidEndColorChooser(completion.chooser_id);
         }
         applied?;
-        self.UpdateFrameAndStartVisibleDeferredImages()
+        self.Lifecycle().UpdateFrameAndStartVisibleDeferredImages()
     }
 
     /// One ColorChooserReply turn of the chooser's frame while it still

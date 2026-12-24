@@ -47,7 +47,7 @@ pub(crate) fn BuildDOMProjection(
 
 /// The renderer preferences the app host installs before any input
 /// (WebViewImpl::UpdateRendererPreferences: Settings::SetEditingBehavior, the
-/// UI locale and smart insert/delete), as `apps/rechrom` and the
+/// UI locale and smart insert/delete), as `apps/rechrom_desktop` and the
 /// text_controls fixture do; SelectionController and touch adjustment read
 /// them.
 pub(crate) fn InstallInteractionTextSettings(page: &mut crate::page::Page) {

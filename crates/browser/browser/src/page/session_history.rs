@@ -1,6 +1,6 @@
-//! Joint session history of the Page's frame tree: content's
-//! NavigationControllerImpl / FrameNavigationEntry tree and RenderFrameImpl's
-//! UniqueNameHelper adapter (content/browser/renderer_host/
+//! The frame side of joint history. WebContents selects entries through
+//! NavigationController. Here each FrameNavigationEntry tree is matched to
+//! live frames with RenderFrameImpl's UniqueNameHelper adapter (content/browser/renderer_host/
 //! navigation_controller_impl.cc, content/renderer/render_frame_impl.cc).
 //! It is content/browser in Chromium, not Blink core, so it stays assembly:
 //! Blink's per-frame half (HistoryItem, DocumentLoader same-document commit)

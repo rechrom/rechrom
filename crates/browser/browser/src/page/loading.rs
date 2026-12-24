@@ -5,6 +5,18 @@ use super::*;
 
 /// Opening, loading state, pumping and parsing documents.
 impl Page {
+    /// Start a standard URL navigation with the loader's default task budget.
+    pub fn Navigate(&mut self, url: &str) -> io::Result<()> {
+        let budget = DocumentLoadBudget::default();
+        self.Open(url, budget.body_bytes, budget.parser_tokens)
+    }
+
+    /// Navigate a fully specified request using the loader's default task budget.
+    pub fn NavigateRequest(&mut self, request: &URLRequest) -> io::Result<()> {
+        let budget = DocumentLoadBudget::default();
+        self.OpenRequest(request, budget.body_bytes, budget.parser_tokens)
+    }
+
     pub fn Open(&mut self, url: &str, chunk_size: usize, token_budget: usize) -> io::Result<()> {
         self.OpenRequest(
             &URLRequest {
@@ -126,14 +138,15 @@ impl Page {
     /// old Document; their next use binds the replacement's Layout and
     /// Interaction.
     pub(super) fn DidInstallNewDocument(&mut self) {
-        if let Some(sequence) = self.painted_sequence.take() {
-            self.previous_document_frame_sequence = sequence;
-        }
+        self.presentation.DidCommitDocument();
         self.state
             .interaction_engine
             .MayUpdateHoverWhenContentUnderMouseChanged(self.state.FrameTree().root);
         self.state.widget.DidCommitNavigation();
     }
+}
+
+impl super::lifecycle::PageLifecycle<'_> {
     /// Each local frame Document's FontFaceSet effects (FontFaceSetDocument:
     /// its tasks, layout checks and face changes run against that frame's
     /// own Document).
@@ -179,33 +192,9 @@ impl Page {
             }
         }
     }
-    pub fn IsRenderingReady(&self) -> bool {
-        // The Page lifecycle owns the first-content barrier. Parser/resource
-        // scheduling reports Blink-style render-blocking sheets discovered
-        // before body insertion; renderer and host presentation never infer
-        // loading policy. Once the first frame exists, later sheets restyle
-        // normally without freezing input, matching rendering_has_begun_.
-        if self.HasPresentedFrame() {
-            return true;
-        }
-        if !self.state.MainFrameLoader().Query().HasCommittedDocument() {
-            return false;
-        }
-        // The outermost Document's render-blocking state (Document::
-        // RenderingHasBegun of the local root).
-        let Some(main) = self.state.MainFrame().CurrentDocument() else {
-            return false;
-        };
-        if !main
-            .document
-            .borrow()
-            .GetDocument()
-            .HaveRenderBlockingResourcesLoaded()
-        {
-            return false;
-        }
-        main.document.HasRenderableRoot()
-    }
+}
+
+impl Page {
     // cpp: browser/browser.cc:1646-1680
     /// An embedding-supplied body for the main frame
     /// (FrameLoader::ParseSuppliedDocument: the commit creates the next
@@ -239,7 +228,7 @@ impl Page {
         } else {
             self.state.MainFrame().ApplyDOMMutationWithoutScript(&mutation);
         }
-        self.UpdateFrameIfNeeded()
+        self.Lifecycle().UpdateFrameIfNeeded()
     }
     /// Replace the document with `source`, parsed as the supplied document.
     pub(crate) fn ParseDocumentSource(&mut self, source: &str) -> io::Result<()> {
@@ -248,6 +237,6 @@ impl Page {
             window.FlushTasks();
         }
         self.FinishSuppliedDocumentResources()?;
-        self.UpdateFrameIfNeeded()
+        self.Lifecycle().UpdateFrameIfNeeded()
     }
 }

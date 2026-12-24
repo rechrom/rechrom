@@ -1,6 +1,29 @@
 //! Page input: host input dispatch, caret, cursor and the input-side setters.
 use super::*;
 
+/// WidgetBaseInputHandler and the local root's main-thread input queue
+/// (widget_base_input_handler.cc:235-385, web_frame_widget_impl.cc:3459).
+/// The queue owns packet lifetimes. A dispatch borrows the current rendering
+/// opportunity for hit testing and invalidation, never the embedding Page.
+pub(super) struct WidgetInputHandler<'turn, 'page> {
+    pub(super) lifecycle: &'turn mut lifecycle::PageLifecycle<'page>,
+    pub(super) queue: &'page interaction::input_events::FrameAlignedInputQueue,
+}
+
+impl<'page> lifecycle::PageLifecycle<'page> {
+    pub(super) fn Input(&mut self) -> WidgetInputHandler<'_, 'page> {
+        let queue = self
+            .state
+            .interaction_engine
+            .EventHandling()
+            .MainThreadEventQueue();
+        WidgetInputHandler {
+            lifecycle: self,
+            queue,
+        }
+    }
+}
+
 /// Host input dispatch, caret and cursor.
 impl Page {
     /// The local root's Interaction (Page::MainFrame's EventHandler,
@@ -40,323 +63,9 @@ impl Page {
         &mut self,
         input: &::interaction::input_events::InputEvent,
     ) -> io::Result<::interaction::output::InteractionResult> {
-        // Blink input dispatch runs on the Oilpan-owning main thread. Hit
-        // testing editable text may materialize a ShapeResult while resolving
-        // the caret offset, so the complete input/default-action lifecycle is
-        // a managed-heap allocation boundary just like style and layout.
-        let mut heap_scope = foundation::LayoutHeapScope::new();
-        heap_scope.DeferCollection();
-        self.FlushFrameInputs()?;
-        // EventHandler hit testing enters resident PaintLayer/fragment owners.
-        // Complete the Page lifecycle before lending that lease; queued input
-        // already performs this barrier in FlushFrameInputs, while an immediate
-        // input may arrive after a DOM/style mutation with no queued samples.
-        self.CompleteLifecycleForImmediateInput()?;
-        let started = browser_tracing::profile_input().then(std::time::Instant::now);
-        let result = self.DispatchInputWithoutLifecycle(input)?;
-        let dispatched = started.map(|start| start.elapsed());
-        self.UpdateFrameAndStartVisibleDeferredImages()?;
-        self.UpdateCursor();
-        if let Some(start) = started {
-            eprintln!(
-                "page-input-profile dispatch_ms={:.3} lifecycle_cursor_ms={:.3}",
-                dispatched.unwrap().as_secs_f64() * 1000.0,
-                (start.elapsed() - dispatched.unwrap()).as_secs_f64() * 1000.0
-            );
-        }
-        Ok(result)
-    }
-    pub(super) fn DispatchInputWithoutLifecycle(
-        &mut self,
-        input: &::interaction::input_events::InputEvent,
-    ) -> io::Result<::interaction::output::InteractionResult> {
-        self.DispatchInputWithoutLifecyclePacket(input, None)
+        self.Lifecycle().Input().Dispatch(input)
     }
 
-    /// One input turn of the local root's Interaction (WebFrameWidgetImpl::
-    /// HandleInputEvent → EventHandler): the turn runs in the root Window's
-    /// realm (`WithFrameTurn`; a scriptless Page's turn reaches no author
-    /// listener), and the form submissions it prepared complete in the same
-    /// turn once the fragment borrow is released.
-    pub(super) fn RootFrameInputTurn(
-        &self,
-        mutation: interaction::mutation::InteractionMutation<'_>,
-        fragments: PaintFragmentCursor<'_>,
-    ) -> Result<interaction::output::InteractionResult, interaction::output::InteractionError>
-    {
-        let root = self.state.FrameTree().root;
-        self.state
-            .WithFrameTurn(root, |engine, document, script| {
-                let result = engine.Apply(
-                    root,
-                    mutation,
-                    interaction::mutation::TurnScope {
-                        document,
-                        fragments: Some(interaction::mutation::InteractionFragmentSource::new(
-                            fragments,
-                            &paint_skia::path_hit_test::SkiaPathHitTestFactory,
-                        )),
-                        script,
-                    },
-                );
-                engine.CompleteFormSubmissions(
-                    root,
-                    interaction::mutation::TurnScope::Document(document).WithScript(script),
-                )?;
-                result
-            })
-            .unwrap_or(Err(interaction::output::InteractionError::DetachedFrame))
-    }
-    pub(super) fn RecomputeMouseHoverStateWithoutLifecycle(&mut self) -> io::Result<()> {
-        self.EnsureInteractionScrollOwners();
-        let frame = self
-            .PresentedFrame()
-            .ok_or_else(|| io::Error::other("cannot update hover before the first frame"))?;
-        let fragments = PaintFragmentCursor::FromHandle(&frame.fragments);
-        self.RootFrameInputTurn(
-            interaction::mutation::InteractionMutation::RecomputeMouseHoverState,
-            fragments,
-        )
-        .map_err(|error| io::Error::other(format!("native synthetic hover: {error:?}")))?;
-        self.state
-            .FrameTree()
-            .CompleteChildInputEffects();
-        if self.Interaction().TakeUnbufferedInputRequest()
-            || self
-                .state
-                .FrameTree()
-                .TakeChildUnbufferedInputRequest()
-        {
-            self.MainThreadEventQueue().RequestUnbufferedInputEvents();
-        }
-        Ok(())
-    }
-
-    pub(super) fn DispatchInputWithoutLifecyclePacket(
-        &mut self,
-        input: &::interaction::input_events::InputEvent,
-        packet: Option<interaction::input_events::BorrowedInputPacket<'_>>,
-    ) -> io::Result<::interaction::output::InteractionResult> {
-        self.DispatchInputWithoutLifecyclePacketFromBrowser(input, packet, false)
-    }
-    pub(super) fn DispatchInputWithoutLifecyclePacketFromBrowser(
-        &mut self,
-        input: &::interaction::input_events::InputEvent,
-        packet: Option<interaction::input_events::BorrowedInputPacket<'_>>,
-        browser_gesture_dispatched: bool,
-    ) -> io::Result<::interaction::output::InteractionResult> {
-        // WidgetInputHandlerManager::DispatchEvent
-        // (widget_input_handler_manager.cc:686-695): while the widget defers
-        // main-frame updates or commits for the Document's first paint (a
-        // navigation committed a new Document whose rendering has not begun),
-        // input is dropped and acknowledged kNotConsumed (SuppressEvent,
-        // :153-173), not delivered and never an error. The host gate checks
-        // this when the event arrives; an event already queued or flushed when
-        // a navigation replaces the Document reaches this point with no frame
-        // of the new Document, and is suppressed the same way. (Chromium
-        // still lets mouse/pointer moves through to keep the pointer position
-        // current; Rechrom's hit test needs the new Document's first frame,
-        // so a move in that window is dropped too.)
-        if !self.HasPresentedFrame() {
-            browser_tracing::instant("input", "Input Suppressed", &[]);
-            return Ok(::interaction::output::InteractionResult::default());
-        }
-        // WebFrameWidgetImpl::HandleInputEvent (web_frame_widget_impl.cc:
-        // 3473-3479): while a drag-and-drop operation is in progress, input
-        // events are ignored except PointerCancel and GestureLongPress. The
-        // drag host (the OS session, or DevTools' InputHandler::DragController
-        // for a protocol-driven drag) owns the pointer until the drag ends.
-        if self.state.widget.DoingDragAndDrop() {
-            use interaction::input_events::{InputEvent, PointerEventType};
-            let passes = match input {
-                InputEvent::Pointer(event) => event.r#type == PointerEventType::kCancel,
-                InputEvent::Gesture(gesture) => {
-                    gesture.GetType() == interaction::input_events::web::Type::kGestureLongPress
-                }
-                // IME, committed text and focus are not WebInputEvents; they
-                // reach the widget through their own mojo paths.
-                InputEvent::Composition(_) | InputEvent::TextInput(_) | InputEvent::Focus(_) => true,
-                InputEvent::Mouse(_)
-                | InputEvent::Touch(_)
-                | InputEvent::Wheel(_)
-                | InputEvent::Key(_) => false,
-            };
-            if !passes {
-                browser_tracing::instant("input", "Input Suppressed During Drag", &[]);
-                return Ok(::interaction::output::InteractionResult {
-                    input_result: Some(::interaction::output::WebInputEventResult::kHandledSuppressed),
-                    ..Default::default()
-                });
-            }
-        }
-        if let interaction::input_events::InputEvent::Gesture(gesture) = input {
-            if self.state.widget.IsExternal() && !browser_gesture_dispatched {
-                self.state
-                    .widget.PostCompositorTask(CompositorThreadTask::Gesture(gesture.clone()));
-                return Ok(interaction::output::InteractionResult::default());
-            }
-            if self.Interaction().WillHandleCursorControlGesture(gesture) {
-                return Ok(interaction::output::InteractionResult { input_result: Some(interaction::output::WebInputEventResult::kHandledSuppressed), ..Default::default() });
-            }
-            if gesture.GetType() == interaction::input_events::web::Type::kGestureDoubleTap {
-                self.HandleDoubleTapZoom(gesture)?;
-                return Ok(interaction::output::InteractionResult { input_result: Some(interaction::output::WebInputEventResult::kHandledSystem), ..Default::default() });
-            }
-            if gesture.IsScrollEvent() {
-                self.RouteGestureScrollToImpl(gesture)?;
-                return Ok(interaction::output::InteractionResult::default());
-            }
-        }
-        self.Interaction().ValidateInput(input).map_err(|error| {
-            io::Error::other(format!("required native interaction input port: {error:?}"))
-        })?;
-        // Chromium sends a non-blocking wheel gesture to cc first. DOM still
-        // receives the same event, marked with the impl-thread disposition, so
-        // its default action does not apply the delta a second time. Regions
-        // with a cancelable listener are assigned wholly to the main thread.
-        let dispatch_profile = browser_tracing::profile_input()
-            .then(std::time::Instant::now);
-        let mut routed_input = input.clone();
-        let mut compositor_wheel = CompositorWheelResult::default();
-        if let ::interaction::input_events::InputEvent::Wheel(wheel) = &mut routed_input {
-            // A browser/compositor ingress may already carry the impl-thread
-            // disposition.  DOM dispatch must observe that same event without
-            // injecting its delta into cc a second time; the later typed
-            // ScrollOffsetChanged acknowledgement reflects the actual result.
-            if !self.state.widget.IsExternal()
-                && !wheel.compositor_owned
-                && wheel.compositor_ack.is_empty()
-            {
-                compositor_wheel = self.SynchronousCompositorWheel(wheel)?;
-                wheel.compositor_owned = compositor_wheel.compositor_owned;
-                wheel.compositor_nonblocking = compositor_wheel.dom_ack.is_none();
-                if let Some(request) = compositor_wheel.dom_ack {
-                    wheel.compositor_ack.push(request);
-                }
-            }
-        }
-        let compositor_done = dispatch_profile.map(|start| start.elapsed());
-
-        self.EnsureInteractionScrollOwners();
-        // WebFrameWidgetImpl::HandleMouseDown (web_frame_widget_impl.cc:
-        // 1154-1161): a primary-button press on the page closes the open
-        // popup before the press is handled, remembered so a press that
-        // reopens the same popup closes it again (cc:1193-1198).
-        let primary_down = match &routed_input {
-            ::interaction::input_events::InputEvent::Mouse(event) => {
-                event.r#type == ::interaction::input_events::MouseEventType::kDown
-                    && event.button == ::interaction::input_events::MouseButton::kPrimary
-            }
-            ::interaction::input_events::InputEvent::Pointer(event) => {
-                event.r#type == ::interaction::input_events::PointerEventType::kDown
-                    && event.pointer_type == ::interaction::input_events::PointerType::kMouse
-                    && event.button == ::interaction::input_events::MouseButton::kPrimary
-            }
-            _ => false,
-        };
-        let hidden_popup = if primary_down {
-            self.CancelPagePopup()?
-        } else {
-            None
-        };
-        // EventHandler's hit test takes LocalFrameView::
-        // UpdateLifecycleToPrePaintClean before it reads layout (event_handler.cc
-        // HitTestResultAtLocation), so a layout invalidated since the last
-        // frame is brought up to date rather than failing the dispatch.
-        if self.PresentedFrame().is_none() {
-            let _ = super::lifecycle::UpdateLifecycleToPrePaintClean(&self.state);
-        }
-        let Some(frame) = self.PresentedFrame() else {
-            // No layout of the current Document at all: suppressed as
-            // WidgetInputHandlerManager::DispatchEvent does above.
-            browser_tracing::instant("input", "Input Suppressed", &[]);
-            return Ok(::interaction::output::InteractionResult::default());
-        };
-        let fragments = PaintFragmentCursor::FromHandle(&frame.fragments);
-        let result = self
-            .RootFrameInputTurn(
-                interaction::mutation::InteractionMutation::Input {
-                    input: &routed_input,
-                    packet,
-                },
-                fragments,
-            )
-            .map_err(|error| io::Error::other(format!("native input: {error:?}")))?;
-        if let Some(hidden) = hidden_popup {
-            let reopened = *self.state.chrome_client.page_popup.borrow();
-            if reopened.is_some_and(|popup| popup == hidden) {
-                self.CancelPagePopup()?;
-            }
-        }
-        self.state
-            .FrameTree()
-            .CompleteChildInputEffects();
-        if self.Interaction().TakeUnbufferedInputRequest()
-            || self
-                .state
-                .FrameTree()
-                .TakeChildUnbufferedInputRequest()
-        {
-            self.MainThreadEventQueue().RequestUnbufferedInputEvents();
-        }
-        if packet.is_none() {
-            self.MainThreadEventQueue().DidDispatchImmediateInput(input);
-        }
-        let dom_done = dispatch_profile.map(|start| start.elapsed());
-
-        if !result.default_prevented {
-            if let ::interaction::input_events::InputEvent::Wheel(_) = &routed_input {
-                if compositor_wheel.compositor_owned {
-                    self.FindScrollTargetsOnMainThread(compositor_wheel.effects)?;
-                    if compositor_wheel.submitted {
-                        self.PresentCompositorOnlyFrame();
-                    }
-                }
-            }
-        }
-        if let ::interaction::input_events::InputEvent::Wheel(wheel) = &routed_input {
-            // Production queued wheels ACK each original callback through
-            // MainThreadEventQueue, including a detached/no-consumer packet.
-            // Inline/direct ingress creates its cc request here instead.
-            if packet.is_none() || !self.state.widget.IsExternal() {
-                for acknowledgement in
-                    ::interaction::output::WheelDOMAcknowledgements(wheel, result.default_prevented)
-                {
-                    self.RouteImplInput(InputToImpl::WheelDOMAcknowledgement {
-                        request: acknowledgement.request,
-                        default_prevented: acknowledgement.default_prevented,
-                    })?;
-                }
-            }
-        }
-        if let (Some(start), Some(compositor), Some(dom)) =
-            (dispatch_profile, compositor_done, dom_done)
-        {
-            if matches!(
-                routed_input,
-                ::interaction::input_events::InputEvent::Wheel(_)
-            ) {
-                eprintln!(
-                    "page-wheel-dispatch-profile compositor_ms={:.3} dom_ms={:.3} reflect_ms={:.3} total_ms={:.3}",
-                    compositor.as_secs_f64() * 1000.0,
-                    (dom - compositor).as_secs_f64() * 1000.0,
-                    (start.elapsed() - dom).as_secs_f64() * 1000.0,
-                    start.elapsed().as_secs_f64() * 1000.0,
-                );
-            }
-        }
-
-        let restart = matches!(
-            routed_input,
-            ::interaction::input_events::InputEvent::Key(_)
-                | ::interaction::input_events::InputEvent::TextInput(_)
-                | ::interaction::input_events::InputEvent::Composition(_)
-                | ::interaction::input_events::InputEvent::Focus(_)
-        ) || matches!(&routed_input, ::interaction::input_events::InputEvent::Mouse(event)
-                if event.r#type == ::interaction::input_events::MouseEventType::kDown);
-        self.UpdateFramesAppearance(restart);
-        Ok(result)
-    }
     /// Host view activation is independent of the DOM's focused element.
     /// WebFrameWidgetImpl::SetFocus -> WebViewImpl::SetPageFocus: the Page's
     /// FocusController takes the activation and focus.
@@ -392,8 +101,9 @@ impl Page {
                     .ValidationMessageClient()
                     .HideValidationMessageImmediately();
             }
-            self.UpdateFramesAppearance(true);
-            self.UpdateFrameAndStartVisibleDeferredImages()?;
+            self.Lifecycle().UpdateFramesAppearance(true);
+            self.Lifecycle()
+                .UpdateFrameAndStartVisibleDeferredImages()?;
         }
         Ok(())
     }
@@ -435,8 +145,8 @@ impl Page {
             selection.end,
             selection.backward,
         ) {
-            self.UpdateFramesAppearance(true);
-            self.UpdateFrameIfNeeded()?;
+            self.Lifecycle().UpdateFramesAppearance(true);
+            self.Lifecycle().UpdateFrameIfNeeded()?;
         }
         Ok(())
     }
@@ -457,9 +167,7 @@ impl Page {
                 if let Some(controller) = runtime.form_controller.get() {
                     controller.SetFileReader(reader.clone());
                 }
-                if let Some(controller) =
-                    runtime.document.borrow().GetDocument().FormController()
-                {
+                if let Some(controller) = runtime.document.borrow().GetDocument().FormController() {
                     controller.SetNativeFileReader(reader.clone());
                 }
             }
@@ -479,13 +187,12 @@ impl Page {
         ui_locale: &std::ffi::CStr,
         smart_insert_delete_enabled: bool,
     ) {
-        *self.state.settings.interaction_text_settings.borrow_mut() = Some(
-            interaction::embedder::hit_test::InteractionTextSettings {
+        *self.state.settings.interaction_text_settings.borrow_mut() =
+            Some(interaction::embedder::hit_test::InteractionTextSettings {
                 editing_behavior,
                 smart_insert_delete_enabled,
                 ui_locale: ui_locale.to_owned(),
-            },
-        );
+            });
     }
     /// Locale's native format/symbol data. DateTimeEdit behavior and retained
     /// partial values remain owned by Interaction, independent of this host.
@@ -509,14 +216,21 @@ impl Page {
                 "invalid native widget scale",
             ));
         }
-        self.state.chrome_client.context_menu_widget_geometry.set(Some(geometry));
+        self.state
+            .chrome_client
+            .context_menu_widget_geometry
+            .set(Some(geometry));
         Ok(())
     }
 
     /// Source RenderWidgetHostViewBase::SetSystemCursorSize, cc:526-530.
     /// The native host reports DIP dimensions and republishes on OS cursor
     /// settings changes; layout zoom and device scale do not alter this input.
-    pub(crate) fn SetSystemCursorSize(&mut self, width_dip: f32, height_dip: f32) -> io::Result<()> {
+    pub(crate) fn SetSystemCursorSize(
+        &mut self,
+        width_dip: f32,
+        height_dip: f32,
+    ) -> io::Result<()> {
         if !width_dip.is_finite() || !height_dip.is_finite() || width_dip < 0.0 || height_dip < 0.0
         {
             return Err(io::Error::new(
@@ -530,7 +244,7 @@ impl Page {
         };
         if self.state.system_cursor_size_dip.get() != Some(size) {
             self.state.system_cursor_size_dip.set(Some(size));
-            self.UpdateCursorFeedback(true);
+            self.Lifecycle().UpdateCursorFeedback(true);
         }
         Ok(())
     }
@@ -541,6 +255,9 @@ impl Page {
         let state = main.interaction_state.borrow();
         state.focused_element.map(dom::Element::Id)
     }
+}
+
+impl super::lifecycle::PageLifecycle<'_> {
     pub(super) fn UpdateCursor(&mut self) {
         self.UpdateCursorFeedback(false);
     }
@@ -551,7 +268,7 @@ impl Page {
     pub(super) fn UpdateCursorFeedback(&mut self, force: bool) {
         // SelectCursor's resize and autoscroll branches read the frame's
         // ScrollManager.
-        self.EnsureInteractionScrollOwners();
+        self.state.interaction_engine.EnsureScrollOwners();
         let mut image_failures = Vec::new();
         let update = self
             .state
@@ -563,7 +280,7 @@ impl Page {
             eprintln!(
                 "rechrom-cursor-image-error\t{}",
                 serde_json::json!({
-                    "url": self.URL(), "resource_id": failure.resource_id,
+                    "url": self.state.MainFrameLoader().Query().CurrentURL(), "resource_id": failure.resource_id,
                     "kind": format!("{:?}", failure.kind), "message": failure.message,
                 })
             );
@@ -585,7 +302,7 @@ impl Page {
                 eprintln!(
                     "rechrom-cursor-error\t{}",
                     serde_json::json!({
-                        "url": self.URL(), "error": format!("{error:?}"),
+                        "url": self.state.MainFrameLoader().Query().CurrentURL(), "error": format!("{error:?}"),
                     })
                 );
             }
@@ -599,8 +316,339 @@ impl Page {
     pub(super) fn MainFrame(&self) -> Rc<local_frame::LocalFrame> {
         self.state.MainFrame().clone()
     }
-    /// The main frame's FrameLoader (LocalFrame::Loader of Page::MainFrame).
-    pub(super) fn MainFrameLoader(&self) -> Rc<loader::FrameLoader> {
-        self.state.MainFrameLoader().clone()
+}
+
+impl WidgetInputHandler<'_, '_> {
+    pub(super) fn Interaction(&self) -> interaction::Interaction<'static> {
+        self.lifecycle
+            .state
+            .RootInteraction()
+            .expect("the main frame's Document is attached")
+    }
+
+    fn CompleteInputEffects(&self) {
+        self.lifecycle.state.FrameTree().CompleteChildInputEffects();
+        if self.Interaction().TakeUnbufferedInputRequest()
+            || self
+                .lifecycle
+                .state
+                .FrameTree()
+                .TakeChildUnbufferedInputRequest()
+        {
+            self.queue.RequestUnbufferedInputEvents();
+        }
+    }
+
+    // cpp: browser/browser.cc:894-903
+    pub(super) fn Dispatch(
+        &mut self,
+        input: &::interaction::input_events::InputEvent,
+    ) -> io::Result<::interaction::output::InteractionResult> {
+        // Blink input dispatch runs on the Oilpan-owning main thread. Hit
+        // testing editable text may materialize a ShapeResult while resolving
+        // the caret offset, so the complete input/default-action lifecycle is
+        // a managed-heap allocation boundary just like style and layout.
+        let mut heap_scope = foundation::LayoutHeapScope::new();
+        heap_scope.DeferCollection();
+        self.FlushFrameInputs()?;
+        // EventHandler hit testing enters resident PaintLayer/fragment owners.
+        // Complete the Page lifecycle before lending that lease; queued input
+        // already performs this barrier in FlushFrameInputs, while an immediate
+        // input may arrive after a DOM/style mutation with no queued samples.
+        self.lifecycle.CompleteLifecycleForImmediateInput()?;
+        let started = browser_tracing::profile_input().then(std::time::Instant::now);
+        let result = self.HandleInputEvent(input, None, false)?;
+        let dispatched = started.map(|start| start.elapsed());
+        self.lifecycle.UpdateFrameAndStartVisibleDeferredImages()?;
+        self.lifecycle.UpdateCursor();
+        if let Some(start) = started {
+            eprintln!(
+                "page-input-profile dispatch_ms={:.3} lifecycle_cursor_ms={:.3}",
+                dispatched.unwrap().as_secs_f64() * 1000.0,
+                (start.elapsed() - dispatched.unwrap()).as_secs_f64() * 1000.0
+            );
+        }
+        Ok(result)
+    }
+    /// One input turn of the local root's Interaction (WebFrameWidgetImpl::
+    /// HandleInputEvent → EventHandler): the turn runs in the root Window's
+    /// realm (`WithFrameTurn`; a scriptless Page's turn reaches no author
+    /// listener), and the form submissions it prepared complete in the same
+    /// turn once the fragment borrow is released.
+    fn RootFrameInputTurn(
+        &self,
+        mutation: interaction::mutation::InteractionMutation<'_>,
+        fragments: PaintFragmentCursor<'_>,
+    ) -> Result<interaction::output::InteractionResult, interaction::output::InteractionError> {
+        let root = self.lifecycle.state.FrameTree().root;
+        self.lifecycle
+            .state
+            .WithFrameTurn(root, |engine, document, script| {
+                let result = engine.Apply(
+                    root,
+                    mutation,
+                    interaction::mutation::TurnScope {
+                        document,
+                        fragments: Some(interaction::mutation::InteractionFragmentSource::new(
+                            fragments,
+                            &paint_skia::path_hit_test::SkiaPathHitTestFactory,
+                        )),
+                        script,
+                    },
+                );
+                engine.CompleteFormSubmissions(
+                    root,
+                    interaction::mutation::TurnScope::Document(document).WithScript(script),
+                )?;
+                result
+            })
+            .unwrap_or(Err(interaction::output::InteractionError::DetachedFrame))
+    }
+    pub(super) fn RecomputeMouseHoverStateWithoutLifecycle(&mut self) -> io::Result<()> {
+        self.lifecycle.state.interaction_engine.EnsureScrollOwners();
+        let frame = self
+            .lifecycle
+            .presentation
+            .PresentedFrame(self.lifecycle.state)
+            .ok_or_else(|| io::Error::other("cannot update hover before the first frame"))?;
+        let fragments = PaintFragmentCursor::FromHandle(&frame.fragments);
+        self.RootFrameInputTurn(
+            interaction::mutation::InteractionMutation::RecomputeMouseHoverState,
+            fragments,
+        )
+        .map_err(|error| io::Error::other(format!("native synthetic hover: {error:?}")))?;
+        self.CompleteInputEffects();
+        Ok(())
+    }
+
+    pub(super) fn HandleInputEvent(
+        &mut self,
+        input: &::interaction::input_events::InputEvent,
+        packet: Option<interaction::input_events::BorrowedInputPacket<'_>>,
+        browser_gesture_dispatched: bool,
+    ) -> io::Result<::interaction::output::InteractionResult> {
+        // WidgetInputHandlerManager::DispatchEvent
+        // (widget_input_handler_manager.cc:686-695): while the widget defers
+        // main-frame updates or commits for the Document's first paint (a
+        // navigation committed a new Document whose rendering has not begun),
+        // input is dropped and acknowledged kNotConsumed (SuppressEvent,
+        // :153-173), not delivered and never an error. The host gate checks
+        // this when the event arrives; an event already queued or flushed when
+        // a navigation replaces the Document reaches this point with no frame
+        // of the new Document, and is suppressed the same way. (Chromium
+        // still lets mouse/pointer moves through to keep the pointer position
+        // current; Rechrom's hit test needs the new Document's first frame,
+        // so a move in that window is dropped too.)
+        if self.lifecycle.presentation.CurrentSequence().is_none() {
+            browser_tracing::instant("input", "Input Suppressed", &[]);
+            return Ok(::interaction::output::InteractionResult::default());
+        }
+        // WebFrameWidgetImpl::HandleInputEvent (web_frame_widget_impl.cc:
+        // 3473-3479): while a drag-and-drop operation is in progress, input
+        // events are ignored except PointerCancel and GestureLongPress. The
+        // drag host (the OS session, or DevTools' InputHandler::DragController
+        // for a protocol-driven drag) owns the pointer until the drag ends.
+        if self.lifecycle.state.widget.DoingDragAndDrop() {
+            use interaction::input_events::{InputEvent, PointerEventType};
+            let passes = match input {
+                InputEvent::Pointer(event) => event.r#type == PointerEventType::kCancel,
+                InputEvent::Gesture(gesture) => {
+                    gesture.GetType() == interaction::input_events::web::Type::kGestureLongPress
+                }
+                // IME, committed text and focus are not WebInputEvents; they
+                // reach the widget through their own mojo paths.
+                InputEvent::Composition(_) | InputEvent::TextInput(_) | InputEvent::Focus(_) => {
+                    true
+                }
+                InputEvent::Mouse(_)
+                | InputEvent::Touch(_)
+                | InputEvent::Wheel(_)
+                | InputEvent::Key(_) => false,
+            };
+            if !passes {
+                browser_tracing::instant("input", "Input Suppressed During Drag", &[]);
+                return Ok(::interaction::output::InteractionResult {
+                    input_result: Some(
+                        ::interaction::output::WebInputEventResult::kHandledSuppressed,
+                    ),
+                    ..Default::default()
+                });
+            }
+        }
+        if let interaction::input_events::InputEvent::Gesture(gesture) = input {
+            if self.lifecycle.state.widget.IsExternal() && !browser_gesture_dispatched {
+                self.lifecycle
+                    .state
+                    .widget
+                    .PostCompositorTask(CompositorThreadTask::Gesture(gesture.clone()));
+                return Ok(interaction::output::InteractionResult::default());
+            }
+            if self.Interaction().WillHandleCursorControlGesture(gesture) {
+                return Ok(interaction::output::InteractionResult {
+                    input_result: Some(
+                        interaction::output::WebInputEventResult::kHandledSuppressed,
+                    ),
+                    ..Default::default()
+                });
+            }
+            if gesture.GetType() == interaction::input_events::web::Type::kGestureDoubleTap {
+                self.HandleDoubleTapZoom(gesture)?;
+                return Ok(interaction::output::InteractionResult {
+                    input_result: Some(interaction::output::WebInputEventResult::kHandledSystem),
+                    ..Default::default()
+                });
+            }
+            if gesture.IsScrollEvent() {
+                self.RouteGestureScrollToImpl(gesture)?;
+                return Ok(interaction::output::InteractionResult::default());
+            }
+        }
+        self.Interaction().ValidateInput(input).map_err(|error| {
+            io::Error::other(format!("required native interaction input port: {error:?}"))
+        })?;
+        // Chromium sends a non-blocking wheel gesture to cc first. DOM still
+        // receives the same event, marked with the impl-thread disposition, so
+        // its default action does not apply the delta a second time. Regions
+        // with a cancelable listener are assigned wholly to the main thread.
+        let dispatch_profile = browser_tracing::profile_input().then(std::time::Instant::now);
+        let mut routed_input = input.clone();
+        let mut compositor_wheel = CompositorWheelResult::default();
+        if let ::interaction::input_events::InputEvent::Wheel(wheel) = &mut routed_input {
+            // A browser/compositor ingress may already carry the impl-thread
+            // disposition.  DOM dispatch must observe that same event without
+            // injecting its delta into cc a second time; the later typed
+            // ScrollOffsetChanged acknowledgement reflects the actual result.
+            if !self.lifecycle.state.widget.IsExternal()
+                && !wheel.compositor_owned
+                && wheel.compositor_ack.is_empty()
+            {
+                compositor_wheel = self.SynchronousCompositorWheel(wheel)?;
+                wheel.compositor_owned = compositor_wheel.compositor_owned;
+                wheel.compositor_nonblocking = compositor_wheel.dom_ack.is_none();
+                if let Some(request) = compositor_wheel.dom_ack {
+                    wheel.compositor_ack.push(request);
+                }
+            }
+        }
+        let compositor_done = dispatch_profile.map(|start| start.elapsed());
+
+        self.lifecycle.state.interaction_engine.EnsureScrollOwners();
+        // WebFrameWidgetImpl::HandleMouseDown (web_frame_widget_impl.cc:
+        // 1154-1161): a primary-button press on the page closes the open
+        // popup before the press is handled, remembered so a press that
+        // reopens the same popup closes it again (cc:1193-1198).
+        let primary_down = match &routed_input {
+            ::interaction::input_events::InputEvent::Mouse(event) => {
+                event.r#type == ::interaction::input_events::MouseEventType::kDown
+                    && event.button == ::interaction::input_events::MouseButton::kPrimary
+            }
+            ::interaction::input_events::InputEvent::Pointer(event) => {
+                event.r#type == ::interaction::input_events::PointerEventType::kDown
+                    && event.pointer_type == ::interaction::input_events::PointerType::kMouse
+                    && event.button == ::interaction::input_events::MouseButton::kPrimary
+            }
+            _ => false,
+        };
+        let hidden_popup = if primary_down {
+            self.CancelPagePopup()?
+        } else {
+            None
+        };
+        // EventHandler's hit test takes LocalFrameView::
+        // UpdateLifecycleToPrePaintClean before it reads layout (event_handler.cc
+        // HitTestResultAtLocation), so a layout invalidated since the last
+        // frame is brought up to date rather than failing the dispatch.
+        if self
+            .lifecycle
+            .presentation
+            .PresentedFrame(self.lifecycle.state)
+            .is_none()
+        {
+            let _ = super::lifecycle::UpdateLifecycleToPrePaintClean(self.lifecycle.state);
+        }
+        let Some(frame) = self
+            .lifecycle
+            .presentation
+            .PresentedFrame(self.lifecycle.state)
+        else {
+            // No layout of the current Document at all: suppressed as
+            // WidgetInputHandlerManager::DispatchEvent does above.
+            browser_tracing::instant("input", "Input Suppressed", &[]);
+            return Ok(::interaction::output::InteractionResult::default());
+        };
+        let fragments = PaintFragmentCursor::FromHandle(&frame.fragments);
+        let result = self
+            .RootFrameInputTurn(
+                interaction::mutation::InteractionMutation::Input {
+                    input: &routed_input,
+                    packet,
+                },
+                fragments,
+            )
+            .map_err(|error| io::Error::other(format!("native input: {error:?}")))?;
+        if let Some(hidden) = hidden_popup {
+            let reopened = *self.lifecycle.state.chrome_client.page_popup.borrow();
+            if reopened.is_some_and(|popup| popup == hidden) {
+                self.CancelPagePopup()?;
+            }
+        }
+        self.CompleteInputEffects();
+        if packet.is_none() {
+            self.queue.DidDispatchImmediateInput(input);
+        }
+        let dom_done = dispatch_profile.map(|start| start.elapsed());
+
+        if !result.default_prevented {
+            if let ::interaction::input_events::InputEvent::Wheel(_) = &routed_input {
+                if compositor_wheel.compositor_owned {
+                    self.FindScrollTargetsOnMainThread(compositor_wheel.effects)?;
+                    if compositor_wheel.submitted {
+                        self.PresentCompositorOnlyFrame();
+                    }
+                }
+            }
+        }
+        if let ::interaction::input_events::InputEvent::Wheel(wheel) = &routed_input {
+            // Production queued wheels ACK each original callback through
+            // MainThreadEventQueue, including a detached/no-consumer packet.
+            // Inline/direct ingress creates its cc request here instead.
+            if packet.is_none() || !self.lifecycle.state.widget.IsExternal() {
+                for acknowledgement in
+                    ::interaction::output::WheelDOMAcknowledgements(wheel, result.default_prevented)
+                {
+                    self.RouteImplInput(InputToImpl::WheelDOMAcknowledgement {
+                        request: acknowledgement.request,
+                        default_prevented: acknowledgement.default_prevented,
+                    })?;
+                }
+            }
+        }
+        if let (Some(start), Some(compositor), Some(dom)) =
+            (dispatch_profile, compositor_done, dom_done)
+        {
+            if matches!(
+                routed_input,
+                ::interaction::input_events::InputEvent::Wheel(_)
+            ) {
+                eprintln!(
+                    "page-wheel-dispatch-profile compositor_ms={:.3} dom_ms={:.3} reflect_ms={:.3} total_ms={:.3}",
+                    compositor.as_secs_f64() * 1000.0,
+                    (dom - compositor).as_secs_f64() * 1000.0,
+                    (start.elapsed() - dom).as_secs_f64() * 1000.0,
+                    start.elapsed().as_secs_f64() * 1000.0,
+                );
+            }
+        }
+
+        let restart = matches!(
+            routed_input,
+            ::interaction::input_events::InputEvent::Key(_)
+                | ::interaction::input_events::InputEvent::TextInput(_)
+                | ::interaction::input_events::InputEvent::Composition(_)
+                | ::interaction::input_events::InputEvent::Focus(_)
+        ) || matches!(&routed_input, ::interaction::input_events::InputEvent::Mouse(event)
+                if event.r#type == ::interaction::input_events::MouseEventType::kDown);
+        self.lifecycle.UpdateFramesAppearance(restart);
+        Ok(result)
     }
 }

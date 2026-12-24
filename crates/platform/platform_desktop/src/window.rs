@@ -233,22 +233,23 @@ impl<T: 'static> ApplicationHandler<T> for Desktop<'_, T> {
     fn resumed(&mut self, events: &ActiveEventLoop) {
         if self.bound {
             if let Some(window) = &self.window {
-                self.send(events, WindowEvent::Resized(metrics(window)));
+                self.send(events, WindowEvent::Resumed(metrics(window)));
             }
             return;
         }
         match self.bind(events) {
             Ok(binding) => {
                 self.bound = true;
-                self.send(events, WindowEvent::Resumed(binding));
+                self.send(events, WindowEvent::Attached(binding));
             }
             Err(error) => self.send(events, WindowEvent::Error(error)),
         }
     }
     fn suspended(&mut self, events: &ActiveEventLoop) {
-        native_drag::shutdown();
-        self.bound = false;
-        self.controls = Rc::default();
+        if !self.bound {
+            return;
+        }
+        self.controls.clear_caption();
         self.caption_press = false;
         self.input = InputState::default();
         self.send(events, WindowEvent::Suspended);

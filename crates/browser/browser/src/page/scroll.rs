@@ -11,6 +11,28 @@ use super::compositor_input::FindScrollTargetRequest;
 use interaction::input_events::WheelEvent;
 
 impl Page {
+    /// TreeScope::HitTestPoint (tree_scope.cc:246-261). Resolve a widget's
+    /// target before dispatch can transfer focus and report a blur target.
+    pub fn HitTestNode(&mut self, point: Offset) -> io::Result<Option<u64>> {
+        let binding = self.Lifecycle().Input().LocalRootHitTestBinding()?;
+        let nodes = self
+            .state
+            .interaction_engine
+            .HitTesting()
+            .NodesAtPoint(&binding, point, false)
+            .map_err(|error| io::Error::other(format!("widget hit test: {error:?}")))?;
+        Ok(nodes.into_iter().next())
+    }
+
+    pub fn FindScrollTargetsOnMainThread(
+        &mut self,
+        requests: Vec<FindScrollTargetRequest>,
+    ) -> io::Result<()> {
+        self.Lifecycle().Input().FindScrollTargetsOnMainThread(requests)
+    }
+}
+
+impl super::input::WidgetInputHandler<'_, '_> {
     /// The widget's main-thread hit test over the local root (WebFrameWidgetImpl::
     /// GetScrollableContainerIdAt, ComputeBlockBound), run by Interaction.
     /// WidgetInputHandlerManager runs it only after UpdateLifecycle: a newly
@@ -19,22 +41,9 @@ impl Page {
     /// synchronous lifecycle barrier as ordinary EventHandler input runs
     /// before the hit test borrows fragments.
     fn LocalRootHitTestBinding(&mut self) -> io::Result<interaction::mutation::FrameHostBinding> {
-        self.CompleteLifecycleForImmediateInput()?;
-        super::frame_view_host::FrameViewHost::Binding(&self.state.FrameTree().main_frame)
+        self.lifecycle.CompleteLifecycleForImmediateInput()?;
+        super::frame_view_host::FrameViewHost::Binding(&self.lifecycle.state.FrameTree().main_frame)
             .ok_or_else(|| io::Error::other("widget hit test requires the local root"))
-    }
-
-    /// TreeScope::HitTestPoint (tree_scope.cc:246-261). Resolve a widget's
-    /// target before dispatch can transfer focus and report a blur target.
-    pub fn HitTestNode(&mut self, point: Offset) -> io::Result<Option<u64>> {
-        let binding = self.LocalRootHitTestBinding()?;
-        let nodes = self
-            .state
-            .interaction_engine
-            .HitTesting()
-            .NodesAtPoint(&binding, point, false)
-            .map_err(|error| io::Error::other(format!("widget hit test: {error:?}")))?;
-        Ok(nodes.into_iter().next())
     }
 
     /// WidgetInputHandlerManager's main-thread hit test for the compositor's
@@ -46,8 +55,7 @@ impl Page {
         point: Offset,
     ) -> io::Result<Option<compositor_values::input_types::ElementId>> {
         let binding = self.LocalRootHitTestBinding()?;
-        let id = self
-            .state
+        let id = self.lifecycle.state
             .interaction_engine
             .HitTesting()
             .ScrollableContainerAt(&binding, point)
@@ -58,7 +66,7 @@ impl Page {
     /// WebFrameWidgetImpl::ComputeBlockBound for double-tap zoom.
     pub(super) fn BlockBoundsAt(&mut self, point: Offset) -> io::Result<gfx::Rect> {
         let binding = self.LocalRootHitTestBinding()?;
-        self.state
+        self.lifecycle.state
             .interaction_engine
             .HitTesting()
             .BlockBoundsAt(&binding, point)
@@ -70,7 +78,7 @@ impl Page {
     /// 504-520,989-1015): the reply (FindScrollTargetReply ->
     /// ContinueScrollBeginAfterMainThreadHitTest) goes to the compositor
     /// thread's input-blocking runner.
-    pub fn FindScrollTargetsOnMainThread(
+    pub(super) fn FindScrollTargetsOnMainThread(
         &mut self,
         requests: Vec<FindScrollTargetRequest>,
     ) -> io::Result<()> {
@@ -88,7 +96,7 @@ impl Page {
             // through the same current active-artifact scale before
             // borrowing Interaction's resident cursor.
             let widget_scale = f64::from(super::compositor_input::InputWidgetScale(
-                self.state.widget.PresenterInputScale(),
+                self.lifecycle.state.widget.PresenterInputScale(),
             ));
             let scroll_element_id = self.ScrollableContainerAt(Offset {
                 x: f64::from(position.x()) / widget_scale,
@@ -100,9 +108,9 @@ impl Page {
                 request,
                 scroll_element_id,
             };
-            let runner = self.state.widget.InputBlockingTaskRunner();
+            let runner = self.lifecycle.state.widget.InputBlockingTaskRunner();
             match runner {
-                Some(runner) if self.state.widget.IsExternal() => {
+                Some(runner) if self.lifecycle.state.widget.IsExternal() => {
                     let _ = runner.PostTask(CompositorThreadTask::ImplInput(reply));
                 }
                 _ => self.RouteImplInput(reply)?,
@@ -124,13 +132,13 @@ impl Page {
     pub(super) fn PresentCompositorOnlyFrame(&mut self) {
         // The presented frame reflects the widget's processed compositor
         // scroll generation (PresentedFrame reads it).
-        let Some(frame) = self.PresentedFrame() else {
+        let Some(frame) = self.lifecycle.presentation.PresentedFrame(self.lifecycle.state) else {
             return;
         };
-        let Some(artifact) = self.state.CurrentPaintArtifact() else {
+        let Some(artifact) = self.lifecycle.state.CurrentPaintArtifact() else {
             return;
         };
-        self.state.view_client.borrow_mut().DidPresentFrame(&frame, &artifact);
+        self.lifecycle.state.view_client.borrow_mut().DidPresentFrame(&frame, &artifact);
     }
 
     /// The test presenter's InputHandlerProxy::HandleInputEventWithLatencyInfo
@@ -140,11 +148,10 @@ impl Page {
         &mut self,
         wheel: &WheelEvent,
     ) -> io::Result<CompositorWheelResult> {
-        let result = self
-            .state
+        let result = self.lifecycle.state
             .widget
             .WithPresenter(false, |presenter, host, client| presenter.Wheel(host, client, wheel));
-        self.TakeScrollFinishedHoverDirty();
+        self.lifecycle.state.widget.TakeScrollFinishedHoverDirty();
         result
     }
 
@@ -154,11 +161,11 @@ impl Page {
     /// 504-520,1171-1230); the test presenter runs it here, where its
     /// compositor task runner would.
     pub(super) fn RouteImplInput(&mut self, input: InputToImpl) -> io::Result<()> {
-        if self.state.widget.IsExternal() {
-            self.state.widget.PostCompositorTask(CompositorThreadTask::ImplInput(input));
+        if self.lifecycle.state.widget.IsExternal() {
+            self.lifecycle.state.widget.PostCompositorTask(CompositorThreadTask::ImplInput(input));
             return Ok(());
         }
-        let result = self.state.widget.WithPresenter(true, |presenter, host, client| {
+        let result = self.lifecycle.state.widget.WithPresenter(true, |presenter, host, client| {
             presenter.ImplInput(host, client, input)
         });
         self.FinishSynchronousContinuation(result)
@@ -171,12 +178,12 @@ impl Page {
         gesture: &interaction::input_events::WebGestureEvent,
     ) -> io::Result<()> {
         compositor_input::ValidateGestureCompositorInput(gesture)?;
-        if self.state.widget.IsExternal() {
-            self.state
+        if self.lifecycle.state.widget.IsExternal() {
+            self.lifecycle.state
                 .widget.PostCompositorTask(CompositorThreadTask::GestureScroll(gesture.clone()));
             return Ok(());
         }
-        let result = self.state.widget.WithPresenter(true, |presenter, host, client| {
+        let result = self.lifecycle.state.widget.WithPresenter(true, |presenter, host, client| {
             presenter.GestureScroll(host, client, gesture)
         });
         self.FinishSynchronousContinuation(result)
@@ -190,15 +197,15 @@ impl Page {
         &mut self,
         mutation: layerize::mutation::LayerizeMutation<'_>,
     ) -> io::Result<()> {
-        if self.state.widget.IsExternal() {
-            if !self.state.widget.layer_tree.HasHost() {
+        if self.lifecycle.state.widget.IsExternal() {
+            if !self.lifecycle.state.widget.layer_tree.HasHost() {
                 return Err(io::Error::other("external compositor is not started"));
             }
-            return self.state.widget.layer_tree.Mutate(mutation);
+            return self.lifecycle.state.widget.layer_tree.Mutate(mutation);
         }
-        self.state.widget.EnsureCompositor()?;
-        self.state.widget.layer_tree.Mutate(mutation)?;
-        self.DidMutateMainCompositor()
+        self.lifecycle.state.widget.EnsureCompositor()?;
+        self.lifecycle.state.widget.layer_tree.Mutate(mutation)?;
+        self.lifecycle.state.widget.DidMutateMainCompositor()
     }
 
     /// Ends a test-presenter call of a continued input (main-thread hit-test
@@ -208,7 +215,7 @@ impl Page {
         &mut self,
         result: io::Result<CompositorWheelResult>,
     ) -> io::Result<()> {
-        self.TakeScrollFinishedHoverDirty();
+        self.lifecycle.state.widget.TakeScrollFinishedHoverDirty();
         let result = result?;
         assert!(
             result.dom_ack.is_none(),

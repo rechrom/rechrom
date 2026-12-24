@@ -122,6 +122,32 @@ pub struct WindowServices {
     pub scrollbar_theme: Arc<ScrollbarTheme>,
 }
 
+/// The platform inputs for one page. Capture device and locale values on
+/// the window sequence. File readers and editing services are created on
+/// the document sequence. No window, clipboard or dialog handle is retained.
+#[derive(Clone)]
+pub struct PageServices {
+    pub text: InteractionTextSettings,
+    pub cursor_size: SystemCursorSize,
+    pub time_zone: Option<javascript::quickjs_javascript_runtime::HostTimeZone>,
+    pub files: Arc<dyn FileAccess>,
+    pub kill_ring: Arc<dyn Fn() -> Rc<dyn KillRingPlatform> + Send + Sync>,
+    pub scrollbar_theme: Arc<ScrollbarTheme>,
+}
+
+impl WindowServices {
+    pub fn page_services(&self) -> io::Result<PageServices> {
+        Ok(PageServices {
+            text: self.locale.text_settings()?,
+            cursor_size: self.input.cursor_size(),
+            time_zone: self.locale.time_zone(),
+            files: self.files.clone(),
+            kill_ring: self.kill_ring.clone(),
+            scrollbar_theme: self.scrollbar_theme.clone(),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

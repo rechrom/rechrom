@@ -1,32 +1,75 @@
 # browser
 
 `browser::Page` is the assembly root (AGENTS.md 1.1): it owns the
-document-side engines, routes external inputs to them and runs the document
-lifecycle. It must not copy Style/Layout/Paint decisions or write another
-engine's fields.
+document-side engines and routes external inputs. Its private `PageLifecycle`
+coordinates rendering and observer delivery. `FramePresentation` tracks
+the current Document's first paint and the Page's frame sequence. Creating
+a standalone Page requires neither a history controller nor a Shell.
 
 ## Embedding an independent Page
 
-The desktop and headless hosts use `BrowserContext::create_page`. A minimal
-host can use it on its document sequence without creating a window, tab strip
-or display clock.
+Use `Page::new` on the document sequence. A shared `BrowserContext` supplies
+network, platform and thread services. `BrowserContext::default()` selects
+portable defaults. Each Page gets its own loader, image decoders and, by
+default, a QuickJS runtime.
 
 ```rust
-fn open(context: &browser::BrowserContext, url: &str) -> std::io::Result<browser::page::Page> {
-    let view = context.page_environment(layout::values::Size { width: 800.0, height: 600.0 });
-    let mut page = context.create_page(view, None, None)?;
-    page.Open(url, 16384, 4096)?;
+fn open(
+    context: &browser::BrowserContext,
+    platform: &platform::host::PageServices,
+    url: &str,
+) -> std::io::Result<browser::Page> {
+    let config = browser::PageConfig::new(context, 800.0, 600.0, platform);
+    let mut page = browser::Page::new(config)?;
+    page.Navigate(url)?;
     Ok(page)
 }
 ```
 
-`Open` starts navigation. The host drives the Page task loop and supplies
-input and presentation. This example uses the default client and disables
-scripting. Pass a `PageClient` and a `browser::browser_context::PageScripting`
-with a fresh runtime and optional worker host to enable those services.
-The context supplies network options, platform services and executors.
-Each Page has its own loader and decoders. Custom backends can use
-`Page::CreateWithThreads` directly.
+Capture `window_services.page_services()?` on the UI sequence and send that
+value to the document sequence. The config borrows both the context and the
+platform value for construction. The returned Page owns its bindings. Use
+`PageConfig::standalone(context, 800.0, 600.0)` without window services.
+
+The viewport uses CSS pixels. A host can supply complete groups at creation
+time, as the Shell does for both desktop and mobile layouts.
+
+```rust
+let config = browser::PageConfig {
+    scale: 2.0,
+    display: Some(display),
+    preferences,
+    platform: Some(platform),
+    ..browser::PageConfig::standalone(context, 800.0, 600.0)
+};
+let mut page = browser::Page::new(config)?;
+```
+
+| Property | Value | Supplied by |
+| --- | --- | --- |
+| `context` | `browser::BrowserContext` | Shared profile, network, executors and platform providers |
+| `platform` | `platform::host::PageServices` | Window services for locale, input and native factories |
+| `display` | `platform::display::DisplayProperties` | View's screen and content safe area |
+| `preferences` | `browser::PagePreferences` | Host policy for reduced motion, smooth scrolling and scrollbar overrides |
+
+The Shell also provides its worker host, session storage, Page client and
+event-loop wake callback.
+`ScriptConfig::Disabled` disables JavaScript. `ScriptConfig::Custom` accepts a
+runtime and optional worker host.
+
+`Navigate` starts loading. `NavigateRequest` accepts a complete request.
+Both use the loader's default task budget. The host drives `RunTask` on
+wakes and at `NextTaskDeadline`, supplies input and presents the result.
+A host with an external frame source also delivers `UpdateRendering`.
+Internally, `PageScheduler` selects Window tasks, `WidgetInputHandler`
+dispatches immediate and frame-aligned input, and `PageAnimator` advances
+animations in frame-tree order. These are borrowed views of the existing
+queues and engines.
+
+For a custom view environment use `BrowserContext::page_environment` and
+`BrowserContext::create_page` with explicit scripting. Custom loaders or
+decoders can use `Page::CreateWithThreads`. All paths assemble the same
+engines.
 
 ## Selecting providers
 
@@ -73,12 +116,27 @@ them across navigation, independently of live editing behavior and locale.
 software pixels and the compositor frame. DecodeEngine schedules the job,
 validates the result and retains no native decoder handles.
 
-For history across navigations, keep a `WebContents<P>` where `P` is the
-host's Page handle. Bind its session storage namespace to each replacement
-before navigation. Keep the primary Page visible while the pending one loads.
-Use the generation returned by `begin_navigation` to attach the pending handle,
-then commit it or discard it on cancellation. See `apps/rechrom/src/browser_host.rs`
-for asynchronous delivery.
+## Keeping history across Page replacements
+
+Keep one `WebContents<P>` per browsing context. The host chooses its Page
+handle type `P`. For Back and Forward call `contents.controller.go_to_offset`
+with `-1` or `1`. For Reload call `contents.controller.reload` with the
+visible URL. Execute the returned `HistoryNavigation` on the host sequence.
+
+- `CancelPending` keeps the current Page and drops the provisional load.
+- `Traverse` delivers the entry snapshot and position to the current Page.
+- `Load` supplies the request and indicates whether to cancel a pending load.
+
+After the outgoing Page saves its state, call `controller.prepare_navigation`
+to refresh the request's entry snapshots. Bind the same session storage
+namespace to the replacement. Keep the primary Page visible while the new
+one loads. Use the generation from `begin_navigation` to attach the pending
+handle and commit or discard it. Report main and child commits through
+`commit_history` and `commit_child_history` and send the returned entry to
+the primary Page. See `browser_shell/src/browser_host.rs` for the asynchronous
+host and `browser/tests/web_contents.rs` for a standalone host.
+
+## Driving animation
 
 For animation, connect `browser::begin_frame_source::ExternalBeginFrameSource`
 to `platform_system::vsync::display`, `platform_system::vsync::timer` or an injected
@@ -198,7 +256,7 @@ memory cache and font catalog that Layout reads).
   streaming_page_tests, page/layout_output_tests}.rs,
   crates/browser/browser/tests/*.rs x16, document_resources loading_tests.rs), about
   95 names, mostly `page.Apply(PageMutation::DOMMutation(..))`.
-- Cargo dependents: browser, document_resources, apps/rechrom.
+- Cargo dependents: browser, document_resources, crates/browser/browser_shell.
 - Name clashes that are not this enum and stay: `cssom::CSSOMMutation`
   (cssom.rs:9), `layout::mutation::ScrollMutation` (layout_engine.rs:205),
   `interaction_scrolling::ScrollMutation` (scrollable_area.rs:57),
@@ -224,7 +282,7 @@ selection, focus and layout-task rows.
 | scripting/owners.rs:132 WebApiEffect::DocumentMutation | `PageMutation::DOMMutation` (active doc) or `DocumentEngine::ApplyDOMMutation` (detached doc) | bindings call core DOM directly | `webapi` areas call DOM methods directly (already the detached-document path) | from DOM method |
 | page.rs:2669 `ApplyInteractionOutput` DocumentMutation / StateMutation | `PageMutation::DOMMutation`, `PageMutation::InteractionStateMutation` | EventHandler default actions write DOM; Document::SetFocusedElement / SetHoverElement / SetActiveElement | interaction default actions call DOM methods; state via the setters below | from DOM / setters |
 | pointer_scroll_controls.rs:496 `ApplyDOMMutation` | root: `PageMutation::DOMMutation`; child: `DocumentEngine::ApplyDOMMutation` + `MarkNavigationDirty` | scrollbar/control default action | DOM method directly for both frames | from DOM method |
-| apps/rechrom page_dom.rs:72, page_runtime.rs:2616 | `Page::Apply(PageMutation::DOMMutation(kParseDocument ..))` | n/a (embedder) | `Page::ParseDocument`-style typed public entry (external input) | n/a |
+| crates/browser/browser_shell page_dom.rs:72, page_runtime.rs:2616 | `Page::Apply(PageMutation::DOMMutation(kParseDocument ..))` | n/a (embedder) | `Page::ParseDocument`-style typed public entry (external input) | n/a |
 | page.rs:5779 `Page::Apply` | public entry: kParseDocument special case, then scripts or state `ApplyMutation`, then `UpdateFrameIfNeeded` | n/a | removed; tests/apps call the typed entries | n/a |
 | page.rs:3901-3977 InteractionStateMutation arm | validates node ids, compares old/new `UserInteractionState`, writes `self.interaction`, `bindings.SetFocusedNode`, `document.InvalidatePaint()`, pushes `StyleStateMut().paint_style_nodes`, sets flags | Document::SetFocusedElement, SetHoverElement, SetActiveElement, `:focus-visible` (Element::SetNeedsStyleRecalc for user-action pseudo classes; LayoutTheme appearance repaint) | `dom` Document setters `SetFocusedElement`/`SetHoveredElement`/`SetActiveElement`/`SetFocusVisible`/`SetMultiSelectFocusedOption` record pseudo-class invalidation and paint nodes themselves; Interaction owns `UserInteractionState` | `style` if selector state changed; `paint` if `InteractionStateNeedsPaint` |
 | interaction_services.rs:872 `ApplyInteractionStateMutation` (called 304, 770) | second copy of the same arm for the interaction frame owner: writes state, bindings, `StyleStateMut().impact.paint`, `styles_resolved`, `dirty` | same | same setters; delete this copy | same |

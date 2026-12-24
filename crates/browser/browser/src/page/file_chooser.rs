@@ -51,7 +51,7 @@ impl Page {
         );
         chrome.DidCompleteFileChooser(completion.request_id);
         applied?;
-        self.UpdateFrameAndStartVisibleDeferredImages()
+        self.Lifecycle().UpdateFrameAndStartVisibleDeferredImages()
     }
 
     /// InspectorDOMAgent::setFileInputFiles (inspector_dom_agent.cc:
@@ -88,7 +88,7 @@ impl Page {
             base_directory: String::new(),
         };
         self.ApplyFilesChosen(frame, None, input, Some(result), false)?;
-        self.UpdateFrameAndStartVisibleDeferredImages()?;
+        self.Lifecycle().UpdateFrameAndStartVisibleDeferredImages()?;
         Ok(SetFileInputFilesOutcome::Done)
     }
 
@@ -104,7 +104,7 @@ impl Page {
     ) -> io::Result<()> {
         let frame = frame.unwrap_or(self.state.FrameTree().root);
         self.ApplyFilesChosen(frame, None, input, result, true)?;
-        self.UpdateFrameAndStartVisibleDeferredImages()
+        self.Lifecycle().UpdateFrameAndStartVisibleDeferredImages()
     }
 
     /// The `webkitdirectory` and `multiple` attributes of the file input

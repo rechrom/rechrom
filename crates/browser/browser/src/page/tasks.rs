@@ -56,7 +56,8 @@ impl Page {
         };
         // An inspector evaluation reports its own direct exception.
         let result = window.Evaluate(source, source_name, !inspector)?;
-        self.UpdateFrameAndStartVisibleDeferredImages()?;
+        self.Lifecycle()
+            .UpdateFrameAndStartVisibleDeferredImages()?;
         Ok(result)
     }
     /// Page.addScriptToEvaluateOnNewDocument's runImmediately
@@ -87,7 +88,8 @@ impl Page {
                 eprintln!("devtools: addScriptToEvaluateOnNewDocument runImmediately: {error}");
             }
         }
-        self.UpdateFrameAndStartVisibleDeferredImages()?;
+        self.Lifecycle()
+            .UpdateFrameAndStartVisibleDeferredImages()?;
         Ok(())
     }
     /// Execute one complete Page task turn, including its microtask checkpoint
@@ -107,7 +109,7 @@ impl Page {
     pub(super) fn RunTaskTurn(&mut self, milliseconds: f64) -> io::Result<()> {
         let mut trace = browser_tracing::span("lifecycle", "Page.RunTask");
         trace.set("budget_ms", milliseconds);
-        let main_loader = self.MainFrameLoader();
+        let main_loader = self.state.MainFrameLoader().clone();
         trace.set("loading", main_loader.IsLoading() as u8 as f64);
         let prologue_trace = browser_tracing::span("lifecycle", "Page.TaskTurnPrologue");
         self.state.RunTextOverflowLayoutInvalidationTasks();
@@ -121,9 +123,9 @@ impl Page {
                 None => domain.RunIntersectionTask(),
             }
         }
-        self.RunGestureTimeouts()?;
+        self.Lifecycle().Input().RunGestureTimeouts()?;
         if self.begin_frame.source.is_none() {
-            self.FlushFrameInputs()?;
+            self.Lifecycle().Input().FlushFrameInputs()?;
         }
         main_loader.BeginTaskTurn(milliseconds);
         drop(prologue_trace);
@@ -136,8 +138,7 @@ impl Page {
                     .GetDocument()
                     .FireDueRenderBlockingTimers(std::time::Instant::now());
             }
-            let started = browser_tracing::profile_input()
-                .then(std::time::Instant::now);
+            let started = browser_tracing::profile_input().then(std::time::Instant::now);
             let was_loading = main_loader.IsLoading();
             self.PumpLoading()?;
             // A clean frame does not imply that late image/font requests have no
@@ -152,90 +153,23 @@ impl Page {
                 // same one-completion admission used while the document is
                 // loading; a late image/font must not turn one wake into an
                 // unbounded decode batch.
-                self.ResolveStylesAndLoadResources(1)?;
+                self.Lifecycle().ResolveStylesAndLoadResources(1)?;
             }
             let housekeeping_trace =
                 browser_tracing::span("lifecycle", "Page.TaskTurnHousekeeping");
-            self.ProcessFontLoadingEffects();
+            self.Lifecycle().ProcessFontLoadingEffects();
             let loading_done = started.map(|start| start.elapsed());
-            let ran_popup_task = self.RunDuePopupTask(std::time::Instant::now())?;
+            let scheduler = self.Scheduler();
+            let ran_popup_task = scheduler.RunDuePopupTask(std::time::Instant::now())?;
             drop(housekeeping_trace);
-            // The main frame's loader-owned module script work runs first (a
-            // module evaluation is one task). It no longer holds back the
-            // main Window's own task sources: Blink's loading and module
-            // tasks share the main thread's normal-priority queues with
-            // networking, timers and DOM manipulation, and the scheduler
-            // keeps selecting ready tasks from all of them
-            // (MainThreadSchedulerImpl / SequenceManager), so a page that
-            // keeps loading or evaluating modules never starves its Window
-            // (its fetch() and XMLHttpRequest completions included).
-            let main_window = self.MainFrame().DomWindow();
-            let module_turn_open = match (&main_window, ran_popup_task) {
-                (Some(window), false) => main_loader.RunScriptTaskTurn(
-                    milliseconds,
-                    |pipeline, limit| {
-                        let (scheduler, executor) = script_runner::DocumentPipeline::Of(pipeline)
-                            .SchedulerMut()
-                            .expect("RunScriptTaskTurn runs a script pipeline");
-                        Ok(window.PumpModuleTasks(scheduler, executor, limit))
-                    },
-                )?,
-                _ => false,
-            };
-            // Document::ExecuteJavaScriptUrls, the main frame's kNetworking
-            // task (each child frame's runs in its loader task turn).
-            let main_frame = self.MainFrame().clone();
-            if main_frame.HasPendingJavaScriptUrls() {
-                main_frame.ExecuteJavaScriptUrls();
-            }
-            // One task turn of every frame's Window, in frame tree order.
-            for frame in self.state.FrameTree().FramesInTreeOrder() {
-                let Some(window) = frame.DomWindow() else {
-                    continue;
-                };
-                if Rc::ptr_eq(&frame, &self.MainFrame()) {
-                    // A due popup task was this turn's main-frame task
-                    // (RunDuePopupTask); the main Window's tasks follow in
-                    // the next turn.
-                    if ran_popup_task {
-                        browser_tracing::instant(
-                            "fetch",
-                            "MainWindowTaskTurnDeferred",
-                            &[("ran_popup_task", 1.0)],
-                        );
-                        continue;
-                    }
-                    if !module_turn_open {
-                        // Module or loading work used the loader's task
-                        // budget this turn; the Window's tasks still run.
-                        browser_tracing::instant(
-                            "fetch",
-                            "MainWindowTaskTurnAfterModuleWork",
-                            &[],
-                        );
-                    }
-                }
-                window.RunTaskTurn(milliseconds);
-            }
-            // Hosts without a BeginFrameSource treat this task turn as their
-            // rendering opportunity. Native hosts dispatch the same queue in
-            // Page::UpdateRendering before rAF.
-            if self.begin_frame.source.is_none() {
-                for frame in self.state.FrameTree().FramesInTreeOrder() {
-                    if let Some(window) = frame.DomWindow() {
-                        window.DispatchScrollEvents();
-                        window.DispatchAnimationFrameEvents();
-                    }
-                }
-            }
-            {
-                let _trace = browser_tracing::span("lifecycle", "Page.AdvanceNavigations");
-                self.state
-                    .FrameTree()
-                    .RunChildLoaderTaskTurns(milliseconds)?;
-            }
+            scheduler.RunWindowTasks(
+                milliseconds,
+                ran_popup_task,
+                self.begin_frame.source.is_none(),
+            )?;
             let tasks_done = started.map(|start| start.elapsed());
-            self.UpdateFrameAndStartVisibleDeferredImages()?;
+            self.Lifecycle()
+                .UpdateFrameAndStartVisibleDeferredImages()?;
             if let Some(start) = started {
                 if start.elapsed() >= std::time::Duration::from_millis(16) {
                     eprintln!(
@@ -254,7 +188,7 @@ impl Page {
         main_loader.EndTaskTurn();
         {
             let _trace = browser_tracing::span("lifecycle", "Page.UpdateCursor");
-            self.UpdateCursor();
+            self.Lifecycle().UpdateCursor();
         }
         result
     }
@@ -264,61 +198,162 @@ impl Page {
     /// `SetLoadingWakeCallback` (their posted tasks then report now); this
     /// value covers timers and tasks already runnable.
     pub fn NextTaskDeadline(&self, now: std::time::Instant) -> Option<std::time::Instant> {
+        self.Scheduler().NextTaskDeadline(now)
+    }
+
+    fn Scheduler(&self) -> PageScheduler<'_> {
+        PageScheduler {
+            frames: self.state.FrameTree(),
+            input: self.MainThreadEventQueue(),
+            popup_tasks: &self.state.chrome_client.popup_tasks,
+        }
+    }
+}
+
+/// PageSchedulerImpl selects work from the frame schedulers. Each Window
+/// and loader retains its own queue. A turn borrows them in frame-tree order.
+pub(super) struct PageScheduler<'a> {
+    pub(super) frames: &'a Rc<local_frame::FrameTree>,
+    input: &'a interaction::input_events::FrameAlignedInputQueue,
+    pub(super) popup_tasks: &'a super::popup_tasks::PagePopupTasks,
+}
+
+impl PageScheduler<'_> {
+    fn RunWindowTasks(
+        &self,
+        milliseconds: f64,
+        ran_popup_task: bool,
+        render_on_task: bool,
+    ) -> io::Result<()> {
+        let main_loader = self.frames.main_frame.Loader();
+        // The main frame's loader-owned module script work runs first (a
+        // module evaluation is one task). It no longer holds back the
+        // main Window's own task sources: Blink's loading and module
+        // tasks share the main thread's normal-priority queues with
+        // networking, timers and DOM manipulation, and the scheduler
+        // keeps selecting ready tasks from all of them
+        // (MainThreadSchedulerImpl / SequenceManager), so a page that
+        // keeps loading or evaluating modules never starves its Window
+        // (its fetch() and XMLHttpRequest completions included).
+        let main_window = self.frames.main_frame.DomWindow();
+        let module_turn_open = match (&main_window, ran_popup_task) {
+            (Some(window), false) => {
+                main_loader.RunScriptTaskTurn(milliseconds, |pipeline, limit| {
+                    let (scheduler, executor) = script_runner::DocumentPipeline::Of(pipeline)
+                        .SchedulerMut()
+                        .expect("RunScriptTaskTurn runs a script pipeline");
+                    Ok(window.PumpModuleTasks(scheduler, executor, limit))
+                })?
+            }
+            _ => false,
+        };
+        // Document::ExecuteJavaScriptUrls, the main frame's kNetworking
+        // task (each child frame's runs in its loader task turn).
+        let main_frame = &self.frames.main_frame;
+        if main_frame.HasPendingJavaScriptUrls() {
+            main_frame.ExecuteJavaScriptUrls();
+        }
+        // One task turn of every frame's Window, in frame tree order.
+        for frame in self.frames.FramesInTreeOrder() {
+            let Some(window) = frame.DomWindow() else {
+                continue;
+            };
+            if Rc::ptr_eq(&frame, main_frame) {
+                // A due popup task was this turn's main-frame task
+                // (RunDuePopupTask); the main Window's tasks follow in
+                // the next turn.
+                if ran_popup_task {
+                    browser_tracing::instant(
+                        "fetch",
+                        "MainWindowTaskTurnDeferred",
+                        &[("ran_popup_task", 1.0)],
+                    );
+                    continue;
+                }
+                if !module_turn_open {
+                    // Module or loading work used the loader's task
+                    // budget this turn; the Window's tasks still run.
+                    browser_tracing::instant("fetch", "MainWindowTaskTurnAfterModuleWork", &[]);
+                }
+            }
+            window.RunTaskTurn(milliseconds);
+        }
+        // Hosts without a BeginFrameSource treat this task turn as their
+        // rendering opportunity. Native hosts dispatch the same queue in
+        // Page::UpdateRendering before rAF.
+        if render_on_task {
+            for frame in self.frames.FramesInTreeOrder() {
+                if let Some(window) = frame.DomWindow() {
+                    window.DispatchScrollEvents();
+                    window.DispatchAnimationFrameEvents();
+                }
+            }
+        }
+        {
+            let _trace = browser_tracing::span("lifecycle", "Page.AdvanceNavigations");
+            self.frames.RunChildLoaderTaskTurns(milliseconds)?;
+        }
+        Ok(())
+    }
+
+    fn NextTaskDeadline(&self, now: std::time::Instant) -> Option<std::time::Instant> {
+        let frames = self.frames.FramesInTreeOrder();
         // A frame's posted text-overflow invalidation task is ready now
         // (PageState::RunTextOverflowLayoutInvalidationTasks).
-        if self.state.FrameTree().FramesInTreeOrder().iter().any(|frame| {
+        if frames.iter().any(|frame| {
             frame.CurrentDocument().is_some_and(|doc| {
-                !doc.pending_text_overflow_layout_invalidations.borrow().is_empty()
+                !doc.pending_text_overflow_layout_invalidations
+                    .borrow()
+                    .is_empty()
             })
         }) {
             return Some(now);
         }
-        let script_deadline = self
-            .state
-            .FrameTree()
-            .FramesInTreeOrder()
+        let script_deadline = frames
             .iter()
             .filter_map(|frame| frame.DomWindow()?.NextTaskDeadline(now))
             .min();
         // The main frame's task turn fires its Document's render-blocking
         // timers (`RunTaskTurn`).
-        let render_blocking_deadline = self.state.MainFrame().CurrentDocument().and_then(|doc| {
+        let render_blocking_deadline = self.frames.main_frame.CurrentDocument().and_then(|doc| {
             doc.document
                 .borrow()
                 .GetDocument()
                 .NextRenderBlockingTimerDeadline()
         });
         // Each frame's FrameCaret blink timer.
-        let caret_deadline = self
-            .state
-            .FrameTree()
-            .FramesInTreeOrder()
+        let caret_deadline = frames
             .iter()
             .filter_map(|frame| {
-                frame.CurrentDocument()?.editing.caret.borrow().NextBlinkDeadline()
+                frame
+                    .CurrentDocument()?
+                    .editing
+                    .caret
+                    .borrow()
+                    .NextBlinkDeadline()
             })
             .min();
         // Each frame's DocumentTimelineTiming timer (WakeAfter).
-        let animation_deadline = self
-            .state
-            .FrameTree()
-            .FramesInTreeOrder()
+        let animation_deadline = frames
             .iter()
             .filter_map(|frame| {
-                frame.CurrentDocument()?.animation_engine.borrow().NextServiceDeadline()
+                frame
+                    .CurrentDocument()?
+                    .animation_engine
+                    .borrow()
+                    .NextServiceDeadline()
             })
             .min();
         [
             script_deadline,
             animation_deadline,
-            self.NextGestureDeadline(now),
+            self.input
+                .NextGestureDeadlineDelay()
+                .and_then(|delay| now.checked_add(delay)),
             render_blocking_deadline,
             caret_deadline,
-            self.state.chrome_client.popup_tasks.NextDeadline(),
-            self.state
-                .FrameTree()
-                .intersection_deadline
-                .get(),
+            self.popup_tasks.NextDeadline(),
+            self.frames.intersection_deadline.get(),
         ]
         .into_iter()
         .flatten()

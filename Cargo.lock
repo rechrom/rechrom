@@ -310,6 +310,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "browser_shell"
+version = "0.0.1"
+dependencies = [
+ "browser",
+ "browser_tracing",
+ "bytemuck",
+ "compositor",
+ "devtools",
+ "document_image",
+ "dom",
+ "event_loop",
+ "executor",
+ "foundation",
+ "gfx",
+ "image_decoders",
+ "image_resource",
+ "interaction",
+ "javascript",
+ "layout",
+ "loader",
+ "navigation_history",
+ "paint",
+ "platform",
+ "png",
+ "renderer",
+ "renderer_skia",
+ "serde_json",
+ "url",
+ "viz",
+ "weborigin",
+]
+
+[[package]]
 name = "browser_tracing"
 version = "0.0.1"
 dependencies = [
@@ -4530,35 +4563,28 @@ name = "rechrom_app"
 version = "0.0.1"
 dependencies = [
  "browser",
+ "browser_shell",
  "browser_tracing",
- "bytemuck",
- "compositor",
  "devtools",
- "document_image",
- "dom",
- "event_loop",
- "executor",
  "foundation",
- "gfx",
  "image",
  "image_decoders",
  "image_resource",
- "interaction",
- "javascript",
- "layout",
- "loader",
- "navigation_history",
  "paint",
  "platform",
  "platform_desktop",
  "platform_system",
  "png",
- "renderer",
- "renderer_skia",
+ "rechrom_mobile",
  "serde_json",
- "url",
- "viz",
- "weborigin",
+]
+
+[[package]]
+name = "rechrom_mobile"
+version = "0.0.1"
+dependencies = [
+ "browser_shell",
+ "platform",
 ]
 
 [[package]]

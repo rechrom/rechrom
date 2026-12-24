@@ -9,8 +9,8 @@ Rules (see `DECISIONS.md` for the per-crate evidence):
 - A crate is vendored only when its patch is necessary: a real fix with no
   released alternative, Chromium-parity behaviour, or a replacement that would
   be a large rewrite for no gain. Otherwise it comes from crates.io.
-- Operating-system functionality belongs in `apps/rechrom` platform modules,
-  not in a patched library (AGENTS.md §1.5); patches there shrink to hooks.
+- Keep operating-system functionality in the providers under `crates/platform`
+  and limit patches to the hooks those providers need.
 - Each crate's exact difference from its pristine upstream package lives in
   `patches/<crate>.patch`, the way Chromium keeps
   `third_party/rust/chromium_crates_io/patches`. Regenerate the patches with

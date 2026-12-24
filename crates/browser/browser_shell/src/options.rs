@@ -1,0 +1,120 @@
+use std::{io, path::Path};
+
+use browser::PagePreferences;
+
+impl Options {
+    pub(crate) fn chrome_height(&self) -> u32 {
+        self.layout.map_or(0, |layout| layout.top_height())
+    }
+
+    pub(crate) fn validate_layout(&self) -> io::Result<()> {
+        if let Some(layout) = self.layout {
+            layout.validate()?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn page_preferences(&self) -> io::Result<PagePreferences> {
+        Ok(PagePreferences {
+            prefers_reduced_motion: self.prefers_reduced_motion,
+            smooth_scrolling: self.smooth_scrolling,
+            overlay_scrollbars: overlay_scrollbars()?,
+        })
+    }
+}
+
+/// Application settings supplied by the host. Defaults require neither a
+/// writable working directory nor a listening socket.
+pub struct Options {
+    /// None gives the entire surface to web content, including all input.
+    pub layout: Option<crate::layout::BrowserLayout>,
+    pub address: String,
+    pub width: u32,
+    pub height: u32,
+    pub smooth_scrolling: bool,
+    pub device_scale_factor: f64,
+    pub prefers_reduced_motion: bool,
+    pub exit_after: Option<std::time::Duration>,
+    /// None leaves the local HTTP control endpoint disabled.
+    pub devtools_port: Option<u16>,
+    pub show_devtools: Option<fn(&str) -> io::Result<()>>,
+    /// A host-supplied directory for crash reports. None disables file output.
+    pub working_directory: Option<std::path::PathBuf>,
+    /// None selects an in-memory profile.
+    pub user_data_dir: Option<std::path::PathBuf>,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            layout: None,
+            address: "about:home".into(),
+            width: 1280,
+            height: 800,
+            smooth_scrolling: true,
+            device_scale_factor: 1.0,
+            prefers_reduced_motion: false,
+            exit_after: None,
+            devtools_port: None,
+            show_devtools: None,
+            working_directory: None,
+            user_data_dir: None,
+        }
+    }
+}
+
+fn overlay_scrollbars() -> io::Result<Option<bool>> {
+    match std::env::var("RECHROM_SCROLLBAR_MODE").as_deref() {
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Ok("classic") => Ok(Some(false)),
+        Ok("overlay") => Ok(Some(true)),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "RECHROM_SCROLLBAR_MODE must be classic or overlay",
+        )),
+    }
+}
+
+fn invalid(message: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, message.into())
+}
+
+pub fn normalize_address(input: &str) -> io::Result<String> {
+    let input = input.trim();
+    if input.is_empty() {
+        return Err(invalid("address is empty"));
+    }
+    if input == "about:home" || input == "about:blank" {
+        return Ok(input.into());
+    }
+    if Path::new(input).exists() {
+        let path = std::fs::canonicalize(input)?;
+        return url::Url::from_file_path(path)
+            .map(String::from)
+            .map_err(|_| invalid("invalid file path"));
+    }
+    let address = if input.contains("://") || input.starts_with("data:") {
+        input.to_owned()
+    } else {
+        format!("https://{input}")
+    };
+    let url = url::Url::parse(&address).map_err(|error| invalid(error.to_string()))?;
+    if !matches!(url.scheme(), "http" | "https" | "file" | "data") {
+        return Err(invalid("unsupported URL scheme"));
+    }
+    Ok(url.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn addresses_keep_queries_and_default_to_https() {
+        assert_eq!(
+            normalize_address(" baidu.com/s?wd=rust ").unwrap(),
+            "https://baidu.com/s?wd=rust"
+        );
+        assert_eq!(normalize_address("about:blank").unwrap(), "about:blank");
+        assert!(normalize_address("javascript://anything").is_err());
+    }
+}

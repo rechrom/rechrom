@@ -501,19 +501,22 @@ impl Page {
             return Ok(());
         };
         self.state.chrome_client.page_popup.borrow_mut().take();
-        self.ApplyPopupMenuClose(popup, close)?;
-        self.UpdateFrameAndStartVisibleDeferredImages()
+        self.Lifecycle().Input().ApplyPopupMenuClose(popup, close)?;
+        self.Lifecycle().UpdateFrameAndStartVisibleDeferredImages()
     }
 
+}
+
+impl super::input::WidgetInputHandler<'_, '_> {
     /// WebViewImpl::CancelPagePopup (WebFrameWidgetImpl::HandleMouseDown,
     /// web_frame_widget_impl.cc:1154-1161,1193-1198): the browser closes the
     /// popup, then its PagePopupClient's CancelPopup and DidClosePopup run.
     /// Returns the popup that was open.
     pub(super) fn CancelPagePopup(&mut self) -> io::Result<Option<OpenPagePopup>> {
-        let Some(popup) = self.state.chrome_client.page_popup.borrow_mut().take() else {
+        let Some(popup) = self.lifecycle.state.chrome_client.page_popup.borrow_mut().take() else {
             return Ok(None);
         };
-        if let Ok(mut client) = self.state.view_client.try_borrow_mut() {
+        if let Ok(mut client) = self.lifecycle.state.view_client.try_borrow_mut() {
             client.ClosePopupMenu(popup.document, popup.select);
         }
         self.ApplyPopupMenuClose(popup, interaction::embedder::popup::PopupMenuClose::Cancel)?;
@@ -527,8 +530,7 @@ impl Page {
         popup: OpenPagePopup,
         close: interaction::embedder::popup::PopupMenuClose,
     ) -> io::Result<()> {
-        let current = self
-            .state
+        let current = self.lifecycle.state
             .FrameTree()
             .FrameOrMain(popup.frame)
             .and_then(|local| local.CurrentDocument())
@@ -538,7 +540,7 @@ impl Page {
         if !current {
             return Ok(());
         }
-        let result = self.state.WithFrameTurn(popup.frame, |engine, document, script| {
+        let result = self.lifecycle.state.WithFrameTurn(popup.frame, |engine, document, script| {
             engine.Apply(
                 popup.frame,
                 interaction::mutation::InteractionMutation::PopupMenuDidClose {

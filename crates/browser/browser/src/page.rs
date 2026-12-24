@@ -31,6 +31,8 @@ mod document_images;
 mod tasks;
 mod loading;
 mod construction;
+mod config;
+pub use config::{PageConfig, PagePreferences, ScriptConfig};
 mod routing;
 mod input;
 mod host;
@@ -1627,13 +1629,9 @@ impl<T: std::ops::Deref> std::ops::Deref for MainFrameRef<'_, T> {
 
 /// One persistent Page lifecycle, independent of whether scripts are enabled.
 pub struct Page {
-    previous_document_frame_sequence: u64,
-    begin_frame: widget::PageBeginFrame,
     state: Rc<PageState>,
-    /// LocalFrameView::paint_frame_count_ of the local root for its current
-    /// main Document: the sequence of the last presented frame, None before
-    /// the Document's first (Document::RenderingHasBegun).
-    painted_sequence: Option<u64>,
+    begin_frame: widget::PageBeginFrame,
+    presentation: lifecycle::FramePresentation,
 }
 /// Read-only copied owner statistics. Requested capacities overlap across
 /// shared owners and cannot be summed into process RSS.
@@ -1695,7 +1693,7 @@ impl Page {
             dirty: self.state.widget.NeedsBeginMainFrame(),
             styles_resolved: self.state.FrameStyleAndImpactClean(&main),
             pending_scroll_updates: main.document.PendingScrollUpdateCount(),
-            frame_sequence: self.painted_sequence,
+            frame_sequence: self.presentation.CurrentSequence(),
             recording_revision: self
                 .CurrentPaintArtifact()
                 .map(|artifact| artifact.recording_revision),
@@ -1772,7 +1770,7 @@ impl Page {
         self.state.ScheduleVisualUpdate();
         self.state
             .widget.InvalidatePreparedArtifact();
-        self.RequestBeginFrameIfNeeded();
+        self.Lifecycle().RequestBeginFrameIfNeeded();
     }
     /// An embedder write of one main-frame element's compositor metadata
     /// (region-capture crop id, tracked-element sub-rect): the element
@@ -1788,7 +1786,7 @@ impl Page {
             self.state.ScheduleVisualUpdate();
             self.state
                 .widget.InvalidatePreparedArtifact();
-            self.RequestBeginFrameIfNeeded();
+            self.Lifecycle().RequestBeginFrameIfNeeded();
         }
         changed
     }
@@ -1836,7 +1834,7 @@ impl Page {
         // the DOM-to-LayoutObject attachment tree, in every frame.
         self.state.InvalidateLayoutGeometryForLocalSubtree();
         self.state.ScheduleVisualUpdate();
-        self.RequestBeginFrameIfNeeded();
+        self.Lifecycle().RequestBeginFrameIfNeeded();
     }
     /// Called by the embedding after installed fonts or platform font settings
     /// change. Existing frames retain their immutable bytes; the next lifecycle
@@ -1855,7 +1853,7 @@ impl Page {
         self.state.InvalidateLayoutOutput();
         self.state.InvalidateLayoutGeometryForLocalSubtree();
         self.state.ScheduleVisualUpdate();
-        self.RequestBeginFrameIfNeeded();
+        self.Lifecycle().RequestBeginFrameIfNeeded();
     }
     /// Recover from a compositor-side retained recording rejection by asking
     /// Paint for one new artifact. The active compositor tree remains valid
@@ -1866,7 +1864,7 @@ impl Page {
         self.state.ScheduleVisualUpdate();
         self.state
             .widget.InvalidatePreparedArtifact();
-        self.RequestBeginFrameIfNeeded();
+        self.Lifecycle().RequestBeginFrameIfNeeded();
     }
     // WebFrameWidgetImpl::UpdateScreenInfo and WebViewImpl::SetScreenInfos.
     // A monitor transition need not change the viewport or invalidate layout.
@@ -1884,7 +1882,7 @@ impl Page {
             }
         }
         self.state.MediaQueryAffectingValueChangedForLocalSubtree();
-        self.RequestBeginFrameIfNeeded();
+        self.Lifecycle().RequestBeginFrameIfNeeded();
         Ok(())
     }
 
@@ -1893,7 +1891,7 @@ impl Page {
         if root.View().safe_area.replace(Some(insets)) != Some(insets) {
             self.state.MediaQueryAffectingValueChangedForLocalSubtree();
             root.InvalidateStyle();
-            self.RequestBeginFrameIfNeeded();
+            self.Lifecycle().RequestBeginFrameIfNeeded();
         }
     }
 
@@ -1986,7 +1984,7 @@ impl Page {
         if let Some(window) = self.state.MainFrame().DomWindow() {
             window.FinishInputTask();
         }
-        self.UpdateFrameIfNeeded()
+        self.Lifecycle().UpdateFrameIfNeeded()
     }
     pub fn ResizeViewport(&mut self, width: f64, height: f64, device_scale: f64) -> io::Result<()> {
         if !width.is_finite()
@@ -2120,7 +2118,7 @@ impl Page {
     /// The presented frame (`PresentedFrame`), built from the lifecycle's
     /// owners when read.
     pub fn CurrentFrame(&self) -> Option<PageFrame> {
-        self.PresentedFrame()
+        self.presentation.PresentedFrame(&self.state)
     }
 
     /// LocalFrameView::GetPaintArtifact (local_frame_view.cc:4399-4406): the
@@ -2131,155 +2129,10 @@ impl Page {
     pub fn CurrentPaintArtifact(
         &self,
     ) -> Option<std::cell::Ref<'_, Arc<paint::artifact::PaintArtifact>>> {
-        self.painted_sequence?;
+        self.presentation.CurrentSequence()?;
         self.state.CurrentPaintArtifact()
     }
 
-    /// Admit or prioritize image requests from current client geometry.
-    /// ClientRects is evaluated after pending scroll offsets reach Layout, so
-    /// this covers both programmatic and compositor-owned viewport scrolling
-    /// without asking script to rediscover the same DOM state. CSS images are
-    /// included with replaced images: a late mask/background in a long page
-    /// must not remain behind earlier offscreen image transfers once its owner
-    /// becomes visible. Each local frame's Document runs its own pass
-    /// (LazyLoadImageObserver is per Document), in its frame's viewport.
-    fn StartVisibleDeferredImages(&self) -> io::Result<usize> {
-        let mut admitted = 0;
-        for frame in self.state.FrameTree().FramesInTreeOrder() {
-            let Some(doc) = frame.CurrentDocument() else {
-                continue;
-            };
-            admitted += Self::StartFrameVisibleDeferredImages(&frame, &doc)?;
-        }
-        Ok(admitted)
-    }
-    /// One frame's lazy-image admission against its LocalFrameView's
-    /// layout viewport.
-    fn StartFrameVisibleDeferredImages(
-        frame: &local_frame::LocalFrame,
-        main: &Rc<FrameDocument>,
-    ) -> io::Result<usize> {
-        // Source: third_party/blink/renderer/core/frame/settings.json5 and
-        // LazyLoadImageObserver. Before load, Chromium uses a zero margin so
-        // near-viewport images do not compete with render-blocking resources;
-        // after load it expands to the effective-connection-type margin.
-        // Rechrom does not expose an ECT estimate yet, so use kUnknown.
-        const LAZY_IMAGE_LOADING_MARGIN_PX_UNKNOWN: f64 = 3000.0;
-        let lazy_image_margin = if matches!(
-            frame.Loader().Query().Status(),
-            LoaderStatus::Finished
-        ) {
-            LAZY_IMAGE_LOADING_MARGIN_PX_UNKNOWN
-        } else {
-            0.0
-        };
-        let (viewport_width, viewport_height) = {
-            let size = main.view.layout_size.get();
-            (size.width, size.height)
-        };
-        let Some(resources) = main.Resources() else {
-            return Ok(0);
-        };
-        if !resources.HasViewportImageWork() {
-            return Ok(0);
-        }
-        let lazy_image_nodes = main.lazy_image_nodes
-            .borrow()
-            .iter()
-            .copied()
-            .collect::<Vec<_>>();
-        let (sources, visible_images) = {
-            let current_main = main.clone();
-            let owner = current_main.document.borrow();
-            let document = owner.GetDocument();
-            let _document_lease = layout::lifecycle::DocumentLease::new(document);
-            let current_main = main.clone();
-            let layout = current_main.layout.borrow();
-            let Some(output) = layout.Query().Output() else {
-                return Ok(0);
-            };
-            // ClientRects map through the LayoutView's PaintLayerScrollableArea,
-            // which holds the page's current scroll offset (script and
-            // impl-thread scrolls move it in place), so they are already in
-            // the viewport's coordinate space.
-            let viewport_origin = Offset::default();
-            let mut sources = HashSet::new();
-            let mut visible_images = Vec::new();
-            let mut visibility = HashMap::new();
-            let mut is_visible = |index: usize| {
-                if !document.IsConnectedToDocument(index) {
-                    return false;
-                }
-                // LayoutInline and generated-content owners may not publish a
-                // standalone LayoutOutput node. Use the nearest flat-tree
-                // ancestor which does own geometry; do not continue to a
-                // visible body/root after finding an offscreen local owner.
-                let mut geometry_owner = Some(index);
-                loop {
-                    let Some(owner) = geometry_owner else {
-                        return false;
-                    };
-                    if let Some(visible) = visibility.get(&owner) {
-                        return *visible;
-                    }
-                    if let Some(layout_node) = output.Node(document.Node(owner).Id()) {
-                        let rects = layout_node.ClientRects();
-                        let intersects = rects.iter().any(|rect| {
-                            rect.width > 0.0
-                                && rect.height > 0.0
-                                && rect.x < viewport_origin.x + viewport_width + lazy_image_margin
-                                && rect.y < viewport_origin.y + viewport_height + lazy_image_margin
-                                && rect.x + rect.width > viewport_origin.x - lazy_image_margin
-                                && rect.y + rect.height > viewport_origin.y - lazy_image_margin
-                        });
-                        visibility.insert(owner, intersects);
-                        return intersects;
-                    }
-                    geometry_owner = document.FlatTreeParentElement(owner);
-                }
-            };
-            // ComputedStyle already owns this sparse consumer index. Keep
-            // source order and query geometry only for actual image owners.
-            for (index, referenced) in document.ReferencedStyleImageConsumers() {
-                if !is_visible(index) {
-                    continue;
-                }
-                sources.extend(
-                    referenced
-                        .iter()
-                        .filter(|source| !source.is_empty())
-                        .cloned(),
-                );
-            }
-            // HTMLImageLoader registers only lazy candidates with the source
-            // observer. Resolve ids against the live arena so detach/adoption
-            // cannot retain an obsolete geometry owner.
-            for node_id in lazy_image_nodes {
-                let Some(index) = document.FindNodeById(node_id) else {
-                    continue;
-                };
-                if is_visible(index) {
-                    visible_images.push(node_id);
-                }
-            }
-            (sources, visible_images)
-        };
-        let (started, prioritized) = resources.StartVisibleImageSources(&sources)?;
-        let (html_started, html_prioritized) = resources.StartVisibleHTMLImages(&visible_images);
-        let (started, prioritized) = (started + html_started, prioritized + html_prioritized);
-        if started != 0 || prioritized != 0 {
-            browser_tracing::instant(
-                "input",
-                "VisibleLazyImageAdmission",
-                &[
-                    ("visible_sources", sources.len() as f64),
-                    ("started", started as f64),
-                    ("prioritized", prioritized as f64),
-                ],
-            );
-        }
-        Ok(started + prioritized)
-    }
     #[cfg(test)]
     pub(crate) fn FullLayoutLifecycleCount(&self) -> usize {
         self.MainDocument().full_layout_lifecycles.get()
@@ -2306,17 +2159,6 @@ impl Page {
         Ok(())
     }
 
-    // cpp: browser/browser.cc:1761-1771
-    /// The local root's resource pass at a rendering opportunity
-    /// (FrameDocument::LoadResources with its style resolution).
-    fn ResolveStylesAndLoadResources(&mut self, completion_allowance: usize) -> io::Result<()> {
-        let Some(local_root) = self.state.MainFrame().CurrentDocument() else {
-            return Ok(());
-        };
-        local_root
-            .LoadResources(completion_allowance, true, false)
-            .map(|_| ())
-    }
 }
 impl Drop for Page {
     fn drop(&mut self) {

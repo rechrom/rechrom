@@ -91,6 +91,7 @@ struct FrameDemand {
     last_delivered: Option<u64>,
     requested: bool,
     switching_display: bool,
+    paused: bool,
 }
 
 impl FrameDemand {
@@ -194,7 +195,7 @@ impl ExternalBeginFrameSource {
         let output = enqueue.clone();
         let provider = connect(Arc::new(move |tick| {
             let mut frames = frames.lock().unwrap();
-            if frames.switching_display {
+            if frames.paused || frames.switching_display {
                 return;
             }
             if let Some(frame) = frames.on_tick(source_id, tick) {
@@ -220,7 +221,7 @@ impl BeginFrameSource for ExternalBeginFrameSource {
         }
         if let Some(frame) = frames.request(Instant::now()) {
             (self.enqueue)(frame);
-        } else if !frames.switching_display {
+        } else if !frames.paused && !frames.switching_display {
             drop(frames);
             self.provider.request_vsync();
         }
@@ -232,6 +233,22 @@ impl BeginFrameSource for ExternalBeginFrameSource {
 }
 
 impl ExternalBeginFrameSource {
+    /// Pause delivery without consuming outstanding demand. The first tick
+    /// after resume must come from the live clock, never a cached missed frame.
+    pub fn set_paused(&self, paused: bool) {
+        let _change = self.display_change.lock().unwrap();
+        let mut frames = self.demand.lock().unwrap();
+        if frames.paused == paused {
+            return;
+        }
+        frames.paused = paused;
+        frames.latest = None;
+        if !paused && frames.requested {
+            drop(frames);
+            self.provider.request_vsync();
+        }
+    }
+
     pub fn update_display(&self, display_id: Option<u32>, interval: Option<std::time::Duration>) {
         let _change = self.display_change.lock().unwrap();
         {
@@ -251,7 +268,7 @@ impl ExternalBeginFrameSource {
         }
         let mut frames = self.demand.lock().unwrap();
         frames.switching_display = false;
-        if frames.requested {
+        if frames.requested && !frames.paused {
             drop(frames);
             self.provider.request_vsync();
         }

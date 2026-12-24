@@ -7,7 +7,7 @@
 //! requested while an animation needs one. The main frame's door is an
 //! iframe's.
 
-use super::{FrameDocument, Page};
+use super::FrameDocument;
 use std::io;
 use std::rc::{Rc, Weak};
 
@@ -114,7 +114,7 @@ pub(super) fn CreateFrameAnimationHost(document: &Rc<FrameDocument>) -> Rc<dyn w
 /// (CompositorAnimations), run in the rendering update: cancellations and
 /// restarts before the lifecycle, starts after Paint commits the property
 /// nodes they bind to.
-impl Page {
+impl super::lifecycle::PageLifecycle<'_> {
     /// Animation::CancelAnimationOnCompositor and the restarts of changed
     /// compositor animations (CSSAnimations::MaybeApplyPendingUpdate), on
     /// the main AnimationHost in this lifecycle. A replaced main Document's
@@ -143,7 +143,7 @@ impl Page {
             mutated |= self.state.widget.ApplySourcePropertyAnimation(mutation)?;
         }
         if mutated {
-            self.DidMutateMainCompositor()?;
+            self.state.widget.DidMutateMainCompositor()?;
         }
         Ok(())
     }
@@ -202,7 +202,7 @@ impl Page {
         if started.is_empty() {
             return Ok(());
         }
-        self.DidMutateMainCompositor()?;
+        self.state.widget.DidMutateMainCompositor()?;
         let mut animations = main.animation_engine.borrow_mut();
         for (key, property, installation) in started {
             animations.DidStartAnimationOnCompositor(key, property, installation);

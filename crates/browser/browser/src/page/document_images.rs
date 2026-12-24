@@ -2,7 +2,7 @@
 use super::*;
 
 /// Responsive auto sizes and document-image containers.
-impl Page {
+impl super::lifecycle::PageLifecycle<'_> {
     /// Publish HTMLImageElement's rendered auto-sizes width and run the same
     /// source reselection that ResizeObserver::OnResize triggers in Blink.
     /// The content-box width is unzoomed and rounded before it becomes the
@@ -116,7 +116,7 @@ impl super::local_frame::LocalFrame {
 }
 
 /// Document-image containers of the main frame's Document.
-impl Page {
+impl super::lifecycle::PageLifecycle<'_> {
 
     /// Resolve the per-use SVG viewport after Layout has produced the replaced
     /// content rectangle and before Paint snapshots image resources. Blink
@@ -319,4 +319,150 @@ fn ImagesChangedOnLayout(main: &FrameDocument, resources: &DocumentResourceFetch
         .Resources()
         .NotifyPaintResourcesChanged(&[previous], &next);
     true
+}
+
+impl super::lifecycle::PageLifecycle<'_> {
+    /// Admit or prioritize image requests from current client geometry.
+    /// ClientRects is evaluated after pending scroll offsets reach Layout, so
+    /// this covers both programmatic and compositor-owned viewport scrolling
+    /// without asking script to rediscover the same DOM state. CSS images are
+    /// included with replaced images: a late mask/background in a long page
+    /// must not remain behind earlier offscreen image transfers once its owner
+    /// becomes visible. Each local frame's Document runs its own pass
+    /// (LazyLoadImageObserver is per Document), in its frame's viewport.
+    pub(super) fn StartVisibleDeferredImages(&self) -> io::Result<usize> {
+        let mut admitted = 0;
+        for frame in self.state.FrameTree().FramesInTreeOrder() {
+            let Some(doc) = frame.CurrentDocument() else {
+                continue;
+            };
+            admitted += frame.StartVisibleDeferredImages(&doc)?;
+        }
+        Ok(admitted)
+    }
+}
+
+impl local_frame::LocalFrame {
+    /// One frame's lazy-image admission against its LocalFrameView's
+    /// layout viewport.
+    fn StartVisibleDeferredImages(&self, doc: &FrameDocument) -> io::Result<usize> {
+        // Source: third_party/blink/renderer/core/frame/settings.json5 and
+        // LazyLoadImageObserver. Before load, Chromium uses a zero margin so
+        // near-viewport images do not compete with render-blocking resources;
+        // after load it expands to the effective-connection-type margin.
+        // Rechrom does not expose an ECT estimate yet, so use kUnknown.
+        const LAZY_IMAGE_LOADING_MARGIN_PX_UNKNOWN: f64 = 3000.0;
+        let lazy_image_margin = if matches!(
+            self.Loader().Query().Status(),
+            LoaderStatus::Finished
+        ) {
+            LAZY_IMAGE_LOADING_MARGIN_PX_UNKNOWN
+        } else {
+            0.0
+        };
+        let (viewport_width, viewport_height) = {
+            let size = doc.view.layout_size.get();
+            (size.width, size.height)
+        };
+        let Some(resources) = doc.Resources() else {
+            return Ok(0);
+        };
+        if !resources.HasViewportImageWork() {
+            return Ok(0);
+        }
+        let lazy_image_nodes = doc.lazy_image_nodes
+            .borrow()
+            .iter()
+            .copied()
+            .collect::<Vec<_>>();
+        let (sources, visible_images) = {
+            let owner = doc.document.borrow();
+            let document = owner.GetDocument();
+            let _document_lease = layout::lifecycle::DocumentLease::new(document);
+            let layout = doc.layout.borrow();
+            let Some(output) = layout.Query().Output() else {
+                return Ok(0);
+            };
+            // ClientRects map through the LayoutView's PaintLayerScrollableArea,
+            // which holds the page's current scroll offset (script and
+            // impl-thread scrolls move it in place), so they are already in
+            // the viewport's coordinate space.
+            let viewport_origin = Offset::default();
+            let mut sources = HashSet::new();
+            let mut visible_images = Vec::new();
+            let mut visibility = HashMap::new();
+            let mut is_visible = |index: usize| {
+                if !document.IsConnectedToDocument(index) {
+                    return false;
+                }
+                // LayoutInline and generated-content owners may not publish a
+                // standalone LayoutOutput node. Use the nearest flat-tree
+                // ancestor which does own geometry; do not continue to a
+                // visible body/root after finding an offscreen local owner.
+                let mut geometry_owner = Some(index);
+                loop {
+                    let Some(owner) = geometry_owner else {
+                        return false;
+                    };
+                    if let Some(visible) = visibility.get(&owner) {
+                        return *visible;
+                    }
+                    if let Some(layout_node) = output.Node(document.Node(owner).Id()) {
+                        let rects = layout_node.ClientRects();
+                        let intersects = rects.iter().any(|rect| {
+                            rect.width > 0.0
+                                && rect.height > 0.0
+                                && rect.x < viewport_origin.x + viewport_width + lazy_image_margin
+                                && rect.y < viewport_origin.y + viewport_height + lazy_image_margin
+                                && rect.x + rect.width > viewport_origin.x - lazy_image_margin
+                                && rect.y + rect.height > viewport_origin.y - lazy_image_margin
+                        });
+                        visibility.insert(owner, intersects);
+                        return intersects;
+                    }
+                    geometry_owner = document.FlatTreeParentElement(owner);
+                }
+            };
+            // ComputedStyle already owns this sparse consumer index. Keep
+            // source order and query geometry only for actual image owners.
+            for (index, referenced) in document.ReferencedStyleImageConsumers() {
+                if !is_visible(index) {
+                    continue;
+                }
+                sources.extend(
+                    referenced
+                        .iter()
+                        .filter(|source| !source.is_empty())
+                        .cloned(),
+                );
+            }
+            // HTMLImageLoader registers only lazy candidates with the source
+            // observer. Resolve ids against the live arena so detach/adoption
+            // cannot retain an obsolete geometry owner.
+            for node_id in lazy_image_nodes {
+                let Some(index) = document.FindNodeById(node_id) else {
+                    continue;
+                };
+                if is_visible(index) {
+                    visible_images.push(node_id);
+                }
+            }
+            (sources, visible_images)
+        };
+        let (started, prioritized) = resources.StartVisibleImageSources(&sources)?;
+        let (html_started, html_prioritized) = resources.StartVisibleHTMLImages(&visible_images);
+        let (started, prioritized) = (started + html_started, prioritized + html_prioritized);
+        if started != 0 || prioritized != 0 {
+            browser_tracing::instant(
+                "input",
+                "VisibleLazyImageAdmission",
+                &[
+                    ("visible_sources", sources.len() as f64),
+                    ("started", started as f64),
+                    ("prioritized", prioritized as f64),
+                ],
+            );
+        }
+        Ok(started + prioritized)
+    }
 }

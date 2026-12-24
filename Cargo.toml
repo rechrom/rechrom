@@ -153,7 +153,9 @@ members = [
     "crates/platform/platform_linux",
     "crates/platform/platform_macos",
     "crates/platform/platform_windows",
-    "apps/rechrom",
+    "crates/browser/browser_shell",
+    "apps/rechrom_mobile",
+    "apps/rechrom_desktop",
     "tools/crate_ladder",
 ]
 exclude = ["vendor/smithay-clipboard", "vendor/softbuffer", "vendor/winit", "vendor/crabby-avif", "vendor/rav1d", "vendor/hyper-util"]
