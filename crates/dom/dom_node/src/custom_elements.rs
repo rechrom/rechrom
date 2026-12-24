@@ -133,13 +133,15 @@ struct WindowCustomElementDefinitions {
 #[derive(Default)]
 pub(crate) struct CustomElementRegistry {
     window: Rc<RefCell<WindowCustomElementDefinitions>>,
-    elements: HashMap<usize, (CustomElementState, CustomElementDefinitionId)>,
+    elements: foundation::TrustedIdentityHashMap<usize, (CustomElementState, CustomElementDefinitionId)>,
     // CustomElementReactionStack owns one shared reaction queue per element.
     // Nested scopes own separate element queues, not separate reaction lists.
-    reactions: HashMap<usize, VecDeque<CustomElementReaction>>,
+    reactions: foundation::TrustedIdentityHashMap<usize, VecDeque<CustomElementReaction>>,
     scopes: Vec<VecDeque<usize>>,
     backup: VecDeque<usize>,
-    pub(crate) internals: HashMap<usize, crate::element_internals::ElementInternals>,
+    // Node-index keyed: hashed with the engine identity hasher, as Blink's
+    // ElementRareData holds ElementInternals without a keyed hash.
+    pub(crate) internals: foundation::TrustedIdentityHashMap<usize, crate::element_internals::ElementInternals>,
 }
 
 impl CustomElementRegistry {

@@ -1674,9 +1674,9 @@ pub struct PersistentDocument {
     // cpp: element.h:1129-1132; shadow_root.h:97-110.  Shadow roots are not
     // ordinary children of their hosts.  These two maps retain the two sides
     // of Blink's Element/ShadowRoot ownership without changing Parent().
-    shadow_roots: HashMap<usize, (usize, DOMShadowRootMode, DOMSlotAssignmentMode)>,
+    shadow_roots: foundation::TrustedIdentityHashMap<usize, (usize, DOMShadowRootMode, DOMSlotAssignmentMode)>,
     shadow_roots_delegating_focus: HashSet<usize>,
-    shadow_hosts: HashMap<usize, usize>,
+    shadow_hosts: foundation::TrustedIdentityHashMap<usize, usize>,
     shadow_reference_targets: HashMap<usize, String>,
     // cpp: shadow_root.h is_declarative_shadow_root_, serializable_,
     // clonable_ (declarative_shadow_root.rs).
@@ -1703,12 +1703,12 @@ pub struct PersistentDocument {
     // Text controls retain their UA-shadow implementation element separately
     // from the light-DOM child list. CSS ::placeholder addresses this actual
     // element through its ShadowPseudoId, rather than a virtual pseudo node.
-    shadow_pseudo_ids: HashMap<usize, String>,
-    ultimate_originating_elements: HashMap<usize, usize>,
+    shadow_pseudo_ids: foundation::TrustedIdentityHashMap<usize, String>,
+    ultimate_originating_elements: foundation::TrustedIdentityHashMap<usize, usize>,
     ua_shadow_pseudo_elements: HashMap<usize, HashMap<String, usize>>,
     generated_pseudo_elements:
         HashMap<usize, HashMap<layout_style::style::computed_style_constants::PseudoId, usize>>,
-    generated_pseudo_facts: HashMap<usize, DOMPseudoElementFacts>,
+    generated_pseudo_facts: foundation::TrustedIdentityHashMap<usize, DOMPseudoElementFacts>,
     range_slider_shadow_parts: HashMap<usize, (usize, DOMRangeShadowPart)>,
     text_field_spin_button_hosts: HashMap<usize, usize>,
     /// SpinButtonElement::up_down_state_ == kUp (spin_button_element.h:100);
@@ -1877,7 +1877,7 @@ pub struct PersistentDocument {
     // cpp: svg/svg_element_rare_data.h corresponding_element_. SVG <use>
     // instance-tree construction owns this relation; selector matching only
     // observes it. Ordinary SVG elements have no corresponding element.
-    corresponding_svg_elements: HashMap<u64, u64>,
+    corresponding_svg_elements: foundation::TrustedIdentityHashMap<u64, u64>,
     svg_use_instances: HashMap<usize, svg_use_instances::SVGUseInstancePlan>,
     svg_use_instance_status: HashMap<usize, SVGUseInstanceStatus>,
     // The `svg_use_input_revision` UpdateSVGUseInstances last built from.
@@ -2000,9 +2000,9 @@ impl PersistentDocument {
             template_contents: HashMap::new(),
             template_documents: HashMap::new(),
             template_document_hosts: HashMap::new(),
-            shadow_roots: HashMap::new(),
+            shadow_roots: Default::default(),
             shadow_roots_delegating_focus: HashSet::new(),
-            shadow_hosts: HashMap::new(),
+            shadow_hosts: Default::default(),
             shadow_reference_targets: HashMap::new(),
             declarative_shadow_roots: HashSet::new(),
             serializable_shadow_roots: HashSet::new(),
@@ -2018,11 +2018,11 @@ impl PersistentDocument {
             details_toggle_during_parsing: false,
             manually_assigned_nodes: HashMap::new(),
             manually_assigned_slots: HashMap::new(),
-            shadow_pseudo_ids: HashMap::new(),
-            ultimate_originating_elements: HashMap::new(),
+            shadow_pseudo_ids: Default::default(),
+            ultimate_originating_elements: Default::default(),
             ua_shadow_pseudo_elements: HashMap::new(),
             generated_pseudo_elements: HashMap::new(),
-            generated_pseudo_facts: HashMap::new(),
+            generated_pseudo_facts: Default::default(),
             range_slider_shadow_parts: HashMap::new(),
             text_field_spin_button_hosts: HashMap::new(),
             text_field_spin_buttons_up: HashSet::new(),
@@ -2099,7 +2099,7 @@ impl PersistentDocument {
             svg_user_transforms: HashMap::new(),
             svg_image_view_root: None,
             svg_image_view_spec: None,
-            corresponding_svg_elements: HashMap::new(),
+            corresponding_svg_elements: Default::default(),
             svg_use_instances: HashMap::new(),
             svg_use_instance_status: HashMap::new(),
             svg_use_inputs_revision: None,
