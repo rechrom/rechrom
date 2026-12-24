@@ -374,7 +374,7 @@ fn style_write_geometry_and_frame_share_source_layout_and_match_fresh_pixels() {
         assert_eq!(geometry(&page.state, node)[0].width, 80.);
         let measured = held(&page.state);
         assert_eq!(main_document(&page.state).full_layout_lifecycles.get(), 2);
-        page.UpdateFrameIfNeeded().unwrap();
+        page.Lifecycle().UpdateFrameIfNeeded().unwrap();
         assert_eq!(
             main_document(&page.state).full_layout_lifecycles.get(),
             2,
@@ -441,7 +441,7 @@ fn opacity_queries_retain_geometry_but_frame_exports_current_paint() {
                 "paint-only writes must not rebuild query geometry"
             );
         }
-        page.UpdateFrameIfNeeded().unwrap();
+        page.Lifecycle().UpdateFrameIfNeeded().unwrap();
         assert_eq!(
             main_document(&page.state).full_layout_lifecycles.get(),
             1,

@@ -6,7 +6,7 @@
 //! MediaFoundation renderer on Windows, VideoToolbox on macOS, VA-API on
 //! Linux) and in-process software decoders (FFmpegVideoDecoder,
 //! VpxVideoDecoder, Dav1dVideoDecoder). Here the platform decoders are the
-//! embedder's [`VideoDecoderService`] (Media Foundation in `apps/rechrom` on
+//! embedder's [`VideoDecoderService`] (Media Foundation in `apps/rechrom_desktop` on
 //! Windows; [`NullVideoDecoderService`] elsewhere and when none is
 //! installed), and the in-process software decoder is
 //! [`crate::dav1d_video_decoder`] for AV1 (rav1d, the Rust dav1d). The

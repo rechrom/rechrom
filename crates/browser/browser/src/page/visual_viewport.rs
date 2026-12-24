@@ -118,18 +118,17 @@ impl VisualViewport {
         ));
     }
 }
-impl Page {
+impl super::input::WidgetInputHandler<'_, '_> {
     /// WebViewImpl::AnimateDoubleTapZoom for a double tap at the gesture's
     /// position.
     pub(super) fn HandleDoubleTapZoom(
         &mut self,
         event: &interaction::input_events::WebGestureEvent,
     ) -> io::Result<()> {
-        if !self.state.visual_viewport.zoom.borrow().DoubleTapEnabled() {
+        if !self.lifecycle.state.visual_viewport.zoom.borrow().DoubleTapEnabled() {
             return Ok(());
         }
-        let point = self
-            .state
+        let point = self.lifecycle.state
             .visual_viewport
             .zoom
             .borrow()
@@ -139,13 +138,11 @@ impl Page {
             x: point.x() as f64,
             y: point.y() as f64,
         })?;
-        let facts = self
-            .state
+        let facts = self.lifecycle.state
             .visual_viewport
-            .ViewportFacts(self.state.MainFrame())
+            .ViewportFacts(self.lifecycle.state.MainFrame())
             .ok_or_else(|| io::Error::other("double tap zoom requires viewport geometry"))?;
-        let animation = self
-            .state
+        let animation = self.lifecycle.state
             .visual_viewport
             .zoom
             .borrow_mut()

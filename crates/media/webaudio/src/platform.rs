@@ -2,7 +2,7 @@
 //! AudioDestination over Platform::CreateAudioDevice / WebAudioDevice).
 //!
 //! The engine never opens an OS device: the embedding supplies an
-//! [`AudioDeviceFactory`] (WASAPI on Windows in `apps/rechrom`), whose
+//! [`AudioDeviceFactory`] (WASAPI on Windows in `apps/rechrom_desktop`), whose
 //! devices call the context's [`AudioDeviceCallback`] from their own audio
 //! thread for each hardware buffer. Without one, [`NullAudioDeviceFactory`]
 //! renders on a timer thread at the hardware rate and discards the samples

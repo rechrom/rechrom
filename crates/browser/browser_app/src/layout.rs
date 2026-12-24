@@ -1,0 +1,131 @@
+//! Declarative layout for one browser window. All dimensions are in DIPs.
+//! Hosts can use a preset, customize a copy or supply their own layout.
+//! BrowserView owns component state, geometry, input and presentation.
+use self::NavigationButton::{Back, Forward, Menu, NewTab, Reload, TabCount};
+use std::io;
+
+#[derive(Clone, Copy, Debug)]
+pub struct BrowserLayout {
+    pub tab_strip: Option<TabStripLayout>,
+    pub navigation: NavigationLayout,
+    pub menu_width: u16,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct TabStripLayout {
+    /// Space reserved for the window controls before tab search.
+    pub leading_inset: u16,
+    pub top_inset: u16,
+    pub tab_height: u16,
+    pub preferred_tab_width: u16,
+}
+
+/// The address field fills the space between two ordered groups of buttons.
+#[derive(Clone, Copy, Debug)]
+pub struct NavigationLayout {
+    pub before_address: &'static [NavigationButton],
+    pub after_address: &'static [NavigationButton],
+    pub site_info: bool,
+    pub button_size: u16,
+    pub padding: u16,
+    pub button_gap: u16,
+    pub address_gap: u16,
+    pub font_size: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NavigationButton {
+    Back,
+    Forward,
+    Reload,
+    TabCount,
+    NewTab,
+    Menu,
+}
+
+impl NavigationLayout {
+    pub(crate) fn height(self) -> u32 {
+        u32::from(self.button_size) + 2 * u32::from(self.padding)
+    }
+
+    pub(crate) fn buttons(self) -> impl Iterator<Item = NavigationButton> {
+        self.before_address
+            .iter()
+            .chain(self.after_address)
+            .copied()
+    }
+}
+
+impl BrowserLayout {
+    /// A tab strip above the navigation row.
+    pub const DESKTOP: Self = Self {
+        tab_strip: Some(TabStripLayout {
+            leading_inset: 92,
+            top_inset: 6,
+            tab_height: 34,
+            preferred_tab_width: 232,
+        }),
+        navigation: NavigationLayout {
+            before_address: &[Back, Forward, Reload],
+            after_address: &[Menu],
+            site_info: true,
+            button_size: 34,
+            padding: 6,
+            button_gap: 2,
+            address_gap: 9,
+            font_size: 14,
+        },
+        menu_width: 280,
+    };
+
+    /// A single navigation row with a tab picker and new-tab action.
+    pub const MOBILE: Self = Self {
+        tab_strip: None,
+        navigation: NavigationLayout {
+            before_address: &[Back],
+            after_address: &[Reload, TabCount, NewTab],
+            site_info: false,
+            button_size: 44,
+            padding: 4,
+            button_gap: 0,
+            address_gap: 0,
+            font_size: 16,
+        },
+        menu_width: 360,
+    };
+
+    pub(crate) fn strip_height(self) -> u32 {
+        self.tab_strip.map_or(0, |strip| {
+            u32::from(strip.tab_height) + u32::from(strip.top_inset)
+        })
+    }
+
+    /// Content begins immediately below the two rows, or below the navigation
+    /// row alone when tabs are selected from the tab counter.
+    pub fn top_height(self) -> u32 {
+        self.strip_height() + self.navigation.height()
+    }
+
+    pub(crate) fn validate(self) -> io::Result<()> {
+        let invalid = |reason| io::Error::new(io::ErrorKind::InvalidInput, reason);
+        if self.navigation.button_size == 0
+            || self.navigation.font_size == 0
+            || self.menu_width == 0
+            || self
+                .tab_strip
+                .is_some_and(|s| s.tab_height == 0 || s.preferred_tab_width == 0)
+        {
+            return Err(invalid("browser controls must have positive dimensions"));
+        }
+        // The strip contains its own tab picker and new-tab button. A control
+        // must have exactly one owner for focus, hit testing and updates.
+        for (index, button) in self.navigation.buttons().enumerate() {
+            if (self.tab_strip.is_some() && matches!(button, NewTab | TabCount))
+                || self.navigation.buttons().take(index).any(|b| b == button)
+            {
+                return Err(invalid("duplicate button in browser layout"));
+            }
+        }
+        Ok(())
+    }
+}

@@ -1,0 +1,55 @@
+//! Native browser components on the browser sequence. BrowserView owns the
+//! controls. WebContents and edit models live with the tabs. The private Page
+//! adapter draws the controls through the same pipeline as web content.
+//! See chrome/browser/ui/views/frame/browser_view.cc:932-964,5074.
+mod frame;
+mod menu;
+mod navigation;
+mod page;
+mod tab_strip;
+
+use crate::{layout::BrowserLayout, page_runtime::Patch, tabs::Tabs};
+pub(crate) use frame::FrameLayout;
+pub(crate) use menu::{Menu, MenuKind};
+use navigation::NavigationBar;
+use tab_strip::TabStrip;
+
+pub(crate) struct BrowserView {
+    layout: BrowserLayout,
+    tab_strip: Option<TabStrip>,
+    navigation: NavigationBar,
+}
+
+impl BrowserView {
+    pub fn new<P>(layout: BrowserLayout, model: &Tabs<P>) -> Self {
+        Self {
+            layout,
+            tab_strip: layout.tab_strip.map(|_| TabStrip::new(model)),
+            navigation: NavigationBar::new(layout.navigation, model),
+        }
+    }
+
+    /// Update only components whose inputs changed. Address changes have
+    /// their own path so a background title update cannot reset a live edit.
+    pub fn update<P>(&mut self, model: &Tabs<P>) -> Vec<Patch> {
+        let mut changes = page::Changes::default();
+        if let Some(strip) = &mut self.tab_strip {
+            strip.update(model, &mut changes);
+        }
+        self.navigation.update(model, &mut changes);
+        changes.into_patches()
+    }
+
+    /// A tab switch commits the active controls and the saved edit together.
+    pub fn sync<P>(&mut self, model: &Tabs<P>) -> Vec<Patch> {
+        let mut changes = self.update(model);
+        changes.push(Self::address_focus(&model.active));
+        changes.push(Self::address(&model.active));
+        changes
+    }
+}
+
+#[cfg(test)]
+mod controls_tests;
+#[cfg(test)]
+mod tests;

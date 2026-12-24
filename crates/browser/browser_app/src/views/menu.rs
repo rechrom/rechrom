@@ -1,0 +1,84 @@
+//! Shared menu models. Menu actions are executed by the browser host.
+use super::BrowserView;
+use crate::{layout::NavigationButton, tabs::Tabs};
+
+pub(crate) enum MenuKind {
+    Browser,
+    Tabs,
+    Site,
+}
+
+pub(crate) struct Menu {
+    pub x: f64,
+    pub width: f64,
+    pub rows: Vec<(String, String, String)>,
+}
+
+impl BrowserView {
+    pub fn menu<P>(&self, kind: MenuKind, tabs: &Tabs<P>, window_width: f64) -> Menu {
+        let nav = self.layout.navigation;
+        let active = &tabs.active;
+        let action =
+            |id: &str, label: &str, shortcut: &str| (id.into(), label.into(), shortcut.into());
+        let rows = match kind {
+            MenuKind::Tabs => {
+                let mut rows = Vec::new();
+                // Keep actions that have no dedicated button reachable.
+                if self.tab_strip.is_none() {
+                    rows.push(action("close", "Close tab", ""));
+                    if !nav
+                        .buttons()
+                        .any(|button| button == NavigationButton::Forward)
+                        && active.contents.controller.history_index_for_offset(1).is_some()
+                    {
+                        rows.push(action("forward", "Forward", ""));
+                    }
+                }
+                for tab in tabs.ordered() {
+                    let status = &tab.contents.status;
+                    let label = if status.title.is_empty() {
+                        &status.location
+                    } else {
+                        &status.title
+                    };
+                    let marker = if self.tab_strip.is_none() && tab.id == active.id {
+                        "✓"
+                    } else {
+                        ""
+                    };
+                    rows.push(action(&format!("activate-{}", tab.id), label, marker));
+                }
+                rows
+            }
+            MenuKind::Site => vec![action("info", &active.contents.status.location, "")],
+            MenuKind::Browser => vec![
+                action("newtab", "New tab", "⌘T"),
+                action("reload", "Reload", "⌘R"),
+                action("devtools", "Developer tools", "F12"),
+                action("home", "Home", ""),
+                action("close", "Close tab", "⌘W"),
+            ],
+        };
+        let width = f64::from(self.layout.menu_width).min((window_width - 16.0).max(1.0));
+        let right = (window_width - width - 8.0).max(0.0);
+        let x = match kind {
+            MenuKind::Tabs => self
+                .layout
+                .tab_strip
+                .map_or(right, |strip| f64::from(strip.leading_inset).min(right)),
+            MenuKind::Site => {
+                let n = nav.before_address.len() as f64;
+                let buttons =
+                    n * f64::from(nav.button_size) + (n - 1.0).max(0.0) * f64::from(nav.button_gap);
+                let gap = if n > 0.0 {
+                    f64::from(nav.address_gap)
+                } else {
+                    0.0
+                };
+                (f64::from(nav.padding) + buttons + gap).min(right)
+            }
+            MenuKind::Browser => right,
+        };
+        Menu { x, width, rows }
+    }
+}

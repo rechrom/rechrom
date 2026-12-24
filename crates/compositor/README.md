@@ -15,7 +15,7 @@ Compositor), each returning `Result<CompositorOutput, CompositorError>`:
   `DidPresentCompositorFrame`, `ReclaimResources`, `SetNeedsRedraw`.
 - `Poll()`: one owner turn of the work cc posted to its task runner.
 
-Outside code (only `browser` and `rechrom_app`) names the engine and its
+Outside code (only `browser` and `browser_app`) names the engine and its
 construction values at the crate root (`CompositorConfig`,
 `CompositorServices`, `CompositorExecutor`, `CompositorRasterProvider`,
 `CompositorViewportState`, `ProxyImplInit`, `MainToImplTask`,

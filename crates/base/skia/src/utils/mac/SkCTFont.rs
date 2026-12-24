@@ -1,4 +1,4 @@
-#![cfg(target_os = "macos")]
+#![cfg(target_vendor = "apple")]
 use super::SkUniqueCFRef::SkUniqueCFRef;
 use crate::src::ports::SkScalerContext_mac_ct::{CGAffineTransform, CGPoint};
 use crate::src::ports::SkTypeface_mac_ct::{
@@ -306,17 +306,26 @@ pub fn SkCTFontGetNSFontWeightMapping() -> &'static SkCTFontWeightMapping {
     static DEFAULT: [CGFloat; 11] = [
         -1.00, -0.80, -0.60, -0.40, 0.00, 0.23, 0.30, 0.40, 0.56, 0.62, 1.00,
     ];
-    const NAMES: [&[u8]; 9] = [
-        b"NSFontWeightUltraLight\0",
-        b"NSFontWeightThin\0",
-        b"NSFontWeightLight\0",
-        b"NSFontWeightRegular\0",
-        b"NSFontWeightMedium\0",
-        b"NSFontWeightSemibold\0",
-        b"NSFontWeightBold\0",
-        b"NSFontWeightHeavy\0",
-        b"NSFontWeightBlack\0",
-    ];
+    // Source: src/utils/mac/SkCTFont.cpp:283-301
+    macro_rules! font_weight_names {
+        ($kit:literal) => {
+            [
+                concat!($kit, "FontWeightUltraLight\0").as_bytes(),
+                concat!($kit, "FontWeightThin\0").as_bytes(),
+                concat!($kit, "FontWeightLight\0").as_bytes(),
+                concat!($kit, "FontWeightRegular\0").as_bytes(),
+                concat!($kit, "FontWeightMedium\0").as_bytes(),
+                concat!($kit, "FontWeightSemibold\0").as_bytes(),
+                concat!($kit, "FontWeightBold\0").as_bytes(),
+                concat!($kit, "FontWeightHeavy\0").as_bytes(),
+                concat!($kit, "FontWeightBlack\0").as_bytes(),
+            ]
+        };
+    }
+    #[cfg(SK_BUILD_FOR_IOS)]
+    const NAMES: [&[u8]; 9] = font_weight_names!("UI");
+    #[cfg(not(SK_BUILD_FOR_IOS))]
+    const NAMES: [&[u8]; 9] = font_weight_names!("NS");
     // None retains the genuine source fallback selection after any symbol miss;
     // a partially populated system array never becomes selected or escapes.
     static SELECTED: OnceLock<Option<SkCTFontWeightMapping>> = OnceLock::new();

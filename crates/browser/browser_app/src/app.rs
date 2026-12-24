@@ -1,0 +1,452 @@
+use crate::window_surface::DisplayTarget;
+use crate::{
+    crash_report::{CrashReport, CrashReportSink, JsonCrashReportSink},
+    engine::{self, Command, FatalError, Output, UserEvent, Viewport},
+    options::Options,
+};
+use platform::host::window::{
+    PlatformWindow, WindowBinding, WindowControls, WindowEvent, WindowMetrics, WindowOptions,
+};
+use std::{
+    io,
+    rc::Rc,
+    sync::{mpsc, Arc, Mutex},
+    time::Instant,
+};
+
+/// Convenience entry for hosts that own a blocking window event loop.
+pub fn run(
+    options: Options,
+    platform: platform::PlatformServices,
+    events: impl platform::host::window::WindowEventLoop<crate::UserEvent>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let window = WindowOptions {
+        title: "Rechrom".into(),
+        size: (options.width, options.height),
+        minimum_size: (320, 200),
+    };
+    let mut app = Application::new(options, platform, events.notifier())?;
+    events.run(window, |window, event| app.handle_event(window, event))?;
+    app.finish()?;
+    Ok(())
+}
+
+pub(crate) fn presentation_config(capture_frames: bool) -> crate::presentation_runtime::Config {
+    crate::presentation_runtime::Config {
+        // Placement is a host policy. Compositor and Display keep the same
+        // message boundary whichever executor and render target are chosen.
+        display_executor: if std::env::var_os("RUST_AI_DISPLAY_WITH_COMPOSITOR").is_some() {
+            crate::presentation_runtime::DisplayExecutor::CompositorThread
+        } else {
+            crate::presentation_runtime::DisplayExecutor::DedicatedThread
+        },
+        capture_frames,
+    }
+}
+
+/// Owned by the UI sequence. Hosts with their own run loop retain this value
+/// and call handle_event for the lifetime of the bound window.
+pub struct Application {
+    _profile: crate::profile::Profile,
+    context: Arc<browser::BrowserContext>,
+    devtools_url: Option<String>,
+    options: Options,
+    current_location: String,
+    crash_reports: Option<Box<dyn CrashReportSink>>,
+    output: Output,
+    viewport: Option<Viewport>,
+    commands: Option<mpsc::Sender<Command>>,
+    controls: Option<Rc<WindowControls>>,
+    error: Option<String>,
+    presented: u64,
+    suspended: bool,
+    focused: bool,
+    drag_frame_sequence: u64,
+    display: Option<Box<dyn platform::display::DisplayProvider>>,
+    display_properties: Option<engine::DisplayProperties>,
+}
+impl Application {
+    /// The notifier must enqueue the supplied message on the owning UI
+    /// sequence. It may be called on any browser thread.
+    pub fn new(
+        options: Options,
+        services: platform::PlatformServices,
+        notify: Arc<dyn Fn(crate::UserEvent) + Send + Sync>,
+    ) -> io::Result<Self> {
+        options.validate_layout()?;
+        let profile = crate::profile::Profile::open(options.user_data_dir.as_deref());
+        let context = crate::browser_context::create(services, false, &profile)?;
+        let current_location = options.address.clone();
+        let crash_reports = options.working_directory.as_ref().map(|path| {
+            Box::new(JsonCrashReportSink::new(path.join("rechrom-crash-reports")))
+                as Box<dyn CrashReportSink>
+        });
+        let mailbox = Arc::new(Mutex::new(None));
+        let devtools_url = if let Some(port) = options.devtools_port {
+            let url = crate::devtools_host::serve(
+                port, &current_location, options.layout.is_some(), context.platform.presentation_thread.clone(),
+            )?;
+            crate::devtools_host::attach_screenshots(mailbox.clone());
+            Some(url)
+        } else {
+            None
+        };
+        Ok(Self {
+            _profile: profile,
+            context,
+            devtools_url,
+            options,
+            current_location,
+            crash_reports,
+            output: Output {
+                mailbox,
+                notify: Arc::new(move |event| notify(crate::UserEvent(event))),
+            },
+            viewport: None,
+            commands: None,
+            controls: None,
+            error: None,
+            presented: 0,
+            suspended: false,
+            focused: true,
+            drag_frame_sequence: 0,
+            display: None,
+            display_properties: None,
+        })
+    }
+
+    /// Finish after the event loop exits and report any fatal host error.
+    pub fn finish(mut self) -> io::Result<()> {
+        self.error.take().map_or(Ok(()), |error| Err(io::Error::other(error)))
+    }
+
+    fn stop(&mut self) {
+        if let Some(commands) = self.commands.take() {
+            let _ = commands.send(Command::Stop);
+        }
+    }
+
+    fn open_devtools(&self) {
+        let (Some(show), Some(url)) = (self.options.show_devtools, &self.devtools_url) else {
+            return;
+        };
+        if let Err(error) = show(url) {
+            eprintln!("DevTools: {error}");
+        }
+    }
+    fn fail(
+        &mut self,
+        window: &dyn PlatformWindow,
+        source: &'static str,
+        error: impl std::fmt::Display,
+    ) {
+        let message = error.to_string();
+        eprintln!(
+            "rechrom-fatal\t{}",
+            serde_json::json!({
+                "source": source,
+                "message": &message,
+                "url": &self.current_location,
+            })
+        );
+        if let (Some(sink), Some(path)) = (&self.crash_reports, &self.options.working_directory) {
+            match sink.write(CrashReport {
+                source,
+                message: &message,
+                url: &self.current_location,
+                working_directory: path,
+            }) {
+                Ok(stored) => {
+                    eprintln!("rechrom-crash-report\t{}", stored.latest_path.display());
+                    eprintln!("rechrom-crash-archive\t{}", stored.archived_path.display());
+                }
+                Err(report_error) => {
+                    eprintln!("rechrom-crash-report-error\t{report_error}");
+                }
+            }
+        }
+        self.error = Some(format!("{source}: {message}"));
+        window.exit();
+    }
+    fn refresh_display(&mut self, insets: Option<platform::display::SafeAreaInsets>) {
+        let Some(previous) = self.display_properties else { return };
+        let screen = self.display.as_ref()
+            .and_then(|display| display.screen_info())
+            .filter(|info| info.valid())
+            .unwrap_or(previous.screen);
+        let next = engine::DisplayProperties { screen, safe_area: insets };
+        if next != previous {
+            self.display_properties = Some(next);
+            self.send(Command::DisplayChanged(next));
+        }
+    }
+
+    fn update_metrics(&mut self, metrics: WindowMetrics, resized: bool) {
+        let size = metrics.pixels;
+        let viewport = Viewport {
+            toolbar_height: self.options.chrome_height(),
+            width: size.width,
+            height: size.height,
+            scale: size.scale,
+        };
+        if let Some((x_dip, y_dip)) = metrics.origin_dip {
+            self.send(Command::WidgetScreenOrigin {
+                x_dip,
+                y_dip,
+                scale: size.scale,
+            });
+        }
+        if resized {
+            self.viewport = Some(viewport);
+            if let Some(controls) = &self.controls {
+                controls.clear_caption();
+            }
+            if viewport.valid() {
+                self.send(Command::Resize(engine::ResizeRequest::new(
+                    viewport,
+                    Instant::now(),
+                )));
+            }
+        }
+    }
+    fn send(&self, command: Command) {
+        let changes_chrome = matches!(
+            &command,
+            Command::NewTab
+                | Command::CloseActiveTab
+                | Command::CycleTab(_)
+                | Command::Reload
+                | Command::Back
+                | Command::Forward
+                | Command::FocusAddress
+                | Command::SetActive(false)
+        ) || matches!(&command, Command::Input(interaction::input_events::InputEvent::Mouse(event))
+                if event.r#type == interaction::input_events::MouseEventType::kDown && event.position.y < f64::from(self.options.chrome_height()))
+            || matches!(&command, Command::Input(interaction::input_events::InputEvent::Key(event)) if event.key == "Enter");
+        if changes_chrome {
+            if let Some(controls) = &self.controls {
+                controls.clear_caption();
+            }
+        }
+        if let Some(sender) = &self.commands {
+            let command = match command {
+                Command::Input(input)
+                    if std::env::var_os("BROWSER_APP_TRACE_INPUT").is_some()
+                        || browser_tracing::profile_input()
+                        || browser_tracing::enabled() =>
+                {
+                    Command::QueuedInput {
+                        input,
+                        queued_at: Instant::now(),
+                        samples: 1,
+                    }
+                }
+                command => command,
+            };
+            let _ = sender.send(command);
+        }
+    }
+    fn open_urls(&mut self, urls: Vec<String>) {
+        let mut opened = 0;
+        for raw in urls {
+            let address = match crate::options::normalize_address(&raw) {
+                Ok(address) => address,
+                Err(error) => {
+                    eprintln!("open-url: {error}");
+                    continue;
+                }
+            };
+            if opened > 0 {
+                self.send(Command::NewTab);
+            }
+            self.send(Command::Navigate(address));
+            opened += 1;
+        }
+    }
+
+    fn attach(&mut self, binding: WindowBinding) -> io::Result<()> {
+        if self.commands.is_some() {
+            return Err(io::Error::new(io::ErrorKind::AlreadyExists, "window already attached"));
+        }
+        let metrics = binding.metrics;
+        let size = metrics.pixels;
+        let viewport = Viewport { toolbar_height: self.options.chrome_height(), width: size.width, height: size.height, scale: size.scale };
+        let screen = binding.display.screen_info().filter(|info| info.valid())
+            .unwrap_or_else(|| viewport.virtual_display().screen);
+        let display = engine::DisplayProperties { screen, safe_area: metrics.content_safe_area };
+        let window = crate::browser_host::BrowserWindow {
+            layout: self.options.layout,
+            services: binding.services,
+            display,
+            viewport,
+            output: self.output.clone(),
+            target: DisplayTarget::Window(binding.output),
+            frame_source: crate::begin_frame_source::OrderedBeginFrameSource::new(
+                |notify| (binding.connect_vsync)(screen, notify),
+            )?,
+            config: presentation_config(std::env::var_os("RECHROM_CAPTURE_FRAMES").is_some()),
+        };
+        let commands = crate::browser_host::spawn(
+            self.context.clone(),
+            window,
+            self.options.address.clone(),
+            self.options.page_preferences()?,
+        )?;
+        if self.devtools_url.is_some() {
+            crate::devtools_host::attach_commands(&commands, self.options.chrome_height());
+        }
+        self.commands = Some(commands);
+        self.controls = Some(binding.controls.clone());
+        self.display = Some(binding.display);
+        self.display_properties = Some(display);
+        self.update_metrics(metrics, true);
+        binding.controls.set_deadline(
+            self.options
+                .exit_after
+                .map(|duration| Instant::now() + duration),
+        );
+        Ok(())
+    }
+
+    fn user_event(&mut self, window: &dyn PlatformWindow, event: UserEvent) {
+        match event {
+            UserEvent::StartSystemDrag(start) => window.start_drag(start),
+            UserEvent::OpenDevTools => self.open_devtools(),
+            UserEvent::CloseWindow => {
+                self.stop();
+                window.exit();
+            }
+            UserEvent::FrameReady => {} // Diagnostic mailbox path only.
+            UserEvent::ChromeDragRegions {
+                viewport,
+                frame_sequence,
+                regions,
+            } => {
+                // Geometry is emitted after replay/present and belongs to that
+                // submitted frame, never a pending resize or layout prediction.
+                if Some(viewport) == self.viewport && frame_sequence > self.drag_frame_sequence {
+                    self.drag_frame_sequence = frame_sequence;
+                    if let Some(controls) = &self.controls {
+                        controls.set_caption_regions(regions);
+                    }
+                }
+            }
+            UserEvent::FrameSwapCompleted(viewport) => {
+                self.presented += 1;
+                if self.presented == 1 {
+                    println!(
+                        "window-swap-completed\t{}x{}\tscale={}",
+                        viewport.width, viewport.height, viewport.scale
+                    );
+                }
+            }
+            UserEvent::Location(address) => {
+                browser_tracing::register_target(1, "Page", &address);
+                self.current_location.clone_from(&address);
+                window.set_title(&format!("Rechrom — {address}"));
+            }
+            UserEvent::CursorChanged(cursor) => window.set_cursor(&cursor),
+            UserEvent::CaretChanged(Some(rect)) => window.set_ime_cursor_area(rect),
+            UserEvent::CaretChanged(None) => {}
+            UserEvent::TextInputStateChanged(state) => window.set_ime_text_state(state),
+            UserEvent::Message(message) => eprintln!("page: {message}"),
+            UserEvent::PageError(error) => {
+                devtools::report_page_error(error.json());
+                error.emit_stderr();
+            }
+            UserEvent::Fatal(FatalError { source, message }) => self.fail(window, source, message),
+        }
+    }
+}
+
+impl Application {
+    pub fn handle_event(
+        &mut self,
+        window: &dyn PlatformWindow,
+        event: WindowEvent<crate::UserEvent>,
+    ) {
+        match event {
+            WindowEvent::Attached(binding) => {
+                if let Err(error) = self.attach(binding) {
+                    self.fail(window, "app", error);
+                }
+            }
+            WindowEvent::Suspended => {
+                if !self.suspended && self.commands.is_some() {
+                    self.suspended = true;
+                    self.send(Command::SetVisible(false));
+                    self.send(Command::SetActive(false));
+                }
+            }
+            WindowEvent::Resumed(metrics) => {
+                self.refresh_display(metrics.content_safe_area);
+                self.update_metrics(metrics, true);
+                if self.suspended {
+                    self.suspended = false;
+                    self.send(Command::SetVisible(true));
+                    self.send(Command::SetActive(self.focused));
+                }
+            }
+            WindowEvent::Moved(metrics) | WindowEvent::DisplayChanged(metrics) => {
+                self.refresh_display(metrics.content_safe_area);
+                self.update_metrics(metrics, false);
+            }
+            WindowEvent::Resized(metrics) => {
+                self.refresh_display(metrics.content_safe_area);
+                self.update_metrics(metrics, true);
+            }
+            WindowEvent::Focused(active) => {
+                self.focused = active;
+                if self.suspended {
+                    return;
+                }
+                if active {
+                    self.refresh_display(self.display_properties.and_then(|p| p.safe_area));
+                }
+                self.send(Command::SetActive(active));
+            }
+            WindowEvent::Keyboard(key) => {
+                if !key.can_accelerate() || !self.accelerator(&key.key) {
+                    for event in key.into_events() {
+                        self.send(Command::Input(event));
+                    }
+                }
+            }
+            WindowEvent::Input(input) => self.send(Command::Input(input)),
+            WindowEvent::Wheel(sample) => self.send(Command::Wheel(sample)),
+            WindowEvent::Drag(target) => self.send(Command::TargetDrag(target)),
+            WindowEvent::Redraw => self.send(Command::Redraw),
+            WindowEvent::OpenUrls(urls) => self.open_urls(urls),
+            WindowEvent::Message(message) => self.user_event(window, message.0),
+            WindowEvent::Error(error) => self.fail(window, "app", error),
+            WindowEvent::CloseRequested | WindowEvent::Deadline => {
+                self.stop();
+                window.exit();
+            }
+            WindowEvent::Exiting => {
+                self.stop();
+                println!("window-closed\tpresents={}", self.presented);
+            }
+        }
+    }
+
+    fn accelerator(&self, event: &interaction::input_events::KeyEvent) -> bool {
+        let key = event.key.as_str();
+        let modifiers = event.modifiers;
+        if key == "F12" {
+            self.open_devtools();
+            return true;
+        }
+        if let Some(command) = crate::input::accelerator(key, modifiers) {
+            self.send(command);
+            return true;
+        }
+        false
+    }
+}
+
+impl Drop for Application {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}

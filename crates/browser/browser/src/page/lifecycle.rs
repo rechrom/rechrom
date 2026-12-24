@@ -8,9 +8,9 @@
 use super::*;
 use super::local_frame::{FrameTree, LocalFrame, LocalFramePaint};
 use dom::document_lifecycle::LifecycleState;
-use paint::artifact::DocumentImageContainerRecords as _;
 use std::rc::Rc;
 
+pub(super) mod page_animator;
 pub(crate) mod frame_step;
 pub(crate) mod frame_environment;
 #[cfg(test)]
@@ -171,7 +171,7 @@ pub(super) fn EndForcedUpdate(frame: &LocalFrame, scopes: ForcedUpdateScopes) {
 /// read barrier hit testing takes before its resident layer query. `None`
 /// when the local root has no layout to prepare.
 #[allow(non_snake_case)]
-pub(super) fn UpdateLifecycleToPrePaintClean(state: &Rc<PageState>) -> Option<()> {
+pub(super) fn UpdateLifecycleToPrePaintClean(state: &PageState) -> Option<()> {
     // LayoutSelection::Commit before context-menu queries read the
     // per-LayoutText selection bits.
     for frame in state.FrameTree().FramesInTreeOrder() {
@@ -232,9 +232,105 @@ pub(super) fn UpdateLifecycleToPrePaintClean(state: &Rc<PageState>) -> Option<()
     Some(())
 }
 
-/// The rendering update of one rendering opportunity and its
-/// post-lifecycle steps (BeginMainFrame and every synchronous update).
+/// LocalFrameView::paint_frame_count_ for the local root. Presentation
+/// sequences span navigations, but the first-paint gate is per Document.
+#[derive(Default)]
+pub(super) struct FramePresentation {
+    sequence: u64,
+    rendering_has_begun: bool,
+}
+
+impl FramePresentation {
+    pub(super) fn DidCommitDocument(&mut self) {
+        self.rendering_has_begun = false;
+    }
+
+    fn DidPaint(&mut self) {
+        self.sequence += 1;
+        self.rendering_has_begun = true;
+    }
+
+    pub(super) fn CurrentSequence(&self) -> Option<u64> {
+        self.rendering_has_begun.then_some(self.sequence)
+    }
+
+    // Document::RenderingHasBegun (document.h:2147). Later stylesheets can
+    // invalidate rendering without suppressing input or blocking another frame.
+    pub(super) fn IsRenderingReady(&self, state: &PageState) -> bool {
+        self.rendering_has_begun
+            || (state.MainFrameLoader().Query().HasCommittedDocument()
+                && state.MainFrame().CurrentDocument().is_some_and(|main| {
+                    main.document.borrow().GetDocument().HaveRenderBlockingResourcesLoaded()
+                        && main.document.HasRenderableRoot()
+                }))
+    }
+
+    /// The presented frame as the host reads it (`WebViewClient::
+    /// DidPresentFrame`), built from the lifecycle's owners when read.
+    pub(super) fn PresentedFrame(&self, state: &PageState) -> Option<PageFrame> {
+        let sequence = self.CurrentSequence()?;
+        let main = state.MainFrame().CurrentDocument()?;
+        let fragments = main.layout.borrow().GetLayoutResult()?.Handle().clone();
+        Some(PageFrame {
+            sequence,
+            compositor_scroll_sequence: state.widget.processed_compositor_scroll_sequence.get(),
+            fragments,
+            document_image_records_complete: state
+                .CurrentPaintArtifact()
+                .is_some_and(|artifact| artifact.HasExactDocumentImageContainerRecords()),
+        })
+    }
+}
+
+/// The local root's rendering phases borrow only the current frame's
+/// scheduling and presentation state. Input dispatch stays with the embedder
+/// entry point and can re-enter the lifecycle between observer deliveries.
+pub(super) struct PageLifecycle<'a> {
+    pub(super) state: &'a PageState,
+    pub(super) begin_frame: &'a mut widget::PageBeginFrame,
+    pub(super) presentation: &'a mut FramePresentation,
+}
+
 impl Page {
+    pub(super) fn Lifecycle(&mut self) -> PageLifecycle<'_> {
+        PageLifecycle {
+            state: &self.state,
+            begin_frame: &mut self.begin_frame,
+            presentation: &mut self.presentation,
+        }
+    }
+
+    /// LocalFrameView's paint_frame_count_ is non-zero for the main Document.
+    /// The embedder's input gate reads it as WidgetInputHandlerManager's
+    /// first-paint suppression (widget_input_handler_manager.cc
+    /// `suppressing_input_events_state_`): input is dropped only before the
+    /// Document's first paint, never because the current layout is dirty.
+    pub fn HasPresentedFrame(&self) -> bool {
+        self.presentation.CurrentSequence().is_some()
+    }
+
+    pub fn IsRenderingReady(&self) -> bool {
+        self.presentation.IsRenderingReady(&self.state)
+    }
+}
+
+impl PageLifecycle<'_> {
+    /// Every synchronous hit test, queue flush and BeginMainFrame temporarily
+    /// admits rendering. Restore the outer turn and its loader budget even
+    /// when a nested update returns an I/O error.
+    pub(super) fn WithRenderingOpportunity<T>(
+        &mut self,
+        update: impl FnOnce(&mut Self) -> io::Result<T>,
+    ) -> io::Result<T> {
+        let executing = std::mem::replace(&mut self.begin_frame.executing, true);
+        let scope = self.state.MainFrameLoader().BeginRenderingOpportunity();
+        let result = update(self);
+        self.state.MainFrameLoader().EndRenderingOpportunity(scope);
+        self.begin_frame.executing = executing;
+        self.RequestBeginFrameIfNeeded();
+        result
+    }
+
     // cpp: browser/browser.cc:1731-1745
     pub(super) fn UpdateFrameAndStartVisibleDeferredImages(&mut self) -> io::Result<()> {
         self.UpdateFrameIfNeeded()?;
@@ -247,14 +343,50 @@ impl Page {
         // A task with a BeginFrameSource only schedules the rendering
         // opportunity, which runs the post-lifecycle steps
         // (document.cc:2500-2521, local_frame_view.cc:3906-3914).
-        let lifecycle_deferred = self.LifecycleDeferredForBeginFrame();
+        let deferred = self.LifecycleDeferredForBeginFrame();
+        let mut windows = None;
+        loop {
+            self.Input().RunInProcessCompositorTasks()?;
+            if !self.Update(deferred, &mut windows)? {
+                return Ok(());
+            }
+        }
+    }
+}
+
+impl PageLifecycle<'_> {
+    // cpp: browser/browser.cc:1761-1771
+    /// The local root's resource pass at a rendering opportunity
+    /// (FrameDocument::LoadResources with its style resolution).
+    pub(super) fn ResolveStylesAndLoadResources(&mut self, completion_allowance: usize) -> io::Result<()> {
+        let Some(local_root) = self.state.MainFrame().CurrentDocument() else {
+            return Ok(());
+        };
+        local_root
+            .LoadResources(completion_allowance, true, false)
+            .map(|_| ())
+    }
+
+    /// True asks for another lifecycle pass within the same opportunity.
+    /// Keep the original observer delivery set across these passes, even if
+    /// a callback attaches or detaches frames.
+    fn Update(
+        &mut self,
+        deferred: bool,
+        windows: &mut Option<Vec<Rc<LocalDOMWindow>>>,
+    ) -> io::Result<bool> {
         self.UpdateFrameIfNeededInternal()?;
-        if lifecycle_deferred {
+        if deferred {
             self.ScheduleDueIntersectionObservation();
             self.ScheduleDueAnimationService();
-            return Ok(());
+            return Ok(false);
         }
-        self.RunResizeObserverSteps()?;
+        let windows = windows.get_or_insert_with(|| {
+            self.state.FrameTree().FramesInTreeOrder().iter().filter_map(|frame| frame.DomWindow()).collect()
+        });
+        if self.RunResizeObserverSteps(windows) {
+            return Ok(true);
+        }
         // FontFaceSetDocument::DidLayout (local_frame_view.cc:1894-1920).
         for frame in self.state.FrameTree().FramesInTreeOrder() {
             if let Some(window) = frame.DomWindow() {
@@ -262,13 +394,16 @@ impl Page {
             }
         }
         // RunPaintLifecyclePhase pushes every painted artifact.
-        let artifact = self.CurrentPaintArtifact().map(|artifact| Arc::clone(&artifact));
+        let artifact = self.presentation.CurrentSequence()
+            .and_then(|_| self.state.CurrentPaintArtifact())
+            .map(|artifact| Arc::clone(&artifact));
         if let Some(artifact) = artifact {
             let _trace = browser_tracing::span("lifecycle", "Page.PushPaintArtifactToCompositor");
             self.state.widget.PushPaintArtifactAfterLifecycle(&artifact)?;
         }
         let _trace = browser_tracing::span("lifecycle", "Page.UpdateIntersections");
-        self.state.FrameTree().UpdateIntersections()
+        self.state.FrameTree().UpdateIntersections()?;
+        Ok(false)
     }
 
     /// UpdateLifecyclePhasesInternal's post-layout IntersectionObserver step
@@ -297,40 +432,33 @@ impl Page {
     /// LocalFrameView::RunResizeObserverSteps (local_frame_view.cc:
     /// 2563-2610, 2636-2639): deliver and rerun the lifecycle until nothing
     /// is delivered or the depth limit schedules the next frame.
-    fn RunResizeObserverSteps(&mut self) -> io::Result<()> {
-        let frames = self.state.FrameTree().FramesInTreeOrder();
-        let windows = frames.iter().filter_map(|frame| frame.DomWindow()).collect::<Vec<_>>();
+    fn RunResizeObserverSteps(&mut self, windows: &[Rc<LocalDOMWindow>]) -> bool {
         if windows.is_empty() {
-            return Ok(());
+            return false;
         }
         let _trace = browser_tracing::span("lifecycle", "Page.NotifyResizeObservers");
-        loop {
-            let mut delivered = false;
-            let mut loop_limit = false;
-            for window in &windows {
-                use webapi::dom_bindings::ResizeObserverSteps::*;
-                match window.NotifyResizeObservers() {
-                    Delivered => delivered = true,
-                    LoopLimit => loop_limit = true,
-                    Settled => {}
-                }
+        let mut delivered = false;
+        let mut loop_limit = false;
+        for window in windows {
+            use webapi::dom_bindings::ResizeObserverSteps::*;
+            match window.NotifyResizeObservers() {
+                Delivered => delivered = true,
+                LoopLimit => loop_limit = true,
+                Settled => {}
             }
-            if loop_limit {
-                // LocalFrameView::ScheduleAnimation.
-                self.state.ScheduleFrame();
-                self.state.animation_begin_frame_requested.set(true);
-                self.RequestBeginFrameIfNeeded();
-                break;
-            }
-            if !delivered {
-                break;
-            }
-            self.UpdateFrameIfNeededInternal()?;
         }
-        for window in &windows {
+        if loop_limit {
+            // LocalFrameView::ScheduleAnimation.
+            self.state.ScheduleFrame();
+            self.state.animation_begin_frame_requested.set(true);
+            self.RequestBeginFrameIfNeeded();
+        } else if delivered {
+            return true;
+        }
+        for window in windows {
             window.ClearResizeObserverLimit();
         }
-        Ok(())
+        false
     }
 
     /// IntersectionObserverController::ScheduleIntersectionObserverForDocument
@@ -368,34 +496,7 @@ impl Page {
         }
     }
 
-    /// LocalFrameView's paint_frame_count_ is non-zero for the main Document.
-    /// The embedder's input gate reads it as WidgetInputHandlerManager's
-    /// first-paint suppression (widget_input_handler_manager.cc
-    /// `suppressing_input_events_state_`): input is dropped only before the
-    /// Document's first paint, never because the current layout is dirty.
-    pub fn HasPresentedFrame(&self) -> bool {
-        self.painted_sequence.is_some()
-    }
-
-    /// The presented frame as the host reads it (`WebViewClient::
-    /// DidPresentFrame`), built from the lifecycle's owners when read.
-    pub(crate) fn PresentedFrame(&self) -> Option<PageFrame> {
-        let sequence = self.painted_sequence?;
-        let main = self.state.MainFrame().CurrentDocument()?;
-        let fragments = main.layout.borrow().GetLayoutResult()?.Handle().clone();
-        Some(PageFrame {
-            sequence,
-            compositor_scroll_sequence: self.state.widget.processed_compositor_scroll_sequence.get(),
-            fragments,
-            document_image_records_complete: self
-                .state
-                .CurrentPaintArtifact()
-                .is_some_and(|artifact| artifact.HasExactDocumentImageContainerRecords()),
-        })
-    }
-
-    pub(super) fn UpdateFrameIfNeededInternal(&mut self) -> io::Result<()> {
-        self.RunInProcessCompositorTasks()?;
+    fn UpdateFrameIfNeededInternal(&mut self) -> io::Result<()> {
         // Caret geometry can reshape a text slice while paint records: the
         // heap boundary spans the whole update.
         let mut heap_scope = foundation::LayoutHeapScope::new();
@@ -424,10 +525,8 @@ impl Page {
         // Document::RenderingHasBegun (document.h:2147): until the first
         // frame, render-blocking resources and the renderable root throttle
         // the local root (LocalFrameView::lifecycle_updates_throttled_).
-        if !self.HasPresentedFrame() {
-            let blocked = !self.state.MainFrameLoader().Query().HasCommittedDocument()
-                || !main.document.borrow().GetDocument().HaveRenderBlockingResourcesLoaded()
-                || !main.document.HasRenderableRoot();
+        if !self.presentation.rendering_has_begun {
+            let blocked = !self.presentation.IsRenderingReady(self.state);
             self.state.FrameTree().MainFrameView().lifecycle_updates_throttled.set(blocked);
             if blocked {
                 return Ok(());
@@ -445,7 +544,7 @@ impl Page {
         self.state.UpdateBaseBackgroundColors();
         // An update without pending style work (an offset or a paint
         // resource changed) discovers no resources; completions are tasks.
-        if !self.HasPresentedFrame()
+        if !self.presentation.rendering_has_begun
             || self.state.FrameTree().NeedsLifecycle()
             || !self.state.FrameStyleAndImpactClean(&main)
         {
@@ -513,7 +612,7 @@ impl Page {
         if main_laid_out
             || self.state.paint_resources_dirty.get()
             || !main.document.borrow().GetStyleImpact().IsEmpty()
-            || !self.HasPresentedFrame()
+            || !self.presentation.rendering_has_begun
         {
             self.ReconcileResponsiveAutoSizes()?;
             let _trace = browser_tracing::span("lifecycle", "Page.ConfigureDocumentImageContainers");
@@ -540,8 +639,8 @@ impl Page {
         // RunPaintLifecyclePhase with the PaintController held open for the
         // document-image containers; Paint starts PrePaint with the deferred
         // updates (pre_paint_tree_walk.cc:109) or a pending scroll offset.
-        let record = |state: &Rc<PageState>| state.UpdatePaintWithChildFrames(&child_paint, paint::Until::PaintRecorded);
-        let mut recorded = record(&self.state);
+        let record = |state: &PageState| state.UpdatePaintWithChildFrames(&child_paint, paint::Until::PaintRecorded);
+        let mut recorded = record(self.state);
         if matches!(recorded.scroll_update, Some(Ok(_))) {
             // DirectlyUpdateScrollOffsetTransform recorded nothing; other
             // Paint work (a child frame, a resource, the caret) still records.
@@ -555,14 +654,14 @@ impl Page {
             if !other_paint_work {
                 return self.FinishRenderingUpdate(main, None, child_paint, Vec::new());
             }
-            recorded = record(&self.state);
+            recorded = record(self.state);
         }
         if let Some(update) = recorded.composited_animation_update.take() {
             // PaintArtifactCompositor::DirectlyUpdate*; a rejected node gets
             // this update's full Paint (local_frame_view.cc:2965-2975,3348).
             let directly_updated =
                 self.state.widget.layer_tree.DirectlyUpdateCompositedAnimationProperties(&update);
-            self.DidMutateMainCompositor()?;
+            self.state.widget.DidMutateMainCompositor()?;
             if directly_updated {
                 // The directly updated cc property values reach the impl
                 // tree only through the commit each accepted node requested
@@ -583,7 +682,7 @@ impl Page {
                 return Ok(());
             }
             // Rejected: continue from the PrePaint Paint retained.
-            recorded = record(&self.state);
+            recorded = record(self.state);
         }
         debug_assert!(recorded.composited_animation_update.is_none());
         let compositor_animation_nodes = main
@@ -604,7 +703,7 @@ impl Page {
         };
         if rerecord {
             // Re-record once so every display item names its exact key.
-            record(&self.state);
+            record(self.state);
         }
         let output = self
             .state
@@ -618,7 +717,7 @@ impl Page {
 
     /// LocalFrameView::UpdateLifecyclePhases' early return.
     fn FramesPaintClean(&self) -> bool {
-        self.HasPresentedFrame() && self.state.AllFramesPaintClean()
+        self.presentation.rendering_has_begun && self.state.AllFramesPaintClean()
     }
 
     /// The end of every rendering update (a committed Paint `output`, the
@@ -651,21 +750,18 @@ impl Page {
         let lifecycle = main.document.borrow().GetDocument().Lifecycle().clone();
         CommitRetainedPaintLifecycle(&lifecycle);
         // LocalFrameView::paint_frame_count_ across the main Documents.
-        self.painted_sequence = Some(
-            self.painted_sequence
-                .map_or(self.previous_document_frame_sequence + 1, |sequence| sequence + 1),
-        );
+        self.presentation.DidPaint();
         main.document.borrow_mut().DidCommitPaint();
         if painted {
             self.state.ApplyAnimationMutation(animation::AnimationMutation::CommitPaint);
         }
         self.state.paint_resources_dirty.set(false);
         self.state.widget.ClearNeedsBeginMainFrame();
-        if let Some(window) = self.MainWindow() {
+        if let Some(window) = self.state.MainFrame().DomWindow() {
             let _trace = browser_tracing::span("lifecycle", "Page.ScriptsDidPaint");
             window.DidPaint();
         }
-        if let (Some(frame), Some(artifact)) = (self.PresentedFrame(), self.state.CurrentPaintArtifact()) {
+        if let (Some(frame), Some(artifact)) = (self.presentation.PresentedFrame(self.state), self.state.CurrentPaintArtifact()) {
             self.state.view_client.borrow_mut().DidPresentFrame(&frame, &artifact);
         }
         // The artifact enters the compositor before its KeyframeModels.

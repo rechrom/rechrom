@@ -10,7 +10,8 @@ use super::{
 };
 use crate::vsync::{VSyncCallback, VSyncProvider};
 pub use foundation::paint_rect::PaintRect as CaretRect;
-use interaction::input_events::{InputEvent, KeyEvent, KeyEventType, Offset};
+pub use interaction::{input_events, output::Cursor, queries::TextInputState};
+use input_events::{InputEvent, KeyEvent, KeyEventType, Offset};
 use std::{
     cell::{Cell, RefCell},
     io,
@@ -56,8 +57,12 @@ pub struct WindowBinding {
 }
 
 pub enum WindowEvent<T> {
-    Resumed(WindowBinding),
+    /// Attach one presentation surface for this window's lifetime.
+    Attached(WindowBinding),
+    /// Keep the binding, tabs and document producers while in the background.
     Suspended,
+    /// Supply current geometry before resuming frame production.
+    Resumed(WindowMetrics),
     Moved(WindowMetrics),
     DisplayChanged(WindowMetrics),
     Resized(WindowMetrics),
@@ -80,9 +85,9 @@ pub enum WindowEvent<T> {
 pub trait PlatformWindow {
     fn exit(&self);
     fn set_title(&self, title: &str);
-    fn set_cursor(&self, cursor: &interaction::output::Cursor);
+    fn set_cursor(&self, cursor: &Cursor);
     fn set_ime_cursor_area(&self, rect: CaretRect);
-    fn set_ime_text_state(&self, state: Option<interaction::queries::TextInputState>);
+    fn set_ime_text_state(&self, state: Option<TextInputState>);
     fn start_drag(&self, start: drag::Start);
 }
 

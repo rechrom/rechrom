@@ -1,0 +1,42 @@
+[package]
+name = "browser_app"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[features]
+default = []
+webgl_vertical_slice = ["browser/webgl_vertical_slice"]
+
+[dev-dependencies]
+browser = { path = "../../browser/browser", features = ["synchronous_presenter"] }
+
+[dependencies]
+platform = { path = "../../platform/platform" }
+gfx = { path = "../../base/gfx" }
+loader = { path = "../../loader/loader" }
+bytemuck = "1.24"
+executor = { path = "../../base/executor" }
+browser_tracing = { path = "../../base/tracing" }
+event_loop = { path = "../../browser/event_loop" }
+devtools = { path = "../../browser/devtools" }
+foundation = { path = "../../base/foundation" }
+paint = { path = "../../paint/paint" }
+browser = { path = "../../browser/browser" }
+navigation_history = { path = "../../base/navigation_history" }
+# blink::UserAgentMetadata (user_agent_metadata), the embedder's client hints.
+weborigin = { path = "../../base/weborigin" }
+compositor = { path = "../../compositor/compositor" }
+renderer_skia = { path = "../../renderer/renderer_skia" }
+renderer = { path = "../../renderer/renderer" }
+viz = { path = "../../viz/viz" }
+interaction = { path = "../../interaction/interaction" }
+dom = { path = "../../dom/dom" }
+image_decoders = { path = "../../loader/image_decoders" }
+document_image = { path = "../../browser/document_image" }
+image_resource = { path = "../../base/image_resource" }
+javascript = { path = "../../script/javascript" }
+layout = { path = "../../layout/layout" }
+url = "2.5"
+serde_json = "1"
+png = "0.18"

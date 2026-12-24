@@ -322,13 +322,12 @@ impl DocumentLoaderNavigationState {
         self.SetProvisional();
         *self.url.borrow_mut() = request.url.clone();
         *self.cross_document_navigation.borrow_mut() = request.navigation.clone();
-        self.load_type.set(
-            request
-                .navigation
-                .as_ref()
-                .map(|metadata| metadata.load_type),
-        );
+        // DocumentLoader keeps the frame load type selected at navigation
+        // start (frame_loader.cc:773-776, document_loader.cc:579-582,1512).
+        // An owner request without browser metadata must preserve the
+        // provisional FrameLoader's decision to replace the initial entry.
         if let Some(navigation) = &request.navigation {
+            self.SetLoadType(navigation.load_type);
             if navigation.load_type.IsTraversal() {
                 *self.history_item.borrow_mut() = Some(HistoryItemOwner::Restore(
                     navigation

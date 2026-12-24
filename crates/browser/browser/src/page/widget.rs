@@ -1718,10 +1718,13 @@ impl Page {
         self.begin_frame.source = source;
         self.begin_frame.requested = false;
         self.begin_frame.last_frame = None;
-        self.RequestBeginFrameIfNeeded();
+        self.Lifecycle().RequestBeginFrameIfNeeded();
     }
+}
+
+impl super::lifecycle::PageLifecycle<'_> {
     pub(super) fn RequestBeginFrameIfNeeded(&mut self) {
-        self.TakeScrollFinishedHoverDirty();
+        self.state.widget.TakeScrollFinishedHoverDirty();
         if self.begin_frame.executing {
             return;
         }
@@ -1741,17 +1744,17 @@ impl Page {
         // while its resident compositor reports NeedsBeginFrames().  Only the
         // in-Page compositor needs this document-side forwarding path.
         let compositor_demand = !self.state.widget.IsExternal()
-            && self.HasPresentedFrame()
+            && self.presentation.CurrentSequence().is_some()
             && self.state.widget.PresenterNeedsBeginFrames();
         // A dirty hover state is no demand of its own: MouseEventManager::
         // MarkHoverStateDirty only sets the bit (mouse_event_manager.cc:
         // 432-435) and the next BeginMainFrame that something else requests
         // recomputes it (web_frame_widget_impl.cc:3050-3055).
         let demand = compositor_demand
-            || (self.IsRenderingReady()
-                && (self.MainThreadEventQueue().NeedsBeginFrame()
+            || (self.presentation.IsRenderingReady(self.state)
+                && (self.state.interaction_engine.EventHandling().MainThreadEventQueue().NeedsBeginFrame()
                     || self.state.widget.NeedsBeginMainFrame()
-                    || (self.MainWindow().is_some()
+                    || (self.state.MainFrame().DomWindow().is_some()
                         && self.state.HasPendingScrollEvents())))
             || self.state.animation_begin_frame_requested.get()
             // Every frame's Document schedules its own SVGImage animations
@@ -1769,8 +1772,7 @@ impl Page {
                         .and_then(|doc| doc.Resources())
                         .is_some_and(|resources| resources.HasAnimatedImages())
                 })
-            || self
-                .MainWindow()
+            || self.state.MainFrame().DomWindow()
                 .is_some_and(|scripts| scripts.HasPendingAnimationFrames());
         if demand {
             if let Some(source) = &self.begin_frame.source {
@@ -1798,25 +1800,38 @@ impl Page {
             false
         }
     }
+}
 
+impl WebFrameWidget {
     /// A compositor scroll that finished marked the local root's hover state
     /// dirty (`WidgetClient::UpdateCompositorScrollState`); the next
     /// BeginMainFrame recomputes it from the last mouse position
     /// (MouseEventManager::MarkHoverStateDirty).
-    pub(super) fn TakeScrollFinishedHoverDirty(&mut self) {
-        if self.state.widget.scroll_finished_hover_dirty.take() {
-            self.state
-                .interaction_engine
-                .MayUpdateHoverWhenContentUnderMouseChanged(self.state.FrameTree().root);
+    pub(super) fn TakeScrollFinishedHoverDirty(&self) {
+        if self.scroll_finished_hover_dirty.take() {
+            let Some(page) = self.Page() else { return };
+            page.interaction_engine
+                .MayUpdateHoverWhenContentUnderMouseChanged(page.FrameTree().root);
         }
     }
 
-    /// Ends a widget call made with `&mut Page`.
-    fn FinishWidgetCall<T>(&mut self, result: io::Result<T>) -> io::Result<T> {
+    /// Delivers scroll completion feedback after a widget call.
+    fn FinishWidgetCall<T>(&self, result: io::Result<T>) -> io::Result<T> {
         self.TakeScrollFinishedHoverDirty();
         result
     }
 
+    /// The tail of synchronous main-half calls made by the Page (PAC direct
+    /// updates, main AnimationHost KeyframeModels, scrollbar layers): the test
+    /// presenter runs the in-process Proxy tasks they posted. The external
+    /// runtime's ProxyMain posts to the compositor thread itself.
+    pub(super) fn DidMutateMainCompositor(&self) -> io::Result<()> {
+        let result = self.RunInProcessProxyTasks();
+        self.FinishWidgetCall(result)
+    }
+}
+
+impl super::input::WidgetInputHandler<'_, '_> {
     /// Single-thread compositing: the tasks posted to the in-process
     /// compositor task runner run as main-thread tasks
     /// (widget_input_handler_manager.cc:1257-1258), then the test presenter
@@ -1824,29 +1839,22 @@ impl Page {
     /// changed by scrollbar animations outside the Page's own tasks
     /// included). The external runtime's compositor thread runs both.
     pub(super) fn RunInProcessCompositorTasks(&mut self) -> io::Result<()> {
-        if self.state.widget.IsExternal() {
+        if self.lifecycle.state.widget.IsExternal() {
             return Ok(());
         }
         loop {
-            let task = self.state.widget.task_runner.borrow().TakeTask();
+            let task = self.lifecycle.state.widget.task_runner.borrow().TakeTask();
             match task {
                 Some(CompositorThreadTask::ImplInput(input)) => self.RouteImplInput(input)?,
                 Some(_) => unreachable!("only input-handler requests run in process"),
                 None => break,
             }
         }
-        self.DidMutateMainCompositor()
+        self.lifecycle.state.widget.DidMutateMainCompositor()
     }
+}
 
-    /// The tail of synchronous main-half calls made by the Page (PAC direct
-    /// updates, main AnimationHost KeyframeModels, scrollbar layers): the test
-    /// presenter runs the in-process Proxy tasks they posted. The external
-    /// runtime's ProxyMain posts to the compositor thread itself.
-    pub(super) fn DidMutateMainCompositor(&mut self) -> io::Result<()> {
-        let result = self.state.widget.RunInProcessProxyTasks();
-        self.FinishWidgetCall(result)
-    }
-
+impl Page {
     /// Select the native Page runtime's impl-executor compositor. The runtime
     /// routes compositor disposition back through the same InputEvent, while
     /// direct embedders continue using Page's inline PaintInto pipeline.
@@ -1945,7 +1953,7 @@ impl Page {
             return Err(io::Error::other("external compositor is not started"));
         }
         let mut update_rendering = || -> io::Result<Option<Arc<paint::artifact::PaintArtifact>>> {
-            self.TakeScrollFinishedHoverDirty();
+            self.state.widget.TakeScrollFinishedHoverDirty();
             {
                 let _trace = browser_tracing::span("lifecycle", "Page.BeforeLifecycle");
                 before_lifecycle(self);
@@ -1962,7 +1970,7 @@ impl Page {
         client.update_rendering = Some((update_rendering, (width, height, scale)));
         let result = page.widget.layer_tree.BeginMainFrame(state, &mut client);
         let finished = client.Finish();
-        self.FinishWidgetCall(finished)?;
+        self.state.widget.FinishWidgetCall(finished)?;
         Ok(result)
     }
 
@@ -1983,7 +1991,7 @@ impl Page {
         client.commit_clock = *page.widget.external_clock.borrow();
         page.widget.layer_tree.RunImplTask(task, &mut client);
         let finished = client.Finish();
-        self.FinishWidgetCall(finished)
+        self.state.widget.FinishWidgetCall(finished)
     }
 
     pub fn BindExternalCompositorPresentationClock(&self, clock: PageCompositorClockMapping) {

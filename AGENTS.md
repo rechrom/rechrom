@@ -84,9 +84,14 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 routes their mutations and effects in this order, and passes each engine's
 typed resident output to the next boundary. Page contains lifecycle
 orchestration only, never copied Style/Layout/Paint/tile/raster algorithms.
-The rendering lifecycle has one home, `page/lifecycle.rs` and its step
-modules (`layout_step`, `style_step`, `font_step`): only they run Style,
-Layout and Paint updates. Its `FrameLifecycleHost` is the frame view each
+The rendering lifecycle has one home in `page/lifecycle.rs` and its step
+modules. `WidgetInputHandler` borrows the widget input queue for dispatch.
+`PageScheduler` selects per-Window tasks and deadlines. `PageAnimator` runs
+the frame tree's animation steps. `PageLifecycle` borrows the
+Page's state, frame scheduling and presentation for a pass and coordinates
+Style, Layout, Paint and observer delivery. `FramePresentation` retains the
+frame sequence across navigations and resets first-paint readiness at each
+main Document commit. `FrameLifecycleHost` is the frame view each
 bound Document's `DocumentLifecycle` reaches for
 `Document::UpdateStyleAndLayout*`, so Interaction asks the Document as Blink
 code does. `tools/crate_ladder`
@@ -110,9 +115,10 @@ frame and an iframe install every Document through the same
 navigation, in the main frame as in an iframe, replaces only that frame's
 `FrameDocument`. Their `LocalFrameClientImpl` differs only by its
 `WebLocalFrameClient` binding (the host's for the main frame,
-`SubframeWebClient` for a child); joint session history (content's
-NavigationControllerImpl) is `page/session_history.rs` over the frame
-tree and each frame's client. Frame code reaches upward through the frame
+`SubframeWebClient` for a child). `page/session_history.rs` matches and
+restores frame entries and publishes immutable snapshots. The browsing
+context's `NavigationController` owns the joint history list and entry
+selection across Pages. Frame code reaches upward through the frame
 (`page/frame_api.rs`: `LocalFrame::Page`, `Parent`, `CurrentDocument`,
 `Client`, `ScheduleAnimation`, `ScheduleVisualUpdate`), and the widget
 through its local root (`WebFrameWidget::LocalRoot`, `Page`), not by
@@ -144,9 +150,18 @@ outside the Page core files (lifecycle, construction, frame API,
 ChromeClientImpl), requires a Blink citation for each main-frame
 branch, keeps loader, script and frame-client owners off the Page and
 keeps one `loader::LocalFrameClient` implementation.
-The application embedding (`apps/rechrom`) supplies platform services,
-BeginFrame sources, thread placement, event pumping, render targets and
-presentation.
+`crates/browser/browser_app` is the shared application library.
+`browser_app::Application` manages one browser window on the UI sequence.
+It assembles WebContents, Page runtimes, input and presentation. BrowserView
+owns the shared Rust components, control updates, menus and frame layout.
+Keep the controls Page adapter and the `BrowserLayout::DESKTOP` and
+`BrowserLayout::MOBILE` presets in this library.
+Concrete applications under `apps/` select a layout and inject platform
+services. `apps/rechrom_desktop` (package `rechrom_app`) supplies an event
+loop to `browser_app::run`. `apps/rechrom_ios` creates an `Application` for
+a native host with its own event loop. The host supplies BeginFrame clocks
+and render targets. Keep standalone Page construction independent of
+`browser_app`.
 
 ### 1.2 Boundary interfaces
 
@@ -564,7 +579,7 @@ including `NotifyReadyToCommit` and `BeginMainFrameAborted`);
 for every other outside input (`Input`, `DidReceiveCompositorFrameAck`,
 `DidPresentCompositorFrame`, `ReclaimResources`, `SetNeedsRedraw`); and
 `Poll()` (one owner turn of the work cc posted to its task runner). Outside
-`crates/compositor` only `browser` and `rechrom_app` depend on the facade,
+`crates/compositor` only `browser` and `browser_app` depend on the facade,
 and they name only the engine and its construction values
 (`CompositorEngine`, `CompositorConfig`, `CompositorServices`,
 `CompositorExecutor`, `CompositorRasterProvider`,
@@ -880,7 +895,7 @@ swap/present are host responsibilities.
   `Notification`s (ended, state, resume, offline completion, decode) on the
   ExecutionContext's queue, which `webapi_webaudio` runs as Window tasks.
   Output devices are the embedder's `platform::AudioDeviceFactory` (WASAPI
-  in `apps/rechrom` on Windows; a timer-driven null device otherwise and in
+  in `apps/rechrom_desktop` on Windows; a timer-driven null device otherwise and in
   headless runs). Names no other engine and no script crate.
 - **`media`** (`crates/media/media`): Chromium media/ playback and Blink
   platform/media's WebMediaPlayerImpl. Input is the element's typed calls on
@@ -901,7 +916,7 @@ swap/present are host responsibilities.
   pipeline also decodes the video stream (H.264 / HEVC converted to Annex
   B) with the decoder `video_decoder::VideoDecoderSelection` picks: the
   embedder's platform `VideoDecoderService` (Media Foundation in
-  `apps/rechrom` on Windows, headless included; a null service elsewhere),
+  `apps/rechrom_desktop` on Windows, headless included; a null service elsewhere),
   then the in-process software AV1 decoder (rav1d); `VideoRendererImpl`
   keeps the NV12 frames ahead of the AudioClock and its sink selects the
   current one (`VideoRendererAlgorithm`), which the document thread hands
@@ -933,10 +948,18 @@ swap/present are host responsibilities.
   Each Page and worker creates its own system font provider on its owning
   sequence. Pass only the relevant services or values to each engine.
   Each Page binds its own loader, script runtime and wake callbacks.
+  `Page::new(config)` consumes a `PageConfig` on the document sequence.
+  The config borrows its context and optional platform services. A window
+  host may capture `WindowServices::page_services()` on the UI sequence
+  and pass that value to `PageConfig::new`. `PageConfig::standalone` works
+  without window services. Keep display properties and the frame source
+  per view. The embedder supplies `PagePreferences` as a unit.
 - `browser::WebContents<P>` holds the primary and optional pending Page
-  handles, navigation history and session storage across replacements.
+  handles, a `NavigationController` and session storage across replacements.
   Only the current pending generation can attach or commit a new producer.
-  The embedder chooses the handle type and owns tab UI and window policy.
+  The controller selects cancellation, in-place traversal or a new load for
+  Back, Forward and Reload. The embedder executes that decision on its own
+  sequence and owns the handle type, tab UI and window policy.
 - Each `browser::Page` is an independent domain. Pages never reference or
   invoke each other or share mutable document/rendering state. The embedding
   owns their execution placement, lifetime, input routing and surface
@@ -969,7 +992,7 @@ swap/present are host responsibilities.
   Pages.
 - `crates/platform/platform` defines the window, input, output and VSync
   contracts. Keep native provider selection at the embedding entry point.
-  The normal dependency graph of `browser` must stay independent of
+  The normal dependency graphs of `browser` and `browser_app` stay independent of
   `platform_system`, `platform_desktop` and target crates. Standalone
   constructors use portable defaults. `platform_system` supplies font,
   input, color, video frame, priority and clock providers for the target.
@@ -978,11 +1001,15 @@ swap/present are host responsibilities.
   `softbuffer` and raw window handles inside this backend.
 - `platform_linux`, `platform_macos` and `platform_windows` own native
   providers. Select these crates with target-specific Cargo dependencies.
-  Keep platform packages independent of `browser` and `rechrom_app`.
-  The application assembles the host, installs media services and owns
-  common chrome, accelerators, navigation, input routing and hit testing.
+  Keep platform packages independent of `browser`, `browser_app` and both apps.
+  Concrete apps select native providers and install media services.
+  `browser_app` owns shared chrome, accelerators, navigation, input routing
+  and hit testing.
 - The UI sequence consumes ordered `WindowEvent` values and issues commands
-  through a borrowed `PlatformWindow`. The app publishes caption regions
+  through a borrowed `PlatformWindow`. A host with its own event pump uses
+  `Application::handle_event` directly. Attach the surface once. Suspension
+  hides the current widgets and pauses frame delivery. Resume with fresh
+  window metrics and preserve all WebContents until final shutdown. The app publishes caption regions
   and deadlines in per-window controls. Keep native hit testing independent
   of app callbacks. Key and character delivery share one shortcut decision.
   File and color choosers complete asynchronously through a one-shot reply.
@@ -1224,7 +1251,7 @@ each new log.
 ### 3.5 Scrolling
 
 - Reproduce scroll problems by replaying the recorded macOS trackpad stream in
-  `apps/rechrom/fixtures/trackpad_scroll.jsonl`.
+  `apps/rechrom_desktop/fixtures/trackpad_scroll.jsonl`.
 - Match the native page's CSS viewport and device-pixel ratio. Headless
   defaults to DPR 1; use `--force-device-scale-factor 2` for a DPR 2 display.
 - Reaching the final scroll position verifies the result, not smoothness.

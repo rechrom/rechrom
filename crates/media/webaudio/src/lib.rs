@@ -22,7 +22,7 @@
 //!
 //! Output devices are the embedder's ([`platform::AudioDeviceFactory`],
 //! Blink's Platform::CreateAudioDevice): WASAPI on Windows in
-//! `apps/rechrom`; [`platform::NullAudioDeviceFactory`] elsewhere and in
+//! `apps/rechrom_desktop`; [`platform::NullAudioDeviceFactory`] elsewhere and in
 //! headless runs renders on a timer and discards the samples.
 //!
 //! Nodes: destination, AudioListener, Gain, Delay, BiquadFilter (all types,

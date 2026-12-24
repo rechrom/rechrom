@@ -456,16 +456,17 @@ fn bind_native_features(target_os: &str) -> Bindings {
             inputs.entry(name.into()).or_insert(value);
         }
     }
-    // Actual SDK TargetConditionals.h:231-248,524-525: the macOS target's
-    // non-iPhone/non-simulator branch. Other Apple SDK targets require their
-    // own actual input, rather than inferring a simulator from the build host.
-    if target_os == "macos" && !complete {
+    // TargetConditionals.h:231-248,524-525, consumed by SkFeatures.h:11-35,162.
+    // Both iOS devices and simulators define TARGET_OS_IPHONE. Cargo's
+    // target ABI distinguishes arm64 simulators from arm64 devices.
+    if !complete && matches!(target_os, "macos" | "ios") {
+        let ios = target_os == "ios";
         inputs
             .entry("TARGET_OS_IPHONE".into())
-            .or_insert_with(|| "0".into());
+            .or_insert_with(|| u8::from(ios).to_string());
         inputs
             .entry("TARGET_IPHONE_SIMULATOR".into())
-            .or_insert_with(|| "0".into());
+            .or_insert_with(|| u8::from(ios && abi == "sim").to_string());
     }
     // Embedding source: build/config/android/BUILD.gn:25-26. This is the
     // Chromium ANDROID define, distinct from compiler-defined __ANDROID__.
@@ -540,7 +541,7 @@ fn bind_native_features(target_os: &str) -> Bindings {
     };
     let build_win = overrides[2] || selected == "win";
     let build_ios = overrides[1] || selected == "ios";
-    bind_cfstr_configuration(build_ios);
+    bind_cfstr_configuration(build_ios, target_os);
     let build_mac = overrides[4] || selected == "mac";
     let build_unix = overrides[3] || selected == "unix";
     // The same pre-user-config source condition as SkFeatures.h:49-66.
@@ -686,20 +687,21 @@ fn bind_native_features(target_os: &str) -> Bindings {
     }
 }
 
-// Transport the selected SDK/compiler CFSTR expansion. This is a resolved
-// native ABI input, not a choice inferred from the Cargo host or profile.
-// The builtin mode denotes Objective-C runtime, unsigned isa, Mach-O and
-// __CONSTANT_CFSTRINGS__ defined; function denotes the SDK's nonbuiltin branch.
-fn bind_cfstr_configuration(build_ios: bool) {
-    println!("cargo:rustc-check-cfg=cfg(sk_cfstr_mode, values(\"builtin_objc_unsigned_isa\", \"function\"))");
+// Native embedders can supply their SDK/compiler CFSTR expansion. A Rust
+// iOS build can use CoreFoundation's public API without assuming an isa ABI.
+fn bind_cfstr_configuration(build_ios: bool, target_os: &str) {
+    println!("cargo:rustc-check-cfg=cfg(sk_cfstr_mode, values(\"builtin_objc_unsigned_isa\", \"function\", \"owned\"))");
     println!("cargo:rerun-if-env-changed=SKIA_RESOLVED_CFSTR_MODE");
     let mode = std::env::var("SKIA_RESOLVED_CFSTR_MODE").ok();
     if !build_ios {
         return;
     }
     match mode.as_deref() {
-        Some("builtin_objc_unsigned_isa") | Some("function") => {
-            println!("cargo:rustc-cfg=sk_cfstr_mode=\"{}\"", mode.unwrap());
+        Some(mode @ ("builtin_objc_unsigned_isa" | "function")) => {
+            println!("cargo:rustc-cfg=sk_cfstr_mode=\"{mode}\"");
+        }
+        None if target_os == "ios" => {
+            println!("cargo:rustc-cfg=sk_cfstr_mode=\"owned\"");
         }
         _ => panic!("iOS requires SKIA_RESOLVED_CFSTR_MODE from the actual SDK/compiler CFSTR expansion; unsupported runtime/isa layouts must not select an approximate ABI"),
     }

@@ -11,6 +11,7 @@ use std::{cell::RefCell, io, rc::Rc, sync::Arc};
 
 /// Supply this once at assembly time. Window handles, frame clocks and
 /// presentation surfaces are local to each embedding.
+#[derive(Default)]
 pub struct BrowserContext {
     pub network: loader::network::DefaultURLLoaderOptions,
     pub platform: platform::PlatformServices,
@@ -85,23 +86,10 @@ mod tests {
     #[test]
     fn standalone_pages_share_services_and_keep_separate_documents() {
         crate::test_thread::run(|| {
-            let context = BrowserContext {
-                network: Default::default(),
-                platform: platform::PlatformServices::default(),
-                threads: Default::default(),
-            };
+            let context = BrowserContext::default();
             let open = |title: &str| {
-                let host = context.page_environment(layout::values::Size {
-                    width: 320.5,
-                    height: 240.0,
-                });
-                let mut page = context.create_page(host, None, None).unwrap();
-                page.Open(
-                    &format!("data:text/html,%3Ctitle%3E{title}%3C/title%3E"),
-                    16384,
-                    4096,
-                )
-                .unwrap();
+                let mut page = Page::new(crate::PageConfig::standalone(&context, 320.5, 240.0)).unwrap();
+                page.Navigate(&format!("data:text/html,%3Ctitle%3E{title}%3C/title%3E")).unwrap();
                 let limit = std::time::Instant::now() + std::time::Duration::from_secs(5);
                 while page.IsLoading() {
                     assert!(
@@ -112,7 +100,8 @@ mod tests {
                 }
                 page
             };
-            let first = open("First");
+            let mut first = open("First");
+            assert!(first.Evaluate("if (document.title !== 'First') throw Error('wrong document');", "standalone").unwrap().Succeeded());
             let second = open("Second");
             assert_eq!(first.Title(), "First");
             assert_eq!(second.Title(), "Second");

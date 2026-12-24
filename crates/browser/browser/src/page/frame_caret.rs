@@ -4,9 +4,8 @@
 //! LocalFrame, the main frame and every iframe alike; the Page only asks for
 //! the update once per lifecycle and per input, notes that editing paint is
 //! dirty and requests the BeginFrame that paints it.
-use super::*;
 
-impl Page {
+impl super::lifecycle::PageLifecycle<'_> {
     /// FrameCaret::UpdateAppearance for every frame of the Page, in frame-
     /// tree order; `restart` restarts the caret blink
     /// (FrameCaret::ResetBlinking after a key, text, composition, focus or

@@ -1,7 +1,7 @@
 // Native CPU profile of a headless Rechrom page: launches Rechrom, navigates
 // to a URL, waits, optionally clicks a CSS selector, then records the
 // embedding's sampling profiler (DevTools Profiler.startSampling /
-// Profiler.stopSampling, apps/rechrom/src/sampling_profiler.rs) and writes the
+// Profiler.stopSampling, apps/rechrom_desktop/src/sampling_profiler.rs) and writes the
 // report JSON plus a collapsed-stack file per thread for flamegraphs.
 //
 // Usage:

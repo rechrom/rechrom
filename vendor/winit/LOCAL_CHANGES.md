@@ -8,7 +8,7 @@ crate to review every change (`diff -ruN --ignore-all-space`, excluding this
 file: 27 `src` files plus the manifest, about 3,240 added and 770 removed
 lines, much of it rustfmt churn).
 
-These changes give the Rechrom embedding (`apps/rechrom`) the native facts
+These changes give the Rechrom embedding (`crates/platform/platform_desktop`) the native facts
 Chromium reads directly from the OS. The browser engines never call winit.
 
 ## Cross-platform API
@@ -36,9 +36,9 @@ Chromium reads directly from the OS. The browser engines never call winit.
 - Moved to the embedding (no longer patched here): the OLE `IDropTarget`
   destination with virtual files (`FileGroupDescriptor` / `FileContents`) and
   clipboard virtual-file admission now live in
-  `apps/rechrom/src/native_drag/windows_target.rs`; the window is created with
+  `crates/platform/platform_desktop/src/native_drag/windows_target.rs`; the window is created with
   upstream `with_drag_and_drop(false)`. Caps Lock is read with `GetKeyState`
-  in `apps/rechrom/src/native_keyboard_modifiers.rs`.
+  in `crates/platform/platform_desktop/src/native_keyboard_modifiers.rs`.
 
 ## macOS
 

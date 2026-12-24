@@ -1,0 +1,9 @@
+[package]
+name = "rechrom_ios"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+browser_app = { path = "../../crates/browser/browser_app" }
+platform = { path = "../../crates/platform/platform" }

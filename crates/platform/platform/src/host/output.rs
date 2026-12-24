@@ -2,8 +2,8 @@
 //! 51-79). The display owns frame scheduling, the embedder owns the allocation.
 //! Swap completion and presentation feedback are distinct, possibly synchronous
 //! notifications. Neither callback may reenter the display.
-use compositor_tree::geometry::Rect;
-use renderer::{HostPixelStorage, PixelFormat};
+pub use compositor_tree::geometry::Rect;
+pub use renderer::{HostPixelStorage, PixelFormat};
 use std::{io, time::Instant};
 
 #[derive(Clone, Copy)]

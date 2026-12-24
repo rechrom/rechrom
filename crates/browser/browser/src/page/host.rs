@@ -36,6 +36,9 @@ pub enum PageHostInput {
     NativeFileReader(Arc<dyn fileapi::NativeFileReader>),
     /// Editor's platform KillRing.
     KillRing(Rc<dyn interaction::embedder::editing::KillRingPlatform>),
+    /// The platform's initial editing and formatting preferences, also
+    /// updated on activation.
+    TextPreferences(platform::host::InteractionTextSettings),
     /// Settings::SetEditingBehavior, the UI locale and smart insert/delete
     /// (RendererPreferences).
     InteractionTextSettings {
@@ -72,6 +75,15 @@ pub enum PageHostInput {
     },
 }
 
+impl From<platform::host::SystemCursorSize> for PageHostInput {
+    fn from(size: platform::host::SystemCursorSize) -> Self {
+        Self::SystemCursorSize {
+            width_dip: size.width_dip as f32,
+            height_dip: size.height_dip as f32,
+        }
+    }
+}
+
 impl Page {
     /// The Page's one host-input door.
     pub fn Apply(&mut self, mutation: PageHostInput) -> io::Result<()> {
@@ -94,6 +106,14 @@ impl Page {
             PageHostInput::Active(active) => return self.SetActive(active),
             PageHostInput::NativeFileReader(reader) => self.SetNativeFileReader(reader),
             PageHostInput::KillRing(ring) => self.SetKillRing(ring),
+            PageHostInput::TextPreferences(text) => {
+                self.SetInteractionTextSettings(
+                    text.editing_behavior, &text.ui_locale, text.smart_insert_delete_enabled,
+                );
+                if let Some(locale) = text.temporal_locale {
+                    self.SetTemporalInputLocale(locale);
+                }
+            }
             PageHostInput::InteractionTextSettings {
                 editing_behavior,
                 ui_locale,

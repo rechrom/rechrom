@@ -468,6 +468,38 @@ fn navigate_child(page: &mut Page, turns: &mut Turns, url: &str) {
     );
 }
 
+// FrameLoader::StartNavigation (frame_loader.cc:773-776). Losing the
+// replacement load type also prunes forward history on parent restoration.
+#[test]
+fn dynamic_iframe_replaces_its_initial_history_entry_only() {
+    test_thread::run(|| {
+        let navigate = "var entries = history.length; f.src = '/child';";
+        // Cover both a pending blank load and a committed blank Document.
+        for html in [
+            DYNAMIC.replace("</script>", &format!("{navigate}</script>")),
+            format!("{DYNAMIC}<script>{navigate}</script>"),
+        ] {
+            let (mut page, mut turns) = loaded(&html);
+            check(
+                &mut page,
+                r#"
+                if (source !== f.contentWindow) throw Error('first child did not commit');
+                if (history.length !== entries)
+                    throw Error('initial iframe: ' + entries + ' -> ' + history.length);
+                "#,
+            );
+            navigate_child(&mut page, &mut turns, "/next/child");
+            check(
+                &mut page,
+                r#"
+                if (history.length !== entries + 1)
+                    throw Error('subsequent child: ' + entries + ' -> ' + history.length);
+                "#,
+            );
+        }
+    });
+}
+
 #[test]
 fn window_and_document_wrappers_after_replacement_of_the_initial_empty_document() {
     test_thread::run(|| {

@@ -1,7 +1,8 @@
-# Embedding a Page
+# Embedding a browser window or Page
 
-The application selects providers in `apps/rechrom/src/main.rs`. An embedder
-can depend on `browser` and `platform` alone. It can also use
+The desktop executable selects providers in `apps/rechrom_desktop/src/main.rs`.
+The shared application in `crates/browser/browser_app` depends on the
+`platform` contracts. An embedder can depend on `browser` and `platform` alone. It can also use
 `platform_system::services()` for the current target without creating a
 desktop event loop.
 
@@ -14,7 +15,94 @@ desktop event loop.
 | Output surface | `OutputDevice` prepares a render target and presents buffers | The window presentation sequence owns the device until the surface is released |
 | Display timing | `VSyncProvider` delivers monotonic `VSyncTick` samples | `ExternalBeginFrameSource` owns frame sequence numbers, demand and delivery |
 
-## Standalone hosts
+## Choosing the window controls
+
+`browser_app::layout::BrowserLayout` describes the window in logical units.
+`browser_app` provides two [layout presets](../browser/browser_app/src/layout.rs).
+`BrowserLayout::DESKTOP` includes a tab strip. `BrowserLayout::MOBILE` puts a
+tab counter and a new-tab button after the address field. Both use the same
+[BrowserView](../browser/browser_app/src/views/mod.rs) and the same
+navigation, editing, tab and menu components.
+
+A host can change the order and size of the controls when constructing its
+window. For example, this layout moves Reload before the address field.
+
+```rust
+use browser_app::layout::{BrowserLayout, NavigationButton::*};
+
+let mut layout = BrowserLayout::MOBILE;
+layout.navigation.before_address = &[Back, Reload];
+layout.navigation.after_address = &[TabCount, NewTab];
+let options = browser_app::Options {
+    layout: Some(layout),
+    ..Default::default()
+};
+```
+
+Each button has one owner. When a tab strip is present it already provides
+the tab picker and new-tab button. `Application::new` rejects duplicate
+controls. The layout stays fixed for the window lifetime. `BrowserView` computes
+the content origin, input offsets and surface bounds from the same row
+heights at the current display scale.
+
+The shared Rust components retain their state across frames. A private
+adapter presents them on a script-disabled Page. A title update changes
+the matching label while the address field and the loading icon stay
+mounted. The application supplies neither markup nor update callbacks.
+
+For host-drawn controls, use `Options::default()` or `options.layout = None`.
+`browser_app` skips the controls Page and gives the whole supplied surface to
+web content, with its input origin at the top left.
+
+## Hosts with their own UI loop
+
+The [iOS entry](../../apps/rechrom_ios/src/lib.rs) selects the mobile layout
+and creates one `Application` per scene. Call
+`rechrom_ios::create_application(services, user_data_dir, notify)` on the UI
+sequence. The host still needs to supply UIKit integration, the window
+binding, display clock and output device. The crate is a Rust library.
+A native Xcode application bundle is not included.
+
+Use `browser_app::Application` for a browser window with tabs, navigation,
+input routing and presentation. An existing run loop can drive the application
+directly. Keep the application on the UI sequence. The notifier can run on
+any thread and must enqueue work for later delivery on that sequence.
+
+```rust
+use platform::host::window::WindowEvent;
+use browser_app::{Application, Options};
+use std::sync::Arc;
+
+let mut app = Application::new(
+    Options { address: "https://example.org/".into(), ..Options::default() },
+    services,
+    Arc::new(move |message| ui_queue.post(message)),
+)?;
+app.handle_event(&window, WindowEvent::Attached(binding));
+```
+
+* Supply a `PlatformWindow` for each event. Deliver queued messages as
+  `WindowEvent::Message(message)`. Send touch, gesture, composition and text
+  through `WindowEvent::Input`. The host translates native coordinates.
+* On backgrounding send `Suspended`. Keep the binding and the application
+  alive. On foregrounding send `Resumed(metrics)` with current pixel size,
+  scale and content safe area. Send focus separately using `Focused`.
+  The display provider reports the current monitor. A native display link
+  can stop sampling in the background.
+* When the window closes, deliver `Exiting` and call `app.finish()?`.
+  Dropping the application also stops the host. The default options use an
+  ephemeral profile and disable the DevTools listener and crash report files.
+  Supply a writable `user_data_dir` for persistent storage.
+* Hosts with a blocking `WindowEventLoop` can use `browser_app::run`.
+  `run_headless` takes window services and a clock factory for offscreen output.
+
+The [external loop regression](../../apps/rechrom_desktop/tests/embedded_window.rs)
+checks content height and presented pixels for both the mobile toolbar
+and a host with no toolbar, before and after a monitor change during suspension. Run it with
+`cargo test -p rechrom_app --test embedded_window`. The shared application's unit
+tests live in `cargo test -p browser_app --lib`.
+
+## Standalone pages
 
 Start with `PlatformServices::default()` for portable defaults, or override
 individual fields on the system bundle. For example, a host can set an
@@ -26,12 +114,20 @@ services.input.scroll.page_overlap_limit = Some(40);
 let host = browser::CreatePageHostEnvironmentWithPlatform(800, 600, &services);
 ```
 
-With a shared `BrowserContext`, use `context.page_environment(size)` and
-`context.create_page(host, client, scripting)`. Override the host's input
-settings before creation. A navigation reuses the same widget settings.
-Editing behavior and locale can still change through
-`PageHostInput::InteractionTextSettings`. A custom loader or JavaScript
-runtime can use the lower-level `Page::CreateWithThreads` constructor.
+Set `BrowserContext::platform` to the chosen bundle and reuse the context
+across Pages. A window host captures `WindowServices::page_services()?` on
+the UI sequence. Its `PageServices` value carries text preferences, cursor
+size, time zone and factories for document-local services. The document
+sequence borrows the value in `PageConfig::platform`. The constructor
+`PageConfig::new(context, width, height, platform)` sets both borrowed fields.
+The Page receives no window handle. A host without a window binding can use
+`PageConfig::standalone(context, width, height)`.
+
+The view supplies its scale and a `display::DisplayProperties` value for the
+screen and safe area. Page preferences come from the embedder. Send updates
+with `PageHostInput`, including `TextPreferences` for editing behavior and locale.
+See [embedding a Page](../browser/README.md#embedding-an-independent-page)
+for the minimal constructor and lower-level options.
 
 ## Connecting a display
 
