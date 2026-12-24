@@ -385,6 +385,7 @@ fn WalkPrePaint(
     trace.set("clean_visits", stats.clean_visits as f64);
     trace.set("direct_transform_updates", stats.direct_transform_updates as f64);
     trace.set("post_walk", stats.post_walk as u8 as f64);
+    trace.set("inherited_properties", stats.inherited_properties as f64);
     // Why visited objects were built rather than advanced (CleanRejects) and
     // why visited children were not skipped (SkipRejects); a span keeps at
     // most 8 fields, so each breakdown is its own instant.
@@ -395,6 +396,17 @@ fn WalkPrePaint(
         "prepaint",
         "PrePaint.CleanRejects",
         &rejects(prepaint::PRE_PAINT_CLEAN_REJECT_FIELDS, stats.clean_rejects),
+    );
+    browser_tracing::instant(
+        "prepaint",
+        "PrePaint.Forced",
+        &[
+            ("full_walk", stats.forced_full_walk as f64),
+            ("first_visit", stats.forced_first_visit as f64),
+            ("ancestor", stats.forced_ancestor as f64),
+            ("context", stats.forced_context as f64),
+            ("root", stats.forced_root as f64),
+        ],
     );
     browser_tracing::instant(
         "prepaint",

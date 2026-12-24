@@ -3,6 +3,7 @@
 use super::*;
 use crate::{
     css_syntax_component::{CSSSyntaxComponent, CSSSyntaxRepeat, CSSSyntaxType},
+    css_syntax_definition::CSSSyntaxDefinition,
     media_queries::MediaValuesCachedData,
     parser::{
         css_parser_mode::CSSParserMode,
@@ -17,7 +18,7 @@ use crate::{
             self,
             custom_properties::{
                 AttributeResolutionState, AttributeResolver, CustomProperties,
-                EnvironmentVariableResolver, SubstitutionContext,
+                EnvironmentVariableResolver, SubstitutionContext, VariableResolutionError,
             },
         },
     },
@@ -550,7 +551,6 @@ fn translated_mixin_bindings_resolve_arguments_through_style_cascade() {
     );
     let expanded = rule_set
         .AllRuleData()
-        .iter()
         .find_map(|data| {
             data.Rule()
                 .GetMixinParameterBindings()

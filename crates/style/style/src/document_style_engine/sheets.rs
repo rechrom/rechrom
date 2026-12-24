@@ -188,23 +188,19 @@ pub(super) fn RuleSetDifference(
 
     let old_identities = old
         .AllRuleData()
-        .into_iter()
         .map(|data| Rc::as_ptr(data.Rule()) as usize)
-        .collect::<HashSet<_>>();
+        .collect::<foundation::TrustedIdentityHashSet<_>>();
     let new_identities = new
         .AllRuleData()
-        .into_iter()
         .map(|data| Rc::as_ptr(data.Rule()) as usize)
-        .collect::<HashSet<_>>();
+        .collect::<foundation::TrustedIdentityHashSet<_>>();
     let old_only = old
         .AllRuleData()
-        .into_iter()
         .filter(|data| !new_identities.contains(&(Rc::as_ptr(data.Rule()) as usize)))
         .map(|data| data.Rule().clone())
         .collect::<StyleRuleIdentitySet>();
     let new_only = new
         .AllRuleData()
-        .into_iter()
         .filter(|data| !old_identities.contains(&(Rc::as_ptr(data.Rule()) as usize)))
         .map(|data| data.Rule().clone())
         .collect::<StyleRuleIdentitySet>();

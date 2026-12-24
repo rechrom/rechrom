@@ -1745,12 +1745,14 @@ impl FlexLayoutAlgorithm {
             } else {
                 LayoutUnitDiffuser::empty()
             };
-            let item_indices = line.item_indices.clone();
+            // flex_layout_algorithm.cc:1864-1885. The indices are fixed
+            // while positioning this line, including during fragmentation.
+            let line_items_size = line.item_indices.len();
             let line_cross_size = line.line_cross_size;
             let mut space_between_items = ContentDistributionSpace(
                 &justify_content,
                 main_axis_free_space,
-                item_indices.len() as WtfSizeT,
+                line_items_size as WtfSizeT,
             );
             let mut main_axis_offset = (if self.is_column_ {
                 self.BorderScrollbarPadding().block_start
@@ -1759,7 +1761,7 @@ impl FlexLayoutAlgorithm {
             }) + InitialContentPositionOffset(
                 &justify_content,
                 main_axis_free_space,
-                item_indices.len() as WtfSizeT,
+                line_items_size as WtfSizeT,
                 self.is_reverse_direction_,
             );
             let border_end = if self.is_column_ {
@@ -1784,7 +1786,8 @@ impl FlexLayoutAlgorithm {
             };
             let mut need_effective_gap = true;
 
-            for (index_in_line, &item_index) in item_indices.iter().enumerate() {
+            for index_in_line in 0..line_items_size {
+                let item_index = flex_lines[line_index].item_indices[index_in_line];
                 let item = &self.flex_items_[item_index as usize];
                 let child_space = self.BuildSpaceForLayout(
                     &item.block_node,
@@ -1828,7 +1831,7 @@ impl FlexLayoutAlgorithm {
                             row_break_between_outputs[0] =
                                 JoinFragmentainerBreakValues(row_break_between_outputs[0], before);
                         }
-                        if index_in_line + 1 == item_indices.len() {
+                        if index_in_line + 1 == line_items_size {
                             row_break_between_outputs[1] =
                                 JoinFragmentainerBreakValues(row_break_between_outputs[1], after);
                         }
@@ -2021,7 +2024,7 @@ impl FlexLayoutAlgorithm {
                             line_index as WtfSizeT,
                             offset,
                             index_in_line == 0,
-                            index_in_line + 1 == item_indices.len(),
+                            index_in_line + 1 == line_items_size,
                             is_last_line,
                             line.cross_axis_offset,
                             line.LineCrossEnd(),

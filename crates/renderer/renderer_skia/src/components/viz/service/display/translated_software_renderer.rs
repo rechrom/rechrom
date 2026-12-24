@@ -25,6 +25,7 @@ use skia::{
         core::{
             SkBlendMode::SkBlendMode,
             SkCanvas::SrcRectConstraint,
+            SkColor::{SkColor, SK_ColorBLUE, SK_ColorTRANSPARENT},
             SkM44::SkM44,
             SkMatrix::SkMatrix,
             SkPaint::{SkPaint, Style},
@@ -50,6 +51,45 @@ struct PendingDraw {
     index: usize,
     draw_region: Option<[PointF; 4]>,
     scissor_rect: Option<Rect>,
+}
+
+// The software backend executes the pass after queueing its quads. Capture
+// the update scissor before individual quads change the renderer's scissor.
+struct PendingClear {
+    color: SkColor,
+    scissor: Option<Rect>,
+}
+
+impl PendingClear {
+    // cpp: components/viz/service/display/software_renderer.cc:218-228,263-265.
+    // Opaque passes cover their damage. Chromium paints blue behind them
+    // only in debug builds to expose missed coverage.
+    fn ForPass(needs_clear: bool, transparent: bool, scissor: Option<Rect>) -> Option<Self> {
+        if !needs_clear {
+            return None;
+        }
+        let color = if transparent {
+            SK_ColorTRANSPARENT
+        } else if cfg!(debug_assertions) {
+            SK_ColorBLUE
+        } else {
+            return None;
+        };
+        Some(Self { color, scissor })
+    }
+
+    // cpp: components/viz/service/display/software_renderer.cc:203-216.
+    fn ClearCanvas(&self, target: &mut RasterTarget<'_>) -> io::Result<()> {
+        let result = if let Some(bounds) = self.scissor {
+            let mut paint = SkPaint::default();
+            paint.setColor(self.color);
+            paint.setBlendMode(SkBlendMode::kSrc);
+            unsafe { target.draw_rect(&rect(bounds), &paint) }
+        } else {
+            target.clear(self.color)
+        };
+        result.map_err(|error| raster_error("translated framebuffer clear failed", error))
+    }
 }
 
 /// Filter bounds consume only SkMatrix::mapVector. This adapter keeps the
@@ -89,7 +129,7 @@ pub struct TranslatedSoftwareRenderer {
     framebuffer_damage: BTreeMap<RenderPassId, Rect>,
     drawn_damage: BTreeMap<RenderPassId, Rect>,
     pending_draws: Vec<PendingDraw>,
-    pending_clear: Option<(Rect, bool)>,
+    pending_clear: Option<PendingClear>,
     frame_target: Option<RenderTarget>,
     direct_root_pass: Option<RenderPassId>,
     // The system text rendering settings PictureDrawQuad replay configures its
@@ -359,17 +399,11 @@ impl TranslatedSoftwareRenderer {
         } else {
             self.SetScissorTestRect(update);
         }
-        self.pending_clear = if needs_clear {
-            let bounds = self.scissor_rect.unwrap_or(Rect::FromXYWH(
-                0,
-                0,
-                self.current_rect.width(),
-                self.current_rect.height(),
-            ));
-            Some((bounds, pass.has_transparent_background))
-        } else {
-            None
-        };
+        self.pending_clear = PendingClear::ForPass(
+            needs_clear,
+            pass.has_transparent_background,
+            self.scissor_rect,
+        );
         self.update.passes += 1;
         Ok(())
     }
@@ -2313,6 +2347,9 @@ impl TranslatedSoftwareRenderer {
         if self.render_pass_bitmaps.contains_key(&id) {
             return Ok(());
         }
+        let mut allocation = browser_tracing::span("renderer", "Renderer.Skia.AllocatePass");
+        allocation.set("width", requirements.size.width() as f64);
+        allocation.set("height", requirements.size.height() as f64);
         self.render_pass_bitmaps.insert(
             id,
             PassBacking::new(Rect::FromXYWH(
@@ -2360,14 +2397,13 @@ impl TranslatedSoftwareRenderer {
         input: &VizOutput,
         pass: &AggregatedRenderPass,
         draws: Vec<PendingDraw>,
-        pending_clear: Option<(Rect, bool)>,
+        pending_clear: Option<PendingClear>,
         pixels: &mut [u32],
         width: i32,
         height: i32,
         row_bytes: usize,
         format: PixelFormat,
     ) -> io::Result<()> {
-        let target_started = self.profile_input.then(std::time::Instant::now);
         let trace_pixel = (self.direct_root_pass == Some(pass.RenderPassId()))
             .then(|| std::env::var("RECHROM_TRACE_COMPOSITOR_PIXEL").ok())
             .flatten()
@@ -2376,14 +2412,24 @@ impl TranslatedSoftwareRenderer {
                 Some((x.parse::<i32>().ok()?, y.parse::<i32>().ok()?))
             })
             .filter(|(x, y)| *x >= 0 && *y >= 0 && *x < width && *y < height);
-        match RasterTarget::new(
+        let mut creation = browser_tracing::span("renderer", "Renderer.Skia.CreateTarget");
+        creation.set(
+            "direct_root",
+            (self.direct_root_pass == Some(pass.RenderPassId())) as u8 as f64,
+        );
+        creation.set("transparent", pass.has_transparent_background as u8 as f64);
+        creation.set("clear", pending_clear.is_some() as u8 as f64);
+        let target_started = self.profile_input.then(std::time::Instant::now);
+        let target = RasterTarget::new(
             bytemuck::cast_slice_mut(pixels),
             width,
             height,
             row_bytes,
             format,
             None,
-        ) {
+        );
+        drop(creation);
+        match target {
             Ok(mut target) => {
                 if let Some(started) = target_started {
                     self.update.target_create_ns = self
@@ -2392,27 +2438,14 @@ impl TranslatedSoftwareRenderer {
                         .saturating_add(started.elapsed().as_nanos().min(u64::MAX as u128) as u64);
                 }
                 let draw_result = (|| -> io::Result<()> {
-                    if let Some((bounds, transparent)) = pending_clear {
+                    if let Some(clear) = pending_clear {
+                        let mut trace =
+                            browser_tracing::span("renderer", "Renderer.Skia.ClearFramebuffer");
+                        trace.set("scissored", clear.scissor.is_some() as u8 as f64);
+                        let bounds = clear.scissor.unwrap_or(Rect::FromXYWH(0, 0, width, height));
+                        trace.set("pixels", f64::from(bounds.width()) * f64::from(bounds.height()));
                         let clear_started = self.profile_input.then(std::time::Instant::now);
-                        let mut paint = SkPaint::default();
-                        paint.setBlendMode(SkBlendMode::kSrc);
-                        paint.setAntiAlias(false);
-                        paint.setColor4f(
-                            &skia::src::core::SkColor::SkColor4f {
-                                fR: 0.,
-                                fG: 0.,
-                                fB: if transparent || !cfg!(debug_assertions) {
-                                    0.
-                                } else {
-                                    1.
-                                },
-                                fA: if transparent { 0. } else { 1. },
-                            },
-                            None,
-                        );
-                        unsafe { target.draw_rect(&rect(bounds), &paint) }.map_err(|error| {
-                            raster_error("translated framebuffer clear failed", error)
-                        })?;
+                        clear.ClearCanvas(&mut target)?;
                         if let Some(started) = clear_started {
                             self.update.target_clear_ns =
                                 self.update.target_clear_ns.saturating_add(
@@ -2715,8 +2748,43 @@ impl RendererBackend for TranslatedSoftwareRenderer {
 
 #[cfg(test)]
 mod tests {
-    use super::CanDrawRootDirect;
+    use super::{CanDrawRootDirect, PendingClear, PixelFormat, RasterTarget, SK_ColorBLUE};
     use gfx::geometry::Rect;
+
+    #[test]
+    fn opaque_pass_clear_is_debug_only() {
+        assert!(PendingClear::ForPass(false, true, None).is_none());
+        let clear = PendingClear::ForPass(true, false, None);
+        assert_eq!(
+            clear.map(|op| op.color),
+            cfg!(debug_assertions).then_some(SK_ColorBLUE)
+        );
+    }
+
+    #[test]
+    fn transparent_pass_clears_only_the_update_and_preserves_row_padding() {
+        let mut pixels = [u32::MAX; 8];
+        for (scissor, expected) in [
+            (Some(Rect::FromXYWH(1, 0, 2, 1)), [1, 0, 0, 1, 1, 1, 1, 1]),
+            (None, [0, 0, 0, 1, 0, 0, 0, 1]),
+        ] {
+            let mut target = RasterTarget::new(
+                bytemuck::cast_slice_mut(&mut pixels),
+                3,
+                2,
+                16,
+                PixelFormat::Bgra8888,
+                None,
+            )
+            .unwrap();
+            PendingClear::ForPass(true, true, scissor)
+                .unwrap()
+                .ClearCanvas(&mut target)
+                .unwrap();
+            target.finish().unwrap();
+            assert_eq!(pixels, expected.map(|x| x * u32::MAX));
+        }
+    }
 
     #[test]
     fn direct_root_accepts_padded_host_stride() {

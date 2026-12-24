@@ -101,6 +101,14 @@ pub struct PrePaintUpdateStats {
     /// Visited objects the builder's context-only path refused, by the first
     /// failing condition group (PRE_PAINT_CLEAN_REJECT_FIELDS).
     pub clean_rejects: [u32; 8],
+    /// Disjoint reasons for CleanRejects.forced, recorded while tracing.
+    pub forced_full_walk: usize,
+    pub forced_first_visit: usize,
+    pub forced_ancestor: usize,
+    pub forced_context: usize,
+    pub forced_root: usize,
+    /// Visited fragments for which the object type excludes property nodes.
+    pub inherited_properties: usize,
     /// Children the walk could not return from before building their
     /// context, by the first failing condition group
     /// (PRE_PAINT_SKIP_REJECT_FIELDS).

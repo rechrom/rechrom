@@ -126,19 +126,8 @@ fn ElementForScrollStart<'a>(box_: &'a LayoutBox) -> Option<dom_node::LiveNode<'
             .filter(|node| node.IsElementNode());
     }
 
-    if node.is_some_and(|node| node.IsDocumentNode()) {
-        let root = box_ as *const LayoutBox as *const LayoutObject;
-        let mut object = box_.NextInPreOrder(root);
-        while !object.is_null() {
-            let current = unsafe { &*object };
-            if current.IsDocumentElement() {
-                return current.GetNode().filter(|node| node.IsElementNode());
-            }
-            object = current.NextInPreOrder(root);
-        }
-    }
-
-    None
+    let document = node.filter(|node| node.IsDocumentNode())?.GetDocument();
+    Some(document.LiveNodeAt(document.DocumentElement()?))
 }
 
 // ComputedStyle::HasCustomScrollbarStyle(const Element* element)
@@ -170,23 +159,28 @@ fn ScrollbarStyleSource(box_: &LayoutBox) -> *mut LayoutObject {
             return layout_box;
         }
 
-        let root = layout_box as *const LayoutObject;
-        let mut object = box_.NextInPreOrder(root);
-        let mut document_element = std::ptr::null_mut();
-        while !object.is_null() {
-            let current = unsafe { &*object };
-            let element = current.GetNode().filter(|node| node.IsElementNode());
-            let has_custom_style = HasCustomScrollbarStyleFor(current.StyleRef(), element);
-            if current.IsBody() && current.IsBox() && has_custom_style {
+        // paint_layer_scrollable_area.cc:1578-1594. Resolve the two
+        // candidate elements through this view's Document and their live
+        // layout slots. A nested body is not Document::body().
+        let Some(node) = box_.GetNode() else {
+            return layout_box;
+        };
+        let document = node.GetDocument();
+        for (index, require_box) in [
+            (document.BodyElement(), true),
+            (document.DocumentElement(), false),
+        ] {
+            let Some(index) = index else { continue };
+            let element = document.LiveNodeAt(index);
+            let object = crate::internal::layout_object::LayoutObjectFromNode(element);
+            let Some(candidate) = (unsafe { object.as_ref() }) else {
+                continue;
+            };
+            if (!require_box || candidate.IsBox())
+                && HasCustomScrollbarStyleFor(candidate.StyleRef(), Some(element))
+            {
                 return object;
             }
-            if current.IsDocumentElement() && has_custom_style {
-                document_element = object;
-            }
-            object = current.NextInPreOrder(root);
-        }
-        if !document_element.is_null() {
-            return document_element;
         }
     } else if box_.DOMNodeHandle().is_none() && !box_.Parent().is_null() {
         return box_.Parent();

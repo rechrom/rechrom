@@ -24,6 +24,7 @@ pub fn font_environment_span() -> browser_tracing::Span {
 pub struct LayoutReuseTraceStats {
     pub lookups: u64,
     pub hits: u64,
+    misses: [u32; 5],
     pub needs_layout: u64,
     pub simplified_layouts: u64,
     pub line_reuses: u64,
@@ -40,6 +41,29 @@ pub struct LayoutReuseTraceStats {
     pub bfc_forced_offset_rejections: u64,
     pub bfc_exclusion_clearance_rejections: u64,
     pub bfc_hits: u64,
+}
+
+// LayoutBox::CachedLayoutResult rejects a lookup once. In contrast,
+// MeasureCache::Find can compare the sizes of several candidates per
+// lookup. Keep its intermediate decisions out of the final miss counts.
+#[derive(Clone, Copy)]
+pub(crate) enum LayoutMiss {
+    SelfDirty,
+    MissingLayoutResult,
+    MissingMeasureResult,
+    ChildDirty,
+    Size,
+}
+
+#[inline]
+pub(crate) fn record_miss(reason: LayoutMiss) {
+    ACTIVE.with(|active| {
+        if let Some(mut stats) = active.get() {
+            let count = &mut stats.misses[reason as usize];
+            *count = count.saturating_add(1);
+            active.set(Some(stats));
+        }
+    });
 }
 
 pub(crate) fn record_bfc_reuse_decision(reason: BlockFormattingContextReuseReason) {
@@ -141,6 +165,20 @@ impl LayoutReuseTraceSession {
                 ("simplified", stats.simplified_layouts as f64),
                 ("line_reuse", stats.line_reuses as f64),
                 ("lookup_us", stats.lookup_ns as f64 / 1_000.0),
+            ],
+        );
+        let [own, layout, measure, child, size] = stats.misses;
+        let classified = stats.misses.into_iter().map(u64::from).sum::<u64>();
+        browser_tracing::instant(
+            "layout",
+            "layout_reuse.MissSummary",
+            &[
+                ("self_dirty", own as f64),
+                ("missing_layout_result", layout as f64),
+                ("missing_measure_result", measure as f64),
+                ("child_dirty", child as f64),
+                ("size", size as f64),
+                ("other", stats.needs_layout.saturating_sub(classified) as f64),
             ],
         );
         browser_tracing::instant(

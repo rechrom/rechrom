@@ -22,6 +22,18 @@ pub(super) struct StyleInvalidation {
 }
 
 impl DocumentStyleEngine {
+    // Element::CheckForEmptyStyleChange (element.cc:8029-8042) schedules
+    // kPseudoEmpty on the parent. The compiled sets decide whether the
+    // parent itself, its descendants or following siblings need recalc.
+    fn ScheduleEmptyStateChange(&mut self, parent: usize) {
+        let pseudo = PseudoType::kPseudoEmpty;
+        self.interaction_changed_pseudos.insert(pseudo);
+        self.interaction_invalidation_roots
+            .entry(pseudo)
+            .or_default()
+            .insert(parent);
+    }
+
     /// cpp: style_engine.cc:2448-2454 StyleEngine::InvalidateStyle, called from
     /// UpdateStyleAndLayoutTree after UpdateActiveStyle.
     pub(super) fn InvalidateStyle(
@@ -104,8 +116,7 @@ impl DocumentStyleEngine {
             // FinishedParsingChildren, AttributeValue, InlineStyle, Node /
             // ExportParts, EmptyState, other.
             let mut candidates_by_kind = [0usize; 7];
-            // Candidates each Children step added (trace counters): :empty
-            // parent and its following siblings, nth (forward/backward)
+            // :empty roots scheduled and candidates added by nth (forward/backward)
             // ranges, first/last child, adjacent ranges, parent-subtree
             // fallback, :has().
             let mut children_sources = [0usize; 6];
@@ -320,23 +331,7 @@ impl DocumentStyleEngine {
                             .borrow()
                             .ElementHasInvalidationFlag(parent, E::StyleAffectedByEmpty);
                         if empty {
-                            candidates.insert(parent);
-                            // cpp: Element::PseudoStateChanged(kPseudoEmpty).
-                            // Character data never changes element sibling
-                            // indices, so nth and adjacent-child invalidation do
-                            // not participate in this mutation.
-                            if dependencies.sibling {
-                                if let Some(grandparent) = document.Node(parent).Parent() {
-                                    let siblings = document.Node(grandparent).Children();
-                                    if let Some(position) =
-                                        siblings.iter().position(|&index| index == parent)
-                                    {
-                                        for &sibling in &siblings[position + 1..] {
-                                            AddSubtree(document, sibling, &mut candidates);
-                                        }
-                                    }
-                                }
-                            }
+                            self.ScheduleEmptyStateChange(parent);
                             if dependencies.has {
                                 let step = dirty.len();
                                 let fallback_step = candidates.len();
@@ -609,38 +604,14 @@ impl DocumentStyleEngine {
                         let empty =
                             selectors.ElementHasInvalidationFlag(parent, E::StyleAffectedByEmpty);
                         drop(selectors);
+                        if empty {
+                            self.ScheduleEmptyStateChange(parent);
+                            children_sources[0] += 1;
+                        }
+                        InvalidateSlotAssignmentForChildren(document, parent, &mut dirty);
                         let element_flag = |element, flag| {
                             self.selectors.borrow().ElementHasInvalidationFlag(element, flag)
                         };
-                        // cpp: ContainerNode::ChildrenChanged
-                        // (container_node.cc:1454-1495) marks only the
-                        // inserted node (SetStyleChangeOnInsertion), never the
-                        // parent. The parent's own selector state changes only
-                        // through Element::CheckForEmptyStyleChange
-                        // (element.cc:8028-8042), gated by
-                        // StyleAffectedByEmpty; :has() subjects are reached by
-                        // InvalidateHasAncestors below. Probing every parent
-                        // that received children with a matching prepass made
-                        // streaming documents pay full rule matching per
-                        // parent per frame.
-                        let step = candidates.len();
-                        if empty {
-                            candidates.insert(parent);
-                        }
-                        InvalidateSlotAssignmentForChildren(document, parent, &mut dirty);
-                        // Child-state subjects such as :empty can be on the
-                        // left side of a sibling combinator.
-                        if dependencies.sibling && empty {
-                            if let Some(grandparent) = document.Node(parent).Parent() {
-                                let siblings = document.Node(grandparent).Children();
-                                if let Some(position) = siblings.iter().position(|&i| i == parent) {
-                                    for &sibling in &siblings[position + 1..] {
-                                        AddSubtree(document, sibling, &mut candidates);
-                                    }
-                                }
-                            }
-                        }
-                        children_sources[0] += candidates.len() - step;
                         // The new first / last children whose
                         // Element::PseudoStateChanged(kPseudoFirstChild /
                         // kPseudoLastChild, kPseudoOnlyChild) runs below.
@@ -903,7 +874,7 @@ impl DocumentStyleEngine {
                 "style_invalidation",
                 "StyleChildrenCandidateSources",
                 &[
-                    ("empty", children_sources[0] as f64),
+                    ("empty_roots", children_sources[0] as f64),
                     ("nth_ranges", children_sources[1] as f64),
                     ("first_last", children_sources[2] as f64),
                     ("adjacent_ranges", children_sources[3] as f64),
@@ -1005,7 +976,7 @@ impl DocumentStyleEngine {
                                     // RuleSet when the inner diff is empty.
                                     rules.push((
                                         scope,
-                                        if difference.AllRuleData().is_empty() {
+                                        if difference.RuleCount() == 0 {
                                             old.clone()
                                         } else {
                                             difference
@@ -1187,7 +1158,11 @@ impl DocumentStyleEngine {
                     AddSubtree(document, node, &mut dirty);
                 }
             }
-            if !self.interaction_changed_nodes.is_empty() {
+            // A relational pseudo can invalidate only siblings, with no
+            // local style change on the element whose state changed.
+            if !self.interaction_changed_nodes.is_empty()
+                || !self.interaction_invalidation_roots.is_empty()
+            {
                 // RuleSet's compiled features select relational subjects.
                 // Local user-action state was compared through the production
                 // selector backend above; unrelated elements keep their style
@@ -1247,6 +1222,15 @@ impl DocumentStyleEngine {
                             continue;
                         }
                         let set = set.borrow();
+                        // A relational selector (e.g. :has(:empty)) can
+                        // require a subject scan for the same pseudo that
+                        // another rule uses locally. The scan's buckets do
+                        // not represent InvalidatesSelf (pending_invalidations.cc).
+                        if set.InvalidatesSelf() {
+                            if let Some(roots) = self.interaction_invalidation_roots.get(pseudo) {
+                                candidates.extend(roots.iter().copied());
+                            }
+                        }
                         whole_scope |= set.WholeSubtreeInvalid();
                         buckets.extend(set.Ids().into_iter().map(|s| SelectorBucket::Id(s.Utf8())));
                         buckets.extend(

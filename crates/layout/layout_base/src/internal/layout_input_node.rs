@@ -83,9 +83,11 @@ impl LayoutInputNode {
     pub fn Type(&self) -> LayoutInputNodeType {
         self.type_
     }
+    #[inline]
     pub fn IsInline(&self) -> bool {
         self.type_ == LayoutInputNodeType::kInline
     }
+    #[inline]
     pub fn IsBlock(&self) -> bool {
         self.type_ == LayoutInputNodeType::kBlock
     }
@@ -102,6 +104,7 @@ impl LayoutInputNode {
     }
 
     // cpp: layoutng/internal/layout_input_node.h:182
+    #[inline]
     pub fn GetLayoutBox(&self) -> *mut LayoutBox {
         self.box_.Get()
     }

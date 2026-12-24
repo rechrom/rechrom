@@ -2079,7 +2079,9 @@ fn url_images_cross_computed_style_style_resource_and_paint_boundaries() {
 
 #[test]
 fn inline_url_mask_is_retained_as_a_style_image_dependency() {
-    use layout_style::style::style_mask_source_image::MaskSourceImage;
+    use layout_style::style::{
+        style_fetched_image::FetchedImage, style_mask_source_image::MaskSourceImage,
+    };
 
     let _heap = foundation::LayoutHeapScope::new();
     let source = "https://example.test/assets/logo-mask.png";
@@ -2096,7 +2098,8 @@ fn inline_url_mask_is_retained_as_a_style_image_dependency() {
     let mask = MaskSourceImage(unsafe { &*computed_style.MaskLayers().GetImage() })
         .expect("computed URL mask source");
     assert_eq!(mask.SourceURL(), source);
-    assert_eq!(mask.FetchedImage().unwrap().ResourceId(), 0);
+    let fetched = mask.FetchedImage().and_then(FetchedImage).unwrap();
+    assert_eq!(fetched.ResourceId(), 0);
 
     owner.GetDocumentMut().SetImageResource(
         source.into(),
@@ -2115,7 +2118,8 @@ fn inline_url_mask_is_retained_as_a_style_image_dependency() {
     let computed_style = unsafe { &*resolved.computed_style_owner.Get() };
     let mask = MaskSourceImage(unsafe { &*computed_style.MaskLayers().GetImage() })
         .expect("completed URL mask source");
-    assert_eq!(mask.FetchedImage().unwrap().ResourceId(), 73);
+    let fetched = mask.FetchedImage().and_then(FetchedImage).unwrap();
+    assert_eq!(fetched.ResourceId(), 73);
 }
 
 #[test]
@@ -3679,6 +3683,36 @@ fn incremental_child_state_and_sibling_selectors_invalidate_beyond_the_container
     assert_eq!(owner.GetDocument().StyleState().stats.resolved_nodes, 1);
     assert_eq!(pointer(&owner, unrelated), unrelated_pointer);
 }
+
+#[test]
+fn empty_state_keeps_self_invalidation_when_has_also_observes_it() {
+    let _heap = foundation::LayoutHeapScope::new();
+    let mut owner = html_parser::html_parser::ParseHTML(
+        "<html><body><section><div id=box></div><footer id=target></footer></section></body></html>",
+    );
+    owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS(
+        "#box:is(:empty){width:21px}section:has(> div:empty) footer{width:34px}",
+    ));
+    let container = node(&owner, "box");
+    let target = node(&owner, "target");
+    let mut engine = StyleEngine::new(&owner);
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
+    assert_eq!(width(&owner, container), 21.0);
+    assert_eq!(width(&owner, target), 34.0);
+    let inserted = owner
+        .GetDocumentMut()
+        .CreateElementDefault(dom::persistent_document::DOMNamespace::kHTML, "b".into());
+    owner.GetDocumentMut().AppendChild(container, inserted);
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
+    for index in [container, target] {
+        assert!(unsafe { &*pointer(&owner, index) }.Width().IsAuto());
+    }
+    owner.GetDocumentMut().Remove(inserted);
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
+    assert_eq!(width(&owner, container), 21.0);
+    assert_eq!(width(&owner, target), 34.0);
+}
+
 #[test]
 fn incremental_has_and_filtered_nth_selectors_track_mutated_selector_dependencies() {
     let _heap = foundation::LayoutHeapScope::new();
@@ -6155,7 +6189,7 @@ mod style_cascade_document_tests {
         let rule_set = typed.BuildRuleSet(
             &parsed_style_sheet::CachedMediaQueryEvaluator::FromCachedData(&media),
         );
-        assert_eq!(rule_set.AllRuleData().len(), 1);
+        assert_eq!(rule_set.AllRuleData().count(), 1);
         owner.GetDocumentMut().AppendStyleSheet(sheet);
         let mut engine = crate::StyleEngine::new(&owner);
         engine.UpdateWith(&mut owner, &media, &[]).unwrap();

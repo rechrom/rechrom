@@ -68,7 +68,15 @@ impl LocalFrameRoots for PrePaintTreeWalk {
 }
 
 fn IsFloat(fragment: &FragmentPaintData) -> bool {
-    fragment.paint.HasSource() && fragment.paint.Floating() != FloatSide::kNone
+    // FragmentItem::IsFloating / PhysicalFragment::IsFloating. A line
+    // shares its float's LayoutObject, but is not itself a floating box.
+    // Its text belongs in the float's foreground, not a second float pass.
+    if let Some(physical) = fragment.ResidentBoxFragment() {
+        return physical.IsFloating();
+    }
+    fragment.ViewKind() == FragmentKind::kBox
+        && fragment.paint.HasSource()
+        && fragment.paint.Floating() != FloatSide::kNone
 }
 
 // Source: core/paint/paint_layer_painter.cc:167-190
@@ -841,6 +849,16 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
         dispatched_info.svg_resource_painter = Some(PaintSvgResourceSubtree);
         let paint_info = &dispatched_info;
         let fragment = object.Fragment().expect("native Paint owner");
+        // BoxFragmentPainter::PaintObject / PaintFloatingChildren
+        // (box_fragment_painter.cc:904-939,1251-1290). The float phase
+        // follows only paths to floats. Atomic children paint their own.
+        if paint_info.phase == PaintPhase::kFloat
+            && fragment.ResidentBoxFragment().is_some_and(|physical| {
+                !physical.HasFloatingDescendantsForPaint()
+            })
+        {
+            return;
+        }
         if fragment.paint.IsSVGHiddenContainer()
             && !paint_info.IsSvgResourceRoot(fragment.paint.DisplayItemClientId())
         {
@@ -1048,10 +1066,23 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
             }
             // One read per child of its fragment-item type, shared by the
             // MathML operator test (ShouldPaintChildFragment) and the cull.
-            let child_is_fragment_item = matches!(
-                child_fragment.ViewKind(),
-                FragmentKind::kLine | FragmentKind::kText | FragmentKind::kGeneratedText
-            ) || child_fragment.ViewIsInlineBox();
+            // BoxFragmentPainter::PaintTextItem (box_fragment_painter.cc:
+            // 2001-2024) filters the phase before mapping the ink overflow.
+            let kind = child_fragment.ViewKind();
+            let is_text = matches!(kind, FragmentKind::kText | FragmentKind::kGeneratedText);
+            if is_text
+                && !matches!(
+                    phase,
+                    PaintPhase::kForeground
+                        | PaintPhase::kSelectionDragImage
+                        | PaintPhase::kTextClip
+                        | PaintPhase::kMask
+                )
+            {
+                continue;
+            }
+            let child_is_fragment_item =
+                is_text || kind == FragmentKind::kLine || child_fragment.ViewIsInlineBox();
             if child_is_fragment_item
                 && *suppresses_fragment_items.get_or_insert_with(|| {
                     (painters.suppresses_fragment_item_children)(object)
@@ -1142,6 +1173,25 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
         }
         let mut local_info = *paint_info;
         for phase in crate::phase::ATOMIC_PHASES {
+            // Atomic boxes paint in their owning layer's foreground. Use
+            // that layer's phase requirements here too (paint_layer_painter.cc:
+            // 790-810, paint_invalidator.cc:35-52), keeping the atomic order.
+            // A resource subtree has no enclosing layer's phase guarantees.
+            if !paint_info.IsRenderingResourceSubtree() {
+                let needed = match phase {
+                    PaintPhase::kForcedColorsModeBackplate => {
+                        object.Fragment().expect("atomic fragment").paint.InForcedColorsMode()
+                    }
+                    PaintPhase::kFloat => self.NeedsPaintPhaseFloat(),
+                    PaintPhase::kOutline => {
+                        self.NeedsPaintPhaseDescendantOutlines() || object.paints_outline()
+                    }
+                    _ => true,
+                };
+                if !needed {
+                    continue;
+                }
+            }
             local_info.phase = phase;
             self.PaintWithPhase(object, &local_info);
         }

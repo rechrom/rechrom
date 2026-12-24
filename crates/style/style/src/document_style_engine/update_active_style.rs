@@ -453,7 +453,6 @@ impl DocumentStyleEngine {
                                 OrdinaryMatchedRuleSignaturesAreComplete(typed, rule_set)
                                     && rule_set
                                         .AllRuleData()
-                                        .iter()
                                         .map(|data| Rc::as_ptr(data.Rule()) as usize)
                                         .collect::<HashSet<_>>()
                                         .len()

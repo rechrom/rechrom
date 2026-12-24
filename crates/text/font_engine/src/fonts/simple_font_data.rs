@@ -615,9 +615,16 @@ impl SimpleFontData {
     }
 
     // cpp: font_engine/fonts/simple_font_data.h:241-259
+    #[inline]
     pub fn BoundsForGlyph(&self, glyph: Glyph) -> RectF {
-        if self.PlatformData().MetricPolicy() != FontMetricPolicy::CoreText {
-            return self.PlatformBoundsForGlyph(glyph);
+        // simple_font_data.h:244-259. SkFontGetBoundsForGlyph uses
+        // Skia's strike. A raw OpenType face has no strike and would ask
+        // the shaper for extents for every occurrence of a glyph. Share
+        // the existing per-SimpleFontData bounds map in that case too.
+        if let Some(backend) = self.PlatformData().Backend() {
+            if backend.MetricPolicy() != FontMetricPolicy::CoreText {
+                return self.PlatformBoundsForGlyph(glyph);
+            }
         }
         let mut cache = self.glyph_to_bounds_map_.borrow_mut();
         if let Some(bounds) = cache.as_mut().and_then(|map| map.MetricsForGlyph(glyph)) {

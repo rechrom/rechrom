@@ -535,7 +535,7 @@ pub(super) fn OrdinaryMatchedRuleSignaturesAreComplete(
     .map(|data| Rc::as_ptr(data.Rule()) as usize)
     .collect::<HashSet<_>>();
 
-    rule_set.AllRuleData().iter().all(|data| {
+    rule_set.AllRuleData().all(|data| {
         sheet.ProjectedRuleIndexForRetainedStyleRule(data.Rule())
             == Some(data.GetPosition() as usize)
             && data.Rule().Selectors().ComplexSelectors().count() == 1
@@ -621,21 +621,13 @@ pub(super) fn ChangedCustomPropertyNames(
     new: &CustomProperties,
 ) -> HashSet<std::string::String> {
     let mut changed = HashSet::new();
-    for (name, old_value) in old.values.iter() {
-        if new.values.get(name).is_none_or(|new_value| {
-            !crate::resolver::style_builder::custom_properties::ComputedVariablesEquivalent(
-                old_value,
-                new_value,
-            )
-        }) {
+    old.values.for_each_difference_by(
+        &new.values,
+        crate::resolver::style_builder::custom_properties::ComputedVariablesEquivalent,
+        |name| {
             changed.insert(name.clone());
-        }
-    }
-    for name in new.values.keys() {
-        if !old.values.contains_key(name) {
-            changed.insert(name.clone());
-        }
-    }
+        },
+    );
     changed
 }
 

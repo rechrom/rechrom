@@ -246,6 +246,7 @@ fn create_managed_object(
         text,
         identity,
     };
+    let mut reattached_font = None;
     if let Some(old) = &previous {
         let compatible = if targeted_style_update {
             LayoutObjectTreeStorage::StyleUpdateCompatible(old, parent, &input, style)
@@ -253,6 +254,24 @@ fn create_managed_object(
             LayoutObjectTreeStorage::Compatible(old, parent, &input, style)
         };
         if reattach || unsafe { &*old.object }.WasDestroyedForTreeUpdate() || !compatible {
+            // Blink's Font belongs to ComputedStyle, not to the class of
+            // LayoutObject selected by display (font_builder.cc:656-675).
+            // An ancestor may already have destroyed this box. Only read
+            // the retained attachment, whose bound_font is traced until
+            // finish_update retires the old allocation, never its StyleRef.
+            if kind != NodeKind::kText && !style_generated && old.input.identity == identity {
+                reattached_font = unsafe { &*old.object }.Attachment().and_then(|attachment| {
+                    let font = attachment.bound_font.Get();
+                    (attachment.font_binding_clean
+                        && !font.is_null()
+                        && attachment.first_line_style.Get().is_null()
+                        && FontRequestInputsEqual(
+                            unsafe { old.input.computed_style.as_ref() }?,
+                            unsafe { &*style },
+                        ))
+                    .then_some(font)
+                });
+            }
             if !unsafe { &*old.object }.WasDestroyedForTreeUpdate() {
                 unsafe { &mut *old.object }.Destroy();
             }
@@ -299,7 +318,15 @@ fn create_managed_object(
                     FontRequestInputsEqual(old_canonical, unsafe { &*style })
                 })
         });
-    let layout_style = if paint_only || font_request_retained {
+    let layout_style = if let Some(font) = reattached_font {
+        // Install just the Font on the new canonical style. In particular,
+        // the container font and all geometry come from the new attachment.
+        let mut builder = layout_style::style::computed_style::ComputedStyleBuilder::from_style(
+            unsafe { &*style },
+        );
+        builder.SetFont(Member::from_ptr(font));
+        builder.TakeStyle()
+    } else if paint_only || font_request_retained {
         let old = previous
             .as_ref()
             .expect("paint-only update has a previous object");
@@ -381,8 +408,12 @@ fn create_managed_object(
         attachment.first_line_style_resources = None;
         // A retained font request keeps its resolved Font; any other style
         // replacement is rebound by the next PrepareTree.
-        attachment.font_binding_clean =
-            (paint_only || font_request_retained) && old_font_binding_clean;
+        // PrepareTree still rebinds every object on a new font environment.
+        if let Some(font) = reattached_font {
+            attachment.bound_font = Member::from_ptr(font);
+        }
+        attachment.font_binding_clean = reattached_font.is_some()
+            || ((paint_only || font_request_retained) && old_font_binding_clean);
         // Element::DetachLayoutTree's identity notification belongs to an
         // element's own LayoutObject.
         attachment.detach_sink = (kind != NodeKind::kText && !style_generated)

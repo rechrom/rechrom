@@ -139,6 +139,34 @@ fn classic_vertical_overflow_reserves_root_gutter() {
     });
 }
 #[test]
+fn viewport_scrollbar_style_uses_the_document_body_and_root_only() {
+    test_thread::run(|| {
+        let mut page = fixture(
+            "main{height:400px}
+             html::-webkit-scrollbar{width:14px}
+             body.nested::-webkit-scrollbar{width:44px}
+             body.top::-webkit-scrollbar{width:22px}",
+            "<main></main>",
+            false,
+        );
+        check(
+            &mut page,
+            r#"
+            const nested = document.createElement('body');
+            nested.className = 'nested';
+            document.querySelector('main').appendChild(nested);
+            for (const [name, expected] of [['', 14], ['top', 22], ['', 14]]) {
+                document.body.className = name;
+                const width = innerWidth - document.documentElement.clientWidth;
+                if (width !== expected)
+                    throw Error('expected viewport scrollbar ' + expected + ', got ' + width);
+            }
+            "#,
+        );
+    });
+}
+
+#[test]
 fn overlay_vertical_overflow_keeps_root_width() {
     test_thread::run(|| {
         let mut page = fixture("#fill{height:400px}", "<div id=fill></div>", true);

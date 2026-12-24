@@ -558,3 +558,51 @@ fn dirty_subtree_updates_match_fresh_and_retain_clean_sibling_identity() {
         }
     });
 }
+
+#[test]
+fn reattaching_a_parent_preserves_only_unchanged_child_font_requests() {
+    test_thread::run(|| {
+        let _heap = foundation::LayoutHeapScope::new();
+        let space = browser::CreatePageHostEnvironment(320, 240);
+        let mut engine = new_engine(&space);
+        let style = box_style(Some(100.), Some(30.));
+        let mut child = std::ptr::null_mut();
+        engine.Apply(dom::DOM::new().GetDocument(), LayoutMutation::TreeUpdate(&mut |update| {
+            update.AttachLayoutTree(|tree| {
+                let root = create_root(tree, box_style(Some(200.), Some(200.)));
+                let parent = add_box(tree, unsafe { &mut *root }, 2, style);
+                child = add_box(tree, unsafe { &mut *parent }, 3, style);
+                add_box(tree, unsafe { &mut *parent }, 4, style);
+            })
+        }));
+        layout_geometry(&mut engine);
+        let bound = unsafe { &*child }.StyleRef().GetFont();
+        assert!(!bound.is_null());
+        assert_ne!(bound, style.GetFont());
+
+        let mut builder = ComputedStyleBuilder::from_style(style);
+        let mut description = style.GetFontDescription().clone();
+        description.SetComputedSize(27.);
+        description.SetSpecifiedSize(27.);
+        description.SetAdjustedSize(27.);
+        builder.SetFont(foundation::Member::from_ptr(foundation::MakeGarbageCollected(
+            font_engine::description::Font::new(description),
+        )));
+        let changed = foundation::Persistent::from_ptr(builder.TakeStyle().cast_mut());
+        let mut changed_child = std::ptr::null_mut();
+        engine.Apply(dom::DOM::new().GetDocument(), LayoutMutation::TreeUpdate(&mut |update| {
+            assert!(update.ReattachLayoutTree(2, 1, |tree, root| {
+                tree.Reattach(&[2]);
+                let parent = add_box(tree, root, 2, style);
+                let same = add_box(tree, unsafe { &mut *parent }, 3, box_style(Some(90.), Some(30.)));
+                changed_child = add_box(tree, unsafe { &mut *parent }, 4, unsafe { &*changed.Get() });
+                // Check before PrepareTree can resolve the same font again.
+                assert_ne!(same, child);
+                assert_eq!(unsafe { &*same }.StyleRef().GetFont(), bound);
+                assert_ne!(unsafe { &*changed_child }.StyleRef().GetFont(), bound);
+            }));
+        }));
+        layout_geometry(&mut engine);
+        assert_eq!(unsafe { &*changed_child }.StyleRef().ComputedFontSize(), 27.);
+    });
+}
