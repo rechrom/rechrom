@@ -790,6 +790,25 @@ impl PageTemporalInput<'_> {
             d.SetControlNeedsValidityCheck(i);
             d.TextControlSetUserEdited(i, true);
             owner.borrow_mut().DidCommitValue(d.ControlValueRevision(i));
+            // The edited field shows its own (possibly partial) value:
+            // DateTimeNumericFieldElement::SetValueAsInteger ->
+            // UpdateVisibleValue, after the owner's value update.
+            let fields = owner.borrow().Fields();
+            let value = |field: Option<u32>| field.map(i64::from);
+            d.SetDateTimeEditFieldValues(
+                i,
+                dom::DateTimeEditFieldValues {
+                    year: value(fields.year),
+                    month: value(fields.month),
+                    day: value(fields.day),
+                    week: value(fields.week),
+                    hour: value(fields.hour),
+                    minute: value(fields.minute),
+                    second: value(fields.second),
+                    millisecond: value(fields.millisecond),
+                    ampm: value(fields.ampm),
+                },
+            );
         }
         (self.c.emit_mutation)(&dom::dom_mutation::DOMMutation {
             mutation_type: dom::dom_mutation::DOMMutationType::kSetControlNeedsValidityCheck,

@@ -488,6 +488,10 @@ pub struct TemporalInputType {
     ampm_labels: Vec<Rc<[u16]>>,
     symbolic_typeahead: Vec<TypeAhead>,
     current_year: Option<u32>,
+    // Whether a locale layout replaced the constructor's placeholder order:
+    // DateTimeEditElement::GetLayout preserves the focused field only when
+    // one exists (focused_field_index != kInvalidFieldIndex).
+    laid_out: bool,
 }
 impl TemporalInputType {
     pub fn new(kind: Type, value: &[u16], revision: u64) -> Self {
@@ -510,6 +514,7 @@ impl TemporalInputType {
             ampm_labels: vec![Rc::from([65, 77]), Rc::from([80, 77])],
             symbolic_typeahead: Vec::new(),
             current_year: None,
+            laid_out: false,
         }
     }
     pub fn SynchronizeValue(&mut self, kind: Type, value: &[u16], revision: u64) {
@@ -549,6 +554,11 @@ impl TemporalInputType {
         self.layout_dirty = false;
         self.layout_minimum = minimum.to_vec();
         self.layout_step = step.to_owned();
+        if !self.laid_out {
+            self.laid_out = true;
+            self.focused = 0;
+            self.order = order.clone();
+        }
         if self.order != order {
             let focused = self.order[self.focused];
             let identity = |field| match field {

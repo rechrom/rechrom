@@ -23,6 +23,61 @@ const MARKER_USER_AGENT_CSS: &str = include_str!("../resources/user_agent/marker
 const FULLSCREEN_USER_AGENT_CSS: &str = include_str!("../resources/user_agent/fullscreen.css");
 const SVG_USER_AGENT_CSS: &str = include_str!("../resources/user_agent/svg.css");
 const MATHML_USER_AGENT_CSS: &str = include_str!("../resources/user_agent/mathml.css");
+// LayoutTheme::ExtraDefaultStyleSheet (layout_theme.cc:347-354): the
+// multiple-fields date/time input sheet, IDR_UASTYLE_THEME_INPUT_MULTIPLE_FIELDS_CSS.
+const INPUT_MULTIPLE_FIELDS_CSS: &str =
+    include_str!("../resources/user_agent/input_multiple_fields.css");
+
+// blink_resources.grd builds IDR_UASTYLE_HTML_CSS with flattenhtml="true":
+// grit inlines each url(images/...) of html.css as a data: URL, so the UA
+// sheet carries its images (core/html/resources/images) without a fetch.
+const HTML_IMAGES: [(&str, &str); 6] = [
+    ("calendar_icon.svg", include_str!("../resources/user_agent/images/calendar_icon.svg")),
+    (
+        "calendar_icon_white.svg",
+        include_str!("../resources/user_agent/images/calendar_icon_white.svg"),
+    ),
+    ("password_reveal_off.svg", include_str!("../resources/user_agent/images/password_reveal_off.svg")),
+    ("password_reveal_on.svg", include_str!("../resources/user_agent/images/password_reveal_on.svg")),
+    ("time_icon.svg", include_str!("../resources/user_agent/images/time_icon.svg")),
+    ("time_icon_white.svg", include_str!("../resources/user_agent/images/time_icon_white.svg")),
+];
+fn Base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let value = chunk.iter().enumerate().fold(0u32, |v, (i, b)| v | (u32::from(*b) << (16 - 8 * i)));
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(TABLE[((value >> (18 - 6 * i)) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+fn FlattenImages(css: &str) -> String {
+    let mut out = css.to_owned();
+    for (name, svg) in HTML_IMAGES {
+        out = out.replace(
+            &format!("url(images/{name})"),
+            &format!("url(\"data:image/svg+xml;base64,{}\")", Base64(svg.as_bytes())),
+        );
+    }
+    out
+}
+
+// CSSDefaultStyleSheets::CSSDefaultStyleSheets (css_default_style_sheets.cc:
+// 117-122): the strict-mode default rules are html.css followed by
+// LayoutTheme::ExtraDefaultStyleSheet(), parsed as one UA sheet.
+fn DefaultRules() -> String {
+    let mut rules = FlattenImages(HTML_USER_AGENT_CSS);
+    if foundation::RuntimeEnabledFeatures::InputMultipleFieldsUIEnabled() {
+        rules.push_str(INPUT_MULTIPLE_FIELDS_CSS);
+    }
+    rules
+}
 
 // Source: modules/media_controls/media_controls_resource_loader.cc:17-22,83-101.
 const MEDIA_CONTROLS_CSS: &str = include_str!("../resources/user_agent/media_controls.css");
@@ -57,7 +112,7 @@ thread_local! {
     // thread. Keep one parsed UA owner per thread and cheaply clone its Rc
     // backing into each StyleEngine instead of requiring CSSOM to be Sync.
     static SHEETS: Rc<Vec<Rc<CSSStyleSheet>>> = Rc::new(vec![
-        ParseUserAgentCSS(HTML_USER_AGENT_CSS),
+        ParseUserAgentCSS(&DefaultRules()),
         ParseUserAgentCSSWithRole(
             HTML_QUIRKS_USER_AGENT_CSS,
             CSSUserAgentStyleSheetRole::kHTMLQuirks,

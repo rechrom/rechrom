@@ -232,6 +232,7 @@ impl PageState {
                 // settings, not Document state; navigation keeps the live
                 // values.
                 interaction_text_settings: RefCell::new(None),
+                temporal_input_locale: RefCell::new(None),
                 scroll_animator_enabled: Cell::new(true),
                 // WebViewImpl::ApplyWebPreferences: the host's pointer and
                 // hover types and touch points.

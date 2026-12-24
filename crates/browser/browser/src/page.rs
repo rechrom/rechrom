@@ -1000,6 +1000,10 @@ pub(super) struct PageSettings {
     pub(super) forced_colors: Cell<ForcedColors>,
     pub(super) interaction_text_settings:
         RefCell<Option<interaction::embedder::hit_test::InteractionTextSettings>>,
+    /// The platform Locale's date/time format data (Locale::DefaultLocale),
+    /// which every frame's DateTimeEdit owner lays its fields out with.
+    pub(super) temporal_input_locale:
+        RefCell<Option<Rc<interaction::embedder::forms::TemporalInputLocaleData>>>,
     /// Settings::GetScrollAnimatorEnabled (settings.json5
     /// scrollAnimatorEnabled, initial true), which
     /// PaintLayerScrollableArea::ScrollAnimatorEnabled reads

@@ -65,6 +65,7 @@ pub use persistent_document::{
     DOMAutofillState, DOMInputType, DOMNamespace, DOMNodeType, PersistentDocument,
     PersistentDocument as Document, DOM,
 };
+pub use persistent_document::{DateTimeEditFieldValues, DateTimeEditLocale, SetDefaultDateTimeEditLocale};
 
 pub use ::image_resource::ImageResourceMetadata;
 

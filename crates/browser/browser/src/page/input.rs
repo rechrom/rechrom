@@ -200,9 +200,26 @@ impl Page {
         &mut self,
         locale: interaction::embedder::forms::TemporalInputLocaleData,
     ) {
+        // Locale::DefaultLocale on this document thread: the DateTimeEdit UA
+        // shadow tree lays its fields out from the same format values.
+        dom::SetDefaultDateTimeEditLocale(Rc::new(dom::DateTimeEditLocale {
+            date_format: locale.date_format.clone(),
+            month_format: locale.month_format.clone(),
+            time_format: locale.time_format.clone(),
+            short_time_format: locale.short_time_format.clone(),
+            date_time_format: locale.date_time_format.clone(),
+            short_date_time_format: locale.short_date_time_format.clone(),
+            month_labels: locale.month_labels.clone(),
+            short_month_labels: locale.short_month_labels.clone(),
+            standalone_month_labels: locale.standalone_month_labels.clone(),
+            short_standalone_month_labels: locale.short_standalone_month_labels.clone(),
+            ampm_labels: locale.ampm_labels.clone(),
+        }));
+        let locale = Rc::new(locale);
+        *self.state.settings.temporal_input_locale.borrow_mut() = Some(locale.clone());
         self.Interaction()
             .FormControlState()
-            .SetTemporalInputLocale(Rc::new(locale));
+            .SetTemporalInputLocale(locale);
     }
     /// Native widget ViewRect origin and original device scale, supplied by
     /// the host on moves, display-scale changes and visual-properties updates.

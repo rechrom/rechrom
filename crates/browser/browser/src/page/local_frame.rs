@@ -1178,6 +1178,11 @@ impl LocalFrame {
         engine
             .FormControlState()
             .SetValidationPatternEngine(webapi::form_validation::CreateValidationPatternEngine());
+        // Locale::DefaultLocale is process-wide: each Document's DateTimeEdit
+        // owner uses the platform locale the embedder installed on the Page.
+        if let Some(locale) = page.settings.temporal_input_locale.borrow().clone() {
+            engine.FormControlState().SetTemporalInputLocale(locale);
+        }
         // LocalFrame::SetView: the frame's LocalFrameView serves the
         // Document's lifecycle requests (Document::UpdateStyleAndLayout*).
         let lifecycle = runtime.document.borrow().GetDocument().Lifecycle().clone();

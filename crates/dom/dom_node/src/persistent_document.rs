@@ -19,6 +19,8 @@ mod svg_use_instances;
 pub use svg_use_instances::SVGUseInstanceStatus;
 
 mod date_time_custom_style;
+mod date_time_edit;
+pub use date_time_edit::{DateTimeEditFieldValues, DateTimeEditLocale, SetDefaultDateTimeEditLocale};
 pub use date_time_custom_style::{
     DateTimeCustomStyleError, DateTimeCustomStyleTextMetrics, DateTimeEditCustomStyle,
     DateTimeStyleChild,
@@ -1727,6 +1729,10 @@ pub struct PersistentDocument {
     // sanitized control value as its inline background color.
     color_swatch_wrappers: HashMap<usize, usize>,
     color_swatches: HashMap<usize, usize>,
+    // cpp: MultipleFieldsTemporalInputTypeView::CreateShadowSubtree. The
+    // date/time UA nodes per temporal input, and each field element's pseudo id.
+    date_time_edits: HashMap<usize, date_time_edit::DateTimeEditNodes>,
+    date_time_fields: HashMap<usize, date_time_edit::FieldKind>,
     // cpp: FileInputType::CreateShadowSubtree. File controls retain the real
     // input[type=button] and status span used by html.css and layout. The
     // platform FileList/chooser remains outside this DOM projection.
@@ -2034,6 +2040,8 @@ impl PersistentDocument {
             search_cancel_buttons: HashMap::new(),
             color_swatch_wrappers: HashMap::new(),
             color_swatches: HashMap::new(),
+            date_time_edits: HashMap::new(),
+            date_time_fields: HashMap::new(),
             file_upload_buttons: HashMap::new(),
             file_status_elements: HashMap::new(),
             suggested_value_state: HashMap::new(),
@@ -3808,6 +3816,7 @@ impl PersistentDocument {
         self.EnsureButtonUAShadowTree(element);
         self.EnsureTextControlUAShadowTree(element);
         self.EnsureColorUAShadowTree(element);
+        self.EnsureTemporalUAShadowTree(element);
         self.EnsureFileUAShadowTree(element);
         self.EnsureMeterUAShadowTree(element);
         self.EnsureProgressUAShadowTree(element);
@@ -4136,6 +4145,7 @@ impl PersistentDocument {
         self.EnsureButtonUAShadowTree(clone);
         self.EnsureTextControlUAShadowTree(clone);
         self.EnsureColorUAShadowTree(clone);
+        self.EnsureTemporalUAShadowTree(clone);
         self.EnsureFileUAShadowTree(clone);
         self.EnsureMeterUAShadowTree(clone);
         self.EnsureProgressUAShadowTree(clone);
@@ -4164,6 +4174,7 @@ impl PersistentDocument {
             self.SyncTextControlPlaceholderElement(clone);
             self.SyncSearchCancelButtonVisibility(clone);
             self.SyncColorSwatchAppearance(clone);
+            self.SyncDateTimeEditView(clone);
         }
         if self.arena[clone].IsHTMLElement("img")
             || self.InputType(clone) == Some(DOMInputType::kImage)
@@ -4187,6 +4198,7 @@ impl PersistentDocument {
     pub fn CreateInputTypeShadowSubtreeWithoutUpdatingView(&mut self, element: usize) {
         self.EnsureTextControlUAShadowTreeInternal(element, false);
         self.EnsureColorUAShadowTree(element);
+        self.EnsureTemporalUAShadowTree(element);
         self.EnsureFileUAShadowTree(element);
     }
     fn EnsureTextControlUAShadowTreeInternal(&mut self, element: usize, update_view: bool) {
@@ -4317,6 +4329,7 @@ impl PersistentDocument {
         }
 
         self.RemoveTextControlUAShadowTree(element);
+        self.RemoveTemporalUAShadowTree(element);
         if let Some(root) = self.ShadowRoot(element) {
             if self.ShadowRootMode(root) == Some(DOMShadowRootMode::kUserAgent) {
                 for child in self.arena[root].children.clone() {
@@ -8205,6 +8218,7 @@ impl PersistentDocument {
             self.EnsureButtonUAShadowTree(element);
             self.EnsureTextControlUAShadowTree(element);
             self.EnsureColorUAShadowTree(element);
+            self.EnsureTemporalUAShadowTree(element);
             self.EnsureFileUAShadowTree(element);
         }
         if meter_state_changed {
@@ -8704,6 +8718,7 @@ impl PersistentDocument {
             self.EnsureButtonUAShadowTree(element);
             self.EnsureTextControlUAShadowTree(element);
             self.EnsureColorUAShadowTree(element);
+            self.EnsureTemporalUAShadowTree(element);
             self.EnsureFileUAShadowTree(element);
         }
         if namespace_uri.is_empty()
@@ -10790,6 +10805,7 @@ impl PersistentDocument {
             self.SyncTextControlPlaceholderElement(node);
             self.SyncSearchCancelButtonVisibility(node);
             self.SyncColorSwatchAppearance(node);
+            self.SyncDateTimeEditView(node);
             if had_suggested_value {
                 if let Some(editor) = self.TextControlInnerEditorElement(node) {
                     self.InvalidateNodeStyle(editor);

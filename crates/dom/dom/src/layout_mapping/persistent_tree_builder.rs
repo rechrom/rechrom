@@ -240,6 +240,13 @@ pub(super) fn AttachmentChildren(
     if document.Node(index).IsHTMLElement("details") {
         return document.FlatTreeChildren(index);
     }
+    // cpp: multiple_fields_temporal_input_type_view.cc:283-307. A date/time
+    // input has no layout special case either: its UA shadow root's
+    // -internal-datetime-container (the DateTimeEditElement fields and the
+    // picker indicator) attaches through the flat tree.
+    if document.DateTimePickerIndicator(index).is_some() {
+        return document.FlatTreeChildren(index);
+    }
     if !document.Node(index).IsElement("use", DOMNamespace::kSVG)
         && !(document.InputType(index) == Some(DOMInputType::kImage)
             && document.ImageInputHasFallbackContent(index))
