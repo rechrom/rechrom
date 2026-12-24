@@ -1880,7 +1880,20 @@ pub struct PersistentDocument {
     corresponding_svg_elements: HashMap<u64, u64>,
     svg_use_instances: HashMap<usize, svg_use_instances::SVGUseInstancePlan>,
     svg_use_instance_status: HashMap<usize, SVGUseInstanceStatus>,
+    // The `svg_use_input_revision` UpdateSVGUseInstances last built from.
     svg_use_inputs_revision: Option<u64>,
+    // Revision of the inputs an SVG <use> instance tree can read: tree
+    // structure, character data, element ids, the document base URL and the
+    // attributes of SVG elements. Blink schedules a use element's rebuild only
+    // from those inputs (SVGElement::AttributeChanged -> InvalidateInstances,
+    // svg_element.cc; SVGElement::ChildrenChanged; the use element's
+    // IdTargetObserver; Document::ScheduleUseShadowTreeUpdate). An attribute
+    // change on an HTML element (a class toggle on <body>) is not one.
+    svg_use_input_revision: u64,
+    // Set once an SVG <use> element is created in this document. Without one
+    // there are no use elements to update (Blink's empty
+    // `use_elements_needing_update_`, Document::UpdateUseShadowTreesIfNeeded).
+    has_svg_use_elements: bool,
 }
 
 impl PersistentDocument {
@@ -2090,6 +2103,8 @@ impl PersistentDocument {
             svg_use_instances: HashMap::new(),
             svg_use_instance_status: HashMap::new(),
             svg_use_inputs_revision: None,
+            svg_use_input_revision: 0,
+            has_svg_use_elements: false,
         };
         document.root = document.Allocate(
             DOMNodeType::kDocument,
@@ -2482,6 +2497,26 @@ impl PersistentDocument {
     }
     fn BumpCollectionMembershipRevision(&mut self) {
         self.collection_membership_revision = self.collection_membership_revision.saturating_add(1);
+        // Structural, character-data and unknown edits may change any use
+        // element's instance inputs.
+        self.svg_use_input_revision = self.svg_use_input_revision.wrapping_add(1);
+    }
+    // An attribute change bumps the collection revision, and the SVG <use>
+    // input revision only for the attributes an instance tree reads:
+    // svg_element.cc SVGElement::AttributeChanged invalidates the instances of
+    // an SVG element for every attribute (id included); an id change on any
+    // element moves TreeScope's id map, which the use element's
+    // IdTargetObserver watches (svg_use_element.cc UpdateTargetReference); a
+    // <base> change moves the base URL a use href resolves against.
+    fn BumpCollectionMembershipRevisionForAttribute(&mut self, element: usize, local_name: &str) {
+        self.collection_membership_revision = self.collection_membership_revision.saturating_add(1);
+        let node = &self.arena[element];
+        if node.Namespace() == DOMNamespace::kSVG
+            || local_name == "id"
+            || node.IsElement("base", DOMNamespace::kHTML)
+        {
+            self.svg_use_input_revision = self.svg_use_input_revision.wrapping_add(1);
+        }
     }
     pub(crate) fn InvalidateElementInternalsCollections(&mut self) {
         self.BumpCollectionMembershipRevision();
@@ -3319,6 +3354,9 @@ impl PersistentDocument {
         attributes: Vec<DOMAttribute>,
     ) -> usize {
         self.BumpCollectionMembershipRevision();
+        if node_type == DOMNodeType::kElement && namespace == DOMNamespace::kSVG && name == "use" {
+            self.has_svg_use_elements = true;
+        }
         let index = self.arena.len();
         let id = self.next_id;
         self.next_id += 1;
@@ -7931,7 +7969,7 @@ impl PersistentDocument {
         {
             self.RecordFlatTreeChange(element);
         }
-        self.BumpCollectionMembershipRevision();
+        self.BumpCollectionMembershipRevisionForAttribute(element, &attribute.local_name);
         self.InvalidateSelectorAttributes(element, &attribute.local_name, existing.is_none());
         self.InvalidateSVGAttribute(element, &attribute.local_name);
         let affects_metadata = !matches!(attribute.local_name.as_str(), "style" | "class" | "id");
@@ -8407,7 +8445,7 @@ impl PersistentDocument {
             .flatten();
         let default_button_may_change =
             namespace_uri.is_empty() && matches!(local_name, "type" | "form" | "id");
-        self.BumpCollectionMembershipRevision();
+        self.BumpCollectionMembershipRevisionForAttribute(element, local_name);
         self.InvalidateSelectorAttributes(element, local_name, true);
         self.InvalidateSVGAttribute(element, local_name);
         if { static ENV_SWITCH: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *ENV_SWITCH.get_or_init(|| std::env::var_os("BROWSER_PROFILE_STYLE_INVALIDATION").is_some()) } {

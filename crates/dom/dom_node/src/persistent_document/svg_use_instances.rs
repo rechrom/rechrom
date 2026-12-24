@@ -98,7 +98,7 @@ fn DecodeFragmentIdentifier(fragment: &str) -> String {
 
 impl PersistentDocument {
     pub fn SVGUseInstanceStatus(&self, host: usize) -> Option<SVGUseInstanceStatus> {
-        (self.svg_use_inputs_revision == Some(self.collection_membership_revision))
+        (self.svg_use_inputs_revision == Some(self.svg_use_input_revision))
             .then(|| self.svg_use_instance_status.get(&host).copied())
             .flatten()
     }
@@ -118,12 +118,13 @@ impl PersistentDocument {
     /// Document::NeedsFullLayoutTreeUpdate's `use_elements_needing_update_`
     /// term (document.cc NeedsFullLayoutTreeUpdate): a connected use
     /// element's instance inputs may have changed since the last
-    /// UpdateUseShadowTreesIfNeeded. The membership revision is the
+    /// UpdateUseShadowTreesIfNeeded. The SVG use input revision (structure,
+    /// character data, ids, the base URL and SVG attributes) is the
     /// conservative stand-in for Blink's per-use IdTargetObserver and
     /// target-mutation scheduling.
     pub fn NeedsSVGUseInstanceUpdate(&self) -> bool {
         !self.svg_use_instances.is_empty()
-            && self.svg_use_inputs_revision != Some(self.collection_membership_revision)
+            && self.svg_use_inputs_revision != Some(self.svg_use_input_revision)
     }
 
     pub fn SVGUseInstanceRoot(&self, host: usize) -> Option<usize> {
@@ -148,7 +149,14 @@ impl PersistentDocument {
     /// The revision gate is conservative; selective ID observers are a future
     /// optimization, not a second resource or style owner.
     pub fn UpdateSVGUseInstances(&mut self) -> bool {
-        if self.svg_use_inputs_revision == Some(self.collection_membership_revision) {
+        if self.svg_use_inputs_revision == Some(self.svg_use_input_revision) {
+            return false;
+        }
+        // Document::UpdateUseShadowTreesIfNeeded (document.cc) walks only
+        // `use_elements_needing_update_`: a document that never created an SVG
+        // <use> element has none, and no instance tree to drop.
+        if !self.has_svg_use_elements && self.svg_use_instances.is_empty() {
+            self.svg_use_inputs_revision = Some(self.svg_use_input_revision);
             return false;
         }
         // SVGUseElement's document lifecycle visits connected source hosts.
@@ -214,7 +222,7 @@ impl PersistentDocument {
             self.InvalidateNodeStyle(host);
             changed = true;
         }
-        self.svg_use_inputs_revision = Some(self.collection_membership_revision);
+        self.svg_use_inputs_revision = Some(self.svg_use_input_revision);
         changed
     }
 
