@@ -79,34 +79,39 @@ pub(crate) unsafe fn js_mark_module_def(rt: *mut JSRuntime, m: *mut JSModuleDef,
     JS_MarkValue(rt, (*m).resolving_funcs[1], mark_func);
     JS_MarkValue(rt, (*m).private_value, mark_func);
 }
+/// The shape and property half of mark_children's JS_OBJECT case (quickjs.c
+/// mark_children), shared with the ephemeron scan of a live weak map.
+pub(crate) unsafe fn mark_object_properties(rt: *mut JSRuntime, p: *mut JSObject, mark_func: JS_MarkFunc) {
+    let sh = (*p).shape;
+    mark_func(rt, &mut (*sh).header);
+    let mut prs = get_shape_prop(sh);
+    let mut i = 0;
+    while i < (*sh).prop_count {
+        let pr = (*p).prop.add(i as usize);
+        if (*prs).atom != JS_ATOM_NULL as u32 {
+            match (*prs).flags() as i32 & JS_PROP_TMASK {
+                JS_PROP_GETSET => {
+                    if !(*pr).u.getset.getter.is_null() {
+                        mark_func(rt, &mut (*(*pr).u.getset.getter).header);
+                    }
+                    if !(*pr).u.getset.setter.is_null() {
+                        mark_func(rt, &mut (*(*pr).u.getset.setter).header);
+                    }
+                }
+                JS_PROP_VARREF => mark_func(rt, &mut (*(*pr).u.var_ref).header),
+                JS_PROP_AUTOINIT => js_autoinit_mark(rt, pr, mark_func),
+                _ => JS_MarkValue(rt, (*pr).u.value, mark_func),
+            }
+        }
+        prs = prs.add(1);
+        i += 1;
+    }
+}
 pub(crate) unsafe fn mark_children(rt: *mut JSRuntime, gp: *mut JSGCObjectHeader, mark_func: JS_MarkFunc) {
     match ((*js_rc(gp.cast())).gc_obj_type_and_mark & 0x7f) as u32 {
         JS_GC_OBJ_TYPE_JS_OBJECT => {
             let p = gp.cast::<JSObject>();
-            let sh = (*p).shape;
-            mark_func(rt, &mut (*sh).header);
-            let mut prs = get_shape_prop(sh);
-            let mut i = 0;
-            while i < (*sh).prop_count {
-                let pr = (*p).prop.add(i as usize);
-                if (*prs).atom != JS_ATOM_NULL as u32 {
-                    match (*prs).flags() as i32 & JS_PROP_TMASK {
-                        JS_PROP_GETSET => {
-                            if !(*pr).u.getset.getter.is_null() {
-                                mark_func(rt, &mut (*(*pr).u.getset.getter).header);
-                            }
-                            if !(*pr).u.getset.setter.is_null() {
-                                mark_func(rt, &mut (*(*pr).u.getset.setter).header);
-                            }
-                        }
-                        JS_PROP_VARREF => mark_func(rt, &mut (*(*pr).u.var_ref).header),
-                        JS_PROP_AUTOINIT => js_autoinit_mark(rt, pr, mark_func),
-                        _ => JS_MarkValue(rt, (*pr).u.value, mark_func),
-                    }
-                }
-                prs = prs.add(1);
-                i += 1;
-            }
+            mark_object_properties(rt, p, mark_func);
             if (*p).class_id as u32 != JS_CLASS_OBJECT {
                 if let Some(gc_mark) = (*(*rt).class_array.add((*p).class_id as usize)).gc_mark {
                     gc_mark(rt, JS_MKPTR(JS_TAG_OBJECT, p.cast()), Some(mark_func));
@@ -243,17 +248,93 @@ pub(crate) unsafe fn gc_scan_incref_child2(_rt: *mut JSRuntime, p: *mut JSGCObje
 pub(crate) unsafe fn gc_scan(rt: *mut JSRuntime) {
     gc_scan_counted::<false>(rt);
 }
+/// The map state of a WeakMap or WeakSet object, or null.
+unsafe fn gc_weak_map_state(p: *mut JSGCObjectHeader) -> *mut JSMapState {
+    if ((*js_rc(p.cast())).gc_obj_type_and_mark & 0x7f) as u32 != JS_GC_OBJ_TYPE_JS_OBJECT {
+        return ptr::null_mut();
+    }
+    let object = p.cast::<JSObject>();
+    match (*object).class_id as u32 {
+        JS_CLASS_WEAKMAP | JS_CLASS_WEAKSET => (*object).u.map_state,
+        _ => ptr::null_mut(),
+    }
+}
+/// Ephemeron scan of a live weak map: a record's value is kept only once its
+/// key is live; the other records wait in `pending` for their key.
+unsafe fn gc_scan_weak_map(
+    rt: *mut JSRuntime,
+    s: *mut JSMapState,
+    pending: &mut Vec<(*mut JSMapState, *mut JSMapRecord)>,
+) {
+    for el in ListIter::new(&mut (*s).records, false, false) {
+        let mr = el
+            .cast::<u8>()
+            .sub(offset_of!(JSMapRecord, link))
+            .cast::<JSMapRecord>();
+        if (*mr).empty != 0 {
+            continue;
+        }
+        if js_weakref_is_live((*mr).key) != 0 {
+            JS_MarkValue(rt, (*mr).value, gc_scan_incref_child);
+        } else {
+            pending.push((s, mr));
+        }
+    }
+}
+// quickjs.c gc_scan, with ephemeron semantics for WeakMap/WeakSet (a Rechrom
+// extension: quickjs.c's js_map_mark keeps every weak-map value, so a value
+// that reaches its own key keeps both alive as long as the map lives, which
+// WeakMap semantics and the host graph's private ephemerons forbid).
+// gc_decref subtracts a weak map's value references as usual. Here a live
+// weak map restores a value reference only when the record's key is live
+// (refcount > 0 at this point); a record whose key is still a cycle candidate
+// waits until the key is reached through some other path, rescanning the
+// objects that become reachable, until a fixpoint. A record whose key stays
+// unreachable is removed before the candidates are restored and freed; its
+// value reference was already subtracted and is dropped with the record.
 pub(crate) unsafe fn gc_scan_counted<const COUNT: bool>(rt: *mut JSRuntime) -> [usize; 7] {
     let mut counts = [0; 7];
-    for el in ListIter::new(&mut (*rt).gc_obj_list, false, false) {
-        let p = el
-            .cast::<u8>()
-            .sub(offset_of!(JSGCObjectHeader, link))
-            .cast::<JSGCObjectHeader>();
-        assert!((*js_rc(p.cast())).ref_count > 0);
-        (*js_rc(p.cast())).gc_obj_type_and_mark &= 0x7f;
-        mark_children(rt, p, gc_scan_incref_child);
-        if COUNT { counts[(*js_rc(p.cast())).gc_obj_type() as usize] += 1; }
+    let mut pending: Vec<(*mut JSMapState, *mut JSMapRecord)> = Vec::new();
+    let head = ptr::addr_of_mut!((*rt).gc_obj_list);
+    // Objects re-added by gc_scan_incref_child go to the tail, after `el`.
+    let mut el = head;
+    loop {
+        while (*el).next != head {
+            el = (*el).next;
+            let p = el
+                .cast::<u8>()
+                .sub(offset_of!(JSGCObjectHeader, link))
+                .cast::<JSGCObjectHeader>();
+            assert!((*js_rc(p.cast())).ref_count > 0);
+            (*js_rc(p.cast())).gc_obj_type_and_mark &= 0x7f;
+            let weak_map = gc_weak_map_state(p);
+            if weak_map.is_null() {
+                mark_children(rt, p, gc_scan_incref_child);
+            } else {
+                mark_object_properties(rt, p.cast(), gc_scan_incref_child);
+                gc_scan_weak_map(rt, weak_map, &mut pending);
+            }
+            if COUNT { counts[(*js_rc(p.cast())).gc_obj_type() as usize] += 1; }
+        }
+        // A deferred record whose key became live keeps its value now.
+        let mut index = 0;
+        let mut progressed = false;
+        while index < pending.len() {
+            let (_, mr) = pending[index];
+            if js_weakref_is_live((*mr).key) != 0 {
+                JS_MarkValue(rt, (*mr).value, gc_scan_incref_child);
+                pending.swap_remove(index);
+                progressed = true;
+            } else {
+                index += 1;
+            }
+        }
+        if !progressed {
+            break;
+        }
+    }
+    for (s, mr) in pending {
+        map_delete_unreachable_weak_record(rt, s, mr);
     }
     for el in ListIter::new(&mut (*rt).tmp_obj_list, false, false) {
         let p = el

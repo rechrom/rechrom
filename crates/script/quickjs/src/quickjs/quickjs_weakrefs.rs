@@ -210,6 +210,55 @@ pub(crate) unsafe fn map_delete_weakrefs(rt: *mut JSRuntime, wh: *mut JSWeakRefH
         }
     }
 }
+/// Remove a live weak map's record whose key the cycle collector found
+/// unreachable (the ephemeron scan in gc_scan_counted; not in quickjs.c).
+/// Runs before the candidates are restored and freed: the key is a candidate
+/// (its mark bit is set), so dropping the weak reference never frees it here.
+/// gc_decref already subtracted the record's reference to a GC value and the
+/// scan never restored it, so that reference leaves with the record without
+/// a second decrement; a value without a GC header is released normally.
+pub(crate) unsafe fn map_delete_unreachable_weak_record(
+    rt: *mut JSRuntime,
+    s: *mut JSMapState,
+    mr: *mut JSMapRecord,
+) {
+    if (*mr).empty != 0 {
+        return;
+    }
+    let h = map_hash_key((*mr).key, (*s).hash_bits);
+    let mut pmr = (*s).hash_table.add(h as usize);
+    loop {
+        let mr1 = *pmr;
+        if mr1.is_null() {
+            break;
+        }
+        if mr1 == mr {
+            *pmr = (*mr1).hash_next;
+            break;
+        }
+        pmr = ptr::addr_of_mut!((*mr1).hash_next);
+    }
+    js_weakref_free(rt, (*mr).key);
+    let value = (*mr).value;
+    let gc_value = JS_VALUE_HAS_REF_COUNT(value) != 0
+        && matches!(
+            JS_VALUE_GET_TAG(value),
+            JS_TAG_OBJECT | JS_TAG_FUNCTION_BYTECODE | JS_TAG_MODULE
+        );
+    if !gc_value {
+        JS_FreeValueRT(rt, value);
+    }
+    (*mr).ref_count -= 1;
+    if (*mr).ref_count == 0 {
+        list_del(&mut (*mr).link);
+        js_free_rt(rt, mr.cast());
+    } else {
+        (*mr).empty = 1;
+        (*mr).key = JS_UNDEFINED;
+        (*mr).value = JS_UNDEFINED;
+    }
+    (*s).record_count -= 1;
+}
 pub(crate) unsafe fn js_map_finalizer(rt: *mut JSRuntime, val: JSValue) {
     let s = (*JS_VALUE_GET_PTR(val).cast::<JSObject>()).u.map_state;
     if !s.is_null() {

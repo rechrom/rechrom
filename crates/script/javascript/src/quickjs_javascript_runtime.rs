@@ -4964,10 +4964,14 @@ mod tests {
         assert!(runtime.TakePendingExceptions(&realm).is_empty());
         assert!(runtime.Evaluate(&realm,"if(order.at(-1)!=='awaited')throw Error('top-level await');import('ignored').catch(e=>order.push(e.message));", "dynamic").Succeeded());
         runtime.PerformMicrotaskCheckpoint();
+        // A classic script's import() reaches the realm's module map, which
+        // keeps the last module evaluation's resolver (Blink
+        // Modulator::From(script_state)); this resolver starts no dynamic
+        // fetches, so the request is unresolved rather than unsupported.
         assert!(runtime
             .Evaluate(
                 &realm,
-                "if(order.at(-1)!=='Not supported')throw Error(order.at(-1))",
+                "if(order.at(-1)!=='Unresolved dynamic module import: ignored')throw Error(order.at(-1))",
                 "dynamic-result"
             )
             .Succeeded());
@@ -5180,11 +5184,22 @@ mod tests {
             *loader.requests.borrow(),
             ["a", "b", "leaf", "retry", "retry"]
         );
+        // The realm's module map (Blink Modulator::From(script_state)) keeps
+        // the resolver the last module evaluation installed, so a later
+        // import() from any script of the realm reaches it (see
+        // JavaScriptRuntime::EnsureModuleResolver). It holds that one
+        // resolver only: the next evaluation's loader replaces and releases it.
         let weak = Rc::downgrade(&loader);
         drop(loader);
         assert!(
+            weak.upgrade().is_some(),
+            "the realm's module map serves import() after the evaluation"
+        );
+        let result = runtime.EvaluateModule(&realm, "", "https://test/release.js", None);
+        assert!(result.Succeeded(), "{:?}", result.exception);
+        assert!(
             weak.upgrade().is_none(),
-            "host loader retained outside evaluation scope"
+            "a replaced host loader is retained by nothing else"
         );
         runtime.PerformMicrotaskCheckpoint();
         assert!(runtime.TakePendingExceptions(&realm).is_empty());
