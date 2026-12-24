@@ -10,7 +10,9 @@ Use an Apple Silicon Mac with full Xcode selected, an available iOS 16 or newer 
 ./apps/rechrom_ios/run.sh
 ```
 
-This installs the missing Rust target through rustup, boots an iPhone simulator, builds the Iteration scheme, installs the app and opens it. The script prefers a booted iPhone. Choose an exact simulator with
+The script installs the Rust target if needed and builds the Rechrom target in the Iteration configuration with the selected Xcode’s `iphonesimulator` SDK. It uses `simctl` to boot the selected device, install the app and launch it. The SDK and runtime can have different versions. For example, Xcode can compile with SDK 26.5 and install the app on an iOS 18.6 simulator.
+
+The script reads the minimum OS from the project and prefers a booted iPhone, then an iPhone on the newest available runtime, then an iPad. If only a compatible runtime exists, it creates a single iPhone using a device type supported by that runtime. It never downloads a runtime or erases a device. To select an existing device explicitly, run
 
 ```sh
 xcrun simctl list devices available
@@ -41,7 +43,7 @@ This uses Xcode automatic signing, then installs and launches with `devicectl` (
 
 For Xcode Run, install the target(s) from the repository root with `rustup target add aarch64-apple-ios-sim aarch64-apple-ios`, open the project and select the **Rechrom** scheme. Set the development team and `RECHROM_BUNDLE_ID` for device builds. The build phase runs Cargo with the locked dependencies and the iteration profile. It selects the target from Xcode's SDK, even when both destinations use arm64.
 
-To run the UI test, use an iPhone simulator with the software keyboard enabled. Disable **I/O → Keyboard → Connect Hardware Keyboard** if XCTest cannot type.
+XCTest requires an eligible Xcode run destination. For the UI test, use an iPhone simulator with the software keyboard enabled. Disable **I/O → Keyboard → Connect Hardware Keyboard** if XCTest cannot type.
 
 ```sh
 ./apps/rechrom_ios/run.sh test

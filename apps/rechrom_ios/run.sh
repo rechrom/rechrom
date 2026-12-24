@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the same Iteration scheme used by Xcode, then install and open the app.
+# Build the Iteration configuration, then install and open the app.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 mode="${1:-simulator}"
@@ -19,48 +19,43 @@ if ! rustup target list --installed | grep -Fxq "$target"; then
 fi
 derived="$PWD/target/ios-xcode"
 bundle="${RECHROM_BUNDLE_ID:-org.rechrom.browser}"
-build=(xcodebuild -project apps/rechrom_ios/Rechrom.xcodeproj -scheme Rechrom
-       -configuration Iteration -derivedDataPath "$derived" "RECHROM_BUNDLE_ID=$bundle")
+project=apps/rechrom_ios/Rechrom.xcodeproj
+build=(xcodebuild -project "$project" -configuration Iteration "RECHROM_BUNDLE_ID=$bundle")
+scheme=(-scheme Rechrom -derivedDataPath "$derived")
 if [[ "$mode" == device ]]; then
   device="${2:?Supply the paired iPhone or iPad UDID from xcrun xctrace list devices}"
   : "${DEVELOPMENT_TEAM:?Set DEVELOPMENT_TEAM to your Apple development team ID}"
-  "${build[@]}" -destination "platform=iOS,id=$device" -allowProvisioningUpdates \
+  "${build[@]}" "${scheme[@]}" -destination "platform=iOS,id=$device" -allowProvisioningUpdates \
       "DEVELOPMENT_TEAM=$DEVELOPMENT_TEAM" build
   xcrun devicectl device install app --device "$device" "$derived/Build/Products/Iteration-iphoneos/Rechrom.app"
   xcrun devicectl device process launch --device "$device" --terminate-existing "$bundle"
   exit
 fi
 
-# Prefer an already booted iPhone, then the newest available iOS runtime.
-# Avoid changing or erasing other simulator sessions.
-read -r device state < <(xcrun simctl list devices available --json | python3 -c '
-import json, re, sys
-requested = sys.argv[1].lower()
-candidates = []
-for runtime, devices in json.load(sys.stdin)["devices"].items():
-    match = re.search(r"\.iOS-(\d+(?:-\d+)*)$", runtime)
-    if not match:
-        continue
-    version = tuple(map(int, match[1].split("-")))
-    if version < (16,):
-        continue
-    for device in devices:
-        udid, state = device["udid"], device["state"]
-        if requested and requested != udid.lower():
-            continue
-        candidates.append((device["name"].startswith("iPhone"), state=="Booted", version, udid, state))
-if not candidates:
-    sys.exit("No matching iOS 16+ simulator. Install a runtime and create a simulator in Xcode.")
-print(*max(candidates)[-2:])
-' "${2:-}") || exit 1
-if [[ "$state" == Shutdown ]]; then xcrun simctl boot "$device"; fi
-open -a Simulator --args -CurrentDeviceUDID "$device"
+# The SDK is used for compilation only. CoreSimulator may have a different
+# set of runnable OS versions than the destinations advertised by the scheme.
+if ! sdk=$(xcrun --sdk iphonesimulator --show-sdk-version); then
+  echo "The selected Xcode lacks the iOS Simulator SDK. Check xcode-select -p and Xcode Settings > Components." >&2
+  exit 1
+fi
+echo "Building with iOS Simulator SDK $sdk"
+minimum=$(awk '/^[[:space:]]*IPHONEOS_DEPLOYMENT_TARGET = / {sub(/;/, "", $3); print $3; exit}' "$project/project.pbxproj")
+device=$(xcrun simctl list --json | python3 apps/rechrom_ios/ios/simulator.py "$minimum" "${2:-}")
+
+if [[ "$mode" == simulator ]]; then
+  # Building the target with an explicit SDK avoids scheme destination
+  # resolution entirely. Only simctl needs the UDID to run this product.
+  "${build[@]}" -target Rechrom -sdk iphonesimulator \
+    "SYMROOT=$derived/Build/Products" "OBJROOT=$derived/Build/Intermediates.noindex" build
+fi
+
 xcrun simctl bootstatus "$device" -b
-build+=(-destination "platform=iOS Simulator,id=$device")
+open -a Simulator --args -CurrentDeviceUDID "$device"
 if [[ "$mode" == test ]]; then
-  "${build[@]}" -parallel-testing-enabled NO test
+  # XCTest itself needs a concrete run destination.
+  "${build[@]}" "${scheme[@]}" -sdk iphonesimulator -destination "platform=iOS Simulator,id=$device" \
+    -parallel-testing-enabled NO test
 else
-  "${build[@]}" build
   xcrun simctl install "$device" "$derived/Build/Products/Iteration-iphonesimulator/Rechrom.app"
   xcrun simctl launch --terminate-running-process "$device" "$bundle"
 fi
