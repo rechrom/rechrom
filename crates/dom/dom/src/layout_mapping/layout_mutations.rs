@@ -590,6 +590,17 @@ fn EmitSetStyleWithTextChildren(
     }) {
         return false;
     }
+    // Text::RecalcTextStyle (text.cc:429-452) for each text child: a Text
+    // with a LayoutText takes the new style (the element's SetStyle above
+    // already restyled the LayoutTexts attached under its object); a Text
+    // without one stays unattached unless it needs reattachment, and for an
+    // unchanged Text that is only NeedsWhitespaceLayoutObject, i.e. the new
+    // style preserves breaks (text.cc:423-425,446-450). Collapsible
+    // whitespace the attach suppressed (a flex, grid or table container, or
+    // a block whose children are all blocks: Text::TextLayoutObjectIsNeeded,
+    // text.cc:319-360) therefore never sends its element to the
+    // layout-tree rebuild.
+    let preserves_breaks = style.ShouldPreserveBreaks();
     for &child in super::persistent_tree_builder::AttachmentChildren(document, index).iter() {
         let node = document.Node(child);
         if node.Type() == DOMNodeType::kText
@@ -600,6 +611,13 @@ fn EmitSetStyleWithTextChildren(
                 resources: &style_resources,
                 retain_layout_result,
             })
+            // The paint-only lifecycle keeps its strict form: a rejected
+            // paint-only text update can also mean the change needs layout.
+            && (retain_layout_result
+                || preserves_breaks
+                || !super::layout_object_tree_builder::contains_only_collapsible_whitespace(
+                    node.Data(),
+                ))
         {
             return false;
         }
