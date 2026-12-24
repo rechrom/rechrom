@@ -11,7 +11,7 @@ unsafe extern "C" {
     fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void;
     #[cfg(target_vendor = "apple")]
     fn malloc_size(ptr: *const c_void) -> usize;
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     fn malloc_usable_size(ptr: *mut c_void) -> usize;
     #[cfg(windows)]
     fn _msize(ptr: *mut c_void) -> usize;
@@ -20,7 +20,7 @@ unsafe extern "C" {
 // Selected native allocator ABI adaptation. It retains the exact Apple/Unix
 // usable-size branches of sk_malloc_size, without claiming those dependency lines.
 // Unsupported platform branches are not silently replaced with requested capacity.
-#[cfg(not(any(target_vendor = "apple", target_os = "linux", windows)))]
+#[cfg(not(any(target_vendor = "apple", target_os = "linux", target_os = "android", windows)))]
 compile_error!(
     "SkContainers native allocator usable-size branch remains untranslated for this target"
 );
@@ -29,7 +29,7 @@ unsafe fn allocation_size(p: *mut u8, requested: usize) -> usize {
     {
         unsafe { malloc_size(p.cast()).max(requested) }
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     {
         let actual = unsafe { malloc_usable_size(p.cast()) };
         debug_assert!(actual >= requested);

@@ -26,6 +26,8 @@ use font_engine::{
 use platform_linux::system_font_provider as linux;
 #[cfg(target_vendor = "apple")]
 mod core_text;
+#[cfg(target_os = "android")]
+mod android;
 #[cfg(target_os = "windows")]
 use platform_windows::system_font_provider as windows;
 
@@ -302,7 +304,9 @@ impl SystemFontProvider for BrowserSystemFontProvider {
                 let hosts = core_text::Query($query, $base);
                 #[cfg(target_os = "windows")]
                 let hosts = $this.platform.Query($query, $base);
-                #[cfg(not(any(target_os = "linux", target_vendor = "apple", target_os = "windows")))]
+                #[cfg(target_os = "android")]
+                let hosts = android::query($query, $base);
+                #[cfg(not(any(target_os = "linux", target_vendor = "apple", target_os = "windows", target_os = "android")))]
                 let hosts: Vec<HostFace> = {
                     let _ = (&$this, $query, $base);
                     Vec::new()

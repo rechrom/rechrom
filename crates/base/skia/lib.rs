@@ -202,6 +202,7 @@ pub mod src {
     }
     pub mod ports {
         pub mod SkGlobalInitialization_default;
+        pub mod SkLog_android;
         pub mod SkLog_stdio;
         pub mod SkLog_win;
         pub mod SkMemory_malloc;

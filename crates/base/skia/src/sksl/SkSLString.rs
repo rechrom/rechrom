@@ -4,11 +4,11 @@ use super::SkSLDefines::SKSL_INT;
 // emits floating values through snprintf_l with the stream's precision.
 // No C++ SkSL implementation is linked or called.
 // Source: src/sksl/SkSLString.cpp:83-113
-// Linux supplies strtod_l/strtof_l and thread-local uselocale for snprintf.
+// Linux and Android (Bionic API 26+) supply strtod_l/strtof_l and thread-local uselocale for snprintf.
 // Windows supplies the same primitives from the MSVC CRT (_snprintf_l,
 // _strtod_l/_strtof_l with a classic "C" _locale_t); the num_get stage-2 atoms
 // and classic space mask keep libc++'s values so SkSL float text is identical.
-#[cfg(any(target_vendor = "apple", windows, target_os = "linux"))]
+#[cfg(any(target_vendor = "apple", windows, target_os = "linux", target_os = "android"))]
 mod classic {
     use core::ffi::{c_char, c_int, c_void};
     #[cfg(target_vendor = "apple")]
@@ -34,7 +34,7 @@ mod classic {
         #[link_name = "_ZNSt3__15ctypeIcE13classic_tableEv"]
         fn classic_ctype_table() -> *const u32;
     }
-    #[cfg(any(target_vendor = "apple", target_os = "linux"))]
+    #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
     unsafe extern "C" {
         fn strtod_l(input: *const c_char, end: *mut *mut c_char, locale: *mut c_void) -> f64;
         fn strtof_l(input: *const c_char, end: *mut *mut c_char, locale: *mut c_void) -> f32;
@@ -67,14 +67,14 @@ mod classic {
         fn _create_locale(category: c_int, locale: *const c_char) -> *mut c_void;
     }
     // libc++ __num_get_base::__src.
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "android"))]
     static NUM_GET_ATOMS: [u8; 33] = *b"0123456789abcdefABCDEFxX+-pPiInN\0";
     // The classic ctype<char> space class: SP, HT, LF, VT, FF, CR.
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "android"))]
     unsafe fn is_classic_space(c: u8) -> bool {
         matches!(c, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
     }
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "android"))]
     fn c_locale() -> *mut c_void {
         // The shared C locale is immutable and retained for the process lifetime.
         struct Locale(*mut c_void);
@@ -85,7 +85,7 @@ mod classic {
             .get_or_init(|| {
                 #[cfg(windows)]
                 let locale = unsafe { _create_locale(0 /* LC_ALL */, c"C".as_ptr()) };
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", target_os = "android"))]
                 let locale = unsafe {
                     libc::newlocale(libc::LC_NUMERIC_MASK, c"C".as_ptr(), core::ptr::null_mut())
                 };
@@ -229,6 +229,10 @@ mod classic {
         {
             _errno()
         }
+        #[cfg(target_os = "android")]
+        {
+            libc::__errno()
+        }
         #[cfg(target_os = "linux")]
         {
             libc::__errno_location()
@@ -258,7 +262,7 @@ mod classic {
                 value,
             )
         };
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "android"))]
         let n = unsafe {
             // Linux has no snprintf_l. Scope the locale to this thread and call.
             let previous = libc::uselocale(c_locale());

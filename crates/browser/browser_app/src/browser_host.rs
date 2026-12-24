@@ -1503,6 +1503,19 @@ impl Host {
                 false,
             ),
             Command::Reload => self.reload(),
+            Command::SystemBack => {
+                if self.popup.is_some() || self.select_popup.is_some() {
+                    self.dismiss_popup();
+                    self.scene();
+                } else if self.tabs.active.omnibox.focused {
+                    self.cancel_edit();
+                } else if let Some(action) = self.tabs.active.contents.controller.go_to_offset(-1) {
+                    return self.apply_history_navigation(self.tabs.active.id, action);
+                } else {
+                    self.close(self.tabs.active.id);
+                }
+                Ok(())
+            }
             Command::Back => self.history(-1),
             Command::Forward => self.history(1),
             Command::NewTab => self.new_tab(

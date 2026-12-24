@@ -1,0 +1,13 @@
+[package]
+name = "rechrom_android"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+browser_app = { path = "../../crates/browser/browser_app" }
+platform = { path = "../../crates/platform/platform" }
+
+[target.'cfg(target_os = "android")'.dependencies]
+platform_system = { path = "../../crates/platform/platform_system" }
+platform_android = { path = "../../crates/platform/platform_android" }

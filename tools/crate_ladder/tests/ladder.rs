@@ -478,6 +478,7 @@ const ASSEMBLY: &[&str] = &[
     "rechrom_app",
     "browser_app",
     "rechrom_ios",
+    "rechrom_android",
     "devtools",
     // Shared host contracts, provider selection and native implementations.
     "platform",
@@ -486,6 +487,7 @@ const ASSEMBLY: &[&str] = &[
     "platform_linux",
     "platform_macos",
     "platform_ios",
+    "platform_android",
     "platform_windows",
     "document",
     // Document-side ResourceClients (LinkStyle, ImageLoader, FontFace,
@@ -785,7 +787,7 @@ fn runtime_consumers_use_injected_platform_services() {
     ] {
         let source = std::fs::read_to_string(root().join(path)).unwrap();
         for line in source.lines().map(strip_rust_line_comment) {
-            for backend in ["platform_system", "platform_desktop", "platform_macos", "platform_ios", "platform_windows", "platform_linux"] {
+            for backend in ["platform_system", "platform_desktop", "platform_macos", "platform_ios", "platform_android", "platform_windows", "platform_linux"] {
                 assert!(!names_identifier(line, backend), "{path} selected {backend}: {line}");
             }
         }
@@ -797,16 +799,17 @@ fn runtime_consumers_use_injected_platform_services() {
 #[test]
 fn desktop_window_dependencies_stay_at_the_platform_boundary() {
     let graph = graph();
-    let providers = ["platform_linux", "platform_macos", "platform_ios", "platform_windows"];
+    let providers = ["platform_linux", "platform_macos", "platform_ios", "platform_android", "platform_windows"];
     let mut shared = vec![
         "crates/browser/browser_app".to_owned(),
         "apps/rechrom_ios".to_owned(),
+        "apps/rechrom_android".to_owned(),
         "apps/rechrom_desktop".to_owned(),
         "crates/browser/browser".to_owned(),
     ];
     for library in ["platform", "platform_system", "platform_desktop"].into_iter().chain(providers) {
         let deps = &graph[library];
-        assert!(!deps.contains("browser") && !deps.contains("rechrom_app") && !deps.contains("browser_app") && !deps.contains("rechrom_ios"),
+        assert!(!deps.contains("browser") && !deps.contains("rechrom_app") && !deps.contains("browser_app") && !deps.contains("rechrom_ios") && !deps.contains("rechrom_android"),
             "{library} calls back into the browser or application");
         if library != "platform_desktop" {
             assert!(!deps.contains("platform_desktop"), "{library} owns a desktop backend");
@@ -819,19 +822,23 @@ fn desktop_window_dependencies_stay_at_the_platform_boundary() {
     }
     // Normal and build dependencies, including target-specific sections.
     // Both a standalone Page and the reusable application must be portable.
-    for entry in ["rechrom_app", "rechrom_ios"] {
+    for entry in ["rechrom_app", "rechrom_ios", "rechrom_android"] {
         assert!(graph[entry].contains("browser_app"));
     }
-    assert!(!graph["rechrom_ios"].contains("platform_desktop"));
-    assert!(!graph["rechrom_app"].contains("rechrom_ios"));
-    assert!(!graph["rechrom_ios"].contains("rechrom_app"));
+    for mobile in ["rechrom_ios", "rechrom_android"] {
+        assert!(!graph[mobile].contains("platform_desktop"));
+        assert!(!graph[mobile].contains("rechrom_app"));
+        assert!(!graph["rechrom_app"].contains(mobile));
+    }
+    assert!(!graph["rechrom_ios"].contains("rechrom_android"));
+    assert!(!graph["rechrom_android"].contains("rechrom_ios"));
     let mut pending = vec!["browser", "browser_app"];
     let mut seen = BTreeSet::new();
     while let Some(name) = pending.pop() {
         if seen.insert(name) {
             for dependency in &graph[name] {
                 assert!(
-                    !dependency.starts_with("platform_") && !matches!(dependency.as_str(), "rechrom_app" | "rechrom_ios"),
+                    !dependency.starts_with("platform_") && !matches!(dependency.as_str(), "rechrom_app" | "rechrom_ios" | "rechrom_android"),
                     "portable host reaches a concrete platform via {name} -> {dependency}",
                 );
                 pending.push(dependency.as_str());

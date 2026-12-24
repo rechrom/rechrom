@@ -73,6 +73,8 @@ pub enum WindowEvent<T> {
     Wheel(WheelSample),
     Drag(drag::Target),
     OpenUrls(Vec<String>),
+    /// Host back gesture. The browser resolves transient UI and session history.
+    BackRequested,
     CloseRequested,
     Deadline,
     Exiting,

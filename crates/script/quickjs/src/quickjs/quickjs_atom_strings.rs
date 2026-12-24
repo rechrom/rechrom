@@ -22,7 +22,7 @@ pub unsafe fn JS_NewAtomUInt32(ctx: *mut JSContext, n: u32) -> JSAtom {
     if n <= JS_ATOM_MAX_INT {
         return __JS_AtomFromUInt32(n);
     }
-    let mut buf = [0i8; 11];
+    let mut buf = [0 as c_char; 11];
     let len = crate::dtoa::u32toa(buf.as_mut_ptr(), n);
     let val = js_new_string8_len(ctx, buf.as_ptr(), len as i32);
     if JS_IsException(val) != 0 {
@@ -34,7 +34,7 @@ pub(crate) unsafe fn JS_NewAtomInt64(ctx: *mut JSContext, n: i64) -> JSAtom {
     if n as u64 <= JS_ATOM_MAX_INT as u64 {
         return __JS_AtomFromUInt32(n as u32);
     }
-    let mut buf = [0i8; 24];
+    let mut buf = [0 as c_char; 24];
     let len = crate::dtoa::i64toa(buf.as_mut_ptr(), n);
     let val = js_new_string8_len(ctx, buf.as_ptr(), len as i32);
     if JS_IsException(val) != 0 {
@@ -67,7 +67,7 @@ pub(crate) unsafe fn JS_AtomGetStrRT(
     atom: JSAtom,
 ) -> *const c_char {
     if __JS_AtomIsTaggedInt(atom) != 0 {
-        let mut digit_buf = [0i8; 11];
+        let mut digit_buf = [0 as c_char; 11];
         let len = crate::dtoa::u32toa(digit_buf.as_mut_ptr(), __JS_AtomToUInt32(atom));
         if buf_size != 0 {
             let n = len.min((buf_size as usize).wrapping_sub(1));
@@ -126,7 +126,7 @@ pub(crate) unsafe fn JS_AtomGetStr(
 }
 pub(crate) unsafe fn __JS_AtomToValue(ctx: *mut JSContext, atom: JSAtom, force_string: JS_BOOL) -> JSValue {
     if __JS_AtomIsTaggedInt(atom) != 0 {
-        let mut buf = [0i8; ATOM_GET_STR_BUF_SIZE];
+        let mut buf = [0 as c_char; ATOM_GET_STR_BUF_SIZE];
         let len = crate::dtoa::u32toa(buf.as_mut_ptr(), __JS_AtomToUInt32(atom));
         js_new_string8_len(ctx, buf.as_ptr(), len as i32)
     } else {
@@ -217,7 +217,7 @@ pub(crate) unsafe fn js_atom_concat_str(ctx: *mut JSContext, name: JSAtom, str1:
     atom
 }
 pub(crate) unsafe fn js_atom_concat_num(ctx: *mut JSContext, name: JSAtom, n: u32) -> JSAtom {
-    let mut buf = [0i8; 16];
+    let mut buf = [0 as c_char; 16];
     let len = crate::dtoa::u32toa(buf.as_mut_ptr(), n);
     buf[len] = 0;
     js_atom_concat_str(ctx, name, buf.as_ptr())
