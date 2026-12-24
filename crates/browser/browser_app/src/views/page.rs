@@ -114,7 +114,7 @@ input{{flex:1;min-width:8px;width:100%;height:{input}px;padding:0 10px 0 {left}p
         };
         write!(
             html,
-            r#"<input id="address" type="text" aria-label="Address" value=""{placeholder}>"#
+            r#"<input id="address" type="text" enterkeyhint="go" aria-label="Address" value=""{placeholder}>"#
         )
         .unwrap();
         if let Some(reload) = &self.navigation.reload {

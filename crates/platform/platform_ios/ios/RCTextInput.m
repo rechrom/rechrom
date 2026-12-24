@@ -1,17 +1,6 @@
 #import "RCBridge.h"
 #import <stdatomic.h>
 
-// The native text client supplies UIKit's UTF-16 document and marked range.
-// Rechrom retains the DOM selection and paints all text, including preedit.
-static void sendText(RCScene *scene, RCTextPhase phase, NSString *value, NSRange selection) {
-    if (!scene) return;
-    NSUInteger length = value.length;
-    if (length > SIZE_MAX / sizeof(unichar)) return;
-    NSMutableData *units = [NSMutableData dataWithLength:length * sizeof(unichar)];
-    if (length) [value getCharacters:units.mutableBytes range:NSMakeRange(0, length)];
-    rc_text(scene, phase, units.bytes, length, selection.location, NSMaxRange(selection));
-}
-
 static atomic_uchar modifierState;
 uint8_t rc_modifiers(void) { return atomic_load(&modifierState); }
 
@@ -29,153 +18,370 @@ static void command(RCScene *scene, NSString *key, uint8_t flags) {
     rc_key(scene, key.UTF8String, flags, 0, false, false);
 }
 
-void rc_editable(void *view, const uint16_t *text, size_t length, size_t start, size_t end, bool marked) {
-    RCSurface *surface = (__bridge RCSurface *)view;
-    NSString *value = text ? [[NSString alloc] initWithCharacters:text length:length] : nil;
-    start = MIN(start, length);
-    end = MIN(MAX(start, end), length);
-    surface.accessibilityElements = value ? @[surface.content, surface.editor] : @[surface.content];
-    [surface.editor syncText:value selection:NSMakeRange(start, end - start) marked:marked];
-    if (!value && surface.active && !surface.isFirstResponder) [surface becomeFirstResponder];
-}
+// UIKit positions are UTF-16 offsets. Invalidate outstanding positions when
+// the focused editable changes, even if the next document reuses its node ID.
+@interface RCPosition : UITextPosition
+@property(nonatomic) NSUInteger offset;
+@property(nonatomic) uint64_t session;
+@end
+@implementation RCPosition
+@end
 
-void rc_caret(void *view, double x, double y, double w, double h) {
-    RCSurface *surface = (__bridge RCSurface *)view;
-    surface.editor.frame = CGRectMake(x, y, MAX(w, 1), MAX(h, 1));
+@interface RCRange : UITextRange <NSCopying>
+@property(nonatomic, strong) RCPosition *from;
+@property(nonatomic, strong) RCPosition *to;
+@end
+@implementation RCRange
+- (UITextPosition *)start { return self.from; }
+- (UITextPosition *)end { return self.to; }
+- (BOOL)isEmpty { return self.from.offset == self.to.offset; }
+- (id)copyWithZone:(NSZone *)zone { return self; }
+@end
+
+static BOOL contains(NSRange outer, NSRange inner) {
+    return outer.location != NSNotFound && inner.location >= outer.location &&
+        NSMaxRange(inner) <= NSMaxRange(outer);
+}
+static BOOL backwards(UITextLayoutDirection direction) {
+    return direction == UITextLayoutDirectionLeft || direction == UITextLayoutDirectionUp;
 }
 
 @interface RCTextInput () <UIEditMenuInteractionDelegate>
+@property(nonatomic) CGRect caret;
+- (void)syncText:(NSString *)text state:(RCTextState)state;
 @end
-@implementation RCTextInput {
-    BOOL _updating;
-    BOOL _composing;
-    UIEditMenuInteraction *_menu;
+
+void rc_editable(void *view, const RCTextState *state, const uint16_t *text, size_t length) {
+    RCTextInput *surface = (__bridge RCTextInput *)view;
+    NSString *value = state ? [[NSString alloc] initWithCharacters:text length:length] : nil;
+    [surface syncText:value state:state ? *state : (RCTextState){0}];
 }
-- (instancetype)initWithFrame:(CGRect)frame textContainer:(NSTextContainer *)container {
-    if ((self = [super initWithFrame:frame textContainer:container])) {
-        self.backgroundColor = self.textColor = self.tintColor = UIColor.clearColor;
-        self.opaque = NO;
-        self.scrollEnabled = NO;
-        self.textContainerInset = UIEdgeInsetsZero;
-        self.textContainer.lineFragmentPadding = 0;
-        self.autocorrectionType = UITextAutocorrectionTypeNo;
-        self.autocapitalizationType = UITextAutocapitalizationTypeNone;
-        self.smartDashesType = UITextSmartDashesTypeNo;
-        self.smartQuotesType = UITextSmartQuotesTypeNo;
-        self.accessibilityIdentifier = @"Rechrom.Input";
-        self.isAccessibilityElement = NO;
+
+void rc_caret(void *view, double x, double y, double w, double h) {
+    RCTextInput *surface = (__bridge RCTextInput *)view;
+    surface.caret = CGRectMake(x, y, MAX(w, 1), MAX(h, 1));
+}
+
+@implementation RCTextInput {
+    UIView *_emptyInputView;
+    UITextInputStringTokenizer *_tokenizer;
+    UIEditMenuInteraction *_menu;
+    UIAccessibilityElement *_input;
+    // The Page owns text and selection. UIKit needs synchronous answers
+    // between an edit and its acknowledgement on the document thread.
+    NSString *_text;
+    NSRange _selection, _marked;
+    RCTextState _state;
+    uint64_t _session, _sequence, _pending;
+    BOOL _syncing;
+}
+@synthesize inputDelegate = _inputDelegate, markedTextStyle = _markedTextStyle;
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        _marked = NSMakeRange(NSNotFound, 0);
+        _tokenizer = [[UITextInputStringTokenizer alloc] initWithTextInput:self];
         _menu = [[UIEditMenuInteraction alloc] initWithDelegate:self];
         [self addInteraction:_menu];
+        self.isAccessibilityElement = NO;
+        _input = [[UIAccessibilityElement alloc] initWithAccessibilityContainer:self];
+        _input.accessibilityIdentifier = @"Rechrom.Input";
+        _input.accessibilityLabel = NSLocalizedString(@"Text input", nil);
     }
     return self;
 }
-- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event { return NO; }
-- (CGRect)firstRectForRange:(UITextRange *)range { return self.bounds; }
-- (CGRect)caretRectForPosition:(UITextPosition *)position { return self.bounds; }
 
-- (void)syncText:(NSString *)text selection:(NSRange)selection marked:(BOOL)marked {
-    self.isAccessibilityElement = text != nil;
-    if (!text) {
+// RenderWidgetUIView::inputView / onUpdateTextInputState:withBounds:.
+// Keep hardware input on the rendering surface even with the keyboard hidden.
+- (BOOL)canBecomeFirstResponder { return YES; }
+- (UIView *)inputView {
+    if (_text && !_state.hideKeyboard) return nil;
+    if (!_emptyInputView) _emptyInputView = [UIView new];
+    return _emptyInputView;
+}
+- (UIKeyboardType)keyboardType {
+    switch (_state.keyboard) {
+        case RCEmail: return UIKeyboardTypeEmailAddress;
+        case RCURL: return UIKeyboardTypeURL;
+        case RCTel: return UIKeyboardTypePhonePad;
+        case RCNumeric: return UIKeyboardTypeNumberPad;
+        case RCDecimal: return UIKeyboardTypeDecimalPad;
+        case RCSearch: return UIKeyboardTypeWebSearch;
+        default: return UIKeyboardTypeDefault;
+    }
+}
+- (UIReturnKeyType)returnKeyType {
+    switch (_state.action) {
+        case RCDone: return UIReturnKeyDone;
+        case RCGo: return UIReturnKeyGo;
+        case RCNext: return UIReturnKeyNext;
+        case RCFind: return UIReturnKeySearch;
+        case RCSend: return UIReturnKeySend;
+        default: return UIReturnKeyDefault;
+    }
+}
+- (BOOL)isSecureTextEntry { return _state.secure; }
+- (UITextAutocapitalizationType)autocapitalizationType { return UITextAutocapitalizationTypeNone; }
+- (UITextAutocorrectionType)autocorrectionType { return UITextAutocorrectionTypeNo; }
+- (UITextSmartDashesType)smartDashesType { return UITextSmartDashesTypeNo; }
+- (UITextSmartQuotesType)smartQuotesType { return UITextSmartQuotesTypeNo; }
+
+- (void)setCaret:(CGRect)rect {
+    _caret = rect;
+    _input.accessibilityFrameInContainerSpace = rect;
+}
+
+- (void)syncText:(NSString *)text state:(RCTextState)next {
+    BOOL changed = (_text != nil) != (text != nil) || next.node != _state.node ||
+        next.document[0] != _state.document[0] || next.document[1] != _state.document[1];
+    // An older update (including a caret-only notification) must not undo a
+    // later candidate. The last acknowledgement also covers rejected edits.
+    if (!changed && _pending && next.sequence != _pending) return;
+    _pending = 0;
+    BOOL reload = changed || next.keyboard != _state.keyboard || next.action != _state.action ||
+        next.secure != _state.secure || next.hideKeyboard != _state.hideKeyboard;
+    NSRange selection = NSMakeRange(next.start, next.end - next.start);
+    NSRange marked = next.markedEnd > next.markedStart
+        ? NSMakeRange(next.markedStart, next.markedEnd - next.markedStart)
+        : NSMakeRange(NSNotFound, 0);
+    BOOL textChanged = changed || (text && ![_text isEqualToString:text]) || !NSEqualRanges(_marked, marked);
+    BOOL selectionChanged = changed || !NSEqualRanges(_selection, selection);
+    _syncing = YES;
+    id<UITextInputDelegate> delegate = self.inputDelegate;
+    if (textChanged) [delegate textWillChange:self];
+    if (selectionChanged) [delegate selectionWillChange:self];
+    if (changed) {
+        ++_session;
         [_menu dismissMenu];
-        _updating = YES;
-        [self resignFirstResponder];
-        self.text = @"";
-        _composing = NO;
-        _updating = NO;
-        return;
+        self.accessibilityElements = text ? @[self.content, _input] : @[self.content];
     }
-    // An earlier edit can be acknowledged after UIKit started the next
-    // preedit. Replacing marked text here would close its candidate window.
-    if (!marked && !_composing && !self.markedTextRange) {
-        _updating = YES;
-        if (![self.text isEqualToString:text]) self.text = text;
-        if (!NSEqualRanges(self.selectedRange, selection)) self.selectedRange = selection;
-        _updating = NO;
+    _state = next;
+    _text = text;
+    _marked = marked;
+    _selection = selection;
+    // Only expose the value confirmed by the Page, never a tentative edit.
+    _input.accessibilityValue = next.secure ? nil : text;
+    if (selectionChanged) [delegate selectionDidChange:self];
+    if (textChanged) [delegate textDidChange:self];
+    if (self.active && self.window) {
+        if (!self.isFirstResponder) [self becomeFirstResponder];
+        else if (reload) [self reloadInputViews];
     }
-    if (!self.isFirstResponder) [self becomeFirstResponder];
+    _syncing = NO;
 }
 
-- (void)updateMarked:(NSString *)value selection:(NSRange)selection {
-    if (!_composing && value.length) {
-        sendText(self.scene, RCCompositionStart, @"", NSMakeRange(0, 0));
-        _composing = YES;
-    }
-    if (!_composing) return;
-    if (selection.location == NSNotFound || NSMaxRange(selection) > value.length)
-        selection = NSMakeRange(value.length, 0);
-    if (!value.length) _composing = NO;
-    sendText(self.scene, _composing ? RCCompositionUpdate : RCCompositionEnd, value, selection);
+// UITextInput document queries use the same offset space as Blink's
+// PlainTextRange. UIKit may ask for context synchronously inside one keystroke.
+- (id<UITextInputTokenizer>)tokenizer { return _tokenizer; }
+- (BOOL)hasText { return _text.length != 0; }
+- (RCPosition *)positionAt:(NSUInteger)offset {
+    RCPosition *position = [RCPosition new];
+    position.session = _session;
+    position.offset = offset;
+    return position;
 }
-- (void)setMarkedText:(NSString *)text selectedRange:(NSRange)selection {
-    if (_updating) { [super setMarkedText:text selectedRange:selection]; return; }
-    _updating = YES;
-    [super setMarkedText:text selectedRange:selection];
-    _updating = NO;
-    [self updateMarked:text ?: @"" selection:selection];
+- (NSUInteger)offsetOf:(UITextPosition *)position {
+    if (![position isKindOfClass:RCPosition.class]) return NSNotFound;
+    RCPosition *p = (RCPosition *)position;
+    return p.session == _session && p.offset <= _text.length ? p.offset : NSNotFound;
+}
+- (UITextRange *)rangeFor:(NSRange)span {
+    if (span.location == NSNotFound) return nil;
+    RCRange *range = [RCRange new];
+    range.from = [self positionAt:span.location];
+    range.to = [self positionAt:NSMaxRange(span)];
+    return range;
+}
+- (NSRange)spanOf:(UITextRange *)range {
+    NSUInteger start = [self offsetOf:range.start], end = [self offsetOf:range.end];
+    if (end == NSNotFound || start > end) return NSMakeRange(NSNotFound, 0);
+    return NSMakeRange(start, end - start);
+}
+- (UITextPosition *)beginningOfDocument { return [self positionAt:0]; }
+- (UITextPosition *)endOfDocument { return [self positionAt:_text.length]; }
+- (UITextRange *)selectedTextRange { return _text ? [self rangeFor:_selection] : nil; }
+- (UITextRange *)markedTextRange { return [self rangeFor:_marked]; }
+- (NSString *)textInRange:(UITextRange *)range {
+    NSRange span = [self spanOf:range];
+    return span.location == NSNotFound ? nil : [_text substringWithRange:span];
+}
+- (UITextRange *)textRangeFromPosition:(UITextPosition *)from toPosition:(UITextPosition *)to {
+    NSUInteger a = [self offsetOf:from], b = [self offsetOf:to];
+    if (a == NSNotFound || b == NSNotFound) return nil;
+    return [self rangeFor:NSMakeRange(MIN(a, b), MAX(a, b) - MIN(a, b))];
+}
+- (UITextPosition *)positionFromPosition:(UITextPosition *)position offset:(NSInteger)delta {
+    NSUInteger index = [self offsetOf:position];
+    if (index == NSNotFound || delta < -(NSInteger)index || delta > (NSInteger)(_text.length - index))
+        return nil;
+    return [self positionAt:(NSUInteger)((NSInteger)index + delta)];
+}
+- (UITextPosition *)positionFromPosition:(UITextPosition *)position
+                            inDirection:(UITextLayoutDirection)direction offset:(NSInteger)offset {
+    if (offset == NSIntegerMin) return nil;
+    return [self positionFromPosition:position offset:backwards(direction) ? -offset : offset];
+}
+- (NSInteger)offsetFromPosition:(UITextPosition *)from toPosition:(UITextPosition *)to {
+    NSUInteger a = [self offsetOf:from], b = [self offsetOf:to];
+    return a == NSNotFound || b == NSNotFound ? 0 : (NSInteger)b - (NSInteger)a;
+}
+- (NSComparisonResult)comparePosition:(UITextPosition *)a toPosition:(UITextPosition *)b {
+    NSInteger delta = [self offsetFromPosition:a toPosition:b];
+    return delta > 0 ? NSOrderedAscending : delta < 0 ? NSOrderedDescending : NSOrderedSame;
+}
+- (UITextPosition *)positionWithinRange:(UITextRange *)range
+                   farthestInDirection:(UITextLayoutDirection)direction {
+    return backwards(direction) ? range.start : range.end;
+}
+- (UITextRange *)characterRangeByExtendingPosition:(UITextPosition *)position
+                                      inDirection:(UITextLayoutDirection)direction {
+    NSUInteger index = [self offsetOf:position];
+    if (index == NSNotFound) return nil;
+    if (backwards(direction)) {
+        if (!index) return nil;
+        --index;
+    }
+    return index < _text.length ? [self rangeFor:[_text rangeOfComposedCharacterSequenceAtIndex:index]] : nil;
+}
+- (NSWritingDirection)baseWritingDirectionForPosition:(UITextPosition *)position
+                                         inDirection:(UITextStorageDirection)direction {
+    return NSWritingDirectionNatural;
+}
+- (void)setBaseWritingDirection:(NSWritingDirection)direction forRange:(UITextRange *)range {
+    // Writing direction belongs to the document's style and editing commands.
+}
+
+// Page paints selection and performs touch hit testing. Anchor the system
+// candidate UI at its reported caret, in the surface's own coordinates.
+- (CGRect)firstRectForRange:(UITextRange *)range { return _caret; }
+- (CGRect)caretRectForPosition:(UITextPosition *)position { return _caret; }
+- (NSArray<UITextSelectionRect *> *)selectionRectsForRange:(UITextRange *)range { return @[]; }
+- (UITextPosition *)closestPositionToPoint:(CGPoint)point { return self.selectedTextRange.end; }
+- (UITextPosition *)closestPositionToPoint:(CGPoint)point withinRange:(UITextRange *)range {
+    NSRange span = [self spanOf:range];
+    if (span.location == NSNotFound) return nil;
+    return [self positionAt:MAX(span.location, MIN(NSMaxRange(span), NSMaxRange(_selection)))];
+}
+- (UITextRange *)characterRangeAtPoint:(CGPoint)point {
+    if (!CGRectContainsPoint(_caret, point)) return nil;
+    return [self characterRangeByExtendingPosition:self.selectedTextRange.end
+                                      inDirection:UITextLayoutDirectionRight];
+}
+
+// RenderWidgetUIView::setMarkedText / unmarkText / insertText. Send one
+// typed edit per operation. The controller starts composition on the first
+// nonempty update and owns beforeinput, composition events and undo.
+- (void)send:(RCTextPhase)phase text:(NSString *)text range:(NSRange)range {
+    NSUInteger length = text.length;
+    NSMutableData *units = [NSMutableData dataWithLength:length * sizeof(unichar)];
+    if (length) [text getCharacters:units.mutableBytes range:NSMakeRange(0, length)];
+    _pending = ++_sequence;
+    rc_text(self.scene, phase, _pending, units.bytes, length, range.location, NSMaxRange(range));
+}
+- (void)setSelectedTextRange:(UITextRange *)range {
+    if (_syncing || !self.scene || !_text) return;
+    NSRange span = [self spanOf:range];
+    if (span.location == NSNotFound || NSEqualRanges(span, _selection)) return;
+    if (_marked.length && !contains(_marked, span)) [self unmarkText];
+    _selection = span;
+    [self send:RCSelect text:@"" range:span];
+}
+- (void)setMarkedText:(NSString *)value selectedRange:(NSRange)selection {
+    if (_syncing || !self.scene || !_text || (!value.length && !_marked.length)) return;
+    value = value ?: @"";
+    if (selection.location > value.length || selection.length > value.length - selection.location)
+        selection = NSMakeRange(value.length, 0);
+    NSRange previous = _marked.length ? _marked : _selection;
+    NSRange absolute = NSMakeRange(previous.location + selection.location, selection.length);
+    if (_marked.length && NSEqualRanges(absolute, _selection) &&
+        [[_text substringWithRange:_marked] isEqualToString:value]) return;
+    _text = [_text stringByReplacingCharactersInRange:previous withString:value];
+    _selection = absolute;
+    _marked = value.length ? NSMakeRange(previous.location, value.length) : NSMakeRange(NSNotFound, 0);
+    // Empty ImeSetComposition cancels and removes the old preedit.
+    [self send:RCCompositionUpdate text:value range:selection];
+}
+- (void)setAttributedMarkedText:(NSAttributedString *)text selectedRange:(NSRange)selection {
+    [self setMarkedText:text.string selectedRange:selection];
 }
 - (void)unmarkText {
-    if (_updating) { [super unmarkText]; return; }
-    NSString *value = self.markedTextRange ? [self textInRange:self.markedTextRange] : @"";
-    _updating = YES;
-    [super unmarkText];
-    _updating = NO;
-    if (_composing) {
-        _composing = NO;
-        sendText(self.scene, RCCompositionEnd, value, NSMakeRange(0, 0));
-    }
+    if (_syncing || !self.scene || !_marked.length) return;
+    // ImeFinishComposingText(false) keeps the current text, without inserting it again.
+    _selection = NSMakeRange(NSMaxRange(_marked), 0);
+    _marked = NSMakeRange(NSNotFound, 0);
+    [self send:RCCompositionEnd text:@"" range:NSMakeRange(0, 0)];
+}
+- (void)commit:(NSString *)value replacing:(NSRange)span phase:(RCTextPhase)phase {
+    _text = [_text stringByReplacingCharactersInRange:span withString:value];
+    _selection = NSMakeRange(span.location + value.length, 0);
+    _marked = NSMakeRange(NSNotFound, 0);
+    [self send:phase text:value range:span];
 }
 - (void)insertText:(NSString *)text {
-    if (_updating) { [super insertText:text]; return; }
-    if (!_composing && ([text isEqualToString:@"\n"] || [text isEqualToString:@"\r"])) {
+    if (_syncing || !self.scene || !_text || !text.length) return;
+    if (!_marked.length && ([text isEqualToString:@"\n"] || [text isEqualToString:@"\r"])) {
         command(self.scene, @"Enter", 0);
         return;
     }
-    _updating = YES;
-    [super insertText:text];
-    _updating = NO;
-    sendText(self.scene, _composing ? RCCompositionEnd : RCInsert, text, NSMakeRange(0, 0));
-    _composing = NO;
+    [self commit:text replacing:_marked.length ? _marked : _selection phase:RCInsert];
 }
-// Some input methods commit by replacing the marked range directly.
-// UITextView can also call this from insertText: or setMarkedText:. Only
-// the outer edit is forwarded to the browser.
+- (void)insertText:(NSString *)text alternatives:(NSArray<NSString *> *)alternatives
+        style:(UITextAlternativeStyle)style {
+    [self insertText:text];
+}
 - (void)replaceRange:(UITextRange *)range withText:(NSString *)text {
-    if (_updating) { [super replaceRange:range withText:text]; return; }
-    UITextRange *marked = self.markedTextRange;
-    BOOL committing = _composing && marked &&
-        [self comparePosition:range.start toPosition:marked.start] == NSOrderedSame &&
-        [self comparePosition:range.end toPosition:marked.end] == NSOrderedSame;
-    _updating = YES;
-    [super replaceRange:range withText:text];
-    _updating = NO;
-    if (_composing && !committing && self.markedTextRange) {
-        NSString *value = [self textInRange:self.markedTextRange];
-        [self updateMarked:value selection:NSMakeRange(value.length, 0)];
-    } else if (_composing || text.length) {
-        sendText(self.scene, _composing ? RCCompositionEnd : RCInsert, text, NSMakeRange(0, 0));
-        _composing = NO;
-    } else if (!range.isEmpty) {
-        command(self.scene, @"Backspace", 0);
+    if (_syncing || !self.scene || !_text) return;
+    NSRange span = [self spanOf:range];
+    if (span.location == NSNotFound || (!span.length && !text.length)) return;
+    if (_marked.length && contains(_marked, span)) {
+        if (NSEqualRanges(_marked, span)) {
+            if (text.length) [self commit:text replacing:span phase:RCInsert];
+            else [self setMarkedText:nil selectedRange:NSMakeRange(0, 0)];
+            return;
+        }
+        NSString *preedit = [_text substringWithRange:_marked];
+        NSRange relative = NSMakeRange(span.location - _marked.location, span.length);
+        if (relative.location == 0 && relative.length && text.length) {
+            // A partial candidate commits the prefix. Further composition
+            // updates, including cancellation, must affect only the suffix.
+            NSString *suffix = [preedit substringFromIndex:relative.length];
+            [self commit:text replacing:_marked phase:RCInsert];
+            [self setMarkedText:suffix selectedRange:NSMakeRange(suffix.length, 0)];
+        } else {
+            [self setMarkedText:[preedit stringByReplacingCharactersInRange:relative withString:text]
+                  selectedRange:NSMakeRange(relative.location + text.length, 0)];
+        }
+        return;
     }
+    if (_marked.length) [self unmarkText];
+    [self commit:text replacing:span phase:RCReplace];
 }
 - (void)deleteBackward {
-    if (_updating) { [super deleteBackward]; return; }
-    _updating = YES;
-    [super deleteBackward];
-    _updating = NO;
-    if (_composing) {
-        UITextRange *range = self.markedTextRange;
-        NSString *value = range ? [self textInRange:range] : @"";
-        [self updateMarked:value selection:NSMakeRange(value.length, 0)];
-    } else {
-        command(self.scene, @"Backspace", 0);
+    if (_syncing || !self.scene || !_text) return;
+    if (_marked.length) {
+        NSRange span = _selection;
+        if (!span.length && span.location)
+            span = [_text rangeOfComposedCharacterSequenceAtIndex:span.location - 1];
+        [self replaceRange:[self rangeFor:span] withText:@""];
+        return;
     }
+    // A Backspace key can be canceled without a text state change. Leave
+    // deletion to the editor and use its resulting selection and value.
+    command(self.scene, @"Backspace", 0);
+}
+- (BOOL)canPerformAction:(SEL)action withSender:(id)sender {
+    if (action == @selector(copy:) || action == @selector(cut:))
+        return !_state.secure && _selection.length != 0;
+    if (action == @selector(paste:)) return _text && UIPasteboard.generalPasteboard.hasStrings;
+    if (action == @selector(selectAll:)) return self.hasText && _selection.length != _text.length;
+    return [super canPerformAction:action withSender:sender];
 }
 - (void)copy:(id)sender { command(self.scene, @"c", 8); }
 - (void)cut:(id)sender { command(self.scene, @"x", 8); }
 - (void)paste:(id)sender { command(self.scene, @"v", 8); }
 - (void)selectAll:(id)sender { command(self.scene, @"a", 8); }
 - (void)showMenuAt:(CGPoint)point {
+    if (!_text || !self.isFirstResponder) return;
     [_menu presentEditMenuWithConfiguration:
         [UIEditMenuConfiguration configurationWithIdentifier:nil sourcePoint:point]];
 }
@@ -186,10 +392,6 @@ void rc_caret(void *view, double x, double y, double w, double h) {
     return [UIMenu menuWithChildren:actions];
 }
 
-@end
-
-// UIPress events bubble to the surface when no text control has focus.
-// Hardware navigation and accelerator keys must also work with the IME open.
 static NSString *keyName(UIKey *key) {
     switch (key.keyCode) {
         case UIKeyboardHIDUsageKeyboardLeftArrow: return @"ArrowLeft";
@@ -225,25 +427,12 @@ static NSSet<UIPress *> *routeKeys(RCScene *scene, BOOL editable, NSSet<UIPress 
     return other;
 }
 
-@implementation RCTextInput (HardwareKeys)
 - (void)pressesBegan:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
-    NSSet *other = self.markedTextRange ? presses : routeKeys(self.scene, YES, presses, YES);
+    NSSet *other = _marked.length ? presses : routeKeys(self.scene, _text != nil, presses, YES);
     if (other.count) [super pressesBegan:other withEvent:event];
 }
 - (void)pressesEnded:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
-    NSSet *other = self.markedTextRange ? presses : routeKeys(self.scene, YES, presses, NO);
-    if (other.count) [super pressesEnded:other withEvent:event];
-}
-@end
-
-@implementation RCSurface (HardwareKeys)
-- (BOOL)canBecomeFirstResponder { return YES; }
-- (void)pressesBegan:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
-    NSSet *other = routeKeys(self.scene, self.editor.isFirstResponder, presses, YES);
-    if (other.count) [super pressesBegan:other withEvent:event];
-}
-- (void)pressesEnded:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
-    NSSet *other = routeKeys(self.scene, self.editor.isFirstResponder, presses, NO);
+    NSSet *other = _marked.length ? presses : routeKeys(self.scene, _text != nil, presses, NO);
     if (other.count) [super pressesEnded:other withEvent:event];
 }
 @end

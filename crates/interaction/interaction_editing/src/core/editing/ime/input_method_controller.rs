@@ -524,6 +524,9 @@ impl<'scope> InputMethodController<'scope> {
         if !self.HasComposition() {
             return;
         }
+        // The editable range backs TextInputInfo regardless of how the
+        // platform styles its preedit (input_method_controller.cc:1130-1192).
+        self.commands.SetCompositionRange(&range);
         if spans.is_empty() {
             self.commands.AddDefaultCompositionMarker(&range);
             return;

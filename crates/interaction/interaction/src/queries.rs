@@ -8,7 +8,10 @@ use std::rc::Rc;
 use crate::frame::Interaction;
 use crate::interaction_contract::InteractionDocument;
 
-pub use crate::frame::{DOMSelectionSnapshot, TextControlSelectionSnapshot, TextInputState};
+pub use crate::frame::{
+    DOMSelectionSnapshot, TextControlSelectionSnapshot, TextInputAction, TextInputMode,
+    TextInputState, TextInputType,
+};
 pub use crate::interaction_contract::InteractionState;
 pub use interaction_input::public::common::input::pointer_id::PointerId;
 pub use interaction_input::ui::events::gesture_detection::filtered_gesture_provider::TouchAction;

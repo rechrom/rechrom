@@ -11,8 +11,17 @@ typedef struct {
 } RCSample;
 typedef uint8_t RCTextPhase;
 enum {
-    RCInsert, RCCompositionStart, RCCompositionUpdate, RCCompositionEnd
+    RCInsert, RCCompositionUpdate, RCCompositionEnd, RCSelect, RCReplace
 };
+// Matches platform_ios::input::TextState. All ranges are UTF-16.
+typedef struct {
+    uint64_t document[2], node, sequence;
+    size_t start, end, markedStart, markedEnd;
+    uint8_t keyboard, action;
+    bool secure, hideKeyboard;
+} RCTextState;
+enum { RCDefault, RCEmail, RCURL, RCTel, RCNumeric, RCDecimal, RCSearch };
+enum { RCReturn, RCDone, RCGo, RCNext, RCFind, RCSend };
 void rc_disconnect(RCScene *);
 void rc_geometry(RCScene *, const RCGeometry *, bool resume);
 void rc_focus(RCScene *, bool focused);
@@ -21,24 +30,23 @@ void rc_open(RCScene *, const char *url);
 void rc_tick(RCScene *, double age, double period);
 void rc_touch(RCScene *, const RCSample *);
 void rc_cancel_touches(RCScene *);
-void rc_text(RCScene *, RCTextPhase, const uint16_t *, size_t, size_t, size_t);
+void rc_text(RCScene *, RCTextPhase, uint64_t, const uint16_t *, size_t, size_t, size_t);
 void rc_key(RCScene *, const char *, uint8_t, int32_t, bool, bool);
 void rc_run_task(RCScene *, void *task);
 void rc_release_frame(void *owner);
 void rc_paste_data(void *out, bool html, const uint8_t *, size_t);
 
-@interface RCTextInput : UITextView
+// RCSurface itself is the responder. This superclass owns its UIKit
+// protocol implementation and never creates a native text control.
+@interface RCTextInput : UIView <UITextInput>
 @property(nonatomic, assign) RCScene *scene;
-- (void)syncText:(NSString *)text selection:(NSRange)selection marked:(BOOL)marked;
+@property(nonatomic, strong) UIAccessibilityElement *content;
+@property(nonatomic) BOOL active;
 - (void)showMenuAt:(CGPoint)point;
 @end
 
-@interface RCSurface : UIView
-@property(nonatomic, assign) RCScene *scene;
-@property(nonatomic, strong) RCTextInput *editor;
-@property(nonatomic, strong) UIAccessibilityElement *content;
+@interface RCSurface : RCTextInput
 @property(nonatomic, strong) CADisplayLink *link;
-@property(nonatomic) BOOL active;
 @property(nonatomic) BOOL requested;
 - (RCGeometry)geometry;
 @end

@@ -34,14 +34,6 @@ extern "C" {
     fn rc_close(view: View);
     fn rc_title(view: View, bytes: *const u8, length: usize);
     fn rc_caret(view: View, x: f64, y: f64, w: f64, h: f64);
-    fn rc_editable(
-        view: View,
-        text: *const u16,
-        len: usize,
-        start: usize,
-        end: usize,
-        marked: bool,
-    );
 }
 
 // A retained, immutable ARC token with a weak view. rc_post resolves the
@@ -233,19 +225,7 @@ impl PlatformWindow for Window {
         unsafe { rc_caret(self.0, r.x, r.y, r.width, r.height) }
     }
     fn set_ime_text_state(&self, state: Option<TextInputState>) {
-        unsafe {
-            match state {
-                Some(s) => rc_editable(
-                    self.0,
-                    s.text.as_ptr(),
-                    s.text.len(),
-                    s.selection.start,
-                    s.selection.end,
-                    s.composition.is_some(),
-                ),
-                None => rc_editable(self.0, std::ptr::null(), 0, 0, 0, false),
-            }
-        }
+        input::set_text_state(self.0, state.as_ref());
     }
     fn start_drag(&self, _: drag::Start) {} // No external drag source is advertised.
 }

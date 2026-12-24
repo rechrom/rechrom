@@ -2,6 +2,8 @@
 
 The native target in [Rechrom.xcodeproj](Rechrom.xcodeproj) links the Rust browser as a static library. Each UIKit scene creates one `browser_app::Application` using `create_application` and `BrowserLayout::MOBILE`. Both the controls and the document are Rechrom Pages. UIKit supplies the window, a Core Animation surface, display timing, touches, an input client and the system pasteboard.
 
+The rendering surface implements UIKit’s `UITextInput` protocol directly. It stays first responder while the scene is active. When a Page reports an editable field, UIKit presents the system keyboard unless the field has `inputmode="none"`. Both the address bar and web forms share this path. The Page owns the text, selection and composition, and acknowledges edits so a delayed update cannot replace a newer candidate. No hidden native text editor or BrowserEngineKit entitlement is required for this input path.
+
 ## Simulator
 
 Use an Apple Silicon Mac with full Xcode selected, an available iOS 16 or newer simulator, rustup and the repository's pinned Rust toolchain. Open Xcode once to finish installing its tools and the iOS runtime. From the repository root, run
@@ -50,5 +52,7 @@ XCTest requires an eligible Xcode run destination. For the UI test, use an iPhon
 ```
 
 The test serves a document on loopback inside the UI test runner, types its URL, edits a form, checks screenshot pixels before and after scrolling, opens and closes a tab, and rotates the screen. Screenshots are attached to the test results under `target/ios-xcode/Logs/Test`.
+
+For `testPinyinCandidate`, select the Simplified Chinese Pinyin QWERTY software keyboard before running the suite. The test taps the pinyin keys and a candidate, then refocuses the field to verify the committed value. It skips when the expected keyboard is unavailable.
 
 For manual device checks, switch to the Chinese Pinyin keyboard, compose and change candidates, confirm a candidate and delete one character. Check copy, cut and paste through the edit menu. Pinch an image or a zoomable page and interrupt a fling with a second touch. Rotate while editing, background the app and return, then relaunch to check persisted website data.

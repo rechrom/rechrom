@@ -55,6 +55,8 @@ pub(crate) struct FrameEditing {
     /// InputMethodController: composition range and IME state of the
     /// current Document.
     pub(crate) input_method_state: RefCell<Rc<InputMethodControllerState>>,
+    /// Last native edit handled by this document, even when script rejected it.
+    pub(crate) ime_sequence: std::cell::Cell<u64>,
     /// FrameSelection of the current Document; bound when the Document's
     /// focus navigation binds, dropped when a new Document replaces it.
     frame_selection: RefCell<Option<Rc<PageFrameSelection>>>,
@@ -78,6 +80,7 @@ impl FrameEditing {
             editor: Rc::new(PageEditingOwners::WithSelectionState(selections.clone())),
             selections,
             input_method_state: RefCell::new(Rc::new(Default::default())),
+            ime_sequence: Default::default(),
             frame_selection: RefCell::new(None),
             frame_host: RefCell::new(None),
             chrome: RefCell::new(None),
@@ -103,6 +106,7 @@ impl FrameEditing {
     /// gets fresh owners.
     pub(crate) fn DidBindDocument(&self) {
         *self.input_method_state.borrow_mut() = Rc::new(Default::default());
+        self.ime_sequence.set(0);
         self.editor.ime_typing.Reset();
         *self.frame_selection.borrow_mut() = None;
     }
