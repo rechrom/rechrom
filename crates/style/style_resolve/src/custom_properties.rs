@@ -284,14 +284,10 @@ impl CustomProperties {
     // cpp: style_variables.h:99-165. Equality precedes copy-on-write, including
     // resetting an already-initial non-inherited registered property.
     pub fn SetData(&mut self, name: std::string::String, value: ComputedVariableValue) {
-        if self
-            .values
-            .get(&name)
-            .is_some_and(|old| ComputedVariablesEquivalent(old, &value))
-        {
-            return;
-        }
         if let Some(old) = self.values.get(&name) {
+            if ComputedVariablesEquivalent(old, &value) {
+                return;
+            }
             self.data_hash ^= Self::DataHash(&name, old);
         }
         self.data_hash ^= Self::DataHash(&name, &value);
@@ -304,14 +300,10 @@ impl CustomProperties {
         }
     }
     pub fn SetRegistered(&mut self, name: std::string::String, value: Rc<Value>) {
-        if self
-            .registered_values
-            .get(&name)
-            .is_some_and(|old| Rc::ptr_eq(old, &value) || old.as_ref() == value.as_ref())
-        {
-            return;
-        }
         if let Some(old) = self.registered_values.get(&name) {
+            if Rc::ptr_eq(old, &value) || old.as_ref() == value.as_ref() {
+                return;
+            }
             self.registered_hash ^= Self::RegisteredHash(&name, old);
         }
         self.registered_hash ^= Self::RegisteredHash(&name, &value);

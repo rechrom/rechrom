@@ -217,6 +217,7 @@ impl Application {
                 | Command::CycleTab(_)
                 | Command::Reload
                 | Command::Back
+                | Command::SystemBack
                 | Command::Forward
                 | Command::FocusAddress
                 | Command::SetActive(false)
@@ -415,6 +416,7 @@ impl Application {
             WindowEvent::Input(input) => self.send(Command::Input(input)),
             WindowEvent::Wheel(sample) => self.send(Command::Wheel(sample)),
             WindowEvent::Drag(target) => self.send(Command::TargetDrag(target)),
+            WindowEvent::BackRequested => self.send(Command::SystemBack),
             WindowEvent::Redraw => self.send(Command::Redraw),
             WindowEvent::OpenUrls(urls) => self.open_urls(urls),
             WindowEvent::Message(message) => self.user_event(window, message.0),

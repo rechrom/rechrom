@@ -149,7 +149,7 @@ pub(crate) fn InvalidateRuleSets(
     // element carrying [part]. Resolving the exact exposed part across nested
     // exportparts chains is deliberately left to the normal style pass.
     let invalidates_parts = unique_rule_sets.iter().any(|rules| {
-        rules.AllRuleData().iter().any(|data| {
+        rules.AllRuleData().any(|data| {
             data.Selector()
                 .SimpleSelectors()
                 .any(|selector| selector.GetPseudoType() == PseudoType::kPseudoPart)
@@ -157,7 +157,7 @@ pub(crate) fn InvalidateRuleSets(
     });
     trace.set("invalidates_parts", f64::from(invalidates_parts));
     let unsupported = unique_rule_sets.iter().find_map(|rules| {
-        rules.AllRuleData().iter().find_map(|data| {
+        rules.AllRuleData().find_map(|data| {
             // CheckIfAnyRuleMatches returns before cascade/pseudo output
             // materialization (ElementRuleCollector's STOP branch). Only the
             // selector checker's capabilities constrain invalidation here;

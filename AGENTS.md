@@ -77,7 +77,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | `script/` | `javascript`, `script_runner`, `quickjs`, `quickjs_tools`, `wasm_engine`, `webapi/*` |
 | `graphics/` | `raster`, `canvas/*`, `gpu/*` |
 | `media/` | `webaudio` (Blink modules/webaudio + platform/audio), `media` (Chromium media/ playback + Blink platform/media WebMediaPlayerImpl) |
-| `platform/` | `platform` (host contracts), `platform_system` (system defaults), `platform_desktop` (shared window backend), `platform_linux`, `platform_macos`, `platform_windows`, `platform_ios` (native providers) |
+| `platform/` | `platform` (host contracts), `platform_system` (system defaults), `platform_desktop` (shared window backend), `platform_linux`, `platform_macos`, `platform_windows`, `platform_ios`, `platform_android` (native providers) |
 | `browser/` | the assembly: `browser`, `url_formatter`, `document`, `document_resources`, `document_image`, `event_loop`, `devtools` |
 
 `browser::Page` is the assembly root. It owns the document-side engines,
@@ -163,7 +163,11 @@ a native host with its own event loop. The host supplies BeginFrame clocks
 and render targets. The iOS target links its Rust library into the UIKit
 scene entry in `apps/rechrom_ios/ios`. Keep UIKit event handling, display
 links and output buffers in `platform_ios`. The shared Apple CoreText
-adapter lives in `platform_system`. Keep standalone Page construction independent of
+adapter lives in `platform_system`. The Android application in
+`apps/rechrom_android` links the same mobile application to a Kotlin Activity.
+Keep JNI, SurfaceView, Choreographer and InputConnection in `platform_android`.
+The Android font matcher lives alongside CoreText in `platform_system`.
+Keep standalone Page construction independent of
 `browser_app`.
 
 ### 1.2 Boundary interfaces
@@ -1002,9 +1006,9 @@ swap/present are host responsibilities.
   `platform_desktop` translates desktop events and binds
   clipboard, drag, dialogs, file access and presentation. Keep `winit`,
   `softbuffer` and raw window handles inside this backend.
-- `platform_linux`, `platform_macos`, `platform_windows` and `platform_ios` own native
+- `platform_linux`, `platform_macos`, `platform_windows`, `platform_ios` and `platform_android` own native
   providers. Select these crates with target-specific Cargo dependencies.
-  Keep platform packages independent of `browser`, `browser_app` and both apps.
+  Keep platform packages independent of `browser`, `browser_app` and all concrete apps.
   Concrete apps select native providers and install media services.
   `browser_app` owns shared chrome, accelerators, navigation, input routing
   and hit testing.

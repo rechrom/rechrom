@@ -219,7 +219,7 @@ mod tests {
             )
             .unwrap();
         }
-        let operation = unsafe { builder.ClipPath().unwrap().as_ref().unwrap() };
+        let operation = unsafe { builder.MutableClipPath().unwrap().as_ref().unwrap() };
         let operation = unsafe {
             &*(operation as *const dyn layout_style::style::clip_path_operation::ClipPathOperation
                 as *const layout_style::style::shape_clip_path_operation::ShapeClipPathOperation)

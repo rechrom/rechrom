@@ -1181,6 +1181,7 @@ impl PhysicalFragment {
         visitor.Trace(&self.break_token_);
         visitor.Trace(&self.oof_data_);
     }
+    #[inline]
     pub(crate) fn layout_object_ptr(&self) -> *mut LayoutObject {
         unsafe { &*self.layout_object_.get() }.Get()
     }
@@ -1190,6 +1191,7 @@ impl PhysicalFragment {
     }
 
     // cpp: layoutng_fragment_tree/physical_fragment.h:147-154
+    #[inline]
     pub fn Type(&self) -> FragmentType {
         if self.flags_.get(PhysicalFragmentFlags::TYPE) {
             FragmentType::kFragmentLineBox
@@ -1205,6 +1207,7 @@ impl PhysicalFragment {
         )
     }
 
+    #[inline]
     pub fn IsBox(&self) -> bool {
         self.Type() == FragmentType::kFragmentBox
     }
@@ -1292,6 +1295,7 @@ impl PhysicalFragment {
     }
 
     // cpp: layoutng_fragment_tree/physical_fragment.h:212-226
+    #[inline]
     pub fn IsCSSBox(&self) -> bool {
         !self.IsLineBox() && !self.IsFragmentainerBox()
     }
@@ -1355,6 +1359,7 @@ impl PhysicalFragment {
     }
 
     // cpp: layoutng_fragment_tree/physical_fragment.h:384-396
+    #[inline]
     pub fn GetLayoutObject(&self) -> *const LayoutObject {
         if self.IsCSSBox() {
             self.layout_object_ptr()
@@ -1371,11 +1376,13 @@ impl PhysicalFragment {
         }
     }
 
+    #[inline]
     pub fn GetSelfOrContainerLayoutObject(&self) -> *const LayoutObject {
         self.layout_object_ptr()
     }
 
     // cpp: layoutng_fragment_tree/physical_fragment.h:403-407
+    #[inline]
     pub fn IsLayoutObjectDestroyedOrMoved(&self) -> bool {
         self.layout_object_ptr().is_null()
     }

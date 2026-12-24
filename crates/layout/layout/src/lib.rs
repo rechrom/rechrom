@@ -102,6 +102,7 @@ pub mod lifecycle {
 /// and the borrowed cursors that walk it, and the fragment-local Paint
 /// sidecars those cursors lend out. Nothing here copies the tree.
 pub mod result {
+    pub use layout_base::boundary_types::PrePaintSlot;
     // Fragment walkers the interaction hit-test core reads directly
     // (core/layout/hit_testing over PhysicalFragment and InlineCursor).
     pub use layout_base::inline_cursor::{InlineBackwardCursor, InlineCursor};
@@ -153,7 +154,7 @@ pub mod result {
     };
     // Read by prepaint (paint-resource invalidation).
     pub use layout_base::fragment_tree::paint_resource_usage::{
-        SamePaintResourcesFor, RESOURCE_USAGE_WITHOUT_IMAGE_CLIENTS,
+        SamePaintResourcesFor, RESOURCE_USAGE_FOR_ROOT_PREPAINT, RESOURCE_USAGE_WITHOUT_IMAGE_CLIENTS,
     };
     // Layout-computed paint data Chromium's painters read off the painted
     // fragment's rare data, borrowed through PaintFragmentCursor

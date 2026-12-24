@@ -187,15 +187,24 @@ impl Display {
                 if self.scene.as_ref() == Some(&scene) {
                     return Ok(Vec::new());
                 }
-                // A prepared target is an aggregate of the exact root scene
-                // that existed when it was rendered.  It may be waiting
-                // behind the preceding native swap when a tab switch changes
-                // the embedded Surface.  Never submit that old aggregate
-                // after accepting the new scene: if the new toolbar frame is
-                // not ready yet, DrawPending must leave the last *presented*
-                // frame on screen rather than publish an already-rendered
-                // frame for the previous tab.
-                self.target.invalidate_pending_presentations();
+                // Display::Resize (display.cc:440-459) damages the next
+                // draw. A completed swap handed to the output device by
+                // SoftwareOutputDeviceMac::EndPaint still owns its place
+                // in the queue. Cancelling it on every size notification
+                // can starve the window thread during live resize.
+                //
+                // A tab/document switch, popup transition, scale change or
+                // different browser UI revision must still fence old output.
+                let same_embedding = self.scene.as_ref().is_some_and(|old| {
+                    old.toolbar_revision == scene.toolbar_revision
+                        && old.viewport.scale == scene.viewport.scale
+                        && old.placements.iter().map(|p| p.document)
+                            .eq(scene.placements.iter().map(|p| p.document))
+                });
+                if !same_embedding {
+                    self.target.invalidate_pending_presentations();
+                }
+                // Unsubmitted aggregates always belong to the exact old scene.
                 self.prepared = None;
                 self.UpdateCopyOutputsForScene(&scene);
                 self.scene = Some(scene);
@@ -464,6 +473,16 @@ impl Display {
                 ));
             }
         }
+        // As for a Scene update, a new frame (including a new size)
+        // from the same producer is damage, not an embedding replacement.
+        // The first frame of a new document can replace a navigation
+        // fallback, and a new embed token names a different producer.
+        let same_embedding = self.pages.get(&document).is_some_and(|current| {
+            current.local_surface_id.embed_token == local_surface_id.embed_token
+                && current.viewport.scale == submitted.viewport.scale
+                && current.provenance.content.map(|c| c.embedder_revision)
+                    == submitted.provenance.content.map(|c| c.embedder_revision)
+        });
         let generation_changed = self
             .pages
             .get(&document)
@@ -563,12 +582,9 @@ impl Display {
                 .any(|placement| self.Selected(placement.document) == Some(document))
         });
         if affects_current_scene {
-            // Native presentation is handed to AppKit asynchronously. A
-            // newer Surface can arrive after an older root was queued but
-            // before that IOSurface entered its Core Animation transaction.
-            // Invalidate the queued root here so it cannot land after the
-            // content update that replaced it.
-            self.target.invalidate_pending_presentations();
+            if !same_embedding {
+                self.target.invalidate_pending_presentations();
+            }
 
             // Only damage reachable from the current root can replace a
             // prepared aggregate or request another display draw. Background
@@ -1041,6 +1057,20 @@ impl Display {
                 (post_swap_ack)(sequence);
             }),
             Box::new(move |outcome| {
+                // A swap ACK releases the scheduler slot even when the
+                // native transaction was cancelled before reaching the layer.
+                if matches!(
+                    outcome,
+                    browser::page::PagePresentationOutcome::Unavailable(
+                        browser::page::PagePresentationUnavailableReason::DiscardedBeforePresentation
+                    )
+                ) {
+                    browser_tracing::instant(
+                        "present",
+                        "Display.DiscardedBeforePresentation",
+                        &[("present_sequence", sequence as f64)],
+                    );
+                }
                 for participant in participants{
                     (participant.notify)(browser::page::PageFramePresentationFeedback{surface_id:participant.frame.surface_id.0,viz_submission:participant.frame.submission,frame_token:participant.frame.frame_token,frame_id:participant.frame.frame_id,outcome});
                 }
@@ -1238,6 +1268,65 @@ mod tests {
 
     fn post_swap_skipped() -> Arc<dyn Fn() + Send + Sync> {
         Arc::new(|| {})
+    }
+
+    #[test]
+    fn queued_native_swap_survives_resize_but_not_an_embedding_change() {
+        use crate::page_presentation::{DeviceRect, Placement};
+        use platform::host::output::{OutputBuffer, OutputDevice, OutputSize, Presentation, Rect, SwapAck};
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        // Model a platform callback still queued on the window thread.
+        struct PendingOutput(Arc<AtomicBool>);
+        impl OutputDevice for PendingOutput {
+            fn invalidate_pending_presentations(&mut self) {
+                self.0.store(true, Ordering::Release);
+            }
+            fn prepare_render_target(
+                &mut self, _: OutputSize, _: u64, _: &[Rect],
+            ) -> io::Result<Box<dyn OutputBuffer>> {
+                unreachable!("the pending swap occupies the only slot")
+            }
+            fn present_prepared(
+                &mut self, _: Box<dyn OutputBuffer>, _: u64, _: SwapAck, _: Presentation,
+            ) -> io::Result<()> {
+                unreachable!("no second swap before ACK")
+            }
+        }
+
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let mut display = Display::New(
+            DisplayTarget::Window(Box::new(PendingOutput(cancelled.clone()))),
+            output(),
+            false,
+            Default::default(),
+        );
+        let mut root = scene(viewport(900));
+        root.placements.push(Placement {
+            document: (1, 1),
+            destination: DeviceRect::new(0, 48, 900, 1),
+        });
+        display.scene = Some(root.clone());
+        display.pending_swap = Some(17);
+        let send_scene = |display: &mut Display, scene: &Scene| {
+            display.Handle(Message::Scene(scene.clone()), &post_swap_skipped(), &post_swap_ack()).unwrap();
+        };
+        for width in [901, 905, 897] {
+            root.viewport.width = width;
+            root.placements[0].destination.width = width;
+            send_scene(&mut display, &root);
+            assert!(!cancelled.load(Ordering::Acquire));
+            assert_eq!(display.pending_swap, Some(17));
+            assert!(display.pending.is_some());
+        }
+        root.placements[0].document = (2, 1);
+        send_scene(&mut display, &root);
+        assert!(cancelled.swap(false, Ordering::AcqRel));
+        root.toolbar_revision += 1;
+        send_scene(&mut display, &root);
+        assert!(cancelled.load(Ordering::Acquire));
+        display.Handle(Message::SwapAck(17), &post_swap_skipped(), &post_swap_ack()).unwrap();
+        assert!(display.pending_swap.is_none());
     }
 
     #[test]

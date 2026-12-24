@@ -676,19 +676,19 @@ pub(crate) unsafe fn parse_ident(
     is_private: i32,
 ) -> JSAtom {
     let mut p = *pp;
-    let mut ident_buf = [0i8; 128];
+    let mut ident_buf = [0 as c_char; 128];
     let static_buf = ident_buf.as_mut_ptr();
     let mut buf = static_buf;
     let mut ident_size = 128usize;
     let mut ident_pos = 0usize;
     if is_private != 0 {
-        *buf = b'#' as i8;
+        *buf = b'#' as c_char;
         ident_pos += 1;
     }
     let atom = loop {
         let mut p1 = p;
         if c < 128 {
-            *buf.add(ident_pos) = c as i8;
+            *buf.add(ident_pos) = c as c_char;
             ident_pos += 1;
         } else {
             ident_pos += unicode_to_utf8(buf.add(ident_pos).cast(), c as u32) as usize;

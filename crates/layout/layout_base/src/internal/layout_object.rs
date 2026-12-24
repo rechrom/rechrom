@@ -2324,6 +2324,7 @@ impl LayoutObject {
     }
 
     // cpp: layoutng/internal/layout_object.h:1110-1117
+    #[inline]
     pub fn ChildrenInline(&self) -> bool {
         self.CheckIsNotDestroyed();
         self.bitfields_.children_inline_
@@ -2335,6 +2336,7 @@ impl LayoutObject {
     }
 
     // cpp: layoutng/internal/layout_object.h:1420-1442
+    #[inline]
     pub fn NeedsSimplifiedLayoutOnly(&self) -> bool {
         self.CheckIsNotDestroyed();
         self.bitfields_
@@ -2342,6 +2344,7 @@ impl LayoutObject {
             .needs_simplified_layout_only()
     }
 
+    #[inline]
     pub fn SelfNeedsFullLayout(&self) -> bool {
         self.CheckIsNotDestroyed();
         self.bitfields_
@@ -2349,6 +2352,7 @@ impl LayoutObject {
             .self_needs_full_layout()
     }
 
+    #[inline]
     pub fn ChildNeedsFullLayout(&self) -> bool {
         self.CheckIsNotDestroyed();
         self.bitfields_
@@ -2539,6 +2543,7 @@ impl LayoutObject {
         self.runtime_class_.set(class);
     }
 
+    #[inline]
     pub fn RuntimeClass(&self) -> LayoutObjectClass {
         self.runtime_class_.get()
     }
@@ -2632,6 +2637,7 @@ impl LayoutObject {
     }
 
     // cpp: layoutng/internal/layout_object.h:312-317
+    #[inline]
     pub fn CheckIsNotDestroyed(&self) {
         #[cfg(debug_assertions)]
         debug_assert!(!self.is_destroyed_);
@@ -2758,6 +2764,7 @@ impl LayoutObject {
         self.bitfields_.positioned_state_ != PositionedState::kIsStaticallyPositioned
     }
 
+    #[inline]
     pub fn IsInline(&self) -> bool {
         self.CheckIsNotDestroyed();
         self.bitfields_.is_inline_
@@ -3025,6 +3032,7 @@ impl LayoutObject {
     }
 
     // cpp: layoutng/internal/layout_object.h:2480-2484
+    #[inline]
     pub fn StyleRef(&self) -> &ComputedStyle {
         self.CheckIsNotDestroyed();
         let style = self.style_.Get();
@@ -3778,6 +3786,7 @@ impl LayoutObject {
         self.bitfields_.has_box_decoration_background_
     }
 
+    #[inline]
     pub fn NeedsLayout(&self) -> bool {
         self.CheckIsNotDestroyed();
         self.bitfields_.layout_invalidation_.needs_layout()

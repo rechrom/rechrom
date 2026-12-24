@@ -556,6 +556,7 @@ impl RuleData {
     pub fn Rule(&self) -> &Rc<StyleRule> {
         &self.rule
     }
+    #[inline]
     pub fn Selector(&self) -> CSSSelectorComplex<'_> {
         self.rule
             .Selectors()
@@ -569,9 +570,11 @@ impl RuleData {
     pub fn SelectorIndex(&self) -> u32 {
         self.selector_index
     }
+    #[inline]
     pub fn IsEntirelyCoveredByBucketing(&self) -> bool {
         self.is_entirely_covered_by_bucketing
     }
+    #[inline]
     pub fn SelectorIsEasy(&self) -> bool {
         self.is_easy
     }
@@ -587,9 +590,11 @@ impl RuleData {
     pub fn GetValidPropertyFilter(&self) -> ValidPropertyFilter {
         self.valid_property_filter
     }
+    #[inline]
     pub fn RejectElement(&self, element_filter: u32) -> bool {
         element_filter & self.subject_filter != self.subject_filter
     }
+    #[inline]
     pub fn DescendantSelectorIdentifierHashes<'a>(&self, backing: &'a [u16]) -> &'a [u16] {
         let start = self.bloom_hash_pos as usize;
         &backing[start..start + self.bloom_hash_size as usize]
@@ -1595,21 +1600,16 @@ impl RuleSet {
     /// a retained StyleRule has a RuleData entry before making the translated
     /// buckets authoritative.  Callers must still use the keyed bucket
     /// accessors for candidate selection.
-    pub fn AllRuleData(&self) -> Vec<&RuleData> {
-        let mut result = Vec::new();
-        for map in [
-            &self.id_rules,
-            &self.class_rules,
-            &self.attr_rules,
-            &self.tag_rules,
-            &self.ua_shadow_pseudo_element_rules,
-            &self.input_rules,
-        ] {
-            for (_, bucket) in map.Buckets() {
-                result.extend(bucket);
-            }
-        }
-        for bucket in [
+    pub fn AllRuleData(&self) -> impl Iterator<Item = &RuleData> {
+        // Bucketing only indexes RuleMap's backing store. Inventory walks
+        // need neither the keys nor a copy of every bucket on media changes.
+        [
+            self.id_rules.backing.as_slice(),
+            self.class_rules.backing.as_slice(),
+            self.attr_rules.backing.as_slice(),
+            self.tag_rules.backing.as_slice(),
+            self.ua_shadow_pseudo_element_rules.backing.as_slice(),
+            self.input_rules.backing.as_slice(),
             self.link_pseudo_class_rules.as_slice(),
             self.cue_pseudo_rules.as_slice(),
             self.focus_pseudo_class_rules.as_slice(),
@@ -1622,10 +1622,9 @@ impl RuleSet {
             self.active_view_transition_rules.as_slice(),
             self.unbounded_pseudo_class_rules.as_slice(),
             self.root_element_rules.as_slice(),
-        ] {
-            result.extend(bucket);
-        }
-        result
+        ]
+        .into_iter()
+        .flatten()
     }
     pub fn PageRules(&self) -> &[CascadeLayered<TypedRuleRef<PageRuleKind>>] {
         &self.page_rules
@@ -1809,6 +1808,7 @@ impl RuleSet {
     pub fn ScopeIntervals(&self) -> &[Interval<Rc<StyleScope>>] {
         &self.scope_intervals
     }
+    #[inline]
     pub fn BloomHashBacking(&self) -> &[u16] {
         &self.bloom_hash_backing
     }
@@ -2143,7 +2143,7 @@ impl RuleSet {
         other: &Self,
         only_include: &StyleRuleIdentitySet,
     ) {
-        if other.rule_count == 0 {
+        if other.rule_count == 0 || only_include.rules.is_empty() {
             return;
         }
         let mut transfer = DiffRuleTransfer {

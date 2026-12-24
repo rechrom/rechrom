@@ -127,8 +127,7 @@ fn IsTextNodeObject(object: &LayoutObject) -> bool {
     object.IsText() && object.SourceKind() == Some(NodeKind::kText)
 }
 
-#[inline(never)]
-fn rebind_targeted_font(object: *mut LayoutObject) -> bool {
+fn mark_targeted_font_dirty(object: *mut LayoutObject) -> bool {
     let current = unsafe { &mut *object };
     debug_assert!(current.Attachment().is_some());
     let (previous_font, binding_clean) = bound_font(current);
@@ -145,34 +144,10 @@ fn rebind_targeted_font(object: *mut LayoutObject) -> bool {
     {
         return false;
     }
-    if IsTextNodeObject(current) {
-        let logical_parent = text_layout_parent(current);
-        if !logical_parent.is_null() {
-            let layout_parent = unsafe { &mut *logical_parent };
-            let style = if layout_parent.IsInitialLetterBox() {
-                InitialLetterTextStyle(layout_parent)
-            } else {
-                layout_parent.StyleRef() as *const StyleComputedStyle
-            };
-            let actual_parent = current.Parent();
-            let object_style =
-                if !actual_parent.is_null() && unsafe { &*actual_parent }.IsLayoutTextCombine() {
-                    unsafe { &*actual_parent }.StyleRef() as *const StyleComputedStyle
-                } else {
-                    style
-                };
-            current.SetStyleWithChanges(object_style, ApplyStyleChanges::kNo);
-            let text = unsafe { &mut *To::<LayoutText>(object) };
-            text.InvalidateInlineItems();
-            text.SetNeedsCollectInlines();
-            text.SetNeedsLayoutAndIntrinsicWidthsRecalcAndFullPaintInvalidation(
-                &raw const kFontsChanged,
-            );
-        }
-    } else {
-        rebind_element_fonts(current);
-    }
-    record_bound_font(current) != previous_font
+    // Leave the old binding intact until the parent-first walk compares
+    // it with the resolved font and propagates changes to its children.
+    current.AttachmentMut().font_binding_clean = false;
+    true
 }
 
 /// Rebind an attached element's style, and its ::first-line style, to the
@@ -483,16 +458,16 @@ pub(super) fn prepare_layout_object_tree(
     {
         let _phase = crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::RebindFonts);
         if reuse_prepared_fonts {
+            // A local style change (e.g. a media query) is not a new
+            // FontSelector generation. Keep unrelated InlineNodeData and
+            // shaping results, just as for other dirty layout objects.
+            let mut needs_rebind = targeted_font_objects.is_none();
             if let Some(objects) = targeted_font_objects {
-                let font_changed = objects.iter().copied().any(rebind_targeted_font);
-                if font_changed {
-                    // A changed inherited binding can affect descendants and
-                    // anonymous owners outside the targeted style update. The
-                    // rare font-changing path takes the complete Chromium
-                    // invalidation walk; ordinary geometry styles stay local.
-                    rebind_fonts_from_constraint_space(root, false);
+                for &object in objects {
+                    needs_rebind |= mark_targeted_font_dirty(object);
                 }
-            } else {
+            }
+            if needs_rebind {
                 rebind_fonts_from_constraint_space(root, true);
             }
         } else {

@@ -2,8 +2,8 @@
 //! Persistent hash-trie storage for inherited style data.
 //!
 //! cpp: third_party/blink/renderer/core/style/style_variables.h HashTrieNode.
-//! Copies share the root. A write clones only the nodes between the root and
-//! the changed leaf; unrelated subtrees and their key/value owners stay shared.
+//! Copies share the root. Writes copy shared nodes on the changed path
+//! and reuse uniquely owned nodes, including across successive declarations.
 
 use std::{
     fmt,
@@ -76,51 +76,41 @@ fn MergeLeaves<V>(left: Rc<Node<V>>, right: Rc<Node<V>>, shift: u32) -> Rc<Node<
     })
 }
 
+// cpp: style_variables.h HashTrieNode::Set. Rc::make_mut checks sharing
+// at each level: a unique root can still have shared descendants.
 fn Insert<V: Clone>(
-    node: &Rc<Node<V>>,
+    node: &mut Rc<Node<V>>,
     hash: u64,
     key: std::string::String,
     value: V,
     shift: u32,
-) -> Rc<Node<V>> {
-    match node.as_ref() {
-        Node::Leaf {
-            hash: leaf_hash,
-            entries,
-        } => {
-            if *leaf_hash != hash {
-                return MergeLeaves(node.clone(), Leaf(hash, key, value), shift);
+) -> Option<V> {
+    if matches!(node.as_ref(), Node::Leaf { hash: old, .. } if *old != hash) {
+        *node = MergeLeaves(node.clone(), Leaf(hash, key, value), shift);
+        return None;
+    }
+    match Rc::make_mut(node) {
+        Node::Leaf { entries, .. } => {
+            if let Some((_, old)) = entries.iter_mut().find(|(name, _)| name == &key) {
+                return Some(std::mem::replace(old, value));
             }
-            let mut next = entries.to_vec();
-            if let Some((_, old)) = next.iter_mut().find(|(name, _)| name == &key) {
-                *old = value;
-            } else {
-                next.push((key, value));
-            }
-            Rc::new(Node::Leaf {
-                hash,
-                entries: next.into_boxed_slice(),
-            })
+            let mut next = std::mem::take(entries).into_vec();
+            next.push((key, value));
+            *entries = next.into_boxed_slice();
         }
         Node::Branch { bitmap, children } => {
-            let slot = Slot(hash, shift);
-            let bit = 1 << slot;
+            let bit = 1 << Slot(hash, shift);
             let index = ChildIndex(*bitmap, bit);
-            let mut next = children.to_vec();
-            let next_bitmap;
-            if bitmap & bit == 0 {
-                next.insert(index, Leaf(hash, key, value));
-                next_bitmap = bitmap | bit;
-            } else {
-                next[index] = Insert(&next[index], hash, key, value, shift + FANOUT_BITS);
-                next_bitmap = *bitmap;
+            if *bitmap & bit != 0 {
+                return Insert(&mut children[index], hash, key, value, shift + FANOUT_BITS);
             }
-            Rc::new(Node::Branch {
-                bitmap: next_bitmap,
-                children: next.into_boxed_slice(),
-            })
+            let mut next = std::mem::take(children).into_vec();
+            next.insert(index, Leaf(hash, key, value));
+            *children = next.into_boxed_slice();
+            *bitmap |= bit;
         }
     }
+    None
 }
 
 fn Remove<V: Clone>(node: &Rc<Node<V>>, hash: u64, key: &str, shift: u32) -> Option<Rc<Node<V>>> {
@@ -286,6 +276,85 @@ impl<V> PersistentHashTrieMap<V> {
         }
     }
 
+    /// Like HashTrieNode equality, skip shared branches. Invalidation needs
+    /// every changed name, including additions and removals, exactly once.
+    pub fn for_each_difference_by(
+        &self,
+        other: &Self,
+        mut values_equal: impl FnMut(&V, &V) -> bool,
+        mut changed: impl FnMut(&std::string::String),
+    ) {
+        // A compressed leaf may face a branch after a split or removal.
+        // Treat it as occupying just its own slot at the current level.
+        fn Slots<V>(node: &Node<V>, shift: u32) -> u32 {
+            match node {
+                Node::Branch { bitmap, .. } => *bitmap,
+                Node::Leaf { hash, .. } => 1 << Slot(*hash, shift),
+            }
+        }
+        fn Child<V>(node: &Node<V>, bit: u32) -> &Node<V> {
+            match node {
+                Node::Branch { bitmap, children } => &children[ChildIndex(*bitmap, bit)],
+                Node::Leaf { .. } => node,
+            }
+        }
+        fn Visit<V>(
+            left: Option<&Node<V>>,
+            right: Option<&Node<V>>,
+            shift: u32,
+            equal: &mut impl FnMut(&V, &V) -> bool,
+            changed: &mut impl FnMut(&std::string::String),
+        ) {
+            let (Some(a), Some(b)) = (left, right) else {
+                for (name, _) in Iter::new(left.or(right)) {
+                    changed(name);
+                }
+                return;
+            };
+            if std::ptr::eq(a, b) {
+                return;
+            }
+            if let (Node::Leaf { entries: old, .. }, Node::Leaf { entries: new, .. }) = (a, b) {
+                for (name, value) in old.iter() {
+                    if new
+                        .iter()
+                        .find(|(key, _)| key == name)
+                        .is_none_or(|(_, v)| !equal(value, v))
+                    {
+                        changed(name);
+                    }
+                }
+                for (name, _) in new.iter() {
+                    if !old.iter().any(|(key, _)| key == name) {
+                        changed(name);
+                    }
+                }
+                return;
+            }
+            let old = Slots(a, shift);
+            let new = Slots(b, shift);
+            let mut slots = old | new;
+            while slots != 0 {
+                let bit = slots & slots.wrapping_neg();
+                slots &= slots - 1;
+                Visit(
+                    (old & bit != 0).then(|| Child(a, bit)),
+                    (new & bit != 0).then(|| Child(b, bit)),
+                    shift + FANOUT_BITS,
+                    equal,
+                    changed,
+                );
+            }
+        }
+        Visit(
+            self.root.as_deref(),
+            other.root.as_deref(),
+            0,
+            &mut values_equal,
+            &mut changed,
+        );
+    }
+
     pub fn root_id(&self) -> usize {
         self.root
             .as_ref()
@@ -354,12 +423,14 @@ impl<V> PersistentHashTrieMap<V> {
 
 impl<V: Clone> PersistentHashTrieMap<V> {
     pub fn insert(&mut self, key: std::string::String, value: V) -> Option<V> {
-        let old = self.get(&key).cloned();
         let hash = KeyHash(&key);
-        self.root = Some(match &self.root {
+        let old = match self.root.as_mut() {
             Some(root) => Insert(root, hash, key, value, 0),
-            None => Leaf(hash, key, value),
-        });
+            None => {
+                self.root = Some(Leaf(hash, key, value));
+                None
+            }
+        };
         if old.is_none() {
             self.length += 1;
         }
@@ -470,6 +541,21 @@ mod tests {
             untouched
         );
         assert!(!parent.ptr_eq(&snapshot));
+        let root = parent.root_id();
+        parent.insert("--v7".into(), 9001);
+        assert_eq!(parent.root_id(), root);
+        let mut comparisons = 0;
+        let mut changed = Vec::new();
+        snapshot.for_each_difference_by(
+            &parent,
+            |a, b| {
+                comparisons += 1;
+                a == b
+            },
+            |name| changed.push(name.clone()),
+        );
+        assert_eq!(changed, ["--v7"]);
+        assert_eq!(comparisons, 1);
         assert_eq!(parent.len(), snapshot.len());
     }
 
@@ -539,7 +625,7 @@ mod tests {
             state ^= state >> 7;
             state ^= state << 17;
             let key = format!("--v{}", state as usize % 1024);
-            if state & 3 == 0 {
+            if (state >> 10) & 3 == 0 {
                 assert_eq!(trie.remove(&key), model.remove(&key));
             } else {
                 let value = (state >> 32) as i32;
@@ -557,6 +643,21 @@ mod tests {
             .collect::<HashMap<_, _>>();
         assert_eq!(materialized, model);
         for (snapshot, expected) in snapshots {
+            let changes = expected
+                .keys()
+                .chain(model.keys())
+                .filter(|key| expected.get(*key) != model.get(*key))
+                .cloned()
+                .collect::<std::collections::HashSet<_>>();
+            let mut reported = std::collections::HashSet::new();
+            snapshot.for_each_difference_by(
+                &trie,
+                |a, b| a == b,
+                |name| {
+                    assert!(reported.insert(name.clone()));
+                },
+            );
+            assert_eq!(reported, changes);
             assert_eq!(snapshot.len(), expected.len());
             for (key, value) in expected {
                 assert_eq!(snapshot.get(&key), Some(&value));

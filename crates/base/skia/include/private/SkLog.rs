@@ -7,16 +7,9 @@ pub use crate::src::ports::SkLog_stdio::SkLogVAList;
 // Source: src/ports/SkLog_win.cpp
 #[cfg(all(skia_use_default_log, target_os = "windows"))]
 pub use crate::src::ports::SkLog_win::SkLogVAList;
-// Real platform-defined entry: its Android body (SkLog_android.cpp) is not
-// translated. This declaration is not an output fallback or implemented sink.
+// Source: src/ports/SkLog_android.cpp:27-55
 #[cfg(all(skia_use_default_log, target_os = "android"))]
-unsafe extern "C" {
-    pub fn SkLogVAList(
-        priority: crate::include::private::SkLogPriority::SkLogPriority,
-        format: *const u8,
-        args: core::ffi::VaList<'_>,
-    );
-}
+pub use crate::src::ports::SkLog_android::SkLogVAList;
 // Source: include/private/SkLog.h:21-21
 use crate::include::private::SkLogPriority::SkLogPriority;
 #[cfg(skia_use_default_log)]

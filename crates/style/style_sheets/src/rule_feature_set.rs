@@ -89,21 +89,29 @@ impl RuleFeatureSet {
         selector: CSSSelectorComplex<'_>,
         scope: Option<&crate::style_scope::StyleScope>,
     ) -> SelectorPreMatch {
-        // Chromium RuleInvalidationDataVisitor::CollectMetadataFromSelector,
-        // rule_invalidation_data_visitor.cc:403-418. Preserve the compiled
-        // selector metadata on the RuleSet.
-        fn uses_window_inactive(selector: CSSSelectorComplex<'_>) -> bool {
-            selector.SimpleSelectors().any(|simple| {
-                simple.GetPseudoType() == PseudoType::kPseudoWindowInactive
-                    || simple
-                        .SelectorListOrParent()
-                        .is_some_and(|list| list.ComplexSelectors().any(uses_window_inactive))
-            })
+        let mut metadata = FeatureMetadata::default();
+        metadata.collect(selector, true, true);
+        self.uses_window_inactive_selector |= metadata.window_inactive;
+        if metadata.has {
+            collect_has_argument_values(self, selector);
         }
-        self.uses_window_inactive_selector |= uses_window_inactive(selector);
-        collect_user_action_features(self, selector, scope);
-        collect_attribute_features(self, selector, scope);
-        collect_has_argument_values(self, selector);
+        if metadata.has_combinator || metadata.cross_tree || metadata.has || scope.is_some() {
+            collect_attribute_features(self, selector, &metadata, scope.is_some());
+        }
+        // RuleInvalidationDataVisitor (rule_invalidation_data_visitor.cc:
+        // 741-751) sets InvalidatesSelf only in subject position. In
+        // :empty + .target only the sibling set needs to reach .target.
+        if metadata.empty_subject {
+            use crate::invalidation::invalidation_set::DescendantInvalidationSet;
+            self.pseudo_state_invalidation
+                .entry(PseudoType::kPseudoEmpty)
+                .or_insert_with(DescendantInvalidationSet::Create)
+                .borrow_mut()
+                .SetInvalidatesSelf();
+        }
+        if !metadata.pseudos.is_empty() || scope.is_some() {
+            collect_user_action_features(self, selector, metadata, scope);
+        }
         SelectorPreMatch::kMayMatch
     }
 }
@@ -129,10 +137,8 @@ fn collect_has_argument_values(features: &mut RuleFeatureSet, selector: CSSSelec
                     if argument_simple.GetPseudoType() == PseudoType::kPseudoRelativeAnchor {
                         break;
                     }
-                    value_added |= add_value_of_simple_selector_in_has_argument(
-                        features,
-                        argument_simple,
-                    );
+                    value_added |=
+                        add_value_of_simple_selector_in_has_argument(features, argument_simple);
                     if argument_simple.Relation() != RelationType::kSubSelector {
                         if !value_added {
                             features.universal_in_has_argument = true;
@@ -155,7 +161,8 @@ fn add_value_of_simple_selector_in_has_argument(
     features: &mut RuleFeatureSet,
     simple: &crate::css_selector::CSSSelector,
 ) -> bool {
-    if matches!(simple.Match(), MatchType::kClass | MatchType::kId) || simple.IsAttributeSelector() {
+    if matches!(simple.Match(), MatchType::kClass | MatchType::kId) || simple.IsAttributeSelector()
+    {
         // classes_in_has_argument_ / ids_in_has_argument_ /
         // attributes_in_has_argument_ are `has_argument_keys`.
         return true;
@@ -202,126 +209,144 @@ fn add_value_of_simple_selector_in_has_argument(
     }
 }
 
-// RuleInvalidationDataVisitor distinguishes a pseudo on the subject from one
-// which invalidates descendants, siblings or :has() subjects. Retain those
-// target features while RuleSet still owns the compiled selector, rather than
-// reparsing a CSSOM projection during each input event.
-fn user_action_features(
-    selector: CSSSelectorComplex<'_>,
-) -> (BTreeSet<PseudoType>, BTreeSet<PseudoType>) {
-    use crate::css_selector::RelationType;
-    let (mut any, mut relational, mut subject) = (BTreeSet::new(), BTreeSet::new(), true);
-    for simple in selector.SimpleSelectors() {
-        let pseudo = simple.GetPseudoType();
-        if matches!(
-            simple.Match(),
-            MatchType::kPseudoClass | MatchType::kPseudoElement
-        ) && matches!(
-            pseudo,
-            PseudoType::kPseudoHover
-                | PseudoType::kPseudoActive
-                | PseudoType::kPseudoActiveOption
-                | PseudoType::kPseudoOpen
-                | PseudoType::kPseudoFiltered
-                | PseudoType::kPseudoFocus
-                | PseudoType::kPseudoFocusVisible
-                | PseudoType::kPseudoFocusWithin
-                | PseudoType::kPseudoMultiSelectFocus
-                | PseudoType::kPseudoSpatialNavigationFocus
-                | PseudoType::kPseudoAnyLink
-                | PseudoType::kPseudoWebkitAnyLink
-                | PseudoType::kPseudoLink
-                | PseudoType::kPseudoVisited
-                | PseudoType::kPseudoPlaceholderShown
-                | PseudoType::kPseudoDefault
-                | PseudoType::kPseudoHasDatalist
-                | PseudoType::kPseudoIndeterminate
-                | PseudoType::kPseudoHas
-                | PseudoType::kPseudoDir
-                // SupportsInvalidation (rule_invalidation_data_visitor.cc:
-                // 42-199): the form-validity and element-state pseudo-classes
-                // DOM reports through Element::PseudoStateChanged
-                // (ListedElement::SetNeedsValidityCheck, listed_element.cc:
-                // 654-665; HTMLMediaElement and CustomStateSet) also get
-                // pseudo invalidation sets, so a relational `form:invalid
-                // .submit` or `input:invalid + label` is invalidated through
-                // its sets instead of being missed.
-                | PseudoType::kPseudoValid
-                | PseudoType::kPseudoInvalid
-                | PseudoType::kPseudoUserValid
-                | PseudoType::kPseudoUserInvalid
-                | PseudoType::kPseudoState
-                | PseudoType::kPseudoPaused
-                | PseudoType::kPseudoPlaying
-                | PseudoType::kPseudoBuffering
-                | PseudoType::kPseudoStalled
-                | PseudoType::kPseudoMuted
-                | PseudoType::kPseudoSeeking
-                // SupportsInvalidation: ContainerNode::
-                // CheckForSiblingStyleChanges reports a new first / last
-                // child through Element::PseudoStateChanged
-                // (container_node.cc:1696-1709), so a relational
-                // `li:first-child .x` or `li:last-child + li` gets sets too.
-                | PseudoType::kPseudoFirstChild
-                | PseudoType::kPseudoLastChild
-                | PseudoType::kPseudoOnlyChild
-        ) {
-            any.insert(pseudo);
-            if !subject {
-                relational.insert(pseudo);
+// cpp: RuleInvalidationDataVisitor::CollectMetadataFromSelector and
+// CollectMetadataFromSelectorList (rule_invalidation_data_visitor.cc:402-483).
+// Accumulate the combinators and pseudo states in one walk of the compiled
+// selector, including its nested lists. Only construct invalidation sets for
+// features that are present.
+#[derive(Default)]
+struct FeatureMetadata {
+    pseudos: BTreeSet<PseudoType>,
+    window_inactive: bool,
+    empty_subject: bool,
+    has: bool,
+    has_combinator: bool,
+    siblings: bool,
+    outer_siblings: bool,
+    cross_tree: bool,
+    non_descendant: bool,
+}
+
+impl FeatureMetadata {
+    fn collect(&mut self, selector: CSSSelectorComplex<'_>, mut subject: bool, top_level: bool) {
+        use crate::css_selector::RelationType::*;
+        for simple in selector.SimpleSelectors() {
+            let pseudo = simple.GetPseudoType();
+            let relation = simple.Relation();
+            self.window_inactive |= pseudo == PseudoType::kPseudoWindowInactive;
+            self.empty_subject |= subject && pseudo == PseudoType::kPseudoEmpty;
+            self.has |= pseudo == PseudoType::kPseudoHas;
+            self.has_combinator |= relation != kSubSelector;
+            let adjacent = matches!(relation, kDirectAdjacent | kIndirectAdjacent);
+            self.outer_siblings |= top_level && adjacent;
+            self.siblings |= adjacent
+                || matches!(
+                    relation,
+                    kRelativeDirectAdjacent | kRelativeIndirectAdjacent
+                );
+            self.cross_tree |= matches!(relation, kUAShadow | kShadowSlot | kShadowPart)
+                || matches!(
+                    pseudo,
+                    PseudoType::kPseudoHost
+                        | PseudoType::kPseudoHostContext
+                        | PseudoType::kPseudoPart
+                        | PseudoType::kPseudoSlotted
+                );
+            // Only siblings in the outer complex selector are covered by
+            // the sibling set. A nested sibling needs the conservative path.
+            self.non_descendant |= matches!(relation, kShadowSlot | kShadowPart)
+                || (!top_level && adjacent)
+                || matches!(
+                    pseudo,
+                    PseudoType::kPseudoHas
+                        | PseudoType::kPseudoNthChild
+                        | PseudoType::kPseudoNthLastChild
+                        | PseudoType::kPseudoNthOfType
+                        | PseudoType::kPseudoNthLastOfType
+                );
+            if !subject && is_user_action_pseudo(simple.Match(), pseudo) {
+                self.pseudos.insert(pseudo);
             }
-        }
-        if let Some(list) = simple.SelectorListOrParent() {
-            for nested in list.ComplexSelectors() {
-                let (nested_any, nested_relational) = user_action_features(nested);
-                any.extend(nested_any.iter().copied());
-                relational.extend(nested_relational);
-                if !subject
-                    || !matches!(
+            if let Some(list) = simple.SelectorListOrParent() {
+                // :is(), :where(), :not() and nesting preserve subject
+                // position. Other lists contribute all their pseudo states.
+                let nested_subject = subject
+                    && matches!(
                         pseudo,
                         PseudoType::kPseudoIs
                             | PseudoType::kPseudoAny
                             | PseudoType::kPseudoWhere
                             | PseudoType::kPseudoNot
                             | PseudoType::kPseudoParent
-                    )
-                {
-                    relational.extend(nested_any);
+                    );
+                for nested in list.ComplexSelectors() {
+                    self.collect(nested, nested_subject, false);
                 }
             }
-        }
-        if !matches!(
-            simple.Relation(),
-            RelationType::kSubSelector | RelationType::kPseudoChild
-        ) {
-            subject = false;
+            subject &= matches!(relation, kSubSelector | kPseudoChild);
         }
     }
-    (any, relational)
 }
 
-/// A selector whose pseudo-classes neither the descendant set nor the
-/// sibling set reaches: a shadow slot/part combinator, :has(), an nth
-/// pseudo-class, or a sibling combinator inside a nested selector list. A
-/// sibling combinator of the outer complex selector (`top_level`) is covered
-/// by `pseudo_sibling_invalidation` (collect_pseudo_sibling_features).
-fn non_descendant_user_action_selector(selector: CSSSelectorComplex<'_>, top_level: bool) -> bool {
-    use crate::css_selector::RelationType::*;
-    selector.SimpleSelectors().any(|simple| {
-        matches!(simple.Relation(), kShadowSlot | kShadowPart)
-            || (!top_level && matches!(simple.Relation(), kDirectAdjacent | kIndirectAdjacent))
-            || matches!(
-            simple.GetPseudoType(),
-            PseudoType::kPseudoHas
-                | PseudoType::kPseudoNthChild
-                | PseudoType::kPseudoNthLastChild
-                | PseudoType::kPseudoNthOfType
-                | PseudoType::kPseudoNthLastOfType
-        ) || simple.SelectorListOrParent().is_some_and(|list| {
-            list.ComplexSelectors()
-                .any(|nested| non_descendant_user_action_selector(nested, false))
-        })
-    })
+fn is_user_action_pseudo(kind: MatchType, pseudo: PseudoType) -> bool {
+    matches!(kind, MatchType::kPseudoClass | MatchType::kPseudoElement)
+        && matches!(
+            pseudo,
+            PseudoType::kPseudoHover
+            | PseudoType::kPseudoActive
+            | PseudoType::kPseudoActiveOption
+            | PseudoType::kPseudoOpen
+            | PseudoType::kPseudoFiltered
+            | PseudoType::kPseudoFocus
+            | PseudoType::kPseudoFocusVisible
+            | PseudoType::kPseudoFocusWithin
+            | PseudoType::kPseudoMultiSelectFocus
+            | PseudoType::kPseudoSpatialNavigationFocus
+            | PseudoType::kPseudoAnyLink
+            | PseudoType::kPseudoWebkitAnyLink
+            | PseudoType::kPseudoLink
+            | PseudoType::kPseudoVisited
+            | PseudoType::kPseudoPlaceholderShown
+            | PseudoType::kPseudoDefault
+            | PseudoType::kPseudoHasDatalist
+            | PseudoType::kPseudoIndeterminate
+            | PseudoType::kPseudoHas
+            | PseudoType::kPseudoDir
+            // SupportsInvalidation (rule_invalidation_data_visitor.cc:
+            // 42-199): the form-validity and element-state pseudo-classes
+            // DOM reports through Element::PseudoStateChanged
+            // (ListedElement::SetNeedsValidityCheck, listed_element.cc:
+            // 654-665; HTMLMediaElement and CustomStateSet) also get
+            // pseudo invalidation sets, so a relational `form:invalid
+            // .submit` or `input:invalid + label` is invalidated through
+            // its sets instead of being missed.
+            | PseudoType::kPseudoValid
+            | PseudoType::kPseudoInvalid
+            | PseudoType::kPseudoUserValid
+            | PseudoType::kPseudoUserInvalid
+            | PseudoType::kPseudoState
+            | PseudoType::kPseudoPaused
+            | PseudoType::kPseudoPlaying
+            | PseudoType::kPseudoBuffering
+            | PseudoType::kPseudoStalled
+            | PseudoType::kPseudoMuted
+            | PseudoType::kPseudoSeeking
+            | PseudoType::kPseudoEmpty
+            // SupportsInvalidation: ContainerNode::
+            // CheckForSiblingStyleChanges reports a new first / last
+            // child through Element::PseudoStateChanged
+            // (container_node.cc:1696-1709), so a relational
+            // `li:first-child .x` or `li:last-child + li` gets sets too.
+            | PseudoType::kPseudoFirstChild
+            | PseudoType::kPseudoLastChild
+            | PseudoType::kPseudoOnlyChild
+        )
+}
+
+fn all_pseudo_states(selector: CSSSelectorComplex<'_>) -> BTreeSet<PseudoType> {
+    let mut metadata = FeatureMetadata::default();
+    metadata.collect(selector, false, true);
+    metadata.pseudos
 }
 
 /// The element-state pseudo-classes DOM reports through
@@ -343,13 +368,6 @@ fn element_state_pseudo(pseudo: PseudoType) -> bool {
             | PseudoType::kPseudoMuted
             | PseudoType::kPseudoSeeking
     )
-}
-
-fn has_sibling_combinator(selector: CSSSelectorComplex<'_>) -> bool {
-    use crate::css_selector::RelationType::*;
-    selector
-        .SimpleSelectors()
-        .any(|simple| matches!(simple.Relation(), kDirectAdjacent | kIndirectAdjacent))
 }
 
 /// RuleInvalidationDataVisitor::AddFeaturesToInvalidationSets
@@ -411,7 +429,7 @@ fn collect_pseudo_sibling_features(
                 found = true;
             } else if let Some(list) = simple.SelectorListOrParent() {
                 for nested in list.ComplexSelectors() {
-                    if !user_action_features(nested).0.contains(&pseudo) {
+                    if !all_pseudo_states(nested).contains(&pseudo) {
                         continue;
                     }
                     if matches!(
@@ -472,7 +490,10 @@ fn collect_pseudo_sibling_features(
                     if sibling_is_subject {
                         value.SetInvalidatesSelf();
                     } else {
-                        collect_user_action_subject(&mut value.EnsureSiblingDescendants(), selector);
+                        collect_user_action_subject(
+                            &mut value.EnsureSiblingDescendants(),
+                            selector,
+                        );
                     }
                 }
                 match slot.clone() {
@@ -510,7 +531,7 @@ fn collect_pseudo_sibling_features(
                 // A shadow combinator crosses a tree boundary these sets do
                 // not follow from a pseudo-class anchor further left.
                 _ => {
-                    if user_action_features(next).0.contains(&pseudo) {
+                    if all_pseudo_states(next).contains(&pseudo) {
                         return false;
                     }
                     sibling = None;
@@ -541,13 +562,16 @@ fn nested_pseudo_position(nested: CSSSelectorComplex<'_>, pseudo: PseudoType) ->
     let mut in_rightmost = true;
     for simple in nested.SimpleSelectors() {
         if simple.GetPseudoType() == pseudo
-            && matches!(simple.Match(), MatchType::kPseudoClass | MatchType::kPseudoElement)
+            && matches!(
+                simple.Match(),
+                MatchType::kPseudoClass | MatchType::kPseudoElement
+            )
         {
             holds = true;
         } else if let Some(list) = simple.SelectorListOrParent() {
             if list
                 .ComplexSelectors()
-                .any(|deeper| user_action_features(deeper).0.contains(&pseudo))
+                .any(|deeper| all_pseudo_states(deeper).contains(&pseudo))
             {
                 return None;
             }
@@ -564,7 +588,10 @@ fn nested_pseudo_position(nested: CSSSelectorComplex<'_>, pseudo: PseudoType) ->
                 return None;
             }
         }
-        if !matches!(relation, kDescendant | kChild | kDirectAdjacent | kIndirectAdjacent) {
+        if !matches!(
+            relation,
+            kDescendant | kChild | kDirectAdjacent | kIndirectAdjacent
+        ) {
             return None;
         }
         rightward = Some(relation);
@@ -587,7 +614,8 @@ fn nested_pseudo_position(nested: CSSSelectorComplex<'_>, pseudo: PseudoType) ->
 fn collect_attribute_features(
     features: &mut RuleFeatureSet,
     selector: CSSSelectorComplex<'_>,
-    scope: Option<&crate::style_scope::StyleScope>,
+    metadata: &FeatureMetadata,
+    scoped: bool,
 ) {
     use crate::css_selector::RelationType::*;
     use crate::invalidation::invalidation_set::DescendantInvalidationSet;
@@ -612,30 +640,6 @@ fn collect_attribute_features(
             }
         }
     }
-    fn relations(selector: CSSSelectorComplex<'_>, siblings: &mut bool, cross: &mut bool) {
-        for simple in selector.SimpleSelectors() {
-            *siblings |= matches!(
-                simple.Relation(),
-                kDirectAdjacent
-                    | kIndirectAdjacent
-                    | kRelativeDirectAdjacent
-                    | kRelativeIndirectAdjacent
-            );
-            *cross |= matches!(simple.Relation(), kUAShadow | kShadowSlot | kShadowPart)
-                || matches!(
-                    simple.GetPseudoType(),
-                    PseudoType::kPseudoHost
-                        | PseudoType::kPseudoHostContext
-                        | PseudoType::kPseudoPart
-                        | PseudoType::kPseudoSlotted
-                );
-            if let Some(list) = simple.SelectorListOrParent() {
-                for nested in list.ComplexSelectors() {
-                    relations(nested, siblings, cross);
-                }
-            }
-        }
-    }
     // cpp: RuleInvalidationDataVisitor::CollectValuesInHasArgument: every
     // class, id and attribute inside a :has() argument (including its nested
     // logical combinations) is recorded for the :has change gate.
@@ -653,11 +657,12 @@ fn collect_attribute_features(
             }
         }
     }
-    let mut in_has = Vec::new();
-    has_argument_keys(selector, &mut in_has);
-    features.has_argument_keys.extend(in_has);
-    let (mut siblings, mut cross_tree) = (false, scope.is_some());
-    relations(selector, &mut siblings, &mut cross_tree);
+    if metadata.has {
+        let mut in_has = Vec::new();
+        has_argument_keys(selector, &mut in_has);
+        features.has_argument_keys.extend(in_has);
+    }
+    let cross_tree = scoped || metadata.cross_tree;
     let mut changed_keys = Vec::new();
     if cross_tree {
         keys(selector, &mut changed_keys);
@@ -706,7 +711,7 @@ fn collect_attribute_features(
                 siblings: false,
                 cross_tree: false,
             });
-        entry.siblings |= siblings;
+        entry.siblings |= metadata.siblings;
         entry.cross_tree |= cross_tree;
         collect_user_action_subject(&mut entry.set.borrow_mut(), selector);
     }
@@ -715,15 +720,16 @@ fn collect_attribute_features(
 fn collect_user_action_features(
     features: &mut RuleFeatureSet,
     selector: CSSSelectorComplex<'_>,
+    metadata: FeatureMetadata,
     scope: Option<&crate::style_scope::StyleScope>,
 ) {
     use crate::invalidation::invalidation_set::DescendantInvalidationSet;
-    let mut pseudos = user_action_features(selector).1;
+    let mut pseudos = metadata.pseudos;
     if pseudos.contains(&PseudoType::kPseudoHas) {
         features.non_descendant_has_invalidation |=
             scope.is_some() || !collect_has_sibling_features(features, selector);
     }
-    if non_descendant_user_action_selector(selector, true) {
+    if metadata.non_descendant {
         // An element-state pseudo-class the sets cannot reach (inside :has(),
         // under nth or a shadow part/slot) is never sent to the
         // document-wide subject scan: it has no set here, as before these
@@ -732,7 +738,7 @@ fn collect_user_action_features(
         features
             .non_descendant_pseudo_states
             .extend(pseudos.iter().copied());
-    } else if has_sibling_combinator(selector) {
+    } else if metadata.outer_siblings {
         // RuleInvalidationDataVisitor: a pseudo-class left of `+` / `~`
         // invalidates through its sibling set, scheduled with the descendant
         // set on the changed element; only a compound the sets cannot reach
@@ -844,7 +850,7 @@ fn collect_scope_pseudo_states(
 ) {
     for list in scope.From().into_iter().chain(scope.To()) {
         for selector in list.ComplexSelectors() {
-            pseudos.extend(user_action_features(selector).0);
+            pseudos.extend(all_pseudo_states(selector));
         }
     }
     if let Some(parent) = scope.Parent() {

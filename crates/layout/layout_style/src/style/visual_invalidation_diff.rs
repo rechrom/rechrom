@@ -166,13 +166,7 @@ impl ComputedStyle {
         if changed(F::kScrollbarColor) && self.UsedScrollbarColor() != other.UsedScrollbarColor() {
             diff.SetNeedsNormalPaintInvalidation();
         }
-        if changed(F::kScrollbarStyle)
-            && (self.HasPseudoElementStyle(
-                super::computed_style_constants::PseudoId::kPseudoIdScrollbar,
-            ) != other.HasPseudoElementStyle(
-                super::computed_style_constants::PseudoId::kPseudoIdScrollbar,
-            ) || self.UsesStandardScrollbarStyle() != other.UsesStandardScrollbarStyle())
-        {
+        if self.DiffNeedsScrollbarLayout(other, field_diff) {
             diff.SetNeedsFullLayout();
             diff.SetNeedsNormalPaintInvalidation();
         }

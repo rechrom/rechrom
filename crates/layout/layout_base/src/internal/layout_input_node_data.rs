@@ -11,6 +11,7 @@ use super::layout_pass_scope::LayoutPassScope;
 
 impl LayoutInputNode {
     // Rust access to the pending C++ `box_` Member's existing GetLayoutBox entry.
+    #[inline]
     fn box_ref(&self) -> &LayoutBox {
         unsafe { &*self.GetLayoutBox() }
     }
@@ -252,6 +253,7 @@ impl LayoutInputNode {
         self.box_ref().GetNode()
     }
     // cpp: layoutng/internal/layout_input_node_data.cc:167
+    #[inline]
     pub fn Style(&self) -> &ComputedStyle {
         self.box_ref().StyleRef()
     }

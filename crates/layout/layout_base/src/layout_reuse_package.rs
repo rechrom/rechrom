@@ -12,6 +12,7 @@ use foundation::{DynamicTo, LayoutUnit, MakeGarbageCollected, To};
 use style_values::{EClear};
 use crate::block_break_token::BlockBreakToken;
 use crate::layout_result::{EStatus, LayoutResult};
+use crate::layout_reuse::trace::{record_miss, LayoutMiss};
 use crate::physical_box_fragment::PhysicalBoxFragment;
 use layout_geometry::geometry::fragment_geometry::FragmentGeometry;
 
@@ -44,7 +45,11 @@ pub fn cached_layout_result(
 ) -> *const LayoutResult {
     box_.CheckIsNotDestroyed();
     *out_cache_status = LayoutCacheStatus::kNeedsLayout;
-    if box_.SelfNeedsFullLayout() || box_.ShouldSkipLayoutCache() || !early_break.is_null() {
+    if box_.SelfNeedsFullLayout() {
+        record_miss(LayoutMiss::SelfDirty);
+        return std::ptr::null();
+    }
+    if box_.ShouldSkipLayoutCache() || !early_break.is_null() {
         return std::ptr::null();
     }
 
@@ -56,6 +61,11 @@ pub fn cached_layout_result(
         box_.GetCachedMeasureResult(new_space, initial_fragment_geometry)
     };
     if cached_layout_result.is_null() {
+        record_miss(if use_layout_cache_slot {
+            LayoutMiss::MissingLayoutResult
+        } else {
+            LayoutMiss::MissingMeasureResult
+        });
         return std::ptr::null();
     }
     let cached = unsafe { &*cached_layout_result };
@@ -76,6 +86,7 @@ pub fn cached_layout_result(
         cache_status = LayoutCacheStatus::kNeedsSimplifiedLayout;
     } else if child_needs_layout {
         if !box_.ChildrenInline() || !physical_fragment.HasItems() || !use_layout_cache_slot {
+            record_miss(LayoutMiss::ChildDirty);
             return std::ptr::null();
         }
         if physical_fragment.NeedsOOFPositionedInfoPropagation()
@@ -83,6 +94,7 @@ pub fn cached_layout_result(
             || new_space.HasFloats()
             || physical_fragment.HasMovedChildren()
         {
+            record_miss(LayoutMiss::ChildDirty);
             return std::ptr::null();
         }
         cache_status = LayoutCacheStatus::kCanReuseLines;
@@ -100,6 +112,7 @@ pub fn cached_layout_result(
         );
     }
     if size_cache_status == LayoutCacheStatus::kNeedsLayout {
+        record_miss(LayoutMiss::Size);
         return std::ptr::null();
     }
     if cached.HasOrthogonalFallbackSizeDescendant()

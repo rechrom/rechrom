@@ -135,6 +135,12 @@ pub struct PrePaintWalkRecord {
     /// (CullRectUpdater::SetFragmentCullRects); otherwise the cull rects are
     /// RechromPaintData's non-layer rects or the paint parent's.
     pub layer_cull_rects: bool,
+    /// The entire subtree reads its paint parent's cull rect. None of
+    /// its fragments owns layer rects or maps the rect to another space.
+    pub subtree_inherits_cull: bool,
+    /// Only these branches can need a post-walk repair of the effect
+    /// inherited by an out-of-flow box from its logical ancestor.
+    pub subtree_has_out_of_flow: bool,
     /// The builder's own non-unit opacity (the opacity Effect it applies).
     pub applies_opacity: bool,
     /// CullRectUpdater::ShouldUseInfiniteCullRect's ObjectPaintProperties

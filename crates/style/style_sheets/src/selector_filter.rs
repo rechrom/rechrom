@@ -197,6 +197,7 @@ impl SelectorFilter {
     pub fn ParentStackIsConsistent(&self, parent: Option<usize>) -> bool {
         self.parents.last().copied() == parent
     }
+    #[inline]
     pub fn FastRejectSelector(&self, hashes: &[u16]) -> bool {
         hashes.iter().any(|&hash| {
             let bit = u32::from(hash) & kFilterMask;

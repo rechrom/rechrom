@@ -20,7 +20,7 @@ desktop event loop.
 `browser_app::layout::BrowserLayout` describes the window in logical units.
 `browser_app` provides two [layout presets](../browser/browser_app/src/layout.rs).
 `BrowserLayout::DESKTOP` includes a tab strip. `BrowserLayout::MOBILE` puts a
-tab counter and a new-tab button after the address field. Both use the same
+tab counter and a menu after the address field. Both use the same
 [BrowserView](../browser/browser_app/src/views/mod.rs) and the same
 navigation, editing, tab and menu components.
 
@@ -63,6 +63,14 @@ on the UI sequence. The native [platform_ios](platform_ios) adapter
 supplies the window binding, CADisplayLink, Core Animation output and
 UIKit text client. The mobile application enables `Options::touch_zoom`
 for web content. Browser controls keep their own fixed visual viewport.
+
+The [Android application](../../apps/rechrom_android/README.md) creates the
+same mobile application once per Activity. The [Android adapter](platform_android)
+binds its SurfaceView to a replaceable ANativeWindow, translates MotionEvent
+and InputConnection callbacks and requests Choreographer ticks on demand.
+Surface destruction suspends the window. The next surface reuses its tabs
+and supplies fresh metrics. The shared font provider queries the Android
+system matcher for font files, face indices and variation axes.
 
 Use `browser_app::Application` for a browser window with tabs, navigation,
 input routing and presentation. An existing run loop can drive the application

@@ -89,6 +89,7 @@ impl CSSSelectorList {
     pub fn FirstIncludingUnparsedInvalid(&self) -> Option<CSSSelectorComplex<'_>> {
         (!self.IsInvalidWithoutUnparsed()).then(|| self.ComplexAt(0))
     }
+    #[inline]
     pub fn ComplexAt(&self, index: usize) -> CSSSelectorComplex<'_> {
         CSSSelectorComplex::new(&self.selectors_[index..])
     }
@@ -199,19 +200,16 @@ impl CSSSelectorList {
             .max()
             .unwrap_or(0)
     }
+    #[inline]
     pub fn ComplexSelectors(&self) -> ComplexSelectors<'_> {
         ComplexSelectors {
-            list: self,
-            current: self.First().map(|s| self.SelectorIndex(&s)),
+            current: self.First(),
             include_invalid: false,
         }
     }
     pub fn ComplexSelectorsIncludingUnparsedInvalid(&self) -> ComplexSelectors<'_> {
         ComplexSelectors {
-            list: self,
-            current: self
-                .FirstIncludingUnparsedInvalid()
-                .map(|s| self.SelectorIndex(&s)),
+            current: self.FirstIncludingUnparsedInvalid(),
             include_invalid: true,
         }
     }
@@ -297,20 +295,21 @@ impl CSSSelectorList {
     }
 }
 pub struct ComplexSelectors<'a> {
-    list: &'a CSSSelectorList,
-    current: Option<usize>,
+    // css_selector_list.h:195-218. Advance the cursor in the flat array
+    // directly, just as CSSSelectorList::Next advances a CSSSelector*.
+    current: Option<CSSSelectorComplex<'a>>,
     include_invalid: bool,
 }
 impl<'a> Iterator for ComplexSelectors<'a> {
     type Item = CSSSelectorComplex<'a>;
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
-        let index = self.current?;
+        let current = self.current?;
         self.current = if self.include_invalid {
-            self.list.NextIncludingUnparsedInvalid(index)
+            current.NextComplexSelectorIncludingUnparsedInvalid()
         } else {
-            self.list.Next(index)
-        }
-        .map(|s| self.list.SelectorIndex(&s));
-        Some(self.list.ComplexAt(index))
+            current.NextComplexSelector()
+        };
+        Some(current)
     }
 }

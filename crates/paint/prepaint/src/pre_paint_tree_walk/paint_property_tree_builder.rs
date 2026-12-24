@@ -92,6 +92,25 @@ fn NeedsCssBlendEffect(
         || (is_paint_layer && is_stacking_context && has_non_isolated_blending_descendant)
 }
 
+// cpp: PaintPropertyTreeBuilder::ObjectTypeMightNeedPaintProperties
+// (paint_property_tree_builder.cc:4565-4567). A line is a traversal
+// occurrence of its containing block, not another box with its own nodes.
+pub(super) fn ObjectTypeMightNeedPaintProperties(fragment: &FragmentPaintData) -> bool {
+    fragment.ViewKind() == FragmentKind::kBox
+        && fragment.GetLayoutObject().is_none_or(|object| {
+            !object.IsText() && (object.IsBoxModelObject() || object.IsSVG())
+        })
+}
+
+/// Transform context after UpdateForChildren. Without property nodes the
+/// inherited transform flattens and no new rendering context is established.
+struct ChildTransformContext {
+    scroll_origin: Option<Offset>,
+    rendering_context_id: u64,
+    should_flatten: bool,
+    can_inherit_backface: bool,
+}
+
 pub(super) struct PaintPropertyTreeBuilder<'a> {
     /// The walk owns the ObjectPaintProperties slots this builder updates in
     /// place. The builder holds no property proof across a build: each read
@@ -109,6 +128,8 @@ pub(super) struct PaintPropertyTreeBuilder<'a> {
     // The node's source cursor, through which it reads its document's paint
     // resources while it is built; fixtures without a cursor keep theirs.
     source_cursor: Option<PaintFragmentCursor<'static>>,
+    // Borrowed only for this build, never retained on the node.
+    source_slot: Option<&'a PrePaintSlot>,
     // S2 dual-write: where this build's registrations start in the walk's
     // `own_key_log`, and the live node each registered fragment slot holds
     // after its `Update*Property`, in update order. BuildNode adopts these
@@ -128,6 +149,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             link_offset: None,
             parent_paint_offset: None,
             source_cursor: None,
+            source_slot: None,
             own_key_start: 0,
             own_slot_nodes: Vec::new(),
             mask_suppresses_opacity: false,
@@ -212,7 +234,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
         local_paint_offset: Offset,
         local_border_box_properties: &paint_artifact::paint_property_tree::PropertyTreeState,
     ) {
-        let Some(slot) = self.source_cursor.and_then(|cursor| cursor.PrePaintSlot()) else {
+        let Some(slot) = self.source_slot else {
             self.own_slot_nodes.clear();
             return;
         };
@@ -276,7 +298,9 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
         self
     }
 
-    pub(super) fn with_source_cursor(mut self, cursor: PaintFragmentCursor<'_>) -> Self {
+    pub(super) fn with_source(mut self, source: PaintFragmentSource<'a>) -> Self {
+        self.source_slot = source.PrePaintSlot();
+        let cursor = source.Cursor();
         // Same opaque retained lifetime as the node's ResidentFragment: the
         // caller keeps this result's PaintFragmentLease while the node lives.
         self.source_cursor = Some(unsafe {
@@ -310,25 +334,20 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
         // the transform, effect and filter updates of this node.
         let _direct_reasons =
             crate::compositing_reason_finder::CompositingReasonFinder::DirectReasonsScope();
-        fragment
-            .paint
-            .UpdateSourcePaintLayerDescendantDependentFlags();
-        // Source: paint_property_tree_builder.cc:4172-4175. The property
-        // update positions the box's overflow controls (scrollbar and corner
-        // frame rects) before any overflow-control node of this object is
-        // built and before Paint reads them.
-        if let Some(cursor) = self.source_cursor {
-            cursor.PositionOverflowControlsForPrePaint();
+        let can_have_properties = ObjectTypeMightNeedPaintProperties(fragment);
+        if can_have_properties {
+            fragment
+                .paint
+                .UpdateSourcePaintLayerDescendantDependentFlags();
+            // Source: paint_property_tree_builder.cc:4172-4175. The property
+            // update positions the box's overflow controls (scrollbar and corner
+            // frame rects) before any overflow-control node of this object is
+            // built and before Paint reads them.
+            if let Some(cursor) = self.source_cursor {
+                cursor.PositionOverflowControlsForPrePaint();
+            }
         }
-        // Source: PaintPropertyTreeBuilder reads the box's PaintLayerScrollableArea
-        // directly for every scroll and overflow-control update of this object.
-        // Materialize the positioned control payload and the scroll container
-        // facts once per object visit rather than once per reading site.
-        let scrollbars_once = std::cell::OnceCell::new();
-        let view_scrollbars = || scrollbars_once.get_or_init(|| fragment.ViewScrollbars()).clone();
-        let scroll_container_once = std::cell::OnceCell::new();
-        let view_scroll_container =
-            || scroll_container_once.get_or_init(|| fragment.ViewScrollContainer()).clone();
+        self.mask_suppresses_opacity = false;
         let own_key_start = self.walk.own_key_log.len();
         let own_change_start = self.walk.own_change_log.len();
         self.own_key_start = own_key_start;
@@ -343,8 +362,8 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             paint_offset: parent_paint_offset,
             cull: parent_cull_rect,
             fixed_background_acts_as_scroll: inherited_fixed_background_acts_as_scroll,
-            properties: parent_properties.clone(),
-            canvas_contents: canvas_contents.clone(),
+            properties: parent_properties,
+            canvas_contents,
             rendering_context_id: inherited_rendering_context_id,
             should_flatten_inherited_transform: inherited_should_flatten_transform,
             can_inherit_backface_visibility: inherited_can_inherit_backface,
@@ -354,7 +373,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             root: is_root,
             flex_or_grid_item: is_flex_or_grid_item,
         };
-        let mut node = PaintTreeNode::WithProperties(parent_properties.clone());
+        let mut node = PaintTreeNode::WithProperties(inherited.properties.clone());
         node.SetFragment(fragment);
         node.source_cursor = self.source_cursor;
         // The Document / LocalFrameView paint resources (device scale, fonts,
@@ -379,7 +398,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             parent_paint_offset,
             inherited.directly_composited_container_paint_offset_subpixel_delta,
         );
-        if style.is_some() && HasSupportedDirectCompositingReasons(fragment) {
+        if can_have_properties && style.is_some() && HasSupportedDirectCompositingReasons(fragment) {
             // paint_property_tree_builder.cc UpdateForPaintOffsetTranslation:
             // `context_.current.paint_offset - context_.old_paint_offset`,
             // both LOCAL below the PaintOffsetTranslation.
@@ -402,9 +421,148 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             .max(f64::MIN_POSITIVE);
         node.cull_rect = parent_cull_rect;
         node.self_cull_rect = parent_cull_rect;
+        // cpp: InitPaintProperties and FragmentPaintPropertyTreeBuilder::
+        // UpdateForSelf (4220-4310). Text still updates paint offset and
+        // participates in invalidation, but inherits the parent's nodes.
+        let child_transform = if can_have_properties {
+            self.UpdatePaintProperties(fragment, &inherited, &geometry, document_resources, &mut node)
+        } else {
+            self.walk.stats.inherited_properties += 1;
+            ChildTransformContext {
+                scroll_origin: None,
+                rendering_context_id: 0,
+                should_flatten: true,
+                can_inherit_backface: true,
+            }
+        };
+        let inputs = &node.cull_decision_inputs;
+        let infinite_cull = crate::cull_rect_updater::ShouldUseInfiniteCullRect(
+            fragment,
+            inherited.subtree_should_use_infinite_cull_rect,
+            inputs.has_filter_that_moves_pixels,
+            inputs.has_perspective,
+            inputs.has_active_transform_animation,
+            inputs.has_non_composited_transform,
+            self.previous_paint_result,
+        );
+        if infinite_cull.use_infinite {
+            node.cull_rect = None;
+            node.self_cull_rect = None;
+        } else {
+            let expansion_ratio = crate::cull_rect_updater::ExpansionRatio(document_resources.map(|resources| &**resources));
+            let (self_cull_rect, self_expanded) = CullRectUpdater::ComputeFragmentCullRect(
+                parent_cull_rect,
+                old_self_cull_rect,
+                &self.walk.viewport_properties.nodes,
+                &inherited.properties.nodes,
+                &node.properties.nodes,
+                expansion_ratio,
+            );
+            node.self_cull_rect = self_cull_rect;
+            let (contents_cull_rect, contents_expanded) = CullRectUpdater::ComputeFragmentContentsCullRect(
+                node.self_cull_rect,
+                old_contents_cull_rect,
+                &self.walk.viewport_properties.nodes,
+                &node.properties.nodes,
+                &node.contents_properties.nodes,
+                expansion_ratio,
+            );
+            node.cull_rect = contents_cull_rect;
+            node.cull_rect_expanded = (self_expanded, contents_expanded);
+        }
+        // Chromium's PaintOffset is LOCAL to the local border box transform
+        // node: the builder's own accumulation (ResolveFragmentGeometry).
+        let local_paint_offset = geometry.paint_offset;
+        // cpp: FragmentPaintPropertyTreeBuilder::UpdateForObjectLocation
+        // (paint_property_tree_builder.cc:4143-4168). An ancestor can move
+        // this object without dirtying its local Layout geometry: a LOCAL
+        // FragmentData::PaintOffset() change admits paint invalidation before
+        // the invalidator decides whether to reuse its drawing.
+        if old_paint_offset.is_some_and(|old| old != node.LocalPaintOffset()) {
+            node.fragment
+                .as_mut()
+                .expect("property builder must retain its fragment")
+                .pre_paint_invalidation
+                .should_check_for_paint_invalidation = true;
+        }
+        self.WriteFragmentData(local_paint_offset, &node.properties.nodes);
+        // The slots this object's build registered, and the maximum change
+        // their in-place updates reported.
+        let own_keys: Vec<_> = self.walk.own_key_log.drain(own_key_start..).collect();
+        let own_change = self
+            .walk
+            .own_change_log
+            .drain(own_change_start..)
+            .max()
+            .unwrap_or_default();
+        node.cache = Some(NodeCache {
+            inherited_cull: parent_cull_rect,
+            children: ChildContext {
+                inside_blocking_wheel_event_handler: fragment
+                    .paint
+                    .InsideBlockingWheelEventHandler(),
+                blocking_wheel_event_handler_changed: false,
+                paint_offset: ChildGeometryOrigin(
+                    fragment,
+                    local_paint_offset,
+                    child_transform.scroll_origin,
+                ),
+                cull: node.cull_rect,
+                fixed_background_acts_as_scroll: node.fixed_background_acts_as_scroll,
+                canvas_contents: fragment
+                    .paint
+                    .CanvasLayoutObjectIdentity()
+                    .map(|layout_object| CanvasContentsContext {
+                        layout_object,
+                        properties: node.contents_properties.clone(),
+                    })
+                    .or(inherited.canvas_contents),
+                properties: node.contents_properties.clone(),
+                rendering_context_id: child_transform.rendering_context_id,
+                should_flatten_inherited_transform: child_transform.should_flatten,
+                can_inherit_backface_visibility: child_transform.can_inherit_backface,
+                // UpdateReplacedContentTransform also resets the subpixel
+                // delta below an SVG root (paint_property_tree_builder.cc:
+                // 3420-3426).
+                directly_composited_container_paint_offset_subpixel_delta: if fragment
+                    .paint
+                    .HasSource()
+                    && fragment.paint.SourceKind() == NodeKind::kSvgRoot
+                {
+                    Offset::default()
+                } else {
+                    node.directly_composited_container_paint_offset_subpixel_delta
+                },
+                subtree_should_use_infinite_cull_rect: infinite_cull.subtree_should_use_infinite,
+                flex_or_grid_items: ChildrenAreFlexOrGridItems(fragment),
+            },
+            own_change,
+            own_keys,
+        });
+        node
+    }
+
+    fn UpdatePaintProperties(
+        &mut self,
+        fragment: &FragmentPaintData,
+        inherited: &InheritedContext,
+        geometry: &FragmentGeometry,
+        document_resources: Option<&Arc<PaintResources>>,
+        node: &mut PaintTreeNode<'static>,
+    ) -> ChildTransformContext {
+        let style = SourceStyle(fragment);
+        // Source: PaintPropertyTreeBuilder reads the box's PaintLayerScrollableArea
+        // directly for every scroll and overflow-control update of this object.
+        // Materialize the positioned control payload and the scroll container
+        // facts once per object visit rather than once per reading site.
+        let scrollbars_once = std::cell::OnceCell::new();
+        let view_scrollbars = || scrollbars_once.get_or_init(|| fragment.ViewScrollbars()).clone();
+        let scroll_container_once = std::cell::OnceCell::new();
+        let view_scroll_container =
+            || scroll_container_once.get_or_init(|| fragment.ViewScrollContainer()).clone();
         let (inherited_tainted_subtree, inherited_drawable_canvas_subtree) =
             paint_artifact::property_cell::with_access(|a| {
-                let effect = &parent_properties.nodes.effect;
+                let effect = &inherited.properties.nodes.effect;
                 (effect.IsInTaintedSubtree(a), effect.IsInDrawableCanvasSubtree(a))
             });
         let is_in_drawable_canvas_subtree = inherited_drawable_canvas_subtree
@@ -441,7 +599,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             Some(object) if fragment.paint.HasSource() => object.StyleRef().GetPosition(),
             _ => EPosition::kStatic,
         };
-        let layer = ClassifyFragmentPaintLayer(fragment, is_root, is_flex_or_grid_item);
+        let layer = ClassifyFragmentPaintLayer(fragment, inherited.root, inherited.flex_or_grid_item);
         node.is_paint_layer = layer.is_paint_layer;
         let facts = fragment.paint.LivePaintLayerFacts();
         node.is_self_painting_layer = if facts.authoritative {
@@ -522,7 +680,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                     .count();
                 operations.insert(index, (PaintPropertyRole::ElementCanvasTransform, matrix));
             }
-            let mut current_rendering_context_id = inherited_rendering_context_id;
+            let mut current_rendering_context_id = inherited.rendering_context_id;
             for (role, property_matrix) in operations.iter() {
                 let (role, property_matrix) = (role, *property_matrix);
                 let id = self.walk.RegisterProperty(fragment, *role);
@@ -539,7 +697,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                 let mut parent_transform = node.properties.nodes.transform.clone();
                 if *role == PaintPropertyRole::ElementCanvasTransform {
                     if let Some(native_canvas) = canvas_transform.and_then(|(canvas, _)| canvas) {
-                        let canvas = canvas_contents.as_ref().filter(|context| context.layout_object == native_canvas)
+                        let canvas = inherited.canvas_contents.as_ref().filter(|context| context.layout_object == native_canvas)
                             .expect("canvas FirstFragment ContentsProperties precede its drawable descendants");
                         parent_transform = canvas.properties.nodes.transform.clone();
                         node.properties.nodes.clip = canvas.properties.nodes.clip.clone();
@@ -597,7 +755,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                         PaintBackfaceVisibility::Hidden
                     } else if style_3d.is_some_and(|style| {
                         establishes_3d_context
-                            || !inherited_can_inherit_backface
+                            || !inherited.can_inherit_backface_visibility
                             || style.Has3DTransformOperation()
                     }) {
                         PaintBackfaceVisibility::Visible
@@ -621,7 +779,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                     parent: Some(parent_transform),
                     matrix: property_matrix,
                     origin: [0.0; 3],
-                    flattens_inherited_transform: inherited_should_flatten_transform,
+                    flattens_inherited_transform: inherited.should_flatten_inherited_transform,
                     rendering_context_id,
                     backface_visibility,
                     scroll: None,
@@ -900,7 +1058,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                         .filter(|filter| filter.r#type != PaintFilterType::kBoxReflect)
                         .cloned(),
                 );
-                ResolveFilterImages(&node, &inputs)
+                ResolveFilterImages(node, &inputs)
             } else {
                 Vec::new()
             };
@@ -917,7 +1075,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             // The LOCAL decoration rect (NinePieceImageGeometry::ReferenceRect
             // reads the node's local paint offset).
             let filter_reference_box = (!backdrop_filter_inputs.is_empty()).then(|| {
-                let mut rect = NinePieceImageGeometry::ReferenceRect(&node);
+                let mut rect = NinePieceImageGeometry::ReferenceRect(node);
                 rect.x *= inverse_filter_scale;
                 rect.y *= inverse_filter_scale;
                 rect.width *= inverse_filter_scale;
@@ -1122,7 +1280,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
         }
         if node.applies_filter {
             style.expect("filter must have source style");
-            node.recording_filters = ResolveFilterImages(&node, &authored_filters);
+            node.recording_filters = ResolveFilterImages(node, &authored_filters);
             node.properties.effect_id = self.walk.RegisterProperty(fragment, PaintPropertyRole::Filter);
             // Source: paint_layer.cc:2044-2047 and
             // paint_property_tree_builder.cc:2602,2609-2612. A pixel-moving layer
@@ -1159,7 +1317,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                         if fragment.paint.PaintLayerStateIsAuthoritative() && node.is_paint_layer {
                             PaintRect::default()
                         } else {
-                            NinePieceImageGeometry::ReferenceRect(&node)
+                            NinePieceImageGeometry::ReferenceRect(node)
                         }
                     })
             };
@@ -1748,7 +1906,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                     owner_client_id: fragment.paint.DisplayItemClientId(),
                     owner_node_id: u64::try_from(fragment.paint.DisplayItemClientOwnerNodeId())
                         .unwrap_or_default(),
-                    parent: parent_properties.nodes.nearest_scroll(),
+                    parent: inherited.properties.nodes.nearest_scroll(),
                     overflow_clip: Some(node.properties.nodes.clip.clone()),
                     container_rect: local,
                     contents_rect: PaintRect {
@@ -1884,7 +2042,6 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             .map_or((Offset::default(), geometry_scroll), |scroll| {
                 (scroll.scroll_origin, scroll.scroll_position)
             });
-        let children_are_flex_or_grid_items = ChildrenAreFlexOrGridItems(fragment);
         // SVGRootPainter::TransformToPixelSnappedBorderBox(paint_offset) with
         // the LOCAL context_.current.paint_offset: the ReplacedContentTransform
         // node's matrix (paint_property_tree_builder.cc UpdateReplacedContentTransform).
@@ -2017,114 +2174,16 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             has_active_transform_animation,
             has_non_composited_transform,
         };
-        let infinite_cull = crate::cull_rect_updater::ShouldUseInfiniteCullRect(
-            fragment,
-            inherited.subtree_should_use_infinite_cull_rect,
-            has_filter_that_moves_pixels,
-            has_perspective,
-            has_active_transform_animation,
-            has_non_composited_transform,
-            self.previous_paint_result,
-        );
         SyncPropertyIds(&mut child_properties);
-        node.contents_properties = child_properties.clone();
+        node.contents_properties = child_properties;
         node.properties = border_box_properties;
         SyncPropertyIds(&mut node.properties);
-        if infinite_cull.use_infinite {
-            node.cull_rect = None;
-            node.self_cull_rect = None;
-        } else {
-            let expansion_ratio = crate::cull_rect_updater::ExpansionRatio(document_resources.map(|resources| &**resources));
-            let (self_cull_rect, self_expanded) = CullRectUpdater::ComputeFragmentCullRect(
-                parent_cull_rect,
-                old_self_cull_rect,
-                &self.walk.viewport_properties.nodes,
-                &parent_properties.nodes,
-                &node.properties.nodes,
-                expansion_ratio,
-            );
-            node.self_cull_rect = self_cull_rect;
-            let (contents_cull_rect, contents_expanded) = CullRectUpdater::ComputeFragmentContentsCullRect(
-                node.self_cull_rect,
-                old_contents_cull_rect,
-                &self.walk.viewport_properties.nodes,
-                &node.properties.nodes,
-                &node.contents_properties.nodes,
-                expansion_ratio,
-            );
-            node.cull_rect = contents_cull_rect;
-            node.cull_rect_expanded = (self_expanded, contents_expanded);
+        ChildTransformContext {
+            scroll_origin: has_scroll_translation.then_some(scroll_origin),
+            rendering_context_id: child_rendering_context_id,
+            should_flatten: child_should_flatten,
+            can_inherit_backface: child_can_inherit_backface,
         }
-        // Chromium's PaintOffset is LOCAL to the local border box transform
-        // node: the builder's own accumulation (ResolveFragmentGeometry).
-        let local_paint_offset = geometry.paint_offset;
-        // cpp: FragmentPaintPropertyTreeBuilder::UpdateForObjectLocation
-        // (paint_property_tree_builder.cc:4143-4168). An ancestor can move
-        // this object without dirtying its local Layout geometry: a LOCAL
-        // FragmentData::PaintOffset() change admits paint invalidation before
-        // the invalidator decides whether to reuse its drawing.
-        if old_paint_offset.is_some_and(|old| old != node.LocalPaintOffset()) {
-            node.fragment
-                .as_mut()
-                .expect("property builder must retain its fragment")
-                .pre_paint_invalidation
-                .should_check_for_paint_invalidation = true;
-        }
-        self.WriteFragmentData(local_paint_offset, &node.properties.nodes);
-        // The slots this object's build registered, and the maximum change
-        // their in-place updates reported.
-        let own_keys: Vec<_> = self.walk.own_key_log.drain(own_key_start..).collect();
-        let own_change = self
-            .walk
-            .own_change_log
-            .drain(own_change_start..)
-            .max()
-            .unwrap_or_default();
-        node.cache = Some(NodeCache {
-            inherited,
-            children: ChildContext {
-                inside_blocking_wheel_event_handler: fragment
-                    .paint
-                    .InsideBlockingWheelEventHandler(),
-                blocking_wheel_event_handler_changed: false,
-                paint_offset: ChildGeometryOrigin(
-                    fragment,
-                    local_paint_offset,
-                    has_scroll_translation.then_some(scroll_origin),
-                ),
-                cull: node.cull_rect,
-                fixed_background_acts_as_scroll: node.fixed_background_acts_as_scroll,
-                canvas_contents: fragment
-                    .paint
-                    .CanvasLayoutObjectIdentity()
-                    .map(|layout_object| CanvasContentsContext {
-                        layout_object,
-                        properties: child_properties.clone(),
-                    })
-                    .or(canvas_contents),
-                properties: child_properties,
-                rendering_context_id: child_rendering_context_id,
-                should_flatten_inherited_transform: child_should_flatten,
-                can_inherit_backface_visibility: child_can_inherit_backface,
-                // UpdateReplacedContentTransform also resets the subpixel
-                // delta below an SVG root (paint_property_tree_builder.cc:
-                // 3420-3426).
-                directly_composited_container_paint_offset_subpixel_delta: if fragment
-                    .paint
-                    .HasSource()
-                    && fragment.paint.SourceKind() == NodeKind::kSvgRoot
-                {
-                    Offset::default()
-                } else {
-                    node.directly_composited_container_paint_offset_subpixel_delta
-                },
-                subtree_should_use_infinite_cull_rect: infinite_cull.subtree_should_use_infinite,
-                flex_or_grid_items: children_are_flex_or_grid_items,
-            },
-            own_change,
-            own_keys,
-        });
-        node
     }
 }
 

@@ -28,7 +28,7 @@ pub(crate) unsafe fn js_atof(
     let mut has_legacy_octal = false;
     let mut is_neg = false;
     let mut atod_type = flags & ATOD_TYPE_MASK;
-    let mut buf1 = [0i8; 64];
+    let mut buf1 = [0 as c_char; 64];
     let mut allocated: *mut c_char = ptr::null_mut();
     let val = 'parse: {
         let mut allow_prefix = true;
@@ -308,7 +308,7 @@ pub(crate) unsafe fn js_linearize_string_rope(ctx: *mut JSContext, rope: JSValue
     ret
 }
 pub(crate) unsafe fn js_dtoa2(ctx: *mut JSContext, d: f64, radix: i32, n_digits: i32, flags: i32) -> JSValue {
-    let mut static_buf = [0i8; 128];
+    let mut static_buf = [0 as c_char; 128];
     let len_max = crate::dtoa::js_dtoa_max_len(d, radix, n_digits, flags);
     let mut tmp_buf: *mut c_char = ptr::null_mut();
     let buf;
@@ -340,7 +340,7 @@ pub(crate) unsafe fn JS_ToStringInternal(
         JS_TAG_STRING => JS_DupValue(ctx, val),
         JS_TAG_STRING_ROPE => js_linearize_string_rope(ctx, JS_DupValue(ctx, val)),
         JS_TAG_INT => {
-            let mut buf = [0i8; 32];
+            let mut buf = [0 as c_char; 32];
             let len = crate::dtoa::i32toa(buf.as_mut_ptr(), JS_VALUE_GET_INT(val));
             js_new_string8_len(ctx, buf.as_ptr(), len as i32)
         }

@@ -387,13 +387,23 @@ impl ComputedStyle {
         CSSAnimationData::TimelineTriggerDataChanged(animations(self), animations(other))
     }
 
-    // cpp: third_party/blink/renderer/core/style/computed_style.cc:749-780
-    // This is the layout result of VisualInvalidationDiff's three translated,
-    // document-independent stages. Callers retain paint/reshape detail.
+    // cpp: third_party/blink/renderer/core/style/computed_style.cc:847-854
+    // The retained layout check and the full visual diff must agree on
+    // scrollbar reconstruction, even when no other box property changed.
+    pub(crate) fn DiffNeedsScrollbarLayout(&self, other: &Self, field_diff: u64) -> bool {
+        field_diff & FieldDifference::kScrollbarStyle.bits() != 0
+            && (self.HasPseudoElementStyle(PseudoId::kPseudoIdScrollbar)
+                != other.HasPseudoElementStyle(PseudoId::kPseudoIdScrollbar)
+                || self.UsesStandardScrollbarStyle() != other.UsesStandardScrollbarStyle())
+    }
+
+    // cpp: third_party/blink/renderer/core/style/computed_style.cc:749-780,847-854
+    // Document-independent layout decisions from VisualInvalidationDiff.
     pub fn VisualInvalidationDiffNeedsLayout(&self, other: &Self, field_diff: u64) -> bool {
         self.DiffNeedsReshape(other, field_diff)
             || self.DiffNeedsFullLayoutAndPaintInvalidation(other, field_diff)
             || self.DiffNeedsFullLayoutDocumentIndependent(other, field_diff)
+            || self.DiffNeedsScrollbarLayout(other, field_diff)
             // computed_style.cc:771-777: an inset change of a positioned box
             // is StyleDifference::SetNeedsPositionedLayout (the box moves).
             || (field_diff & FieldDifference::kInset.bits() != 0

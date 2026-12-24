@@ -1936,6 +1936,20 @@ impl<'a> PaintFragmentCursor<'a> {
         unsafe { slot.Ensure::<T>() }
     }
 
+    /// Resolve the occurrence once for a PrePaintTreeWalk visit, including
+    /// visits that only inspect the existing slot (FragmentDataIterator,
+    /// core/paint/pre_paint_tree_walk.cc:418-436). Keep rare data lazy.
+    ///
+    /// # Safety
+    /// As `PaintDataMut`. Writing through the slot additionally requires
+    /// the single-writer discipline of `PrePaintDataMut`.
+    pub unsafe fn PaintDataAndPrePaintSlot(self) -> (&'a mut FragmentPaintData, &'a PrePaintSlot) {
+        let state = self.state.expect("paint cursor has no result state");
+        let sidecar: &'a FragmentPaintSidecar =
+            unsafe { &*state.SlotSidecar(self.source.PaintOwner(), self.display_item_fragment) };
+        (unsafe { &mut *sidecar.Data() }, sidecar.PrePaint())
+    }
+
     /// The fragment's FragmentPaintData and PrePaint state resolved once, as
     /// PrePaintTreeWalk reaches a FragmentData once per visit
     /// (core/paint/pre_paint_tree_walk.cc:418-436) and writes both through
@@ -1946,10 +1960,8 @@ impl<'a> PaintFragmentCursor<'a> {
     pub unsafe fn PaintDataAndPrePaintDataMut<T: std::any::Any + Default>(
         self,
     ) -> (&'a mut FragmentPaintData, &'a mut T) {
-        let state = self.state.expect("paint cursor has no result state");
-        let sidecar: &'a FragmentPaintSidecar =
-            unsafe { &*state.SlotSidecar(self.source.PaintOwner(), self.display_item_fragment) };
-        (unsafe { &mut *sidecar.Data() }, unsafe { sidecar.PrePaint().Ensure::<T>() })
+        let (paint, slot) = unsafe { self.PaintDataAndPrePaintSlot() };
+        (paint, unsafe { slot.Ensure::<T>() })
     }
 
     /// Source: core/paint/pre_paint_tree_walk.cc:418-436. PrePaintTreeWalk

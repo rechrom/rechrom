@@ -391,7 +391,7 @@ pub(crate) unsafe fn limb_to_a(mut q: *mut c_char, mut n: js_limb_t, radix: u32,
 pub(crate) const JS_RADIX_MAX: i32 = 36;
 pub(crate) unsafe fn js_bigint_to_string1(ctx: *mut JSContext, val: JSValueConst, radix: i32) -> JSValue {
     if JS_VALUE_GET_TAG(val) == JS_TAG_SHORT_BIG_INT {
-        let mut buf = [0i8; 66];
+        let mut buf = [0 as c_char; 66];
         let len = crate::dtoa::i64toa_radix(
             buf.as_mut_ptr(),
             JS_VALUE_GET_SHORT_BIG_INT(val) as i64,

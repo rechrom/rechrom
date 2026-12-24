@@ -26,7 +26,7 @@ Viz
 Renderer / Display
 ```
 
-The repository is organized around importable engine crates. [`crates/browser`](crates/browser) is the main integration library. [`crates/browser/browser_app`](crates/browser/browser_app) owns the shared Rust browser views, desktop and mobile layouts, and window assembly. [`apps/rechrom_desktop`](apps/rechrom_desktop) supplies the desktop executable and native services. [`apps/rechrom_ios`](apps/rechrom_ios) contains the UIKit application and selects the shared mobile layout. See [embedding a window or Page](crates/platform/README.md).
+The repository is organized around importable engine crates. [`crates/browser`](crates/browser) is the main integration library. [`crates/browser/browser_app`](crates/browser/browser_app) owns the shared Rust browser views, desktop and mobile layouts, and window assembly. [`apps/rechrom_desktop`](apps/rechrom_desktop) supplies the desktop executable and native services. The [UIKit app](apps/rechrom_ios) and the [Android app](apps/rechrom_android) select the shared mobile layout. See [embedding a window or Page](crates/platform/README.md).
 
 The current implementation includes:
 
@@ -60,6 +60,15 @@ the mobile browser from the repository root with
 
 See [Rechrom for iOS](apps/rechrom_ios/README.md) for device signing,
 simulator selection and the UI test command.
+
+### Android
+
+With the [Android build tools](apps/rechrom_android/README.md) installed,
+connect an Android 11+ device or start an emulator and run
+
+```bash
+./apps/rechrom_android/run.sh
+```
 
 ### Linux prerequisites
 
@@ -147,6 +156,7 @@ cargo build -p browser
 ```text
 apps/rechrom_desktop/  desktop executable (rechrom_app)
 apps/rechrom_ios/      UIKit application, Rust entry point and Xcode scheme
+apps/rechrom_android/  Android Activity, Rust entry point and APK build script
 crates/browser/browser/         public engine integration crate
 crates/browser/browser_app/     shared application, layouts, windows and tabs
 crates/browser/document/    document ownership, HTML parsing, and navigation history

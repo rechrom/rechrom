@@ -1377,6 +1377,7 @@ impl CSSSelectorBits {
         );
     }
     // cpp: third_party/blink/renderer/core/css/css_selector.h:451-456
+    #[inline]
     pub fn GetPseudoType(&self) -> PseudoType {
         PseudoType::from_bits(self.get(8, 8))
     }
@@ -1389,6 +1390,7 @@ impl CSSSelectorBits {
         debug_assert_eq!(self.GetPseudoType(), pseudo_type);
     }
     // cpp: third_party/blink/renderer/core/css/css_selector.h:660-678
+    #[inline]
     pub fn Relation(&self) -> RelationType {
         RelationType::from_bits(self.get(0, 4))
     }
@@ -1396,6 +1398,7 @@ impl CSSSelectorBits {
         self.set(0, 4, relation as u32);
         debug_assert_eq!(self.Relation(), relation);
     }
+    #[inline]
     pub fn Match(&self) -> MatchType {
         MatchType::from_bits(self.get(4, 4))
     }
@@ -1407,6 +1410,7 @@ impl CSSSelectorBits {
         debug_assert_eq!(self.Match(), match_type);
     }
     // cpp: third_party/blink/renderer/core/css/css_selector.h:680-695
+    #[inline]
     pub fn IsLastInSelectorList(&self) -> bool {
         self.get(16, 1) != 0
     }
@@ -1416,6 +1420,7 @@ impl CSSSelectorBits {
     pub fn SetLastInSelectorList(&mut self, is_last: bool) {
         self.set(16, 1, is_last as u32);
     }
+    #[inline]
     pub fn IsLastInComplexSelector(&self) -> bool {
         self.get(17, 1) != 0
     }
@@ -1467,6 +1472,7 @@ impl CSSSelectorBits {
         self.get(20, 1) != 0
     }
     // cpp: third_party/blink/renderer/core/css/css_selector.h:643-649,774-776
+    #[inline]
     pub fn IsAttributeSelector(&self) -> bool {
         self.Match() >= MatchType::kFirstAttributeSelectorMatch
     }
@@ -1476,6 +1482,7 @@ impl CSSSelectorBits {
             PseudoType::kPseudoHost | PseudoType::kPseudoHostContext
         )
     }
+    #[inline]
     pub fn IsPseudoParent(&self) -> bool {
         self.Match() == MatchType::kPseudoClass && self.GetPseudoType() == PseudoType::kPseudoParent
     }
@@ -1859,6 +1866,7 @@ pub struct CSSSelector {
 }
 impl Deref for CSSSelector {
     type Target = CSSSelectorBits;
+    #[inline]
     fn deref(&self) -> &Self::Target {
         &self.bits_
     }
@@ -2211,6 +2219,7 @@ impl CSSSelector {
             _ => CSSNestingType::kNone,
         }
     }
+    #[inline]
     pub fn IsUnparsedInvalid(&self) -> bool {
         self.GetPseudoType() == PseudoType::kPseudoUnparsed
             && self.GetNestingType() == CSSNestingType::kNone
@@ -2221,6 +2230,7 @@ impl CSSSelector {
         self.SetSelectorList(Some(list));
     }
     // cpp: css_selector.cc:2247-2259
+    #[inline]
     pub fn SelectorListOrParent(&self) -> Option<SelectorListRef<'_>> {
         if self.IsPseudoParent() {
             self.ParentRule()
@@ -2369,6 +2379,7 @@ pub struct CSSSelectorComplex<'a> {
 }
 impl<'a> Deref for CSSSelectorComplex<'a> {
     type Target = CSSSelector;
+    #[inline]
     fn deref(&self) -> &CSSSelector {
         self.First()
     }
@@ -2406,10 +2417,12 @@ impl<'a> CSSSelectorComplex<'a> {
         }
         None
     }
+    #[inline]
     pub fn First(self) -> &'a CSSSelector {
         &self.selectors_[0]
     }
     // cpp: css_selector.h:512-517
+    #[inline]
     pub fn NextSimpleSelector(self) -> Option<Self> {
         if self.IsLastInComplexSelector() {
             None
@@ -2417,6 +2430,7 @@ impl<'a> CSSSelectorComplex<'a> {
             Some(Self::new(&self.selectors_[1..]))
         }
     }
+    #[inline]
     pub fn SimpleSelectors(self) -> SimpleSelectors<'a> {
         SimpleSelectors {
             current: Some(self),
@@ -2577,6 +2591,7 @@ pub struct SimpleSelectors<'a> {
 }
 impl<'a> Iterator for SimpleSelectors<'a> {
     type Item = &'a CSSSelector;
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         let current = self.current?;
         self.current = current.NextSimpleSelector();

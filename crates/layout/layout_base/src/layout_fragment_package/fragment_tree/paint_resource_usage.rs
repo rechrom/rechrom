@@ -70,6 +70,7 @@ pub fn SamePaintResourcesFor(a: &Arc<PaintResources>, b: &Arc<PaintResources>, u
 const RESOURCE_VIEWPORT: u8 = 1 << 0;
 const RESOURCE_FONTS: u8 = 1 << 1;
 const RESOURCE_IMAGES: u8 = 1 << 2;
+const RESOURCE_BASE_BACKGROUND: u8 = 1 << 3;
 
 /// Every resource usage except images and canvases. An image or canvas
 /// catalog change reaches exactly its client LayoutObjects
@@ -77,6 +78,11 @@ const RESOURCE_IMAGES: u8 = 1 << 2;
 /// marks them for paint invalidation), so a document-wide PrePaint
 /// comparison need not visit every object for it.
 pub const RESOURCE_USAGE_WITHOUT_IMAGE_CLIENTS: u8 = RESOURCE_VIEWPORT | RESOURCE_FONTS;
+
+/// Root viewport geometry is handled by the view and its fixed-background
+/// clients (LocalFrameView::FrameRectsChanged, local_frame_view.cc:602-612).
+/// Retain the backdrop and font checks independently of the viewport size.
+pub const RESOURCE_USAGE_FOR_ROOT_PREPAINT: u8 = RESOURCE_BASE_BACKGROUND | RESOURCE_FONTS;
 
 fn resources_equal_for_usage(a: &PaintResources, b: &PaintResources, usage: u8) -> bool {
     // These are immutable resource-provider identities, not the catalog
@@ -101,9 +107,9 @@ fn resources_equal_for_usage(a: &PaintResources, b: &PaintResources, usage: u8) 
         // painters, which all carry RESOURCE_VIEWPORT. A document laid out
         // both as itself and as a document image alternates these facts;
         // that must not dirty every other fragment of the document.
-        && (usage & RESOURCE_VIEWPORT == 0
-            || (*viewport == b.viewport
-                && *base_background_color == b.base_background_color
+        && (usage & RESOURCE_VIEWPORT == 0 || *viewport == b.viewport)
+        && (usage & (RESOURCE_VIEWPORT | RESOURCE_BASE_BACKGROUND) == 0
+            || (*base_background_color == b.base_background_color
                 && *paints_opaque_base_background == b.paints_opaque_base_background
                 && *should_clear_document_background == b.should_clear_document_background))
         && (usage & RESOURCE_FONTS == 0

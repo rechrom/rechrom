@@ -479,7 +479,7 @@ pub(crate) unsafe fn JS_ThrowTypeErrorOrFalse<'a>(
 }
 pub(crate) unsafe fn JS_ThrowTypeErrorReadOnly(ctx: *mut JSContext, flags: i32, atom: JSAtom) -> i32 {
     if flags & JS_PROP_THROW != 0 || flags & JS_PROP_THROW_STRICT != 0 && is_strict_mode(ctx) != 0 {
-        let mut buf = [0i8; ATOM_GET_STR_BUF_SIZE];
+        let mut buf = [0 as c_char; ATOM_GET_STR_BUF_SIZE];
         let name = JS_AtomGetStr(ctx, buf.as_mut_ptr(), buf.len() as i32, atom);
         JS_ThrowTypeError(
             ctx,
@@ -519,7 +519,7 @@ pub(crate) unsafe fn JS_ThrowTypeErrorNotASymbol(ctx: *mut JSContext) -> JSValue
     JS_ThrowTypeError(ctx, c"not a symbol".as_ptr())
 }
 pub(crate) unsafe fn JS_ThrowReferenceErrorNotDefined(ctx: *mut JSContext, name: JSAtom) -> JSValue {
-    let mut buf = [0i8; ATOM_GET_STR_BUF_SIZE];
+    let mut buf = [0 as c_char; ATOM_GET_STR_BUF_SIZE];
     let name = JS_AtomGetStr(ctx, buf.as_mut_ptr(), buf.len() as i32, name);
     JS_ThrowReferenceError(
         ctx,
@@ -531,7 +531,7 @@ pub(crate) unsafe fn JS_ThrowReferenceErrorNotDefined(ctx: *mut JSContext, name:
     )
 }
 pub(crate) unsafe fn JS_ThrowReferenceErrorUninitialized(ctx: *mut JSContext, name: JSAtom) -> JSValue {
-    let mut buf = [0i8; ATOM_GET_STR_BUF_SIZE];
+    let mut buf = [0 as c_char; ATOM_GET_STR_BUF_SIZE];
     let name = if name == JS_ATOM_NULL as u32 {
         c"lexical variable".as_ptr()
     } else {
@@ -561,7 +561,7 @@ pub(crate) unsafe fn JS_ThrowReferenceErrorUninitialized2(
 }
 pub(crate) unsafe fn JS_ThrowTypeErrorInvalidClass(ctx: *mut JSContext, class_id: i32) -> JSValue {
     let atom = (*(*(*ctx).rt).class_array.offset(class_id as isize)).class_name;
-    let mut buf = [0i8; ATOM_GET_STR_BUF_SIZE];
+    let mut buf = [0 as c_char; ATOM_GET_STR_BUF_SIZE];
     let name = JS_AtomGetStr(ctx, buf.as_mut_ptr(), buf.len() as i32, atom);
     JS_ThrowTypeError(
         ctx,
@@ -619,7 +619,7 @@ pub(crate) unsafe fn __JS_ThrowTypeErrorAtom(
     atom: JSAtom,
     fmt: *const c_char,
 ) -> JSValue {
-    let mut buf = [0i8; ATOM_GET_STR_BUF_SIZE];
+    let mut buf = [0 as c_char; ATOM_GET_STR_BUF_SIZE];
     let name = JS_AtomGetStr(ctx, buf.as_mut_ptr(), buf.len() as i32, atom);
     let fmt = core::ffi::CStr::from_ptr(fmt).to_bytes();
     let i = fmt
@@ -640,7 +640,7 @@ pub(crate) unsafe fn __JS_ThrowSyntaxErrorAtom(
     atom: JSAtom,
     fmt: *const c_char,
 ) -> JSValue {
-    let mut buf = [0i8; ATOM_GET_STR_BUF_SIZE];
+    let mut buf = [0 as c_char; ATOM_GET_STR_BUF_SIZE];
     let name = JS_AtomGetStr(ctx, buf.as_mut_ptr(), buf.len() as i32, atom);
     let fmt = core::ffi::CStr::from_ptr(fmt).to_bytes();
     let i = fmt
