@@ -139,6 +139,11 @@ enum Event {
     Exit,
 }
 
+enum Notification<T> {
+    Message(T),
+    Redraw,
+}
+
 impl Scene {
     // Focus/IME operations can synchronously reenter the view. Finish the
     // current window event before consuming any such nested events.
@@ -197,21 +202,23 @@ where
     services::configure(&mut services, config);
     let (tx, rx) = mpsc::channel();
     let wake = handle.clone();
+    let post = move |notification| {
+        if tx.send(notification).is_ok() {
+            rc_wake(wake.0)
+        }
+    };
+    let notify = post.clone();
     let mut app = create(
         services,
         profile,
-        Arc::new(move |value| {
-            if tx.send(value).is_ok() {
-                rc_wake(wake.0)
-            }
-        }),
+        Arc::new(move |value| notify(Notification::Message(value))),
     )?;
     let display = Display(Rc::new(Cell::new(config.geometry.screen())));
     let link = Arc::new(Link::new(handle.clone()));
     let source = link.clone();
     let controls = Rc::new(WindowControls::default());
     let devices = Arc::new(services::Devices::default());
-    let surface = Surface::default();
+    let surface = Surface::new(move || post(Notification::Redraw));
     let binding = WindowBinding {
         metrics: config.geometry.metrics(),
         display: Box::new(display.clone()),
@@ -224,10 +231,11 @@ where
     app(&window, WindowEvent::Attached(binding));
     let deliver = move |window: &Window, event| {
         let event = match event {
-            Event::Message => {
-                let Ok(value) = rx.try_recv() else { return };
-                WindowEvent::Message(value)
-            }
+            Event::Message => match rx.try_recv() {
+                Ok(Notification::Message(value)) => WindowEvent::Message(value),
+                Ok(Notification::Redraw) => WindowEvent::Redraw,
+                Err(_) => return,
+            },
             Event::Resize(metrics) => WindowEvent::Resized(metrics),
             Event::Resume(metrics) => WindowEvent::Resumed(metrics),
             Event::Suspend => WindowEvent::Suspended,

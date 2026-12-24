@@ -18,7 +18,7 @@ use std::{
 
 extern "C" {
     fn rc_request_vsync(handle: *mut c_void);
-    fn rc_present(window: *mut c_void, pixels: *const u32, width: u32, height: u32) -> bool;
+    fn rc_present(window: *mut c_void, pixels: *const u32, width: u32, height: u32) -> i32;
     fn ANativeWindow_release(window: *mut c_void);
 }
 
@@ -157,11 +157,20 @@ struct Target {
     last_posted: Option<Box<Frame>>,
     generation: u64,
 }
-#[derive(Clone, Default)]
-pub(super) struct Surface(Arc<Mutex<Target>>);
+#[derive(Clone)]
+pub(super) struct Surface {
+    target: Arc<Mutex<Target>>,
+    request_redraw: Arc<dyn Fn() + Send + Sync>,
+}
 impl Surface {
+    pub(super) fn new(request_redraw: impl Fn() + Send + Sync + 'static) -> Self {
+        Self {
+            target: Arc::default(),
+            request_redraw: Arc::new(request_redraw),
+        }
+    }
     pub(super) unsafe fn replace(&self, window: *mut c_void) {
-        let mut target = self.0.lock().unwrap();
+        let mut target = self.target.lock().unwrap();
         target.generation = target.generation.wrapping_add(1);
         target.last_posted = None;
         target.window = (!window.is_null()).then(|| NativeWindow(window));
@@ -202,7 +211,7 @@ impl OutputBuffer for Frame {
 }
 impl OutputDevice for Surface {
     fn invalidate_pending_presentations(&mut self) {
-        let mut target = self.0.lock().unwrap();
+        let mut target = self.target.lock().unwrap();
         target.generation = target.generation.wrapping_add(1);
         target.last_posted = None;
     }
@@ -216,7 +225,7 @@ impl OutputDevice for Surface {
         // outside Viz damage even though Android rotates its native buffers.
         // A skipped swap, resize or surface replacement requires a full draw.
         let (generation, previous) = {
-            let mut target = self.0.lock().unwrap();
+            let mut target = self.target.lock().unwrap();
             (target.generation, target.last_posted.take())
         };
         if let Some(mut frame) = previous {
@@ -251,23 +260,37 @@ impl OutputDevice for Surface {
             .downcast::<Frame>()
             .map_err(|_| io::Error::other("foreign Android buffer"))?;
         let start = Instant::now();
-        let posted = {
-            let mut target = self.0.lock().unwrap();
-            let posted = target.generation == frame.generation
-                && target.window.as_ref().is_some_and(|window| unsafe {
+        let status = {
+            let mut target = self.target.lock().unwrap();
+            let status = target
+                .window
+                .as_ref()
+                .filter(|_| target.generation == frame.generation)
+                .map(|window| unsafe {
                     rc_present(window.0, frame.pixels.as_ptr(), frame.width, frame.height)
                 });
-            if posted {
+            if status == Some(0) {
                 target.last_posted = Some(frame);
             }
-            posted
+            status
         };
         swap(start, Instant::now());
-        feedback(PresentationOutcome::Unavailable(if posted {
+        feedback(PresentationOutcome::Unavailable(if status == Some(0) {
             PresentationUnavailableReason::BackendHasNoTimestamp
         } else {
             PresentationUnavailableReason::DiscardedBeforePresentation
         }));
+        // Surface::lock propagates dequeueBuffer's negative status. Only
+        // transient backpressure needs another scheduled draw. Replaced or
+        // disconnected windows must wait for SurfaceHolder callbacks.
+        if let Some(code) = status.filter(|&code| code < 0) {
+            if matches!(
+                io::Error::from_raw_os_error(code.saturating_neg()).kind(),
+                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+            ) {
+                (self.request_redraw)();
+            }
+        }
         Ok(())
     }
 }

@@ -2,11 +2,14 @@
 // its Looper. Worker threads retain a global reference, never a JNIEnv.
 #include <android/log.h>
 #include <android/native_window_jni.h>
+#include <errno.h>
 #include <jni.h>
+#include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/prctl.h>
 #include <sys/resource.h>
 
 typedef struct Scene Scene;
@@ -57,15 +60,39 @@ void rc_display_priority(void) {
     setpriority(PRIO_PROCESS, 0, -4);
 }
 
-typedef struct { JNIEnv *env; bool attached; } Call;
+// jni_zero::AttachCurrentThread and base::TerminateOnThread. A native worker
+// may wake many views during its lifetime. Only the thread that attached
+// needs to detach, even if the last view has already been released.
+static pthread_once_t key_once = PTHREAD_ONCE_INIT;
+static pthread_key_t attached_vm;
+static int key_error;
+
+static void detach_thread(void *value) {
+    JavaVM *vm = value;
+    (*vm)->DetachCurrentThread(vm);
+}
+static void create_attachment_key(void) {
+    key_error = pthread_key_create(&attached_vm, detach_thread);
+}
+
+typedef struct { JNIEnv *env; bool detach_on_return; } Call;
 static Call begin(Host *host) {
     Call call = {0};
     JavaVM *vm = host->vm;
-    if ((*vm)->GetEnv(vm, (void **)&call.env, JNI_VERSION_1_6) == JNI_EDETACHED) {
-        if ((*vm)->AttachCurrentThread(vm, &call.env, NULL) == JNI_OK)
-            call.attached = true;
-        else call.env = NULL;
-    }
+    jint status = (*vm)->GetEnv(vm, (void **)&call.env, JNI_VERSION_1_6);
+    if (status == JNI_OK) return call;
+    if (status != JNI_EDETACHED) return (Call){0};
+
+    char name[16];
+    JavaVMAttachArgs args = {
+        .version = JNI_VERSION_1_6,
+        .name = prctl(PR_GET_NAME, name) == 0 ? name : NULL,
+    };
+    if ((*vm)->AttachCurrentThread(vm, &call.env, &args) != JNI_OK)
+        return (Call){0};
+    // If TLS is exhausted, still balance this attachment before returning.
+    call.detach_on_return = pthread_once(&key_once, create_attachment_key) != 0 ||
+                            key_error != 0 || pthread_setspecific(attached_vm, vm) != 0;
     return call;
 }
 static bool end(Host *host, Call call) {
@@ -75,7 +102,7 @@ static bool end(Host *host, Call call) {
         (*env)->ExceptionDescribe(env);
         (*env)->ExceptionClear(env);
     }
-    if (call.attached) (*host->vm)->DetachCurrentThread(host->vm);
+    if (call.detach_on_return) detach_thread(host->vm);
     return ok;
 }
 void rc_release(Host *host) {
@@ -159,7 +186,10 @@ bool rc_read(Host *host, void *snapshot) {
             jstring s = (*env)->GetObjectArrayElement(env, clip, i);
             if (!s) break;
             const jchar *chars = (*env)->GetStringChars(env, s, NULL);
-            if (!chars) break;
+            if (!chars) {
+                (*env)->DeleteLocalRef(env, s);
+                break;
+            }
             rc_android_paste_data(snapshot, i == 1, chars, (*env)->GetStringLength(env, s));
             (*env)->ReleaseStringChars(env, s, chars);
             (*env)->DeleteLocalRef(env, s);
@@ -183,11 +213,12 @@ bool rc_write(Host *host, const uint16_t *text, size_t len, const uint16_t *html
 
 // SurfaceView requests RGBA_8888. A Surface transition may invalidate the
 // buffer dimensions between a render and swap. Never scale stale frames.
-bool rc_present(ANativeWindow *window, const uint32_t *src, uint32_t width, uint32_t height) {
+int32_t rc_present(ANativeWindow *window, const uint32_t *src, uint32_t width, uint32_t height) {
     if (ANativeWindow_getWidth(window) != (int32_t)width ||
-        ANativeWindow_getHeight(window) != (int32_t)height) return false;
+        ANativeWindow_getHeight(window) != (int32_t)height) return -EINVAL;
     ANativeWindow_Buffer dst;
-    if (ANativeWindow_lock(window, &dst, NULL) != 0) return false;
+    int32_t status = ANativeWindow_lock(window, &dst, NULL);
+    if (status != 0) return status;
     bool valid = dst.width == (int32_t)width && dst.height == (int32_t)height &&
         dst.stride >= dst.width && dst.bits &&
         (dst.format == WINDOW_FORMAT_RGBA_8888 || dst.format == WINDOW_FORMAT_RGBX_8888);
@@ -195,7 +226,8 @@ bool rc_present(ANativeWindow *window, const uint32_t *src, uint32_t width, uint
         for (size_t y = 0; y < height; ++y)
             memcpy((uint32_t *)dst.bits + y * dst.stride, src + y * width, width * sizeof(*src));
     }
-    return ANativeWindow_unlockAndPost(window) == 0 && valid;
+    status = ANativeWindow_unlockAndPost(window);
+    return valid ? status : -EINVAL;
 }
 
 #define JNI(name) Java_org_rechrom_platform_BrowserView_##name
