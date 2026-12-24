@@ -9,7 +9,6 @@ static ALLOCATOR: browser_tracing::allocation::PhaseAllocator =
     browser_tracing::allocation::PhaseAllocator;
 
 mod cli;
-mod layout;
 mod memory_diagnostics;
 mod sampling_profiler;
 
@@ -28,7 +27,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let Some((mut options, headless)) = cli::parse()? else {
         return Ok(());
     };
-    options.layout = Some(layout::LAYOUT);
     if !headless && options.user_data_dir.is_none() {
         options.user_data_dir = platform_desktop::system_info::user_data_directory("Rechrom");
     }

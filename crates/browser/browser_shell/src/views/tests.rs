@@ -1,30 +1,10 @@
 use super::{frame, BrowserView, FrameLayout, MenuKind};
-use crate::layout::{BrowserLayout, NavigationButton::*, NavigationLayout, TabStripLayout};
+use crate::layout::{BrowserLayout, NavigationButton::*, NavigationLayout};
 use crate::{engine::Viewport, page_runtime::Patch, tabs::Tabs};
-
-pub(super) const STRIP_LAYOUT: BrowserLayout = BrowserLayout {
-    tab_strip: Some(TabStripLayout {
-        leading_inset: 92,
-        top_inset: 6,
-        tab_height: 34,
-        preferred_tab_width: 232,
-    }),
-    navigation: NavigationLayout {
-        before_address: &[Back, Forward, Reload],
-        after_address: &[Menu],
-        site_info: true,
-        button_size: 34,
-        padding: 6,
-        button_gap: 2,
-        address_gap: 9,
-        font_size: 14,
-    },
-    menu_width: 280,
-};
 
 #[test]
 fn initial_document_owns_the_first_tab_subtree() {
-    let html = BrowserView::new(STRIP_LAYOUT, &Tabs::<()>::new()).document();
+    let html = BrowserView::new(BrowserLayout::DESKTOP, &Tabs::<()>::new()).document();
     assert!(html.contains(r#"<div id="tabs"><div id="tab-1""#));
     assert!(html.contains(r#"id="tab-1" class="tab active""#));
     assert!(html.contains(r#"class="title"><span id="title-1">New tab"#));
@@ -44,8 +24,8 @@ fn browser_root_backdrops_follow_toolbar_dpr_and_front_to_back_order() {
         (1.5, 129, 60, 1, Some([237, 238, 240, 255])),
         (2.0, 172, 80, 2, None),
     ] {
-        let view = BrowserView::new(STRIP_LAYOUT, &Tabs::<()>::new());
-        let viewport = Viewport::for_content(320, 400, scale, STRIP_LAYOUT.top_height());
+        let view = BrowserView::new(BrowserLayout::DESKTOP, &Tabs::<()>::new());
+        let viewport = Viewport::for_content(320, 400, scale, BrowserLayout::DESKTOP.top_height());
         let layout = FrameLayout::new(viewport, Some(&view));
         assert_eq!(layout.content.y, toolbar_height);
         assert_eq!(layout.controls.height, toolbar_height as u32);
@@ -95,7 +75,7 @@ fn layout_controls_order_state_and_frame_without_a_product_switch() {
             button_size: 38,
             padding: 4,
             site_info: false,
-            ..STRIP_LAYOUT.navigation
+            ..BrowserLayout::DESKTOP.navigation
         },
         menu_width: 205,
     };
@@ -131,7 +111,7 @@ fn layout_controls_order_state_and_frame_without_a_product_switch() {
 #[test]
 fn title_change_keeps_the_loading_icon_and_address_field_mounted() {
     let mut model = Tabs::<()>::new();
-    let mut view = BrowserView::new(STRIP_LAYOUT, &model);
+    let mut view = BrowserView::new(BrowserLayout::DESKTOP, &model);
     model.active.contents.status.loading = true;
     let changes = view.update(&model);
     assert!(changes.iter().any(
@@ -148,7 +128,7 @@ fn title_change_keeps_the_loading_icon_and_address_field_mounted() {
 
 #[test]
 fn two_components_cannot_bind_the_same_control() {
-    let mut layout = STRIP_LAYOUT;
+    let mut layout = BrowserLayout::DESKTOP;
     layout.navigation.after_address = &[NewTab];
     assert!(layout.validate().is_err());
     layout.tab_strip = None;

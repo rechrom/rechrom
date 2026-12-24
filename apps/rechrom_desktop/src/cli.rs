@@ -1,8 +1,9 @@
-use browser_shell::{normalize_address, Options};
+use browser_shell::{layout::BrowserLayout, normalize_address, Options};
 use std::io;
 
 pub fn parse() -> io::Result<Option<(Options, bool)>> {
     let mut options = Options {
+        layout: Some(BrowserLayout::DESKTOP),
         devtools_port: Some(9223),
         ..Options::default()
     };

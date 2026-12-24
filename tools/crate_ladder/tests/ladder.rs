@@ -477,7 +477,7 @@ const ASSEMBLY: &[&str] = &[
     "url_formatter",
     "rechrom_app",
     "browser_shell",
-    "rechrom_mobile",
+    "rechrom_ios",
     "devtools",
     // Shared host contracts, provider selection and native implementations.
     "platform",
@@ -799,13 +799,13 @@ fn desktop_window_dependencies_stay_at_the_platform_boundary() {
     let providers = ["platform_linux", "platform_macos", "platform_windows"];
     let mut shared = vec![
         "crates/browser/browser_shell".to_owned(),
-        "apps/rechrom_mobile".to_owned(),
+        "apps/rechrom_ios".to_owned(),
         "apps/rechrom_desktop".to_owned(),
         "crates/browser/browser".to_owned(),
     ];
     for library in ["platform", "platform_system", "platform_desktop"].into_iter().chain(providers) {
         let deps = &graph[library];
-        assert!(!deps.contains("browser") && !deps.contains("rechrom_app") && !deps.contains("browser_shell") && !deps.contains("rechrom_mobile"),
+        assert!(!deps.contains("browser") && !deps.contains("rechrom_app") && !deps.contains("browser_shell") && !deps.contains("rechrom_ios"),
             "{library} calls back into the browser or application");
         if library != "platform_desktop" {
             assert!(!deps.contains("platform_desktop"), "{library} owns a desktop backend");
@@ -818,16 +818,19 @@ fn desktop_window_dependencies_stay_at_the_platform_boundary() {
     }
     // Normal and build dependencies, including target-specific sections.
     // Both a standalone Page and the reusable application must be portable.
-    for entry in ["rechrom_app", "rechrom_mobile"] {
+    for entry in ["rechrom_app", "rechrom_ios"] {
         assert!(graph[entry].contains("browser_shell"));
     }
+    assert!(!graph["rechrom_ios"].contains("platform_desktop"));
+    assert!(!graph["rechrom_app"].contains("rechrom_ios"));
+    assert!(!graph["rechrom_ios"].contains("rechrom_app"));
     let mut pending = vec!["browser", "browser_shell"];
     let mut seen = BTreeSet::new();
     while let Some(name) = pending.pop() {
         if seen.insert(name) {
             for dependency in &graph[name] {
                 assert!(
-                    !dependency.starts_with("platform_") && !matches!(dependency.as_str(), "rechrom_app" | "rechrom_mobile"),
+                    !dependency.starts_with("platform_") && !matches!(dependency.as_str(), "rechrom_app" | "rechrom_ios"),
                     "portable host reaches a concrete platform via {name} -> {dependency}",
                 );
                 pending.push(dependency.as_str());

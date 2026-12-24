@@ -16,7 +16,6 @@ chromeos = ["platform_desktop/chromeos"]
 webgl_vertical_slice = ["browser_shell/webgl_vertical_slice"]
 
 [dev-dependencies]
-rechrom_mobile = { path = "../rechrom_mobile" }
 image_resource = { path = "../../crates/base/image_resource" }
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 foundation = { path = "../../crates/base/foundation" }

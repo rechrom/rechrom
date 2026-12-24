@@ -26,7 +26,7 @@ Viz
 Renderer / Display
 ```
 
-The repository is organized around importable engine crates. [`crates/browser`](crates/browser) is the main integration library. [`crates/browser/browser_shell`](crates/browser/browser_shell) owns the shared Rust browser views and window assembly. [`apps/rechrom_desktop`](apps/rechrom_desktop) supplies the desktop executable and native services. [`apps/rechrom_mobile`](apps/rechrom_mobile) selects a compact layout of the same views for a host with its own event loop. See [embedding a window or Page](crates/platform/README.md).
+The repository is organized around importable engine crates. [`crates/browser`](crates/browser) is the main integration library. [`crates/browser/browser_shell`](crates/browser/browser_shell) owns the shared Rust browser views, desktop and mobile layouts, and window assembly. [`apps/rechrom_desktop`](apps/rechrom_desktop) supplies the desktop executable and native services. [`apps/rechrom_ios`](apps/rechrom_ios) provides a Rust entry point for an iOS host that supplies the native window and event loop. See [embedding a window or Page](crates/platform/README.md).
 
 The current implementation includes:
 
@@ -134,9 +134,9 @@ cargo build -p browser
 
 ```text
 apps/rechrom_desktop/  desktop executable (rechrom_app)
-apps/rechrom_mobile/   mobile layout for native hosts
+apps/rechrom_ios/      Rust application entry for an iOS host
 crates/browser/browser/         public engine integration crate
-crates/browser/browser_shell/   shared components, window and tab assembly
+crates/browser/browser_shell/   shared layouts, views, window and tab assembly
 crates/browser/document/    document ownership, HTML parsing, and navigation history
 crates/dom/         DOM ownership and mutation routing
 crates/script/webapi/      script-facing APIs, observers, and File API

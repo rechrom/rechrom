@@ -1,7 +1,7 @@
 //! Exercise the public application entry from an externally owned event loop.
 //! The test uses memory buffers and headless services. No native window,
 //! DevTools server or platform event loop is needed.
-use browser_shell::{Application, Options, UserEvent};
+use browser_shell::{layout::BrowserLayout, Application, Options, UserEvent};
 use platform::{
     display::{DisplayProvider, ScreenInfo, ScreenRect},
     host::{drag, output::*, window::*},
@@ -114,7 +114,11 @@ fn external_run_loop_keeps_the_document_and_surface_across_suspension() {
 
 #[test]
 fn mobile_toolbar_reserves_only_its_own_height() {
-    exercise_window(rechrom_mobile::options(), 52, 2);
+    let options = Options {
+        layout: Some(BrowserLayout::MOBILE),
+        ..Options::default()
+    };
+    exercise_window(options, 52, 2);
 }
 
 fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {

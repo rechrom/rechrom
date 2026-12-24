@@ -18,8 +18,8 @@ desktop event loop.
 ## Choosing the window controls
 
 `browser_shell::layout::BrowserLayout` describes the window in logical units.
-[The desktop layout](../../apps/rechrom_desktop/src/layout.rs) includes a
-tab strip. [The mobile layout](../../apps/rechrom_mobile/src/lib.rs) puts a
+The shell provides two [layout presets](../browser/browser_shell/src/layout.rs).
+`BrowserLayout::DESKTOP` includes a tab strip. `BrowserLayout::MOBILE` puts a
 tab counter and a new-tab button after the address field. Both use the same
 [BrowserView](../browser/browser_shell/src/views/mod.rs) and the same
 navigation, editing, tab and menu components.
@@ -28,9 +28,9 @@ A host can change the order and size of the controls when constructing its
 window. For example, this layout moves Reload before the address field.
 
 ```rust
-use browser_shell::layout::NavigationButton::*;
+use browser_shell::layout::{BrowserLayout, NavigationButton::*};
 
-let mut layout = rechrom_mobile::LAYOUT;
+let mut layout = BrowserLayout::MOBILE;
 layout.navigation.before_address = &[Back, Reload];
 layout.navigation.after_address = &[TabCount, NewTab];
 let options = browser_shell::Options {
@@ -55,6 +55,13 @@ The shell skips the controls Page and gives the whole supplied surface to
 web content, with its input origin at the top left.
 
 ## Hosts with their own UI loop
+
+The [iOS entry](../../apps/rechrom_ios/src/lib.rs) selects the mobile layout
+and creates one `Application` per scene. Call
+`rechrom_ios::create_application(services, user_data_dir, notify)` on the UI
+sequence. The host still needs to supply UIKit integration, the window
+binding, display clock and output device. The crate is a Rust library.
+A native Xcode application bundle is not included.
 
 Use `browser_shell::Application` for a browser window with tabs, navigation,
 input routing and presentation. An existing run loop can drive the application

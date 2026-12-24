@@ -153,9 +153,11 @@ keeps one `loader::LocalFrameClient` implementation.
 `crates/browser/browser_shell` assembles WebContents, Page runtimes, input
 and presentation. Its BrowserView owns the shared Rust components, control
 updates, menu models and frame layout. Keep the controls Page adapter inside
-the shell. Both `apps/rechrom_desktop` (package `rechrom_app`) and
-`apps/rechrom_mobile` supply `BrowserLayout` values. The native host supplies
-platform services, its event pump, BeginFrame clocks and render targets.
+the shell. The shared `BrowserLayout::DESKTOP` and `BrowserLayout::MOBILE`
+presets live in `browser_shell::layout`. Application entries such as
+`apps/rechrom_desktop` (package `rechrom_app`) and `apps/rechrom_ios` select
+a layout and assemble the shell. The native host supplies platform services,
+its event pump, BeginFrame clocks and render targets.
 Keep standalone Page construction independent of the shell.
 
 ### 1.2 Boundary interfaces

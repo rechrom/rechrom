@@ -1,5 +1,5 @@
 use super::*;
-use super::{tab_strip::TabIcon, tests::STRIP_LAYOUT};
+use super::tab_strip::TabIcon;
 use crate::{
     chrome::{
         controls::{drag_regions, Action, Controls},
@@ -16,7 +16,7 @@ use std::{cell::RefCell, rc::Rc};
 fn toolbar(scale: f64) -> Page {
     let mut tabs = Tabs::<()>::new();
     tabs.add();
-    fixture(scale, &BrowserView::new(STRIP_LAYOUT, &tabs).document())
+    fixture(scale, &BrowserView::new(BrowserLayout::DESKTOP, &tabs).document())
 }
 
 fn fixture(scale: f64, html: &str) -> Page {
@@ -224,7 +224,7 @@ fn navigation_button_feedback_tracks_the_original_press() {
             }
             let first = contents.controller.history()[0].clone();
             contents.commit_history(first, FrameLoadType::BackForward);
-            let mut page = fixture(1., &BrowserView::new(STRIP_LAYOUT, &tabs).document());
+            let mut page = fixture(1., &BrowserView::new(BrowserLayout::DESKTOP, &tabs).document());
             let mut controls = Controls::default();
             let address = find_id(&page, "address").unwrap();
             let state = tabs

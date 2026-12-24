@@ -4575,12 +4575,11 @@ dependencies = [
  "platform_desktop",
  "platform_system",
  "png",
- "rechrom_mobile",
  "serde_json",
 ]
 
 [[package]]
-name = "rechrom_mobile"
+name = "rechrom_ios"
 version = "0.0.1"
 dependencies = [
  "browser_shell",
