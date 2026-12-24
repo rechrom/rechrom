@@ -15,7 +15,7 @@
     "git-docs": "layout-diff",
     "github-repo": "interaction-diff",
     "gov-uk": "pixel-diff",
-    "guardian": "pixel-diff",
+    "guardian": "interaction-diff",
     "hacker-news": "pass",
     "lobsters": "pass",
     "mdn-details": "layout-diff",
@@ -37,7 +37,7 @@
     "w3c": "layout-diff",
     "weather-gov": "pixel-diff",
     "wikipedia-browser": "interaction-diff",
-    "wikipedia-portal": "layout-diff"
+    "wikipedia-portal": "pixel-diff"
   },
   "fixtures": {
     "form_controls": {
@@ -303,12 +303,11 @@
       "crash": 0,
       "hang": 0,
       "panic": 0,
-      "total": 10,
+      "total": 6,
       "counts": {
-        "target": 2,
-        "hover": 8
+        "hover": 6
       },
-      "run": "r57@2026-12-23T09:52:22"
+      "run": "r64@2026-12-24T22:21:40"
     },
     "fx-iframe": {
       "crash": 0,
