@@ -3,7 +3,9 @@
 use crate::src::core::SkString::SkString;
 use crate::src::ports::SkTypeface_mac_ct::{CFString, CFStringRef};
 use crate::src::utils::mac::SkUniqueCFRef::SkUniqueCFRef;
-use core::ffi::{c_char, c_int, c_long, c_void};
+#[cfg(sk_cfstr_mode = "builtin_objc_unsigned_isa")]
+use core::ffi::c_int;
+use core::ffi::{c_char, c_long, c_void};
 // SDK opaque identities, not constructed Rust objects or substitute bundle owners.
 #[repr(C)]
 struct CFURL {
@@ -31,6 +33,12 @@ unsafe extern "C" {
     ) -> *mut CFURL;
     fn CFStringGetSystemEncoding() -> u32;
     fn CFStringGetCStringPtr(string: CFStringRef, encoding: u32) -> *const c_char;
+    #[cfg(sk_cfstr_mode = "owned")]
+    fn CFStringCreateWithCString(
+        allocator: *const c_void,
+        text: *const c_char,
+        encoding: u32,
+    ) -> CFStringRef;
     #[cfg(sk_cfstr_mode = "function")]
     fn __CFStringMakeConstantString(value: *const c_char) -> CFStringRef;
 }
@@ -73,6 +81,7 @@ unsafe fn data_subdirectory() -> CFStringRef {
     unsafe { __CFStringMakeConstantString(b"data\0".as_ptr().cast()) }
 }
 #[cfg(not(any(
+    sk_cfstr_mode = "owned",
     sk_cfstr_mode = "builtin_objc_unsigned_isa",
     sk_cfstr_mode = "function"
 )))]
@@ -80,7 +89,7 @@ compile_error!("iOS CFSTR requires actual SDK/compiler CF runtime, constant-stri
 // Source: src/ports/SkOSFile_ios.h:18-54
 /// Safety: path is a readable NUL-terminated native filesystem path. The
 /// CoreFoundation functions obey their SDK ownership/null/encoding contracts.
-/// The same four native +1 temporaries release in reverse local order.
+/// SkUniqueCFRef releases the owned temporaries in reverse local order.
 pub(crate) unsafe fn ios_get_path_in_bundle(
     path: *const c_char,
     result: Option<&mut SkString>,
@@ -102,12 +111,30 @@ pub(crate) unsafe fn ios_get_path_in_bundle(
     // Source: src/ports/SkOSFile_ios.h:32-32
     let path_ref = unsafe { SkUniqueCFRef::from_raw(CFURLCopyFileSystemPath(path_url.get(), 0)) };
     // Source: src/ports/SkOSFile_ios.h:36-40
+    // The bundle lookup takes CFSTR("data") by value. Keep the native
+    // CFString alive through the call when Rust owns the string.
+    #[cfg(sk_cfstr_mode = "owned")]
+    let directory: SkUniqueCFRef<CFString> = unsafe {
+        const UTF8: u32 = 0x0800_0100;
+        SkUniqueCFRef::from_raw(CFStringCreateWithCString(
+            core::ptr::null(),
+            c"data".as_ptr(),
+            UTF8,
+        ))
+    };
+    #[cfg(sk_cfstr_mode = "owned")]
+    let subdir = directory.get();
+    #[cfg(any(sk_cfstr_mode = "builtin_objc_unsigned_isa", sk_cfstr_mode = "function"))]
+    let subdir = unsafe { data_subdirectory() };
+    if subdir.is_null() {
+        return false;
+    }
     let file_url = unsafe {
         SkUniqueCFRef::from_raw(CFBundleCopyResourceURL(
             main_bundle,
             path_ref.get(),
             core::ptr::null_mut(),
-            data_subdirectory(),
+            subdir,
         ))
     };
     if file_url.is_null() {

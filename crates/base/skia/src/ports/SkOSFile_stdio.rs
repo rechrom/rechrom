@@ -1,4 +1,4 @@
-//! Translation of the desktop stdio branch, POSIX and SK_BUILD_FOR_WIN.
+//! Shared stdio operations for POSIX and Windows.
 //! Calls retain native FILE-position and error semantics; no Rust File owner is substituted.
 use crate::src::core::SkOSFile::{kRead_SkFILE_Flag, kWrite_SkFILE_Flag, SkFILE_Flags, FILE};
 use std::ffi::{c_char, c_void};
@@ -53,6 +53,14 @@ pub unsafe fn sk_fopen(path: *const c_char, flags: SkFILE_Flags) -> *mut FILE {
     let file = fopen_win(path, &perm);
     #[cfg(not(windows))]
     let file = libc::fopen(path, perm.as_ptr());
+    // Source: src/ports/SkOSFile_stdio.cpp:82-90
+    #[cfg(SK_BUILD_FOR_IOS)]
+    if file.is_null() && flags == kRead_SkFILE_Flag {
+        let mut bundle_path = crate::src::core::SkString::SkString::new();
+        if crate::src::ports::SkOSFile_ios::ios_get_path_in_bundle(path, Some(&mut bundle_path)) {
+            return libc::fopen(bundle_path.c_str().cast(), perm.as_ptr());
+        }
+    }
     if file.is_null() && flags & kWrite_SkFILE_Flag != 0 {
         #[cfg(sk_debug)]
         {

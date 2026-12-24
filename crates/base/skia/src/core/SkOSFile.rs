@@ -27,5 +27,4 @@ pub use platform::{sk_fdmmap, sk_fidentical, sk_fileno, sk_fmmap, sk_fmunmap};
 pub use crate::src::ports::SkOSFile_stdio::{sk_isdir, sk_mkdir};
 pub use platform::{sk_exists, sk_qread};
 // Source: src/core/SkOSFile.h:81-97
-#[cfg(not(target_os = "ios"))]
 pub use platform::Iter;

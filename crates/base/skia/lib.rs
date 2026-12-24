@@ -520,7 +520,7 @@ pub mod src {
         pub mod SkMipmapHQDownSampler;
         pub mod SkNextID;
         pub mod SkNoDestructor;
-        #[cfg(any(all(unix, not(target_os = "ios")), windows))]
+        #[cfg(any(unix, windows))]
         pub mod SkOSFile;
         pub mod SkOpts;
         pub mod SkPaint;
