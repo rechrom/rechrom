@@ -69,7 +69,9 @@ impl SurfaceReadiness {
     fn observe(&mut self, message: &display::Message) -> Option<bool> {
         match message {
             display::Message::Visibility(false) => None,
-            display::Message::Visibility(true) => Some(self.all_placed_surfaces_available()),
+            display::Message::Visibility(true) | display::Message::Redraw => {
+                Some(self.all_placed_surfaces_available())
+            }
             display::Message::Scene(scene) => {
                 // DisplayDamageTracker::OnSurfaceMarkedForDestruction: a
                 // destroyed producer is no longer expected to answer.

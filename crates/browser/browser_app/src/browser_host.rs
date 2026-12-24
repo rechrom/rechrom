@@ -1675,7 +1675,11 @@ impl Host {
                 Ok(())
             }
             Command::Redraw => {
-                self.scene();
+                // Exposing or replacing the native surface does not change
+                // the browser scene. Its existing child surfaces are reusable.
+                let _ = self.frames.send(window_runtime::Command::Display(
+                    crate::display::Message::Redraw,
+                ));
                 Ok(())
             }
             Command::Evaluate { source, reply } => {

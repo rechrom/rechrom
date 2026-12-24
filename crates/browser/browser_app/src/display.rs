@@ -46,6 +46,7 @@ fn display_root_frame(
 
 pub(crate) enum Message {
     Visibility(bool),
+    Redraw,
     Scene(Scene),
     Prepare {
         submitted: SubmittedFrame,
@@ -117,7 +118,7 @@ pub(crate) struct Display {
     notify: Arc<dyn Fn(UserEvent) + Send + Sync>,
     diagnostic_output: Option<Output>,
     pending_swap: Option<u64>,
-    last_rendered_placements: Vec<viz::adapter::SurfacePlacement>,
+    last_rendered_placements: Option<Vec<viz::adapter::SurfacePlacement>>,
     last_presented_frame: Option<(Viewport, FrameProvenance)>,
     offscreen_frame_ready_notified: bool,
     pending_copy_outputs: VecDeque<PendingCopyOutput>,
@@ -150,7 +151,7 @@ impl Display {
             notify: output.notify.clone(),
             diagnostic_output: capture_frames.then_some(output),
             pending_swap: None,
-            last_rendered_placements: Vec::new(),
+            last_rendered_placements: None,
             last_presented_frame: None,
             offscreen_frame_ready_notified: false,
             pending_copy_outputs: VecDeque::new(),
@@ -177,11 +178,20 @@ impl Display {
                 if !visible {
                     self.target.invalidate_pending_presentations();
                     self.prepared = None;
-                    self.last_rendered_placements.clear();
+                    self.last_rendered_placements = None;
                     self.last_presented_frame = None;
                 }
                 self.pending = Some(());
                 Ok(Vec::new())
+            }
+            Message::Redraw => {
+                // viz::Display::DidReceiveSwapBuffersAck (display.cc:1172-1177):
+                // recreated buffers require full root damage, even with the
+                // same scene and no new child frames. Keep any in-flight ACK.
+                self.prepared = None;
+                self.last_rendered_placements = None;
+                self.pending = Some(());
+                Ok(vec![Effect::RequestBeginFrame])
             }
             Message::Scene(scene) => {
                 if self.scene.as_ref() == Some(&scene) {
@@ -735,7 +745,8 @@ impl Display {
         // when its first frame arrives the Scene document is unchanged but
         // the selected SurfaceId changes. That root replacement must clear
         // the retained host target before a transparent Page root is drawn.
-        let full_redraw = stale_surfaces != 0 || self.last_rendered_placements != placements;
+        let full_redraw = stale_surfaces != 0
+            || self.last_rendered_placements.as_ref() != Some(&placements);
         static DIAG_ROOTS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         if *DIAG_ROOTS.get_or_init(|| std::env::var_os("RECHROM_DIAG_ROOTS").is_some()) {
             let roots = aggregate
@@ -856,7 +867,7 @@ impl Display {
             .map_err(|_| io::Error::other("Renderer returned a foreign host target"))?;
         output.finish_render(viewport, sequence);
         self.viz.DidDraw(aggregate);
-        self.last_rendered_placements = placements;
+        self.last_rendered_placements = Some(placements);
         prepare_trace.set("direct_root_target", update.direct_root_target as u8 as f64);
         prepare_trace.set("damage_pixels", damage_pixels as f64);
         self.prepared = Some(PreparedDisplayFrame {
@@ -1268,6 +1279,32 @@ mod tests {
 
     fn post_swap_skipped() -> Arc<dyn Fn() + Send + Sync> {
         Arc::new(|| {})
+    }
+
+    #[test]
+    fn replacing_output_at_the_same_size_redraws_an_unchanged_scene() {
+        let root = scene(viewport(320));
+        let mut display = Display::New(
+            DisplayTarget::Offscreen { pixels: Vec::new() },
+            output(),
+            false,
+            Default::default(),
+        );
+        display.scene = Some(root.clone());
+        display.last_rendered_placements = Some(Vec::new());
+        display.pending_swap = Some(7);
+        let skipped = post_swap_skipped();
+        let ack = post_swap_ack();
+        assert!(display.Handle(Message::Scene(root), &skipped, &ack).unwrap().is_empty());
+        assert!(display.pending.is_none());
+
+        let effects = display.Handle(Message::Redraw, &skipped, &ack).unwrap();
+        assert!(matches!(effects.as_slice(), [Effect::RequestBeginFrame]));
+        assert!(display.pending.is_some());
+        assert!(display.last_rendered_placements.is_none());
+        assert_eq!(display.pending_swap, Some(7));
+        display.Handle(Message::SwapAck(7), &skipped, &ack).unwrap();
+        assert!(display.pending.is_some());
     }
 
     #[test]
