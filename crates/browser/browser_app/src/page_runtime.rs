@@ -1440,10 +1440,11 @@ impl ImplPresentation {
     }
     fn forward_gesture(
         &mut self,
-        dispatch: ForwardedGesture<()>,
+        mut dispatch: ForwardedGesture<()>,
         main: &mpsc::Sender<Command>,
     ) -> Result<(), RuntimeFailure> {
         use interaction::input_events::web::CursorControlDisposition;
+        browser::page::ScaleGestureForRenderer(&mut dispatch.event);
         match self.cursor_control.ObserveInputEvent(&dispatch.event) {
             Some(CursorControlDisposition::MainThread) => {
                 let _ = main.send(Command::ExternalGesture {
@@ -3058,7 +3059,10 @@ fn run_document(
             safe_area: safe_area.filter(|_| !params.controls),
             ..params.display
         }),
-        preferences: params.preferences,
+        preferences: browser::PagePreferences {
+            touch_zoom: params.preferences.touch_zoom && !params.controls,
+            ..params.preferences
+        },
         scripts,
         client: Some(client),
         session_storage: params.session_storage.clone(),
@@ -3520,7 +3524,10 @@ fn run_document(
                 let discrete_input = matches!(&input, InputEvent::Key(_))
                     || matches!(&input, InputEvent::Mouse(e)
                         if matches!(e.r#type, MouseEventType::kDown | MouseEventType::kUp));
-                if !params.controls {
+                // Raw touches must pass through FilteredGestureProvider on
+                // every widget, including the toolbar and popup Pages. Their
+                // tap activates the same DOM control as a mouse click.
+                if !params.controls || matches!(&input, InputEvent::Touch(_)) {
                     // Page owns Chromium's MainThreadEventQueue ordering. In
                     // particular, a non-coalescible mouse-up must flush the
                     // frame-aligned mouse-move that precedes it before the up
@@ -3670,7 +3677,14 @@ fn run_document(
             }
             Ok(Command::SystemCursorSize(size)) => page.Apply(size.into())?,
             Ok(Command::ResizeTask) => unreachable!("DocumentQueue resolves resize tasks"),
-            Ok(Command::Active(active)) => page.Apply(browser::page::PageHostInput::Active(active))?,
+            Ok(Command::Active(active)) => {
+                page.Apply(browser::page::PageHostInput::Active(active))?;
+                // TextInputManager switches its active widget even if the new
+                // widget's cached state (including None) has not changed.
+                if active {
+                    text_input_feedback = None;
+                }
+            }
             Ok(Command::Patch(batch)) => patches.extend(batch),
             Ok(Command::StopLoading) => page.StopLoading(),
             Ok(Command::Evaluate { source, reply }) => {

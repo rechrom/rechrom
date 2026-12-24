@@ -7,3 +7,7 @@ publish = false
 [dependencies]
 browser_app = { path = "../../crates/browser/browser_app" }
 platform = { path = "../../crates/platform/platform" }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+platform_system = { path = "../../crates/platform/platform_system" }
+platform_ios = { path = "../../crates/platform/platform_ios" }

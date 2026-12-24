@@ -1,0 +1,141 @@
+import CoreImage
+import Network
+import UIKit
+import XCTest
+
+// The server runs in the UI test runner. The app follows the ordinary
+// address, network, DOM, input and rendering paths with no testing protocol.
+private final class Fixture {
+    private let listener: NWListener
+    private let queue = DispatchQueue(label: "RechromFixture")
+    private let ready = DispatchSemaphore(value: 0)
+
+    init() throws {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        listener = try NWListener(using: parameters)
+        listener.stateUpdateHandler = { [weak self] state in
+            if case .ready = state { self?.ready.signal() }
+            if case .failed = state { self?.ready.signal() }
+        }
+        listener.newConnectionHandler = { [queue] connection in
+            connection.start(queue: queue)
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { _, _, _, _ in
+                let html = """
+                <!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+                <title>Rechrom fixture</title>
+                <style>
+                  body{margin:0;background:#174adb}
+                  input{display:block;width:80%;height:56px;font:20px sans-serif}
+                  div{height:180px;background:#ef2b31}input:valid+div{background:#19c951}
+                  footer{height:2400px}
+                </style>
+                <input required><div>中文 🙂</div><footer></footer>
+                """
+                let headers = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n" +
+                    "Content-Length: \(html.utf8.count)\r\nConnection: close\r\n\r\n"
+                connection.send(content: Data((headers + html).utf8), completion: .contentProcessed { _ in
+                    connection.cancel()
+                })
+            }
+        }
+        listener.start(queue: queue)
+    }
+
+    func url() throws -> String {
+        guard ready.wait(timeout: .now() + 5) == .success, let port = listener.port else {
+            throw URLError(.cannotConnectToHost)
+        }
+        return "http://127.0.0.1:\(port.rawValue)/"
+    }
+
+    func stop() { listener.cancel() }
+}
+
+final class BrowserTests: XCTestCase {
+    private let app = XCUIApplication()
+    private let renderer = CIContext()
+
+    private func remember(_ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    // Screenshots are device pixels. XCTest coordinates are in screen points
+    // and Core Image uses a bottom-left origin.
+    private func matches(_ point: CGPoint, _ rgb: [Int]) -> Bool {
+        guard let cg = app.screenshot().image.cgImage else { return false }
+        let scale = CGFloat(cg.width) / app.frame.width
+        let rect = CGRect(x: floor(point.x * scale), y: CGFloat(cg.height) - 1 - floor(point.y * scale),
+                          width: 1, height: 1)
+        let image = CIImage(cgImage: cg)
+        var bytes = [UInt8](repeating: 0, count: 4)
+        renderer.render(image, toBitmap: &bytes, rowBytes: 4, bounds: rect, format: .RGBA8,
+                        colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+        return (0..<3).allSatisfy { abs(Int(bytes[$0]) - rgb[$0]) < 25 }
+    }
+
+    private func waitFor(_ label: String, _ condition: () -> Bool) throws {
+        let deadline = Date().addingTimeInterval(15)
+        while Date() < deadline {
+            if condition() { remember(label); return }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        }
+        remember("Failed – " + label)
+        XCTFail("Timed out waiting for \(label)")
+        throw URLError(.timedOut)
+    }
+
+    func testMobileBrowser() throws {
+        continueAfterFailure = false
+        let site = try Fixture()
+        defer { site.stop() }
+        let url = try site.url()
+        XCUIDevice.shared.orientation = .portrait
+        app.launch()
+        let surface = app.descendants(matching: .any)["Rechrom.Surface"]
+        XCTAssertTrue(surface.waitForExistence(timeout: 15))
+        let frame = surface.frame
+        let root = app.coordinate(withNormalizedOffset: .zero)
+        func at(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+            root.withOffset(CGVector(dx: frame.minX + x, dy: frame.minY + y))
+        }
+        let sample = CGPoint(x: frame.midX, y: frame.minY + 190)
+        let input = app.descendants(matching: .any)["Rechrom.Input"]
+        try waitFor("Focused address") {
+            if !input.exists { at(112, 26).tap() }
+            return input.exists
+        }
+        app.typeText(url + "\n")
+        try waitFor("Loaded document") { self.matches(sample, [239, 43, 49]) }
+        at(90, 80).tap()
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        app.typeText("hello")
+        try waitFor("Typed in page") { self.matches(sample, [25, 201, 81]) }
+        at(155, 210).tap()
+        try waitFor("Keyboard dismissed") { !input.exists }
+        at(180, surface.frame.height - 45).press(forDuration: 0.08, thenDragTo: at(180, 120),
+                                          withVelocity: .fast, thenHoldForDuration: 0)
+        try waitFor("Scrolled document") { self.matches(sample, [23, 74, 219]) }
+        at(frame.width - 26, 26).tap()
+        try waitFor("New tab") { input.exists && self.matches(sample, [253, 254, 254]) }
+        at(frame.width - 70, 26).tap()
+        // The picker's first row closes the new tab, revealing the old one.
+        try waitFor("Tab picker") {
+            // Sample the one-point grey border so the white home page
+            // cannot satisfy the assertion while the popup is loading.
+            self.matches(CGPoint(x: frame.maxX - 110, y: frame.minY + 56.5), [218, 220, 224])
+        }
+        at(frame.width - 110, 80).tap()
+        try waitFor("Restored scrolled tab") { self.matches(sample, [23, 74, 219]) }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        try waitFor("Rotated surface") {
+            let bounds = surface.frame
+            return bounds.width > bounds.height &&
+                self.matches(CGPoint(x: bounds.midX, y: bounds.midY), [23, 74, 219])
+        }
+    }
+}

@@ -2881,7 +2881,13 @@ impl Host {
                 }
             }
             Event::ControlActivated { target } if toolbar || popup => {
-                if let Some(action) = target.filter(|target| target != "address") {
+                if toolbar && target.as_deref() == Some("address") {
+                    // A recognized tap has no preceding native mouse-down.
+                    // Select on first activation only, preserving later caret taps.
+                    if !self.tabs.active.omnibox.focused {
+                        self.focus_address();
+                    }
+                } else if let Some(action) = target {
                     if popup {
                         self.dismiss_popup();
                         self.scene();

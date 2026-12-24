@@ -18,6 +18,7 @@ impl Options {
         Ok(PagePreferences {
             prefers_reduced_motion: self.prefers_reduced_motion,
             smooth_scrolling: self.smooth_scrolling,
+            touch_zoom: self.touch_zoom,
             overlay_scrollbars: overlay_scrollbars()?,
         })
     }
@@ -32,6 +33,8 @@ pub struct Options {
     pub width: u32,
     pub height: u32,
     pub smooth_scrolling: bool,
+    /// Allow touch gestures to change the visual viewport scale.
+    pub touch_zoom: bool,
     pub device_scale_factor: f64,
     pub prefers_reduced_motion: bool,
     pub exit_after: Option<std::time::Duration>,
@@ -52,6 +55,7 @@ impl Default for Options {
             width: 1280,
             height: 800,
             smooth_scrolling: true,
+            touch_zoom: false,
             device_scale_factor: 1.0,
             prefers_reduced_motion: false,
             exit_after: None,

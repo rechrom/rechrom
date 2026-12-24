@@ -33,7 +33,7 @@ pub fn DemoFonts() -> Vec<FontFace> {
 pub(crate) fn ReadFont(path: &str) -> std::io::Result<SharedFontBytes> {
     let started = browser_tracing::profile_input()
         .then(std::time::Instant::now);
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     let (result, cache_hit) = if path.starts_with("/System/Library/") {
         use std::collections::HashMap;
         use std::sync::{Mutex, OnceLock};
@@ -65,7 +65,7 @@ pub(crate) fn ReadFont(path: &str) -> std::io::Result<SharedFontBytes> {
     } else {
         (ReadFontBytes(path), false)
     };
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(target_vendor = "apple"))]
     let (result, cache_hit) = (ReadFontBytes(path), false);
     if let Some(started) = started {
         eprintln!(
@@ -178,7 +178,7 @@ fn ReadFontBytes(path: &str) -> std::io::Result<SharedFontBytes> {
     })?;
     // macOS system font files live on the immutable system volume. Mapping
     // arbitrary mutable font paths would violate SharedFontBytes' contract.
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     if path.starts_with("/System/Library/") {
         return MapOrReadFont(&file, length, |file| {
             // SAFETY: These trusted system fonts remain immutable for the
@@ -189,7 +189,7 @@ fn ReadFontBytes(path: &str) -> std::io::Result<SharedFontBytes> {
     ReadRegularFileArc(&file, length).map(SharedFontBytes::from)
 }
 
-#[cfg(any(target_os = "macos", all(test, unix)))]
+#[cfg(any(target_vendor = "apple", all(test, unix)))]
 fn MapOrReadFont(
     file: &std::fs::File,
     length: usize,
@@ -563,7 +563,7 @@ mod tests {
         let reference =
             LoadDemoFontsWithReader(|path| std::fs::read(path).map(SharedFontBytes::from));
         assert_eq!(actual.len(), reference.len());
-        #[cfg(target_os = "macos")]
+        #[cfg(target_vendor = "apple")]
         assert_eq!(
             actual.len(),
             40,
@@ -752,9 +752,9 @@ mod tests {
             total_bytes += offset as u64;
         }
         println!("font bytes verified: files={checked} bytes={total_bytes}");
-        #[cfg(target_os = "macos")]
+        #[cfg(target_vendor = "apple")]
         assert!(checked > 0, "the host font corpus must be read");
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(target_vendor = "apple"))]
         let _ = checked;
     }
 }

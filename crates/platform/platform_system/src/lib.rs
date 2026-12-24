@@ -5,7 +5,7 @@
 //! typed font, system color and pointer information from the embedding.
 
 pub mod font_catalog;
-#[cfg(any(target_os = "macos", all(test, unix)))]
+#[cfg(any(target_vendor = "apple", all(test, unix)))]
 mod mapped_font;
 pub mod native_system_colors;
 pub mod pointer_device;
@@ -131,7 +131,7 @@ fn compositor_preferences() -> platform::CompositorPreferences {
             platform::BrowserControlsMode::Top
         },
         short_scroll_animations: cfg!(target_os = "android"),
-        bgra_output: cfg!(target_os = "macos"),
+        bgra_output: cfg!(target_vendor = "apple"),
         stretch_overscroll: cfg!(target_os = "android"),
         xr_hit_testing: cfg!(target_os = "android"),
         opaque_solid_color_layers_only: cfg!(target_os = "macos"),

@@ -186,6 +186,13 @@ impl LayerTreeView {
         self.host.get().expect("created main compositor half")
     }
 
+    // WebViewImpl updates the main frame widget with the same limits and
+    // scale as the VisualViewport, including after an impl-side pinch.
+    pub(super) fn UpdatePageScale(&self, zoom: &interaction::embedder::timing::WebViewZoom) {
+        let settings = zoom.Settings();
+        self.page_scale.set((zoom.Scale(), settings.minimum_scale, settings.maximum_scale));
+    }
+
     pub(super) fn HasHost(&self) -> bool {
         self.host.get().is_some()
     }
@@ -1067,6 +1074,7 @@ impl LayerTreeHostClient for WidgetClient<'_> {
                 data.inner_viewport_scroll.scroll_delta.y(),
             ),
         );
+        self.widget.layer_tree.UpdatePageScale(&page.visual_viewport.zoom.borrow());
         page.visual_viewport.UpdatePaintPropertyNodesIfNeeded(&local_root);
         page.ScheduleFrame();
         self.commit_scroll_offsets = true;

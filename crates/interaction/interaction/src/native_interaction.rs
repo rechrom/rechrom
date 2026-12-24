@@ -153,13 +153,13 @@ impl WidgetInputView {
         interaction_event_handling::core::events::web_input_event_conversion::LocalFrameRootView,
         InteractionError,
     > {
-        let scale = self
-            .RootView(|view| view.InputEventsScaleFactor())
+        let (scale, origin) = self
+            .RootView(|view| (view.InputEventsScaleFactor(), view.ViewportToRootFrame(Default::default())))
             .ok_or(InteractionError::DetachedFrame)?;
         Ok(
             interaction_event_handling::core::events::web_input_event_conversion::LocalFrameRootView {
                 input_events_scale_factor: scale,
-                visual_viewport_visible_rect_origin: Default::default(),
+                visual_viewport_visible_rect_origin: origin,
                 elastic_overscroll: Default::default(),
             },
         )

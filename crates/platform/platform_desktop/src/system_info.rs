@@ -351,6 +351,7 @@ pub fn user_agent_platform() -> platform::UserAgentPlatform {
         architecture,
         bitness,
         wow64: IsWoW64(),
+        form_factor: platform::FormFactor::Desktop,
     }
 }
 

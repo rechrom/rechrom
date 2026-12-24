@@ -485,6 +485,7 @@ const ASSEMBLY: &[&str] = &[
     "platform_desktop",
     "platform_linux",
     "platform_macos",
+    "platform_ios",
     "platform_windows",
     "document",
     // Document-side ResourceClients (LinkStyle, ImageLoader, FontFace,
@@ -784,7 +785,7 @@ fn runtime_consumers_use_injected_platform_services() {
     ] {
         let source = std::fs::read_to_string(root().join(path)).unwrap();
         for line in source.lines().map(strip_rust_line_comment) {
-            for backend in ["platform_system", "platform_desktop", "platform_macos", "platform_windows", "platform_linux"] {
+            for backend in ["platform_system", "platform_desktop", "platform_macos", "platform_ios", "platform_windows", "platform_linux"] {
                 assert!(!names_identifier(line, backend), "{path} selected {backend}: {line}");
             }
         }
@@ -796,7 +797,7 @@ fn runtime_consumers_use_injected_platform_services() {
 #[test]
 fn desktop_window_dependencies_stay_at_the_platform_boundary() {
     let graph = graph();
-    let providers = ["platform_linux", "platform_macos", "platform_windows"];
+    let providers = ["platform_linux", "platform_macos", "platform_ios", "platform_windows"];
     let mut shared = vec![
         "crates/browser/browser_app".to_owned(),
         "apps/rechrom_ios".to_owned(),

@@ -237,7 +237,10 @@ impl super::input::WidgetInputHandler<'_, '_> {
         self.DispatchGeneratedGestures()
     }
     fn DispatchGeneratedGestures(&mut self) -> io::Result<()> {
-        for gesture in self.queue.TakeGeneratedGestures() {
+        for mut gesture in self.queue.TakeGeneratedGestures() {
+            if !self.lifecycle.state.widget.IsExternal() {
+                compositor_input::ScaleGestureForRenderer(&mut gesture);
+            }
             let packet = interaction::input_events::OwnedInputPacket::FromCanonical(
                 interaction::input_events::ConvertedWebInputEvent::Gesture(gesture.clone()),
             );

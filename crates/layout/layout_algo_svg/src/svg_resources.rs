@@ -6,6 +6,37 @@ use crate::layout_svg_shape::LayoutSVGShape;
 use layout_base::internal::layout_object::LayoutObject;
 use layout_style::style::computed_style_constants::GeometryBox;
 
+// core/layout/svg/layout_svg_model_object.cc:69-77, layout_svg_text.cc:324-347,
+// layout_svg_inline.cc:128-165. Keep the quad in SVG user space up to the
+// existing object transform walk. The root applies its viewBox and zoom.
+pub(crate) fn QuadsInAncestor(
+    object: &LayoutObject,
+    quads: &mut foundation::Vector<gfx::QuadF>,
+    ancestor: *const layout_base::internal::layout_box_model_object::LayoutBoxModelObject,
+    mode: layout_base::internal::map_coordinates_flags::MapCoordinatesFlags,
+    _: layout_base::internal::layout_object::BoxQuadType,
+) {
+    let map = |bounds: gfx::RectF| {
+        object.LocalToAncestorQuad(&gfx::QuadF::from(bounds), ancestor, mode)
+    };
+    if object.IsSVGInline() {
+        let inline = unsafe { &*foundation::To::<crate::layout_svg_inline::LayoutSVGInline>(object) };
+        let valid = inline.ForEachTextFragmentBounds(|bounds| {
+            quads.push(map(crate::svg_text_visual_rect::ExtendTextBBoxWithStroke(object, bounds)));
+        });
+        if quads.is_empty() && valid {
+            quads.push(map(crate::svg_text_visual_rect::ExtendTextBBoxWithStroke(
+                object,
+                inline.ObjectBoundingBox(),
+            )));
+        }
+    } else if object.IsSVGText() {
+        quads.push(map(crate::svg_text_visual_rect::StrokeBoundingBox(object)));
+    } else {
+        quads.push(map(DecoratedBoundingBox(object)));
+    }
+}
+
 pub fn ObjectBoundingBox(object: &LayoutObject) -> gfx::RectF {
     if object.IsSVGImage() {
         return unsafe { &*(object as *const LayoutObject).cast::<crate::layout_svg_image::LayoutSVGImage>() }

@@ -44,28 +44,42 @@ impl LayoutSVGInline {
     // this after layout; do not derive bounds from the unrotated inline box.
     pub fn ObjectBoundingBox(&self) -> gfx::RectF {
         let mut bounds = gfx::RectF::default();
+        self.ForEachTextFragmentBounds(|fragment| bounds.Union(fragment));
+        bounds
+    }
+
+    // layout_svg_inline.cc:66-105,128-165. Keep the individual inline
+    // fragments for quads. A valid cursor can have no SVG text descendants.
+    pub(crate) fn ForEachTextFragmentBounds(&self, mut emit: impl FnMut(gfx::RectF)) -> bool {
         if !self.IsInLayoutNGInlineFormattingContext() {
-            return bounds;
+            return false;
         }
         let mut cursor = InlineCursor::default();
         cursor.MoveToIncludingCulledInline(self);
+        let valid = cursor.IsNotNull();
         while cursor.IsNotNull() {
             let item = unsafe { &*cursor.CurrentItem() };
             if item.IsSvgText() {
-                bounds.Union(cursor.Current().ObjectBoundingBox(&cursor));
+                emit(cursor.Current().ObjectBoundingBox(&cursor));
             } else {
+                let mut bounds = gfx::RectF::default();
+                let mut has_bounds = false;
                 let mut descendants = cursor.CursorForDescendants();
                 while descendants.IsNotNull() {
                     let item = unsafe { &*descendants.CurrentItem() };
                     if item.IsSvgText() {
-                        bounds.Union(descendants.Current().ObjectBoundingBox(&descendants));
+                        bounds.Union(descendants.Current().ObjectBoundingBox(&cursor));
+                        has_bounds = true;
                     }
                     descendants.MoveToNext();
+                }
+                if has_bounds {
+                    emit(bounds);
                 }
             }
             cursor.MoveToNextForSameLayoutObject();
         }
-        bounds
+        valid
     }
 
     // cpp: layoutng_svg/layout_svg_inline.cc:13-24

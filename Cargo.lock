@@ -4169,6 +4169,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "platform_ios"
+version = "0.0.1"
+dependencies = [
+ "fileapi",
+ "foundation",
+ "interaction",
+ "javascript",
+ "platform",
+]
+
+[[package]]
 name = "platform_linux"
 version = "0.0.1"
 dependencies = [
@@ -4182,7 +4193,6 @@ name = "platform_macos"
 version = "0.0.1"
 dependencies = [
  "cc",
- "font_engine",
  "image_resource",
  "libc",
  "platform",
@@ -4584,6 +4594,8 @@ version = "0.0.1"
 dependencies = [
  "browser_app",
  "platform",
+ "platform_ios",
+ "platform_system",
 ]
 
 [[package]]

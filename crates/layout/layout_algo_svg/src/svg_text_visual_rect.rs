@@ -22,12 +22,16 @@ pub(crate) fn ObjectBoundingBox(object: &LayoutObject) -> gfx::RectF {
 // The query is a pure read of the completed layout snapshot. The existing
 // SvgLayoutSupport assembly slot carries this derived-class operation.
 pub(crate) fn StrokeBoundingBox(object: &LayoutObject) -> gfx::RectF {
-    let mut bounds = ObjectBoundingBox(object);
+    let bounds = ObjectBoundingBox(object);
     if bounds.IsEmpty() {
         return bounds;
     }
-    // core/layout/svg/svg_layout_support.cc:254-278. Stroke and shadow
-    // expansion belongs to SVG Layout, before the immutable Paint projection.
+    ExtendTextBBoxWithStroke(object, bounds)
+}
+
+// core/layout/svg/svg_layout_support.cc:254-269. Text shadows affect the
+// visual rect but not the decorated bounds used for touch adjustment.
+pub(crate) fn ExtendTextBBoxWithStroke(object: &LayoutObject, mut bounds: gfx::RectF) -> gfx::RectF {
     let style = object.StyleRef();
     if style.HasStroke() {
         let viewport = crate::svg_viewport::ResolveViewport(object);

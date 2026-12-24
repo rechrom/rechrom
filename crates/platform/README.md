@@ -56,12 +56,13 @@ web content, with its input origin at the top left.
 
 ## Hosts with their own UI loop
 
-The [iOS entry](../../apps/rechrom_ios/src/lib.rs) selects the mobile layout
-and creates one `Application` per scene. Call
-`rechrom_ios::create_application(services, user_data_dir, notify)` on the UI
-sequence. The host still needs to supply UIKit integration, the window
-binding, display clock and output device. The crate is a Rust library.
-A native Xcode application bundle is not included.
+The [iOS application](../../apps/rechrom_ios/README.md) creates one
+`Application` per scene. Its [Rust entry](../../apps/rechrom_ios/src/lib.rs)
+calls `rechrom_ios::create_application(services, user_data_dir, notify)`
+on the UI sequence. The native [platform_ios](platform_ios) adapter
+supplies the window binding, CADisplayLink, Core Animation output and
+UIKit text client. The mobile application enables `Options::touch_zoom`
+for web content. Browser controls keep their own fixed visual viewport.
 
 Use `browser_app::Application` for a browser window with tabs, navigation,
 input routing and presentation. An existing run loop can drive the application

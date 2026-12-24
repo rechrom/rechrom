@@ -1515,7 +1515,7 @@ pub(crate) mod synchronous_presenter;
 pub(crate) mod compositor_input;
 pub use compositor_input::{
     CanonicalFlingWheelInput, CompositorWheelResult, GestureCompositorInput,
-    GestureCompositorInputWithDispatchId, InputWidgetScale,
+    GestureCompositorInputWithDispatchId, InputWidgetScale, ScaleGestureForRenderer,
     NewCompositorServices, PageCompositorFrame,
     ImplInput, PresentationFeedbackDetails, WheelCompositorInput, FindScrollTargetRequest,
 };
