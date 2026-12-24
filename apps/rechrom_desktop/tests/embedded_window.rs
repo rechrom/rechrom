@@ -68,8 +68,19 @@ impl OutputBuffer for Buffer {
     }
 }
 
+#[derive(Debug)]
+struct Samples {
+    top: [u8; 3],
+    content: [u8; 3],
+    menu: [u8; 3],
+    field: [u8; 3],
+    field_shadow: [u8; 3],
+    compact: [[u8; 3]; 2],
+    search: [[u8; 3]; 4],
+}
+
 struct Target {
-    frames: mpsc::Sender<[[u8; 3]; 3]>,
+    frames: mpsc::Sender<Samples>,
     content_y: usize,
 }
 impl OutputDevice for Target {
@@ -92,15 +103,21 @@ impl OutputDevice for Target {
         swap: SwapAck,
         present: Presentation,
     ) -> io::Result<()> {
-        let sample = |y: usize| {
-            let pixel = buffer.pixels()[y * buffer.row_stride() + 200].to_ne_bytes();
+        let sample = |x: usize, y: usize| {
+            let pixel = buffer.pixels()[y * buffer.row_stride() + x].to_ne_bytes();
             [pixel[0], pixel[1], pixel[2]]
         };
-        let _ = self.frames.send([
-            sample(self.content_y.saturating_sub(1)),
-            sample(self.content_y),
-            sample(self.content_y + 34),
-        ]);
+        let scale = buffer.row_stride() / 390;
+        let _ = self.frames.send(Samples {
+            top: sample(200, self.content_y.saturating_sub(1)),
+            content: sample(200, self.content_y),
+            menu: sample(200, self.content_y + 34),
+            field: sample(200, 7 * scale),
+            field_shadow: sample(200, 46 * scale),
+            compact: [sample(4, 28 * scale - 1), sample(4, 28 * scale)],
+            // The new-tab search field is centered at y=200 in this fixture.
+            search: [10, 20, 369, 379].map(|x| sample(x * scale, 200 * scale)),
+        });
         let now = Instant::now();
         swap(now, now);
         present(PresentationOutcome::Unavailable(
@@ -171,30 +188,33 @@ fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
     };
 
     let window = Window(Cell::default());
-    let wait_for_pixel = |app: &mut Application, expected, popup: bool| {
+    let wait_for_pixel = |app: &mut Application, label: &str, accept: &dyn Fn(&Samples) -> bool| {
         let until = Instant::now() + Duration::from_secs(12);
         let mut last = None;
         while Instant::now() < until {
             if let Ok(event) = events.recv_timeout(Duration::from_millis(10)) {
                 app.handle_event(&window, WindowEvent::Message(event));
             }
-            for [top, content, menu] in pixels.try_iter() {
-                let content = if popup { menu } else { content };
-                // Check both sides of the actual device-pixel boundary.
-                let above = if toolbar_height == 0 {
-                    expected
-                } else {
-                    [0xf1, 0xf3, 0xf4]
-                };
-                if content == expected && top == above {
+            for frame in pixels.try_iter() {
+                if accept(&frame) {
                     return;
                 }
-                last = Some((top, content));
+                last = Some(frame);
             }
         }
-        panic!("expected pixel {expected:?}, last pixel {last:?}");
+        panic!("expected {label}, last pixels {last:?}");
     };
-    let wait_for = |app: &mut Application, expected| wait_for_pixel(app, expected, false);
+    let background = [0xf1, 0xf3, 0xf4];
+    let wait_for = |app: &mut Application, expected| {
+        let above = if toolbar_height == 0 {
+            expected
+        } else {
+            background
+        };
+        wait_for_pixel(app, "document below toolbar", &|p| {
+            p.content == expected && p.top == above
+        });
+    };
     app.handle_event(&window, WindowEvent::Attached(binding));
     wait_for(&mut app, [0, 0, 255]);
     app.handle_event(&window, WindowEvent::Suspended);
@@ -260,10 +280,19 @@ fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
                     }
                 }
             };
-        tap(&mut app, 120., 26.);
-        wait_for_editor(&mut app, "selected address", |s| {
-            !s.text.is_empty() && s.selection == (0..s.text.len())
-        });
+        let edit_address = |app: &mut Application| {
+            tap(app, 120., 26.);
+            wait_for_editor(app, "selected address", |s| {
+                !s.text.is_empty() && s.selection == (0..s.text.len())
+            });
+            wait_for_pixel(app, "editing outline", &|p| p.field == [0x91, 0xa7, 0xc5]);
+        };
+        edit_address(&mut app);
+        tap(&mut app, 310., 26.); // Clear without losing the editor
+        wait_for_editor(&mut app, "cleared address", |s| s.text.is_empty());
+        tap(&mut app, 360., 26.); // Cancel restores the permanent address
+        wait_for_pixel(&mut app, "steady address", &|p| p.field == [255; 3]);
+        edit_address(&mut app);
         app.handle_event(
             &window,
             WindowEvent::Input(InputEvent::TextInput(TextInputEvent {
@@ -336,13 +365,35 @@ fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
             touch(&mut app, TouchEventType::kMove, 180., y);
         }
         touch(&mut app, TouchEventType::kEnd, 180., 150.);
+        wait_for_pixel(&mut app, "collapsed toolbar", &|p| {
+            p.compact == [background, [0, 255, 255]]
+        });
+        tap(&mut app, 165., 14.); // Restore the row without opening the IME
         wait_for(&mut app, [0, 255, 255]);
 
-        tap(&mut app, 364., 26.); // New tab
-        wait_for(&mut app, [253, 254, 254]);
-        tap(&mut app, 320., 26.); // Tab picker
-        wait_for_pixel(&mut app, [255, 255, 255], true);
-        tap(&mut app, 175., 80.); // Close tab
+        let open_picker = |app: &mut Application| {
+            tap(app, 320., 26.);
+            wait_for_pixel(app, "tab picker", &|p| {
+                p.menu == [255; 3] && p.top == background
+            });
+        };
+        open_picker(&mut app);
+        tap(&mut app, 175., 87.); // New tab
+        wait_for_pixel(&mut app, "inset search field", &|p| {
+            let home = [253, 254, 254];
+            let border = [0xe2, 0xe8, 0xef];
+            p.content == home
+                && p.search == [home, border, border, home]
+                && p.field_shadow[0] < background[0]
+        });
+        tap(&mut app, 172., 26.);
+        wait_for_pixel(&mut app, "empty address field", &|p| {
+            p.field == [0x91, 0xa7, 0xc5]
+        });
+        tap(&mut app, 354., 26.);
+        wait_for_pixel(&mut app, "new-tab address", &|p| p.field == [255; 3]);
+        open_picker(&mut app);
+        tap(&mut app, 175., 131.); // Close tab
         wait_for(&mut app, [0, 255, 255]);
 
         // The sample is at x=100 DIP, left of the green section. A pinch

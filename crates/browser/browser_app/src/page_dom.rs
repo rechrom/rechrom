@@ -38,6 +38,8 @@ pub(crate) fn chrome_hover_chain(page: &Page, target: Option<u64>) -> Vec<u64> {
                         | "reload"
                         | "site"
                         | "menu"
+                        | "clear"
+                        | "cancel"
                         | "tabsearch"
                         | "newtab"
                 )

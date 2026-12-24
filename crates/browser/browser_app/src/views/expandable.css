@@ -1,0 +1,28 @@
+/* Keep the tappable row taller than the painted field. The steady label
+   leaves equal space on both sides so loading cannot move the text. */
+#navigation{font-family:system-ui,sans-serif;color:#202936}
+#navigation button{color:#192332;border-radius:50%}
+#navigation button:active,#navigation button.hovered.pressed{background:#e2e7ef}
+#navigation button[disabled] path{stroke:#aab1bd;fill:none}
+#navigation #back svg,#navigation #menu svg{width:22px;height:22px}
+#navigation #tabsearch{font:600 12px system-ui,sans-serif}
+#counter{display:flex;align-items:center;justify-content:center;min-width:21px;height:21px;padding:0 3px;border:1.75px solid #192332;border-radius:6px}
+#navigation #omnibox{position:relative;min-width:0;flex:1;display:flex;align-items:center;background:transparent;border:0;margin:0}
+#field{position:absolute;left:0;right:0;background:#fff;border:1px solid transparent;box-shadow:0 1px 3px rgba(18,39,70,.06);pointer-events:none}
+#site,#clear,#cancel{margin:0;min-width:0;flex-shrink:0}
+#navigation #site svg,#reload svg,#clear svg{width:19px;height:19px}
+#omnibox button,#location,#address{position:relative}
+#location{flex:1;min-width:0;text-align:center;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;direction:rtl;unicode-bidi:isolate}
+#address{display:none;flex:1;min-width:0;width:100%;border:0;background:transparent;outline:none;padding:0 0 0 15px;font-family:system-ui,sans-serif;color:#192332;caret-color:#405d84}
+#address::selection{background:#d6e3f5;color:#172943}
+#clear,#cancel{display:none}
+#navigation.editing .navbutton,#navigation.editing #location,#navigation.editing #site{display:none}
+#navigation.editing #address{display:block}
+#navigation.editing #field{border-color:#91a7c5}
+#navigation.editing #clear,#navigation.editing #cancel{display:flex}
+#navigation #cancel{width:60px;color:#405d84;font:500 15px system-ui,sans-serif}
+#navigation #clear{color:#6b7a8e}
+#navigation.collapsed{height:100%;padding:0}
+#navigation.collapsed button,#navigation.collapsed #field{display:none}
+#navigation.collapsed #omnibox{height:100%}
+#navigation.collapsed #location{font-size:13px;padding:0 12px}

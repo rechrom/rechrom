@@ -167,6 +167,9 @@ bool rc_present(void *view, void *owner, const uint32_t *pixels, uint32_t width,
     _surface.content.accessibilityIdentifier = @"Rechrom.Surface";
     _surface.content.accessibilityLabel = @"Rechrom";
     _surface.opaque = YES;
+    // While the keyboard changes the viewport, keep the last CGImage at
+    // its original scale until the renderer supplies the resized frame.
+    _surface.contentMode = UIViewContentModeTopLeft;
     _surface.clipsToBounds = YES;
     _surface.multipleTouchEnabled = YES;
     _surface.translatesAutoresizingMaskIntoConstraints = NO;

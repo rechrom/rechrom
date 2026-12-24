@@ -119,16 +119,23 @@ final class BrowserTests: XCTestCase {
         at(180, surface.frame.height - 45).press(forDuration: 0.08, thenDragTo: at(180, 120),
                                           withVelocity: .fast, thenHoldForDuration: 0)
         try waitFor("Scrolled document") { self.matches(sample, [23, 74, 219]) }
-        at(frame.width - 26, 26).tap()
-        try waitFor("New tab") { input.exists && self.matches(sample, [253, 254, 254]) }
-        at(frame.width - 70, 26).tap()
-        // The picker's first row closes the new tab, revealing the old one.
-        try waitFor("Tab picker") {
+        let insetSample = CGPoint(x: frame.minX + 5, y: frame.minY + 40)
+        try waitFor("Collapsed toolbar") { self.matches(insetSample, [23, 74, 219]) }
+        at(frame.midX - frame.minX, 14).tap()
+        try waitFor("Expanded toolbar") { self.matches(insetSample, [241, 243, 244]) }
+        func openPicker() throws {
+            at(frame.width - 70, 26).tap()
             // Sample the one-point grey border so the white home page
             // cannot satisfy the assertion while the popup is loading.
-            self.matches(CGPoint(x: frame.maxX - 110, y: frame.minY + 56.5), [218, 220, 224])
+            try waitFor("Tab picker") {
+                self.matches(CGPoint(x: frame.maxX - 110, y: frame.minY + 56.5), [218, 220, 224])
+            }
         }
-        at(frame.width - 110, 80).tap()
+        try openPicker()
+        at(frame.width - 110, 87).tap()
+        try waitFor("New tab") { !input.exists && self.matches(sample, [253, 254, 254]) }
+        try openPicker()
+        at(frame.width - 110, 131).tap()
         try waitFor("Restored scrolled tab") { self.matches(sample, [23, 74, 219]) }
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }

@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     chrome::escape,
-    layout::{NavigationButton, TabStripLayout},
+    layout::{AddressLayout, NavigationButton, TabStripLayout},
 };
 use crate::{page_runtime::Patch, tabs::Tab};
 use std::fmt::Write;
@@ -20,11 +20,30 @@ impl BrowserView {
         ))
     }
 
-    pub fn address_focus<P>(tab: &Tab<P>) -> Patch {
+    pub fn address_focus<P>(&self, tab: &Tab<P>) -> Patch {
+        // LocationBarViewController::switchToEditing (location_bar_view_controller.mm:
+        // 269-272) keeps both views mounted. The label never owns the IME.
+        if self.expandable() {
+            return Self::mode(if tab.omnibox.focused {
+                "editing"
+            } else if self.collapsed {
+                "collapsed"
+            } else {
+                ""
+            });
+        }
         Patch::Attribute {
             id: "omnibox".into(),
             name: "class".into(),
             value: Some(if tab.omnibox.focused { "focused" } else { "" }.into()),
+        }
+    }
+
+    pub(super) fn mode(mode: &str) -> Patch {
+        Patch::Attribute {
+            id: "navigation".into(),
+            name: "class".into(),
+            value: Some(mode.into()),
         }
     }
 
@@ -36,23 +55,35 @@ impl BrowserView {
         }
         let nav = self.layout.navigation;
         let size = nav.button_size;
-        let fill = if self.tab_strip.is_some() {
-            "#f1f3f4"
+        if let AddressLayout::Expandable { field_height, .. } = nav.address {
+            write!(html, r#"
+#navigation{{display:flex;align-items:center;height:{height}px;padding:{padding}px;background:transparent;font-size:{font}px}}
+#navigation button,#omnibox{{height:{size}px}}
+#navigation button{{width:{size}px}}
+#field{{height:{field_height}px;top:{inset}px;border-radius:{radius}px}}
+#address{{height:{field_height}px;font-size:{font}px}}
+"#, height=nav.height(), padding=nav.padding, font=nav.font_size,
+                inset=(size-field_height)/2, radius=field_height/2).unwrap();
+            html.push_str(include_str!("expandable.css"));
         } else {
-            "white"
-        };
-        let left = if nav.site_info { 0 } else { 12 };
-        write!(html, r#"
+            let fill = if self.tab_strip.is_some() {
+                "#f1f3f4"
+            } else {
+                "white"
+            };
+            let left = if nav.site_info { 0 } else { 12 };
+            write!(html, r#"
 #navigation{{display:flex;align-items:center;height:{height}px;padding:{padding}px;background:transparent}}
 .navbutton{{height:{size}px;width:{size}px;border-radius:{radius}px}}
 #omnibox{{display:flex;align-items:center;flex:1;min-width:48px;height:{size}px;border:2px solid transparent;border-radius:{radius}px;background:{fill};margin-right:{gap}px}}
 input{{flex:1;min-width:8px;width:100%;height:{input}px;padding:0 10px 0 {left}px;border:0;background:transparent;color:#202124;font:{font}px sans-serif;outline:none}}
-</style></head><body id="chrome">"#,
+"#,
             height=nav.height(),padding=nav.padding,radius=size/2,
             gap=if nav.after_address.is_empty() { 0 } else { nav.address_gap },
             input=size.saturating_sub(4),font=nav.font_size,
         ).unwrap();
-
+        }
+        html.push_str(r#"</style></head><body id="chrome">"#);
         if let Some(strip) = &self.tab_strip {
             write!(html, r#"<div id="dragstrip" data-window-drag></div><div id="tabrow"><button id="tabsearch" aria-label="Search tabs" title="Search tabs">{search}</button><div id="tabs">{tabs}</div><button id="newtab" aria-label="New tab" title="New tab (⌘T)">{add}</button><div id="dragspace" data-window-drag></div></div>"#,
                 search=include_str!("icons/chevron.svg"),tabs=strip.html(),add=include_str!("icons/add.svg")
@@ -64,23 +95,64 @@ input{{flex:1;min-width:8px;width:100%;height:{input}px;padding:0 10px 0 {left}p
             &self.navigation.before,
             nav.button_gap,
             nav.address_gap,
+            nav.expandable(),
         );
         html.push_str(r#"<div id="omnibox">"#);
+        if nav.expandable() {
+            html.push_str(r#"<div id="field"></div>"#);
+        }
         if nav.site_info {
             write!(html, r#"<button id="site" aria-label="Page information" title="Page information">{}</button>"#, include_str!("icons/site.svg")).unwrap();
         }
-        html.push_str(r#"<input id="address" type="text" aria-label="Address" value=""></div>"#);
-        append_group(&mut html, &self.navigation.after, nav.button_gap, 0);
+        if let Some(label) = &self.navigation.location {
+            write!(html, r#"<span id="location">{}</span>"#, escape(label)).unwrap();
+        }
+        let placeholder = if nav.expandable() {
+            r#" placeholder="Search or type URL""#
+        } else {
+            ""
+        };
+        write!(
+            html,
+            r#"<input id="address" type="text" aria-label="Address" value=""{placeholder}>"#
+        )
+        .unwrap();
+        if let Some(reload) = &self.navigation.reload {
+            append_group(&mut html, std::slice::from_ref(reload), 0, 0, true);
+            write!(
+                html,
+                r#"<button id="clear" aria-label="Clear address">{}</button>"#,
+                include_str!("icons/clear.svg")
+            )
+            .unwrap();
+        }
+        html.push_str("</div>");
+        append_group(
+            &mut html,
+            &self.navigation.after,
+            nav.button_gap,
+            0,
+            nav.expandable(),
+        );
+        if nav.expandable() {
+            html.push_str(r#"<button id="cancel" aria-label="Cancel">Cancel</button>"#);
+        }
         html.push_str("</div></body></html>");
         html
     }
 }
 
-fn append_group(html: &mut String, buttons: &[ButtonView], gap: u16, end: u16) {
+fn append_group(html: &mut String, buttons: &[ButtonView], gap: u16, end: u16, expandable: bool) {
     for (index, button) in buttons.iter().enumerate() {
         let margin = if index + 1 == buttons.len() { end } else { gap };
+        let icon = match (expandable, button.content) {
+            (true, ButtonContent::Back) => include_str!("icons/previous.svg").to_owned(),
+            (true, ButtonContent::Menu) => include_str!("icons/more.svg").to_owned(),
+            (true, ButtonContent::TabCount(n)) => format!(r#"<span id="counter">{n}</span>"#),
+            _ => button.icon(),
+        };
         write!(html, r#"<button id="{id}" class="navbutton" style="margin-right:{margin}px" aria-label="{label}" title="{label}"{disabled}>{icon}</button>"#,
-            id=button.id(),label=button.label(),icon=button.icon(),
+            id=button.id(),label=button.label(),
             disabled=if button.enabled {""} else {" disabled"},
         ).unwrap();
     }
@@ -212,7 +284,14 @@ impl Changes {
         self.0
     }
 
-    pub fn button(&mut self, view: &ButtonView, next: &ButtonView) {
+    pub fn location_label(&mut self, label: &str) {
+        self.0.push(Patch::Text {
+            id: "location".into(),
+            value: label.into(),
+        });
+    }
+
+    pub fn button(&mut self, view: &ButtonView, next: &ButtonView, expandable: bool) {
         if next.enabled != view.enabled {
             self.0.push(Patch::Attribute {
                 id: view.id().into(),
@@ -224,7 +303,7 @@ impl Changes {
             let id = view.id();
             if let ButtonContent::TabCount(count) = next.content {
                 self.0.push(Patch::Text {
-                    id: id.into(),
+                    id: if expandable { "counter" } else { id }.into(),
                     value: count.to_string(),
                 });
             } else {

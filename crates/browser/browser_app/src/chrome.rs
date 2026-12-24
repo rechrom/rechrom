@@ -10,12 +10,22 @@ pub fn escape(text: &str) -> String {
 }
 /// Browser-owned popups are separate small Pages; their document never mutates
 /// the site's DOM. Coordinates are in the content viewport below the toolbar.
-pub fn popup_document(rows: &[(String, String, String)], width: f64, x: f64) -> String {
+pub fn popup_document(
+    rows: &[(String, String, String)],
+    width: f64,
+    x: f64,
+    row_height: u16,
+) -> String {
+    let font = if row_height >= 44 {
+        "15px system-ui,sans-serif"
+    } else {
+        "13px sans-serif"
+    };
     let entries: String = rows.iter().map(|(id, label, shortcut)| format!(
         r#"<button id="{}"><span class="label">{}</span><span class="shortcut">{}</span></button>"#,
         escape(id), escape(label), escape(shortcut))).collect();
     format!(
-        r#"<!doctype html><html><head><style>*{{box-sizing:border-box}}html,body{{margin:0;width:100%;height:100%;background:transparent;font:13px sans-serif;color:#202124}}#popup{{position:absolute;left:{x}px;top:4px;width:{width}px;padding:8px 0;background:#fff;border:1px solid #dadce0;border-radius:8px;box-shadow:0 4px 12px rgba(0,0,0,.2)}}button{{display:flex;align-items:center;width:100%;height:32px;padding:0 16px;background:transparent;border:0;text-align:left;color:#202124;font:13px sans-serif;cursor:default}}button.hovered{{background:#e8eaed}}button:focus{{background:#e8eaed}}.label{{flex:1;min-width:0;white-space:nowrap;overflow:hidden}}.shortcut{{margin-left:16px;color:#5f6368;font-size:12px}}</style></head><body><div id="popup">{entries}</div></body></html>"#
+        r#"<!doctype html><html><head><style>*{{box-sizing:border-box}}html,body{{margin:0;width:100%;height:100%;background:transparent;font:13px sans-serif;color:#202124}}#popup{{position:absolute;left:{x}px;top:4px;width:{width}px;max-height:calc(100% - 8px);overflow-y:auto;padding:8px 0;background:#fff;border:1px solid #dadce0;border-radius:8px;box-shadow:0 4px 12px rgba(0,0,0,.2)}}button{{display:flex;align-items:center;width:100%;height:{row_height}px;padding:0 16px;background:transparent;border:0;text-align:left;color:#202124;font:{font};cursor:default}}button.hovered{{background:#e8eaed}}button:focus{{background:#e8eaed}}.label{{flex:1;min-width:0;white-space:nowrap;overflow:hidden}}.shortcut{{margin-left:16px;color:#5f6368;font-size:12px}}</style></head><body><div id="popup">{entries}</div></body></html>"#
     )
 }
 /// Where a select popup's list box goes in the content viewport (CSS px).

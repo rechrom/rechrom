@@ -88,6 +88,10 @@ impl FrameRoute {
 }
 #[derive(Clone)]
 pub(crate) enum Event {
+    RootScroll {
+        delta_y: f32,
+        at_top: bool,
+    },
     Favicon(Option<image_resource::ImmutableImageBitmap>),
     Status {
         url: String,
@@ -690,6 +694,7 @@ impl Drop for Handle {
     }
 }
 pub(crate) struct Params {
+    pub observe_root_scroll: bool,
     pub document: Document,
     pub url: String,
     pub viewport: Viewport,
@@ -762,6 +767,7 @@ pub(crate) fn spawn(params: Params) -> io::Result<Handle> {
     let impl_events = params.events.clone();
     let impl_raster_executor = params.context.threads.raster_executor.clone();
     let impl_viewport = params.viewport;
+    let observe_root_scroll = params.observe_root_scroll;
     let initialize_impl = params.context.platform.presentation_thread.clone();
     let font_render = params.context.platform.fonts.render;
     let scroll = params.context.platform.input.scroll;
@@ -776,6 +782,7 @@ pub(crate) fn spawn(params: Params) -> io::Result<Handle> {
             });
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 run_impl(
+                    observe_root_scroll,
                     scroll,
                     font_render,
                     impl_receiver,
@@ -964,6 +971,8 @@ impl From<io::Error> for RuntimeFailure {
     }
 }
 struct ImplPresentation {
+    // Previous root scroll position and page scale for subscribed surfaces.
+    root_scroll: Option<(f32, f32)>,
     scroll: platform::ScrollPreferences,
     input_document_generation: u64,
     cursor_control:
@@ -1034,6 +1043,7 @@ impl ImplPresentation {
         events: Arc<dyn Fn(Document, Event) + Send + Sync>,
     ) -> Self {
         Self {
+            root_scroll: None,
             cursor_control: Default::default(),
             input_document_generation: 1,
             gestures: GestureEventQueue::default(),
@@ -1587,7 +1597,22 @@ impl ImplPresentation {
                     },
                 })
                 .unwrap_or(self.viewport);
-            let is_handling_interaction = frame.frame.metadata.is_handling_interaction;
+            let metadata = &frame.frame.metadata;
+            let is_handling_interaction = metadata.is_handling_interaction;
+            // Observe the committed root offset (cc LayerTreeHostImpl::GenerateCompositorFrame),
+            // so nested scrolling and gestures consumed by the site do not move the controls.
+            if let Some(previous) = &mut self.root_scroll {
+                let y = metadata.root_scroll_offset.y();
+                let scale = metadata.page_scale_factor;
+                let (old_y, old_scale) = std::mem::replace(previous, (y, scale));
+                if old_y != y && (y <= 0.0 || (is_handling_interaction && scale == old_scale)) {
+                    let delta_y = (y - old_y) * scale / self.viewport.scale as f32;
+                    (self.events)(
+                        self.document,
+                        Event::RootScroll { delta_y, at_top: y <= 0.0 },
+                    );
+                }
+            }
             // ReportTimeSwapPromise::DidSwap runs on the compositor sequence
             // for this exact frame token. Post it before handing the frame to
             // Display: a native presenter may return feedback synchronously.
@@ -1676,6 +1701,7 @@ fn merge_resize(target: &mut Option<ResizeProvenance>, incoming: Option<ResizePr
 // move-only frame output crosses the Page FrameSink queue to the
 // window-owned Viz sequence.
 fn run_impl(
+    observe_root_scroll: bool,
     scroll: platform::ScrollPreferences,
     font_render: platform::font::FontRenderSettings,
     receiver: mpsc::Receiver<ImplCommand>,
@@ -1768,6 +1794,9 @@ fn run_impl(
         presentation_feedback,
         events.clone(),
     );
+    if observe_root_scroll {
+        presentation.root_scroll = Some((0.0, 1.0));
+    }
     let mut queued_commands = VecDeque::new();
     // The compositor thread's input-blocking task queue: a separate FIFO at
     // kHighestPriority that the sequence manager selects before the
