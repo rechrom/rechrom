@@ -649,6 +649,17 @@ type SymSetOptionsFn = unsafe extern "system" fn(u32) -> u32;
 type SymInitializeWFn = unsafe extern "system" fn(Handle, *const u16, i32) -> i32;
 type SymCleanupFn = unsafe extern "system" fn(Handle) -> i32;
 type SymFromAddrWFn = unsafe extern "system" fn(Handle, u64, *mut u64, *mut SymbolInfoW) -> i32;
+type SymGetLineFromAddrW64Fn = unsafe extern "system" fn(Handle, u64, *mut u32, *mut ImagehlpLineW64) -> i32;
+
+/// dbghelp IMAGEHLP_LINEW64.
+#[repr(C)]
+struct ImagehlpLineW64 {
+    size_of_struct: u32,
+    key: *mut c_void,
+    line_number: u32,
+    file_name: *mut u16,
+    address: u64,
+}
 
 /// dbghelp is single-threaded; this serializes Rechrom's own sessions.
 static DBGHELP: Mutex<()> = Mutex::new(());
@@ -660,6 +671,7 @@ pub struct Symbolizer {
     process: Handle,
     cleanup: SymCleanupFn,
     from_address: SymFromAddrWFn,
+    line_from_address: Option<SymGetLineFromAddrW64Fn>,
     executable: usize,
     module_names: HashMap<usize, String>,
     buffer: Vec<u64>,
@@ -694,6 +706,11 @@ impl Symbolizer {
             let cleanup: SymCleanupFn = std::mem::transmute(function(b"SymCleanup\0")?);
             let from_address: SymFromAddrWFn =
                 std::mem::transmute(function(b"SymFromAddrW\0")?);
+            let line_from_address: Option<SymGetLineFromAddrW64Fn> = function(
+                b"SymGetLineFromAddrW64\0",
+            )
+            .ok()
+            .map(|address| std::mem::transmute(address));
             let process = OpenProcess(
                 PROCESS_QUERY_INFORMATION | PROCESS_VM_READ,
                 0,
@@ -721,6 +738,7 @@ impl Symbolizer {
                 process,
                 cleanup,
                 from_address,
+                line_from_address,
                 executable: GetModuleHandleW(std::ptr::null()) as usize,
                 module_names: HashMap::new(),
                 buffer: vec![
@@ -728,6 +746,34 @@ impl Symbolizer {
                     (SYMBOL_NAME_OFFSET + 2 * MAX_SYM_NAME as usize + 2).div_ceil(8)
                 ],
             })
+        }
+    }
+
+    /// The source `file:line` of `address` when its module has line tables
+    /// (debug = "line-tables-only" builds), else None.
+    pub fn line(&mut self, address: u64) -> Option<String> {
+        let line_from_address = self.line_from_address?;
+        let mut info = ImagehlpLineW64 {
+            size_of_struct: std::mem::size_of::<ImagehlpLineW64>() as u32,
+            key: std::ptr::null_mut(),
+            line_number: 0,
+            file_name: std::ptr::null_mut(),
+            address: 0,
+        };
+        let mut displacement = 0u32;
+        unsafe {
+            if line_from_address(self.process, address, &mut displacement, &mut info) == 0
+                || info.file_name.is_null()
+            {
+                return None;
+            }
+            let mut length = 0usize;
+            while *info.file_name.add(length) != 0 {
+                length += 1;
+            }
+            let file = String::from_utf16_lossy(std::slice::from_raw_parts(info.file_name, length));
+            let short = file.rsplit(['\\', '/']).next().unwrap_or(&file).to_owned();
+            Some(format!("{short}:{}", info.line_number))
         }
     }
 

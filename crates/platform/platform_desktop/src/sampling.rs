@@ -65,6 +65,9 @@ impl Symbolizer {
     pub fn symbol(&mut self, address: u64) -> String {
         format!("0x{address:x}")
     }
+    pub fn line(&mut self, _address: u64) -> Option<String> {
+        None
+    }
 }
 
 /// Thread-name pattern match; `*` matches any run of characters.

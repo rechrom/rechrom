@@ -96,6 +96,7 @@ fn build_report(
     let mut names: Vec<String> = Vec::new();
     let mut name_ids: HashMap<String, u32> = HashMap::new();
     let mut by_address: HashMap<u64, u32> = HashMap::new();
+    let mut line_cache: HashMap<u64, Option<String>> = HashMap::new();
     let mut threads = Vec::with_capacity(capture.threads.len());
     for thread in &capture.threads {
         let mut self_counts: HashMap<u32, u64> = HashMap::new();
@@ -103,6 +104,8 @@ fn build_report(
         let mut stacks: HashMap<Vec<u32>, u64> = HashMap::new();
         let mut ids: Vec<u32> = Vec::new();
         let mut seen: Vec<u32> = Vec::new();
+        // Leaf self time by source line (modules built with line tables).
+        let mut line_counts: HashMap<String, u64> = HashMap::new();
         let mut start = 0;
         for &end in &thread.stack_ends {
             ids.clear();
@@ -127,6 +130,15 @@ fn build_report(
                 continue;
             };
             *self_counts.entry(leaf).or_default() += 1;
+            if let Some(&leaf_address) = thread.frames[..end].get(end - ids.len()) {
+                if let Some(line) = line_cache
+                    .entry(leaf_address)
+                    .or_insert_with(|| symbolizer.line(leaf_address))
+                    .clone()
+                {
+                    *line_counts.entry(line).or_default() += 1;
+                }
+            }
             // Inclusive time counts a function once per sample, however
             // deeply it recurses.
             seen.clear();
@@ -165,6 +177,19 @@ fn build_report(
             "top_self": top(self_counts),
             "top_total": top(total_counts),
         });
+        if !line_counts.is_empty() {
+            let mut lines: Vec<(String, u64)> = line_counts.into_iter().collect();
+            lines.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            entry["top_self_lines"] = Value::Array(
+                lines
+                    .into_iter()
+                    .take(TOP_ENTRIES)
+                    .map(|(line, count)| {
+                        json!({ "line": line, "samples": count, "pct": percent(count, samples) })
+                    })
+                    .collect(),
+            );
+        }
         if folded {
             entry["folded"] = Value::String(folded_text(stacks, &names));
         }
