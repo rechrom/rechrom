@@ -66,6 +66,10 @@ let mut vm_block: u16 = 290;
 // nodes are folded into their destinations. Single-predecessor C blocks use
 // direct Rust branches instead of returning through the state dispatcher.
 // All C statements and interrupt polls retain their original order.
+// Each opcode's BREAK fetches the next opcode itself, as the C
+// computed-goto SWITCH(pc) does (quickjs.c `#define BREAK SWITCH(pc)`), so
+// the table jump follows each operation instead of one shared restart block;
+// a fetched OP_nop returns here.
 'vm_dispatch: loop {
 while vm_block == 287 {
 // The official *pc++ bytecode switch: retain constant patterns at opt0.
@@ -182,7 +186,7 @@ let _ = { let assigned = JSValue { u: JSValueUnion { uint64: (((((0 as i32)) as 
 // C line 20567
 let _ = { let assigned = ((*(b)).byte_code_buf).offset(((pos_1) as isize)); pc = assigned; assigned };
 // C line 20568
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 } else {
 continue 'cfg_13;
@@ -276,7 +280,7 @@ let _ = JS_FreeValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize));
 // C line ? labels: set_true
 let _ = { let assigned = JSValue { u: JSValueUnion { uint64: (((((1 as i32)) as u32)) as u64) }, tag: (((JS_TAG_BOOL as i32)) as i64) }; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 20533
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -287,7 +291,7 @@ let _ = JS_FreeValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize));
 // C line 20536
 let _ = { let assigned = JSValue { u: JSValueUnion { uint64: (((((0 as i32)) as u32)) as u64) }, tag: (((JS_TAG_BOOL as i32)) as i64) }; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 20537
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -304,7 +308,7 @@ let _ = JS_FreeValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize));
 // C line ? labels: set_true
 let _ = { let assigned = JSValue { u: JSValueUnion { uint64: (((((1 as i32)) as u32)) as u64) }, tag: (((JS_TAG_BOOL as i32)) as i64) }; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 20533
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -315,7 +319,7 @@ let _ = JS_FreeValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize));
 // C line 20536
 let _ = { let assigned = JSValue { u: JSValueUnion { uint64: (((((0 as i32)) as u32)) as u64) }, tag: (((JS_TAG_BOOL as i32)) as i64) }; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 20537
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -328,7 +332,7 @@ if (((((((*(sp).offset((((1 as i32)).wrapping_neg()) as isize)).tag) as i32)) ==
 // C line ? labels: set_true
 let _ = { let assigned = JSValue { u: JSValueUnion { uint64: (((((1 as i32)) as u32)) as u64) }, tag: (((JS_TAG_BOOL as i32)) as i64) }; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 20533
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 } else {
 {
@@ -338,7 +342,7 @@ let _ = JS_FreeValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize));
 // C line 20536
 let _ = { let assigned = JSValue { u: JSValueUnion { uint64: (((((0 as i32)) as u32)) as u64) }, tag: (((JS_TAG_BOOL as i32)) as i64) }; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 20537
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -351,7 +355,7 @@ if (((((((*(sp).offset((((1 as i32)).wrapping_neg()) as isize)).tag) as i32)) ==
 // C line ? labels: set_true
 let _ = { let assigned = JSValue { u: JSValueUnion { uint64: (((((1 as i32)) as u32)) as u64) }, tag: (((JS_TAG_BOOL as i32)) as i64) }; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 20533
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 } else {
 {
@@ -361,7 +365,7 @@ let _ = JS_FreeValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize));
 // C line 20536
 let _ = { let assigned = JSValue { u: JSValueUnion { uint64: (((((0 as i32)) as u32)) as u64) }, tag: (((JS_TAG_BOOL as i32)) as i64) }; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 20537
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -374,7 +378,7 @@ if (((((((((((*(sp).offset((((1 as i32)).wrapping_neg()) as isize)).tag) as i32)
 // C line ? labels: set_true
 let _ = { let assigned = JSValue { u: JSValueUnion { uint64: (((((1 as i32)) as u32)) as u64) }, tag: (((JS_TAG_BOOL as i32)) as i64) }; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 20533
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 } else {
 {
@@ -384,7 +388,7 @@ let _ = JS_FreeValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize));
 // C line 20536
 let _ = { let assigned = JSValue { u: JSValueUnion { uint64: (((((0 as i32)) as u32)) as u64) }, tag: (((JS_TAG_BOOL as i32)) as i64) }; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 20537
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -492,7 +496,7 @@ return ret_val;
 // C line 20465
 260 => {
 let _ = { pc = (pc).offset((((diff_2).wrapping_sub((5 as i32))) as isize)); pc };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 20452
@@ -690,7 +694,7 @@ if (ret_18) != 0 {
 let _ = JS_FreeValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize));
 // C line 20470
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 } else {
 {
@@ -714,7 +718,7 @@ vm_block = match opcode { x if x == (OP_with_get_ref as i32) => 261, x if x == (
 let _ = JS_FreeValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize));
 // C line 20470
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -734,7 +738,7 @@ let _ = JS_FreeValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize));
 // C line 20357
 let _ = { let assigned = ret_val; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 20358
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -758,10 +762,10 @@ vm_block = 259; continue 'vm_dispatch;
 let _ = JS_FreeValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize));
 // C line 20341
 let _ = { let assigned = ret_val; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -783,7 +787,7 @@ vm_block = 259; continue 'vm_dispatch;
 // C line 20330
 let _ = { let assigned = JS_NewBool(ctx, ret_17); *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 20332
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -797,7 +801,7 @@ vm_block = 259; continue 'vm_dispatch;
 // C line 20316
 let _ = { let old = sp; sp = (sp).offset(-1); old };
 // C line 20317
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -813,7 +817,7 @@ let _ = JS_FreeValue(ctx, op1_34);
 // C line 20309
 let _ = { let assigned = JS_AtomToString(ctx, atom_16); *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 20311
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 20296
@@ -826,7 +830,7 @@ vm_block = 259; continue 'vm_dispatch;
 // C line 20299
 let _ = { let old = sp; sp = (sp).offset(-1); old };
 // C line 20300
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -840,7 +844,7 @@ vm_block = 259; continue 'vm_dispatch;
 // C line 20293
 let _ = { let old = sp; sp = (sp).offset(-1); old };
 // C line 20294
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -854,7 +858,7 @@ vm_block = 259; continue 'vm_dispatch;
 // C line 20287
 let _ = { let old = sp; sp = (sp).offset(-1); old };
 // C line 20288
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -871,7 +875,7 @@ if ((((!(((!((((((((((op1_33).tag) as i32)) | ((((op2_19).tag) as i32)))) == ((0
 let _ = { let assigned = JS_NewBool(ctx, (((((((op1_33).u).uint64) as i32)) != (((((op2_19).u).uint64) as i32))) as i32)); *(sp).offset((((2 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 20281
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 20281
 let _ = { let assigned = pc; (*(sf)).cur_pc = assigned; assigned };
@@ -881,7 +885,7 @@ vm_block = 259; continue 'vm_dispatch;
 } else {
 // C line 20281
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -899,7 +903,7 @@ if ((((!(((!((((((((((op1_32).tag) as i32)) | ((((op2_18).tag) as i32)))) == ((0
 let _ = { let assigned = JS_NewBool(ctx, (((((((op1_32).u).uint64) as i32)) == (((((op2_18).u).uint64) as i32))) as i32)); *(sp).offset((((2 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 20280
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 20280
 let _ = { let assigned = pc; (*(sf)).cur_pc = assigned; assigned };
@@ -909,7 +913,7 @@ vm_block = 259; continue 'vm_dispatch;
 } else {
 // C line 20280
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -927,7 +931,7 @@ if ((((!(((!((((((((((op1_31).tag) as i32)) | ((((op2_17).tag) as i32)))) == ((0
 let _ = { let assigned = JS_NewBool(ctx, (((((((op1_31).u).uint64) as i32)) != (((((op2_17).u).uint64) as i32))) as i32)); *(sp).offset((((2 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 20279
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 20279
 let _ = { let assigned = pc; (*(sf)).cur_pc = assigned; assigned };
@@ -937,7 +941,7 @@ vm_block = 259; continue 'vm_dispatch;
 } else {
 // C line 20279
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -955,7 +959,7 @@ if ((((!(((!((((((((((op1_30).tag) as i32)) | ((((op2_16).tag) as i32)))) == ((0
 let _ = { let assigned = JS_NewBool(ctx, (((((((op1_30).u).uint64) as i32)) == (((((op2_16).u).uint64) as i32))) as i32)); *(sp).offset((((2 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 20278
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 20278
 let _ = { let assigned = pc; (*(sf)).cur_pc = assigned; assigned };
@@ -965,7 +969,7 @@ vm_block = 259; continue 'vm_dispatch;
 } else {
 // C line 20278
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -983,7 +987,7 @@ if ((((!(((!((((((((((op1_29).tag) as i32)) | ((((op2_15).tag) as i32)))) == ((0
 let _ = { let assigned = JS_NewBool(ctx, (((((((op1_29).u).uint64) as i32)) >= (((((op2_15).u).uint64) as i32))) as i32)); *(sp).offset((((2 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 20277
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 20277
 let _ = { let assigned = pc; (*(sf)).cur_pc = assigned; assigned };
@@ -993,7 +997,7 @@ vm_block = 259; continue 'vm_dispatch;
 } else {
 // C line 20277
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -1011,7 +1015,7 @@ if ((((!(((!((((((((((op1_28).tag) as i32)) | ((((op2_14).tag) as i32)))) == ((0
 let _ = { let assigned = JS_NewBool(ctx, (((((((op1_28).u).uint64) as i32)) > (((((op2_14).u).uint64) as i32))) as i32)); *(sp).offset((((2 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 20276
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 20276
 let _ = { let assigned = pc; (*(sf)).cur_pc = assigned; assigned };
@@ -1021,7 +1025,7 @@ vm_block = 259; continue 'vm_dispatch;
 } else {
 // C line 20276
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -1039,7 +1043,7 @@ if ((((!(((!((((((((((op1_27).tag) as i32)) | ((((op2_13).tag) as i32)))) == ((0
 let _ = { let assigned = JS_NewBool(ctx, (((((((op1_27).u).uint64) as i32)) <= (((((op2_13).u).uint64) as i32))) as i32)); *(sp).offset((((2 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 20275
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 20275
 let _ = { let assigned = pc; (*(sf)).cur_pc = assigned; assigned };
@@ -1049,7 +1053,7 @@ vm_block = 259; continue 'vm_dispatch;
 } else {
 // C line 20275
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -1067,7 +1071,7 @@ if ((((!(((!((((((((((op1_26).tag) as i32)) | ((((op2_12).tag) as i32)))) == ((0
 let _ = { let assigned = JS_NewBool(ctx, (((((((op1_26).u).uint64) as i32)) < (((((op2_12).u).uint64) as i32))) as i32)); *(sp).offset((((2 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 20274
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 20274
 let _ = { let assigned = pc; (*(sf)).cur_pc = assigned; assigned };
@@ -1077,7 +1081,7 @@ vm_block = 259; continue 'vm_dispatch;
 } else {
 // C line 20274
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -1095,7 +1099,7 @@ if ((((!(((!((((((((((op1_25).tag) as i32)) | ((((op2_11).tag) as i32)))) == ((0
 let _ = { let assigned = JS_NewInt32(ctx, ((((((op1_25).u).uint64) as i32)) ^ (((((op2_11).u).uint64) as i32)))); *(sp).offset((((2 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 20245
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 20247
 let _ = { let assigned = pc; (*(sf)).cur_pc = assigned; assigned };
@@ -1105,7 +1109,7 @@ vm_block = 259; continue 'vm_dispatch;
 } else {
 // C line 20250
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -1123,7 +1127,7 @@ if ((((!(((!((((((((((op1_24).tag) as i32)) | ((((op2_10).tag) as i32)))) == ((0
 let _ = { let assigned = JS_NewInt32(ctx, ((((((op1_24).u).uint64) as i32)) | (((((op2_10).u).uint64) as i32)))); *(sp).offset((((2 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 20227
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 20229
 let _ = { let assigned = pc; (*(sf)).cur_pc = assigned; assigned };
@@ -1133,7 +1137,7 @@ vm_block = 259; continue 'vm_dispatch;
 } else {
 // C line 20232
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -1151,7 +1155,7 @@ if ((((!(((!((((((((((op1_23).tag) as i32)) | ((((op2_9).tag) as i32)))) == ((0 
 let _ = { let assigned = JS_NewInt32(ctx, ((((((op1_23).u).uint64) as i32)) & (((((op2_9).u).uint64) as i32)))); *(sp).offset((((2 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 20209
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 20211
 let _ = { let assigned = pc; (*(sf)).cur_pc = assigned; assigned };
@@ -1161,7 +1165,7 @@ vm_block = 259; continue 'vm_dispatch;
 } else {
 // C line 20214
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -1184,7 +1188,7 @@ let _ = { v2_5 = ((v2_5) & ((((31 as i32)) as u32))); v2_5 };
 let _ = { let assigned = JS_NewInt32(ctx, (((((op1_22).u).uint64) as i32)).wrapping_shr((v2_5) as u32)); *(sp).offset((((2 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 20191
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 20193
 let _ = { let assigned = pc; (*(sf)).cur_pc = assigned; assigned };
@@ -1194,7 +1198,7 @@ vm_block = 259; continue 'vm_dispatch;
 } else {
 // C line 20196
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -1217,7 +1221,7 @@ let _ = { v2_4 = ((v2_4) & ((((31 as i32)) as u32))); v2_4 };
 let _ = { let assigned = JS_NewUint32(ctx, (((((((op1_21).u).uint64) as i32)) as u32)).wrapping_shr((v2_4) as u32)); *(sp).offset((((2 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 20171
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 20173
 let _ = { let assigned = pc; (*(sf)).cur_pc = assigned; assigned };
@@ -1227,7 +1231,7 @@ vm_block = 259; continue 'vm_dispatch;
 } else {
 // C line 20176
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -1253,7 +1257,7 @@ let _ = { v2_3 = ((v2_3) & ((((31 as i32)) as u32))); v2_3 };
 let _ = { let assigned = JS_NewInt32(ctx, (((v1_3).wrapping_shl((v2_3) as u32)) as i32)); *(sp).offset((((2 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 20150
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 20152
 let _ = { let assigned = pc; (*(sf)).cur_pc = assigned; assigned };
@@ -1263,7 +1267,7 @@ vm_block = 259; continue 'vm_dispatch;
 } else {
 // C line 20155
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -1276,7 +1280,7 @@ let _ = { let assigned = *(sp).offset((((1 as i32)).wrapping_neg()) as isize); o
 if (((((((op1_19).tag) as i32)) == ((JS_TAG_INT as i32))) as i32)) != 0 {
 // C line 20130
 let _ = { let assigned = JS_NewInt32(ctx, (!(((((op1_19).u).uint64) as i32)))); *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 20132
 let _ = { let assigned = pc; (*(sf)).cur_pc = assigned; assigned };
@@ -1284,7 +1288,7 @@ let _ = { let assigned = pc; (*(sf)).cur_pc = assigned; assigned };
 if (js_not_slow(ctx, sp)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -1316,13 +1320,13 @@ vm_block = 259; continue 'vm_dispatch;
 } else {
 // C line 20121
 let _ = set_value(ctx, core::ptr::addr_of_mut!(*(var_buf).offset((idx_28) as isize)), op1_18);
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
 // C line 20112
 let _ = { let assigned = JS_NewInt32(ctx, (val_21).wrapping_sub((1 as i32))); *(var_buf).offset((idx_28) as isize) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 } else {
 {
@@ -1337,7 +1341,7 @@ vm_block = 259; continue 'vm_dispatch;
 } else {
 // C line 20121
 let _ = set_value(ctx, core::ptr::addr_of_mut!(*(var_buf).offset((idx_28) as isize)), op1_18);
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -1370,13 +1374,13 @@ vm_block = 259; continue 'vm_dispatch;
 } else {
 // C line 20095
 let _ = set_value(ctx, core::ptr::addr_of_mut!(*(var_buf).offset((idx_27) as isize)), op1_17);
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
 // C line 20086
 let _ = { let assigned = JS_NewInt32(ctx, (val_20).wrapping_add((1 as i32))); *(var_buf).offset((idx_27) as isize) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 } else {
 {
@@ -1391,7 +1395,7 @@ vm_block = 259; continue 'vm_dispatch;
 } else {
 // C line 20095
 let _ = set_value(ctx, core::ptr::addr_of_mut!(*(var_buf).offset((idx_27) as isize)), op1_17);
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -1421,7 +1425,7 @@ vm_block = 259; continue 'vm_dispatch;
 // C line 20070
 let _ = { let old = sp; sp = (sp).offset(1); old };
 // C line 20072
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -1433,7 +1437,7 @@ let _ = { let assigned = JS_NewInt32(ctx, (val_19).wrapping_sub((1 as i32))); *(
 // C line 20070
 let _ = { let old = sp; sp = (sp).offset(1); old };
 // C line 20072
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -1450,7 +1454,7 @@ vm_block = 259; continue 'vm_dispatch;
 // C line 20070
 let _ = { let old = sp; sp = (sp).offset(1); old };
 // C line 20072
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -1481,7 +1485,7 @@ vm_block = 259; continue 'vm_dispatch;
 // C line 20051
 let _ = { let old = sp; sp = (sp).offset(1); old };
 // C line 20053
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -1493,7 +1497,7 @@ let _ = { let assigned = JS_NewInt32(ctx, (val_18).wrapping_add((1 as i32))); *(
 // C line 20051
 let _ = { let old = sp; sp = (sp).offset(1); old };
 // C line 20053
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -1510,7 +1514,7 @@ vm_block = 259; continue 'vm_dispatch;
 // C line 20051
 let _ = { let old = sp; sp = (sp).offset(1); old };
 // C line 20053
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -1536,13 +1540,13 @@ let _ = { let assigned = pc; (*(sf)).cur_pc = assigned; assigned };
 if (js_unary_arith_slow(ctx, sp, opcode)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
 // C line 20026
 let _ = { let assigned = JS_NewInt32(ctx, (val_17).wrapping_sub((1 as i32))); *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 } else {
 {
@@ -1553,7 +1557,7 @@ let _ = { let assigned = pc; (*(sf)).cur_pc = assigned; assigned };
 if (js_unary_arith_slow(ctx, sp, opcode)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -1578,13 +1582,13 @@ let _ = { let assigned = pc; (*(sf)).cur_pc = assigned; assigned };
 if (js_unary_arith_slow(ctx, sp, opcode)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
 // C line 20008
 let _ = { let assigned = JS_NewInt32(ctx, (val_16).wrapping_add((1 as i32))); *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 } else {
 {
@@ -1595,7 +1599,7 @@ let _ = { let assigned = pc; (*(sf)).cur_pc = assigned; assigned };
 if (js_unary_arith_slow(ctx, sp, opcode)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -1623,7 +1627,7 @@ let _ = { let assigned = (-((0 as f64))); d_1 = assigned; assigned };
 
 // C line ? labels: neg_fp_res
 let _ = { let assigned = __JS_NewFloat64(ctx, d_1); *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 } else {
 // C line 19983
@@ -1635,12 +1639,12 @@ let _ = { let assigned = (-(((val_15) as f64))); d_1 = assigned; assigned };
 
 // C line ? labels: neg_fp_res
 let _ = { let assigned = __JS_NewFloat64(ctx, d_1); *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 } else {
 // C line 19987
 let _ = { let assigned = JS_NewInt32(ctx, (val_15).wrapping_neg()); *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -1652,7 +1656,7 @@ let _ = { let assigned = (-(((op1_12).u).float64)); d_1 = assigned; assigned };
 
 // C line ? labels: neg_fp_res
 let _ = { let assigned = __JS_NewFloat64(ctx, d_1); *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 } else {
 // C line 19993
@@ -1661,7 +1665,7 @@ let _ = { let assigned = pc; (*(sf)).cur_pc = assigned; assigned };
 if (js_unary_arith_slow(ctx, sp, opcode)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -1676,13 +1680,13 @@ let _ = { let assigned = *(sp).offset((((1 as i32)).wrapping_neg()) as isize); o
 let _ = { let assigned = (((((op1_11).tag) as i32)) as u32); tag_1 = assigned; assigned };
 // C line 19956
 if ((((((((tag_1) == ((((JS_TAG_INT as i32)) as u32))) as i32)) != 0) || (((((tag_1) == ((((JS_TAG_FLOAT64 as i32)) as u32))) as i32)) != 0)) as i32)) != 0 {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line ?
 if ((((((((tag_1) == ((((JS_TAG_NULL as i32)) as u32))) as i32)) != 0) || (((((tag_1) == ((((JS_TAG_BOOL as i32)) as u32))) as i32)) != 0)) as i32)) != 0 {
 // C line 19958
 let _ = { let assigned = JS_NewInt32(ctx, ((((op1_11).u).uint64) as i32)); *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 19960
 let _ = { let assigned = pc; (*(sf)).cur_pc = assigned; assigned };
@@ -1690,7 +1694,7 @@ let _ = { let assigned = pc; (*(sf)).cur_pc = assigned; assigned };
 if (js_unary_arith_slow(ctx, sp, opcode)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -1706,7 +1710,7 @@ vm_block = 259; continue 'vm_dispatch;
 // C line 19947
 let _ = { let old = sp; sp = (sp).offset(-1); old };
 // C line 19948
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -1737,7 +1741,7 @@ let _ = { let assigned = JS_NewInt32(ctx, r_4); *(sp).offset((((2 as i32)).wrapp
 // C line 19936
 let _ = { let old = sp; sp = (sp).offset(-1); old };
 // C line 19941
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 } else {
 vm_block = OP_pow; continue 'vm_dispatch;
@@ -1764,7 +1768,7 @@ let _ = { let assigned = JS_NewFloat64(ctx, ((((v1_1) as f64)) / (((v2_1) as f64
 // C line 19915
 let _ = { let old = sp; sp = (sp).offset(-1); old };
 // C line 19920
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 vm_block = OP_pow; continue 'vm_dispatch;
 }
@@ -1786,7 +1790,7 @@ let _ = { let assigned = ((d1_2) * (d2_2)); d = assigned; assigned };
 let _ = { let assigned = __JS_NewFloat64(ctx, d); *(sp).offset((((2 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 19899
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -1804,7 +1808,7 @@ let _ = { let assigned = ((d1_2) * (d2_2)); d = assigned; assigned };
 let _ = { let assigned = __JS_NewFloat64(ctx, d); *(sp).offset((((2 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 19899
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -1841,7 +1845,7 @@ let _ = { let assigned = ((r_3) as f64); d = assigned; assigned };
 let _ = { let assigned = __JS_NewFloat64(ctx, d); *(sp).offset((((2 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 19899
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 } else {
 // C line 19873
@@ -1855,14 +1859,14 @@ let _ = { let assigned = (-((0 as f64))); d = assigned; assigned };
 let _ = { let assigned = __JS_NewFloat64(ctx, d); *(sp).offset((((2 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 19899
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 } else {
 // C line 19877
 let _ = { let assigned = JS_NewInt32(ctx, ((r_3) as i32)); *(sp).offset((((2 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 19878
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -1911,7 +1915,7 @@ let _ = { let assigned = __JS_NewFloat64(ctx, ((r_2) as f64)); *(sp).offset((((2
 
 // C line 19831
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 } else {
 // C line 19829
@@ -1920,7 +1924,7 @@ let _ = { let assigned = JS_NewInt32(ctx, ((r_2) as i32)); *(sp).offset((((2 as 
 
 // C line 19831
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -1942,7 +1946,7 @@ let _ = { let assigned = ((op2_2).u).float64; d2_1 = assigned; assigned };
 let _ = { let assigned = __JS_NewFloat64(ctx, ((d1_1) - (d2_1))); *(sp).offset((((2 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 19850
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 } else {
 // C line 19844
@@ -1955,7 +1959,7 @@ let _ = { let assigned = ((((((op2_2).u).uint64) as i32)) as f64); d2_1 = assign
 let _ = { let assigned = __JS_NewFloat64(ctx, ((d1_1) - (d2_1))); *(sp).offset((((2 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 19850
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 } else {
 vm_block = OP_pow; continue 'vm_dispatch;
@@ -1979,7 +1983,7 @@ let _ = { let assigned = ((op2_2).u).float64; d2_1 = assigned; assigned };
 let _ = { let assigned = __JS_NewFloat64(ctx, ((d1_1) - (d2_1))); *(sp).offset((((2 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 19850
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 } else {
 // C line 19844
@@ -1992,7 +1996,7 @@ let _ = { let assigned = ((((((op2_2).u).uint64) as i32)) as f64); d2_1 = assign
 let _ = { let assigned = __JS_NewFloat64(ctx, ((d1_1) - (d2_1))); *(sp).offset((((2 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 19850
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 } else {
 vm_block = OP_pow; continue 'vm_dispatch;
@@ -2034,7 +2038,7 @@ let _ = { let assigned = __JS_NewFloat64(ctx, ((r_1) as f64)); *(pv) = assigned;
 
 // C line 19787
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 } else {
 // C line 19785
@@ -2043,7 +2047,7 @@ let _ = { let assigned = JS_NewInt32(ctx, ((r_1) as i32)); *(pv) = assigned; ass
 
 // C line 19787
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -2053,7 +2057,7 @@ if (((((((((((((*(pv)).tag) as i32)) as u32)) == ((((JS_TAG_FLOAT64 as i32)) as 
 let _ = { let assigned = __JS_NewFloat64(ctx, ((((*(pv)).u).float64) + (((op2_1).u).float64))); *(pv) = assigned; assigned };
 // C line 19791
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 19792
 if (((((((((((*(pv)).tag) as i32)) == ((JS_TAG_STRING as i32))) as i32)) != 0) && ((((((((op2_1).tag) as i32)) == ((JS_TAG_STRING as i32))) as i32)) != 0)) as i32)) != 0 {
@@ -2065,7 +2069,7 @@ let _ = { let assigned = pc; (*(sf)).cur_pc = assigned; assigned };
 if (JS_ConcatStringInPlace(ctx, ((((*(pv)).u).ptr) as *mut JSString), op2_1)) != 0 {
 // C line 19797
 let _ = JS_FreeValue(ctx, op2_1);
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 19799
 let _ = { let assigned = JS_ConcatString(ctx, JS_DupValue(ctx, *(pv)), op2_1); op2_1 = assigned; assigned };
@@ -2075,7 +2079,7 @@ vm_block = 259; continue 'vm_dispatch;
 } else {
 // C line 19802
 let _ = set_value(ctx, pv, op2_1);
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -2093,7 +2097,7 @@ vm_block = 259; continue 'vm_dispatch;
 } else {
 // C line 19814
 let _ = set_value(ctx, pv, *((ops).as_mut_ptr()).offset(((0 as i32)) as isize));
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -2122,7 +2126,7 @@ let _ = { let assigned = __JS_NewFloat64(ctx, ((r) as f64)); *(sp).offset((((2 a
 
 // C line 19735
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 } else {
 // C line 19733
@@ -2131,7 +2135,7 @@ let _ = { let assigned = JS_NewInt32(ctx, ((r) as i32)); *(sp).offset((((2 as i3
 
 // C line 19735
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -2153,7 +2157,7 @@ let _ = { let assigned = ((op2).u).float64; d2 = assigned; assigned };
 let _ = { let assigned = __JS_NewFloat64(ctx, ((d1) + (d2))); *(sp).offset((((2 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 19754
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 } else {
 // C line 19748
@@ -2166,7 +2170,7 @@ let _ = { let assigned = ((((((op2).u).uint64) as i32)) as f64); d2 = assigned; 
 let _ = { let assigned = __JS_NewFloat64(ctx, ((d1) + (d2))); *(sp).offset((((2 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 19754
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 } else {
 {
@@ -2179,7 +2183,7 @@ vm_block = 259; continue 'vm_dispatch;
 } else {
 // C line 19765
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -2202,7 +2206,7 @@ let _ = { let assigned = ((op2).u).float64; d2 = assigned; assigned };
 let _ = { let assigned = __JS_NewFloat64(ctx, ((d1) + (d2))); *(sp).offset((((2 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 19754
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 } else {
 // C line 19748
@@ -2215,7 +2219,7 @@ let _ = { let assigned = ((((((op2).u).uint64) as i32)) as f64); d2 = assigned; 
 let _ = { let assigned = __JS_NewFloat64(ctx, ((d1) + (d2))); *(sp).offset((((2 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 19754
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 } else {
 {
@@ -2228,7 +2232,7 @@ vm_block = 259; continue 'vm_dispatch;
 } else {
 // C line 19765
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -2245,7 +2249,7 @@ vm_block = 259; continue 'vm_dispatch;
 } else {
 // C line 19765
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -2261,7 +2265,7 @@ let _ = { let old = sp; sp = (sp).offset(-1); old };
 if (JS_IsException(*(sp).offset((((1 as i32)).wrapping_neg()) as isize))) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 } else {
 {
@@ -2274,7 +2278,7 @@ vm_block = 259; continue 'vm_dispatch;
 } else {
 // C line 19765
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -2292,7 +2296,7 @@ let _ = { let assigned = pc; (*(sf)).cur_pc = assigned; assigned };
 if (JS_CopyDataProperties(ctx, *(sp).offset(((((1 as i32)).wrapping_neg()).wrapping_sub(((mask) & ((3 as i32))))) as isize), *(sp).offset(((((1 as i32)).wrapping_neg()).wrapping_sub((((mask).wrapping_shr(((2 as i32)) as u32)) & ((7 as i32))))) as isize), *(sp).offset(((((1 as i32)).wrapping_neg()).wrapping_sub((((mask).wrapping_shr(((5 as i32)) as u32)) & ((7 as i32))))) as isize), (0 as i32))) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -2306,7 +2310,7 @@ vm_block = 259; continue 'vm_dispatch;
 // C line 19701
 let _ = JS_FreeValue(ctx, *({ sp = (sp).offset(-1); sp }));
 // C line 19703
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -2320,7 +2324,7 @@ let _ = { sp = (sp).offset(-(((1 as i32)) as isize)); sp };
 if ((((!(((!(((((ret_16) < ((0 as i32))) as i32)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -2358,7 +2362,7 @@ let _ = { sp = (sp).offset(-(((4 as i32)) as isize)); sp };
 if ((((ret_15) < ((0 as i32))) as i32)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -2402,7 +2406,7 @@ let _ = { sp = (sp).offset(-(((3 as i32)) as isize)); sp };
 if ((((!(((!(((((ret_14) < ((0 as i32))) as i32)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -2424,7 +2428,7 @@ let _ = { sp = (sp).offset(-(((3 as i32)) as isize)); sp };
 if ((((!(((!(((((ret_14) < ((0 as i32))) as i32)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -2488,7 +2492,7 @@ let _ = { sp = (sp).offset(-(((3 as i32)) as isize)); sp };
 if ((((!(((!(((((ret_13) < ((0 as i32))) as i32)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -2510,7 +2514,7 @@ let _ = { sp = (sp).offset(-(((3 as i32)) as isize)); sp };
 if ((((!(((!(((((ret_13) < ((0 as i32))) as i32)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -2530,7 +2534,7 @@ let _ = { sp = (sp).offset(-(((3 as i32)) as isize)); sp };
 if ((((!(((!(((((ret_13) < ((0 as i32))) as i32)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -2552,7 +2556,7 @@ let _ = { sp = (sp).offset(-(((3 as i32)) as isize)); sp };
 if ((((!(((!(((((ret_13) < ((0 as i32))) as i32)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -2576,7 +2580,7 @@ let _ = { sp = (sp).offset(-(((3 as i32)) as isize)); sp };
 if ((((!(((!(((((ret_13) < ((0 as i32))) as i32)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -2594,7 +2598,7 @@ let _ = { let assigned = *(sp).offset((((1 as i32)).wrapping_neg()) as isize); *
 let _ = JS_FreeValue(ctx, *(sp).offset((((3 as i32)).wrapping_neg()) as isize));
 // C line 19609
 let _ = { sp = (sp).offset(-(((3 as i32)) as isize)); sp };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -2611,7 +2615,7 @@ let _ = { let assigned = *(sp).offset((((1 as i32)).wrapping_neg()) as isize); *
 let _ = JS_FreeValue(ctx, *(sp).offset((((3 as i32)).wrapping_neg()) as isize));
 // C line 19609
 let _ = { sp = (sp).offset(-(((3 as i32)) as isize)); sp };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -2627,7 +2631,7 @@ let _ = set_value(ctx, core::ptr::addr_of_mut!(*(((((*(p_8)).u).array).u).values
 let _ = JS_FreeValue(ctx, *(sp).offset((((3 as i32)).wrapping_neg()) as isize));
 // C line 19609
 let _ = { sp = (sp).offset(-(((3 as i32)) as isize)); sp };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -2646,7 +2650,7 @@ let _ = { sp = (sp).offset(-(((3 as i32)) as isize)); sp };
 if ((((!(((!(((((ret_13) < ((0 as i32))) as i32)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -2682,7 +2686,7 @@ let _ = { let assigned = val_14; *(sp).offset((((3 as i32)).wrapping_neg()) as i
 // C line 19568
 let _ = { sp = (sp).offset(-(((2 as i32)) as isize)); sp };
 // C line 19570
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -2743,7 +2747,7 @@ let _ = { let assigned = val_13; *(sp).offset(((0 as i32)) as isize) = assigned;
 // C line 19548
 let _ = { let old = sp; sp = (sp).offset(1); old };
 // C line 19550
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -2764,7 +2768,7 @@ let _ = { let assigned = val_13; *(sp).offset(((0 as i32)) as isize) = assigned;
 // C line 19548
 let _ = { let old = sp; sp = (sp).offset(1); old };
 // C line 19550
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -2786,7 +2790,7 @@ vm_block = 259; continue 'vm_dispatch;
 // C line 19510
 let _ = { let assigned = val_12; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 19512
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -2849,7 +2853,7 @@ let _ = { let assigned = JS_DupValue(ctx, *(((((*(p_7)).u).array).u).values).off
 // C line 19510
 let _ = { let assigned = val_12; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 19512
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -2886,7 +2890,7 @@ vm_block = 259; continue 'vm_dispatch;
 if ((1 as i32)) != 0 {
 // C line 19465
 let _ = { let assigned = val_11; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 19465
 let _ = JS_FreeValue(ctx, obj_8);
@@ -2894,7 +2898,7 @@ let _ = JS_FreeValue(ctx, obj_8);
 let _ = { let assigned = val_11; *(sp).offset((((2 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 19465
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -2929,7 +2933,7 @@ let _ = { let assigned = JS_DupValue(ctx, *(((((*(p_6)).u).array).u).values).off
 if ((1 as i32)) != 0 {
 // C line 19465
 let _ = { let assigned = val_11; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 19465
 let _ = JS_FreeValue(ctx, obj_8);
@@ -2937,7 +2941,7 @@ let _ = JS_FreeValue(ctx, obj_8);
 let _ = { let assigned = val_11; *(sp).offset((((2 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 19465
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -2971,7 +2975,7 @@ vm_block = 259; continue 'vm_dispatch;
 if ((0 as i32)) != 0 {
 // C line 19461
 let _ = { let assigned = val_10; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 19461
 let _ = JS_FreeValue(ctx, obj_7);
@@ -2979,7 +2983,7 @@ let _ = JS_FreeValue(ctx, obj_7);
 let _ = { let assigned = val_10; *(sp).offset((((2 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 19461
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -3014,7 +3018,7 @@ let _ = { let assigned = JS_DupValue(ctx, *(((((*(p_5)).u).array).u).values).off
 if ((0 as i32)) != 0 {
 // C line 19461
 let _ = { let assigned = val_10; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 19461
 let _ = JS_FreeValue(ctx, obj_7);
@@ -3022,7 +3026,7 @@ let _ = JS_FreeValue(ctx, obj_7);
 let _ = { let assigned = val_10; *(sp).offset((((2 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 19461
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -3045,7 +3049,7 @@ let _ = { pc = (pc).offset((((5 as i32)) as isize)); pc };
 if ((((js_op_define_class(ctx, sp, atom_11, class_flags, var_refs, sf, (((opcode) == ((OP_define_class_computed as i32))) as i32))) < ((0 as i32))) as i32)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -3075,7 +3079,7 @@ let _ = { sp = (sp).offset(-((((1 as i32)).wrapping_add(is_computed)) as isize))
 if ((((!(((!(((((ret_11) < ((0 as i32))) as i32)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -3087,7 +3091,7 @@ let _ = { sp = (sp).offset(-((((1 as i32)).wrapping_add(is_computed)) as isize))
 if ((((!(((!(((((ret_11) < ((0 as i32))) as i32)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -3111,7 +3115,7 @@ let _ = { sp = (sp).offset(-((((1 as i32)).wrapping_add(is_computed)) as isize))
 if ((((!(((!(((((ret_11) < ((0 as i32))) as i32)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -3123,7 +3127,7 @@ let _ = { sp = (sp).offset(-((((1 as i32)).wrapping_add(is_computed)) as isize))
 if ((((!(((!(((((ret_11) < ((0 as i32))) as i32)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -3243,7 +3247,7 @@ vm_block = 274; continue 'vm_dispatch;
 OP_set_home_object => {
 let _ = js_method_set_home_object(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize), *(sp).offset((((2 as i32)).wrapping_neg()) as isize));
 // C line 19345
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 19333
@@ -3265,7 +3269,7 @@ let _ = JS_FreeValue(ctx, proto_1);
 // C line 19340
 let _ = { let old = sp; sp = (sp).offset(-1); old };
 // C line 19342
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -3276,7 +3280,7 @@ let _ = JS_FreeValue(ctx, proto_1);
 // C line 19340
 let _ = { let old = sp; sp = (sp).offset(-1); old };
 // C line 19342
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -3289,7 +3293,7 @@ let _ = { let assigned = JS_DefineObjectNameComputed(ctx, *(sp).offset((((1 as i
 if ((((!(((!(((((ret_10) < ((0 as i32))) as i32)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -3306,7 +3310,7 @@ let _ = { let assigned = JS_DefineObjectName(ctx, *(sp).offset((((1 as i32)).wra
 if ((((!(((!(((((ret_9) < ((0 as i32))) as i32)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -3325,7 +3329,7 @@ let _ = { let old = sp; sp = (sp).offset(-1); old };
 if ((((!(((!(((((ret_8) < ((0 as i32))) as i32)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -3341,7 +3345,7 @@ let _ = { sp = (sp).offset(-(((2 as i32)) as isize)); sp };
 if ((((!(((!(((((ret_7) < ((0 as i32))) as i32)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -3359,7 +3363,7 @@ let _ = { sp = (sp).offset(-(((3 as i32)) as isize)); sp };
 if ((((!(((!(((((ret_6) < ((0 as i32))) as i32)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -3379,7 +3383,7 @@ let _ = { let old = sp; sp = (sp).offset(-1); old };
 if ((((!(((!((JS_IsException(val_9)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -3399,7 +3403,7 @@ vm_block = 259; continue 'vm_dispatch;
 // C line 19254
 let _ = { let assigned = val_8; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 19256
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -3437,7 +3441,7 @@ let _ = { sp = (sp).offset(-(((2 as i32)) as isize)); sp };
 if ((((!(((!(((((ret_5) < ((0 as i32))) as i32)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -3449,7 +3453,7 @@ let _ = set_value(ctx, core::ptr::addr_of_mut!(((*(pr_4)).u).value), *(sp).offse
 let _ = JS_FreeValue(ctx, obj_5);
 // C line 19229
 let _ = { sp = (sp).offset(-(((2 as i32)) as isize)); sp };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 {
 
@@ -3465,7 +3469,7 @@ let _ = { sp = (sp).offset(-(((2 as i32)) as isize)); sp };
 if ((((!(((!(((((ret_5) < ((0 as i32))) as i32)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -3485,7 +3489,7 @@ let _ = { sp = (sp).offset(-(((2 as i32)) as isize)); sp };
 if ((((!(((!(((((ret_5) < ((0 as i32))) as i32)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -3528,13 +3532,13 @@ vm_block = 259; continue 'vm_dispatch;
 if ((0 as i32)) != 0 {
 // C line 19199
 let _ = { let assigned = val_7; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 19199
 let _ = JS_FreeValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize));
 // C line 19199
 let _ = { let assigned = val_7; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -3549,13 +3553,13 @@ let _ = { let assigned = JS_DupValue(ctx, ((*(pr_3)).u).value); val_7 = assigned
 if ((0 as i32)) != 0 {
 // C line 19199
 let _ = { let assigned = val_7; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 19199
 let _ = JS_FreeValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize));
 // C line 19199
 let _ = { let assigned = val_7; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -3581,13 +3585,13 @@ vm_block = 259; continue 'vm_dispatch;
 if ((0 as i32)) != 0 {
 // C line 19199
 let _ = { let assigned = val_7; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 19199
 let _ = JS_FreeValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize));
 // C line 19199
 let _ = { let assigned = val_7; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -3606,13 +3610,13 @@ let _ = { let assigned = JSValue { u: JSValueUnion { uint64: (((((0 as i32)) as 
 if ((0 as i32)) != 0 {
 // C line 19199
 let _ = { let assigned = val_7; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 19199
 let _ = JS_FreeValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize));
 // C line 19199
 let _ = { let assigned = val_7; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -3639,13 +3643,13 @@ vm_block = 259; continue 'vm_dispatch;
 if ((0 as i32)) != 0 {
 // C line 19199
 let _ = { let assigned = val_7; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 19199
 let _ = JS_FreeValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize));
 // C line 19199
 let _ = { let assigned = val_7; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -3706,13 +3710,13 @@ vm_block = 259; continue 'vm_dispatch;
 if ((1 as i32)) != 0 {
 // C line 19194
 let _ = { let assigned = val_6; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 19194
 let _ = JS_FreeValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize));
 // C line 19194
 let _ = { let assigned = val_6; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -3727,13 +3731,13 @@ let _ = { let assigned = JS_DupValue(ctx, ((*(pr_2)).u).value); val_6 = assigned
 if ((1 as i32)) != 0 {
 // C line 19194
 let _ = { let assigned = val_6; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 19194
 let _ = JS_FreeValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize));
 // C line 19194
 let _ = { let assigned = val_6; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -3759,13 +3763,13 @@ vm_block = 259; continue 'vm_dispatch;
 if ((1 as i32)) != 0 {
 // C line 19194
 let _ = { let assigned = val_6; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 19194
 let _ = JS_FreeValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize));
 // C line 19194
 let _ = { let assigned = val_6; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -3784,13 +3788,13 @@ let _ = { let assigned = JSValue { u: JSValueUnion { uint64: (((((0 as i32)) as 
 if ((1 as i32)) != 0 {
 // C line 19194
 let _ = { let assigned = val_6; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 19194
 let _ = JS_FreeValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize));
 // C line 19194
 let _ = { let assigned = val_6; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -3817,13 +3821,13 @@ vm_block = 259; continue 'vm_dispatch;
 if ((1 as i32)) != 0 {
 // C line 19194
 let _ = { let assigned = val_6; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 19194
 let _ = JS_FreeValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize));
 // C line 19194
 let _ = { let assigned = val_6; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -3884,13 +3888,13 @@ vm_block = 259; continue 'vm_dispatch;
 if ((0 as i32)) != 0 {
 // C line 19190
 let _ = { let assigned = val_5; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 19190
 let _ = JS_FreeValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize));
 // C line 19190
 let _ = { let assigned = val_5; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -3905,13 +3909,13 @@ let _ = { let assigned = JS_DupValue(ctx, ((*(pr_1)).u).value); val_5 = assigned
 if ((0 as i32)) != 0 {
 // C line 19190
 let _ = { let assigned = val_5; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 19190
 let _ = JS_FreeValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize));
 // C line 19190
 let _ = { let assigned = val_5; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -3937,13 +3941,13 @@ vm_block = 259; continue 'vm_dispatch;
 if ((0 as i32)) != 0 {
 // C line 19190
 let _ = { let assigned = val_5; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 19190
 let _ = JS_FreeValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize));
 // C line 19190
 let _ = { let assigned = val_5; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -3962,13 +3966,13 @@ let _ = { let assigned = JSValue { u: JSValueUnion { uint64: (((((0 as i32)) as 
 if ((0 as i32)) != 0 {
 // C line 19190
 let _ = { let assigned = val_5; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 19190
 let _ = JS_FreeValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize));
 // C line 19190
 let _ = { let assigned = val_5; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -3995,13 +3999,13 @@ vm_block = 259; continue 'vm_dispatch;
 if ((0 as i32)) != 0 {
 // C line 19190
 let _ = { let assigned = val_5; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 19190
 let _ = JS_FreeValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize));
 // C line 19190
 let _ = { let assigned = val_5; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -4038,7 +4042,7 @@ let _ = { let assigned = (((((((op1_5).u).uint64) as i32)) != ((0 as i32))) as i
 // C line 19129
 let _ = { let assigned = JS_NewBool(ctx, (!((res_4) != 0) as i32)); *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 19131
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 } else {
 // C line 19127
@@ -4048,7 +4052,7 @@ let _ = { let assigned = JS_ToBoolFree(ctx, op1_5); res_4 = assigned; assigned }
 // C line 19129
 let _ = { let assigned = JS_NewBool(ctx, (!((res_4) != 0) as i32)); *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 19131
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -4079,7 +4083,7 @@ let _ = { let assigned = JS_NewBool(ctx, ret_flag); *(sp).offset(((0 as i32)) as
 // C line 19114
 let _ = { sp = (sp).offset((((1 as i32)) as isize)); sp };
 // C line 19116
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 } else {
 // C line 19099
@@ -4105,7 +4109,7 @@ let _ = { let assigned = JS_NewBool(ctx, ret_flag); *(sp).offset(((0 as i32)) as
 // C line 19114
 let _ = { sp = (sp).offset((((1 as i32)) as isize)); sp };
 // C line 19116
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -4131,7 +4135,7 @@ let _ = { let assigned = JS_NewBool(ctx, ret_flag); *(sp).offset(((0 as i32)) as
 // C line 19114
 let _ = { sp = (sp).offset((((1 as i32)) as isize)); sp };
 // C line 19116
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -4155,7 +4159,7 @@ let _ = JS_FreeValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize));
 // C line 19080
 let _ = { let assigned = ret_3; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 19082
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -4184,7 +4188,7 @@ vm_block = 259; continue 'vm_dispatch;
 // C line 19066
 let _ = { let assigned = ret_val_1; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 19068
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -4213,7 +4217,7 @@ let _ = JS_FreeValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize));
 // C line 19050
 let _ = { let old = sp; sp = (sp).offset(-1); old };
 // C line 19051
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -4222,7 +4226,7 @@ vm_block = 287; continue 'vm_dispatch;
 // C line 19050
 let _ = { let old = sp; sp = (sp).offset(-1); old };
 // C line 19051
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -4235,7 +4239,7 @@ let _ = JS_ThrowTypeError(ctx, c"iterator must return an object".as_ptr());
 // C line 19035
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -4249,7 +4253,7 @@ vm_block = 259; continue 'vm_dispatch;
 // C line 19030
 let _ = { sp = (sp).offset((((1 as i32)) as isize)); sp };
 // C line 19031
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -4265,7 +4269,7 @@ let _ = { sp = (sp).offset((((1 as i32)) as isize)); sp };
 // C line 19024
 let _ = { let assigned = JS_NewCatchOffset(ctx, (0 as i32)); *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 19025
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -4279,7 +4283,7 @@ vm_block = 259; continue 'vm_dispatch;
 // C line 19017
 let _ = { let old = sp; sp = (sp).offset(1); old };
 // C line 19018
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -4298,7 +4302,7 @@ vm_block = 259; continue 'vm_dispatch;
 // C line 19010
 let _ = { sp = (sp).offset((((2 as i32)) as isize)); sp };
 // C line 19012
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -4314,7 +4318,7 @@ let _ = { sp = (sp).offset((((1 as i32)) as isize)); sp };
 // C line 19001
 let _ = { let assigned = JS_NewCatchOffset(ctx, (0 as i32)); *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 19002
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -4328,7 +4332,7 @@ vm_block = 259; continue 'vm_dispatch;
 // C line 18994
 let _ = { sp = (sp).offset((((2 as i32)) as isize)); sp };
 // C line 18995
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -4339,7 +4343,7 @@ let _ = { let assigned = pc; (*(sf)).cur_pc = assigned; assigned };
 if (js_for_in_start(ctx, sp)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -4375,7 +4379,7 @@ let _ = { let old = sp; sp = (sp).offset(-1); old };
 // C line 18981
 let _ = { let assigned = ((*(b)).byte_code_buf).offset(((pos) as isize)); pc = assigned; assigned };
 // C line 18983
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -4391,7 +4395,7 @@ let _ = { let old = sp; sp = (sp).offset(1); old };
 // C line 18964
 let _ = { pc = (pc).offset(((diff_1) as isize)); pc };
 // C line 18966
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 18951
@@ -4405,7 +4409,7 @@ let _ = { let old = sp; sp = (sp).offset(1); old };
 // C line 18954
 let _ = { pc = (pc).offset((((4 as i32)) as isize)); pc };
 // C line 18956
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 18932
@@ -4433,7 +4437,7 @@ let _ = { pc = (pc).offset((((((((*(pc).offset((((1 as i32)).wrapping_neg()) as 
 if ((((!(((!((js_poll_interrupts_at(ctx, pc)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -4443,7 +4447,7 @@ vm_block = 287; continue 'vm_dispatch;
 if ((((!(((!((js_poll_interrupts_at(ctx, pc)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -4465,7 +4469,7 @@ let _ = { pc = (pc).offset((((((((*(pc).offset((((1 as i32)).wrapping_neg()) as 
 if ((((!(((!((js_poll_interrupts_at(ctx, pc)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -4475,7 +4479,7 @@ vm_block = 287; continue 'vm_dispatch;
 if ((((!(((!((js_poll_interrupts_at(ctx, pc)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -4508,7 +4512,7 @@ let _ = { pc = (pc).offset((((((((*(pc).offset((((1 as i32)).wrapping_neg()) as 
 if ((((!(((!((js_poll_interrupts_at(ctx, pc)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -4518,7 +4522,7 @@ vm_block = 287; continue 'vm_dispatch;
 if ((((!(((!((js_poll_interrupts_at(ctx, pc)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -4540,7 +4544,7 @@ let _ = { pc = (pc).offset((((((((*(pc).offset((((1 as i32)).wrapping_neg()) as 
 if ((((!(((!((js_poll_interrupts_at(ctx, pc)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -4550,7 +4554,7 @@ vm_block = 287; continue 'vm_dispatch;
 if ((((!(((!((js_poll_interrupts_at(ctx, pc)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -4583,7 +4587,7 @@ let _ = { pc = (pc).offset((((((crate::cutils_header::get_u32((pc).offset(-(((4 
 if ((((!(((!((js_poll_interrupts_at(ctx, pc)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -4593,7 +4597,7 @@ vm_block = 287; continue 'vm_dispatch;
 if ((((!(((!((js_poll_interrupts_at(ctx, pc)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -4615,7 +4619,7 @@ let _ = { pc = (pc).offset((((((crate::cutils_header::get_u32((pc).offset(-(((4 
 if ((((!(((!((js_poll_interrupts_at(ctx, pc)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -4625,7 +4629,7 @@ vm_block = 287; continue 'vm_dispatch;
 if ((((!(((!((js_poll_interrupts_at(ctx, pc)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -4658,7 +4662,7 @@ let _ = { pc = (pc).offset((((((crate::cutils_header::get_u32((pc).offset(-(((4 
 if ((((!(((!((js_poll_interrupts_at(ctx, pc)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -4668,7 +4672,7 @@ vm_block = 287; continue 'vm_dispatch;
 if ((((!(((!((js_poll_interrupts_at(ctx, pc)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -4690,7 +4694,7 @@ let _ = { pc = (pc).offset((((((crate::cutils_header::get_u32((pc).offset(-(((4 
 if ((((!(((!((js_poll_interrupts_at(ctx, pc)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -4700,7 +4704,7 @@ vm_block = 287; continue 'vm_dispatch;
 if ((((!(((!((js_poll_interrupts_at(ctx, pc)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -4715,7 +4719,7 @@ let _ = { pc = (pc).offset(((((((*(pc).offset(((0 as i32)) as isize)) as i8)) as
 if ((((!(((!((js_poll_interrupts_at(ctx, pc)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -4726,7 +4730,7 @@ let _ = { pc = (pc).offset(((((((crate::cutils_header::get_u16(pc)) as i16)) as 
 if ((((!(((!((js_poll_interrupts_at(ctx, pc)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -4737,7 +4741,7 @@ let _ = { pc = (pc).offset(((((crate::cutils_header::get_u32(pc)) as i32)) as is
 if ((((!(((!((js_poll_interrupts_at(ctx, pc)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -4756,7 +4760,7 @@ vm_block = 259; continue 'vm_dispatch;
 // C line 18844
 let _ = { sp = (sp).offset((((2 as i32)) as isize)); sp };
 // C line 18846
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -4799,7 +4803,7 @@ let _ = { let assigned = var_ref_1; ((*(pr)).u).var_ref = assigned; assigned };
 // C line 18832
 let _ = { let assigned = JS_AtomToValue(ctx, atom_1); *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 18834
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -4825,7 +4829,7 @@ let _ = { let assigned = var_ref_1; ((*(pr)).u).var_ref = assigned; assigned };
 // C line 18832
 let _ = { let assigned = JS_AtomToValue(ctx, atom_1); *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 18834
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -4842,7 +4846,7 @@ let _ = { pc = (pc).offset((((2 as i32)) as isize)); pc };
 // C line 18799
 let _ = close_lexical_var(ctx, b, sf, idx_20);
 // C line 18801
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 18784
@@ -4863,7 +4867,7 @@ let _ = set_value(ctx, core::ptr::addr_of_mut!(*(var_buf).offset((idx_19) as isi
 // C line 18791
 let _ = { let old = sp; sp = (sp).offset(-1); old };
 // C line 18793
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -4883,7 +4887,7 @@ vm_block = 259; continue 'vm_dispatch;
 // C line 18778
 let _ = set_value(ctx, core::ptr::addr_of_mut!(*(var_buf).offset((idx_18) as isize)), JS_DupValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize)));
 // C line 18780
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -4905,7 +4909,7 @@ let _ = set_value(ctx, core::ptr::addr_of_mut!(*(var_buf).offset((idx_17) as isi
 // C line 18766
 let _ = { let old = sp; sp = (sp).offset(-1); old };
 // C line 18768
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -4927,7 +4931,7 @@ let _ = { let assigned = JS_DupValue(ctx, *(var_buf).offset((idx_16) as isize));
 // C line 18753
 let _ = { let old = sp; sp = (sp).offset(1); old };
 // C line 18755
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -4949,7 +4953,7 @@ let _ = { let assigned = JS_DupValue(ctx, *(var_buf).offset((idx_15) as isize));
 // C line 18740
 let _ = { let old = sp; sp = (sp).offset(1); old };
 // C line 18742
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -4962,7 +4966,7 @@ let _ = { pc = (pc).offset((((2 as i32)) as isize)); pc };
 // C line 18727
 let _ = set_value(ctx, core::ptr::addr_of_mut!(*(var_buf).offset((idx_14) as isize)), JSValue { u: JSValueUnion { uint64: (((((0 as i32)) as u32)) as u64) }, tag: (((JS_TAG_UNINITIALIZED as i32)) as i64) });
 // C line 18729
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 18712
@@ -4983,7 +4987,7 @@ let _ = set_value(ctx, (*(*(var_refs).offset((idx_13) as isize))).pvalue, *(sp).
 // C line 18719
 let _ = { let old = sp; sp = (sp).offset(-1); old };
 // C line 18721
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -5005,7 +5009,7 @@ let _ = set_value(ctx, (*(*(var_refs).offset((idx_12) as isize))).pvalue, *(sp).
 // C line 18706
 let _ = { let old = sp; sp = (sp).offset(-1); old };
 // C line 18708
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -5030,7 +5034,7 @@ let _ = { let assigned = JS_DupValue(ctx, val_4); *(sp).offset(((0 as i32)) as i
 // C line 18693
 let _ = { let old = sp; sp = (sp).offset(1); old };
 // C line 18695
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -5043,7 +5047,7 @@ let _ = { pc = (pc).offset((((2 as i32)) as isize)); pc };
 // C line 18678
 let _ = set_value(ctx, (*(*(var_refs).offset((idx_10) as isize))).pvalue, JS_DupValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize)));
 // C line 18680
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 18667
@@ -5057,7 +5061,7 @@ let _ = set_value(ctx, (*(*(var_refs).offset((idx_9) as isize))).pvalue, *(sp).o
 // C line 18670
 let _ = { let old = sp; sp = (sp).offset(-1); old };
 // C line 18672
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 18657
@@ -5074,280 +5078,280 @@ let _ = { let assigned = JS_DupValue(ctx, val_3); *(sp).offset(((0 as i32)) as i
 // C line 18661
 let _ = { let old = sp; sp = (sp).offset(1); old };
 // C line 18663
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_set_var_ref3 => {
 let _ = set_value(ctx, (*(*(var_refs).offset(((3 as i32)) as isize))).pvalue, JS_DupValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize)));
 // C line 18650
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_set_var_ref2 => {
 let _ = set_value(ctx, (*(*(var_refs).offset(((2 as i32)) as isize))).pvalue, JS_DupValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize)));
 // C line 18649
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_set_var_ref1 => {
 let _ = set_value(ctx, (*(*(var_refs).offset(((1 as i32)) as isize))).pvalue, JS_DupValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize)));
 // C line 18648
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_set_var_ref0 => {
 let _ = set_value(ctx, (*(*(var_refs).offset(((0 as i32)) as isize))).pvalue, JS_DupValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize)));
 // C line 18647
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_put_var_ref3 => {
 let _ = set_value(ctx, (*(*(var_refs).offset(((3 as i32)) as isize))).pvalue, *({ sp = (sp).offset(-1); sp }));
 // C line 18646
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_put_var_ref2 => {
 let _ = set_value(ctx, (*(*(var_refs).offset(((2 as i32)) as isize))).pvalue, *({ sp = (sp).offset(-1); sp }));
 // C line 18645
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_put_var_ref1 => {
 let _ = set_value(ctx, (*(*(var_refs).offset(((1 as i32)) as isize))).pvalue, *({ sp = (sp).offset(-1); sp }));
 // C line 18644
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_put_var_ref0 => {
 let _ = set_value(ctx, (*(*(var_refs).offset(((0 as i32)) as isize))).pvalue, *({ sp = (sp).offset(-1); sp }));
 // C line 18643
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_get_var_ref3 => {
 let _ = { let assigned = JS_DupValue(ctx, *((*(*(var_refs).offset(((3 as i32)) as isize))).pvalue)); *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 18642
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_get_var_ref2 => {
 let _ = { let assigned = JS_DupValue(ctx, *((*(*(var_refs).offset(((2 as i32)) as isize))).pvalue)); *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 18641
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_get_var_ref1 => {
 let _ = { let assigned = JS_DupValue(ctx, *((*(*(var_refs).offset(((1 as i32)) as isize))).pvalue)); *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 18640
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_get_var_ref0 => {
 let _ = { let assigned = JS_DupValue(ctx, *((*(*(var_refs).offset(((0 as i32)) as isize))).pvalue)); *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 18639
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_set_arg3 => {
 let _ = set_value(ctx, core::ptr::addr_of_mut!(*(arg_buf).offset(((3 as i32)) as isize)), JS_DupValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize)));
 // C line 18638
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_set_arg2 => {
 let _ = set_value(ctx, core::ptr::addr_of_mut!(*(arg_buf).offset(((2 as i32)) as isize)), JS_DupValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize)));
 // C line 18637
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_set_arg1 => {
 let _ = set_value(ctx, core::ptr::addr_of_mut!(*(arg_buf).offset(((1 as i32)) as isize)), JS_DupValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize)));
 // C line 18636
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_set_arg0 => {
 let _ = set_value(ctx, core::ptr::addr_of_mut!(*(arg_buf).offset(((0 as i32)) as isize)), JS_DupValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize)));
 // C line 18635
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_put_arg3 => {
 let _ = set_value(ctx, core::ptr::addr_of_mut!(*(arg_buf).offset(((3 as i32)) as isize)), *({ sp = (sp).offset(-1); sp }));
 // C line 18634
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_put_arg2 => {
 let _ = set_value(ctx, core::ptr::addr_of_mut!(*(arg_buf).offset(((2 as i32)) as isize)), *({ sp = (sp).offset(-1); sp }));
 // C line 18633
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_put_arg1 => {
 let _ = set_value(ctx, core::ptr::addr_of_mut!(*(arg_buf).offset(((1 as i32)) as isize)), *({ sp = (sp).offset(-1); sp }));
 // C line 18632
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_put_arg0 => {
 let _ = set_value(ctx, core::ptr::addr_of_mut!(*(arg_buf).offset(((0 as i32)) as isize)), *({ sp = (sp).offset(-1); sp }));
 // C line 18631
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_get_arg3 => {
 let _ = { let assigned = JS_DupValue(ctx, *(arg_buf).offset(((3 as i32)) as isize)); *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 18630
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_get_arg2 => {
 let _ = { let assigned = JS_DupValue(ctx, *(arg_buf).offset(((2 as i32)) as isize)); *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 18629
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_get_arg1 => {
 let _ = { let assigned = JS_DupValue(ctx, *(arg_buf).offset(((1 as i32)) as isize)); *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 18628
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_get_arg0 => {
 let _ = { let assigned = JS_DupValue(ctx, *(arg_buf).offset(((0 as i32)) as isize)); *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 18627
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_set_loc3 => {
 let _ = set_value(ctx, core::ptr::addr_of_mut!(*(var_buf).offset(((3 as i32)) as isize)), JS_DupValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize)));
 // C line 18626
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_set_loc2 => {
 let _ = set_value(ctx, core::ptr::addr_of_mut!(*(var_buf).offset(((2 as i32)) as isize)), JS_DupValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize)));
 // C line 18625
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_set_loc1 => {
 let _ = set_value(ctx, core::ptr::addr_of_mut!(*(var_buf).offset(((1 as i32)) as isize)), JS_DupValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize)));
 // C line 18624
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_set_loc0 => {
 let _ = set_value(ctx, core::ptr::addr_of_mut!(*(var_buf).offset(((0 as i32)) as isize)), JS_DupValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize)));
 // C line 18623
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_put_loc3 => {
 let _ = set_value(ctx, core::ptr::addr_of_mut!(*(var_buf).offset(((3 as i32)) as isize)), *({ sp = (sp).offset(-1); sp }));
 // C line 18622
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_put_loc2 => {
 let _ = set_value(ctx, core::ptr::addr_of_mut!(*(var_buf).offset(((2 as i32)) as isize)), *({ sp = (sp).offset(-1); sp }));
 // C line 18621
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_put_loc1 => {
 let _ = set_value(ctx, core::ptr::addr_of_mut!(*(var_buf).offset(((1 as i32)) as isize)), *({ sp = (sp).offset(-1); sp }));
 // C line 18620
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_put_loc0 => {
 let _ = set_value(ctx, core::ptr::addr_of_mut!(*(var_buf).offset(((0 as i32)) as isize)), *({ sp = (sp).offset(-1); sp }));
 // C line 18619
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_get_loc3 => {
 let _ = { let assigned = JS_DupValue(ctx, *(var_buf).offset(((3 as i32)) as isize)); *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 18618
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_get_loc2 => {
 let _ = { let assigned = JS_DupValue(ctx, *(var_buf).offset(((2 as i32)) as isize)); *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 18617
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_get_loc1 => {
 let _ = { let assigned = JS_DupValue(ctx, *(var_buf).offset(((1 as i32)) as isize)); *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 18616
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_get_loc0 => {
 let _ = { let assigned = JS_DupValue(ctx, *(var_buf).offset(((0 as i32)) as isize)); *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 18615
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_set_loc8 => {
 let _ = set_value(ctx, core::ptr::addr_of_mut!(*(var_buf).offset((*({ let old = pc; pc = (pc).offset(1); old })) as isize)), JS_DupValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize)));
 // C line 18613
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_put_loc8 => {
 let _ = set_value(ctx, core::ptr::addr_of_mut!(*(var_buf).offset((*({ let old = pc; pc = (pc).offset(1); old })) as isize)), *({ sp = (sp).offset(-1); sp }));
 // C line 18612
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line ?
 OP_get_loc8 => {
 let _ = { let assigned = JS_DupValue(ctx, *(var_buf).offset((*({ let old = pc; pc = (pc).offset(1); old })) as isize)); *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 18611
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 18604
@@ -5359,7 +5363,7 @@ let _ = { pc = (pc).offset((((2 as i32)) as isize)); pc };
 // C line 18606
 let _ = set_value(ctx, core::ptr::addr_of_mut!(*(arg_buf).offset((idx_7) as isize)), JS_DupValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize)));
 // C line 18608
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 18595
@@ -5373,7 +5377,7 @@ let _ = set_value(ctx, core::ptr::addr_of_mut!(*(arg_buf).offset((idx_6) as isiz
 // C line 18598
 let _ = { let old = sp; sp = (sp).offset(-1); old };
 // C line 18600
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 18586
@@ -5387,7 +5391,7 @@ let _ = { let assigned = JS_DupValue(ctx, *(arg_buf).offset((idx_5) as isize)); 
 // C line 18589
 let _ = { let old = sp; sp = (sp).offset(1); old };
 // C line 18591
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 18578
@@ -5399,7 +5403,7 @@ let _ = { pc = (pc).offset((((2 as i32)) as isize)); pc };
 // C line 18580
 let _ = set_value(ctx, core::ptr::addr_of_mut!(*(var_buf).offset((idx_4) as isize)), JS_DupValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize)));
 // C line 18582
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 18569
@@ -5413,7 +5417,7 @@ let _ = set_value(ctx, core::ptr::addr_of_mut!(*(var_buf).offset((idx_3) as isiz
 // C line 18572
 let _ = { let old = sp; sp = (sp).offset(-1); old };
 // C line 18574
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 18560
@@ -5427,7 +5431,7 @@ let _ = { let assigned = JS_DupValue(ctx, *(var_buf).offset((idx_2) as isize)); 
 // C line 18563
 let _ = { let old = sp; sp = (sp).offset(1); old };
 // C line 18565
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 18521
@@ -5455,7 +5459,7 @@ if ((((opcode) == ((OP_put_var_init as i32))) as i32)) != 0 {
 let _ = set_value(ctx, (*(var_ref)).pvalue, *(sp).offset((((1 as i32)).wrapping_neg()) as isize));
 // C line 18553
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 } else {
 // C line 18530
@@ -5493,7 +5497,7 @@ let _ = { let old = sp; sp = (sp).offset(-1); old };
 if ((((ret_2) < ((0 as i32))) as i32)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -5505,7 +5509,7 @@ vm_block = 287; continue 'vm_dispatch;
 let _ = set_value(ctx, (*(var_ref)).pvalue, *(sp).offset((((1 as i32)).wrapping_neg()) as isize));
 // C line 18553
 let _ = { let old = sp; sp = (sp).offset(-1); old };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -5544,7 +5548,7 @@ vm_block = 259; continue 'vm_dispatch;
 // C line 18512
 let _ = { let old = sp; sp = (sp).offset(1); old };
 // C line 18514
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -5556,7 +5560,7 @@ let _ = { let assigned = JS_DupValue(ctx, val_2); *(sp).offset(((0 as i32)) as i
 // C line 18512
 let _ = { let old = sp; sp = (sp).offset(1); old };
 // C line 18514
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -5580,7 +5584,7 @@ let _ = { let old = sp; sp = (sp).offset(-1); old };
 // C line 18483
 let _ = { let assigned = val_1; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 18485
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -5599,7 +5603,7 @@ let _ = JS_FreeValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize));
 // C line 18469
 let _ = { let assigned = proto; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 18471
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -5612,7 +5616,7 @@ let _ = { let old = sp; sp = (sp).offset(-1); old };
 if (JS_IsException(*(sp).offset((((1 as i32)).wrapping_neg()) as isize))) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -5659,7 +5663,7 @@ let _ = { sp = (sp).offset(-(((2 as i32)) as isize)); sp };
 // C line 18448
 let _ = { let assigned = ret_val; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 18450
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -5687,7 +5691,7 @@ let _ = { sp = (sp).offset(-(((2 as i32)) as isize)); sp };
 // C line 18448
 let _ = { let assigned = ret_val; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 18450
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -5712,7 +5716,7 @@ let _ = { sp = (sp).offset(-(((2 as i32)) as isize)); sp };
 // C line 18448
 let _ = { let assigned = ret_val; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 18450
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -5766,7 +5770,7 @@ let _ = { sp = (sp).offset(-(((call_argc).wrapping_add((1 as i32))) as isize)); 
 // C line 18414
 let _ = { let assigned = ret_val; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 18416
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -5804,7 +5808,7 @@ let _ = { sp = (sp).offset(-(((call_argc).wrapping_add((1 as i32))) as isize)); 
 // C line 18414
 let _ = { let assigned = ret_val; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 18416
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -5839,7 +5843,7 @@ let _ = { sp = (sp).offset(-(((call_argc).wrapping_add((1 as i32))) as isize)); 
 // C line 18414
 let _ = { let assigned = ret_val; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 18416
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -5917,7 +5921,7 @@ let _ = JS_FreeValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize));
 // C line 18351
 let _ = { sp = (sp).offset(-(((2 as i32)) as isize)); sp };
 // C line 18352
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -5936,7 +5940,7 @@ let _ = JS_ThrowTypeError(ctx, c"invalid brand on object".as_ptr());
 // C line 18342
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -5973,7 +5977,7 @@ vm_block = 259; continue 'vm_dispatch;
 // C line 18332
 let _ = { let assigned = ret; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 18334
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -5990,7 +5994,7 @@ let _ = JS_ThrowTypeError(ctx, c"class constructors must be invoked with 'new'".
 vm_block = 259; continue 'vm_dispatch;
 }
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -6011,7 +6015,7 @@ let _ = { let assigned = JSValue { u: JSValueUnion { uint64: (((((1 as i32)) as 
 // C line 18310
 let _ = { let old = sp; sp = (sp).offset(1); old };
 // C line 18311
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -6022,7 +6026,7 @@ let _ = { let assigned = JSValue { u: JSValueUnion { uint64: (((((0 as i32)) as 
 // C line 18310
 let _ = { let old = sp; sp = (sp).offset(1); old };
 // C line 18311
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -6066,7 +6070,7 @@ let _ = { sp = (sp).offset(-(((3 as i32)) as isize)); sp };
 // C line 18289
 let _ = { let assigned = ret_val; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 18291
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -6086,7 +6090,7 @@ vm_block = 259; continue 'vm_dispatch;
 // C line 18272
 let _ = { let assigned = ret_val; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 18273
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -6127,7 +6131,7 @@ let _ = { sp = (sp).offset(-(((call_argc).wrapping_add((2 as i32))) as isize)); 
 // C line 18262
 let _ = { let assigned = ret_val; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 18264
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -6168,7 +6172,7 @@ let _ = { sp = (sp).offset(-(((call_argc).wrapping_add((2 as i32))) as isize)); 
 // C line 18243
 let _ = { let assigned = ret_val; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 18245
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -6208,7 +6212,7 @@ let _ = { sp = (sp).offset(-(((call_argc).wrapping_add((1 as i32))) as isize)); 
 // C line 18226
 let _ = { let assigned = ret_val; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 18228
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -6244,7 +6248,7 @@ let _ = { let assigned = js_closure(ctx, bfunc, var_refs, sf, (0 as i32)); *({ l
 if ((((!(((!((JS_IsException(*(sp).offset((((1 as i32)).wrapping_neg()) as isize))) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -6264,7 +6268,7 @@ let _ = { let assigned = tmp1; *(sp).offset((((2 as i32)).wrapping_neg()) as isi
 // C line 18187
 let _ = { let assigned = tmp2; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 18189
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 18174
@@ -6276,7 +6280,7 @@ let _ = { let assigned = *(sp).offset((((1 as i32)).wrapping_neg()) as isize); *
 // C line 18176
 let _ = { let assigned = tmp_7; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 18178
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 18164
@@ -6292,7 +6296,7 @@ let _ = { let assigned = *(sp).offset((((5 as i32)).wrapping_neg()) as isize); *
 // C line 18168
 let _ = { let assigned = tmp_6; *(sp).offset((((5 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 18170
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 18155
@@ -6306,7 +6310,7 @@ let _ = { let assigned = *(sp).offset((((4 as i32)).wrapping_neg()) as isize); *
 // C line 18158
 let _ = { let assigned = tmp_5; *(sp).offset((((4 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 18160
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 18146
@@ -6320,7 +6324,7 @@ let _ = { let assigned = *(sp).offset((((3 as i32)).wrapping_neg()) as isize); *
 // C line 18149
 let _ = { let assigned = tmp_4; *(sp).offset((((3 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 18151
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 18135
@@ -6338,7 +6342,7 @@ let _ = { let assigned = *(sp).offset((((1 as i32)).wrapping_neg()) as isize); *
 // C line 18140
 let _ = { let assigned = tmp_3; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 18142
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 18125
@@ -6354,7 +6358,7 @@ let _ = { let assigned = *(sp).offset((((1 as i32)).wrapping_neg()) as isize); *
 // C line 18129
 let _ = { let assigned = tmp_2; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 18131
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 18116
@@ -6368,7 +6372,7 @@ let _ = { let assigned = *(sp).offset((((1 as i32)).wrapping_neg()) as isize); *
 // C line 18119
 let _ = { let assigned = tmp_1; *(sp).offset((((1 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 18121
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 18108
@@ -6380,7 +6384,7 @@ let _ = { let assigned = *(sp).offset((((3 as i32)).wrapping_neg()) as isize); *
 // C line 18110
 let _ = { let assigned = tmp; *(sp).offset((((3 as i32)).wrapping_neg()) as isize) = assigned; assigned };
 // C line 18112
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 18098
@@ -6397,7 +6401,7 @@ let _ = { let assigned = JS_DupValue(ctx, *(sp).offset(((0 as i32)) as isize)); 
 // C line 18103
 let _ = { let old = sp; sp = (sp).offset(1); old };
 // C line 18104
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 18091
@@ -6412,7 +6416,7 @@ let _ = { let assigned = JS_DupValue(ctx, *(sp).offset(((0 as i32)) as isize)); 
 // C line 18095
 let _ = { let old = sp; sp = (sp).offset(1); old };
 // C line 18096
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 18085
@@ -6425,7 +6429,7 @@ let _ = { let assigned = JS_DupValue(ctx, *(sp).offset(((0 as i32)) as isize)); 
 // C line 18088
 let _ = { let old = sp; sp = (sp).offset(1); old };
 // C line 18089
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 18080
@@ -6436,7 +6440,7 @@ let _ = { let assigned = JS_DupValue(ctx, *(sp).offset((((2 as i32)).wrapping_ne
 // C line 18082
 let _ = { let old = sp; sp = (sp).offset(1); old };
 // C line 18083
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 18074
@@ -6449,7 +6453,7 @@ let _ = { let assigned = JS_DupValue(ctx, *(sp).offset((((1 as i32)).wrapping_ne
 // C line 18077
 let _ = { sp = (sp).offset((((3 as i32)) as isize)); sp };
 // C line 18078
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 18069
@@ -6460,7 +6464,7 @@ let _ = { let assigned = JS_DupValue(ctx, *(sp).offset((((1 as i32)).wrapping_ne
 // C line 18071
 let _ = { sp = (sp).offset((((2 as i32)) as isize)); sp };
 // C line 18072
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 18065
@@ -6469,7 +6473,7 @@ let _ = { let assigned = JS_DupValue(ctx, *(sp).offset((((1 as i32)).wrapping_ne
 // C line 18066
 let _ = { let old = sp; sp = (sp).offset(1); old };
 // C line 18067
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 18059
@@ -6482,7 +6486,7 @@ let _ = { let assigned = *(sp).offset((((1 as i32)).wrapping_neg()) as isize); *
 // C line 18062
 let _ = { let old = sp; sp = (sp).offset(-1); old };
 // C line 18063
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 18054
@@ -6493,7 +6497,7 @@ let _ = { let assigned = *(sp).offset((((1 as i32)).wrapping_neg()) as isize); *
 // C line 18056
 let _ = { let old = sp; sp = (sp).offset(-1); old };
 // C line 18057
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 18050
@@ -6502,7 +6506,7 @@ let _ = JS_FreeValue(ctx, *(sp).offset((((1 as i32)).wrapping_neg()) as isize));
 // C line 18051
 let _ = { let old = sp; sp = (sp).offset(-1); old };
 // C line 18052
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 18040
@@ -6519,14 +6523,14 @@ let _ = { let assigned = js_create_array(ctx, (argc).wrapping_sub(first), (argv)
 if ((((!(((!((JS_IsException(*(sp).offset((((1 as i32)).wrapping_neg()) as isize))) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
 // C line ?
 279 => {
 let _ = std::process::abort();
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 18029
@@ -6536,7 +6540,7 @@ let _ = { let assigned = js_import_meta(ctx); *({ let old = sp; sp = (sp).offset
 if ((((!(((!((JS_IsException(*(sp).offset((((1 as i32)).wrapping_neg()) as isize))) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -6547,7 +6551,7 @@ let _ = { let assigned = JS_NewObjectProto(ctx, JSValue { u: JSValueUnion { uint
 if ((((!(((!((JS_IsException(*(sp).offset((((1 as i32)).wrapping_neg()) as isize))) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -6559,11 +6563,11 @@ let _ = { let assigned = (((*(p)).u).func).home_object; p1 = assigned; assigned 
 if ((((!(((!(((!(!(p1).is_null()) as i32)) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 // C line 18018
 let _ = { let assigned = JSValue { u: JSValueUnion { uint64: (((((0 as i32)) as u32)) as u64) }, tag: (((JS_TAG_UNDEFINED as i32)) as i64) }; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 } else {
 // C line 18020
 let _ = { let assigned = JS_DupValue(ctx, JSValue { u: JSValueUnion { ptr: ((p1) as *mut c_void) }, tag: (((JS_TAG_OBJECT as i32)) as i64) }); *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -6571,14 +6575,14 @@ vm_block = 287; continue 'vm_dispatch;
 283 => {
 let _ = { let assigned = JS_DupValue(ctx, new_target); *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 18012
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 18008
 284 => {
 let _ = { let assigned = JS_DupValue(ctx, (*(sf)).cur_func); *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 18009
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 18002
@@ -6588,7 +6592,7 @@ let _ = { let assigned = js_build_mapped_arguments(ctx, argc, argv, sf, min_int(
 if ((((!(((!((JS_IsException(*(sp).offset((((1 as i32)).wrapping_neg()) as isize))) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -6599,7 +6603,7 @@ let _ = { let assigned = js_build_arguments(ctx, argc, argv); *({ let old = sp; 
 if ((((!(((!((JS_IsException(*(sp).offset((((1 as i32)).wrapping_neg()) as isize))) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -6618,7 +6622,7 @@ let _ = { let assigned = JS_NewObject(ctx); *({ let old = sp; sp = (sp).offset(1
 if ((((!(((!((JS_IsException(*(sp).offset((((1 as i32)).wrapping_neg()) as isize))) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -6626,14 +6630,14 @@ vm_block = 287; continue 'vm_dispatch;
 OP_push_true => {
 let _ = { let assigned = JSValue { u: JSValueUnion { uint64: (((((1 as i32)) as u32)) as u64) }, tag: (((JS_TAG_BOOL as i32)) as i64) }; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 17986
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 17982
 OP_push_false => {
 let _ = { let assigned = JSValue { u: JSValueUnion { uint64: (((((0 as i32)) as u32)) as u64) }, tag: (((JS_TAG_BOOL as i32)) as i64) }; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 17983
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 17963
@@ -6654,7 +6658,7 @@ let _ = { let assigned = JS_DupValue(ctx, this_obj); val = assigned; assigned };
 // C line 17978
 let _ = { let assigned = val; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 17980
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 } else {
@@ -6667,7 +6671,7 @@ let _ = { let assigned = JS_DupValue(ctx, (*(ctx)).global_obj); val = assigned; 
 // C line 17978
 let _ = { let assigned = val; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 17980
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 } else {
 // C line 17970
@@ -6681,7 +6685,7 @@ vm_block = 259; continue 'vm_dispatch;
 // C line 17978
 let _ = { let assigned = val; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 17980
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -6696,7 +6700,7 @@ let _ = { let assigned = JS_DupValue(ctx, this_obj); val = assigned; assigned };
 // C line 17978
 let _ = { let assigned = val; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 17980
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -6706,14 +6710,14 @@ vm_block = 287; continue 'vm_dispatch;
 OP_null => {
 let _ = { let assigned = JSValue { u: JSValueUnion { uint64: (((((0 as i32)) as u32)) as u64) }, tag: (((JS_TAG_NULL as i32)) as i64) }; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 17958
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 17954
 OP_undefined => {
 let _ = { let assigned = JSValue { u: JSValueUnion { uint64: (((((0 as i32)) as u32)) as u64) }, tag: (((JS_TAG_UNDEFINED as i32)) as i64) }; *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 17955
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 17950
@@ -6722,14 +6726,14 @@ let _ = { let assigned = JS_AtomToValue(ctx, crate::cutils_header::get_u32(pc));
 // C line 17951
 let _ = { pc = (pc).offset((((4 as i32)) as isize)); pc };
 // C line 17952
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 17946
 OP_push_empty_string => {
 let _ = { let assigned = JS_AtomToString(ctx, (((JS_ATOM_empty_string as i32)) as JSAtom)); *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 17947
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 17941
@@ -6739,7 +6743,7 @@ let _ = { let assigned = js_closure(ctx, JS_DupValue(ctx, *((*(b)).cpool).offset
 if ((((!(((!((JS_IsException(*(sp).offset((((1 as i32)).wrapping_neg()) as isize))) != 0) as i32)) != 0) as i32)) as i64)) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 
@@ -6747,7 +6751,7 @@ vm_block = 287; continue 'vm_dispatch;
 OP_push_const8 => {
 let _ = { let assigned = JS_DupValue(ctx, *((*(b)).cpool).offset((*({ let old = pc; pc = (pc).offset(1); old })) as isize)); *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 17939
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 17934
@@ -6756,7 +6760,7 @@ let _ = { let assigned = JS_NewInt32(ctx, get_i16(pc)); *({ let old = sp; sp = (
 // C line 17935
 let _ = { pc = (pc).offset((((2 as i32)) as isize)); pc };
 // C line 17936
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 17930
@@ -6765,14 +6769,14 @@ let _ = { let assigned = JS_NewInt32(ctx, get_i8(pc)); *({ let old = sp; sp = (s
 // C line 17931
 let _ = { pc = (pc).offset((((1 as i32)) as isize)); pc };
 // C line 17932
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 17927
 OP_push_7 | OP_push_6 | OP_push_5 | OP_push_4 | OP_push_3 | OP_push_2 | OP_push_1 | OP_push_0 | OP_push_minus1 => {
 let _ = { let assigned = JS_NewInt32(ctx, (opcode).wrapping_sub((OP_push_0 as i32))); *({ let old = sp; sp = (sp).offset(1); old }) = assigned; assigned };
 // C line 17928
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 17914
@@ -6781,7 +6785,7 @@ let _ = { let assigned = JS_DupValue(ctx, *((*(b)).cpool).offset((crate::cutils_
 // C line 17915
 let _ = { pc = (pc).offset((((4 as i32)) as isize)); pc };
 // C line 17916
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 17910
@@ -6790,7 +6794,7 @@ let _ = { let assigned = __JS_NewShortBigInt(ctx, ((((crate::cutils_header::get_
 // C line 17911
 let _ = { pc = (pc).offset((((4 as i32)) as isize)); pc };
 // C line 17912
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 17906
@@ -6799,7 +6803,7 @@ let _ = { let assigned = JS_NewInt32(ctx, ((crate::cutils_header::get_u32(pc)) a
 // C line 17907
 let _ = { pc = (pc).offset((((4 as i32)) as isize)); pc };
 // C line 17908
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 
 // C line 17882
@@ -6849,7 +6853,7 @@ let _ = { let assigned = (*(rt)).current_stack_frame; (*(sf)).prev_frame = assig
 let _ = { let assigned = sf; (*(rt)).current_stack_frame = assigned; assigned };
 // C line 17897
 let _ = { let assigned = (*(b)).realm; ctx = assigned; assigned };
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 }
 }
@@ -6973,7 +6977,7 @@ let _ = { let assigned = sf; (*(rt)).current_stack_frame = assigned; assigned };
 if ((*(s)).throw_flag) != 0 {
 vm_block = 259; continue 'vm_dispatch;
 } else {
-vm_block = 287; continue 'vm_dispatch;
+vm_block = ({ let assigned = ((*({ let old = pc; pc = (pc).offset(1); old })) as i32); opcode = assigned; assigned } as u16); continue 'vm_dispatch;
 }
 } else {
 {
@@ -7018,12 +7022,13 @@ vm_block = 289; continue 'vm_dispatch;
 }
 }
 
+// BREAK fetched OP_nop: CASE(OP_nop) is BREAK.
+OP_nop => { vm_block = 287; continue 'vm_dispatch; }
 0..=255 => {
 let _ = JS_ThrowInternalError(ctx, format_args!("invalid opcode: pc={} opcode=0x{:02x}", (((((pc).offset_from((*(b)).byte_code_buf) as i64)).wrapping_sub((((1 as i32)) as i64))) as i32), opcode));
 // C line 20542
 vm_block = 259; continue 'vm_dispatch;
 }
-
 _ => std::process::abort(),
 } }
 }
