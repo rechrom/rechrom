@@ -823,12 +823,22 @@ impl PageCompositionCommands<'_> {
             focus: Endpoint(&self.document, end),
         })
     }
-    pub(crate) fn CreateCompositionRange(&self) -> CompositionRangeRef {
-        let root = self
-            .selection
-            .Root()
-            .expect("composition has editable root");
-        let range = {
+    // input_method_controller.cc:896-904,1132-1136. Blink reuses a document
+    // Range but computes plain-text offsets against the current editable.
+    // Rebind our root when the next preedit starts in another control.
+    pub(crate) fn CompositionRangeForSelection(
+        &self,
+        existing: Option<CompositionRangeRef>,
+    ) -> Option<CompositionRangeRef> {
+        let root = self.selection.Root()?;
+        let range = if let Some(previous) =
+            existing.filter(|range| Rc::ptr_eq(&range.document, &self.document))
+        {
+            if previous.root == root {
+                return Some(previous);
+            }
+            previous.range.clone()
+        } else {
             let mut owner = self.document.borrow_mut();
             let document = owner.GetDocumentMut();
             let point = DOMBoundaryPoint {
@@ -837,12 +847,12 @@ impl PageCompositionCommands<'_> {
             };
             document.CreateRange(point, point).expect("document range")
         };
-        Rc::new(PageCompositionRange {
+        Some(Rc::new(PageCompositionRange {
             document: self.document.clone(),
             root,
             range,
             frame: self.selection.frame.clone(),
-        })
+        }))
     }
     pub(crate) fn IsTextTooLongAt(&self, range: &CompositionRangeRef) -> bool {
         // Source input_method_controller.cc:600-609. The element retains

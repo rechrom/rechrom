@@ -935,6 +935,17 @@ fn text_control_preedit_replaces_previous_range_and_preserves_source_selection()
                 .map(|exception| exception.message.as_str())
                 .unwrap_or("")
         );
+
+        // A second input reuses the frame's controller. Its preedit offsets
+        // must resolve inside this control's own inner editor.
+        let other = edit_id(&page, "hint");
+        edit_focus(&mut page, other);
+        send(&mut page, CompositionEventType::kUpdate, "nihao", Some((5, 5)));
+        assert_eq!(page.TextInputState().unwrap().composition, Some(0..5));
+        edit_insert(&mut page, "你好");
+        assert_eq!(edit_value(&page, other), "你好");
+        assert_eq!(page.TextInputState().unwrap().composition, None);
+        assert_eq!(edit_value(&page, id), "A你🙂好B");
     });
 }
 
