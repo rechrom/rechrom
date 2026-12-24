@@ -1276,6 +1276,35 @@ mod tests {
             .quad_list
             .iter()
             .any(|quad| { matches!(quad.material, QuadMaterial::CompositorRenderPass { .. }) }));
+
+        // A browser resize changes the root backdrop and clip while the
+        // renderer still supplies the previous Surface. Reuse its backing.
+        let child_pass = aggregate.Frame().RenderPasses()[0].RenderPassId();
+        viz.DidDraw(aggregate);
+        let placement = SurfacePlacement {
+            surface_id: surface,
+            destination: child_rect,
+        };
+        for width in [17, 25] {
+            let output = DeviceRect::FromXYWH(0, 0, width, 10);
+            let root = DisplayRootFrame {
+                background_color: color,
+                solid_color_quads: vec![DisplayRootSolidColorQuad {
+                    destination: DeviceRect::FromXYWH(0, 0, width, 2),
+                    color,
+                }],
+            };
+            let resized = viz
+                .AggregateWithDisplayRoot(output, &[placement], &root)
+                .unwrap();
+            let passes = resized.Frame().RenderPasses();
+            assert_eq!(passes[0].RenderPassId(), child_pass);
+            assert!(passes[0].DamageRect().IsEmpty());
+            assert!(!passes[0].has_damage_from_contributing_content);
+            assert_eq!(passes[1].DamageRect(), output);
+            assert_eq!(resized.OutputDamageRects(), &[output]);
+            viz.DidDraw(resized);
+        }
     }
 
     #[test]

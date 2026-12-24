@@ -549,9 +549,11 @@ impl SurfaceAggregator {
                 output.set_width(output.width().min(self.max_render_target_size_));
                 output.set_height(output.height().min(self.max_render_target_size_));
             }
-            let force_full = !damage_continuous
-                || (!frame.frame_drawn && RenderPassNeedsFullDamage(source, false))
-                || self.full_damage_.contains(&surface_id);
+            // FrameDamageType::kFull invalidates even a retained backing.
+            // surface_aggregator.cc:1694-1700.
+            let full_frame_damage = !damage_continuous || self.full_damage_.contains(&surface_id);
+            let force_full = full_frame_damage
+                || (!frame.frame_drawn && RenderPassNeedsFullDamage(source, false));
             let pass_damage = SetRenderPassDamageRect(
                 source,
                 source_damage.get(&source.id).copied().unwrap_or_default(),
@@ -570,7 +572,7 @@ impl SurfaceAggregator {
                 frame.frame.metadata.content_color_usage,
                 source.has_transparent_background,
                 source.cache_render_pass,
-                !frame.frame_drawn && source.has_damage_from_contributing_content,
+                full_frame_damage || (!frame.frame_drawn && source.has_damage_from_contributing_content),
                 source.generate_mipmap,
             );
             copy.is_from_surface_root_pass = index + 1 == frame.frame.render_pass_list.len();
@@ -1556,17 +1558,6 @@ impl SurfaceAggregator {
                 self.AddSurfaceDamageToDamageList(placement_damage, &mut prewalk);
             }
             prewalk.root_damage.Union(placement_damage);
-            for root in &roots {
-                let mut overlap = root.destination;
-                overlap.Intersect(placement_damage);
-                if overlap.IsEmpty() {
-                    continue;
-                }
-                if let Some(pass) = passes.iter_mut().find(|pass| pass.id == root.pass_id) {
-                    pass.damage_rect = pass.output_rect;
-                    pass.has_damage_from_contributing_content = true;
-                }
-            }
         }
 
         self.contained_surfaces_ = prewalk.contained_surfaces.clone();
@@ -1622,6 +1613,28 @@ impl SurfaceAggregator {
             background_color,
             solid_color_quads,
         );
+        // Damage from moving an embedding belongs to the embedding pass.
+        // Only roots that still draw directly to the output need to repaint
+        // underneath an old placement. MaterializeDisplayRoot already put
+        // this damage on the browser pass. Its retained child backings are
+        // in Surface coordinates, independent of the window's size.
+        // surface_aggregator.cc:322-349,1694-1700; direct_renderer.cc:876-897.
+        if !placement_damage.IsEmpty() {
+            for root in &roots {
+                if Some(root.pass_id) == self.display_root_pass_id_ {
+                    continue;
+                }
+                let mut overlap = root.destination;
+                overlap.Intersect(placement_damage);
+                if overlap.IsEmpty() {
+                    continue;
+                }
+                if let Some(pass) = passes.iter_mut().find(|pass| pass.id == root.pass_id) {
+                    pass.damage_rect = pass.output_rect;
+                    pass.has_damage_from_contributing_content = true;
+                }
+            }
+        }
         frame.render_pass_list = passes;
         frame.surface_damage_rect_list_ = prewalk.surface_damage_rects;
         Ok(VizOutput {

@@ -86,17 +86,9 @@ pub(super) fn PatchInheritedCustomProperties(
     old: &Rc<CustomProperties>,
     parent: &Rc<CustomProperties>,
     changed: &HashSet<std::string::String>,
-    local: &HashSet<std::string::String>,
 ) -> Rc<CustomProperties> {
-    let inherited_changes = changed
-        .iter()
-        .filter(|name| !local.contains(*name))
-        .collect::<Vec<_>>();
-    if inherited_changes.is_empty() {
-        return old.clone();
-    }
     let mut patched = old.as_ref().clone();
-    for name in inherited_changes {
+    for name in changed {
         match parent.values.get(name).cloned() {
             Some(value) => patched.SetData(name.clone(), value),
             None => patched.RemoveData(name),
@@ -499,9 +491,6 @@ impl DocumentStyleEngine {
                         } else if ensure_target.is_some() {
                             custom_pass_rejected_ensure += 1;
                             false
-                        } else if !self.property_registry.IsEmpty() {
-                            custom_pass_rejected_registry += 1;
-                            false
                         } else if inherited_custom_properties.is_none() {
                             custom_pass_rejected_parent += 1;
                             false
@@ -525,9 +514,10 @@ impl DocumentStyleEngine {
                     let pass_through_custom_properties = custom_pass_through_base
                         .then(|| {
                             let parent = inherited_custom_properties.as_ref()?;
-                            if old_computed_style
-                                .is_some_and(|style| !StyleHasVariableDependencies(style))
-                            {
+                            let variable_free = old_computed_style
+                                .is_some_and(|style| !StyleHasVariableDependencies(style));
+                            let has_registrations = !self.property_registry.IsEmpty();
+                            if variable_free && !has_registrations {
                                 custom_pass_variable_free += 1;
                                 return Some((parent.clone(), true));
                             }
@@ -539,6 +529,33 @@ impl DocumentStyleEngine {
                                 custom_pass_rejected_old_parent += 1;
                                 return None;
                             };
+                            let key = (old_parent.values.root_id(), parent.values.root_id());
+                            let changed = custom_property_change_cache
+                                .entry(key)
+                                .or_insert_with(|| {
+                                    Rc::new(ChangedCustomPropertyNames(old_parent, parent))
+                                })
+                                .clone();
+                            // Blink separates inherited and non-inherited variables
+                            // (computed_style.cc:465-474, element.cc:5511-5551).
+                            // Our map also holds @property initials and typed values.
+                            // Keep those local to the child when only unrelated,
+                            // unregistered names changed. A registered change still
+                            // needs the cascade, including explicit inherit.
+                            if has_registrations {
+                                if !old_parent.RegisteredValuesEquivalent(parent)
+                                    || changed.iter().any(|name| {
+                                        self.property_registry.Registration(name).is_some()
+                                    })
+                                {
+                                    custom_pass_rejected_registry += 1;
+                                    return None;
+                                }
+                                if variable_free && old.CacheEquivalent(old_parent) {
+                                    custom_pass_variable_free += 1;
+                                    return Some((parent.clone(), true));
+                                }
+                            }
                             let Some(dependencies) = self
                                 .matches
                                 .get(&index)
@@ -547,13 +564,6 @@ impl DocumentStyleEngine {
                                 custom_pass_rejected_dependencies += 1;
                                 return None;
                             };
-                            let key = (old_parent.values.root_id(), parent.values.root_id());
-                            let changed = custom_property_change_cache
-                                .entry(key)
-                                .or_insert_with(|| {
-                                    Rc::new(ChangedCustomPropertyNames(old_parent, parent))
-                                })
-                                .clone();
                             if changed
                                 .iter()
                                 .any(|name| dependencies.referenced.contains(name))
@@ -565,18 +575,26 @@ impl DocumentStyleEngine {
                             if old_computed_style.is_none() {
                                 custom_pass_suppressed += 1;
                             }
-                            let inherited_value_changed = changed
-                                .iter()
-                                .any(|name| !dependencies.local.contains(name));
-                            Some((
-                                PatchInheritedCustomProperties(
-                                    old,
-                                    parent,
-                                    &changed,
-                                    &dependencies.local,
-                                ),
-                                inherited_value_changed,
-                            ))
+                            // Only local declarations can mask a change at this
+                            // point. Propagate that exact set down the recalc walk
+                            // instead of scanning the entire variable trie again
+                            // for every patched child. Share the parent's root
+                            // where possible (style_variables.h:178-216).
+                            let inherited = if changed.is_disjoint(&dependencies.local) {
+                                if old.CacheEquivalent(old_parent) {
+                                    return Some((parent.clone(), true));
+                                }
+                                changed
+                            } else {
+                                Rc::new(changed.difference(&dependencies.local).cloned().collect())
+                            };
+                            if inherited.is_empty() {
+                                return Some((old.clone(), false));
+                            }
+                            let next = PatchInheritedCustomProperties(old, parent, &inherited);
+                            let key = (old.values.root_id(), next.values.root_id());
+                            custom_property_change_cache.entry(key).or_insert(inherited);
+                            Some((next, true))
                         })
                         .flatten();
                     let pass_through_custom = pass_through_custom_properties.is_some();
