@@ -13,7 +13,7 @@ default = []
 allocation_diagnostics = ["browser_tracing/allocation_diagnostics"]
 # ChromeOS uses Rust's Linux target and Chromium's distinct editing behavior.
 chromeos = ["platform_desktop/chromeos"]
-webgl_vertical_slice = ["browser_shell/webgl_vertical_slice"]
+webgl_vertical_slice = ["browser_app/webgl_vertical_slice"]
 
 [dev-dependencies]
 image_resource = { path = "../../crates/base/image_resource" }
@@ -26,7 +26,7 @@ image_decoders = { path = "../../crates/loader/image_decoders" }
 png = "0.18"
 
 [dependencies]
-browser_shell = { path = "../../crates/browser/browser_shell" }
+browser_app = { path = "../../crates/browser/browser_app" }
 platform_desktop = { path = "../../crates/platform/platform_desktop" }
 platform = { path = "../../crates/platform/platform" }
 platform_system = { path = "../../crates/platform/platform_system" }

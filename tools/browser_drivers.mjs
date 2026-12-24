@@ -96,7 +96,7 @@ export async function evaluateRetry(driver, expression, tries = 3) {
 
 // Input.dispatchWheel takes window CSS coordinates (toolbar included, see
 // crates/browser/devtools WheelInjection) while mouse input takes page
-// coordinates; browser_shell::layout::BrowserLayout::DESKTOP.top_height() is the toolbar height.
+// coordinates; browser_app::layout::BrowserLayout::DESKTOP.top_height() is the toolbar height.
 const RECHROM_WHEEL_Y_OFFSET = Number(process.env.IC_RECHROM_WHEEL_Y_OFFSET ?? 86);
 
 export class RechromDriver {

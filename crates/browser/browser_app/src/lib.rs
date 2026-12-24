@@ -1,5 +1,8 @@
-//! Shared browser application. Supply an event loop or feed one event at
-//! a time from the UI sequence of an existing native application.
+//! Shared browser application for a single window.
+//!
+//! Concrete apps select a layout and inject platform services. Use [`run`]
+//! with a blocking window loop or own an [`Application`] and deliver events
+//! from the native UI sequence. Standalone pages can use `browser` directly.
 #![allow(non_snake_case)]
 
 mod app;

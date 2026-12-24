@@ -1,7 +1,7 @@
 //! Exercise the public application entry from an externally owned event loop.
 //! The test uses memory buffers and headless services. No native window,
 //! DevTools server or platform event loop is needed.
-use browser_shell::{layout::BrowserLayout, Application, Options, UserEvent};
+use browser_app::{layout::BrowserLayout, Application, Options, UserEvent};
 use platform::{
     display::{DisplayProvider, ScreenInfo, ScreenRect},
     host::{drag, output::*, window::*},

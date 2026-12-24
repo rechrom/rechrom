@@ -1,4 +1,4 @@
-use browser_shell::{layout::BrowserLayout, normalize_address, Options};
+use browser_app::{layout::BrowserLayout, normalize_address, Options};
 use std::io;
 
 pub fn parse() -> io::Result<Option<(Options, bool)>> {

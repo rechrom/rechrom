@@ -150,15 +150,18 @@ outside the Page core files (lifecycle, construction, frame API,
 ChromeClientImpl), requires a Blink citation for each main-frame
 branch, keeps loader, script and frame-client owners off the Page and
 keeps one `loader::LocalFrameClient` implementation.
-`crates/browser/browser_shell` assembles WebContents, Page runtimes, input
-and presentation. Its BrowserView owns the shared Rust components, control
-updates, menu models and frame layout. Keep the controls Page adapter inside
-the shell. The shared `BrowserLayout::DESKTOP` and `BrowserLayout::MOBILE`
-presets live in `browser_shell::layout`. Application entries such as
-`apps/rechrom_desktop` (package `rechrom_app`) and `apps/rechrom_ios` select
-a layout and assemble the shell. The native host supplies platform services,
-its event pump, BeginFrame clocks and render targets.
-Keep standalone Page construction independent of the shell.
+`crates/browser/browser_app` is the shared application library.
+`browser_app::Application` manages one browser window on the UI sequence.
+It assembles WebContents, Page runtimes, input and presentation. BrowserView
+owns the shared Rust components, control updates, menus and frame layout.
+Keep the controls Page adapter and the `BrowserLayout::DESKTOP` and
+`BrowserLayout::MOBILE` presets in this library.
+Concrete applications under `apps/` select a layout and inject platform
+services. `apps/rechrom_desktop` (package `rechrom_app`) supplies an event
+loop to `browser_app::run`. `apps/rechrom_ios` creates an `Application` for
+a native host with its own event loop. The host supplies BeginFrame clocks
+and render targets. Keep standalone Page construction independent of
+`browser_app`.
 
 ### 1.2 Boundary interfaces
 
@@ -576,7 +579,7 @@ including `NotifyReadyToCommit` and `BeginMainFrameAborted`);
 for every other outside input (`Input`, `DidReceiveCompositorFrameAck`,
 `DidPresentCompositorFrame`, `ReclaimResources`, `SetNeedsRedraw`); and
 `Poll()` (one owner turn of the work cc posted to its task runner). Outside
-`crates/compositor` only `browser` and `browser_shell` depend on the facade,
+`crates/compositor` only `browser` and `browser_app` depend on the facade,
 and they name only the engine and its construction values
 (`CompositorEngine`, `CompositorConfig`, `CompositorServices`,
 `CompositorExecutor`, `CompositorRasterProvider`,
@@ -989,7 +992,7 @@ swap/present are host responsibilities.
   Pages.
 - `crates/platform/platform` defines the window, input, output and VSync
   contracts. Keep native provider selection at the embedding entry point.
-  The normal dependency graphs of `browser` and `browser_shell` stay independent of
+  The normal dependency graphs of `browser` and `browser_app` stay independent of
   `platform_system`, `platform_desktop` and target crates. Standalone
   constructors use portable defaults. `platform_system` supplies font,
   input, color, video frame, priority and clock providers for the target.
@@ -998,9 +1001,10 @@ swap/present are host responsibilities.
   `softbuffer` and raw window handles inside this backend.
 - `platform_linux`, `platform_macos` and `platform_windows` own native
   providers. Select these crates with target-specific Cargo dependencies.
-  Keep platform packages independent of `browser`, `browser_shell` and both apps.
-  The application assembles the host, installs media services and owns
-  common chrome, accelerators, navigation, input routing and hit testing.
+  Keep platform packages independent of `browser`, `browser_app` and both apps.
+  Concrete apps select native providers and install media services.
+  `browser_app` owns shared chrome, accelerators, navigation, input routing
+  and hit testing.
 - The UI sequence consumes ordered `WindowEvent` values and issues commands
   through a borrowed `PlatformWindow`. A host with its own event pump uses
   `Application::handle_event` directly. Attach the surface once. Suspension

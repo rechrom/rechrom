@@ -310,7 +310,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "browser_shell"
+name = "browser_app"
 version = "0.0.1"
 dependencies = [
  "browser",
@@ -4563,7 +4563,7 @@ name = "rechrom_app"
 version = "0.0.1"
 dependencies = [
  "browser",
- "browser_shell",
+ "browser_app",
  "browser_tracing",
  "devtools",
  "foundation",
@@ -4582,7 +4582,7 @@ dependencies = [
 name = "rechrom_ios"
 version = "0.0.1"
 dependencies = [
- "browser_shell",
+ "browser_app",
  "platform",
 ]
 

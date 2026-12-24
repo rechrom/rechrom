@@ -50,7 +50,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     platform.user_agent = platform_desktop::system_info::user_agent_platform();
     let create_timer = platform.create_timer.clone();
     if headless {
-        return browser_shell::run_headless(
+        return browser_app::run_headless(
             options,
             platform,
             platform_desktop::headless_services(),
@@ -64,5 +64,5 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     let events = platform_desktop::window::WindowLoop::new(create_timer)?;
-    browser_shell::run(options, platform, events)
+    browser_app::run(options, platform, events)
 }

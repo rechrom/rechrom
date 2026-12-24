@@ -476,7 +476,7 @@ const ASSEMBLY: &[&str] = &[
     "browser",
     "url_formatter",
     "rechrom_app",
-    "browser_shell",
+    "browser_app",
     "rechrom_ios",
     "devtools",
     // Shared host contracts, provider selection and native implementations.
@@ -734,7 +734,7 @@ fn runtime_consumers_use_injected_platform_services() {
     // several differently configured Pages run in one process.
     let mut consumers = Vec::new();
     for dir in [
-        "crates/interaction", "crates/browser/browser/src", "crates/browser/browser_shell/src",
+        "crates/interaction", "crates/browser/browser/src", "crates/browser/browser_app/src",
         "crates/style", "crates/layout", "crates/paint", "crates/layerize",
         "crates/compositor", "crates/viz", "crates/text/font_engine", "crates/base/executor",
         "crates/script/webapi/webapi_fetch", "crates/script/webapi/webapi_webgpu",
@@ -763,17 +763,17 @@ fn runtime_consumers_use_injected_platform_services() {
     }
 
     for path in [
-        "crates/browser/browser_shell/src/app.rs",
-        "crates/browser/browser_shell/src/headless.rs",
-        "crates/browser/browser_shell/src/profile.rs",
-        "crates/browser/browser_shell/src/user_agent_metadata.rs",
-        "crates/browser/browser_shell/src/browser_context.rs",
-        "crates/browser/browser_shell/src/browser_host.rs",
-        "crates/browser/browser_shell/src/display.rs",
-        "crates/browser/browser_shell/src/engine.rs",
-        "crates/browser/browser_shell/src/page_runtime.rs",
-        "crates/browser/browser_shell/src/window_runtime.rs",
-        "crates/browser/browser_shell/src/worker_threads.rs",
+        "crates/browser/browser_app/src/app.rs",
+        "crates/browser/browser_app/src/headless.rs",
+        "crates/browser/browser_app/src/profile.rs",
+        "crates/browser/browser_app/src/user_agent_metadata.rs",
+        "crates/browser/browser_app/src/browser_context.rs",
+        "crates/browser/browser_app/src/browser_host.rs",
+        "crates/browser/browser_app/src/display.rs",
+        "crates/browser/browser_app/src/engine.rs",
+        "crates/browser/browser_app/src/page_runtime.rs",
+        "crates/browser/browser_app/src/window_runtime.rs",
+        "crates/browser/browser_app/src/worker_threads.rs",
         "crates/browser/browser/src/lib.rs",
         "crates/browser/browser/src/browser_context.rs",
         "crates/browser/browser/src/page/canvas_2d.rs",
@@ -798,14 +798,14 @@ fn desktop_window_dependencies_stay_at_the_platform_boundary() {
     let graph = graph();
     let providers = ["platform_linux", "platform_macos", "platform_windows"];
     let mut shared = vec![
-        "crates/browser/browser_shell".to_owned(),
+        "crates/browser/browser_app".to_owned(),
         "apps/rechrom_ios".to_owned(),
         "apps/rechrom_desktop".to_owned(),
         "crates/browser/browser".to_owned(),
     ];
     for library in ["platform", "platform_system", "platform_desktop"].into_iter().chain(providers) {
         let deps = &graph[library];
-        assert!(!deps.contains("browser") && !deps.contains("rechrom_app") && !deps.contains("browser_shell") && !deps.contains("rechrom_ios"),
+        assert!(!deps.contains("browser") && !deps.contains("rechrom_app") && !deps.contains("browser_app") && !deps.contains("rechrom_ios"),
             "{library} calls back into the browser or application");
         if library != "platform_desktop" {
             assert!(!deps.contains("platform_desktop"), "{library} owns a desktop backend");
@@ -819,12 +819,12 @@ fn desktop_window_dependencies_stay_at_the_platform_boundary() {
     // Normal and build dependencies, including target-specific sections.
     // Both a standalone Page and the reusable application must be portable.
     for entry in ["rechrom_app", "rechrom_ios"] {
-        assert!(graph[entry].contains("browser_shell"));
+        assert!(graph[entry].contains("browser_app"));
     }
     assert!(!graph["rechrom_ios"].contains("platform_desktop"));
     assert!(!graph["rechrom_app"].contains("rechrom_ios"));
     assert!(!graph["rechrom_ios"].contains("rechrom_app"));
-    let mut pending = vec!["browser", "browser_shell"];
+    let mut pending = vec!["browser", "browser_app"];
     let mut seen = BTreeSet::new();
     while let Some(name) = pending.pop() {
         if seen.insert(name) {
@@ -2056,7 +2056,7 @@ const COMPOSITOR_TOPICS: &[&str] = &["mutation", "input", "output", "frame", "re
 /// The only crates outside `crates/compositor` that depend on the facade:
 /// the Page assembly (its synchronous presenter and compositor input owner)
 /// and the embedding that owns the impl runner (AGENTS.md 1.5).
-const COMPOSITOR_FACADE_USERS: &[&str] = &["browser", "browser_shell"];
+const COMPOSITOR_FACADE_USERS: &[&str] = &["browser", "browser_app"];
 
 /// The cc shared roots under `crates/compositor`
 /// (crates/compositor/README.md): any crate may name them; they name no

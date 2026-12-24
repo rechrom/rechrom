@@ -26,7 +26,7 @@ Viz
 Renderer / Display
 ```
 
-The repository is organized around importable engine crates. [`crates/browser`](crates/browser) is the main integration library. [`crates/browser/browser_shell`](crates/browser/browser_shell) owns the shared Rust browser views, desktop and mobile layouts, and window assembly. [`apps/rechrom_desktop`](apps/rechrom_desktop) supplies the desktop executable and native services. [`apps/rechrom_ios`](apps/rechrom_ios) provides a Rust entry point for an iOS host that supplies the native window and event loop. See [embedding a window or Page](crates/platform/README.md).
+The repository is organized around importable engine crates. [`crates/browser`](crates/browser) is the main integration library. [`crates/browser/browser_app`](crates/browser/browser_app) owns the shared Rust browser views, desktop and mobile layouts, and window assembly. [`apps/rechrom_desktop`](apps/rechrom_desktop) supplies the desktop executable and native services. [`apps/rechrom_ios`](apps/rechrom_ios) provides a Rust entry point for an iOS host that supplies the native window and event loop. See [embedding a window or Page](crates/platform/README.md).
 
 The current implementation includes:
 
@@ -136,7 +136,7 @@ cargo build -p browser
 apps/rechrom_desktop/  desktop executable (rechrom_app)
 apps/rechrom_ios/      Rust application entry for an iOS host
 crates/browser/browser/         public engine integration crate
-crates/browser/browser_shell/   shared layouts, views, window and tab assembly
+crates/browser/browser_app/     shared application, layouts, windows and tabs
 crates/browser/document/    document ownership, HTML parsing, and navigation history
 crates/dom/         DOM ownership and mutation routing
 crates/script/webapi/      script-facing APIs, observers, and File API
@@ -156,4 +156,4 @@ vendor/             patched and pinned third-party dependencies
 
 ## Status
 
-Rechrom `0.0.1` is an early development release. It is suitable for engine work, architecture experiments, and running the included desktop shell. It is not yet a general-purpose replacement for Chromium.
+Rechrom `0.0.1` is an early development release. It is suitable for engine work, architecture experiments, and running the desktop application. It is not yet a general-purpose replacement for Chromium.
