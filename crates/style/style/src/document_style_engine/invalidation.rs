@@ -113,8 +113,10 @@ impl RetainedRuleSignature {
 
 #[derive(Clone, Default)]
 pub(super) struct RetainedVariableDependencies {
-    pub(super) referenced: HashSet<std::string::String>,
-    pub(super) local: HashSet<std::string::String>,
+    // Shared with the resolver output and its MatchedPropertiesCache entry;
+    // copied only when a later pass adds a name (Rc::make_mut).
+    pub(super) referenced: Rc<HashSet<std::string::String>>,
+    pub(super) local: Rc<HashSet<std::string::String>>,
 }
 
 pub(super) struct RuleCandidateIndex {
@@ -651,7 +653,9 @@ pub(super) fn MergePseudoVariableDependencies(
         return;
     }
     if let Some(retained) = retained {
-        retained.referenced.extend(referenced.iter().cloned());
+        if referenced.iter().any(|name| !retained.referenced.contains(name)) {
+            Rc::make_mut(&mut retained.referenced).extend(referenced.iter().cloned());
+        }
     }
 }
 

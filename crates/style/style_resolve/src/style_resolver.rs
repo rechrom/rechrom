@@ -150,13 +150,31 @@ fn InitialStyleSingletonHandle() -> Persistent<ComputedStyle> {
 
 // Unions a cascade pass's custom-property name set into the resolver's,
 // moving the set when the resolver has none yet (the common single pass).
-fn MergeNameSet(into: &mut HashSet<std::string::String>, from: HashSet<std::string::String>) {
+fn MergeNameSet(into: &mut CustomPropertyNameSet, from: HashSet<std::string::String>) {
     if into.is_empty() {
-        *into = from;
-    } else {
-        into.extend(from);
+        *into = Rc::new(from);
+    } else if !from.is_empty() {
+        Rc::make_mut(into).extend(from);
     }
 }
+
+// Unions a shared name set into the resolver's, sharing the `Rc` when the
+// resolver has none yet.
+fn MergeSharedNameSet(into: &mut CustomPropertyNameSet, from: &CustomPropertyNameSet) {
+    if into.is_empty() {
+        *into = from.clone();
+    } else if !from.is_empty() && !Rc::ptr_eq(into, from) {
+        Rc::make_mut(into).extend(from.iter().cloned());
+    }
+}
+
+/// A custom-property name set the resolver publishes (referenced or locally
+/// declared names). Shared by `Rc` between the MatchedPropertiesCache entry,
+/// the resolver and the element's retained dependencies: Blink keeps these
+/// facts in the shared ComputedStyle / CSSVariableData a cache hit hands out
+/// by reference (matched_properties_cache.cc:98-234) and never copies a string
+/// set per element.
+pub type CustomPropertyNameSet = Rc<HashSet<std::string::String>>;
 
 fn TakeBuilderStyle(mut builder: ComputedStyleBuilder) -> Persistent<ComputedStyle> {
     Persistent::from_ptr(builder.TakeStyle() as *mut ComputedStyle)
@@ -170,8 +188,8 @@ fn TakeBuilderStyle(mut builder: ComputedStyleBuilder) -> Persistent<ComputedSty
 pub struct CachedCustomProperties {
     parent: CustomProperties,
     output: Rc<CustomProperties>,
-    referenced: HashSet<std::string::String>,
-    local: HashSet<std::string::String>,
+    referenced: CustomPropertyNameSet,
+    local: CustomPropertyNameSet,
 }
 
 /// cpp: style_resolver.h:415 matched_properties_cache_. StyleEngine retains
@@ -258,8 +276,8 @@ pub enum StyleResolutionFailure {
 pub struct IncrementalStyle<'a> {
     pub custom_properties: Rc<CustomProperties>,
     pub matched_signatures: &'a [(MatchedRuleIdentity, u32, u32)],
-    pub referenced_custom_properties: Option<&'a HashSet<std::string::String>>,
-    pub local_custom_properties: Option<&'a HashSet<std::string::String>>,
+    pub referenced_custom_properties: Option<&'a CustomPropertyNameSet>,
+    pub local_custom_properties: Option<&'a CustomPropertyNameSet>,
 }
 
 /// The document- and update-owned objects one element's resolution reads:
@@ -420,8 +438,8 @@ pub struct BaseStyleOutput<S = Rc<Persistent<ComputedStyle>>> {
     pub style: S,
     pub custom_properties: Rc<CustomProperties>,
     pub matched_signatures: Vec<(MatchedRuleIdentity, u32, u32)>,
-    pub referenced_custom_properties: HashSet<std::string::String>,
-    pub local_custom_properties: HashSet<std::string::String>,
+    pub referenced_custom_properties: CustomPropertyNameSet,
+    pub local_custom_properties: CustomPropertyNameSet,
     pub variable_dependencies_complete: bool,
     pub metrics: BaseStyleMetrics,
 }
@@ -957,8 +975,8 @@ pub struct StyleResolver<'d> {
     collaborators: StyleResolverInputs<'d>,
     // The facts this resolution publishes to StyleEngine.
     cascade_custom_output: RefCell<Option<Rc<CustomProperties>>>,
-    referenced_custom_properties: RefCell<HashSet<std::string::String>>,
-    local_custom_properties: RefCell<HashSet<std::string::String>>,
+    referenced_custom_properties: RefCell<CustomPropertyNameSet>,
+    local_custom_properties: RefCell<CustomPropertyNameSet>,
     variable_dependencies_complete: Cell<bool>,
     base_style_metrics: RefCell<BaseStyleMetrics>,
     matched_signatures: RefCell<Vec<(MatchedRuleIdentity, u32, u32)>>,
@@ -1018,8 +1036,8 @@ impl<'d> StyleResolver<'d> {
             vtt_style_sheets,
             collaborators,
             cascade_custom_output: RefCell::new(None),
-            referenced_custom_properties: RefCell::new(HashSet::new()),
-            local_custom_properties: RefCell::new(HashSet::new()),
+            referenced_custom_properties: RefCell::new(CustomPropertyNameSet::default()),
+            local_custom_properties: RefCell::new(CustomPropertyNameSet::default()),
             variable_dependencies_complete: Cell::new(false),
             base_style_metrics: RefCell::new(BaseStyleMetrics::default()),
             matched_signatures: RefCell::new(Vec::new()),
@@ -1478,12 +1496,11 @@ impl<'d> StyleResolver<'d> {
                     if let (Some(referenced), Some(local)) =
                         (old.referenced_custom_properties, old.local_custom_properties)
                     {
-                        self.referenced_custom_properties
-                            .borrow_mut()
-                            .extend(referenced.iter().cloned());
-                        self.local_custom_properties
-                            .borrow_mut()
-                            .extend(local.iter().cloned());
+                        MergeSharedNameSet(
+                            &mut self.referenced_custom_properties.borrow_mut(),
+                            referenced,
+                        );
+                        MergeSharedNameSet(&mut self.local_custom_properties.borrow_mut(), local);
                         self.variable_dependencies_complete.set(true);
                     }
                     self.base_style_metrics

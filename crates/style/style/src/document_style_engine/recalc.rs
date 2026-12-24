@@ -969,7 +969,10 @@ impl DocumentStyleEngine {
                                 inputs.iter().copied(),
                                 |name| {
                                     if let Some(dependencies) = &mut variable_dependencies {
-                                        dependencies.referenced.insert(name);
+                                        if !dependencies.referenced.contains(&name) {
+                                            Rc::make_mut(&mut dependencies.referenced)
+                                                .insert(name);
+                                        }
                                     }
                                 },
                                 |name| {
