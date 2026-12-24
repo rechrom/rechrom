@@ -10,6 +10,12 @@
 @implementation RCToken
 @end
 
+RCTextInput *rc_text_client(const void *handle) {
+    RCToken *token = (__bridge RCToken *)handle;
+    RCSurface *surface = token.surface;
+    return surface.scene ? surface : nil;
+}
+
 const void *rc_handle_create(void *view) {
     RCToken *token = [RCToken new];
     token.surface = (__bridge RCSurface *)view;
@@ -129,15 +135,20 @@ bool rc_present(void *view, void *owner, const uint32_t *pixels, uint32_t width,
         rc_touch(self.scene, &sample);
     }
 }
-- (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event { [self contacts:touches phase:0]; }
+- (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event {
+    // RenderWidgetUIView::touchesBegan also restores a displaced responder
+    // when tapping an already-focused field produces no new text state.
+    if (self.scene && self.active && !self.isFirstResponder) [self becomeFirstResponder];
+    [self contacts:touches phase:0];
+}
 - (void)touchesMoved:(NSSet *)touches withEvent:(UIEvent *)event { [self contacts:touches phase:1]; }
 - (void)touchesEnded:(NSSet *)touches withEvent:(UIEvent *)event { [self contacts:touches phase:2]; }
 - (void)touchesCancelled:(NSSet *)touches withEvent:(UIEvent *)event {
     if (self.scene) rc_cancel_touches(self.scene);
 }
 - (void)editMenu:(UILongPressGestureRecognizer *)recognizer {
-    if (recognizer.state == UIGestureRecognizerStateBegan && self.editor.isFirstResponder) {
-        [self.editor showMenuAt:[recognizer locationInView:self.editor]];
+    if (recognizer.state == UIGestureRecognizerStateBegan) {
+        [self showMenuAt:[recognizer locationInView:self]];
     }
 }
 @end
@@ -162,7 +173,7 @@ bool rc_present(void *view, void *owner, const uint32_t *pixels, uint32_t width,
 - (void)loadView {
     self.view = [UIView new];
     self.view.backgroundColor = UIColor.systemBackgroundColor;
-    _surface = [RCSurface new];
+    _surface = [[RCSurface alloc] initWithFrame:CGRectZero];
     _surface.content = [[UIAccessibilityElement alloc] initWithAccessibilityContainer:_surface];
     _surface.content.accessibilityIdentifier = @"Rechrom.Surface";
     _surface.content.accessibilityLabel = @"Rechrom";
@@ -173,9 +184,7 @@ bool rc_present(void *view, void *owner, const uint32_t *pixels, uint32_t width,
     _surface.clipsToBounds = YES;
     _surface.multipleTouchEnabled = YES;
     _surface.translatesAutoresizingMaskIntoConstraints = NO;
-    _surface.editor = [[RCTextInput alloc] initWithFrame:CGRectMake(0, 0, 1, 1) textContainer:nil];
-    [_surface addSubview:_surface.editor];
-    _surface.accessibilityElements = @[_surface.content, _surface.editor];
+    _surface.accessibilityElements = @[_surface.content];
     UILongPressGestureRecognizer *menu = [[UILongPressGestureRecognizer alloc]
         initWithTarget:_surface action:@selector(editMenu:)];
     menu.cancelsTouchesInView = NO;
@@ -217,14 +226,13 @@ bool rc_present(void *view, void *owner, const uint32_t *pixels, uint32_t width,
             .tablet = self.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPad, .geometry = g,
         };
         _surface.scene = _factory((__bridge void *)_surface, &config);
-        _surface.editor.scene = _surface.scene;
         if (!_surface.scene) {
             [self disconnect];
             NSLog(@"Rechrom failed to attach the iOS window");
             return;
         }
         if (!_surface.active) rc_suspend(_surface.scene);
-        else if (!_surface.editor.isFirstResponder) [_surface becomeFirstResponder];
+        else [_surface becomeFirstResponder];
         if (_pendingURL) [self openURL:_pendingURL];
         return;
     }
@@ -243,11 +251,12 @@ bool rc_present(void *view, void *owner, const uint32_t *pixels, uint32_t width,
     if (active) {
         [self.view layoutIfNeeded];
         [self updateGeometry:YES];
-        if (!_surface.editor.isFirstResponder) [_surface becomeFirstResponder];
+        if (_surface.scene && !_surface.isFirstResponder) [_surface becomeFirstResponder];
         if (_surface.scene) rc_focus(_surface.scene, true);
         _surface.link.paused = !_surface.requested;
     } else {
         _surface.link.paused = YES;
+        [_surface resignFirstResponder];
         if (_surface.scene) {
             rc_focus(_surface.scene, false);
             rc_suspend(_surface.scene);
@@ -265,7 +274,7 @@ bool rc_present(void *view, void *owner, const uint32_t *pixels, uint32_t width,
     _surface.link = nil;
     RCScene *scene = _surface.scene;
     _surface.scene = NULL;
-    _surface.editor.scene = NULL;
+    [_surface resignFirstResponder];
     if (scene) rc_disconnect(scene);
 }
 - (void)dealloc { [self disconnect]; }

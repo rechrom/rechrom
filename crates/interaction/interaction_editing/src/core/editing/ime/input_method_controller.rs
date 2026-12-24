@@ -365,6 +365,7 @@ impl<'scope> InputMethodController<'scope> {
             .composition_range
             .borrow()
             .as_ref()
+            .filter(|range| range.RootEditableNodeId() == Some(root))
             .and_then(|range| range.PlainTextRange());
         let Some(range) = range else {
             return false;
@@ -508,9 +509,11 @@ impl<'scope> InputMethodController<'scope> {
         if !ending.anchor_is_text {
             return;
         }
-        self.has_composition.set(true);
         let existing = self.composition_range.borrow().clone();
-        let range = existing.unwrap_or_else(|| self.commands.CreateCompositionRange());
+        let Some(range) = self.commands.CompositionRangeForSelection(existing) else {
+            return;
+        };
+        self.has_composition.set(true);
         range.SetStart(&ending.most_forward_anchor);
         range.SetEnd(&ending.focus);
         *self.composition_range.borrow_mut() = Some(range.clone());
@@ -524,6 +527,9 @@ impl<'scope> InputMethodController<'scope> {
         if !self.HasComposition() {
             return;
         }
+        // The editable range backs TextInputInfo regardless of how the
+        // platform styles its preedit (input_method_controller.cc:1130-1192).
+        self.commands.SetCompositionRange(&range);
         if spans.is_empty() {
             self.commands.AddDefaultCompositionMarker(&range);
             return;

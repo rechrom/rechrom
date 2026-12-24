@@ -6,6 +6,7 @@ pub mod display;
 pub mod font;
 pub mod host;
 pub mod pointer_device;
+pub mod text_input;
 pub mod vsync;
 
 pub use interaction::embedder::{

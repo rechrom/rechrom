@@ -34,7 +34,7 @@ typedef struct {
 typedef struct {
     JavaVM *vm;
     jobject view;
-    jmethodID wake, request, deadline, finish, title, caret, editable, read, write;
+    jmethodID wake, request, deadline, finish, title, caret, cancel_composition, editable, read, write;
 } Host;
 
 extern Scene *rc_android_create(Host *, const Configuration *);
@@ -50,7 +50,7 @@ extern void rc_android_deadline(Scene *);
 extern void rc_android_tick(Scene *, uint64_t, uint64_t);
 extern void rc_android_touch(Scene *, int32_t, size_t, int32_t, uint64_t, const Sample *, size_t);
 extern void rc_android_key(Scene *, const uint16_t *, size_t, uint8_t, int32_t, bool, bool);
-extern void rc_android_text(Scene *, uint8_t, const uint16_t *, size_t, size_t, size_t);
+extern void rc_android_text(Scene *, uint8_t, uint64_t, const uint16_t *, size_t, size_t, size_t);
 extern void rc_android_paste_data(void *, bool, const uint16_t *, size_t);
 
 void rc_error(const char *message) {
@@ -124,7 +124,8 @@ static Host *retain_view(JNIEnv *env, jobject view) {
     METHOD(finish, "closeWindow", "()V");
     METHOD(title, "windowTitle", "(Ljava/lang/String;)V");
     METHOD(caret, "caret", "(DDDD)V");
-    METHOD(editable, "editable", "(Ljava/lang/String;IIII)V");
+    METHOD(cancel_composition, "cancelComposition", "()V");
+    METHOD(editable, "editable", "(JLjava/lang/String;IIII)V");
     METHOD(read, "readClipboard", "()[Ljava/lang/String;");
     METHOD(write, "writeClipboard", "(Ljava/lang/String;Ljava/lang/String;)Z");
 #undef METHOD
@@ -141,6 +142,7 @@ static void notify(Host *host, jmethodID method) {
 }
 void rc_wake(Host *host) { notify(host, host->wake); }
 void rc_request_vsync(Host *host) { notify(host, host->request); }
+void rc_cancel_composition(Host *host) { notify(host, host->cancel_composition); }
 void rc_finish(Host *host) { notify(host, host->finish); }
 void rc_deadline(Host *host, int64_t ms) {
     Call c = begin(host);
@@ -163,14 +165,14 @@ void rc_caret(Host *host, double x, double y, double w, double h) {
     if (c.env) (*c.env)->CallVoidMethod(c.env, host->view, host->caret, x, y, w, h);
     end(host, c);
 }
-void rc_editable(Host *host, const uint16_t *data, size_t length,
+void rc_editable(Host *host, uint64_t sequence, const uint16_t *data, size_t length,
                  size_t start, size_t stop, int32_t marked_start, int32_t marked_end) {
     Call c = begin(host);
     JNIEnv *env = c.env;
     if (!env) return;
     jstring value = data ? (*env)->NewString(env, data, length) : NULL;
     if (!data || value)
-        (*env)->CallVoidMethod(env, host->view, host->editable, value,
+        (*env)->CallVoidMethod(env, host->view, host->editable, (jlong)sequence, value,
                                (jint)start, (jint)stop, marked_start, marked_end);
     if (value) (*env)->DeleteLocalRef(env, value);
     end(host, c);
@@ -303,9 +305,9 @@ JNIEXPORT void JNICALL JNI(nativeKey)(JNIEnv *env, jobject view, jlong scene,
     (*env)->ReleaseStringChars(env, name, key);
 }
 JNIEXPORT void JNICALL JNI(nativeText)(JNIEnv *env, jobject view, jlong scene,
-        jint kind, jstring text, jint start, jint stop) {
+        jint kind, jlong sequence, jstring text, jint start, jint stop) {
     const jchar *data = (*env)->GetStringChars(env, text, NULL);
     if (!data) return;
-    rc_android_text(SCENE, kind, data, (*env)->GetStringLength(env, text), start, stop);
+    rc_android_text(SCENE, kind, sequence, data, (*env)->GetStringLength(env, text), start, stop);
     (*env)->ReleaseStringChars(env, text, data);
 }

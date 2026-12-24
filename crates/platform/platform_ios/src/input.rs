@@ -1,5 +1,5 @@
 //! RenderWidgetHostViewIOS::OnTouchEvent (render_widget_host_view_ios.mm:
-//! 617-649) and render_widget_host_view_ios_uiview.mm:239-287,1090-1159.
+//! 617-649) and render_widget_host_view_ios_uiview.mm:239-287.
 //! Forward one changed contact at a time. The frame-aligned input queue owns
 //! FilteredGestureProvider, touch ACKs, touch-action and fling generation.
 use super::{Event, Scene};
@@ -130,43 +130,6 @@ pub(super) fn cancel(scene: &Scene) {
     let event = contacts.packet(TouchEventType::kCancel, Instant::now());
     contacts.live.clear();
     drop(contacts);
-    scene.send(Event::Input(event));
-}
-
-// Ranges are UTF-16 relative to the marked text, including surrogate pairs.
-#[no_mangle]
-unsafe extern "C" fn rc_text(
-    scene: &Scene,
-    kind: u8,
-    units: *const u16,
-    len: usize,
-    start: usize,
-    end: usize,
-) {
-    let text = if len == 0 {
-        String::new()
-    } else {
-        String::from_utf16_lossy(std::slice::from_raw_parts(units, len))
-    };
-    let event = if kind == 0 {
-        InputEvent::TextInput(TextInputEvent {
-            text,
-            ..Default::default()
-        })
-    } else {
-        let phase = match kind {
-            1 => CompositionEventType::kStart,
-            2 => CompositionEventType::kUpdate,
-            3 => CompositionEventType::kEnd,
-            _ => return,
-        };
-        InputEvent::Composition(CompositionEvent {
-            r#type: phase,
-            data: text,
-            selection: (kind == 2 && start <= end && end <= len).then_some((start, end)),
-            ..Default::default()
-        })
-    };
     scene.send(Event::Input(event));
 }
 

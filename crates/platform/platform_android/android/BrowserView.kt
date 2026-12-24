@@ -44,6 +44,9 @@ class BrowserView(private val activity: Activity) : FrameLayout(activity),
     private var framePeriod = 0L
     private var lastMetrics: IntArray? = null
     private var editing = false
+    private var restartEditor = false
+    private var sequence = 0L
+    private var pendingEdit = 0L
     private val editor = Editor(this)
     private val sample = FloatArray(16 * 7)
 
@@ -239,12 +242,26 @@ class BrowserView(private val activity: Activity) : FrameLayout(activity),
     override fun onCreateInputConnection(info: EditorInfo): InputConnection? =
         if (editing) editor.connect(info) else null
 
-    fun editable(value: String?, start: Int, end: Int, markedStart: Int, markedEnd: Int) {
+    fun cancelComposition() {
+        // Invalidate the old InputConnection before publishing new text.
+        // Restart only after the next editor's buffer and selection are ready.
+        editor.reset()
+        pendingEdit = 0L
+        restartEditor = editing
+    }
+
+    fun editable(ack: Long, value: String?, start: Int, end: Int, markedStart: Int, markedEnd: Int) {
+        // A late preedit reply must not replace a just-committed candidate.
+        // Text and updateSelection always describe the same acknowledged edit.
+        if (value != null && pendingEdit != 0L && ack != pendingEdit) return
+        pendingEdit = 0L
         val wasEditing = editing
+        val restart = restartEditor
+        restartEditor = false
         editing = value != null
         if (value != null) {
             editor.update(value, start, end, markedStart, markedEnd)
-            if (!wasEditing) {
+            if (!wasEditing || restart) {
                 requestFocus()
                 ime.restartInput(this)
                 ime.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
@@ -263,7 +280,9 @@ class BrowserView(private val activity: Activity) : FrameLayout(activity),
             paddingLeft + ((x + width) * d).roundToInt(), paddingTop + ((y + height) * d).roundToInt())
     }
     fun text(kind: Int, value: String, start: Int = 0, end: Int = 0) {
-        if (scene != 0L && editing) nativeText(scene, kind, value, start, end)
+        if (scene == 0L || !editing) return
+        pendingEdit = ++sequence
+        nativeText(scene, kind, pendingEdit, value, start, end)
     }
     fun key(name: String, flags: Int = 0) {
         if (scene == 0L) return
@@ -311,6 +330,6 @@ class BrowserView(private val activity: Activity) : FrameLayout(activity),
     private external fun nativeTouch(scene: Long, action: Int, index: Int, device: Int, age: Long,
         samples: FloatArray, count: Int)
     private external fun nativeKey(scene: Long, key: String, flags: Int, code: Int, down: Boolean, repeat: Boolean)
-    private external fun nativeText(scene: Long, kind: Int, value: String, start: Int, end: Int)
+    private external fun nativeText(scene: Long, kind: Int, sequence: Long, value: String, start: Int, end: Int)
     private external fun nativeDestroy(scene: Long)
 }

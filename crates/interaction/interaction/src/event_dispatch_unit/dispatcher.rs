@@ -1191,6 +1191,9 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             event,
             &crate::editing_unit::input_method_controller::PageCompositionGeometry(&prepare),
         );
+        if event.ime_sequence != 0 {
+            self.units.editing.ime_sequence.set(event.ime_sequence);
+        }
         DispatchEventResult {
             target_node_id: result.target_node_id,
             default_prevented: result.default_prevented,
@@ -1218,6 +1221,9 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             event,
             &crate::editing_unit::input_method_controller::PageCompositionGeometry(&prepare),
         );
+        if event.ime_sequence != 0 {
+            self.units.editing.ime_sequence.set(event.ime_sequence);
+        }
         DispatchEventResult {
             target_node_id: result.target_node_id,
             default_prevented: result.default_prevented,

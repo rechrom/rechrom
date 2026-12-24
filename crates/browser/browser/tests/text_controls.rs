@@ -856,7 +856,19 @@ fn text_control_preedit_replaces_previous_range_and_preserves_source_selection()
             .unwrap();
         };
         send(&mut page, CompositionEventType::kStart, "", None);
-        send(&mut page, CompositionEventType::kUpdate, "ni", Some((1, 1)));
+        // RenderWidgetUIView supplies a solid underline. TextInputInfo
+        // must still report the full range to the native responder.
+        page.Dispatch(&InputEvent::Composition(CompositionEvent {
+            r#type: CompositionEventType::kUpdate,
+            data: "ni".into(),
+            selection: Some((1, 1)),
+            spans: vec![ImeTextSpan { end_offset: 2, ..Default::default() }],
+            ime_sequence: 1,
+            ..Default::default()
+        }))
+        .unwrap();
+        assert_eq!(page.TextInputState().unwrap().ime_sequence, 1);
+        assert_eq!(page.TextInputState().unwrap().composition, Some(1..3));
         assert_eq!(edit_value(&page, id), "AniB");
         assert_eq!(edit_selection(&page, id).focus, 2);
         let first = page.Caret().unwrap().rect;
@@ -886,6 +898,28 @@ fn text_control_preedit_replaces_previous_range_and_preserves_source_selection()
         );
         send(&mut page, CompositionEventType::kEnd, "好", None);
         assert_eq!(edit_value(&page, id), "A你!好B");
+        assert_eq!(page.TextInputState().unwrap().composition, None);
+        // A UIKit selection change is not an insertion. A later replacement
+        // can explicitly target a different range from that selection.
+        page.Dispatch(&InputEvent::TextInput(TextInputEvent {
+            ime_sequence: 2,
+            range: Some(TextInputRange::Select(0..1)),
+            ..Default::default()
+        }))
+        .unwrap();
+        assert_eq!(page.TextInputState().unwrap().selection, 0..1);
+        assert_eq!(edit_value(&page, id), "A你!好B");
+        page.Dispatch(&InputEvent::TextInput(TextInputEvent {
+            ime_sequence: 3,
+            range: Some(TextInputRange::Replace(2..3)),
+            text: "🙂".into(),
+            ..Default::default()
+        }))
+        .unwrap();
+        let state = page.TextInputState().unwrap();
+        assert_eq!(state.ime_sequence, 3);
+        assert_eq!(state.selection, 4..4);
+        assert_eq!(edit_value(&page, id), "A你🙂好B");
         let composition_data = page
             .Evaluate(
                 "if(JSON.stringify(__compositionData)!==JSON.stringify([['update','ni'],['update','你好'],['update',''],['end',''],['update','hao'],['update','好'],['end','好']]))throw new Error(JSON.stringify(__compositionData))",
@@ -901,6 +935,17 @@ fn text_control_preedit_replaces_previous_range_and_preserves_source_selection()
                 .map(|exception| exception.message.as_str())
                 .unwrap_or("")
         );
+
+        // A second input reuses the frame's controller. Its preedit offsets
+        // must resolve inside this control's own inner editor.
+        let other = edit_id(&page, "hint");
+        edit_focus(&mut page, other);
+        send(&mut page, CompositionEventType::kUpdate, "nihao", Some((5, 5)));
+        assert_eq!(page.TextInputState().unwrap().composition, Some(0..5));
+        edit_insert(&mut page, "你好");
+        assert_eq!(edit_value(&page, other), "你好");
+        assert_eq!(page.TextInputState().unwrap().composition, None);
+        assert_eq!(edit_value(&page, id), "A你🙂好B");
     });
 }
 

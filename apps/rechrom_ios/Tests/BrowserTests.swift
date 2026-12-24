@@ -88,6 +88,94 @@ final class BrowserTests: XCTestCase {
         throw URLError(.timedOut)
     }
 
+    // A correct accessibility value can still paint two copies of glyph 0.
+    // 你 and 好 each advance one em in the fixture. Compare the ink on each
+    // scanline to tolerate horizontal subpixel placement and exclude the caret.
+    private func distinctHanGlyphs(before caret: CGRect, em: CGFloat) -> Bool {
+        guard !caret.isEmpty, let cg = app.screenshot().image.cgImage else { return false }
+        let scale = CGFloat(cg.width) / app.frame.width
+        let cell = Int((em * scale).rounded())
+        let width = 2 * cell
+        let rect = CGRect(x: (caret.minX * scale).rounded() - CGFloat(width),
+                          y: CGFloat(cg.height) - (caret.midY * scale).rounded() - CGFloat(cell / 2),
+                          width: CGFloat(width), height: CGFloat(cell))
+        let image = CIImage(cgImage: cg)
+        guard cell > 2, image.extent.contains(rect) else { return false }
+        var pixels = [UInt8](repeating: 0, count: width * cell * 4)
+        renderer.render(image, toBitmap: &pixels, rowBytes: width * 4,
+                        bounds: rect, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+        // A pair of narrow missing-glyph boxes can straddle the cell boundary.
+        // Require ink near the left edge of the expected two-em advance too.
+        var left = cell
+        var first = 0, second = 0, difference = 0
+        for y in 0..<cell {
+            var a = 0, b = 0
+            for x in 1..<(cell - 1) {
+                let offset = (y * width + x) * 4
+                let ink = 255 - Int(pixels[offset + 1])
+                if ink > 100 { left = min(left, x) }
+                a += ink
+                b += 255 - Int(pixels[offset + cell * 4 + 1])
+            }
+            first += a
+            second += b
+            difference += abs(a - b)
+        }
+        return left < cell / 4 && min(first, second) > cell * cell * 10 && difference * 12 > first + second
+    }
+
+    // Reach the real keyboard candidate path. typeText("你好") would only
+    // exercise ordinary insertion. Reopen the field to verify that the Page
+    // retained the committed value after losing focus.
+    func testPinyinCandidate() throws {
+        continueAfterFailure = false
+        let site = try Fixture()
+        defer { site.stop() }
+        let url = try site.url()
+        XCUIDevice.shared.orientation = .portrait
+        app.launch()
+        let surface = app.descendants(matching: .any)["Rechrom.Surface"]
+        XCTAssertTrue(surface.waitForExistence(timeout: 15))
+        let frame = surface.frame
+        let root = app.coordinate(withNormalizedOffset: .zero)
+        func tap(_ x: CGFloat, _ y: CGFloat) {
+            root.withOffset(CGVector(dx: frame.minX + x, dy: frame.minY + y)).tap()
+        }
+        let input = app.descendants(matching: .any)["Rechrom.Input"]
+        try waitFor("Address ready") {
+            if !input.exists { tap(112, 26) }
+            return input.exists
+        }
+        let keyboard = app.keyboards.firstMatch
+        try XCTSkipUnless(keyboard.keys["空格"].waitForExistence(timeout: 3) &&
+                          keyboard.keys["n"].exists, "Select the Chinese Pinyin QWERTY keyboard")
+        func chooseCandidate(_ label: String, em: CGFloat) throws {
+            for letter in "nihao" { keyboard.keys[String(letter)].tap() }
+            let candidate = keyboard.descendants(matching: .any)
+                .matching(NSPredicate(format: "label == %@", "你好")).firstMatch
+            XCTAssertTrue(candidate.waitForExistence(timeout: 5))
+            candidate.tap()
+            try waitFor(label) {
+                (input.value as? String) == "你好" && self.distinctHanGlyphs(before: input.frame, em: em)
+            }
+        }
+        try chooseCandidate("Pinyin in address", em: 16)
+        tap(frame.width - 86, 26)
+        try waitFor("Cleared address") { input.exists && (input.value as? String ?? "").isEmpty }
+        app.typeText(url + "\n")
+        let sample = CGPoint(x: frame.midX, y: frame.minY + 190)
+        try waitFor("Pinyin input page") { self.matches(sample, [239, 43, 49]) }
+        tap(90, 80)
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        try chooseCandidate("Pinyin in page", em: 20)
+        tap(155, 210)
+        try waitFor("Pinyin keyboard dismissed") { !input.exists && !keyboard.exists }
+        tap(90, 80)
+        try waitFor("Committed Chinese text") {
+            keyboard.exists && input.exists && (input.value as? String) == "你好"
+        }
+    }
+
     func testMobileBrowser() throws {
         continueAfterFailure = false
         let site = try Fixture()

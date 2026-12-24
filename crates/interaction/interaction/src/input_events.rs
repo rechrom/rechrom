@@ -12,14 +12,16 @@ pub use interaction_input::host::input_event::{
     CompositionEvent, CompositionEventType, ConvertedWebInputEvent, DomCodeForKey, EventModifiers,
     FocusEvent, FocusEventType, HostOnlyInputKind, InputDispatchType, InputEvent, KeyEvent,
     KeyEventType, LegacyKeyCode, MouseButton, MouseEvent, MouseEventType, Offset, PointerEvent,
-    PointerEventType, PointerType, ScrollGranularity, TextInputEvent, TouchEvent, TouchEventType,
-    TouchPoint, TouchPointState, WebGestureEvent, WebInputConversionError, WheelEvent,
+    PointerEventType, PointerType, ScrollGranularity, TextInputEvent, TextInputRange, TouchEvent,
+    TouchEventType, TouchPoint, TouchPointState, WebGestureEvent, WebInputConversionError, WheelEvent,
     WheelMetadata, WheelPhase, WheelRailsMode,
 };
 pub use interaction_input::platform::widget::input::frame_aligned_input_queue::{
     BorrowedInputPacket, DispatchedFrameInput, FrameAlignedInputQueue, MainThreadEventAck,
     OwnedInputPacket, QueuedFrameInput,
 };
+
+pub use interaction_input::ui::base::ime::ime_text_span::ImeTextSpan;
 
 /// Blink's public WebInputEvent family and the ui / mojom input values the
 /// embedding converts to and from (third_party/blink/public/common/input,

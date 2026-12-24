@@ -17,7 +17,7 @@ use crate::core::editing::editing_owners::{
     SelectionState,
 };
 use interaction_input::host::input_event::{
-    CompositionEvent, CompositionEventType, TextInputEvent,
+    CompositionEvent, CompositionEventType, TextInputEvent, TextInputRange,
 };
 use dom::{
     dom_mutation::{DOMMutation, DOMMutationType},
@@ -823,12 +823,22 @@ impl PageCompositionCommands<'_> {
             focus: Endpoint(&self.document, end),
         })
     }
-    pub(crate) fn CreateCompositionRange(&self) -> CompositionRangeRef {
-        let root = self
-            .selection
-            .Root()
-            .expect("composition has editable root");
-        let range = {
+    // input_method_controller.cc:896-904,1132-1136. Blink reuses a document
+    // Range but computes plain-text offsets against the current editable.
+    // Rebind our root when the next preedit starts in another control.
+    pub(crate) fn CompositionRangeForSelection(
+        &self,
+        existing: Option<CompositionRangeRef>,
+    ) -> Option<CompositionRangeRef> {
+        let root = self.selection.Root()?;
+        let range = if let Some(previous) =
+            existing.filter(|range| Rc::ptr_eq(&range.document, &self.document))
+        {
+            if previous.root == root {
+                return Some(previous);
+            }
+            previous.range.clone()
+        } else {
             let mut owner = self.document.borrow_mut();
             let document = owner.GetDocumentMut();
             let point = DOMBoundaryPoint {
@@ -837,12 +847,12 @@ impl PageCompositionCommands<'_> {
             };
             document.CreateRange(point, point).expect("document range")
         };
-        Rc::new(PageCompositionRange {
+        Some(Rc::new(PageCompositionRange {
             document: self.document.clone(),
             root,
             range,
             frame: self.selection.frame.clone(),
-        })
+        }))
     }
     pub(crate) fn IsTextTooLongAt(&self, range: &CompositionRangeRef) -> bool {
         // Source input_method_controller.cc:600-609. The element retains
@@ -908,7 +918,7 @@ impl PageCompositionCommands<'_> {
             ),
         );
     }
-    pub(crate) fn AddDefaultCompositionMarker(&self, range: &CompositionRangeRef) {
+    pub(crate) fn SetCompositionRange(&self, range: &CompositionRangeRef) {
         if let (Some(root), Some(offsets)) = (range.RootEditableNodeId(), range.PlainTextRange()) {
             self.selection.selections.SetComposition(
                 root,
@@ -917,6 +927,10 @@ impl PageCompositionCommands<'_> {
                     focus: offsets.end as usize,
                 }),
             );
+        }
+    }
+    pub(crate) fn AddDefaultCompositionMarker(&self, range: &CompositionRangeRef) {
+        if let Some(root) = range.RootEditableNodeId() {
             if !crate::core::editing::editing_owners::IsTextControl(&self.document, root) {
                 if let Some((start, end)) = range.DOMEndpoints() {
                     typing::UpdateMarkers(
@@ -1087,6 +1101,28 @@ pub fn DispatchPageTextInputEvent(
         retained,
         frame,
     );
+    // FrameWidgetInputHandler::SetEditableSelectionOffsets and the replacement
+    // range of WebFrameWidgetImpl::ImeCommitText share the focused editor.
+    if let Some(range) = &event.range {
+        let (range, select_only) = match range {
+            TextInputRange::Select(offsets) => (offsets, true),
+            TextInputRange::Replace(offsets) => (offsets, false),
+        };
+        let selected = i32::try_from(range.start).ok().zip(i32::try_from(range.end).ok())
+            .is_some_and(|(start, end)| {
+                start <= end && controller.SetEditableSelectionOffsets(
+                    PlainTextRange { start, end },
+                    TypingContinuation::kEnd,
+                )
+            });
+        if !selected || select_only || event.text.is_empty() {
+            let handled = selected && (select_only || controller.DeleteSelection(geometry));
+            return ImeInputResult {
+                target_node_id: controller.selection.RootEditableNodeId(),
+                default_prevented: !handled,
+            };
+        }
+    }
     // WebFrameWidgetImpl::ImeCommitText: ImeTextSpanVectorBuilder::Build.
     let spans =
         crate::core::editing::ime::ime_text_span_vector_builder::Build(&event.spans);

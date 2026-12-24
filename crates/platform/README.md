@@ -11,6 +11,7 @@ desktop event loop.
 | Browser context | `PlatformServices` supplies fonts, media, pointer devices, colors, user agent facts, available parallelism, deadline timers and thread initialization | `BrowserContext` shares these services, network options and executors across pages |
 | Page and its local frames | `InputPreferences`, `RendererTheme` and `CompositorPreferences` in the page environment | The widget installs input conventions on document attachment and passes the initial compositor configuration through `ProxyImplInit` |
 | Window | `WindowServices`, `PlatformWindow` and `WindowEventLoop` supply system operations and events | The application owns tabs, controls, navigation and surface routing |
+| Window text input | `TextInputProvider` connects the native text client to one window | The focused Page owns the text, selection and composition |
 | Window on a display | `DisplayProvider::screen_info()` reads the monitor nearest this window | The UI sequence delivers the current `ScreenInfo` to all pages of the window |
 | Output surface | `OutputDevice` prepares a render target and presents buffers | The window presentation sequence owns the device until the surface is released |
 | Display timing | `VSyncProvider` delivers monotonic `VSyncTick` samples | `ExternalBeginFrameSource` owns frame sequence numbers, demand and delivery |
@@ -91,8 +92,9 @@ app.handle_event(&window, WindowEvent::Attached(binding));
 ```
 
 * Supply a `PlatformWindow` for each event. Deliver queued messages as
-  `WindowEvent::Message(message)`. Send touch, gesture, composition and text
-  through `WindowEvent::Input`. The host translates native coordinates.
+  `WindowEvent::Message(message)`. Send touch and gesture packets through
+  `WindowEvent::Input`, physical keys through `WindowEvent::Keyboard` and
+  native edits through the window's `TextInputProvider`.
 * On backgrounding send `Suspended`. Keep the binding and the application
   alive. On foregrounding send `Resumed(metrics)` with current pixel size,
   scale and content safe area. Send focus separately using `Focused`.
@@ -110,6 +112,25 @@ checks content height and presented pixels for both the mobile toolbar
 and a host with no toolbar, before and after a monitor change during suspension. Run it with
 `cargo test -p rechrom_app --test embedded_window`. The shared application's unit
 tests live in `cargo test -p browser_app --lib`.
+
+## Connecting a text client
+
+Supply a [`TextInputProvider`](platform/src/text_input.rs) in
+`WindowBinding::text_input`. Create one `ImeCommands` per window and share
+it with the native callbacks. The application connects it at attachment.
+On the UI thread, send `SetComposition`, `CommitText`, `FinishComposition`,
+`SetSelection` or `ReplaceText` in native event order. These commands enter
+the same browser queue as keys and pointer events. A native client that
+mirrors edits locally can use `send_with_sequence` and match the echoed
+`TextInputState::ime_sequence` before applying a reply.
+
+The application routes edits to the focused Page, including the address
+field. On an editor change it calls `cancel_composition` on the old native
+client before publishing the new caret and state. Discard the old preedit
+without sending a commit. `update_geometry` takes window-local logical
+coordinates. `update_state(None)` clears the editor. Offsets use UTF-16
+code units, relative to the preedit for `SetComposition` and to the start
+of the field for selection and replacement.
 
 ## Standalone pages
 
@@ -140,7 +161,7 @@ for the minimal constructor and lower-level options.
 
 ## Connecting a display
 
-The UI sequence receives three independent capabilities in `WindowBinding`.
+The UI sequence receives three display capabilities in `WindowBinding`.
 It retains the display provider, moves the output device to the presentation
 sequence and connects VSync to the current screen. A monitor can serve several
 windows. Moving one window updates its display and clock while keeping its

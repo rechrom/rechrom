@@ -537,6 +537,8 @@ pub fn DomCodeForKey(key: &str) -> String {
 }
 #[derive(Clone, Debug, Default)]
 pub struct CompositionEvent {
+    /// Nonzero when the IME needs an acknowledgement in TextInputState.
+    pub ime_sequence: u64,
     pub spans: Vec<crate::ui::base::ime::ime_text_span::ImeTextSpan>,
     /// UTF-16 code-unit offsets within preedit, matching Blink's input contract.
     pub selection: Option<(usize, usize)>,
@@ -544,8 +546,18 @@ pub struct CompositionEvent {
     pub data: String,
     pub target_node_id: Option<u64>,
 }
+/// Absolute UTF-16 offsets in the focused editable, unlike the relative
+/// selection in a composition update. A selection alone must not insert text.
+#[derive(Clone, Debug)]
+pub enum TextInputRange {
+    Select(std::ops::Range<usize>),
+    Replace(std::ops::Range<usize>),
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct TextInputEvent {
+    pub ime_sequence: u64,
+    pub range: Option<TextInputRange>,
     pub spans: Vec<crate::ui::base::ime::ime_text_span::ImeTextSpan>,
     pub text: String,
     pub target_node_id: Option<u64>,

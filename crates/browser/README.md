@@ -165,8 +165,9 @@ retains the document and chooser identities.
 
 | Boundary | Platform supplies | Common code owns |
 | --- | --- | --- |
-| `WindowBinding` | Current metrics, display clock connection, output device and window services on resume | Starting the browser host, resizing the viewport and stopping it on suspension |
-| `WindowEvent` | Focus, resize, pointer, keyboard, touch, IME, wheel, drag and lifecycle events | Target selection, editing, scrolling and navigation |
+| `WindowBinding` | Initial metrics, display clock connection, output device, text input provider and window services | Starting the browser host, resizing the viewport and stopping it on suspension |
+| `WindowEvent` | Focus, resize, pointer, keyboard, touch, wheel, drag and lifecycle events | Target selection, editing, scrolling and navigation |
+| `TextInputProvider` | Native IME commands, preedit and candidate selection | The focused Page edits text and reports selection, composition and caret geometry |
 | `WindowServices` | Clipboard, input preferences and cursor observer, dialogs, file reader factory, clock zone and theme metrics | Page bindings and dispatch of asynchronous results to the originating document |
 | `OutputDevice` | A host pixel buffer with format, stride and retention, followed by independent swap and presentation callbacks | Viz aggregation, rendering, screenshots and presentation routing |
 

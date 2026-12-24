@@ -91,10 +91,33 @@ pub(crate) struct FrameScrolling {
     pub(crate) native_scroll: Rc<RefCell<Option<Rc<crate::scroll::core::frame::local_frame_scroll::LocalFrameScrollOwners>>>>,
 }
 
+// WebTextInputInfo and ui::mojom::TextInputState. Keep the control type
+// separate from the author's inputmode, including for password controls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextInputType {
+    Text, TextArea, Password, Search, Email, Number, Telephone, Url,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextInputMode {
+    Default, None, Text, Tel, Url, Email, Numeric, Decimal, Search,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextInputAction {
+    Default, Enter, Done, Go, Next, Previous, Search, Send,
+}
+
 /// Canonical editable text state exported to the platform IME host.
 /// Offsets are UTF-16 code units, matching Blink and AppKit's text ranges.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextInputState {
+    pub document_token: [u64; 2],
+    pub node_id: u64,
+    pub ime_sequence: u64,
+    pub input_type: TextInputType,
+    pub mode: TextInputMode,
+    pub action: TextInputAction,
     pub text: Vec<u16>,
     pub selection: Range<usize>,
     pub composition: Option<Range<usize>>,
@@ -695,14 +718,56 @@ impl<'a> Interaction<'a> {
             .Get(document.borrow().GetDocument(), focused)?;
         let composition = self.units.editing.selections.Composition(focused);
         ReadNode(document, focused, |document, node, index| {
-            if !node.IsHTMLElement("input") && !node.IsHTMLElement("textarea") {
+            // InputMethodController::TextInputType, InputModeOfFocusedElement
+            // and InputActionOfFocusedElement (input_method_controller.cc).
+            use dom::DOMInputType;
+            if document.IsDisabledFormControl(index) || node.FindAttribute("readonly").is_some() {
                 return None;
             }
+            let input_type = match document.InputType(index) {
+                Some(DOMInputType::kText) => TextInputType::Text,
+                Some(DOMInputType::kPassword) => TextInputType::Password,
+                Some(DOMInputType::kSearch) => TextInputType::Search,
+                Some(DOMInputType::kEmail) => TextInputType::Email,
+                Some(DOMInputType::kNumber) => TextInputType::Number,
+                Some(DOMInputType::kTelephone) => TextInputType::Telephone,
+                Some(DOMInputType::kURL) => TextInputType::Url,
+                None if node.IsHTMLElement("textarea") => TextInputType::TextArea,
+                _ => return None,
+            };
+            let keyword = |name| node.FindAttribute(name).map(|a| a.value.to_ascii_lowercase());
+            let mode = match keyword("inputmode").as_deref() {
+                Some("none") => TextInputMode::None,
+                Some("text") => TextInputMode::Text,
+                Some("tel") => TextInputMode::Tel,
+                Some("url") => TextInputMode::Url,
+                Some("email") => TextInputMode::Email,
+                Some("numeric") => TextInputMode::Numeric,
+                Some("decimal") => TextInputMode::Decimal,
+                Some("search") => TextInputMode::Search,
+                _ => TextInputMode::Default,
+            };
+            let action = match keyword("enterkeyhint").as_deref() {
+                Some("enter") => TextInputAction::Enter,
+                Some("done") => TextInputAction::Done,
+                Some("go") => TextInputAction::Go,
+                Some("next") => TextInputAction::Next,
+                Some("previous") => TextInputAction::Previous,
+                Some("search") => TextInputAction::Search,
+                Some("send") => TextInputAction::Send,
+                _ => TextInputAction::Default,
+            };
             let text = document.TextControlInnerEditorValueUTF16(index);
             let selection = selection.Start().min(text.len())..selection.End().min(text.len());
             let composition =
                 composition.map(|range| range.Start().min(text.len())..range.End().min(text.len()));
             Some(TextInputState {
+                document_token: document.Token(),
+                node_id: focused,
+                ime_sequence: self.units.editing.ime_sequence.get(),
+                input_type,
+                mode,
+                action,
                 text: text.to_vec(),
                 selection,
                 composition,

@@ -5,6 +5,7 @@ use browser_app::{layout::BrowserLayout, Application, Options, UserEvent};
 use platform::{
     display::{DisplayProvider, ScreenInfo, ScreenRect},
     host::{drag, output::*, window::*},
+    text_input::{CaretRect, ImeCommand, ImeCommands, TextInputProvider, TextInputState},
 };
 use std::{
     any::Any,
@@ -15,17 +16,33 @@ use std::{
     time::{Duration, Instant},
 };
 
-struct Window(Cell<Option<TextInputState>>);
+#[derive(Clone, Default)]
+struct TextInput {
+    commands: ImeCommands,
+    state: Rc<Cell<Option<TextInputState>>>,
+    cancellations: Rc<Cell<usize>>,
+}
+
+impl TextInputProvider for TextInput {
+    fn commands(&self) -> &ImeCommands {
+        &self.commands
+    }
+    fn update_state(&self, state: Option<TextInputState>) {
+        self.state.set(state);
+    }
+    fn update_geometry(&self, _: Option<CaretRect>) {}
+    fn cancel_composition(&self) {
+        self.cancellations.set(self.cancellations.get() + 1);
+    }
+}
+
+struct Window;
 impl PlatformWindow for Window {
     fn exit(&self) {
         panic!("unexpected window exit")
     }
     fn set_title(&self, _: &str) {}
     fn set_cursor(&self, _: &Cursor) {}
-    fn set_ime_cursor_area(&self, _: CaretRect) {}
-    fn set_ime_text_state(&self, state: Option<TextInputState>) {
-        self.0.set(state);
-    }
     fn start_drag(&self, _: drag::Start) {
         panic!("unexpected drag")
     }
@@ -172,7 +189,9 @@ fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
         origin_dip: Some((0, 0)),
         content_safe_area: None,
     };
+    let client = TextInput::default();
     let binding = WindowBinding {
+        text_input: Box::new(client.clone()),
         metrics,
         display: Box::new(Monitor(width.clone(), scale.into())),
         controls: Rc::default(),
@@ -187,7 +206,7 @@ fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
         }),
     };
 
-    let window = Window(Cell::default());
+    let window = Window;
     let wait_for_pixel = |app: &mut Application, label: &str, accept: &dyn Fn(&Samples) -> bool| {
         let until = Instant::now() + Duration::from_secs(12);
         let mut last = None;
@@ -226,6 +245,7 @@ fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
         // Exercise the native touch path, including the generated gesture,
         // address focus, IME feedback and the next document's final pixels.
         use input_events::*;
+        let ime = &client.commands;
         let sequence = Cell::new(0);
         let packet = |app: &mut Application, kind, points| {
             sequence.set(sequence.get() + 1);
@@ -265,7 +285,7 @@ fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
                 let until = Instant::now() + Duration::from_secs(8);
                 let mut last = None;
                 loop {
-                    if let Some(state) = window.0.take() {
+                    if let Some(state) = client.state.take() {
                         if accept(&state) {
                             break;
                         }
@@ -293,20 +313,17 @@ fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
         tap(&mut app, 360., 26.); // Cancel restores the permanent address
         wait_for_pixel(&mut app, "steady address", &|p| p.field == [255; 3]);
         edit_address(&mut app);
-        app.handle_event(
-            &window,
-            WindowEvent::Input(InputEvent::TextInput(TextInputEvent {
-                text: concat!(
-                    "data:text/html,<style>body{margin:0;background:cyan;height:3000px}",
-                    "div{height:80px;background:magenta}",
-                    "input{position:relative;top:12px;left:12px;width:170px;height:48px}",
-                    "section{margin-left:118px;background:lime;height:2920px}</style>",
-                    "<body><div><input></div><section></section>"
-                )
-                .into(),
-                ..Default::default()
-            })),
-        );
+        let before_navigation = client.cancellations.get();
+        ime.send(ImeCommand::CommitText(
+            concat!(
+                "data:text/html,<style>body{margin:0;background:cyan;height:3000px}",
+                "div{height:80px;background:magenta}",
+                "input{position:relative;top:12px;left:12px;width:170px;height:48px}",
+                "section{margin-left:118px;background:lime;height:2920px}</style>",
+                "<body><div><input></div><section></section>"
+            )
+            .into(),
+        ));
         app.handle_event(
             &window,
             WindowEvent::Keyboard(KeyboardInput {
@@ -326,39 +343,53 @@ fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
         // replaced on commit, and UIKit's ranges include both surrogate units.
         tap(&mut app, 120., 86.);
         wait_for_editor(&mut app, "empty input", |s| s.text.is_empty());
-        use CompositionEventType::{kEnd, kStart, kUpdate};
-        for (phase, data, selection) in [
-            (kStart, "", None),
-            (kUpdate, "ni", Some((2, 2))),
-            (kEnd, "你", None),
-        ] {
-            app.handle_event(
-                &window,
-                WindowEvent::Input(InputEvent::Composition(CompositionEvent {
-                    r#type: phase,
-                    data: data.into(),
-                    selection,
-                    ..Default::default()
-                })),
-            );
-            if phase == kUpdate {
-                wait_for_editor(&mut app, "marked text", |s| {
-                    s.composition == Some(0..2) && s.text == [110, 105]
-                });
-            }
-        }
-        app.handle_event(
-            &window,
-            WindowEvent::Input(InputEvent::TextInput(TextInputEvent {
-                text: "好🙂".into(),
-                ..Default::default()
-            })),
+        let resets = client.cancellations.get();
+        assert!(resets > before_navigation, "the address editor was detached");
+        ime.send_with_sequence(
+            ImeCommand::SetComposition {
+                text: "ni".into(),
+                selection: Some(2..2),
+                spans: Vec::new(),
+            },
+            1,
         );
+        wait_for_editor(&mut app, "marked text", |s| {
+            s.ime_sequence == 1 && s.composition == Some(0..2) && s.text == [110, 105]
+        });
+        ime.send_with_sequence(ImeCommand::CommitText("你".into()), 2);
+        ime.send_with_sequence(ImeCommand::CommitText("好🙂".into()), 3);
         wait_for_editor(&mut app, "committed Chinese and emoji", |s| {
-            s.composition.is_none()
+            s.ime_sequence == 3
+                && s.composition.is_none()
                 && s.selection == (4..4)
                 && String::from_utf16_lossy(&s.text) == "你好🙂"
         });
+        ime.send_with_sequence(ImeCommand::SetSelection(2..4), 4);
+        wait_for_editor(&mut app, "selected emoji", |s| {
+            s.ime_sequence == 4 && s.selection == (2..4)
+        });
+        ime.send_with_sequence(
+            ImeCommand::ReplaceText { range: 2..4, text: "呀".into() },
+            5,
+        );
+        wait_for_editor(&mut app, "replaced emoji", |s| {
+            s.ime_sequence == 5 && String::from_utf16_lossy(&s.text) == "你好呀"
+        });
+        ime.send_with_sequence(
+            ImeCommand::SetComposition {
+                text: "a".into(),
+                selection: Some(1..1),
+                spans: Vec::new(),
+            },
+            6,
+        );
+        ime.send_with_sequence(ImeCommand::FinishComposition, 7);
+        wait_for_editor(&mut app, "finished preedit retained once", |s| {
+            s.ime_sequence == 7
+                && s.composition.is_none()
+                && String::from_utf16_lossy(&s.text) == "你好呀a"
+        });
+        assert_eq!(client.cancellations.get(), resets);
         touch(&mut app, TouchEventType::kStart, 180., 300.);
         for y in [270., 240., 210., 180., 150.] {
             std::thread::sleep(Duration::from_millis(16));

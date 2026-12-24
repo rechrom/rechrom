@@ -10,7 +10,7 @@ pub enum Packet {
 use interaction::input_events::*;
 use std::time::{Duration, Instant};
 use winit::{
-    event::{DeviceId, ElementState, Ime, MouseScrollDelta, Touch, TouchPhase, WindowEvent},
+    event::{DeviceId, ElementState, MouseScrollDelta, Touch, TouchPhase, WindowEvent},
     keyboard::{Key, KeyLocation, ModifiersState, NamedKey, PhysicalKey},
 };
 
@@ -163,7 +163,6 @@ pub struct InputState {
     pressed: Option<(MouseButton, Offset, i32)>,
     buttons: u16,
     last_click: Option<(Instant, MouseButton, Offset, i32)>,
-    composing: bool,
     pointer_inside: bool,
     last_motion: Option<(Offset, EventModifiers, Option<MouseButton>)>,
     native_wheel_time_anchor: Option<(f64, Instant)>,
@@ -506,7 +505,7 @@ impl InputState {
             ..Default::default()
         })))
     }
-    pub fn event(&mut self, event: &WindowEvent, scale: f64) -> Vec<Packet> {
+    pub fn event(&mut self, event: &WindowEvent, scale: f64, composing: bool) -> Vec<Packet> {
         let mut result = Vec::new();
         match event {
             WindowEvent::Touch(touch) => {
@@ -662,7 +661,7 @@ impl InputState {
                         .map(|modifiers| modifiers.alpha_lock),
                     is_system_key: native_system_key(self.modifiers(), key_code),
                     location: key_location(event.location),
-                    is_composing: self.composing || ime_processed,
+                    is_composing: composing || ime_processed,
                     key,
                     text,
                     modifiers: self.modifiers(),
@@ -679,57 +678,9 @@ impl InputState {
                     character: char_event.then_some(character_text),
                 }));
             }
-            WindowEvent::Ime(Ime::Preedit(data, selection)) => {
-                if !self.composing && !data.is_empty() {
-                    self.composing = true;
-                    result.push(composition(CompositionEventType::kStart, ""));
-                }
-                if self.composing {
-                    // winit exposes native preedit selection as UTF-8 byte
-                    // offsets. Convert at the host boundary so Interaction's
-                    // platform-neutral contract remains Blink-compatible UTF-16.
-                    let selection = selection.map(|(start, end)| {
-                        let offset = |offset: usize| {
-                            let mut boundary = offset.min(data.len());
-                            while !data.is_char_boundary(boundary) {
-                                boundary -= 1;
-                            }
-                            data[..boundary].encode_utf16().count()
-                        };
-                        (offset(start), offset(end))
-                    });
-                    result.push(Packet::Input(InputEvent::Composition(CompositionEvent {
-                        r#type: CompositionEventType::kUpdate,
-                        data: data.clone(),
-                        selection,
-                        ..Default::default()
-                    })));
-                }
-            }
-            WindowEvent::Ime(Ime::Commit(data)) => {
-                if self.composing {
-                    result.push(composition(CompositionEventType::kEnd, data));
-                    self.composing = false;
-                } else {
-                    result.push(Packet::Input(InputEvent::TextInput(TextInputEvent {
-                        text: data.clone(),
-                        ..Default::default()
-                    })));
-                }
-            }
-            WindowEvent::Ime(Ime::Disabled) => {
-                if self.composing {
-                    result.push(composition(CompositionEventType::kEnd, ""));
-                    self.composing = false;
-                }
-            }
             WindowEvent::Focused(false) => {
                 if let Some(cancel) = self.cancel_native_touches(Instant::now()) {
                     result.push(cancel);
-                }
-                if self.composing {
-                    result.push(composition(CompositionEventType::kEnd, ""));
-                    self.composing = false;
                 }
                 self.pointer_inside = false;
                 self.last_motion = None;
@@ -744,13 +695,6 @@ impl InputState {
 }
 fn near(a: Offset, b: Offset) -> bool {
     (a.x - b.x).abs() <= 5.0 && (a.y - b.y).abs() <= 5.0
-}
-fn composition(r#type: CompositionEventType, data: &str) -> Packet {
-    Packet::Input(InputEvent::Composition(CompositionEvent {
-        r#type,
-        data: data.into(),
-        ..Default::default()
-    }))
 }
 fn key_name(key: &Key) -> String {
     match key {
@@ -770,7 +714,7 @@ struct InputFixture {
 #[cfg(test)]
 impl InputFixture {
     fn event(&mut self, event: &WindowEvent, scale: f64) -> Vec<Packet> {
-        self.device.event(event, scale)
+        self.device.event(event, scale, false)
     }
 }
 
@@ -966,52 +910,6 @@ mod tests {
             assert_eq!((metadata.phase, metadata.momentum_phase), (phase, momentum));
             assert_eq!(metadata.timestamp_seconds, 123.);
         }
-    }
-
-    #[test]
-    fn ime_preedit_converts_utf8_byte_selection_and_cancels_on_focus_loss() {
-        let mut state = InputFixture::default();
-        let commands = state.event(
-            &WindowEvent::Ime(Ime::Preedit("你🙂好".into(), Some((3, 7)))),
-            2.0,
-        );
-        assert!(
-            matches!(&commands[1], Packet::Input(InputEvent::Composition(event))
-            if event.r#type == CompositionEventType::kUpdate && event.selection == Some((1, 3)))
-        );
-        let commands = state.event(&WindowEvent::Focused(false), 2.0);
-        assert!(
-            matches!(&commands[0], Packet::Input(InputEvent::Composition(event))
-            if event.r#type == CompositionEventType::kEnd && event.data.is_empty())
-        );
-        assert!(!state.device.composing);
-        let commands = state.event(&WindowEvent::Ime(Ime::Commit("新".into())), 2.0);
-        assert!(
-            matches!(&commands[0], Packet::Input(InputEvent::TextInput(event)) if event.text == "新")
-        );
-    }
-
-    #[test]
-    fn ime_clear_before_commit_does_not_commit_or_duplicate_text() {
-        let mut state = InputFixture::default();
-        assert_eq!(
-            state
-                .event(
-                    &WindowEvent::Ime(Ime::Preedit("ni".into(), Some((2, 2)))),
-                    2.0
-                )
-                .len(),
-            2
-        );
-        let clear = state.event(&WindowEvent::Ime(Ime::Preedit("".into(), None)), 2.0);
-        assert!(
-            matches!(&clear[0], Packet::Input(InputEvent::Composition(event)) if event.r#type == CompositionEventType::kUpdate)
-        );
-        let commit = state.event(&WindowEvent::Ime(Ime::Commit("你".into())), 2.0);
-        assert_eq!(commit.len(), 1);
-        assert!(
-            matches!(&commit[0], Packet::Input(InputEvent::Composition(event)) if event.r#type == CompositionEventType::kEnd && event.data == "你")
-        );
     }
 }
 
