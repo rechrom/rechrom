@@ -1,17 +1,16 @@
 //! On-demand CoreText discovery at the browser's host boundary.
 //!
-//! Only descriptors and their metadata cross this adapter. It does not shape,
-//! rasterize, call FontEngine, enumerate the system catalog, or open font files.
-//! Apple documents mandatory descriptor keys as exact-match constraints:
-//! https://developer.apple.com/documentation/coretext/ctfontdescriptorcreatematchingfontdescriptors(_:_:)
-//! Contextual fallback uses the selected font, UTF-16 text, and BCP-47 language:
-//! https://developer.apple.com/documentation/coretext/ctfontcreateforstringwithlanguage(_:_:_:_:)
-//! Native trait and emoji behavior follows Chromium's macOS host implementation:
-//! https://chromium.googlesource.com/chromium/src/+/main/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm
+//! Keep the selected CTFont inside the Apple provider. Only metadata and
+//! font bytes cross the FontEngine boundary. See Chromium 6c1d401fcca5,
+//! third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm:127-183,
+//! 199-278,313-373 and font_fallback_iterator.cc:242-284.
 #![allow(non_snake_case)]
 
+use font_engine::{
+    description::FontVariation,
+    system::{FontPresentation, SystemFontQuery},
+};
 use platform::font::HostFace;
-use font_engine::{description::FontVariation, system::{FontPresentation, SystemFontQuery}};
 use std::collections::{HashMap, VecDeque};
 use std::ffi::c_void;
 use std::ptr;
@@ -24,7 +23,10 @@ struct Range {
     length: isize,
 }
 
-#[cfg_attr(target_vendor = "apple", link(name = "CoreFoundation", kind = "framework"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    link(name = "CoreFoundation", kind = "framework")
+)]
 extern "C" {
     fn CFRelease(value: Ref);
     fn CFGetTypeID(value: Ref) -> usize;
@@ -59,12 +61,6 @@ extern "C" {
     fn CFArrayGetValueAtIndex(array: Ref, index: isize) -> Ref;
     fn CFSetCreate(allocator: Ref, values: *const Ref, count: isize, callbacks: Ref) -> Ref;
     fn CFURLCopyFileSystemPath(url: Ref, style: isize) -> Ref;
-    fn CFURLCreateFromFileSystemRepresentation(
-        allocator: Ref,
-        bytes: *const u8,
-        length: isize,
-        is_directory: bool,
-    ) -> Ref;
     static kCFTypeDictionaryKeyCallBacks: u8;
     static kCFTypeDictionaryValueCallBacks: u8;
     static kCFTypeArrayCallBacks: u8;
@@ -79,12 +75,8 @@ extern "C" {
     fn CTFontCopyFontDescriptor(font: Ref) -> Ref;
     fn CTFontCreateWithFontDescriptor(descriptor: Ref, size: f64, matrix: Ref) -> Ref;
     fn CTFontCreateUIFontForLanguage(ui_type: u32, size: f64, language: Ref) -> Ref;
-    fn CTFontCreateForStringWithLanguage(
-        font: Ref,
-        string: Ref,
-        range: Range,
-        language: Ref,
-    ) -> Ref;
+    fn CTFontCreateForString(font: Ref, string: Ref, range: Range) -> Ref;
+    fn CTFontCreateWithName(name: Ref, size: f64, matrix: Ref) -> Ref;
     fn CTFontCopyAttribute(font: Ref, attribute: Ref) -> Ref;
     fn CTFontCopyFamilyName(font: Ref) -> Ref;
     fn CTFontCopyFullName(font: Ref) -> Ref;
@@ -105,7 +97,6 @@ extern "C" {
     static kCTFontLanguagesAttribute: Ref;
     static kCTFontWeightTrait: Ref;
     static kCTFontSymbolicTrait: Ref;
-    static kCTFontVariationAttribute: Ref;
     static kCTFontCascadeListAttribute: Ref;
 }
 
@@ -122,6 +113,41 @@ impl Owned {
 impl Drop for Owned {
     fn drop(&mut self) {
         unsafe { CFRelease(self.0) }
+    }
+}
+
+// CTFont is immutable and safe to retain across threads. This guarantee
+// applies only to the selected font, not to arbitrary CF objects in Owned.
+// https://developer.apple.com/documentation/coretext
+struct NativeFont(Owned);
+unsafe impl Send for NativeFont {}
+unsafe impl Sync for NativeFont {}
+
+#[derive(Clone)]
+pub(super) struct MatchedFont {
+    face: HostFace,
+    native: std::sync::Arc<NativeFont>,
+}
+
+impl MatchedFont {
+    #[cfg(test)]
+    pub(super) fn standalone_fixture(face: HostFace) -> Self {
+        // Only the file identity is exercised in the standalone SFNT test.
+        let mut selected = unsafe { Generic("system-ui", 400., false, "en") }
+            .pop()
+            .unwrap();
+        selected.face = face;
+        selected
+    }
+
+    fn font(&self) -> Ref {
+        self.native.0.get()
+    }
+}
+impl std::ops::Deref for MatchedFont {
+    type Target = HostFace;
+    fn deref(&self) -> &HostFace {
+        &self.face
     }
 }
 
@@ -317,7 +343,8 @@ unsafe fn Variations(font: Ref) -> Vec<FontVariation> {
     result
 }
 
-unsafe fn Face(font: Ref) -> Option<HostFace> {
+unsafe fn Face(selected: Owned) -> Option<MatchedFont> {
+    let font = selected.get();
     let family = Owned::new(CTFontCopyFamilyName(font))?;
     let family = ReadString(family.get())?;
     if family == "LastResort" || family == ".LastResort" {
@@ -325,6 +352,9 @@ unsafe fn Face(font: Ref) -> Option<HostFace> {
     }
     let name = Owned::new(CTFontCopyPostScriptName(font))?;
     let unique_name = ReadString(name.get())?;
+    if SameName(&unique_name, "LastResort") || SameName(&unique_name, ".LastResort") {
+        return None;
+    }
     let url = Owned::new(CTFontCopyAttribute(font, kCTFontURLAttribute))?;
     if CFGetTypeID(url.get()) != CFURLGetTypeID() {
         return None;
@@ -355,7 +385,7 @@ unsafe fn Face(font: Ref) -> Option<HostFace> {
         .iter()
         .find(|axis| axis.tag == u32::from_be_bytes(*b"wght"))
         .map_or(weight, |axis| f64::from(axis.value));
-    Some(HostFace {
+    let face = HostFace {
         family,
         unique_name,
         path,
@@ -365,6 +395,10 @@ unsafe fn Face(font: Ref) -> Option<HostFace> {
         locales,
         color: symbolic & (1 << 13) != 0,
         variations,
+    };
+    Some(MatchedFont {
+        face,
+        native: std::sync::Arc::new(NativeFont(selected)),
     })
 }
 
@@ -374,7 +408,7 @@ unsafe fn Matching(
     weight: f64,
     italic: bool,
     locale: &str,
-) -> Vec<HostFace> {
+) -> Vec<MatchedFont> {
     let requested_value = value;
     let desired_weight = weight;
     let Some(value) = StringRef(requested_value) else {
@@ -425,7 +459,7 @@ unsafe fn Matching(
     // only the mandatory family, prefer the requested italic trait, then apply
     // CSS's directional weight search. Return one selected descriptor so the
     // retained open stage cannot stop at a previously opened regular face.
-    let mut selected: Option<HostFace> = None;
+    let mut selected: Option<MatchedFont> = None;
     for descriptor in ReadArray(matches.get()) {
         let Some(font) = Owned::new(CTFontCreateWithFontDescriptor(
             descriptor,
@@ -434,7 +468,7 @@ unsafe fn Matching(
         )) else {
             continue;
         };
-        let Some(candidate) = Face(font.get()) else {
+        let Some(candidate) = Face(font) else {
             continue;
         };
         if key == kCTFontFamilyNameAttribute && !SameName(&candidate.family, requested_value) {
@@ -450,57 +484,20 @@ unsafe fn Matching(
     selected.into_iter().collect()
 }
 
-unsafe fn FontForFace(face: &HostFace) -> Option<Owned> {
-    let name = StringRef(&face.unique_name)?;
-    let path = face.path.as_bytes();
-    let url = Owned::new(CFURLCreateFromFileSystemRepresentation(
-        ptr::null(),
-        path.as_ptr(),
-        path.len().try_into().ok()?,
-        false,
-    ))?;
-    let mut numbers = Vec::new();
-    for axis in &face.variations {
-        numbers.push((Number(f64::from(axis.tag))?, Number(f64::from(axis.value))?));
-    }
-    let variations = Dictionary(
-        &numbers
-            .iter()
-            .map(|(key, value)| (key.get(), value.get()))
-            .collect::<Vec<_>>(),
-    )?;
-    let attrs = Dictionary(&[
-        (kCTFontNameAttribute, name.get()),
-        (kCTFontURLAttribute, url.get()),
-        (kCTFontVariationAttribute, variations.get()),
-    ])?;
-    let descriptor = Owned::new(CTFontDescriptorCreateWithAttributes(attrs.get()))?;
-    let font = Owned::new(CTFontCreateWithFontDescriptor(
-        descriptor.get(),
-        12.0,
-        ptr::null(),
-    ))?;
-    let actual = Owned::new(CTFontCopyPostScriptName(font.get()))?;
-    SameName(&ReadString(actual.get())?, &face.unique_name).then_some(font)
-}
-
 fn SameName(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
 }
 
-unsafe fn Unique(name: &str) -> Vec<HostFace> {
+unsafe fn Unique(name: &str) -> Vec<MatchedFont> {
     let mut result = Vec::new();
     for key in [kCTFontNameAttribute, kCTFontDisplayNameAttribute] {
         for face in Matching(key, name, 400.0, false, "") {
-            let Some(font) = FontForFace(&face) else {
-                continue;
-            };
             let full =
-                Owned::new(CTFontCopyFullName(font.get())).and_then(|name| ReadString(name.get()));
+                Owned::new(CTFontCopyFullName(face.font())).and_then(|name| ReadString(name.get()));
             // CoreText can substitute an available font for an unknown name.
             // CSS local() must never accept that substitution.
             if (SameName(&face.unique_name, name) || full.is_some_and(|full| SameName(&full, name)))
-                && !result.iter().any(|other: &HostFace| {
+                && !result.iter().any(|other: &MatchedFont| {
                     other.unique_name == face.unique_name && other.path == face.path
                 })
             {
@@ -511,7 +508,7 @@ unsafe fn Unique(name: &str) -> Vec<HostFace> {
     result
 }
 
-unsafe fn Generic(generic: &str, weight: f64, italic: bool, locale: &str) -> Vec<HostFace> {
+unsafe fn Generic(generic: &str, weight: f64, italic: bool, locale: &str) -> Vec<MatchedFont> {
     let generic = generic.to_ascii_lowercase();
     // These are the macOS browser preference defaults, not an enumerated or
     // eagerly opened catalog. Each request still asks the installed font manager.
@@ -538,7 +535,7 @@ unsafe fn Generic(generic: &str, weight: f64, italic: bool, locale: &str) -> Vec
             let Some(font) = font else {
                 return Vec::new();
             };
-            let Some(base_face) = Face(font.get()) else {
+            let Some(base_face) = Face(font) else {
                 return Vec::new();
             };
             if (base_face.weight - weight).abs() < 0.01 && base_face.italic == italic {
@@ -563,7 +560,7 @@ unsafe fn Generic(generic: &str, weight: f64, italic: bool, locale: &str) -> Vec
             let Some(attributes) = Dictionary(&[(kCTFontTraitsAttribute, traits.get())]) else {
                 return vec![base_face];
             };
-            let Some(descriptor) = Owned::new(CTFontCopyFontDescriptor(font.get())) else {
+            let Some(descriptor) = Owned::new(CTFontCopyFontDescriptor(base_face.font())) else {
                 return vec![base_face];
             };
             let Some(descriptor) = Owned::new(CTFontDescriptorCreateCopyWithAttributes(
@@ -579,57 +576,25 @@ unsafe fn Generic(generic: &str, weight: f64, italic: bool, locale: &str) -> Vec
             )) else {
                 return vec![base_face];
             };
-            return Face(styled.get()).map_or_else(|| vec![base_face], |face| vec![face]);
+            return Face(styled).map_or_else(|| vec![base_face], |face| vec![face]);
         }
         _ => return Vec::new(),
     };
     Matching(kCTFontFamilyNameAttribute, family, weight, italic, locale)
 }
 
-fn PresentationHint(text: &[u16], presentation: FontPresentation) -> Vec<u16> {
-    let mut hint = text.to_vec();
-    if hint.is_empty() {
-        return hint;
-    }
-    let first_length = if (0xd800..=0xdbff).contains(&hint[0])
-        && hint
-            .get(1)
-            .is_some_and(|value| (0xdc00..=0xdfff).contains(value))
-    {
-        2
-    } else {
-        1
-    };
-    let selector = match presentation {
-        FontPresentation::Text => 0xfe0e,
-        FontPresentation::Emoji => 0xfe0f,
-    };
-    if hint
-        .get(first_length)
-        .is_some_and(|value| matches!(*value, 0xfe0e | 0xfe0f))
-    {
-        hint[first_length] = selector;
-    } else {
-        hint.insert(first_length, selector);
-    }
-    hint
-}
-
-unsafe fn CoversFirstCharacter(font: Ref, text: &[u16]) -> bool {
-    let Some(Ok(character)) = char::decode_utf16(text.iter().copied()).next() else {
-        return false;
-    };
+unsafe fn Covers(font: Ref, character: char) -> bool {
     Owned::new(CTFontCopyCharacterSet(font))
         .is_some_and(|set| CFCharacterSetIsLongCharacterMember(set.get(), character as u32))
 }
 
 unsafe fn StyledFallback(
-    face: HostFace,
-    text: &[u16],
+    face: MatchedFont,
+    character: char,
     weight: f64,
     italic: bool,
     locale: &str,
-) -> HostFace {
+) -> MatchedFont {
     if (face.weight - weight).abs() < 0.01 && face.italic == italic {
         return face;
     }
@@ -672,8 +637,8 @@ unsafe fn StyledFallback(
     )) else {
         return face;
     };
-    if CoversFirstCharacter(font.get(), text) {
-        if let Some(styled) = Face(font.get()) {
+    if Covers(font.get(), character) {
+        if let Some(styled) = Face(font) {
             if SameName(&styled.family, &face.family) {
                 return styled;
             }
@@ -682,106 +647,87 @@ unsafe fn StyledFallback(
     face
 }
 
+// GetSubstituteFont queries one Unicode scalar. In particular, a Han
+// character must not become a synthetic text-presentation sequence. The
+// original cluster, including any real variation selectors, stays in shaping.
+unsafe fn Substitute(base: Ref, character: char) -> Option<MatchedFont> {
+    let mut units = [0; 2];
+    let hint = character.encode_utf16(&mut units);
+    let string = String16(hint)?;
+    let range = Range {
+        location: 0,
+        length: hint.len() as isize,
+    };
+    let font = Owned::new(CTFontCreateForString(base, string.get(), range))?;
+    Face(font)
+}
+
 unsafe fn Fallback(
     text: &[u16],
     weight: f64,
     italic: bool,
     locale: &str,
     presentation: FontPresentation,
-    base: Option<&HostFace>,
-) -> Vec<HostFace> {
-    if text.is_empty() {
-        return Vec::new();
-    }
-    let base_font = base.and_then(|face| FontForFace(face)).or_else(|| {
-        // Blink uses the configured standard (serif) family when the base is
-        // a web font with no native descriptor.
-        let mut faces = Generic("serif", weight, italic, locale);
-        // Prefer actual traits without synthesizing a native font instance.
-        faces.sort_by(|a, b| {
-            (a.italic != italic)
-                .cmp(&(b.italic != italic))
-                .then_with(|| {
-                    (a.weight - weight)
-                        .abs()
-                        .total_cmp(&(b.weight - weight).abs())
-                })
-        });
-        faces.first().and_then(|face| FontForFace(face))
-    });
-    let Some(base_font) = base_font else {
+    base: Option<&MatchedFont>,
+) -> Vec<MatchedFont> {
+    let Some(character) = presentation.FallbackCharacter(text) else {
         return Vec::new();
     };
-    let hint = PresentationHint(text, presentation);
-    let Some(string) = String16(&hint) else {
-        return Vec::new();
-    };
-    let language = (!locale.is_empty()).then(|| StringRef(locale)).flatten();
-    let Some(font) = Owned::new(CTFontCreateForStringWithLanguage(
-        base_font.get(),
-        string.get(),
-        Range {
-            location: 0,
-            length: hint.len() as isize,
-        },
-        language.as_ref().map_or(ptr::null(), Owned::get),
-    )) else {
-        return Vec::new();
-    };
-    let Some(mut face) = Face(font.get()) else {
-        return Vec::new();
-    };
-    if matches!(presentation, FontPresentation::Emoji) && !face.color {
-        // Blink explicitly prefers Apple Color Emoji for emoji presentation.
-        // Coverage checking avoids selecting it for an unrelated hint character.
+    if presentation == FontPresentation::Emoji {
         for emoji in Generic("emoji", weight, italic, locale) {
-            if let Some(font) = FontForFace(&emoji) {
-                if emoji.color && CoversFirstCharacter(font.get(), text) {
-                    return vec![emoji];
-                }
+            if emoji.color && Covers(emoji.font(), character) {
+                return vec![emoji];
             }
         }
-    } else if matches!(presentation, FontPresentation::Text) && face.color {
-        // Blink's GetSubstituteFont starts monochrome emoji in Apple Symbols
-        // while retaining the color font's broader native fallback cascade.
+    }
+    // FontPlatformData::CtFont() is the original selected font, including
+    // the private system UI descriptor and its cascade. Reopening by URL
+    // and PostScript name can lose that cascade or return a substitute.
+    let standard;
+    let font = if let Some(base) = base {
+        base.font()
+    } else {
+        // font_cache_mac.mm:137-147, when a web font has no native base.
+        let Some(times) = StringRef("Times") else {
+            return Vec::new();
+        };
+        let Some(font) = Owned::new(CTFontCreateWithName(times.get(), 12.0, ptr::null())) else {
+            return Vec::new();
+        };
+        standard = font;
+        standard.get()
+    };
+    let Some(mut face) = Substitute(font, character) else {
+        return Vec::new();
+    };
+    if presentation == FontPresentation::Text && face.color {
+        // Apple Symbols keeps the color font's broader cascade for text emoji.
+        let language = StringRef(locale);
         let languages = language.as_ref().and_then(|value| Array(&[value.get()]));
         let cascade = Owned::new(CTFontCopyDefaultCascadeListForLanguages(
-            font.get(),
+            face.font(),
             languages.as_ref().map_or(ptr::null(), Owned::get),
         ));
-        let name = StringRef("Apple Symbols");
-        if let (Some(cascade), Some(name)) = (cascade, name) {
-            if let Some(attrs) = Dictionary(&[
+        if let (Some(cascade), Some(name)) = (cascade, StringRef("Apple Symbols")) {
+            let replacement = Dictionary(&[
                 (kCTFontNameAttribute, name.get()),
                 (kCTFontCascadeListAttribute, cascade.get()),
-            ]) {
-                if let Some(descriptor) =
-                    Owned::new(CTFontDescriptorCreateWithAttributes(attrs.get()))
-                {
-                    if let Some(mono) = Owned::new(CTFontCreateWithFontDescriptor(
-                        descriptor.get(),
-                        12.0,
-                        ptr::null(),
-                    )) {
-                        if let Some(replacement) = Owned::new(CTFontCreateForStringWithLanguage(
-                            mono.get(),
-                            string.get(),
-                            Range {
-                                location: 0,
-                                length: hint.len() as isize,
-                            },
-                            language.as_ref().map_or(ptr::null(), Owned::get),
-                        )) {
-                            if let Some(replacement) = Face(replacement.get()) {
-                                face = replacement;
-                            }
-                        }
-                    }
-                }
+            ])
+            .and_then(|attrs| Owned::new(CTFontDescriptorCreateWithAttributes(attrs.get())))
+            .and_then(|desc| {
+                Owned::new(CTFontCreateWithFontDescriptor(
+                    desc.get(),
+                    12.0,
+                    ptr::null(),
+                ))
+            })
+            .and_then(|mono| Substitute(mono.get(), character));
+            if let Some(replacement) = replacement {
+                face = replacement;
             }
         }
     }
-    vec![StyledFallback(face, text, weight, italic, locale)]
+    vec![StyledFallback(face, character, weight, italic, locale)]
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -848,7 +794,7 @@ enum QueryCacheKey {
 }
 
 impl QueryCacheKey {
-    fn New(query: &SystemFontQuery, base: Option<&HostFace>) -> Self {
+    fn New(query: &SystemFontQuery, base: Option<&MatchedFont>) -> Self {
         match query {
             SystemFontQuery::MatchFamily {
                 family,
@@ -891,7 +837,7 @@ impl QueryCacheKey {
                     FontPresentation::Text => 0,
                     FontPresentation::Emoji => 1,
                 },
-                base: base.map(HostFaceKey::from),
+                base: base.map(|font| HostFaceKey::from(&font.face)),
             },
             SystemFontQuery::OpenFace { id } => Self::OpenFace { id: id.0.clone() },
         }
@@ -900,7 +846,7 @@ impl QueryCacheKey {
 
 #[derive(Default)]
 struct QueryCacheState {
-    entries: HashMap<QueryCacheKey, Vec<HostFace>>,
+    entries: HashMap<QueryCacheKey, Vec<MatchedFont>>,
     order: VecDeque<QueryCacheKey>,
 }
 
@@ -916,7 +862,7 @@ pub fn ClearQueryCache() {
     cache.order.clear();
 }
 
-pub fn Query(query: &SystemFontQuery, base: Option<&HostFace>) -> Vec<HostFace> {
+pub(super) fn Query(query: &SystemFontQuery, base: Option<&MatchedFont>) -> Vec<MatchedFont> {
     // Provider face ids are private to one Page. Cache the platform identity
     // instead: the normalized query plus the immutable native base descriptor.
     // Chromium's process FontCache likewise retains CoreText matches across
@@ -931,7 +877,7 @@ pub fn Query(query: &SystemFontQuery, base: Option<&HostFace>) -> Vec<HostFace> 
         return faces.clone();
     }
 
-    // Every CF object stays on this stack; no native pointer escapes the adapter.
+    // Cache the native match with its descriptor. A Page keeps its own reference.
     let faces = unsafe {
         match query {
             SystemFontQuery::MatchFamily {
@@ -977,7 +923,18 @@ pub fn Query(query: &SystemFontQuery, base: Option<&HostFace>) -> Vec<HostFace> 
 /// CoreText's public URL/name descriptors do not carry a documented TTC index.
 /// Never guess index zero for a collection: compare the SFNT name records.
 /// This is file identity parsing, not shaping or a FontEngine backend call.
-pub fn CollectionIndex(face: &HostFace, bytes: &[u8]) -> Option<u32> {
+#[cfg(target_vendor = "apple")]
+pub(super) fn CollectionIndex(face: &MatchedFont, bytes: &[u8]) -> Option<u32> {
+    IndexForName(&face.unique_name, bytes, |offsets| unsafe {
+        MatchCollectionIndex(face, bytes, offsets)
+    })
+}
+
+fn IndexForName(
+    name: &str,
+    bytes: &[u8],
+    native: impl FnOnce(&[u8]) -> Option<u32>,
+) -> Option<u32> {
     if bytes.get(..4)? != b"ttcf" {
         // A standalone SFNT has exactly one face. Its instantiated variable
         // PostScript name can differ from name ID 6; the descriptor URL plus
@@ -991,7 +948,7 @@ pub fn CollectionIndex(face: &HostFace, bytes: &[u8]) -> Option<u32> {
         .enumerate()
         .find_map(|(index, offset)| {
             let offset = u32::from_be_bytes(offset.try_into().ok()?) as usize;
-            HasPostScriptName(bytes, offset, &face.unique_name).then_some(index as u32)
+            HasPostScriptName(bytes, offset, name).then_some(index as u32)
         });
     if matched.is_some() {
         return matched;
@@ -999,21 +956,13 @@ pub fn CollectionIndex(face: &HostFace, bytes: &[u8]) -> Option<u32> {
     // CoreText may synthesize a variable instance's PostScript name. At open
     // time only, compare that native face's unmodified identity tables against
     // the collection. Ambiguous or missing identity is rejected, never guessed.
-    #[cfg(target_vendor = "apple")]
-    {
-        unsafe { MatchCollectionIndex(face, bytes, offsets) }
-    }
-    #[cfg(not(target_vendor = "apple"))]
-    {
-        None
-    }
+    native(offsets)
 }
 #[cfg(target_vendor = "apple")]
-unsafe fn MatchCollectionIndex(face: &HostFace, bytes: &[u8], offsets: &[u8]) -> Option<u32> {
-    let font = FontForFace(face)?;
+unsafe fn MatchCollectionIndex(face: &MatchedFont, bytes: &[u8], offsets: &[u8]) -> Option<u32> {
     let mut tables = Vec::new();
     for tag in [*b"name", *b"head"] {
-        let data = Owned::new(CTFontCopyTable(font.get(), u32::from_be_bytes(tag), 0))?;
+        let data = Owned::new(CTFontCopyTable(face.font(), u32::from_be_bytes(tag), 0))?;
         let length = usize::try_from(CFDataGetLength(data.get())).ok()?;
         let pointer = CFDataGetBytePtr(data.get());
         if length == 0 || pointer.is_null() {
@@ -1109,19 +1058,10 @@ fn HasPostScriptName(bytes: &[u8], offset: usize, name: &str) -> bool {
 mod tests {
     use super::*;
 
-    fn FaceNamed(name: &str) -> HostFace {
-        HostFace {
-            family: "Fixture".into(),
-            unique_name: name.into(),
-            path: "/fixture.ttc".into(),
-            index: 0,
-            weight: 400.0,
-            italic: false,
-            locales: Vec::new(),
-            color: false,
-            variations: Vec::new(),
-        }
+    fn index(name: &str, data: &[u8]) -> Option<u32> {
+        IndexForName(name, data, |_| None)
     }
+
     fn Fixture(names: &[&str]) -> Vec<u8> {
         let mut bytes = vec![0; 12 + names.len() * 4];
         bytes[..4].copy_from_slice(b"ttcf");
@@ -1147,52 +1087,39 @@ mod tests {
     #[test]
     fn collection_open_preserves_nonzero_face_identity() {
         let bytes = Fixture(&["Fixture-Regular", "Fixture-Bold", "Fixture-Italic"]);
-        assert_eq!(CollectionIndex(&FaceNamed("Fixture-Bold"), &bytes), Some(1));
-        assert_eq!(
-            CollectionIndex(&FaceNamed("Fixture-Italic"), &bytes),
-            Some(2)
-        );
-        assert_eq!(CollectionIndex(&FaceNamed("Missing"), &bytes), None);
+        assert_eq!(index("Fixture-Bold", &bytes), Some(1));
+        assert_eq!(index("Fixture-Italic", &bytes), Some(2));
+        assert_eq!(index("Missing", &bytes), None);
     }
     #[test]
     fn truncated_collection_does_not_substitute_face_zero() {
         let bytes = Fixture(&["Fixture-Regular", "Fixture-Bold"]);
         for end in 0..bytes.len() {
-            assert_eq!(
-                CollectionIndex(&FaceNamed("Fixture-Bold"), &bytes[..end]),
-                None
-            );
+            assert_eq!(index("Fixture-Bold", &bytes[..end]), None);
         }
     }
     #[test]
     fn standalone_variable_instance_preserves_index_zero() {
         // Instantiated native names need not equal the base font's name ID 6.
-        assert_eq!(
-            CollectionIndex(&FaceNamed("Generated-Instance"), b"OTTO"),
-            Some(0)
-        );
-        assert_eq!(
-            CollectionIndex(&FaceNamed("Generated-Instance"), b"bad!"),
-            None
-        );
+        assert_eq!(index("Generated-Instance", b"OTTO"), Some(0));
+        assert_eq!(index("Generated-Instance", b"bad!"), None);
     }
     #[test]
     fn invalid_collection_table_offsets_are_rejected() {
         let mut bytes = Fixture(&["Fixture-Regular"]);
         bytes[12..16].copy_from_slice(&u32::MAX.to_be_bytes());
-        assert_eq!(CollectionIndex(&FaceNamed("Fixture-Regular"), &bytes), None);
+        assert_eq!(index("Fixture-Regular", &bytes), None);
     }
     #[test]
-    fn presentation_hint_keeps_surrogate_pair_and_cluster_tail() {
-        let text: Vec<_> = "\u{1f469}\u{200d}\u{1f4bb}".encode_utf16().collect();
-        let result = PresentationHint(&text, FontPresentation::Emoji);
-        assert_eq!(&result[..2], &text[..2]);
-        assert_eq!(result[2], 0xfe0f);
-        assert_eq!(&result[3..], &text[2..]);
-        assert_eq!(
-            PresentationHint(&[0x2764, 0xfe0f], FontPresentation::Text),
-            [0x2764, 0xfe0e]
-        );
+    fn character_fallback_keeps_han_and_surrogate_pairs_intact() {
+        let hint = |text: &str, presentation: FontPresentation| {
+            presentation.FallbackCharacter(&text.encode_utf16().collect::<Vec<_>>())
+        };
+        assert_eq!(hint("你", FontPresentation::Text), Some('你'));
+        assert_eq!(hint("。好", FontPresentation::Text), Some('好'));
+        assert_eq!(hint("𠀀", FontPresentation::Text), Some('𠀀'));
+        assert_eq!(hint("👩‍💻", FontPresentation::Emoji), Some('👩'));
+        assert_eq!(hint("❤︎", FontPresentation::Text), Some('❤'));
     }
     #[test]
     fn css_weight_uses_coretext_non_linear_scale() {
@@ -1211,6 +1138,69 @@ mod tests {
         assert!(!BetterWeightMatch(450, 500, 600));
         assert!(BetterWeightMatch(500, 400, 500));
     }
+    #[cfg(target_vendor = "apple")]
+    #[test]
+    fn editable_font_fallback_opens_the_same_han_glyphs_as_core_text() {
+        use super::super::{BrowserSystemFontProvider, CharactersToGlyphs};
+        use font_engine::system::{SystemFontAnswer, SystemFontProvider, SystemFontRequest};
+        extern "C" {
+            fn CTFontGetGlyphsForCharacters(
+                font: Ref,
+                chars: *const u16,
+                glyphs: *mut u16,
+                count: isize,
+            ) -> bool;
+        }
+        for generic in ["system-ui", "sans-serif"] {
+            let mut provider = BrowserSystemFontProvider::default();
+            let context_version = provider.ContextVersion();
+            let request = |id, query| SystemFontRequest {
+                id,
+                context_version,
+                query,
+            };
+            let SystemFontAnswer::Faces(primary) = provider.Resolve(&request(
+                1,
+                SystemFontQuery::MatchGeneric {
+                    generic: generic.into(),
+                    weight: 400.,
+                    italic: false,
+                    locale: "en".into(),
+                },
+            )) else {
+                panic!("no {generic} font")
+            };
+            let text: Vec<_> = "你好".encode_utf16().collect();
+            let SystemFontAnswer::Faces(fallback) = provider.Resolve(&request(
+                2,
+                SystemFontQuery::Fallback {
+                    text: text.clone(),
+                    weight: 400.,
+                    italic: false,
+                    locale: "en".into(),
+                    presentation: FontPresentation::Text,
+                    base_face: Some(primary[0].id.clone()),
+                },
+            )) else {
+                panic!("no {generic} fallback")
+            };
+            let id = fallback.first().expect("missing Han fallback").id.clone();
+            let mut native = [0u16; 2];
+            let font = &provider.faces[&id];
+            assert!(unsafe {
+                CTFontGetGlyphsForCharacters(font.font(), text.as_ptr(), native.as_mut_ptr(), 2)
+            });
+            assert!(!native.contains(&0));
+            assert_ne!(native[0], native[1]);
+            let SystemFontAnswer::Face(opened) =
+                provider.Resolve(&request(3, SystemFontQuery::OpenFace { id }))
+            else {
+                panic!("cannot open {generic} fallback")
+            };
+            assert_eq!(CharactersToGlyphs(&opened, &['你', '好']).unwrap(), native);
+        }
+    }
+
     #[cfg(target_vendor = "apple")]
     #[test]
     fn unknown_unique_name_is_not_a_substitute() {

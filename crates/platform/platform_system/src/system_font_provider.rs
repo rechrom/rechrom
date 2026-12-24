@@ -26,6 +26,10 @@ use font_engine::{
 use platform_linux::system_font_provider as linux;
 #[cfg(target_vendor = "apple")]
 mod core_text;
+#[cfg(target_vendor = "apple")]
+use core_text::MatchedFont as PlatformFace;
+#[cfg(not(target_vendor = "apple"))]
+type PlatformFace = HostFace;
 #[cfg(target_os = "android")]
 mod android;
 #[cfg(target_os = "windows")]
@@ -95,7 +99,7 @@ pub struct BrowserSystemFontProvider {
     version: FontContextVersion,
     instance: u64,
     next_face: u64,
-    faces: HashMap<SystemFontFaceId, HostFace>,
+    faces: HashMap<SystemFontFaceId, PlatformFace>,
     files: HashMap<String, Option<SharedFontBytes>>,
     #[cfg(target_os = "linux")]
     platform: linux::LinuxFontHost,
@@ -173,7 +177,7 @@ impl BrowserSystemFontProvider {
         Ok(pending.resource_ids)
     }
 
-    fn Register(&mut self, host: HostFace, family: Option<&str>) -> SystemFontFace {
+    fn Register(&mut self, host: PlatformFace, family: Option<&str>) -> SystemFontFace {
         let id = self
             .faces
             .iter()
@@ -571,8 +575,8 @@ fn NamedInstance(bytes: &[u8], index: u32, instance: u32) -> Option<Vec<FontVari
 mod tests {
     use super::*;
 
-    fn Host(path: String, index: u32) -> HostFace {
-        HostFace {
+    fn Host(path: String, index: u32) -> PlatformFace {
+        let face = HostFace {
             family: "Selected".into(),
             path,
             index,
@@ -582,6 +586,12 @@ mod tests {
             color: false,
             variations: vec![],
             unique_name: "Roboto-Regular".into(),
+        };
+        #[cfg(not(target_vendor = "apple"))]
+        return face;
+        #[cfg(target_vendor = "apple")]
+        {
+            core_text::MatchedFont::standalone_fixture(face)
         }
     }
     fn Request(version: u64, query: SystemFontQuery) -> SystemFontRequest {
