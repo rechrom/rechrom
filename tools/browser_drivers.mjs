@@ -348,7 +348,7 @@ export class EdgeDriver {
       "--disable-background-networking", "--disable-component-update", "--disable-default-apps",
       "--disable-extensions", "--disable-sync", "--no-first-run", "--no-default-browser-check",
       "--allow-file-access-from-files", `--disk-cache-dir=${path.join(scratch, "cache")}`,
-      ...extra,
+      ...extra, ...(this.options.extraArgs || []),
       "about:blank",
     ], { stdio: ["ignore", "ignore", "ignore"], env: { ...process.env, TEMP: scratch, TMP: scratch } });
     const portFile = path.join(this.profile, "DevToolsActivePort");

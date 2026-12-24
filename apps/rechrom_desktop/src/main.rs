@@ -7,6 +7,13 @@
 #[global_allocator]
 static ALLOCATOR: browser_tracing::allocation::PhaseAllocator =
     browser_tracing::allocation::PhaseAllocator;
+// Ordinary builds use mimalloc's size-class allocator: the Windows heap
+// (RtlAllocateHeap/RtlFreeHeap) was ~8% of the document thread on script-heavy
+// pages, where QuickJS and the engines allocate through Rust's global
+// allocator.
+#[cfg(not(feature = "allocation_diagnostics"))]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod cli;
 mod memory_diagnostics;

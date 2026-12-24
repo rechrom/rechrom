@@ -33,3 +33,6 @@ platform_system = { path = "../../crates/platform/platform_system" }
 browser_tracing = { path = "../../crates/base/tracing" }
 devtools = { path = "../../crates/browser/devtools" }
 serde_json = "1"
+# Rust's global allocator (and QuickJS's js_malloc through it) on a
+# size-class allocator: the Windows heap was ~8% of document-thread time.
+mimalloc = { version = "0.1", default-features = false }
