@@ -169,8 +169,7 @@ fn pump_events(
             | UserEvent::FrameSwapCompleted(_)
             | UserEvent::ChromeDragRegions { .. }
             | UserEvent::CursorChanged(_)
-            | UserEvent::CaretChanged(_)
-            | UserEvent::TextInputStateChanged(_) => {}
+            | UserEvent::TextInputChanged { .. } => {}
         }
     };
     println!("headless-closed");

@@ -9,8 +9,7 @@ use super::{
     WindowServices,
 };
 use crate::vsync::{VSyncCallback, VSyncProvider};
-pub use foundation::paint_rect::PaintRect as CaretRect;
-pub use interaction::{input_events, output::Cursor, queries::TextInputState};
+pub use interaction::{input_events, output::Cursor};
 use input_events::{InputEvent, KeyEvent, KeyEventType, Offset};
 use std::{
     cell::{Cell, RefCell},
@@ -50,6 +49,7 @@ pub struct WindowMetrics {
 pub struct WindowBinding {
     pub metrics: WindowMetrics,
     pub display: Box<dyn crate::display::DisplayProvider>,
+    pub text_input: Box<dyn crate::text_input::TextInputProvider>,
     pub controls: Rc<WindowControls>,
     pub services: Arc<WindowServices>,
     pub output: Box<dyn OutputDevice>,
@@ -88,8 +88,6 @@ pub trait PlatformWindow {
     fn exit(&self);
     fn set_title(&self, title: &str);
     fn set_cursor(&self, cursor: &Cursor);
-    fn set_ime_cursor_area(&self, rect: CaretRect);
-    fn set_ime_text_state(&self, state: Option<TextInputState>);
     fn start_drag(&self, start: drag::Start);
 }
 

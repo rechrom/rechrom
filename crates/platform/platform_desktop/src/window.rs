@@ -3,6 +3,7 @@
 use crate::{
     input::{InputState, Packet},
     native_drag, native_keyboard_modifiers,
+    text_input::DesktopIme,
 };
 use platform::host::{drag, output::OutputSize, window::*};
 use std::{
@@ -13,7 +14,7 @@ use std::{
 };
 use winit::{
     application::ApplicationHandler,
-    dpi::{LogicalPosition, LogicalSize},
+    dpi::LogicalSize,
     event::WindowEvent as NativeEvent,
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     window::{Window, WindowId},
@@ -53,6 +54,7 @@ impl<T: Send + 'static> WindowEventLoop<T> for WindowLoop<T> {
             window: None,
             bound: false,
             input: InputState::default(),
+            ime: Rc::default(),
             caption_press: false,
         })?;
         Ok(())
@@ -67,6 +69,7 @@ struct Desktop<'a, T> {
     window: Option<Arc<Window>>,
     bound: bool,
     input: InputState,
+    ime: Rc<DesktopIme>,
     caption_press: bool,
 }
 
@@ -93,27 +96,6 @@ impl PlatformWindow for ActiveWindow<'_> {
                 }
             }
         }
-    }
-    fn set_ime_cursor_area(&self, rect: CaretRect) {
-        if let Some(window) = self.window {
-            window.set_ime_cursor_area(
-                LogicalPosition::new(rect.x, rect.y),
-                LogicalSize::new(rect.width, rect.height),
-            );
-        }
-    }
-    fn set_ime_text_state(&self, state: Option<interaction::queries::TextInputState>) {
-        #[cfg(target_os = "macos")]
-        if let Some(window) = self.window {
-            use winit::platform::macos::{ImeTextState, WindowExtMacOS};
-            window.set_ime_text_state(state.map(|state| ImeTextState {
-                text: String::from_utf16_lossy(&state.text),
-                selection: state.selection,
-                composition: state.composition,
-            }));
-        }
-        #[cfg(not(target_os = "macos"))]
-        let _ = state;
     }
     fn start_drag(&self, start: drag::Start) {
         native_drag::start(self.window, start);
@@ -173,7 +155,6 @@ impl<T> Desktop<'_, T> {
                 attributes.with_drag_and_drop(false)
             };
             let window = events.create_window(attributes).map_err(io::Error::other)?;
-            window.set_ime_allowed(true);
             #[cfg(target_os = "windows")]
             native_drag::register_drop_target(&window)?;
             self.window = Some(Arc::new(window));
@@ -184,6 +165,7 @@ impl<T> Desktop<'_, T> {
         let create_timer = self.create_timer.clone();
         Ok(WindowBinding {
             metrics,
+            text_input: self.ime.bind(window.clone()),
             display: Box::new(crate::display::DesktopDisplay::new(window.clone())),
             controls: self.controls.clone(),
             services: crate::window_services(Some(window.clone())),
@@ -252,6 +234,7 @@ impl<T: 'static> ApplicationHandler<T> for Desktop<'_, T> {
         self.controls.clear_caption();
         self.caption_press = false;
         self.input = InputState::default();
+        self.ime.finish();
         self.send(events, WindowEvent::Suspended);
     }
     fn user_event(&mut self, events: &ActiveEventLoop, message: T) {
@@ -285,6 +268,10 @@ impl<T: 'static> ApplicationHandler<T> for Desktop<'_, T> {
                 return;
             }
         }
+        if let NativeEvent::Ime(ime) = event {
+            self.ime.handle(ime);
+            return;
+        }
         match &event {
             NativeEvent::NativeDragDrop(drop) => {
                 self.target_drag(events, drop, window.scale_factor())
@@ -308,7 +295,7 @@ impl<T: 'static> ApplicationHandler<T> for Desktop<'_, T> {
                         eprintln!("window-cursor-error {error}");
                     }
                 }
-                let packets = self.input.event(&event, window.scale_factor());
+                let packets = self.input.event(&event, window.scale_factor(), self.ime.composing());
                 for packet in packets {
                     match packet {
                         Packet::Keyboard(key) => self.send(events, WindowEvent::Keyboard(key)),
@@ -320,6 +307,9 @@ impl<T: 'static> ApplicationHandler<T> for Desktop<'_, T> {
                     }
                 }
                 if let NativeEvent::Focused(active) = event {
+                    if !active {
+                        self.ime.finish();
+                    }
                     self.send(events, WindowEvent::Focused(active));
                 }
             }

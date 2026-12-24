@@ -49,17 +49,22 @@ static BOOL backwards(UITextLayoutDirection direction) {
 @interface RCTextInput () <UIEditMenuInteractionDelegate>
 @property(nonatomic) CGRect caret;
 - (void)syncText:(NSString *)text state:(RCTextState)state;
+- (void)discardComposition;
 @end
 
-void rc_editable(void *view, const RCTextState *state, const uint16_t *text, size_t length) {
-    RCTextInput *surface = (__bridge RCTextInput *)view;
+void rc_editable(const void *handle, const RCTextState *state, const uint16_t *text, size_t length) {
+    RCTextInput *surface = rc_text_client(handle);
     NSString *value = state ? [[NSString alloc] initWithCharacters:text length:length] : nil;
     [surface syncText:value state:state ? *state : (RCTextState){0}];
 }
 
-void rc_caret(void *view, double x, double y, double w, double h) {
-    RCTextInput *surface = (__bridge RCTextInput *)view;
-    surface.caret = CGRectMake(x, y, MAX(w, 1), MAX(h, 1));
+void rc_caret(const void *handle, double x, double y, double w, double h) {
+    RCTextInput *surface = rc_text_client(handle);
+    surface.caret = h > 0 ? CGRectMake(x, y, MAX(w, 1), MAX(h, 1)) : CGRectZero;
+}
+
+void rc_cancel_composition(const void *handle) {
+    [rc_text_client(handle) discardComposition];
 }
 
 @implementation RCTextInput {
@@ -129,6 +134,13 @@ void rc_caret(void *view, double x, double y, double w, double h) {
 - (void)setCaret:(CGRect)rect {
     _caret = rect;
     _input.accessibilityFrameInContainerSpace = rect;
+}
+
+// Called just before replacing the editor. unmarkText would send a finish
+// command to the newly focused field. syncText installs the new snapshot.
+- (void)discardComposition {
+    _pending = 0;
+    _marked = NSMakeRange(NSNotFound, 0);
 }
 
 - (void)syncText:(NSString *)text state:(RCTextState)next {

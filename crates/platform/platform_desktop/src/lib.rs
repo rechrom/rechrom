@@ -21,6 +21,7 @@ pub mod sampling;
 pub mod scrollbar_theme_settings;
 pub mod system_info;
 mod temporal_input_locale;
+mod text_input;
 pub mod window;
 mod window_surface;
 mod display;

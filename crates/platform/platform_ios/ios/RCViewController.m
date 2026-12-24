@@ -10,6 +10,12 @@
 @implementation RCToken
 @end
 
+RCTextInput *rc_text_client(const void *handle) {
+    RCToken *token = (__bridge RCToken *)handle;
+    RCSurface *surface = token.surface;
+    return surface.scene ? surface : nil;
+}
+
 const void *rc_handle_create(void *view) {
     RCToken *token = [RCToken new];
     token.surface = (__bridge RCSurface *)view;

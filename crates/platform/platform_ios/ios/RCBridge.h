@@ -13,7 +13,7 @@ typedef uint8_t RCTextPhase;
 enum {
     RCInsert, RCCompositionUpdate, RCCompositionEnd, RCSelect, RCReplace
 };
-// Matches platform_ios::input::TextState. All ranges are UTF-16.
+// Matches platform_ios::text_input::TextState. All ranges are UTF-16.
 typedef struct {
     uint64_t document[2], node, sequence;
     size_t start, end, markedStart, markedEnd;
@@ -44,6 +44,8 @@ void rc_paste_data(void *out, bool html, const uint8_t *, size_t);
 @property(nonatomic) BOOL active;
 - (void)showMenuAt:(CGPoint)point;
 @end
+
+RCTextInput *rc_text_client(const void *handle);
 
 @interface RCSurface : RCTextInput
 @property(nonatomic, strong) CADisplayLink *link;

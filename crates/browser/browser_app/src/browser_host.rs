@@ -3083,8 +3083,10 @@ impl Host {
                             rect.y += self.viewport.toolbar_dip();
                         }
                     }
-                    (self.output.notify)(UserEvent::CaretChanged(caret));
-                    (self.output.notify)(UserEvent::TextInputStateChanged(text_input));
+                    (self.output.notify)(UserEvent::TextInputChanged {
+                        caret,
+                        state: text_input,
+                    });
                 }
             }
             Event::Error(_) => unreachable!("handled before lifetime filtering"),

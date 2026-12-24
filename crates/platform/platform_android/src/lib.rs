@@ -5,15 +5,17 @@
 mod display;
 mod input;
 mod services;
+mod text_input;
 
 use display::{Display, Link, Surface};
 use platform::host::{
     drag,
     window::{
-        input_events::InputEvent, CaretRect, Cursor, KeyboardInput, PlatformWindow, TextInputState,
+        input_events::InputEvent, Cursor, KeyboardInput, PlatformWindow,
         WindowBinding, WindowControls, WindowEvent, WindowMetrics,
     },
 };
+use platform::text_input::{ImeCommand, ImeCommands};
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
@@ -30,16 +32,6 @@ extern "C" {
     fn rc_wake(handle: *mut c_void);
     fn rc_finish(handle: *mut c_void);
     fn rc_set_title(handle: *mut c_void, text: *const u16, len: usize);
-    fn rc_caret(handle: *mut c_void, x: f64, y: f64, w: f64, h: f64);
-    fn rc_editable(
-        handle: *mut c_void,
-        text: *const u16,
-        len: usize,
-        start: usize,
-        end: usize,
-        marked_start: i32,
-        marked_end: i32,
-    );
     fn rc_deadline(handle: *mut c_void, millis: i64);
     fn rc_error(message: *const c_char);
 }
@@ -73,30 +65,6 @@ impl PlatformWindow for Window {
         unsafe { rc_set_title(self.handle.0, text.as_ptr(), text.len()) }
     }
     fn set_cursor(&self, _: &Cursor) {}
-    fn set_ime_cursor_area(&self, r: CaretRect) {
-        unsafe { rc_caret(self.handle.0, r.x, r.y, r.width, r.height) }
-    }
-    fn set_ime_text_state(&self, state: Option<TextInputState>) {
-        unsafe {
-            match state {
-                Some(s) => {
-                    let (start, end) = s
-                        .composition
-                        .map_or((-1, -1), |r| (r.start as i32, r.end as i32));
-                    rc_editable(
-                        self.handle.0,
-                        s.text.as_ptr(),
-                        s.text.len(),
-                        s.selection.start,
-                        s.selection.end,
-                        start,
-                        end,
-                    )
-                }
-                None => rc_editable(self.handle.0, std::ptr::null(), 0, 0, 0, -1, -1),
-            }
-        }
-    }
     fn start_drag(&self, _: drag::Start) {}
 }
 
@@ -131,6 +99,7 @@ enum Event {
     Suspend,
     Focus(bool),
     Input(InputEvent),
+    Ime(ImeCommand, u64),
     Keyboard(KeyboardInput),
     Redraw,
     Open(String),
@@ -219,7 +188,12 @@ where
     let controls = Rc::new(WindowControls::default());
     let devices = Arc::new(services::Devices::default());
     let surface = Surface::new(move || post(Notification::Redraw));
+    let ime = ImeCommands::default();
     let binding = WindowBinding {
+        text_input: Box::new(text_input::TextInput {
+            handle: handle.clone(),
+            commands: ime.clone(),
+        }),
         metrics: config.geometry.metrics(),
         display: Box::new(display.clone()),
         controls: controls.clone(),
@@ -241,6 +215,7 @@ where
             Event::Suspend => WindowEvent::Suspended,
             Event::Focus(active) => WindowEvent::Focused(active),
             Event::Input(input) => WindowEvent::Input(input),
+            Event::Ime(command, sequence) => return ime.send_with_sequence(command, sequence),
             Event::Keyboard(key) => WindowEvent::Keyboard(key),
             Event::Redraw => WindowEvent::Redraw,
             Event::Open(url) => WindowEvent::OpenUrls(vec![url]),

@@ -9,6 +9,11 @@ import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 
+// Matches rc_android_text in text_input.rs.
+private const val COMMIT_TEXT = 0
+private const val SET_COMPOSITION = 1
+private const val FINISH_COMPOSITION = 2
+
 // A UTF-16 mirror for queries made synchronously by the Android IME. Blink
 // owns the editable element, its selection and the committed document text.
 internal class Editor(private val view: BrowserView) {
@@ -24,11 +29,10 @@ internal class Editor(private val view: BrowserView) {
     }
 
     fun update(text: String, start: Int, end: Int, markedStart: Int, markedEnd: Int) {
-        // Do not replace a running IME's preedit with an earlier browser ACK.
-        if (composing && markedStart < 0) return
         if (buffer.toString() != text) buffer.replace(0, buffer.length, text)
         Selection.setSelection(buffer, start.coerceIn(0, text.length), end.coerceIn(0, text.length))
-        if (markedStart >= 0 && markedEnd in markedStart..text.length) {
+        composing = markedStart >= 0 && markedEnd > markedStart && markedEnd <= text.length
+        if (composing) {
             connection?.setComposingRegion(markedStart, markedEnd)
         } else BaseInputConnection.removeComposingSpans(buffer)
     }
@@ -49,11 +53,10 @@ internal class Editor(private val view: BrowserView) {
             if (connection !== this) return false
             if (text.isEmpty()) return commitText(text, newCursorPosition)
             super.setComposingText(text, newCursorPosition)
-            if (!composing) view.text(1, "")
             composing = true
             val cursor = (Selection.getSelectionEnd(buffer) - getComposingSpanStart(buffer))
                 .coerceIn(0, text.length)
-            view.text(2, text.toString(), cursor, cursor)
+            view.text(SET_COMPOSITION, text.toString(), cursor, cursor)
             return true
         }
 
@@ -64,20 +67,19 @@ internal class Editor(private val view: BrowserView) {
             super.commitText(text, newCursorPosition)
             val value = text.toString()
             when {
-                marked -> view.text(3, value)
+                marked && value.isEmpty() -> view.text(SET_COMPOSITION, "")
+                marked -> view.text(COMMIT_TEXT, value)
                 value == "\n" || value == "\r" -> view.key("Enter")
-                value.isNotEmpty() -> view.text(0, value)
+                value.isNotEmpty() -> view.text(COMMIT_TEXT, value)
             }
             return true
         }
 
         override fun finishComposingText(): Boolean {
             if (connection !== this) return false
-            val start = getComposingSpanStart(buffer)
-            val end = getComposingSpanEnd(buffer)
             if (composing) {
                 composing = false
-                view.text(3, if (start >= 0 && end >= start) buffer.substring(start, end) else "")
+                view.text(FINISH_COMPOSITION, "")
             }
             return super.finishComposingText()
         }

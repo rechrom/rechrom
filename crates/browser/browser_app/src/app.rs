@@ -7,6 +7,7 @@ use crate::{
 use platform::host::window::{
     PlatformWindow, WindowBinding, WindowControls, WindowEvent, WindowMetrics, WindowOptions,
 };
+use platform::text_input::TextInputProvider;
 use std::{
     io,
     rc::Rc,
@@ -55,7 +56,9 @@ pub struct Application {
     crash_reports: Option<Box<dyn CrashReportSink>>,
     output: Output,
     viewport: Option<Viewport>,
-    commands: Option<mpsc::Sender<Command>>,
+    commands: Option<Rc<mpsc::Sender<Command>>>,
+    text_input: Option<Box<dyn TextInputProvider>>,
+    editor: Option<([u64; 2], u64)>,
     controls: Option<Rc<WindowControls>>,
     error: Option<String>,
     presented: u64,
@@ -104,6 +107,8 @@ impl Application {
             },
             viewport: None,
             commands: None,
+            text_input: None,
+            editor: None,
             controls: None,
             error: None,
             presented: 0,
@@ -124,6 +129,8 @@ impl Application {
         if let Some(commands) = self.commands.take() {
             let _ = commands.send(Command::Stop);
         }
+        self.text_input = None;
+        self.editor = None;
     }
 
     fn open_devtools(&self) {
@@ -230,22 +237,26 @@ impl Application {
             }
         }
         if let Some(sender) = &self.commands {
-            let command = match command {
-                Command::Input(input)
-                    if std::env::var_os("BROWSER_APP_TRACE_INPUT").is_some()
-                        || browser_tracing::profile_input()
-                        || browser_tracing::enabled() =>
-                {
-                    Command::QueuedInput {
-                        input,
-                        queued_at: Instant::now(),
-                        samples: 1,
-                    }
-                }
-                command => command,
-            };
-            let _ = sender.send(command);
+            Self::enqueue(sender, command);
         }
+    }
+
+    fn enqueue(sender: &mpsc::Sender<Command>, command: Command) {
+        let command = match command {
+            Command::Input(input)
+                if std::env::var_os("BROWSER_APP_TRACE_INPUT").is_some()
+                    || browser_tracing::profile_input()
+                    || browser_tracing::enabled() =>
+            {
+                Command::QueuedInput {
+                    input,
+                    queued_at: Instant::now(),
+                    samples: 1,
+                }
+            }
+            command => command,
+        };
+        let _ = sender.send(command);
     }
     fn open_urls(&mut self, urls: Vec<String>) {
         let mut opened = 0;
@@ -296,7 +307,17 @@ impl Application {
         if self.devtools_url.is_some() {
             crate::devtools_host::attach_commands(&commands, self.options.chrome_height());
         }
+        // Native callbacks are ordered by the UI loop, just like key events.
+        // A callback retained beyond shutdown must not keep the host alive.
+        let commands = Rc::new(commands);
+        let target = Rc::downgrade(&commands);
         self.commands = Some(commands);
+        binding.text_input.commands().connect(move |command, sequence| {
+            if let Some(sender) = target.upgrade() {
+                Self::enqueue(&sender, Command::Input(command.into_input(sequence)));
+            }
+        })?;
+        self.text_input = Some(binding.text_input);
         self.controls = Some(binding.controls.clone());
         self.display = Some(binding.display);
         self.display_properties = Some(display);
@@ -347,9 +368,18 @@ impl Application {
                 window.set_title(&format!("Rechrom — {address}"));
             }
             UserEvent::CursorChanged(cursor) => window.set_cursor(&cursor),
-            UserEvent::CaretChanged(Some(rect)) => window.set_ime_cursor_area(rect),
-            UserEvent::CaretChanged(None) => {}
-            UserEvent::TextInputStateChanged(state) => window.set_ime_text_state(state),
+            UserEvent::TextInputChanged { state, caret } => {
+                if let Some(provider) = &self.text_input {
+                    let editor = state.as_ref().map(|s| (s.document_token, s.node_id));
+                    if self.editor.is_some() && self.editor != editor {
+                        provider.cancel_composition();
+                    }
+                    self.editor = editor;
+                    // Installing a new editor may synchronously query its caret.
+                    provider.update_geometry(caret);
+                    provider.update_state(state);
+                }
+            }
             UserEvent::Message(message) => eprintln!("page: {message}"),
             UserEvent::PageError(error) => {
                 devtools::report_page_error(error.json());
