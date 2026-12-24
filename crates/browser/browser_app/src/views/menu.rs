@@ -11,6 +11,7 @@ pub(crate) enum MenuKind {
 pub(crate) struct Menu {
     pub x: f64,
     pub width: f64,
+    pub row_height: u16,
     pub rows: Vec<(String, String, String)>,
 }
 
@@ -23,13 +24,20 @@ impl BrowserView {
         let rows = match kind {
             MenuKind::Tabs => {
                 let mut rows = Vec::new();
+                if nav.expandable() && !nav.buttons().any(|b| b == NavigationButton::NewTab) {
+                    rows.push(action("newtab", "New tab", "+"));
+                }
                 // Keep actions that have no dedicated button reachable.
                 if self.tab_strip.is_none() {
                     rows.push(action("close", "Close tab", ""));
                     if !nav
                         .buttons()
                         .any(|button| button == NavigationButton::Forward)
-                        && active.contents.controller.history_index_for_offset(1).is_some()
+                        && active
+                            .contents
+                            .controller
+                            .history_index_for_offset(1)
+                            .is_some()
                     {
                         rows.push(action("forward", "Forward", ""));
                     }
@@ -51,6 +59,29 @@ impl BrowserView {
                 rows
             }
             MenuKind::Site => vec![action("info", &active.contents.status.location, "")],
+            MenuKind::Browser if nav.expandable() => {
+                let mut rows = vec![action("newtab", "New tab", "+")];
+                if active
+                    .contents
+                    .controller
+                    .history_index_for_offset(1)
+                    .is_some()
+                {
+                    rows.push(action("forward", "Forward", ""));
+                }
+                rows.push(action(
+                    "reload",
+                    if active.contents.status.loading {
+                        "Stop"
+                    } else {
+                        "Reload"
+                    },
+                    "",
+                ));
+                rows.push(action("home", "Home", ""));
+                rows.push(action("close", "Close tab", ""));
+                rows
+            }
             MenuKind::Browser => vec![
                 action("newtab", "New tab", "⌘T"),
                 action("reload", "Reload", "⌘R"),
@@ -79,6 +110,16 @@ impl BrowserView {
             }
             MenuKind::Browser => right,
         };
-        Menu { x, width, rows }
+        let row_height = if nav.expandable() {
+            nav.button_size
+        } else {
+            32
+        };
+        Menu {
+            x,
+            width,
+            rows,
+            row_height,
+        }
     }
 }

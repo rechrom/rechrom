@@ -269,6 +269,11 @@ impl CustomProperties {
             && self
                 .values
                 .equivalent_by(&other.values, ComputedVariablesEquivalent)
+            && self.RegisteredValuesEquivalent(other)
+    }
+
+    pub fn RegisteredValuesEquivalent(&self, other: &Self) -> bool {
+        self.registered_hash == other.registered_hash
             && self
                 .registered_values
                 .equivalent_by(&other.registered_values, |value, other| {

@@ -24,7 +24,7 @@ struct Range {
     length: isize,
 }
 
-#[cfg_attr(target_os = "macos", link(name = "CoreFoundation", kind = "framework"))]
+#[cfg_attr(target_vendor = "apple", link(name = "CoreFoundation", kind = "framework"))]
 extern "C" {
     fn CFRelease(value: Ref);
     fn CFGetTypeID(value: Ref) -> usize;
@@ -33,9 +33,9 @@ extern "C" {
     fn CFArrayGetTypeID() -> usize;
     fn CFDictionaryGetTypeID() -> usize;
     fn CFURLGetTypeID() -> usize;
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     fn CFDataGetLength(data: Ref) -> isize;
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     fn CFDataGetBytePtr(data: Ref) -> *const u8;
     fn CFCharacterSetIsLongCharacterMember(set: Ref, character: u32) -> bool;
     fn CFStringCreateWithCharacters(allocator: Ref, chars: *const u16, count: isize) -> Ref;
@@ -71,7 +71,7 @@ extern "C" {
     static kCFTypeSetCallBacks: u8;
 }
 
-#[cfg_attr(target_os = "macos", link(name = "CoreText", kind = "framework"))]
+#[cfg_attr(target_vendor = "apple", link(name = "CoreText", kind = "framework"))]
 extern "C" {
     fn CTFontDescriptorCreateWithAttributes(attributes: Ref) -> Ref;
     fn CTFontDescriptorCreateCopyWithAttributes(descriptor: Ref, attributes: Ref) -> Ref;
@@ -92,7 +92,7 @@ extern "C" {
     fn CTFontCopySupportedLanguages(font: Ref) -> Ref;
     fn CTFontCopyTraits(font: Ref) -> Ref;
     fn CTFontCopyCharacterSet(font: Ref) -> Ref;
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     fn CTFontCopyTable(font: Ref, tag: u32, options: u32) -> Ref;
     fn CTFontCopyDefaultCascadeListForLanguages(font: Ref, languages: Ref) -> Ref;
     fn CTFontGetSymbolicTraits(font: Ref) -> u32;
@@ -999,16 +999,16 @@ pub fn CollectionIndex(face: &HostFace, bytes: &[u8]) -> Option<u32> {
     // CoreText may synthesize a variable instance's PostScript name. At open
     // time only, compare that native face's unmodified identity tables against
     // the collection. Ambiguous or missing identity is rejected, never guessed.
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     {
         unsafe { MatchCollectionIndex(face, bytes, offsets) }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(target_vendor = "apple"))]
     {
         None
     }
 }
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 unsafe fn MatchCollectionIndex(face: &HostFace, bytes: &[u8], offsets: &[u8]) -> Option<u32> {
     let font = FontForFace(face)?;
     let mut tables = Vec::new();
@@ -1211,7 +1211,7 @@ mod tests {
         assert!(!BetterWeightMatch(450, 500, 600));
         assert!(BetterWeightMatch(500, 400, 500));
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     #[test]
     fn unknown_unique_name_is_not_a_substitute() {
         assert!(Query(
@@ -1223,7 +1223,7 @@ mod tests {
         .is_empty());
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     #[test]
     fn family_match_selects_one_directional_weight_and_rejects_substitution() {
         ClearQueryCache();

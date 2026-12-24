@@ -9,6 +9,8 @@ use crate::{
 pub(super) struct NavigationBar {
     pub before: Vec<ButtonView>,
     pub after: Vec<ButtonView>,
+    pub reload: Option<ButtonView>,
+    pub location: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -39,13 +41,31 @@ impl NavigationBar {
         Self {
             before: group(layout.before_address),
             after: group(layout.after_address),
+            reload: layout
+                .expandable()
+                .then(|| ButtonView::new(NavigationButton::Reload, tabs)),
+            location: layout
+                .expandable()
+                .then(|| site_label(&tabs.active.contents.status.location)),
         }
     }
 
     pub fn update<P>(&mut self, tabs: &Tabs<P>, changes: &mut Changes) {
-        for view in self.before.iter_mut().chain(&mut self.after) {
+        if let Some(location) = &mut self.location {
+            let next = site_label(&tabs.active.contents.status.location);
+            if *location != next {
+                changes.location_label(&next);
+                *location = next;
+            }
+        }
+        for view in self
+            .before
+            .iter_mut()
+            .chain(&mut self.after)
+            .chain(&mut self.reload)
+        {
             let next = ButtonView::new(view.button, tabs);
-            changes.button(view, &next);
+            changes.button(view, &next, self.location.is_some());
             *view = next;
         }
     }
@@ -77,4 +97,27 @@ impl ButtonView {
             enabled,
         }
     }
+}
+
+// LocationBarModelImpl::GetURLForDisplay (location_bar_model_impl.cc:59-77).
+// Keep meaningful subdomains, IPv6 brackets and non-default ports. A label
+// never becomes the navigation target, selection or saved edit for a tab.
+fn site_label(location: &str) -> String {
+    match location {
+        "about:home" | "about:blank" | "" => return "New Tab".into(),
+        _ if location.starts_with("data:") => return "Data URL".into(),
+        _ => {}
+    }
+    let Ok(url) = url::Url::parse(location) else {
+        return location.to_owned();
+    };
+    if !matches!(url.scheme(), "https" | "http") {
+        return location.to_owned();
+    }
+    let authority = &url[url::Position::BeforeHost..url::Position::AfterPort];
+    authority
+        .strip_prefix("www.")
+        .filter(|rest| rest.contains('.'))
+        .unwrap_or(authority)
+        .to_owned()
 }

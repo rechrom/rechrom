@@ -48,6 +48,11 @@ impl OmniboxState {
         self.selection = Some(selection);
     }
 
+    pub fn clear(&mut self) {
+        self.reset(true);
+        self.draft = Some(String::new());
+    }
+
     pub fn focus_all(&mut self) {
         self.focused = true;
         self.selection = None;

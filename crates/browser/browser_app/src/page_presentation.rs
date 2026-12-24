@@ -59,8 +59,8 @@ pub(crate) struct PageFrame {
     /// ResourceProvider. Keep their return route separate so a coincident
     /// numeric ResourceId cannot retire a parent tile.
     pub child_reclaim: Arc<dyn Fn(Vec<PageReturnedResource>) + Send + Sync>,
-    /// Browser-side VisualProperties ACK. Display invokes this only after the
-    /// CompositorFrame has been accepted into the Page Surface.
+    /// Browser-side VisualProperties ACK on a new LocalSurfaceId, before
+    /// activation and independent of the display's swap acknowledgement.
     pub visual_properties_ack: Arc<dyn Fn() + Send + Sync>,
     pub presentation_feedback:
         Arc<dyn Fn(browser::page::PageFramePresentationFeedback) + Send + Sync>,

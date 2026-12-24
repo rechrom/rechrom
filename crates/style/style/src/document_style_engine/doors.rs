@@ -573,6 +573,10 @@ impl DocumentStyleEngine {
         self.property_registry
             .RegisterProperty(name, registration)
             .map_err(DocumentStyleError::PropertyRegistration)?;
+        // StyleEngine::PropertyRegistryChanged (style_engine.cc:3391-3399).
+        // A script registration can replace an @property initial even if no
+        // matched declaration or stylesheet changed.
+        self.matched_properties_cache.borrow_mut().Clear();
         owner.GetDocumentMut().InvalidateAllStyles();
         Ok(())
     }

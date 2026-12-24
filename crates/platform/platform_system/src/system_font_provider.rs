@@ -24,8 +24,8 @@ use font_engine::{
 
 #[cfg(target_os = "linux")]
 use platform_linux::system_font_provider as linux;
-#[cfg(target_os = "macos")]
-use platform_macos::system_font_provider as macos;
+#[cfg(target_vendor = "apple")]
+mod core_text;
 #[cfg(target_os = "windows")]
 use platform_windows::system_font_provider as windows;
 
@@ -132,8 +132,8 @@ impl BrowserSystemFontProvider {
             self.version = version;
             self.faces.clear();
             self.files.clear();
-            #[cfg(target_os = "macos")]
-            macos::ClearQueryCache();
+            #[cfg(target_vendor = "apple")]
+            core_text::ClearQueryCache();
             #[cfg(target_os = "linux")]
             {
                 self.platform = linux::LinuxFontHost::default();
@@ -235,14 +235,14 @@ impl BrowserSystemFontProvider {
         let mut face = Descriptor(&host);
         // Fontconfig packs a named-instance ordinal into the upper 16 bits.
         // The shaping engine consumes the collection index plus explicit axes.
-        #[cfg(target_os = "macos")]
+        #[cfg(target_vendor = "apple")]
         {
-            let Some(index) = macos::CollectionIndex(&host, bytes) else {
+            let Some(index) = core_text::CollectionIndex(&host, bytes) else {
                 return SystemFontAnswer::Unavailable;
             };
             face.face_index = index;
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(target_vendor = "apple"))]
         {
             face.face_index &= 0xffff;
         }
@@ -298,11 +298,11 @@ impl SystemFontProvider for BrowserSystemFontProvider {
             ($this:ident, $query:expr, $base:expr) => {{
                 #[cfg(target_os = "linux")]
                 let hosts = $this.platform.Query($query, $base);
-                #[cfg(target_os = "macos")]
-                let hosts = macos::Query($query, $base);
+                #[cfg(target_vendor = "apple")]
+                let hosts = core_text::Query($query, $base);
                 #[cfg(target_os = "windows")]
                 let hosts = $this.platform.Query($query, $base);
-                #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+                #[cfg(not(any(target_os = "linux", target_vendor = "apple", target_os = "windows")))]
                 let hosts: Vec<HostFace> = {
                     let _ = (&$this, $query, $base);
                     Vec::new()

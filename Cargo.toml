@@ -152,6 +152,7 @@ members = [
     "crates/platform/platform_desktop",
     "crates/platform/platform_linux",
     "crates/platform/platform_macos",
+    "crates/platform/platform_ios",
     "crates/platform/platform_windows",
     "crates/browser/browser_app",
     "apps/rechrom_ios",

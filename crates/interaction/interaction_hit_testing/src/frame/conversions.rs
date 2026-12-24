@@ -144,13 +144,10 @@ impl FrameView<'_> {
         self.ConvertFromRootFrame(self.ViewportToRootFrame(point))
     }
 
-    /// LocalFrameView::InputEventsScaleFactor (local_frame_view.cc:2082-2085):
-    /// the page scale times the device-emulation scale. The Page runs with an
-    /// inactive VisualViewport for input (scale 1) and no device emulation,
-    /// as the embedder's widget conversion does today; CSS/layout zoom is
-    /// deliberately not this scale.
+    /// LocalFrameView::InputEventsScaleFactor (local_frame_view.cc:1938-1942).
+    /// InputRouter has already applied device scale. Emulation is inactive.
     pub fn InputEventsScaleFactor(&self) -> f32 {
-        1.0
+        self.PageScaleFactor()
     }
 
     /// LocalFrameView::VisibleContentRect(kExcludeScrollbars) as the

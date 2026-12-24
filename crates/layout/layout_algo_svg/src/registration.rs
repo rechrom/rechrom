@@ -391,6 +391,7 @@ pub fn Register(registry: &mut LayoutRegistry) {
     });
     svg.hit_test_has_paint_server = Some(crate::svg_resources::HasPaintServer);
     registry.objects.svg = Some(CreateSvgObject);
+    registry.objects.svg_quads_in_ancestor = Some(crate::svg_resources::QuadsInAncestor);
     registry.objects.svg_block_text_scale = Some(SquaredLocalSvgTextScale);
     registry.objects.update_svg_block_style = Some(UpdateSvgBlockStyle);
     registry.objects.svg_group_add_child = Some(SvgGroupAddChild);

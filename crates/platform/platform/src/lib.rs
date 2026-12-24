@@ -32,10 +32,19 @@ impl Default for MediaServices {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FormFactor {
+    #[default]
+    Desktop,
+    Mobile,
+    Tablet,
+}
+
 /// Platform facts for an embedder's reduced User-Agent and client hints.
 /// The product supplies its own brand, version and headless policy.
 #[derive(Clone, Debug, Default)]
 pub struct UserAgentPlatform {
+    pub form_factor: FormFactor,
     /// NavigatorID::platform is independent of the frozen UA token.
     pub navigator: String,
     pub reduced: String,

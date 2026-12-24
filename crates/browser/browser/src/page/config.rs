@@ -55,6 +55,8 @@ impl ScriptConfig {
 pub struct PagePreferences {
     pub prefers_reduced_motion: bool,
     pub smooth_scrolling: bool,
+    /// Allow touch gestures to change the visual viewport scale.
+    pub touch_zoom: bool,
     /// None preserves the scrollbar theme supplied by the platform.
     pub overlay_scrollbars: Option<bool>,
 }
@@ -64,6 +66,7 @@ impl Default for PagePreferences {
         Self {
             prefers_reduced_motion: false,
             smooth_scrolling: true,
+            touch_zoom: false,
             overlay_scrollbars: None,
         }
     }
@@ -161,6 +164,17 @@ impl Page {
 
         let scripting = scripts.create(context, platform);
         let mut page = context.create_page(host, client, scripting)?;
+        if preferences.touch_zoom {
+            // WebViewImpl::SetDefaultPageScaleLimits (web_view_impl.cc:1783)
+            // and web_preferences.h:322-324. The layout viewport already
+            // fits the device, so its content-fit minimum is one.
+            let mut zoom = page.state.visual_viewport.zoom.borrow_mut();
+            let mut settings = zoom.Settings();
+            settings.maximum_scale = 5.0;
+            settings.double_tap_to_zoom_enabled = true;
+            zoom.SetScaleAndSettings(1.0, settings);
+            page.state.widget.layer_tree.UpdatePageScale(&zoom);
+        }
         if let Some(services) = platform {
             page.Apply(PageHostInput::NativeFileReader(
                 services.files.create_reader()?,

@@ -223,3 +223,38 @@ fn replacing_layer_order_rebuilds_registry_and_typed_color_queries_match() {
 }
 
 use style::testing::StyleEngineTesting as _;
+
+#[test]
+fn viewport_variable_change_preserves_registered_inheritance_and_skips_unrelated_nodes() {
+    let _heap = foundation::LayoutHeapScope::new();
+    let mut owner = html_parser::html_parser::ParseHTML(
+        "<!doctype html><div id=parent><div><div><div><div><div><div>
+         <div id=child></div><div id=local></div><div id=typed></div>
+         </div></div></div></div></div></div></div>",
+    );
+    owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS(
+        "@property --local {syntax:'<length>'; inherits:false; initial-value:11px}
+         @property --typed {syntax:'<length>'; inherits:true; initial-value:7px}
+         #parent {--gap:18px; --local:41px; --typed:23px}
+         #child {width:var(--gap)}
+         #local {width:var(--local)}
+         #typed {width:var(--typed)}
+         @media (max-width:700px) {#parent {--gap:32px}}
+         @media (max-width:500px) {#parent {--typed:44px; --local:51px}}",
+    ));
+    let mut engine = StyleEngine::new(&owner);
+    update(&mut engine, &mut owner, 800.);
+    assert_eq!(width(&owner, "child"), 18.);
+    update(&mut engine, &mut owner, 600.);
+    assert_eq!(width(&owner, "child"), 32.);
+    assert_eq!(width(&owner, "local"), 11.);
+    assert_eq!(width(&owner, "typed"), 23.);
+    let stats = &owner.GetDocument().StyleState().stats;
+    assert!(stats.resolved_nodes < 6, "{stats:?}");
+    update(&mut engine, &mut owner, 400.);
+    assert_eq!(width(&owner, "typed"), 44.);
+    assert_eq!(width(&owner, "local"), 11.);
+    update(&mut engine, &mut owner, 800.);
+    assert_eq!(width(&owner, "child"), 18.);
+    assert_eq!(width(&owner, "typed"), 23.);
+}

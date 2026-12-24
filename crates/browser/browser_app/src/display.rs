@@ -160,7 +160,7 @@ impl Display {
     pub(crate) fn Handle(
         &mut self,
         message: Message,
-        post_swap_started: &Arc<dyn Fn() + Send + Sync>,
+        post_swap_skipped: &Arc<dyn Fn() + Send + Sync>,
         post_swap_ack: &Arc<dyn Fn(u64) + Send + Sync>,
     ) -> io::Result<Vec<Effect>> {
         let effects = match message {
@@ -204,8 +204,11 @@ impl Display {
                 Ok(vec![Effect::RequestBeginFrame])
             }
             Message::Prepare { submitted } => self.Prepare(submitted),
-            Message::Submit { .. } if !self.visible => Ok(Vec::new()),
-            Message::Submit { frame } => self.Submit(frame, post_swap_started, post_swap_ack),
+            Message::Submit { .. } if !self.visible => {
+                post_swap_skipped();
+                Ok(Vec::new())
+            }
+            Message::Submit { frame } => self.Submit(frame, post_swap_skipped, post_swap_ack),
             Message::SwapAck(sequence) => {
                 let accepted = self.pending_swap == Some(sequence);
                 if accepted {
@@ -553,10 +556,6 @@ impl Display {
                 presentation_feedback: submitted.presentation_feedback,
             },
         );
-        // Source: RenderWidgetHostImpl::OnLocalSurfaceIdChanged. Any accepted
-        // renderer frame clears the one-in-flight VisualProperties gate; the
-        // ACK is deliberately not matched to a resize id or exact size.
-        (submitted.visual_properties_ack)();
         let affects_current_scene = self.scene.as_ref().is_some_and(|scene| {
             scene
                 .placements
@@ -900,7 +899,7 @@ impl Display {
     fn Submit(
         &mut self,
         frame: crate::begin_frame_source::BeginFrame,
-        post_swap_started: &Arc<dyn Fn() + Send + Sync>,
+        post_swap_skipped: &Arc<dyn Fn() + Send + Sync>,
         post_swap_ack: &Arc<dyn Fn(u64) + Send + Sync>,
     ) -> io::Result<Vec<Effect>> {
         let _frame = browser_tracing::scope(browser_tracing::Context {
@@ -954,6 +953,7 @@ impl Display {
         if self.pending_swap.is_some() {
             frame_trace.set("submitted", 0.0);
             frame_trace.set("swap_throttled", 1.0);
+            post_swap_skipped();
             return Ok(vec![Effect::RequestBeginFrame]);
         }
         self.DrawPending(frame)?;
@@ -966,10 +966,12 @@ impl Display {
             // reached the native presenter and try again on the next pulse.
             frame_trace.set("submitted", 0.0);
             frame_trace.set("root_candidate_incomplete", 1.0);
+            post_swap_skipped();
             return Ok(vec![Effect::RequestBeginFrame]);
         }
         let Some(prepared) = self.prepared.take() else {
             frame_trace.set("submitted", 0.0);
+            post_swap_skipped();
             return Ok(Vec::new());
         };
         let PreparedDisplayFrame {
@@ -1009,11 +1011,9 @@ impl Display {
         let notify = self.notify.clone();
         let presentation = self.target.is_window();
         let post_swap_ack = post_swap_ack.clone();
-        // Chromium Display::DrawAndSwap registers DidSwapBuffers before
-        // invoking SwapBuffers: software/native completion can be synchronous.
-        // The callback only posts its token; the Display owner consumes it.
+        // scheduled_draw already reserved the scheduler slot. Install the
+        // native sequence before the potentially synchronous swap callback.
         self.pending_swap = Some(sequence);
-        post_swap_started();
         let present_trace = browser_tracing::span("present", "Display.PresentPrepared");
         let presented = self.target.present_prepared(
             output,
@@ -1236,7 +1236,7 @@ mod tests {
         Arc::new(|_| {})
     }
 
-    fn post_swap_started() -> Arc<dyn Fn() + Send + Sync> {
+    fn post_swap_skipped() -> Arc<dyn Fn() + Send + Sync> {
         Arc::new(|| {})
     }
 
@@ -1255,7 +1255,7 @@ mod tests {
         display.scene = Some(scene(old));
         display.last_presented_frame = Some((old, provenance()));
         let (reply, result) = mpsc::channel();
-        let post_swap_started = post_swap_started();
+        let post_swap_skipped = post_swap_skipped();
         let post_swap_ack = post_swap_ack();
 
         let effects = display
@@ -1266,7 +1266,7 @@ mod tests {
                     fresh_documents: Vec::new(),
                     reply,
                 },
-                &post_swap_started,
+                &post_swap_skipped,
                 &post_swap_ack,
             )
             .unwrap();
@@ -1278,7 +1278,7 @@ mod tests {
         let effects = display
             .Handle(
                 Message::Scene(scene(new)),
-                &post_swap_started,
+                &post_swap_skipped,
                 &post_swap_ack,
             )
             .unwrap();
@@ -1307,7 +1307,7 @@ mod tests {
         );
         display.scene = Some(scene(expected));
         let (reply, result) = mpsc::channel();
-        let post_swap_started = post_swap_started();
+        let post_swap_skipped = post_swap_skipped();
         let post_swap_ack = post_swap_ack();
         display
             .Handle(
@@ -1317,7 +1317,7 @@ mod tests {
                     fresh_documents: Vec::new(),
                     reply,
                 },
-                &post_swap_started,
+                &post_swap_skipped,
                 &post_swap_ack,
             )
             .unwrap();
@@ -1325,7 +1325,7 @@ mod tests {
         display
             .Handle(
                 Message::Scene(scene(replacement)),
-                &post_swap_started,
+                &post_swap_skipped,
                 &post_swap_ack,
             )
             .unwrap();

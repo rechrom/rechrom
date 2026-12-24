@@ -23,6 +23,7 @@ pub struct TabStripLayout {
 /// The address field fills the space between two ordered groups of buttons.
 #[derive(Clone, Copy, Debug)]
 pub struct NavigationLayout {
+    pub address: AddressLayout,
     pub before_address: &'static [NavigationButton],
     pub after_address: &'static [NavigationButton],
     pub site_info: bool,
@@ -31,6 +32,17 @@ pub struct NavigationLayout {
     pub button_gap: u16,
     pub address_gap: u16,
     pub font_size: u16,
+}
+
+/// An expandable location bar has a read-only site label and a separate,
+/// persistent editor. Dimensions are independent of the button hit extent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AddressLayout {
+    Inline,
+    Expandable {
+        field_height: u16,
+        collapsed_height: u16,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +56,10 @@ pub enum NavigationButton {
 }
 
 impl NavigationLayout {
+    pub(crate) fn expandable(self) -> bool {
+        matches!(self.address, AddressLayout::Expandable { .. })
+    }
+
     pub(crate) fn height(self) -> u32 {
         u32::from(self.button_size) + 2 * u32::from(self.padding)
     }
@@ -53,6 +69,7 @@ impl NavigationLayout {
             .iter()
             .chain(self.after_address)
             .copied()
+            .chain(self.expandable().then_some(Reload))
     }
 }
 
@@ -66,6 +83,7 @@ impl BrowserLayout {
             preferred_tab_width: 232,
         }),
         navigation: NavigationLayout {
+            address: AddressLayout::Inline,
             before_address: &[Back, Forward, Reload],
             after_address: &[Menu],
             site_info: true,
@@ -78,13 +96,17 @@ impl BrowserLayout {
         menu_width: 280,
     };
 
-    /// A single navigation row with a tab picker and new-tab action.
+    /// One row with a site label, an inset reload action and a tab picker.
     pub const MOBILE: Self = Self {
         tab_strip: None,
         navigation: NavigationLayout {
+            address: AddressLayout::Expandable {
+                field_height: 38,
+                collapsed_height: 28,
+            },
             before_address: &[Back],
-            after_address: &[Reload, TabCount, NewTab],
-            site_info: false,
+            after_address: &[TabCount, Menu],
+            site_info: true,
             button_size: 44,
             padding: 4,
             button_gap: 0,
@@ -116,6 +138,20 @@ impl BrowserLayout {
                 .is_some_and(|s| s.tab_height == 0 || s.preferred_tab_width == 0)
         {
             return Err(invalid("browser controls must have positive dimensions"));
+        }
+        if let AddressLayout::Expandable {
+            field_height,
+            collapsed_height,
+        } = self.navigation.address
+        {
+            if field_height < 4
+                || field_height > self.navigation.button_size
+                || collapsed_height == 0
+                || collapsed_height > field_height
+                || self.tab_strip.is_some()
+            {
+                return Err(invalid("invalid expandable location bar geometry"));
+            }
         }
         // The strip contains its own tab picker and new-tab button. A control
         // must have exactly one owner for focus, hit testing and updates.

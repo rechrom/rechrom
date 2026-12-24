@@ -7,7 +7,6 @@ publish = false
 [dependencies]
 image_resource = { path = "../../base/image_resource" }
 platform = { path = "../platform" }
-font_engine = { path = "../../text/font_engine" }
 libc = "0.2"
 
 [build-dependencies]

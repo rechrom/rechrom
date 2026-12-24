@@ -26,7 +26,7 @@ Viz
 Renderer / Display
 ```
 
-The repository is organized around importable engine crates. [`crates/browser`](crates/browser) is the main integration library. [`crates/browser/browser_app`](crates/browser/browser_app) owns the shared Rust browser views, desktop and mobile layouts, and window assembly. [`apps/rechrom_desktop`](apps/rechrom_desktop) supplies the desktop executable and native services. [`apps/rechrom_ios`](apps/rechrom_ios) provides a Rust entry point for an iOS host that supplies the native window and event loop. See [embedding a window or Page](crates/platform/README.md).
+The repository is organized around importable engine crates. [`crates/browser`](crates/browser) is the main integration library. [`crates/browser/browser_app`](crates/browser/browser_app) owns the shared Rust browser views, desktop and mobile layouts, and window assembly. [`apps/rechrom_desktop`](apps/rechrom_desktop) supplies the desktop executable and native services. [`apps/rechrom_ios`](apps/rechrom_ios) contains the UIKit application and selects the shared mobile layout. See [embedding a window or Page](crates/platform/README.md).
 
 The current implementation includes:
 
@@ -48,6 +48,18 @@ export RUSTC_BOOTSTRAP=1
 cargo build --release -p rechrom_app
 cargo run --release -p rechrom_app -- https://rechrom.dev
 ```
+
+### iOS
+
+With rustup, Xcode and an iOS 16+ simulator on Apple Silicon, build and launch
+the mobile browser from the repository root with
+
+```bash
+./apps/rechrom_ios/run.sh
+```
+
+See [Rechrom for iOS](apps/rechrom_ios/README.md) for device signing,
+simulator selection and the UI test command.
 
 ### Linux prerequisites
 
@@ -134,7 +146,7 @@ cargo build -p browser
 
 ```text
 apps/rechrom_desktop/  desktop executable (rechrom_app)
-apps/rechrom_ios/      Rust application entry for an iOS host
+apps/rechrom_ios/      UIKit application, Rust entry point and Xcode scheme
 crates/browser/browser/         public engine integration crate
 crates/browser/browser_app/     shared application, layouts, windows and tabs
 crates/browser/document/    document ownership, HTML parsing, and navigation history

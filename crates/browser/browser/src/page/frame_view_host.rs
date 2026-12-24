@@ -298,21 +298,18 @@ impl FrameHost for FrameViewHost {
             let environment = page.FrameEnvironment();
             (environment.device_pixel_ratio, environment.layout_zoom_factor)
         };
-        // LocalFrameView::Size: the local root's view is sized by the
-        // widget (its layout size); a child's view carries its own size.
-        let physical_size = if local.IsLocalRoot() {
-            let size = doc.view.layout_size.get();
-            foundation::PhysicalSize::new(
-                foundation::LayoutUnit::from_f64(size.width),
-                foundation::LayoutUnit::from_f64(size.height),
-            )
+        // EventHandler::HitTestResultInFrame checks LocalFrameView::Size
+        // against a physical HitTestLocation. The root's layout_size is
+        // in CSS pixels. Its widget, like a child FrameView, is already zoomed.
+        let size = if local.IsLocalRoot() {
+            page_view.widget_viewport_size
         } else {
-            let size = doc.view.size.get();
-            foundation::PhysicalSize::new(
-                foundation::LayoutUnit::from_f64(size.width() as f64),
-                foundation::LayoutUnit::from_f64(size.height() as f64),
-            )
+            doc.view.size.get()
         };
+        let physical_size = foundation::PhysicalSize::new(
+            foundation::LayoutUnit::from_f64(size.width() as f64),
+            foundation::LayoutUnit::from_f64(size.height() as f64),
+        );
         // LayoutObject::GetNode reads the live node on the frame Document's
         // sequence for as long as the view lives.
         let lease = layout::lifecycle::HeldDocumentLease::TryNew(doc.document.Cell())

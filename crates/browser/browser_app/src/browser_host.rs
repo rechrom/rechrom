@@ -414,6 +414,7 @@ pub(crate) fn spawn(
             // same browser-owned pixels through the Page lifecycle.
             transparent: true,
             controls: true,
+            observe_root_scroll: false,
             source: source.clone(),
             routes: routes.clone(),
             frames: frames.clone(),
@@ -584,6 +585,8 @@ impl Host {
         let page = page::spawn(page::Params {
             session_storage: tab.map(|tab| tab.contents.session_storage().clone()),
             load_favicon: tab.is_some(),
+            observe_root_scroll: tab.is_some()
+                && self.toolbar.as_ref().is_some_and(|bar| bar.view.expandable()),
             document,
             url,
             viewport: self.content_viewport(),
@@ -738,7 +741,12 @@ impl Host {
     }
     fn active_pages(&mut self) {
         self.set_active_pages();
-        self.patch_toolbar(vec![BrowserView::address_focus(&self.tabs.active)]);
+        self.update_address_focus();
+    }
+    fn update_address_focus(&mut self) {
+        if let Some(toolbar) = &self.toolbar {
+            self.patch_toolbar(vec![toolbar.view.address_focus(&self.tabs.active)]);
+        }
     }
     fn set_active_pages(&self) {
         if let Some(toolbar) = &self.toolbar {
@@ -848,6 +856,9 @@ impl Host {
         let location = crate::options::normalize_address(&request.url)?;
         // Selection can change while the outgoing document saves its state.
         let active = self.tabs.active.id == tab_id;
+        if active {
+            self.expand_toolbar();
+        }
         let Some(tab) = self.tabs.get_mut(tab_id) else { return Ok(()) };
         tab.contents.controller.prepare_navigation(
             &mut request,
@@ -856,9 +867,11 @@ impl Host {
         let generation = tab.contents.begin_navigation(
             &request, location.clone(), location_title(&location),
         );
-        tab.omnibox.reset(active && focus_address && self.toolbar.is_some());
+        // A touch-first new tab should open without summoning the keyboard.
+        let expandable = self.toolbar.as_ref().is_some_and(|bar| bar.view.expandable());
+        tab.omnibox.reset(active && focus_address && self.toolbar.is_some() && !expandable);
         request.url = match location.as_str() {
-            "about:home" => crate::engine::data_url(crate::engine::HOME),
+            "about:home" => crate::engine::home_url(!expandable),
             "about:blank" => crate::engine::data_url("<!doctype html><html><body></body></html>"),
             _ => location.clone(),
         };
@@ -902,6 +915,7 @@ impl Host {
         Ok(())
     }
     fn show(&mut self) {
+        self.expand_toolbar();
         self.dismiss_popup();
         // BrowserView::OnActiveTabChanged (browser_view.cc:1975-2097)
         // restores focus together with the tab's saved edit state.
@@ -1156,6 +1170,7 @@ impl Host {
         true
     }
     fn focus_address(&mut self) {
+        self.expand_toolbar();
         if self.toolbar.is_none() {
             return;
         }
@@ -1168,12 +1183,23 @@ impl Host {
         self.scene();
     }
     fn focus_contents(&mut self) {
-        if self.tabs.active.omnibox.focused {
+        if !self.tabs.active.omnibox.focused {
+            return;
+        }
+        if self.toolbar.as_ref().is_some_and(|bar| bar.view.expandable()) {
+            // Discard the mobile draft when the reader returns to the site.
+            self.cancel_edit();
+        } else {
             self.tabs.active.omnibox.focused = false;
             self.active_pages();
             self.patch_toolbar(vec![Patch::BlurAddress]);
             self.scene();
         }
+    }
+    fn cancel_edit(&mut self) {
+        self.tabs.active.omnibox.reset(false);
+        self.sync_toolbar();
+        self.scene();
     }
     fn dismiss_validation_message(&mut self) {
         if self.validation_overlay.take().is_some() {
@@ -1324,14 +1350,14 @@ impl Host {
             return Ok(());
         }
         let Some(toolbar) = &self.toolbar else { return Ok(()) };
-        let Menu { rows, width, x } = toolbar.view.menu(
+        let Menu { rows, width, x, row_height } = toolbar.view.menu(
             kind, &self.tabs, self.viewport.logical_width(),
         );
         self.popup_generation += 1;
         let page = self.make_page(
             (u64::MAX, self.popup_generation),
             loader::network::URLRequest {
-                url: crate::engine::data_url(&crate::chrome::popup_document(&rows, width, x)),
+                url: crate::engine::data_url(&crate::chrome::popup_document(&rows, width, x, row_height)),
                 ..Default::default()
             },
             "browser://popup".into(),
@@ -1342,7 +1368,7 @@ impl Host {
             page,
             x,
             width,
-            height: (rows.len() as f64 * 32.0 + 18.0).min(self.viewport.content_height()),
+            height: (rows.len() as f64 * f64::from(row_height) + 18.0).min(self.viewport.content_height()),
             actions: rows.iter().map(|r| r.0.clone()).collect(),
             selected: None,
         });
@@ -1351,6 +1377,16 @@ impl Host {
     }
     fn action(&mut self, id: &str) -> io::Result<()> {
         match id {
+            "cancel" => {
+                self.cancel_edit();
+                Ok(())
+            }
+            "clear" => {
+                self.tabs.active.omnibox.clear();
+                self.sync_toolbar();
+                self.scene();
+                Ok(())
+            }
             "back" => self.history(-1),
             "forward" => self.history(1),
             "reload" if self.tabs.active.contents.status.loading => {
@@ -1405,6 +1441,57 @@ impl Host {
             _ => Ok(()),
         }
     }
+    fn resize_surfaces(&mut self, resize: crate::engine::ResizeRequest) {
+        let viewport = resize.viewport;
+        let previous_toolbar = Viewport {
+            toolbar_height: 0,
+            height: self.viewport.toolbar_pixels(),
+            ..self.viewport
+        };
+        self.viewport = viewport;
+        self.dismiss_popup();
+        let toolbar_viewport = Viewport {
+            toolbar_height: 0,
+            height: viewport.toolbar_pixels(),
+            ..viewport
+        };
+        if toolbar_viewport != previous_toolbar {
+            if let Some(toolbar) = &self.toolbar {
+                toolbar.page.resize(resize.with_viewport(toolbar_viewport));
+            }
+        }
+        let contents = &self.tabs.active.contents;
+        for page in contents.primary_page().into_iter().chain(contents.pending_page()) {
+            page.resize(resize.with_viewport(self.content_viewport()));
+        }
+        if let Some(overlay) = &self.validation_overlay {
+            overlay
+                .page
+                .resize(resize.with_viewport(self.content_viewport()));
+        }
+        self.tabs.active.viewport = Some(viewport);
+        // BrowserView updates the root geometry synchronously.
+        // Publish that geometry now. Existing toolbar and
+        // WebContents Surfaces remain source-sized resize
+        // fallbacks; their new-size frames replace them when
+        // ready. The later DragRegions event refreshes metadata
+        // without being the resize geometry gate.
+        self.scene();
+    }
+
+    fn resize_toolbar(&mut self, toolbar_height: u32) {
+        let viewport = Viewport { toolbar_height, ..self.viewport };
+        self.update_address_focus();
+        self.resize_surfaces(crate::engine::ResizeRequest::new(viewport, Instant::now()));
+        self.publish_widget_screen_geometry();
+    }
+
+    fn expand_toolbar(&mut self) {
+        if let Some(height) = self.toolbar.as_mut().and_then(|bar| bar.view.expand()) {
+            self.resize_toolbar(height);
+        }
+    }
+
     fn command(&mut self, command: Command) -> io::Result<()> {
         match command {
             Command::Navigate(url) => self.navigate(
@@ -1514,39 +1601,10 @@ impl Host {
                 trace.set("height", viewport.height as f64);
                 trace.set("device_scale", viewport.scale);
                 if root_resize_changes_visual_properties(self.viewport, viewport) {
-                    let previous_toolbar = Viewport {
-                        toolbar_height: 0,
-                        height: self.viewport.toolbar_pixels(),
-                        ..self.viewport
-                    };
-                    self.viewport = viewport;
-                    self.dismiss_popup();
-                    let toolbar_viewport = Viewport {
-                        toolbar_height: 0,
-                        height: viewport.toolbar_pixels(),
-                        ..viewport
-                    };
-                    if toolbar_viewport != previous_toolbar {
-                        if let Some(toolbar) = &self.toolbar {
-                            toolbar.page.resize(resize.with_viewport(toolbar_viewport));
-                        }
+                    if self.toolbar.as_mut().and_then(|bar| bar.view.expand()).is_some() {
+                        self.update_address_focus();
                     }
-                    if let Some(page) = self.tabs.active.contents.primary_page() {
-                        page.resize(resize.with_viewport(self.content_viewport()));
-                    }
-                    if let Some(overlay) = &self.validation_overlay {
-                        overlay
-                            .page
-                            .resize(resize.with_viewport(self.content_viewport()));
-                    }
-                    self.tabs.active.viewport = Some(viewport);
-                    // BrowserView updates the root geometry synchronously.
-                    // Publish that geometry now. Existing toolbar and
-                    // WebContents Surfaces remain source-sized resize
-                    // fallbacks; their new-size frames replace them when
-                    // ready. The later DragRegions event refreshes metadata
-                    // without being the resize geometry gate.
-                    self.scene();
+                    self.resize_surfaces(resize);
                     trace.set("accepted", 1.0);
                 } else {
                     trace.set("accepted", 0.0);
@@ -2114,6 +2172,11 @@ impl Host {
         });
         if cancel_select_popup {
             self.close_select_popup(Some(interaction::embedder::popup::PopupMenuClose::Cancel));
+        }
+        if pressed || wheel {
+            if let Some(toolbar) = &mut self.toolbar {
+                toolbar.view.begin_interaction(route.document != TOOLBAR);
+            }
         }
         if pressed {
             let popup = self.popup.as_ref().map(|popup| popup.page.document);
@@ -2700,6 +2763,15 @@ impl Host {
             return Ok(());
         }
         match event {
+            Event::RootScroll { delta_y, at_top }
+                if active && self.popup.is_none() && !self.tabs.active.omnibox.focused =>
+            {
+                if let Some(height) = self.toolbar.as_mut()
+                    .and_then(|bar| bar.view.scroll(delta_y, at_top))
+                {
+                    self.resize_toolbar(height);
+                }
+            }
             Event::HistoryNavigation(delta) if !toolbar && !popup => {
                 self.history_for(document.0, delta as isize)?;
             }
@@ -2881,7 +2953,15 @@ impl Host {
                 }
             }
             Event::ControlActivated { target } if toolbar || popup => {
-                if let Some(action) = target.filter(|target| target != "address") {
+                if toolbar && self.toolbar.as_ref().is_some_and(|bar| bar.view.collapsed()) {
+                    self.expand_toolbar();
+                } else if toolbar && target.as_deref() == Some("address") {
+                    // A recognized tap has no preceding native mouse-down.
+                    // Select on first activation only, preserving later caret taps.
+                    if !self.tabs.active.omnibox.focused {
+                        self.focus_address();
+                    }
+                } else if let Some(action) = target {
                     if popup {
                         self.dismiss_popup();
                         self.scene();
@@ -2916,6 +2996,11 @@ impl Host {
                             self.active_pages();
                             self.scene();
                         }
+                    }
+                    Action::Revert
+                        if selected && self.toolbar.as_ref().is_some_and(|t| t.view.expandable()) =>
+                    {
+                        self.cancel_edit();
                     }
                     Action::Revert => {
                         tab.omnibox.reset(true);

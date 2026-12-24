@@ -148,6 +148,34 @@ pub fn CanonicalFlingWheelInput(
     (wheel, input)
 }
 
+/// InputRouterImpl::ScaleEvent (input_router_impl.cc:65-70,667) and
+/// ui::TranslateAndScaleWebInputEvent (blink_event_util.cc:554-629).
+/// PublishGeneratedGestures carries the DIP-to-widget conversion as an
+/// inverse frame scale. Consume it on the forwarded copy, after browser
+/// gesture filtering and fling generation, before cc or Blink can replace
+/// the transform with the visual viewport's scale and offset.
+pub fn ScaleGestureForRenderer(event: &mut interaction::input_events::WebGestureEvent) {
+    use interaction::input_events::web::{ScrollGranularity::*, Type};
+    let scale = event.FrameScale();
+    if scale == 1.0 {
+        return;
+    }
+    if matches!(event.GetType(), Type::kGestureScrollBegin | Type::kGestureScrollUpdate) {
+        if !matches!(event.DeltaUnits(), kScrollByPixel | kScrollByPrecisePixel) {
+            // Line, page and document units have no device pixel scale.
+            event.SetPositionInWidget(event.PositionInRootFrame());
+            event.SetFrameTranslate(Default::default());
+            event.SetFrameScale(1.0);
+            return;
+        }
+        if event.GetType() == Type::kGestureScrollUpdate {
+            event.data.scroll_update.delta_x_unconstrained /= scale;
+            event.data.scroll_update.delta_y_unconstrained /= scale;
+        }
+    }
+    event.FlattenTransform();
+}
+
 /// The gesture with its input owner's dispatch identity.
 pub fn GestureCompositorInputWithDispatchId(
     gesture: &interaction::input_events::WebGestureEvent,

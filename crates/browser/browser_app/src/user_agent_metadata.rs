@@ -28,20 +28,27 @@ pub(crate) fn configure(
     headless: bool,
 ) {
     let product = if headless { "HeadlessChrome" } else { "Chrome" };
+    let form = match platform.form_factor {
+        platform::FormFactor::Desktop => DESKTOP_FORM_FACTOR,
+        platform::FormFactor::Mobile => "Mobile",
+        platform::FormFactor::Tablet => "Tablet",
+    };
+    let mobile = platform.form_factor == platform::FormFactor::Mobile;
+    let suffix = if mobile { " Mobile" } else { "" };
     options.user_agent = format!(
-        "Mozilla/5.0 ({}) AppleWebKit/537.36 (KHTML, like Gecko) {product}/{} Safari/537.36",
+        "Mozilla/5.0 ({}) AppleWebKit/537.36 (KHTML, like Gecko) {product}/{}{suffix} Safari/537.36",
         platform.reduced,
         loader::network::PRODUCT_VERSION,
     );
     options.user_agent_metadata = Some(UserAgentMetadata {
         brand_version_list: GetUserAgentBrandList(UserAgentBrandVersionType::kMajorVersion),
-        mobile: false,
+        mobile,
         platform: platform.name.clone(),
         brand_full_version_list: GetUserAgentBrandList(UserAgentBrandVersionType::kFullVersion),
         full_version: loader::network::PRODUCT_VERSION.to_owned(),
         architecture: platform.architecture.clone(),
         model: String::new(),
-        form_factors: vec![DESKTOP_FORM_FACTOR.to_owned()],
+        form_factors: vec![form.to_owned()],
         bitness: platform.bitness.clone(),
         wow64: platform.wow64,
         platform_version: platform.version.clone(),

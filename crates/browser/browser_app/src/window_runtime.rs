@@ -9,7 +9,7 @@ use crate::{
 };
 use foundation::begin_frame::BeginFrameSource;
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::BTreeMap,
     io,
     sync::{mpsc, Arc},
     time::{Duration, Instant},
@@ -113,7 +113,15 @@ impl SurfaceReadiness {
                         return None;
                     }
                 }
-                self.local_surface_ids.insert(document, local_surface_id);
+                // RenderFrameMetadataProviderImpl::OnRenderFrameMetadataChanged
+                // (render_frame_metadata_provider_impl.cc:128-154) notifies
+                // RenderWidgetHostImpl::OnLocalSurfaceIdChanged (:2966-2984)
+                // before activation. Repeated frames of the old Surface cannot
+                // acknowledge a newer resize. Do not wait behind Display draws.
+                let previous = self.local_surface_ids.insert(document, local_surface_id);
+                if previous != Some(local_surface_id) {
+                    (submitted.visual_properties_ack)();
+                }
                 self.viewports.insert(document, submitted.viewport);
                 self.embedder_revisions.insert(
                     document,
@@ -275,7 +283,7 @@ impl SurfaceReadiness {
 pub(crate) enum Command {
     Display(display::Message),
     Tick(BeginFrame),
-    SwapStarted,
+    SwapSkipped,
     Ack(u64),
     /// SurfaceManager::SurfaceDamageExpected: a Page producer that needs
     /// BeginFrames was sent this one (CompositorFrameSinkSupport::OnBeginFrame).
@@ -327,71 +335,36 @@ pub(crate) enum DisplayWork {
     Command(display::Message),
     SwapAckReady,
 }
-pub(crate) fn ReceiveDisplayWork(
-    receiver: &mpsc::Receiver<DisplayWork>,
-    pending: &mut VecDeque<DisplayWork>,
-) -> Result<DisplayWork, mpsc::RecvError> {
-    // Finish the selected batch before accepting new work; incoming frames
-    // cannot indefinitely postpone its selected draw deadline.
-    if let Some(message) = pending.pop_front() {
-        return Ok(message);
+
+fn display_timing(frame: BeginFrame) -> viz::FrameTiming {
+    viz::FrameTiming {
+        frame_id: viz::BeginFrameId {
+            source_id: frame.source_id,
+            sequence_number: frame.sequence_number,
+        },
+        frame_time: frame.frame_time,
+        interval: frame.interval,
+        source_deadline: frame.deadline,
     }
-    //
-    // The batch keeps the order the presentation thread posted in. In Viz the
-    // DisplayScheduler deadline task (display_scheduler.cc
-    // OnBeginFrameDeadline -> Display::DrawAndSwap) and each
-    // CompositorFrameSinkSupport::SubmitCompositorFrame are separate tasks on
-    // the one Viz thread, run in posted order: a frame submitted after the
-    // deadline fired never cancels that draw, it damages the display for the
-    // next deadline. The presentation thread's scheduler has already counted
-    // a posted Submit as this BeginFrame's DrawAndSwap, so dropping it (as an
-    // earlier version did when a Prepare followed it in the same batch) lost
-    // the whole vsync and the next draw jumped two compositor frames.
-    // Only a draw that directly follows another draw, with no surface
-    // submission between them, is redundant: it would aggregate the same
-    // surfaces, so the later BeginFrame's request replaces the earlier one.
-    let mut message = receiver.recv()?;
-    let mut coalesced = 0usize;
-    loop {
-        match message {
-            DisplayWork::Command(command @ display::Message::Prepare { .. }) => {
-                pending.push_back(DisplayWork::Command(command));
-            }
-            DisplayWork::Command(command @ display::Message::Submit { .. }) => {
-                if matches!(
-                    pending.back(),
-                    Some(DisplayWork::Command(display::Message::Submit { .. }))
-                ) {
-                    pending.pop_back();
-                    coalesced += 1;
-                }
-                pending.push_back(DisplayWork::Command(command));
-            }
-            control => {
-                pending.push_back(control);
-                break;
-            }
-        }
-        match receiver.try_recv() {
-            Ok(next) => message = next,
-            Err(_) => break,
-        }
-    }
-    if coalesced > 0 {
-        browser_tracing::instant(
-            "frame",
-            "DisplayDrawRequestsCoalesced",
-            &[("requests", coalesced as f64)],
-        );
-    }
-    Ok(pending.pop_front().expect("received display work"))
+}
+
+// Chromium runs the scheduler and Display::DrawAndSwap on one sequence
+// (display_scheduler.cc:810-838, display.cc:1099-1103,1138-1141). With
+// a dedicated display thread the queued draw must already occupy a slot.
+// Every draw completes with either a real swap ACK or a skipped swap.
+fn scheduled_draw(
+    scheduler: &mut viz::DisplayScheduler<BeginFrame>,
+    frame: BeginFrame,
+) -> DisplayWork {
+    scheduler.DidSwapBuffers();
+    DisplayWork::Command(display::Message::Submit { frame })
 }
 
 fn apply_display_work(
     display: &mut Display,
     acks: &mpsc::Receiver<u64>,
     work: DisplayWork,
-    post_swap_started: &Arc<dyn Fn() + Send + Sync>,
+    post_swap_skipped: &Arc<dyn Fn() + Send + Sync>,
     post_ack: &Arc<dyn Fn(u64) + Send + Sync>,
 ) -> io::Result<Vec<display::Effect>> {
     // Completion tokens have their own queue and are consumed by the Display
@@ -400,12 +373,12 @@ fn apply_display_work(
     while let Ok(id) = acks.try_recv() {
         effects.extend(display.Handle(
             display::Message::SwapAck(id),
-            post_swap_started,
+            post_swap_skipped,
             post_ack,
         )?);
     }
     if let DisplayWork::Command(message) = work {
-        effects.extend(display.Handle(message, post_swap_started, post_ack)?);
+        effects.extend(display.Handle(message, post_swap_skipped, post_ack)?);
     }
     Ok(effects)
 }
@@ -420,9 +393,9 @@ fn run(
     reply: mpsc::Sender<Command>,
 ) -> io::Result<()> {
     let (acks, ack_receiver) = mpsc::channel();
-    let swap_started_reply = reply.clone();
-    let post_swap_started: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
-        let _ = swap_started_reply.send(Command::SwapStarted);
+    let swap_skipped_reply = reply.clone();
+    let post_swap_skipped: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+        let _ = swap_skipped_reply.send(Command::SwapSkipped);
     });
     let post_ack: Arc<dyn Fn(u64) + Send + Sync> = Arc::new(move |id| {
         if acks.send(id).is_ok() {
@@ -435,7 +408,7 @@ fn run(
         let (sender, receiver) = mpsc::channel();
         remote = Some(sender);
         let source = source.clone();
-        let post_swap_started = post_swap_started.clone();
+        let post_swap_skipped = post_swap_skipped.clone();
         let post_ack = post_ack.clone();
         std::thread::Builder::new()
             .name("window-display".into())
@@ -443,8 +416,7 @@ fn run(
             .spawn(move || {
                 initialize_thread();
                 let mut display = Display::New(target, output.clone(), config.capture_frames, font_render);
-                let mut pending = VecDeque::new();
-                while let Ok(work) = ReceiveDisplayWork(&receiver, &mut pending) {
+                while let Ok(work) = receiver.recv() {
                     if matches!(work, DisplayWork::Command(display::Message::Stop)) {
                         break;
                     }
@@ -452,7 +424,7 @@ fn run(
                         &mut display,
                         &ack_receiver,
                         work,
-                        &post_swap_started,
+                        &post_swap_skipped,
                         &post_ack,
                     );
                     match result {
@@ -482,7 +454,7 @@ fn run(
                 .send(work)
                 .map_err(|_| io::Error::other("Display stopped"))?;
         } else if let Some((display, acks)) = &mut local {
-            for _ in apply_display_work(display, acks, work, &post_swap_started, &post_ack)? {
+            for _ in apply_display_work(display, acks, work, &post_swap_skipped, &post_ack)? {
                 source.request_begin_frame();
             }
         }
@@ -593,7 +565,7 @@ fn run(
                     if let Some(frame) = scheduler.OnDisplayDamaged(damage_frame_id, Instant::now())
                     {
                         surfaces.did_schedule_draw();
-                        dispatch(DisplayWork::Command(display::Message::Submit { frame }))?;
+                        dispatch(scheduled_draw(&mut scheduler, frame))?;
                     }
                 }
                 if all_surfaces_ready.is_some() {
@@ -601,22 +573,11 @@ fn run(
                 }
             }
             Ok(Command::Tick(frame)) => {
-                current_begin_frame = viz::BeginFrameId {
-                    source_id: frame.source_id,
-                    sequence_number: frame.sequence_number,
-                };
-                if let Some(previous) = scheduler.BeginFrame(
-                    frame,
-                    viz::FrameTiming {
-                        frame_id: current_begin_frame,
-                        frame_time: frame.frame_time,
-                        interval: frame.interval,
-                        source_deadline: frame.deadline,
-                    },
-                ) {
-                    dispatch(DisplayWork::Command(display::Message::Submit {
-                        frame: previous.Payload(),
-                    }))?;
+                let timing = display_timing(frame);
+                current_begin_frame = timing.frame_id;
+                if let Some(previous) = scheduler.OnBeginFrameContinuation(frame, timing) {
+                    surfaces.did_schedule_draw();
+                    dispatch(scheduled_draw(&mut scheduler, previous))?;
                 }
                 // DisplayScheduler::OnBeginFrameContinuation ->
                 // UpdateHasPendingSurfaces (display_scheduler.cc:461-484) and
@@ -637,8 +598,8 @@ fn run(
                 let pending = scheduler.PendingFrame().unwrap();
                 scheduler.MarkPrepared(pending, true);
             }
-            Ok(Command::SwapStarted) => {
-                scheduler.DidSwapBuffers();
+            Ok(Command::SwapSkipped) => {
+                scheduler.DidReceiveSwapBuffersAck();
             }
             Ok(Command::Ack(_id)) => {
                 scheduler.DidReceiveSwapBuffersAck();
@@ -648,7 +609,7 @@ fn run(
         }
         if let Some(frame) = scheduler.TakeIfDrawDue(Instant::now()) {
             surfaces.did_schedule_draw();
-            dispatch(DisplayWork::Command(display::Message::Submit { frame }))?;
+            dispatch(scheduled_draw(&mut scheduler, frame))?;
         }
     }
 }
@@ -687,6 +648,32 @@ mod tests {
         state.surface_damage_expected(content, frame(6));
         assert!(state.has_pending_begin_frame_surfaces(frame(6)));
         assert!(!state.has_pending_begin_frame_surfaces(frame(5)));
+    }
+
+    #[test]
+    fn queued_draw_throttles_resize_until_display_completes_it() {
+        let start = Instant::now();
+        let interval = Duration::from_micros(16_667);
+        let mut scheduler = viz::DisplayScheduler::new(viz::PendingSwapParams::default(), false, true);
+        let tick = |sequence_number: u32, scheduler: &mut viz::DisplayScheduler<BeginFrame>| {
+            let frame_time = start + interval * sequence_number;
+            let frame = BeginFrame::from(foundation::begin_frame::BeginFrameArgs {
+                source_id: 1,
+                sequence_number: u64::from(sequence_number),
+                frame_time,
+                interval,
+                deadline: frame_time + interval,
+            });
+            scheduler.OnBeginFrameContinuation(frame, display_timing(frame))
+        };
+        assert!(tick(1, &mut scheduler).is_none());
+        let first = tick(2, &mut scheduler).unwrap();
+        let _queued = scheduled_draw(&mut scheduler, first);
+        // Neither deadline may enqueue another draw while Display is busy.
+        assert!(tick(3, &mut scheduler).is_none());
+        assert!(tick(4, &mut scheduler).is_none());
+        scheduler.DidReceiveSwapBuffersAck();
+        assert_eq!(tick(5, &mut scheduler).unwrap().sequence_number, 4);
     }
 
     #[test]
