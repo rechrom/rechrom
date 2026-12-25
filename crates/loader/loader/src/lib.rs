@@ -13,6 +13,7 @@
 //! decides when it is pumped, polled and completed.
 
 pub mod document_loader;
+mod fetch_context;
 /// FrameLoader: one per LocalFrame, owning the frame's DocumentLoader
 /// (`LoaderEngine`) and talking up through its `LocalFrameClient`.
 pub mod frame_loader;
@@ -20,11 +21,15 @@ pub mod frame_loader;
 /// platform/loader/fetch as the embedding and its resource clients name it:
 /// ResourceFetcher, its resources, decode jobs and the XHR transport.
 pub mod fetch {
+    pub use crate::fetch_context::{
+        DocumentRequestOrigin, FetchContext, FetchClientSettings, FrameFetchSecurity,
+        FrameFetchSecurityForChildFrame, RawResourceFetchOptions,
+    };
     pub use loader_fetch::{
         decode, xhr_transport, AwaitResource, DecodedImageResource, DecodedVideoFrame,
         FetcherTaskRunner, RawResource, RawResourceObserver, RequireResponse, ResourceFetcher,
         ResourceLoadEventPolicy, ResourceMemoryDiagnostics, ResourceTimingContext,
-        ResourceTimingInfo, TextTrackResource, TextTrackResourceClient, XMLHttpRequestRegistry,
+        ResourceTimingInfo, TextTrackResource, TextTrackResourceClient,
     };
 }
 
@@ -33,7 +38,7 @@ pub mod fetch {
 /// (net/cookies, RestrictedCookieManager).
 pub mod network {
     pub use loader_network::{
-        cookies, fetch_policy, net_filename, websocket, DecodeStaticDataURL, DefaultURLLoader,
+        cookies, cors, fetch_policy, net_filename, websocket, DecodeStaticDataURL, DefaultURLLoader,
         DefaultURLLoaderOptions,
         FetchCredentialsMode, FetchKeepaliveMetricsSnapshot, FetchMode, FetchOrigin,
         FetchRedirectMode, NetworkFetchOptions, RedirectInfo, ReferrerPolicy, RequestDefer,

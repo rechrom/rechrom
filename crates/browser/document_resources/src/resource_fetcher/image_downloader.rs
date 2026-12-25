@@ -104,7 +104,7 @@ impl DocumentResourceFetcher {
             ..Default::default()
         };
         let security = self.html_images.security.borrow().clone()?;
-        let origin = Self::ImageRequestOrigin(self.document.borrow().GetDocument());
+        let origin = loader::fetch::DocumentRequestOrigin(self.document.borrow().GetDocument());
         self.ConfigureImageNetworkRequest(
             &mut request,
             security(),

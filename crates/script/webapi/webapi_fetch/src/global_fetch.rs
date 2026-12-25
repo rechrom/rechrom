@@ -16,12 +16,15 @@
 
 use crate::body::BodyData;
 use crate::headers::FetchHeaderList;
+use crate::idl::{RequestCredentials, RequestMode, RequestRedirect, ResponseType};
 use crate::request::Request;
 use crate::response::Response;
 use crate::wrapper_store::FetchBindingsHost;
+use loader::fetch::xhr_transport::{FetchResponseType, XMLHttpRequestData, XMLHttpResponseData};
+use loader::network::{FetchCredentialsMode, FetchMode, FetchRedirectMode, ReferrerPolicy};
 use std::{rc::Rc, sync::Arc};
 use webapi_bindings::idl::{IDLException, IDLResult};
-use loader::fetch::xhr_transport::{XMLHttpRequestData, XMLHttpResponseData};
+use weborigin::content_security_policy::CSPRequestContext;
 
 /// How a fetch proceeds once its Request exists.
 pub enum FetchStart {
@@ -65,7 +68,8 @@ pub fn StartFetch(
             "OK".into(),
             vec![url],
             &headers,
-            blob.bytes.clone(),
+            Some(blob.bytes.clone()),
+            ResponseType::Basic,
         )));
     }
     let body = match request.body.Buffer() {
@@ -73,18 +77,61 @@ pub fn StartFetch(
         Some(data) => data.ReadSync()?.to_vec(),
         None => Vec::new(),
     };
-    let headers = request.headers.header_list.borrow().List().to_vec();
+    let headers = request.headers.header_list.borrow().SortAndCombine();
+    // FetchManager::Loader::PerformHTTPFetch (fetch_manager.cc:1129-1156).
+    // An explicit referrer (including "") never changes the request initiator.
+    let settings = store.FetchSettings().ok_or_else(Failed)?;
+    let mut fetch = settings.Request(
+        CSPRequestContext::Fetch,
+        match request.mode {
+            RequestMode::Cors => FetchMode::Cors,
+            RequestMode::SameOrigin => FetchMode::SameOrigin,
+            RequestMode::NoCors => FetchMode::NoCors,
+            RequestMode::Navigate => return Err(Failed()),
+        },
+        match request.credentials {
+            RequestCredentials::Omit => FetchCredentialsMode::Omit,
+            RequestCredentials::SameOrigin => FetchCredentialsMode::SameOrigin,
+            RequestCredentials::Include => FetchCredentialsMode::Include,
+        },
+        match request.redirect {
+            RequestRedirect::Follow => FetchRedirectMode::Follow,
+            RequestRedirect::Error => FetchRedirectMode::Error,
+            RequestRedirect::Manual => FetchRedirectMode::Manual,
+        },
+        request.keepalive,
+    );
+    fetch.preflight_cache_mode =
+        loader::network::cors::PreflightCacheMode::FromRequestCache(request.cache.AsStr());
+    let referrer = match request.referrer.as_str() {
+        "about:client" => referrer,
+        other => other,
+    };
     Ok(FetchStart::Network(XMLHttpRequestData {
         method: request.method.clone(),
         url,
         referrer: referrer.to_owned(),
+        referrer_policy: Some(
+            ReferrerPolicy::FromString(request.referrer_policy.AsStr())
+                .unwrap_or(settings.referrer_policy),
+        ),
+        fetch: Some(fetch),
         body,
         headers,
+        ..Default::default()
     }))
 }
 
-/// Response::Create over the loader's response (a basic response with the
-/// final URL, status, status text, header list and body). The MIME type
+pub(crate) fn ResponseKind(kind: FetchResponseType) -> ResponseType {
+    match kind {
+        FetchResponseType::Basic => ResponseType::Basic,
+        FetchResponseType::Cors => ResponseType::Cors,
+        FetchResponseType::Opaque => ResponseType::Opaque,
+        FetchResponseType::OpaqueRedirect => ResponseType::Opaqueredirect,
+    }
+}
+
+/// Response::Create over the loader's filtered response. The MIME type
 /// the transport resolved is the Content-Type when the header list has
 /// none.
 pub fn NetworkResponse(response: XMLHttpResponseData) -> Rc<Response> {
@@ -98,7 +145,9 @@ pub fn NetworkResponse(response: XMLHttpResponseData) -> Rc<Response> {
     // FetchResponseData's URL list (fetch_manager.cc:762): every URL the
     // request was redirected through, so Response.redirected and
     // Response.url read the chain (response.cc:477-493).
-    let url_list = if response.url_list.is_empty() {
+    let response_type = ResponseKind(response.response_type);
+    let null_body = response.HasNullBody();
+    let url_list = if response.url_list.is_empty() && !response.final_url.is_empty() {
         vec![response.final_url]
     } else {
         response.url_list
@@ -108,6 +157,7 @@ pub fn NetworkResponse(response: XMLHttpResponseData) -> Rc<Response> {
         response.status_text,
         url_list,
         &headers,
-        Arc::from(response.body),
+        (!null_body).then(|| Arc::from(response.body)),
+        response_type,
     )
 }

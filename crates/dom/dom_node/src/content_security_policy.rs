@@ -63,6 +63,8 @@ struct Policy {
     font_src: Option<(String, SourceList)>,
     form_action: Option<(String, SourceList)>,
     base_uri: Option<(String, SourceList)>,
+    worker_src: Option<(String, SourceList)>,
+    child_src: Option<(String, SourceList)>,
     script_src: Option<(String, SourceList)>,
     script_src_elem: Option<(String, SourceList)>,
     require_trusted_types_for_script: bool,
@@ -167,6 +169,12 @@ impl PersistentDocument {
     }
 }
 impl DocumentContentSecurityPolicy {
+    /// DedicatedWorkerGlobalScope::Initialize (dedicated_worker_global_scope.cc:
+    /// 241-273). Freeze the creator's policy list for local-scheme workers.
+    pub fn WorkerSnapshot(&self) -> Arc<dyn CSPRequestPolicy> {
+        Arc::new(PolicySnapshot(self.compiled.read().expect("CSP owner").clone()))
+    }
+
     /// Main Document's own CSP; an isolated world's separate policy does not
     /// make the main policy active. ContentSecurityPolicy::IsActive.
     pub fn BindDocumentNodeId(&self, id: u64) {
@@ -412,6 +420,10 @@ impl CSPRequestPolicy for PolicySnapshot {
                 CSPRequestContext::Image | CSPRequestContext::ImageSet
             ) {
                 CSPDirective::ImgSrc
+            } else if request.context == CSPRequestContext::WorkerMainScript {
+                CSPDirective::WorkerSrc
+            } else if request.context == CSPRequestContext::WorkerScript {
+                CSPDirective::ScriptSrc
             } else if request.context == CSPRequestContext::Font {
                 CSPDirective::FontSrc
             } else if request.context == CSPRequestContext::Track {
@@ -613,8 +625,10 @@ impl PolicySnapshot {
                 CSPDirective::FontSrc => &policy.font_src,
                 CSPDirective::FormAction => &policy.form_action,
                 CSPDirective::BaseURI => &policy.base_uri,
+                CSPDirective::WorkerSrc => &policy.worker_src,
+                CSPDirective::ChildSrc => &policy.child_src,
+                CSPDirective::ScriptSrc => &policy.script_src,
                 CSPDirective::DefaultSrc
-                | CSPDirective::ScriptSrc
                 | CSPDirective::ScriptSrcElem
                 | CSPDirective::TrustedTypes
                 | CSPDirective::RequireTrustedTypesFor => {
@@ -622,6 +636,16 @@ impl PolicySnapshot {
                 }
             };
             let operative = source_list.as_ref().map(|s| (effective, s)).or_else(|| {
+                // CSPDirectiveList::OperativeDirective (csp_directive_list.cc:
+                // 582-642). Keep the actual fallback directive for reporting.
+                if effective == CSPDirective::WorkerSrc {
+                    if let Some(list) = &policy.child_src {
+                        return Some((CSPDirective::ChildSrc, list));
+                    }
+                    if let Some(list) = &policy.script_src {
+                        return Some((CSPDirective::ScriptSrc, list));
+                    }
+                }
                 // form-action is not a fetch directive and has no default-src
                 // fallback (CSPDirectiveList::OperativeDirective source).
                 if matches!(effective, CSPDirective::FormAction | CSPDirective::BaseURI) {
@@ -666,8 +690,10 @@ impl PolicySnapshot {
                     CSPDirective::FontSrc => "Loading the font '",
                     CSPDirective::FormAction => "Sending form data to '",
                     CSPDirective::BaseURI => "Setting the document's base URI to '",
+                    CSPDirective::WorkerSrc => "Creating a worker from '",
+                    CSPDirective::ChildSrc => "Loading the child resource '",
+                    CSPDirective::ScriptSrc => "Loading the script '",
                     CSPDirective::DefaultSrc
-                    | CSPDirective::ScriptSrc
                     | CSPDirective::ScriptSrcElem
                     | CSPDirective::TrustedTypes
                     | CSPDirective::RequireTrustedTypesFor => unreachable!(
@@ -783,6 +809,8 @@ fn parse_policy(
         font_src: None,
         form_action: None,
         base_uri: None,
+        worker_src: None,
+        child_src: None,
         script_src: None,
         script_src_elem: None,
         require_trusted_types_for_script: false,
@@ -829,6 +857,12 @@ fn parse_policy(
             continue;
         }
         match name.as_str() {
+            "worker-src" => {
+                policy.worker_src = Some((value.into(), parse_list(value, header, errors)))
+            }
+            "child-src" => {
+                policy.child_src = Some((value.into(), parse_list(value, header, errors)))
+            }
             "script-src" => {
                 policy.script_src = Some((value.into(), parse_list(value, header, errors)))
             }
@@ -900,8 +934,6 @@ fn parse_policy(
             | "object-src"
             | "frame-src"
             | "frame-ancestors"
-            | "child-src"
-            | "worker-src"
             | "manifest-src"
             | "fenced-frame-src"
             | "treat-as-public-address" => {}

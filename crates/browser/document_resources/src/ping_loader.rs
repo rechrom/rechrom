@@ -6,7 +6,7 @@ use crate::frame_fetch_context::{FrameFetchSecurity, FrameFetchSecurityForChildF
 use crate::{DocumentResourceFetcher, RawResourceFetchOptions};
 use dom::Document;
 use loader::network::{
-    FetchCredentialsMode, FetchMode, FetchOrigin, FetchRedirectMode, URLRequest,
+    FetchCredentialsMode, FetchMode, FetchRedirectMode, URLRequest,
 };
 use weborigin::content_security_policy::{CSPRequestContext, CSPWorld};
 
@@ -21,15 +21,7 @@ pub fn SendLinkAuditPing(
     request: URLRequest,
     world: CSPWorld,
 ) -> loader::fetch::RawResource {
-    let origin = document.SecurityContext().Origin();
-    let requestor_origin = match origin.Tuple() {
-        Some(tuple) => FetchOrigin::Tuple {
-            scheme: tuple.scheme.clone(),
-            host: tuple.host.clone(),
-            port: tuple.port,
-        },
-        None => FetchOrigin::Opaque(origin.OpaqueNonce().expect("original opaque request origin")),
-    };
+    let requestor_origin = loader::fetch::DocumentRequestOrigin(document);
     let security = match top {
         Some(top) => FrameFetchSecurityForChildFrame(document, top),
         None => FrameFetchSecurity(document),

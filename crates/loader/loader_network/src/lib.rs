@@ -5,6 +5,7 @@
 #![allow(non_snake_case)]
 
 pub mod cookies;
+pub mod cors;
 pub mod fetch_policy;
 pub mod net_filename;
 pub mod http_transport;

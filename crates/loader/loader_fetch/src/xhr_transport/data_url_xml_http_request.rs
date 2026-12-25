@@ -38,6 +38,8 @@ pub fn DataURLXMLHttpResponse(request: &XMLHttpRequestData) -> io::Result<XMLHtt
         url_list: vec![request.url.clone()],
         mime_type: response.mime_type,
         body: response.body,
+        head: request.method == "HEAD",
+        ..Default::default()
     })
 }
 

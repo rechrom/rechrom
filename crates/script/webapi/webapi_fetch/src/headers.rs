@@ -1,17 +1,14 @@
 //! Headers behind its generated `HeadersImpl` (idl/headers.idl).
 //! Chromium core/fetch/headers.cc and fetch_header_list.cc: the header
 //! list, its validation, combination and the sort-and-combine iteration.
-//!
-//! Every Headers object has the guard "none" (headers.cc kNoneGuard): the
-//! request, request-no-cors, response and immutable guards are not
-//! translated, so the native Request / Response (prepared, not routed)
-//! share this owner with that guard.
+//! Guards follow the owner (headers.cc:75-140,153-205,238-300).
 
 use crate::idl::HeadersImpl;
 use crate::wrapper_store::FetchBindingsHost;
 #[allow(unused_imports)]
 use interaction::script::ScriptNativeObject;
 use javascript::javascript_runtime::{HostObjectRef, HostValue};
+use loader::network::cors;
 use std::any::Any;
 use std::cell::RefCell;
 use webapi_bindings::idl::{DOMString, IDLException, IDLResult};
@@ -49,13 +46,9 @@ impl FetchHeaderList {
     pub fn Append(&mut self, name: &str, value: &str) {
         self.list.push((name.to_owned(), value.to_owned()));
     }
-    /// The header list in insertion order (the request a fetch() sends).
+    /// The header list in insertion order.
     pub fn List(&self) -> &[(String, String)] {
         &self.list
-    }
-    /// FetchHeaderList::ClearList.
-    pub fn ClearList(&mut self) {
-        self.list.clear();
     }
     /// FetchHeaderList::ExtractMIMEType (fetch_header_list.cc:59-69): the
     /// combined Content-Type value, ASCII lowercase, or the empty string.
@@ -130,28 +123,66 @@ impl FetchHeaderList {
     }
 }
 
-/// Headers (headers.h): its header list. Its guard is always "none".
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) enum Guard {
+    #[default]
+    None,
+    Request,
+    NoCors,
+    Response,
+    Immutable,
+}
+
+impl Guard {
+    fn Allows(self, name: &str, value: &str) -> IDLResult<bool> {
+        Ok(match self {
+            Self::None => true,
+            Self::Request => !cors::IsForbiddenRequestHeader(name, value),
+            Self::NoCors => cors::IsNoCorsSafelistedHeader(name, value),
+            Self::Response => !cors::IsForbiddenResponseHeaderName(name),
+            Self::Immutable => return Err(Invalid("Headers are immutable")),
+        })
+    }
+}
+
 pub struct Headers {
+    guard: Guard,
     pub header_list: RefCell<FetchHeaderList>,
 }
 
 impl Headers {
-    /// Headers::Create with an empty list.
     pub fn Create() -> std::rc::Rc<Self> {
+        Self::Guarded(Guard::None)
+    }
+
+    pub(crate) fn Guarded(guard: Guard) -> std::rc::Rc<Self> {
         std::rc::Rc::new(Self {
-            header_list: RefCell::new(FetchHeaderList::default()),
+            guard,
+            header_list: Default::default(),
         })
     }
-    /// Headers::Create(FetchHeaderList*) over a copy of `list`
-    /// (FetchHeaderList::Clone): Request / Response clone and the copy of
-    /// an input Request's headers.
-    pub fn CreateWithList(list: &FetchHeaderList) -> std::rc::Rc<Self> {
+
+    pub(crate) fn ForRequest(no_cors: bool) -> std::rc::Rc<Self> {
+        Self::Guarded(if no_cors {
+            Guard::NoCors
+        } else {
+            Guard::Request
+        })
+    }
+
+    pub(crate) fn CreateWithList(guard: Guard, list: &FetchHeaderList) -> std::rc::Rc<Self> {
         std::rc::Rc::new(Self {
+            guard,
             header_list: RefCell::new(FetchHeaderList {
                 list: list.list.clone(),
             }),
         })
     }
+
+    pub(crate) fn CloneHeaders(&self) -> std::rc::Rc<Self> {
+        Self::CreateWithList(self.guard, &self.header_list.borrow())
+    }
+
     /// Headers::FillWith (headers.cc:333-370): the converted HeadersInit,
     /// a sequence of name/value pairs or a record.
     pub fn FillWith(&self, init: Option<HostValue>) -> IDLResult<()> {
@@ -177,7 +208,7 @@ impl Headers {
         }
         Ok(())
     }
-    /// Headers::append (headers.cc:75-140) for the none guard.
+    /// Headers::append (headers.cc:75-140).
     pub fn Append(&self, name: &str, value: &str) -> IDLResult<()> {
         HeadersBinding::AppendTo(self, name, value)
     }
@@ -234,7 +265,7 @@ impl HeadersBinding<'_> {
             .ok_or_else(|| Invalid("Illegal invocation"))?;
         f(headers)
     }
-    /// Headers::append (headers.cc:75-140) for the none guard.
+    /// Headers::append (headers.cc:75-140).
     fn AppendTo(headers: &Headers, name: &str, value: &str) -> IDLResult<()> {
         let value = FetchHeaderList::NormalizeHeaderValue(value);
         if !FetchHeaderList::IsValidHeaderName(name) {
@@ -243,7 +274,15 @@ impl HeadersBinding<'_> {
         if !FetchHeaderList::IsValidHeaderValue(value) {
             return Err(Invalid("Invalid value"));
         }
-        headers.header_list.borrow_mut().Append(name, value);
+        let mut list = headers.header_list.borrow_mut();
+        let guard = headers.guard;
+        let combined = (guard == Guard::NoCors)
+            .then(|| list.Get(name))
+            .flatten()
+            .map(|old| format!("{old}, {value}"));
+        if guard.Allows(name, combined.as_deref().unwrap_or(value))? {
+            list.Append(name, value);
+        }
         Ok(())
     }
     fn ValidName(name: &DOMString) -> IDLResult<String> {
@@ -272,6 +311,9 @@ impl HeadersImpl for HeadersBinding<'_> {
     fn remove(&mut self, key: DOMString) -> IDLResult<()> {
         let name = Self::ValidName(&key)?;
         self.With(|headers| {
+            if headers.guard == Guard::Immutable {
+                return Err(Invalid("Headers are immutable"));
+            }
             headers.header_list.borrow_mut().Remove(&name);
             Ok(())
         })
@@ -295,7 +337,7 @@ impl HeadersImpl for HeadersBinding<'_> {
         let name = Self::ValidName(&key)?;
         self.With(|headers| Ok(headers.header_list.borrow().Has(&name)))
     }
-    /// Headers::set (headers.cc:238-300) for the none guard.
+    /// Headers::set (headers.cc:238-300).
     fn set(&mut self, key: DOMString, value: DOMString) -> IDLResult<()> {
         let value = value.ToText();
         let value = FetchHeaderList::NormalizeHeaderValue(&value);
@@ -304,7 +346,9 @@ impl HeadersImpl for HeadersBinding<'_> {
             return Err(Invalid("Invalid value"));
         }
         self.With(|headers| {
-            headers.header_list.borrow_mut().Set(&name, value);
+            if headers.guard.Allows(&name, value)? {
+                headers.header_list.borrow_mut().Set(&name, value);
+            }
             Ok(())
         })
     }

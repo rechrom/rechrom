@@ -1,12 +1,12 @@
 //! Fetch's immutable request-head values at the network-service boundary.
 //! Chromium services/network/public/cpp/resource_request.h; FetchParameters;
 //! KeepAliveURLLoader cc:150-159,1337-1389 (browser migration is enabled).
-use weborigin::content_security_policy::{
-    CSPRequestContext, CSPRequestPolicy, CSPViolation, CSPWorld,
-};
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
     Arc, Mutex,
+};
+use weborigin::content_security_policy::{
+    CSPRequestContext, CSPRequestPolicy, CSPViolation, CSPWorld,
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FetchMode {
@@ -61,8 +61,9 @@ impl FetchOrigin {
             }
         }
     }
-    pub(crate) fn IsSameOrigin(&self, url: &str) -> bool {
-        matches!(self, Self::Tuple { .. }) && crate::http_transport::IsSameOrigin(&self.Serialize(), url)
+    pub fn IsSameOrigin(&self, url: &str) -> bool {
+        matches!(self, Self::Tuple { .. })
+            && crate::http_transport::IsSameOrigin(&self.Serialize(), url)
     }
 }
 /// FetchUtils::FetchKeepAliveRequestState, fetch_utils.h:32-37.
@@ -102,7 +103,12 @@ impl FetchKeepaliveMetrics {
             CSPRequestContext::Ping => 0,
             CSPRequestContext::Beacon => 1,
             CSPRequestContext::CSPReport => 2,
-            CSPRequestContext::Image
+            CSPRequestContext::Fetch
+            | CSPRequestContext::XMLHttpRequest
+            | CSPRequestContext::EventSource
+            | CSPRequestContext::WorkerMainScript
+            | CSPRequestContext::WorkerScript
+            | CSPRequestContext::Image
             | CSPRequestContext::ImageSet
             | CSPRequestContext::Font
             | CSPRequestContext::Track => return,
@@ -142,6 +148,8 @@ pub struct NetworkFetchOptions {
     pub keepalive: bool,
     pub upgrade_if_insecure: bool,
     pub requestor_origin: FetchOrigin,
+    pub storage_key: Option<Arc<weborigin::security::StorageKey>>,
+    pub preflight_cache_mode: crate::cors::PreflightCacheMode,
     pub world: CSPWorld,
     pub context: CSPRequestContext,
     pub policy: Arc<dyn CSPRequestPolicy>,
@@ -153,8 +161,65 @@ pub struct NetworkFetchOptions {
     pub access_check_failed: Arc<AtomicBool>,
     pub security: Arc<crate::fetch_policy::RawFetchSecurityContext>,
     pub mixed_content_effects: Arc<Mutex<Vec<crate::fetch_policy::RawMixedContentEffect>>>,
-    pub local_network_access_effects: Arc<Mutex<Vec<crate::fetch_policy::RawLocalNetworkAccessEffect>>>,
+    pub local_network_access_effects:
+        Arc<Mutex<Vec<crate::fetch_policy::RawLocalNetworkAccessEffect>>>,
     pub policy_effect_wake: Option<crate::http_transport::HTTPWakeCallback>,
+}
+impl NetworkFetchOptions {
+    /// Run the same CSP check for local URL loaders and HTTP hops.
+    pub fn AllowsCSP(&self, url: &str, original: &str, redirected: bool) -> bool {
+        use weborigin::content_security_policy::{
+            CSPCheckHeaderType, CSPRedirectStatus, CSPReportingDisposition, CSPRequest,
+        };
+        let verdict = self.policy.AllowRequest(&CSPRequest {
+            url,
+            url_before_redirects: original,
+            context: self.context,
+            world: if self.keepalive {
+                CSPWorld::Main
+            } else {
+                self.world
+            },
+            redirect: if redirected {
+                CSPRedirectStatus::FollowedRedirect
+            } else {
+                CSPRedirectStatus::NoRedirect
+            },
+            reporting: if redirected && self.keepalive {
+                CSPReportingDisposition::SuppressReporting
+            } else {
+                CSPReportingDisposition::Report
+            },
+            check_header_type: CSPCheckHeaderType::All,
+        });
+        if !verdict.violations.is_empty() {
+            self.policy_violations
+                .lock()
+                .expect("CSP effect queue poisoned")
+                .extend(verdict.violations);
+            if let Some(wake) = &self.policy_effect_wake {
+                wake();
+            }
+        }
+        if !verdict.allowed {
+            self.access_check_failed.store(true, Ordering::Release);
+        }
+        verdict.allowed
+    }
+
+    /// These clients use the script transport. Other resources have already
+    /// passed the document fetcher's initial policy checks.
+    pub(crate) fn IsScriptRequest(&self) -> bool {
+        matches!(
+            self.context,
+            CSPRequestContext::Fetch
+                | CSPRequestContext::XMLHttpRequest
+                | CSPRequestContext::EventSource
+                | CSPRequestContext::WorkerMainScript
+                | CSPRequestContext::WorkerScript
+                | CSPRequestContext::Beacon
+        )
+    }
 }
 impl std::fmt::Debug for NetworkFetchOptions {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

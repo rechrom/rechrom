@@ -1156,6 +1156,15 @@
       }
       defineValue(this, 'url', url, true);
       defineValue(this, 'method', method, true);
+      for (const [key, fallback] of [['mode', 'cors'], ['credentials', 'same-origin'],
+                                    ['redirect', 'follow'], ['referrerPolicy', ''], ['cache', 'default']]) {
+        const inherited = input instanceof Request ? input[key] : fallback;
+        const value = options[key] === undefined ? inherited : String(options[key]);
+        if (key === 'mode' && !['cors', 'same-origin', 'no-cors'].includes(value)) {
+          throw new TypeError('Invalid request mode');
+        }
+        defineValue(this, key, value, true);
+      }
       defineValue(this, 'headers', headers, true);
       defineValue(this, 'signal', parentSignal ? createDependentSignal([parentSignal]) : createSignal(), true);
       bodyState.set(this, { body, used: false });
@@ -1178,7 +1187,7 @@
     get statusText() { return bodyState.get(this).statusText; }
     get headers() { return bodyState.get(this).headers; }
     get url() { return bodyState.get(this).url; }
-    get redirected() { return false; }
+    get redirected() { return !!bodyState.get(this).redirected; }
     get type() { return bodyState.get(this).type; }
     clone() {
       const state = bodyState.get(this);
@@ -1218,14 +1227,16 @@
           settled = true;
           reject(signal.reason);
         });
-        N.Fetch(request.url, request.method, body === null ? undefined : body, ...flat).then((result) => {
+        N.Fetch(request.url, request.method, body === null ? undefined : body,
+                request.mode, request.credentials, request.redirect, request.referrerPolicy, request.cache, ...flat).then((result) => {
           if (settled) return;
           settled = true;
           const response = Object.create(Response.prototype);
           const headers = new Headers();
           for (let index = 0; index + 1 < result[3].length; index += 2) headers.append(result[3][index], result[3][index + 1]);
           bodyState.set(response, {
-            body: result[4], used: false, status: result[0], statusText: result[1], url: result[2], headers, type: 'basic',
+            body: result[7] ? null : result[4], redirected: result[6],
+            used: false, status: result[0], statusText: result[1], url: result[2], headers, type: result[5],
           });
           resolve(response);
         }, (error) => {
@@ -1507,7 +1518,8 @@
       };
       if (!state.async) {
         state.send = true;
-        const record = N.FetchSync(state.url, state.method, payload === null ? undefined : payload, ...flat);
+        const record = N.FetchSync(state.url, state.method, payload === null ? undefined : payload,
+            'xhr', state.withCredentials ? 'include' : 'same-origin', 'follow', '', 'default', ...flat);
         state.send = false;
         state.readyState = 4;
         if (record === null) {
@@ -1543,7 +1555,8 @@
           }
         }, state.timeout, false);
       }
-      N.Fetch(state.url, state.method, payload === null ? undefined : payload, ...flat).then((record) => {
+      N.Fetch(state.url, state.method, payload === null ? undefined : payload,
+            'xhr', state.withCredentials ? 'include' : 'same-origin', 'follow', '', 'default', ...flat).then((record) => {
         if (!current()) return;
         finish(record);
         state.readyState = 2;

@@ -5,15 +5,14 @@
 //! Blink keeps a FetchResponseData (type, URL list, status, status
 //! message, header list, body buffer) behind the Response and a Headers
 //! object over its header list; here the Response owns those values and
-//! its Headers object owns the header list (guard "none": the response /
-//! immutable guards are not translated).
+//! its Headers object owns the header list with the response or immutable guard.
 //!
 //! Routed through `body_bindings::DispatchBody`; fetch() resolves with
 //! `Response::FromNetwork` (`global_fetch`).
 
 use crate::blob::RejectPromise;
 use crate::body::{Body, BodyConsumer, BodyData, ExtractBody, ScriptStateScope};
-use crate::headers::{FetchHeaderList, Headers};
+use crate::headers::{FetchHeaderList, Guard, Headers};
 use crate::idl::{ResponseImpl, ResponseInit, ResponseType};
 use crate::promise::{Completed, ScriptJSON};
 use crate::wrapper_store::FetchBindingsHost;
@@ -62,18 +61,19 @@ impl Response {
         status_text: String,
         url_list: Vec<String>,
         header_list: &FetchHeaderList,
-        body: Arc<[u8]>,
+        body: Option<Arc<[u8]>>,
+        response_type: ResponseType,
     ) -> Rc<Self> {
-        let headers = Headers::CreateWithList(header_list);
+        let headers = Headers::CreateWithList(Guard::Immutable, header_list);
         let mime_type = header_list.ExtractMIMEType();
         Rc::new(Self {
-            r#type: ResponseType::Basic,
+            r#type: response_type,
             url_list,
             status,
             status_text,
             headers,
             mime_type: RefCell::new(mime_type),
-            body: Body::new(Some(BodyData::Bytes(body))),
+            body: Body::new(body.map(BodyData::Bytes)),
         })
     }
 }
@@ -159,7 +159,7 @@ impl ResponseBinding<'_> {
         if !IsValidReasonPhrase(&status_text) {
             return Err(IDLException::TypeError("Invalid statusText".into()));
         }
-        let headers = Headers::Create();
+        let headers = Headers::Guarded(Guard::Response);
         // "7. If |init|'s headers exists, then fill |r|'s headers".
         if init.headers.is_some() {
             headers.FillWith(init.headers)?;
@@ -211,7 +211,7 @@ impl ResponseImpl for ResponseBinding<'_> {
             url_list: Vec::new(),
             status: 0,
             status_text: String::new(),
-            headers: Headers::Create(),
+            headers: Headers::Guarded(Guard::Immutable),
             mime_type: RefCell::new(String::new()),
             body: Body::new(None),
         });
@@ -227,7 +227,7 @@ impl ResponseImpl for ResponseBinding<'_> {
         if !IsRedirectResponseCode(status) {
             return Err(IDLException::RangeError("Invalid status code".into()));
         }
-        let headers = Headers::Create();
+        let headers = Headers::Guarded(Guard::Immutable);
         headers.header_list.borrow_mut().Set("Location", parsed.as_str());
         let response = Rc::new(Response {
             r#type: ResponseType::Default,
@@ -299,7 +299,7 @@ impl ResponseImpl for ResponseBinding<'_> {
             url_list: response.url_list.clone(),
             status: response.status,
             status_text: response.status_text.clone(),
-            headers: Headers::CreateWithList(&response.headers.header_list.borrow()),
+            headers: response.headers.CloneHeaders(),
             mime_type: RefCell::new(response.mime_type.borrow().clone()),
             body: Body::new(response.body.Buffer()),
         });

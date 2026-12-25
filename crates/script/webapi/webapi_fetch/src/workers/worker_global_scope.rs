@@ -160,14 +160,7 @@ pub enum WorkerScriptType {
     Module,
 }
 
-/// WorkerOptions.credentials (network::mojom::CredentialsMode of the
-/// module script fetch, DedicatedWorker::Start's `credentials_mode`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WorkerCredentials {
-    Omit,
-    SameOrigin,
-    Include,
-}
+pub use loader::network::FetchCredentialsMode as WorkerCredentials;
 
 /// The worker's PublicURLManager store (core/fileapi/public_url_manager.cc
 /// over the BlobURLStore of the worker's StorageKey): the parent's
@@ -413,6 +406,7 @@ pub struct FetchCompletion {
 
 /// GlobalScopeCreationParams: what the parent hands the worker thread.
 pub struct WorkerGlobalScopeParams {
+    pub(super) settings: loader::fetch::FetchClientSettings,
     pub url: Url,
     pub name: String,
     pub user_agent: String,
@@ -434,6 +428,8 @@ pub struct WorkerGlobalScopeParams {
 
 /// WorkerGlobalScope / DedicatedWorkerGlobalScope native state.
 pub struct WorkerGlobalScopeState {
+    outside: loader::fetch::FetchClientSettings,
+    settings: std::cell::OnceCell<loader::fetch::FetchClientSettings>,
     url: RefCell<Url>,
     name: String,
     user_agent: String,
@@ -536,6 +532,7 @@ impl WorkerGlobalScopeState {
     /// secure context state.
     fn NetworkContext(&self) -> ChannelContext {
         let mut context = ChannelContext::ForURL(self.Url());
+        context.settings = Some(self.Settings().clone());
         context.secure = self.secure_context;
         context
     }
@@ -550,6 +547,8 @@ impl WorkerGlobalScopeState {
         let port_wake = proxy.PortWake();
         let network = WorkerNetworkChannels::new(port_wake.clone());
         Rc::new(Self {
+            outside: params.settings,
+            settings: Default::default(),
             url: RefCell::new(params.url),
             name: params.name,
             user_agent: params.user_agent,
@@ -600,9 +599,61 @@ impl WorkerGlobalScopeState {
     pub fn ScriptType(&self) -> WorkerScriptType {
         self.script_type
     }
-    /// The module tree's credentials mode (WorkerOptions.credentials).
-    pub fn Credentials(&self) -> WorkerCredentials {
-        self.credentials
+    fn Settings(&self) -> &loader::fetch::FetchClientSettings {
+        self.settings.get().unwrap_or(&self.outside)
+    }
+
+    /// DedicatedWorkerGlobalScope::Initialize (cc:241-273,507-522). The
+    /// root response installs policy before imports or script evaluation.
+    pub fn Initialize(&self, url: Url, headers: &[(String, String)]) {
+        if self.settings.get().is_some() {
+            return;
+        }
+        let settings = match url.scheme() {
+            "http" | "https" => self.outside.ForWorkerResponse(url.as_str(), headers),
+            _ => self.outside.clone(),
+        };
+        *self.url.borrow_mut() = url;
+        let _ = self.settings.set(settings);
+    }
+
+    /// Script loaders share Fetch admission and redirects. The classic
+    /// importScripts loader consumes the internal (unfiltered) script bytes.
+    pub fn ScriptRequest(
+        &self,
+        url: &str,
+        mode: loader::network::FetchMode,
+        worker_graph: bool,
+    ) -> XMLHttpRequestData {
+        use loader::network::{FetchCredentialsMode, FetchMode, FetchRedirectMode};
+        use weborigin::content_security_policy::CSPRequestContext;
+        // DedicatedWorkerGlobalScope::FetchAndRunModuleScript, cc:384-399.
+        // Static descendants retain the constructor's fetcher and destination.
+        let settings = if worker_graph { &self.outside } else { self.Settings() };
+        let main = self.settings.get().is_none();
+        let credentials = if mode == FetchMode::Cors {
+            self.credentials
+        } else {
+            FetchCredentialsMode::SameOrigin
+        };
+        XMLHttpRequestData {
+            method: "GET".into(),
+            url: url.into(),
+            referrer: if main { self.referrer.clone() } else { self.Url().into() },
+            referrer_policy: Some(settings.referrer_policy),
+            fetch: Some(settings.Request(
+                if worker_graph {
+                    CSPRequestContext::WorkerMainScript
+                } else {
+                    CSPRequestContext::WorkerScript
+                },
+                if main { FetchMode::SameOrigin } else { mode },
+                credentials,
+                FetchRedirectMode::Follow,
+                false,
+            )),
+            ..Default::default()
+        }
     }
     /// The worker's Blob URL store.
     pub fn BlobURLs(&self) -> Option<&WorkerBlobURLStore> {
@@ -617,6 +668,11 @@ impl WorkerGlobalScopeState {
         let Ok(url) = Url::parse(&request.url) else {
             return WorkerLoad::Complete(Err(()));
         };
+        if matches!(url.scheme(), "blob" | "data")
+            && request.fetch.as_ref().is_some_and(|fetch| !fetch.AllowsCSP(&request.url, &request.url, false))
+        {
+            return WorkerLoad::Complete(Err(()));
+        }
         let get = request.method.eq_ignore_ascii_case("GET");
         match url.scheme() {
             // DataURLLoaderFactory::CreateLoaderAndStart (content/browser/
@@ -644,6 +700,7 @@ impl WorkerGlobalScopeState {
                         url_list: Vec::new(),
                         mime_type: blob.content_type.clone(),
                         body: blob.bytes.to_vec(),
+                        ..Default::default()
                     })
                     .ok_or(()),
             ),
@@ -782,14 +839,6 @@ impl WorkerGlobalScopeState {
     pub fn Url(&self) -> Url {
         self.url.borrow().clone()
     }
-    /// WorkerGlobalScope::InitializeURL (worker_global_scope.cc:821-836):
-    /// the main script's response URL.
-    pub fn InitializeURL(&self, url: Url) {
-        *self.url.borrow_mut() = url;
-    }
-    pub fn Referrer(&self) -> &str {
-        &self.referrer
-    }
     pub fn Proxy(&self) -> &DedicatedWorkerObjectProxy {
         &self.proxy
     }
@@ -896,8 +945,9 @@ impl FetchCompletion {
 }
 
 /// The response record the bootstrap's Response / XMLHttpRequest read:
-/// [status, statusText, url, header name / value list, body].
+/// [status, statusText, url, header pairs, body, type, redirected, null body].
 fn ResponseRecord(response: XMLHttpResponseData, requested_url: String) -> HostValue {
+    let null_body = response.HasNullBody();
     let mut headers = Vec::with_capacity(response.headers.len() * 2 + 2);
     let mut has_content_type = false;
     for (name, value) in response.headers {
@@ -909,17 +959,23 @@ fn ResponseRecord(response: XMLHttpResponseData, requested_url: String) -> HostV
         headers.push(HostValue::String("content-type".into()));
         headers.push(HostValue::String(response.mime_type));
     }
-    let url = if response.final_url.is_empty() {
-        requested_url
-    } else {
-        response.final_url
-    };
+    use loader::fetch::xhr_transport::FetchResponseType;
+    let kind = crate::global_fetch::ResponseKind(response.response_type).AsStr();
+    let url =
+        if response.final_url.is_empty() && response.response_type != FetchResponseType::Opaque {
+            requested_url
+        } else {
+            response.final_url
+        };
     HostValue::Array(vec![
         HostValue::Number(response.status as f64),
         HostValue::String(response.status_text),
         HostValue::String(url),
         HostValue::Array(headers),
         HostValue::Bytes(Arc::from(response.body)),
+        HostValue::String(kind.into()),
+        HostValue::Boolean(response.url_list.len() > 1),
+        HostValue::Boolean(null_body),
     ])
 }
 
@@ -1001,7 +1057,7 @@ fn IDLFailure(error: IDLException) -> HostResult {
     }
 }
 
-/// The bootstrap's request arguments (URL, method, body, then header name /
+/// The bootstrap's request arguments (URL, method, body, fetch options, then header name /
 /// value pairs) with the URL resolved against the global scope's URL.
 /// `Ok(Err(()))` for an invalid URL; `Err` for a conversion exception.
 fn RequestArguments(
@@ -1016,21 +1072,63 @@ fn RequestArguments(
         Some(HostValue::String(text)) => text.clone().into_bytes(),
         _ => Vec::new(),
     };
-    let mut headers = Vec::new();
-    for pair in args.get(3..).unwrap_or(&[]).chunks(2) {
-        if let [name, value] = pair {
-            headers.push((Text(runtime, name)?, Text(runtime, value)?));
-        }
+    use crate::headers::FetchHeaderList;
+    use loader::network::{
+        cors, FetchCredentialsMode, FetchMode, FetchRedirectMode, ReferrerPolicy,
+    };
+    use weborigin::content_security_policy::CSPRequestContext;
+    let method = cors::NormalizeMethod(&method);
+    if cors::IsForbiddenMethod(&method) || !FetchHeaderList::IsValidHeaderName(&method) {
+        return Ok(Err(()));
     }
+    let option = |index: usize| match args.get(index) {
+        Some(HostValue::String(s)) => s.as_str(),
+        _ => "",
+    };
+    let (context, mode) = match option(3) {
+        "xhr" => (CSPRequestContext::XMLHttpRequest, FetchMode::Cors),
+        "cors" => (CSPRequestContext::Fetch, FetchMode::Cors),
+        "same-origin" => (CSPRequestContext::Fetch, FetchMode::SameOrigin),
+        "no-cors" if cors::IsCorsSafelistedMethod(&method) => {
+            (CSPRequestContext::Fetch, FetchMode::NoCors)
+        }
+        _ => return Ok(Err(())),
+    };
+    let credentials = match option(4) {
+        "omit" => FetchCredentialsMode::Omit,
+        "include" => FetchCredentialsMode::Include,
+        "same-origin" => FetchCredentialsMode::SameOrigin,
+        _ => return Ok(Err(())),
+    };
+    let redirect = match option(5) {
+        "follow" => FetchRedirectMode::Follow,
+        "manual" => FetchRedirectMode::Manual,
+        "error" => FetchRedirectMode::Error,
+        _ => return Ok(Err(())),
+    };
+    let referrer_policy =
+        ReferrerPolicy::FromString(option(6)).unwrap_or(state.Settings().referrer_policy);
+    let headers = crate::headers::Headers::ForRequest(mode == FetchMode::NoCors);
+    for pair in args.get(8..).unwrap_or(&[]).chunks_exact(2) {
+        let name = Text(runtime, &pair[0])?;
+        let value = Text(runtime, &pair[1])?;
+        headers.Append(&name, &value).map_err(IDLFailure)?;
+    }
+    let headers = headers.header_list.borrow().SortAndCombine();
     let Ok(url) = state.Url().join(&url) else {
         return Ok(Err(()));
     };
+    let mut fetch = state.Settings().Request(context, mode, credentials, redirect, false);
+    fetch.preflight_cache_mode = cors::PreflightCacheMode::FromRequestCache(option(7));
     Ok(Ok(XMLHttpRequestData {
         method,
         url: url.as_str().to_owned(),
-        referrer: state.referrer.clone(),
+        referrer: state.Url().to_string(),
+        referrer_policy: Some(referrer_policy),
+        fetch: Some(fetch),
         body,
         headers,
+        ..Default::default()
     }))
 }
 

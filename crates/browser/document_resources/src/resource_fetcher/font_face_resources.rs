@@ -401,17 +401,7 @@ impl DocumentResourceFetcher {
         document: &Document,
         policy: loader::fetch::ResourceLoadEventPolicy,
     ) -> io::Result<Rc<FontResource>> {
-        let origin = document.SecurityContext().Origin();
-        let origin = match origin.Tuple() {
-            Some(tuple) => loader::network::FetchOrigin::Tuple {
-                scheme: tuple.scheme.clone(),
-                host: tuple.host.clone(),
-                port: tuple.port,
-            },
-            None => {
-                loader::network::FetchOrigin::Opaque(origin.OpaqueNonce().expect("source opaque origin"))
-            }
-        };
+        let origin = loader::fetch::DocumentRequestOrigin(document);
         let security = self.font_loading.security.borrow().clone().ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::Unsupported,

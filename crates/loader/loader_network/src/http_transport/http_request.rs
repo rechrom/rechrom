@@ -27,6 +27,8 @@ use tower_service::Service;
 use url::Url;
 
 use crate::http_transport::HTTPWakeCallback;
+use crate::{cors, FetchCredentialsMode, FetchMode, NetworkFetchOptions};
+use weborigin::content_security_policy::CSPRequestContext;
 
 type BoxError = Box<dyn Error + Send + Sync>;
 
@@ -706,6 +708,72 @@ fn decode_body(mut body: Vec<u8>, encodings: &str, limit: usize) -> Result<Vec<u
     Ok(body)
 }
 
+// Chromium services/network/cors/preflight_controller.cc:107-163,239-258.
+// Share the connection admission gate and timeout with the real request.
+// The OPTIONS request itself never carries the payload or credentials.
+async fn preflight(
+    client: &HTTPClient,
+    outgoing: &Request<Full<Bytes>>,
+    names: &[String],
+    fetch: &NetworkFetchOptions,
+    cache: &cors::PreflightCache,
+    tainted: bool,
+) -> Result<(), TransferError> {
+    let method = outgoing.method().as_str();
+    if cors::IsCorsSafelistedMethod(method) && names.is_empty() {
+        return Ok(());
+    }
+    let credentials = fetch.credentials;
+    let key = fetch.storage_key.as_ref()
+        .filter(|_| !tainted && fetch.preflight_cache_mode != cors::PreflightCacheMode::NoStore)
+        .map(|key| (key.clone(), outgoing.uri().clone()));
+    if fetch.preflight_cache_mode == cors::PreflightCacheMode::Default
+        && key.as_ref().is_some_and(|key| cache.CanSkip(key, method, names, credentials))
+    {
+        return Ok(());
+    }
+    let origin = outgoing.headers()[header::ORIGIN]
+        .to_str()
+        .map_err(protocol_error)?;
+    let mut builder = Request::builder()
+        .method(Method::OPTIONS)
+        .uri(outgoing.uri())
+        .header(header::ORIGIN, origin)
+        .header(header::ACCESS_CONTROL_REQUEST_METHOD, method)
+        .header(header::ACCEPT, "*/*");
+    if !names.is_empty() {
+        builder = builder.header(header::ACCESS_CONTROL_REQUEST_HEADERS, names.join(","));
+    }
+    for name in [
+        "user-agent",
+        "referer",
+        "sec-fetch-mode",
+        "sec-fetch-dest",
+        "sec-fetch-site",
+    ] {
+        if let Some(value) = outgoing.headers().get(name) {
+            builder = builder.header(name, value);
+        }
+    }
+    let mut probe = builder
+        .body(Full::new(Bytes::new()))
+        .map_err(protocol_error)?;
+    *probe.extensions_mut() = outgoing.extensions().clone();
+    let response = client.request(probe).await.map_err(|e| network_error(&e))?;
+    if !response.status().is_success()
+        || !cors::CheckAccess(response.headers(), origin, credentials)
+    {
+        return Err(protocol_error("CORS preflight failed"));
+    }
+    let result = cors::PreflightResult::Parse(response.headers(), credentials)
+        .filter(|result| result.Allows(method, names, credentials))
+        .ok_or_else(|| protocol_error("CORS preflight permissions denied"))?;
+    if let Some(key) = key {
+        cache.Store(key, result);
+    }
+    Ok(())
+}
+
 pub(crate) async fn fetch_response(
     request: &HTTPRequestData,
     scheduler: &Scheduler,
@@ -726,10 +794,14 @@ pub(crate) async fn fetch_response(
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default()
         .to_owned();
-    referrer = referrer_policy.GenerateReferrer(&referrer, url.as_str());
     let implicit_content_type =
         (!body.is_empty() || method == Method::POST) && !headers.contains_key(header::CONTENT_TYPE);
-    if implicit_content_type {
+    if implicit_content_type
+        && !request
+            .fetch
+            .as_ref()
+            .is_some_and(NetworkFetchOptions::IsScriptRequest)
+    {
         headers.insert(
             header::CONTENT_TYPE,
             HeaderValue::from_static("application/x-www-form-urlencoded"),
@@ -745,14 +817,16 @@ pub(crate) async fn fetch_response(
     // The redirects followed inside this request (URLLoader's
     // OnReceiveRedirect chain), returned with the final response.
     let mut redirect_chain: Vec<RedirectInfo> = Vec::new();
-    for redirects in 0..=10 {
+    // net/url_request/url_request.h, URLRequest::kMaxRedirects.
+    const MAX_REDIRECTS: usize = 20;
+    for redirects in 0..=MAX_REDIRECTS {
+        let mut cors_origin = None;
+        let mut credentials_allowed = true;
         if let Some(fetch) = &request.fetch {
             // FetchContext::CanRequest and KeepAliveURLLoader's retained
             // PolicyContainer check each redirect without a DOM callback.
-            use weborigin::content_security_policy::{
-                CSPCheckHeaderType, CSPRedirectStatus, CSPReportingDisposition, CSPRequest,
-            };
-            if redirects != 0 {
+            use weborigin::content_security_policy::CSPRedirectStatus;
+            if redirects != 0 || fetch.IsScriptRequest() {
                 lna_checker
                     .lock()
                     .expect("LNA checker poisoned")
@@ -772,46 +846,11 @@ pub(crate) async fn fetch_response(
                 if let Some(last) = redirect_chain.last_mut() {
                     last.new_url = url.to_string();
                 }
-                let verdict = fetch.policy.AllowRequest(&CSPRequest {
-                    url: url.as_str(),
-                    url_before_redirects: &request.url,
-                    context: fetch.context,
-                    world: if fetch.keepalive {
-                        weborigin::content_security_policy::CSPWorld::Main
-                    } else {
-                        fetch.world
-                    },
-                    redirect: if redirects > 1 {
-                        CSPRedirectStatus::FollowedRedirect
-                    } else {
-                        CSPRedirectStatus::NoRedirect
-                    },
-                    reporting: if fetch.keepalive {
-                        CSPReportingDisposition::SuppressReporting
-                    } else {
-                        CSPReportingDisposition::Report
-                    },
-                    check_header_type: CSPCheckHeaderType::All,
-                });
-                let has_violations = !verdict.violations.is_empty();
-                fetch
-                    .policy_violations
-                    .lock()
-                    .expect("CSP effect queue poisoned")
-                    .extend(verdict.violations);
-                if has_violations {
-                    if let Some(wake) = &fetch.policy_effect_wake {
-                        wake();
-                    }
-                }
-                if !verdict.allowed {
-                    fetch.access_check_failed.store(true, Ordering::Release);
-                    return Err(protocol_error(
-                        "redirect blocked by Content Security Policy",
-                    ));
+                if !fetch.AllowsCSP(url.as_str(), &request.url, redirects != 0) {
+                    return Err(protocol_error("request blocked by Content Security Policy"));
                 }
                 if !fetch.context_detached.load(Ordering::Acquire) {
-                    let mixed = if fetch.keepalive {
+                    let mixed = if redirects > 0 && fetch.keepalive {
                         crate::fetch_policy::CheckRawKeepaliveRedirectMixedContent(
                             fetch.security.as_ref(),
                             fetch.policy.as_ref(),
@@ -821,7 +860,19 @@ pub(crate) async fn fetch_response(
                             prepared.block_all_mixed_content,
                         )
                     } else {
-                        crate::fetch_policy::CheckRawMixedContent(fetch.security.as_ref(),fetch.policy.as_ref(),url.as_str(),&request.url,fetch.context,weborigin::content_security_policy::CSPRedirectStatus::FollowedRedirect,prepared.block_all_mixed_content)
+                        crate::fetch_policy::CheckRawMixedContent(
+                            &fetch.security,
+                            fetch.policy.as_ref(),
+                            url.as_str(),
+                            &request.url,
+                            fetch.context,
+                            if redirects == 0 {
+                                CSPRedirectStatus::NoRedirect
+                            } else {
+                                CSPRedirectStatus::FollowedRedirect
+                            },
+                            prepared.block_all_mixed_content,
+                        )
                     };
                     if let Some(effect) = mixed.effect {
                         fetch
@@ -836,12 +887,35 @@ pub(crate) async fn fetch_response(
                     if let Some(reason) = mixed.blocked {
                         fetch.access_check_failed.store(true, Ordering::Release);
                         return Err(protocol_error(format!(
-                            "redirect mixed-content admission: {reason:?}"
+                            "mixed-content admission: {reason:?}"
                         )));
                     }
                 }
             }
-            if fetch.mode == crate::http_transport::FetchMode::Cors {
+            if fetch.IsScriptRequest() {
+                crate::sec_header_helpers::SetScriptMetadata(
+                    fetch,
+                    &url,
+                    &redirect_chain,
+                    &mut headers,
+                );
+            }
+            // CorsURLLoader::StartRequest (cors_url_loader.cc:988-1048).
+            // The CORS flag, unlike Request.mode, is not set for a same-origin GET.
+            let cross_origin = tainted_origin || !fetch.requestor_origin.IsSameOrigin(url.as_str());
+            if fetch.mode == FetchMode::SameOrigin && cross_origin {
+                fetch.access_check_failed.store(true, Ordering::Release);
+                return Err(protocol_error(
+                    "same-origin Fetch mode rejects cross-origin URL",
+                ));
+            }
+            let cors_flag = fetch.mode == FetchMode::Cors && cross_origin;
+            headers.remove(header::ORIGIN);
+            if cors_flag
+                || (fetch.mode != FetchMode::Navigate
+                    && method != Method::GET
+                    && method != Method::HEAD)
+            {
                 let origin = if tainted_origin {
                     "null".to_owned()
                 } else {
@@ -849,37 +923,20 @@ pub(crate) async fn fetch_response(
                 };
                 headers.insert(
                     header::ORIGIN,
-                    HeaderValue::from_str(&origin)
-                        .map_err(|error| protocol_error(error.to_string()))?,
+                    HeaderValue::from_str(&origin).map_err(protocol_error)?,
                 );
+                if cors_flag {
+                    cors_origin = Some(origin);
+                }
             }
-            if fetch.mode == crate::http_transport::FetchMode::SameOrigin
-                && (tainted_origin || !fetch.requestor_origin.IsSameOrigin(url.as_str()))
-            {
-                return Err(protocol_error(
-                    "same-origin Fetch mode rejects cross-origin URL",
-                ));
-            }
-            if fetch.credentials == crate::http_transport::FetchCredentialsMode::Omit
-                || (fetch.credentials == crate::http_transport::FetchCredentialsMode::SameOrigin
-                    && (tainted_origin || !fetch.requestor_origin.IsSameOrigin(url.as_str())))
-            {
-                headers.remove(header::AUTHORIZATION);
-                headers.remove(header::COOKIE);
-            }
-            if method != Method::GET && method != Method::HEAD
-                || headers.contains_key(header::ORIGIN)
-            {
-                headers.insert(
-                    header::ORIGIN,
-                    HeaderValue::from_str(&if tainted_origin {
-                        "null".into()
-                    } else {
-                        fetch.requestor_origin.Serialize()
-                    })
-                    .map_err(protocol_error)?,
-                );
-            }
+            credentials_allowed = match fetch.credentials {
+                FetchCredentialsMode::Include => true,
+                FetchCredentialsMode::SameOrigin => !cross_origin,
+                FetchCredentialsMode::Omit => false,
+            };
+        }
+        if redirects == 0 {
+            referrer = referrer_policy.GenerateReferrer(&referrer, url.as_str());
         }
         headers.remove(header::REFERER);
         if !referrer.is_empty() {
@@ -891,12 +948,6 @@ pub(crate) async fn fetch_response(
         // Fragments and URL userinfo are not part of the HTTP request target.
         let mut target = url.clone();
         target.set_fragment(None);
-        let credentials_allowed = request.fetch.as_ref().is_none_or(|fetch| {
-            fetch.credentials == crate::http_transport::FetchCredentialsMode::Include
-                || (fetch.credentials == crate::http_transport::FetchCredentialsMode::SameOrigin
-                    && !tainted_origin
-                    && fetch.requestor_origin.IsSameOrigin(url.as_str()))
-        });
         // URLRequestHttpJob::AddCookieHeaderAndStart / SetCookieHeaderAndStart
         // (url_request_http_job.cc:799-871): each hop asks the context's
         // cookie store for the URL's cookies and sets the Cookie header,
@@ -919,7 +970,7 @@ pub(crate) async fn fetch_response(
                 None => crate::cookies::SameSiteCookieContext::SameSiteStrict,
             },
         );
-        if store_cookie_header {
+        if store_cookie_header || !credentials_allowed {
             headers.remove(header::COOKIE);
             store_cookie_header = false;
         }
@@ -975,6 +1026,30 @@ pub(crate) async fn fetch_response(
                     }),
                 ));
         }
+        let client = scheduler.client_for_slot(slot);
+        if let (Some(fetch), Some(_)) = (&request.fetch, &cors_origin) {
+            if matches!(
+                fetch.context,
+                CSPRequestContext::Fetch
+                    | CSPRequestContext::XMLHttpRequest
+                    | CSPRequestContext::Beacon
+            ) {
+                let names = cors::UnsafeNames(&request.headers, &headers);
+                if let Err(error) = lna_pending
+                    .WithStallTimeout(
+                        preflight(
+                            client, &outgoing, &names, fetch,
+                            &options.preflight_cache, tainted_origin,
+                        ),
+                        options,
+                    )
+                    .await
+                {
+                    fetch.access_check_failed.store(true, Ordering::Release);
+                    return Err(error);
+                }
+            }
+        }
         if options.trace_requests {
             eprintln!("HTTP {} {}", method, url);
         }
@@ -984,7 +1059,6 @@ pub(crate) async fn fetch_response(
         );
         let send_start = hyper_util::client::legacy::connect::CaptureSendStart::default();
         outgoing.extensions_mut().insert(send_start.clone());
-        let client = scheduler.client_for_slot(slot);
         let response = lna_pending
             .WithStallTimeout(
                 async {
@@ -1042,37 +1116,10 @@ pub(crate) async fn fetch_response(
                     .unwrap_or_else(|| crate::fetch_policy::AddressSpaceFromIP(connection.peer.ip())),
             })
             .unwrap_or(crate::http_transport::IPAddressSpace::Unknown);
-        if let Some(fetch) = &request.fetch {
-            if fetch.mode == crate::http_transport::FetchMode::Cors
-                && (tainted_origin || !fetch.requestor_origin.IsSameOrigin(url.as_str()))
-            {
-                let origin = if tainted_origin {
-                    "null".to_owned()
-                } else {
-                    fetch.requestor_origin.Serialize()
-                };
-                let allow = response
-                    .headers()
-                    .get("access-control-allow-origin")
-                    .and_then(|value| value.to_str().ok());
-                let wildcard =
-                    allow == Some("*") && fetch.credentials != crate::http_transport::FetchCredentialsMode::Include;
-                if !wildcard && allow != Some(origin.as_str()) {
-                    fetch.access_check_failed.store(true, Ordering::Release);
-                    return Err(protocol_error(
-                        "image CORS access-control-allow-origin mismatch",
-                    ));
-                }
-                if fetch.credentials == crate::http_transport::FetchCredentialsMode::Include
-                    && response
-                        .headers()
-                        .get("access-control-allow-credentials")
-                        .and_then(|value| value.to_str().ok())
-                        != Some("true")
-                {
-                    fetch.access_check_failed.store(true, Ordering::Release);
-                    return Err(protocol_error("image CORS credential response disallowed"));
-                }
+        if let (Some(fetch), Some(origin)) = (&request.fetch, cors_origin.as_deref()) {
+            if !cors::CheckAccess(response.headers(), origin, fetch.credentials) {
+                fetch.access_check_failed.store(true, Ordering::Release);
+                return Err(protocol_error("CORS response denied"));
             }
         }
         let status = response.status();
@@ -1118,7 +1165,7 @@ pub(crate) async fn fetch_response(
             && redirect_mode == crate::http_transport::FetchRedirectMode::Follow
         {
             if let Some(location) = response.headers().get(header::LOCATION) {
-                if redirects == 10 {
+                if redirects == MAX_REDIRECTS {
                     return Err(protocol_error("HTTP redirect limit exceeded"));
                 }
                 let next = url
@@ -1165,6 +1212,9 @@ pub(crate) async fn fetch_response(
                     headers.remove(header::CONTENT_LENGTH);
                     headers.remove(header::TRANSFER_ENCODING);
                     headers.remove(header::CONTENT_TYPE);
+                    headers.remove(header::CONTENT_LANGUAGE);
+                    headers.remove(header::CONTENT_ENCODING);
+                    headers.remove(header::CONTENT_LOCATION);
                 }
                 redirect_chain.push(RedirectInfo {
                     status_code: i64::from(status.as_u16()),

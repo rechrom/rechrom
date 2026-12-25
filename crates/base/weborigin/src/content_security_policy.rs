@@ -1,9 +1,14 @@
 //! Minimal typed fetch boundary for the retained Document CSP owner.
 //! Chromium content_security_policy.{h,cc}: AllowRequest/AllowFromSource;
-//! request contexts are the RawResource keepalive consumers of connect-src.
+//! the request context selects the effective fetch directive.
 use std::sync::Arc;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CSPRequestContext {
+    Fetch,
+    XMLHttpRequest,
+    EventSource,
+    WorkerMainScript,
+    WorkerScript,
     Ping,
     Beacon,
     CSPReport,
@@ -46,6 +51,8 @@ pub enum CSPDirective {
     BaseURI,
     ImgSrc,
     DefaultSrc,
+    WorkerSrc,
+    ChildSrc,
     ScriptSrc,
     ScriptSrcElem,
     FontSrc,
@@ -61,6 +68,8 @@ impl CSPDirective {
             Self::BaseURI => "base-uri",
             Self::ImgSrc => "img-src",
             Self::DefaultSrc => "default-src",
+            Self::WorkerSrc => "worker-src",
+            Self::ChildSrc => "child-src",
             Self::ScriptSrc => "script-src",
             Self::ScriptSrcElem => "script-src-elem",
             Self::FontSrc => "font-src",

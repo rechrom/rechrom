@@ -97,9 +97,12 @@ pub trait NetworkChannelHost {
 }
 
 /// The facts of the creating ExecutionContext a client reads.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ChannelContext {
-    /// The context's URL (the base for CompleteURL and the referrer).
+    pub settings: Option<loader::fetch::FetchClientSettings>,
+    /// The referrer stays the document URL even with a different <base>.
+    pub referrer: String,
+    /// The base for CompleteURL.
     pub url: url::Url,
     /// The context's origin serialization.
     pub origin: String,
@@ -114,7 +117,13 @@ impl ChannelContext {
         let origin = url.origin().ascii_serialization();
         let secure = matches!(url.scheme(), "https" | "wss")
             || (url.scheme() == "http" && url.host_str().is_some_and(IsLocalhost));
-        Self { url, origin, secure }
+        Self {
+            referrer: url.to_string(),
+            url,
+            origin,
+            secure,
+            settings: None,
+        }
     }
     /// The site for cookies: the context URL's (scheme, host).
     pub fn SiteForCookies(&self) -> Option<(String, String)> {

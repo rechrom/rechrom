@@ -188,7 +188,6 @@ impl ResourceFetcher {
         enum CancelTarget {
             Resource(Rc<RefCell<SharedResourceLoad>>),
             Track(Rc<crate::TextTrackResource>),
-            XMLHttpRequest(Rc<crate::RegisteredXMLHttpRequestOperation>),
         }
         // Snapshot ALL original members before invoking the first client.
         let select = |snapshot: Vec<Rc<RefCell<SharedResourceLoad>>>| -> io::Result<Vec<_>> {
@@ -211,27 +210,15 @@ impl ResourceFetcher {
             .values()
             .cloned()
             .collect::<Vec<_>>();
-        let xmlhttp_requests = self.xmlhttp_requests.Snapshot();
         let snapshot = non_blocking
             .into_iter()
             .map(CancelTarget::Resource)
             .chain(tracks.into_iter().map(CancelTarget::Track))
-            .chain(
-                xmlhttp_requests
-                    .into_iter()
-                    .map(CancelTarget::XMLHttpRequest),
-            )
             .chain(blocking.into_iter().map(CancelTarget::Resource))
             .collect::<Vec<_>>();
         for target in snapshot {
             let shared = match target {
                 CancelTarget::Resource(shared) => shared,
-                CancelTarget::XMLHttpRequest(operation) => {
-                    if self.xmlhttp_requests.Contains(&operation) {
-                        operation.Cancel();
-                    }
-                    continue;
-                }
                 CancelTarget::Track(track) => {
                     let identity = track.Identity();
                     let current = self.text_track_resources.borrow().get(&identity).cloned();
