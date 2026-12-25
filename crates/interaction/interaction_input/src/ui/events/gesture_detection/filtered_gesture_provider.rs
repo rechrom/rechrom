@@ -57,6 +57,14 @@ impl FilteredGestureProvider {
     pub fn TouchActionFilterHandle(&self) -> GestureTouchActionFilterHandle {
         self.action.clone()
     }
+    // ui/events/velocity_tracker/velocity_tracker.cc:359-373. Historical
+    // positions feed velocity only. GesturePacket and its ACK belong to the
+    // current event, and predicted positions must never enter the tracker.
+    pub(crate) fn AddHistoricalMovement(&mut self, e: &WebTouchEvent) {
+        if self.provider.down.is_some() && e.GetType() == Type::kTouchMove {
+            self.provider.velocity.AddMovement(e);
+        }
+    }
     pub fn OnTouchEvent(&mut self, e: &WebTouchEvent) -> TouchHandlingResult {
         let Some(gestures) = self.provider.OnTouchEvent(e) else {
             return TouchHandlingResult::default();
@@ -163,6 +171,64 @@ mod tests {
         p.radius_y = 5.;
         e
     }
+    #[test]
+    fn fling_velocity_uses_touch_samples_and_widget_thresholds() {
+        use crate::host::input_preferences::TouchScrollThresholds;
+        let mut provider = FilteredGestureProvider::new(GestureProviderConfig::ForWidget(Some(
+            TouchScrollThresholds {
+                touch_slop: 8,
+                minimum_fling_velocity: 50,
+                maximum_fling_velocity: 1500,
+            },
+        )));
+        // A constant 2000 DIP/s drag. Its first move exceeds the widget's
+        // slop, but not the default 15 DIP. The up sample is stationary.
+        let mut events = Vec::new();
+        for (kind, id, time, x) in [
+            (Type::kTouchStart, 1, 1_000_000, 10.),
+            (Type::kTouchMove, 2, 1_006_000, 22.),
+            (Type::kTouchMove, 3, 1_016_000, 42.),
+            (Type::kTouchMove, 4, 1_026_000, 62.),
+            (Type::kTouchEnd, 5, 1_029_000, 62.),
+        ] {
+            assert!(provider.OnTouchEvent(&touch(kind, id, time, x)).succeeded);
+            events.extend(provider.OnTouchEventAck(id, false, true));
+        }
+        let begin = events
+            .iter()
+            .find(|g| g.GetType() == Type::kGestureScrollBegin)
+            .unwrap();
+        assert_eq!(begin.unique_touch_event_id, 2);
+        let fling = events.last().unwrap();
+        assert_eq!(fling.GetType(), Type::kGestureFlingStart);
+        assert_eq!(fling.data.fling_start.velocity_x, 1500.);
+    }
+
+    #[test]
+    fn fling_weights_the_last_three_intervals_and_ignores_a_paused_release() {
+        let release = |delay: i64| {
+            let mut provider = FilteredGestureProvider::default();
+            // Ignore the first interval. The last three have velocities of
+            // 2000, 1000 and 100 DIP/s, sampled at unequal intervals.
+            for (kind, id, time, x) in [
+                (Type::kTouchStart, 1, 1_000_000, 0.),
+                (Type::kTouchMove, 2, 1_010_000, 40.),
+                (Type::kTouchMove, 3, 1_020_000, 60.),
+                (Type::kTouchMove, 4, 1_040_000, 80.),
+                (Type::kTouchMove, 5, 1_050_000, 81.),
+            ] {
+                provider.OnTouchEvent(&touch(kind, id, time, x));
+                provider.OnTouchEventAck(id, false, true);
+            }
+            provider.OnTouchEvent(&touch(Type::kTouchEnd, 6, 1_050_000 + delay, 81.));
+            provider.OnTouchEventAck(6, false, true).pop().unwrap()
+        };
+        let fling = release(5_000);
+        assert_eq!(fling.GetType(), Type::kGestureFlingStart);
+        assert_eq!(fling.data.fling_start.velocity_x, 1555.);
+        assert_eq!(release(50_000).GetType(), Type::kGestureScrollEnd);
+    }
+
     #[test]
     fn admission_ack_and_timeout_keep_source_order_and_identity() {
         let mut p = FilteredGestureProvider::default();

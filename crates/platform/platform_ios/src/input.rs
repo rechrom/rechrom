@@ -34,20 +34,28 @@ struct Sample {
     pencil: bool,
 }
 impl Contacts {
-    fn packet(&mut self, kind: TouchEventType, time: Instant) -> InputEvent {
+    fn packet(&mut self, kind: TouchEventType, time: Instant) -> TouchEvent {
         self.sequence = self.sequence.wrapping_add(1).max(1);
         let points = self.live.iter().map(|(_, point)| point.clone()).collect();
-        InputEvent::Touch(TouchEvent {
+        TouchEvent {
             points,
             timestamp: Some(time),
             r#type: kind,
             touch_start_or_first_touch_move: kind == TouchEventType::kStart,
             unique_touch_event_id: self.sequence,
             ..Default::default()
-        })
+        }
     }
 
-    fn update(&mut self, sample: &Sample) -> Option<InputEvent> {
+    fn update(&mut self, batch: &[Sample]) -> Option<TouchEvent> {
+        let now = Instant::now();
+        let (sample, history) = batch.split_last()?;
+        let at = |point: &Sample| {
+            Duration::try_from_secs_f64(point.age)
+                .ok()
+                .and_then(|age| now.checked_sub(age))
+                .unwrap_or(now)
+        };
         let pos = self
             .live
             .iter()
@@ -96,7 +104,25 @@ impl Contacts {
         point.radius_x = sample.radius;
         point.radius_y = sample.radius;
         point.pressure = sample.pressure;
-        let event = self.packet(kind, timestamp(sample.age));
+        let mut event = self.packet(kind, at(sample));
+        for previous in history {
+            let mut points = event.points.clone();
+            let point = &mut points[index];
+            point.position = Offset {
+                x: previous.x,
+                y: previous.y,
+            };
+            point.pressure = previous.pressure;
+            point.radius_x = previous.radius;
+            point.radius_y = previous.radius;
+            event.coalesced.push(TouchEvent {
+                points,
+                r#type: TouchEventType::kMove,
+                timestamp: Some(at(previous)),
+                unique_touch_event_id: event.unique_touch_event_id,
+                ..Default::default()
+            });
+        }
         if kind == TouchEventType::kEnd {
             self.live.remove(index);
         }
@@ -105,10 +131,13 @@ impl Contacts {
 }
 
 #[no_mangle]
-extern "C" fn rc_touch(scene: &Scene, sample: &Sample) {
-    let event = scene.contacts.borrow_mut().update(sample);
+unsafe extern "C" fn rc_touch(scene: &Scene, samples: *const Sample, count: usize) {
+    let event = scene
+        .contacts
+        .borrow_mut()
+        .update(std::slice::from_raw_parts(samples, count));
     if let Some(event) = event {
-        scene.send(Event::Input(event));
+        scene.send(Event::Input(InputEvent::Touch(event)));
     }
 }
 
@@ -130,7 +159,7 @@ pub(super) fn cancel(scene: &Scene) {
     let event = contacts.packet(TouchEventType::kCancel, Instant::now());
     contacts.live.clear();
     drop(contacts);
-    scene.send(Event::Input(event));
+    scene.send(Event::Input(InputEvent::Touch(event)));
 }
 
 #[no_mangle]

@@ -1,7 +1,8 @@
 // Copyright 2014 The Chromium Authors. BSD-style license.
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: ui/events/gesture_detection/gesture_configuration.h:206-275.
-// The existing provider configuration remains the package input value.
+use crate::host::input_preferences::TouchScrollThresholds;
+
 #[derive(Clone, Debug)]
 pub struct GestureProviderConfig {
     pub touch_slop: f32,
@@ -40,5 +41,20 @@ impl Default for GestureProviderConfig {
             min_scaling_span: 125.,
             min_pinch_update_span_delta: 0.,
         }
+    }
+}
+
+impl GestureProviderConfig {
+    // gesture_provider_config_helper.cc:30-40, gesture_configuration_android.cc:47-66.
+    pub(crate) fn ForWidget(thresholds: Option<TouchScrollThresholds>) -> Self {
+        let mut config = Self::default();
+        if let Some(settings) = thresholds {
+            config.touch_slop = settings.touch_slop as f32;
+            config.span_slop = config.touch_slop * 2.0;
+            config.stylus_slop = config.touch_slop * 1.5;
+            config.minimum_fling_velocity = settings.minimum_fling_velocity as f32;
+            config.maximum_fling_velocity = settings.maximum_fling_velocity as f32;
+        }
+        config
     }
 }

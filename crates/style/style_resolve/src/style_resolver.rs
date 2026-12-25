@@ -2070,6 +2070,12 @@ impl<'d> StyleResolver<'d> {
         // longhand lists before forced colors and style publication.
         state.builder.AdjustBackgroundLayers();
         state.builder.AdjustMaskLayers();
+        crate::style_adjuster::AdjustEffectiveTouchAction(
+            &mut state.builder,
+            StyleRef(state.parent.as_deref().unwrap_or(&parent)),
+            self.document,
+            element_if_not_pseudo,
+        );
         if crate::style_adjuster::AdjustForForcedColorsMode(
             &mut state.builder,
             self.media,

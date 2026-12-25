@@ -62,6 +62,11 @@ pub(super) unsafe fn configure(services: &mut PlatformServices, config: &Configu
         max_touch_points,
     });
     services.input.use_touch_select_menu = true;
+    services.input.scroll.touch_thresholds = Some(platform::TouchScrollThresholds {
+        touch_slop: config.touch_slop,
+        minimum_fling_velocity: config.min_fling,
+        maximum_fling_velocity: config.max_fling,
+    });
     services.presentation_thread = Arc::new(|| unsafe { rc_display_priority() });
 }
 pub(super) unsafe fn window_services(

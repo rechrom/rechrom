@@ -1,6 +1,7 @@
 // Copyright 2014 The Chromium Authors. BSD-style license.
 // Chromium: ui/events/velocity_tracker/velocity_tracker.cc:267-375,488-668.
-// Source LSQ2 strategy. This owner stores movement history, never input tasks.
+// One movement history serves both multi-pointer direction checks (LSQ2)
+// and the scroll view's release velocity.
 use crate::public::common::input::web_input_event::Type;
 use crate::public::common::input::web_touch_event::WebTouchEvent;
 use std::collections::{HashMap, VecDeque};
@@ -26,6 +27,9 @@ impl VelocityTracker {
                 }
             }
             Type::kTouchMove => {
+                if t < self.last_time {
+                    return;
+                }
                 if t - self.last_time >= 40_000 {
                     self.Clear();
                 }
@@ -50,6 +54,35 @@ impl VelocityTracker {
                 samples.pop_front();
             }
         }
+    }
+    // GestureDetector::OnTouchEvent (gesture_detector.cc:425-433) asks
+    // for velocity on final release. Use the iOS scroll view approximation
+    // described by Flutter's IOSScrollViewFlingVelocityTracker
+    // (packages/flutter/lib/src/gestures/velocity_tracker.dart:274-369).
+    // Only down/move samples count. The newest interval has the least
+    // weight because the finger often slows just before it lifts.
+    pub fn FlingVelocity(&self, id: i32, release_us: i64, max: f32) -> (f32, f32) {
+        let Some(samples) = self.samples.get(&id) else {
+            return (0., 0.);
+        };
+        let mut samples = samples.iter().rev();
+        let Some(mut end) = samples.next().copied() else {
+            return (0., 0.);
+        };
+        if release_us - end.0 > 40_000 {
+            return (0., 0.);
+        }
+        let (mut vx, mut vy) = (0.0, 0.0);
+        for (&start, weight) in samples.zip([0.05, 0.35, 0.60]) {
+            let dt = end.0 - start.0;
+            if dt > 0 {
+                let factor = weight * 1_000_000.0 / dt as f32;
+                vx += (end.1 - start.1) * factor;
+                vy += (end.2 - start.2) * factor;
+            }
+            end = start;
+        }
+        (vx.clamp(-max, max), vy.clamp(-max, max))
     }
     pub fn Velocity(&self, id: i32, max: f32) -> (f32, f32) {
         let Some(samples) = self.samples.get(&id) else {

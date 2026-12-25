@@ -9,15 +9,16 @@ use compositor_tree::geometry::{PointF, SizeF};
 use scroll_animation::TimeTicks;
 use std::sync::Mutex;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub enum ScrollUpdateRoute {
-    Dispatch,
+    Dispatch(QueuedScrollUpdate),
     Enqueue,
     EnqueueAndRequestAnimation,
 }
 
 struct QueueState {
     queued: Vec<QueuedScrollUpdate>,
+    predictor: crate::scroll_predictor::ScrollPredictor,
     mode: ScrollEventDispatchMode,
     deadline_ratio: f64,
     current_begin_frame: BeginFrameArgs,
@@ -29,6 +30,7 @@ impl Default for QueueState {
     fn default() -> Self {
         Self {
             queued: Vec::new(),
+            predictor: Default::default(),
             mode: ScrollEventDispatchMode::kEnqueueScrollEvents,
             deadline_ratio: 0.333,
             current_begin_frame: BeginFrameArgs::default(),
@@ -48,17 +50,12 @@ impl QueuedInputHandlerClient {
         self.BeginGestureForInput(ScrollInputType::kWheel);
     }
 
-    pub fn BeginGestureForInput(
-        &self,
-        device: ScrollInputType,
-    ) {
+    pub fn BeginGestureForInput(&self, device: ScrollInputType) {
         // InputHandlerProxy.cc:470-487 only dispatches the first touchpad
         // update immediately; touchscreen updates remain BeginImplFrame aligned.
-        self.state
-            .lock()
-            .unwrap()
-            .has_seen_first_scroll_update_after_begin =
-            device != ScrollInputType::kWheel;
+        let mut state = self.state.lock().unwrap();
+        state.predictor = Default::default();
+        state.has_seen_first_scroll_update_after_begin = device != ScrollInputType::kWheel;
     }
 
     pub fn RouteUpdate(&self, input: ScrollStateData, now: TimeTicks) -> ScrollUpdateRoute {
@@ -71,7 +68,10 @@ impl QueuedInputHandlerClient {
             state.has_seen_first_scroll_update_after_begin = true;
             if state.queued.is_empty() {
                 state.enqueue_scroll_events = true;
-                return ScrollUpdateRoute::Dispatch;
+                return ScrollUpdateRoute::Dispatch(QueuedScrollUpdate {
+                    data: input,
+                    event_timestamp: now,
+                });
             }
         }
         let dispatch_before_deadline = matches!(
@@ -96,10 +96,21 @@ impl QueuedInputHandlerClient {
                 && frame_age <= args.interval
                 && frame_age > deadline;
             if !after_deadline {
-                return ScrollUpdateRoute::Dispatch;
+                // Blink input_handler_proxy.cc:418-456. The first update
+                // after an empty frame can still make its deadline. Keep it
+                // on the same accumulated trajectory as frame-queued input.
+                let frame = args.IsValid().then_some(args.frame_time);
+                state.predictor.Update(&input, now);
+                let mut update = QueuedScrollUpdate {
+                    data: input,
+                    event_timestamp: now,
+                };
+                state.predictor.Resample(&mut update, frame);
+                return ScrollUpdateRoute::Dispatch(update);
             }
         }
         let queue_was_empty = state.queued.is_empty();
+        state.predictor.Update(&input, now);
         // Chromium's CompositorThreadEventQueue coalesces compatible gesture
         // scroll updates while they wait for DeliverInputForBeginFrame.  The
         // impl mailbox can only coalesce samples that arrived in the same
@@ -152,7 +163,13 @@ impl QueuedInputHandlerClient {
     }
 
     pub fn TakeQueued(&self) -> Vec<QueuedScrollUpdate> {
-        std::mem::take(&mut self.state.lock().unwrap().queued)
+        let mut state = self.state.lock().unwrap();
+        let mut queued = std::mem::take(&mut state.queued);
+        if let [update] = queued.as_mut_slice() {
+            state.predictor.Resample(update, None);
+        }
+        state.predictor = Default::default();
+        queued
     }
 }
 
@@ -182,7 +199,16 @@ impl QueuedInputHandlerClient {
         let mut state = self.state.lock().unwrap();
         state.current_begin_frame = args.clone();
         state.enqueue_scroll_events = !state.queued.is_empty();
-        let queued = std::mem::take(&mut state.queued);
+        let mut queued = std::mem::take(&mut state.queued);
+        match queued.as_mut_slice() {
+            [] => {}
+            [update] => state
+                .predictor
+                .Resample(update, args.IsValid().then_some(args.frame_time)),
+            // Mixed streams (in particular the handoff to momentum) cannot
+            // share a predicted position.
+            _ => state.predictor = Default::default(),
+        }
         queued
     }
     pub fn DeliverInputForHighLatencyMode(&self) {}
@@ -206,6 +232,74 @@ mod tests {
     use super::*;
 
     #[test]
+    fn touch_scroll_resamples_original_updates_and_never_reverses_to_correct() {
+        use scroll_animation::TimeDelta;
+        let client = QueuedInputHandlerClient::default();
+        client.BeginGestureForInput(ScrollInputType::kTouchscreen);
+        let update = |time, delta, inertial| {
+            let mut data = ScrollStateData::default();
+            data.is_direct_manipulation = true;
+            data.is_in_inertial_phase = inertial;
+            data.delta_y = delta;
+            client.RouteUpdate(data, TimeTicks::FromMicroseconds(time));
+        };
+        let frame = |time| {
+            let mut args = BeginFrameArgs::default();
+            args.frame_time = TimeTicks::FromMicroseconds(time);
+            args.interval = TimeDelta::Microseconds(8_333);
+            let queued = client.DeliverInputForBeginFrame(&args);
+            assert_eq!(queued.len(), 1);
+            queued[0].data.delta_y
+        };
+        update(10_000, 10., false);
+        update(18_000, 8., false);
+        // +4ms is the half-interval cap, even on a missed frame.
+        assert_eq!(frame(30_000), 22.);
+        update(26_000, 1., false);
+        assert_eq!(frame(31_000), 0.);
+        update(34_000, 8., false);
+        assert_eq!(frame(37_000), 3.);
+        update(41_000, 5., true);
+        assert_eq!(frame(45_000), 5.);
+    }
+
+    #[test]
+    fn immediate_touch_after_an_empty_frame_preserves_the_predicted_position() {
+        use scroll_animation::TimeDelta;
+        let client = QueuedInputHandlerClient::default();
+        client.BeginGestureForInput(ScrollInputType::kTouchscreen);
+        client.SetScrollEventDispatchMode(
+            ScrollEventDispatchMode::kDispatchScrollEventsUntilDeadline,
+            0.333,
+        );
+        let update = |time| {
+            let mut data = ScrollStateData::default();
+            data.is_direct_manipulation = true;
+            data.delta_y = 10.;
+            client.RouteUpdate(data, TimeTicks::FromMicroseconds(time))
+        };
+        let frame = |time| {
+            let mut args = BeginFrameArgs::default();
+            args.frame_time = TimeTicks::FromMicroseconds(time);
+            args.interval = TimeDelta::Milliseconds(10);
+            client.DeliverInputForBeginFrame(&args)
+        };
+        update(10_000);
+        update(20_000);
+        let first = frame(30_000)[0].data.delta_y;
+        assert_eq!(first, 25.);
+        assert!(frame(40_000).is_empty());
+        let ScrollUpdateRoute::Dispatch(late) = update(40_000) else {
+            panic!()
+        };
+        assert_eq!(late.event_timestamp, TimeTicks::FromMicroseconds(35_000));
+        assert_eq!(first + late.data.delta_y, 27.5);
+        update(50_000);
+        let last = client.TakeQueued()[0].data.delta_y;
+        assert_eq!(first + late.data.delta_y + last, 40.);
+    }
+
+    #[test]
     fn starting_draw_closes_the_late_input_dispatch_window() {
         let client = QueuedInputHandlerClient::default();
         client.SetScrollEventDispatchMode(
@@ -221,14 +315,14 @@ mod tests {
         // Beginning draw closes it even when no scroll event arrived first.
         // The next update must wait for the following BeginFrame.
         client.ReconcileElasticOverscrollAndRootScroll();
-        assert_eq!(
+        assert!(matches!(
             client.RouteUpdate(ScrollStateData::default(), TimeTicks::default()),
             ScrollUpdateRoute::EnqueueAndRequestAnimation
-        );
-        assert_eq!(
+        ));
+        assert!(matches!(
             client.RouteUpdate(ScrollStateData::default(), TimeTicks::default()),
             ScrollUpdateRoute::Enqueue
-        );
+        ));
         // Compatible updates waiting for the same frame coalesce, as in
         // Chromium's CompositorThreadEventQueue.
         assert_eq!(client.TakeQueued().len(), 1);
@@ -242,10 +336,10 @@ mod tests {
             0.333,
         );
         client.BeginGesture();
-        assert_eq!(
+        assert!(matches!(
             client.RouteUpdate(ScrollStateData::default(), TimeTicks::default()),
-            ScrollUpdateRoute::Dispatch
-        );
+            ScrollUpdateRoute::Dispatch(_)
+        ));
     }
 
     #[test]
@@ -261,14 +355,14 @@ mod tests {
         let first_time = TimeTicks::FromMicroseconds(10);
         let second_time = TimeTicks::FromMicroseconds(20);
 
-        assert_eq!(
+        assert!(matches!(
             client.RouteUpdate(first, first_time),
             ScrollUpdateRoute::EnqueueAndRequestAnimation
-        );
-        assert_eq!(
+        ));
+        assert!(matches!(
             client.RouteUpdate(second, second_time),
             ScrollUpdateRoute::Enqueue
-        );
+        ));
         let queued = client.TakeQueued();
         assert_eq!(queued.len(), 1);
         assert_eq!(queued[0].data.delta_y, 100.0);

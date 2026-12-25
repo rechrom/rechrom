@@ -648,8 +648,9 @@ impl EventHandlingUnit {
                 preferences,
                 ..Default::default()
             }),
-            main_thread_event_queue: frame_aligned_input_queue::FrameAlignedInputQueue::new(
+            main_thread_event_queue: frame_aligned_input_queue::FrameAlignedInputQueue::ForWidget(
                 input_clock,
+                preferences.scroll.touch_thresholds,
             ),
         }
     }

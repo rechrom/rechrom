@@ -46,6 +46,63 @@ pub fn AdjustStyleForZIndex(builder: &mut ComputedStyleBuilder, layout_parent: &
     }
 }
 
+// style_adjuster.cc:119-156,914-990,1000-1010,1030,1359-1360.
+// The computed CSS value is local. The value used for hit testing intersects
+// ancestor restrictions up to the user-scrollable boundary on each axis.
+pub fn AdjustEffectiveTouchAction(
+    builder: &mut ComputedStyleBuilder,
+    parent: &ComputedStyle,
+    document: &dom::Document,
+    element: Option<usize>,
+) {
+    use foundation::TouchAction as Action;
+    use dom::persistent_document::DOMNamespace;
+    use style_values::EDisplay;
+    let mut inherited = parent.EffectiveTouchAction();
+    let Some(element) = element else {
+        builder.SetEffectiveTouchAction(inherited);
+        return;
+    };
+    let mut local = builder.GetTouchAction();
+    if local == Action::kAuto && inherited == Action::kAuto {
+        builder.SetEffectiveTouchAction(Action::kAuto);
+        return;
+    }
+    let node = document.Node(element);
+    if matches!(builder.Display(), EDisplay::kNone | EDisplay::kContents)
+        || builder.IsDisplayTableRowOrColumnType()
+        || (builder.IsNonAtomicInlineDisplayType()
+            && !node.IsElement("img", DOMNamespace::kHTML)
+            && !node.IsElement("svg", DOMNamespace::kSVG)
+            && !(node.IsElement("canvas", DOMNamespace::kHTML) && document.ScriptingEnabled()))
+    {
+        local = Action::kAuto;
+    }
+    if local & Action::kPanX != Action::kNone {
+        local |= Action::kInternalPanXScrolls;
+    }
+    if local & Action::kPan != Action::kNone {
+        local |= Action::kInternalNotWritable;
+    }
+    if builder.ScrollsOverflow() {
+        let propagates_to_viewport = node.IsElement("body", DOMNamespace::kHTML)
+            && document.FirstBodyElement() == Some(element)
+            && parent.IsOverflowVisibleAlongBothAxes()
+            && parent.EffectiveContainment() == 0
+            && builder.Contain() == 0;
+        if !propagates_to_viewport {
+            if ComputedStyle::ScrollsOverflowValue(builder.OverflowX()) {
+                inherited |= Action::kPanX | Action::kInternalPanXScrolls;
+            }
+            if ComputedStyle::ScrollsOverflowValue(builder.OverflowY()) {
+                inherited |= Action::kPanY;
+            }
+            inherited |= Action::kInternalNotWritable;
+        }
+    }
+    builder.SetEffectiveTouchAction(local & inherited);
+}
+
 // cpp: style_adjuster.cc IsOverflowClipOrVisible (anonymous namespace).
 fn IsOverflowClipOrVisible(overflow: style_values::EOverflow) -> bool {
     overflow == style_values::EOverflow::kClip || overflow == style_values::EOverflow::kVisible

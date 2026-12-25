@@ -45,8 +45,43 @@ impl Default for DragPreferences {
     }
 }
 
+/// Velocity retained per millisecond. The common default follows
+/// UIScrollView.DecelerationRate.normal (Apple WWDC18, session 803).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FlingDecelerationRate(f64);
+
+impl FlingDecelerationRate {
+    pub fn new(rate: f64) -> Option<Self> {
+        (rate > 0.0 && rate < 1.0).then_some(Self(rate))
+    }
+
+    pub fn value(self) -> f64 {
+        self.0
+    }
+}
+
+impl Default for FlingDecelerationRate {
+    fn default() -> Self {
+        Self(0.998)
+    }
+}
+
+// Construction excludes NaN.
+impl Eq for FlingDecelerationRate {}
+
+/// Native gesture thresholds in widget DIPs and DIPs/second. The platform
+/// supplies them together, before the widget admits its first touch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TouchScrollThresholds {
+    pub touch_slop: u32,
+    pub minimum_fling_velocity: u32,
+    pub maximum_fling_velocity: u32,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ScrollPreferences {
+    pub touch_thresholds: Option<TouchScrollThresholds>,
+    pub fling_deceleration_rate: FlingDecelerationRate,
     pub native_shift_wheel: bool,
     pub handle_wheel_modifiers: bool,
     pub page_overlap_limit: Option<u32>,

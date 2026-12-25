@@ -1,6 +1,7 @@
 //! Source: blink/platform/widget/input/input_handler_proxy.cc:61-120,
 //! 883-925,1176-1410. The proxy owns sequence disposition; cc owns scrolling.
 use super::*;
+use super::super::input_client::ScrollUpdateRoute;
 use layerize_commit::geometry::Point;
 use compositor_input::input_handler_types::ScrollInputType;
 use compositor_input::input_types::ElementId;
@@ -172,29 +173,28 @@ impl EngineAssembly {
                     data.delta_y = -f64::from(gesture.delta.y());
                     data.delta_x_unconstrained = -f64::from(gesture.unconstrained_delta.x());
                     data.delta_y_unconstrained = -f64::from(gesture.unconstrained_delta.y());
-                    let route = self
-                        .input_client
-                        .RouteUpdate(data.clone(), gesture.event_timestamp);
-                    if route != super::super::input_client::ScrollUpdateRoute::Dispatch {
-                        if route == super::super::input_client::ScrollUpdateRoute::EnqueueAndRequestAnimation {
-                            host.WithInputHandler(&mut context, |handler, runtime| handler.expect("source bound InputHandler").SetNeedsAnimateInput(runtime));
+                    match self.input_client.RouteUpdate(data, gesture.event_timestamp) {
+                        ScrollUpdateRoute::Enqueue => true,
+                        ScrollUpdateRoute::EnqueueAndRequestAnimation => {
+                            host.WithInputHandler(&mut context, |handler, runtime| {
+                                handler.expect("source bound InputHandler").SetNeedsAnimateInput(runtime)
+                            });
+                            true
                         }
-                        true
-                    } else {
-                        host.WithInputHandler(&mut context, |handler, runtime| {
+                        ScrollUpdateRoute::Dispatch(update) => host.WithInputHandler(&mut context, |handler, runtime| {
                             let handler = handler.expect("source bound InputHandler");
                             let result = handler.ScrollUpdateWithElasticOverscroll(
                                 runtime,
-                                ScrollState::new(data),
+                                ScrollState::new(update.data),
                                 TimeDelta::default(),
-                                gesture.event_timestamp,
+                                update.event_timestamp,
                             );
                             if result.hit_snap_constraint {
                                 handler.ScrollEnd(runtime, true, None);
                                 active = None;
                             }
                             result.did_scroll
-                        })
+                        }),
                     }
                 } else if gesture.phase == ScrollPhase::End && active == Some(gesture.input_type) {
                     host.WithInputHandler(&mut context, |handler, runtime| {

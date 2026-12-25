@@ -1,8 +1,8 @@
-// Chromium ui/events/gestures/blink/web_gesture_curve_impl.h:21-70;
-// .cc:24-34,58-79,90-128 (selected desktop/fixed curve branch).
-// Desktop default curve branch; the host explicitly selects the current macOS
-// source policy (mobile and ExperimentalFlingAnimation are disabled there).
+// Chromium ui/events/gestures/blink/web_gesture_curve_impl.cc:24-79,90-128.
+// Synthetic autoscroll has fixed velocity. For browser-generated inertia
+// Rechrom uses the same injected deceleration policy on every platform.
 use super::{fixed_velocity_curve::FixedVelocityCurve, fling_curve::FlingCurve};
+use crate::host::input_preferences::FlingDecelerationRate;
 use crate::public::common::input::web_gesture_event::GestureDevice;
 use gfx::Vector2dF;
 enum Curve {
@@ -14,12 +14,16 @@ pub struct WebGestureCurveImpl {
     last_offset: Vector2dF,
 }
 impl WebGestureCurveImpl {
-    pub fn CreateFromDefaultPlatformCurve(device: GestureDevice, velocity: Vector2dF) -> Self {
+    pub fn CreateFromDefaultPlatformCurve(
+        device: GestureDevice,
+        velocity: Vector2dF,
+        rate: FlingDecelerationRate,
+    ) -> Self {
         Self {
             curve: if device == GestureDevice::kSyntheticAutoscroll {
                 Curve::Fixed(FixedVelocityCurve::new(velocity))
             } else {
-                Curve::Fling(FlingCurve::new(velocity))
+                Curve::Fling(FlingCurve::new(velocity, rate))
             },
             last_offset: Vector2dF::default(),
         }
