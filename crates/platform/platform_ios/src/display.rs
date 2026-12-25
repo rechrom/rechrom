@@ -1,5 +1,8 @@
 //! Display geometry, demand-driven CADisplayLink callbacks and the software surface.
 //! Browser frame demand and Viz presentation scheduling stay above this layer.
+mod frame_queue;
+
+use self::frame_queue::{Frame, FrameQueue};
 use super::{Event, Handle, Scene, View};
 use platform::{
     display::{ColorGamut, DisplayProvider, ScreenInfo, ScreenRect},
@@ -172,11 +175,6 @@ extern "C" fn rc_tick(scene: &Scene, age: f64, period: f64) -> bool {
     true
 }
 
-struct Frame {
-    width: u32,
-    height: u32,
-    pixels: Vec<u32>,
-}
 impl HostPixelStorage for Frame {
     fn pixels(&self) -> &[u32] {
         &self.pixels
@@ -196,16 +194,19 @@ impl OutputBuffer for Frame {
         PixelFormat::Bgra8888
     }
     fn retained(&self) -> bool {
+        // A recycled buffer may be several frames old. Require full damage.
         false
     }
 }
 
 #[no_mangle]
 unsafe extern "C" fn rc_release_frame(owner: *mut c_void) {
-    drop(Box::from_raw(owner.cast::<Frame>()));
+    // Matches the one Arc handed to the provider in present_prepared.
+    drop(Arc::from_raw(owner.cast::<Frame>()));
 }
 
 pub(super) struct Surface {
+    frames: FrameQueue,
     handle: Arc<Handle>,
     generation: Arc<AtomicU64>,
 }
@@ -214,12 +215,14 @@ impl Surface {
         Self {
             handle,
             generation: Arc::default(),
+            frames: FrameQueue::default(),
         }
     }
 }
 impl OutputDevice for Surface {
     fn invalidate_pending_presentations(&mut self) {
         self.generation.fetch_add(1, Ordering::Release);
+        self.frames.discard();
     }
     fn prepare_render_target(
         &mut self,
@@ -227,15 +230,7 @@ impl OutputDevice for Surface {
         _: u64,
         _: &[Rect],
     ) -> io::Result<Box<dyn OutputBuffer>> {
-        let len = size.width as usize * size.height as usize;
-        let mut pixels = Vec::new();
-        pixels.try_reserve_exact(len).map_err(io::Error::other)?;
-        pixels.resize(len, 0);
-        Ok(Box::new(Frame {
-            width: size.width,
-            height: size.height,
-            pixels,
-        }))
+        Ok(self.frames.acquire(size.width, size.height)?)
     }
     fn present_prepared(
         &mut self,
@@ -248,6 +243,7 @@ impl OutputDevice for Surface {
             .into_any()
             .downcast::<Frame>()
             .map_err(|_| io::Error::other("foreign iOS buffer"))?;
+        let frame = self.frames.submit(frame);
         let generation = self.generation.clone();
         let submitted = generation.load(Ordering::Acquire);
         let start = Instant::now();
@@ -260,7 +256,7 @@ impl OutputDevice for Surface {
                 unsafe {
                     rc_present(
                         scene.window.0,
-                        Box::into_raw(frame).cast(),
+                        Arc::into_raw(frame).cast_mut().cast(),
                         pixels,
                         width,
                         height,
