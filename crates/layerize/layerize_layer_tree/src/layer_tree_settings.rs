@@ -350,7 +350,7 @@ pub fn GenerateLayerTreeSettings(
     settings.uniform_corner_radii_only = config.preferences.uniform_corner_radii_only;
     settings.page_overlap_limit = config.page_overlap_limit;
     // Source: ui/base/ui_base_switches_util.cc:18-40 and Blink's
-    // layer_tree_settings.cc:331-338. Apple platforms enable root elastic
+    // layer_tree_settings.cc:331-338. Mobile and Apple desktops enable root elastic
     // overscroll; the compositor keeps the live helper/controller state.
     settings.enable_elastic_overscroll_on_root = config.preferences.elastic_overscroll_on_root;
     // Source: layer_tree_settings.cc:456 enable_fluent_scrollbar =

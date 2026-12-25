@@ -89,6 +89,7 @@ impl OutputBuffer for Buffer {
 struct Samples {
     top: [u8; 3],
     content: [u8; 3],
+    band: [u8; 3],
     menu: [u8; 3],
     field: [u8; 3],
     field_shadow: [u8; 3],
@@ -128,6 +129,7 @@ impl OutputDevice for Target {
         let _ = self.frames.send(Samples {
             top: sample(200, self.content_y.saturating_sub(1)),
             content: sample(200, self.content_y),
+            band: sample(260 * scale, self.content_y + 72 * scale),
             menu: sample(200, self.content_y + 34),
             field: sample(200, 7 * scale),
             field_shadow: sample(200, 46 * scale),
@@ -170,7 +172,11 @@ fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
     let (post, events) = mpsc::channel::<UserEvent>();
     let (target, pixels) = mpsc::channel();
     let width = Rc::new(Cell::new(1200));
-    let services = platform_system::services();
+    let mut services = platform_system::services();
+    if toolbar_height > 0 {
+        services.compositor.elastic_overscroll_on_root = true;
+        services.compositor.stretch_overscroll = false;
+    }
     let timer = services.create_timer.clone();
     let mut app = Application::new(
         options,
@@ -337,6 +343,19 @@ fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
                 character: Some("\r".into()),
             }),
         );
+        wait_for(&mut app, [255, 0, 255]);
+
+        // A pull beyond the root moves the painted magenta band away from
+        // the toolbar. The content must settle back without a DOM scroll.
+        touch(&mut app, TouchEventType::kStart, 260., 150.);
+        for y in [180., 210., 240., 270., 300.] {
+            std::thread::sleep(Duration::from_millis(16));
+            touch(&mut app, TouchEventType::kMove, 260., y);
+        }
+        wait_for_pixel(&mut app, "elastic root translation", &|p| {
+            p.top == background && p.content != [255, 0, 255] && p.band == [255, 0, 255]
+        });
+        touch(&mut app, TouchEventType::kEnd, 260., 300.);
         wait_for(&mut app, [255, 0, 255]);
 
         // Switch from the address editor to a real page editor. Preedit is

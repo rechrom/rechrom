@@ -1536,8 +1536,7 @@ impl ImplPresentation {
                 dispatch.dispatch_id,
             )?;
             let result = self.compositor_input(compositor::mutation::CompositorMutation::Input(input))?;
-            self.gesture_acks(&result.gesture_acks);
-            self.deliver_input_effects(result.effects, main);
+            self.finish_gesture_input(result, main)?;
         } else {
             let _ = main.send(Command::ExternalGesture {
                 document_generation: self.input_document_generation,
@@ -1547,6 +1546,23 @@ impl ImplPresentation {
         }
         Ok(())
     }
+    fn finish_gesture_input(
+        &mut self,
+        result: CompositorWheelResult,
+        main: &mpsc::Sender<Command>,
+    ) -> Result<(), RuntimeFailure> {
+        self.gesture_acks(&result.gesture_acks);
+        self.deliver_input_effects(result.effects, main);
+        if result.touch_fling_transferred {
+            // Complete the original sequence through the usual generated
+            // GestureScrollEnd. cc now owns its remaining motion.
+            let now = self.input_time(Instant::now());
+            let output = self.gestures.StopFling(now);
+            self.deliver_fling_output(output, main)?;
+        }
+        Ok(())
+    }
+
     fn expire_gesture_debounce(
         &mut self,
         now: interaction::events::TimeTicks,
@@ -2083,6 +2099,21 @@ fn run_impl(
                 let Some((packet, ack)) = router.Admit(
                     &mut touch, queued_at, scale, presentation.input_document_generation,
                 ) else { continue };
+                let contact = match touch.r#type {
+                    TouchEventType::kStart if touch.points.len() == 1 => Some(true),
+                    TouchEventType::kEnd if touch.points.len() == 1 => Some(false),
+                    TouchEventType::kCancel => Some(false),
+                    _ => None,
+                };
+                if let Some(down) = contact.filter(|_| presentation.compositor.is_some()) {
+                    let time = presentation.clock.TimeTicks(touch.timestamp.unwrap_or(queued_at));
+                    let result = presentation.compositor_input(
+                        compositor::mutation::CompositorMutation::Input(
+                            compositor::input::CompositorInput::TouchContact { down, time },
+                        ),
+                    )?;
+                    presentation.finish_gesture_input(result, &main)?;
+                }
                 let asynchronous = touch.compositor_nonblocking;
                 if browser_tracing::enabled() {
                     browser_tracing::interval("input", "TouchAdmission",
@@ -2270,12 +2301,7 @@ fn run_impl(
                     result.dom_ack.is_none(),
                     "source continuation cannot redispatch its DOM wheel"
                 );
-                presentation.gesture_acks(&result.gesture_acks);
-                if !result.effects.is_empty() {
-                    let _ = main.send(Command::CompositorEffects {
-                        effects: result.effects,
-                    });
-                }
+                presentation.finish_gesture_input(result, &main)?;
                 let _ = presentation.flush_frames()?;
             }
             ImplCommand::Wheel {

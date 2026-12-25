@@ -92,6 +92,7 @@ pub struct FindScrollTargetRequest {
 /// the Page.
 #[derive(Default)]
 pub struct CompositorWheelResult {
+    pub touch_fling_transferred: bool,
     pub dom_ack: Option<u64>,
     /// Original gesture completions, including deferred hit-test dispatches.
     pub gesture_acks: Vec<(u64, bool)>,
@@ -103,6 +104,7 @@ impl CompositorWheelResult {
     pub fn AddInputEffect(&mut self, effect: compositor::output::CompositorInputEffect) {
         use compositor::output::CompositorInputEffect as E;
         match effect {
+            E::TouchFlingTransferred => self.touch_fling_transferred = true,
             E::GestureDisposition {
                 dispatch_id,
                 handled,
@@ -449,6 +451,10 @@ pub fn GestureCompositorInput(
                 delta
             },
             is_inertial: gesture.InertialPhase() == InertialPhaseState::kMomentum,
+            fling_step: gesture.data.scroll_update.fling_step.map(|step| compositor::input::TouchFlingStep {
+                duration: step.duration,
+                deceleration_rate: step.deceleration_rate,
+            }),
             synthetic: phase != ScrollPhase::Update && gesture.Synthetic(),
             target_viewport: phase == ScrollPhase::Begin
                 && gesture.data.scroll_begin.target_viewport,
@@ -461,7 +467,9 @@ pub fn GestureCompositorInput(
             ),
             main_thread_hit_tested_reasons: reasons,
             event_timestamp: CompositorTimeTicks::FromMicroseconds(
-                gesture.TimeStamp().ToInternalValue(),
+                gesture.data.scroll_update.fling_step
+                    .map_or_else(|| gesture.TimeStamp(), |step| step.frame_time)
+                    .ToInternalValue(),
             ),
             phase,
         },

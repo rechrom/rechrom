@@ -167,7 +167,16 @@ impl Default for ScrollBegin {
     }
 }
 #[derive(Clone, Copy, Debug)]
+pub struct TouchFlingStep {
+    pub frame_time: TimeTicks,
+    /// Time covered by this generated displacement, including skipped ticks.
+    pub duration: std::time::Duration,
+    pub deceleration_rate: f64,
+}
+
+#[derive(Clone, Copy, Debug)]
 pub struct ScrollUpdate {
+    pub fling_step: Option<TouchFlingStep>,
     pub delta_x: f32,
     pub delta_y: f32,
     pub delta_x_unconstrained: f32,
@@ -178,6 +187,7 @@ pub struct ScrollUpdate {
 impl Default for ScrollUpdate {
     fn default() -> Self {
         Self {
+            fling_step: None,
             delta_x: Default::default(),
             delta_y: Default::default(),
             delta_x_unconstrained: Default::default(),

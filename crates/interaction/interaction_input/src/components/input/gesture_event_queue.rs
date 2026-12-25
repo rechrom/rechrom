@@ -375,6 +375,7 @@ mod tests {
                     .needs_animation_frame
             );
             let mut offset = gfx::Vector2dF::default();
+            let mut previous = time(0);
             let mut ended = false;
             for frame in 1..=hz * 6 {
                 if frame == 5 || frame == 6 {
@@ -389,6 +390,14 @@ mod tests {
                     };
                     match g.GetType() {
                         Type::kGestureScrollUpdate => {
+                            let step = g.data.scroll_update.fling_step.unwrap();
+                            assert_eq!(step.frame_time, now);
+                            assert_eq!(step.deceleration_rate, 0.998);
+                            assert_eq!(
+                                step.duration.as_micros() as i64,
+                                now.ToInternalValue() - previous.ToInternalValue()
+                            );
+                            previous = now;
                             offset += gfx::Vector2dF::new(
                                 g.data.scroll_update.delta_x,
                                 g.data.scroll_update.delta_y,

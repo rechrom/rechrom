@@ -77,6 +77,7 @@ pub struct CompositorScrollGesture {
     pub granularity: compositor_input::ScrollGranularity,
     pub input_type: compositor_input::input_handler_types::ScrollInputType,
     pub is_inertial: bool,
+    pub fling_step: Option<compositor_input::TouchFlingStep>,
     pub synthetic: bool,
     pub target_viewport: bool,
     pub scroll_element_id: ElementId,
@@ -91,6 +92,8 @@ pub enum CompositorInput {
         minimum: f32,
         maximum: f32,
     },
+    /// A finger can catch a returning viewport before a pan passes slop.
+    TouchContact { down: bool, time: TimeTicks },
     ScrollGesture(CompositorScrollGesture),
     PinchGesture {
         dispatch_id: u64,
@@ -196,6 +199,8 @@ pub enum CompositorMutation {
 /// produced synchronously by the input call and are not ProxyMain tasks.
 #[derive(Clone, Copy, Debug)]
 pub enum CompositorInputEffect {
+    /// The elastic controller has taken over all moving fling axes.
+    TouchFlingTransferred,
     /// A gesture's InputHandlerProxy disposition (consumed or not).
     GestureDisposition { dispatch_id: u64, handled: bool },
     /// The raw wheel's disposition: the impl InputHandler owns its scroll.

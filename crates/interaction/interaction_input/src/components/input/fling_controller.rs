@@ -322,7 +322,7 @@ impl FlingController {
             } else {
                 first.unwrap_or(now)
             };
-            self.GenerateAndSendFlingProgressEvents(generation, delta, output);
+            self.GenerateAndSendFlingProgressEvents(generation, now, delta, output);
             self.last_progress_time = now;
             self.current_fling_parameters.pending_delta = Vector2dF::default();
         } else {
@@ -399,6 +399,7 @@ impl FlingController {
     fn GenerateAndSendFlingProgressEvents(
         &mut self,
         now: TimeTicks,
+        frame_time: TimeTicks,
         delta: Vector2dF,
         output: &mut FlingControllerOutput,
     ) {
@@ -415,7 +416,28 @@ impl FlingController {
                     },
                 ),
                 GestureDevice::kTouchscreen | GestureDevice::kSyntheticAutoscroll => {
-                    self.GenerateGesture(now, Type::kGestureScrollUpdate, delta)
+                    let mut generated = self.GenerateGesture(now, Type::kGestureScrollUpdate, delta);
+                    // components/input/fling_controller.cc:209-271. Preserve
+                    // the integrated interval even when the event timestamp
+                    // was resampled or several small deltas were accumulated.
+                    if let GeneratedFlingEvent::Gesture(event) = &mut generated {
+                        if self.current_fling_parameters.source_device == GestureDevice::kTouchscreen {
+                            use crate::public::common::input::web_gesture_event::TouchFlingStep;
+                            let start = if self.last_progress_time.is_null() {
+                                self.current_fling_parameters.start_time
+                            } else {
+                                self.last_progress_time
+                            };
+                            event.data.scroll_update.fling_step = Some(TouchFlingStep {
+                                frame_time,
+                                duration: std::time::Duration::from_micros(
+                                    (frame_time.ToInternalValue() - start.ToInternalValue()) as u64,
+                                ),
+                                deceleration_rate: self.config.deceleration_rate.value(),
+                            });
+                        }
+                    }
+                    generated
                 }
                 _ => panic!("unsupported fling source device"),
             });

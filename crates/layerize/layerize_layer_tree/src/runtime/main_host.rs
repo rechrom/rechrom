@@ -605,7 +605,7 @@ impl LayerTreeHost {
     ) -> bool {
         if self.unsafe_state.root_layer.is_none() {
             self.property_trees.clear();
-            self.pending.viewport_property_ids = ViewportPropertyIds::default();
+            self.RegisterViewportPropertyIds(ViewportPropertyIds::default());
             return false;
         }
 
@@ -881,6 +881,25 @@ impl LayerTreeHost {
                 || (ids.outer_scroll == kInvalidPropertyNodeId
                     && ids.outer_clip == kInvalidPropertyNodeId)
         );
+        // WebFrameWidgetImpl::SetOverscrollBehavior (web_frame_widget_impl.cc:
+        // 1724-1729). The root style has already propagated to the layout
+        // viewport's scroll node. Publish its policy in the same commit as
+        // those viewport IDs, including reset when the viewport goes away.
+        let behavior = if ids.outer_scroll == kInvalidPropertyNodeId {
+            Default::default()
+        } else {
+            self.property_trees.scroll_tree().Node(ids.outer_scroll).overscroll_behavior
+        };
+        self.SetOverscrollBehavior(behavior);
+    }
+
+    // Source: cc/trees/layer_tree_host.cc:1585-1590.
+    fn SetOverscrollBehavior(&mut self, behavior: crate::overscroll_behavior::OverscrollBehavior) {
+        if self.pending.overscroll_behavior == behavior {
+            return;
+        }
+        self.pending.overscroll_behavior = behavior;
+        self.SetNeedsCommit();
     }
     // Source: cc/trees/layer_tree_host.cc:835-849.
     pub fn SetNeedsUpdateLayers(&mut self) {

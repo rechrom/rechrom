@@ -132,11 +132,13 @@ fn compositor_preferences() -> platform::CompositorPreferences {
         },
         short_scroll_animations: cfg!(target_os = "android"),
         bgra_output: cfg!(target_vendor = "apple"),
-        stretch_overscroll: cfg!(target_os = "android"),
+        // Both mobile hosts translate the viewport for direct manipulation.
+        // The impl input owner selects rubber-banding by input device.
+        stretch_overscroll: false,
         xr_hit_testing: cfg!(target_os = "android"),
         opaque_solid_color_layers_only: cfg!(target_os = "macos"),
         uniform_corner_radii_only: cfg!(target_os = "macos"),
-        elastic_overscroll_on_root: cfg!(target_vendor = "apple"),
+        elastic_overscroll_on_root: cfg!(any(target_vendor = "apple", target_os = "android")),
         high_dpi_tile_size: cfg!(target_vendor = "apple").then_some(512),
         painted_overlay_scrollbars: cfg!(target_vendor = "apple"),
         fluent_scrollbars: cfg!(any(target_os = "windows", target_os = "linux")),
