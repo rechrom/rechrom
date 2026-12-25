@@ -146,9 +146,11 @@ void rc_cancel_composition(const void *handle) {
 - (void)syncText:(NSString *)text state:(RCTextState)next {
     BOOL changed = (_text != nil) != (text != nil) || next.node != _state.node ||
         next.document[0] != _state.document[0] || next.document[1] != _state.document[1];
-    // An older update (including a caret-only notification) must not undo a
-    // later candidate. The last acknowledgement also covers rejected edits.
-    if (!changed && _pending && next.sequence != _pending) return;
+    // The Page keeps its last IME sequence across caret and script updates.
+    // A late preedit must not replace a candidate even after its acknowledgement
+    // cleared _pending. Equal sequences can still carry a new selection.
+    if (!changed && (next.sequence < _state.sequence ||
+                     (_pending && next.sequence != _pending))) return;
     _pending = 0;
     BOOL reload = changed || next.keyboard != _state.keyboard || next.action != _state.action ||
         next.secure != _state.secure || next.hideKeyboard != _state.hideKeyboard;
@@ -173,6 +175,10 @@ void rc_cancel_composition(const void *handle) {
     _selection = selection;
     // Only expose the value confirmed by the Page, never a tentative edit.
     _input.accessibilityValue = next.secure ? nil : text;
+    // UIKit can send another edit synchronously from a didChange notification.
+    // The snapshot is installed now. Keep blocking callbacks only when switching
+    // editors, so the old keyboard cannot commit into the newly focused field.
+    _syncing = changed;
     if (selectionChanged) [delegate selectionDidChange:self];
     if (textChanged) [delegate textDidChange:self];
     if (self.active && self.window) {
@@ -331,8 +337,13 @@ void rc_cancel_composition(const void *handle) {
 }
 - (void)insertText:(NSString *)text {
     if (_syncing || !self.scene || !_text || !text.length) return;
-    if (!_marked.length && ([text isEqualToString:@"\n"] || [text isEqualToString:@"\r"])) {
-        command(self.scene, @"Enter", 0);
+    // RenderWidgetUIView::shouldInsertCharacter / handleKeyEntry
+    // (render_widget_host_view_ios_uiview.mm:629-695). UIKit can deliver
+    // Return as text. While composing it belongs to the IME and must never
+    // replace the marked range with a newline or submit the preedit.
+    if ([text isEqualToString:@"\n"] || [text isEqualToString:@"\r"]) {
+        if (_marked.length) [self unmarkText];
+        else command(self.scene, @"Enter", 0);
         return;
     }
     [self commit:text replacing:_marked.length ? _marked : _selection phase:RCInsert];
@@ -340,6 +351,14 @@ void rc_cancel_composition(const void *handle) {
 - (void)insertText:(NSString *)text alternatives:(NSArray<NSString *> *)alternatives
         style:(UITextAlternativeStyle)style {
     [self insertText:text];
+}
+// Like setAttributedMarkedText: (render_widget_host_view_ios_uiview.mm:1003-1006),
+// forward the string to the same plain-text editor for the final edit.
+- (void)insertAttributedText:(NSAttributedString *)text {
+    [self insertText:text.string];
+}
+- (void)replaceRange:(UITextRange *)range withAttributedText:(NSAttributedString *)text {
+    [self replaceRange:range withText:text.string];
 }
 - (void)replaceRange:(UITextRange *)range withText:(NSString *)text {
     if (_syncing || !self.scene || !_text) return;

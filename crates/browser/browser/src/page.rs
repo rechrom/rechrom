@@ -103,7 +103,7 @@ use webapi::{
 
 struct PageCompositorExecutor {
     executor: Arc<dyn executor::Executor>,
-    origin: std::time::Instant,
+    clock: PageCompositorClockMapping,
     sequence: std::thread::ThreadId,
     /// Delayed tasks of an inline sequence (a Page without compositor
     /// threads), with their due time. A delayed post never blocks the poster
@@ -116,7 +116,7 @@ impl PageCompositorExecutor {
         let delayed = executor.is_inline().then(Default::default);
         Self {
             executor,
-            origin: std::time::Instant::now(),
+            clock: PageCompositorClockMapping::Monotonic(),
             sequence: std::thread::current().id(),
             delayed,
         }
@@ -176,50 +176,21 @@ impl PageCompositorExecutor {
         }
     }
 
-    /// Convert an Instant into cc's one absolute TimeTicks domain without
-    /// advancing that domain's clock. In particular, converting a future
-    /// BeginFrame deadline must not make Now() equal that deadline.
     fn TimeTicks(&self, instant: std::time::Instant) -> CompositorTimeTicks {
-        // Leave an hour before the origin so a physical frame sampled just
-        // before Page construction remains ordered and all normal ticks stay
-        // non-null, matching base::TimeTicks' absolute conversion semantics.
-        const ORIGIN_OFFSET_US: i64 = 60 * 60 * 1_000_000;
-        let value = if instant >= self.origin {
-            let delta = instant
-                .duration_since(self.origin)
-                .as_micros()
-                .min(i64::MAX as u128) as i64;
-            ORIGIN_OFFSET_US.saturating_add(delta)
-        } else {
-            let delta = self
-                .origin
-                .duration_since(instant)
-                .as_micros()
-                .min(i64::MAX as u128) as i64;
-            ORIGIN_OFFSET_US.saturating_sub(delta)
-        };
-        CompositorTimeTicks::FromMicroseconds(value.max(1))
+        self.clock.TimeTicks(instant)
     }
 }
-struct PageInteractionEventClock(Arc<PageCompositorExecutor>);
 impl interaction::input_events::HostInputClock for PageCompositorExecutor {
     fn TimeForInstant(
         &self,
         instant: std::time::Instant,
     ) -> interaction::events::TimeTicks {
-        interaction::events::TimeTicks::FromInternalValue(
-            self.TimeTicks(instant).since_origin().InMicroseconds(),
-        )
+        self.clock.InputTime(instant)
     }
 }
-impl interaction::events::EventClock for PageInteractionEventClock {
+impl interaction::events::EventClock for PageCompositorClockMapping {
     fn Now(&self) -> interaction::events::TimeTicks {
-        let micros = self
-            .0
-            .TimeTicks(std::time::Instant::now())
-            .since_origin()
-            .InMicroseconds();
-        interaction::events::TimeTicks::FromInternalValue(micros)
+        self.InputTime(std::time::Instant::now())
     }
 }
 #[derive(Clone, Copy, Debug)]
@@ -227,6 +198,18 @@ pub struct PageCompositorClockMapping {
     origin: std::time::Instant,
 }
 impl PageCompositorClockMapping {
+    // base/time/time_apple.mm:82-87,166-188. Chromium samples a single
+    // monotonic clock for input, BeginFrames and presentation. Gestures cross
+    // the document/impl boundary as raw TimeTicks, so the epoch must be
+    // independent of when either executor starts.
+    fn Monotonic() -> Self {
+        static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        Self { origin: *ORIGIN.get_or_init(std::time::Instant::now) }
+    }
+
+    // Keep samples taken before the first executor was created non-null.
+    const ORIGIN_OFFSET_US: i64 = 60 * 60 * 1_000_000;
+
     /// The input-event TimeTicks of `instant` in this compositor clock.
     pub fn InputTime(
         self,
@@ -237,11 +220,10 @@ impl PageCompositorClockMapping {
         )
     }
     pub fn Instant(self, ticks: CompositorTimeTicks) -> Option<std::time::Instant> {
-        const ORIGIN_OFFSET_US: i64 = 60 * 60 * 1_000_000;
         let delta = ticks
             .since_origin()
             .InMicroseconds()
-            .checked_sub(ORIGIN_OFFSET_US)?;
+            .checked_sub(Self::ORIGIN_OFFSET_US)?;
         let duration = std::time::Duration::from_micros(delta.unsigned_abs());
         if delta >= 0 {
             self.origin.checked_add(duration)
@@ -251,16 +233,15 @@ impl PageCompositorClockMapping {
     }
 
     pub fn TimeTicks(self, instant: std::time::Instant) -> CompositorTimeTicks {
-        const ORIGIN_OFFSET_US: i64 = 60 * 60 * 1_000_000;
         let value = if instant >= self.origin {
-            ORIGIN_OFFSET_US.saturating_add(
+            Self::ORIGIN_OFFSET_US.saturating_add(
                 instant
                     .duration_since(self.origin)
                     .as_micros()
                     .min(i64::MAX as u128) as i64,
             )
         } else {
-            ORIGIN_OFFSET_US.saturating_sub(
+            Self::ORIGIN_OFFSET_US.saturating_sub(
                 self.origin
                     .duration_since(instant)
                     .as_micros()
@@ -1252,16 +1233,12 @@ impl PageState {
     }
     /// The Page compositor clock (the injected executor's TimeTicks domain).
     pub(super) fn CompositorClock(&self) -> PageCompositorClockMapping {
-        PageCompositorClockMapping {
-            origin: self.compositor_executor.origin,
-        }
+        self.compositor_executor.clock
     }
     fn InteractionEventClock(
         &self,
     ) -> Rc<dyn interaction::events::EventClock> {
-        Rc::new(PageInteractionEventClock(
-            self.compositor_executor.clone(),
-        ))
+        Rc::new(self.CompositorClock())
     }
 
     /// The local root's DocumentLifecycle (Page::MainFrame()->GetDocument()->

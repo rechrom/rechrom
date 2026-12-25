@@ -7,6 +7,50 @@ use interaction::input_events::*;
 use interaction::queries::TextControlSelectionSnapshot as Selection;
 use std::io;
 
+pub(crate) const SEARCH_URL: &str = "https://www.google.com/search";
+
+// OmniboxTextController::getInfoForCurrentText / currentMatch
+// (ios/chrome/browser/omnibox/model/omnibox_text_controller.mm:278-328).
+// Classify only accepted omnibox text. Navigation requests, file opens and
+// address-bar edits must never trigger a search on their own.
+pub(crate) fn destination_for_input(input: String) -> String {
+    let text = input.trim();
+    let authority = text.split(['/', '\\', '?', '#']).next().unwrap_or_default();
+    // AutocompleteInput::Parse (autocomplete_input.cc:315-375,410-436,489-575).
+    // Preserve explicit schemes, credentials, ports and local paths for
+    // normal URL validation, even if the input turns out to be invalid.
+    if text.is_empty()
+        || text.contains("://")
+        || authority.contains([':', '@'])
+        || text.starts_with(['/', '\\'])
+        || std::path::Path::new(text).exists()
+    {
+        return input;
+    }
+    if !authority.contains(char::is_whitespace) {
+        // Keep existing intranet addresses navigable. Without a history
+        // provider, retain dotted hosts and explicit host/path references.
+        if !authority.is_empty() && authority != text {
+            return input;
+        }
+        match url::Host::parse(authority) {
+            Ok(url::Host::Domain(host)) if host == "localhost" || host.contains('.') => {
+                return input
+            }
+            Ok(url::Host::Ipv6(_)) => return input,
+            Ok(url::Host::Ipv4(_)) if authority.split('.').count() == 4 => return input,
+            _ => {}
+        }
+    }
+
+    // SearchProvider::CalculateRelevanceForVerbatimIgnoringKeywordModeState
+    // (search_provider.cc:1486-1499). A bare word is UNKNOWN, so the
+    // verbatim search wins when there is no stronger navigation match.
+    let mut url = url::Url::parse(SEARCH_URL).expect("valid default search URL");
+    url.query_pairs_mut().append_pair("q", text);
+    url.into()
+}
+
 // OmniboxEditModel::GetStateForTabSwitch/RestoreState
 // (chrome/browser/ui/omnibox/omnibox_edit_model.cc:298-368) and
 // OmniboxViewViews::SaveStateToTab/OnTabChanged (omnibox_view_views.cc:312-361).
@@ -268,7 +312,15 @@ impl OmniboxView {
             {
                 match k.key.as_str() {
                     "Enter" => {
-                        let text = value(page, id);
+                        // The key can arrive without an IME flag. Consult the
+                        // focused editor, including composition-only updates.
+                        let Some(state) = page.TextInputState() else {
+                            return Ok(None);
+                        };
+                        if state.composition.is_some() {
+                            return Ok(None);
+                        }
+                        let text = String::from_utf16_lossy(&state.text);
                         return Ok((!text.trim().is_empty())
                             .then_some((self.document, Action::Accept(text))));
                     }
@@ -311,6 +363,33 @@ fn value(page: &Page, id: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accepted_words_search_but_addresses_stay_navigations() {
+        for query in ["你好", "ni hao", "Rechrom", "中文 & C++"] {
+            let destination = destination_for_input(query.into());
+            let url = url::Url::parse(&destination).unwrap();
+            let mut params = url.query_pairs();
+            assert_eq!(params.next(), Some(("q".into(), query.into())));
+            assert_eq!(params.next(), None);
+            assert!(destination.starts_with(SEARCH_URL));
+        }
+        for address in [
+            "https://你好/",
+            "例子。中国",
+            "example.test/a b",
+            "localhost",
+            "127.0.0.1",
+            "[::1]:8080",
+            "intranet/",
+            "about:home",
+            "data:text/plain,你好",
+            "file:///tmp/a b",
+            "https://bad host/",
+        ] {
+            assert_eq!(destination_for_input(address.into()), address);
+        }
+    }
 
     #[test]
     fn tab_activation_restores_the_edit_and_direction_without_leaking_to_new_tab() {

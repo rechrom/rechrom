@@ -53,6 +53,6 @@ XCTest requires an eligible Xcode run destination. For the UI test, use an iPhon
 
 The test serves a document on loopback inside the UI test runner, types its URL, edits a form, checks screenshot pixels before and after scrolling, opens and closes a tab, and rotates the screen. Screenshots are attached to the test results under `target/ios-xcode/Logs/Test`.
 
-For `testPinyinCandidate`, select the Simplified Chinese Pinyin QWERTY software keyboard before running the suite. The test selects “你好” in the address bar and a web input, checks the committed text and visible glyphs, then refocuses the web input to verify the value persisted. It skips when the expected keyboard is unavailable.
+Select the Simplified Chinese Pinyin QWERTY software keyboard before running the suite. `testNewTabPinyinCandidate` selects “你好” in the new tab search field. `testPinyinCandidate` covers the address bar and a web input, then refocuses the web input to verify the value persisted. Both check the Page value and rendered glyphs separately and skip when the expected keyboard is unavailable.
 
 For manual device checks, switch to the Chinese Pinyin keyboard, compose and change candidates, confirm a candidate and delete one character. Check copy, cut and paste through the edit menu. Pinch an image or a zoomable page and interrupt a fling with a second touch. Rotate while editing, background the app and return, then relaunch to check persisted website data.

@@ -237,9 +237,7 @@ pub fn NewCompositorServices(
     font_render: raster::FontRenderSettings,
 ) -> (compositor::CompositorServices, PageCompositorClockMapping) {
     let executor = Arc::new(PageCompositorExecutor::new(compositor));
-    let clock = PageCompositorClockMapping {
-        origin: executor.origin,
-    };
+    let clock = executor.clock;
     (
         CompositorServicesFor(
             executor,
@@ -483,6 +481,28 @@ pub fn GestureCompositorInput(
 mod tests {
     use super::*;
     use interaction::input_events::{EventModifiers, Offset, WheelEvent};
+
+    #[test]
+    fn touch_samples_and_begin_frames_share_ticks_across_executors() {
+        use interaction::input_events::HostInputClock;
+        use std::time::{Duration, Instant};
+
+        let document = PageCompositorExecutor::new(Arc::new(executor::InlineExecutor));
+        let sample = Instant::now();
+        let input = document.TimeForInstant(sample);
+        // The impl sequence can start after the host has already sampled
+        // input. Its startup time must never enter the resampling interval.
+        let clock = std::thread::spawn(|| {
+            PageCompositorExecutor::new(Arc::new(executor::InlineExecutor)).clock
+        })
+        .join()
+        .unwrap();
+        let touch = CompositorTimeTicks::FromMicroseconds(input.ToInternalValue());
+        assert_eq!(clock.TimeTicks(sample), touch);
+        let frame = clock.TimeTicks(sample + Duration::from_micros(8_333));
+        assert_eq!((frame - touch).InMicroseconds(), 8_333);
+        assert!(sample.duration_since(clock.Instant(touch).unwrap()) < Duration::from_micros(1));
+    }
 
     #[test]
     fn shift_wheel_uses_the_widgets_host_convention_before_scaling() {
