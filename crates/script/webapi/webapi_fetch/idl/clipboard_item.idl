@@ -1,0 +1,28 @@
+// Copyright 2019 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied unchanged from Chromium third_party/blink/renderer/modules/
+// clipboard/clipboard_item.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+// It binds in the fetch area (`clipboard_item`), not beside Clipboard in the
+// window area, because its ClipboardItemData union and getType's result are
+// this area's Blob (an area names no other area). Clipboard.read / write
+// (webapi_window's clipboard.idl) reach its native through the facade.
+
+// https://w3c.github.io/clipboard-apis/#clipboard-interface
+typedef Promise<(DOMString or Blob)> ClipboardItemData;
+
+[
+  SecureContext,
+  Exposed=Window
+] interface ClipboardItem {
+  [RaisesException] constructor(record<DOMString, ClipboardItemData> items);
+  readonly attribute FrozenArray<DOMString> types;
+
+  [
+    CallWith=ScriptState,
+    RaisesException
+  ] Promise<Blob> getType(DOMString type);
+
+  [Measure] static boolean supports(DOMString type);
+};

@@ -148,13 +148,15 @@ fn main() {
             host: &[],
         },
         // clipboard.idl: the Window-owned CLIPBOARD object (Navigator's
-        // Clipboard supplement). readText / writeText ([CallWith=ScriptState])
-        // are host members the facade runs over the frame's SystemClipboard
-        // (`dom_bindings::async_clipboard`, ClipboardPromise).
+        // Clipboard supplement). read / readText / write / writeText
+        // ([CallWith=ScriptState]) are host members the facade runs over the
+        // frame's SystemClipboard (`dom_bindings::async_clipboard`,
+        // ClipboardPromise); read and write create and read the fetch
+        // area's ClipboardItems (webapi_fetch `clipboard_item`).
         Binding {
             interface: "Clipboard",
             native: &[],
-            host: &["readText", "writeText"],
+            host: &["read", "readText", "write", "writeText"],
         },
         Binding {
             interface: "PluginArray",

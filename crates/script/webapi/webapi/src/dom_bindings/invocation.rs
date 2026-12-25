@@ -291,9 +291,9 @@ impl DOMJavaScriptBindings {
         if let Some(arguments) = webapi_window::window_calls::NavigatorSendBeacon(call) {
             return Some(self.PrepareSendBeacon(arguments));
         }
-        // The generated Clipboard's readText / writeText host members
-        // (`async_clipboard`, ClipboardPromise over the frame's
-        // SystemClipboard).
+        // The generated Clipboard's read / readText / write / writeText host
+        // members (`async_clipboard`, ClipboardPromise over the frame's
+        // SystemClipboard and the fetch area's ClipboardItems).
         if let Some((member, arguments)) = webapi_window::window_calls::ClipboardCall(call) {
             return Some(self.PrepareClipboard(member, arguments));
         }

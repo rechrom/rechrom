@@ -666,9 +666,10 @@ impl WindowGlobalScope {
         if window_calls::NavigatorSendBeacon(call).is_some() {
             return WindowPreparation::Document;
         }
-        // Clipboard.readText / writeText (host members of the generated
-        // Clipboard): the Document's bindings run them over the frame's
-        // SystemClipboard (ClipboardPromise).
+        // Clipboard.read / readText / write / writeText (host members of
+        // the generated Clipboard): the Document's bindings run them over
+        // the frame's SystemClipboard (ClipboardPromise), with the
+        // ClipboardItems of their wrapper store.
         if window_calls::ClipboardCall(call).is_some() {
             return WindowPreparation::Document;
         }

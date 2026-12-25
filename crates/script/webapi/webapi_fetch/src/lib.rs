@@ -29,6 +29,8 @@
 //! core/url_pattern's URLPattern (`url_pattern`, over the `liburlpattern`
 //! base root) lives beside URL, whose URL record and canonicalization it
 //! shares, for the Window and the worker realm.
+//! modules/clipboard's ClipboardItem (`clipboard_item`) lives beside Blob,
+//! whose brand its ClipboardItemData union checks.
 //! It never names the `webapi` facade or another `webapi_*`
 //! area (crates/script/webapi/README.md).
 #![allow(non_snake_case)]
@@ -40,6 +42,7 @@ pub mod bindings;
 pub mod blob;
 pub mod broadcast_channel;
 pub mod body;
+pub mod clipboard_item;
 pub mod body_bindings;
 pub mod compression;
 pub mod compression_streams;
