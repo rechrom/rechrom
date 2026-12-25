@@ -382,6 +382,20 @@ pub fn QueryPreparedResidentPointNodes(
     Ok(ids)
 }
 
+/// Document::caretRangeFromPoint's HitTestInDocument (document.cc,
+/// tree_scope.cc:220-261): the read-only, active hit of the frame at
+/// `point`, whose HitTestResult::GetPosition is the caret position.
+pub fn HitTestPreparedResidentForCaret(
+    document: &crate::ownership::InteractionDocument,
+    point: layout::values::Offset,
+    query: PreparedResidentCursorQuery<'_>,
+) -> Result<ResidentCursorHitResult, ResidentCursorError> {
+    use interaction_hit_testing::core::layout::hit_test_request::RequestType;
+    let request = RequestType::kReadOnly as u32 | RequestType::kActive as u32;
+    let (result, _) = HitTestPreparedResidentWithRequest(document, point, &query, request)?;
+    Ok(result)
+}
+
 /// WebFrameWidgetImpl::ComputeBlockBound, cc:616-651. Uses the same source
 /// read-only layer query; DOM supplies its live LayoutTreeBuilder parent and
 /// Layout supplies the original object's inline classification and bounds.

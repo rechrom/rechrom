@@ -496,6 +496,9 @@ fn main() {
                         &[
                             "fonts", "styleSheets", "adoptedStyleSheets", "elementFromPoint",
                             "elementsFromPoint",
+                            // Document::caretRangeFromPoint: the Page's
+                            // hit-test position, a new Range of the DOM area.
+                            "caretRangeFromPoint",
                         ],
                     )
                 }

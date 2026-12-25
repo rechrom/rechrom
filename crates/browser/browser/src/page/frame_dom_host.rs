@@ -620,6 +620,46 @@ pub(super) fn FrameWindowDOMHost(
                     .ok()
             })
         }),
+        // Document::caretRangeFromPoint (document.cc): no LayoutView answers
+        // null; HitTestInDocument checks PointInFrameContentIfVisible after
+        // UpdateStyleAndLayout(kHitTest) and hit-tests the LayoutView at the
+        // point scaled by the frame's LayoutZoomFactor; the frame's
+        // Interaction answers HitTestResult::GetPosition, parent anchored.
+        caret_position_point: Some({
+            let doc = doc.clone();
+            Box::new(move |x: f64, y: f64| {
+                let lifecycle = {
+                    let owner = doc.document.borrow();
+                    let tree = owner.GetDocument();
+                    if !tree.IsActive() {
+                        return None;
+                    }
+                    tree.Lifecycle().clone()
+                };
+                let frame = doc.Frame()?;
+                // The update borrows the Document mutably: no Document
+                // borrow is held.
+                lifecycle.UpdateStyleAndLayout();
+                let zoom = FrameLayoutZoomFactor(&doc).max(f64::MIN_POSITIVE);
+                let (width, height) = {
+                    let _document_lease = LeaseLayoutDocument(&doc.document);
+                    doc.layout.borrow().Scroll().LayoutViewportVisibleContentSize()?
+                };
+                let (visible_width, visible_height) =
+                    ((width as f64 / zoom).round(), (height as f64 / zoom).round());
+                let (px, py) = (x.round(), y.round());
+                if !(px >= 0.0 && py >= 0.0 && px < visible_width && py < visible_height) {
+                    return None;
+                }
+                let page = frame.Page()?;
+                let binding = super::frame_view_host::FrameViewHost::Binding(&frame)?;
+                page.interaction_engine
+                    .HitTesting()
+                    .CaretPositionAtPoint(&binding, layout::values::Offset { x, y })
+                    .ok()
+                    .flatten()
+            })
+        }),
         read_geometry: Some(Box::new(move |element: dom::Element| {
             let id = element.Id();
             if !UpdateStyleAndLayoutForNode(&doc, id) {

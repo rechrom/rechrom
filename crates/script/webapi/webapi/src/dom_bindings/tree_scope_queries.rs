@@ -69,6 +69,72 @@ impl DOMJavaScriptBindings {
         Some(Box::new(move |_| Self::value(HostValue::Boolean(visible))))
     }
 
+    /// Document.caretRangeFromPoint (a generated host member of Document;
+    /// document.cc Document::caretRangeFromPoint): the Page's
+    /// HitTestInDocument position (`caret_position_point`), then
+    /// CreateRangeAdjustedToTreeScope: a position inside a shadow tree is
+    /// replaced by the position before its shadow host in this Document,
+    /// and the answer is a new collapsed Range there (null without one).
+    pub(super) fn PrepareCaretRangeFromPoint(
+        &mut self,
+        receiver: HostObjectId,
+        member: &str,
+        arguments: &[HostValue],
+    ) -> Option<HostContinuation> {
+        if member != "caretRangeFromPoint" {
+            return None;
+        }
+        {
+            let owner = self.document.borrow();
+            let document = owner.GetDocument();
+            let index = document.FindNodeById(receiver)?;
+            if document.Node(index).Type() != dom::DOMNodeType::kDocument {
+                return None;
+            }
+        }
+        // optional long x = 0, optional long y = 0 (ToInt32 truncation).
+        let coordinate = |index: usize| match arguments.get(index) {
+            Some(HostValue::Number(value)) if value.is_finite() => value.trunc(),
+            _ => 0.0,
+        };
+        let (x, y) = (coordinate(0), coordinate(1));
+        // The hit test runs the lifecycle, which borrows the Document
+        // mutably: no Document borrow is held across it.
+        let position = self
+            .services
+            .host
+            .caret_position_point
+            .as_mut()
+            .and_then(|caret_position| caret_position(x, y));
+        let adjusted = position.and_then(|(node, offset)| {
+            let owner = self.document.borrow();
+            let document = owner.GetDocument();
+            let index = document.FindNodeById(node)?;
+            // TreeScope::AncestorInThisScope: climb shadow roots to the
+            // Document's tree scope.
+            let mut ancestor = index;
+            while let Some(root) = document.ContainingShadowRoot(ancestor) {
+                ancestor = document.ShadowHost(root)?;
+            }
+            if ancestor == index {
+                return Some((node, offset));
+            }
+            let parent = document.Node(ancestor).Parent()?;
+            let child_index = document
+                .Node(parent)
+                .Children()
+                .iter()
+                .position(|&child| child == ancestor)?;
+            Some((document.Node(parent).Id(), child_index))
+        });
+        let Some((container, offset)) = adjusted else {
+            return Some(Box::new(|_| Self::value(HostValue::Null(JavaScriptNull))));
+        };
+        // Range::Create(document, position, position).
+        let created = self.DOMArea().CreateCollapsedRange(container, offset);
+        Some(Box::new(move |_| created))
+    }
+
     /// DocumentOrShadowRoot.elementFromPoint / elementsFromPoint (generated
     /// host members of Document and ShadowRoot): TreeScope::ElementFromPoint
     /// / ElementsFromPoint (tree_scope.cc:268-282, 422-437). The Page's door

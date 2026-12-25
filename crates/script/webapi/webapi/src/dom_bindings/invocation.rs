@@ -698,6 +698,9 @@ impl DOMJavaScriptBindings {
             if let Some(continuation) = self.PrepareElementFromPoint(id, member, arguments) {
                 return Some(continuation);
             }
+            if let Some(continuation) = self.PrepareCaretRangeFromPoint(id, member, arguments) {
+                return Some(continuation);
+            }
             if let Some(continuation) = self.PrepareFullscreen(id, member) {
                 return Some(continuation);
             }

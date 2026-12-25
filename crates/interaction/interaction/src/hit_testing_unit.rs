@@ -239,6 +239,62 @@ impl HitTestingUnit {
             .map_err(|_| ResidentCursorError::MissingFrameGeometry)?
     }
 
+    /// Document::caretRangeFromPoint / caretPositionFromPoint's caret
+    /// position of `frame` at `point` (CSS pixels of the frame's viewport):
+    /// HitTestInDocument (LayoutView::HitTest after its PrePaintClean
+    /// barrier, read-only and active) and HitTestResult::GetPosition
+    /// (document.cc caretRangeFromPoint, hit_test_result.cc:203-251). None
+    /// when the hit has no position. The position is answered parent
+    /// anchored (Position::ParentAnchoredEquivalent): its container node's id
+    /// and the offset in it.
+    pub fn CaretPositionAtPoint(
+        &self,
+        frame: &crate::frame_host::FrameHostBinding,
+        point: layout::values::Offset,
+    ) -> Result<Option<(u64, usize)>, ResidentCursorError> {
+        use interaction_hit_testing::core::layout::hit_test_result::HitTestPositionAnchor;
+        frame
+            .UpdateLifecycle(interaction_hit_testing::frame::LifecycleTarget::PrePaintClean)
+            .map_err(|_| ResidentCursorError::MissingFrameGeometry)?;
+        let result = frame
+            .ReadView(|view| {
+                WithResidentQuery(view, |query| {
+                    cursor::HitTestPreparedResidentForCaret(view.document, point, query)
+                })
+            })
+            .map_err(|_| ResidentCursorError::MissingFrameGeometry)??;
+        let Some(position) = result.GetPosition().map(|position| position.Value()) else {
+            return Ok(None);
+        };
+        let Some(node) = position.node_id else {
+            return Ok(None);
+        };
+        Ok(frame
+            .ReadView(|view| {
+                let document = view.dom.GetDocument();
+                let index = document.FindNodeById(node)?;
+                match position.anchor {
+                    HitTestPositionAnchor::OffsetInAnchor => Some((node, position.offset)),
+                    HitTestPositionAnchor::AfterChildren => {
+                        Some((node, document.Node(index).Children().len()))
+                    }
+                    HitTestPositionAnchor::BeforeAnchor | HitTestPositionAnchor::AfterAnchor => {
+                        let parent = document.Node(index).Parent()?;
+                        let child_index = document
+                            .Node(parent)
+                            .Children()
+                            .iter()
+                            .position(|&child| child == index)?;
+                        let after =
+                            usize::from(position.anchor == HitTestPositionAnchor::AfterAnchor);
+                        Some((document.Node(parent).Id(), child_index + after))
+                    }
+                }
+            })
+            .ok()
+            .flatten())
+    }
+
     /// WebFrameWidgetImpl::ComputeBlockBound (web_frame_widget_impl.cc:616-
     /// 651) at `point` of the local root `root`, read through its view.
     pub fn BlockBoundsAt(

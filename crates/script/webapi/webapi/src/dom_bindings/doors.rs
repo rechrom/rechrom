@@ -235,6 +235,9 @@ pub struct DOMBindingsHost {
     /// DocumentOrShadowRoot.elementFromPoint / elementsFromPoint: Page
     /// hit-tests the frame's LayoutView through Interaction.
     pub hit_test_point: Option<webapi_dom::doors::HitTestPoint>,
+    /// Document.caretRangeFromPoint: Page hit-tests the frame's LayoutView
+    /// and answers HitTestResult::GetPosition.
+    pub caret_position_point: Option<webapi_dom::doors::CaretPositionPoint>,
     /// The Document's observer targets and IntersectionObserver
     /// environment (`webapi_dom::observers`), bound to the Window store's
     /// observer state.

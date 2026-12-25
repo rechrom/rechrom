@@ -766,6 +766,17 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
         crate::bindings::DispatchRange(owner.GetDocumentMut(), &range.0, &ranges, operation, member, arguments)
     }
 
+    /// Range::Create(document, position, position) for Document::
+    /// caretRangeFromPoint (document.cc): a new live range collapsed at
+    /// (`node_id`, `offset`) of this Document.
+    pub fn CreateCollapsedRange(&self, node_id: u64, offset: usize) -> HostResult {
+        let point = dom::DOMBoundaryPoint { node_id, offset };
+        match self.NewNativeRange(point, point) {
+            Ok(id) => value(self.store.NativeValue(id)),
+            Err(error) => crate::dom_exception::ThrowRangeError(error),
+        }
+    }
+
     /// Document::createRange and the Range constructor ([CallWith=Document]):
     /// a new live range collapsed at (document, 0).
     pub fn CreateRange(&self, document_id: u64) -> HostResult {
