@@ -23,27 +23,15 @@ impl BrowserView {
     pub fn address_focus<P>(&self, tab: &Tab<P>) -> Patch {
         // LocationBarViewController::switchToEditing (location_bar_view_controller.mm:
         // 269-272) keeps both views mounted. The label never owns the IME.
-        if self.expandable() {
-            return Self::mode(if tab.omnibox.focused {
-                "editing"
-            } else if self.collapsed {
-                "collapsed"
-            } else {
-                ""
-            });
-        }
+        let (id, focused_class) = if self.expandable() {
+            ("navigation", "editing")
+        } else {
+            ("omnibox", "focused")
+        };
         Patch::Attribute {
-            id: "omnibox".into(),
+            id: id.into(),
             name: "class".into(),
-            value: Some(if tab.omnibox.focused { "focused" } else { "" }.into()),
-        }
-    }
-
-    pub(super) fn mode(mode: &str) -> Patch {
-        Patch::Attribute {
-            id: "navigation".into(),
-            name: "class".into(),
-            value: Some(mode.into()),
+            value: Some(if tab.omnibox.focused { focused_class } else { "" }.into()),
         }
     }
 
@@ -55,7 +43,7 @@ impl BrowserView {
         }
         let nav = self.layout.navigation;
         let size = nav.button_size;
-        if let AddressLayout::Expandable { field_height, .. } = nav.address {
+        if let AddressLayout::Expandable { field_height } = nav.address {
             write!(html, r#"
 #navigation{{display:flex;align-items:center;height:{height}px;padding:{padding}px;background:transparent;font-size:{font}px}}
 #navigation button,#omnibox{{height:{size}px}}

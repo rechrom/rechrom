@@ -88,10 +88,6 @@ impl FrameRoute {
 }
 #[derive(Clone)]
 pub(crate) enum Event {
-    RootScroll {
-        delta_y: f32,
-        at_top: bool,
-    },
     Favicon(Option<image_resource::ImmutableImageBitmap>),
     Status {
         url: String,
@@ -703,7 +699,6 @@ impl Drop for Handle {
     }
 }
 pub(crate) struct Params {
-    pub observe_root_scroll: bool,
     pub document: Document,
     pub url: String,
     pub viewport: Viewport,
@@ -776,7 +771,6 @@ pub(crate) fn spawn(params: Params) -> io::Result<Handle> {
     let impl_events = params.events.clone();
     let impl_raster_executor = params.context.threads.raster_executor.clone();
     let impl_viewport = params.viewport;
-    let observe_root_scroll = params.observe_root_scroll;
     let initialize_impl = params.context.platform.presentation_thread.clone();
     let font_render = params.context.platform.fonts.render;
     let scroll = params.context.platform.input.scroll;
@@ -791,7 +785,6 @@ pub(crate) fn spawn(params: Params) -> io::Result<Handle> {
             });
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 run_impl(
-                    observe_root_scroll,
                     scroll,
                     font_render,
                     impl_receiver,
@@ -979,38 +972,8 @@ impl From<io::Error> for RuntimeFailure {
         }
     }
 }
-// ios/chrome/browser/fullscreen/ui_bundled/fullscreen_model.mm:365-416.
-// Resizing the scroll view at the bottom can clamp its offset by exactly
-// the toolbar's travel. Rebase on that frame, otherwise the clamp looks
-// like a reverse pan, which resizes the viewport again.
-#[derive(Clone, Copy, Default)]
-struct RootScroll {
-    y: f32,
-    page_scale: f32,
-    viewport_height: f32,
-}
-
-impl RootScroll {
-    fn observe(&mut self, frame: Self, device_scale: f32, interacting: bool) -> Option<Event> {
-        let previous = std::mem::replace(self, frame);
-        if previous.y == frame.y {
-            return None;
-        }
-        let at_top = frame.y <= 0.;
-        if !at_top && (!interacting || previous.page_scale != frame.page_scale
-            || previous.viewport_height != frame.viewport_height)
-        {
-            return None;
-        }
-        Some(Event::RootScroll {
-            delta_y: (frame.y - previous.y) * frame.page_scale / device_scale,
-            at_top,
-        })
-    }
-}
 
 struct ImplPresentation {
-    root_scroll: Option<RootScroll>,
     scroll: platform::ScrollPreferences,
     input_document_generation: u64,
     cursor_control:
@@ -1082,7 +1045,6 @@ impl ImplPresentation {
         events: Arc<dyn Fn(Document, Event) + Send + Sync>,
     ) -> Self {
         Self {
-            root_scroll: None,
             cursor_control: Default::default(),
             input_document_generation: 1,
             gestures: GestureEventQueue::ForWidget(scroll),
@@ -1717,20 +1679,7 @@ impl ImplPresentation {
                     },
                 })
                 .unwrap_or(self.viewport);
-            let metadata = &frame.frame.metadata;
-            let is_handling_interaction = metadata.is_handling_interaction;
-            // Observe the committed root offset (cc LayerTreeHostImpl::GenerateCompositorFrame),
-            // so nested scrolling and gestures consumed by the site do not move the controls.
-            if let Some(previous) = &mut self.root_scroll {
-                let current = RootScroll {
-                    y: metadata.root_scroll_offset.y(),
-                    page_scale: metadata.page_scale_factor,
-                    viewport_height: metadata.scrollable_viewport_size.height(),
-                };
-                if let Some(event) = previous.observe(current, viewport.scale as f32, is_handling_interaction) {
-                    (self.events)(self.document, event);
-                }
-            }
+            let is_handling_interaction = frame.frame.metadata.is_handling_interaction;
             // ReportTimeSwapPromise::DidSwap runs on the compositor sequence
             // for this exact frame token. Post it before handing the frame to
             // Display: a native presenter may return feedback synchronously.
@@ -1819,7 +1768,6 @@ fn merge_resize(target: &mut Option<ResizeProvenance>, incoming: Option<ResizePr
 // move-only frame output crosses the Page FrameSink queue to the
 // window-owned Viz sequence.
 fn run_impl(
-    observe_root_scroll: bool,
     scroll: platform::ScrollPreferences,
     font_render: platform::font::FontRenderSettings,
     receiver: mpsc::Receiver<ImplCommand>,
@@ -1912,9 +1860,6 @@ fn run_impl(
         presentation_feedback,
         events.clone(),
     );
-    if observe_root_scroll {
-        presentation.root_scroll = Some(RootScroll::default());
-    }
     let mut queued_commands = VecDeque::new();
     // The compositor thread's input-blocking task queue: a separate FIFO at
     // kHighestPriority that the sequence manager selects before the
@@ -4097,28 +4042,6 @@ fn title(page: &Page) -> String {
 #[cfg(test)]
 mod queue_tests {
     use super::*;
-
-    #[test]
-    fn toolbar_resize_at_bottom_rebases_without_a_reverse_scroll() {
-        use crate::{layout::BrowserLayout, tabs::Tabs, views::BrowserView};
-
-        let mut view = BrowserView::new(BrowserLayout::MOBILE, &Tabs::<()>::new());
-        let mut last = RootScroll::default();
-        let mut frame = |y, height| {
-            let current = RootScroll { y, page_scale: 1., viewport_height: height };
-            match last.observe(current, 3., true) {
-                Some(Event::RootScroll { delta_y, at_top }) => view.scroll(delta_y, at_top),
-                _ => None,
-            }
-        };
-        // 848pt document, 844pt screen, 52pt expanded / 28pt collapsed.
-        assert_eq!(frame(0., 2376.), None);
-        assert_eq!(frame(168., 2376.), Some(28));
-        assert_eq!(frame(96., 2448.), None);
-        assert_eq!(frame(93., 2448.), None);
-        assert_eq!(frame(24., 2448.), Some(52));
-        assert_eq!(frame(24., 2376.), None);
-    }
 
     #[test]
     fn queued_input_precedes_gc_even_behind_transport_wakes() {

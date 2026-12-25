@@ -93,7 +93,6 @@ struct Samples {
     menu: [u8; 3],
     field: [u8; 3],
     field_shadow: [u8; 3],
-    compact: [[u8; 3]; 2],
     search: [[u8; 3]; 4],
 }
 
@@ -133,7 +132,6 @@ impl OutputDevice for Target {
             menu: sample(200, self.content_y + 34),
             field: sample(200, 7 * scale),
             field_shadow: sample(200, 46 * scale),
-            compact: [sample(4, 28 * scale - 1), sample(4, 28 * scale)],
             // The new-tab search field is centered at y=200 in this fixture.
             search: [10, 20, 369, 379].map(|x| sample(x * scale, 200 * scale)),
         });
@@ -323,6 +321,7 @@ fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
         ime.send(ImeCommand::CommitText(
             concat!(
                 "data:text/html,<style>body{margin:0;background:cyan;height:3000px}",
+                "@media(max-height:300px){body{background:yellow}}",
                 "div{height:80px;background:magenta}",
                 "input{position:relative;top:12px;left:12px;width:170px;height:48px}",
                 "section{margin-left:118px;background:lime;height:2920px}",
@@ -420,10 +419,19 @@ fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
             touch(&mut app, TouchEventType::kMove, 180. - 2. * n, 300. - 30. * n);
         }
         touch(&mut app, TouchEventType::kEnd, 170., 150.);
-        wait_for_pixel(&mut app, "collapsed toolbar", &|p| {
-            p.compact == [background, [0, 255, 255]]
-        });
-        tap(&mut app, 165., 14.); // Restore the row without opening the IME
+        // The web content must scroll past the magenta band without
+        // moving the boundary at 52 DIP. The first tap starts editing.
+        wait_for(&mut app, [0, 255, 255]);
+        edit_address(&mut app);
+
+        // Model the smaller surface supplied while the keyboard is visible.
+        // The page changes color at 300 CSS px, below the same toolbar row.
+        let mut keyboard = metrics;
+        keyboard.pixels.height = 336 * scale;
+        app.handle_event(&window, WindowEvent::Resized(keyboard));
+        wait_for(&mut app, [255, 255, 0]);
+        tap(&mut app, 360., 26.);
+        app.handle_event(&window, WindowEvent::Resized(metrics));
         wait_for(&mut app, [0, 255, 255]);
 
         let open_picker = |app: &mut Application| {
