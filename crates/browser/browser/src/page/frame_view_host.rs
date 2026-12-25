@@ -319,10 +319,27 @@ impl FrameHost for FrameViewHost {
         let paint = page.paint_engine.try_borrow().map_err(|_| FrameViewError::Busy)?;
         let style = doc.style.try_borrow().map_err(|_| FrameViewError::Busy)?;
         let document = doc.document.Handle();
-        // EventHandler's HitTestCache proof for the cursor update: no pending
-        // style or layout change, and the Document's collection membership
-        // and prepared layout revision (the key the cursor query coalesced
-        // on: an unchanged tree under an unchanged point hits the cache).
+        // When the local root's cursor update re-selects the cursor: Blink
+        // runs EventHandler::UpdateCursor only from its cursor update timer,
+        // which LayoutObject::StyleWillChange schedules when an object's
+        // cursor changes (layout_object.cc:3417-3424, event_handler.cc:
+        // 2391-2399); mouse moves select the cursor themselves. The key is
+        // the Document and the frames' count of those requests, under no
+        // pending style or layout change, so a clean tree whose cursors did
+        // not change keeps the cursor instead of hit testing again after
+        // every DOM or layout change.
+        let cursor_style_generation = page
+            .FrameTree()
+            .FramesInTreeOrder()
+            .into_iter()
+            .filter_map(|frame| frame.CurrentDocument())
+            .map(|frame_doc| {
+                frame_doc
+                    .layout
+                    .try_borrow()
+                    .map_or(0, |layout| layout.Pointer().CursorStyleGeneration())
+            })
+            .fold(0u64, u64::wrapping_add);
         let cursor_cache_key = {
             let dom_document = dom_ref.GetDocument();
             let style_state = dom_document.StyleState();
@@ -335,7 +352,7 @@ impl FrameHost for FrameViewHost {
             if clean {
                 dom_document
                     .CollectionMembershipKey()
-                    .map(|(owner, revision)| (doc.view.revision.get(), owner.Id(), revision))
+                    .map(|(owner, _)| (local.generation.get(), owner.Id(), cursor_style_generation))
             } else {
                 None
             }

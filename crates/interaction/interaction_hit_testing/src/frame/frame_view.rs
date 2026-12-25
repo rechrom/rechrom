@@ -76,12 +76,12 @@ pub struct FrameViewState {
     pub rect_in_parent_stable_since: i64,
     /// LocalFrameView::rect_in_parent_stable_since_for_iov2_.
     pub rect_in_parent_stable_since_for_iov2: i64,
-    /// EventHandler's HitTestCache key for the cursor update
-    /// (event_handler.cc UpdateCursor / CursorUpdateTimerFired over
-    /// HitTestCache, hit_test_cache.cc): the frame's sequence, its DOM
-    /// collection membership and its DOM/layout revision. A cursor hit test
-    /// whose key and point are unchanged is answered from the cache. None
-    /// when the frame cannot prove an unchanged tree.
+    /// When the cursor update re-selects the cursor (event_handler.cc
+    /// UpdateCursor / CursorUpdateTimerFired, scheduled by
+    /// LayoutObject::StyleWillChange on a cursor change, layout_object.cc:
+    /// 3417-3424): the frame's sequence, its Document and the frames' count
+    /// of cursor-change requests. An update whose key and point are
+    /// unchanged keeps the cursor. None when the tree is not clean.
     pub cursor_cache_key: Option<(u64, u64, u64)>,
 }
 

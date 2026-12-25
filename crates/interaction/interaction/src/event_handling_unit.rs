@@ -298,8 +298,11 @@ impl PageInputControllers {
         // EventHandler::SelectCursor is a no-lifecycle-update hit test:
         // Blink waits for the next clean lifecycle when style, Layout or
         // PrePaint is not current.
+        // A tree that is not clean yet says nothing about the cursor: the
+        // key counts cursor changes (LayoutObject::StyleWillChange's
+        // ScheduleCursorUpdate), so the last selection stays valid until
+        // the clean tree reports one.
         let Some(key) = key else {
-            self.cursor_hit_test.set(None);
             return CursorUpdate::NotReady;
         };
         let proof = (key, (point.x().to_bits(), point.y().to_bits()));

@@ -587,6 +587,22 @@ impl LayoutEngine {
         Some(before)
     }
 
+    /// The EventHandler::ScheduleCursorUpdate requests this frame's
+    /// LayoutObject::StyleWillChange made so far (layout_object.cc:
+    /// 3417-3424): the count rises whenever an object's cursor changes.
+    pub fn CursorStyleGeneration(&self) -> u64 {
+        let Some(tree) = self.GetLayoutTree() else {
+            return 0;
+        };
+        unsafe {
+            foundation::DynamicTo::<crate::internal::layout_view::LayoutView>(
+                tree.Root() as *const LayoutObject,
+            )
+            .as_ref()
+        }
+        .map_or(0, |view| view.CursorStyleGeneration())
+    }
+
     /// LocalFrameView::EnqueueScrollEvents (core/frame/local_frame_view.cc):
     /// the scrollers whose offset a clamping or anchoring update changed
     /// since the last call, as their node ids, keeping only those whose

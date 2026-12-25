@@ -57,6 +57,14 @@ impl<'a> PointerQueries<'a> {
         self.engine.GetLayoutTree().is_some()
     }
 
+    /// EventHandler::ScheduleCursorUpdate requests from this frame's
+    /// LayoutObject::StyleWillChange so far (layout_object.cc:3417-3424);
+    /// the local root's cursor update re-selects only after one.
+    #[inline]
+    pub fn CursorStyleGeneration(&self) -> u64 {
+        self.engine.CursorStyleGeneration()
+    }
+
     /// Whether `node_id` currently has an attached LayoutObject.
     #[inline]
     pub fn HasLayoutObjectForNode(&self, node_id: u64) -> bool {

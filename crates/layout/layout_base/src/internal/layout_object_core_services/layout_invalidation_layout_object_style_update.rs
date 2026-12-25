@@ -176,6 +176,19 @@ impl LayoutObject {
     ) {
         self.CheckIsNotDestroyed();
         debug_assert!(!self.IsText());
+        // Source: core/layout/layout_object.cc:3275-3279,3417-3424. A changed
+        // cursor schedules the local root's cursor update.
+        if !old_style.is_null() {
+            let old = unsafe { &*old_style };
+            if old.Cursor() != new_style.Cursor()
+                || !ValuesEquivalent(old.Cursors(), new_style.Cursors())
+            {
+                let view = self.View();
+                if !view.is_null() {
+                    unsafe { &*view }.ScheduleCursorUpdate();
+                }
+            }
+        }
         if old_style.is_null() || unsafe { &*old_style }.Visibility() == new_style.Visibility() {
             return;
         }

@@ -204,6 +204,11 @@ pub struct LayoutView {
     // still differs (LocalFrameView::EnqueueScrollEvents ->
     // ScrollableArea::EnqueueScrollEventIfNeeded).
     scroll_event_queue_: std::cell::RefCell<Vec<(u64, ScrollOffset)>>,
+    // EventHandler::ScheduleCursorUpdate requests (event_handler.cc:2391-2399)
+    // from LayoutObject::StyleWillChange when an object's cursor changed
+    // (layout_object.cc:3417-3424), counted so the local root's cursor
+    // update re-selects the cursor only after one.
+    cursor_style_generation_: Cell<u64>,
     // The areas whose offset PaintLayerScrollableArea::UpdateScrollOffset
     // changed since the Page last took them, by scroll element id. Blink's
     // UpdateScrollOffset calls ScrollingCoordinator::
@@ -303,6 +308,7 @@ impl LayoutView {
             pending_snap_target_notifications_: Default::default(),
             background_attachment_fixed_objects_: Default::default(),
             scroll_event_queue_: Default::default(),
+            cursor_style_generation_: Cell::new(0),
             compositor_scroll_offset_queue_: Default::default(),
             document_element_: Cell::new(None),
             layout_tree_topology_version_: Cell::new(0),
@@ -686,6 +692,15 @@ impl LayoutView {
         if !queue.iter().any(|(id, _)| *id == node_id) {
             queue.push((node_id, before));
         }
+    }
+    /// LayoutObject::StyleWillChange's frame->LocalFrameRoot().GetEventHandler()
+    /// .ScheduleCursorUpdate() (layout_object.cc:3417-3424).
+    pub(crate) fn ScheduleCursorUpdate(&self) {
+        self.cursor_style_generation_.set(self.cursor_style_generation_.get().wrapping_add(1));
+    }
+    /// The number of cursor update requests so far.
+    pub(crate) fn CursorStyleGeneration(&self) -> u64 {
+        self.cursor_style_generation_.get()
     }
     /// LocalFrameView::EnqueueScrollEvents: the queued scrollers with their
     /// offsets before the queued changes, handed to the Page once.
