@@ -22,6 +22,9 @@
 // core/url_pattern (`url_pattern`): URLPattern (url_pattern.idl,
 // url_pattern_init.idl, url_pattern_options.idl; exec returns `any`).
 //
+// modules/clipboard (`clipboard_item`): ClipboardItem (clipboard_item.idl),
+// beside Blob.
+//
 // fetch() is a host member of the generated Window (webapi_window); the
 // facade runs `global_fetch` over the Window's loader.
 //
@@ -493,6 +496,15 @@ fn main() {
         Binding {
             interface: "EventSource",
             native: &["constructor", "url", "withCredentials", "readyState", "close"],
+            host: &[],
+        },
+        // Routed (`clipboard_item`, modules/clipboard): ClipboardItem, here
+        // beside Blob, whose brand its ClipboardItemData union checks and
+        // which getType resolves with. Clipboard.read / write are the
+        // window area's host members (the facade's `async_clipboard`).
+        Binding {
+            interface: "ClipboardItem",
+            native: &["constructor", "types", "getType", "supports"],
             host: &[],
         },
         // Routed (`workers::dedicated_worker`, core/workers): the Worker

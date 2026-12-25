@@ -53,6 +53,8 @@ pub const CLASSED_INTERFACES: &[&str] = &[
     "IntersectionObserverEntry", "ResizeObserver", "ResizeObserverEntry",
     "ResizeObserverSize", "MessageChannel", "MessagePort", "MessageEvent", "Worker", "Storage",
     "FileReader", "BroadcastChannel",
+    // modules/clipboard (webapi_fetch `clipboard_item`).
+    "ClipboardItem",
     // core/scheduler, modules/locks, modules/permissions and modules/quota
     // (webapi_fetch).
     "Scheduler", "TaskController", "TaskSignal", "LockManager", "Lock", "Permissions",

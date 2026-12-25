@@ -153,7 +153,7 @@ pub struct DOMBindingsHost {
     /// outside a Page: the Window is its own source.
     pub read_post_message_source: Option<ReadPostMessageSource>,
     /// navigator.clipboard's SystemClipboard (`SystemClipboardHost`). None
-    /// outside a Page: readText / writeText reject.
+    /// outside a Page: read / readText / write / writeText reject.
     pub system_clipboard: Option<Rc<dyn SystemClipboardHost>>,
     /// Page supplies its clock domain. Standalone bindings use a real local
     /// monotonic host clock when no embedding override is supplied.
