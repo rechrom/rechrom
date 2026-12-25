@@ -421,6 +421,14 @@ fn main() {
                 native: &["constructor"],
                 host: &[],
             },
+            // caret_position.idl (`caret_position`): offsetNode / offset
+            // read the position's node through EnclosingTextControl;
+            // getClientRect runs the Page's range geometry door.
+            Binding {
+                interface: "CaretPosition",
+                native: &["offsetNode", "offset"],
+                host: &["getClientRect"],
+            },
             // getHTML, setHTMLUnsafe and the streaming / positional HTML
             // setters stay unbound.
             Binding {
@@ -499,6 +507,9 @@ fn main() {
                             // Document::caretRangeFromPoint: the Page's
                             // hit-test position, a new Range of the DOM area.
                             "caretRangeFromPoint",
+                            // Document::caretPositionFromPoint: the same
+                            // hit-test position, a new CaretPosition.
+                            "caretPositionFromPoint",
                         ],
                     )
                 }

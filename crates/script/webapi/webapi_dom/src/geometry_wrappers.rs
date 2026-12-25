@@ -162,6 +162,34 @@ pub fn RangeGeometryCall(
     Some(value(HostValue::Object(wrapper)))
 }
 
+/// CaretPosition.getClientRect (caret_position.cc): the bounding client
+/// rect of a new Range collapsed at (`node_id`, `offset`), through the same
+/// GetBorderAndTextQuads walk and range geometry door as
+/// Range::getBoundingClientRect.
+pub fn CollapsedRangeBoundingRect(
+    store: &impl DOMObjectStore,
+    document: &RefCell<DOM>,
+    read_range_geometry: Option<&mut crate::doors::ReadRangeGeometry>,
+    node_id: u64,
+    offset: usize,
+) -> HostResult {
+    let point = dom::DOMBoundaryPoint { node_id, offset };
+    let sources = {
+        let owner = document.borrow();
+        crate::range::BorderAndTextQuadSources(
+            owner.GetDocument(),
+            dom::DOMStaticRange {
+                start: point,
+                end: point,
+            },
+        )
+    };
+    let rects = read_range_geometry
+        .map(|read| read(&sources))
+        .unwrap_or_default();
+    let wrapper = store.GeometryWrapper(geometry::BoundingRect(rects));
+    value(HostValue::Object(wrapper))
+}
 /// A used metric of an element (offset*, client*, scroll* sizes) from the
 /// Layout metric door (`geometry::UsedMetric`).
 pub fn UsedMetric(

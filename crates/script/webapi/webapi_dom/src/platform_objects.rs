@@ -56,6 +56,7 @@ const DOM_OBJECT_INTERFACES: &[&str] = &[
     "DOMImplementation",
     "DOMParser",
     "StaticRange",
+    "CaretPosition",
     "Selection",
     "IntersectionObserver",
     "IntersectionObserverEntry",
@@ -348,6 +349,17 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
                     })
                 }?;
                 Some(crate::operations::Run(self.emit_mutation, dom_operation))
+            }
+            "CaretPosition" => {
+                let owner = self.document.borrow();
+                crate::caret_position::DispatchCaretPosition(
+                    owner.GetDocument(),
+                    store,
+                    receiver,
+                    operation,
+                    member,
+                    arguments,
+                )
             }
             "StaticRange" => {
                 let owner = self.document.borrow();
@@ -764,6 +776,16 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
         let ranges = |id: u64| self.NativeRange(id).map(|range| range.0.clone());
         let mut owner = self.document.borrow_mut();
         crate::bindings::DispatchRange(owner.GetDocumentMut(), &range.0, &ranges, operation, member, arguments)
+    }
+
+    /// Document::CreateCaretPosition (document.cc:1172-1175): a new
+    /// CaretPosition at (`node_id`, `offset`) of this Document.
+    pub fn CreateCaretPosition(&self, node_id: u64, offset: usize) -> HostResult {
+        value(HostValue::Object(crate::caret_position::CreateCaretPosition(
+            &**self.store,
+            node_id,
+            offset,
+        )))
     }
 
     /// Range::Create(document, position, position) for Document::
