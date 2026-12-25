@@ -979,9 +979,38 @@ impl From<io::Error> for RuntimeFailure {
         }
     }
 }
+// ios/chrome/browser/fullscreen/ui_bundled/fullscreen_model.mm:365-416.
+// Resizing the scroll view at the bottom can clamp its offset by exactly
+// the toolbar's travel. Rebase on that frame, otherwise the clamp looks
+// like a reverse pan, which resizes the viewport again.
+#[derive(Clone, Copy, Default)]
+struct RootScroll {
+    y: f32,
+    page_scale: f32,
+    viewport_height: f32,
+}
+
+impl RootScroll {
+    fn observe(&mut self, frame: Self, device_scale: f32, interacting: bool) -> Option<Event> {
+        let previous = std::mem::replace(self, frame);
+        if previous.y == frame.y {
+            return None;
+        }
+        let at_top = frame.y <= 0.;
+        if !at_top && (!interacting || previous.page_scale != frame.page_scale
+            || previous.viewport_height != frame.viewport_height)
+        {
+            return None;
+        }
+        Some(Event::RootScroll {
+            delta_y: (frame.y - previous.y) * frame.page_scale / device_scale,
+            at_top,
+        })
+    }
+}
+
 struct ImplPresentation {
-    // Previous root scroll position and page scale for subscribed surfaces.
-    root_scroll: Option<(f32, f32)>,
+    root_scroll: Option<RootScroll>,
     scroll: platform::ScrollPreferences,
     input_document_generation: u64,
     cursor_control:
@@ -1375,6 +1404,26 @@ impl ImplPresentation {
         output: FlingControllerOutput,
         main: &mpsc::Sender<Command>,
     ) -> Result<(), RuntimeFailure> {
+        if browser_tracing::enabled() {
+            use interaction::input_events::web::Type;
+            let id = output.sequence.unique_touch_event_id as f64;
+            if let Some(event) = &output.acknowledged {
+                if event.GetType() == Type::kGestureFlingStart {
+                    let velocity = self.gestures.CurrentFlingVelocity();
+                    browser_tracing::instant("input", "FlingStart", &[
+                        ("touch_id", id),
+                        ("release_y", event.data.fling_start.velocity_y as f64),
+                        ("velocity_y", velocity.y() as f64),
+                    ]);
+                }
+            }
+            if output.stopped_flinging {
+                browser_tracing::instant("input", "FlingEnd", &[
+                    ("touch_id", id),
+                    ("cancelled", output.acknowledged.is_some() as u8 as f64),
+                ]);
+            }
+        }
         for generated in output.generated {
             match generated {
                 GeneratedFlingEvent::Gesture(mut gesture) => {
@@ -1553,12 +1602,11 @@ impl ImplPresentation {
     ) -> Result<(), RuntimeFailure> {
         self.gesture_acks(&result.gesture_acks);
         self.deliver_input_effects(result.effects, main);
-        if result.touch_fling_transferred {
-            // Complete the original sequence through the usual generated
-            // GestureScrollEnd. cc now owns its remaining motion.
+        if let Some(dispatch_id) = result.touch_fling_transfer {
             let now = self.input_time(Instant::now());
-            let output = self.gestures.StopFling(now);
-            self.deliver_fling_output(output, main)?;
+            if let Some(output) = self.gestures.OnTouchFlingTransferred(dispatch_id, now) {
+                self.deliver_fling_output(output, main)?;
+            }
         }
         Ok(())
     }
@@ -1674,15 +1722,13 @@ impl ImplPresentation {
             // Observe the committed root offset (cc LayerTreeHostImpl::GenerateCompositorFrame),
             // so nested scrolling and gestures consumed by the site do not move the controls.
             if let Some(previous) = &mut self.root_scroll {
-                let y = metadata.root_scroll_offset.y();
-                let scale = metadata.page_scale_factor;
-                let (old_y, old_scale) = std::mem::replace(previous, (y, scale));
-                if old_y != y && (y <= 0.0 || (is_handling_interaction && scale == old_scale)) {
-                    let delta_y = (y - old_y) * scale / self.viewport.scale as f32;
-                    (self.events)(
-                        self.document,
-                        Event::RootScroll { delta_y, at_top: y <= 0.0 },
-                    );
+                let current = RootScroll {
+                    y: metadata.root_scroll_offset.y(),
+                    page_scale: metadata.page_scale_factor,
+                    viewport_height: metadata.scrollable_viewport_size.height(),
+                };
+                if let Some(event) = previous.observe(current, viewport.scale as f32, is_handling_interaction) {
+                    (self.events)(self.document, event);
                 }
             }
             // ReportTimeSwapPromise::DidSwap runs on the compositor sequence
@@ -1867,7 +1913,7 @@ fn run_impl(
         events.clone(),
     );
     if observe_root_scroll {
-        presentation.root_scroll = Some((0.0, 1.0));
+        presentation.root_scroll = Some(RootScroll::default());
     }
     let mut queued_commands = VecDeque::new();
     // The compositor thread's input-blocking task queue: a separate FIFO at
@@ -4051,6 +4097,28 @@ fn title(page: &Page) -> String {
 #[cfg(test)]
 mod queue_tests {
     use super::*;
+
+    #[test]
+    fn toolbar_resize_at_bottom_rebases_without_a_reverse_scroll() {
+        use crate::{layout::BrowserLayout, tabs::Tabs, views::BrowserView};
+
+        let mut view = BrowserView::new(BrowserLayout::MOBILE, &Tabs::<()>::new());
+        let mut last = RootScroll::default();
+        let mut frame = |y, height| {
+            let current = RootScroll { y, page_scale: 1., viewport_height: height };
+            match last.observe(current, 3., true) {
+                Some(Event::RootScroll { delta_y, at_top }) => view.scroll(delta_y, at_top),
+                _ => None,
+            }
+        };
+        // 848pt document, 844pt screen, 52pt expanded / 28pt collapsed.
+        assert_eq!(frame(0., 2376.), None);
+        assert_eq!(frame(168., 2376.), Some(28));
+        assert_eq!(frame(96., 2448.), None);
+        assert_eq!(frame(93., 2448.), None);
+        assert_eq!(frame(24., 2448.), Some(52));
+        assert_eq!(frame(24., 2376.), None);
+    }
 
     #[test]
     fn queued_input_precedes_gc_even_behind_transport_wakes() {

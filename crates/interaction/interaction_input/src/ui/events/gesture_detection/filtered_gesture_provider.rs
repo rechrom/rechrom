@@ -54,6 +54,10 @@ impl FilteredGestureProvider {
     pub fn SetTouchAction(&mut self, action: TouchAction) {
         self.action.0.lock().unwrap().SetTouchAction(action);
     }
+    pub(crate) fn SetDisplaySize(&mut self, width: i32, height: i32) {
+        self.provider.config.display_size = (width, height);
+        self.provider.snap_scroll.SetDisplaySize(width, height);
+    }
     pub fn TouchActionFilterHandle(&self) -> GestureTouchActionFilterHandle {
         self.action.clone()
     }
@@ -171,6 +175,47 @@ mod tests {
         p.radius_y = 5.;
         e
     }
+    #[test]
+    fn vertical_drag_and_fling_over_a_horizontal_scroller_keep_the_same_axis() {
+        let mut provider = FilteredGestureProvider::default();
+        let mut events = Vec::new();
+        for n in 0..=8 {
+            let kind = match n {
+                0 => Type::kTouchStart,
+                8 => Type::kTouchEnd,
+                _ => Type::kTouchMove,
+            };
+            let step = n.min(7) as f32;
+            let mut event = touch(kind, n + 1, 1_000_000 + i64::from(n) * 12_000, 205. - step);
+            event.touches[0]
+                .pointer_properties
+                .SetPositionInWidgetXY(205. - step, 585. - step * 34.);
+            assert!(provider.OnTouchEvent(&event).succeeded);
+            events.extend(provider.OnTouchEventAck(n + 1, false, true));
+        }
+        let begin = events
+            .iter()
+            .find(|g| g.GetType() == Type::kGestureScrollBegin)
+            .unwrap();
+        assert_eq!(begin.data.scroll_begin.delta_x_hint, 0.);
+        assert!(begin.data.scroll_begin.delta_y_hint < 0.);
+        let updates: Vec<_> = events
+            .iter()
+            .filter(|g| g.GetType() == Type::kGestureScrollUpdate)
+            .collect();
+        assert_eq!(updates.len(), 7);
+        for update in updates {
+            let data = &update.data.scroll_update;
+            assert_eq!(data.delta_x, 0.);
+            assert!(data.delta_x_unconstrained < 0.);
+            assert_eq!(data.delta_y, data.delta_y_unconstrained);
+        }
+        let fling = events.last().unwrap();
+        assert_eq!(fling.GetType(), Type::kGestureFlingStart);
+        assert_eq!(fling.data.fling_start.velocity_x, 0.);
+        assert!(fling.data.fling_start.velocity_y < -2000.);
+    }
+
     #[test]
     fn fling_velocity_uses_touch_samples_and_widget_thresholds() {
         use crate::host::input_preferences::TouchScrollThresholds;

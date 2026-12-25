@@ -200,7 +200,7 @@ pub enum CompositorMutation {
 #[derive(Clone, Copy, Debug)]
 pub enum CompositorInputEffect {
     /// The elastic controller has taken over all moving fling axes.
-    TouchFlingTransferred,
+    TouchFlingTransferred { dispatch_id: u64 },
     /// A gesture's InputHandlerProxy disposition (consumed or not).
     GestureDisposition { dispatch_id: u64, handled: bool },
     /// The raw wheel's disposition: the impl InputHandler owns its scroll.

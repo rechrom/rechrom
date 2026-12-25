@@ -92,7 +92,8 @@ pub struct FindScrollTargetRequest {
 /// the Page.
 #[derive(Default)]
 pub struct CompositorWheelResult {
-    pub touch_fling_transferred: bool,
+    /// Newest transfer in the ordered batch drained after a hit test.
+    pub touch_fling_transfer: Option<u64>,
     pub dom_ack: Option<u64>,
     /// Original gesture completions, including deferred hit-test dispatches.
     pub gesture_acks: Vec<(u64, bool)>,
@@ -104,7 +105,9 @@ impl CompositorWheelResult {
     pub fn AddInputEffect(&mut self, effect: compositor::output::CompositorInputEffect) {
         use compositor::output::CompositorInputEffect as E;
         match effect {
-            E::TouchFlingTransferred => self.touch_fling_transferred = true,
+            E::TouchFlingTransferred { dispatch_id } => {
+                self.touch_fling_transfer = Some(dispatch_id);
+            }
             E::GestureDisposition {
                 dispatch_id,
                 handled,

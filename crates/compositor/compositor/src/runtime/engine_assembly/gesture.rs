@@ -311,9 +311,11 @@ impl EngineAssembly {
                     dispatch_id,
                     handled,
                 });
-        }
-        if transferred {
-            self.core.input_effects.push(CompositorInputEffect::TouchFlingTransferred);
+            if transferred {
+                self.core.input_effects.push(
+                    CompositorInputEffect::TouchFlingTransferred { dispatch_id },
+                );
+            }
         }
         while let Some(effect) = self.lifecycle.Pop() {
             self.Lifecycle(effect)?;

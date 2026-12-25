@@ -8,6 +8,7 @@ use crate::base::time::time::TimeTicks;
 use crate::public::common::input::web_gesture_event::InertialPhaseState;
 use crate::public::common::input::web_gesture_event::WebGestureEvent;
 use crate::public::common::input::web_input_event::Type;
+use crate::public::common::input::web_pointer_properties::PointerType;
 use crate::public::common::input::web_touch_event::WebTouchEvent;
 use crate::public::common::input::web_touch_point::TouchState;
 
@@ -58,6 +59,7 @@ impl GestureProvider {
         let focus = Self::focus(e, e.GetType() == Type::kTouchEnd && !e.IsTouchSequenceEnd());
         match e.GetType() {
             Type::kTouchStart if start => {
+                self.snap_scroll.Begin();
                 let repeated = self
                     .down
                     .as_ref()
@@ -117,6 +119,24 @@ impl GestureProvider {
                 events.push(self.make(Type::kGestureTapCancel, e));
             }
             Type::kTouchMove => {
+                // GestureListenerImpl::OnTouchEvent, gesture_provider.cc:138-142.
+                let point = &e.touches[0].pointer_properties;
+                let slop = if point.pointer_type == PointerType::kPen {
+                    self.config.stylus_slop
+                } else {
+                    self.config.touch_slop
+                };
+                if !self.pinching {
+                    let origin = self.down.as_ref().unwrap().touches[0]
+                        .pointer_properties
+                        .PositionInWidget();
+                    let pos = point.PositionInWidget();
+                    self.snap_scroll.SetSnapScrollMode(
+                        pos.x() - origin.x(),
+                        pos.y() - origin.y(),
+                        slop,
+                    );
+                }
                 let (mut dx, mut dy) = (focus.0 - self.last_focus.0, focus.1 - self.last_focus.1);
                 let outside = !self.IsWithinSlop(e);
                 if !self.double_tapping
@@ -127,30 +147,35 @@ impl GestureProvider {
                         // GestureProvider::ComputeFirstScrollDelta subtracts slop
                         // independently before averaging the active pointers.
                         (dx, dy) = self.ComputeFirstScrollDelta(e, focus.2, dx, dy);
-                        if dx != 0. || dy != 0. {
-                            let mut begin = self.make(Type::kGestureScrollBegin, e);
-                            let down = self.down.as_ref().unwrap();
-                            begin.SetPositionInWidget(
-                                *down.touches[0].pointer_properties.PositionInWidget(),
-                            );
-                            begin.SetPositionInScreen(
-                                *down.touches[0].pointer_properties.PositionInScreen(),
-                            );
-                            begin.data.scroll_begin.delta_x_hint = dx;
-                            begin.data.scroll_begin.delta_y_hint = dy;
-                            begin.data.scroll_begin.pointer_count = focus.2 as i32;
-                            begin.data.scroll_begin.inertial_phase =
-                                InertialPhaseState::kNonMomentum;
-                            events.push(begin);
-                            self.scrolling = true;
-                        }
+                    }
+                    // GestureListenerImpl::OnScroll, gesture_provider.cc:403-463.
+                    // Constrain the hint before cc chooses a scroll node, but
+                    // retain both components for the unconstrained update.
+                    let raw = (dx, dy);
+                    self.snap_scroll.UpdateSnapScrollMode(dx, dy, slop);
+                    (dx, dy) = self.snap_scroll.Constrain(dx, dy);
+                    if !self.scrolling && raw != (0., 0.) {
+                        let mut begin = self.make(Type::kGestureScrollBegin, e);
+                        let down = self.down.as_ref().unwrap();
+                        begin.SetPositionInWidget(
+                            *down.touches[0].pointer_properties.PositionInWidget(),
+                        );
+                        begin.SetPositionInScreen(
+                            *down.touches[0].pointer_properties.PositionInScreen(),
+                        );
+                        begin.data.scroll_begin.delta_x_hint = dx;
+                        begin.data.scroll_begin.delta_y_hint = dy;
+                        begin.data.scroll_begin.pointer_count = focus.2 as i32;
+                        begin.data.scroll_begin.inertial_phase = InertialPhaseState::kNonMomentum;
+                        events.push(begin);
+                        self.scrolling = true;
                     }
                     if self.scrolling {
                         let mut update = self.make(Type::kGestureScrollUpdate, e);
                         update.data.scroll_update.delta_x = dx;
                         update.data.scroll_update.delta_y = dy;
-                        update.data.scroll_update.delta_x_unconstrained = dx;
-                        update.data.scroll_update.delta_y_unconstrained = dy;
+                        update.data.scroll_update.delta_x_unconstrained = raw.0;
+                        update.data.scroll_update.delta_y_unconstrained = raw.1;
                         update.data.scroll_update.inertial_phase = InertialPhaseState::kNonMomentum;
                         events.push(update);
                     }
@@ -215,6 +240,8 @@ impl GestureProvider {
                         e.TimeStamp().ToInternalValue(),
                         self.config.maximum_fling_velocity,
                     );
+                    // GestureListenerImpl::OnFling, gesture_provider.cc:470-487.
+                    let (vx, vy) = self.snap_scroll.Constrain(vx, vy);
                     if vx.abs() > self.config.minimum_fling_velocity
                         || vy.abs() > self.config.minimum_fling_velocity
                     {

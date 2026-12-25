@@ -1873,6 +1873,7 @@ impl Page {
         if self.state.FrameEnvironment().screen_info == Some(info) {
             return Ok(());
         }
+        self.MainThreadEventQueue().SetGestureDisplaySize(info.rect.width, info.rect.height);
         self.state.UpdateFrameEnvironment(|environment| environment.screen_info = Some(info));
         for frame in self.state.FrameTree().FramesInTreeOrder() {
             if let Some(window) = frame.DomWindow() {

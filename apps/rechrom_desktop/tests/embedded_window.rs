@@ -325,8 +325,10 @@ fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
                 "data:text/html,<style>body{margin:0;background:cyan;height:3000px}",
                 "div{height:80px;background:magenta}",
                 "input{position:relative;top:12px;left:12px;width:170px;height:48px}",
-                "section{margin-left:118px;background:lime;height:2920px}</style>",
-                "<body><div><input></div><section></section>"
+                "section{margin-left:118px;background:lime;height:2920px}",
+                "pre{position:relative;top:80px;margin:0;overflow:auto}",
+                "code{display:block;width:640px;height:128px}</style>",
+                "<body><div><input></div><section><pre><code></code></pre></section>"
             )
             .into(),
         ));
@@ -409,12 +411,15 @@ fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
                 && String::from_utf16_lossy(&s.text) == "你好呀a"
         });
         assert_eq!(client.cancellations.get(), resets);
+        // Start on a horizontally scrollable code block. Slight lateral
+        // motion must not latch it instead of vertically scrolling the page.
         touch(&mut app, TouchEventType::kStart, 180., 300.);
-        for y in [270., 240., 210., 180., 150.] {
+        for step in 1..=5 {
             std::thread::sleep(Duration::from_millis(16));
-            touch(&mut app, TouchEventType::kMove, 180., y);
+            let n = f64::from(step);
+            touch(&mut app, TouchEventType::kMove, 180. - 2. * n, 300. - 30. * n);
         }
-        touch(&mut app, TouchEventType::kEnd, 180., 150.);
+        touch(&mut app, TouchEventType::kEnd, 170., 150.);
         wait_for_pixel(&mut app, "collapsed toolbar", &|p| {
             p.compact == [background, [0, 255, 255]]
         });
