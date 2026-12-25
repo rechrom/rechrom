@@ -4655,11 +4655,13 @@ impl PersistentDocument {
         self.file_status_elements.insert(element, status);
     }
 
+    // IDS_FORM_FILE_BUTTON_LABEL / IDS_FORM_MULTIPLE_FILES_BUTTON_LABEL and,
+    // below, IDS_FORM_FILE_NO_FILE_LABEL (blink_strings.grd:259-266).
     fn FileUploadButtonLabel(&self, element: usize) -> &'static str {
         if self.HasBooleanHTMLAttribute(element, "multiple") {
-            "Choose files"
+            "Choose Files"
         } else {
-            "Choose file"
+            "Choose File"
         }
     }
 
@@ -4669,7 +4671,7 @@ impl PersistentDocument {
         if self.InputType(element) != Some(DOMInputType::kFile) {
             invalid_argument("file status requires an input[type=file]");
         }
-        "No file selected"
+        "No file chosen"
     }
 
     // cpp: FileInputType::DisabledAttributeChanged/MultipleAttributeChanged.

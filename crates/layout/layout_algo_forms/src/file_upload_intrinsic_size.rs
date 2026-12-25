@@ -33,7 +33,7 @@ pub fn FileUploadControlIntrinsicInlineSize(input: LiveNode<'_>, box_: &LayoutBo
     let label = BlinkString::FromUtf8(
         input
             .InputFileNoFileLabel()
-            .unwrap_or("No file selected")
+            .unwrap_or("No file chosen")
             .as_bytes(),
     );
     let label_view = StringView::from_blink_string_range(&label, 0, label.length());

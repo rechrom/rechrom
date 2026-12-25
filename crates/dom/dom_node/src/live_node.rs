@@ -517,7 +517,7 @@ impl<'a> LiveNode<'a> {
         self.At(self.document.GeneratedPseudoElement(self.index, pseudo_id))
     }
 
-    /// FileInputType's "No file selected" label (IDS_FORM_FILE_NO_FILE_LABEL
+    /// FileInputType's "No file chosen" label (IDS_FORM_FILE_NO_FILE_LABEL
     /// as the embedder localized it), when the input owns one.
     pub fn InputFileNoFileLabel(self) -> Option<&'a str> {
         self.document.InputFileNoFileLabel(self.index)

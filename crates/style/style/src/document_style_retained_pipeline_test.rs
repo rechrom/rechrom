@@ -1312,12 +1312,12 @@ fn file_input_button_and_status_are_retained_ua_shadow_owners() {
             .FindAttribute("value")
             .unwrap()
             .value,
-        "Choose file"
+        "Choose File"
     );
     let status_text = owner.GetDocument().Node(status).Children()[0];
     assert_eq!(
         owner.GetDocument().Node(status_text).Data(),
-        "No file selected"
+        "No file chosen"
     );
     assert_eq!(owner.GetDocument().ControlValue(file), "");
     assert!(owner
@@ -1369,7 +1369,7 @@ fn file_input_button_and_status_are_retained_ua_shadow_owners() {
             .FindAttribute("value")
             .unwrap()
             .value,
-        "Choose files"
+        "Choose Files"
     );
     assert!(owner
         .GetDocument()
