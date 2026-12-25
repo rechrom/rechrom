@@ -42,7 +42,7 @@ struct WindowEventTimingEnvironment {
     document: Weak<DocumentEngine>,
     identity: dom::Node,
     frame: u64,
-    clock: Arc<PageCompositorExecutor>,
+    clock: PageCompositorClockMapping,
     widget: Weak<PageEventTimingWidget>,
 }
 impl WindowEventTimingEnvironment {
@@ -68,16 +68,8 @@ impl EventTimingEnvironment for WindowEventTimingEnvironment {
             return Some(0);
         }
         // Convert through the same injected Page clock, never a new epoch.
-        let delta = time.ToInternalValue().checked_sub(60 * 60 * 1_000_000)?;
-        let instant = if delta >= 0 {
-            self.clock
-                .origin
-                .checked_add(std::time::Duration::from_micros(delta as u64))?
-        } else {
-            self.clock
-                .origin
-                .checked_sub(std::time::Duration::from_micros(delta.unsigned_abs()))?
-        };
+        let ticks = CompositorTimeTicks::FromMicroseconds(time.ToInternalValue());
+        let instant = self.clock.Instant(ticks)?;
         self.ResourceWallTime(instant)
     }
     fn ResourceTimeToPseudoWallMicroseconds(&self, time: std::time::Instant) -> Option<i64> {
@@ -130,7 +122,7 @@ impl super::local_frame::LocalFrame {
             document: Rc::downgrade(document),
             frame: self.state.Identity(),
             identity: document.borrow().GetDocument().RootHandle(),
-            clock: page.compositor_executor.clone(),
+            clock: page.CompositorClock(),
             widget: Rc::downgrade(&page.event_timing_widget),
         });
         if let Some(performance) = timing.ExistingEventTimingSource() {

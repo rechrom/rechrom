@@ -723,9 +723,7 @@ impl WebFrameWidget {
 
     /// The Page compositor clock (the injected executor's TimeTicks domain).
     pub(super) fn CompositorClock(&self) -> PageCompositorClockMapping {
-        PageCompositorClockMapping {
-            origin: self.compositor_executor.origin,
-        }
+        self.compositor_executor.clock
     }
 
     /// Whether the embedding runs the impl half on its compositor thread.
