@@ -4,6 +4,7 @@
 mod font_face_resources;
 pub use font_face_resources::FontFaceSourceInput;
 mod raw_resource_fetcher;
+mod svg_resource_document;
 mod image_downloader;
 mod embedded_image;
 pub use image_downloader::IconURL;
@@ -253,6 +254,7 @@ pub struct DocumentResourceFetcher {
     image_request_urls: RefCell<HashMap<String, Rc<ImageResourceRequestFacts>>>,
     style_sheet_signatures: RefCell<HashMap<u64, String>>,
     pending_style_sheets: RefCell<Vec<PendingStyleSheet>>,
+    pending_svg_resource_documents: RefCell<Vec<svg_resource_document::PendingSVGResourceDocument>>,
     loaded_image_sources: RefCell<HashSet<String>>,
     referenced_image_owners: RefCell<Option<ReferencedImageOwners>>,
     pending_images: RefCell<Vec<PendingImage>>,
@@ -405,6 +407,7 @@ impl DocumentResourceFetcher {
             image_request_urls: RefCell::new(HashMap::new()),
             style_sheet_signatures: RefCell::new(HashMap::new()),
             pending_style_sheets: RefCell::new(Vec::new()),
+            pending_svg_resource_documents: RefCell::new(Vec::new()),
             loaded_image_sources: RefCell::new(HashSet::new()),
             referenced_image_owners: RefCell::new(None),
             pending_images: RefCell::new(Vec::new()),

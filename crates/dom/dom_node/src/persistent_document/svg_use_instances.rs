@@ -20,6 +20,28 @@ pub enum SVGUseInstanceStatus {
     UnsupportedSwitch,
 }
 
+/// A use element's href (SVGUseElement::element_url_ after
+/// UpdateTargetReference).
+enum SVGUseReference {
+    None,
+    Local(String),
+    External { url: String, id: String },
+    /// Structurally external, but UpdateTargetReference fetches nothing: an
+    /// invalid URL, or one without a fragment.
+    ExternalWithoutDocument,
+}
+
+/// The Document's SVGResourceDocumentContent for one URL (the Page's
+/// SVGDocumentResourceTracker entry). The loaded resource Document is a
+/// Document node of this arena with no browsing context, as DOMParser's
+/// Documents are; Blink hosts it in an IsolatedSVGDocumentHost
+/// (svg_resource_document_content.cc:123-146, ProcessingMode::kStatic).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SVGResourceDocumentState {
+    Loading,
+    Loaded(usize),
+    Failed,
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct SVGUseInstancePlan {
     status: SVGUseInstanceStatus,
@@ -204,6 +226,21 @@ impl PersistentDocument {
                 (host, self.SVGUsePlan(host, &ancestors))
             })
             .collect::<Vec<_>>();
+        // SVGUseElement::UpdateTargetReference -> SVGResourceDocumentContent::
+        // Fetch (svg_use_element.cc:241-259) for each structurally external
+        // reference whose document is not yet requested.
+        for (host, plan) in &plans {
+            if plan.status != SVGUseInstanceStatus::ExternalDocumentNotLoaded {
+                continue;
+            }
+            if let SVGUseReference::External { url, .. } = self.SVGUseReference(*host) {
+                if !self.svg_resource_documents.contains_key(&url) {
+                    self.svg_resource_documents
+                        .insert(url.clone(), SVGResourceDocumentState::Loading);
+                    self.pending_svg_resource_document_fetches.push(url);
+                }
+            }
+        }
         for (host, plan) in plans {
             if self.svg_use_instances.get(&host) == Some(&plan) {
                 continue;
@@ -226,9 +263,16 @@ impl PersistentDocument {
         changed
     }
 
-    fn SVGUsePlan(&self, host: usize, ancestors: &[usize]) -> SVGUseInstancePlan {
-        use SVGUseInstanceStatus::*;
-        let empty = |status| SVGUseInstancePlan { status, root: None };
+    /// SVGUseElement::UpdateTargetReference (svg_use_element.cc:215-260):
+    /// element_url_ = CompleteURL(href); the reference is local when the
+    /// href starts with '#' or the completed URL equals the Document URL
+    /// ignoring the fragment (IsStructurallyExternal, :187-190). An external
+    /// reference names its SVGResourceDocumentContent by the URL without the
+    /// fragment; one with no fragment fetches nothing
+    /// (AllowSvgUseToReferenceExternalDocumentRoot is not enabled). The
+    /// element id is the fragment, DecodeURLEscapeSequences(kUTF8OrIsomorphic)
+    /// (ResolveTargetElement, :337-365).
+    fn SVGUseReference(&self, host: usize) -> SVGUseReference {
         let node = &self.arena[host];
         // SVGURIReference prefers the unnamespaced SVG2 href, including an
         // explicitly empty value, over xlink:href.
@@ -246,41 +290,97 @@ impl PersistentDocument {
             .map(|a| a.value.as_str())
             .unwrap_or("");
         if href.is_empty() || href == "#" {
-            return empty(MissingTarget);
+            return SVGUseReference::None;
         }
-        // SVGUseElement::UpdateTargetReference (svg_use_element.cc:330-360):
-        // element_url_ = CompleteURL(href); the reference is local when the
-        // href starts with '#' or the completed URL equals the Document URL
-        // ignoring the fragment (IsStructurallyExternal). The element id is
-        // the fragment, DecodeURLEscapeSequences(kUTF8OrIsomorphic)
-        // (ResolveTargetElement).
-        let fragment = if let Some(fragment) = href.strip_prefix('#') {
-            Some(fragment.to_owned())
-        } else {
-            let complete = self.BaseURL().CompleteURL(href);
-            let document = url::Url::parse(self.DocumentURL()).ok();
-            match (complete, document) {
-                (Some(mut element_url), Some(mut document_url)) => {
-                    let fragment = element_url.fragment().unwrap_or("").to_owned();
-                    element_url.set_fragment(None);
-                    document_url.set_fragment(None);
-                    (element_url == document_url).then_some(fragment)
-                }
-                _ => None,
+        if let Some(fragment) = href.strip_prefix('#') {
+            return SVGUseReference::Local(DecodeFragmentIdentifier(fragment));
+        }
+        let complete = self.BaseURL().CompleteURL(href);
+        let document = url::Url::parse(self.DocumentURL()).ok();
+        // An invalid URL is structurally external with no document content.
+        let Some(mut element_url) = complete else {
+            return SVGUseReference::ExternalWithoutDocument;
+        };
+        let fragment = element_url.fragment().map(DecodeFragmentIdentifier);
+        element_url.set_fragment(None);
+        if let Some(mut document_url) = document {
+            document_url.set_fragment(None);
+            if element_url == document_url {
+                return match fragment {
+                    Some(id) => SVGUseReference::Local(id),
+                    None => SVGUseReference::None,
+                };
             }
+        }
+        match fragment {
+            Some(id) => SVGUseReference::External {
+                url: element_url.to_string(),
+                id,
+            },
+            None => SVGUseReference::ExternalWithoutDocument,
+        }
+    }
+
+    /// SVGResourceDocumentContent::Fetch requests made by UpdateTargetReference
+    /// since the last call, each document URL once (SVGDocumentResource
+    /// coalescing in the Document's ResourceFetcher). The Document's resource
+    /// fetcher starts them and reports each result through
+    /// `DidLoadSVGResourceDocument`.
+    pub fn TakePendingSVGResourceDocumentFetches(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.pending_svg_resource_document_fetches)
+    }
+
+    /// SVGResourceDocumentContent::LoadingFinished / UpdateStatus(kLoadError)
+    /// followed by SVGUseElement::ResourceNotifyFinished
+    /// (svg_use_element.cc:636-660): `document` is the loaded resource
+    /// Document node, None for a load or decode error. Every use element
+    /// observing the URL invalidates its shadow tree (InvalidateShadowTree).
+    pub fn DidLoadSVGResourceDocument(&mut self, url: &str, document: Option<usize>) {
+        let state = match document {
+            Some(document) => SVGResourceDocumentState::Loaded(document),
+            None => SVGResourceDocumentState::Failed,
         };
-        let Some(fragment) = fragment else {
-            return empty(ExternalDocumentNotLoaded);
+        self.svg_resource_documents.insert(url.to_owned(), state);
+        self.svg_use_input_revision = self.svg_use_input_revision.wrapping_add(1);
+    }
+
+    fn SVGUsePlan(&self, host: usize, ancestors: &[usize]) -> SVGUseInstancePlan {
+        use SVGUseInstanceStatus::*;
+        let empty = |status| SVGUseInstancePlan { status, root: None };
+        let node = &self.arena[host];
+        let (id, target) = match self.SVGUseReference(host) {
+            SVGUseReference::None => return empty(MissingTarget),
+            SVGUseReference::ExternalWithoutDocument => return empty(ExternalDocumentNotLoaded),
+            SVGUseReference::Local(id) => {
+                // A use element inside a resource document resolves its local
+                // references in that Document (OriginatingTreeScope), which is
+                // not connected to this frame's Document.
+                let host_connected = self.IsConnectedToDocument(host);
+                let target = self
+                    .FindElementByIdInTreeScope(host, &id)
+                    .filter(|&target| !host_connected || self.IsConnectedToDocument(target));
+                (id, target)
+            }
+            // SVGResourceDocumentContent::GetResourceTarget
+            // (svg_resource_document_content.cc:219-233): getElementById in
+            // the loaded resource Document; null while it loads or after an
+            // error.
+            SVGUseReference::External { url, id } => match self.svg_resource_documents.get(&url) {
+                Some(SVGResourceDocumentState::Loaded(document)) => {
+                    let target = self.FindElementByIdInTreeScope(*document, &id);
+                    (id, target)
+                }
+                Some(SVGResourceDocumentState::Failed) => return empty(MissingTarget),
+                Some(SVGResourceDocumentState::Loading) | None => {
+                    return empty(ExternalDocumentNotLoaded);
+                }
+            },
         };
-        let id = DecodeFragmentIdentifier(&fragment);
         if id.is_empty() {
             return empty(MissingTarget);
         }
         let id = id.as_str();
-        let Some(target) = self
-            .FindElementByIdInTreeScope(host, id)
-            .filter(|&target| self.IsConnectedToDocument(target))
-        else {
+        let Some(target) = target else {
             return empty(MissingTarget);
         };
         if self.arena[target].Namespace() != DOMNamespace::kSVG || !allowed(&self.arena[target]) {
