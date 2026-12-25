@@ -32,6 +32,9 @@ impl Page {
         }
         Ok(())
     }
+    pub fn TouchInputRouter(&self) -> interaction::input_events::TouchInputRouter {
+        self.MainThreadEventQueue().TouchRouter()
+    }
     pub fn GestureTouchActionFilterHandle(
         &self,
     ) -> interaction::input_events::web::GestureTouchActionFilterHandle {

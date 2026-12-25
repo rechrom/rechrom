@@ -29,6 +29,7 @@ pub mod offset_tag;
 pub mod performance;
 pub mod scroll_elasticity_helper;
 pub mod scroll_end;
+mod scroll_predictor;
 pub mod scroll_state;
 pub mod scroll_state_data;
 pub mod scroll_update;

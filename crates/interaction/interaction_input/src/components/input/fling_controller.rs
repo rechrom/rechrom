@@ -4,6 +4,7 @@
 use super::tap_suppression_controller::{Config as TapConfig, TapSuppressionController};
 use crate::{
     base::time::time::TimeTicks,
+    host::input_preferences::FlingDecelerationRate,
     public::{
         common::input::{
             web_gesture_event::{GestureDevice, InertialPhaseState, WebGestureEvent},
@@ -21,6 +22,7 @@ use gfx::{PointF, Vector2dF};
 
 #[derive(Clone, Copy, Default)]
 pub struct Config {
+    pub deceleration_rate: FlingDecelerationRate,
     pub touchpad_tap_suppression: TapConfig,
     pub touchscreen_tap_suppression: TapConfig,
     pub progress_fling_on_fling_start: bool,
@@ -48,6 +50,7 @@ pub struct FlingControllerOutput {
     pub stopped_flinging: bool,
 }
 struct ActiveFlingParameters {
+    pending_delta: Vector2dF,
     velocity: Vector2dF,
     point: PointF,
     global_point: PointF,
@@ -61,6 +64,7 @@ struct ActiveFlingParameters {
 impl Default for ActiveFlingParameters {
     fn default() -> Self {
         Self {
+            pending_delta: Vector2dF::default(),
             velocity: Vector2dF::default(),
             point: PointF::default(),
             global_point: PointF::default(),
@@ -214,6 +218,7 @@ impl FlingController {
             primary_unique_touch_event_id: event.primary_unique_touch_event_id,
         };
         self.current_fling_parameters = ActiveFlingParameters {
+            pending_delta: Vector2dF::default(),
             velocity,
             point: event.PositionInWidget(),
             global_point: event.PositionInScreen(),
@@ -248,6 +253,7 @@ impl FlingController {
         self.fling_curve = Some(WebGestureCurveImpl::CreateFromDefaultPlatformCurve(
             event.SourceDevice(),
             velocity,
+            self.config.deceleration_rate,
         ));
         self.last_progress_time = TimeTicks::new();
         if self.config.progress_fling_on_fling_start {
@@ -303,13 +309,11 @@ impl FlingController {
             &mut self.current_fling_parameters.velocity,
             &mut delta,
         );
-        if !active
-            && self.current_fling_parameters.source_device != GestureDevice::kSyntheticAutoscroll
-        {
-            self.fling_booster.Reset();
-            self.EndCurrentFling(now, output);
-            return;
-        }
+        // components/input/fling_controller.cc:28-34,251-270. Keep the
+        // minimum dispatch delta, but accumulate the exponential tail instead
+        // of discarding more distance at higher refresh rates. Flush the
+        // last visible step before ScrollEnd even when a frame was skipped.
+        delta += self.current_fling_parameters.pending_delta;
         if delta.x().abs() > 0.1 || delta.y().abs() > 0.1 {
             let generation = if self.last_progress_time.is_null()
                 && self.config.resample_scroll_events_for_fling
@@ -320,6 +324,16 @@ impl FlingController {
             };
             self.GenerateAndSendFlingProgressEvents(generation, delta, output);
             self.last_progress_time = now;
+            self.current_fling_parameters.pending_delta = Vector2dF::default();
+        } else {
+            self.current_fling_parameters.pending_delta = delta;
+        }
+        if !active
+            && self.current_fling_parameters.source_device != GestureDevice::kSyntheticAutoscroll
+        {
+            self.fling_booster.Reset();
+            self.EndCurrentFling(now, output);
+            return;
         }
         output.needs_animation_frame = self.fling_curve.is_some();
     }

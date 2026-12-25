@@ -8,6 +8,7 @@
 use super::fling_controller::{Config as FlingConfig, FlingController, FlingControllerOutput};
 use crate::{
     base::time::time::TimeTicks,
+    host::input_preferences::ScrollPreferences,
     public::{
         common::input::{web_gesture_event::WebGestureEvent, web_input_event::Type},
         mojom::input::input_event_result::{InputEventResultSource, InputEventResultState},
@@ -69,6 +70,15 @@ impl<Callback> Default for GestureEventQueue<Callback> {
     }
 }
 impl<Callback> GestureEventQueue<Callback> {
+    pub fn ForWidget(scroll: ScrollPreferences) -> Self {
+        Self::new(Config {
+            fling_config: FlingConfig {
+                deceleration_rate: scroll.fling_deceleration_rate,
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+    }
     pub fn new(config: Config) -> Self {
         Self {
             fling_controller: FlingController::new(config.fling_config),
@@ -350,6 +360,90 @@ mod tests {
             GestureDevice::kTouchscreen,
         )
     }
+    #[test]
+    fn fling_projection_is_independent_of_frame_rate_and_dropped_frames() {
+        use super::super::fling_controller::GeneratedFlingEvent;
+        let time = |us: i64| TimeTicks::FromInternalValue(1 + us);
+        for hz in [60, 90, 120] {
+            let mut queue: GestureEventQueue = GestureEventQueue::ForWidget(Default::default());
+            let mut start = gesture(Type::kGestureFlingStart);
+            start.data.fling_start.velocity_x = 2000.;
+            start.data.fling_start.velocity_y = -1000.;
+            assert!(
+                queue
+                    .PassToFlingController(&start, time(0), false)
+                    .needs_animation_frame
+            );
+            let mut offset = gfx::Vector2dF::default();
+            let mut ended = false;
+            for frame in 1..=hz * 6 {
+                if frame == 5 || frame == 6 {
+                    continue;
+                }
+                let now = time(frame * 1_000_000 / hz);
+                let output = queue.ProgressFling(now, None);
+                for event in output.generated {
+                    assert!(!ended);
+                    let GeneratedFlingEvent::Gesture(g) = event else {
+                        panic!("expected gesture")
+                    };
+                    match g.GetType() {
+                        Type::kGestureScrollUpdate => {
+                            offset += gfx::Vector2dF::new(
+                                g.data.scroll_update.delta_x,
+                                g.data.scroll_update.delta_y,
+                            );
+                        }
+                        Type::kGestureScrollEnd => ended = true,
+                        _ => panic!("unexpected fling event"),
+                    }
+                }
+                if frame == hz {
+                    assert!(
+                        (queue.CurrentFlingVelocity().x() - 2000. * 0.998_f32.powi(1000)).abs()
+                            < 0.01
+                    );
+                    assert!((offset.x() - 998. * (1. - 0.998_f64.powi(1000) as f32)).abs() < 0.01);
+                }
+                if ended {
+                    assert!(!output.needs_animation_frame);
+                    break;
+                }
+            }
+            assert!(ended && !queue.fling_in_progress());
+            assert!((offset.x() - 998.).abs() <= 0.101, "{hz} Hz: {offset:?}");
+            assert!((offset.y() + 499.).abs() <= 0.101);
+        }
+    }
+
+    #[test]
+    fn fling_cancellation_and_document_replacement_keep_the_widget_rate() {
+        use crate::host::input_preferences::FlingDecelerationRate;
+        let mut queue: GestureEventQueue = GestureEventQueue::ForWidget(ScrollPreferences {
+            fling_deceleration_rate: FlingDecelerationRate::new(0.99).unwrap(),
+            ..Default::default()
+        });
+        let mut start = gesture(Type::kGestureFlingStart);
+        start.data.fling_start.velocity_x = 1000.;
+        for _ in 0..2 {
+            queue.PassToFlingController(&start, start.TimeStamp(), false);
+            let tick = TimeTicks::FromInternalValue(10_001);
+            queue.ProgressFling(tick, None);
+            assert!((queue.CurrentFlingVelocity().x() - 904.382).abs() < 0.001);
+            let cancel = gesture(Type::kGestureFlingCancel);
+            assert!(
+                queue
+                    .PassToFlingController(&cancel, tick, false)
+                    .stopped_flinging
+            );
+            assert!(queue
+                .ProgressFling(TimeTicks::FromInternalValue(30_001), None)
+                .generated
+                .is_empty());
+            queue.DocumentDetached();
+        }
+    }
+
     #[test]
     fn renderer_acks_preserve_dispatch_order_and_exact_same_type_identity() {
         let mut queue = GestureEventQueue::default();

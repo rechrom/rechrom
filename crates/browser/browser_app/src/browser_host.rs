@@ -2192,7 +2192,13 @@ impl Host {
         }
         if pressed || wheel {
             if let Some(toolbar) = &mut self.toolbar {
-                toolbar.view.begin_interaction(route.document != TOOLBAR);
+                // FullscreenModel::IgnoreRemainderOfCurrentScroll
+                // (fullscreen_model.mm:137-142,382-416). A popup has its own
+                // input surface. Picking a tab does not begin a content drag
+                // or re-enable toolbar collapse for the previous fling.
+                let in_content = self.tabs.active.contents.primary_page()
+                    .is_some_and(|page| page.document == route.document);
+                toolbar.view.begin_interaction(in_content);
             }
         }
         if pressed {

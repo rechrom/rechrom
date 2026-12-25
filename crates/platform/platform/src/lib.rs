@@ -10,7 +10,8 @@ pub mod text_input;
 pub mod vsync;
 
 pub use interaction::embedder::{
-    DragPreferences, InputPreferences, KeyBindings, KeyboardPreferences, ScrollPreferences,
+    DragPreferences, FlingDecelerationRate, InputPreferences, KeyBindings, KeyboardPreferences,
+    ScrollPreferences, TouchScrollThresholds,
 };
 pub use style_values::{MarkerStyle, RendererTheme, TextTheme};
 pub use compositor_values::compositor_config::{BrowserControlsMode, CompositorPreferences};

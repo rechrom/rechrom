@@ -260,6 +260,13 @@ pub(crate) enum Command {
         queued_at: Instant,
         effects: Vec<FindScrollTargetRequest>,
     },
+    ExternalTouch {
+        touch: TouchEvent,
+        packet: OwnedInputPacket,
+        ack: TouchDisposition,
+        queued_at: Instant,
+        samples: usize,
+    },
     ExternalGesture { document_generation: u64, dispatch_id: u64, gesture: WebGestureEvent },
     CompositorEffects {
         effects: Vec<FindScrollTargetRequest>,
@@ -303,7 +310,8 @@ pub(crate) enum Command {
     Stop,
 }
 pub(crate) enum ImplCommand {
-    BindGestureTouchActionFilter(GestureTouchActionFilterHandle),
+    BindTouchInput(TouchInputRouter, GestureTouchActionFilterHandle),
+    Touch { touch: TouchEvent, queued_at: Instant, samples: usize },
     WheelAck {
         document_generation: u64,
         result: InputEventResultState,
@@ -314,10 +322,7 @@ pub(crate) enum ImplCommand {
     },
     /// The document's touch acknowledgement, posted from the event's
     /// callback; this runner runs the host's DispatchEventCallback.
-    TouchAck {
-        unique_touch_event_id: u32,
-        consumed: bool,
-    },
+    TouchAck(TouchDisposition),
     DebounceExpired,
     DocumentDetached {
         generation: u64,
@@ -592,6 +597,10 @@ impl Handle {
         }
         if matches!(&input, InputEvent::Key(_)) {
             let _ = self.impl_sender.send(ImplCommand::StopFling);
+        }
+        if let InputEvent::Touch(touch) = input {
+            let _ = self.impl_sender.send(ImplCommand::Touch { touch, queued_at, samples });
+            return;
         }
         if let InputEvent::Gesture(gesture) = &input {
             let _ = self.impl_sender.send(ImplCommand::Gesture {
@@ -978,6 +987,7 @@ struct ImplPresentation {
     cursor_control:
         interaction::input_events::web::CursorControlHandler,
     gestures: GestureEventQueue,
+    touch_router: Option<TouchInputRouter>,
     gesture_touch_action: Option<GestureTouchActionFilterHandle>,
     /// The impl compositor half (cc ProxyImpl, LayerTreeHostImpl,
     /// Scheduler), created by ProxyMain's posted Initialize
@@ -1046,7 +1056,8 @@ impl ImplPresentation {
             root_scroll: None,
             cursor_control: Default::default(),
             input_document_generation: 1,
-            gestures: GestureEventQueue::default(),
+            gestures: GestureEventQueue::ForWidget(scroll),
+            touch_router: None,
             gesture_touch_action: None,
             presentation_feedback,
             compositor: None,
@@ -1438,7 +1449,14 @@ impl ImplPresentation {
         }
     }
     /// Runs the browser's DispatchEventCallback on this thread.
-    fn dispatch_gesture_ack(&self, ack: GestureEventAck) {
+    fn dispatch_gesture_ack(&mut self, ack: GestureEventAck) {
+        if let Some(router) = &mut self.touch_router {
+            router.OnGestureAck(
+                &ack.event,
+                ack.source == InputEventResultSource::kCompositorThread
+                    && ack.result == InputEventResultState::kConsumed,
+            );
+        }
         (self.events)(
             self.document,
             Event::GestureDisposition {
@@ -1447,6 +1465,44 @@ impl ImplPresentation {
                 result: ack.result,
             },
         );
+    }
+    fn ack_touch(
+        &mut self,
+        ack: TouchDisposition,
+        main: &mpsc::Sender<Command>,
+    ) -> Result<(), RuntimeFailure> {
+        if ack.document_generation != self.input_document_generation {
+            return Ok(());
+        }
+        if ack.notify_start {
+            (self.events)(self.document, Event::TouchDisposition {
+                unique_touch_event_id: ack.unique_touch_event_id,
+                consumed: ack.consumed,
+            });
+        }
+        if let Some(router) = &self.touch_router {
+            let scale = browser::page::InputWidgetScale(self.input_scale);
+            for gesture in router.Ack(ack, scale) {
+                self.handle_gesture(gesture, main)?;
+            }
+        }
+        Ok(())
+    }
+    fn handle_gesture(
+        &mut self,
+        gesture: WebGestureEvent,
+        main: &mpsc::Sender<Command>,
+    ) -> Result<(), RuntimeFailure> {
+        let now = self.input_time(Instant::now());
+        let output = self.gestures.PassToFlingController(&gesture, now, !self.viewport.valid());
+        let consumed = output.consumed;
+        self.deliver_fling_output(output, main)?;
+        if !consumed {
+            if let Some(dispatch) = self.gestures.DebounceOrForwardEvent(gesture, (), now) {
+                self.forward_gesture(dispatch, main)?;
+            }
+        }
+        Ok(())
     }
     fn forward_gesture(
         &mut self,
@@ -1998,8 +2054,9 @@ fn run_impl(
             tick_due_after_input = false;
         }
         match command {
-            ImplCommand::BindGestureTouchActionFilter(filter) => {
-                presentation.gesture_touch_action = Some(filter)
+            ImplCommand::BindTouchInput(router, filter) => {
+                presentation.touch_router = Some(router);
+                presentation.gesture_touch_action = Some(filter);
             }
             ImplCommand::InputBlocking(_) => {
                 unreachable!("input-blocking tasks run from their own queue")
@@ -2020,20 +2077,31 @@ fn run_impl(
                 // (widget_input_handler_manager.cc:1209-1218).
                 presentation.ack_gesture(dispatch_id, InputEventResultSource::kMainThread, result);
             }
-            ImplCommand::TouchAck {
-                unique_touch_event_id,
-                consumed,
-            } => {
-                // CallCallback on the compositor thread: the browser's
-                // DispatchEventCallback receives the main-thread result
-                // (widget_input_handler_manager.cc:1209-1218).
-                events(
-                    document,
-                    Event::TouchDisposition {
-                        unique_touch_event_id,
-                        consumed,
-                    },
-                );
+            ImplCommand::Touch { mut touch, queued_at, samples } => {
+                let Some(router) = &mut presentation.touch_router else { continue };
+                let scale = browser::page::InputWidgetScale(presentation.input_scale);
+                let Some((packet, ack)) = router.Admit(
+                    &mut touch, queued_at, scale, presentation.input_document_generation,
+                ) else { continue };
+                let asynchronous = touch.compositor_nonblocking;
+                if browser_tracing::enabled() {
+                    browser_tracing::interval("input", "TouchAdmission",
+                        touch.timestamp.unwrap_or(queued_at), Instant::now(), &[
+                            ("samples", (touch.coalesced.len() + 1) as f64),
+                            ("nonblocking", asynchronous as u8 as f64),
+                        ]);
+                }
+                // InputRouterImpl::SendTouchEvent: keep the renderer's packet
+                // in order even when this ACK does not wait for the document.
+                let _ = main.send(Command::ExternalTouch { touch, packet, ack, queued_at, samples });
+                if asynchronous {
+                    presentation.ack_touch(ack, &main)?;
+                    let _ = presentation.flush_frames()?;
+                }
+            }
+            ImplCommand::TouchAck(ack) => {
+                presentation.ack_touch(ack, &main)?;
+                let _ = presentation.flush_frames()?;
             }
             ImplCommand::DebounceExpired => {
                 let now = presentation.input_time(Instant::now());
@@ -2042,6 +2110,9 @@ fn run_impl(
             }
             ImplCommand::DocumentDetached { generation } => {
                 presentation.input_document_generation = generation;
+                if let Some(router) = &mut presentation.touch_router {
+                    router.Reset();
+                }
                 presentation.cursor_control = Default::default();
                 // Retire target-bound input without publishing StopFling's
                 // old synthetic WheelEnd to the new document owner.
@@ -2180,23 +2251,7 @@ fn run_impl(
                         &[("samples", samples as f64)],
                     );
                 }
-                let now = presentation.input_time(Instant::now());
-                let output = presentation.gestures.PassToFlingController(
-                    &gesture,
-                    now,
-                    !presentation.viewport.valid(),
-                );
-                let consumed = output.consumed;
-                presentation.deliver_fling_output(output, &main)?;
-                if !consumed {
-                    if let Some(dispatch) =
-                        presentation
-                            .gestures
-                            .DebounceOrForwardEvent(gesture, (), now)
-                    {
-                        presentation.forward_gesture(dispatch, &main)?;
-                    }
-                }
+                presentation.handle_gesture(gesture, &main)?;
                 let _ = presentation.flush_frames()?;
             }
             ImplCommand::InputHandler(task) => {
@@ -3114,8 +3169,8 @@ fn run_document(
     page.Apply(browser::page::PageHostInput::ShouldPaintBaseBackgroundColor(!params.transparent)).expect("page host input");
     page.Apply(browser::page::PageHostInput::ExternalCompositor(true)).expect("page host input");
     impl_sender
-        .send(ImplCommand::BindGestureTouchActionFilter(
-            page.GestureTouchActionFilterHandle(),
+        .send(ImplCommand::BindTouchInput(
+            page.TouchInputRouter(), page.GestureTouchActionFilterHandle(),
         ))
         .map_err(|_| io::Error::other("Page input executor stopped"))?;
     // The main compositor half lives on this thread; ProxyMain posts its
@@ -3553,10 +3608,7 @@ fn run_document(
                 let discrete_input = matches!(&input, InputEvent::Key(_))
                     || matches!(&input, InputEvent::Mouse(e)
                         if matches!(e.r#type, MouseEventType::kDown | MouseEventType::kUp));
-                // Raw touches must pass through FilteredGestureProvider on
-                // every widget, including the toolbar and popup Pages. Their
-                // tap activates the same DOM control as a mouse click.
-                if !params.controls || matches!(&input, InputEvent::Touch(_)) {
+                if !params.controls {
                     // Page owns Chromium's MainThreadEventQueue ordering. In
                     // particular, a non-coalescible mouse-up must flush the
                     // frame-aligned mouse-move that precedes it before the up
@@ -3630,6 +3682,17 @@ fn run_document(
                             ConvertedWebInputEvent::Wheel(event),
                         );
                     page.QueueCanonicalFrameInput(InputEvent::Wheel(wheel), packet, queued_at, 1)?;
+                }
+            }
+            Ok(Command::ExternalTouch { touch, packet, mut ack, queued_at, samples }) => {
+                if ack.document_generation == page.InputDocumentGeneration() {
+                    if page.HasPresentedFrame() {
+                        page.QueueCanonicalFrameInput(InputEvent::Touch(touch), packet, queued_at, samples)?;
+                    } else if !touch.compositor_nonblocking {
+                        // Suppressed input must still retire its gesture packet.
+                        ack.consumed = true;
+                        let _ = impl_sender.send(ImplCommand::TouchAck(ack));
+                    }
                 }
             }
             Ok(Command::ExternalGesture {
@@ -3910,13 +3973,7 @@ fn CompositorThreadCommand(task: browser::page::CompositorThreadTask) -> ImplCom
                 InputEventResultState::kNotConsumed
             },
         },
-        Task::TouchEventAck {
-            unique_touch_event_id,
-            consumed,
-        } => ImplCommand::TouchAck {
-            unique_touch_event_id,
-            consumed,
-        },
+        Task::TouchEventAck(ack) => ImplCommand::TouchAck(ack),
     }
 }
 /// The task of a command the stopped compositor thread handed back.
@@ -3941,13 +3998,7 @@ fn CompositorThreadTaskOf(command: ImplCommand) -> browser::page::CompositorThre
             dispatch_id,
             consumed: result == InputEventResultState::kConsumed,
         },
-        ImplCommand::TouchAck {
-            unique_touch_event_id,
-            consumed,
-        } => Task::TouchEventAck {
-            unique_touch_event_id,
-            consumed,
-        },
+        ImplCommand::TouchAck(ack) => Task::TouchEventAck(ack),
         _ => unreachable!("posted compositor-thread task"),
     }
 }

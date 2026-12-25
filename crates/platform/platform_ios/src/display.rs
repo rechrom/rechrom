@@ -1,4 +1,4 @@
-//! Display geometry, one-shot CADisplayLink requests and the software surface.
+//! Display geometry, demand-driven CADisplayLink callbacks and the software surface.
 //! Browser frame demand and Viz presentation scheduling stay above this layer.
 use super::{Event, Handle, Scene, View};
 use platform::{
@@ -86,7 +86,18 @@ extern "C" fn rc_geometry(scene: &Scene, geometry: &Geometry, resume: bool) {
     });
 }
 
+// external_begin_frame_source_ios.mm:109-120,228-243. While the display
+// link is running, requesting another pulse needs no main queue round trip.
+#[derive(Default, PartialEq)]
+enum LinkState {
+    #[default]
+    Paused,
+    Requested,
+    Running,
+}
+
 pub(super) struct Link {
+    state: Arc<Mutex<LinkState>>,
     handle: Arc<Handle>,
     callback: Mutex<Option<Weak<dyn Fn(VSyncTick) + Send + Sync>>>,
 }
@@ -95,6 +106,7 @@ impl Link {
         Self {
             handle,
             callback: Mutex::default(),
+            state: Arc::default(),
         }
     }
     pub(super) fn connect(&self, callback: VSyncCallback) -> io::Result<Box<dyn VSyncProvider>> {
@@ -102,15 +114,21 @@ impl Link {
         Ok(Box::new(Subscription {
             handle: self.handle.clone(),
             _callback: callback,
+            state: self.state.clone(),
         }))
     }
 }
 struct Subscription {
+    state: Arc<Mutex<LinkState>>,
     handle: Arc<Handle>,
     _callback: VSyncCallback,
 }
 impl VSyncProvider for Subscription {
     fn request_vsync(&self) {
+        let previous = std::mem::replace(&mut *self.state.lock().unwrap(), LinkState::Requested);
+        if previous != LinkState::Paused {
+            return;
+        }
         self.handle.post(|scene| {
             if let Some(scene) = scene {
                 unsafe { rc_arm_link(scene.window.0) }
@@ -120,12 +138,20 @@ impl VSyncProvider for Subscription {
 }
 
 #[no_mangle]
-extern "C" fn rc_tick(scene: &Scene, age: f64, period: f64) {
+extern "C" fn rc_tick(scene: &Scene, age: f64, period: f64) -> bool {
     let Ok(interval) = Duration::try_from_secs_f64(period) else {
-        return;
+        return true;
     };
     if interval.is_zero() {
-        return;
+        return true;
+    }
+    {
+        let mut state = scene.link.state.lock().unwrap();
+        if *state != LinkState::Requested {
+            *state = LinkState::Paused;
+            return false;
+        }
+        *state = LinkState::Running;
     }
     let callback = scene
         .link
@@ -143,6 +169,7 @@ extern "C" fn rc_tick(scene: &Scene, age: f64, period: f64) {
             timer_fallback: false,
         });
     }
+    true
 }
 
 struct Frame {

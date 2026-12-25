@@ -27,8 +27,8 @@ void rc_geometry(RCScene *, const RCGeometry *, bool resume);
 void rc_focus(RCScene *, bool focused);
 void rc_suspend(RCScene *);
 void rc_open(RCScene *, const char *url);
-void rc_tick(RCScene *, double age, double period);
-void rc_touch(RCScene *, const RCSample *);
+bool rc_tick(RCScene *, double age, double period);
+void rc_touch(RCScene *, const RCSample *, size_t);
 void rc_cancel_touches(RCScene *);
 void rc_text(RCScene *, RCTextPhase, uint64_t, const uint16_t *, size_t, size_t, size_t);
 void rc_key(RCScene *, const char *, uint8_t, int32_t, bool, bool);
@@ -49,6 +49,6 @@ RCTextInput *rc_text_client(const void *handle);
 
 @interface RCSurface : RCTextInput
 @property(nonatomic, strong) CADisplayLink *link;
-@property(nonatomic) BOOL requested;
+@property(nonatomic) BOOL linkEnabled;
 - (RCGeometry)geometry;
 @end

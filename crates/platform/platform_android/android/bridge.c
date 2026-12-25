@@ -24,13 +24,9 @@ typedef struct {
     const char *profile, *locale, *zone, *version;
     bool tablet;
     int32_t touch_points;
+    uint32_t touch_slop, min_fling, max_fling;
     Geometry geometry;
 } Configuration;
-typedef struct {
-    uint32_t id;
-    float x, y, pressure, radius_x, radius_y;
-    bool pen;
-} Sample;
 typedef struct {
     JavaVM *vm;
     jobject view;
@@ -47,8 +43,8 @@ extern void rc_android_redraw(Scene *);
 extern void rc_android_open(Scene *, const uint16_t *, size_t);
 extern void rc_android_back(Scene *);
 extern void rc_android_deadline(Scene *);
-extern void rc_android_tick(Scene *, uint64_t, uint64_t);
-extern void rc_android_touch(Scene *, int32_t, size_t, int32_t, uint64_t, const Sample *, size_t);
+extern void rc_android_tick(Scene *, uint64_t, uint64_t, uint64_t);
+extern void rc_android_touch(Scene *, int32_t, size_t, int32_t, const int64_t *, const float *, size_t, size_t);
 extern void rc_android_key(Scene *, const uint16_t *, size_t, uint8_t, int32_t, bool, bool);
 extern void rc_android_text(Scene *, uint8_t, uint64_t, const uint16_t *, size_t, size_t, size_t);
 extern void rc_android_paste_data(void *, bool, const uint16_t *, size_t);
@@ -242,8 +238,11 @@ static Geometry geometry(JNIEnv *env, jintArray values) {
     return (Geometry){v[0], v[1], v[2] / 160.0, v[3], v[4], v[5], v[6], v[7], v[8]};
 }
 JNIEXPORT jlong JNICALL JNI(nativeCreate)(JNIEnv *env, jobject view, jstring profile, jstring locale,
-        jstring zone, jstring version, jboolean tablet, jint points, jintArray metrics) {
-    Configuration config = {.tablet = tablet, .touch_points = points, .geometry = geometry(env, metrics)};
+        jstring zone, jstring version, jboolean tablet, jint points, jint touch_slop,
+        jint min_fling, jint max_fling, jintArray metrics) {
+    Configuration config = {.tablet = tablet, .touch_points = points,
+        .touch_slop = touch_slop, .min_fling = min_fling, .max_fling = max_fling,
+        .geometry = geometry(env, metrics)};
     Scene *scene = NULL;
     if (!(config.profile = (*env)->GetStringUTFChars(env, profile, NULL))) goto done;
     if (!(config.locale = (*env)->GetStringUTFChars(env, locale, NULL))) goto done;
@@ -281,21 +280,26 @@ JNIEXPORT void JNICALL JNI(nativeSurface)(JNIEnv *env, jobject view, jlong scene
     ANativeWindow *window = ANativeWindow_fromSurface(env, surface);
     if (window) rc_android_surface(SCENE, window, &g, resume);
 }
-JNIEXPORT void JNICALL JNI(nativeTick)(JNIEnv *env, jobject view, jlong scene, jlong age, jlong period) {
-    rc_android_tick(SCENE, age, period);
+JNIEXPORT void JNICALL JNI(nativeTick)(JNIEnv *env, jobject view, jlong scene, jlong age, jlong period, jlong until_display) {
+    rc_android_tick(SCENE, age, period, until_display);
 }
 JNIEXPORT void JNICALL JNI(nativeTouch)(JNIEnv *env, jobject view, jlong scene,
-        jint action, jint index, jint device, jlong age, jfloatArray data, jint count) {
-    Sample points[16];
-    jfloat raw[16 * 7];
-    if (count < 0 || count > 16) return;
-    (*env)->GetFloatArrayRegion(env, data, 0, count * 7, raw);
-    if ((*env)->ExceptionCheck(env)) return;
-    for (int i = 0; i < count; ++i) {
-        const jfloat *p = raw + i * 7;
-        points[i] = (Sample){(uint32_t)p[0],p[1],p[2],p[3],p[4],p[5],p[6] != 0};
+        jint action, jint index, jint device, jlongArray ages, jfloatArray data, jint count, jint rows) {
+    if (action == 3) {
+        rc_android_touch(SCENE, action, 0, device, NULL, NULL, 0, 0);
+        return;
     }
-    rc_android_touch(SCENE, action, index, device, age, points, count);
+    if (count < 1 || count > 16 || rows < 1 ||
+        rows > (*env)->GetArrayLength(env, ages) ||
+        rows > (*env)->GetArrayLength(env, data) / (count * 7)) return;
+    jlong *timestamps = (*env)->GetLongArrayElements(env, ages, NULL);
+    if (!timestamps) return;
+    jfloat *samples = (*env)->GetFloatArrayElements(env, data, NULL);
+    if (samples) {
+        rc_android_touch(SCENE, action, index, device, timestamps, samples, count, rows);
+        (*env)->ReleaseFloatArrayElements(env, data, samples, JNI_ABORT);
+    }
+    (*env)->ReleaseLongArrayElements(env, ages, timestamps, JNI_ABORT);
 }
 JNIEXPORT void JNICALL JNI(nativeKey)(JNIEnv *env, jobject view, jlong scene,
         jstring name, jint flags, jint code, jboolean down, jboolean repeat) {

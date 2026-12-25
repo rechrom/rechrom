@@ -118,7 +118,7 @@ impl VSyncProvider for Subscription {
     }
 }
 #[no_mangle]
-extern "C" fn rc_android_tick(scene: &Scene, age_ns: u64, interval_ns: u64) {
+extern "C" fn rc_android_tick(scene: &Scene, age_ns: u64, interval_ns: u64, until_display_ns: u64) {
     let callback = scene
         .link
         .callback
@@ -136,7 +136,7 @@ extern "C" fn rc_android_tick(scene: &Scene, age_ns: u64, interval_ns: u64) {
         callback(VSyncTick {
             timestamp,
             interval,
-            display_time: timestamp.checked_add(interval),
+            display_time: timestamp.checked_add(Duration::from_nanos(until_display_ns)),
             timer_fallback: false,
         });
     }

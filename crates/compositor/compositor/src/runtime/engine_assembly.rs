@@ -463,14 +463,14 @@ impl EngineAssembly {
                 data.delta_granularity = granularity;
                 data.from_user_input = true;
                 let route = self.input_client.RouteUpdate(data, event_timestamp);
-                if route != super::input_client::ScrollUpdateRoute::Dispatch {
+                if !matches!(route, super::input_client::ScrollUpdateRoute::Dispatch(_)) {
                     // Source: blink InputHandlerProxy::RouteToTypeSpecificHandler.
                     // The transition from an empty compositor event queue to a
                     // non-empty queue requests one BeginImplFrame through cc's
                     // resident InputHandler/LayerTreeHostImpl/Scheduler chain.
                     // The output bit below mirrors the current subscription to
                     // the embedder; it is not a substitute for this cc state.
-                    if route == super::input_client::ScrollUpdateRoute::EnqueueAndRequestAnimation {
+                    if matches!(route, super::input_client::ScrollUpdateRoute::EnqueueAndRequestAnimation) {
                         host.WithInputHandler(&mut context, |input, runtime| {
                             input
                                 .expect("source bound InputHandler")

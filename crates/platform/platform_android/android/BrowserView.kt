@@ -9,13 +9,13 @@ import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.view.*
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import java.util.TimeZone
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
@@ -39,8 +39,8 @@ class BrowserView(private val activity: Activity) : FrameLayout(activity),
     private var pendingUrl: String? = null
     private var active = false
     private var destroyed = false
-    private var wantsFrame = false
-    private var framePosted = false
+    private val wantsFrame = AtomicBoolean(false)
+    @Volatile private var framePosted = false
     private var framePeriod = 0L
     private var lastMetrics: IntArray? = null
     private var editing = false
@@ -48,7 +48,8 @@ class BrowserView(private val activity: Activity) : FrameLayout(activity),
     private var sequence = 0L
     private var pendingEdit = 0L
     private val editor = Editor(this)
-    private val sample = FloatArray(16 * 7)
+    private var sample = FloatArray(16 * 7)
+    private var sampleAges = LongArray(16)
 
     init {
         isFocusableInTouchMode = true
@@ -92,7 +93,7 @@ class BrowserView(private val activity: Activity) : FrameLayout(activity),
     }
 
     private fun suspendSurface() {
-        frames.removeFrameCallback(frame)
+        if (timeline != null) timeline.remove() else frames.removeFrameCallback(frame)
         framePosted = false
         if (active) {
             active = false
@@ -151,9 +152,15 @@ class BrowserView(private val activity: Activity) : FrameLayout(activity),
                 features.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN) -> 1
                 else -> 0
             }
+            // ui/gfx/android/view_configuration.cc:98-108. Convert Android
+            // physical pixels once for the shared DIP gesture tracker.
+            val gesture = ViewConfiguration.get(activity)
             scene = nativeCreate(activity.filesDir.resolve("profile").absolutePath,
                 config.locales[0].toLanguageTag(), TimeZone.getDefault().id, Build.VERSION.RELEASE,
-                config.smallestScreenWidthDp >= 600, fingers, metrics)
+                config.smallestScreenWidthDp >= 600, fingers,
+                (gesture.scaledTouchSlop / density).toInt(),
+                (gesture.scaledMinimumFlingVelocity / density).toInt(),
+                (gesture.scaledMaximumFlingVelocity / density).toInt(), metrics)
             if (scene == 0L) {
                 activity.finish()
                 return
@@ -172,25 +179,41 @@ class BrowserView(private val activity: Activity) : FrameLayout(activity),
     // only on the owning Looper. Stale callbacks cannot dereference a freed scene.
     private val pump = Runnable { if (scene != 0L) nativePump(scene) }
     private val deadline = Runnable { if (scene != 0L) nativeDeadline(scene) }
-    private val frame = Choreographer.FrameCallback { time ->
-        framePosted = false
-        if (active && wantsFrame) {
-            wantsFrame = false
-            nativeTick(scene, (System.nanoTime() - time).coerceAtLeast(0L), framePeriod)
+    // components/viz/service/frame_sinks/external_begin_frame_source_android.cc:
+    // 169-202,312-324,386-407. Keep the system preferred presentation time
+    // separate from the callback period. Older releases expose only the latter.
+    @android.annotation.TargetApi(33)
+    private inner class Timeline : Choreographer.VsyncCallback {
+        fun post() = frames.postVsyncCallback(this)
+        fun remove() = frames.removeVsyncCallback(this)
+        override fun onVsync(data: Choreographer.FrameData) {
+            onFrame(data.frameTimeNanos, data.preferredFrameTimeline.expectedPresentationTimeNanos)
         }
     }
+    private val timeline = if (Build.VERSION.SDK_INT >= 33) Timeline() else null
+    private val frame = Choreographer.FrameCallback { time -> onFrame(time, time + framePeriod) }
+    private fun onFrame(time: Long, target: Long) {
+        framePosted = false
+        if (!active || !wantsFrame.getAndSet(false)) return
+        // Reserve the next pulse before delivering this one. When demand
+        // stops, the pending callback retires without sending an extra tick.
+        postFrame()
+        val untilDisplay = (target - time).takeIf { it > 0 } ?: framePeriod
+        nativeTick(scene, (System.nanoTime() - time).coerceAtLeast(0L), framePeriod, untilDisplay)
+    }
     private fun armFrame() {
-        if (active && wantsFrame && !framePosted) {
+        if (active && wantsFrame.get()) postFrame()
+    }
+    private fun postFrame() {
+        if (!framePosted) {
             framePosted = true
-            frames.postFrameCallback(frame)
+            if (timeline != null) timeline.post() else frames.postFrameCallback(frame)
         }
     }
     fun wake() { ui.post(pump) }
     fun requestFrame() {
-        ui.post {
-            wantsFrame = true
-            armFrame()
-        }
+        // Publish demand before the Looper can fire an already armed pulse.
+        if (!wantsFrame.getAndSet(true) && !framePosted) ui.post { armFrame() }
     }
     fun scheduleDeadline(delay: Long) {
         ui.removeCallbacks(deadline)
@@ -219,22 +242,38 @@ class BrowserView(private val activity: Activity) : FrameLayout(activity),
         if (!active) return false
         val count = event.pointerCount
         if (count > 16 || event.actionMasked == MotionEvent.ACTION_CANCEL) {
-            nativeTouch(scene, MotionEvent.ACTION_CANCEL, 0, event.deviceId, 0, sample, 0)
+            nativeTouch(scene, MotionEvent.ACTION_CANCEL, 0, event.deviceId, sampleAges, sample, 0, 0)
             return true
         }
+        // ui/events/android/motion_event_android.cc:136-145,449-479.
+        // A MotionEvent has one disposition even if the OS batched several moves.
+        val history = if (event.actionMasked == MotionEvent.ACTION_MOVE) event.historySize else 0
+        val rows = history + 1
+        val size = rows * count * 7
+        if (sample.size < size) sample = FloatArray(size)
+        if (sampleAges.size < rows) sampleAges = LongArray(rows)
         val density = resources.displayMetrics.density
-        for (i in 0 until count) {
-            val j = i * 7
-            sample[j] = event.getPointerId(i).toFloat()
-            sample[j + 1] = event.getX(i) / density
-            sample[j + 2] = event.getY(i) / density
-            sample[j + 3] = event.getPressure(i)
-            sample[j + 4] = event.getTouchMinor(i) / (2 * density)
-            sample[j + 5] = event.getTouchMajor(i) / (2 * density)
-            sample[j + 6] = if (event.getToolType(i) == MotionEvent.TOOL_TYPE_STYLUS) 1f else 0f
+        for (row in 0..history) {
+            val latest = row == history
+            sampleAges[row] = if (Build.VERSION.SDK_INT >= 34) {
+                if (latest) event.eventTimeNanos else event.getHistoricalEventTimeNanos(row)
+            } else {
+                (if (latest) event.eventTime else event.getHistoricalEventTime(row)) * 1_000_000L
+            }
+            for (i in 0 until count) {
+                val j = (row * count + i) * 7
+                sample[j] = event.getPointerId(i).toFloat()
+                sample[j + 1] = (if (latest) event.getX(i) else event.getHistoricalX(i, row)) / density
+                sample[j + 2] = (if (latest) event.getY(i) else event.getHistoricalY(i, row)) / density
+                sample[j + 3] = if (latest) event.getPressure(i) else event.getHistoricalPressure(i, row)
+                sample[j + 4] = (if (latest) event.getTouchMinor(i) else event.getHistoricalTouchMinor(i, row)) / (2 * density)
+                sample[j + 5] = (if (latest) event.getTouchMajor(i) else event.getHistoricalTouchMajor(i, row)) / (2 * density)
+                sample[j + 6] = if (event.getToolType(i) == MotionEvent.TOOL_TYPE_STYLUS) 1f else 0f
+            }
         }
-        nativeTouch(scene, event.actionMasked, event.actionIndex, event.deviceId,
-            (SystemClock.uptimeMillis() - event.eventTime).coerceAtLeast(0), sample, count)
+        val now = System.nanoTime()
+        for (row in 0..history) sampleAges[row] = (now - sampleAges[row]).coerceAtLeast(0)
+        nativeTouch(scene, event.actionMasked, event.actionIndex, event.deviceId, sampleAges, sample, count, rows)
         return true
     }
 
@@ -317,7 +356,8 @@ class BrowserView(private val activity: Activity) : FrameLayout(activity),
     }
 
     private external fun nativeCreate(profile: String, locale: String, zone: String, version: String,
-        tablet: Boolean, points: Int, metrics: IntArray): Long
+        tablet: Boolean, points: Int, touchSlop: Int, minFling: Int, maxFling: Int,
+        metrics: IntArray): Long
     private external fun nativeSurface(scene: Long, surface: Surface, metrics: IntArray, resume: Boolean)
     private external fun nativeSuspend(scene: Long)
     private external fun nativeFocus(scene: Long, focus: Boolean)
@@ -326,9 +366,9 @@ class BrowserView(private val activity: Activity) : FrameLayout(activity),
     private external fun nativeDeadline(scene: Long)
     private external fun nativeOpen(scene: Long, url: String)
     private external fun nativeBack(scene: Long)
-    private external fun nativeTick(scene: Long, age: Long, period: Long)
-    private external fun nativeTouch(scene: Long, action: Int, index: Int, device: Int, age: Long,
-        samples: FloatArray, count: Int)
+    private external fun nativeTick(scene: Long, age: Long, period: Long, untilDisplay: Long)
+    private external fun nativeTouch(scene: Long, action: Int, index: Int, device: Int, ages: LongArray,
+        samples: FloatArray, count: Int, rows: Int)
     private external fun nativeKey(scene: Long, key: String, flags: Int, code: Int, down: Boolean, repeat: Boolean)
     private external fun nativeText(scene: Long, kind: Int, sequence: Long, value: String, start: Int, end: Int)
     private external fun nativeDestroy(scene: Long)

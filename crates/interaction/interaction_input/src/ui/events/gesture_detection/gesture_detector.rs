@@ -210,8 +210,9 @@ impl GestureProvider {
                     g.data.tap.tap_count = self.tap_count;
                     events.push(g);
                 } else if self.scrolling {
-                    let (vx, vy) = self.velocity.Velocity(
+                    let (vx, vy) = self.velocity.FlingVelocity(
                         e.touches[0].pointer_properties.id,
+                        e.TimeStamp().ToInternalValue(),
                         self.config.maximum_fling_velocity,
                     );
                     if vx.abs() > self.config.minimum_fling_velocity

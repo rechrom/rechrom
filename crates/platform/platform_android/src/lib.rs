@@ -76,6 +76,9 @@ pub struct Configuration {
     version: *const c_char,
     tablet: bool,
     touch_points: i32,
+    touch_slop: u32,
+    min_fling: u32,
+    max_fling: u32,
     geometry: display::Geometry,
 }
 
