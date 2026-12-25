@@ -274,22 +274,16 @@ impl PageEditingOwners {
         if !IsTextControl(document, id) {
             return;
         }
-        if let Some(selection) = self.selections.Get(document.borrow().GetDocument(), id) {
-            self.selections.Set(document.borrow().GetDocument(), id, selection);
-            return;
-        }
-        let end = ReadNode(document, id, |d, _, i| {
-            d.TextControlInnerEditorValueUTF16(i).len()
-        })
-        .unwrap_or(0);
-        self.selections.Set(
-            document.borrow().GetDocument(),
-            id,
-            Selection {
-                anchor: end,
-                focus: end,
-            },
-        );
+        // RestoreCachedSelection restores cached_selection_start_/end_, which
+        // TextControlElement initializes to 0 (text_control_element.h). Only a
+        // value set with kSetSelectionToEnd (script value, user edits) moves
+        // the cache to the end; a parsed, attribute or defaultValue value
+        // leaves it at 0, so a first focus puts the caret at the start.
+        let selection = self
+            .selections
+            .Get(document.borrow().GetDocument(), id)
+            .unwrap_or_default();
+        self.selections.Set(document.borrow().GetDocument(), id, selection);
     }
     /// TextControlElement::selectionStart/End/Direction: the element's
     /// cached selection.

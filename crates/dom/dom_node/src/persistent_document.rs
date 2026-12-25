@@ -10813,6 +10813,21 @@ impl PersistentDocument {
                     self.InvalidateNodeStyle(editor);
                 }
             }
+            // HTMLInputElement::SetValue / HTMLTextAreaElement::SetValueCommon
+            // with kSetSelectionToEnd (html_input_element.cc:1352-1361,
+            // html_text_area_element.cc:629-634): a changed value moves the
+            // selection to its end, through SetSelectionRange when focused and
+            // CacheSelectionInResponseToSetValue otherwise.
+            if self.TextControlInnerEditorElement(node).is_some() {
+                let end = self.TextControlInnerEditorValueUTF16(node).len();
+                self.SetTextControlCachedSelection(
+                    self.arena[node].id,
+                    crate::text_control_selection::TextControlSelection {
+                        anchor: end,
+                        focus: end,
+                    },
+                );
+            }
         }
         if self.arena[node].IsElement("textarea", DOMNamespace::kHTML) {
             self.SetControlValueSubtreeStyleRecalc(node);
