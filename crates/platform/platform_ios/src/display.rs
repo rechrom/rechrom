@@ -2,7 +2,7 @@
 use super::{Event, Handle, Scene, View};
 use platform::{
     display::{ColorGamut, DisplayProvider, ScreenInfo, ScreenRect},
-    host::{output::OutputSize, window::WindowMetrics},
+    host::{output::OutputSize, window::WindowMetrics, SceneClock},
     vsync::{VSyncCallback, VSyncProvider, VSyncTick},
 };
 use std::{
@@ -82,6 +82,20 @@ enum LinkState {
     Running,
 }
 
+impl LinkState {
+    fn request(&mut self) -> bool {
+        std::mem::replace(self, Self::Requested) == Self::Paused
+    }
+
+    fn consume(&mut self, input: bool) -> bool {
+        // The first touch can offer its current cycle before browser demand
+        // crosses the input queue. FrameDemand retains that opportunity.
+        let deliver = *self == Self::Requested || input;
+        *self = if deliver { Self::Running } else { Self::Paused };
+        deliver
+    }
+}
+
 pub(super) struct Link {
     state: Arc<Mutex<LinkState>>,
     handle: Arc<Handle>,
@@ -111,8 +125,7 @@ struct Subscription {
 }
 impl VSyncProvider for Subscription {
     fn request_vsync(&self) {
-        let previous = std::mem::replace(&mut *self.state.lock().unwrap(), LinkState::Requested);
-        if previous != LinkState::Paused {
+        if !self.state.lock().unwrap().request() {
             return;
         }
         self.handle.post(|scene| {
@@ -123,12 +136,36 @@ impl VSyncProvider for Subscription {
     }
 }
 
+fn display_tick(
+    clock: &SceneClock,
+    model: f64,
+    now: f64,
+    interval: Duration,
+    target: f64,
+) -> VSyncTick {
+    let timestamp = clock.at(model, now);
+    // UIKit's estimate can be more than one interval ahead. Only the
+    // drawable's presented handler provides actual presentation feedback.
+    let display_time = if target.is_finite() && target > model {
+        Some(clock.at(target, now))
+    } else {
+        timestamp.checked_add(interval)
+    };
+    VSyncTick {
+        timestamp,
+        interval,
+        display_time,
+        timer_fallback: false,
+    }
+}
+
 #[no_mangle]
 extern "C" fn rc_tick(
     scene: &Scene,
     model_time: f64,
     media_now: f64,
     period: f64,
+    estimated_presentation: f64,
     input: bool,
 ) -> bool {
     let Ok(interval) = Duration::try_from_secs_f64(period) else {
@@ -137,15 +174,8 @@ extern "C" fn rc_tick(
     if interval.is_zero() {
         return true;
     }
-    {
-        let mut state = scene.link.state.lock().unwrap();
-        // Keep the real source phase even when the first touch arrives while
-        // idle. FrameDemand can issue this cycle once the input requests it.
-        if *state != LinkState::Requested && !input {
-            *state = LinkState::Paused;
-            return false;
-        }
-        *state = LinkState::Running;
+    if !scene.link.state.lock().unwrap().consume(input) {
+        return false;
     }
     let callback = scene
         .link
@@ -155,13 +185,50 @@ extern "C" fn rc_tick(
         .as_ref()
         .and_then(Weak::upgrade);
     if let Some(callback) = callback {
-        let timestamp = scene.clock.at(model_time, media_now);
-        callback(VSyncTick {
-            timestamp,
+        callback(display_tick(
+            &scene.clock,
+            model_time,
+            media_now,
             interval,
-            display_time: timestamp.checked_add(interval),
-            timer_fallback: false,
-        });
+            estimated_presentation,
+        ));
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn demand_coalesces_and_input_can_wake_an_idle_update() {
+        let mut state = LinkState::default();
+        assert!(!state.consume(false));
+        assert!(state.request());
+        assert!(!state.request());
+        assert!(state.consume(false));
+        assert!(!state.request());
+        assert!(state.consume(false));
+        assert!(!state.consume(false));
+        assert!(state.consume(true));
+        assert!(!state.consume(false));
+        assert!(state.request());
+    }
+
+    #[test]
+    fn model_time_period_and_presentation_estimate_stay_independent() {
+        let clock = SceneClock::default();
+        let origin = clock.at(42., 42.);
+        let interval = Duration::from_secs_f64(1. / 120.);
+        let tick = display_tick(&clock, 42.0009, 42., interval, 42.017);
+        assert_eq!(tick.timestamp - origin, Duration::from_micros(900));
+        assert_eq!(tick.interval, interval);
+        assert_eq!(
+            tick.display_time.unwrap() - origin,
+            Duration::from_millis(17)
+        );
+        let next = display_tick(&clock, 42.0259, 42.028, interval, 0.);
+        assert_eq!(next.timestamp - tick.timestamp, Duration::from_millis(25));
+        assert_eq!(next.display_time, Some(next.timestamp + interval));
+    }
 }

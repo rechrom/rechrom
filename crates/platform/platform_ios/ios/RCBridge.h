@@ -31,7 +31,8 @@ void rc_geometry(RCScene *, const RCGeometry *, bool resume);
 void rc_focus(RCScene *, bool focused);
 void rc_suspend(RCScene *);
 void rc_open(RCScene *, const char *url);
-bool rc_tick(RCScene *, double modelTime, double mediaNow, double period, bool input);
+bool rc_tick(RCScene *, double modelTime, double mediaNow, double period,
+             double estimatedPresentation, bool input);
 bool rc_touch(RCScene *, const RCSample *, size_t, const RCPan *, double mediaNow);
 void rc_cancel_touches(RCScene *);
 void rc_text(RCScene *, RCTextPhase, uint64_t, const uint16_t *, size_t, size_t, size_t);
@@ -51,7 +52,5 @@ void rc_paste_data(void *out, bool html, const uint8_t *, size_t);
 RCTextInput *rc_text_client(const void *handle);
 
 @interface RCSurface : RCTextInput
-@property(nonatomic, strong) CADisplayLink *link;
-@property(nonatomic) BOOL linkEnabled;
 - (RCGeometry)geometry;
 @end

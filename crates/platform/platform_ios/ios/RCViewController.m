@@ -57,19 +57,18 @@ void rc_title(void *view, const uint8_t *bytes, size_t length) {
     surface.window.windowScene.title = title;
     surface.content.accessibilityLabel = title;
 }
-void rc_arm_link(void *view) {
-    RCSurface *surface = (__bridge RCSurface *)view;
-    surface.linkEnabled = YES;
-    if (surface.active) surface.link.paused = NO;
-}
 
-// A passive observer. Never compete with the browser's press, pinch or pointer
-// handling. The action is also where a pan's translation may actually rebase.
 @interface RCSurface () <UIGestureRecognizerDelegate>
 @property(nonatomic, strong) RCMetal *output;
 @property(nonatomic, strong) UIPanGestureRecognizer *pan;
 @property(nonatomic, strong) UIUpdateLink *updates API_AVAILABLE(ios(18.0));
+@property(nonatomic, strong) CADisplayLink *legacyLink;
+- (void)setFrameDemand:(BOOL)needed;
 @end
+
+void rc_arm_link(void *view) {
+    [(__bridge RCSurface *)view setFrameDemand:YES];
+}
 
 // Resolve the view exactly once, at attachment on the main queue.
 const void *rc_metal_retain(void *view) {
@@ -77,8 +76,8 @@ const void *rc_metal_retain(void *view) {
 }
 
 @implementation RCSurface {
-    CFTimeInterval _lastModel;
-    BOOL _inputPending;
+    CFTimeInterval _lastModel, _lastPresentation;
+    BOOL _needsFrames, _inputPending;
     BOOL _recognized, _rebased, _released;
     CGPoint _translation, _releaseVelocity;
 }
@@ -95,18 +94,6 @@ const void *rc_metal_retain(void *view) {
     self.pan.delaysTouchesEnded = NO;
     self.pan.delegate = self;
     [self addGestureRecognizer:self.pan];
-    if (@available(iOS 18.0, *)) {
-        // A passive update observer also runs on the first touch after idle.
-        // CADisplayLink alone requests continuous updates while there is demand.
-        self.updates = [UIUpdateLink updateLinkForView:self];
-        __weak RCSurface *weakSurface = self;
-        [self.updates addActionToPhase:UIUpdateActionPhase.beforeCADisplayLinkDispatch
-                              handler:^(UIUpdateLink *link, UIUpdateInfo *info) {
-            RCSurface *s = weakSurface;
-            if (!s || (!s->_inputPending && !s.linkEnabled)) return;
-            [s pulse:info.modelTime];
-        }];
-    }
 }
 
 #if defined(RC_SCROLL_PROBE)
@@ -148,12 +135,69 @@ const void *rc_metal_retain(void *view) {
     _recognized = YES;
 }
 
+// Keep scheduling estimates within the requested active range. Idle
+// windows do not request continuous updates.
+static const float RCMinimumActiveFPS = 30.f;
+
+// The Rust VSyncProvider owns demand. Select one native source for the
+// lifetime of this surface. Both call back after touch dispatch on the UI thread.
+- (void)installFrameSource {
+    if (@available(iOS 18.0, *)) {
+        __weak RCSurface *weakSurface = self;
+        self.updates = [UIUpdateLink updateLinkForView:self];
+        [self.updates addActionToPhase:UIUpdateActionPhase.beforeCADisplayLinkDispatch
+                              handler:^(UIUpdateLink *link, UIUpdateInfo *info) {
+            [weakSurface updateLinkDidFire:info];
+        }];
+    } else {
+        self.legacyLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
+        self.legacyLink.paused = YES;
+        [self.legacyLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    }
+}
+
+- (void)updateRefreshRate:(uint32_t)hz {
+    _lastPresentation = 0;
+    float maximum = MAX(hz, 1u);
+    if (@available(iOS 18.0, *)) {
+        self.updates.preferredFrameRateRange = CAFrameRateRangeMake(MIN(RCMinimumActiveFPS, maximum), maximum, maximum);
+    } else {
+        self.legacyLink.preferredFrameRateRange = CAFrameRateRangeMake(1.f, maximum, maximum);
+    }
+}
+
+- (void)setFrameDemand:(BOOL)needed {
+    _needsFrames = needed;
+    BOOL running = self.active && needed;
+    if (!running) _lastPresentation = 0;
+    if (@available(iOS 18.0, *)) {
+        // Stay enabled as an idle observer so the first touch can use
+        // this very update. Only force new updates while work is pending.
+        if (self.updates.requiresContinuousUpdates != running)
+            self.updates.requiresContinuousUpdates = running;
+    } else {
+        self.legacyLink.paused = !running;
+    }
+}
+
 - (void)observeWhileActive:(BOOL)active {
     if (@available(iOS 18.0, *)) self.updates.enabled = active;
+    [self setFrameDemand:_needsFrames];
     if (!active) {
         _lastModel = 0;
         _inputPending = NO;
         [self resetObservation];
+    }
+}
+
+- (void)detachFrameSource {
+    self.active = NO;
+    [self observeWhileActive:NO];
+    if (@available(iOS 18.0, *)) {
+        self.updates = nil;
+    } else {
+        [self.legacyLink invalidate];
+        self.legacyLink = nil;
     }
 }
 
@@ -179,38 +223,37 @@ const void *rc_metal_retain(void *view) {
     };
 }
 
-- (void)pulse:(CFTimeInterval)model {
-    if (!self.active || !self.scene || model <= 0 || model <= _lastModel) return;
-    // The model may be slightly in the future. Do not truncate it to callback
-    // time. Estimate only the deadline from the display period, never motion.
-    CFTimeInterval period = self.link.targetTimestamp - self.link.timestamp;
+- (void)pulse:(CFTimeInterval)model period:(CFTimeInterval)period target:(CFTimeInterval)target {
+    if (!self.active || !self.scene || !_needsFrames || !(model > _lastModel)) return;
+    // Use the model time even if UIKit delivered this callback early.
+    // The interval is a scheduling hint, never the elapsed physics time.
     if (!(period > 0)) period = 1.0 / MAX(1, self.window.windowScene.screen.maximumFramesPerSecond);
     BOOL input = _inputPending;
     _inputPending = NO;
     _lastModel = model;
+    _lastPresentation = target;
     double start = CACurrentMediaTime();
-    self.linkEnabled = rc_tick(self.scene, model, start, period, input);
+    BOOL next = rc_tick(self.scene, model, start, period, target, input);
 #if defined(RC_SCROLL_PROBE)
     rc_probe_tick(model, period, input, start, CACurrentMediaTime());
 #endif
-    self.link.paused = !self.linkEnabled;
+    if (next != _needsFrames) [self setFrameDemand:next];
+}
+
+- (void)updateLinkDidFire:(UIUpdateInfo *)info API_AVAILABLE(ios(18.0)) {
+    if (!_needsFrames) return;
+    // UIUpdateInfo has no nominal interval. Measure consecutive presentation
+    // targets. The completion deadline describes the app's work budget.
+    CFTimeInterval target = info.estimatedPresentationTime;
+    CFTimeInterval period = _lastPresentation > 0 ? target - _lastPresentation : 0;
+    // A missed update must not extend the next input deadline without bound.
+    period = MIN(period, 1.0 / RCMinimumActiveFPS);
+    [self pulse:info.modelTime period:period target:target];
 }
 
 - (void)tick:(CADisplayLink *)link {
-    // external_begin_frame_source_ios.mm:109-120,155-185. A callback in
-    // the same UI update sees the same model time and cannot issue twice.
-    if (!self.active || !self.scene) {
-        link.paused = YES;
-        return;
-    }
-    if (@available(iOS 18.0, *)) {
-        UIUpdateInfo *info = [self.updates currentUpdateInfo];
-        if (info) {
-            [self pulse:info.modelTime];
-            return;
-        }
-    }
-    [self pulse:link.timestamp];
+    // external_begin_frame_source_ios.mm:109-120,155-185. iOS 16 and 17.
+    [self pulse:link.timestamp period:link.targetTimestamp - link.timestamp target:link.targetTimestamp];
 }
 
 // Source: content/browser/renderer_host/render_widget_host_view_ios_uiview.mm:239-287.
@@ -266,11 +309,7 @@ const void *rc_metal_retain(void *view) {
     if (phase == 1) _rebased = NO;
     // The recognizer can report zero before the raw sequence has ended.
     if (phase == 2 && !activeContacts) [self resetObservation];
-    if (@available(iOS 18.0, *)) {
-        // The passive observer will see this update before CADisplayLink.
-    } else if (!self.linkEnabled) {
-        self.link.paused = NO;
-    }
+    if (!_needsFrames) [self setFrameDemand:YES];
 }
 - (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event {
     // RenderWidgetUIView::touchesBegan also restores a displaced responder
@@ -333,6 +372,7 @@ const void *rc_metal_retain(void *view) {
     menu.delaysTouchesEnded = NO;
     [_surface addGestureRecognizer:menu];
     [self.view addSubview:_surface];
+    [_surface installFrameSource];
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
     // The docked keyboard guide tracks interactive dismissal. Floating iPad
     // keyboards do not shrink the entire viewport.
@@ -349,15 +389,6 @@ const void *rc_metal_retain(void *view) {
     [self updateGeometry:NO];
 }
 
-// external_begin_frame_source_ios.mm:129-150. Never use the preferred
-// refresh rate as the elapsed time of a variable refresh display.
-- (void)updateRefreshRate:(uint32_t)hz {
-    if (@available(iOS 15.0, *)) {
-        float maximum = MAX(hz, 1u);
-        _surface.link.preferredFrameRateRange = CAFrameRateRangeMake(1.f, maximum, maximum);
-    }
-}
-
 - (void)updateGeometry:(BOOL)resume {
     if (_disconnected || !_surface.window.windowScene || CGRectIsEmpty(_surface.bounds)) return;
     RCGeometry g = _surface.geometry;
@@ -367,10 +398,7 @@ const void *rc_metal_retain(void *view) {
     [_surface.output resize:g];
     if (!_surface.scene) {
         _last = g;
-        _surface.link = [CADisplayLink displayLinkWithTarget:_surface selector:@selector(tick:)];
-        _surface.link.paused = YES;
-        [self updateRefreshRate:g.hz];
-        [_surface.link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+        [_surface updateRefreshRate:g.hz];
         NSString *language = NSLocale.preferredLanguages.firstObject ?: NSLocale.currentLocale.localeIdentifier;
         RCConfiguration config = {
             .profile = _profile.fileSystemRepresentation,
@@ -389,7 +417,7 @@ const void *rc_metal_retain(void *view) {
         if (_pendingURL) [self openURL:_pendingURL];
         return;
     }
-    if (g.hz != _last.hz) [self updateRefreshRate:g.hz];
+    if (g.hz != _last.hz) [_surface updateRefreshRate:g.hz];
     if (resume || g.width != _last.width || g.height != _last.height || g.scale != _last.scale ||
         g.x != _last.x || g.y != _last.y || g.hz != _last.hz || g.p3 != _last.p3 ||
         g.angle != _last.angle || g.screenWidth != _last.screenWidth || g.screenHeight != _last.screenHeight) {
@@ -409,9 +437,7 @@ const void *rc_metal_retain(void *view) {
         [self updateGeometry:YES];
         if (_surface.scene && !_surface.isFirstResponder) [_surface becomeFirstResponder];
         if (_surface.scene) rc_focus(_surface.scene, true);
-        _surface.link.paused = !_surface.linkEnabled;
     } else {
-        _surface.link.paused = YES;
         [_surface resignFirstResponder];
         if (_surface.scene) {
             rc_focus(_surface.scene, false);
@@ -427,11 +453,9 @@ const void *rc_metal_retain(void *view) {
 - (void)disconnect {
     if (_disconnected) return;
     _disconnected = YES;
-    [_surface observeWhileActive:NO];
+    [_surface detachFrameSource];
     [_surface.output disconnect];
     _surface.output = nil;
-    [_surface.link invalidate];
-    _surface.link = nil;
     RCScene *scene = _surface.scene;
     _surface.scene = NULL;
     [_surface resignFirstResponder];

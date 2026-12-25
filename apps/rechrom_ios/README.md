@@ -6,7 +6,16 @@ The rendering surface implements UIKit’s `UITextInput` protocol directly. It s
 
 ## Scrolling and display
 
-Build with an SDK containing UIUpdateLink (iOS 18 or newer). On iOS 18 and later a passive update observer supplies the display model time. Earlier runtimes use CADisplayLink. A passive pan recognizer supplies one translation per delivered batch while raw contacts and historical samples remain available to the page. Rechrom owns gesture disposition, inertia and elastic motion.
+Build with the iOS 18 SDK or newer. Each window injects one frame source via
+`VSyncProvider`. On iOS 18 and later, `UIUpdateLink` observes the first touch
+after idle and requests continuous updates while the browser needs frames.
+UIKit's `modelTime` drives motion and `estimatedPresentationTime` supplies the
+display target. iOS 16 and 17 use `CADisplayLink`. Scroll Probe retains an
+independent display link for measuring UIKit.
+
+A passive pan recognizer supplies one translation per delivered batch while
+raw contacts and historical samples remain available to the page. Rechrom
+owns gesture disposition, inertia and elastic motion.
 
 ### How a frame reaches the screen
 
