@@ -1166,6 +1166,14 @@ pub trait JavaScriptHostRuntime {
     fn EvaluateClassicScript(&mut self, source: &[u16], base_url: &str) -> HostResult;
     fn PrimitiveString(&mut self, value: &HostValue) -> Option<Rc<[u16]>>;
     fn CreateNativeFunction(&mut self, callback: Rc<dyn JavaScriptNativeFunction>) -> HostResult;
+    /// `value` as a host call's argument crosses: a native wrapper becomes
+    /// its host object (retained with its native owner across namespaces),
+    /// any other value keeps its identity. A native function's arguments
+    /// arrive as opaque script values; an interface-typed one is converted
+    /// with this (Blink's V8<Interface>::ToWrappable on a callback argument).
+    fn HostArgument(&mut self, value: &HostValue) -> HostValue {
+        value.clone()
+    }
     /// Capture the current VM stack onto an existing native exception wrapper.
     /// The WebAPI owner supplies its immutable name/message and class identity.
     fn CaptureExceptionStack(

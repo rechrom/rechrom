@@ -300,7 +300,8 @@ struct UnionToBlobResolverFunction<S> {
 
 impl<S: WindowFetchStore> JavaScriptNativeFunction for UnionToBlobResolverFunction<S> {
     fn Call(&self, runtime: &mut dyn JavaScriptHostRuntime, _receiver: &HostValue, arguments: &[HostValue]) -> HostResult {
-        let value = arguments.first().cloned().unwrap_or_default();
+        // The fulfilled (DOMString or Blob) value, a Blob as its wrapper.
+        let value = runtime.HostArgument(&arguments.first().cloned().unwrap_or_default());
         if !self.fulfilled {
             // The representation's rejection rejects the derived promise.
             Settle(runtime, &self.reject, value);

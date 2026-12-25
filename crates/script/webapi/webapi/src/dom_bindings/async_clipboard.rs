@@ -65,6 +65,7 @@ impl DOMJavaScriptBindings {
             _ => {}
         }
         let write = member == "writeText";
+        let context = format!("Failed to execute '{member}' on 'Clipboard': ");
         let data = match arguments.first() {
             Some(HostValue::String(text)) => text.clone(),
             Some(HostValue::String16(units)) => String::from_utf16_lossy(units),
@@ -85,7 +86,10 @@ impl DOMJavaScriptBindings {
             };
             // ScriptPromiseResolver::RejectWithDOMException(kNotAllowedError).
             let reject = |runtime: &mut dyn JavaScriptHostRuntime, message: &str| {
-                let error = WindowFetchStore::Exception(&*store, "NotAllowedError", message);
+                // The resolver's exception context prefixes the message
+                // (ScriptPromiseResolverBase::RejectWithDOMException).
+                let message = format!("{context}{message}");
+                let error = WindowFetchStore::Exception(&*store, "NotAllowedError", &message);
                 runtime.CallValue(
                     &HostValue::JavaScriptFunction(capability.reject.clone()),
                     &HostValue::default(),
@@ -263,6 +267,7 @@ impl DOMJavaScriptBindings {
     /// supported available formats.
     fn PrepareClipboardRead(&self) -> HostContinuation {
         let (has_focus, has_transient_user_activation) = self.ClipboardPreconditionState();
+        let context = "Failed to execute 'read' on 'Clipboard': ";
         let clipboard = self.services.host.system_clipboard.clone();
         let store = self.window_store.clone();
         let native_store = self.native_store.clone();
@@ -277,7 +282,10 @@ impl DOMJavaScriptBindings {
                 }
             };
             let reject = |runtime: &mut dyn JavaScriptHostRuntime, message: &str| {
-                let error = WindowFetchStore::Exception(&*store, "NotAllowedError", message);
+                // The resolver's exception context prefixes the message
+                // (ScriptPromiseResolverBase::RejectWithDOMException).
+                let message = format!("{context}{message}");
+                let error = WindowFetchStore::Exception(&*store, "NotAllowedError", &message);
                 runtime.CallValue(
                     &HostValue::JavaScriptFunction(capability.reject.clone()),
                     &HostValue::default(),
@@ -384,7 +392,8 @@ impl ClipboardWrite {
 
     /// ScriptPromiseResolver::RejectWithDOMException.
     fn RejectWithDOMException(&self, runtime: &mut dyn JavaScriptHostRuntime, name: &str, message: &str) {
-        let error = WindowFetchStore::Exception(&*self.store, name, message);
+        let message = format!("Failed to execute 'write' on 'Clipboard': {message}");
+        let error = WindowFetchStore::Exception(&*self.store, name, &message);
         self.Reject(runtime, error);
     }
 
@@ -537,7 +546,8 @@ struct ClipboardWriteReaction {
 
 impl JavaScriptNativeFunction for ClipboardWriteReaction {
     fn Call(&self, runtime: &mut dyn JavaScriptHostRuntime, _receiver: &HostValue, arguments: &[HostValue]) -> HostResult {
-        let value = arguments.first().cloned().unwrap_or_default();
+        // The fulfilled (DOMString or Blob) value, a Blob as its wrapper.
+        let value = runtime.HostArgument(&arguments.first().cloned().unwrap_or_default());
         let write = &self.write;
         match self.index {
             None => write.Reject(runtime, value),
