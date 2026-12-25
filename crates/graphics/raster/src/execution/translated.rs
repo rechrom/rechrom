@@ -6592,14 +6592,11 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
                 if item.glyphs.is_empty() {
                     return Ok(());
                 }
-                if item.transform != command::TransformMatrix::default()
-                    || item.glyphs.iter().any(|glyph| glyph.canvas_rotation != 0)
-                {
-                    return Err(io::Error::new(
-                        io::ErrorKind::Unsupported,
-                        "translated transformed glyph run replay is not connected",
-                    ));
-                }
+                let run_transform = if item.transform != command::TransformMatrix::default() {
+                    Some(gradient_matrix(&item.transform)?)
+                } else {
+                    None
+                };
                 let typeface = raster_typeface(item, resources, self.typeface_cache)?;
                 let mut font = SkFont::with_size(Some(typeface), item.font_size as f32);
                 font.setEmbolden(item.synthetic_bold);
@@ -6631,47 +6628,102 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
                         fY: glyph.offset.y as f32,
                     })
                     .collect::<Vec<_>>();
-                let glyph_count = i32::try_from(glyphs.len())
-                    .map_err(|_| io::Error::other("translated glyph run exceeds i32"))?;
-                let horizontal_positions = positions.iter().all(|position| position.fY == 0.0);
-                let horizontal_offsets = horizontal_positions.then(|| {
-                    positions
-                        .iter()
-                        .map(|position| position.fX)
-                        .collect::<Vec<_>>()
-                });
-                let mut blob_builder = SkTextBlobBuilder::new();
-                unsafe {
-                    if let Some(offsets) = horizontal_offsets.as_ref() {
-                        let buffer = blob_builder.allocRunPosH(&font, glyph_count, 0.0, None);
-                        std::ptr::copy_nonoverlapping(glyphs.as_ptr(), buffer.glyphs, glyphs.len());
-                        std::ptr::copy_nonoverlapping(offsets.as_ptr(), buffer.pos, offsets.len());
-                    } else {
-                        let buffer = blob_builder.allocRunPos(&font, glyph_count, None);
-                        std::ptr::copy_nonoverlapping(glyphs.as_ptr(), buffer.glyphs, glyphs.len());
-                        std::ptr::copy_nonoverlapping(
-                            positions.as_ptr(),
-                            buffer.points(),
-                            positions.len(),
-                        );
-                    }
-                }
-                let blob = unsafe { blob_builder.make() };
                 let mut paint = command_paint(item, item.stroke_glyphs);
                 if item.stroke_glyphs {
                     paint.setStrokeWidth((item.font_size as f32 * 0.03).max(0.5));
                 }
-                unsafe {
-                    self.target.draw_text_blob(
-                        &blob,
-                        SkPoint {
-                            fX: item.text_blob_origin.x as f32,
-                            fY: item.text_blob_origin.y as f32,
-                        },
-                        &paint,
-                    )
+                let origin = SkPoint {
+                    fX: item.text_blob_origin.x as f32,
+                    fY: item.text_blob_origin.y as f32,
+                };
+                // ShapeResultBloberizer keeps one blob per canvas rotation and
+                // DrawTextBlobs (shape_result_bloberizer.cc:622-672) draws each
+                // under its rotation about the text origin: consecutive glyphs
+                // of one CanvasRotationInVertical form one blob here.
+                let mut start = 0;
+                while start < glyphs.len() {
+                    let rotation = item.glyphs[start].canvas_rotation;
+                    let mut end = start + 1;
+                    while end < glyphs.len() && item.glyphs[end].canvas_rotation == rotation {
+                        end += 1;
+                    }
+                    let run_glyphs = &glyphs[start..end];
+                    let run_positions = &positions[start..end];
+                    let glyph_count = i32::try_from(run_glyphs.len())
+                        .map_err(|_| io::Error::other("translated glyph run exceeds i32"))?;
+                    let horizontal = run_positions.iter().all(|position| position.fY == 0.0);
+                    let mut blob_builder = SkTextBlobBuilder::new();
+                    unsafe {
+                        if horizontal {
+                            let offsets =
+                                run_positions.iter().map(|position| position.fX).collect::<Vec<_>>();
+                            let buffer = blob_builder.allocRunPosH(&font, glyph_count, 0.0, None);
+                            std::ptr::copy_nonoverlapping(
+                                run_glyphs.as_ptr(),
+                                buffer.glyphs,
+                                run_glyphs.len(),
+                            );
+                            std::ptr::copy_nonoverlapping(offsets.as_ptr(), buffer.pos, offsets.len());
+                        } else {
+                            let buffer = blob_builder.allocRunPos(&font, glyph_count, None);
+                            std::ptr::copy_nonoverlapping(
+                                run_glyphs.as_ptr(),
+                                buffer.glyphs,
+                                run_glyphs.len(),
+                            );
+                            std::ptr::copy_nonoverlapping(
+                                run_positions.as_ptr(),
+                                buffer.points(),
+                                run_positions.len(),
+                            );
+                        }
+                    }
+                    let blob = unsafe { blob_builder.make() };
+                    // CanvasRotationInVertical: kRegular 0, kRotateCanvasUpright
+                    // 1, kOblique 2, kRotateCanvasUprightOblique 3.
+                    let rotation_matrix = match rotation {
+                        1 => {
+                            let mut m = SkMatrix::default();
+                            m.setSinCosPivot(-1.0, 0.0, origin.fX, origin.fY);
+                            Some(m)
+                        }
+                        3 => {
+                            let mut m = SkMatrix::default();
+                            m.setSinCosPivot(-1.0, 0.0, origin.fX, origin.fY);
+                            // tan(-15deg): the glyph leans like CSS skew(0, -15deg).
+                            let mut skew_y = SkMatrix::default();
+                            skew_y.setSkewPivot(0.0, -0.267_949_2, origin.fX, origin.fY);
+                            m.preConcat(&skew_y);
+                            Some(m)
+                        }
+                        2 => {
+                            let mut skew_x = SkMatrix::default();
+                            skew_x.setSkewPivot(0.267_949_2, 0.0, origin.fX, origin.fY);
+                            Some(skew_x)
+                        }
+                        _ => None,
+                    };
+                    let transformed = run_transform.is_some() || rotation_matrix.is_some();
+                    if transformed {
+                        self.target.save();
+                        if let Some(transform) = run_transform.as_ref() {
+                            self.target.concat(transform);
+                        }
+                        if let Some(rotation) = rotation_matrix.as_ref() {
+                            self.target.concat(rotation);
+                        }
+                    }
+                    let drawn = unsafe { self.target.draw_text_blob(&blob, origin, &paint) }
+                        .map_err(|error| raster_error("translated drawTextBlob failed", error));
+                    if transformed {
+                        self.target.restore().map_err(|error| {
+                            raster_error("translated drawTextBlob restore failed", error)
+                        })?;
+                    }
+                    drawn?;
+                    start = end;
                 }
-                .map_err(|error| raster_error("translated drawTextBlob failed", error))
+                Ok(())
             })(),
             CommandKind::kStrokeLine => unsafe {
                 self.target
