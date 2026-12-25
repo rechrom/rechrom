@@ -386,7 +386,7 @@ impl DocumentResourceFetcher {
         let base_url = document.borrow().GetDocument().BaseURL();
         let raw_fetch = raw_resource_fetcher::RawFetchContext::new(
             document.borrow().GetDocument(),
-            engine.FetchContextDetachedState(),
+            &engine,
         );
         let fetcher = Self {
             allow_stale_resources: std::cell::Cell::new(false),

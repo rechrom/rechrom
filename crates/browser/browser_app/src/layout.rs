@@ -35,14 +35,12 @@ pub struct NavigationLayout {
 }
 
 /// An expandable location bar has a read-only site label and a separate,
-/// persistent editor. Dimensions are independent of the button hit extent.
+/// persistent editor. Editing expands the field horizontally within a
+/// fixed-height navigation row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AddressLayout {
     Inline,
-    Expandable {
-        field_height: u16,
-        collapsed_height: u16,
-    },
+    Expandable { field_height: u16 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,10 +98,7 @@ impl BrowserLayout {
     pub const MOBILE: Self = Self {
         tab_strip: None,
         navigation: NavigationLayout {
-            address: AddressLayout::Expandable {
-                field_height: 38,
-                collapsed_height: 28,
-            },
+            address: AddressLayout::Expandable { field_height: 38 },
             before_address: &[Back],
             after_address: &[TabCount, Menu],
             site_info: true,
@@ -139,15 +134,9 @@ impl BrowserLayout {
         {
             return Err(invalid("browser controls must have positive dimensions"));
         }
-        if let AddressLayout::Expandable {
-            field_height,
-            collapsed_height,
-        } = self.navigation.address
-        {
+        if let AddressLayout::Expandable { field_height } = self.navigation.address {
             if field_height < 4
                 || field_height > self.navigation.button_size
-                || collapsed_height == 0
-                || collapsed_height > field_height
                 || self.tab_strip.is_some()
             {
                 return Err(invalid("invalid expandable location bar geometry"));

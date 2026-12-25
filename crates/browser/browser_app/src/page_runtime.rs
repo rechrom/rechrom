@@ -88,10 +88,6 @@ impl FrameRoute {
 }
 #[derive(Clone)]
 pub(crate) enum Event {
-    RootScroll {
-        delta_y: f32,
-        at_top: bool,
-    },
     Favicon(Option<image_resource::ImmutableImageBitmap>),
     Status {
         url: String,
@@ -703,7 +699,6 @@ impl Drop for Handle {
     }
 }
 pub(crate) struct Params {
-    pub observe_root_scroll: bool,
     pub document: Document,
     pub url: String,
     pub viewport: Viewport,
@@ -776,7 +771,6 @@ pub(crate) fn spawn(params: Params) -> io::Result<Handle> {
     let impl_events = params.events.clone();
     let impl_raster_executor = params.context.threads.raster_executor.clone();
     let impl_viewport = params.viewport;
-    let observe_root_scroll = params.observe_root_scroll;
     let initialize_impl = params.context.platform.presentation_thread.clone();
     let font_render = params.context.platform.fonts.render;
     let scroll = params.context.platform.input.scroll;
@@ -791,7 +785,6 @@ pub(crate) fn spawn(params: Params) -> io::Result<Handle> {
             });
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 run_impl(
-                    observe_root_scroll,
                     scroll,
                     font_render,
                     impl_receiver,
@@ -979,9 +972,8 @@ impl From<io::Error> for RuntimeFailure {
         }
     }
 }
+
 struct ImplPresentation {
-    // Previous root scroll position and page scale for subscribed surfaces.
-    root_scroll: Option<(f32, f32)>,
     scroll: platform::ScrollPreferences,
     input_document_generation: u64,
     cursor_control:
@@ -1053,7 +1045,6 @@ impl ImplPresentation {
         events: Arc<dyn Fn(Document, Event) + Send + Sync>,
     ) -> Self {
         Self {
-            root_scroll: None,
             cursor_control: Default::default(),
             input_document_generation: 1,
             gestures: GestureEventQueue::ForWidget(scroll),
@@ -1375,6 +1366,26 @@ impl ImplPresentation {
         output: FlingControllerOutput,
         main: &mpsc::Sender<Command>,
     ) -> Result<(), RuntimeFailure> {
+        if browser_tracing::enabled() {
+            use interaction::input_events::web::Type;
+            let id = output.sequence.unique_touch_event_id as f64;
+            if let Some(event) = &output.acknowledged {
+                if event.GetType() == Type::kGestureFlingStart {
+                    let velocity = self.gestures.CurrentFlingVelocity();
+                    browser_tracing::instant("input", "FlingStart", &[
+                        ("touch_id", id),
+                        ("release_y", event.data.fling_start.velocity_y as f64),
+                        ("velocity_y", velocity.y() as f64),
+                    ]);
+                }
+            }
+            if output.stopped_flinging {
+                browser_tracing::instant("input", "FlingEnd", &[
+                    ("touch_id", id),
+                    ("cancelled", output.acknowledged.is_some() as u8 as f64),
+                ]);
+            }
+        }
         for generated in output.generated {
             match generated {
                 GeneratedFlingEvent::Gesture(mut gesture) => {
@@ -1536,8 +1547,7 @@ impl ImplPresentation {
                 dispatch.dispatch_id,
             )?;
             let result = self.compositor_input(compositor::mutation::CompositorMutation::Input(input))?;
-            self.gesture_acks(&result.gesture_acks);
-            self.deliver_input_effects(result.effects, main);
+            self.finish_gesture_input(result, main)?;
         } else {
             let _ = main.send(Command::ExternalGesture {
                 document_generation: self.input_document_generation,
@@ -1547,6 +1557,22 @@ impl ImplPresentation {
         }
         Ok(())
     }
+    fn finish_gesture_input(
+        &mut self,
+        result: CompositorWheelResult,
+        main: &mpsc::Sender<Command>,
+    ) -> Result<(), RuntimeFailure> {
+        self.gesture_acks(&result.gesture_acks);
+        self.deliver_input_effects(result.effects, main);
+        if let Some(dispatch_id) = result.touch_fling_transfer {
+            let now = self.input_time(Instant::now());
+            if let Some(output) = self.gestures.OnTouchFlingTransferred(dispatch_id, now) {
+                self.deliver_fling_output(output, main)?;
+            }
+        }
+        Ok(())
+    }
+
     fn expire_gesture_debounce(
         &mut self,
         now: interaction::events::TimeTicks,
@@ -1653,22 +1679,7 @@ impl ImplPresentation {
                     },
                 })
                 .unwrap_or(self.viewport);
-            let metadata = &frame.frame.metadata;
-            let is_handling_interaction = metadata.is_handling_interaction;
-            // Observe the committed root offset (cc LayerTreeHostImpl::GenerateCompositorFrame),
-            // so nested scrolling and gestures consumed by the site do not move the controls.
-            if let Some(previous) = &mut self.root_scroll {
-                let y = metadata.root_scroll_offset.y();
-                let scale = metadata.page_scale_factor;
-                let (old_y, old_scale) = std::mem::replace(previous, (y, scale));
-                if old_y != y && (y <= 0.0 || (is_handling_interaction && scale == old_scale)) {
-                    let delta_y = (y - old_y) * scale / self.viewport.scale as f32;
-                    (self.events)(
-                        self.document,
-                        Event::RootScroll { delta_y, at_top: y <= 0.0 },
-                    );
-                }
-            }
+            let is_handling_interaction = frame.frame.metadata.is_handling_interaction;
             // ReportTimeSwapPromise::DidSwap runs on the compositor sequence
             // for this exact frame token. Post it before handing the frame to
             // Display: a native presenter may return feedback synchronously.
@@ -1757,7 +1768,6 @@ fn merge_resize(target: &mut Option<ResizeProvenance>, incoming: Option<ResizePr
 // move-only frame output crosses the Page FrameSink queue to the
 // window-owned Viz sequence.
 fn run_impl(
-    observe_root_scroll: bool,
     scroll: platform::ScrollPreferences,
     font_render: platform::font::FontRenderSettings,
     receiver: mpsc::Receiver<ImplCommand>,
@@ -1850,9 +1860,6 @@ fn run_impl(
         presentation_feedback,
         events.clone(),
     );
-    if observe_root_scroll {
-        presentation.root_scroll = Some((0.0, 1.0));
-    }
     let mut queued_commands = VecDeque::new();
     // The compositor thread's input-blocking task queue: a separate FIFO at
     // kHighestPriority that the sequence manager selects before the
@@ -2083,6 +2090,21 @@ fn run_impl(
                 let Some((packet, ack)) = router.Admit(
                     &mut touch, queued_at, scale, presentation.input_document_generation,
                 ) else { continue };
+                let contact = match touch.r#type {
+                    TouchEventType::kStart if touch.points.len() == 1 => Some(true),
+                    TouchEventType::kEnd if touch.points.len() == 1 => Some(false),
+                    TouchEventType::kCancel => Some(false),
+                    _ => None,
+                };
+                if let Some(down) = contact.filter(|_| presentation.compositor.is_some()) {
+                    let time = presentation.clock.TimeTicks(touch.timestamp.unwrap_or(queued_at));
+                    let result = presentation.compositor_input(
+                        compositor::mutation::CompositorMutation::Input(
+                            compositor::input::CompositorInput::TouchContact { down, time },
+                        ),
+                    )?;
+                    presentation.finish_gesture_input(result, &main)?;
+                }
                 let asynchronous = touch.compositor_nonblocking;
                 if browser_tracing::enabled() {
                     browser_tracing::interval("input", "TouchAdmission",
@@ -2270,12 +2292,7 @@ fn run_impl(
                     result.dom_ack.is_none(),
                     "source continuation cannot redispatch its DOM wheel"
                 );
-                presentation.gesture_acks(&result.gesture_acks);
-                if !result.effects.is_empty() {
-                    let _ = main.send(Command::CompositorEffects {
-                        effects: result.effects,
-                    });
-                }
+                presentation.finish_gesture_input(result, &main)?;
                 let _ = presentation.flush_frames()?;
             }
             ImplCommand::Wheel {

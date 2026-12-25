@@ -306,14 +306,14 @@ impl<S: WindowFetchStore> WorkerImpl for WorkerBinding<'_, S> {
             })?;
         // SecurityOrigin::CanReadContent: same origin (a blob: URL by its
         // inner origin), or a data: URL (an opaque-origin worker).
-        let origin = WindowOrigin(&self.store.DocumentURL(), &base_url);
-        if url.scheme() != "data" && !(origin.is_tuple() && url.origin() == origin) {
+        let mut settings = self.store.FetchSettings().ok_or_else(Illegal)?;
+        if url.scheme() != "data" && !settings.origin.IsSameOrigin(url.as_str()) {
             return Err(IDLException::DOM(
                 "SecurityError",
                 format!(
                     "Script at '{}' cannot be accessed from origin '{}'.",
                     url.as_str(),
-                    origin.ascii_serialization()
+                    settings.origin.Serialize()
                 ),
             ));
         }
@@ -393,9 +393,22 @@ impl<S: WindowFetchStore> WorkerImpl for WorkerBinding<'_, S> {
             matches!(document.scheme(), "https" | "wss" | "file")
                 || matches!(document.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
         });
+        // Freeze the outside settings before the worker crosses threads.
+        {
+            let document = self.store.Document().ok_or_else(Illegal)?;
+            let document = document.borrow();
+            let document = document.GetDocument();
+            settings.policy = document.ContentSecurityPolicy().WorkerSnapshot();
+            if url.scheme() == "data" {
+                let opaque = document.SecurityContext().Origin().DeriveNewOpaqueOrigin();
+                settings.origin = loader::network::FetchOrigin::Opaque(opaque.OpaqueNonce().unwrap());
+                settings.storage_key = Arc::new(weborigin::security::StorageKey::CreateFirstParty(opaque.Key()));
+            }
+        }
         let started = main_script.ok_or(()).and_then(|main_script| {
             let startup = WorkerStartup {
                 params: WorkerGlobalScopeParams {
+                    settings,
                     url,
                     name: options.name.ToText(),
                     user_agent: environment.user_agent.clone(),

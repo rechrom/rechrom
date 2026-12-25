@@ -81,6 +81,27 @@ The frame routes document resource effects to its resource clients
 (`page/local_frame_window.rs`). They use the document's own request context.
 The DocumentEngine never calls the Loader directly (AGENTS.md §1.6).
 
+### Script requests
+
+`webapi_fetch` owns the JavaScript objects, promises and XHR events.
+At send time `loader::fetch::FetchClientSettings` captures the initiator
+and its policy independently of the referrer. The script transport in
+`loader_fetch::xhr_transport` passes that request through and filters the
+response visible to script. `loader_network` assigns Origin, applies
+credentials, runs CORS preflight and checks access at each HTTP hop.
+
+A network context shares preflight permissions across its transports.
+Entries are partitioned by the committed storage key and target URL.
+A hit only skips OPTIONS. The actual response still has to pass CORS.
+
+The creator's CSP governs the initial worker script and its static module
+graph. The worker's own fetches, importScripts and dynamic imports use the
+main script's response policy. Local workers inherit the creator's snapshot.
+
+Run `node tools/fetch_regression.mjs target/iteration/rechrom` to check both
+the wire requests and their JavaScript results against three local origins.
+Pass a Chromium executable followed by `--chromium` for a reference run.
+
 ### Image downloads requested by the browser
 
 For a tab icon, `DocumentResourceFetcher` prepares the request with the

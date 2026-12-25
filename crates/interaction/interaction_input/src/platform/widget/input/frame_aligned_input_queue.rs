@@ -275,6 +275,9 @@ impl FrameAlignedInputQueue {
         assert!(self.IsEmpty(), "bind the input clock before admission");
         *self.ports.clock.lock().unwrap() = clock;
     }
+    pub fn SetGestureDisplaySize(&self, width: i32, height: i32) {
+        self.ports.recognizer.lock().unwrap().SetDisplaySize(width, height);
+    }
     pub fn SetWidgetScale(&self, scale: f32) {
         assert!(scale.is_finite() && scale > 0.0);
         self.ports

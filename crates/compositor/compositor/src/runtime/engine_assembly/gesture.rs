@@ -35,8 +35,9 @@ impl EngineAssembly {
             });
         }
         let dispatch_id = match event {
-            CompositorInput::ScrollGesture(gesture) => gesture.dispatch_id,
-            CompositorInput::PinchGesture { dispatch_id, .. } => dispatch_id,
+            CompositorInput::ScrollGesture(gesture) => Some(gesture.dispatch_id),
+            CompositorInput::PinchGesture { dispatch_id, .. } => Some(dispatch_id),
+            CompositorInput::TouchContact { .. } => None,
             _ => unreachable!(),
         };
         let query = self
@@ -57,9 +58,12 @@ impl EngineAssembly {
             handler.expect("source bound InputHandler").NotifyInputEvent(runtime, is_fling);
         });
         let mut hit_reasons = None;
+        let mut transferred = false;
         let mut active = self.active_scroll_gesture;
         let mut pinch = self.gesture_pinch_in_progress;
-        let boundary = matches!(event, CompositorInput::ScrollGesture(gesture) if gesture.phase != ScrollPhase::Update)
+        let boundary = matches!(event, CompositorInput::ScrollGesture(gesture) if
+            gesture.phase != ScrollPhase::Update
+                || (gesture.fling_step.is_some() && self.input_client.HasQueuedInput()))
             || matches!(event, CompositorInput::PinchGesture { .. });
         // A phase boundary cannot overtake BeginImplFrame-aligned updates.
         if boundary {
@@ -77,6 +81,14 @@ impl EngineAssembly {
             });
         }
         let handled = match event {
+            CompositorInput::TouchContact { down, time } => {
+                // Raw touch ACKs stay with the touch router. An edge contact
+                // must follow any earlier gesture awaiting a main hit test.
+                host.WithInputHandler(&mut context, |handler, runtime| {
+                    handler.expect("source bound InputHandler").TouchContact(runtime, down, time);
+                });
+                true
+            }
             CompositorInput::ScrollGesture(mut gesture) => {
                 if !gesture.position.x().is_finite()
                     || !gesture.position.y().is_finite()
@@ -173,7 +185,18 @@ impl EngineAssembly {
                     data.delta_y = -f64::from(gesture.delta.y());
                     data.delta_x_unconstrained = -f64::from(gesture.unconstrained_delta.x());
                     data.delta_y_unconstrained = -f64::from(gesture.unconstrained_delta.y());
-                    match self.input_client.RouteUpdate(data, gesture.event_timestamp) {
+                    // The fling controller has already integrated this frame.
+                    // Never coalesce its interval with a pending finger sample
+                    // or run it through the drag predictor a second time.
+                    let route = if gesture.fling_step.is_some() {
+                        ScrollUpdateRoute::Dispatch(compositor_input::input_handler::QueuedScrollUpdate {
+                            data,
+                            event_timestamp: gesture.event_timestamp,
+                        })
+                    } else {
+                        self.input_client.RouteUpdate(data, gesture.event_timestamp)
+                    };
+                    match route {
                         ScrollUpdateRoute::Enqueue => true,
                         ScrollUpdateRoute::EnqueueAndRequestAnimation => {
                             host.WithInputHandler(&mut context, |handler, runtime| {
@@ -183,12 +206,14 @@ impl EngineAssembly {
                         }
                         ScrollUpdateRoute::Dispatch(update) => host.WithInputHandler(&mut context, |handler, runtime| {
                             let handler = handler.expect("source bound InputHandler");
-                            let result = handler.ScrollUpdateWithElasticOverscroll(
+                            let (result, transfer) = handler.ScrollUpdateWithFlingStep(
                                 runtime,
                                 ScrollState::new(update.data),
                                 TimeDelta::default(),
                                 update.event_timestamp,
+                                gesture.fling_step,
                             );
+                            transferred = transfer;
                             if result.hit_snap_constraint {
                                 handler.ScrollEnd(runtime, true, None);
                                 active = None;
@@ -279,13 +304,18 @@ impl EngineAssembly {
                     request,
                     position: gesture.position,
                 });
-        } else {
+        } else if let Some(dispatch_id) = dispatch_id {
             self.core
                 .input_effects
                 .push(CompositorInputEffect::GestureDisposition {
                     dispatch_id,
                     handled,
                 });
+            if transferred {
+                self.core.input_effects.push(
+                    CompositorInputEffect::TouchFlingTransferred { dispatch_id },
+                );
+            }
         }
         while let Some(effect) = self.lifecycle.Pop() {
             self.Lifecycle(effect)?;
@@ -293,7 +323,7 @@ impl EngineAssembly {
         if let Some(error) = self.core.failure.take() {
             return Err(error);
         }
-        let mut effects = std::mem::take(&mut self.core.input_effects);
+        let effects = std::mem::take(&mut self.core.input_effects);
         Ok(CompositorOutput {
             frame: None,
             did_not_produce_frame: None,

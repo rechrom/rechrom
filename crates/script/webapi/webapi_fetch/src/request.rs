@@ -6,8 +6,7 @@
 //! referrer, body buffer) behind the Request, a Headers object over its
 //! header list and a dependent AbortSignal. Here the Request owns those
 //! values directly and its Headers object owns the header list
-//! (`headers::Headers`, guard "none": the request / request-no-cors guards
-//! are not translated). The dependent signal is interaction's AbortSignal
+//! under the request or request-no-cors guard. The dependent signal is interaction's AbortSignal
 //! (AbortSignal::Composite, the AbortSignal(script_state, signals)
 //! constructor).
 //!
@@ -26,6 +25,7 @@ use crate::wrapper_store::{FetchBindingsHost, NativeFromValue};
 use interaction::abort::AbortSignal;
 use interaction::script::ScriptNativeObject;
 use javascript::javascript_runtime::{HostObjectRef, HostValue, JavaScriptHostRuntime};
+use loader::network::cors::{IsCorsSafelistedMethod, IsForbiddenMethod, NormalizeMethod};
 use std::{any::Any, cell::RefCell, rc::Rc};
 use url::Url;
 use webapi_bindings::idl::{DOMString, IDLException, IDLResult};
@@ -68,34 +68,6 @@ impl ScriptNativeObject for Request {
             visit(stream);
         }
     }
-}
-
-/// FetchUtils::IsForbiddenMethod: CONNECT, TRACE and TRACK.
-fn IsForbiddenMethod(method: &str) -> bool {
-    ["CONNECT", "TRACE", "TRACK"]
-        .iter()
-        .any(|forbidden| method.eq_ignore_ascii_case(forbidden))
-}
-
-/// FetchUtils::NormalizeMethod: DELETE, GET, HEAD, OPTIONS, POST and PUT
-/// are uppercased; any other method is kept.
-fn NormalizeMethod(method: &str) -> String {
-    for known in ["DELETE", "GET", "HEAD", "OPTIONS", "POST", "PUT"] {
-        if method.eq_ignore_ascii_case(known) {
-            return known.into();
-        }
-    }
-    method.into()
-}
-
-/// IsValidHTTPToken (platform/network/http_parsers.cc): an RFC 7230 token.
-fn IsValidHTTPToken(method: &str) -> bool {
-    crate::headers::FetchHeaderList::IsValidHeaderName(method)
-}
-
-/// cors::IsCorsSafelistedMethod: GET, HEAD and POST.
-fn IsCorsSafelistedMethod(method: &str) -> bool {
-    matches!(method, "GET" | "HEAD" | "POST")
 }
 
 /// AreAnyMembersPresent (request.cc:203-214).
@@ -194,10 +166,6 @@ impl RequestBinding<'_> {
                     ReferrerPolicy::Empty,
                 ),
             };
-        let headers = match header_list {
-            Some(list) => Headers::CreateWithList(&list),
-            None => Headers::Create(),
-        };
         let (mut mode, mut credentials, mut cache, mut redirect, mut integrity, mut keepalive) =
             match &input_request {
                 Some(input) => (
@@ -260,9 +228,10 @@ impl RequestBinding<'_> {
                 let client = parsed.scheme() == "about"
                     && parsed.host_str().unwrap_or("").is_empty()
                     && parsed.path() == "client";
-                let same_origin = base_url
-                    .as_ref()
-                    .is_some_and(|base| base.origin() == parsed.origin());
+                let same_origin = self.store.Document().is_some_and(|dom| {
+                    loader::fetch::DocumentRequestOrigin(dom.borrow().GetDocument())
+                        .IsSameOrigin(parsed.as_str())
+                });
                 referrer = if client || !same_origin {
                     "about:client".into()
                 } else {
@@ -308,7 +277,7 @@ impl RequestBinding<'_> {
         // init["method"] (request.cc:703-724).
         if let Some(value) = &init.method {
             let value = value.ToText();
-            if !IsValidHTTPToken(&value) {
+            if !crate::headers::FetchHeaderList::IsValidHeaderName(&value) {
                 return type_error(format!("'{value}' is not a valid HTTP method."));
             }
             if IsForbiddenMethod(&value) {
@@ -336,10 +305,12 @@ impl RequestBinding<'_> {
             return type_error(format!("'{method}' is unsupported in no-cors mode."));
         }
         // Fill the headers (request.cc:790-814).
-        if any_members {
-            if init.headers.is_some() {
-                headers.header_list.borrow_mut().ClearList();
-                headers.FillWith(init.headers.clone())?;
+        let headers = Headers::ForRequest(mode == RequestMode::NoCors);
+        if init.headers.is_some() {
+            headers.FillWith(init.headers.clone())?;
+        } else if let Some(input) = header_list {
+            for (name, value) in input.List() {
+                headers.Append(name, value)?;
             }
         }
 
@@ -481,7 +452,7 @@ impl RequestImpl for RequestBinding<'_> {
         let clone = Rc::new(Request {
             method: request.method.clone(),
             url: request.url.clone(),
-            headers: Headers::CreateWithList(&request.headers.header_list.borrow()),
+            headers: request.headers.CloneHeaders(),
             destination: request.destination,
             referrer: request.referrer.clone(),
             referrer_policy: request.referrer_policy,

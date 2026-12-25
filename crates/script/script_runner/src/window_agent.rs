@@ -522,6 +522,15 @@ impl WindowAgent {
                 _executor: executor.clone(),
             }));
         if let Some(resources) = resources {
+            web_api
+                .WindowBindings()
+                .borrow()
+                .XMLHttpRequestLoader()
+                .borrow_mut()
+                .BindFetchContext(
+                    resources.ScriptFetchContext(),
+                    resources.ReferrerPolicyReadHandle(),
+                );
             connected.SetResources(resources);
         }
         let window = Rc::new_cyclic(|self_| LocalDOMWindow {

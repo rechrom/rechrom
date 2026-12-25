@@ -11,11 +11,8 @@
 //! listeners synchronously while no state is borrowed.
 //!
 //! Not translated (no Rechrom owner yet): the response document
-//! (responseXML, responseType "document" answers null), Blob / FormData /
-//! URLSearchParams / BufferSource / Document request bodies (the generated
-//! wrapper converts every body by its USVString branch), CORS response
-//! filtering (the transport carries no response type), the status text
-//! (the transport carries none), upload progress (DidSendData), the
+//! (responseXML, responseType "document" answers null), status text (the
+//! transport carries none), upload progress (DidSendData), the
 //! response charset (the text is decoded as UTF-8) and the
 //! XMLHttpRequestProgressEventThrottle (events are not throttled).
 
@@ -161,66 +158,10 @@ pub enum XMLHttpResponseValue {
     Blob { bytes: Vec<u8>, mime_type: String },
 }
 
-/// FetchUtils::IsForbiddenMethod (CONNECT, TRACE, TRACK).
-fn IsForbiddenMethod(method: &str) -> bool {
-    ["CONNECT", "TRACE", "TRACK"]
-        .iter()
-        .any(|forbidden| method.eq_ignore_ascii_case(forbidden))
-}
-
-/// IsValidHTTPToken (RFC 7230 token).
-fn IsValidHTTPToken(value: &str) -> bool {
-    !value.is_empty()
-        && value.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte)
-        })
-}
-
-/// FetchUtils::NormalizeMethod: the six methods are upper-cased.
-fn NormalizeMethod(method: &str) -> String {
-    for known in ["DELETE", "GET", "HEAD", "OPTIONS", "POST", "PUT"] {
-        if method.eq_ignore_ascii_case(known) {
-            return known.into();
-        }
-    }
-    method.into()
-}
-
-/// FetchUtils::NormalizeHeaderValue: strip leading and trailing HTTP
-/// whitespace.
-fn NormalizeHeaderValue(value: &str) -> &str {
-    value.trim_matches(|c| matches!(c, ' ' | '\t' | '\n' | '\r'))
-}
-
-/// IsValidHTTPHeaderValue: no NUL, CR or LF.
-fn IsValidHTTPHeaderValue(value: &str) -> bool {
-    !value.contains(['\0', '\r', '\n'])
-}
-
-/// cors::IsForbiddenRequestHeader (fetch spec "forbidden request-header").
-fn IsForbiddenRequestHeader(name: &str, value: &str) -> bool {
-    const FORBIDDEN: &[&str] = &[
-        "accept-charset", "accept-encoding", "access-control-request-headers",
-        "access-control-request-method", "connection", "content-length", "cookie",
-        "cookie2", "date", "dnt", "expect", "host", "keep-alive", "origin", "referer",
-        "set-cookie", "te", "trailer", "transfer-encoding", "upgrade", "via",
-    ];
-    let lower = name.to_ascii_lowercase();
-    if FORBIDDEN.contains(&lower.as_str()) || lower.starts_with("proxy-") || lower.starts_with("sec-") {
-        return true;
-    }
-    matches!(
-        lower.as_str(),
-        "x-http-method" | "x-http-method-override" | "x-method-override"
-    ) && value
-        .split(',')
-        .any(|method| IsForbiddenMethod(method.trim()))
-}
-
-/// FetchUtils::IsForbiddenResponseHeaderName.
-fn IsForbiddenResponseHeaderName(name: &str) -> bool {
-    name.eq_ignore_ascii_case("set-cookie") || name.eq_ignore_ascii_case("set-cookie2")
-}
+use crate::headers::FetchHeaderList;
+use loader::network::cors::{
+    IsForbiddenMethod, IsForbiddenRequestHeader, IsForbiddenResponseHeaderName, NormalizeMethod,
+};
 
 /// The response header map (HTTPHeaderMap combines repeated fields with
 /// ", ").
@@ -638,6 +579,7 @@ impl XMLHttpRequest {
         loader: &dyn XMLHttpRequestLoaderHost,
         events: &dyn XMLHttpRequestEventDispatcher,
         referrer: &str,
+        store: &dyn FetchBindingsHost,
         body: Option<Vec<u8>>,
     ) -> IDLResult<()> {
         let (scheme, method, async_) = {
@@ -691,6 +633,16 @@ impl XMLHttpRequest {
                 }
             }
         }
+        // xml_http_request.cc:1048-1061. Both send paths use the same
+        // settings, captured after reentrant loadstart listeners.
+        let Some(settings) = store.FetchSettings() else {
+            self.HandleNetworkError(events, loader);
+            return if async_ {
+                Ok(())
+            } else {
+                self.ThrowForLoadFailureIfNeeded(None)
+            };
+        };
         let (request, timeout_ms) = {
             let mut state = self.state.borrow_mut();
             state.exception = None;
@@ -700,8 +652,14 @@ impl XMLHttpRequest {
                     method: state.method.clone(),
                     url: state.url.as_ref().map_or_else(String::new, |url| url.as_str().into()),
                     referrer: referrer.into(),
+                    referrer_policy: Some(settings.referrer_policy),
+                    fetch: Some(settings.CorsRequest(
+                        weborigin::content_security_policy::CSPRequestContext::XMLHttpRequest,
+                        state.with_credentials,
+                    )),
                     body: body.unwrap_or_default(),
                     headers: state.request_headers.clone(),
+                    ..Default::default()
                 },
                 state.timeout_ms,
             )
@@ -756,7 +714,7 @@ impl XMLHttpRequestBinding<'_> {
             return Ok(());
         }
         let method = method.ToText();
-        if !IsValidHTTPToken(&method) {
+        if !FetchHeaderList::IsValidHeaderName(&method) {
             return Err(IDLException::DOM(
                 "SyntaxError",
                 format!("'{method}' is not a valid HTTP method."),
@@ -823,14 +781,14 @@ impl XMLHttpRequestImpl for XMLHttpRequestBinding<'_> {
         }
         let name = name.ToText();
         let value = value.ToText();
-        let normalized = NormalizeHeaderValue(&value);
-        if !IsValidHTTPToken(&name) {
+        let normalized = FetchHeaderList::NormalizeHeaderValue(&value);
+        if !FetchHeaderList::IsValidHeaderName(&name) {
             return Err(IDLException::DOM(
                 "SyntaxError",
                 format!("'{name}' is not a valid HTTP header field name."),
             ));
         }
-        if !IsValidHTTPHeaderValue(normalized) {
+        if !FetchHeaderList::IsValidHeaderValue(normalized) {
             return Err(IDLException::DOM(
                 "SyntaxError",
                 format!("'{normalized}' is not a valid HTTP header field value."),
@@ -962,7 +920,13 @@ impl XMLHttpRequestImpl for XMLHttpRequestBinding<'_> {
                 _ => None,
             }
         };
-        request.CreateRequest(self.loader, self.events, self.document_url, http_body)
+        request.CreateRequest(
+            self.loader,
+            self.events,
+            self.document_url,
+            self.store,
+            http_body,
+        )
     }
     /// abort (xml_http_request.cc:1162-1185).
     fn abort(&mut self) -> IDLResult<()> {
@@ -1091,9 +1055,9 @@ impl XMLHttpRequestImpl for XMLHttpRequestBinding<'_> {
         }
         let mime = mime.ToText();
         let essence = mime.split(';').next().unwrap_or_default().trim();
-        let valid = essence
-            .split_once('/')
-            .is_some_and(|(kind, subtype)| IsValidHTTPToken(kind) && IsValidHTTPToken(subtype));
+        let valid = essence.split_once('/').is_some_and(|(kind, subtype)| {
+            FetchHeaderList::IsValidHeaderName(kind) && FetchHeaderList::IsValidHeaderName(subtype)
+        });
         state.mime_type_override = Some(if valid {
             mime
         } else {

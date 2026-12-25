@@ -451,6 +451,9 @@ impl webapi_fetch::wrapper_store::NativeEventWrappers for WindowWrapperStore {
     fn CreateEventTarget(&self, id: u64) -> Option<Rc<EventTarget>> { (!self.wrappers.IsContextDestroyed()).then(|| self.events.CreateEventTarget(id)) }
 }
 impl webapi_fetch::wrapper_store::FetchExecutionContext for WindowWrapperStore {
+    fn FetchSettings(&self) -> Option<loader::fetch::FetchClientSettings> {
+        self.fetch.Settings(self.Document()?.borrow().GetDocument())
+    }
     fn Preferences(&self) -> crate::ExecutionContextPreferences { self.preferences.get() }
     fn IsContextDestroyed(&self) -> bool { self.wrappers.IsContextDestroyed() }
     fn Document(&self) -> Option<Rc<RefCell<DOM>>> { self.events.Document().borrow().upgrade() }

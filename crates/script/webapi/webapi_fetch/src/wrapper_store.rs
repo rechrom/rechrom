@@ -88,6 +88,7 @@ pub trait FetchExecutionContext {
     fn IsContextDestroyed(&self) -> bool;
     /// The Window's current Document.
     fn Document(&self) -> Option<Rc<RefCell<DOM>>>;
+    fn FetchSettings(&self) -> Option<loader::fetch::FetchClientSettings>;
     /// The embedding's event clock, once bound.
     fn Clock(&self) -> Option<Rc<dyn EventClock>>;
     /// The AbortSignal context of a signal bound to the wrapper `id`.

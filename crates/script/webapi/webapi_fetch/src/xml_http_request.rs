@@ -148,7 +148,7 @@ struct NativeJob {
     timeout: Option<Duration>,
     response: Option<XMLHttpResponseData>,
     error: String,
-    /// The body size of a keepalive request (a beacon), counted against
+    /// The body size of a keepalive request, counted against
     /// ResourceFetcher's keepalive inflight quota while it is in flight.
     keepalive_bytes: usize,
 }
@@ -178,6 +178,8 @@ pub enum NativeResult {
 /// The Window's request loader over the embedding's transport door.
 pub struct XMLHttpRequestLoader {
     transport: Box<dyn XMLHttpRequestTransport>,
+    context: loader::fetch::FetchContext,
+    policy: Option<weborigin::referrer_policy::ReferrerPolicyReadHandle>,
     next_request: u64,
     native_jobs: Vec<NativeJob>,
     /// The Window's network channels (WebSocket, EventSource).
@@ -193,6 +195,8 @@ impl XMLHttpRequestLoader {
     pub fn new(transport: Box<dyn XMLHttpRequestTransport>) -> Self {
         Self {
             transport,
+            context: Default::default(),
+            policy: None,
             next_request: 1,
             native_jobs: Vec::new(),
             channels: Vec::new(),
@@ -201,6 +205,23 @@ impl XMLHttpRequestLoader {
             trace_id: NEXT_LOADER_TRACE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         }
     }
+    pub fn BindFetchContext(
+        &mut self,
+        context: loader::fetch::FetchContext,
+        policy: weborigin::referrer_policy::ReferrerPolicyReadHandle,
+    ) {
+        self.context = context;
+        self.policy = Some(policy);
+    }
+
+    pub(crate) fn Settings(&self, document: &dom::Document) -> loader::fetch::FetchClientSettings {
+        loader::fetch::FetchClientSettings::FromDocument(
+            document,
+            self.context.clone(),
+            self.policy.as_ref().map(|p| p.Get()).unwrap_or_default(),
+        )
+    }
+
     /// This Window loader's identity in the "fetch" trace instants (the
     /// `window` field; one loader per Window).
     pub fn TraceId(&self) -> u64 {
@@ -343,7 +364,11 @@ impl XMLHttpRequestLoader {
             timeout: (timeout_ms != 0).then(|| Duration::from_millis(timeout_ms.into())),
             response: None,
             error: String::new(),
-            keepalive_bytes: 0,
+            keepalive_bytes: if request.fetch.as_ref().is_some_and(|fetch| fetch.keepalive) {
+                request.body.len()
+            } else {
+                0
+            },
         };
         match self.StartTransport(request) {
             Ok(mut operation) => {
@@ -395,28 +420,25 @@ impl XMLHttpRequestLoader {
     ) -> u64 {
         self.Start(LoaderClient::XMLHttpRequest(client), request, timeout_ms)
     }
-    /// FetchManager::Loader::Start for fetch(): the request id its
-    /// completion carries.
-    pub fn StartFetch(&mut self, request: &XMLHttpRequestData) -> u64 {
-        self.Start(LoaderClient::Fetch, request, 0)
-    }
-    /// PingLoader::SendBeacon's keepalive load (`beacon`): the request id
-    /// its completion carries.
-    pub fn StartBeacon(&mut self, request: &XMLHttpRequestData) -> u64 {
-        let id = self.Start(LoaderClient::Beacon, request, 0);
-        if let Some(job) = self.native_jobs.iter_mut().find(|job| job.id == id) {
-            job.keepalive_bytes = request.body.len();
+    /// ResourceFetcher::kKeepaliveInflightBytesQuota. Window fetch() and
+    /// sendBeacon share one budget, released when a job finishes or aborts.
+    fn StartScriptLoad(&mut self, client: LoaderClient, request: &XMLHttpRequestData) -> Option<u64> {
+        if request.fetch.as_ref().is_some_and(|fetch| fetch.keepalive) {
+            let inflight: usize = self.native_jobs.iter()
+                .filter(|job| job.response.is_none() && job.error.is_empty())
+                .map(|job| job.keepalive_bytes)
+                .sum();
+            if inflight + request.body.len() > 64 * 1024 {
+                return None;
+            }
         }
-        id
+        Some(self.Start(client, request, 0))
     }
-    /// The body bytes of the keepalive requests still in flight
-    /// (ResourceFetcher's inflight keepalive bytes).
-    pub fn KeepaliveInflightBytes(&self) -> usize {
-        self.native_jobs
-            .iter()
-            .filter(|job| job.response.is_none() && job.error.is_empty())
-            .map(|job| job.keepalive_bytes)
-            .sum()
+    pub fn StartFetch(&mut self, request: &XMLHttpRequestData) -> Option<u64> {
+        self.StartScriptLoad(LoaderClient::Fetch, request)
+    }
+    pub fn StartBeacon(&mut self, request: &XMLHttpRequestData) -> bool {
+        self.StartScriptLoad(LoaderClient::Beacon, request).is_some()
     }
     /// ThreadableLoader::SetTimeout of native loader `id`.
     pub fn SetNativeTimeout(&mut self, id: u64, timeout_ms: u32) {
@@ -424,11 +446,22 @@ impl XMLHttpRequestLoader {
             job.timeout = (timeout_ms != 0).then(|| Duration::from_millis(timeout_ms.into()));
         }
     }
+    /// Disconnect the receiver at teardown. The HTTP job owns the lifetime
+    /// of a keepalive transfer, including after the Window goes away.
+    pub(crate) fn DetachNative(&mut self, id: u64) {
+        self.native_jobs.retain(|job| job.id != id);
+    }
+
     /// ThreadableLoader::Cancel / FetchManager::Loader::Abort of native
     /// loader `id`.
     pub fn CancelNative(&mut self, id: u64) {
         let before = self.native_jobs.len();
-        self.native_jobs.retain(|job| job.id != id);
+        if let Some(index) = self.native_jobs.iter().position(|job| job.id == id) {
+            let mut job = self.native_jobs.remove(index);
+            if let Some(operation) = &mut job.operation {
+                operation.Cancel();
+            }
+        }
         browser_tracing::instant(
             "fetch",
             "NativeRequestCancelled",

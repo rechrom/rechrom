@@ -5,6 +5,7 @@
 // The existing recognizer state and event order are retained. Source-named
 // detector impls borrow this same identity; no detector state is copied.
 pub use super::gesture_configuration::GestureProviderConfig;
+use super::snap_scroll_controller::SnapScrollController;
 use super::velocity_tracker::VelocityTracker;
 use crate::base::time::time::TimeTicks;
 use crate::public::common::input::web_gesture_event::GestureDevice;
@@ -31,12 +32,15 @@ pub(super) struct GestureProvider {
     pub(super) tap_count: i32,
     pub(super) deadlines: [Option<i64>; 4],
     pub(super) velocity: VelocityTracker,
+    pub(super) snap_scroll: SnapScrollController,
     pub(super) initial_span: f32,
     pub(super) previous_span: f32,
     pub(super) pinching: bool,
 }
 impl GestureProvider {
     pub fn new(config: GestureProviderConfig) -> Self {
+        let mut snap_scroll = SnapScrollController::default();
+        snap_scroll.SetDisplaySize(config.display_size.0, config.display_size.1);
         Self {
             config,
             down: None,
@@ -52,6 +56,7 @@ impl GestureProvider {
             tap_count: 0,
             deadlines: [None; 4],
             velocity: VelocityTracker::default(),
+            snap_scroll,
             initial_span: 0.,
             previous_span: 0.,
             pinching: false,

@@ -158,6 +158,10 @@ impl PageState {
         // at its Document's install (InteractionEngine::Attach).
         let interaction_engine =
             interaction::InteractionEngine::ForWidget(compositor_executor.clone(), input);
+        if let Some(screen) = frame_environment.screen_info {
+            interaction_engine.EventHandling().MainThreadEventQueue()
+                .SetGestureDisplaySize(screen.rect.width, screen.rect.height);
+        }
         // The Page's CodeCacheHost (CodeCacheHostImpl, bound for the
         // Page's frames): its scripts consume and produce through it.
         let code_cache_host = scripting

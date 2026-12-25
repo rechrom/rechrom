@@ -17,6 +17,8 @@ pub struct HTTPTransportOptions {
     /// `None` sends none (client_hints.cc:683-709 `disable_due_to_custom_ua`:
     /// no metadata for the request's user agent).
     pub user_agent_metadata: Option<weborigin::user_agent_metadata::UserAgentMetadata>,
+    /// Shared by the network context's Window and worker transports.
+    pub preflight_cache: std::sync::Arc<crate::cors::PreflightCache>,
     /// The network context's cookie store (URLRequestContext::cookie_store,
     /// one per profile's NetworkContext). Every transport and XHR transport
     /// built from clones of these options shares it; `None` is a context
@@ -53,6 +55,7 @@ impl Default for HTTPTransportOptions {
             user_agent_metadata: None,
             // A fresh in-memory store per set of options: the Page that
             // builds its loader and XHR transport from them owns it.
+            preflight_cache: Default::default(),
             cookie_store: Some(std::sync::Arc::new(crate::cookies::CookieMonster::new())),
         }
     }

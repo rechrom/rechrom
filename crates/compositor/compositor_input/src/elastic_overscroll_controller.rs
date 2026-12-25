@@ -5,6 +5,7 @@
 //! third_party/blink/renderer/platform/widget/input/elastic_overscroll_controller_exponential.cc
 
 use crate::{
+    touch_overscroll::{TouchFlingStep, TouchOverscroll},
     compositor_input_interfaces::CompositorDelegateForInput,
     input_handler_types::InputHandlerScrollResult, overscroll_behavior::OverscrollBehavior,
     scroll_elasticity_helper::ScrollElasticityHelperImpl,
@@ -50,6 +51,14 @@ impl<D: CompositorDelegateForInput> ElasticContext<'_, D> {
     fn scroll_by(&mut self, id: ElementId, delta: Vector2dF) {
         self.host.ElasticScrollBy(self.helper, id, &delta)
     }
+    fn touch_extent(&mut self, id: ElementId) -> Vector2dF {
+        let max = self.max_scroll_offset(id);
+        let size = self.host.VisualDeviceViewportSize();
+        Vector2dF::new(
+            if max.x() > 0. { size.width() as f32 } else { 0. },
+            if max.y() > 0. { size.height() as f32 } else { 0. },
+        )
+    }
     fn request_one_begin_frame(&mut self) {
         self.host.ElasticRequestOneBeginFrame(self.helper)
     }
@@ -66,6 +75,7 @@ enum State {
 
 #[derive(Clone, Debug)]
 struct OverscrollEntry {
+    touch: Option<TouchOverscroll>,
     target_scroller_id: ElementId,
     momentum_animation_start_time: TimeTicks,
     state: State,
@@ -83,6 +93,7 @@ struct OverscrollEntry {
 impl OverscrollEntry {
     fn new(target_scroller_id: ElementId) -> Self {
         Self {
+            touch: None,
             target_scroller_id,
             momentum_animation_start_time: TimeTicks::default(),
             state: State::Inactive,
@@ -119,6 +130,7 @@ impl ElasticOverscrollController {
         id: ElementId,
         enter_momentum: bool,
         leave_momentum: bool,
+        direct: bool,
     ) {
         if !self.can_overscroll(context, id) {
             return;
@@ -134,6 +146,7 @@ impl ElasticOverscrollController {
                 entry.state = State::MomentumScroll;
             }
         } else if leave_momentum {
+            entry.touch = direct.then(TouchOverscroll::default);
             entry.scroll_velocity = Vector2dF::default();
             entry.last_scroll_event_timestamp = TimeTicks::default();
             entry.state = State::ActiveScroll;
@@ -141,28 +154,108 @@ impl ElasticOverscrollController {
         }
     }
 
+    // A touch can arrest a return before GestureScrollBegin, including a
+    // tap which never turns into a drag. A new pan adopts the held position.
+    pub fn touch_contact<D: CompositorDelegateForInput>(
+        &mut self,
+        context: &mut ElasticContext<'_, D>,
+        down: bool,
+        time: TimeTicks,
+    ) {
+        for (&id, entry) in &mut self.entries {
+            let Some(touch) = &mut entry.touch else { continue };
+            if down && touch.moving() {
+                *touch = TouchOverscroll::default();
+                touch.held = true;
+                entry.state = State::ActiveScroll;
+            } else if !down && touch.held {
+                touch.release(context.stretch_amount(id), time);
+                entry.state = State::MomentumAnimated;
+                context.request_one_begin_frame();
+            }
+        }
+    }
+
+    pub fn unwind_touch<D: CompositorDelegateForInput>(
+        &mut self,
+        context: &mut ElasticContext<'_, D>,
+        id: ElementId,
+        delta: Vector2dF,
+        step: Option<TouchFlingStep>,
+    ) -> Vector2dF {
+        let Some(touch) = self.entries.get_mut(&id).and_then(|entry| entry.touch.as_mut()) else {
+            return delta;
+        };
+        if touch.held {
+            return Vector2dF::default();
+        }
+        let old = context.stretch_amount(id);
+        if old.IsZero() && step.is_none() {
+            return delta;
+        }
+        let mut stretch = old;
+        let remaining = touch.unwind(&mut stretch, delta, context.touch_extent(id), step);
+        if stretch != old {
+            context.set_stretch_amount(id, stretch);
+        }
+        remaining
+    }
+
     pub fn observe_scroll_update<D: CompositorDelegateForInput>(
         &mut self,
         context: &mut ElasticContext<'_, D>,
         id: ElementId,
         event_delta: Vector2dF,
-        result: &InputHandlerScrollResult,
+        result: &mut InputHandlerScrollResult,
         event_timestamp: TimeTicks,
         has_momentum: bool,
-    ) {
+        step: Option<TouchFlingStep>,
+    ) -> bool {
         if !self.can_overscroll(context, id) {
-            return;
+            return false;
         }
         let entry = self
             .entries
             .entry(id)
             .or_insert_with(|| OverscrollEntry::new(id));
-        if entry.state == State::MomentumAnimated || entry.state == State::Inactive {
-            return;
+        if entry.state == State::Inactive
+            || (entry.state == State::MomentumAnimated && entry.touch.is_none())
+        {
+            return false;
         }
         if !entry.received_overscroll_update && !result.unused_scroll_delta.IsZero() {
             entry.overscroll_behavior = result.overscroll_behavior;
             entry.received_overscroll_update = true;
+        }
+        if let Some(touch) = &mut entry.touch {
+            if touch.held || (result.unused_scroll_delta.IsZero() && step.is_none()) {
+                return false;
+            }
+            let mut excess = context.constrain_overscroll_delta(id, result.unused_scroll_delta);
+            let old = context.stretch_amount(id);
+            if excess.IsZero() && old.IsZero() {
+                return false;
+            }
+            Self::filter_edges(context, id, entry.overscroll_behavior, &mut excess);
+            let (stretch, transferred) = touch.update(
+                old, event_delta, excess, context.touch_extent(id), event_timestamp, step,
+            );
+            if browser_tracing::enabled() {
+                browser_tracing::instant("input", "TouchOverscroll", &[
+                    ("unused_y", excess.y() as f64),
+                    ("stretch_y", stretch.y() as f64),
+                    ("transferred", transferred as u8 as f64),
+                ]);
+            }
+            if stretch != old {
+                context.set_stretch_amount(id, stretch);
+                result.did_scroll = true;
+            }
+            if touch.moving() {
+                entry.state = State::MomentumAnimated;
+                context.request_one_begin_frame();
+            }
+            return transferred;
         }
         // Source: ElasticOverscrollController::ObserveScrollUpdate. macOS can
         // deliver the first momentum sample only a few milliseconds after the
@@ -177,6 +270,7 @@ impl ElasticOverscrollController {
         if has_momentum && !context.stretch_amount(id).IsZero() {
             Self::enter_momentum_animated(context, entry, event_timestamp);
         }
+        false
     }
 
     pub fn observe_scroll_end<D: CompositorDelegateForInput>(
@@ -191,6 +285,18 @@ impl ElasticOverscrollController {
         let Some(entry) = self.entries.get_mut(&id) else {
             return;
         };
+        if let Some(touch) = &mut entry.touch {
+            if !touch.held {
+                touch.release(context.stretch_amount(id), event_timestamp);
+                if touch.moving() {
+                    entry.state = State::MomentumAnimated;
+                    context.request_one_begin_frame();
+                } else {
+                    Self::enter_inactive(entry);
+                }
+            }
+            return;
+        }
         if entry.state == State::MomentumAnimated || entry.state == State::Inactive {
             return;
         }
@@ -210,6 +316,23 @@ impl ElasticOverscrollController {
         let mut finished = Vec::new();
         for (&id, entry) in &mut self.entries {
             if entry.state != State::MomentumAnimated {
+                continue;
+            }
+            if let Some(touch) = &mut entry.touch {
+                let old = context.stretch_amount(id);
+                let stretch = touch.sample(time, old);
+                if stretch != old {
+                    context.set_stretch_amount(id, stretch);
+                }
+                if touch.moving() {
+                    is_animating = true;
+                } else if touch.ended {
+                    finished.push(id);
+                    Self::enter_inactive(entry);
+                } else {
+                    // A diagonal fling can still be scrolling its other axis.
+                    entry.state = State::MomentumScroll;
+                }
                 continue;
             }
             let elapsed = time - entry.momentum_animation_start_time;
@@ -267,7 +390,11 @@ impl ElasticOverscrollController {
             let new_stretch = stretch + adjustment;
             context.scroll_by(id, Self::scale(adjustment, -1.0));
             context.set_stretch_amount(id, new_stretch);
-            if entry.state == State::ActiveScroll {
+            if let Some(touch) = &mut entry.touch {
+                // The scrollable range changed during a return. Don't restore
+                // displacement that was just absorbed by ordinary scrolling.
+                touch.reconcile(adjustment);
+            } else if entry.state == State::ActiveScroll {
                 entry.stretch_scroll_force = Self::accumulated_overscroll(new_stretch);
             }
         }
@@ -288,6 +415,28 @@ impl ElasticOverscrollController {
                 Vector2dF::default()
             };
         entry.last_scroll_event_timestamp = timestamp;
+    }
+
+    fn filter_edges<D: CompositorDelegateForInput>(
+        context: &mut ElasticContext<'_, D>,
+        id: ElementId,
+        behavior: OverscrollBehavior,
+        adjusted: &mut Vector2dF,
+    ) {
+        let offset = context.scroll_offset(id);
+        let max = context.max_scroll_offset(id);
+        if !Self::pinned(offset.x(), max.x(), adjusted.x()) {
+            adjusted.set_x(0.0);
+        }
+        if !Self::pinned(offset.y(), max.y(), adjusted.y()) {
+            adjusted.set_y(0.0);
+        }
+        if !behavior.HasXLocalBorderEffects() {
+            adjusted.set_x(0.0);
+        }
+        if !behavior.HasYLocalBorderEffects() {
+            adjusted.set_y(0.0);
+        }
     }
 
     fn overscroll<D: CompositorDelegateForInput>(
@@ -311,20 +460,7 @@ impl ElasticOverscrollController {
         } else {
             adjusted.set_y(0.0);
         }
-        let offset = context.scroll_offset(id);
-        let max = context.max_scroll_offset(id);
-        if !Self::pinned(offset.x(), max.x(), adjusted.x()) {
-            adjusted.set_x(0.0);
-        }
-        if !Self::pinned(offset.y(), max.y(), adjusted.y()) {
-            adjusted.set_y(0.0);
-        }
-        if !entry.overscroll_behavior.HasXLocalBorderEffects() {
-            adjusted.set_x(0.0);
-        }
-        if !entry.overscroll_behavior.HasYLocalBorderEffects() {
-            adjusted.set_y(0.0);
-        }
+        Self::filter_edges(context, id, entry.overscroll_behavior, &mut adjusted);
         let old_stretch = context.stretch_amount(id);
         let mut force_delta = Vector2dF::default();
         if old_stretch.x() != 0.0 || adjusted.x().abs() >= MINIMUM_DELTA_BEFORE_STRETCH {

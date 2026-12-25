@@ -285,7 +285,7 @@ impl EngineAssembly {
         };
         if matches!(
             input,
-            CompositorInput::ScrollGesture(_) | CompositorInput::PinchGesture { .. }
+            CompositorInput::TouchContact { .. } | CompositorInput::ScrollGesture(_) | CompositorInput::PinchGesture { .. }
         ) {
             return self.GestureInput(input, main_thread_hit_test);
         }
@@ -293,7 +293,7 @@ impl EngineAssembly {
         input_trace.set(
             "kind",
             match &input {
-                CompositorInput::ScrollGesture(_) | CompositorInput::PinchGesture { .. } => {
+                CompositorInput::TouchContact { .. } | CompositorInput::ScrollGesture(_) | CompositorInput::PinchGesture { .. } => {
                     unreachable!()
                 }
                 CompositorInput::Wheel { .. } => 0.0,
@@ -511,7 +511,7 @@ impl EngineAssembly {
             }
         }
         let compositor_owned = match input {
-            CompositorInput::ScrollGesture(_) | CompositorInput::PinchGesture { .. } => {
+            CompositorInput::TouchContact { .. } | CompositorInput::ScrollGesture(_) | CompositorInput::PinchGesture { .. } => {
                 unreachable!()
             }
             CompositorInput::Wheel {

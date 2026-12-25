@@ -2,45 +2,33 @@
 //! fetch owner. Source ping_loader.cc:132-169; raw_resource.cc:65-72;
 //! resource_fetcher.cc:2755-2828. No image admission or image completion path.
 use super::DocumentResourceFetcher;
+pub use loader::fetch::RawResourceFetchOptions;
+use loader::network::{
+    FetchCredentialsMode, FetchMode, FetchOrigin, FetchRedirectMode, URLRequest,
+};
+use std::sync::Arc;
 use weborigin::content_security_policy::{
     CSPRequestContext, CSPRequestPolicy, CSPViolation, CSPWorld,
 };
-use std::sync::{atomic::AtomicBool, Arc, Mutex};
-use loader::network::{
-    FetchCredentialsMode, FetchMode, FetchOrigin, FetchRedirectMode, NetworkFetchOptions,
-    URLRequest,
-};
-#[derive(Clone, Debug)]
-pub struct RawResourceFetchOptions {
-    pub security: Arc<loader::network::fetch_policy::RawFetchSecurityContext>,
-    pub context: CSPRequestContext,
-    pub world: CSPWorld,
-    pub requestor_origin: FetchOrigin,
-    pub mode: FetchMode,
-    pub credentials: FetchCredentialsMode,
-    pub redirect: FetchRedirectMode,
-}
 pub(super) struct RawFetchContext {
     arena: dom::Node,
     policy: Arc<dyn CSPRequestPolicy>,
-    violations: Arc<Mutex<Vec<CSPViolation>>>,
-    mixed_content_effects: Arc<Mutex<Vec<loader::network::fetch_policy::RawMixedContentEffect>>>,
-    local_network_access_effects: Arc<Mutex<Vec<loader::network::fetch_policy::RawLocalNetworkAccessEffect>>>,
+    state: loader::fetch::FetchContext,
     effect_notifier: std::cell::RefCell<Option<std::rc::Rc<dyn Fn()>>>,
     notifying: std::cell::Cell<bool>,
-    context_detached: Arc<AtomicBool>,
 }
 impl RawFetchContext {
-    pub(super) fn new(document: &dom::Document, context_detached: Arc<AtomicBool>) -> Self {
+    pub(super) fn new(document: &dom::Document, engine: &loader::fetch::ResourceFetcher) -> Self {
         Self {
             arena: document.RootHandle(),
             policy: document.ContentSecurityPolicy(),
-            violations: Arc::new(Mutex::new(vec![])),
-            mixed_content_effects: Arc::new(Mutex::new(vec![])),
-            local_network_access_effects: Arc::new(Mutex::new(vec![])),
+            state: loader::fetch::FetchContext {
+                context_detached: engine.FetchContextDetachedState(),
+                metrics: engine.RawResourceMetricsOwner(),
+                ..Default::default()
+            },
             effect_notifier: std::cell::RefCell::new(None),
             notifying: std::cell::Cell::new(false),
-            context_detached,
         }
     }
 }
@@ -58,7 +46,12 @@ impl DocumentResourceFetcher {
         // Binding is required: this context always holds the Document's real
         // CSP owner. Snapshot shares compiled policy AST identities and remains
         // valid for network redirects after Document/renderer disconnection.
-        request.fetch = Some(self.BuildRawNetworkOptions(&request, options.clone(), true));
+        request.fetch = Some(self.raw_fetch.state.NetworkOptions(
+            self.raw_fetch.policy.Snapshot(),
+            request.upgrade_if_insecure,
+            options.clone(),
+            true,
+        ));
         request.destination = if options.context == CSPRequestContext::CSPReport {
             loader::network::RequestDestination::kReport
         } else {
@@ -68,33 +61,8 @@ impl DocumentResourceFetcher {
         self.NotifyRawPolicyEffects();
         resource
     }
-    fn BuildRawNetworkOptions(
-        &self,
-        request: &URLRequest,
-        options: RawResourceFetchOptions,
-        keepalive: bool,
-    ) -> NetworkFetchOptions {
-        NetworkFetchOptions {
-            mode: options.mode,
-            credentials: options.credentials,
-            redirect: options.redirect,
-            keepalive,
-            upgrade_if_insecure: request.upgrade_if_insecure,
-            requestor_origin: options.requestor_origin,
-            world: options.world,
-            context: options.context,
-            policy: self.raw_fetch.policy.Snapshot(),
-            policy_violations: self.raw_fetch.violations.clone(),
-            metrics: self.engine.RawResourceMetricsOwner(),
-            context_detached: self.raw_fetch.context_detached.clone(),
-            succeeded: Arc::new(AtomicBool::new(false)),
-            failed: Arc::new(AtomicBool::new(false)),
-            access_check_failed: Arc::new(AtomicBool::new(false)),
-            security: options.security,
-            mixed_content_effects: self.raw_fetch.mixed_content_effects.clone(),
-            policy_effect_wake: None,
-            local_network_access_effects: self.raw_fetch.local_network_access_effects.clone(),
-        }
+    pub fn ScriptFetchContext(&self) -> loader::fetch::FetchContext {
+        self.raw_fetch.state.clone()
     }
     /// RawResource::FetchTextTrack. CORS and same-origin semantics remain in
     /// the existing Fetch/CORS transport; this is never a keepalive request.
@@ -115,7 +83,12 @@ impl DocumentResourceFetcher {
             "original TextTrack FetchContext"
         );
         request.destination = loader::network::RequestDestination::kTrack;
-        request.fetch = Some(self.BuildRawNetworkOptions(&request, options, false));
+        request.fetch = Some(self.raw_fetch.state.NetworkOptions(
+            self.raw_fetch.policy.Snapshot(),
+            request.upgrade_if_insecure,
+            options,
+            false,
+        ));
         let resource = self.engine.FetchTextTrack(request, client);
         self.NotifyRawPolicyEffects();
         resource
@@ -143,6 +116,7 @@ impl DocumentResourceFetcher {
         std::mem::take(
             &mut *self
                 .raw_fetch
+                .state
                 .mixed_content_effects
                 .lock()
                 .expect("mixed content effect queue poisoned"),
@@ -154,6 +128,7 @@ impl DocumentResourceFetcher {
         std::mem::take(
             &mut *self
                 .raw_fetch
+                .state
                 .local_network_access_effects
                 .lock()
                 .expect("LNA effects poisoned"),
@@ -190,6 +165,7 @@ impl DocumentResourceFetcher {
     /// this Document's original CSP delivery queue and task consumer too.
     pub fn QueueContentSecurityPolicyViolations(&self, violations: Vec<CSPViolation>) {
         self.raw_fetch
+            .state
             .violations
             .lock()
             .expect("CSP effect queue poisoned")
@@ -200,6 +176,7 @@ impl DocumentResourceFetcher {
         std::mem::take(
             &mut *self
                 .raw_fetch
+                .state
                 .violations
                 .lock()
                 .expect("CSP effect queue poisoned"),
@@ -266,6 +243,7 @@ impl DocumentResourceFetcher {
         );
         if let Some(effect) = mixed.effect {
             self.raw_fetch
+                .state
                 .mixed_content_effects
                 .lock()
                 .expect("mixed effects")
@@ -287,27 +265,20 @@ impl DocumentResourceFetcher {
         if !verdict.allowed {
             return Err("subresource blocked by Content Security Policy");
         }
-        request.fetch = Some(NetworkFetchOptions {
-            mode,
-            credentials,
-            redirect: FetchRedirectMode::Follow,
-            keepalive: false,
-            upgrade_if_insecure: request.upgrade_if_insecure,
-            requestor_origin,
-            world,
-            context,
+        request.fetch = Some(self.raw_fetch.state.NetworkOptions(
             policy,
-            policy_violations: self.raw_fetch.violations.clone(),
-            metrics: self.engine.RawResourceMetricsOwner(),
-            context_detached: self.raw_fetch.context_detached.clone(),
-            succeeded: Arc::new(AtomicBool::new(false)),
-            failed: Arc::new(AtomicBool::new(false)),
-            access_check_failed: Arc::new(AtomicBool::new(false)),
-            security,
-            mixed_content_effects: self.raw_fetch.mixed_content_effects.clone(),
-            local_network_access_effects: self.raw_fetch.local_network_access_effects.clone(),
-            policy_effect_wake: None,
-        });
+            request.upgrade_if_insecure,
+            RawResourceFetchOptions {
+                security,
+                context,
+                world,
+                requestor_origin,
+                mode,
+                credentials,
+                redirect: FetchRedirectMode::Follow,
+            },
+            false,
+        ));
         Ok(())
     }
 }
@@ -317,9 +288,6 @@ impl DocumentResourceFetcher {
     /// synchronously by the same request's cancellation before this returns.
     pub fn BindFetcherTaskRunner(&self, runner: std::rc::Rc<dyn loader::fetch::FetcherTaskRunner>) {
         self.engine.BindFetcherTaskRunner(runner);
-    }
-    pub fn XMLHttpRequestRegistry(&self) -> std::rc::Rc<loader::fetch::XMLHttpRequestRegistry> {
-        self.engine.XMLHttpRequestRegistry()
     }
     pub fn BlockingRequestCount(&self) -> usize {
         self.engine.BlockingRequestCount()

@@ -619,6 +619,7 @@ impl InputHandler {
                 id,
                 enter_momentum,
                 leave_momentum,
+                input == ScrollInputType::kTouchscreen,
             );
         }
         status
@@ -840,22 +841,68 @@ impl InputHandler {
         delayed_by: TimeDelta,
         event_timestamp: TimeTicks,
     ) -> InputHandlerScrollResult {
+        self.ScrollUpdateWithFlingStep(host, state, delayed_by, event_timestamp, None).0
+    }
+
+    pub fn TouchContact<D: CompositorDelegateForInput>(
+        &mut self,
+        host: &mut D,
+        down: bool,
+        time: TimeTicks,
+    ) {
+        if let Some(helper) = self.scroll_elasticity_helper_.as_mut() {
+            self.elastic_overscroll_controller_.touch_contact(
+                &mut ElasticContext { host, helper }, down, time,
+            );
+        }
+    }
+
+    pub fn ScrollUpdateWithFlingStep<D: CompositorDelegateForInput>(
+        &mut self,
+        host: &mut D,
+        mut state: ScrollState,
+        delayed_by: TimeDelta,
+        event_timestamp: TimeTicks,
+        step: Option<crate::TouchFlingStep>,
+    ) -> (InputHandlerScrollResult, bool) {
         let event_delta = Vector2dF::new(state.delta_x() as f32, state.delta_y() as f32);
         let has_momentum = state.is_in_inertial_phase();
-        let result = self.ScrollUpdate(host, state, delayed_by);
+        let mut unwound = false;
+        if state.is_direct_manipulation() {
+            let id = self.LatchedScrollerElementId(host);
+            if let Some(helper) = self.scroll_elasticity_helper_.as_mut() {
+                let remaining = self.elastic_overscroll_controller_.unwind_touch(
+                    &mut ElasticContext { host, helper }, id, event_delta, step,
+                );
+                unwound = remaining != event_delta;
+                let data = state.data();
+                if remaining.x() != event_delta.x() {
+                    data.delta_x = remaining.x().into();
+                    data.delta_x_unconstrained = data.delta_x;
+                }
+                if remaining.y() != event_delta.y() {
+                    data.delta_y = remaining.y().into();
+                    data.delta_y_unconstrained = data.delta_y;
+                }
+            }
+        }
+        let mut result = self.ScrollUpdate(host, state, delayed_by);
+        let mut transferred = false;
         let id = self.LatchedScrollerElementId(host);
         if let Some(helper) = self.scroll_elasticity_helper_.as_mut() {
             let mut context = ElasticContext { host, helper };
-            self.elastic_overscroll_controller_.observe_scroll_update(
+            transferred = self.elastic_overscroll_controller_.observe_scroll_update(
                 &mut context,
                 id,
                 event_delta,
-                &result,
+                &mut result,
                 event_timestamp,
                 has_momentum,
+                step,
             );
+            result.did_scroll |= unwound;
         }
-        result
+        (result, transferred)
     }
     // Source: cc/input/input_handler.cc:518-556
     fn AdjustScrollDeltaForScrollbarSnap<D: CompositorDelegateForInput>(

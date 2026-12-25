@@ -148,6 +148,10 @@ pub struct WindowFetchState {
 }
 
 impl WindowFetchState {
+    pub fn Settings(&self, document: &dom::Document) -> Option<loader::fetch::FetchClientSettings> {
+        Some(self.xhr_loader.get()?.borrow().Settings(document))
+    }
+
     /// Whether a fetch() abort (or another abort algorithm's settlement)
     /// waits for the end of the invocation.
     pub fn HasFetchAborts(&self) -> bool {
@@ -847,6 +851,11 @@ pub trait WindowFetch: WindowFetchStore + Sized {
                     return promise;
                 };
                 let id = loader.borrow_mut().StartFetch(&data);
+                let Some(id) = id else {
+                    rejected_at_start(6.0);
+                    type_error(runtime, "Failed to fetch");
+                    return promise;
+                };
                 let abort = request.signal.AddScopedAlgorithm(Rc::new(FetchAbortAlgorithm {
                     aborts: Rc::downgrade(&state.fetch_aborts),
                     id,
@@ -1029,7 +1038,7 @@ pub trait WindowFetch: WindowFetchStore + Sized {
         );
         if let Some(loader) = state.xhr_loader.get() {
             for id in ids {
-                loader.borrow_mut().CancelNative(id);
+                loader.borrow_mut().DetachNative(id);
             }
         }
         state.fetch_aborts.borrow_mut().clear();
@@ -1533,8 +1542,11 @@ pub trait WindowFetch: WindowFetchStore + Sized {
                 "the execution context is destroyed",
             ));
         }
-        let context = self.NetworkChannelContext();
+        let mut context = self.NetworkChannelContext();
         let result = if interface == "EventSource" {
+            if receiver == 0 {
+                context.settings = self.FetchSettings();
+            }
             let mut binding = crate::event_source::EventSourceBinding {
                 store: self,
                 host: &*loader,

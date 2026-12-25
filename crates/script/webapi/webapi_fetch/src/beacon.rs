@@ -10,12 +10,6 @@
 //! loader sends as a native job whose completion nobody waits for
 //! (`LoaderClient::Beacon`).
 //!
-//! Gaps: the loader's jobs are dropped with the Window on navigation
-//! (`XMLHttpRequestLoader::Clear`), so a beacon sent from unload handlers
-//! does not outlive its document as Blink's keepalive loads do; the
-//! Content Security Policy connect-src check (ping_loader.cc:70-75) is not
-//! run.
-
 use std::cell::RefCell;
 
 use javascript::javascript_runtime::HostValue;
@@ -25,12 +19,6 @@ use webapi_bindings::idl::{IDLException, IDLResult};
 use crate::body::{ExtractBody, ExtractedBody};
 use crate::wrapper_store::FetchBindingsHost;
 use crate::xml_http_request::XMLHttpRequestLoader;
-
-/// ResourceFetcher's keepalive inflight quota (resource_fetcher.cc
-/// kKeepaliveInflightBytesQuota): 64 KiB of keepalive request bodies in
-/// flight per frame; a beacon over it fails to load, so sendBeacon answers
-/// false.
-pub const KEEPALIVE_INFLIGHT_BYTES_QUOTA: usize = 64 * 1024;
 
 /// NavigatorBeacon::SendBeaconImpl: `url` is the converted USVString,
 /// `data` the converted `(ReadableStream or XMLHttpRequestBodyInit)?`
@@ -76,20 +64,35 @@ pub fn SendBeacon(
     };
     // SendBeaconCommon (67-102): a keepalive POST; over the keepalive
     // quota the load fails and the beacon is not allowed.
-    let mut loader = loader.borrow_mut();
-    if loader.KeepaliveInflightBytes() + body.len() > KEEPALIVE_INFLIGHT_BYTES_QUOTA {
+    let Some(settings) = store.FetchSettings() else {
         return Ok(false);
-    }
+    };
+    let mut loader = loader.borrow_mut();
     let mut headers = Vec::new();
     if let Some(content_type) = content_type {
         headers.push(("Content-Type".to_owned(), content_type));
     }
-    loader.StartBeacon(&XMLHttpRequestData {
+    // PingLoader::SendBeaconCommon (ping_loader.cc:67-102).
+    use loader::network::{cors, FetchCredentialsMode, FetchMode, FetchRedirectMode};
+    let mode = if headers.iter().all(|(k, v)| cors::IsSafelistedHeader(k, v)) {
+        FetchMode::NoCors
+    } else {
+        FetchMode::Cors
+    };
+    Ok(loader.StartBeacon(&XMLHttpRequestData {
+        fetch: Some(settings.Request(
+            weborigin::content_security_policy::CSPRequestContext::Beacon,
+            mode,
+            FetchCredentialsMode::Include,
+            FetchRedirectMode::Follow,
+            true,
+        )),
+        referrer_policy: Some(settings.referrer_policy),
         method: "POST".into(),
         url: completed.as_str().to_owned(),
         referrer: referrer.to_owned(),
         body,
         headers,
-    });
-    Ok(true)
+        ..Default::default()
+    }))
 }

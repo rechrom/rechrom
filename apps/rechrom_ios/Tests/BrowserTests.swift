@@ -208,9 +208,7 @@ final class BrowserTests: XCTestCase {
                                           withVelocity: .fast, thenHoldForDuration: 0)
         try waitFor("Scrolled document") { self.matches(sample, [23, 74, 219]) }
         let insetSample = CGPoint(x: frame.minX + 5, y: frame.minY + 40)
-        try waitFor("Collapsed toolbar") { self.matches(insetSample, [23, 74, 219]) }
-        at(frame.midX - frame.minX, 14).tap()
-        try waitFor("Expanded toolbar") { self.matches(insetSample, [241, 243, 244]) }
+        XCTAssertTrue(matches(insetSample, [241, 243, 244]), "Toolbar stays visible after a fling")
         func openPicker() throws {
             at(frame.width - 70, 26).tap()
             // Sample the one-point grey border so the white home page

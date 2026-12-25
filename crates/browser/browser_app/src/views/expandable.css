@@ -22,7 +22,3 @@
 #navigation.editing #clear,#navigation.editing #cancel{display:flex}
 #navigation #cancel{width:60px;color:#405d84;font:500 15px system-ui,sans-serif}
 #navigation #clear{color:#6b7a8e}
-#navigation.collapsed{height:100%;padding:0}
-#navigation.collapsed button,#navigation.collapsed #field{display:none}
-#navigation.collapsed #omnibox{height:100%}
-#navigation.collapsed #location{font-size:13px;padding:0 12px}

@@ -414,7 +414,6 @@ pub(crate) fn spawn(
             // same browser-owned pixels through the Page lifecycle.
             transparent: true,
             controls: true,
-            observe_root_scroll: false,
             source: source.clone(),
             routes: routes.clone(),
             frames: frames.clone(),
@@ -585,8 +584,6 @@ impl Host {
         let page = page::spawn(page::Params {
             session_storage: tab.map(|tab| tab.contents.session_storage().clone()),
             load_favicon: tab.is_some(),
-            observe_root_scroll: tab.is_some()
-                && self.toolbar.as_ref().is_some_and(|bar| bar.view.expandable()),
             document,
             url,
             viewport: self.content_viewport(),
@@ -856,9 +853,6 @@ impl Host {
         let location = crate::options::normalize_address(&request.url)?;
         // Selection can change while the outgoing document saves its state.
         let active = self.tabs.active.id == tab_id;
-        if active {
-            self.expand_toolbar();
-        }
         let Some(tab) = self.tabs.get_mut(tab_id) else { return Ok(()) };
         tab.contents.controller.prepare_navigation(
             &mut request,
@@ -915,7 +909,6 @@ impl Host {
         Ok(())
     }
     fn show(&mut self) {
-        self.expand_toolbar();
         self.dismiss_popup();
         // BrowserView::OnActiveTabChanged (browser_view.cc:1975-2097)
         // restores focus together with the tab's saved edit state.
@@ -1170,7 +1163,6 @@ impl Host {
         true
     }
     fn focus_address(&mut self) {
-        self.expand_toolbar();
         if self.toolbar.is_none() {
             return;
         }
@@ -1479,19 +1471,6 @@ impl Host {
         self.scene();
     }
 
-    fn resize_toolbar(&mut self, toolbar_height: u32) {
-        let viewport = Viewport { toolbar_height, ..self.viewport };
-        self.update_address_focus();
-        self.resize_surfaces(crate::engine::ResizeRequest::new(viewport, Instant::now()));
-        self.publish_widget_screen_geometry();
-    }
-
-    fn expand_toolbar(&mut self) {
-        if let Some(height) = self.toolbar.as_mut().and_then(|bar| bar.view.expand()) {
-            self.resize_toolbar(height);
-        }
-    }
-
     fn command(&mut self, command: Command) -> io::Result<()> {
         match command {
             Command::Navigate(url) => self.navigate(
@@ -1614,9 +1593,6 @@ impl Host {
                 trace.set("height", viewport.height as f64);
                 trace.set("device_scale", viewport.scale);
                 if root_resize_changes_visual_properties(self.viewport, viewport) {
-                    if self.toolbar.as_mut().and_then(|bar| bar.view.expand()).is_some() {
-                        self.update_address_focus();
-                    }
                     self.resize_surfaces(resize);
                     trace.set("accepted", 1.0);
                 } else {
@@ -2189,17 +2165,6 @@ impl Host {
         });
         if cancel_select_popup {
             self.close_select_popup(Some(interaction::embedder::popup::PopupMenuClose::Cancel));
-        }
-        if pressed || wheel {
-            if let Some(toolbar) = &mut self.toolbar {
-                // FullscreenModel::IgnoreRemainderOfCurrentScroll
-                // (fullscreen_model.mm:137-142,382-416). A popup has its own
-                // input surface. Picking a tab does not begin a content drag
-                // or re-enable toolbar collapse for the previous fling.
-                let in_content = self.tabs.active.contents.primary_page()
-                    .is_some_and(|page| page.document == route.document);
-                toolbar.view.begin_interaction(in_content);
-            }
         }
         if pressed {
             let popup = self.popup.as_ref().map(|popup| popup.page.document);
@@ -2786,15 +2751,6 @@ impl Host {
             return Ok(());
         }
         match event {
-            Event::RootScroll { delta_y, at_top }
-                if active && self.popup.is_none() && !self.tabs.active.omnibox.focused =>
-            {
-                if let Some(height) = self.toolbar.as_mut()
-                    .and_then(|bar| bar.view.scroll(delta_y, at_top))
-                {
-                    self.resize_toolbar(height);
-                }
-            }
             Event::HistoryNavigation(delta) if !toolbar && !popup => {
                 self.history_for(document.0, delta as isize)?;
             }
@@ -2976,9 +2932,7 @@ impl Host {
                 }
             }
             Event::ControlActivated { target } if toolbar || popup => {
-                if toolbar && self.toolbar.as_ref().is_some_and(|bar| bar.view.collapsed()) {
-                    self.expand_toolbar();
-                } else if toolbar && target.as_deref() == Some("address") {
+                if toolbar && target.as_deref() == Some("address") {
                     // A recognized tap has no preceding native mouse-down.
                     // Select on first activation only, preserving later caret taps.
                     if !self.tabs.active.omnibox.focused {

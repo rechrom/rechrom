@@ -65,7 +65,6 @@ pub struct ResourceFetcher {
     pub(crate) fetcher_loaders: Rc<crate::fetcher_lifecycle::FetcherLoaderSets>,
     pub(crate) fetcher_task_runner: RefCell<Option<Rc<dyn crate::FetcherTaskRunner>>>,
     pub(crate) is_in_request_resource: Rc<Cell<bool>>,
-    pub(crate) xmlhttp_requests: Rc<crate::XMLHttpRequestRegistry>,
     pub(crate) wake_callback: RefCell<Option<URLWakeCallback>>,
     /// This fetcher's decode completion wake. The decode service is shared
     /// with every Document of the Page, but each Blink ResourceFetcher posts
@@ -141,8 +140,7 @@ impl ResourceFetcher {
             context_detached: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             fetcher_loaders: Rc::new(Default::default()),
             fetcher_task_runner: RefCell::new(None),
-            is_in_request_resource: in_request_resource.clone(),
-            xmlhttp_requests: Rc::new(crate::XMLHttpRequestRegistry::new(in_request_resource)),
+            is_in_request_resource: in_request_resource,
             wake_callback: RefCell::new(None),
             decode_wake: Default::default(),
             next_image_id: Rc::new(Cell::new(1)),
@@ -173,8 +171,7 @@ impl ResourceFetcher {
             context_detached: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             fetcher_loaders: Rc::new(Default::default()),
             fetcher_task_runner: RefCell::new(None),
-            is_in_request_resource: in_request_resource.clone(),
-            xmlhttp_requests: Rc::new(crate::XMLHttpRequestRegistry::new(in_request_resource)),
+            is_in_request_resource: in_request_resource,
             wake_callback: RefCell::new(None),
             decode_wake: Default::default(),
             next_image_id: Rc::new(Cell::new(1)),
@@ -190,9 +187,6 @@ impl ResourceFetcher {
         }
     }
 
-    pub fn XMLHttpRequestRegistry(&self) -> Rc<crate::XMLHttpRequestRegistry> {
-        self.xmlhttp_requests.clone()
-    }
     pub fn DocumentURL(&self) -> String {
         self.document_url.borrow().clone()
     }
@@ -213,8 +207,7 @@ impl ResourceFetcher {
             context_detached: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             fetcher_loaders: Rc::new(Default::default()),
             fetcher_task_runner: RefCell::new(self.fetcher_task_runner.borrow().clone()),
-            is_in_request_resource: in_request_resource.clone(),
-            xmlhttp_requests: Rc::new(crate::XMLHttpRequestRegistry::new(in_request_resource)),
+            is_in_request_resource: in_request_resource,
             wake_callback: RefCell::new(self.wake_callback.borrow().clone()),
             decode_wake: std::sync::Arc::new(std::sync::Mutex::new(
                 self.wake_callback.borrow().clone(),

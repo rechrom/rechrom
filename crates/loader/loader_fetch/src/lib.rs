@@ -11,10 +11,7 @@ pub mod xhr_transport;
 mod engine;
 mod image_download;
 pub use image_download::{ImageDownloadId, ImageDownloadResult, ImageDownloads};
-mod xml_http_request_registry;
-mod xml_http_request_transport;
-pub use xml_http_request_registry::{RegisteredXMLHttpRequestOperation, XMLHttpRequestRegistry};
-pub use xml_http_request_transport::*;
+pub use xhr_transport::xml_http_request_transport::*;
 mod fetcher_lifecycle;
 pub use fetcher_lifecycle::{
     FetcherCancellableTask, FetcherTaskRunner, FetcherWakeTask, ResourceCancellationClient,
@@ -35,6 +32,5 @@ pub use resource_loader::{
     ResourceLoader, StartResource,
 };
 
-pub mod xml_http_request;
 
 pub mod media_resource_info;

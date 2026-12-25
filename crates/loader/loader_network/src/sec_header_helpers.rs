@@ -15,9 +15,9 @@
 //! report Sec-Fetch-Dest "document" (URLRequest has no iframe destination
 //! yet). Other subresource
 //! requests do not carry their initiator through URLRequest yet, so they get
-//! no fetch metadata rather than a wrong `Sec-Fetch-Site: none`. Redirect
-//! hops (SetFetchMetadataHeaders with `pending_redirect_url`,
-//! MaybeRemoveSecHeaders) keep the headers computed for the first URL.
+//! no fetch metadata rather than a wrong `Sec-Fetch-Site: none`. Script
+//! requests recompute their relation over the redirect chain. Other
+//! requests keep the headers computed for the first URL.
 #![allow(non_snake_case)]
 
 use crate::http_transport::{FetchMode, FetchOrigin};
@@ -151,7 +151,11 @@ pub(crate) fn SetFetchMetadataHeaders(request: &URLRequest, headers: &mut Vec<(S
             navigation.had_transient_user_activation,
         )
     } else if let Some(fetch) = &request.fetch {
-        (Some(FetchOriginKey(&fetch.requestor_origin)), fetch.mode, false)
+        (
+            Some(FetchOriginKey(&fetch.requestor_origin)),
+            fetch.mode,
+            false,
+        )
     } else if request.destination == RequestDestination::kDocument && request.referrer.is_empty() {
         // The embedder's own load (Page::Open, NavigationController::LoadURL
         // in Chromium): a browser-initiated navigation has neither an
@@ -165,14 +169,70 @@ pub(crate) fn SetFetchMetadataHeaders(request: &URLRequest, headers: &mut Vec<(S
     // browser-initiated request.
     let relation = initiator.map(|origin| GetOriginRelation(&target, &origin));
     let mut set = |name: &str, value: &str| {
-        if !headers.iter().any(|(existing, _)| existing.eq_ignore_ascii_case(name)) {
+        if !headers
+            .iter()
+            .any(|(existing, _)| existing.eq_ignore_ascii_case(name))
+        {
             headers.push((name.to_owned(), value.to_owned()));
         }
     };
+    WriteMetadata(
+        relation,
+        mode,
+        RequestDestinationToString(request.destination),
+        has_user_activation,
+        &mut set,
+    );
+}
+
+fn WriteMetadata(
+    relation: Option<OriginRelation>,
+    mode: FetchMode,
+    destination: &'static str,
+    has_user_activation: bool,
+    mut set: impl FnMut(&'static str, &'static str),
+) {
     set("Sec-Fetch-Site", OriginRelationString(relation));
     set("Sec-Fetch-Mode", RequestModeToString(mode));
     if has_user_activation {
         set("Sec-Fetch-User", "?1");
     }
-    set("Sec-Fetch-Dest", RequestDestinationToString(request.destination));
+    set("Sec-Fetch-Dest", destination);
+}
+
+/// sec_header_helpers.cc:102-138,277-302. The least same-site hop wins.
+pub(crate) fn SetScriptMetadata(
+    fetch: &crate::NetworkFetchOptions,
+    target: &url::Url,
+    redirects: &[crate::RedirectInfo],
+    headers: &mut hyper::header::HeaderMap,
+) {
+    use weborigin::content_security_policy::CSPRequestContext;
+    for name in ["sec-fetch-site", "sec-fetch-mode", "sec-fetch-dest"] {
+        headers.remove(name);
+    }
+    if !IsUrlPotentiallyTrustworthy(target) {
+        return;
+    }
+    let origin = FetchOriginKey(&fetch.requestor_origin);
+    let relation = redirects
+        .iter()
+        .filter_map(|hop| url::Url::parse(&hop.url_before_redirect).ok())
+        .fold(GetOriginRelation(target, &origin), |site, url| {
+            site.max(GetOriginRelation(&url, &origin))
+        });
+    let destination = match fetch.context {
+        CSPRequestContext::WorkerMainScript => "worker",
+        CSPRequestContext::WorkerScript => "script",
+        _ => "empty",
+    };
+    WriteMetadata(
+        Some(relation),
+        fetch.mode,
+        destination,
+        false,
+        |name, value| {
+            headers.insert(name, hyper::header::HeaderValue::from_static(value));
+        },
+    );
 }

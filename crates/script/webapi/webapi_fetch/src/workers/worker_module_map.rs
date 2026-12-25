@@ -29,15 +29,13 @@
 //! the worker loop runs as its module task source (and the top-level tree
 //! fetch runs until the tree is ready, before the worker loop starts).
 
-use crate::workers::worker_global_scope::{WorkerCredentials, WorkerGlobalScopeState, WorkerLoad};
+use crate::workers::worker_global_scope::{WorkerGlobalScopeState, WorkerLoad};
 use crate::workers::worker_script_loader::{DecodeScript, IsSupportedJavaScriptMIMEType};
 use javascript::javascript_runtime::{
     JavaScriptException, JavaScriptExceptionKind, JavaScriptModuleResolver, JavaScriptModuleSource,
     JavaScriptRealm, JavaScriptRuntime,
 };
-use loader::fetch::xhr_transport::{
-    XMLHttpRequestData, XMLHttpRequestOperation, XMLHttpResponseData,
-};
+use loader::fetch::xhr_transport::{XMLHttpRequestOperation, XMLHttpResponseData};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
@@ -89,6 +87,9 @@ enum ModuleState {
 /// The worker's ModuleMap and its tree fetches.
 pub struct WorkerModuleMap {
     state: Rc<WorkerGlobalScopeState>,
+    /// The constructor's static graph is the only tree fetched with the
+    /// outside settings (module_tree_linker.cc:235-242,463-478).
+    worker_graph: Cell<bool>,
     /// Entries by request URL.
     entries: RefCell<HashMap<String, ModuleState>>,
     /// Entries whose fetch or compilation has not finished.
@@ -125,46 +126,10 @@ fn UnresolvableSpecifier(specifier: &str, referrer: &str) -> JavaScriptException
     }
 }
 
-/// network::cors::CheckAccess (services/network/public/cpp/cors/cors.cc)
-/// of a cross-origin response to a request from `origin` with credentials
-/// mode `include` or not.
-fn CheckAccess(
-    headers: &[(String, String)],
-    origin: &str,
-    include_credentials: bool,
-) -> Result<(), String> {
-    let header = |name: &str| {
-        headers
-            .iter()
-            .find(|(header, _)| header.eq_ignore_ascii_case(name))
-            .map(|(_, value)| value.trim())
-    };
-    let Some(allow_origin) = header("access-control-allow-origin") else {
-        return Err(
-            "No 'Access-Control-Allow-Origin' header is present on the requested resource."
-                .to_owned(),
-        );
-    };
-    if allow_origin == "*" {
-        if !include_credentials {
-            return Ok(());
-        }
-        return Err("The value of the 'Access-Control-Allow-Origin' header in the response must not be the wildcard '*' when the request's credentials mode is 'include'.".to_owned());
-    }
-    if allow_origin != origin {
-        return Err(format!(
-            "The 'Access-Control-Allow-Origin' header has a value '{allow_origin}' that is not equal to the supplied origin."
-        ));
-    }
-    if include_credentials && header("access-control-allow-credentials") != Some("true") {
-        return Err("The value of the 'Access-Control-Allow-Credentials' header in the response is not 'true', which must be 'true' when the request's credentials mode is 'include'.".to_owned());
-    }
-    Ok(())
-}
-
 impl WorkerModuleMap {
     pub fn new(state: Rc<WorkerGlobalScopeState>) -> Rc<Self> {
         Rc::new(Self {
+            worker_graph: Cell::new(state.ScriptType() == super::worker_global_scope::WorkerScriptType::Module),
             state,
             entries: RefCell::new(HashMap::new()),
             work: RefCell::new(VecDeque::new()),
@@ -179,12 +144,6 @@ impl WorkerModuleMap {
             .get(url)
             .cloned()
             .unwrap_or_else(|| url.to_owned())
-    }
-
-    /// The worker's origin serialization (the global scope's
-    /// SecurityOrigin, from its URL).
-    fn Origin(&self) -> url::Origin {
-        self.state.Url().origin()
     }
 
     /// ModuleTreeLinker::FetchRoot / FetchDescendants' fetch of one module:
@@ -230,24 +189,9 @@ impl WorkerModuleMap {
     /// through the worker's fetch context. A cross-origin request carries
     /// its Origin header.
     fn Fetch(&self, url: &str) -> ModuleState {
-        let Ok(parsed) = Url::parse(url) else {
-            return ModuleState::Failed(ModuleLoadError::Fetch {
-                url: url.to_owned(),
-                message: "invalid URL".to_owned(),
-            });
-        };
-        let origin = self.Origin();
-        let mut headers = Vec::new();
-        if matches!(parsed.scheme(), "http" | "https") && parsed.origin() != origin {
-            headers.push(("Origin".to_owned(), origin.ascii_serialization()));
-        }
-        let request = XMLHttpRequestData {
-            method: "GET".to_owned(),
-            url: url.to_owned(),
-            referrer: self.state.Referrer().to_owned(),
-            body: Vec::new(),
-            headers,
-        };
+        let request = self
+            .state
+            .ScriptRequest(url, loader::network::FetchMode::Cors, self.worker_graph.get());
         match self.state.StartLoad(request) {
             WorkerLoad::Complete(Ok(response)) => self.DidReceiveResponse(url, response),
             WorkerLoad::Complete(Err(())) => ModuleState::Failed(ModuleLoadError::Fetch {
@@ -280,15 +224,6 @@ impl WorkerModuleMap {
         if http && response.status != 0 && !(200..300).contains(&response.status) {
             return failed(format!("HTTP status {}", response.status));
         }
-        let origin = self.Origin();
-        if http && parsed.as_ref().is_some_and(|url| url.origin() != origin) {
-            let include = self.state.Credentials() == WorkerCredentials::Include;
-            if let Err(message) =
-                CheckAccess(&response.headers, &origin.ascii_serialization(), include)
-            {
-                return failed(format!("blocked by CORS policy: {message}"));
-            }
-        }
         let essence = response
             .mime_type
             .split(';')
@@ -301,6 +236,11 @@ impl WorkerModuleMap {
                 "Expected a JavaScript module script but the server responded with a MIME type of \"{}\".",
                 response.mime_type
             ));
+        }
+        // WorkerModuleScriptFetcher installs the root response policy before
+        // ModuleTreeLinker starts any descendant. Imports cannot replace it.
+        if let Some(url) = parsed {
+            self.state.Initialize(url, &response.headers);
         }
         if final_url != requested {
             self.aliases
@@ -454,7 +394,9 @@ impl WorkerModuleMap {
     /// The root of a finished tree: its prepared record, or the tree's
     /// failure. None while it loads.
     pub fn TreeResult(&self, url: &str) -> Option<Result<JavaScriptModuleSource, ModuleLoadError>> {
-        match self.GraphResult(url)? {
+        let result = self.GraphResult(url)?;
+        self.worker_graph.set(false);
+        match result {
             Err(error) => Some(Err(error)),
             Ok(()) => {
                 let entries = self.entries.borrow();

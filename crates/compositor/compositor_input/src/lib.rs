@@ -42,6 +42,8 @@ pub mod scrollbar_controller_boundary;
 pub mod scrollbar_flash;
 pub mod single_scrollbar_animation_controller_thinning;
 pub mod snap_geometry;
+mod touch_overscroll;
+pub use touch_overscroll::TouchFlingStep;
 pub mod viewport;
 
 pub use compositor_values::{

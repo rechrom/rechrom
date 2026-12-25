@@ -63,6 +63,8 @@ pub struct GestureEventQueue<Callback = ()> {
     deferred_gesture_queue: VecDeque<GestureEventWithCallback<Callback>>,
     sent_events_awaiting_ack: VecDeque<OutstandingGesture>,
     next_dispatch_id: u64,
+    // Dispatch ids are monotonic across cancellations and document changes.
+    dispatch_id_before_fling: u64,
 }
 impl<Callback> Default for GestureEventQueue<Callback> {
     fn default() -> Self {
@@ -91,6 +93,7 @@ impl<Callback> GestureEventQueue<Callback> {
             deferred_gesture_queue: VecDeque::new(),
             sent_events_awaiting_ack: VecDeque::new(),
             next_dispatch_id: 0,
+            dispatch_id_before_fling: 0,
         }
     }
     /// Render-widget document replacement retires every old target. Drop the
@@ -160,8 +163,28 @@ impl<Callback> GestureEventQueue<Callback> {
         now: TimeTicks,
         viewport_empty: bool,
     ) -> FlingControllerOutput {
+        if event.GetType() == Type::kGestureFlingStart {
+            self.dispatch_id_before_fling = self.next_dispatch_id;
+        }
         self.fling_controller
             .ObserveAndMaybeConsumeGestureEvent(event, now, viewport_empty)
+    }
+    // InputHandlerProxy.cc:497-548 can hold the original dispatch until
+    // main-thread hit testing completes. Its elastic handoff must end only
+    // the fling that generated the update, even when multiple gestures drain
+    // together. Compare on the input owner before generating ScrollEnd.
+    pub fn OnTouchFlingTransferred(
+        &mut self,
+        dispatch_id: u64,
+        now: TimeTicks,
+    ) -> Option<FlingControllerOutput> {
+        if !self.fling_in_progress()
+            || dispatch_id <= self.dispatch_id_before_fling
+            || dispatch_id > self.next_dispatch_id
+        {
+            return None;
+        }
+        Some(self.StopFling(now))
     }
     pub fn QueueDeferredEvents(&mut self, event: WebGestureEvent, dispatch_callback: Callback) {
         self.deferred_gesture_queue
@@ -361,6 +384,50 @@ mod tests {
         )
     }
     #[test]
+    fn deferred_elastic_handoff_cannot_end_a_later_fling() {
+        use super::super::fling_controller::GeneratedFlingEvent;
+        let mut queue = GestureEventQueue::<()>::default();
+        let time = TimeTicks::FromInternalValue;
+        let fling = |queue: &mut GestureEventQueue<()>, us| {
+            let mut start = WebGestureEvent::new(
+                Type::kGestureFlingStart,
+                0,
+                time(us),
+                GestureDevice::kTouchscreen,
+            );
+            start.data.fling_start.velocity_y = -2000.;
+            queue.PassToFlingController(&start, time(us), false);
+            let mut frame = queue.ProgressFling(time(us + 16_000), None);
+            let GeneratedFlingEvent::Gesture(update) = frame.generated.remove(0) else {
+                panic!("expected a touch fling update")
+            };
+            queue.ForwardGestureEvent(update, ()).dispatch_id
+        };
+        let old = fling(&mut queue, 1);
+        let cancel = WebGestureEvent::new(
+            Type::kGestureFlingCancel,
+            0,
+            time(30_000),
+            GestureDevice::kTouchscreen,
+        );
+        queue.PassToFlingController(&cancel, time(30_000), false);
+        let current = fling(&mut queue, 100_000);
+        assert!(queue.OnTouchFlingTransferred(old, time(117_000)).is_none());
+        assert!(!queue
+            .ProgressFling(time(132_000), None)
+            .generated
+            .is_empty());
+        let end = queue
+            .OnTouchFlingTransferred(current, time(133_000))
+            .unwrap();
+        assert!(end.stopped_flinging);
+        assert!(!queue.fling_in_progress());
+        assert!(queue
+            .OnTouchFlingTransferred(current, time(134_000))
+            .is_none());
+    }
+
+    #[test]
     fn fling_projection_is_independent_of_frame_rate_and_dropped_frames() {
         use super::super::fling_controller::GeneratedFlingEvent;
         let time = |us: i64| TimeTicks::FromInternalValue(1 + us);
@@ -375,6 +442,7 @@ mod tests {
                     .needs_animation_frame
             );
             let mut offset = gfx::Vector2dF::default();
+            let mut previous = time(0);
             let mut ended = false;
             for frame in 1..=hz * 6 {
                 if frame == 5 || frame == 6 {
@@ -389,6 +457,14 @@ mod tests {
                     };
                     match g.GetType() {
                         Type::kGestureScrollUpdate => {
+                            let step = g.data.scroll_update.fling_step.unwrap();
+                            assert_eq!(step.frame_time, now);
+                            assert_eq!(step.deceleration_rate, 0.998);
+                            assert_eq!(
+                                step.duration.as_micros() as i64,
+                                now.ToInternalValue() - previous.ToInternalValue()
+                            );
+                            previous = now;
                             offset += gfx::Vector2dF::new(
                                 g.data.scroll_update.delta_x,
                                 g.data.scroll_update.delta_y,

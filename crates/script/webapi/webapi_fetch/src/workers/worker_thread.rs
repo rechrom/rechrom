@@ -142,6 +142,15 @@ pub fn Run(
     let transport = host.CreateWorkerTransport();
     let script_url = startup.params.url.clone();
     let state = WorkerGlobalScopeState::new(startup.params, proxy.clone(), transport);
+    // The parent already resolved a blob token, so this root bypasses StartLoad.
+    if matches!(startup.main_script, WorkerMainScript::Blob { .. }) {
+        let request = state.ScriptRequest(script_url.as_str(), loader::network::FetchMode::SameOrigin, true);
+        if request.fetch.as_ref().is_some_and(|fetch| !fetch.AllowsCSP(&request.url, &request.url, false)) {
+            proxy.DidFailToFetchClassicScript();
+            return;
+        }
+        state.Initialize(script_url.clone(), &[]);
+    }
     // The worker's canvas resource provider factory and FontCache, made on
     // this thread (OffscreenCanvas in a WorkerGlobalScope).
     state.Canvas().BindServices(host.CreateWorkerCanvasServices());
@@ -260,9 +269,6 @@ impl WorkerEventLoop<'_> {
                 if self.proxy.IsRequestedToTerminate() {
                     return false;
                 }
-                if let Ok(url) = url::Url::parse(&script.response_url) {
-                    self.state.InitializeURL(url);
-                }
                 let result = self.runtime.Evaluate(self.realm, &script.source, script_url.as_str());
                 self.FinishTask(result.exception);
                 true
@@ -311,9 +317,6 @@ impl WorkerEventLoop<'_> {
         };
         match result {
             Ok(module) => {
-                if let Ok(url) = url::Url::parse(&module.url) {
-                    self.state.InitializeURL(url);
-                }
                 let Some(record) = module.module.as_ref() else {
                     return false;
                 };

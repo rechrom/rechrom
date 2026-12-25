@@ -14,8 +14,8 @@
 //! The same native serves the Window (generated `EventSourceImpl` over
 //! [`EventSourceBinding`]) and a dedicated worker.
 //!
-//! Not translated: CORS (the request is made without an Origin check of the
-//! response) and the DevTools probes.
+//! HTTP streaming uses the network service's CORS check before delivering
+//! the response head. DevTools probes are not translated.
 
 use crate::idl::{EventSourceImpl, EventSourceInit};
 use crate::network_channels::{
@@ -211,6 +211,7 @@ pub struct EventSource {
     current_url: RefCell<String>,
     with_credentials: bool,
     referrer: String,
+    settings: loader::fetch::FetchClientSettings,
     state: Cell<u16>,
     reconnect_delay: Cell<u64>,
     parser: RefCell<Option<EventSourceParser>>,
@@ -254,13 +255,15 @@ impl EventSource {
                 format!("Cannot open an EventSource to '{url}'. The URL is invalid."),
             ));
         };
+        let settings = context.settings.clone().ok_or_else(Illegal)?;
         let source = Rc::new_cyclic(|self_| Self {
             self_: self_.clone(),
             target,
             url: full_url.as_str().to_owned(),
             current_url: RefCell::new(full_url.as_str().to_owned()),
             with_credentials,
-            referrer: context.url.as_str().to_owned(),
+            referrer: context.referrer.clone(),
+            settings,
             state: Cell::new(CONNECTING),
             reconnect_delay: Cell::new(kDefaultReconnectDelay),
             parser: RefCell::new(None),
@@ -310,8 +313,13 @@ impl EventSource {
             method: "GET".into(),
             url: self.current_url.borrow().clone(),
             referrer: self.referrer.clone(),
-            body: Vec::new(),
+            referrer_policy: Some(self.settings.referrer_policy),
+            fetch: Some(self.settings.CorsRequest(
+                weborigin::content_security_policy::CSPRequestContext::EventSource,
+                self.with_credentials,
+            )),
             headers,
+            ..Default::default()
         };
         match host.StartStream(&request) {
             Ok(mut operation) => {

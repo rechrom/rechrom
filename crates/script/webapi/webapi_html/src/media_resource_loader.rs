@@ -116,6 +116,7 @@ impl MediaResourceLoader {
             referrer: self.referrer.clone(),
             body: Vec::new(),
             headers,
+            ..Default::default()
         };
         match (host.start_stream)(&request) {
             Ok(mut stream) => {

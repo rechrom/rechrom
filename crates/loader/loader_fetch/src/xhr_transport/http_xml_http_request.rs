@@ -1,17 +1,101 @@
 use crate::xhr_transport::xml_http_request_transport::*;
 use loader_network::http_transport::{
-    HTTPRequestData, HTTPRequestOperation, HTTPRequestTransport, HTTPTransportOptions,
-    StartHTTPRequest,
+    HTTPRequestOperation, HTTPRequestTransport, HTTPTransportOptions, StartHTTPRequest,
 };
+use loader_network::{cors, FetchCredentialsMode, FetchMode, FetchOrigin, FetchRedirectMode};
 use std::io;
+use weborigin::content_security_policy::CSPRequestContext;
 
+// Only the response filtering inputs survive until completion.
 struct Operation {
+    head: bool,
+    filter: Option<ResponseFilter>,
     request: Box<dyn HTTPRequestOperation>,
+}
+
+struct ResponseFilter {
+    origin: FetchOrigin,
+    mode: FetchMode,
+    credentials: FetchCredentialsMode,
+    redirect: FetchRedirectMode,
+}
+
+impl ResponseFilter {
+    fn ForScript(request: &XMLHttpRequestData) -> Option<Self> {
+        let fetch = request.fetch.as_ref()?;
+        if !matches!(
+            fetch.context,
+            CSPRequestContext::Fetch | CSPRequestContext::XMLHttpRequest
+        ) {
+            return None;
+        }
+        Some(Self {
+            origin: fetch.requestor_origin.clone(),
+            mode: fetch.mode,
+            credentials: fetch.credentials,
+            redirect: fetch.redirect,
+        })
+    }
+
+    // Blink core/fetch/fetch_response_data.cc:62-139. Filter once for Fetch
+    // and XHR, after the network service has applied cookies and checked CORS.
+    fn Apply(&self, response: &mut XMLHttpResponseData) {
+        let cross_origin = response
+            .url_list
+            .iter()
+            .any(|url| !self.origin.IsSameOrigin(url));
+        let manual = self.redirect == FetchRedirectMode::Manual
+            && matches!(response.status, 301 | 302 | 303 | 307 | 308)
+            && response
+                .headers
+                .iter()
+                .any(|(k, _)| k.eq_ignore_ascii_case("location"));
+        if manual || (cross_origin && self.mode == FetchMode::NoCors) {
+            *response = if manual {
+                XMLHttpResponseData {
+                    response_type: FetchResponseType::OpaqueRedirect,
+                    final_url: std::mem::take(&mut response.final_url),
+                    url_list: std::mem::take(&mut response.url_list),
+                    ..Default::default()
+                }
+            } else {
+                XMLHttpResponseData {
+                    response_type: FetchResponseType::Opaque,
+                    ..Default::default()
+                }
+            };
+            return;
+        }
+        response
+            .headers
+            .retain(|(name, _)| !cors::IsForbiddenResponseHeaderName(name));
+        if cross_origin && self.mode == FetchMode::Cors {
+            response.response_type = FetchResponseType::Cors;
+            let exposed: Vec<String> = response
+                .headers
+                .iter()
+                .filter(|(k, _)| k.eq_ignore_ascii_case("access-control-expose-headers"))
+                .flat_map(|(_, v)| v.split(','))
+                .map(|s| s.trim().to_ascii_lowercase())
+                .collect();
+            let wildcard = self.credentials != FetchCredentialsMode::Include
+                && exposed.iter().any(|k| k == "*");
+            response.headers.retain(|(k, _)| {
+                wildcard
+                    || cors::IsSafelistedResponseHeader(k)
+                    || exposed.iter().any(|name| k.eq_ignore_ascii_case(name))
+            });
+        }
+    }
 }
 
 // cpp: xhr_transport/http_xml_http_request.cc:17-24
 // cpp: xhr_transport/http_xml_http_request.cc:44-51
 impl XMLHttpRequestOperation for Operation {
+    fn Cancel(&mut self) {
+        let _ = self.request.CancelKeepalive();
+    }
+
     fn Poll(&mut self) -> io::Result<Option<XMLHttpResponseData>> {
         Ok(self.request.Poll()?.map(|response| {
             // FetchManager::Loader's url_list_: the request URL, then each
@@ -19,11 +103,18 @@ impl XMLHttpRequestOperation for Operation {
             // 694), handed to the response (:762).
             let url_list = match response.redirects.first() {
                 Some(first) => std::iter::once(first.url_before_redirect.clone())
-                    .chain(response.redirects.iter().map(|redirect| redirect.new_url.clone()))
+                    .chain(
+                        response
+                            .redirects
+                            .iter()
+                            .map(|redirect| redirect.new_url.clone()),
+                    )
                     .collect(),
                 None => vec![response.final_url.clone()],
             };
-            XMLHttpResponseData {
+            let mut result = XMLHttpResponseData {
+                response_type: FetchResponseType::Basic,
+                head: self.head,
                 expected_content_length: response.expected_content_length,
                 headers: response.headers,
                 status: response.status,
@@ -32,24 +123,17 @@ impl XMLHttpRequestOperation for Operation {
                 url_list,
                 mime_type: response.mime_type,
                 body: response.body,
+            };
+            if let Some(filter) = &self.filter {
+                filter.Apply(&mut result);
             }
+            result
         }))
     }
     /// The HTTP request's completion wake (HTTPRequestOperation::
     /// SetWakeCallback replays it when the request is already ready).
     fn SetWakeCallback(&mut self, callback: loader_network::URLWakeCallback) {
         self.request.SetWakeCallback(callback);
-    }
-}
-
-fn HTTPRequest(request: &XMLHttpRequestData) -> HTTPRequestData {
-    HTTPRequestData {
-        method: request.method.clone(),
-        url: request.url.clone(),
-        referrer: request.referrer.clone(),
-        body: request.body.clone(),
-        headers: request.headers.clone(),
-        ..HTTPRequestData::default()
     }
 }
 
@@ -60,7 +144,9 @@ pub fn StartHTTPXMLHttpRequest(
     defaults: &HTTPTransportOptions,
 ) -> io::Result<Box<dyn XMLHttpRequestOperation>> {
     Ok(Box::new(Operation {
-        request: StartHTTPRequest(&HTTPRequest(request), defaults)?,
+        head: request.method == "HEAD",
+        filter: ResponseFilter::ForScript(request),
+        request: StartHTTPRequest(request, defaults)?,
     }))
 }
 
@@ -111,12 +197,12 @@ impl XMLHttpRequestTransport for Transport {
         request: &XMLHttpRequestData,
     ) -> io::Result<Box<dyn XMLHttpRequestOperation>> {
         Ok(Box::new(Operation {
-            request: self.transport.Start(&HTTPRequest(request))?,
+            head: request.method == "HEAD",
+            filter: ResponseFilter::ForScript(request),
+            request: self.transport.Start(request)?,
         }))
     }
-    fn RestrictedCookieManager(
-        &self,
-    ) -> Option<loader_network::cookies::RestrictedCookieManager> {
+    fn RestrictedCookieManager(&self) -> Option<loader_network::cookies::RestrictedCookieManager> {
         self.cookie_store
             .clone()
             .map(loader_network::cookies::RestrictedCookieManager::new)
@@ -126,7 +212,7 @@ impl XMLHttpRequestTransport for Transport {
         request: &XMLHttpRequestData,
     ) -> io::Result<Box<dyn XMLHttpStreamOperation>> {
         Ok(Box::new(StreamOperation {
-            stream: self.transport.StartStream(&HTTPRequest(request))?,
+            stream: self.transport.StartStream(request)?,
         }))
     }
     fn StartWebSocket(
@@ -197,6 +283,7 @@ mod tests {
                 referrer: "https://example.test/".into(),
                 body: vec![0, 255, b'x'],
                 headers: vec![("X-Probe".into(), "adapter".into())],
+                ..Default::default()
             })
             .unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);

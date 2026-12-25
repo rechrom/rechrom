@@ -14,7 +14,6 @@
 //! like kRequestSynchronously (WorkerGlobalScopeState::LoadSynchronously).
 
 use crate::workers::worker_global_scope::WorkerGlobalScopeState;
-use loader::fetch::xhr_transport::XMLHttpRequestData;
 use std::sync::Arc;
 
 /// How the parent hands the top-level script to the worker thread.
@@ -26,10 +25,9 @@ pub enum WorkerMainScript {
     Blob { bytes: Arc<[u8]>, content_type: String },
 }
 
-/// A loaded classic script: its decoded source text and response URL.
+/// A classic script ready for evaluation.
 pub struct LoadedScript {
     pub source: String,
-    pub response_url: String,
 }
 
 /// AllowedByNosniff::MimeTypeAsScript (platform/loader/fetch/
@@ -102,14 +100,14 @@ pub fn Load(
     top_level: bool,
 ) -> Result<LoadedScript, String> {
     let failed = || format!("The script at '{url}' failed to load.");
+    use loader::network::FetchMode;
+    let mode = if top_level {
+        FetchMode::SameOrigin
+    } else {
+        FetchMode::NoCors
+    };
     let response = state
-        .LoadSynchronously(XMLHttpRequestData {
-            method: "GET".into(),
-            url: url.as_str().to_owned(),
-            referrer: state.Referrer().to_owned(),
-            body: Vec::new(),
-            headers: Vec::new(),
-        })
+        .LoadSynchronously(state.ScriptRequest(url.as_str(), mode, top_level))
         .map_err(|_| failed())?;
     // DidReceiveResponse (worker_classic_script_loader.cc:207-247).
     if response.status / 100 != 2 && response.status != 0 {
@@ -130,14 +128,11 @@ pub fn Load(
             return Err(failed());
         }
     }
-    Ok(LoadedScript {
-        source: DecodeScript(&response.body),
-        response_url: if response.final_url.is_empty() {
-            url.as_str().to_owned()
-        } else {
-            response.final_url
-        },
-    })
+    if top_level {
+        let final_url = url::Url::parse(&response.final_url).unwrap_or_else(|_| url.clone());
+        state.Initialize(final_url, &response.headers);
+    }
+    Ok(LoadedScript { source: DecodeScript(&response.body) })
 }
 
 /// The top-level classic script as the parent handed it over.
@@ -156,7 +151,6 @@ pub fn LoadTopLevel(
             }
             Ok(LoadedScript {
                 source: DecodeScript(bytes),
-                response_url: url.as_str().to_owned(),
             })
         }
         WorkerMainScript::Fetch => Load(state, url, true),

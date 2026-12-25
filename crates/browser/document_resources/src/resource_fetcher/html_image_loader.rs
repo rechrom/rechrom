@@ -112,26 +112,11 @@ impl DocumentResourceFetcher {
     ) {
         *self.html_images.finished.borrow_mut() = Some(completion);
     }
-    pub(super) fn ImageRequestOrigin(d: &Document) -> loader::network::FetchOrigin {
-        match d.SecurityContext().Origin().Tuple() {
-            Some(origin) => loader::network::FetchOrigin::Tuple {
-                scheme: origin.scheme.clone(),
-                host: origin.host.clone(),
-                port: origin.port,
-            },
-            None => loader::network::FetchOrigin::Opaque(
-                d.SecurityContext()
-                    .Origin()
-                    .OpaqueNonce()
-                    .expect("opaque origin nonce"),
-            ),
-        }
-    }
     fn ImageRequestKey(&self, request: &URLRequest) -> ImageRequestKey {
         let mut key = ImageRequestKey::FromRequest(request);
         if key.cors.is_none() {
             let owner = self.document.borrow();
-            let origin = Self::ImageRequestOrigin(owner.GetDocument());
+            let origin = loader::fetch::DocumentRequestOrigin(owner.GetDocument());
             key.cors = Some((
                 loader::network::FetchMode::NoCors,
                 loader::network::FetchCredentialsMode::Include,
@@ -403,7 +388,7 @@ impl DocumentResourceFetcher {
                 } else {
                     weborigin::content_security_policy::CSPRequestContext::Image
                 },
-                Self::ImageRequestOrigin(d),
+                loader::fetch::DocumentRequestOrigin(d),
             )
         };
         if let ImageLoaderTaskKind::Decode(id) = task.kind {

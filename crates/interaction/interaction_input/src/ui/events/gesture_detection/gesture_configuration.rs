@@ -5,6 +5,7 @@ use crate::host::input_preferences::TouchScrollThresholds;
 
 #[derive(Clone, Debug)]
 pub struct GestureProviderConfig {
+    pub display_size: (i32, i32),
     pub touch_slop: f32,
     pub stylus_slop: f32,
     pub double_tap_slop: f32,
@@ -25,6 +26,7 @@ impl Default for GestureProviderConfig {
     // gesture_configuration.h:206-275: generic desktop configuration.
     fn default() -> Self {
         Self {
+            display_size: (0, 0),
             touch_slop: 15.,
             stylus_slop: 20.,
             double_tap_slop: 20.,
