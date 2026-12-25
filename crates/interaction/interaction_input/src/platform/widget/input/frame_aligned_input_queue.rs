@@ -14,7 +14,7 @@ use crate::host::input_event::{
     ConvertedWebInputEvent, InputDispatchType, InputEvent, PointerEvent, PointerType, WheelPhase,
 };
 use crate::host::input_event::{TouchEvent, TouchEventType};
-use crate::host::input_preferences::TouchScrollThresholds;
+use crate::host::input_preferences::ScrollPreferences;
 use crate::platform::widget::input::main_thread_event_queue::{
     AsyncTouchMoveThrottlingPolicy, BeginMainFrameReason, DispatchType as QueueDispatchType,
     HandledEventCallback, InputEventResultState, IsRafAlignedInputEvent, MainThreadEventQueue,
@@ -132,7 +132,7 @@ impl OwnedInputPacket {
                         continue;
                     }
                     let age = i64::try_from((latest - at).as_micros()).unwrap_or(i64::MAX);
-                    if age == 0 {
+                    if age == 0 && sample.sample_time.is_none() {
                         continue;
                     }
                     let t =
@@ -231,13 +231,13 @@ impl Default for FrameAlignedInputQueue {
 
 impl FrameAlignedInputQueue {
     pub fn new(clock: Arc<dyn crate::host::host_event_clock::HostInputClock>) -> Self {
-        Self::ForWidget(clock, None)
+        Self::ForWidget(clock, ScrollPreferences::default())
     }
     // widget_input_handler_manager.cc:284-312. Bind the input clock and
     // gesture configuration once, before admission and coalescing.
     pub fn ForWidget(
         clock: Arc<dyn crate::host::host_event_clock::HostInputClock>,
-        thresholds: Option<TouchScrollThresholds>,
+        scroll: ScrollPreferences,
     ) -> Self {
         let ports = Arc::new(HostPorts {
             needs_main_frame: AtomicBool::new(false),
@@ -247,7 +247,7 @@ impl FrameAlignedInputQueue {
             clock: Mutex::new(clock),
             did_handle_input_event_sent_to_main: Mutex::new(None),
             recognizer: Mutex::new(FilteredGestureProvider::new(
-                GestureProviderConfig::ForWidget(thresholds),
+                GestureProviderConfig::ForWidget(scroll),
             )),
             document_generation: AtomicU64::new(1),
             generated_gestures: Mutex::new(Vec::new()),
@@ -984,6 +984,16 @@ impl TouchInputRouter {
             },
         ))
     }
+    pub fn TakePendingFlingCancel(&self, generation: u64, scale: f32) -> Option<WebGestureEvent> {
+        let mut recognizer = self.ports.recognizer.lock().unwrap();
+        if self.ports.document_generation.load(Ordering::Acquire) != generation {
+            return None;
+        }
+        let mut cancel = recognizer.TakePendingFlingCancel()?;
+        cancel.SetFrameScale(1. / scale);
+        cancel.SetFrameTranslate(Default::default());
+        Some(cancel)
+    }
     pub fn Ack(&self, ack: TouchDisposition, scale: f32) -> Vec<WebGestureEvent> {
         let mut events = self.ports.AckTouch(ack);
         for event in &mut events {
@@ -1040,7 +1050,9 @@ impl HostPorts {
         if raw.GetType() == Type::kTouchMove {
             for sample in &packet.coalesced {
                 if let Some(point) = sample.AsAny().downcast_ref::<WebTouchEvent>() {
-                    if point.TimeStamp() < raw.TimeStamp() {
+                    if point.TimeStamp() < raw.TimeStamp()
+                        || point.sample_time.zip(raw.sample_time).is_some_and(|(a, b)| a < b)
+                    {
                         recognizer.AddHistoricalMovement(&in_dips(point));
                     }
                 }
@@ -1337,6 +1349,11 @@ mod tests {
         let (_, old) = router.Admit(&mut down, now, 2., 1).unwrap();
         router.OnGestureAck(update, true);
         assert!(!router.asynchronous);
+        assert!(!down.compositor_nonblocking);
+        let brake = router.TakePendingFlingCancel(1, 2.).unwrap();
+        assert_eq!(brake.GetType(), Type::kGestureFlingCancel);
+        assert_eq!(brake.unique_touch_event_id, 5);
+        assert!(router.TakePendingFlingCancel(1, 2.).is_none());
         queue.ResetGestureDetectionForDocumentCommit();
         assert!(router.Ack(old, 2.).is_empty());
     }

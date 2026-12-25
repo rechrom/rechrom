@@ -1,0 +1,1021 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Scroll Probe · Rechrom for iOS</title>
+<style>
+:root {
+  --ink:#10283e; --muted:#52677b; --line:#dce4ed; --paper:#fff; --ground:#f1f5f9;
+  --native:#145ec3; --rc:#b4490e; --diff:#b42952; --teal:#08776b; --purple:#754ab6;
+  --mono:ui-monospace,SFMono-Regular,Consolas,monospace;
+}
+* {box-sizing:border-box}
+body {margin:0; color:var(--ink); background:var(--ground); font:14px/1.5 system-ui,sans-serif; font-variant-numeric:tabular-nums}
+main,nav {max-width:1400px; margin:auto; padding:0 clamp(12px,3vw,44px)}
+header {background:var(--ink); color:#fff}
+nav,.row,.controls,.legend {display:flex; flex-wrap:wrap; align-items:center; gap:10px}
+nav {padding-block:14px; gap:20px}
+nav b {display:flex; align-items:center; gap:10px; margin-right:auto; letter-spacing:.3px}
+nav a {color:#d6e8fc; font-size:13px}
+a {color:var(--native); text-decoration:none}
+a:hover {text-decoration:underline}
+main {padding-bottom:60px}
+h1,h2,h3,p {margin:0}
+h1 {font-size:clamp(24px,3vw,32px); line-height:1.2; letter-spacing:-1px}
+h2 {font-size:18px; letter-spacing:-.35px}
+h3 {font-size:14px; margin-top:18px}
+p,small,.caption {font-size:13px; color:var(--muted)}
+p {margin-block:7px}
+.eyebrow,label {color:var(--muted); font-size:11px; font-weight:700; letter-spacing:1px; text-transform:uppercase}
+.heading {margin:25px 0 16px; gap:16px; align-items:flex-end}
+.grow {flex:1; min-width:0}
+.heading>div:first-child {min-width:min(290px,100%)}
+.heading .eyebrow {color:var(--teal); margin-bottom:4px}
+label {display:grid; gap:5px; max-width:100%}
+select,button {font:600 13px/1.3 system-ui,sans-serif; color:inherit; background:white; border:1px solid #c3cfdd;
+  border-radius:7px; padding:8px 12px; cursor:pointer; max-width:100%}
+select {width:clamp(200px,21vw,320px); color:var(--ink); min-height:38px; text-overflow:ellipsis}
+button:hover:not(:disabled),select:hover {background:#edf5ff; border-color:var(--native)}
+button:disabled {cursor:default; opacity:.46}
+button.primary,button[aria-pressed=true] {background:var(--ink); border-color:var(--ink); color:white}
+button.primary:hover:not(:disabled),button[aria-pressed=true]:hover:not(:disabled) {background:#234867}
+:focus-visible {outline:3px solid #4099ee; outline-offset:2px}
+section,details {background:white; border:1px solid var(--line); border-radius:13px; margin-top:16px;
+  padding:clamp(12px,1.7vw,22px); box-shadow:0 2px 4px #132c4805; scroll-margin-top:16px}
+#meta {overflow-wrap:anywhere}
+#notice {color:#924010; background:#fff4df; padding:12px; border-radius:7px}
+#mode {display:flex; flex-wrap:wrap; gap:4px; background:var(--ground); padding:4px; border-radius:10px}
+#mode button {flex:auto; border-color:transparent; padding:7px 12px}
+#mode button[aria-pressed=false] {background:transparent}
+#mode button[aria-pressed=false]:hover:not(:disabled) {background:#fff}
+#basis {max-width:78ch}
+#cards {display:grid; grid-template-columns:repeat(6,1fr); margin:18px 0; gap:1px;
+  background:var(--line); border:1px solid var(--line); border-radius:10px; overflow:hidden}
+#cards div {background:#f8fafc; padding:12px clamp(8px,1.4vw,18px)}
+#cards small {font-size:12px}
+#cards strong {display:block; font-size:clamp(17px,1.65vw,23px); letter-spacing:-.5px; overflow-wrap:anywhere}
+.controls {gap:6px}
+.controls input {min-width:90px; flex:1; accent-color:var(--native)}
+#window {font:12px var(--mono); min-width:17ch}
+.legend {font-size:12px; gap:6px 17px}
+.legend span {display:flex; gap:6px; align-items:center}
+.swatch {width:18px; border-top:3px solid currentColor}
+#readout {position:sticky; z-index:2; top:0; color:white; background:var(--ink); padding:10px 14px;
+  border-radius:8px; margin:10px 0 6px; font:12px/1.6 var(--mono); overflow-wrap:anywhere}
+#hoverDetail {color:#b1d7f3}
+#charts {position:relative; touch-action:pan-y; user-select:none; cursor:crosshair}
+#charts svg {width:100%; display:block; overflow:hidden}
+#charts text {fill:var(--muted); font:11px var(--mono)}
+#charts .title {font:600 12px system-ui,sans-serif; fill:var(--ink)}
+.overlay {position:absolute; inset-block:0; pointer-events:none}
+#cursor {border-left:1px dashed #223d53}
+#pin {border-left:1px solid var(--diff)}
+#brush {background:#145ec31b; border-inline:1px solid var(--native)}
+#marks {display:flex; gap:6px; flex-wrap:wrap; margin:12px 0; max-height:132px; overflow:auto}
+#marks button {font-size:12px; padding:5px 8px; border-left:3px solid var(--mark); font-weight:500}
+#insight {margin:14px 0; border-left:3px solid var(--diff); padding:10px 14px; background:#f8fafc; overflow-wrap:anywhere}
+#insight b {font:600 13px/1.7 var(--mono)}
+.scroll {overflow:auto; max-height:400px; margin-block:9px; border:1px solid var(--line); border-radius:8px}
+table {border-spacing:0; width:100%; font:12px/1.5 var(--mono); white-space:nowrap; text-align:right}
+td,th {padding:9px 12px; border-bottom:1px solid #e8edf3}
+th {font:600 12px system-ui,sans-serif; background:#f3f6fa; color:var(--muted); position:sticky; top:0; z-index:1}
+tr:last-child td {border-bottom:none}
+td:first-child,th:first-child {text-align:left; position:sticky; left:0; background:#f8fafc}
+th:first-child {z-index:2; background:#f3f6fa}
+tr:hover td {background:#f4f9fd}
+tr.selected td {background:#e6f1ff; color:#103f80}
+td button {color:var(--native); font-size:12px; border:0; background:none; padding:0}
+td button:hover {text-decoration:underline}
+#raw table {font-size:11px}
+#raw th,#raw td {padding:6px 9px}
+summary {cursor:pointer; font-weight:650}
+pre {font:12px/1.6 var(--mono); overflow:auto; max-height:470px}
+.columns {display:grid; grid-template-columns:1fr 1fr; gap:20px}
+.columns>div {min-width:0}
+footer {margin:18px 0}
+@media (max-width:950px) {
+  .heading>div:first-child {flex-basis:100%}
+  label {flex:auto}
+  select {width:100%}
+  #cards {grid-template-columns:repeat(3,1fr)}
+  .columns {grid-template-columns:1fr; gap:0}
+}
+@media (max-width:600px) {
+  nav {gap:9px}
+  nav b {width:100%}
+  .grow {flex-basis:100%}
+  #cards {grid-template-columns:repeat(2,1fr)}
+  .controls input {flex-basis:100%}
+  #mode {display:grid; grid-template-columns:1fr 1fr; width:100%}
+  #readout {padding:7px 10px; font-size:11px}
+  td,th {padding:7px 8px}
+}
+</style>
+</head>
+<body>
+<header>
+  <nav>
+    <b><svg width="28" height="22" viewBox="0 0 28 22" fill="none" stroke-width="2.5" aria-hidden="true">
+      <path d="M1 15h7V8h9V2h10" stroke="#6db4ff"/><path d="M1 20h11v-7h9V7h6" stroke="#71e0c9"/>
+    </svg>Rechrom / iOS</b>
+    <a href="#timeline">Timeline</a><a href="#inspect">Inspect</a><a href="#metrics">Metrics</a><a href="#compare">Workloads</a>
+  </nav>
+</header>
+<main>
+  <div class="heading row">
+    <div class="grow"><div class="eyebrow">Scroll Probe</div><h1>Scroll comparison</h1></div>
+    <label>Recording<select id="recording"></select></label>
+    <label>Touch sequence<select id="gesture"></select></label>
+  </div>
+  <p id="meta"></p>
+  <p id="notice" role="status" hidden></p>
+  <noscript>Enable JavaScript to inspect this local recording.</noscript>
+  <section id="timeline">
+    <div class="row">
+      <h2 class="grow">Observation</h2>
+      <div id="mode" role="group" aria-label="Observation mode"></div>
+    </div>
+    <p id="basis"></p>
+    <p>All streams use the recorded clock without time shifts. UIKit provides a scroll offset. Its physical display time is unknown.</p>
+    <p id="scoring"></p>
+    <div id="cards"></div>
+    <div class="controls">
+      <span id="window"></span>
+      <button id="out" aria-label="Zoom out">−</button><button id="in" aria-label="Zoom in">+</button>
+      <input type="range" min="0" max="1000" id="pan" aria-label="Pan time window">
+      <button id="touch">Touch</button><button id="full">Full sequence</button>
+      <button id="unit" title="Switch between device pixels and points">Error · px</button>
+      <button id="next" class="primary">Next diff →</button>
+    </div>
+    <p>Time runs from the first press in ms. Drag to zoom. Hover to read values, click to pin, or use the arrow keys on the chart to step through observations. <a href="#inspect">Inspect pinned rows ↓</a></p>
+    <div class="legend" id="key"></div>
+    <div id="readout"><div id="hover"></div><div id="hoverDetail"></div></div>
+    <div id="charts" tabindex="0" role="group" aria-label="Synchronized motion and frame timelines">
+      <svg id="plot" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"></svg>
+      <div class="overlay" id="pin"></div><div class="overlay" id="cursor" hidden></div><div class="overlay" id="brush" hidden></div>
+    </div>
+    <div id="marks" aria-label="Touch and motion events"></div>
+    <p id="method"></p>
+  </section>
+  <section id="inspect">
+    <div class="row">
+      <h2 class="grow">Pinned observation</h2>
+      <div class="controls">
+        <button id="first">First diff</button><button id="previous">← Previous diff</button>
+        <button id="forward">Next diff →</button><button id="gap">Next unknown</button>
+      </div>
+    </div>
+    <p id="count"></p>
+    <div id="insight" aria-live="polite"></div>
+    <div id="flight"></div>
+    <p>A Metal sequence links render, submit, GPU completion and presentation. A Mac software serial identifies an accepted bitmap only. Nearby input, tick and trace events provide timing context. Hints are possible explanations.</p>
+    <div class="row">
+      <h3 class="grow">Original rows</h3>
+      <div class="controls"><button id="earlier">← Row</button><button id="later">Row →</button>
+        <button id="bySeq" aria-pressed="false">Sequence only</button></div>
+    </div>
+    <div id="raw"></div>
+    <p>Rows are ordered by t in seconds. Δt is relative to the first press in ms. Swipe or scroll sideways for every recorded column. Missing readings appear as —. Release velocity uses pt/ms. Pan velocities use pt/s.</p>
+  </section>
+  <section id="metrics">
+    <h2>Touch sequences</h2>
+    <p id="scope"></p><div id="gestures"></div>
+    <h2>Analyzer summary</h2>
+    <p id="summaryBasis"></p>
+    <div class="columns">
+      <div><h3>Position and motion</h3><div id="motion"></div></div>
+      <div><h3>Frame delivery</h3><div id="delivery"></div></div>
+    </div>
+    <p>Held drawables, repeated offsets and missing feedback count different observations. None measures physical dropped refreshes. Tick time alone cannot establish main-thread wait time.</p>
+  </section>
+  <section id="compare">
+    <h2>Page workloads</h2>
+    <p id="workloadScope"></p>
+    <div id="workloads"></div>
+    <h3>Recordings</h3>
+    <div id="runs"></div>
+    <h3>Layout and visual quality</h3>
+    <p>Layout compares the predicted scroll height with the height stamp before readiness. Anchor error includes all measured distances from the expected y, even when validation fails. The sparse white sample fraction and normalized edge contrast are visual proxies. White content can be intentional.</p>
+    <div id="quality"></div>
+    <h3>Optional browser trace</h3>
+    <p>Spans use their recorded start time. Each stage shows count and p95 duration in ms. Missing tile counts come from tileStats. Dropped records and trace errors describe trace coverage. A dash means no measurement was available.</p>
+    <div id="trace"></div>
+  </section>
+  <details><summary>All metrics and timing distributions</summary><pre id="all"></pre></details>
+  <footer class="caption">Rechrom · Scroll Probe &nbsp; / &nbsp; Offline recording</footer>
+</main>
+<script id="data" type="application/json">/*RUNS*/[]</script>
+<script>
+'use strict'
+const $ = id => document.getElementById(id)
+const data = $('data').textContent
+const runs = data.startsWith('[') ? JSON.parse(data) : []
+const sources = ['Ruler', 'Article', 'Feed', 'Heavy']
+const modes = {
+  frame: 'Frame', commit: 'Commit', submission: 'Submission', presentation: 'Presentation'
+}
+const descriptions = {
+  frame: 'UIScrollView at the CADisplayLink callback and the last paired Rechrom drawable observed at that callback.',
+  commit: 'UIKit offset sampled after the Core Animation commit on iOS 18+ and the paired Rechrom presentation.',
+  submission: 'Rechrom BGRA offset at Metal submission and the paired UIKit offset. This precedes drawable presentation.',
+  presentation: 'Rechrom BGRA offset at the drawable’s presentedTime and the paired UIKit offset.'
+}
+const colors = {native:'#145ec3', rc:'#b4490e', diff:'#b42952', teal:'#08776b', purple:'#754ab6', slate:'#52677b'}
+const num = Number.isFinite
+const dash = '—'
+const fmt = (v, n=2) => num(v) ? v.toFixed(n) : dash
+const signed = (v, n=2) => (v > 0 ? '+' : '') + fmt(v,n)
+const percent = v => num(v) ? fmt(v,1)+'%' : dash
+const ratio = (a,b) => b ? a+' / '+b : dash
+const clamp = (x,a,b) => Math.max(a, Math.min(b,x))
+const sum = values => values.reduce((a,b) => a+b,0)
+const mean = values => values.length ? sum(values)/values.length : null
+const maximum = values => values.length ? values.reduce((a,b) => Math.max(a,b)) : null
+function p95(values) {
+  if (!values.length) return null
+  return values.slice().sort((a,b) => a-b)[Math.ceil(.95*values.length)-1]
+}
+function element(tag, text, parent) {
+  const el = document.createElement(tag)
+  if (text != null) el.textContent = text
+  if (parent) parent.append(el)
+  return el
+}
+function button(text, fn) {
+  const el = element('button',text)
+  el.onclick = fn
+  return el
+}
+function table(id, headers, rows, selected=-1) {
+  const host = $(id)
+  const box = element('div')
+  box.className = 'scroll'
+  const grid = element('table',null,box)
+  const head = grid.createTHead().insertRow()
+  for (const h of headers) element('th',h,head)
+  const body = grid.createTBody()
+  rows.forEach((values,i) => {
+    const row = body.insertRow()
+    if (i === selected) row.className = 'selected'
+    for (const value of values) row.insertCell().append(value ?? dash)
+  })
+  if (!rows.length) {
+    const cell = body.insertRow().insertCell()
+    cell.colSpan = headers.length
+    cell.textContent = 'No observations'
+  }
+  host.replaceChildren(box)
+}
+function choose(id, labels, selected) {
+  $(id).replaceChildren()
+  labels.forEach((name,i) => $(id).add(new Option(name,i)))
+  $(id).selectedIndex = selected
+  $(id).disabled = labels.length < 2
+}
+// All comparison values come from the analyzer. Lookups hold at or before t.
+function upper(rows,t) {
+  let lo=0, hi=rows.length
+  while (lo<hi) {
+    const mid = Math.floor((lo+hi)/2)
+    if (rows[mid].t <= t) lo = mid+1
+    else hi = mid
+  }
+  return lo
+}
+function previous(rows,t) { return rows[upper(rows,t)-1] }
+function nearest(rows,t) {
+  const i = upper(rows,t)
+  if (!i) return rows[0]
+  return i === rows.length || t-rows[i-1].t <= rows[i].t-t ? rows[i-1] : rows[i]
+}
+function between(rows,a,b) {
+  const first = upper(rows,a)
+  let i = first
+  while (i && rows[i-1].t === a) --i
+  return rows.slice(i,upper(rows,b))
+}
+const isDiff = p => num(p.px) && p.px !== 0
+const isGap = p => !num(p.px)
+function agreement(points) {
+  const moving = points.filter(p => p.motion !== false)
+  const known = moving.filter(p => num(p.px))
+  const errors = known.filter(p => num(p.delta)).map(p => Math.abs(p.delta))
+  return {
+    known: known.length, total: moving.length, max: maximum(errors), p95: p95(errors),
+    exact: known.length ? 100*known.filter(p => p.px === 0).length/known.length : null,
+    pixels: p95(known.map(p => Math.abs(p.px))),
+    final: points.at(-1)?.delta
+  }
+}
+function overview(points) {
+  const a = agreement(points)
+  return [ratio(a.known,a.total), percent(a.exact), fmt(a.p95), fmt(a.max), fmt(a.pixels,0)]
+}
+const columns = ['Known / moving','Exact','p95 |Δ| pt','Max |Δ| pt','p95 |Δ| px']
+const page = run => run.sourceName
+const name = run => (runs.indexOf(run)+1)+' · '+run.name
+const samples = g => g.modes[mode] || []
+const millis = t => num(t) ? (t-gesture.start)*1000 : null
+const time = t => num(t) ? fmt(millis(t),2)+' ms' : dash
+const seq = n => n == null ? dash : '#'+n
+let run, gesture, mode = 'frame', points, rows, marks, series, lanes, diffs, gaps
+let start, end, left, right, pinned, selectedRow, selectedSeq, seqOnly=false
+
+const frameTags = ['render','submit','softwareSubmit','gpuComplete','completed','presented','quality','anchor','layout','image','skipped']
+const spans = ['rasterTask','compositorTick','rendererDraw']
+function prepare(r) {
+  const metadata = r.raw.filter(e => ['bounds','session','ready'].includes(e.event))
+  r.session = metadata.find(e => e.event === 'session')
+  r.area = metadata.find(e => e.event === 'ready') || metadata.find(e => e.event === 'bounds')
+  r.sourceName = sources[r.metrics.source ?? metadata.find(e => num(e.source))?.source] ?? 'Unlabeled'
+  r.software = !!r.area?.software
+  if (r.software) r.sourceName += ' (Mac software)'
+  r.legacyClock = r.legacy || !r.raw.some(e => 'rc' in e)
+  r.framesById = new Map(r.frames.map(f => [f.seq,f]))
+  r.frameRows = new Map()
+  r.diagnostics = {}
+  const tags = new Set([...spans,'layout','anchor','quality','tileStats','traceDropped','traceError'])
+  for (const e of r.raw) {
+    if (frameTags.includes(e.event)) {
+      if (!r.frameRows.has(e.sequence)) r.frameRows.set(e.sequence,[])
+      r.frameRows.get(e.sequence).push(e)
+    }
+    if (tags.has(e.event)) (r.diagnostics[e.event] ??= []).push(e)
+  }
+}
+function metadata() {
+  const a = run.area, s = run.session
+  const info = [page(run)]
+  if (s?.osMajor) info.push('iOS '+s.osMajor+'.'+s.osMinor)
+  if (num(s?.simulator)) info.push(s.simulator ? 'Simulator' : 'Device')
+  if (a) info.push(fmt(a.width,1)+' × '+fmt(a.height,1)+' pt @ '+fmt(a.scale,1)+'×',
+                   'Scroll range 0–'+fmt(a.target,1)+' pt')
+  const hz = s?.refreshHz || a?.refreshHz
+  if (hz) info.push(fmt(hz,0)+' Hz nominal')
+  if (a?.rate) info.push('Rate '+a.rate)
+  if (s) info.push('Session '+(s.sequence ?? dash))
+  info.push(run.raw.length.toLocaleString('en-US')+' rows')
+  $('meta').textContent = info.join('   ·   ')
+  $('notice').hidden = !run.error && !!run.gestures.length
+  $('notice').textContent = run.error || 'No analyzed touch sequences. Inspect the raw recording below.'
+}
+const values = (events,field) => events.map(e => e[field]).filter(v => num(v) && v>=0)
+const fractions = (events,key) => values(events,key).filter(v => v<=1)
+const measured = e => num(e.y) && num(e.target)
+const observable = e => e.valid === 1 && num(e.y)
+const white = quality => {
+  const fraction = mean(fractions(quality,'x'))
+  return fraction == null ? dash : percent(100*fraction)
+}
+const cost = events => fmt(p95(values(events,'duration').map(t => 1000*t)),3)
+function traceSummary(d) {
+  const dropped = values(d.traceDropped || [],'x')
+  const times = spans.map(key => d[key]?.length ? d[key].length+' / '+cost(d[key]) : dash)
+  return [...times, maximum(values(d.tileStats || [],'x')), dropped.length ? sum(dropped) : null,
+    d.traceError?.length]
+}
+function qualitySummary(d) {
+  const {layout=[],anchor=[],quality=[]} = d
+  const stamp = layout.at(-1)
+  return [fmt(stamp?.target), fmt(stamp?.y), stamp && measured(stamp) ? signed(stamp.y-stamp.target) : dash,
+    stamp ? (stamp.valid===1 ? 'Valid' : 'Unverified') : dash,
+    ratio(anchor.filter(e => e.valid===1).length,anchor.length),
+    fmt(p95(anchor.filter(measured).map(e => Math.abs(e.y-e.target)))),
+    ratio(quality.filter(observable).length,quality.length), white(quality),
+    fmt(mean(fractions(quality,'vx')),3), cost(quality)]
+}
+function compare() {
+  const label = modes[mode]
+  const scope = label+' mode. Agreement and error statistics use known moving pairs. Final Δ uses the last observation. Δ is Rechrom minus UIKit.'
+  $('scope').textContent = scope
+  $('workloadScope').textContent = scope+' Each page pools comparison samples across its recordings. Quality and optional trace summaries use all recorded rows, including idle time.'
+  const groups = [...new Set([...sources, ...runs.map(page)])]
+  table('workloads',['Page','Runs','Sequences',...columns,'Input → show p95 ms','White mean','Contrast mean','Peak missing tiles'],
+    groups.map(group => {
+      const files = runs.filter(r => page(r) === group)
+      const gestures = files.flatMap(r => r.gestures)
+      const diagnostics = files.flatMap(r => r.diagnostics.quality || [])
+      const tiles = files.flatMap(r => r.diagnostics.tileStats || [])
+      const latencies = gestures.map(g => g.metrics.input_to_presented_ms).filter(num)
+      return [group, files.length, gestures.length, ...overview(gestures.flatMap(samples)),fmt(p95(latencies)),
+        white(diagnostics), fmt(mean(fractions(diagnostics,'vx')),3), maximum(values(tiles,'x'))]
+    }), groups.indexOf(page(run)))
+  const link = r => button(name(r),() => {
+    selectRun(r)
+    $('recording').scrollIntoView({block:'center'})
+  })
+  const selected = runs.indexOf(run)
+  table('runs',['Recording','Page','Sequences',...columns,'Onset Δ ms','Submit → show p95 ms','Status'],
+    runs.map(r => [link(r),page(r),r.gestures.length,...overview(r.gestures.flatMap(samples)),
+      fmt(r.metrics.onset_delta_ms),fmt(r.metrics.submit_to_present_ms?.p95),
+      r.error || (!r.gestures.length ? 'No sequences' : r.metrics.modes?.[mode]?.complete===false ? 'Incomplete' : 'Analyzed')]),selected)
+  table('quality',['Recording','Page','Predicted pt','Observed pt','Layout Δ pt','Last layout','Anchors valid / all',
+      'p95 |Δy| pt','Offsets valid / all','White mean','Contrast mean','Diagnostic p95 ms'],
+    runs.map(r => [link(r),page(r),...qualitySummary(r.diagnostics)]),selected)
+  table('trace',['Recording','Page','Raster n / p95','Compositor n / p95','Renderer n / p95',
+      'Peak missing tiles','Trace records lost','Trace errors'],
+    runs.map(r => [link(r),page(r),...traceSummary(r.diagnostics)]),selected)
+}
+function summaries() {
+  const m = gesture.metrics, total = run.metrics
+  const a = agreement(points)
+  $('cards').replaceChildren()
+  for (const [label,value] of [
+    ['Exact pixels',percent(a.exact)],['Known / moving',ratio(a.known,a.total)],
+    ['p95 |Δ| pt',fmt(a.p95)],['Max |Δ| pt',fmt(a.max)],['Final Δ pt',signed(a.final)],
+    ['First diff',time(diffs[0]?.t)]
+  ]) {
+    const tile = element('div',null,$('cards'))
+    element('small',label,tile)
+    element('strong',value,tile)
+  }
+  table('gestures',['Sequence','Down · s','Touch ms','Fingers','Samples',...columns,'Final Δ pt','Onset Δ ms'],
+    run.gestures.map((g,i) => [
+      button('Touch '+(i+1),() => { selectGesture(i); $('timeline').scrollIntoView() }),
+      fmt(g.start,6),fmt(1000*(g.up-g.start)),g.metrics.contacts,g.metrics.input_samples,
+      ...overview(samples(g)),signed(samples(g).at(-1)?.delta),fmt(g.metrics.onset_delta_ms)
+    ]), run.gestures.indexOf(gesture))
+  $('summaryBasis').textContent = 'These metrics keep the analyzer’s original basis across mode changes. '+(m.basis || total.basis || '')
+  function comparison(id, fields) {
+    function show(s,key) {
+      const v = key.split('.').reduce((obj,k) => obj?.[k],s)
+      if (v && typeof v === 'object') return [v.p50,v.p95,v.p99].map(x => fmt(x)).join(' / ')
+      if (key.endsWith('_pct')) return percent(v)
+      return num(v) ? (Number.isInteger(v) ? v : fmt(v,3)) : dash
+    }
+    table(id,['Metric','Touch','Run'],fields.map(([label,key]) => [label,show(m,key),show(total,key)]))
+  }
+  comparison('motion',[
+    ['Pixel agreement','pixel_match_pct'],['Submission agreement','submission_comparison.pixel_match_pct'],
+    ['Unknown samples','unknown_samples'],['Final Δ · pt','final_error_pt'],['Max |Δ| · pt','max_abs_pt'],
+    ['Mean |Δ| · pt','mean_abs_pt'],['|Δ| p50 / 95 / 99 · pt','abs_error_pt'],
+    ['First motion Δ · ms','onset_delta_ms'],['First release step Δ · pt','release_step_delta_pt'],
+    ['UIKit inertia to edge · ms','inertia_before_edge_native_ms'],
+    ['Presented inertia to edge · ms','inertia_before_edge_presented_ms'],
+    ['Inertia to edge Δ · ms','inertia_before_edge_delta_ms'],['Post-release Δ · ms','post_release_delta_ms'],
+    ['UIKit bounce peak · pt','bounce_native.peak_pt'],['Presented bounce peak · pt','bounce_presented.peak_pt'],
+    ['Peak Δ · pt','peak_delta_pt'],['Return Δ · ms','return_delta_ms'],
+    ['UIKit release y · pt/ms','native_release_velocity_pt_ms.y'],['Host release y · pt/s','host_release_velocity_pt_s.y'],
+    ...(run.software ? [['Host release step · s','host_release_step_s']] : []),
+    ['Rechrom release y · pt/s','rechrom_release_velocity_pt_s.y'],['Rechrom first step · s','rechrom_first_step_s'],
+    ['UIKit target · pt','native_projected_target_pt'],['Finger path · pt','path_distance_pt'],
+    ['Samples','input_samples'],['Batches','input_batches'],['Peak fingers','max_contacts']
+  ])
+  comparison('delivery',[
+    ['Input → UIKit · ms','input_to_native_ms'],['Input → submit · ms','submission_comparison.input_to_submit_ms'],
+    ['Input → presented · ms','input_to_presented_ms'],['Input → RC on link · ms','input_to_rc_observed_ms'],
+    ['Input delivery p50 / 95 / 99 · ms','input_delivery_ms'],
+    ['Frame gap p50 / 95 / 99 · ms','frame_interval_ms'],['Show gap p50 / 95 / 99 · ms','present_interval_ms'],
+    ['Render → submit p50 / 95 / 99 · ms','render_to_submit_ms'],['GPU p50 / 95 / 99 · ms','gpu_duration_ms'],
+    ['Submit → show p50 / 95 / 99 · ms','submit_to_present_ms'],['Held during movement','held_while_native_moved'],
+    ['Metal commit p50 / 95 / 99 · ms','metal_commit_ms'],['Skipped drawables','skipped_drawables'],
+    ['Repeated offsets','repeated_offsets'],['Missing presentations','missing_presentations'],
+    ['Missing markers','missing_markers'],['Peak GPU in flight','peak_gpu_inflight'],
+    ['Missing GPU timing','gpu_timing_missing'],['Tick p50 / 95 / 99 · ms','main_tick_ms'],
+    ['Main render wait · ms','main_render_wait_ms'],['Physical drops','dropped_frames'],
+    ['Quality samples','quality.samples'],['Observable offsets','quality.observable'],
+    ['Sparse white fraction · mean','quality.sparse_white_sample_fraction.mean'],
+    ['Edge contrast · mean','quality.edge_contrast.mean'],['Peak missing tiles','missing_tiles.max'],
+    ['Max section |Δ| · pt','quality.anchor_vs_ruler_abs_pt.max'],
+    ['Missing image edges','images.missing_edges'],['Max image |Δ| · pt','images.edge_vs_ruler_abs_pt.max'],
+    ['Text edge contrast · mean','images.text_contrast.mean'],['Image edge contrast · mean','images.image_contrast.mean'],
+    ['Raster task p50 / 95 / 99 · ms','raster_task_ms'],['Impl tick p50 / 95 / 99 · ms','compositor_tick_ms'],
+    ['Renderer p50 / 95 / 99 · ms','renderer_draw_ms'],['Dropped trace records','trace_dropped']
+  ])
+  $('all').textContent = JSON.stringify({touch:m,run:total},null,2)
+}
+
+// Inspect the comparison and the original event stream on their own clocks.
+const rcLabel = () => run.software ? 'Software' : mode === 'submission' ? 'Submitted' : 'Rechrom'
+const rcField = () => run.software ? 'software_y' : 'presented'
+function observation(p) {
+  if (!p) return 'No comparison at or before this time'
+  return [time(p.t), 'UIKit '+fmt(p.native,3), rcLabel()+' '+fmt(p[rcField()],3)+' '+seq(p.seq),
+          'Δ '+signed(p.delta,3)+' pt / '+signed(p.px,0)+' px'].join('   ·   ')
+}
+function eventLabel(e) {
+  let detail = ''
+  if (frameTags.includes(e.event)) detail = seq(e.sequence)
+  if (e.event === 'input' || e.event === 'contact')
+    detail = ['press','move','lift','cancel'][e.phase]+' '+seq(e.contact)+' · x '+fmt(e.x)+' y '+fmt(e.y)+' pt'
+  if (['nativePan','pan','hostPan','release','fling'].includes(e.event))
+    detail = 'vy '+fmt(e.vy,3)+(e.event === 'release' ? ' pt/ms' : ' pt/s')
+  if (e.event === 'tileStats') detail = (e.x ?? dash)+' missing tiles'
+  if (spans.includes(e.event) && num(e.duration)) detail = fmt(e.duration*1000,3)+' ms'
+  return time(e.t)+' · '+e.event+' '+detail
+}
+function readout(t,p,e) {
+  const speed = series[2].lines.map(line => fmt(previous(line.data,t)?.v,1))
+  $('hover').textContent = observation(p)+(p ? '   ·   v '+speed.join(' / ')+' pt/s' : '')
+  $('hoverDetail').textContent = [e ? 'Row · '+eventLabel(e) : 'Cursor · '+time(t),p?.hint].filter(Boolean).join('   ·   ')
+}
+function inspectFrame(id) {
+  const f = run.framesById.get(id)
+  const related = run.frameRows.get(id) || []
+  const quality = related.find(e => e.event === 'quality')
+  const image = related.find(e => e.event === 'image')
+  const anchor = related.find(e => e.event === 'anchor')
+  $('flight').replaceChildren()
+  if (!f && !related.length) return
+  const field = (key,alt) => f?.[key] ?? f?.[alt] ?? related.find(e => [key,alt].includes(e.event))?.t
+  const stage = (key,alt) => {
+    const t = field(key,alt)
+    return num(t) ? button(time(t),() => pinTime(t,related.find(e => e.event === key || e.event === alt))) : dash
+  }
+  const duration = f?.gpu_duration
+  if (run.software) {
+    table('flight',['Bitmap','Software acceptance','BGRA y · pt'],
+      [[seq(id),stage('softwareSubmit'),fmt(related.find(e => e.event==='softwareSubmit')?.y,3)]])
+    return
+  }
+  table('flight',['Frame','Render ready','Metal submit','GPU end','GPU duration','Presented','BGRA y · pt',
+      'Anchor offset · pt','Anchor Δy · pt','Image edges','Image Δy · pt','Sparse white','Contrast','Diagnostic ms'],
+    [[seq(id),stage('render'),stage('submit'),stage('gpuComplete','completed'),
+      num(duration) ? fmt(duration*1000,3)+' ms' : dash,stage('presented'),fmt(f?.y,3),
+      quality && observable(quality) ? fmt(quality.y,3) : dash,
+      anchor && measured(anchor) ? signed(anchor.y-anchor.target,3) : dash,
+      image ? ratio(image.active,image.batchCount) : dash,
+      image && num(image.y) && num(image.target) ? signed(image.y-image.target,3) : dash,
+      quality ? white([quality]) : dash,fmt(quality?.vx,3),quality ? cost([quality]) : dash]])
+}
+function showRows() {
+  const same = run.frameRows.get(selectedSeq) || []
+  $('bySeq').disabled = !same.length
+  if (!same.length) seqOnly = false
+  $('bySeq').setAttribute('aria-pressed',String(seqOnly))
+  $('earlier').disabled = selectedRow <= 0
+  $('later').disabled = selectedRow < 0 || selectedRow >= run.raw.length-1
+  const nearby = seqOnly ? same : run.raw.slice(Math.max(0,selectedRow-5),selectedRow+6)
+  const fields = (run.software ? [...new Set(nearby.flatMap(Object.keys))] : Object.keys(run.raw[0] || {}))
+    .filter(k => !['event','t','software'].includes(k))
+  const ordered = ['sequence','x','y','vx','vy','phase','flags','contact','duration','target']
+  const keys = [...new Set([...ordered.filter(k => fields.includes(k)), ...fields])]
+  const offset = $('raw').firstChild?.scrollLeft || 0
+  table('raw',['Event','Δt · ms','t · s',...keys],nearby.map(e => [
+    button(e.event,() => pinTime(e.t,e)),fmt(millis(e.t),3),e.t,...keys.map(k => e[k])
+  ]),nearby.indexOf(run.raw[selectedRow]))
+  $('raw').firstChild.scrollLeft = offset
+}
+function observationRow(p) {
+  if (!p) return null
+  // CA logs the callback in t and the compared timestamp in model. Do not
+  // mistake a different callback near modelTime for this observation.
+  if (mode==='commit')
+    return run.raw.find(e => e.event==='commit' && (run.software ? e.t : e.model)===p.t && e.y===p.native)
+  if (mode==='frame')
+    return between(run.raw,p.t,p.t).find(e => e.event==='frame' && (!p.seq || p.seq===e.sequence))
+  const tag = run.software ? 'softwareSubmit' : mode==='submission' ? 'submit' : 'presented'
+  return run.frameRows.get(p.seq)?.find(e => e.event===tag && e.t===p.t)
+}
+function pinTime(t,event=null,point=null) {
+  const p = point || previous(points,t)
+  const related = event && frameTags.includes(event.event)
+  selectedSeq = related ? event.sequence : p?.seq
+  const source = event || (p?.t===t && observationRow(p))
+  const raw = source || nearest(run.raw,t)
+  pinned = {t,p,event:source}
+  selectedRow = raw ? run.raw.indexOf(raw) : -1
+  const info = $('insight')
+  info.replaceChildren()
+  element('b',observation(p),info)
+  if (p) {
+    const context = [p.hint || (isGap(p) ? 'Unknown pixel difference' : isDiff(p) ? 'Offsets differ' : 'Same device pixel')]
+    if (num(p.native_time)) context.push('UIKit sample '+time(p.native_time))
+    if (num(p.submit_time)) context.push('Latest submit '+seq(p.submit_seq)+' at '+time(p.submit_time)+' · '+fmt(p.submitted,3)+' pt')
+    if (num(p.flags)) {
+      const flags = ['dragging','decelerating','tracking'].filter((_,i) => p.flags & (1<<i))
+      if (flags.length) context.push(flags.join(', '))
+    }
+    element('p',context.join('   ·   '),info)
+  }
+  if (raw) element('p',(source ? 'Selected row   ·   ' : 'Nearest row   ·   ')+eventLabel(raw),info)
+  const index = diffs.indexOf(p)
+  $('count').textContent = (index<0 ? diffs.length+' pixel differences' : 'Difference '+(index+1)+' of '+diffs.length)
+    +' · '+gaps.length+' unknown · '+points.length+' observations. Navigation wraps within this touch sequence.'
+  inspectFrame(selectedSeq)
+  showRows()
+  if (t>=start && t<=end && (t<left || t>right)) zoom(right-left,t)
+  showPin()
+}
+function showPin() {
+  readout(pinned.t,pinned.p,pinned.event)
+  $('pin').hidden = pinned.t < left || pinned.t > right
+  $('pin').style.left = x(pinned.t)+'px'
+  $('cursor').hidden = true
+}
+function jump(list,direction=1) {
+  if (!list.length) return
+  const i = list.indexOf(pinned.p)
+  let next = i >= 0 ? i+direction : direction>0 ? upper(list,pinned.t) : upper(list,pinned.t)-1
+  const point = list[(next+list.length)%list.length]
+  pinTime(point.t,null,point)
+}
+function stepRow(direction) {
+  const row = run.raw[selectedRow+direction]
+  if (row) { seqOnly=false; pinTime(row.t,row) }
+}
+$('earlier').onclick = () => stepRow(-1)
+$('later').onclick = () => stepRow(1)
+$('bySeq').onclick = () => { seqOnly = !seqOnly; showRows() }
+$('first').onclick = () => pinTime(diffs[0].t,null,diffs[0])
+$('next').onclick = $('forward').onclick = () => jump(diffs)
+$('previous').onclick = () => jump(diffs,-1)
+$('gap').onclick = () => jump(gaps)
+$('charts').onkeydown = e => {
+  if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+    e.preventDefault()
+    jump(points,e.key === 'ArrowRight' ? 1 : -1)
+  }
+}
+
+// Build aligned tracks once per touch/mode. Preserve gaps and actual sample times.
+function buildTracks() {
+  const {native,rc,diff,teal,purple,slate} = colors
+  const input = rows.filter(e => e.event === 'input')
+  const limit = gesture.metrics.limit_pt ?? run.area?.target
+  const velocity = key => (p,i) => {
+    const last = points[i-1]
+    if (!last || p.t<=last.t || !num(p[key]) || !num(last[key])) return null
+    return (p[key]-last[key])/(p.t-last.t)
+  }
+  const bounce = y => num(y) && num(limit) ? y-clamp(y,0,limit) : null
+  function trace(data,color,fn,style='step') {
+    return {color,style,data:data.map((p,i) => ({t:p.t,v:fn(p,i),sample:p}))}
+  }
+  const pair = fn => [trace(points,native,fn('native')), trace(points,rc,fn(rcField()),'dash')]
+  const positions = pair(key => p => p[key])
+  const excursions = pair(key => p => bounce(p[key]))
+  series = [
+    {title:'Scroll position · pt',height:142,lines:positions},
+    {title:'Error · Rechrom − UIKit · '+unit,height:82,zero:true,
+     lines:[trace(points,diff,p => unit==='px' ? p.px : p.delta)]},
+    {title:'Scroll velocity · pt/s',height:94,zero:true,lines:pair(velocity)}
+  ]
+  if (excursions.some(line => line.data.some(p => p.v)))
+    series.push({title:'Bounce · top (−) / bottom (+) · pt',height:78,zero:true,lines:excursions})
+  series.push({title:run.software ? 'Finger position · surface pt' : 'Finger position · window pt',height:82,
+    lines:[trace(input,purple,e => e.y,'dot'),trace(input,teal,e => e.x,'dot')]})
+  const pans = [['nativePan',native],['pan',purple],['hostPan',rc]].map(([tag,color]) =>
+    trace(rows.filter(e => e.event === tag),color,e => e.vy,'dot'))
+  const hasPan = pans.some(line => line.data.length)
+  if (hasPan) series.push({title:'Pan velocity · raw y in pt/s',height:76,zero:true,lines:pans})
+
+  const labels = [['UIKit',native],['Rechrom '+(run.software ? 'software bitmap' : mode==='submission' ? 'submit' : 'drawable'),rc],
+                  ['Error',diff],['Finger y',purple],['Finger x',teal]]
+  if (hasPan) labels.push(['Native pan',native],['Independent pan',purple],['Host pan',rc])
+  $('key').replaceChildren()
+  for (const [label,color] of labels) {
+    const item = element('span',null,$('key'))
+    const line = element('i',null,item)
+    line.className = 'swatch'
+    line.style.color = color
+    if (label.startsWith('Rechrom')) line.style.borderTopStyle = 'dashed'
+    item.append(label)
+  }
+
+  lanes = []
+  function lane(label,color,...tags) {
+    const events = rows.filter(e => tags.includes(e.event))
+    if (events.length || (!run.software && ['Render','Submit','GPU end','Presented'].includes(label)))
+      lanes.push({label,color,events})
+  }
+  lane('Contact',purple,run.software ? 'input' : 'contact')
+  lane('Pan',purple,'pan','nativePan','hostPan')
+  lane('Display link',native,...(run.legacyClock ? [] : ['frame']))
+  lane('Commit',native,'commit')
+  lane('Host tick',slate,'tick',...(run.legacyClock ? ['frame'] : []))
+  lane('Render',slate,'render')
+  lane('Submit',rc,'submit','softwareSubmit')
+  lane('GPU end',purple,'gpuComplete','completed')
+  lane('Presented',teal,'presented')
+  lane('Quality',teal,'quality','anchor','image')
+  lane('Raster',purple,'rasterTask')
+  lane('Compositor',slate,'compositorTick')
+  lane('Renderer',rc,'rendererDraw')
+  lane('Tiles / log',diff,'tileStats','traceDropped','traceError')
+
+  marks = []
+  function mark(t,label,color,event) {
+    if (num(t) && t>=start && t<=end) marks.push({t,label,color,event})
+  }
+  const delegates = {drag:'UIKit drag', release:'UIKit release',decelerate:'UIKit fling start',settled:'UIKit settled'}
+  for (const e of rows) {
+    if (e.event==='input' && e.phase!==1)
+      mark(e.t,['Press','','Lift','Cancel'][e.phase]+' '+seq(e.contact),purple,e)
+    if (Object.hasOwn(delegates,e.event))
+      mark(e.t,e.event==='settled' && rows.some(r => r.event==='decelerate' && r.t<=e.t)
+        ? 'UIKit fling end' : delegates[e.event],native,e)
+    if (e.event==='hostPan' && (e.released || (e.flags & 4))) mark(e.t,'Host release',rc,e)
+  }
+  for (const [key,label,color] of [['native','UIKit',native],['presented','Presented',rc]]) {
+    const m = gesture.metrics, b = m['bounce_'+key]
+    const inertia = m['inertia_before_edge_'+key+'_ms']
+    if (inertia > 0) {
+      mark(gesture.up,label+' inertia window starts',color)
+      mark(gesture.up+inertia/1000,label+' inertia window ends',color)
+    }
+    if (b?.peak_pt > 0) {
+      mark(b.start,label+' bounce begins',color)
+      mark(b.peak_time,label+' peak '+fmt(b.peak_pt)+' pt',color)
+      mark(b.return,label+' back in range',color)
+    }
+  }
+  mark(diffs[0]?.t,'First pixel difference',diff)
+  marks.sort((a,b) => a.t-b.t)
+  $('marks').replaceChildren()
+  for (const m of marks) {
+    const chip = button(m.label+' · '+time(m.t),() => pinTime(m.t,m.event))
+    chip.style.setProperty('--mark',m.color)
+    $('marks').append(chip)
+  }
+  $('method').textContent = 'Positions and signed errors hold each recorded comparison until the next. Gaps mean missing values. Scroll velocity is the change between adjacent paired samples divided by elapsed time. Stage marks use original event times. Inertia windows estimate motion from lift to the first edge or last in-range change. Bounce markers use the analyzer’s UIKit and presented streams.'
+}
+
+// All tracks share the same time transform. Only draw samples inside the zoom
+// window, plus the preceding step to preserve the value at its left edge.
+let width, pad, span, plotTop, plotBottom, unit='px'
+const x = t => pad+span*(t-left)/(right-left)
+function svg(tag,attrs,text) {
+  const el = document.createElementNS('http://www.w3.org/2000/svg',tag)
+  for (const [key,value] of Object.entries(attrs)) el.setAttribute(key,value)
+  if (text != null) el.textContent = text
+  $('plot').append(el)
+  return el
+}
+function label(x,y,text,anchor='start',cls='') {
+  svg('text',{x,y,'text-anchor':anchor,class:cls},text)
+}
+function path(d,color,style={}) {
+  if (d) svg('path',{d,stroke:color,fill:'none',...style})
+}
+function drawTrack(track,top) {
+  const bottom = top+track.height
+  track.top = top
+  track.bottom = bottom
+  const visible = track.lines.map(line => {
+    const i = upper(line.data,left)
+    let first = i
+    while (first && line.data[first-1].t===left) --first
+    if (first===i && i && line.style!=='dot') --first
+    return line.data.slice(first,upper(line.data,right))
+  })
+  let low=Infinity,high=-Infinity
+  for (const data of visible) for (const {v} of data) {
+    if (num(v)) { low=Math.min(low,v); high=Math.max(high,v) }
+  }
+  label(0,top-10,track.title,'start','title')
+  if (!num(low)) {
+    label(pad,top+track.height/2,'No readings in window')
+    return
+  }
+  if (track.zero) {low=Math.min(0,low); high=Math.max(0,high)}
+  if (high===low) {low-=1; high+=1}
+  const y = v => bottom-4-(track.height-8)*(v-low)/(high-low)
+  track.y = y
+  const decimals = high-low < 2 ? 2 : high-low < 20 ? 1 : 0
+  for (const v of [low,(high+low)/2,high]) {
+    label(pad-12,y(v)+4,fmt(v,decimals),'end')
+    path('M'+pad+' '+y(v)+'h'+span,'#e2e9ef')
+  }
+  if (low<=0 && high>=0) path('M'+pad+' '+y(0)+'h'+span,'#9dabb8')
+  track.lines.forEach((line,i) => {
+    let d='',drawing=false, dots=''
+    for (const {t,v} of visible[i]) {
+      const px = Math.max(pad,x(t))
+      if (drawing) d+='H'+px
+      if (!num(v)) {drawing=false; continue}
+      const py = y(v)
+      if (line.style !== 'dot') {
+        d+=drawing ? 'V'+py : 'M'+px+' '+py
+        drawing = true
+      }
+      if (line.style==='dot' || (visible[i].length<60 && t>=left))
+        dots+='M'+px+' '+py+'h.01'
+    }
+    if (drawing) d+='H'+(pad+span)
+    path(d,line.color,{'stroke-width':1.8,'stroke-dasharray':line.style==='dash' ? '5 3' : 'none'})
+    path(dots,line.color,{'stroke-width':4,'stroke-linecap':'round',opacity:.85})
+  })
+}
+function draw() {
+  width = $('charts').clientWidth
+  if (!width) return
+  pad = width < 500 ? 78 : 98
+  span = Math.max(1,width-pad-10)
+  const root = $('plot')
+  root.replaceChildren()
+  plotTop = 21
+  const eventTop = plotTop+20
+  plotBottom = eventTop+series.reduce((n,track) => n+track.height+30,0)+32+lanes.length*21
+  root.setAttribute('viewBox','0 0 '+width+' '+(plotBottom+24))
+  root.setAttribute('height',plotBottom+24)
+  const ticks = Math.max(2,Math.floor(span/120))
+  const decimals = right-left<.01 ? 2 : right-left<.1 ? 1 : 0
+  for (let i=0;i<=ticks;++i) {
+    const t = left+(right-left)*i/ticks
+    const align = i===ticks ? 'end' : i===0 ? 'start' : 'middle'
+    path('M'+x(t)+' '+plotTop+'V'+plotBottom,'#e2e9ef')
+    for (const y of [12,plotBottom+17]) label(x(t),y,fmt(millis(t),decimals)+' ms',align)
+  }
+  let nextLabel=0
+  for (const m of between(marks,left,right)) {
+    const px = x(m.t)
+    path('M'+px+' '+eventTop+'V'+plotBottom,m.color,{'stroke-dasharray':'3 5',opacity:.45})
+    if (m.event?.event==='input') {
+      const text = m.label.split(' ')[0]
+      const tx = Math.min(px,width-text.length*7-4)
+      if (tx>=nextLabel) {
+        label(tx,plotTop+12,text)
+        nextLabel=tx+text.length*7+10
+      }
+      svg('circle',{cx:px,cy:eventTop,r:3,fill:m.color})
+    }
+  }
+  let top=eventTop
+  for (const track of series) {
+    top+=30
+    drawTrack(track,top)
+    top+=track.height
+  }
+  label(0,top+21,'Events · recorded timestamps','start','title')
+  top+=32
+  for (const lane of lanes) {
+    lane.y = top+10
+    label(pad-9,lane.y+4,lane.label,'end')
+    path('M'+pad+' '+lane.y+'h'+span,'#dee7f0')
+    let ticks='',bars=''
+    for (const e of lane.events) {
+      const finish = spans.includes(e.event) && e.duration>0 ? e.t+e.duration : e.t
+      if (e.t>right || finish<left) continue
+      const a = x(Math.max(left,e.t)), b = x(Math.min(finish,right))
+      if (b>a) bars+='M'+a+' '+lane.y+'H'+b
+      if (e.t>=left) ticks+='M'+a+' '+(lane.y-5)+'v10'
+    }
+    path(bars,lane.color,{'stroke-width':6,opacity:.5})
+    path(ticks,lane.color,{'stroke-width':1.8})
+    top+=21
+  }
+}
+
+function zoom(length,center) {
+  length = clamp(length,Math.min(.001,end-start),end-start)
+  left = clamp(center-length/2,start,end-length)
+  right = left+length
+  const remaining = end-start-length
+  $('pan').disabled = $('out').disabled = remaining<1e-8
+  $('in').disabled = length<=.001
+  $('pan').value = remaining<1e-8 ? 0 : Math.round(1000*(left-start)/remaining)
+  $('window').textContent = time(left)+' – '+time(right)
+  draw()
+  if (pinned) showPin()
+}
+$('pan').oninput = () => {
+  const length = right-left
+  zoom(length,start+length/2+(end-start-length)*Number($('pan').value)/1000)
+}
+function scaleBy(factor) {
+  const center = pinned.t>=left && pinned.t<=right ? pinned.t : (left+right)/2
+  zoom((right-left)*factor,center)
+}
+$('out').onclick = () => scaleBy(2)
+$('in').onclick = () => scaleBy(.5)
+$('full').onclick = () => zoom(end-start,start)
+$('touch').onclick = () => zoom(gesture.up-start+.05,start)
+$('unit').onclick = () => {
+  unit = unit==='px' ? 'pt' : 'px'
+  $('unit').textContent = 'Error · '+unit
+  buildTracks()
+  draw()
+}
+const charts = $('charts')
+let drag = null
+function pointer(e) {
+  const box = charts.getBoundingClientRect()
+  const px = clamp(e.clientX-box.left,pad,pad+span)
+  const py = e.clientY-box.top
+  const t = left+(right-left)*(px-pad)/span
+  const lane = lanes.find(l => Math.abs(l.y-py)<=10)
+  if (lane) {
+    const event = nearest(lane.events,t)
+    if (event && Math.abs(x(event.t)-px)<9) return {px,t:event.t,event}
+  }
+  const track = series.find(s => py>=s.top && py<=s.bottom)
+  if (track?.lines[0].style==='dot' && track.y) {
+    let event, distance=12
+    for (const line of track.lines) {
+      const p = nearest(line.data,t)
+      if (!num(p?.v)) continue
+      const d = Math.hypot(x(p.t)-px,track.y(p.v)-py)
+      if (d<distance) { event=p.sample; distance=d }
+    }
+    if (event) return {px,t:event.t,event}
+  }
+  return {px,t}
+}
+charts.onpointerdown = e => {
+  if (!e.isPrimary || e.button!==0) return
+  charts.setPointerCapture(e.pointerId)
+  drag = pointer(e).px
+}
+charts.onpointermove = e => {
+  if (!e.isPrimary) return
+  const {px,t,event} = pointer(e)
+  if (drag!=null) {
+    $('brush').hidden = false
+    $('brush').style.left = Math.min(px,drag)+'px'
+    $('brush').style.width = Math.abs(px-drag)+'px'
+  }
+  $('cursor').style.left = x(t)+'px'
+  $('cursor').hidden = false
+  readout(t,previous(points,t),event || nearest(rows,t))
+}
+function clearPointer() {
+  drag = null
+  $('brush').hidden = true
+  showPin()
+}
+charts.onpointerup = e => {
+  if (!e.isPrimary || drag==null) return
+  const {px,t,event} = pointer(e)
+  if (Math.abs(px-drag)>6) {
+    const scale = (right-left)/span
+    zoom(Math.abs(px-drag)*scale,left+((px+drag)/2-pad)*scale)
+  } else pinTime(t,event)
+  clearPointer()
+}
+charts.onpointerleave = () => { if (drag==null) showPin() }
+charts.onpointercancel = clearPointer
+window.addEventListener('resize',() => { if (pinned) { draw(); showPin() } })
+
+function selectMode(key,reset=false) {
+  const old = pinned
+  pinned = null
+  mode = key
+  points = samples(gesture)
+  diffs = points.filter(isDiff)
+  gaps = points.filter(isGap)
+  $('mode').replaceChildren()
+  for (const [key,label] of Object.entries(modes)) {
+    const control = button(label,() => selectMode(key))
+    control.disabled = !gesture.modes[key]?.length
+    control.setAttribute('aria-pressed',String(key===mode))
+    control.title = control.disabled ? 'No samples for this touch sequence' :
+      gesture.metrics.modes?.[key]?.basis || descriptions[key]
+    $('mode').append(control)
+  }
+  for (const id of ['next','forward','previous','first']) $(id).disabled = !diffs.length
+  $('gap').disabled = !gaps.length
+  const score = gesture.metrics.modes?.[mode]
+  const basis = run.software ? score?.basis : mode==='frame' ? descriptions.frame :
+    (mode==='commit' && !run.legacyClock ? 'After CA commit · ' : '')+(score?.basis || descriptions[mode])
+  $('basis').textContent = !points.length ? 'No paired observations. Available input and event tracks are shown.' :
+    basis+(score?.complete===false ? ' · Incomplete coverage' : '')
+  $('scoring').textContent = run.legacy ? 'Legacy model-time comparison across all samples.' :
+    'Agreement, p95 and maximum error use known moving pairs. Final error and difference navigation include stationary samples.'
+  buildTracks()
+  if (reset) {
+    // Keep the idle tail reachable without letting it obscure a short flick.
+    let stop = gesture.up || start
+    for (const p of points) if (p.motion) stop=Math.max(stop,p.t)
+    for (const m of marks) stop=Math.max(stop,m.t)
+    zoom(!run.gestures.length || run.legacy ? end-start : stop-start+.12,start)
+  } else draw()
+  pinTime(reset ? points[0]?.t ?? start : old.t)
+  summaries()
+  compare()
+}
+function selectGesture(index) {
+  const fallback = run.raw.find(e => e.event==='input')?.t ?? run.raw[0]?.t ?? 0
+  gesture = run.gestures[index] || {start:fallback,end:run.raw.at(-1)?.t ?? fallback,modes:{},metrics:{}}
+  $('gesture').selectedIndex = index
+  start = gesture.start
+  end = Math.max(gesture.end,start+.0001)
+  rows = between(run.raw,start,end)
+  $('touch').disabled = !num(gesture.up)
+  seqOnly = false
+  selectMode(samples(gesture).length ? mode : Object.keys(modes).find(key => gesture.modes[key]?.length) || 'frame',true)
+}
+function selectRun(r) {
+  run = r
+  $('recording').selectedIndex = runs.indexOf(run)
+  const gestures = r.gestures.map((g,i) => 'Touch '+(i+1)+' · '+fmt((g.up-g.start)*1000,1)+' ms'+(g.metrics.cancelled ? ' · canceled' : ''))
+  choose('gesture',gestures.length ? gestures : ['No touch sequences'],0)
+  metadata()
+  selectGesture(0)
+}
+$('recording').onchange = () => selectRun(runs[$('recording').selectedIndex])
+$('gesture').onchange = () => selectGesture($('gesture').selectedIndex)
+if (runs.length) {
+  runs.forEach(prepare)
+  choose('recording',runs.map(r => name(r)+' · '+page(r)),0)
+  selectRun(runs.find(r => r.gestures.length) || runs[0])
+} else {
+  $('notice').hidden = false
+  $('notice').textContent = 'Run report.py on a recording to populate this report.'
+  for (const section of document.querySelectorAll('section,details')) section.hidden = true
+}
+</script>
+</body>
+</html>

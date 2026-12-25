@@ -4,10 +4,12 @@
 
 mod display;
 mod input;
+mod metal;
 mod services;
 mod text_input;
 
-use display::{Display, Link, Surface};
+use display::{Display, Link};
+use metal::Surface;
 use platform::host::{
     drag,
     window::{
@@ -39,7 +41,7 @@ extern "C" {
 
 // A retained, immutable ARC token with a weak view. rc_post resolves the
 // weak reference only on the main queue. A disconnected scene runs pending
-// completion tasks with None, including outstanding display swaps.
+// completion tasks with None.
 struct Handle(*const c_void);
 unsafe impl Send for Handle {}
 unsafe impl Sync for Handle {}
@@ -68,6 +70,7 @@ pub struct Scene {
     display: Display,
     link: Arc<Link>,
     contacts: RefCell<input::Contacts>,
+    clock: platform::host::SceneClock,
     consume: RefCell<Box<dyn FnMut(&Window, Event)>>,
     pending: RefCell<VecDeque<Event>>,
 }
@@ -166,7 +169,7 @@ where
         display: Box::new(display.clone()),
         controls: Rc::default(),
         services: services::window_services(config),
-        output: Box::new(Surface::new(handle)),
+        output: Box::new(Surface::new(view)),
         connect_vsync: Box::new(move |_, callback| source.connect(callback)),
     };
     let window = Window(view);
@@ -196,6 +199,7 @@ where
         display,
         link,
         contacts: RefCell::default(),
+        clock: platform::host::SceneClock::default(),
         consume: RefCell::new(Box::new(consume)),
         pending: RefCell::default(),
     })))
@@ -208,6 +212,7 @@ unsafe extern "C" fn rc_disconnect(scene: *mut Scene) {
 }
 #[no_mangle]
 extern "C" fn rc_suspend(scene: &Scene) {
+    scene.clock.reset();
     input::cancel(scene);
     scene.send(Event::Suspend);
 }

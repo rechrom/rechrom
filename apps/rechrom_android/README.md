@@ -6,6 +6,12 @@ Rechrom renders both the controls and web content to a single SurfaceView.
 The [platform adapter](../../crates/platform/platform_android) owns Android
 input, display timing, software output, JNI and clipboard access.
 
+Android and iOS use the same mobile touch preferences, gesture recognizer,
+fling curve, braking and elastic overscroll. Android supplies MotionEvent
+contact IDs, DIP coordinates and historical samples. Choreographer timestamps
+share the same scene clock. Native pan observations are optional. Android
+does not run an additional gesture detector or scroller.
+
 ## Build, install and launch
 
 Use a Linux x86-64 or macOS build host with rustup, JDK 17 or 21, the

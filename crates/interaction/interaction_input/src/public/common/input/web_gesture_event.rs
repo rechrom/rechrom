@@ -9,8 +9,8 @@ use super::web_input_event::{Type, WebInputEvent, WebInputEventPayload};
 use super::web_pointer_properties::PointerType;
 use crate::base::time::time::TimeTicks;
 use crate::ui::events::types::scroll_types::ScrollGranularity;
-use gfx::{PointF, SizeF, Vector2dF};
 use gfx::Transform;
+use gfx::{PointF, SizeF, Vector2dF};
 use std::{
     any::Any,
     ops::{Deref, DerefMut},
@@ -139,6 +139,10 @@ impl Default for TwoFingerTap {
 }
 #[derive(Clone, Copy, Debug)]
 pub struct ScrollBegin {
+    /// Host DIP to widget scale, captured before flattening the event.
+    pub widget_scale: f32,
+    /// The host already sampled this pan for the display update.
+    pub host_pan: bool,
     pub scrollable_area_element_id: u64,
     pub delta_x_hint: f32,
     pub delta_y_hint: f32,
@@ -153,6 +157,8 @@ pub struct ScrollBegin {
 impl Default for ScrollBegin {
     fn default() -> Self {
         Self {
+            widget_scale: 1.,
+            host_pan: false,
             scrollable_area_element_id: Default::default(),
             delta_x_hint: Default::default(),
             delta_y_hint: Default::default(),
@@ -172,10 +178,16 @@ pub struct TouchFlingStep {
     /// Time covered by this generated displacement, including skipped ticks.
     pub duration: std::time::Duration,
     pub deceleration_rate: f64,
+    /// Per-axis displacement multipliers already applied to this delta.
+    /// Elastic handoff uses the underlying, unboosted velocity.
+    pub gain: [f64; 2],
+    /// Only the first step of a slow release depends on existing stretch.
+    pub requires_stretch: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct ScrollUpdate {
+    pub host_pan: bool,
     pub fling_step: Option<TouchFlingStep>,
     pub delta_x: f32,
     pub delta_y: f32,
@@ -187,6 +199,7 @@ pub struct ScrollUpdate {
 impl Default for ScrollUpdate {
     fn default() -> Self {
         Self {
+            host_pan: false,
             fling_step: None,
             delta_x: Default::default(),
             delta_y: Default::default(),
@@ -220,8 +233,17 @@ impl Default for ScrollEnd {
 }
 #[derive(Clone, Copy, Debug)]
 pub struct FlingStart {
+    /// Original blended velocity in DIPs/s, before narrowing to the routed
+    /// velocity components. Only unchanged axes can retain this precision.
+    pub pan_velocity: Option<[f64; 2]>,
+    /// Speed before the release blend, for thresholds and repeated flicks.
+    pub current_pan_velocity: Option<[f64; 2]>,
     pub velocity_x: f32,
     pub velocity_y: f32,
+    /// Model time to integrate on the release display update. Explicit zero
+    /// anchors the curve there, even for an older hardware sample.
+    pub first_step: Option<std::time::Duration>,
+    pub requires_stretch: bool,
     pub target_viewport: bool,
 }
 impl Default for FlingStart {
@@ -229,8 +251,23 @@ impl Default for FlingStart {
         Self {
             velocity_x: Default::default(),
             velocity_y: Default::default(),
+            pan_velocity: None,
+            current_pan_velocity: None,
+            first_step: None,
+            requires_stretch: false,
             target_viewport: Default::default(),
         }
+    }
+}
+impl FlingStart {
+    pub(crate) fn routed_pan_velocity(&self) -> [f64; 2] {
+        let routed = [self.velocity_x, self.velocity_y];
+        std::array::from_fn(|i| {
+            self.pan_velocity
+                .map(|v| v[i])
+                .filter(|&v| v as f32 == routed[i])
+                .unwrap_or_else(|| f64::from(routed[i]))
+        })
     }
 }
 #[derive(Clone, Copy, Debug)]

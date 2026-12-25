@@ -154,6 +154,12 @@ impl ElasticOverscrollController {
         }
     }
 
+    pub fn configure_pan(&mut self, id: ElementId, scale: f32) {
+        if let Some(touch) = self.entries.get_mut(&id).and_then(|e| e.touch.as_mut()) {
+            touch.widget_scale = Some(scale.into());
+        }
+    }
+
     // A touch can arrest a return before GestureScrollBegin, including a
     // tap which never turns into a drag. A new pan adopts the held position.
     pub fn touch_contact<D: CompositorDelegateForInput>(
@@ -161,19 +167,30 @@ impl ElasticOverscrollController {
         context: &mut ElasticContext<'_, D>,
         down: bool,
         time: TimeTicks,
-    ) {
+        widget_scale: Option<f32>,
+    ) -> bool {
+        let mut caught = false;
         for (&id, entry) in &mut self.entries {
             let Some(touch) = &mut entry.touch else { continue };
             if down && touch.moving() {
-                *touch = TouchOverscroll::default();
-                touch.held = true;
+                // A tap can catch and release a spring without a pan begin.
+                // Use the widget grid even when the tree's device scale is 1.
+                caught |= touch.catch(widget_scale);
                 entry.state = State::ActiveScroll;
-            } else if !down && touch.held {
-                touch.release(context.stretch_amount(id), time);
-                entry.state = State::MomentumAnimated;
-                context.request_one_begin_frame();
+            } else if !down && !touch.ended {
+                // GestureScrollEnd can arrive later with the older hardware
+                // timestamp. Only a stationary return starts at this lift.
+                if touch.widget_scale.is_some() {
+                    touch.lift_time = Some(time);
+                }
+                if touch.held {
+                    touch.release(context.stretch_amount(id), time);
+                    entry.state = State::MomentumAnimated;
+                    context.request_one_begin_frame();
+                }
             }
         }
+        caught
     }
 
     pub fn unwind_touch<D: CompositorDelegateForInput>(
@@ -190,7 +207,7 @@ impl ElasticOverscrollController {
             return Vector2dF::default();
         }
         let old = context.stretch_amount(id);
-        if old.IsZero() && step.is_none() {
+        if old.IsZero() && step.is_none() && !touch.has_raw_drag() {
             return delta;
         }
         let mut stretch = old;
@@ -233,7 +250,7 @@ impl ElasticOverscrollController {
             }
             let mut excess = context.constrain_overscroll_delta(id, result.unused_scroll_delta);
             let old = context.stretch_amount(id);
-            if excess.IsZero() && old.IsZero() {
+            if excess.IsZero() && old.IsZero() && !touch.has_raw_drag() {
                 return false;
             }
             Self::filter_edges(context, id, entry.overscroll_behavior, &mut excess);

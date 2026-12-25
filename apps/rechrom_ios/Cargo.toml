@@ -4,7 +4,11 @@ version = "0.0.1"
 edition = "2021"
 publish = false
 
+[features]
+scroll_probe = ["dep:browser_tracing", "browser_app/detailed_input_tracing"]
+
 [dependencies]
+browser_tracing = { path = "../../crates/base/tracing", optional = true }
 browser_app = { path = "../../crates/browser/browser_app" }
 platform = { path = "../../crates/platform/platform" }
 

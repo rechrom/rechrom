@@ -67,6 +67,9 @@ fn input_preferences() -> platform::InputPreferences {
     let mut input = platform::InputPreferences::default();
     // runtime_enabled_features.json5 and the PagePopup dependency gate.
     input.page_popup_copy_paste = !cfg!(any(target_os = "android", target_os = "ios"));
+    if cfg!(any(target_os = "ios", target_os = "android")) {
+        input.scroll = platform::ScrollPreferences::mobile();
+    }
     input.scroll.handle_wheel_modifiers = cfg!(any(
         target_os = "windows",
         target_os = "linux",

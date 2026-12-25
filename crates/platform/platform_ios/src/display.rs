@@ -1,37 +1,20 @@
-//! Display geometry, demand-driven CADisplayLink callbacks and the software surface.
-//! Browser frame demand and Viz presentation scheduling stay above this layer.
-mod frame_queue;
-
-use self::frame_queue::{Frame, FrameQueue};
+//! Screen geometry and demand-driven display timing. See metal.rs for output.
 use super::{Event, Handle, Scene, View};
 use platform::{
     display::{ColorGamut, DisplayProvider, ScreenInfo, ScreenRect},
-    host::{output::*, window::WindowMetrics},
+    host::{output::OutputSize, window::WindowMetrics},
     vsync::{VSyncCallback, VSyncProvider, VSyncTick},
 };
 use std::{
-    any::Any,
     cell::Cell,
-    ffi::c_void,
     io,
     rc::Rc,
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Arc, Mutex, Weak,
-    },
-    time::{Duration, Instant},
+    sync::{Arc, Mutex, Weak},
+    time::Duration,
 };
 
 extern "C" {
     fn rc_arm_link(view: View);
-    // Consumes the allocation on every path, even if the scene has resized.
-    fn rc_present(
-        view: View,
-        owner: *mut c_void,
-        pixels: *const u32,
-        width: u32,
-        height: u32,
-    ) -> bool;
 }
 
 #[repr(C)]
@@ -141,7 +124,13 @@ impl VSyncProvider for Subscription {
 }
 
 #[no_mangle]
-extern "C" fn rc_tick(scene: &Scene, age: f64, period: f64) -> bool {
+extern "C" fn rc_tick(
+    scene: &Scene,
+    model_time: f64,
+    media_now: f64,
+    period: f64,
+    input: bool,
+) -> bool {
     let Ok(interval) = Duration::try_from_secs_f64(period) else {
         return true;
     };
@@ -150,7 +139,9 @@ extern "C" fn rc_tick(scene: &Scene, age: f64, period: f64) -> bool {
     }
     {
         let mut state = scene.link.state.lock().unwrap();
-        if *state != LinkState::Requested {
+        // Keep the real source phase even when the first touch arrives while
+        // idle. FrameDemand can issue this cycle once the input requests it.
+        if *state != LinkState::Requested && !input {
             *state = LinkState::Paused;
             return false;
         }
@@ -164,7 +155,7 @@ extern "C" fn rc_tick(scene: &Scene, age: f64, period: f64) -> bool {
         .as_ref()
         .and_then(Weak::upgrade);
     if let Some(callback) = callback {
-        let timestamp = super::input::timestamp(age);
+        let timestamp = scene.clock.at(model_time, media_now);
         callback(VSyncTick {
             timestamp,
             interval,
@@ -173,105 +164,4 @@ extern "C" fn rc_tick(scene: &Scene, age: f64, period: f64) -> bool {
         });
     }
     true
-}
-
-impl HostPixelStorage for Frame {
-    fn pixels(&self) -> &[u32] {
-        &self.pixels
-    }
-    fn pixels_mut(&mut self) -> &mut [u32] {
-        &mut self.pixels
-    }
-    fn into_any(self: Box<Self>) -> Box<dyn Any> {
-        self
-    }
-}
-impl OutputBuffer for Frame {
-    fn row_stride(&self) -> usize {
-        self.width as usize
-    }
-    fn format(&self) -> PixelFormat {
-        PixelFormat::Bgra8888
-    }
-    fn retained(&self) -> bool {
-        // A recycled buffer may be several frames old. Require full damage.
-        false
-    }
-}
-
-#[no_mangle]
-unsafe extern "C" fn rc_release_frame(owner: *mut c_void) {
-    // Matches the one Arc handed to the provider in present_prepared.
-    drop(Arc::from_raw(owner.cast::<Frame>()));
-}
-
-pub(super) struct Surface {
-    frames: FrameQueue,
-    handle: Arc<Handle>,
-    generation: Arc<AtomicU64>,
-}
-impl Surface {
-    pub(super) fn new(handle: Arc<Handle>) -> Self {
-        Self {
-            handle,
-            generation: Arc::default(),
-            frames: FrameQueue::default(),
-        }
-    }
-}
-impl OutputDevice for Surface {
-    fn invalidate_pending_presentations(&mut self) {
-        self.generation.fetch_add(1, Ordering::Release);
-        self.frames.discard();
-    }
-    fn prepare_render_target(
-        &mut self,
-        size: OutputSize,
-        _: u64,
-        _: &[Rect],
-    ) -> io::Result<Box<dyn OutputBuffer>> {
-        Ok(self.frames.acquire(size.width, size.height)?)
-    }
-    fn present_prepared(
-        &mut self,
-        buffer: Box<dyn OutputBuffer>,
-        _: u64,
-        swap: SwapAck,
-        feedback: Presentation,
-    ) -> io::Result<()> {
-        let frame = buffer
-            .into_any()
-            .downcast::<Frame>()
-            .map_err(|_| io::Error::other("foreign iOS buffer"))?;
-        let frame = self.frames.submit(frame);
-        let generation = self.generation.clone();
-        let submitted = generation.load(Ordering::Acquire);
-        let start = Instant::now();
-        self.handle.post(move |scene| {
-            let accepted = scene.is_some_and(|scene| {
-                if submitted != generation.load(Ordering::Acquire) {
-                    return false;
-                }
-                let (width, height, pixels) = (frame.width, frame.height, frame.pixels.as_ptr());
-                unsafe {
-                    rc_present(
-                        scene.window.0,
-                        Arc::into_raw(frame).cast_mut().cast(),
-                        pixels,
-                        width,
-                        height,
-                    )
-                }
-            });
-            swap(start, Instant::now());
-            // CALayer contents has no presentation timestamp. CADisplayLink
-            // predicts a future refresh and cannot acknowledge this frame.
-            feedback(PresentationOutcome::Unavailable(if accepted {
-                PresentationUnavailableReason::BackendHasNoTimestamp
-            } else {
-                PresentationUnavailableReason::DiscardedBeforePresentation
-            }));
-        });
-        Ok(())
-    }
 }

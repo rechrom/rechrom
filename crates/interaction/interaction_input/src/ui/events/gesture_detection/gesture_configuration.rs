@@ -1,11 +1,12 @@
 // Copyright 2014 The Chromium Authors. BSD-style license.
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: ui/events/gesture_detection/gesture_configuration.h:206-275.
-use crate::host::input_preferences::TouchScrollThresholds;
+use crate::host::input_preferences::ScrollPreferences;
 
 #[derive(Clone, Debug)]
 pub struct GestureProviderConfig {
     pub display_size: (i32, i32),
+    pub use_scroll_view_gestures: bool,
     pub touch_slop: f32,
     pub stylus_slop: f32,
     pub double_tap_slop: f32,
@@ -27,6 +28,7 @@ impl Default for GestureProviderConfig {
     fn default() -> Self {
         Self {
             display_size: (0, 0),
+            use_scroll_view_gestures: false,
             touch_slop: 15.,
             stylus_slop: 20.,
             double_tap_slop: 20.,
@@ -48,9 +50,12 @@ impl Default for GestureProviderConfig {
 
 impl GestureProviderConfig {
     // gesture_provider_config_helper.cc:30-40, gesture_configuration_android.cc:47-66.
-    pub(crate) fn ForWidget(thresholds: Option<TouchScrollThresholds>) -> Self {
-        let mut config = Self::default();
-        if let Some(settings) = thresholds {
+    pub(crate) fn ForWidget(scroll: ScrollPreferences) -> Self {
+        let mut config = Self {
+            use_scroll_view_gestures: scroll.use_scroll_view_gestures,
+            ..Self::default()
+        };
+        if let Some(settings) = scroll.touch_thresholds {
             config.touch_slop = settings.touch_slop as f32;
             config.span_slop = config.touch_slop * 2.0;
             config.stylus_slop = config.touch_slop * 1.5;

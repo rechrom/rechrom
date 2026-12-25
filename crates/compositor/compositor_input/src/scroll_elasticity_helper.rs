@@ -42,6 +42,7 @@ use layerize_commit::{
 // its methods are inherent below.
 // Source: cc/input/scroll_elasticity_helper.cc:21-63.
 fn ApplyDrawnStretchAmount<T: PropertyTreeTransform>(
+    helper: &ScrollElasticityHelperImpl,
     tree: &mut TransformTree<T>,
     context: &mut TransformTreeContext<'_, T>,
     node: &ScrollNode,
@@ -50,7 +51,8 @@ fn ApplyDrawnStretchAmount<T: PropertyTreeTransform>(
     tree_effects: &mut dyn ElasticityTreeEffects,
     host: Option<&mut dyn ElasticityHostEffects>,
 ) {
-    if !tree.SetDrawnElasticOverscroll(node.element_id, amount) {
+    let drawn = helper.DrawnStretchAmount(*amount, context.state.stretch_overscroll);
+    if !tree.SetDrawnElasticOverscroll(node.element_id, &drawn) {
         return;
     }
     let is_root = node.scrolls_inner_viewport || node.scrolls_outer_viewport;
@@ -77,12 +79,29 @@ pub struct ScrollElasticityHelperImpl {
     // Rust identity mapping of source non-owning raw_ptr. The current call
     // supplies its live host; no Page/HostImpl reference is retained.
     host_impl_: compositor_tree::LayerTreeHostId,
+    snap_translation_to_pixels_: bool,
 }
 impl ScrollElasticityHelperImpl {
     // Source: cc/input/scroll_elasticity_helper.cc:97-101.
     // The defaulted C++ destructor has the same empty-body Rust drop behavior.
     pub fn new(owner: compositor_tree::LayerTreeHostId) -> Self {
-        Self { host_impl_: owner }
+        Self {
+            host_impl_: owner,
+            snap_translation_to_pixels_: false,
+        }
+    }
+    pub(super) fn SetSnapTranslationToPixels(&mut self, enabled: bool) {
+        self.snap_translation_to_pixels_ = enabled;
+    }
+    // The ScrollTree keeps the continuous distance for reversals and
+    // re-grabs. Only a host pan's translation uses the display pixel grid.
+    // A stretch transform needs the full distance to compute its scale.
+    pub(super) fn DrawnStretchAmount(&self, amount: Vector2dF, stretch: bool) -> Vector2dF {
+        if self.snap_translation_to_pixels_ && !stretch {
+            crate::touch_overscroll::drawn_translation(amount)
+        } else {
+            amount
+        }
     }
     pub fn owner_id(&self) -> compositor_tree::LayerTreeHostId {
         self.host_impl_
@@ -115,6 +134,7 @@ impl ScrollElasticityHelperImpl {
     }
     // Source: cc/input/scroll_elasticity_helper.cc:200-253.
     fn ApplyStretchAmountsTo<T: PropertyTreeTransform>(
+        &self,
         active: &ScrollTree,
         target: &ScrollTree,
         transform: &mut TransformTree<T>,
@@ -139,6 +159,7 @@ impl ScrollElasticityHelperImpl {
                 .as_mut()
                 .map(|h| &mut **h as &mut dyn ElasticityHostEffects);
             ApplyDrawnStretchAmount(
+                self,
                 transform,
                 context,
                 node,
@@ -162,6 +183,7 @@ impl ScrollElasticityHelperImpl {
                 .as_mut()
                 .map(|h| &mut **h as &mut dyn ElasticityHostEffects);
             ApplyDrawnStretchAmount(
+                self,
                 transform,
                 context,
                 node,
@@ -266,7 +288,7 @@ impl ScrollElasticityHelperImpl {
                 state: context.state,
                 cached_data: context.cached_data,
             };
-            Self::ApplyStretchAmountsTo(
+            self.ApplyStretchAmountsTo(
                 active,
                 target.scroll_tree,
                 context.transform_tree,
@@ -290,7 +312,7 @@ impl ScrollElasticityHelperImpl {
                 state: context.state,
                 cached_data: context.cached_data,
             };
-            Self::ApplyStretchAmountsTo(
+            self.ApplyStretchAmountsTo(
                 target.scroll_tree,
                 target.scroll_tree,
                 context.transform_tree,
@@ -343,6 +365,7 @@ impl ScrollElasticityHelperImpl {
                     cached_data: context.cached_data,
                 };
                 ApplyDrawnStretchAmount(
+                    self,
                     context.transform_tree,
                     &mut transforms,
                     node,

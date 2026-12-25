@@ -8,6 +8,8 @@ use interaction::embedder::{
 };
 use std::{ffi::CString, io, rc::Rc, sync::Arc};
 
+mod clock;
+pub use clock::SceneClock;
 pub mod drag;
 pub mod output;
 pub mod wheel;

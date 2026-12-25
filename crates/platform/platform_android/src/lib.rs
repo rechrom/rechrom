@@ -76,9 +76,6 @@ pub struct Configuration {
     version: *const c_char,
     tablet: bool,
     touch_points: i32,
-    touch_slop: u32,
-    min_fling: u32,
-    max_fling: u32,
     geometry: display::Geometry,
 }
 
@@ -90,6 +87,7 @@ pub struct Scene {
     link: Arc<Link>,
     surface: Surface,
     contacts: RefCell<input::Contacts>,
+    clock: platform::host::SceneClock,
     devices: Arc<services::Devices>,
     deliver: RefCell<Box<dyn FnMut(&Window, Event)>>,
     deferred: RefCell<VecDeque<Event>>,
@@ -237,6 +235,7 @@ where
         surface,
         devices,
         contacts: RefCell::default(),
+        clock: platform::host::SceneClock::default(),
         deliver: RefCell::new(Box::new(deliver)),
         deferred: RefCell::default(),
     });

@@ -45,6 +45,7 @@ impl GesturePacket {
         e: &WebTouchEvent,
         primary_touch_id: u32,
         gestures: Vec<WebGestureEvent>,
+        scroll_view: bool,
     ) -> Self {
         let source = match e.GetType() {
             Type::kTouchStart if e.IsTouchSequenceStart() => GestureSource::Start,
@@ -52,6 +53,9 @@ impl GesturePacket {
             Type::kTouchMove => GestureSource::Move,
             Type::kTouchEnd if e.IsTouchSequenceEnd() => GestureSource::End,
             Type::kTouchEnd => GestureSource::PointerUp,
+            Type::kTouchCancel if scroll_view && !e.IsTouchSequenceEnd() => {
+                GestureSource::PointerUp
+            }
             _ => GestureSource::Cancel,
         };
         let mut event = WebGestureEvent::new(

@@ -12,7 +12,9 @@ use gfx::PointF;
 impl GestureProvider {
     pub(super) fn scale(&mut self, e: &WebTouchEvent, events: &mut Vec<WebGestureEvent>) {
         let (x, y, n) = Self::focus(e, true);
-        if e.GetType() == Type::kTouchCancel || e.IsTouchSequenceEnd() {
+        if (e.GetType() == Type::kTouchCancel && self.scroll_view.is_none())
+            || e.IsTouchSequenceEnd()
+        {
             if self.pinching {
                 let index = events
                     .iter()

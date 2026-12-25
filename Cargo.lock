@@ -4633,6 +4633,7 @@ name = "rechrom_ios"
 version = "0.0.1"
 dependencies = [
  "browser_app",
+ "browser_tracing",
  "platform",
  "platform_ios",
  "platform_system",

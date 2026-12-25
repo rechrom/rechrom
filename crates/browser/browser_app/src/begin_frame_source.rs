@@ -11,11 +11,22 @@ const LOGICAL_FRAME_SOURCE_COUNT: usize = 3;
 
 #[derive(Default)]
 struct OrderedFrameDispatch {
+    // When the host supplies complete input batches, enqueue the pulse behind
+    // the batch on the same FIFO. Both cc and Viz must cross this boundary.
+    input_queue: std::sync::OnceLock<QueuedFrameNotify>,
     clients: Mutex<[Option<QueuedFrameNotify>; LOGICAL_FRAME_SOURCE_COUNT]>,
 }
 
 impl OrderedFrameDispatch {
     fn issue(&self, frame: BeginFrame) {
+        if let Some(post) = self.input_queue.get() {
+            post(frame);
+        } else {
+            self.dispatch(frame);
+        }
+    }
+
+    fn dispatch(&self, frame: BeginFrame) {
         // These logical clients are ordered phases of one browser frame, not
         // independent BeginFrameObservers. FrameDemand already gates the
         // physical source. Once it emits a pulse, input, compositor and display
@@ -71,6 +82,11 @@ impl OrderedBeginFrameSource {
         })
     }
 
+    pub(crate) fn order_after_input(&self, post: QueuedFrameNotify) -> io::Result<()> {
+        self.dispatch.input_queue.set(post)
+            .map_err(|_| io::Error::other("frame source already has an input queue"))
+    }
+
     pub fn GetFrameSource(&self, index: usize) -> io::Result<Arc<LogicalBeginFrameSource>> {
         if index >= LOGICAL_FRAME_SOURCE_COUNT {
             return Err(io::Error::new(
@@ -103,6 +119,10 @@ pub struct LogicalBeginFrameSource {
 }
 
 impl LogicalBeginFrameSource {
+    pub(crate) fn dispatch_queued(&self, frame: BeginFrame) {
+        self.dispatch.dispatch(frame);
+    }
+
     pub fn set_paused(&self, paused: bool) {
         self.source.set_paused(paused);
     }
@@ -187,6 +207,30 @@ mod tests {
         tick(pulse(start + interval, interval));
         assert_eq!(rx.try_recv().unwrap().frame_time, start + interval);
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn queued_pulse_cannot_overtake_host_input_or_issue_viz_early() {
+        let mut clock = None;
+        let source = OrderedBeginFrameSource::new(|tick| {
+            clock = Some(tick.clone());
+            Ok(Box::new(ManualClock { requests: Arc::default(), tick }))
+        }).unwrap();
+        let (post, queue) = std::sync::mpsc::channel();
+        let host = post.clone();
+        source.order_after_input(Arc::new(move |f| host.send(Some(f)).unwrap())).unwrap();
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        for i in [2, 1] {
+            let log = observed.clone();
+            source.GetFrameSource(i).unwrap().SetClient(Arc::new(move |_| log.lock().unwrap().push(i))).unwrap();
+        }
+        post.send(None).unwrap(); // Same sender as the touch batch.
+        source.request_begin_frame();
+        clock.unwrap()(pulse(Instant::now(), Duration::from_millis(8)));
+        assert!(queue.recv().unwrap().is_none());
+        assert!(observed.lock().unwrap().is_empty());
+        source.GetFrameSource(1).unwrap().dispatch_queued(queue.recv().unwrap().unwrap());
+        assert_eq!(*observed.lock().unwrap(), [1, 2]);
     }
 
     #[test]

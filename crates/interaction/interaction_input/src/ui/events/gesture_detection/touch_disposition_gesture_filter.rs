@@ -14,6 +14,7 @@ pub(super) use super::gesture_event_data_packet::{GesturePacket, GestureSource};
 #[derive(Default)]
 struct GestureHandlingState {
     start_consumed: bool,
+    move_consumed: bool,
     current_consumed: bool,
     dropped: BTreeSet<Type>,
 }
@@ -112,6 +113,7 @@ impl TouchDispositionGestureFilter {
             let packet = front.pop_front().unwrap();
             if let Some((consumed, _)) = packet.ack {
                 self.state.current_consumed = consumed;
+                self.state.move_consumed |= consumed && packet.source == GestureSource::Move;
                 if consumed
                     && matches!(
                         packet.source,
@@ -123,7 +125,27 @@ impl TouchDispositionGestureFilter {
             }
             result.extend(self.FilterAndSendPacket(packet));
         }
+        // The previous release may have been waiting for an ACK when the
+        // next contact arrived. Do not leave its newly emitted fling running.
+        result.extend(self.TakePendingFlingCancel());
         result
+    }
+    // input_handler_proxy.cc:1579-1594, touch_disposition_gesture_filter.cc
+    // (FilterAndSendPacket). The cancel precedes filtering the new contact
+    // and is independent of whether its touchstart is consumed. Release only
+    // that obligation on contact, retaining the DOM ACK for the new gestures.
+    pub(super) fn TakePendingFlingCancel(&mut self) -> Option<WebGestureEvent> {
+        if !self.needs_fling_end {
+            return None;
+        }
+        let packet = self.sequences.iter().find_map(|queue| queue.front())?;
+        if packet.source != GestureSource::Start {
+            return None;
+        }
+        let mut cancel = packet.event.clone();
+        cancel.SetType(Type::kGestureFlingCancel);
+        self.needs_fling_end = false;
+        Some(cancel)
     }
     fn Synthetic(
         &mut self,
@@ -158,6 +180,22 @@ impl TouchDispositionGestureFilter {
             self.CancelFling(&packet.event, &mut result);
         } else if packet.source == GestureSource::PointerDown {
             self.CancelTap(&packet.event, &mut result);
+        }
+        // An end-only pan has no ScrollUpdate whose disposition could
+        // suppress FlingStart (touch_disposition_gesture_filter.cc:70-132).
+        // Resolve the pair atomically after all earlier ACKs have arrived.
+        if packet.source == GestureSource::End
+            && (self.state.start_consumed
+                || self.state.move_consumed
+                || self.state.current_consumed)
+            && packet
+                .gestures
+                .iter()
+                .any(|g| g.GetType() == Type::kGestureScrollBegin)
+        {
+            self.CancelTap(&packet.event, &mut result);
+            self.EndScroll(&packet.event, &mut result);
+            return result;
         }
         for mut gesture in packet.gestures {
             GesturePacket::PrepareGesture(&mut gesture, packet.source, packet.ack, packet.latency);

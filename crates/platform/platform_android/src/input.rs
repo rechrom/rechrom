@@ -4,10 +4,7 @@
 //! recognition, touch-action, scroll, pinch and fling generation.
 use super::{Event, Scene};
 use platform::host::window::{input_events::*, KeyboardInput};
-use std::{
-    sync::atomic::Ordering,
-    time::{Duration, Instant},
-};
+use std::{sync::atomic::Ordering, time::Instant};
 
 #[repr(C)]
 struct Sample {
@@ -69,7 +66,8 @@ unsafe extern "C" fn rc_android_touch(
     action: i32,
     index: usize,
     device: i32,
-    ages: *const i64,
+    now_ns: u64,
+    times: *const i64,
     samples: *const Sample,
     count: usize,
     rows: usize,
@@ -87,75 +85,107 @@ unsafe extern "C" fn rc_android_touch(
     if action == 0 {
         cancel(scene)
     }
-    // One clock conversion for all points preserves sub-frame intervals.
-    let now = Instant::now();
-    let ages = std::slice::from_raw_parts(ages, rows);
+    let times = std::slice::from_raw_parts(times, rows);
     let samples = std::slice::from_raw_parts(samples, count * rows);
-    let mut contacts = scene.contacts.borrow_mut();
-    let mut history = Vec::with_capacity(rows - 1);
-    for (row, samples) in samples.chunks_exact(count).enumerate() {
-        let timestamp = now
-            .checked_sub(Duration::from_nanos(ages[row].max(0) as u64))
-            .unwrap_or(now);
-        let points = samples
-            .iter()
-            .enumerate()
-            .map(|(n, sample)| {
-                let position = Offset {
-                    x: sample.x.into(),
-                    y: sample.y.into(),
-                };
-                let old = contacts
-                    .points
-                    .iter()
-                    .find(|p| p.pointer_id == sample.id as u32);
-                let state = match (kind, n == index) {
-                    (TouchEventType::kStart, true) => TouchPointState::kPressed,
-                    (TouchEventType::kEnd, true) => TouchPointState::kReleased,
-                    (TouchEventType::kMove, _)
-                        if old.is_some_and(|p| {
-                            p.position != position || p.pressure != sample.pressure
-                        }) =>
-                    {
-                        TouchPointState::kMoved
+    let now = now_ns as f64 / 1e9;
+    let delivery = TouchDelivery {
+        time: scene.clock.at(now, now),
+        refresh_rate: f64::from(scene.display.0.get().refresh_rate_millihertz.unwrap_or(0)) / 1000.,
+    };
+    let event = scene.contacts.borrow_mut().update(
+        &scene.clock,
+        kind,
+        index,
+        device,
+        now,
+        delivery,
+        times,
+        samples,
+    );
+    scene.send(Event::Input(InputEvent::Touch(event)));
+}
+
+impl Contacts {
+    fn update(
+        &mut self,
+        clock: &platform::host::SceneClock,
+        kind: TouchEventType,
+        index: usize,
+        device: i32,
+        now: f64,
+        delivery: TouchDelivery,
+        times: &[i64],
+        samples: &[Sample],
+    ) -> TouchEvent {
+        let count = samples.len() / times.len();
+        let mut history: Vec<TouchEvent> = Vec::with_capacity(times.len() - 1);
+        for (row, samples) in samples.chunks_exact(count).enumerate() {
+            let sample_time = times[row] as f64 / 1e9;
+            let timestamp = clock.at(sample_time, now);
+            // Compare each row with its immediate predecessor, including
+            // reversals which return to the last dispatched position.
+            let previous = history.last().map_or(&self.points, |event| &event.points);
+            let points: Vec<TouchPoint> = samples
+                .iter()
+                .enumerate()
+                .map(|(n, sample)| {
+                    let position = Offset {
+                        x: sample.x.into(),
+                        y: sample.y.into(),
+                    };
+                    let old = previous.iter().find(|p| p.pointer_id == sample.id as u32);
+                    let state = match (kind, n == index) {
+                        (TouchEventType::kStart, true) => TouchPointState::kPressed,
+                        (TouchEventType::kEnd, true) => TouchPointState::kReleased,
+                        (TouchEventType::kMove, _)
+                            if old.is_some_and(|p| {
+                                p.position != position || p.pressure != sample.pressure
+                            }) =>
+                        {
+                            TouchPointState::kMoved
+                        }
+                        _ => TouchPointState::kStationary,
+                    };
+                    let previous = old.map_or(position, |p| p.position);
+                    TouchPoint {
+                        pointer_id: sample.id as u32,
+                        device_id: device,
+                        position,
+                        state,
+                        pointer_type: if sample.pen != 0. {
+                            PointerType::kPen
+                        } else {
+                            PointerType::kTouch
+                        },
+                        movement_x: (position.x - previous.x).round() as i32,
+                        movement_y: (position.y - previous.y).round() as i32,
+                        pressure: sample.pressure,
+                        radius_x: sample.radius_x,
+                        radius_y: sample.radius_y,
+                        ..Default::default()
                     }
-                    _ => TouchPointState::kStationary,
-                };
-                let previous = old.map_or(position, |p| p.position);
-                TouchPoint {
-                    pointer_id: sample.id as u32,
-                    device_id: device,
-                    position,
-                    state,
-                    pointer_type: if sample.pen != 0. {
-                        PointerType::kPen
-                    } else {
-                        PointerType::kTouch
-                    },
-                    movement_x: (position.x - previous.x).round() as i32,
-                    movement_y: (position.y - previous.y).round() as i32,
-                    pressure: sample.pressure,
-                    radius_x: sample.radius_x,
-                    radius_y: sample.radius_y,
+                })
+                .collect();
+            if row + 1 < times.len() {
+                history.push(TouchEvent {
+                    sample_time: Some(sample_time),
+                    timestamp: Some(timestamp),
+                    r#type: TouchEventType::kMove,
+                    points,
                     ..Default::default()
+                });
+            } else {
+                self.points = points;
+                let mut event = self.packet(kind, timestamp);
+                event.sample_time = Some(sample_time);
+                if event.points[index].pointer_type == PointerType::kTouch {
+                    event.delivery = Some(delivery);
                 }
-            })
-            .collect();
-        if row + 1 < rows {
-            history.push(TouchEvent {
-                timestamp: Some(timestamp),
-                r#type: TouchEventType::kMove,
-                points,
-                ..Default::default()
-            });
-        } else {
-            contacts.points = points;
-            let mut event = contacts.packet(kind, timestamp);
-            event.coalesced = history;
-            drop(contacts);
-            scene.send(Event::Input(InputEvent::Touch(event)));
-            return;
+                event.coalesced = history;
+                return event;
+            }
         }
+        unreachable!("a MotionEvent has at least one sample")
     }
 }
 #[no_mangle]
@@ -205,4 +235,89 @@ unsafe extern "C" fn rc_android_key(
         key: event,
         character,
     }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    use TouchEventType::*;
+
+    fn sample(id: f32, y: f32) -> Sample {
+        Sample {
+            id,
+            x: 48.,
+            y,
+            pressure: 1.,
+            radius_x: 3.,
+            radius_y: 4.,
+            pen: 0.,
+        }
+    }
+
+    #[test]
+    fn batched_reversal_and_handoff_keep_the_sample_clock() {
+        let clock = platform::host::SceneClock::default();
+        let frame = clock.at(23., 23.001);
+        let mut contacts = Contacts::default();
+        let mut send = |kind, index, now: f64, times: &[i64], samples: &[Sample]| {
+            contacts.update(
+                &clock,
+                kind,
+                index,
+                1,
+                now,
+                TouchDelivery {
+                    time: clock.at(now, now),
+                    refresh_rate: 120.,
+                },
+                times,
+                samples,
+            )
+        };
+        let down = send(kStart, 0, 23.02, &[23_001_000_000], &[sample(5., 50.)]);
+        assert_eq!(down.timestamp.unwrap() - frame, Duration::from_millis(1));
+        let moved = send(
+            kMove,
+            0,
+            23.04,
+            &[23_008_000_123, 23_016_000_789],
+            &[sample(5., 25.), sample(5., 50.)],
+        );
+        assert_eq!(moved.coalesced.len(), 1);
+        let previous = &moved.coalesced[0];
+        assert_eq!(
+            moved.timestamp.unwrap() - previous.timestamp.unwrap(),
+            Duration::from_nanos(8_000_666)
+        );
+        assert_eq!(
+            moved.delivery.unwrap().time - frame,
+            Duration::from_millis(40)
+        );
+        assert!(previous.delivery.is_none() && moved.pan.is_none() && previous.pan.is_none());
+        assert_eq!(moved.points[0].movement_y, 25);
+        assert_eq!(moved.points[0].state, TouchPointState::kMoved);
+        assert!(previous.sample_time.unwrap() < moved.sample_time.unwrap());
+        let pair = send(
+            kStart,
+            1,
+            23.05,
+            &[23_047_000_000],
+            &[sample(5., 50.), sample(9., 280.)],
+        );
+        assert_eq!(pair.points[0].state, TouchPointState::kStationary);
+        assert_eq!(pair.points[1].state, TouchPointState::kPressed);
+        let up = send(
+            kEnd,
+            0,
+            23.06,
+            &[23_058_000_000],
+            &[sample(5., 50.), sample(9., 280.)],
+        );
+        assert_eq!(up.points[0].state, TouchPointState::kReleased);
+        let next = send(kMove, 0, 23.07, &[23_066_000_000], &[sample(9., 265.)]);
+        assert_eq!(next.points.len(), 1);
+        assert_eq!(next.points[0].pointer_id, 9);
+        assert_eq!(next.points[0].movement_y, -15);
+    }
 }

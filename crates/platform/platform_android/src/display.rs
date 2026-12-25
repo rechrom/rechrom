@@ -86,6 +86,7 @@ unsafe extern "C" fn rc_android_surface(
 unsafe extern "C" fn rc_android_suspend(scene: &Scene) {
     scene.surface.replace(std::ptr::null_mut());
     super::input::cancel(scene);
+    scene.clock.reset();
     scene.send(Event::Suspend);
 }
 
@@ -118,7 +119,13 @@ impl VSyncProvider for Subscription {
     }
 }
 #[no_mangle]
-extern "C" fn rc_android_tick(scene: &Scene, age_ns: u64, interval_ns: u64, until_display_ns: u64) {
+extern "C" fn rc_android_tick(
+    scene: &Scene,
+    time_ns: u64,
+    now_ns: u64,
+    interval_ns: u64,
+    until_display_ns: u64,
+) {
     let callback = scene
         .link
         .callback
@@ -130,8 +137,7 @@ extern "C" fn rc_android_tick(scene: &Scene, age_ns: u64, interval_ns: u64, unti
         if interval_ns == 0 {
             return;
         }
-        let now = Instant::now();
-        let timestamp = now.checked_sub(Duration::from_nanos(age_ns)).unwrap_or(now);
+        let timestamp = scene.clock.at(time_ns as f64 / 1e9, now_ns as f64 / 1e9);
         let interval = Duration::from_nanos(interval_ns);
         callback(VSyncTick {
             timestamp,

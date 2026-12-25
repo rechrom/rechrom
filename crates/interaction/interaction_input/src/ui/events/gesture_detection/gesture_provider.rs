@@ -5,6 +5,7 @@
 // The existing recognizer state and event order are retained. Source-named
 // detector impls borrow this same identity; no detector state is copied.
 pub use super::gesture_configuration::GestureProviderConfig;
+use super::scroll_view_pan::ScrollViewPan;
 use super::snap_scroll_controller::SnapScrollController;
 use super::velocity_tracker::VelocityTracker;
 use crate::base::time::time::TimeTicks;
@@ -32,6 +33,7 @@ pub(super) struct GestureProvider {
     pub(super) tap_count: i32,
     pub(super) deadlines: [Option<i64>; 4],
     pub(super) velocity: VelocityTracker,
+    pub(super) scroll_view: Option<ScrollViewPan>,
     pub(super) snap_scroll: SnapScrollController,
     pub(super) initial_span: f32,
     pub(super) previous_span: f32,
@@ -56,6 +58,7 @@ impl GestureProvider {
             tap_count: 0,
             deadlines: [None; 4],
             velocity: VelocityTracker::default(),
+            scroll_view: None,
             snap_scroll,
             initial_span: 0.,
             previous_span: 0.,
@@ -78,6 +81,13 @@ impl GestureProvider {
             e.TimeStamp(),
             GestureDevice::kTouchscreen,
         );
+        match kind {
+            Type::kGestureScrollBegin => g.data.scroll_begin.host_pan = self.scroll_view.is_some(),
+            Type::kGestureScrollUpdate => {
+                g.data.scroll_update.host_pan = self.scroll_view.is_some()
+            }
+            _ => {}
+        }
         g.unique_touch_event_id = e.unique_touch_event_id;
         g.primary_unique_touch_event_id = self
             .down

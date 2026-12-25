@@ -1,41 +1,56 @@
 // Copyright 2014 The Chromium Authors. BSD-style license.
 // Chromium: ui/events/velocity_tracker/velocity_tracker.cc:267-375,488-668.
-// One movement history serves both multi-pointer direction checks (LSQ2)
-// and the scroll view's release velocity.
+// Raw digitizer samples stay keyed by touch ID through a pointer hand-off.
+// Host pan observations are tracked separately in ScrollViewPan.
 use crate::public::common::input::web_input_event::Type;
 use crate::public::common::input::web_touch_event::WebTouchEvent;
+use crate::public::common::input::web_touch_point::TouchState;
 use std::collections::{HashMap, VecDeque};
+
+// Keep the original clock for native intervals. TimeTicks is the scheduling
+// clock, rounded to microseconds when the event crosses the widget boundary.
+pub(super) fn sample_time(e: &WebTouchEvent) -> f64 {
+    e.sample_time
+        .unwrap_or_else(|| e.TimeStamp().ToInternalValue() as f64 / 1_000_000.)
+}
+
+struct Movement {
+    ticks: i64,
+    time: f64,
+    x: f64,
+    y: f64,
+}
 
 #[derive(Default)]
 pub(super) struct VelocityTracker {
-    samples: HashMap<i32, VecDeque<(i64, f32, f32)>>,
+    samples: HashMap<i32, VecDeque<Movement>>,
     last_time: i64,
 }
 impl VelocityTracker {
     pub fn Clear(&mut self) {
         self.samples.clear();
     }
-    pub fn AddMovement(&mut self, e: &WebTouchEvent) {
+    pub fn AddMovement(&mut self, e: &WebTouchEvent, scroll_view: bool) {
         let t = e.TimeStamp().ToInternalValue();
         match e.GetType() {
             Type::kTouchStart if e.IsTouchSequenceStart() => self.Clear(),
             Type::kTouchStart => {
                 for p in &e.touches[..e.touches_length] {
-                    if p.state == super::gesture_provider::TouchState::kStatePressed {
+                    if p.state == TouchState::kStatePressed {
                         self.samples.remove(&p.pointer_properties.id);
                     }
                 }
             }
             Type::kTouchMove => {
-                if t < self.last_time {
+                if !scroll_view && t < self.last_time {
                     return;
                 }
-                if t - self.last_time >= 40_000 {
+                if !scroll_view && t - self.last_time >= 40_000 {
                     self.Clear();
                 }
             }
             Type::kTouchEnd => {
-                if t - self.last_time >= 80_000 {
+                if !scroll_view && t - self.last_time >= 80_000 {
                     self.Clear();
                 }
                 return;
@@ -43,18 +58,126 @@ impl VelocityTracker {
             _ => return,
         }
         self.last_time = t;
+        let time = sample_time(e);
         for p in &e.touches[..e.touches_length] {
+            // A stationary contact in another finger's packet is not a new
+            // digitizer sample for that ID (including during hand-off).
+            if scroll_view && (!time.is_finite() || p.state == TouchState::kStateStationary) {
+                continue;
+            }
             let xy = p.pointer_properties.PositionInWidget();
             let samples = self.samples.entry(p.pointer_properties.id).or_default();
-            if samples.back().is_some_and(|p| p.0 == t) {
-                samples.pop_back();
+            if let Some(last) = samples.back() {
+                if scroll_view && time < last.time {
+                    continue;
+                }
+                let duplicate = if scroll_view {
+                    time == last.time
+                } else {
+                    t == last.ticks
+                };
+                if scroll_view && time - last.time >= PAN_STOPPED {
+                    samples.clear();
+                } else if duplicate {
+                    samples.pop_back();
+                }
             }
-            samples.push_back((t, xy.x(), xy.y()));
-            while samples.len() > 20 {
+            let [x, y] = e
+                .sample_position
+                .filter(|(id, _)| scroll_view && *id == p.pointer_properties.id)
+                .map_or([f64::from(xy.x()), f64::from(xy.y())], |(_, p)| p);
+            samples.push_back(Movement {
+                ticks: t,
+                time,
+                x,
+                y,
+            });
+            let limit = if scroll_view { 4 } else { 20 };
+            while samples.len() > limit {
                 samples.pop_front();
             }
         }
     }
+    pub(super) fn PanVelocity(&self, id: i32, release: f64) -> PanVelocity {
+        let Some(samples) = self.samples.get(&id) else {
+            return PanVelocity::default();
+        };
+        PanVelocity::estimate(samples.iter().rev().map(|p| (p.time, [p.x, p.y])), release)
+    }
+
+    // A raw contact can first cross slop on UP. Include that point only
+    // for this case. Once dragging, the final stationary UP must not dilute
+    // the last movement's velocity.
+    pub(super) fn lift_velocity(
+        &self,
+        e: &WebTouchEvent,
+        travel: [f64; 2],
+        slop: f32,
+    ) -> Option<PanVelocity> {
+        let pointer = &e.touches[0].pointer_properties;
+        let samples = self.samples.get(&pointer.id)?;
+        let last = samples.back()?;
+        let xy = pointer.PositionInWidget();
+        let [x, y] = e
+            .sample_position
+            .filter(|(id, _)| *id == pointer.id)
+            .map_or([f64::from(xy.x()), f64::from(xy.y())], |(_, p)| p);
+        let total = [travel[0] + x - last.x, travel[1] + y - last.y];
+        if total[0].abs().max(total[1].abs()) <= f64::from(slop) {
+            return None;
+        }
+        let time = sample_time(e);
+        let previous = samples.iter().rev().map(|p| (p.time, [p.x, p.y]));
+        Some(PanVelocity::estimate(
+            std::iter::once((time, [x, y])).chain(previous),
+            time,
+        ))
+    }
+
+    // GestureDetector::OnTouchEvent (gesture_detector.cc:165-463).
+    // Preserve the surviving contact's history unless directions conflict.
+    // A stale finger must not erase a newer finger's valid movement.
+    pub(super) fn PointerUp(&mut self, e: &WebTouchEvent, scroll_view: bool, max: f32) {
+        let velocity = |id| {
+            if scroll_view {
+                self.PanVelocity(id, sample_time(e)).current
+            } else {
+                let (x, y) = self.Velocity(id, max);
+                [f64::from(x), f64::from(y)]
+            }
+        };
+        let contacts = &e.touches[..e.touches_length];
+        for released in contacts
+            .iter()
+            .filter(|p| p.state == TouchState::kStateReleased)
+        {
+            let a = velocity(released.pointer_properties.id);
+            if contacts
+                .iter()
+                .filter(|p| {
+                    !matches!(
+                        p.state,
+                        TouchState::kStateReleased | TouchState::kStateCancelled
+                    )
+                })
+                .any(|p| {
+                    let b = velocity(p.pointer_properties.id);
+                    a[0] * b[0] + a[1] * b[1] < 0.
+                })
+            {
+                if scroll_view {
+                    // The next interval can still start at the last location.
+                    for samples in self.samples.values_mut() {
+                        samples.drain(..samples.len().saturating_sub(1));
+                    }
+                } else {
+                    self.Clear();
+                }
+                break;
+            }
+        }
+    }
+
     // GestureDetector::OnTouchEvent (gesture_detector.cc:425-433) asks
     // for velocity on final release. Use the iOS scroll view approximation
     // described by Flutter's IOSScrollViewFlingVelocityTracker
@@ -66,25 +189,25 @@ impl VelocityTracker {
             return (0., 0.);
         };
         let mut samples = samples.iter().rev();
-        let Some(mut end) = samples.next().copied() else {
+        let Some(mut end) = samples.next() else {
             return (0., 0.);
         };
-        if release_us - end.0 > 40_000 {
+        if release_us - end.ticks > 40_000 {
             return (0., 0.);
         }
         let (mut vx, mut vy) = (0.0, 0.0);
-        for (&start, weight) in samples.zip([0.05, 0.35, 0.60]) {
-            let dt = end.0 - start.0;
+        for (start, weight) in samples.zip([0.05, 0.35, 0.60]) {
+            let dt = end.ticks - start.ticks;
             if dt > 0 {
                 let factor = weight * 1_000_000.0 / dt as f32;
-                vx += (end.1 - start.1) * factor;
-                vy += (end.2 - start.2) * factor;
+                vx += (end.x as f32 - start.x as f32) * factor;
+                vy += (end.y as f32 - start.y as f32) * factor;
             }
             end = start;
         }
         (vx.clamp(-max, max), vy.clamp(-max, max))
     }
-    pub fn Velocity(&self, id: i32, max: f32) -> (f32, f32) {
+    fn Velocity(&self, id: i32, max: f32) -> (f32, f32) {
         let Some(samples) = self.samples.get(&id) else {
             return (0., 0.);
         };
@@ -94,17 +217,17 @@ impl VelocityTracker {
         let samples: Vec<_> = samples
             .iter()
             .rev()
-            .take_while(|s| newest.0 - s.0 <= 100_000)
+            .take_while(|s| newest.ticks - s.ticks <= 100_000)
             .collect();
         if samples.len() < 2 {
             return (0., 0.);
         }
         let t: Vec<f32> = samples
             .iter()
-            .map(|s| (s.0 - newest.0) as f32 / 1_000_000.)
+            .map(|s| (s.ticks - newest.ticks) as f32 / 1_000_000.)
             .collect();
-        let x: Vec<f32> = samples.iter().map(|s| s.1).collect();
-        let y: Vec<f32> = samples.iter().map(|s| s.2).collect();
+        let x: Vec<f32> = samples.iter().map(|s| s.x as f32).collect();
+        let y: Vec<f32> = samples.iter().map(|s| s.y as f32).collect();
         let n = 3.min(samples.len());
         let solve = |values: &[f32]| -> Option<f32> {
             let m = t.len();
@@ -146,5 +269,63 @@ impl VelocityTracker {
             Some(b[1].clamp(-max, max))
         };
         (solve(&x).unwrap_or(0.), solve(&y).unwrap_or(0.))
+    }
+}
+
+// iOS 18.6 (22G86), observed UIPanGestureRecognizer velocityInView:
+// (UIKitCore 0x98f838), UIScrollView _updatePanGesture and _endPanNormal:
+// (0x1356588, 0x1358d1c). A 54–59 ms hold still carried velocity on device.
+// Keep this cutoff separate from the 40 ms Chromium tracker.
+const PAN_STOPPED: f64 = 0.080;
+
+#[derive(Default, Clone, Copy, Debug)]
+pub(super) struct PanVelocity {
+    pub current: [f64; 2],
+    pub release: [f64; 2],
+}
+
+impl PanVelocity {
+    // The newest three intervals are c, b, a. When both filters have
+    // history this gives 0.60 a + 0.35 b + 0.05 c. At startup a missing
+    // interval must not be treated as a zero-speed measurement.
+    pub(super) fn estimate(
+        mut samples: impl Iterator<Item = (f64, [f64; 2])>,
+        release_time: f64,
+    ) -> Self {
+        let Some(mut end) = samples.next() else {
+            return Self::default();
+        };
+        if !(0.0..PAN_STOPPED).contains(&(release_time - end.0)) {
+            return Self::default();
+        }
+        let mut intervals = samples.map_while(|start| {
+            let dt = end.0 - start.0;
+            if !(dt > 0. && dt < PAN_STOPPED) {
+                return None;
+            }
+            let v = std::array::from_fn::<_, 2, _>(|i| (end.1[i] - start.1[i]) / dt);
+            end = start;
+            v.iter().all(|v| v.is_finite()).then_some(v)
+        });
+        let Some(c) = intervals.next() else {
+            return Self::default();
+        };
+        let Some(b) = intervals.next() else {
+            return Self {
+                current: c,
+                release: c,
+            };
+        };
+        let a = intervals.next();
+        let current = std::array::from_fn(|i| 0.8 * b[i] + 0.2 * c[i]);
+        // _endPanNormal: tests the previous vector for zero. An axis
+        // starting late in a diagonal still participates in the blend.
+        let previous = a.map_or(b, |a| std::array::from_fn(|i| 0.8 * a[i] + 0.2 * b[i]));
+        let release = if previous == [0.; 2] {
+            current
+        } else {
+            std::array::from_fn(|i| 0.75 * previous[i] + 0.25 * current[i])
+        };
+        Self { current, release }
     }
 }

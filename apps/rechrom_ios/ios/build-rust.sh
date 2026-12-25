@@ -14,7 +14,11 @@ if [[ " $ARCHS " != " arm64 " ]]; then
 fi
 export RUSTC_BOOTSTRAP=1
 profile="${RECHROM_PROFILE:-iteration}"
-cargo rustc --locked --profile "$profile" --target "$target" --target-dir "$PWD/target" \
+set --
+if [[ "${RC_SCROLL_PROBE:-0}" == 1 ]]; then
+  set -- --features scroll_probe
+fi
+cargo rustc "$@" --locked --profile "$profile" --target "$target" --target-dir "$PWD/target" \
   -p rechrom_ios --lib --crate-type staticlib -j 1
 # Keep the library out of the application bundle. ld reads it from the
 # configuration-specific build directory after this phase has completed.
