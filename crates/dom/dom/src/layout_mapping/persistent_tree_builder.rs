@@ -247,6 +247,12 @@ pub(super) fn AttachmentChildren(
     if document.DateTimePickerIndicator(index).is_some() {
         return document.FlatTreeChildren(index);
     }
+    // cpp: color_input_type.cc:225-239. ColorInputType's swatch wrapper and
+    // swatch attach through the flat tree as ordinary UA children; the swatch
+    // paints the value as its inline background-color.
+    if document.ColorSwatchElement(index).is_some() {
+        return document.FlatTreeChildren(index);
+    }
     if !document.Node(index).IsElement("use", DOMNamespace::kSVG)
         && !(document.InputType(index) == Some(DOMInputType::kImage)
             && document.ImageInputHasFallbackContent(index))

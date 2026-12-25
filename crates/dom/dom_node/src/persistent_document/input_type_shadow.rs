@@ -184,6 +184,10 @@ impl PersistentDocument {
         self.color_swatch_wrappers.insert(element, wrapper);
         self.color_swatches.insert(element, swatch);
     }
+    /// ColorInputType::ShadowColorSwatch (color_input_type.cc:378-385).
+    pub fn ColorSwatchElement(&self, element: usize) -> Option<usize> {
+        self.color_swatches.get(&element).copied()
+    }
     pub fn SetColorInputSwatchBackgroundIfPresent(&mut self, element: usize, value: &str) {
         if let Some(&swatch) = self.color_swatches.get(&element) {
             self.SetAttribute(
