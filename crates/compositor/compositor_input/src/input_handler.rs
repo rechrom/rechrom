@@ -324,6 +324,8 @@ pub struct InputHandler {
     input_handler_client_: Option<Arc<InputHandlerClient>>,
     scroll_elasticity_helper_: Option<Box<ScrollElasticityHelperImpl>>,
     elastic_overscroll_controller_: ElasticOverscrollController,
+    host_pan_: Option<crate::touch_overscroll::PixelMotion>,
+    last_host_pan_target_: Option<ElementId>,
     scrollbar_controller_: ScrollbarController,
     accumulated_root_overscroll_: Vector2dF,
     overscroll_delta_for_main_thread_: Vector2dF,
@@ -392,6 +394,8 @@ impl InputHandler {
             input_handler_client_: None,
             scroll_elasticity_helper_: None,
             elastic_overscroll_controller_: ElasticOverscrollController::default(),
+            host_pan_: None,
+            last_host_pan_target_: None,
             scrollbar_controller_: scrollbar_controller,
             accumulated_root_overscroll_: Vector2dF::default(),
             overscroll_delta_for_main_thread_: Vector2dF::default(),
@@ -849,12 +853,51 @@ impl InputHandler {
         host: &mut D,
         down: bool,
         time: TimeTicks,
-    ) {
-        if let Some(helper) = self.scroll_elasticity_helper_.as_mut() {
-            self.elastic_overscroll_controller_.touch_contact(
-                &mut ElasticContext { host, helper }, down, time,
-            );
+        widget_scale: Option<f32>,
+    ) -> bool {
+        // A resisted host pan can move only the elastic transform. Its
+        // frames still carry interaction damage while the finger is down.
+        let widget_scale = widget_scale.filter(|s| s.is_finite() && *s > 0.);
+        let handling = down && widget_scale.is_some();
+        if self.IsHandlingTouchSequence() != handling {
+            self.SetIsHandlingTouchSequence(handling);
         }
+        let Some(helper) = self.scroll_elasticity_helper_.as_mut() else {
+            return false;
+        };
+        self.elastic_overscroll_controller_.touch_contact(
+            &mut ElasticContext { host, helper },
+            down,
+            time,
+            widget_scale,
+        )
+    }
+
+    /// Establish the device grid only after ScrollBegin (including deferred
+    /// hit tests) has resolved the actual node. No second platform hit test.
+    pub fn ConfigureHostPan<D: CompositorDelegateForInput>(
+        &mut self,
+        host: &mut D,
+        scale: Option<f32>,
+    ) -> bool {
+        let scale = scale.filter(|s| s.is_finite() && *s > 0.);
+        if let Some(helper) = self.scroll_elasticity_helper_.as_mut() {
+            helper.SetSnapTranslationToPixels(scale.is_some());
+        }
+        self.host_pan_ = None;
+        let Some(scale) = scale else {
+            self.last_host_pan_target_ = None;
+            return false;
+        };
+        let id = self.LatchedScrollerElementId(host);
+        if !id.IsValid() {
+            return false;
+        }
+        self.host_pan_ = Some(Default::default());
+        self.elastic_overscroll_controller_.configure_pan(id, scale);
+        self.last_host_pan_target_
+            .replace(id)
+            .is_some_and(|previous| previous != id)
     }
 
     pub fn ScrollUpdateWithFlingStep<D: CompositorDelegateForInput>(
@@ -868,25 +911,58 @@ impl InputHandler {
         let event_delta = Vector2dF::new(state.delta_x() as f32, state.delta_y() as f32);
         let has_momentum = state.is_in_inertial_phase();
         let mut unwound = false;
-        if state.is_direct_manipulation() {
+        let direct = state.is_direct_manipulation();
+        if direct {
             let id = self.LatchedScrollerElementId(host);
+            // A slow release is eligible only after the last finger samples
+            // have actually reached this node. Stop this particular fling
+            // through the same dispatch-id handoff as an elastic collision.
+            if step.is_some_and(|s| s.requires_stretch)
+                && self.scroll_elasticity_helper_.as_ref().is_none_or(|helper| {
+                    let stretch = host.StretchAmount(helper, id);
+                    helper
+                        .DrawnStretchAmount(stretch, host.GetSettings().stretch_overscroll)
+                        .IsZero()
+                })
+            {
+                return (InputHandlerScrollResult::default(), true);
+            }
+            let mut remaining = event_delta;
             if let Some(helper) = self.scroll_elasticity_helper_.as_mut() {
-                let remaining = self.elastic_overscroll_controller_.unwind_touch(
-                    &mut ElasticContext { host, helper }, id, event_delta, step,
+                remaining = self.elastic_overscroll_controller_.unwind_touch(
+                    &mut ElasticContext { host, helper },
+                    id,
+                    event_delta,
+                    step,
                 );
                 unwound = remaining != event_delta;
-                let data = state.data();
-                if remaining.x() != event_delta.x() {
-                    data.delta_x = remaining.x().into();
-                    data.delta_x_unconstrained = data.delta_x;
-                }
-                if remaining.y() != event_delta.y() {
-                    data.delta_y = remaining.y().into();
-                    data.delta_y_unconstrained = data.delta_y;
-                }
+            }
+            if let Some(pixels) = &mut self.host_pan_ {
+                // The event is in widget pixels already. Only the tree's
+                // scroll positions need conversion through the page scale.
+                let bounds = self.scroll_elasticity_helper_.as_ref().map(|helper| {
+                    let scale = host.ActiveTree_page_scale_factor_for_scroll();
+                    (
+                        point_scale(host.ElasticScrollOffset(helper, id), scale),
+                        point_scale(host.ElasticMaxScrollOffset(helper, id), scale),
+                    )
+                });
+                remaining = pixels.consume(remaining, step.is_some(), bounds);
+            }
+            let data = state.data();
+            if self.host_pan_.is_some() || remaining.x() != event_delta.x() {
+                data.delta_x = remaining.x().into();
+                data.delta_x_unconstrained = data.delta_x;
+            }
+            if self.host_pan_.is_some() || remaining.y() != event_delta.y() {
+                data.delta_y = remaining.y().into();
+                data.delta_y_unconstrained = data.delta_y;
             }
         }
         let mut result = self.ScrollUpdate(host, state, delayed_by);
+        if let Some(pixels) = self.host_pan_.as_mut().filter(|_| direct) {
+            pixels.at_edge(&mut result.unused_scroll_delta);
+        }
         let mut transferred = false;
         let id = self.LatchedScrollerElementId(host);
         if let Some(helper) = self.scroll_elasticity_helper_.as_mut() {
@@ -2195,6 +2271,17 @@ impl InputHandler {
     pub fn IsHandlingTouchSequence(&self) -> bool {
         self.is_handling_touch_sequence_
     }
+    /// A host pan is dispatched before BeginImplFrame, including its
+    /// momentum steps. A later wheel or ordinary touch latch must still wait.
+    pub fn HasHostSampledScroll(&self) -> bool {
+        self.host_pan_.is_some()
+            && self.latched_scroll_type_ == Some(ScrollInputType::kTouchscreen)
+            && (self.IsHandlingTouchSequence()
+                || self
+                    .last_scroll_update_state_
+                    .as_ref()
+                    .is_some_and(ScrollState::is_direct_manipulation))
+    }
     // Source: cc/input/input_handler.cc:1643-1668
     pub fn IsCurrentScrollMainRepainted<D: CompositorDelegateForInput>(&self, host: &mut D) -> bool {
         if let Some(node) = self.CurrentlyScrollingNode(host) {
@@ -2957,6 +3044,10 @@ impl InputHandler {
         debug_assert!(self.CurrentlyScrollingNode(host).is_some());
         let id = node_read!(host, self.CurrentlyScrollingNode(host).unwrap(), |n| n
             .element_id);
+        // A pinch can relatch directly, without ClearCurrentlyScrollingNode.
+        if input != ScrollInputType::kTouchscreen || self.last_host_pan_target_ != Some(id) {
+            self.host_pan_ = None;
+        }
         self.deferred_scroll_ends_.remove(&id);
         delegate!(host, ScrollBegin());
         if let Some(animating) = self.GetAnimatingNodeForCurrentScrollingNode(host) {
@@ -3176,6 +3267,8 @@ impl InputHandler {
         self.delta_consumed_for_scroll_gesture_ = false;
         self.prevent_scroll_axis_locking_ = None;
         self.latched_scroll_type_ = None;
+        // Keep only the previous target for consecutive flicks.
+        self.host_pan_ = None;
         self.last_scroll_update_state_ = None;
         self.last_scroll_begin_state_ = None;
         delegate!(host, DidEndScroll());

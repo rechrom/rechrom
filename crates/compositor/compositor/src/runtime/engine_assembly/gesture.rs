@@ -59,11 +59,12 @@ impl EngineAssembly {
         });
         let mut hit_reasons = None;
         let mut transferred = false;
+        let mut target_changed = false;
         let mut active = self.active_scroll_gesture;
         let mut pinch = self.gesture_pinch_in_progress;
         let boundary = matches!(event, CompositorInput::ScrollGesture(gesture) if
             gesture.phase != ScrollPhase::Update
-                || (gesture.fling_step.is_some() && self.input_client.HasQueuedInput()))
+                || ((gesture.host_pan || gesture.fling_step.is_some()) && self.input_client.HasQueuedInput()))
             || matches!(event, CompositorInput::PinchGesture { .. });
         // A phase boundary cannot overtake BeginImplFrame-aligned updates.
         if boundary {
@@ -81,12 +82,17 @@ impl EngineAssembly {
             });
         }
         let handled = match event {
-            CompositorInput::TouchContact { down, time } => {
+            CompositorInput::TouchContact { down, time, widget_scale } => {
                 // Raw touch ACKs stay with the touch router. An edge contact
                 // must follow any earlier gesture awaiting a main hit test.
-                host.WithInputHandler(&mut context, |handler, runtime| {
-                    handler.expect("source bound InputHandler").TouchContact(runtime, down, time);
+                let caught = host.WithInputHandler(&mut context, |handler, runtime| {
+                    handler.expect("source bound InputHandler").TouchContact(
+                        runtime, down, time, widget_scale,
+                    )
                 });
+                if caught {
+                    self.core.input_effects.push(CompositorInputEffect::TouchReturnInterrupted { time });
+                }
                 true
             }
             CompositorInput::ScrollGesture(mut gesture) => {
@@ -152,6 +158,11 @@ impl EngineAssembly {
                             hit_reasons = Some(status.main_thread_hit_test_reasons);
                             return false;
                         }
+                        if gesture.input_type == ScrollInputType::kTouchscreen {
+                            target_changed = handler.ConfigureHostPan(
+                                runtime, gesture.host_pan.then_some(gesture.widget_scale),
+                            );
+                        }
                         if status.thread != ScrollThread::kScrollIgnored {
                             let blocked = !gesture.main_thread_hit_tested_reasons.empty();
                             let state = if status.main_thread_repaint_reasons.empty() {
@@ -188,7 +199,10 @@ impl EngineAssembly {
                     // The fling controller has already integrated this frame.
                     // Never coalesce its interval with a pending finger sample
                     // or run it through the drag predictor a second time.
-                    let route = if gesture.fling_step.is_some() {
+                    // The host pan already represents a complete delivered
+                    // batch. Apply it on this sequence before the queued tick.
+                    // A second prediction would carry part of it into release.
+                    let route = if gesture.host_pan || gesture.fling_step.is_some() {
                         ScrollUpdateRoute::Dispatch(compositor_input::input_handler::QueuedScrollUpdate {
                             data,
                             event_timestamp: gesture.event_timestamp,
@@ -311,6 +325,9 @@ impl EngineAssembly {
                     dispatch_id,
                     handled,
                 });
+            if target_changed {
+                self.core.input_effects.push(CompositorInputEffect::TouchTargetChanged);
+            }
             if transferred {
                 self.core.input_effects.push(
                     CompositorInputEffect::TouchFlingTransferred { dispatch_id },

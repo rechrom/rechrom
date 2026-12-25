@@ -1,14 +1,18 @@
 #import "RCViewController.h"
 
-// All native-to-Rust requests except releasing pixel data run on the main
+// All native-to-Rust requests run on the main
 // queue. Disconnect clears the view's pointer before consuming the Rust owner.
 typedef struct {
     uintptr_t identity;
-    double x, y, age;
+    double x, y, timestamp;
     float pressure, radius;
     uint8_t phase;
     bool pencil;
 } RCSample;
+typedef struct {
+    double x, y, vx, vy, delivery, maximumFPS;
+    bool recognized, rebased, released;
+} RCPan;
 typedef uint8_t RCTextPhase;
 enum {
     RCInsert, RCCompositionUpdate, RCCompositionEnd, RCSelect, RCReplace
@@ -27,13 +31,13 @@ void rc_geometry(RCScene *, const RCGeometry *, bool resume);
 void rc_focus(RCScene *, bool focused);
 void rc_suspend(RCScene *);
 void rc_open(RCScene *, const char *url);
-bool rc_tick(RCScene *, double age, double period);
-void rc_touch(RCScene *, const RCSample *, size_t);
+bool rc_tick(RCScene *, double modelTime, double mediaNow, double period,
+             double estimatedPresentation, bool input);
+bool rc_touch(RCScene *, const RCSample *, size_t, const RCPan *, double mediaNow);
 void rc_cancel_touches(RCScene *);
 void rc_text(RCScene *, RCTextPhase, uint64_t, const uint16_t *, size_t, size_t, size_t);
 void rc_key(RCScene *, const char *, uint8_t, int32_t, bool, bool);
 void rc_run_task(RCScene *, void *task);
-void rc_release_frame(void *owner);
 void rc_paste_data(void *out, bool html, const uint8_t *, size_t);
 
 // RCSurface itself is the responder. This superclass owns its UIKit
@@ -48,7 +52,5 @@ void rc_paste_data(void *out, bool html, const uint8_t *, size_t);
 RCTextInput *rc_text_client(const void *handle);
 
 @interface RCSurface : RCTextInput
-@property(nonatomic, strong) CADisplayLink *link;
-@property(nonatomic) BOOL linkEnabled;
 - (RCGeometry)geometry;
 @end

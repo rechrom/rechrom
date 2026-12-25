@@ -1,8 +1,42 @@
 # Rechrom for iOS
 
-The native target in [Rechrom.xcodeproj](Rechrom.xcodeproj) links the Rust browser as a static library. Each UIKit scene creates one `browser_app::Application` using `create_application` and `BrowserLayout::MOBILE`. Both the controls and the document are Rechrom Pages. UIKit supplies the window, a Core Animation surface, display timing, touches, an input client and the system pasteboard.
+The native target in [Rechrom.xcodeproj](Rechrom.xcodeproj) links the Rust browser as a static library. Each UIKit scene creates one `browser_app::Application` using `create_application` and `BrowserLayout::MOBILE`. Both the controls and the document are Rechrom Pages. UIKit supplies the window, a CAMetalLayer, display timing, touches, an input client and the system pasteboard.
 
 The rendering surface implements UIKit’s `UITextInput` protocol directly. It stays first responder while the scene is active. When a Page reports an editable field, UIKit presents the system keyboard unless the field has `inputmode="none"`. Both the address bar and web forms share this path. The Page owns the text, selection and composition, and acknowledges edits so a delayed update cannot replace a newer candidate. No hidden native text editor or BrowserEngineKit entitlement is required for this input path.
+
+## Scrolling and display
+
+Build with the iOS 18 SDK or newer. Each window injects one frame source via
+`VSyncProvider`. On iOS 18 and later, `UIUpdateLink` observes the first touch
+after idle and requests continuous updates while the browser needs frames.
+UIKit's `modelTime` drives motion and `estimatedPresentationTime` supplies the
+display target. iOS 16 and 17 use `CADisplayLink`. Scroll Probe retains an
+independent display link for measuring UIKit.
+
+A passive pan recognizer supplies one translation per delivered batch while
+raw contacts and historical samples remain available to the page. Rechrom
+owns gesture disposition, inertia and elastic motion.
+
+### How a frame reaches the screen
+
+UIKit owns the view and configures its `CAMetalLayer`. The display worker uses
+the same `OutputDevice` interface as other platforms. No UIKit work is needed
+to submit an individual frame.
+
+1. [Surface](../../crates/platform/platform_ios/src/metal.rs) borrows a shared
+   Metal buffer. The software renderer writes BGRA pixels directly into it.
+2. [RCMetal](../../crates/platform/platform_ios/ios/RCMetal.m) copies those
+   pixels to a drawable and submits the command. Once the GPU finishes the
+   copy, RCMetal can reuse that buffer.
+3. The drawable reports when it appeared through `presentedTime`. A skipped
+   frame has no presentation timestamp.
+
+GPU completion and presentation callbacks can arrive in either order.
+The swap ACK lets Viz submit again. It waits for GPU completion and a free
+slot among the two pending drawables. Resizing, suspending or disconnecting
+retires the old generation so late callbacks cannot affect the new surface.
+
+The [standalone scroll probe](../../tools/ios_scroll_probe/README.md) compares a native reference view and a real Rechrom page using the same contacts. It has its own bundle ID, storage and entry point.
 
 ## Simulator
 

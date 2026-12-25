@@ -6,6 +6,7 @@ publish = false
 
 [features]
 default = []
+detailed_input_tracing = []
 webgl_vertical_slice = ["browser/webgl_vertical_slice"]
 
 [dev-dependencies]

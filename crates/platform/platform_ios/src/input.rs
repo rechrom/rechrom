@@ -4,17 +4,34 @@
 //! FilteredGestureProvider, touch ACKs, touch-action and fling generation.
 use super::{Event, Scene};
 use platform::host::window::{input_events::*, KeyboardInput};
+use platform::host::SceneClock;
 use std::{
     ffi::{c_char, CStr},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
-pub(super) fn timestamp(age: f64) -> Instant {
-    let now = Instant::now();
-    Duration::try_from_secs_f64(age)
-        .ok()
-        .and_then(|d| now.checked_sub(d))
-        .unwrap_or(now)
+#[repr(C)]
+struct Pan {
+    x: f64,
+    y: f64,
+    vx: f64,
+    vy: f64,
+    delivery: f64,
+    maximum_fps: f64,
+    recognized: bool,
+    rebased: bool,
+    released: bool,
+}
+impl Pan {
+    fn observation(&self, sample_time: f64) -> HostPan {
+        HostPan {
+            translation: [self.x, self.y],
+            sample_time,
+            recognized: self.recognized,
+            rebased: self.rebased,
+            release_velocity: self.released.then_some([self.vx, self.vy]),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -27,7 +44,7 @@ struct Sample {
     identity: usize,
     x: f64,
     y: f64,
-    age: f64,
+    timestamp: f64,
     pressure: f32,
     radius: f32,
     phase: u8,
@@ -47,15 +64,14 @@ impl Contacts {
         }
     }
 
-    fn update(&mut self, batch: &[Sample]) -> Option<TouchEvent> {
-        let now = Instant::now();
+    fn update(
+        &mut self,
+        clock: &SceneClock,
+        batch: &[Sample],
+        pan: Option<&Pan>,
+        now: f64,
+    ) -> Option<TouchEvent> {
         let (sample, history) = batch.split_last()?;
-        let at = |point: &Sample| {
-            Duration::try_from_secs_f64(point.age)
-                .ok()
-                .and_then(|age| now.checked_sub(age))
-                .unwrap_or(now)
-        };
         let pos = self
             .live
             .iter()
@@ -96,6 +112,7 @@ impl Contacts {
             point.movement_x = (sample.x - point.position.x).round() as i32;
             point.movement_y = (sample.y - point.position.y).round() as i32;
         }
+        let mut previous_position = point.position;
         point.position = Offset {
             x: sample.x,
             y: sample.y,
@@ -104,21 +121,31 @@ impl Contacts {
         point.radius_x = sample.radius;
         point.radius_y = sample.radius;
         point.pressure = sample.pressure;
-        let mut event = self.packet(kind, at(sample));
+        let mut event = self.packet(kind, clock.at(sample.timestamp, now));
+        event.sample_time = Some(sample.timestamp);
+        event.delivery = pan.map(|p| TouchDelivery {
+            time: clock.at(p.delivery, now),
+            refresh_rate: p.maximum_fps,
+        });
+        event.pan = pan.map(|p| p.observation(sample.timestamp));
         for previous in history {
             let mut points = event.points.clone();
             let point = &mut points[index];
+            point.movement_x = (previous.x - previous_position.x).round() as i32;
+            point.movement_y = (previous.y - previous_position.y).round() as i32;
             point.position = Offset {
                 x: previous.x,
                 y: previous.y,
             };
+            previous_position = point.position;
             point.pressure = previous.pressure;
             point.radius_x = previous.radius;
             point.radius_y = previous.radius;
             event.coalesced.push(TouchEvent {
                 points,
                 r#type: TouchEventType::kMove,
-                timestamp: Some(at(previous)),
+                timestamp: Some(clock.at(previous.timestamp, now)),
+                sample_time: Some(previous.timestamp),
                 unique_touch_event_id: event.unique_touch_event_id,
                 ..Default::default()
             });
@@ -131,14 +158,24 @@ impl Contacts {
 }
 
 #[no_mangle]
-unsafe extern "C" fn rc_touch(scene: &Scene, samples: *const Sample, count: usize) {
-    let event = scene
-        .contacts
-        .borrow_mut()
-        .update(std::slice::from_raw_parts(samples, count));
+unsafe extern "C" fn rc_touch(
+    scene: &Scene,
+    samples: *const Sample,
+    count: usize,
+    pan: *const Pan,
+    media_now: f64,
+) -> bool {
+    let event = scene.contacts.borrow_mut().update(
+        &scene.clock,
+        std::slice::from_raw_parts(samples, count),
+        pan.as_ref(),
+        media_now,
+    );
+    let active = !scene.contacts.borrow().live.is_empty();
     if let Some(event) = event {
         scene.send(Event::Input(InputEvent::Touch(event)));
     }
+    active
 }
 
 #[no_mangle]
@@ -207,4 +244,86 @@ unsafe extern "C" fn rc_key(
         key: event,
         character,
     }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample(identity: usize, phase: u8, time: f64) -> Sample {
+        Sample {
+            identity,
+            phase,
+            timestamp: time,
+            x: 23.125,
+            y: 400. - time * 10.,
+            pressure: 0.75,
+            radius: 2.5,
+            pencil: false,
+        }
+    }
+
+    #[test]
+    fn handoff_keeps_the_sample_clock_and_pan_is_not_in_history() {
+        let mut contacts = Contacts::default();
+        let clock = SceneClock::default();
+        let start = contacts
+            .update(&clock, &[sample(11, 0, 1.)], None, 1.001)
+            .unwrap();
+        let second = contacts
+            .update(&clock, &[sample(22, 0, 1.02)], None, 1.025)
+            .unwrap();
+        let survivor = second.points[1].pointer_id;
+        // Same UIEvent can be observed by both the end and begin callbacks.
+        assert!(contacts
+            .update(&clock, &[sample(22, 0, 1.02)], None, 1.03)
+            .is_none());
+        let up = contacts
+            .update(&clock, &[sample(11, 2, 1.02)], None, 1.04)
+            .unwrap();
+        assert_eq!(up.points.len(), 2);
+        let pan = Pan {
+            x: 5.,
+            y: -32.,
+            vx: 0.,
+            vy: 0.,
+            delivery: 1.055,
+            maximum_fps: 120.,
+            recognized: true,
+            rebased: false,
+            released: false,
+        };
+        let next = contacts
+            .update(
+                &clock,
+                &[sample(22, 1, 1.03), sample(22, 1, 1.04)],
+                Some(&pan),
+                1.058,
+            )
+            .unwrap();
+        assert_eq!(next.points.len(), 1);
+        assert_eq!(next.points[0].pointer_id, survivor);
+        assert_eq!(next.points[0].position.x, 23.125);
+        assert_eq!(next.points[0].radius_y, 2.5);
+        assert_eq!(next.coalesced[0].points[0].pressure, 0.75);
+        assert!(next.coalesced[0].pan.is_none());
+        assert!(next.coalesced[0].delivery.is_none());
+        assert!(next.delivery.is_some());
+        assert_eq!(next.pan.unwrap().translation, [5., -32.]);
+        assert_eq!(
+            next.timestamp.unwrap() - start.timestamp.unwrap(),
+            std::time::Duration::from_millis(40)
+        );
+        assert_eq!(
+            next.timestamp.unwrap() - next.coalesced[0].timestamp.unwrap(),
+            std::time::Duration::from_millis(10)
+        );
+        contacts
+            .update(&clock, &[sample(22, 2, 1.05)], None, 1.06)
+            .unwrap();
+        assert!(contacts
+            .update(&clock, &[sample(22, 1, 1.06)], None, 1.07)
+            .is_none());
+        assert!(contacts.live.is_empty());
+    }
 }

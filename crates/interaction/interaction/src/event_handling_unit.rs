@@ -653,7 +653,7 @@ impl EventHandlingUnit {
             }),
             main_thread_event_queue: frame_aligned_input_queue::FrameAlignedInputQueue::ForWidget(
                 input_clock,
-                preferences.scroll.touch_thresholds,
+                preferences.scroll,
             ),
         }
     }

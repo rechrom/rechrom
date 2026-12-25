@@ -11,6 +11,7 @@
 		BC0000000000000000000003 /* RCTextInput.m */ = {isa = PBXBuildFile; fileRef = FC0000000000000000000003; };
 		BC0000000000000000000004 /* librechrom_ios.a */ = {isa = PBXBuildFile; fileRef = FC0000000000000000000004; };
 		BC0000000000000000000005 /* BrowserTests.swift */ = {isa = PBXBuildFile; fileRef = FC0000000000000000000005; };
+		BC0000000000000000000006 /* RCMetal.m */ = {isa = PBXBuildFile; fileRef = FC000000000000000000000C; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -35,6 +36,9 @@
 		FC0000000000000000000009 = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "build-rust.sh"; sourceTree = "<group>"; };
 		FC000000000000000000000A = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Rechrom.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		FC000000000000000000000B = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RechromUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		FC000000000000000000000C = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = RCMetal.m; sourceTree = "<group>"; };
+		FC000000000000000000000D = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = RCMetal.h; sourceTree = "<group>"; };
+		FC000000000000000000000E = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = RCMetalFlights.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -56,7 +60,7 @@
 		};
 		FA0000000000000000000003 = {
 			isa = PBXGroup;
-			children = (FC0000000000000000000007, FC0000000000000000000008, FC0000000000000000000002, FC0000000000000000000003,);
+			children = (FC0000000000000000000007, FC0000000000000000000008, FC0000000000000000000002, FC0000000000000000000003, FC000000000000000000000D, FC000000000000000000000E, FC000000000000000000000C,);
 			name = platform_ios;
 			path = ../../crates/platform/platform_ios/ios;
 			sourceTree = "<group>";
@@ -134,7 +138,7 @@
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
-		BA0000000000000000000001 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (BC0000000000000000000001, BC0000000000000000000002, BC0000000000000000000003,); runOnlyForDeploymentPostprocessing = 0; };
+		BA0000000000000000000001 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (BC0000000000000000000001, BC0000000000000000000002, BC0000000000000000000003, BC0000000000000000000006,); runOnlyForDeploymentPostprocessing = 0; };
 		BA0000000000000000000002 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (BC0000000000000000000005,); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
@@ -171,7 +175,7 @@
 				HEADER_SEARCH_PATHS = ("$(inherited)", "$(SRCROOT)/../../crates/platform/platform_ios/ios",);
 				INFOPLIST_FILE = ios/Info.plist;
 				MARKETING_VERSION = 0.0.1;
-				OTHER_LDFLAGS = ("$(inherited)", "-framework", UIKit, "-framework", Foundation, "-framework", QuartzCore, "-framework", CoreFoundation, "-framework", CoreText, "-framework", CoreGraphics, "-lc++", "-liconv",);
+				OTHER_LDFLAGS = ("$(inherited)", "-framework", UIKit, "-framework", Foundation, "-framework", QuartzCore, "-framework", Metal, "-framework", CoreFoundation, "-framework", CoreText, "-framework", CoreGraphics, "-lc++", "-liconv",);
 				PRODUCT_BUNDLE_IDENTIFIER = "$(RECHROM_BUNDLE_ID)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 			};

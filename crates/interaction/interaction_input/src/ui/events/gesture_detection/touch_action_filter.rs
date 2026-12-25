@@ -10,6 +10,7 @@ pub use crate::cc::input::touch_action::TouchAction;
 pub(super) struct TouchActionFilter {
     action: TouchAction,
     drop_scroll: bool,
+    host_pan: bool,
     drop_pinch: bool,
     drop_tap_end: bool,
     allow_double_tap: bool,
@@ -24,6 +25,7 @@ impl TouchActionFilter {
         match event.GetType() {
             kGestureScrollBegin => {
                 let data = &mut event.data.scroll_begin;
+                self.host_pan = data.host_pan;
                 self.drop_scroll = if data.pointer_count >= 2 {
                     !action.has(TouchAction::kPinchZoom)
                 } else if data.delta_x_hint == 0. && data.delta_y_hint == 0. {
@@ -54,15 +56,46 @@ impl TouchActionFilter {
                 if self.drop_scroll {
                     return true;
                 }
-                if action.has(TouchAction::kPanX) && !action.has(TouchAction::kPanY) {
-                    event.data.scroll_update.delta_y = 0.;
+                let data = &mut event.data.scroll_update;
+                if self.host_pan {
+                    // A scroll node that ignores directional snapping must
+                    // still honor CSS constraints on the free pan.
+                    if !action.has(TouchAction::kPanX) {
+                        data.delta_x = 0.;
+                        data.delta_x_unconstrained = 0.;
+                    }
+                    if !action.has(TouchAction::kPanY) {
+                        data.delta_y = 0.;
+                        data.delta_y_unconstrained = 0.;
+                    }
+                } else if action.has(TouchAction::kPanX) && !action.has(TouchAction::kPanY) {
+                    data.delta_y = 0.;
                 } else if action.has(TouchAction::kPanY) && !action.has(TouchAction::kPanX) {
-                    event.data.scroll_update.delta_x = 0.;
+                    data.delta_x = 0.;
+                }
+            }
+            // A native quick pan can proceed directly from begin to fling.
+            // Do not start a curve for a CSS-blocked direction, even before
+            // generated scroll updates reach this same touch-action filter.
+            kGestureFlingStart if self.host_pan => {
+                if self.drop_scroll {
+                    return true;
+                }
+                let data = &mut event.data.fling_start;
+                if !action.has(TouchAction::kPanX) {
+                    data.velocity_x = 0.;
+                }
+                if !action.has(TouchAction::kPanY) {
+                    data.velocity_y = 0.;
+                }
+                if data.velocity_x == 0. && data.velocity_y == 0. {
+                    event.SetType(kGestureScrollEnd);
                 }
             }
             kGestureScrollEnd => {
                 let drop = self.drop_scroll;
                 self.drop_scroll = false;
+                self.host_pan = false;
                 return drop;
             }
             kGesturePinchBegin => {

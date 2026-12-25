@@ -80,13 +80,35 @@ pub struct TouchScrollThresholds {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ScrollPreferences {
+    /// Device-independent scroll-view thresholds and pan/fling policy for touch only.
+    pub use_scroll_view_gestures: bool,
     pub touch_thresholds: Option<TouchScrollThresholds>,
     pub fling_deceleration_rate: FlingDecelerationRate,
+    /// GestureConfiguration::fling_max_cancel_to_down_time_in_ms.
+    /// None leaves touchscreen tap suppression disabled.
+    pub fling_tap_suppression: Option<std::time::Duration>,
     pub native_shift_wheel: bool,
     pub handle_wheel_modifiers: bool,
     pub page_overlap_limit: Option<u32>,
     pub center_on_middle_click: bool,
     pub disable_thumb_snap_back: bool,
+}
+
+impl ScrollPreferences {
+    /// Shared touch policy in DIPs and DIPs/s. UIScrollView (iOS 18.6,
+    /// 22G86), gesture_configuration_ios.cc:26-31 and gesture_configuration.h:209-216.
+    pub fn mobile() -> Self {
+        Self {
+            use_scroll_view_gestures: true,
+            touch_thresholds: Some(TouchScrollThresholds {
+                touch_slop: 10,
+                minimum_fling_velocity: 250,
+                maximum_fling_velocity: 17_000,
+            }),
+            fling_tap_suppression: Some(std::time::Duration::from_millis(400)),
+            ..Self::default()
+        }
+    }
 }
 
 /// Platform defaults for WebPreferences and WebFrameWidgetImpl, shared

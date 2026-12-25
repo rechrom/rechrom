@@ -360,6 +360,12 @@ pub(crate) fn spawn(
         frame_source.GetFrameSource(2)?,
     )?;
     let (sender, receiver) = mpsc::channel();
+    if context.platform.input.scroll.use_scroll_view_gestures {
+        let queue = sender.clone();
+        frame_source.order_after_input(Arc::new(move |frame| {
+            let _ = queue.send(Command::BeginFrame(frame));
+        }))?;
+    }
     let (messages, inbox) = mpsc::channel();
     let events_sender = messages.clone();
     let events: Arc<dyn Fn(Document, Event) + Send + Sync> = Arc::new(move |document, event| {
@@ -1846,17 +1852,7 @@ impl Host {
                 samples,
             } => self.input(input, queued_at, samples),
             Command::BeginFrame(frame) => {
-                let targets: Vec<_> = self
-                    .routes
-                    .lock()
-                    .unwrap()
-                    .values()
-                    .filter(|route| route.visible())
-                    .cloned()
-                    .collect();
-                for route in targets {
-                    route.begin_frame(frame);
-                }
+                self.source.dispatch_queued(frame);
                 Ok(())
             }
             Command::Wake(_) | Command::Stop => Ok(()),

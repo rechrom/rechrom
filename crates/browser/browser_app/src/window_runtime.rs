@@ -70,7 +70,7 @@ impl SurfaceReadiness {
         match message {
             display::Message::Visibility(false) => None,
             display::Message::Visibility(true) | display::Message::Redraw => {
-                Some(self.all_placed_surfaces_available())
+                Some(self.observe_page(false))
             }
             display::Message::Scene(scene) => {
                 // DisplayDamageTracker::OnSurfaceMarkedForDestruction: a
@@ -199,9 +199,8 @@ impl SurfaceReadiness {
         })
     }
 
-    // Undrawn damage is no longer a scheduling input: a producer is pending
-    // only while it owes the current BeginFrame (has_pending_surfaces).
-    #[cfg(test)]
+    // Damage waiting for a swap slot is independent of producers that still
+    // owe an answer to the current BeginFrame (has_pending_surfaces).
     fn has_ready_damage(&self) -> bool {
         self.ready_damage
     }
@@ -360,6 +359,23 @@ fn scheduled_draw(
 ) -> DisplayWork {
     scheduler.DidSwapBuffers();
     DisplayWork::Command(display::Message::Submit { frame })
+}
+
+// display_scheduler.cc:866-890 and begin_frame_source.cc:152-171,578-581.
+// Chromium wakes a throttled source after releasing the swap slot. Here the
+// physical pulse is shared with Page and may already have been consumed.
+// Renew demand only if the deadline closed with undrawn damage. An open
+// interval is rescheduled by the ACK itself and retains its original ID.
+fn release_swap_slot(
+    scheduler: &mut viz::DisplayScheduler<BeginFrame>,
+    surfaces: &SurfaceReadiness,
+) -> bool {
+    let throttled = !scheduler.CanDrawAndSwap();
+    scheduler.DidReceiveSwapBuffersAck();
+    throttled
+        && surfaces.has_ready_damage()
+        && !scheduler.InsideBeginFrameDeadlineInterval()
+        && scheduler.CanDrawAndSwap()
 }
 
 fn apply_display_work(
@@ -600,12 +616,14 @@ fn run(
                 let pending = scheduler.PendingFrame().unwrap();
                 scheduler.MarkPrepared(pending, true);
             }
-            Ok(Command::SwapSkipped) => {
-                scheduler.DidReceiveSwapBuffersAck();
-            }
-            Ok(Command::Ack(_id)) => {
-                scheduler.DidReceiveSwapBuffersAck();
-                dispatch(DisplayWork::SwapAckReady)?;
+            Ok(completion @ (Command::SwapSkipped | Command::Ack(_))) => {
+                let resume = release_swap_slot(&mut scheduler, &surfaces);
+                if let Command::Ack(_id) = completion {
+                    dispatch(DisplayWork::SwapAckReady)?;
+                }
+                if resume {
+                    source.request_begin_frame();
+                }
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
@@ -674,8 +692,21 @@ mod tests {
         // Neither deadline may enqueue another draw while Display is busy.
         assert!(tick(3, &mut scheduler).is_none());
         assert!(tick(4, &mut scheduler).is_none());
-        scheduler.DidReceiveSwapBuffersAck();
+        let mut surfaces = SurfaceReadiness { ready_damage: true, ..Default::default() };
+        assert!(!release_swap_slot(&mut scheduler, &surfaces));
         assert_eq!(tick(5, &mut scheduler).unwrap().sequence_number, 4);
+
+        // The last spring update arrives while the preceding swap is busy.
+        // After its deadline Page has gone idle. Only the ACK can wake it.
+        scheduler.DidSwapBuffers();
+        assert!(scheduler.OnBeginFrameDeadline(start + interval * 6).is_none());
+        assert!(release_swap_slot(&mut scheduler, &surfaces));
+        assert!(tick(7, &mut scheduler).is_none());
+        let last = scheduler.OnBeginFrameDeadline(start + interval * 8).unwrap();
+        assert_eq!(last.sequence_number, 7);
+        surfaces.did_schedule_draw();
+        let _queued = scheduled_draw(&mut scheduler, last);
+        assert!(!release_swap_slot(&mut scheduler, &surfaces));
     }
 
     #[test]

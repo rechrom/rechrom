@@ -16,6 +16,12 @@ use crate::base::time::time::TimeTicks;
 // touches_length remains independent, including its validation in CanCoalesce.
 #[derive(Clone, Debug)]
 pub struct WebTouchEvent {
+    pub delivery: Option<crate::host::TouchDelivery>,
+    pub pan: Option<crate::host::HostPan>,
+    pub sample_time: Option<f64>,
+    // One changed contact per native sample. Keep its original DIP position
+    // through scaling for velocity tracking during a multi-finger handoff.
+    pub(crate) sample_position: Option<(i32, [f64; 2])>,
     pub event: WebInputEvent,
     pub touches_length: usize,
     pub touches: [WebTouchPoint; Self::kTouchesLengthCap],
@@ -45,6 +51,10 @@ impl WebTouchEvent {
                 modifiers,
                 time_stamp,
             ),
+            delivery: None,
+            pan: None,
+            sample_time: None,
+            sample_position: None,
             touches_length: 0,
             touches: std::array::from_fn(|_| WebTouchPoint::default()),
             dispatch_type: DispatchType::kBlocking,

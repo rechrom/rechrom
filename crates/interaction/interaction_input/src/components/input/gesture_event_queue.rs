@@ -76,6 +76,15 @@ impl<Callback> GestureEventQueue<Callback> {
         Self::new(Config {
             fling_config: FlingConfig {
                 deceleration_rate: scroll.fling_deceleration_rate,
+                use_scroll_view_gestures: scroll.use_scroll_view_gestures,
+                // components/input/input_router_config_helper.cc:32-42.
+                touchscreen_tap_suppression: scroll.fling_tap_suppression.map_or_else(
+                    Default::default,
+                    |timeout| super::tap_suppression_controller::Config {
+                        enabled: true,
+                        max_cancel_to_down_microseconds: timeout.as_micros() as i64,
+                    },
+                ),
                 ..Default::default()
             },
             ..Default::default()
@@ -149,6 +158,24 @@ impl<Callback> GestureEventQueue<Callback> {
     }
     pub fn StopFling(&mut self, now: TimeTicks) -> FlingControllerOutput {
         self.fling_controller.StopFling(now)
+    }
+    /// The curve may have handed off to elasticity before this down. Use
+    /// the same tap suppression without synthesizing a second ScrollEnd.
+    pub fn TouchReturnInterrupted(&mut self, sample: TimeTicks) {
+        self.fling_controller.ContactStoppedMotion(sample);
+    }
+    /// The compositor latched a different scroll node for this contact.
+    pub fn ResetTouchFlingGain(&mut self) {
+        self.fling_controller.ResetTouchFlingGain();
+    }
+    /// Observe the display during drag and advance any active fling in one
+    /// operation. The display stamp belongs only to this update.
+    pub fn ProgressFlingOnFrame(
+        &mut self,
+        now: TimeTicks,
+        frame: &foundation::begin_frame::BeginFrameArgs,
+    ) -> FlingControllerOutput {
+        self.fling_controller.progress(now, None, Some(frame))
     }
     pub fn ProgressFling(
         &mut self,
@@ -372,8 +399,8 @@ mod tests {
     use super::*;
     use crate::public::common::input::web_gesture_event::GestureDevice;
     use std::sync::{
-        atomic::{AtomicUsize, Ordering},
         Arc,
+        atomic::{AtomicUsize, Ordering},
     };
     fn gesture(kind: Type) -> WebGestureEvent {
         WebGestureEvent::new(
@@ -383,6 +410,252 @@ mod tests {
             GestureDevice::kTouchscreen,
         )
     }
+    #[test]
+    fn catching_a_return_blocks_the_tap_without_restarting_the_curve() {
+        let mut queue = GestureEventQueue::<()>::ForWidget(ScrollPreferences {
+            fling_tap_suppression: Some(std::time::Duration::from_millis(400)),
+            ..Default::default()
+        });
+        let time = TimeTicks::FromInternalValue;
+        queue.TouchReturnInterrupted(time(10_000));
+        for kind in [Type::kGestureTapDown, Type::kGestureTap] {
+            let mut event = gesture(kind);
+            event.SetTimeStamp(time(10_000));
+            assert!(queue.PassToFlingController(&event, time(600_000), false).consumed);
+        }
+        assert!(!queue.fling_in_progress());
+    }
+
+    #[test]
+    fn brake_suppresses_only_the_stopping_tap_even_with_a_slow_touch_ack() {
+        let mut queue = GestureEventQueue::<()>::ForWidget(ScrollPreferences {
+            fling_tap_suppression: Some(std::time::Duration::from_millis(400)),
+            ..Default::default()
+        });
+        let time = TimeTicks::FromInternalValue;
+        let mut start = gesture(Type::kGestureFlingStart);
+        start.data.fling_start.velocity_y = -2500.;
+        queue.PassToFlingController(&start, time(1), false);
+        queue.ProgressFling(time(16_667), None);
+        let mut send = |kind, sample, now| {
+            let mut event = gesture(kind);
+            event.SetTimeStamp(time(sample));
+            queue.PassToFlingController(&event, time(now), false)
+        };
+        assert!(send(Type::kGestureFlingCancel, 20_000, 21_000).stopped_flinging);
+        assert!(send(Type::kGestureTapDown, 20_000, 550_000).consumed);
+        assert!(send(Type::kGestureTap, 60_000, 551_000).consumed);
+        assert!(!send(Type::kGestureTapDown, 160_000, 552_000).consumed);
+        assert!(!send(Type::kGestureTap, 200_000, 553_000).consumed);
+        assert!(
+            queue
+                .ProgressFling(time(560_000), None)
+                .generated
+                .is_empty()
+        );
+    }
+
+    fn scroll_view_queue() -> GestureEventQueue {
+        GestureEventQueue::ForWidget(ScrollPreferences {
+            use_scroll_view_gestures: true,
+            ..Default::default()
+        })
+    }
+
+    fn touch_gesture(kind: Type, us: i64) -> WebGestureEvent {
+        let mut event = gesture(kind);
+        event.SetTimeStamp(TimeTicks::FromInternalValue(us));
+        event
+    }
+
+    fn fling_update(
+        queue: &mut GestureEventQueue,
+        us: i64,
+    ) -> crate::public::common::input::web_gesture_event::ScrollUpdate {
+        generated_update(queue.ProgressFling(TimeTicks::FromInternalValue(us), None))
+    }
+
+    fn pulse(
+        queue: &mut GestureEventQueue,
+        us: i64,
+        frame_time: std::time::Instant,
+        interval: std::time::Duration,
+    ) -> super::FlingControllerOutput {
+        queue.ProgressFlingOnFrame(
+            TimeTicks::FromInternalValue(us),
+            &foundation::begin_frame::BeginFrameArgs {
+                frame_time,
+                interval,
+                deadline: frame_time + interval,
+                source_id: 1,
+                sequence_number: us as u64,
+            },
+        )
+    }
+
+    fn generated_update(
+        frame: super::FlingControllerOutput,
+    ) -> crate::public::common::input::web_gesture_event::ScrollUpdate {
+        use super::super::fling_controller::GeneratedFlingEvent;
+        let [GeneratedFlingEvent::Gesture(event)] = &frame.generated[..] else {
+            panic!("expected one fling update: {:?}", frame.generated);
+        };
+        assert_eq!(event.GetType(), Type::kGestureScrollUpdate);
+        assert_eq!(
+            event.data.scroll_update.fling_step.unwrap().frame_time,
+            event.TimeStamp()
+        );
+        event.data.scroll_update
+    }
+
+    #[test]
+    fn release_uses_model_time_and_checks_stretch_only_on_first_displacement() {
+        use std::time::Duration;
+        let time = TimeTicks::FromInternalValue;
+        for first in [Duration::ZERO, Duration::from_secs_f64(1. / 120.)] {
+            let mut queue = scroll_view_queue();
+            let mut start = touch_gesture(Type::kGestureFlingStart, 1_000);
+            start.data.fling_start.velocity_y = 69.8;
+            start.data.fling_start.requires_stretch = true;
+            start.data.fling_start.first_step = Some(first);
+            // Both the ACK and model time are much later than TouchEnd.
+            let start = queue.PassToFlingController(&start, time(100_999), false);
+            assert!(start.generated.is_empty() && start.needs_animation_frame);
+            let (first_frame, dt) = if first.is_zero() {
+                let anchor = queue.ProgressFling(time(100_000), None);
+                assert!(anchor.generated.is_empty() && anchor.needs_animation_frame);
+                (101_000, Duration::from_millis(1))
+            } else {
+                (100_000, first)
+            };
+            let update = fling_update(&mut queue, first_frame);
+            let step = update.fling_step.unwrap();
+            assert_eq!(step.duration, dt);
+            assert!(step.requires_stretch);
+            assert!((update.delta_y as f64 - 69.8 * dt.as_secs_f64()).abs() < 0.01);
+            for stale in [first_frame, first_frame - 1] {
+                assert!(queue.ProgressFling(time(stale), None).generated.is_empty());
+            }
+            let next = fling_update(&mut queue, first_frame + 33_007);
+            let step = next.fling_step.unwrap();
+            assert_eq!(step.duration, Duration::from_micros(33_007));
+            assert!(!step.requires_stretch);
+        }
+    }
+
+    #[test]
+    fn lift_after_a_displayed_move_advances_only_when_sampled_together() {
+        let time = TimeTicks::FromInternalValue;
+        let stamp = std::time::Instant::now();
+        let interval = std::time::Duration::from_secs_f64(1. / 60.);
+        for (displayed, gap, should_move) in
+            [(true, 32, true), (false, 32, false), (true, 50_000, false)]
+        {
+            let mut queue = scroll_view_queue();
+            let update = touch_gesture(Type::kGestureScrollUpdate, 10_000);
+            queue.PassToFlingController(&update, time(10_500), false);
+            if displayed {
+                pulse(&mut queue, 10_000, stamp, interval);
+            }
+            let mut start = touch_gesture(Type::kGestureFlingStart, 10_000 + gap);
+            start.data.fling_start.velocity_y = -800.;
+            let next = if gap > 16_667 { 60_001 } else { 26_667 };
+            queue.PassToFlingController(&start, time(next + 700), false);
+            let result = pulse(&mut queue, next, stamp + interval, interval);
+            assert_eq!(!result.generated.is_empty(), should_move);
+        }
+    }
+
+    #[test]
+    fn display_intervals_preserve_the_wide_release_rounding_boundary() {
+        use std::time::{Duration, Instant};
+        // Scroll Probe wide, second release. At 3x, frame 70 lands just
+        // below 2799.5 px. Keep both the velocity and model time precise.
+        let mut queue = scroll_view_queue();
+        let mut start = touch_gesture(Type::kGestureFlingStart, 1);
+        let speed = 752.528794;
+        start.data.fling_start.velocity_y = speed as f32;
+        start.data.fling_start.pan_velocity = Some([0., speed]);
+        start.data.fling_start.first_step = Some(Duration::ZERO);
+        let time = TimeTicks::FromInternalValue;
+        queue.PassToFlingController(&start, time(50_700), false);
+        let stamp = Instant::now();
+        let period = Duration::from_secs_f64(1. / 60.);
+        assert!(pulse(&mut queue, 50_000, stamp, period)
+            .generated
+            .is_empty());
+        let mut y = 594. * 3.;
+        let mut previous = Duration::ZERO;
+        for n in 1..=70 {
+            let elapsed = Duration::from_secs_f64(f64::from(n) / 60.);
+            let now = 50_000 + elapsed.as_micros() as i64;
+            let update = generated_update(pulse(&mut queue, now, stamp + elapsed, period));
+            assert_eq!(update.fling_step.unwrap().duration, elapsed - previous);
+            y += f64::from(update.delta_y * 3.);
+            previous = elapsed;
+        }
+        assert_eq!(y.round(), 2799.);
+
+        // A refresh-rate change and a missed pulse use the actual gap.
+        let gap = Duration::from_nanos(25_000_123);
+        let now = 50_000 + (previous + gap).as_micros() as i64;
+        let update = generated_update(pulse(&mut queue, now, stamp + previous + gap, period / 2));
+        assert_eq!(update.fling_step.unwrap().duration, gap);
+    }
+
+    #[test]
+    fn repeated_touch_flicks_scale_only_per_axis_displacement() {
+        use std::time::Duration;
+        let mut queue = scroll_view_queue();
+        let mut initial_delta = [0.; 2];
+        let mut initial_velocity = 0.;
+        for index in 0..14 {
+            let down = 1 + 100_000 * index;
+            if index != 0 {
+                let cancel = touch_gesture(Type::kGestureFlingCancel, down);
+                let stop = queue.PassToFlingController(&cancel, cancel.TimeStamp(), false);
+                assert!(stop.stopped_flinging && stop.generated.len() == 1);
+                assert!(
+                    queue
+                        .PassToFlingController(&cancel, cancel.TimeStamp(), false)
+                        .generated
+                        .is_empty()
+                );
+            }
+            let mut pan = touch_gesture(Type::kGestureScrollUpdate, down + 10_000);
+            pan.data.scroll_update.host_pan = true;
+            pan.data.scroll_update.delta_x = 60.;
+            pan.data.scroll_update.delta_y = if index == 4 { -200. } else { -216. };
+            queue.PassToFlingController(&pan, pan.TimeStamp(), false);
+            let mut start = touch_gesture(Type::kGestureFlingStart, down + 20_000);
+            start.data.fling_start.velocity_x = 1000.;
+            start.data.fling_start.velocity_y = -2000.;
+            start.data.fling_start.first_step = Some(Duration::from_millis(10));
+            queue.PassToFlingController(&start, start.TimeStamp(), false);
+            assert_eq!(queue.CurrentFlingVelocity().y(), -2000.);
+            let update = fling_update(&mut queue, down + 21_000);
+            let [x, y] = update.fling_step.unwrap().gain;
+            if index == 0 {
+                initial_delta = [update.delta_x, update.delta_y];
+                initial_velocity = queue.CurrentFlingVelocity().y();
+            }
+            if index < 6 {
+                assert_eq!(x, [1., 1., 1., 1.25, 1.625, 2.125][index as usize]);
+                assert!((y - [1., 1., 1., 1.9, 3.15, 4.95][index as usize]).abs() < 1e-12);
+            } else if index == 13 {
+                assert_eq!(y, 16.);
+            }
+            assert_eq!(queue.CurrentFlingVelocity().y(), initial_velocity);
+            assert!((f64::from(update.delta_x / initial_delta[0]) - x).abs() < 0.00001);
+            assert!((f64::from(update.delta_y / initial_delta[1]) - y).abs() < 0.00001);
+        }
+        queue.ResetTouchFlingGain();
+        assert_eq!(
+            fling_update(&mut queue, 1_340_001).fling_step.unwrap().gain,
+            [1.; 2]
+        );
+    }
+
     #[test]
     fn deferred_elastic_handoff_cannot_end_a_later_fling() {
         use super::super::fling_controller::GeneratedFlingEvent;
@@ -413,18 +686,22 @@ mod tests {
         queue.PassToFlingController(&cancel, time(30_000), false);
         let current = fling(&mut queue, 100_000);
         assert!(queue.OnTouchFlingTransferred(old, time(117_000)).is_none());
-        assert!(!queue
-            .ProgressFling(time(132_000), None)
-            .generated
-            .is_empty());
+        assert!(
+            !queue
+                .ProgressFling(time(132_000), None)
+                .generated
+                .is_empty()
+        );
         let end = queue
             .OnTouchFlingTransferred(current, time(133_000))
             .unwrap();
         assert!(end.stopped_flinging);
         assert!(!queue.fling_in_progress());
-        assert!(queue
-            .OnTouchFlingTransferred(current, time(134_000))
-            .is_none());
+        assert!(
+            queue
+                .OnTouchFlingTransferred(current, time(134_000))
+                .is_none()
+        );
     }
 
     #[test]
@@ -512,10 +789,12 @@ mod tests {
                     .PassToFlingController(&cancel, tick, false)
                     .stopped_flinging
             );
-            assert!(queue
-                .ProgressFling(TimeTicks::FromInternalValue(30_001), None)
-                .generated
-                .is_empty());
+            assert!(
+                queue
+                    .ProgressFling(TimeTicks::FromInternalValue(30_001), None)
+                    .generated
+                    .is_empty()
+            );
             queue.DocumentDetached();
         }
     }
@@ -526,20 +805,24 @@ mod tests {
         let begin = queue.ForwardGestureEvent(gesture(Type::kGestureScrollBegin), ());
         let first = queue.ForwardGestureEvent(gesture(Type::kGestureScrollUpdate), ());
         let second = queue.ForwardGestureEvent(gesture(Type::kGestureScrollUpdate), ());
-        assert!(queue
-            .ProcessGestureAck(
-                second.dispatch_id,
-                InputEventResultSource::kCompositorThread,
-                InputEventResultState::kConsumed
-            )
-            .is_empty());
-        assert!(queue
-            .ProcessGestureAck(
-                first.dispatch_id,
-                InputEventResultSource::kMainThread,
-                InputEventResultState::kNotConsumed
-            )
-            .is_empty());
+        assert!(
+            queue
+                .ProcessGestureAck(
+                    second.dispatch_id,
+                    InputEventResultSource::kCompositorThread,
+                    InputEventResultState::kConsumed
+                )
+                .is_empty()
+        );
+        assert!(
+            queue
+                .ProcessGestureAck(
+                    first.dispatch_id,
+                    InputEventResultSource::kMainThread,
+                    InputEventResultState::kNotConsumed
+                )
+                .is_empty()
+        );
         let completed = queue.ProcessGestureAck(
             begin.dispatch_id,
             InputEventResultSource::kCompositorThread,
@@ -555,13 +838,15 @@ mod tests {
         assert_eq!(completed[1].source, InputEventResultSource::kMainThread);
         assert_eq!(completed[1].result, InputEventResultState::kNotConsumed);
         assert!(queue.empty());
-        assert!(queue
-            .ProcessGestureAck(
-                first.dispatch_id,
-                InputEventResultSource::kMainThread,
-                InputEventResultState::kConsumed
-            )
-            .is_empty());
+        assert!(
+            queue
+                .ProcessGestureAck(
+                    first.dispatch_id,
+                    InputEventResultSource::kMainThread,
+                    InputEventResultState::kConsumed
+                )
+                .is_empty()
+        );
     }
     struct Callback(Arc<AtomicUsize>);
     impl Drop for Callback {
@@ -582,20 +867,24 @@ mod tests {
             callback(),
             TimeTicks::FromInternalValue(1),
         ));
-        assert!(queue
-            .DebounceOrForwardEvent(
-                gesture(Type::kGestureScrollEnd),
-                callback(),
-                TimeTicks::FromInternalValue(2)
-            )
-            .is_none());
-        assert!(queue
-            .DebounceOrForwardEvent(
-                gesture(Type::kGestureScrollBegin),
-                callback(),
-                TimeTicks::FromInternalValue(3)
-            )
-            .is_none());
+        assert!(
+            queue
+                .DebounceOrForwardEvent(
+                    gesture(Type::kGestureScrollEnd),
+                    callback(),
+                    TimeTicks::FromInternalValue(2)
+                )
+                .is_none()
+        );
+        assert!(
+            queue
+                .DebounceOrForwardEvent(
+                    gesture(Type::kGestureScrollBegin),
+                    callback(),
+                    TimeTicks::FromInternalValue(3)
+                )
+                .is_none()
+        );
         assert_eq!(dropped.load(Ordering::SeqCst), 1);
         drop(queue.DebounceOrForwardEvent(
             gesture(Type::kGestureScrollUpdate),
@@ -603,23 +892,29 @@ mod tests {
             TimeTicks::FromInternalValue(4),
         ));
         assert_eq!(dropped.load(Ordering::SeqCst), 4);
-        assert!(queue
-            .DebounceOrForwardEvent(
-                gesture(Type::kGestureScrollEnd),
-                callback(),
-                TimeTicks::FromInternalValue(5)
-            )
-            .is_none());
-        assert!(queue
-            .DebounceOrForwardEvent(
-                gesture(Type::kGestureScrollBegin),
-                callback(),
-                TimeTicks::FromInternalValue(6)
-            )
-            .is_none());
-        assert!(queue
-            .ExpireDebounce(TimeTicks::FromInternalValue(103), false)
-            .is_empty());
+        assert!(
+            queue
+                .DebounceOrForwardEvent(
+                    gesture(Type::kGestureScrollEnd),
+                    callback(),
+                    TimeTicks::FromInternalValue(5)
+                )
+                .is_none()
+        );
+        assert!(
+            queue
+                .DebounceOrForwardEvent(
+                    gesture(Type::kGestureScrollBegin),
+                    callback(),
+                    TimeTicks::FromInternalValue(6)
+                )
+                .is_none()
+        );
+        assert!(
+            queue
+                .ExpireDebounce(TimeTicks::FromInternalValue(103), false)
+                .is_empty()
+        );
         let effects = queue.ExpireDebounce(TimeTicks::FromInternalValue(104), false);
         let types = effects
             .iter()

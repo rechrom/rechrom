@@ -1083,6 +1083,15 @@ impl MainThreadEventQueue {
             .AsAny()
             .downcast_ref::<QueuedWebInputEvent>()
             .expect("input task");
+        // The host has already closed this batch for its display update.
+        // Dispatch the cancelable DOM event promptly, retaining its ACK and
+        // disposition. Passive/nonblocking moves keep normal throttling.
+        if event.originally_cancelable_
+            && event.Event().GetType() == Type::kTouchMove
+            && HostPorts::TouchEvent(event.event_.Event()).delivery.is_some()
+        {
+            return false;
+        }
         self.ShouldAlignEventType(event.Event().GetType())
     }
 

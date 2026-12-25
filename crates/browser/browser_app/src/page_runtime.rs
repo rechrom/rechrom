@@ -41,6 +41,9 @@ use std::{
 
 pub(crate) type FrameRoutes = Arc<Mutex<BTreeMap<Document, Arc<FrameRoute>>>>;
 
+mod input_frame;
+use input_frame::{lift_frame_time, FrameSubscription, FrameWait, HostPanFrame, PendingInput};
+
 pub(crate) struct FrameRoute {
     sender: mpsc::Sender<ImplCommand>,
     visible: Arc<AtomicBool>,
@@ -48,7 +51,7 @@ pub(crate) struct FrameRoute {
     /// CompositorFrameSinkSupport::client_needs_begin_frame_: the impl
     /// LayerTreeFrameSink's SetNeedsBeginFrame, written by the Page's impl
     /// thread after each turn.
-    needs_begin_frame: Arc<AtomicBool>,
+    subscription: Arc<FrameSubscription>,
     /// The window-owned Viz sequence (SurfaceManager / DisplayDamageTracker).
     frames: mpsc::Sender<window_runtime::Command>,
 }
@@ -72,7 +75,7 @@ impl FrameRoute {
     /// expectation before its DisplayScheduler::OnBeginFrame computes
     /// HasPendingSurfaces for the same BeginFrame.
     pub(crate) fn begin_frame(&self, frame: BeginFrame) {
-        if self.needs_begin_frame.load(Ordering::Acquire) {
+        if self.subscription.expected() {
             let _ = self
                 .frames
                 .send(window_runtime::Command::SurfaceDamageExpected {
@@ -307,7 +310,12 @@ pub(crate) enum Command {
 }
 pub(crate) enum ImplCommand {
     BindTouchInput(TouchInputRouter, GestureTouchActionFilterHandle),
-    Touch { touch: TouchEvent, queued_at: Instant, samples: usize },
+    Touch {
+        touch: TouchEvent,
+        queued_at: Instant,
+        samples: usize,
+        pending: Option<PendingInput>,
+    },
     WheelAck {
         document_generation: u64,
         result: InputEventResultState,
@@ -549,6 +557,7 @@ impl VisualPropertiesThrottle {
 }
 
 pub(crate) struct Handle {
+    subscription: Arc<FrameSubscription>,
     pub document: Document,
     document_sender: mpsc::Sender<Command>,
     impl_sender: mpsc::Sender<ImplCommand>,
@@ -595,7 +604,12 @@ impl Handle {
             let _ = self.impl_sender.send(ImplCommand::StopFling);
         }
         if let InputEvent::Touch(touch) = input {
-            let _ = self.impl_sender.send(ImplCommand::Touch { touch, queued_at, samples });
+            let pending = touch.sample_time.map(|_| self.subscription.admit());
+            let sampled = pending.is_some();
+            let command = ImplCommand::Touch { touch, queued_at, samples, pending };
+            if self.impl_sender.send(command).is_ok() && sampled {
+                self.source.request_begin_frame();
+            }
             return;
         }
         if let InputEvent::Gesture(gesture) = &input {
@@ -753,14 +767,15 @@ pub(crate) fn spawn(params: Params) -> io::Result<Handle> {
         document_sender: doc_sender.clone(),
         impl_sender: impl_sender.clone(),
     };
-    let needs_begin_frame = Arc::new(AtomicBool::new(false));
+    let subscription = Arc::new(FrameSubscription::default());
+    let impl_subscription = subscription.clone();
     params.routes.lock().unwrap().insert(
         document,
         Arc::new(FrameRoute {
             sender: impl_sender.clone(),
             visible: visible.clone(),
             document,
-            needs_begin_frame: needs_begin_frame.clone(),
+            subscription: subscription.clone(),
             frames: params.frames.clone(),
         }),
     );
@@ -797,7 +812,7 @@ pub(crate) fn spawn(params: Params) -> io::Result<Handle> {
                     impl_frames,
                     impl_events,
                     visual_properties_ack,
-                    needs_begin_frame,
+                    impl_subscription,
                 )
             }));
             match result {
@@ -850,6 +865,7 @@ pub(crate) fn spawn(params: Params) -> io::Result<Handle> {
     }
     source.request_begin_frame();
     Ok(Handle {
+        subscription,
         document,
         document_sender: doc_sender,
         impl_sender,
@@ -1374,6 +1390,10 @@ impl ImplPresentation {
                     let velocity = self.gestures.CurrentFlingVelocity();
                     browser_tracing::instant("input", "FlingStart", &[
                         ("touch_id", id),
+                        #[cfg(feature = "detailed_input_tracing")]
+                        ("release_x", event.data.fling_start.velocity_x as f64),
+                        #[cfg(feature = "detailed_input_tracing")]
+                        ("first_step_s", event.data.fling_start.first_step.unwrap_or_default().as_secs_f64()),
                         ("release_y", event.data.fling_start.velocity_y as f64),
                         ("velocity_y", velocity.y() as f64),
                     ]);
@@ -1547,6 +1567,16 @@ impl ImplPresentation {
                 dispatch.dispatch_id,
             )?;
             let result = self.compositor_input(compositor::mutation::CompositorMutation::Input(input))?;
+            // PassthroughTouchEventQueue may stop blocking on this sequence
+            // as soon as cc accepts its direct update. Keep GestureEventQueue
+            // callbacks in order even if a prior tap is awaiting a DOM ACK.
+            if dispatch.event.data.scroll_update.host_pan
+                && result.gesture_acks.contains(&(dispatch.dispatch_id, true))
+            {
+                if let Some(router) = &mut self.touch_router {
+                    router.OnGestureAck(&dispatch.event, true);
+                }
+            }
             self.finish_gesture_input(result, main)?;
         } else {
             let _ = main.send(Command::ExternalGesture {
@@ -1564,6 +1594,12 @@ impl ImplPresentation {
     ) -> Result<(), RuntimeFailure> {
         self.gesture_acks(&result.gesture_acks);
         self.deliver_input_effects(result.effects, main);
+        if let Some(sample) = result.touch_return_interrupted {
+            self.gestures.TouchReturnInterrupted(sample);
+        }
+        if result.touch_target_changed {
+            self.gestures.ResetTouchFlingGain();
+        }
         if let Some(dispatch_id) = result.touch_fling_transfer {
             let now = self.input_time(Instant::now());
             if let Some(output) = self.gestures.OnTouchFlingTransferred(dispatch_id, now) {
@@ -1783,7 +1819,7 @@ fn run_impl(
     events: Arc<dyn Fn(Document, Event) + Send + Sync>,
     visual_properties_ack: Arc<dyn Fn() + Send + Sync>,
     // The FrameRoute's CompositorFrameSinkSupport::client_needs_begin_frame_.
-    needs_begin_frame: Arc<AtomicBool>,
+    subscription: Arc<FrameSubscription>,
 ) -> Result<(), RuntimeFailure> {
     let pump_pending = Arc::new(AtomicBool::new(false));
     let pump_generation = Arc::new(AtomicU64::new(0));
@@ -1871,13 +1907,23 @@ fn run_impl(
     // BeginFrame, later arrivals cannot overtake that frame. Chromium's
     // CompositorThreadEventQueue similarly closes a batch at BeginFrame.
     let mut tick_due_after_input = false;
+    let mut host_pan = HostPanFrame::default();
     // Delayed tasks of this thread's task runner, held until due (the
     // sequence manager's delayed incoming queue for the compositor thread).
     let mut delayed_tasks: Vec<(Instant, executor::Task)> = Vec::new();
     'commands: loop {
+        let now = Instant::now();
+        let pan_deadline = match host_pan.poll(now) {
+            FrameWait::Idle => None,
+            FrameWait::Until(deadline) => Some(deadline),
+            FrameWait::Ready(frame) => {
+                queued_commands.push_front(ImplCommand::Tick(frame));
+                None
+            }
+        };
         if queued_commands.is_empty() && input_blocking_commands.is_empty() {
             let debounce_wait = presentation.gestures.NextDebounceDeadline().map(|deadline| {
-                let now = presentation.input_time(Instant::now());
+                let now = presentation.input_time(now);
                 Duration::from_micros(
                     deadline
                         .ToInternalValue()
@@ -1889,11 +1935,9 @@ fn run_impl(
                 .iter()
                 .map(|(due, _)| *due)
                 .min()
-                .map(|due| due.saturating_duration_since(Instant::now()));
-            let wait = match (debounce_wait, delayed_wait) {
-                (Some(debounce), Some(delayed)) => Some(debounce.min(delayed)),
-                (debounce, delayed) => debounce.or(delayed),
-            };
+                .map(|due| due.saturating_duration_since(now));
+            let pan_wait = pan_deadline.map(|deadline| deadline.saturating_duration_since(now));
+            let wait = [debounce_wait, delayed_wait, pan_wait].into_iter().flatten().min();
             match wait {
                 Some(wait) => match receiver.recv_timeout(wait) {
                     Ok(command) => queued_commands.push_back(command),
@@ -1955,6 +1999,11 @@ fn run_impl(
         let last_tick_index = drained
             .iter()
             .rposition(|pending| matches!(pending, ImplCommand::Tick(_)));
+        if last_tick_index.is_some() {
+            if let Some(stale) = host_pan.supersede() {
+                presentation.did_not_produce_frame(stale.source_id, stale.sequence_number);
+            }
+        }
         let mut compact = VecDeque::with_capacity(drained.len());
         let mut has_pump = false;
         for (index, pending) in drained.into_iter().enumerate() {
@@ -1962,7 +2011,9 @@ fn run_impl(
                 ImplCommand::InputBlocking(task) => {
                     input_blocking_commands.push_back(CompositorThreadCommand(task))
                 }
-                ImplCommand::Tick(_) if Some(index) != last_tick_index => {}
+                ImplCommand::Tick(frame) if Some(index) != last_tick_index => {
+                    presentation.did_not_produce_frame(frame.source_id, frame.sequence_number);
+                }
                 ImplCommand::Pump if has_pump => {}
                 ImplCommand::Pump => {
                     has_pump = true;
@@ -2060,6 +2111,9 @@ fn run_impl(
         } else if matches!(command, ImplCommand::Tick(_)) {
             tick_due_after_input = false;
         }
+        // Hold the ticket through publication of the new subscription. Early
+        // returns, detached documents and a closed mailbox also retire it.
+        let _pending_input;
         match command {
             ImplCommand::BindTouchInput(router, filter) => {
                 presentation.touch_router = Some(router);
@@ -2084,7 +2138,7 @@ fn run_impl(
                 // (widget_input_handler_manager.cc:1209-1218).
                 presentation.ack_gesture(dispatch_id, InputEventResultSource::kMainThread, result);
             }
-            ImplCommand::Touch { mut touch, queued_at, samples } => {
+            ImplCommand::Touch { mut touch, queued_at, samples, pending } => {
                 let Some(router) = &mut presentation.touch_router else { continue };
                 let scale = browser::page::InputWidgetScale(presentation.input_scale);
                 let Some((packet, ack)) = router.Admit(
@@ -2096,16 +2150,35 @@ fn run_impl(
                     TouchEventType::kCancel => Some(false),
                     _ => None,
                 };
+                // Stop the old curve on the input sequence. The page still
+                // decides whether the new contact may generate a tap or drag.
+                if scroll.use_scroll_view_gestures && contact == Some(true) && presentation.gestures.fling_in_progress() {
+                    if let Some(cancel) = router.TakePendingFlingCancel(ack.document_generation, scale)
+                    {
+                        presentation.handle_gesture(cancel, &main)?;
+                    }
+                }
                 if let Some(down) = contact.filter(|_| presentation.compositor.is_some()) {
-                    let time = presentation.clock.TimeTicks(touch.timestamp.unwrap_or(queued_at));
+                    let widget_scale = scroll.use_scroll_view_gestures.then_some(scale);
+                    let stamp = if !down && widget_scale.is_some() {
+                        lift_frame_time(&touch, queued_at, *last_tick.lock().unwrap())
+                    } else {
+                        touch.timestamp.unwrap_or(queued_at)
+                    };
+                    let time = presentation.clock.TimeTicks(stamp);
                     let result = presentation.compositor_input(
                         compositor::mutation::CompositorMutation::Input(
-                            compositor::input::CompositorInput::TouchContact { down, time },
+                            compositor::input::CompositorInput::TouchContact { down, time, widget_scale },
                         ),
                     )?;
                     presentation.finish_gesture_input(result, &main)?;
                 }
                 let asynchronous = touch.compositor_nonblocking;
+                _pending_input = if scroll.use_scroll_view_gestures {
+                    host_pan.admit(&touch, ack.document_generation, ack.unique_touch_event_id, pending)
+                } else {
+                    pending
+                };
                 if browser_tracing::enabled() {
                     browser_tracing::interval("input", "TouchAdmission",
                         touch.timestamp.unwrap_or(queued_at), Instant::now(), &[
@@ -2122,6 +2195,7 @@ fn run_impl(
                 }
             }
             ImplCommand::TouchAck(ack) => {
+                _pending_input = host_pan.ack(ack.document_generation, ack.unique_touch_event_id);
                 presentation.ack_touch(ack, &main)?;
                 let _ = presentation.flush_frames()?;
             }
@@ -2131,6 +2205,9 @@ fn run_impl(
                 let _ = presentation.flush_frames()?;
             }
             ImplCommand::DocumentDetached { generation } => {
+                if let Some(stale) = host_pan.reset() {
+                    presentation.did_not_produce_frame(stale.source_id, stale.sequence_number);
+                }
                 presentation.input_document_generation = generation;
                 if let Some(router) = &mut presentation.touch_router {
                     router.Reset();
@@ -2149,6 +2226,9 @@ fn run_impl(
                 let _ = presentation.flush_frames()?;
             }
             ImplCommand::Stop => {
+                if let Some(stale) = host_pan.reset() {
+                    presentation.did_not_produce_frame(stale.source_id, stale.sequence_number);
+                }
                 presentation.event_timing_did_not_swap();
                 presentation.stop_impl();
                 break 'commands;
@@ -2237,10 +2317,13 @@ fn run_impl(
                 let _ = presentation.flush_frames()?;
             }
             ImplCommand::Tick(frame) => {
+                if host_pan.defer(frame, Instant::now()) {
+                    continue;
+                }
                 let _impl_trace = browser_tracing::span("compositor", "Impl.Tick");
                 *last_tick.lock().unwrap() = Some(frame);
                 let now = presentation.input_time(frame.frame_time);
-                let output = presentation.gestures.ProgressFling(now, None);
+                let output = presentation.gestures.ProgressFlingOnFrame(now, &frame.args);
                 presentation.deliver_fling_output(output, &main)?;
                 if presentation.needs_begin_frames && presentation.compositor.is_some() {
                     let result = presentation.begin_physical_frame(frame.args)?;
@@ -2379,15 +2462,12 @@ fn run_impl(
         // LayerTreeFrameSink::SetNeedsBeginFrame reaching
         // CompositorFrameSinkSupport (client_needs_begin_frame_), which
         // decides whether Viz expects this surface to answer a BeginFrame.
-        needs_begin_frame.store(
-            presentation.needs_begin_frames && presentation.compositor.is_some(),
-            Ordering::Release,
-        );
+        subscription.subscribe(wants_begin_frame && presentation.compositor.is_some());
         if wants_begin_frame {
             source.request_begin_frame();
         }
     }
-    needs_begin_frame.store(false, Ordering::Release);
+    subscription.subscribe(false);
     presentation.stop_impl();
     Ok(())
 }

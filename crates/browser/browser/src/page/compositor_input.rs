@@ -94,6 +94,8 @@ pub struct FindScrollTargetRequest {
 pub struct CompositorWheelResult {
     /// Newest transfer in the ordered batch drained after a hit test.
     pub touch_fling_transfer: Option<u64>,
+    pub touch_target_changed: bool,
+    pub touch_return_interrupted: Option<interaction::events::TimeTicks>,
     pub dom_ack: Option<u64>,
     /// Original gesture completions, including deferred hit-test dispatches.
     pub gesture_acks: Vec<(u64, bool)>,
@@ -105,6 +107,12 @@ impl CompositorWheelResult {
     pub fn AddInputEffect(&mut self, effect: compositor::output::CompositorInputEffect) {
         use compositor::output::CompositorInputEffect as E;
         match effect {
+            E::TouchReturnInterrupted { time } => {
+                self.touch_return_interrupted = Some(interaction::events::TimeTicks::FromInternalValue(
+                    time.since_origin().InMicroseconds(),
+                ));
+            }
+            E::TouchTargetChanged => self.touch_target_changed = true,
             E::TouchFlingTransferred { dispatch_id } => {
                 self.touch_fling_transfer = Some(dispatch_id);
             }
@@ -162,6 +170,9 @@ pub fn CanonicalFlingWheelInput(
 pub fn ScaleGestureForRenderer(event: &mut interaction::input_events::WebGestureEvent) {
     use interaction::input_events::web::{ScrollGranularity::*, Type};
     let scale = event.FrameScale();
+    if event.GetType() == Type::kGestureScrollBegin && event.data.scroll_begin.host_pan {
+        event.data.scroll_begin.widget_scale = scale.recip();
+    }
     if scale == 1.0 {
         return;
     }
@@ -452,8 +463,16 @@ pub fn GestureCompositorInput(
                 delta
             },
             is_inertial: gesture.InertialPhase() == InertialPhaseState::kMomentum,
+            host_pan: match phase {
+                ScrollPhase::Begin => gesture.data.scroll_begin.host_pan,
+                ScrollPhase::Update => gesture.data.scroll_update.host_pan,
+                ScrollPhase::End => false,
+            },
+            widget_scale: gesture.data.scroll_begin.widget_scale,
             fling_step: gesture.data.scroll_update.fling_step.map(|step| compositor::input::TouchFlingStep {
                 duration: step.duration,
+                gain: step.gain,
+                requires_stretch: step.requires_stretch,
                 deceleration_rate: step.deceleration_rate,
             }),
             synthetic: phase != ScrollPhase::Update && gesture.Synthetic(),

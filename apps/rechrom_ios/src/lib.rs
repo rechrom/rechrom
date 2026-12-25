@@ -1,6 +1,9 @@
 //! Create one browser application per iOS window scene on the UI sequence.
 //! UIKit owns the run loop. Its host supplies the platform services and
 //! delivers WindowEvent::Attached with the scene's WindowBinding.
+#[cfg(feature = "scroll_probe")]
+mod scroll_probe;
+
 use browser_app::{layout::BrowserLayout, Options};
 use std::{io, path::PathBuf, sync::Arc};
 
@@ -16,7 +19,8 @@ pub fn create_application(
 ) -> io::Result<Application> {
     let options = Options {
         layout: Some(BrowserLayout::MOBILE),
-        touch_zoom: true,
+        // Keep the probe's two viewport scales identical during handoffs.
+        touch_zoom: !cfg!(feature = "scroll_probe"),
         user_data_dir,
         ..Options::default()
     };

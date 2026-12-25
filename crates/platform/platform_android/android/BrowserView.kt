@@ -49,7 +49,7 @@ class BrowserView(private val activity: Activity) : FrameLayout(activity),
     private var pendingEdit = 0L
     private val editor = Editor(this)
     private var sample = FloatArray(16 * 7)
-    private var sampleAges = LongArray(16)
+    private var sampleTimes = LongArray(16)
 
     init {
         isFocusableInTouchMode = true
@@ -152,15 +152,9 @@ class BrowserView(private val activity: Activity) : FrameLayout(activity),
                 features.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN) -> 1
                 else -> 0
             }
-            // ui/gfx/android/view_configuration.cc:98-108. Convert Android
-            // physical pixels once for the shared DIP gesture tracker.
-            val gesture = ViewConfiguration.get(activity)
             scene = nativeCreate(activity.filesDir.resolve("profile").absolutePath,
                 config.locales[0].toLanguageTag(), TimeZone.getDefault().id, Build.VERSION.RELEASE,
-                config.smallestScreenWidthDp >= 600, fingers,
-                (gesture.scaledTouchSlop / density).toInt(),
-                (gesture.scaledMinimumFlingVelocity / density).toInt(),
-                (gesture.scaledMaximumFlingVelocity / density).toInt(), metrics)
+                config.smallestScreenWidthDp >= 600, fingers, metrics)
             if (scene == 0L) {
                 activity.finish()
                 return
@@ -199,7 +193,7 @@ class BrowserView(private val activity: Activity) : FrameLayout(activity),
         // stops, the pending callback retires without sending an extra tick.
         postFrame()
         val untilDisplay = (target - time).takeIf { it > 0 } ?: framePeriod
-        nativeTick(scene, (System.nanoTime() - time).coerceAtLeast(0L), framePeriod, untilDisplay)
+        nativeTick(scene, time, System.nanoTime(), framePeriod, untilDisplay)
     }
     private fun armFrame() {
         if (active && wantsFrame.get()) postFrame()
@@ -242,7 +236,7 @@ class BrowserView(private val activity: Activity) : FrameLayout(activity),
         if (!active) return false
         val count = event.pointerCount
         if (count > 16 || event.actionMasked == MotionEvent.ACTION_CANCEL) {
-            nativeTouch(scene, MotionEvent.ACTION_CANCEL, 0, event.deviceId, sampleAges, sample, 0, 0)
+            nativeTouch(scene, MotionEvent.ACTION_CANCEL, 0, event.deviceId, System.nanoTime(), sampleTimes, sample, 0, 0)
             return true
         }
         // ui/events/android/motion_event_android.cc:136-145,449-479.
@@ -251,11 +245,11 @@ class BrowserView(private val activity: Activity) : FrameLayout(activity),
         val rows = history + 1
         val size = rows * count * 7
         if (sample.size < size) sample = FloatArray(size)
-        if (sampleAges.size < rows) sampleAges = LongArray(rows)
+        if (sampleTimes.size < rows) sampleTimes = LongArray(rows)
         val density = resources.displayMetrics.density
         for (row in 0..history) {
             val latest = row == history
-            sampleAges[row] = if (Build.VERSION.SDK_INT >= 34) {
+            sampleTimes[row] = if (Build.VERSION.SDK_INT >= 34) {
                 if (latest) event.eventTimeNanos else event.getHistoricalEventTimeNanos(row)
             } else {
                 (if (latest) event.eventTime else event.getHistoricalEventTime(row)) * 1_000_000L
@@ -271,9 +265,14 @@ class BrowserView(private val activity: Activity) : FrameLayout(activity),
                 sample[j + 6] = if (event.getToolType(i) == MotionEvent.TOOL_TYPE_STYLUS) 1f else 0f
             }
         }
-        val now = System.nanoTime()
-        for (row in 0..history) sampleAges[row] = (now - sampleAges[row]).coerceAtLeast(0)
-        nativeTouch(scene, event.actionMasked, event.actionIndex, event.deviceId, sampleAges, sample, count, rows)
+        // MotionEvent, Choreographer and nanoTime use the uptime clock.
+        // Keep absolute times, including every historical point in the batch.
+        nativeTouch(scene, event.actionMasked, event.actionIndex, event.deviceId,
+            System.nanoTime(), sampleTimes, sample, count, rows)
+        // Offer this cycle even if browser demand is still crossing the
+        // input queue. FrameDemand owns whether the pulse produces a frame.
+        wantsFrame.set(true)
+        postFrame()
         return true
     }
 
@@ -356,8 +355,7 @@ class BrowserView(private val activity: Activity) : FrameLayout(activity),
     }
 
     private external fun nativeCreate(profile: String, locale: String, zone: String, version: String,
-        tablet: Boolean, points: Int, touchSlop: Int, minFling: Int, maxFling: Int,
-        metrics: IntArray): Long
+        tablet: Boolean, points: Int, metrics: IntArray): Long
     private external fun nativeSurface(scene: Long, surface: Surface, metrics: IntArray, resume: Boolean)
     private external fun nativeSuspend(scene: Long)
     private external fun nativeFocus(scene: Long, focus: Boolean)
@@ -366,8 +364,8 @@ class BrowserView(private val activity: Activity) : FrameLayout(activity),
     private external fun nativeDeadline(scene: Long)
     private external fun nativeOpen(scene: Long, url: String)
     private external fun nativeBack(scene: Long)
-    private external fun nativeTick(scene: Long, age: Long, period: Long, untilDisplay: Long)
-    private external fun nativeTouch(scene: Long, action: Int, index: Int, device: Int, ages: LongArray,
+    private external fun nativeTick(scene: Long, time: Long, now: Long, period: Long, untilDisplay: Long)
+    private external fun nativeTouch(scene: Long, action: Int, index: Int, device: Int, now: Long, times: LongArray,
         samples: FloatArray, count: Int, rows: Int)
     private external fun nativeKey(scene: Long, key: String, flags: Int, code: Int, down: Boolean, repeat: Boolean)
     private external fun nativeText(scene: Long, kind: Int, sequence: Long, value: String, start: Int, end: Int)

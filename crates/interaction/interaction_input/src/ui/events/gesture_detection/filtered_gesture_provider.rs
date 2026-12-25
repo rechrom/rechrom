@@ -66,7 +66,9 @@ impl FilteredGestureProvider {
     // current event, and predicted positions must never enter the tracker.
     pub(crate) fn AddHistoricalMovement(&mut self, e: &WebTouchEvent) {
         if self.provider.down.is_some() && e.GetType() == Type::kTouchMove {
-            self.provider.velocity.AddMovement(e);
+            self.provider
+                .velocity
+                .AddMovement(e, self.provider.scroll_view.is_some());
         }
     }
     pub fn OnTouchEvent(&mut self, e: &WebTouchEvent) -> TouchHandlingResult {
@@ -79,12 +81,20 @@ impl FilteredGestureProvider {
         self.moved_beyond_slop_region |= gestures
             .iter()
             .any(|g| g.GetType() == Type::kGestureScrollBegin);
-        let packet = GesturePacket::FromTouch(e, self.provider.PrimaryTouchId(), gestures);
+        let packet = GesturePacket::FromTouch(
+            e,
+            self.provider.PrimaryTouchId(),
+            gestures,
+            self.provider.scroll_view.is_some(),
+        );
         self.filter.OnGesturePacket(packet);
         TouchHandlingResult {
             succeeded: true,
             moved_beyond_slop_region: self.moved_beyond_slop_region,
         }
+    }
+    pub(crate) fn TakePendingFlingCancel(&mut self) -> Option<WebGestureEvent> {
+        self.filter.TakePendingFlingCancel()
     }
     pub fn OnTouchEventAck(
         &mut self,
@@ -218,14 +228,16 @@ mod tests {
 
     #[test]
     fn fling_velocity_uses_touch_samples_and_widget_thresholds() {
-        use crate::host::input_preferences::TouchScrollThresholds;
-        let mut provider = FilteredGestureProvider::new(GestureProviderConfig::ForWidget(Some(
-            TouchScrollThresholds {
-                touch_slop: 8,
-                minimum_fling_velocity: 50,
-                maximum_fling_velocity: 1500,
-            },
-        )));
+        use crate::host::input_preferences::{ScrollPreferences, TouchScrollThresholds};
+        let mut provider =
+            FilteredGestureProvider::new(GestureProviderConfig::ForWidget(ScrollPreferences {
+                touch_thresholds: Some(TouchScrollThresholds {
+                    touch_slop: 8,
+                    minimum_fling_velocity: 50,
+                    maximum_fling_velocity: 1500,
+                }),
+                ..Default::default()
+            }));
         // A constant 2000 DIP/s drag. Its first move exceeds the widget's
         // slop, but not the default 15 DIP. The up sample is stationary.
         let mut events = Vec::new();
@@ -275,6 +287,34 @@ mod tests {
     }
 
     #[test]
+    fn brake_waits_for_the_previous_release_but_not_the_new_touch_ack() {
+        let mut provider = FilteredGestureProvider::default();
+        for (kind, id, time, x) in [
+            (Type::kTouchStart, 1, 1_000_000, 0.),
+            (Type::kTouchMove, 2, 1_010_000, 40.),
+            (Type::kTouchMove, 3, 1_020_000, 60.),
+        ] {
+            provider.OnTouchEvent(&touch(kind, id, time, x));
+            provider.OnTouchEventAck(id, false, true);
+        }
+        provider.OnTouchEvent(&touch(Type::kTouchEnd, 4, 1_025_000, 60.));
+        provider.OnTouchEvent(&touch(Type::kTouchStart, 5, 1_045_000, 20.));
+        assert!(provider.TakePendingFlingCancel().is_none());
+        let events = provider.OnTouchEventAck(4, false, true);
+        assert_eq!(
+            events
+                .iter()
+                .map(|e| (e.GetType(), e.unique_touch_event_id))
+                .collect::<Vec<_>>(),
+            [
+                (Type::kGestureFlingStart, 4),
+                (Type::kGestureFlingCancel, 5)
+            ]
+        );
+        assert!(provider.OnTouchEventAck(5, true, true).is_empty());
+    }
+
+    #[test]
     fn admission_ack_and_timeout_keep_source_order_and_identity() {
         let mut p = FilteredGestureProvider::default();
         let down = touch(Type::kTouchStart, 11, 1_000_000, 10.);
@@ -306,9 +346,10 @@ mod tests {
 
         let mut p = FilteredGestureProvider::default();
         p.OnTouchEvent(&down);
-        assert!(p
-            .OnTimeout(TimeTicks::FromInternalValue(1_650_000))
-            .is_empty());
+        assert!(
+            p.OnTimeout(TimeTicks::FromInternalValue(1_650_000))
+                .is_empty()
+        );
         let events = p.OnTouchEventAck(11, false, true);
         assert_eq!(
             events.iter().map(|e| e.GetType()).collect::<Vec<_>>(),
@@ -330,9 +371,10 @@ mod tests {
         let action = p.TouchActionFilterHandle();
         p.ResetDetection(TimeTicks::FromInternalValue(1_050_000));
         assert!(p.NextDeadline().is_none());
-        assert!(p
-            .OnTimeout(TimeTicks::FromInternalValue(2_000_000))
-            .is_empty());
+        assert!(
+            p.OnTimeout(TimeTicks::FromInternalValue(2_000_000))
+                .is_empty()
+        );
         let mut begin = WebGestureEvent::new(
             Type::kGestureScrollBegin,
             0,
@@ -376,9 +418,11 @@ mod tests {
                 .OnTouchEvent(&touch(Type::kTouchStart, 11, 1_000_000, 10.))
                 .succeeded
         );
-        assert!(provider
-            .OnTimeout(TimeTicks::FromInternalValue(1_600_000))
-            .is_empty());
+        assert!(
+            provider
+                .OnTimeout(TimeTicks::FromInternalValue(1_600_000))
+                .is_empty()
+        );
         provider.ResetForDocumentCommit();
         assert!(Arc::ptr_eq(
             &action.0,
@@ -386,9 +430,11 @@ mod tests {
         ));
         assert!(provider.NextDeadline().is_none());
         assert!(provider.OnTouchEventAck(11, false, true).is_empty());
-        assert!(provider
-            .OnTimeout(TimeTicks::FromInternalValue(2_000_000))
-            .is_empty());
+        assert!(
+            provider
+                .OnTimeout(TimeTicks::FromInternalValue(2_000_000))
+                .is_empty()
+        );
         provider.OnTouchEvent(&touch(Type::kTouchStart, 22, 2_000_000, 20.));
         let events = provider.OnTouchEventAck(22, false, true);
         assert_eq!(events.len(), 1);

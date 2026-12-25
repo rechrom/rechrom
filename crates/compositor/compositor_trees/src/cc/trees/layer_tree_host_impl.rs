@@ -3676,7 +3676,13 @@ impl LayerTreeHostImpl {
         if !self.settings_.single_thread_proxy_scheduler {
             let waiting = self.WithInputHandler(context, |input, host| {
                 input.is_some_and(|input| {
-                    input.IsCurrentlyScrolling(host) && !input.HasQueuedInput()
+                    // cc/trees/layer_tree_host_impl.cc:3627-3632. A host
+                    // pan is already dispatched before this pulse. An empty
+                    // queue then means the update was applied, not that cc
+                    // should wait for a second event before drawing it.
+                    !input.HasHostSampledScroll()
+                        && input.IsCurrentlyScrolling(host)
+                        && !input.HasQueuedInput()
                 })
             });
             context
