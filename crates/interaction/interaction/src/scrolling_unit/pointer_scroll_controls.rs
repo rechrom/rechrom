@@ -431,12 +431,17 @@ impl FrameScrollbarServices {
             .ok()
             .flatten()
     }
-    fn IsAbsolutePointInResizeControl(&self, area: &NativePointerResizeArea, point: gfx::Point) -> bool {
+    fn IsAbsolutePointInResizeControl(
+        &self,
+        area: &NativePointerResizeArea,
+        point: gfx::Point,
+        hit_test_type: layout::values::ResizerHitTestType,
+    ) -> bool {
         self.ReadView(|view| {
             let point = Self::PointFromRoot(view, point);
             view.layout
                 .Pointer()
-                .PointerResizeAreaContainsTouchPoint(area, point)
+                .PointerResizeAreaContainsPoint(area, point, hit_test_type)
         })
         .unwrap_or(false)
     }
@@ -1034,9 +1039,13 @@ fn Point(point: gfx::PointF) -> gfx::Point {
     gfx::Point::new(point.x() as i32, point.y() as i32)
 }
 impl PointerResizeArea for NativePointerResizeOwner {
-    fn IsAbsolutePointInResizeControl(&self, point: gfx::PointF) -> bool {
+    fn IsAbsolutePointInResizeControl(
+        &self,
+        point: gfx::PointF,
+        hit_test_type: layout::values::ResizerHitTestType,
+    ) -> bool {
         self.frame
-            .IsAbsolutePointInResizeControl(&self.area, Point(point))
+            .IsAbsolutePointInResizeControl(&self.area, Point(point), hit_test_type)
     }
     fn SetInResizeMode(&self, value: bool) {
         self.frame.SetInResizeMode(&self.area, value);

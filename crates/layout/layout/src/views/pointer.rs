@@ -243,12 +243,13 @@ impl<'a> PointerQueries<'a> {
     }
 
     #[inline]
-    pub fn PointerResizeAreaContainsTouchPoint(
+    pub fn PointerResizeAreaContainsPoint(
         &self,
         area: &NativePointerResizeArea,
         point: gfx::Point,
+        hit_test_type: layout_base::internal::layout_scrollable_area::ResizerHitTestType,
     ) -> bool {
-        self.engine.PointerResizeAreaContainsTouchPoint(area, point)
+        self.engine.PointerResizeAreaContainsPoint(area, point, hit_test_type)
     }
 
     #[inline]

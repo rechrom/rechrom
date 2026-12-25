@@ -80,7 +80,13 @@ pub trait PointerResizeTransform {
 }
 // Kept: upward facet (PointerEventManager -> the PaintLayerScrollableArea resizer in the facade's scrolling unit). The one facet of its implementing type.
 pub trait PointerResizeArea {
-    fn IsAbsolutePointInResizeControl(&self, point: PointF) -> bool;
+    /// PaintLayerScrollableArea::IsAbsolutePointInResizeControl with the
+    /// caller's ResizerHitTestType.
+    fn IsAbsolutePointInResizeControl(
+        &self,
+        point: PointF,
+        hit_test_type: layout::values::ResizerHitTestType,
+    ) -> bool;
     fn SetInResizeMode(&self, value: bool);
     fn InResizeMode(&self) -> bool;
     fn HasLayerAndLayoutBox(&self) -> bool;
@@ -1184,7 +1190,11 @@ impl PointerEventManager<'_, '_> {
                 let point = self
                     .frame
                     .ConvertFromRootFrame(frame, PointF::new(point.x().floor(), point.y().floor()));
-                if area.IsAbsolutePointInResizeControl(point) {
+                // pointer_event_manager.cc:916-918: kResizerForTouch.
+                if area.IsAbsolutePointInResizeControl(
+                    point,
+                    layout::values::ResizerHitTestType::kResizerForTouch,
+                ) {
                     *self.resize_scrollable_area_.borrow_mut() = Some(Rc::downgrade(&area));
                     area.SetInResizeMode(true);
                     self.frame.SetTouchAction(PointerTouchAction::kNone);

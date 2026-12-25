@@ -1960,10 +1960,11 @@ impl<'scope> EventHandler {
             position.x().floor() as i32,
             position.y().floor() as i32,
         ));
-        if !area.IsAbsolutePointInResizeControl(gfx::PointF::new(
-            position.x() as f32,
-            position.y() as f32,
-        )) {
+        // event_handler.cc:996-997: kResizerForPointer for a mouse press.
+        if !area.IsAbsolutePointInResizeControl(
+            gfx::PointF::new(position.x() as f32, position.y() as f32),
+            layout::values::ResizerHitTestType::kResizerForPointer,
+        ) {
             return false;
         }
         let area: ResizeScrollableAreaRef = Rc::new(ResizeArea(area));

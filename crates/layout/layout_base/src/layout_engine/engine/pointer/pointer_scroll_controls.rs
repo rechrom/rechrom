@@ -183,16 +183,19 @@ impl LayoutEngine {
             && unsafe { area.area().GetLayoutBox().as_ref() }
                 .is_some_and(|box_| !box_.Layer().is_null())
     }
-    pub fn PointerResizeAreaContainsTouchPoint(
+    /// PaintLayerScrollableArea::IsAbsolutePointInResizeControl
+    /// (paint_layer_scrollable_area.cc:2311-2322): a mouse press tests the
+    /// pointer resizer (event_handler.cc:992-1000), a touch pointer the
+    /// expanded touch resizer (pointer_event_manager.cc:901-954).
+    pub fn PointerResizeAreaContainsPoint(
         &self,
         area: &NativePointerResizeArea,
         point: gfx::Point,
+        hit_test_type: ResizerHitTestType,
     ) -> bool {
         let _scope = self.NativeScrollPassScope();
         !area.area().HasBeenDisposed()
-            && area
-                .area()
-                .IsAbsolutePointInResizeControl(&point, ResizerHitTestType::kResizerForTouch)
+            && area.area().IsAbsolutePointInResizeControl(&point, hit_test_type)
     }
     pub fn InitializePointerResizeTransform(
         &self,
