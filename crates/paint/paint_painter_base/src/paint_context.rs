@@ -26,6 +26,65 @@ use paint_artifact::{RasterEffectOutset, RecordedDisplayItem, RecordedDisplayIte
 use paint_input_types::layout_input::Offset;
 use prepaint::object_paint_properties::ObjectPaintProperties;
 
+/// FrameCaret::effect_ (core/editing/frame_caret.cc:67-72): the caret's one
+/// effect node, created at the first caret paint and updated in place by
+/// every FrameCaret::PaintCaret (frame_caret.cc:281-293), so the caret
+/// chunk keeps its property identity across repaints. The PaintEngine owns
+/// it and lends it to each recording.
+#[derive(Default)]
+pub struct CaretEffectNode {
+    node: std::cell::RefCell<Option<Arc<paint_artifact::paint_property_tree::EffectPaintPropertyNode>>>,
+    needs_compositor_update: std::cell::Cell<bool>,
+}
+
+impl CaretEffectNode {
+    /// FrameCaret::PaintCaret's LocalFrameView::
+    /// SetPaintArtifactCompositorNeedsUpdate request since the last call.
+    pub fn TakePaintArtifactCompositorNeedsUpdate(&self) -> bool {
+        self.needs_compositor_update.replace(false)
+    }
+
+    /// `effect_->Update(parent, CaretEffectNodeState(...))`: any change, a
+    /// new parent or local transform space included, needs a full
+    /// PaintArtifactCompositor update ("Needs full PaintArtifactCompositor
+    /// update if the parent or the local transform space changed").
+    fn Update(
+        &self,
+        mut state: paint_artifact::paint_property_tree::EffectPaintPropertyNodeState,
+        allocate_id: impl FnOnce() -> u64,
+    ) -> Arc<paint_artifact::paint_property_tree::EffectPaintPropertyNode> {
+        use paint_artifact::paint_property_tree::{
+            EffectAnimationState, EffectPaintPropertyNode, PaintPropertyChangeType,
+        };
+        let mut node = self.node.borrow_mut();
+        if let Some(existing) = node.as_ref() {
+            // EffectPaintPropertyNode::State inherits the parent's view
+            // transition participation, as at creation.
+            let inherited = state.parent.as_ref().is_some_and(|parent| {
+                paint_artifact::property_cell::with_access(|access| {
+                    parent.state(access).self_or_ancestor_participates_in_view_transition
+                })
+            });
+            state.self_or_ancestor_participates_in_view_transition |= inherited;
+            let change = paint_artifact::property_cell::with_writer(|writer| {
+                existing.Update(writer, state, EffectAnimationState::default())
+            });
+            if change != PaintPropertyChangeType::Unchanged {
+                self.needs_compositor_update.set(true);
+            }
+            return existing.clone();
+        }
+        let created = Arc::new(
+            EffectPaintPropertyNode::new(Default::default(), allocate_id(), state)
+                .with_filter_presence()
+                .with_inherited_view_transition(),
+        );
+        self.needs_compositor_update.set(true);
+        *node = Some(created.clone());
+        created
+    }
+}
+
 // ---------------------------------------------------------------------------
 // FragmentData reads.
 //
@@ -184,6 +243,8 @@ pub struct PaintContext<'o> {
     /// The painter entry points the paint walk dispatches through, filled
     /// once by the facade (`paint::CreatePainterRegistry`).
     painters: &'o PainterRegistry,
+    /// The PaintEngine's FrameCaret effect node, lent for this recording.
+    caret_effect: Option<&'o CaretEffectNode>,
 }
 
 impl<'o> std::ops::Deref for PaintContext<'o> {
@@ -232,6 +293,7 @@ impl<'o> PaintContext<'o> {
             text_paint_aggregations: Vec::new(),
             paint_timing_root_properties: None,
             painters: &crate::painter_registry::UNREGISTERED_PAINTERS,
+            caret_effect: None,
         }
     }
 
@@ -502,6 +564,11 @@ impl<'o> PaintContext<'o> {
             document_element_is_invisible: Ignore::IsDocumentElementInvisible(),
         };
         self.graphics.RecordImagePaintObservation(observation);
+    }
+
+    /// Lend the PaintEngine's FrameCaret effect node to this recording.
+    pub fn BindCaretEffect(&mut self, caret_effect: &'o CaretEffectNode) {
+        self.caret_effect = Some(caret_effect);
     }
 
     pub fn BindForeignLayers(
@@ -804,36 +871,44 @@ impl<'c, 'o> ObjectPaintChunkProperties<'c, 'o> for ScopedPaintChunkProperties<'
         // BoxFragmentPainter::PaintCaretsIfNeeded applies OverflowClip while
         // retaining the border-box transform (not ScrollTranslation).
         properties.clip = ContentsClip(node);
-        let id = borrowed.AllocatePropertyId();
         // FrameCaret::PaintCaret + CaretEffectNodeState, frame_caret.cc:86,282.
-        properties.effect = std::sync::Arc::new(
-            EffectPaintPropertyNode::new(Default::default(), id, paint_artifact::paint_property_tree::EffectPaintPropertyNodeState {
-                compositor: Default::default(),
-                backdrop_filter_bounds: None,
-                self_or_ancestor_participates_in_view_transition: false,
-                parent: Some(previous.effect.clone()),
-                local_transform_space: previous.transform.clone(),
-                output_clip: None,
-                filter_reference_box: None,
-                filter_viewport: None,
-                filter_space_origin: Offset::default(),
-                filter_reference_scale: 1.0,
-                opacity: if caret.visible { 1.0 } else { 0.001 },
-                blend_mode: paint_input_types::paint_input::PaintBlendMode::kNormal,
-                filters: Default::default(),
-                backdrop_filters: Default::default(),
-                backdrop_filter_has_reference: false,
-                backdrop_filter_clip: None,
-                isolates_blending: false,
-                has_mask: false,
-                is_mask: false,
-                direct_compositing_reasons: foundation::CompositingReasons::FromReason(
-                    foundation::CompositingReason::kActiveOpacityAnimation,
-                ),
-            })
-            .with_filter_presence()
-            .with_inherited_view_transition(),
-        );
+        let state = paint_artifact::paint_property_tree::EffectPaintPropertyNodeState {
+            compositor: Default::default(),
+            backdrop_filter_bounds: None,
+            self_or_ancestor_participates_in_view_transition: false,
+            parent: Some(previous.effect.clone()),
+            local_transform_space: previous.transform.clone(),
+            output_clip: None,
+            filter_reference_box: None,
+            filter_viewport: None,
+            filter_space_origin: Offset::default(),
+            filter_reference_scale: 1.0,
+            opacity: if caret.visible { 1.0 } else { 0.001 },
+            blend_mode: paint_input_types::paint_input::PaintBlendMode::kNormal,
+            filters: Default::default(),
+            backdrop_filters: Default::default(),
+            backdrop_filter_has_reference: false,
+            backdrop_filter_clip: None,
+            isolates_blending: false,
+            has_mask: false,
+            is_mask: false,
+            direct_compositing_reasons: foundation::CompositingReasons::FromReason(
+                foundation::CompositingReason::kActiveOpacityAnimation,
+            ),
+        };
+        let caret_effect = borrowed.caret_effect;
+        properties.effect = match caret_effect {
+            Some(owner) => owner.Update(state, || borrowed.AllocatePropertyId()),
+            // A recording without a PaintEngine (fixtures) has no FrameCaret.
+            None => {
+                let id = borrowed.AllocatePropertyId();
+                std::sync::Arc::new(
+                    EffectPaintPropertyNode::new(Default::default(), id, state)
+                        .with_filter_presence()
+                        .with_inherited_view_transition(),
+                )
+            }
+        };
         borrowed.update_chunk_id_and_properties_raw(
             DisplayItemId {
                 client_id: caret.display_item_client_id,

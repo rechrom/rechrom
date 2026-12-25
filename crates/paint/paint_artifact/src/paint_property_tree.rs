@@ -2828,6 +2828,20 @@ impl PaintPropertyNodeStore {
         self.compositor_update_generation
     }
 
+    /// LocalFrameView::SetPaintArtifactCompositorNeedsUpdate
+    /// (local_frame_view.cc:4839-4843) from outside PrePaint, e.g.
+    /// CaretDisplayItemClient::UpdateStyleAndLayoutIfNeeded when the caret's
+    /// property tree space may have changed (caret_display_item_client.cc:
+    /// 192-200): the next published artifact asks for a full
+    /// PaintArtifactCompositor update.
+    pub fn SetPaintArtifactCompositorNeedsUpdate(&mut self, path: &'static str) {
+        self.compositor_update_generation = NextCompositorUpdateGeneration();
+        self.compositor_update_cause = CompositorUpdateCause {
+            bumps: self.compositor_update_cause.bumps + 1,
+            path,
+            ..Default::default()
+        };
+    }
     /// Trace attribution of the latest generation bump.
     pub fn CompositorUpdateCause(&self) -> CompositorUpdateCause {
         self.compositor_update_cause

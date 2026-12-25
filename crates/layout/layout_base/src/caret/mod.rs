@@ -164,6 +164,9 @@ pub struct FrameCaret {
     next_blink: Option<Instant>,
     display_item_client: Box<CaretDisplayItemClient>,
     pending_block_text_invalidations: Vec<u64>,
+    /// CaretDisplayItemClient's LocalFrameView::
+    /// SetPaintArtifactCompositorNeedsUpdate request, taken by the frame.
+    paint_artifact_compositor_needs_update: bool,
 }
 impl Default for FrameCaret {
     fn default() -> Self {
@@ -175,6 +178,7 @@ impl Default for FrameCaret {
             next_blink: None,
             display_item_client: Box::default(),
             pending_block_text_invalidations: Vec::new(),
+            paint_artifact_compositor_needs_update: false,
         }
     }
 }
@@ -193,6 +197,22 @@ impl FrameCaret {
     }
     pub fn update(&mut self, position: Option<TextCaret>, now: Instant, restart: bool) -> bool {
         let before = self.paint_state();
+        // CaretDisplayItemClient::UpdateStyleAndLayoutIfNeeded
+        // (caret_display_item_client.cc:189-200): a new non-null painter
+        // block, or a new box fragment, means the caret property tree space
+        // may have changed: SetPaintArtifactCompositorNeedsUpdate.
+        let painter = |position: Option<TextCaret>| {
+            position.map(|position| {
+                (
+                    position.node_id,
+                    position.native.map(|native| (native.painter, native.fragment)),
+                )
+            })
+        };
+        let (old_painter, new_painter) = (painter(self.position), painter(position));
+        if new_painter.is_some() && old_painter != new_painter {
+            self.paint_artifact_compositor_needs_update = true;
+        }
         // caret_display_item_client.cc:272-299. Invalidate the previous anchor
         // when its character cell moves, and both owners when anchors change.
         let old = self.position.and_then(|state| state.native);
@@ -320,6 +340,11 @@ impl FrameCaret {
 
     pub fn display_item_client(&self) -> &CaretDisplayItemClient {
         &self.display_item_client
+    }
+
+    #[allow(non_snake_case)]
+    pub fn TakePaintArtifactCompositorNeedsUpdate(&mut self) -> bool {
+        std::mem::take(&mut self.paint_artifact_compositor_needs_update)
     }
 
     pub fn TakeBlockCaretTextInvalidations(&mut self) -> Vec<u64> {

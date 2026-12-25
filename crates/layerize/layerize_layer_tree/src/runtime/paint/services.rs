@@ -413,6 +413,14 @@ impl SkiaPaintPlatform {
                 .get(&("ChunkId".to_owned(), "id".to_owned()))
                 .cloned()
                 .unwrap_or_default();
+            // The first dump carries every crash key (small strings, such as
+            // the differing property nodes' JSON) as Chromium's report does;
+            // later rate-limited dumps carry only the chunk.
+            let crash_keys = (count == 1).then(|| {
+                keys.iter()
+                    .map(|((name, section), value)| (format!("{name}.{section}"), value.clone()))
+                    .collect::<std::collections::BTreeMap<_, _>>()
+            });
             eprintln!(
                 "{}",
                 serde_json::json!({
@@ -421,6 +429,7 @@ impl SkiaPaintPlatform {
                     "count": count,
                     "crash_key_count": keys.len(),
                     "chunk": chunk,
+                    "crash_keys": crash_keys,
                 })
             );
         }

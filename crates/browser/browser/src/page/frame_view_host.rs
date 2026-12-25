@@ -620,6 +620,21 @@ impl FrameHost for FrameViewHost {
         local.ApplyNativeScrollResult(&doc, result);
     }
 
+    /// LocalFrameView::SetPaintArtifactCompositorNeedsUpdate
+    /// (local_frame_view.cc:4839-4843): the local root's Paint engine
+    /// versions its next artifact for a full PaintArtifactCompositor update.
+    fn SetPaintArtifactCompositorNeedsUpdate(&self, frame: InteractionFrameId) {
+        let Ok((_, local, _)) = self.Owners(frame) else {
+            return;
+        };
+        let Some(page) = local.Page() else {
+            return;
+        };
+        let invalidation =
+            page.ApplyPaintMutation(paint::PaintMutation::SetPaintArtifactCompositorNeedsUpdate);
+        local.ApplyInvalidation(invalidation);
+    }
+
     /// ScrollableArea::SetScrollbarNeedsPaintInvalidation for a scrollbar of
     /// `frame` (scrollable_area.cc): the composited scrollbar layer takes
     /// the values in this task; without one, Blink's targeted scrollbar

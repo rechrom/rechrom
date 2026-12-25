@@ -153,7 +153,7 @@ impl<'a> crate::frame::Interaction<'a> {
         };
 
         // FrameCaret::SetVisibleIfActive / the blink timer.
-        let (changed, previous_node, current_node, block_text_invalidations) = {
+        let (changed, previous_node, current_node, block_text_invalidations, needs_pac_update) = {
             let mut caret = state.caret.borrow_mut();
             let previous_node = caret.paint_state().map(|paint| paint.node_id);
             let changed = caret.update(position, std::time::Instant::now(), restart_blink);
@@ -163,8 +163,14 @@ impl<'a> crate::frame::Interaction<'a> {
                 previous_node,
                 current_node,
                 caret.TakeBlockCaretTextInvalidations(),
+                caret.TakePaintArtifactCompositorNeedsUpdate(),
             )
         };
+        if needs_pac_update {
+            // CaretDisplayItemClient::UpdateStyleAndLayoutIfNeeded: "The caret
+            // property tree space may have changed."
+            binding.host.SetPaintArtifactCompositorNeedsUpdate(binding.frame);
+        }
         if !block_text_invalidations.is_empty() {
             binding.host.ApplyLayout(
                 binding.frame,

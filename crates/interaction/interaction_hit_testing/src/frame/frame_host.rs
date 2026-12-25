@@ -283,6 +283,10 @@ pub trait FrameHost {
         frame: InteractionFrameId,
         update: ScrollbarPaintInvalidation,
     );
+    /// LocalFrameView::SetPaintArtifactCompositorNeedsUpdate for `frame`
+    /// (local_frame_view.cc:4839-4843): the local root's
+    /// PaintArtifactCompositor runs a full update at its next update.
+    fn SetPaintArtifactCompositorNeedsUpdate(&self, frame: InteractionFrameId);
     /// The editing-style computation over `frame`'s Document and StyleEngine,
     /// after its style and layout are updated.
     fn ComputeEditingStyle(
