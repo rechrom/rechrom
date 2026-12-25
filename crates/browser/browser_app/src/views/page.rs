@@ -100,9 +100,11 @@ input{{flex:1;min-width:8px;width:100%;height:{input}px;padding:0 10px 0 {left}p
         } else {
             ""
         };
+        // omnibox_text_field_ios.mm:108-116. Let the Page request a web
+        // search keyboard with a Go key through the normal text input state.
         write!(
             html,
-            r#"<input id="address" type="text" enterkeyhint="go" aria-label="Address" value=""{placeholder}>"#
+            r#"<input id="address" type="text" inputmode="search" enterkeyhint="go" aria-label="Address" value=""{placeholder}>"#
         )
         .unwrap();
         if let Some(reload) = &self.navigation.reload {

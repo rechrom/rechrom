@@ -2986,10 +2986,10 @@ impl Host {
                             self.scene();
                         }
                     }
-                    Action::Accept(url) if selected => {
+                    Action::Accept(text) if selected => {
                         self.navigate(
                             loader::network::URLRequest {
-                                url,
+                                url: crate::chrome::omnibox::destination_for_input(text),
                                 ..Default::default()
                             },
                             true,

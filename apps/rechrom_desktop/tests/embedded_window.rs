@@ -249,6 +249,7 @@ fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
         // Exercise the native touch path, including the generated gesture,
         // address focus, IME feedback and the next document's final pixels.
         use input_events::*;
+        use platform::text_input::{TextInputAction, TextInputMode};
         let ime = &client.commands;
         let sequence = Cell::new(0);
         let packet = |app: &mut Application, kind, points| {
@@ -307,7 +308,10 @@ fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
         let edit_address = |app: &mut Application| {
             tap(app, 120., 26.);
             wait_for_editor(app, "selected address", |s| {
-                !s.text.is_empty() && s.selection == (0..s.text.len())
+                !s.text.is_empty()
+                    && s.selection == (0..s.text.len())
+                    && s.mode == TextInputMode::Search
+                    && s.action == TextInputAction::Go
             });
             wait_for_pixel(app, "editing outline", &|p| p.field == [0x91, 0xa7, 0xc5]);
         };
@@ -431,6 +435,11 @@ fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
         app.handle_event(&window, WindowEvent::Resized(keyboard));
         wait_for(&mut app, [255, 255, 0]);
         tap(&mut app, 360., 26.);
+        // The keyboard hides after the address field loses focus. A resized
+        // content frame alone does not mean the tab picker is available yet.
+        wait_for_pixel(&mut app, "address editing ended", &|p| {
+            p.content == [255, 255, 0] && p.field == [255; 3]
+        });
         app.handle_event(&window, WindowEvent::Resized(metrics));
         wait_for(&mut app, [0, 255, 255]);
 
@@ -448,6 +457,24 @@ fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
             p.content == home
                 && p.search == [home, border, border, home]
                 && p.field_shadow[0] < background[0]
+        });
+        tap(&mut app, 135., 200.);
+        wait_for_editor(&mut app, "new tab search keyboard", |s| {
+            s.mode == TextInputMode::Search && s.action == TextInputAction::Search
+        });
+        ime.send_with_sequence(
+            ImeCommand::SetComposition {
+                text: "ni hao".into(),
+                selection: Some(6..6),
+                spans: Vec::new(),
+            },
+            8,
+        );
+        ime.send_with_sequence(ImeCommand::CommitText("你好".into()), 9);
+        wait_for_editor(&mut app, "new tab candidate", |s| {
+            s.ime_sequence == 9
+                && s.composition.is_none()
+                && String::from_utf16_lossy(&s.text) == "你好"
         });
         tap(&mut app, 172., 26.);
         wait_for_pixel(&mut app, "empty address field", &|p| {

@@ -95,8 +95,10 @@ final class BrowserTests: XCTestCase {
         guard !caret.isEmpty, let cg = app.screenshot().image.cgImage else { return false }
         let scale = CGFloat(cg.width) / app.frame.width
         let cell = Int((em * scale).rounded())
-        let width = 2 * cell
-        let rect = CGRect(x: (caret.minX * scale).rounded() - CGFloat(width),
+        // A stale "ni hao" frame can also have distinct ink in the two cells.
+        // It extends past the new caret, where the committed field is empty.
+        let width = 3 * cell
+        let rect = CGRect(x: (caret.minX * scale).rounded() - CGFloat(2 * cell),
                           y: CGFloat(cg.height) - (caret.midY * scale).rounded() - CGFloat(cell / 2),
                           width: CGFloat(width), height: CGFloat(cell))
         let image = CIImage(cgImage: cg)
@@ -116,6 +118,7 @@ final class BrowserTests: XCTestCase {
                 if ink > 100 { left = min(left, x) }
                 a += ink
                 b += 255 - Int(pixels[offset + cell * 4 + 1])
+                if x >= cell / 4 && pixels[offset + 2 * cell * 4 + 1] < 155 { return false }
             }
             first += a
             second += b
@@ -124,9 +127,48 @@ final class BrowserTests: XCTestCase {
         return left < cell / 4 && min(first, second) > cell * cell * 10 && difference * 12 > first + second
     }
 
-    // Reach the real keyboard candidate path. typeText("你好") would only
-    // exercise ordinary insertion. Reopen the field to verify that the Page
-    // retained the committed value after losing focus.
+    // Tap the candidate on the system keyboard. typeText("你好") skips composition.
+    private func chooseCandidate(_ label: String, em: CGFloat) throws {
+        let input = app.descendants(matching: .any)["Rechrom.Input"]
+        let keyboard = app.keyboards.firstMatch
+        try XCTSkipUnless(keyboard.keys["空格"].waitForExistence(timeout: 3) &&
+                          keyboard.keys["n"].exists, "Select the Chinese Pinyin QWERTY keyboard")
+        for letter in "nihao" { keyboard.keys[String(letter)].tap() }
+        let candidate = keyboard.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", "你好")).firstMatch
+        XCTAssertTrue(candidate.waitForExistence(timeout: 5))
+        candidate.tap()
+        // Rechrom.Input reports only Page acknowledgements. Keep this separate
+        // from the pixel check to distinguish a lost edit from a stale frame.
+        try waitFor(label + " – Page value") { (input.value as? String) == "你好" }
+        try waitFor(label + " – rendered glyphs") {
+            (input.value as? String) == "你好" && self.distinctHanGlyphs(before: input.frame, em: em)
+        }
+    }
+
+    func testNewTabPinyinCandidate() throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        app.launch()
+        let surface = app.descendants(matching: .any)["Rechrom.Surface"]
+        XCTAssertTrue(surface.waitForExistence(timeout: 15))
+        let input = app.descendants(matching: .any)["Rechrom.Input"]
+        let toolbarBottom = surface.frame.minY + 52
+        try waitFor("New tab search focused") {
+            if !input.exists || input.frame.midY <= toolbarBottom {
+                surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            }
+            return input.exists && input.frame.midY > toolbarBottom
+        }
+        try chooseCandidate("Pinyin in new tab search", em: 16)
+        // A new preedit must append to the candidate. Exercise another turn
+        // of the input loop without sending the search to an external site.
+        app.keyboards.firstMatch.keys["n"].tap()
+        try waitFor("New tab accepts another composition") {
+            (input.value as? String) == "你好n"
+        }
+    }
+
     func testPinyinCandidate() throws {
         continueAfterFailure = false
         let site = try Fixture()
@@ -147,18 +189,6 @@ final class BrowserTests: XCTestCase {
             return input.exists
         }
         let keyboard = app.keyboards.firstMatch
-        try XCTSkipUnless(keyboard.keys["空格"].waitForExistence(timeout: 3) &&
-                          keyboard.keys["n"].exists, "Select the Chinese Pinyin QWERTY keyboard")
-        func chooseCandidate(_ label: String, em: CGFloat) throws {
-            for letter in "nihao" { keyboard.keys[String(letter)].tap() }
-            let candidate = keyboard.descendants(matching: .any)
-                .matching(NSPredicate(format: "label == %@", "你好")).firstMatch
-            XCTAssertTrue(candidate.waitForExistence(timeout: 5))
-            candidate.tap()
-            try waitFor(label) {
-                (input.value as? String) == "你好" && self.distinctHanGlyphs(before: input.frame, em: em)
-            }
-        }
         try chooseCandidate("Pinyin in address", em: 16)
         tap(frame.width - 86, 26)
         try waitFor("Cleared address") { input.exists && (input.value as? String ?? "").isEmpty }
