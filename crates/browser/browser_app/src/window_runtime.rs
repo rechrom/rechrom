@@ -357,6 +357,11 @@ fn scheduled_draw(
     scheduler: &mut viz::DisplayScheduler<BeginFrame>,
     frame: BeginFrame,
 ) -> DisplayWork {
+    browser_tracing::instant(
+        "compositor",
+        "Window.Draw",
+        &[("id", frame.sequence_number as f64)],
+    );
     scheduler.DidSwapBuffers();
     DisplayWork::Command(display::Message::Submit { frame })
 }
@@ -498,6 +503,11 @@ fn run(
                 return Ok(());
             }
             Ok(Command::SurfaceDamageExpected { document, frame_id }) => {
+                browser_tracing::instant(
+                    "compositor",
+                    "Window.Expected",
+                    &[("id", frame_id.sequence_number as f64)],
+                );
                 surfaces.surface_damage_expected(document, frame_id);
                 // DisplayDamageTracker::NotifyPendingSurfacesChanged ->
                 // DisplayScheduler::OnPendingSurfacesChanged. Outside a
@@ -505,6 +515,11 @@ fn run(
                 scheduler.OnPendingSurfacesChanged(surfaces.has_pending_surfaces(current_begin_frame));
             }
             Ok(Command::DidNotProduceFrame { document, frame_id }) => {
+                browser_tracing::instant(
+                    "compositor",
+                    "Window.Empty",
+                    &[("id", frame_id.sequence_number as f64)],
+                );
                 // ProcessSurfaceDamage without display damage: a valid ack
                 // only notifies pending surfaces changed
                 // (display_damage_tracker.cc:134-138).
@@ -521,6 +536,11 @@ fn run(
                 let (damage_frame_id, acked) = match &message {
                     display::Message::Prepare { submitted } => {
                         let frame_id = submitted.frame.frame.metadata.begin_frame_ack.frame_id;
+                        browser_tracing::instant(
+                            "compositor",
+                            "Window.Prepared",
+                            &[("id", frame_id.sequence_number as f64)],
+                        );
                         let frame_id = viz::BeginFrameId {
                             source_id: frame_id.source_id,
                             sequence_number: frame_id.sequence_number,
@@ -591,6 +611,11 @@ fn run(
                 }
             }
             Ok(Command::Tick(frame)) => {
+                browser_tracing::instant(
+                    "compositor",
+                    "Window.Tick",
+                    &[("id", frame.sequence_number as f64)],
+                );
                 let timing = display_timing(frame);
                 current_begin_frame = timing.frame_id;
                 if let Some(previous) = scheduler.OnBeginFrameContinuation(frame, timing) {
@@ -618,7 +643,12 @@ fn run(
             }
             Ok(completion @ (Command::SwapSkipped | Command::Ack(_))) => {
                 let resume = release_swap_slot(&mut scheduler, &surfaces);
-                if let Command::Ack(_id) = completion {
+                if let Command::Ack(id) = completion {
+                    browser_tracing::instant(
+                        "compositor",
+                        "Window.SwapAck",
+                        &[("present_sequence", id as f64)],
+                    );
                     dispatch(DisplayWork::SwapAckReady)?;
                 }
                 if resume {
@@ -686,9 +716,12 @@ mod tests {
             });
             scheduler.OnBeginFrameContinuation(frame, display_timing(frame))
         };
+        // Each resize supplies damage independently of the clock.
+        scheduler.SetNeedsOneBeginFrame(true);
         assert!(tick(1, &mut scheduler).is_none());
         let first = tick(2, &mut scheduler).unwrap();
         let _queued = scheduled_draw(&mut scheduler, first);
+        scheduler.SetNeedsOneBeginFrame(true);
         // Neither deadline may enqueue another draw while Display is busy.
         assert!(tick(3, &mut scheduler).is_none());
         assert!(tick(4, &mut scheduler).is_none());
@@ -699,6 +732,7 @@ mod tests {
         // The last spring update arrives while the preceding swap is busy.
         // After its deadline Page has gone idle. Only the ACK can wake it.
         scheduler.DidSwapBuffers();
+        scheduler.SetNeedsOneBeginFrame(true);
         assert!(scheduler.OnBeginFrameDeadline(start + interval * 6).is_none());
         assert!(release_swap_slot(&mut scheduler, &surfaces));
         assert!(tick(7, &mut scheduler).is_none());

@@ -8,6 +8,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use interaction_event_dispatch::core::dom::events::add_event_listener_options_resolved::AddEventListenerOptions;
@@ -95,6 +96,10 @@ struct TargetIdentity {
 /// instance serves a whole local root (LocalFrame::GetEventHandlerRegistry).
 #[derive(Default)]
 pub struct EventHandlerRegistryTargets {
+    // EventHandlerRegistry::NotifyHandlersChanged (event_handler_registry.cc:
+    // 223-310). Only publish whether the local root needs touch dispatch.
+    // The counted targets and listener lifetimes stay on the document thread.
+    touch_consumers: Arc<AtomicBool>,
     classes_: [RefCell<EventTargetSet>; 11],
     /// NotifyHandlersChanged's per-frame half for each attached Document:
     /// the invalidation the Document's frame installed.
@@ -228,6 +233,18 @@ impl EventHandlerRegistryTargets {
         }
     }
     // event_handler_registry.cc:103-126.
+    pub fn TouchConsumers(&self) -> std::sync::Weak<AtomicBool> {
+        Arc::downgrade(&self.touch_consumers)
+    }
+    fn NotifyTouchHandlersChanged(&self) {
+        self.touch_consumers.store(
+            self.HasTouchEventHandlers()
+                || self.HasPointerEventHandlers()
+                || self.HasPointerRawUpdateEventHandlers()
+                || self.HasEventHandlers(EventHandlerClass::kTouchAction),
+            Ordering::Release,
+        );
+    }
     pub fn HasPointerRawUpdateEventHandlers(&self) -> bool {
         self.HasEventHandlers(EventHandlerClass::kPointerRawUpdateEvent)
     }
@@ -282,6 +299,15 @@ impl EventHandlerRegistryTargets {
                     }
                 }
             }
+        }
+        drop(targets);
+        if !matches!(
+            class,
+            EventHandlerClass::kScrollEvent
+                | EventHandlerClass::kWheelEventBlocking
+                | EventHandlerClass::kWheelEventPassive
+        ) {
+            self.NotifyTouchHandlersChanged();
         }
     }
 
@@ -355,6 +381,7 @@ impl EventHandlerRegistryTargets {
         for class in &self.classes_ {
             class.borrow_mut().entries.remove(&key);
         }
+        self.NotifyTouchHandlersChanged();
     }
 }
 
@@ -480,6 +507,32 @@ mod tests {
         fn Kind(&self) -> EventTargetKind {
             EventTargetKind::Node
         }
+    }
+
+    #[test]
+    fn touch_consumers_follow_listener_counts_and_target_lifetime() {
+        let registry = Rc::new(EventHandlerRegistryTargets::default());
+        let consumers = registry.TouchConsumers();
+        let interested = || consumers.upgrade().unwrap().load(Ordering::Acquire);
+        let target: EventTargetRef = Rc::new(Target);
+        let document = dom::DOM::new().GetDocument().RootHandle();
+        let token = registry.BindTargetWithNodeId(&target, document, Some(42));
+        let options = AddEventListenerOptions::default();
+        token.DidAddEventHandler("wheel", &options);
+        assert!(!interested());
+        token.DidAddEventHandler("touchmove", &options);
+        token.DidAddEventHandler("touchmove", &options);
+        token.DidRemoveEventHandler("touchmove", &options);
+        assert!(interested());
+        token.DidRemoveEventHandler("touchmove", &options);
+        assert!(!interested());
+        token.DidAddEventHandler("pointerdown", &options);
+        assert!(interested());
+        token.DidRemoveAllEventHandlers();
+        assert!(!interested());
+        token.DidAddEventHandler("touchstart", &options);
+        registry.DocumentDetached(document);
+        assert!(!interested());
     }
 
     #[test]

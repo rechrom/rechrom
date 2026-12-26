@@ -2205,6 +2205,14 @@ impl SchedulerStateMachine {
 
     // Source: cc/scheduler/scheduler_state_machine.cc:1558-1563
     pub fn SetNeedsPrepareTiles(&mut self) {
+        // cc/scheduler/scheduler_state_machine.cc:703-715,1316-1324.
+        // A commit between deadlines may already have prepared the previous
+        // viewport. The impl draw can publish new tile priorities after
+        // consuming input. That work was not covered by the earlier prepare.
+        // Keep the normal funnel for commits and impl-side invalidations.
+        if self.begin_impl_frame_state_ == BeginImplFrameState::INSIDE_DEADLINE && self.did_draw_ {
+            self.did_prepare_tiles_ = false;
+        }
         if !self.needs_prepare_tiles_ {
             let _trace_event = self.trace_scope(
                 "cc",

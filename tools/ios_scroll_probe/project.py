@@ -29,7 +29,7 @@ def generate(work):
                               f'path = "{relative}";')
     project = project.replace("$(SRCROOT)/../../crates/platform/platform_ios/ios",
                               f"$(SRCROOT)/{relative}")
-    required = ["RCMetal.m", "library/librechrom_ios.a", f'path = "{relative}";', f"$(SRCROOT)/{relative}"]
+    required = ["RCIOSurface.m", "RCOutput.m", "library/librechrom_ios.a", f'path = "{relative}";', f"$(SRCROOT)/{relative}"]
     if not (work / relative / "RCBridge.h").resolve().is_file() or not all(token in project for token in required):
         raise SystemExit("Review changed Rechrom native sources and archive paths")
     if "PBXShellScriptBuildPhase" in project or "BD0000000000000000000001" in project:

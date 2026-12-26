@@ -58,6 +58,22 @@ impl QueuedInputHandlerClient {
         state.has_seen_first_scroll_update_after_begin = device != ScrollInputType::kWheel;
     }
 
+    // input_handler_proxy.cc:475-488, cc/input/input_handler.cc:1406-1411.
+    // Keep delivered pan samples in order until WillBeginImplFrame. They
+    // already represent the host's measurements, so do not predict them
+    // again or combine samples across changes in elastic resistance.
+    pub fn QueueHostPan(&self, update: QueuedScrollUpdate) -> ScrollUpdateRoute {
+        let mut state = self.state.lock().unwrap();
+        state.predictor = Default::default();
+        let first = state.queued.is_empty();
+        state.queued.push(update);
+        if first {
+            ScrollUpdateRoute::EnqueueAndRequestAnimation
+        } else {
+            ScrollUpdateRoute::Enqueue
+        }
+    }
+
     pub fn RouteUpdate(&self, input: ScrollStateData, now: TimeTicks) -> ScrollUpdateRoute {
         let mut state = self.state.lock().unwrap();
         // Source: blink InputHandlerProxy::RouteToTypeSpecificHandler. The

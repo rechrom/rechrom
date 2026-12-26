@@ -20,7 +20,7 @@ SOURCES = {0: "ruler", 1: "article", 2: "feed", 3: "heavy"}
 MODES = ("frame", "commit", "submission", "presentation")
 INTEGER_FIELDS = set("""
     sequence contact phase flags batch batchCount active touchType gesture hasPan
-    recognized rebased released osMajor osMinor simulator source valid
+    recognized rebased released osMajor osMinor simulator source valid iosurface
 """.split())
 
 
@@ -62,6 +62,10 @@ def paths(inputs):
 def number(e, field, default=None):
     n = getattr(e, field, None)
     return n if n is not None and math.isfinite(n) else default
+
+
+def submission_only(event):
+    return bool(number(event, "simulator", 0) or number(event, "iosurface", 0))
 
 
 def distribution(values):
@@ -113,13 +117,18 @@ def flights(events):
     # share the Display sequence. Never substitute a submission for a show.
     frames = {}
     for e in events:
-        if e.event not in ("render", "submit", "completed", "gpuComplete", "presented"):
+        assignment = e.event == "unavailable" and number(e, "iosurface", 0)
+        if not assignment and e.event not in ("render", "submit", "completed", "gpuComplete", "presented"):
             continue
         seq = number(e, "sequence")
         if seq is None or int(seq) != seq:
             raise ValueError("invalid Metal sequence")
         frame = frames.setdefault(seq, {"seq": int(seq)})
         tag = "completed" if e.event == "gpuComplete" else e.event
+        if assignment:
+            # RCIOSurface emits this after assigning layer.contents. It gives
+            # an upper bound on delivery to the layer, never a display time.
+            tag = "assigned"
         if tag in frame:
             raise ValueError(f"duplicate {tag} for sequence {seq}")
         frame[tag] = e.t
@@ -350,7 +359,10 @@ def trajectories(events, frames):
             y = number(e, "y") if hasattr(e, "y") else number(e, "native")
             links.append((e.t, y, number(e, "flags", 0)))
             rc = number(e, "rc") if number(e, "valid", 1) else None
-            observed.append((e.t, rc, number(e, "sequence") or None))
+            # Some outputs show submissions in the label. Keep that separate
+            # from the frame clock, which requires a real presentation.
+            if not submission_only(e):
+                observed.append((e.t, rc, number(e, "sequence") or None))
         elif e.event == "commit" and number(e, "model", 0) > 0:
             commits.append((e.model, number(e, "y"), number(e, "flags")))
             if getattr(e, "software", False):
@@ -454,6 +466,8 @@ def pair_samples(native, rc, submitted, g, mode, *, native_clock=False):
                     held=held)
         if software:
             pair["software_y"] = output
+        elif mode == "submission" and submission_only(g.area):
+            pair.update(submitted=output, presented=None)
         if mode in ("frame", "commit"):
             pair.update(submitted=cpu, submit_time=stamp, submit_seq=cpu_seq,
                         submit_delta=difference(y, cpu),
@@ -513,6 +527,10 @@ def observations(streams, g):
                      submission=f"Accepted software bitmap vs last {ref} at or before submission",
                      presentation="No drawable presentation recorded by the software probe")
     primary = "frame" if links else "commit"
+    if submission_only(g.area) and not software:
+        primary = "submission"
+        backend = "IOSurface" if number(g.area, "iosurface", 0) else "Simulator"
+        bases["submission"] = backend + " · submitted pixels (not display) vs last " + ref
     # Preserve the historical submission comparison on the native clock.
     cpu = pair_samples(links or native, submitted, submitted, g, "submission", native_clock=True)
     modes, summaries = {}, {}
@@ -638,6 +656,77 @@ def diagnostics(events):
     )
 
 
+def submission_coverage(groups, scale):
+    """Count moving UIKit model intervals, including those with no Metal sample."""
+    moved = []
+    gaps = []
+    for rows in groups:
+        commits = sorted((e.model, e.y) for e in rows if e.event == "commit"
+                         and number(e, "model", 0) > 0 and number(e, "y") is not None)
+        submits = sorted(e.t for e in rows if e.event == "submit")
+        for (_, old), (t, y), (end, _) in zip(commits, commits[1:], commits[2:]):
+            if end <= t or pixel(old, scale) == pixel(y, scale):
+                continue
+            moved.append(t)
+            if bisect_left(submits, t) == bisect_left(submits, end):
+                gaps.append(t)
+    return dict(moving_model_intervals=len(moved), intervals_without_submit=len(gaps),
+                first_interval_without_submit=gaps[0] if gaps else None)
+
+
+def presentation_cadence(groups, frames, scale):
+    """Check moving shows on their own clock, independently of position accuracy."""
+    longest = doubles = held = covered = 0
+    first = None
+    for rows in groups:
+        ticks = [e.t for e in rows if e.event == "tick"]
+        periods = [number(e, "period", 0) for e in rows if e.event == "tick"]
+        shows = [frames[e.sequence] for e in rows if e.event == "presented"]
+        waits = {e.sequence: e.t for e in rows if e.event == "swapWait"}
+        resumes = {e.sequence: e.t for e in rows if e.event == "swapResume"}
+        pulses = {e.sequence for e in rows if e.event == "swapPulse"}
+        last = streak = 0
+        for i, (b, c) in enumerate(zip(shows, shows[1:])):
+            start, end = b["presented"], c["presented"]
+            left, right = bisect_right(ticks, start)-1, bisect_right(ticks, end)-1
+            if (left < 0 or periods[left] <= 0 or start-ticks[left] > periods[left]
+                    or end-ticks[right] > periods[left] or c["seq"] != b["seq"]+1
+                    or b.get("y") is None or c.get("y") is None
+                    or pixel(b["y"], scale) == pixel(c["y"], scale)
+                    or any(abs(p-periods[left]) > .0005 for p in periods[left:right+1])):
+                last = streak = 0
+                continue
+            covered += 1
+            # Allow timestamp noise, never fit the period to the measured gap.
+            steps = next((n for n in (1, 2) if abs(end-start-n*periods[left]) <= .0005), 0)
+            streak = streak+1 if last and steps and last != steps else int(bool(steps))
+            longest = max(longest, streak if streak > 1 else 0)
+            last = steps
+            if steps != 2:
+                continue
+            doubles += 1
+            if not i:
+                continue
+            # B's GPU completion deferred the ACK. The earlier drawable A
+            # releases it. Require a real intervening tick before A was shown.
+            a = shows[i-1]
+            resume = resumes.get(a["seq"])
+            wait = waits.get(b["seq"])
+            if (a["seq"]+1 != b["seq"] or wait is None or resume is None or b["seq"] in pulses
+                    or not (a.get("submit", math.inf) <= b.get("submit", -math.inf)
+                            <= b.get("gpuComplete", math.inf) <= wait < a["presented"]
+                            <= resume <= c.get("render", -math.inf))
+                    or bisect_right(ticks, b["submit"]) >= bisect_left(ticks, a["presented"])):
+                continue
+            held += 1
+            if first is None:
+                first = c["seq"]
+    return dict(longest_alternating_intervals=longest if covered else None,
+                double_period_intervals=doubles if covered else None,
+                double_period_with_swap_wait=held if covered else None,
+                first_double_period_with_swap_wait=first)
+
+
 def timing(groups, frames, scale, software=False):
     rows = [e for group in groups for e in group]
     active = [frames[e.sequence] for e in rows if e.event == "submit"]
@@ -668,8 +757,13 @@ def timing(groups, frames, scale, software=False):
     positions = [(frames[a.sequence].get("y"), frames[b.sequence].get("y"))
                  for a, b in neighbors("presented")]
     result = dict(
+        **(submission_coverage(groups, scale) if not software else {}),
+        **(presentation_cadence(groups, frames, scale) if not software else {}),
         present_interval_ms=intervals("presented"), frame_interval_ms=intervals("frame"),
         render_to_submit_ms=spans("render", "submit"), render_to_present_ms=spans("render", "presented"),
+        drawable_acquire_ms=distribution(e.duration*1000 for e in rows
+                                         if e.event == "drawable" and number(e, "duration", -1) >= 0),
+        swaps_resumed_by_refresh=sum(e.event == "swapPulse" for e in rows),
         submit_to_present_ms=spans("submit", "presented"),
         submit_to_gpu_end_ms=spans("submit", "completed"), gpu_end_to_present_ms=spans("completed", "presented"),
         metal_commit_ms=distribution(e.duration*1000 for e in rows if e.event == "submit"
@@ -687,6 +781,12 @@ def timing(groups, frames, scale, software=False):
         main_render_wait_ms=None, dropped_frames=None,  # Neither measured by these events.
         main_tick_ms=distribution(e.duration*1000 for e in ticks if number(e, "duration", -1) >= 0),
     )
+    if rows and number(rows[0], "iosurface", 0):
+        result.update(presentations=None, missing_presentations=None, skipped_drawables=None,
+                      repeated_offsets=None, gpu_timing_missing=None,
+                      submit_to_layer_ms=spans("submit", "assigned"),
+                      layer_assignments=sum(e.event == "unavailable" for e in rows),
+                      discarded_before_delivery=sum(e.event == "skipped" for e in rows))
     if software:
         result.update(submissions=sum(e.event == "softwareSubmit" for e in rows),
                       submit_interval_ms=intervals("softwareSubmit"),

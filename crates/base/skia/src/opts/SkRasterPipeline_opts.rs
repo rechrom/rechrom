@@ -458,6 +458,9 @@ pub mod neon_arm32 {
 // Native ARM64 helper branch only. Full NEON stage ABI/table is not installed.
 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
 pub mod neon {
+    // SkRasterPipeline_opts.h:25-30,1836-1868. Keep the highp NEON
+    // kernels and their arithmetic inline inside each stage. An out-of-line
+    // kernel spills the stage's SIMD registers for every four pixels.
     use core::arch::aarch64::*;
     // Source: src/opts/SkRasterPipeline_opts.h:206-212
     // Adapted storage boundary: four native values use the canonical SkVx array
@@ -497,6 +500,7 @@ pub mod neon {
         core::mem::transmute(v)
     }
     // Source: src/opts/SkRasterPipeline_opts.h:215-220
+    #[inline(always)]
     pub fn min_f32(a: F, b: F) -> F {
         unsafe { rf(vminq_f32(f(a), f(b))) }
     }
@@ -506,6 +510,7 @@ pub mod neon {
     pub fn min_u32(a: U32, b: U32) -> U32 {
         unsafe { ru(vminq_u32(u(a), u(b))) }
     }
+    #[inline(always)]
     pub fn max_f32(a: F, b: F) -> F {
         unsafe { rf(vmaxq_f32(f(a), f(b))) }
     }
@@ -568,6 +573,7 @@ pub mod neon {
         unsafe { vminvq_u32(vreinterpretq_u32_s32(i(c))) != 0 }
     }
     // Source: src/opts/SkRasterPipeline_opts.h:238-244
+    #[inline(always)]
     pub fn mad(factor: F, m: F, a: F) -> F {
         unsafe { rf(vfmaq_f32(f(a), f(factor), f(m))) }
     }
@@ -586,6 +592,7 @@ pub mod neon {
     pub fn iround(v: F) -> I32 {
         unsafe { ri(vcvtnq_s32_f32(f(v))) }
     }
+    #[inline(always)]
     pub fn round(v: F) -> U32 {
         unsafe { ru(vcvtnq_u32_f32(f(v))) }
     }
@@ -2680,6 +2687,7 @@ pub mod lsx_helpers {
 
 // Source: src/opts/SkRasterPipeline_opts.h:1551-1553
 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+#[inline(always)]
 pub const fn neon_F_(x: f32) -> neon::F {
     [x; 4]
 }
@@ -2688,6 +2696,7 @@ pub const fn neon_I32_(x: i32) -> neon::I32 {
     [x; 4]
 }
 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+#[inline(always)]
 pub const fn neon_U32_(x: u32) -> neon::U32 {
     [x; 4]
 }
@@ -3524,6 +3533,7 @@ unsafe fn trunc_(v: f32) -> u32 {
 }
 // Source: src/opts/SkRasterPipeline_opts.h:1595-1599
 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+#[inline(always)]
 pub fn neon_cast(v: neon::U32) -> neon::F {
     // Original vector (I32)v is a bit cast, NOT unsigned-to-float conversion.
     unsafe { core::mem::transmute(core::arch::aarch64::vcvtq_f32_s32(core::mem::transmute(v))) }
@@ -19224,6 +19234,7 @@ pub mod neon_decode {
         );
     }
     // Source: src/opts/SkRasterPipeline_opts.h:2026-2031
+    #[inline(always)]
     pub fn from_8888(x: U32, r: &mut F, g: &mut F, b: &mut F, a: &mut F) {
         *r = v::mul(
             &n::cast(v::bit_and(&v::shr(&x, 0), &[255u32; 4])),
@@ -19390,6 +19401,7 @@ pub mod neon_blend {
     use super::neon::{self as n, F, F_};
 
     // Source: src/opts/SkRasterPipeline_opts.h:2438-2439
+    #[inline(always)]
     pub fn inv(x: F) -> F {
         v::sub(&F_(1.0), &x)
     }
@@ -19425,6 +19437,7 @@ pub mod neon_blend {
         v::mul(&d, &inv(sa))
     }
     // Source: src/opts/SkRasterPipeline_opts.h:2448-2448
+    #[inline(always)]
     pub fn srcover_channel(s: F, d: F, sa: F, da: F) -> F {
         n::mad(d, inv(sa), s)
     }
@@ -19710,6 +19723,7 @@ pub mod neon_blend {
         *a = dstout_channel(*a, *da, *a, *da);
     }
     // Source: src/opts/SkRasterPipeline_opts.h:2431-2435
+    #[inline(always)]
     pub fn srcover_k(
         r: &mut F,
         g: &mut F,
@@ -20298,6 +20312,7 @@ pub mod neon_sampling_helpers {
         )
     }
     // Source: src/opts/SkRasterPipeline_opts.h:2269-2272
+    #[inline(always)]
     pub fn to_unorm(x: F, scale: f32, bias: f32, maxI: i32) -> U32 {
         n::round(n::min_f32(
             n::max_f32(F_(0.0), n::mad(x, F_(scale), F_(bias))),
@@ -20305,6 +20320,7 @@ pub mod neon_sampling_helpers {
         ))
     }
     // Source: src/opts/SkRasterPipeline_opts.h:2273-2275
+    #[inline(always)]
     pub fn to_unorm_scale(x: F, scale: i32) -> U32 {
         to_unorm(x, scale as f32, 0.0, scale)
     }
@@ -20335,6 +20351,7 @@ pub mod neon_color {
     use super::neon_sampling_helpers::{load, store};
     use crate::src::core::SkRasterPipelineOpContexts::UniformColorCtx;
     // Source: src/opts/SkRasterPipeline_opts.h:2300-2314
+    #[inline(always)]
     pub fn seed_shader_k(dx: usize, dy: usize, r: &mut F, g: &mut F, b: &mut F, a: &mut F) {
         const IOTA: [f32; 16] = [
             0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5, 9.5, 10.5, 11.5, 12.5, 13.5, 14.5, 15.5,
@@ -20350,6 +20367,7 @@ pub mod neon_color {
         *a = F_(0.0);
     }
     // Source: src/opts/SkRasterPipeline_opts.h:2316-2348
+    #[inline(always)]
     pub fn dither_k(rate: &f32, dx: usize, dy: usize, r: &mut F, g: &mut F, b: &mut F, a: &mut F) {
         const IOTA: [u32; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
         const _: () =
@@ -20607,10 +20625,12 @@ pub mod neon_basic {
     use super::neon_highp_vectors as v;
 
     // Source: src/opts/SkRasterPipeline_opts.h:2638-2638
+    #[inline(always)]
     pub fn clamp_01_(x: F) -> F {
         n::min_f32(n::max_f32(F_(0.0), x), F_(1.0))
     }
     // Source: src/opts/SkRasterPipeline_opts.h:2640-2645
+    #[inline(always)]
     pub fn clamp_01_k(
         r: &mut F,
         g: &mut F,
@@ -20688,6 +20708,7 @@ pub mod neon_basic {
         *b = F_(rgb[2]);
     }
     // Source: src/opts/SkRasterPipeline_opts.h:2670-2674
+    #[inline(always)]
     pub fn swap_rb_k(
         r: &mut F,
         g: &mut F,
@@ -21225,6 +21246,7 @@ pub mod neon_coverage {
         n::mad(v::sub(&to, &from), t, from)
     }
     // Source: src/opts/SkRasterPipeline_opts.h:2891-2896
+    #[inline(always)]
     pub fn scale_1_float_k(
         c: &f32,
         dx: usize,
@@ -21750,6 +21772,7 @@ pub mod neon_pixels {
     /// Gathercoordinates also meet originalix_and_ptr numericconversion domain;
     /// everyreturnedindex addressesone fullreadablepixel. Unalignedformatloads
     /// andstores follow the originalunaligned helpers;no sourceleaseis retained.
+    #[inline(always)]
     pub unsafe fn load_8888_k(
         ctx: &MemoryCtx,
         dx: usize,
@@ -21772,6 +21795,7 @@ pub mod neon_pixels {
     /// Gathercoordinates also meet originalix_and_ptr numericconversion domain;
     /// everyreturnedindex addressesone fullreadablepixel. Unalignedformatloads
     /// andstores follow the originalunaligned helpers;no sourceleaseis retained.
+    #[inline(always)]
     pub unsafe fn load_8888_dst_k(
         ctx: &MemoryCtx,
         dx: usize,
@@ -21816,6 +21840,7 @@ pub mod neon_pixels {
     /// Gathercoordinates also meet originalix_and_ptr numericconversion domain;
     /// everyreturnedindex addressesone fullreadablepixel. Unalignedformatloads
     /// andstores follow the originalunaligned helpers;no sourceleaseis retained.
+    #[inline(always)]
     pub unsafe fn store_8888_k(
         ctx: &MemoryCtx,
         dx: usize,
@@ -23527,6 +23552,7 @@ pub mod neon_tile {
         *g = exclusive_mirror(*g, ctx);
     }
     // Source: src/opts/SkRasterPipeline_opts.h:3603-3603
+    #[inline(always)]
     pub fn clamp_x_1_k(
         dx: usize,
         dy: usize,
@@ -23838,6 +23864,7 @@ pub mod neon_matrix {
     // Source: src/opts/SkRasterPipeline_opts.h:3676-3679
     /// Safety: m is aligned, initialized and readable for 4 f32 values,
     /// live and disjoint from all registers/program for this synchronous call.
+    #[inline(always)]
     pub unsafe fn matrix_scale_translate_k(
         m: *const f32,
         dx: usize,
@@ -23858,6 +23885,7 @@ pub mod neon_matrix {
     // Source: src/opts/SkRasterPipeline_opts.h:3680-3685
     /// Safety: m is aligned, initialized and readable for 6 f32 values,
     /// live and disjoint from all registers/program for this synchronous call.
+    #[inline(always)]
     pub unsafe fn matrix_2x3_k(
         m: *const f32,
         dx: usize,
@@ -24256,6 +24284,7 @@ pub mod neon_gradient {
         gradient_lookup(c, idx, t, r, g, b, a);
     }
     // Source: src/opts/SkRasterPipeline_opts.h:3819-3826
+    #[inline(always)]
     pub fn evenly_spaced_2_stop_gradient_k(
         c: &EvenlySpaced2StopGradientCtx,
         dx: usize,

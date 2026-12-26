@@ -133,6 +133,16 @@ class ReplayTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "mode"):
             replay.ready(events, "article")
 
+    def test_simulator_ready_requires_matching_submission(self):
+        area = SimpleNamespace(event="ready", sequence=2, t=2, width=390, height=664,
+                               scale=3, source=2, simulator=1)
+        frame = SimpleNamespace(event="submit", sequence=1, t=1, y=0)
+        self.assertIsNone(replay.ready([frame, area], "feed"))
+        frame.sequence = 2
+        self.assertIs(replay.ready([frame, area], "feed"), area)
+        area.simulator = 0
+        self.assertIsNone(replay.ready([frame, area], "feed"))
+
     def test_capture_only_current_session_through_saved(self):
         src = self.root / "Documents/scroll.csv"
         src.parent.mkdir()

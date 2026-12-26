@@ -2271,8 +2271,8 @@ impl InputHandler {
     pub fn IsHandlingTouchSequence(&self) -> bool {
         self.is_handling_touch_sequence_
     }
-    /// A host pan is dispatched before BeginImplFrame, including its
-    /// momentum steps. A later wheel or ordinary touch latch must still wait.
+    /// The host delivers pan samples before the pulse. Momentum is
+    /// integrated directly. Neither needs a late input deadline.
     pub fn HasHostSampledScroll(&self) -> bool {
         self.host_pan_.is_some()
             && self.latched_scroll_type_ == Some(ScrollInputType::kTouchscreen)

@@ -43,9 +43,28 @@ static int phaseOf(UITouch *touch) {
     }
 }
 
+// UIKit may consult the recognizer delegate before sendEvent: registers
+// the down. Both paths must admit the same hit, in either callback order.
+static BOOL hitsViewport(ProbeWindow *window, UITouch *touch, UIEvent *event) {
+    UIScrollView *reference = window.reference;
+    if (!reference || !window.ready || !window.surface.active || !window.surface.scene) return NO;
+    UIView *recipient = touch.view ?: [window hitTest:[touch locationInView:window] withEvent:event];
+    return recipient == reference || [recipient isDescendantOfView:reference];
+}
+
+// In live mode the ruler sits outside the browser. Mirror just that strip
+// into the document for hit testing. Both real pans retain window coordinates.
+CGFloat rc_probe_hit_x(CGFloat x) {
+    return modeIndex == Online && x < 0 ? -x : x;
+}
+
 bool rc_probe_tracks(RCSurface *surface, UITouch *touch) {
     ProbeWindow *window = (ProbeWindow *)surface.window;
-    return [window contactForTouch:touch] != nil;
+    BOOL registered = [window contactForTouch:touch] != nil;
+    BOOL admitted = registered || hitsViewport(window, touch, nil);
+    record((Sample){.event="panAdmission", .t=CACurrentMediaTime(), .sampleTime=touch.timestamp,
+                    .valid=admitted, .flags=registered});
+    return admitted;
 }
 
 // This hook is immediately adjacent to rc_touch, after coalescing decisions.
@@ -117,8 +136,7 @@ void rc_probe_pan(RCSurface *surface, UITouch *touch, const RCPan *pan, uint8_t 
     // actually hit RCSurface would already be delivered by UIKit.
     for (UITouch *touch in event.allTouches) {
         if (touch.phase != UITouchPhaseBegan || [self contactForTouch:touch]) continue;
-        UIView *recipient = touch.view ?: [self hitTest:[touch locationInView:self] withEvent:event];
-        if (recipient == self.reference || [recipient isDescendantOfView:self.reference]) [self addContact:touch];
+        if (hitsViewport(self, touch, event)) [self addContact:touch];
     }
     if (!self.contacts.count) {
         [super sendEvent:event];
@@ -184,6 +202,8 @@ void rc_probe_pan(RCSurface *surface, UITouch *touch, const RCPan *pan, uint8_t 
 @property(nonatomic, strong) Reference *page;
 @property(nonatomic, strong) UIScrollView *reference;
 @property(nonatomic, strong) UILabel *readings, *caption;
+@property(nonatomic, strong) UISegmentedControl *sites;
+@property(nonatomic, copy) NSString *lastTitle;
 @property(nonatomic, strong) CADisplayLink *link;
 @property(nonatomic, strong) UIUpdateLink *updates API_AVAILABLE(ios(18.0));
 @property(nonatomic) CFTimeInterval lastLabel, geometryTime;
@@ -191,14 +211,25 @@ void rc_probe_pan(RCSurface *surface, UITouch *touch, const RCPan *pan, uint8_t 
 @property(nonatomic, weak) ProbeWindow *probe;
 @end
 
-static NSArray<NSString *> *modes(void) { return @[@"ruler",@"article",@"feed",@"heavy"]; }
+static NSArray<NSString *> *modes(void) { return @[@"ruler",@"article",@"feed",@"heavy",@"online"]; }
 
 @implementation ProbeController
+
+- (void)openSite {
+    NSArray *urls = @[@"https://github.com/rechrom/rechrom",
+                      @"https://en.wikipedia.org/wiki/Computer",
+                      @"https://www.rfc-editor.org/rfc/rfc9110.html"];
+    NSInteger site = self.sites.selectedSegmentIndex;
+    self.lastTitle = nil;
+    self.caption.text = [NSURL URLWithString:urls[site]].host;
+    record((Sample){.event="navigate", .t=CACurrentMediaTime(), .phase=site});
+    [self.browser openURL:[NSURL URLWithString:urls[site]]];
+}
 
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = rgb(0x102236,1);
-    NSString *mode = modes()[modeIndex];
+    NSString *mode = modeIndex == Online ? @"ruler" : modes()[modeIndex];
     self.page = [[Reference alloc] initWithMode:mode rows:rowCount];
     NSURL *profile = [documents() URLByAppendingPathComponent:@"Profile" isDirectory:YES];
     self.browser = [[RCViewController alloc] initWithFactory:rechrom_create profile:profile];
@@ -234,9 +265,19 @@ static NSArray<NSString *> *modes(void) { return @[@"ruler",@"article",@"feed",@
     self.caption.font = [UIFont systemFontOfSize:11 weight:UIFontWeightMedium];
     self.caption.textColor = rgb(0xbdd2e7,1);
     self.readings.text = @"Scroll Probe";
-    self.caption.text = @"Checking layout and waiting for a drawable…";
+    self.caption.text = @"Checking layout and waiting for a frame…";
     if (!self.page || rechrom_probe_toolbar_height() != Toolbar) {
         self.caption.text = @"Missing fixtures or changed mobile toolbar height";
+        return;
+    }
+    if (modeIndex == Online) {
+        self.readings.hidden = YES;
+        self.sites = [[UISegmentedControl alloc] initWithItems:@[@"GitHub", @"Wikipedia", @"RFC 9110"]];
+        self.sites.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+        self.sites.selectedSegmentIndex = 0;
+        [self.sites addTarget:self action:@selector(openSite) forControlEvents:UIControlEventValueChanged];
+        [self.view addSubview:self.sites];
+        [self openSite];
         return;
     }
     static dispatch_once_t bands;
@@ -262,11 +303,11 @@ static NSArray<NSString *> *modes(void) { return @[@"ruler",@"article",@"feed",@
     }
     // Only the window forwards touches. Exclude even uncovered safe-area
     // slivers and touches that started before the fixture was ready.
-    window.surface.userInteractionEnabled = NO;
     // This observer stays independent of UIScrollView's built-in pan. The
     // shipping recognizer already allows simultaneous, uncancelled delivery.
     UIPanGestureRecognizer *pan = window.surface.pan;
     [window.surface removeGestureRecognizer:pan];
+    window.surface.userInteractionEnabled = NO;
     [self.view addGestureRecognizer:pan];
     [pan addTarget:self action:@selector(hostPanAction:)];
     self.link = [CADisplayLink displayLinkWithTarget:self selector:@selector(sampleLink:)];
@@ -308,7 +349,10 @@ static NSArray<NSString *> *modes(void) { return @[@"ruler",@"article",@"feed",@
     CGFloat x=area.origin.x, y=area.origin.y, w=area.size.width;
     CGRect viewport = CGRectMake(x, y+Toolbar, w, h);
     if (CGRectEqualToRect(self.reference.frame, viewport)) return;
-    self.browser.view.frame = CGRectMake(x, y, w, h+Toolbar);
+    CGFloat lane = modeIndex == Online ? 68 : 0;
+    self.page.laneWidth = lane;
+    self.browser.view.frame = CGRectMake(x+lane, y, w-lane, h+Toolbar);
+    self.sites.frame = CGRectMake(x+6, y, w-12, 31);
     self.readings.frame = CGRectMake(x, y, w, 31);
     self.caption.frame = CGRectMake(x, y+31, w, Toolbar-31);
     self.reference.frame = viewport;
@@ -322,8 +366,19 @@ static NSArray<NSString *> *modes(void) { return @[@"ruler",@"article",@"feed",@
     if (self.probe.ready || !o.serial || o.serial == self.checkedSerial) return;
     self.checkedSerial = o.serial;
     Sample area = [self boundsSample:"ready"];
-    if (o.time < self.geometryTime || o.width != lround(area.width*area.scale) ||
+    if (o.time < self.geometryTime || o.width != lround((area.width-self.page.laneWidth)*area.scale) ||
         o.height != lround((area.height+Toolbar)*area.scale) || o.scale != area.scale) return;
+    if (modeIndex == Online) {
+        // A submitted frame establishes only that the viewport is active.
+        // Site titles are observed separately. Do not claim fixture readiness.
+        self.probe.ready = YES;
+        self.reference.scrollEnabled = YES;
+        area.event = "onlineFrame";
+        area.sequence = o.serial;
+        area.width = o.width/o.scale;
+        record(area);
+        return;
+    }
     BOOL anchor = isfinite(o.anchor) && fabs(o.anchor)*o.scale < .5;
     BOOL flow = isfinite(o.flow) && fabs(o.flow-area.contentHeight)*o.scale < .5;
     record((Sample){.event="layout", .t=area.t, .sequence=o.serial, .target=area.contentHeight,
@@ -385,13 +440,26 @@ static NSArray<NSString *> *modes(void) { return @[@"ruler",@"article",@"feed",@
 - (void)displaySample:(Sample)s {
     if (!self.probe.ready || s.t-self.lastLabel < 1./30) return;
     self.lastLabel = s.t;
+    if (modeIndex == Online) {
+        NSString *title = self.probe.surface.content.accessibilityLabel ?: @"";
+        if (![self.lastTitle isEqual:title]) {
+            self.lastTitle = title;
+            NSArray *keys = @[@"rechrom/rechrom", @"Computer - Wikipedia", @"HTTP Semantics"];
+            BOOL matched = [title localizedCaseInsensitiveContainsString:keys[self.sites.selectedSegmentIndex]];
+            record((Sample){.event="onlineTitle", .t=s.t, .sequence=s.sequence,
+                            .phase=self.sites.selectedSegmentIndex, .valid=matched});
+        }
+        self.caption.text = [NSString stringWithFormat:@"UIKit %.0f   ·   Rechrom submitted #%llu   ·   %@",
+                             s.native, s.sequence, title];
+        return;
+    }
     self.readings.text = isfinite(s.rc)
         ? [NSString stringWithFormat:@"UIKit %.2f    Δ %+.2f    RC %.2f",s.native,s.rc-s.native,s.rc]
         : [NSString stringWithFormat:@"UIKit %.2f     Δ —    RC —",s.native];
     NSString *status = self.reference.dragging ? @"Dragging" :
         self.reference.decelerating ? @"Decelerating" : self.probe.recording ? @"Recording" : @"Ready";
     double dt = self.link.targetTimestamp-self.link.timestamp;
-    self.caption.text = [NSString stringWithFormat:@"%@   ·   %@   ·   %.0f Hz   ·   %.0f pt/s",
+    self.caption.text = [NSString stringWithFormat:@"%@   ·   %@ · submitted   ·   %.0f Hz   ·   %.0f pt/s",
         self.page.mode.capitalizedString,status,dt>0 ? 1./dt : 0,-s.vy];
 }
 

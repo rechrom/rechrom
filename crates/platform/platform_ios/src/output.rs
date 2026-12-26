@@ -1,6 +1,5 @@
-//! iOS OutputDevice. Renderer borrows the shared buffer until submission.
-//! Metal owns reuse and the limit on outstanding drawables. Viz gets two
-//! independent notifications: permission to submit again and display time.
+//! Shared iOS software output. The native backend owns allocation and
+//! presentation. An accepted handoff and a displayed frame are independent.
 use super::View;
 use platform::host::output::*;
 use std::{
@@ -11,21 +10,20 @@ use std::{
 };
 
 extern "C" {
-    fn rc_metal_retain(view: View) -> *const c_void;
-    fn rc_metal_release(object: *const c_void);
-    fn rc_metal_invalidate(output: *const c_void);
-    fn rc_metal_acquire(output: *const c_void, frame: &mut Frame) -> bool;
-    fn rc_metal_present(
+    fn rc_output_retain(view: View) -> *const c_void;
+    fn rc_output_release(object: *const c_void);
+    fn rc_output_invalidate(output: *const c_void);
+    fn rc_output_acquire(output: *const c_void, frame: &mut Frame) -> bool;
+    fn rc_output_present(
         output: *const c_void,
         frame: &Frame,
         sequence: u64,
-        swap: *mut c_void,
         feedback: *mut c_void,
     ) -> bool;
 }
 
-// RCMetalFrame in RCMetal.h. Only the Display worker accesses these pixels.
-// The retained buffer keeps the mapping alive until Renderer gives it back.
+// RCOutputFrame in RCOutput.h. Only the Display worker accesses these pixels.
+// The retained lease keeps the mapping alive until Renderer gives it back.
 #[repr(C)]
 struct Frame {
     width: u32,
@@ -59,8 +57,19 @@ impl Frame {
             pixels: std::ptr::null_mut(),
             buffer: std::ptr::null(),
         });
-        if !unsafe { rc_metal_acquire(output.0, &mut frame) } {
-            return Err(io::Error::other("Metal shared buffer allocation failed"));
+        if !unsafe { rc_output_acquire(output.0, &mut frame) } {
+            return Err(io::Error::other("iOS output allocation failed"));
+        }
+        // IOSurface can impose additional alignment on the requested pitch.
+        // Validate before creating a Rust slice, including row padding.
+        if frame.pixels.is_null()
+            || !frame.pixels.is_aligned()
+            || frame.buffer.is_null()
+            || frame.row_bytes < size.width as usize * size_of::<u32>()
+            || frame.row_bytes % size_of::<u32>() != 0
+            || frame.row_bytes > isize::MAX as usize / size.height as usize
+        {
+            return Err(io::Error::other("invalid iOS pixel mapping"));
         }
         Ok(frame)
     }
@@ -73,7 +82,7 @@ impl Frame {
 impl Drop for Frame {
     fn drop(&mut self) {
         if !self.buffer.is_null() {
-            unsafe { rc_metal_release(self.buffer) }
+            unsafe { rc_output_release(self.buffer) }
         }
     }
 }
@@ -103,27 +112,27 @@ impl OutputBuffer for Frame {
     }
 }
 
-// Only attach resolves a UIKit view. The retained RCMetal can be used
+// Only attach resolves a UIKit view. The retained output can be used
 // by the Display worker independently of the lifetime of that view.
 pub(super) struct Surface(*const c_void);
 unsafe impl Send for Surface {}
 
 impl Surface {
     pub(super) fn new(view: View) -> Self {
-        Self(unsafe { rc_metal_retain(view) })
+        Self(unsafe { rc_output_retain(view) })
     }
 }
 
 impl Drop for Surface {
     fn drop(&mut self) {
         self.invalidate_pending_presentations();
-        unsafe { rc_metal_release(self.0) }
+        unsafe { rc_output_release(self.0) }
     }
 }
 
 impl OutputDevice for Surface {
     fn invalidate_pending_presentations(&mut self) {
-        unsafe { rc_metal_invalidate(self.0) }
+        unsafe { rc_output_invalidate(self.0) }
     }
 
     fn prepare_render_target(
@@ -146,38 +155,28 @@ impl OutputDevice for Surface {
             .into_any()
             .downcast::<Frame>()
             .map_err(|_| io::Error::other("foreign iOS buffer"))?;
-        // A successful commit transfers both callbacks. A rejected frame
-        // has no Metal handlers, so settle both notifications here.
-        let swap = Box::into_raw(Box::new(Swap {
-            started: Instant::now(),
-            callback: swap,
-        }))
-        .cast();
+        // components/viz/service/display/software_output_device.cc:59-67.
+        // The swap ACK posts back to Viz once Display has handed off the
+        // buffer. Neither reuse nor presentation feedback gates the next
+        // BeginFrame.
+        let started = Instant::now();
         let feedback = Box::into_raw(Box::new(feedback)).cast();
-        unsafe {
-            if !rc_metal_present(self.0, &frame, sequence, swap, feedback) {
-                rc_metal_swap(swap);
-                rc_metal_feedback(feedback, -1., 0.);
-            }
+        let accepted = unsafe { rc_output_present(self.0, &frame, sequence, feedback) };
+        swap(started, Instant::now());
+        if !accepted {
+            // No native callback took ownership on rejection.
+            unsafe { rc_output_feedback(feedback, -1., 0.) }
         }
         Ok(())
     }
 }
 
-struct Swap {
-    started: Instant,
-    callback: SwapAck,
-}
-
-#[no_mangle]
-unsafe extern "C" fn rc_metal_swap(owner: *mut c_void) {
-    let Swap { started, callback } = *Box::from_raw(owner.cast::<Swap>());
-    callback(started, Instant::now());
-}
-
 // MTLDrawable.presentedTime and CACurrentMediaTime use the same host clock.
 // Subtract their difference at callback entry, never GPU or submit latency.
 fn presentation_outcome(now: Instant, age: f64, interval: f64) -> PresentationOutcome {
+    if age.is_nan() {
+        return PresentationOutcome::Unavailable(PresentationUnavailableReason::BackendHasNoTimestamp);
+    }
     let timestamp = Duration::try_from_secs_f64(age)
         .ok()
         .and_then(|delta| now.checked_sub(delta));
@@ -196,7 +195,7 @@ fn presentation_outcome(now: Instant, age: f64, interval: f64) -> PresentationOu
 }
 
 #[no_mangle]
-unsafe extern "C" fn rc_metal_feedback(owner: *mut c_void, age: f64, interval: f64) {
+unsafe extern "C" fn rc_output_feedback(owner: *mut c_void, age: f64, interval: f64) {
     let outcome = presentation_outcome(Instant::now(), age, interval);
     let callback = *Box::from_raw(owner.cast::<Presentation>());
     callback(outcome);
@@ -228,7 +227,11 @@ mod presentation_tests {
         };
         assert_eq!(now - timestamp, Duration::from_millis(13));
         assert_eq!(interval, Duration::from_nanos(8_333_333));
-        for age in [-1.0, f64::NAN, f64::INFINITY] {
+        assert!(matches!(
+            presentation_outcome(now, f64::NAN, 0.0),
+            PresentationOutcome::Unavailable(PresentationUnavailableReason::BackendHasNoTimestamp)
+        ));
+        for age in [-1.0, f64::INFINITY] {
             assert!(matches!(
                 presentation_outcome(now, age, 0.0),
                 PresentationOutcome::Unavailable(

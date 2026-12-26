@@ -33,7 +33,11 @@ impl Page {
         Ok(())
     }
     pub fn TouchInputRouter(&self) -> interaction::input_events::TouchInputRouter {
-        self.MainThreadEventQueue().TouchRouter()
+        let mut router = self.MainThreadEventQueue().TouchRouter();
+        if let Some(registry) = self.state.MainFrame().GetEventHandlerRegistry() {
+            router.BindTouchConsumers(registry.TouchConsumers());
+        }
+        router
     }
     pub fn GestureTouchActionFilterHandle(
         &self,

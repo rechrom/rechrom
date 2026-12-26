@@ -183,8 +183,10 @@ impl<T: Copy> DisplayScheduler<T> {
             None
         };
         self.generation = self.generation.wrapping_add(1);
+        // display_scheduler.cc:179-199,461-484. A BeginFrame opens the
+        // interval. Only damage or an explicit redraw requests a draw.
+        // An empty deadline must not consume a pending producer's frame.
         self.inside_deadline_ = true;
-        self.needs_draw_ = true;
         self.pending = Some(ScheduledFrame {
             payload,
             timing,
@@ -592,6 +594,7 @@ mod tests {
         };
         let mut scheduler = DisplayScheduler::<u32>::default();
 
+        scheduler.SetNeedsOneBeginFrame(true);
         scheduler.BeginFrame(1, timing);
         scheduler.OnPendingSurfacesChanged(true);
         assert_eq!(
@@ -618,12 +621,35 @@ mod tests {
             interval,
             source_deadline: frame_time + interval * 2,
         };
+        scheduler.SetNeedsOneBeginFrame(true);
         scheduler.BeginFrame(2, next_timing);
         scheduler.OnPendingSurfacesChanged(true);
         assert_eq!(
             scheduler.NextDeadline(),
             Some(next_timing.Deadlines().draw_and_swap)
         );
+    }
+
+    #[test]
+    fn pending_producer_can_draw_after_the_regular_deadline_without_prior_damage() {
+        let frame_time = Instant::now();
+        let interval = Duration::from_micros(16_667);
+        let timing = FrameTiming {
+            frame_id: BeginFrameId { source_id: 1, sequence_number: 42 },
+            frame_time,
+            interval,
+            source_deadline: frame_time + interval,
+        };
+        let mut scheduler = DisplayScheduler::new(PendingSwapParams::default(), false, true);
+        assert_eq!(scheduler.OnBeginFrameContinuation(42, timing), None);
+        scheduler.OnPendingSurfacesChanged(true);
+        let regular = timing.Deadlines().draw_and_swap;
+        assert_eq!(scheduler.TakeIfDrawDue(regular), None);
+        let arrival = regular + Duration::from_micros(500);
+        scheduler.OnPendingSurfacesChanged(false);
+        assert_eq!(scheduler.OnDisplayDamaged(timing.frame_id, arrival), None);
+        assert_eq!(scheduler.TakeIfDrawDue(arrival), Some(42));
+        assert_eq!(scheduler.TakeIfDrawDue(timing.source_deadline), None);
     }
 
     #[test]
@@ -643,7 +669,7 @@ mod tests {
         let mut scheduler = DisplayScheduler::<u32>::new(PendingSwapParams::default(), false, true);
 
         scheduler.BeginFrame(21, timing);
-        scheduler.needs_draw_ = false;
+        assert!(!scheduler.ShouldDraw());
         assert_eq!(
             scheduler.OnBeginFrameDeadline(timing.Deadlines().draw_and_swap),
             None

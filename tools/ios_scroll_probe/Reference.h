@@ -17,6 +17,7 @@ static NSURL *fixture(NSString *name) {
 @interface Reference : NSObject
 @property(nonatomic, copy) NSString *mode;
 @property(nonatomic) NSInteger rows;
+@property(nonatomic) CGFloat laneWidth;
 @property(nonatomic, strong) NSArray *sections;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, UIView *> *visible;
 @property(nonatomic, strong) NSMutableDictionary<NSString *, UIImage *> *images;
@@ -119,13 +120,13 @@ static NSURL *fixture(NSString *name) {
         if (!self.sections.count) {
             UILabel *row = [[UILabel alloc] initWithFrame:CGRectMake(0, j*Row, width, Row)];
             row.text = [NSString stringWithFormat:@"%03ld", (long)i];
-            row.font = [UIFont monospacedSystemFontOfSize:22 weight:UIFontWeightBold];
+            row.font = [UIFont monospacedSystemFontOfSize:self.laneWidth ? 16 : 22 weight:UIFontWeightBold];
             row.textColor = rgb(0x12634b,1);
             row.backgroundColor = rgb(i%2 ? 0xdaf3e7 : 0xebfaf0,1);
             row.textAlignment = NSTextAlignmentCenter;
             [block addSubview:row];
         }
-        UIView *marker = [[UIView alloc] initWithFrame:CGRectMake(20, j*Row, 8, Row)];
+        UIView *marker = [[UIView alloc] initWithFrame:CGRectMake(self.laneWidth ? 0 : 20, j*Row, 8, Row)];
         marker.backgroundColor = [UIColor colorWithRed:(32+6*(i%32))/255.0
             green:(60+12*(i/32))/255.0 blue:193/255.0 alpha:1];
         [block addSubview:marker];
@@ -134,7 +135,7 @@ static NSURL *fixture(NSString *name) {
 }
 
 - (void)update:(UIScrollView *)scroll {
-    CGFloat width = scroll.bounds.size.width / 2;
+    CGFloat width = self.laneWidth ?: scroll.bounds.size.width / 2;
     if (width <= 0) return;
     // Materialize at most the viewport plus one section on either side.
     NSInteger first = MAX(0, (NSInteger)floor(CGRectGetMinY(scroll.bounds)/(4*Row))-1);

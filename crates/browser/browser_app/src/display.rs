@@ -728,15 +728,31 @@ impl Display {
             .viz
             .AggregateWithDisplayRoot(output_rect, &placements, &display_root)
             .map_err(|error| io::Error::other(error.to_string()))?;
+        browser_tracing::instant(
+            "compositor",
+            "Window.Aggregate",
+            &[
+                ("id", frame.sequence_number as f64),
+                ("present_sequence", sequence as f64),
+            ],
+        );
         let presentation = self
             .viz
             .PresentationFrames(&aggregate)
             .into_iter()
             .filter_map(|frame| {
-                presentation_routes
-                    .get(&frame.surface_id)
-                    .cloned()
-                    .map(|notify| PresentationParticipant { frame, notify })
+                let notify = presentation_routes.get(&frame.surface_id)?.clone();
+                // Join the actual aggregated surface to this draw. Late
+                // damage can come from an earlier producer BeginFrame.
+                browser_tracing::instant(
+                    "compositor",
+                    "Window.Aggregated",
+                    &[
+                        ("id", frame.frame_id.sequence_number as f64),
+                        ("present_sequence", sequence as f64),
+                    ],
+                );
+                Some(PresentationParticipant { frame, notify })
             })
             .collect();
         let damage_pixels = aggregate.DamagePixels();

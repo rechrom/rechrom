@@ -313,6 +313,8 @@ impl FrameAlignedInputQueue {
             ports: self.ports.clone(),
             primary: None,
             asynchronous: false,
+            touch_consumers: std::sync::Weak::new(),
+            nonblocking_start: false,
         }
     }
     pub fn TouchActionFilterHandle(&self) -> GestureTouchActionFilterHandle {
@@ -923,11 +925,48 @@ pub struct TouchInputRouter {
     ports: Arc<HostPorts>,
     primary: Option<u32>,
     asynchronous: bool,
+    touch_consumers: std::sync::Weak<AtomicBool>,
+    nonblocking_start: bool,
 }
 impl TouchInputRouter {
+    pub fn BindTouchConsumers(&mut self, consumers: std::sync::Weak<AtomicBool>) {
+        self.touch_consumers = consumers;
+    }
+
+    // InputHandlerProxy::HitTestTouchEvent / HandleTouchStart / HandleTouchMove
+    // (input_handler_proxy.cc:1411-1650). Keep dispatching the original
+    // packet to Blink, but do not hold the gesture ACK on an unhandled touch.
+    // Until blocking regions cover every listener, require the whole local
+    // root to be listener-free as well as a negative active-tree hit test.
+    pub fn HitTestTouchEvent(
+        &mut self,
+        touch: &mut TouchEvent,
+        no_handler_at: impl FnOnce(f64, f64) -> bool,
+    ) {
+        let start = touch.r#type == TouchEventType::kStart;
+        if !start && (touch.r#type != TouchEventType::kMove
+            || !self.nonblocking_start || self.asynchronous)
+        {
+            return;
+        }
+        let eligible = touch.points.len() == 1
+            && touch.points[0].pointer_type == PointerType::kTouch
+            && self.touch_consumers.upgrade().is_some_and(|has| !has.load(Ordering::Acquire))
+            && no_handler_at(touch.points[0].position.x, touch.points[0].position.y);
+        self.nonblocking_start = eligible;
+        if eligible {
+            if start {
+                self.ports.recognizer.lock().unwrap().SetTouchAction(TouchAction::kAuto);
+            }
+            touch.dispatch_type = InputDispatchType::kNonBlocking;
+            touch.compositor_nonblocking = true;
+        }
+    }
+
     pub fn Reset(&mut self) {
         self.primary = None;
         self.asynchronous = false;
+        self.nonblocking_start = false;
     }
     pub fn OnGestureAck(&mut self, gesture: &WebGestureEvent, consumed: bool) {
         if self.primary != Some(gesture.primary_unique_touch_event_id) {

@@ -11,6 +11,7 @@ from operator import attrgetter
 import os
 from pathlib import Path
 import re
+import secrets
 import shlex
 import shutil
 import signal
@@ -285,7 +286,8 @@ def ready(events, mode):
         raise ValueError(f"probe did not launch in {mode} mode")
     if any(not math.isfinite(v) or v <= 0 for v in (area.width, area.height, area.scale)):
         raise ValueError("invalid ready viewport")
-    if any(f.get("y") is not None and f.get("presented", math.inf) <= area.t
+    clock = "submit" if analyze.submission_only(area) else "presented"
+    if any(f.get("y") is not None and f.get(clock, math.inf) <= area.t
            and (not area.sequence or f["seq"] == area.sequence) for f in analyze.flights(events)):
         return area
     return None
@@ -322,7 +324,7 @@ def wait_for(src, session, dst, mode, *, expected=None, tail=IDLE, manual=False)
                     continue
                 return events
         time.sleep(.15 if waiting else .3)
-    reason = ("ready and a decoded presented frame" if waiting else
+    reason = ("ready and a decoded frame for this session" if waiting else
               f"{sum(expected)} lifts, saved after 6 s and a {tail:g} s tail")
     raise RuntimeError(f"timed out waiting for {reason} for session {session} in {src}")
 
@@ -388,7 +390,9 @@ def validate(events, expected, manual=False):
 
 
 def run(args, plan, name, out, mode="ruler"):
-    session = time.time_ns() // 1000
+    # Launch arguments read via NSUserDefaults can saturate at INT32_MAX.
+    # Keep the token in range so a stale session never matches by truncation.
+    session = 1 + secrets.randbelow(2**31 - 1)
     manual = name not in plan["cases"]
     preset = getattr(args, "preset", "current")
     axe = getattr(args, "axe", "axe")

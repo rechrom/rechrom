@@ -120,6 +120,15 @@ fn rect_overflows_short_shift(rect: SkIRect, shift: i32) -> i32 {
         | overflows_short_shift(rect.fBottom, shift)
 }
 impl SkScan {
+    // SkScan_AntiPath.cpp:74-90 and SkScan_Path.cpp:540-552. Re-expanding
+    // a tile clip to picture coordinates can force the non-AA path, whose
+    // fixed-point clip then discards pixels far from the picture origin.
+    // Keep both path and clip tile-local when supersampling would overflow.
+    pub(super) fn CanUseRasterPhase(clip: &SkIRect, phase: SkIPoint) -> bool {
+        let bounds = clip.make_offset(phase.fX, phase.fY);
+        rect_overflows_short_shift(bounds, SK_SUPERSAMPLE_SHIFT) == 0
+    }
+
     pub unsafe fn AntiFillPath(
         path: &SkPathRaw<'_>,
         origClip: &SkRegion,

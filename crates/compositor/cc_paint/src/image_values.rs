@@ -223,6 +223,16 @@ impl CpuPaintImage {
 }
 // Source: cc/paint/paint_image.h.
 impl PaintImageLease {
+    // cc/paint/paint_image.h FrameKey. A playback lease is transient, but
+    // its immutable bitmap is shared across tile playbacks of this frame.
+    pub fn BitmapFrameBacking(&self, frame_index: usize) -> Option<(&Arc<Vec<u8>>, bool)> {
+        let input = self.image();
+        Some((
+            input.BitmapFramePixels(frame_index)?,
+            matches!(input.alpha_type, image_resource::PaintImageAlphaType::Premultiplied),
+        ))
+    }
+
     // Source boundary: cc/paint/paint_image.cc GetSwSkImage. Upload converts
     // straight RGBA once into Skia's native premultiplied N32. A decoder that
     // already published premultiplied pixels only needs native channel order.

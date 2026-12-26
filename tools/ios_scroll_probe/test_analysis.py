@@ -41,6 +41,67 @@ def submit(t, y, seq):
 
 
 class AnalysisTests(unittest.TestCase):
+    def test_alternating_shows_need_both_sides_of_the_swap_wait(self):
+        rows = [event("tick", i*.01, period=.01) for i in range(8)]
+        for seq, t, shown in [(1, .002, .031), (2, .012, .041), (3, .033, .061), (4, .043, .071)]:
+            rows.extend([event("render", t-.0001, sequence=seq), submit(t, 10*seq, seq),
+                         event("gpuComplete", t+.001, sequence=seq),
+                         event("presented", shown, sequence=seq)])
+        rows.append(event("swapWait", .014, sequence=2))
+        frames = {f["seq"]: f for f in analyze.flights(rows)}
+
+        def measure():
+            return analyze.presentation_cadence([sorted(rows, key=lambda e: e.t)], frames, 3)
+
+        self.assertEqual(measure()["double_period_with_swap_wait"], 0)
+        rows.append(event("swapResume", .032, sequence=1))
+        m = measure()
+        self.assertEqual(m["longest_alternating_intervals"], 3)
+        self.assertEqual(m["double_period_intervals"], 1)
+        self.assertEqual(m["double_period_with_swap_wait"], 1)
+        self.assertEqual(m["first_double_period_with_swap_wait"], 3)
+        rows.append(event("swapPulse", .02, sequence=2))
+        self.assertEqual(measure()["double_period_with_swap_wait"], 0)
+        rows.pop()
+        rows[-1].sequence = 2
+        self.assertEqual(measure()["double_period_with_swap_wait"], 0)
+        rows[5].period = .02
+        self.assertEqual(measure()["double_period_intervals"], 0)
+        self.assertEqual(measure()["longest_alternating_intervals"], 0)
+
+    def test_cadence_does_not_join_gestures_or_invent_shows(self):
+        groups = [[event("tick", t-.001, period=.01), submit(t, seq, seq),
+                   event("presented", t+.002, sequence=seq)]
+                  for seq, t in enumerate((1, 1.01, 1.03))]
+        frames = {f["seq"]: f for f in analyze.flights(sum(groups, []))}
+        self.assertIsNone(analyze.presentation_cadence(groups, frames, 3)["double_period_intervals"])
+        rows = [e for e in sum(groups, []) if e.event != "presented"]
+        self.assertIsNone(analyze.presentation_cadence([rows], frames, 3)["longest_alternating_intervals"])
+
+    def test_perfect_submissions_can_skip_a_moving_interval(self):
+        rows = [event("commit", t, model=t, y=y)
+                for t, y in [(1, 0), (2, 43), (3, 107), (4, 107)]]
+        rows.append(submit(3, 107, 7))
+        metrics = analyze.submission_coverage([rows], 3)
+        self.assertEqual(metrics["moving_model_intervals"], 2)
+        self.assertEqual(metrics["intervals_without_submit"], 1)
+        self.assertEqual(metrics["first_interval_without_submit"], 2)
+
+    def test_simulator_submission_does_not_claim_presentation(self):
+        viewport = area()
+        rows = [viewport, submit(.6, 0, 1), frame(.7, 0, 0, 1),
+                touch(1, 0, 1), frame(1.01, 10, 0, 1), submit(1.02, 10, 2),
+                touch(1.03, 2, 2), frame(1.04, 10, 10, 2)]
+        for row in rows:
+            row.simulator = 1
+        run = analyze.analyze_run(rows)
+        modes = run["gestures"][0]["modes"]
+        self.assertEqual(run["metrics"]["primary_mode"], "submission")
+        self.assertFalse(modes["frame"] or modes["presentation"])
+        self.assertEqual(modes["submission"][0]["submitted"], 10)
+        self.assertIsNone(modes["submission"][0]["presented"])
+        self.assertIsNone(run["metrics"]["input_to_presented_ms"])
+
     def mac_log(self, rows):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "scroll.csv"

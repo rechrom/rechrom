@@ -377,6 +377,10 @@ impl CompositorEngine {
         crate::runtime::engine_factory::CreateImpl(services, init, to_main)
             .map(|assembly| Self { assembly })
     }
+    /// InputHandlerProxy::HitTestTouchEvent on the impl sequence.
+    pub fn NoTouchHandlerAt(&mut self, x: f64, y: f64) -> bool {
+        self.assembly.NoTouchHandlerAt(x, y)
+    }
     /// ProxyMain::Stop -> DestroyProxyImplOnImplThread.
     pub fn Shutdown(&mut self) {
         self.assembly.Shutdown()
