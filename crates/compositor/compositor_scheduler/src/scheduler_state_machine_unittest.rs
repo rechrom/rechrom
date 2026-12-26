@@ -977,3 +977,25 @@ fn PrepareTilesWaitForImplSideInvalidation() {
     state.DidPrepareTiles();
     ExpectActionUpdateState(&mut state, Action::NONE);
 }
+
+// A commit can prepare the previous viewport between two impl deadlines.
+// The new draw observes fresh input and publishes different priorities.
+#[test]
+fn PrepareTilesAfterDrawChangesPriorities() {
+    let settings = SchedulerSettings::default();
+    let mut state = StateMachine::new(&settings);
+    SetUpState(&mut state);
+    state.DidPrepareTiles();
+    state.SetNeedsRedraw();
+    state.IssueNextBeginImplFrame();
+    state.OnBeginImplFrameDeadline();
+    assert_eq!(state.NextAction(), Action::DRAW_IF_POSSIBLE);
+    state.WillDraw();
+    assert!(!state.ShouldPrepareTiles());
+    state.SetNeedsPrepareTiles();
+    state.SetNeedsPrepareTiles();
+    state.DidDraw(DrawResult::kSuccess);
+    ExpectActionUpdateState(&mut state, Action::PREPARE_TILES);
+    state.DidPrepareTiles();
+    ExpectActionUpdateState(&mut state, Action::NONE);
+}
