@@ -107,6 +107,8 @@
     }
   },
   "flaky": {
+    "chrome-devtools": "hover-intent timing: devsite opens the Docs tab dropdown on hover and the journey clicks right after moving there, so whether the click closes an open menu or opens a closed one depends on when the hover handler ran (r78: with ARIA reflection aria-expanded changes; with an explicit 400 ms hover both browsers open on hover and close on click)",
+    "hacker-news": "live front page: stories change between the Edge and Rechrom loads (r78 layout-diff, rerun passes)",
     "w3c": "member logos are chosen at random per load (row height follows the logo aspect ratio)",
     "craigslist": "Edge reads the host touch digitizer (RDP); site branches on maxTouchPoints",
     "wikipedia-browser": "load-speed dependent: Vector search upgrade and same-URL reload are read before Rechrom finishes loading (Window bootstrap runs twice ~255 ms each, parse ~5 s vs Edge ~250 ms); navigation order matches Chromium",
