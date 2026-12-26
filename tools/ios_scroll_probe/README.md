@@ -23,6 +23,9 @@ xcrun simctl install "$UDID" "$D/Products/Iteration-iphonesimulator/Rechrom.app"
 xcrun simctl launch --terminate-running-process "$UDID" "$PROBE_ID" -mode article -rows 384
 ```
 
+Both Simulator and device builds use the browser's
+[IOSurface output](../../apps/rechrom_ios/README.md#how-a-frame-reaches-the-screen).
+
 Change the launch arguments to select a page. The same options work on a phone.
 
 | -mode | Workload | 384-row document |
@@ -31,6 +34,15 @@ Change the launch arguments to select a page. The same options work on a phone.
 | article | Bilingual travel notes, headings, paragraphs, figures, quotations and lists | 96 images |
 | feed | Cards, avatars, thumbnails, multiple text lines, rounded corners and shadows | 192 images |
 | heavy | Feed with extra thumbnails, nested clips, opacity, gradients, SVG and layer promotion hints | 480 images |
+
+Use `-mode online` for a separate live browsing check. Select GitHub,
+Wikipedia or RFC 9110 above the page. The native ruler occupies 68 pt on
+the left. Touches starting there mirror their horizontal position into the
+browser for hit testing. The two recognizers still use the original window
+coordinates. The header shows the native offset, the last observed sequence and the page title.
+A submitted sequence is labeled explicitly. An `onlineFrame` indicates an active viewport,
+not a completed navigation. Live pages have no pixel markers. Their RC
+offsets remain unknown and they are excluded from fixture replay and scoring.
 
 Each row is 80 pt. Use `-rows 13` for a short 1,040 pt boundary test. Both
 short viewports are capped at 760 pt. Normal pages are 30,720 pt tall.
@@ -52,7 +64,7 @@ xcrun devicectl list devices
 export PROBE_ID="org.rechrom.scrollprobe.$DEVELOPMENT_TEAM"
 bash "$P/build.sh" device
 xcrun devicectl device install app --device "$DEVICE_UDID" "$D/Products/Iteration-iphoneos/Rechrom.app"
-xcrun devicectl device process launch --terminate-existing --device "$DEVICE_UDID" "$PROBE_ID" -mode heavy -rows 384 -trace 1
+xcrun devicectl device process launch --terminate-existing --device "$DEVICE_UDID" "$PROBE_ID" -- -mode heavy -rows 384 -trace 1
 ```
 
 Try repeated flicks, a light brake, a reversal and an overlapping handoff.
@@ -74,6 +86,37 @@ the same command and a fresh destination to retrieve earlier sessions.
 The probe has its own bundle and Documents/Profile. Keep device identifiers,
 signing data, raw logs, video and generated projects out of version control.
 
+For intermittent large-file transfer failures, launch with `-exportParts 1`
+and a fresh integer `-probeSession N`. After a save, copy
+`Library/Caches/Probe-N/index.json` from the same container. Each entry of
+`parts` is both a filename in that directory and the SHA-256 of its contents.
+Verify each part, concatenate in index order and check the total against
+`bytes`. The equivalent directory for the recording archived at launch is
+`Probe-N-previous`. The original CSV remains available.
+
+The worker records `submit` when it hands off a completed image. With
+tracing enabled, `swapAck` records when Viz processes that handoff. The
+main queue records `unavailable` after assigning the image to the layer.
+A `skipped` image was discarded before assignment. None of these events
+provides the actual presentation time.
+
+The analyzer also reads historical Metal traces. In those traces, `drawable`
+records the start and duration of `nextDrawable`, `gpuComplete` records GPU
+completion and a positive `presentedTime` establishes a presentation.
+Older experiments also recorded `transaction`, `handoff` and deferred ACK
+events (`swapWait`, `swapPulse`, `swapResume`). The analyzer retains their
+interpretation for comparisons with historical recordings.
+
+For historical Metal traces, the delivery table counts alternating one- and two-period intervals between
+consecutive moving presentations within each gesture. It uses the recorded
+tick period (0.5 ms tolerance), and breaks the run on a refresh-rate change,
+an unknown offset, a repeated pixel position or a sequence gap. For three
+consecutive frames A, B and C, a double interval B → C has evidence of a
+deferred ACK when a tick occurred after B submitted but before A appeared,
+B completed on the GPU and logged `swapWait` before A appeared, and A logged
+`swapResume` by C's render. The tick can precede B's GPU completion. This
+counts observed waits, not inferred physical display drops.
+
 ## Repeat the same input plan
 
 Install a recent [AXe](https://github.com/cameroncooke/AXe) providing batch,
@@ -89,8 +132,13 @@ python3 "$P/replay.py" "$UDID" edgeTop edgeBottom edgeImpact edgeCatch edgeRever
 python3 "$P/replay.py" "$UDID" all
 ```
 
-The runner waits for a fresh session and a decoded, presented frame matching
-ready. It maps sample.json to the measured viewport while preserving angles.
+The runner waits for a fresh session and a decoded frame matching Ready.
+Ready, the live readout and the default comparison use submitted BGRA
+pixels on both platforms. The caption says "submitted". The report
+measures submit-to-layer delay and counts assignments and discarded
+handoffs separately. Actual display time is unknown.
+Use a system display trace or recorded pixels for actual cadence.
+The runner maps sample.json to the measured viewport while preserving angles.
 Numbers between gestures are pauses in seconds. The requested plan and steps,
 actual samples in scroll.csv, report.html and optional screen.mp4 are under
 target/scroll-probe/runs. Inspect error.txt for rejected trials. AXe input
@@ -141,6 +189,33 @@ and loaded with blockingLoaded. The blocking variant registers a non-passive
 touchmove listener without canceling scrolling. Loaded runs a small animation
 callback. Neither changes a scroll position.
 
+With `-trace 1`, sort by `t` before inspecting the start of a drag. The
+engine exports trace records when the recording drains. In `blockingTouch`,
+`asyncTouch`, `documentTouch` and `touchAck`, `x` identifies the original
+touch packet. An async packet still reaches the document, but its gestures
+can proceed before `documentInput` ends. A blocking packet waits for
+`touchAck`. Check the initial packets separately from later moves after
+the compositor has accepted a scroll.
+
+For `panDeferred`, `physicalBeginFrame`, `windowTick`, `windowExpected`,
+`windowEmpty`, `windowPrepared` and `windowDraw`, `x` is the BeginFrame
+sequence. Join `aggregate` (display BeginFrame in `x`) to `aggregatedSurface`
+(producer BeginFrame in `x`) and output events by `sequence`. These IDs can
+differ when damage arrives late. Several surfaces can contribute to a draw. Inspect
+`traceDropped` before inferring that a missing event never happened.
+
+To investigate checkerboarding, prefix a simulator replay with
+`SIMCTL_CHILD_RECHROM_PROBE_TILE_TRACE=1` and pass `--trace`. Capture
+ordinary timing separately because long pages emit geometry per layer.
+`tileVisibleBottom`, `tileSkewBottom` and `tileInterestBottom` share a
+timestamp per geometry update. Their `x` values are layer-space bottom
+coordinates and `sequence` identifies the tree. Inspect `tileAssign` after
+the update for the raster task count in `x` and the
+`TileSchedulingStopReason` value in `sequence`. Zero tasks can mean the
+previous viewport was already covered. `tileBytes` reports the resulting
+memory usage. Compare with `tileStats`, `rasterTask` and the captured pixels
+before attributing a visible gap to missing tiles.
+
 ## Analyze, inspect and export
 
 ```sh
@@ -162,11 +237,14 @@ Each side is rounded separately in device pixels. Only observations where
 either side moved at least one pixel count toward agreement. No fitted
 offsets, time shifts or future observations enter the score.
 
+Current recordings use submission mode. The other comparisons below require
+historical recordings with presentation timestamps.
+
 | Analysis mode | Comparison |
 | --- | --- |
 | frame | UIKit and latest observed drawable sampled together at CADisplayLink callback |
 | commit | UIKit modelTime sampled after CA commit and last drawable shown by that model time, iOS 18+ |
-| submission | Decoded bitmap at Metal submission and latest UIKit model reading |
+| submission | Decoded bitmap at output submission and latest UIKit model reading |
 | presentation | Drawable presentedTime and latest UIKit model reading |
 
 Use `--gesture 6` on a six-stroke recording to select stroke six and preserve
@@ -205,7 +283,7 @@ runs separately. Drawable presentation and GPU timing remain unavailable.
 ## Measurement contract
 
 The generated Xcode target uses the normal locked, single-job Iteration Rust
-build, rechrom_create, BrowserLayout::MOBILE and the platform's CAMetalLayer.
+build, rechrom_create, BrowserLayout::MOBILE and the shared IOSurface output.
 Only the probe enables the scroll_probe feature and RC_SCROLL_PROBE hooks.
 Pinch zoom is disabled in this comparison target. The production app retains
 its usual input, scheduling, rendering and zoom behavior.
@@ -246,7 +324,7 @@ by sequence. A failed decode yields NaN. Inapplicable fields can be zero.
 
 | Events | Selected fields |
 | --- | --- |
-| session, ready, bounds | source 0–3 selects the table order above. Session includes OS, simulator flag and launch token. Area x, y, width, height, scale, rate, contentHeight, target for maximum offset |
+| session, ready, bounds | source 0–3 selects the table order above. Session includes OS, simulator and iosurface flags, and launch token. Area x, y, width, height, scale, rate, contentHeight, target for maximum offset |
 | layout, anchor | y measured, target expected, valid accepted |
 | input, contact | t and sampleTime hardware time, delivery arrival, x/y window points, phase 0/1/2/3 down/move/up/cancel, contact ID, batch, batchCount per contact, active, touchType, pressure, radius. Contact repeats only the last point |
 | pan, nativePan, panVelocity | Recognizer state in phase, translation x/y, velocity vx/vy in pt/s |
@@ -254,13 +332,16 @@ by sequence. A failed decode yields NaN. Inapplicable fields can be zero.
 | drag, scroll, release, endDrag, decelerate, settled | UIKit y and panX/panY. Release velocity is in pt/ms in content direction and target is projected y. Finger velocities have the opposite sign |
 | frame, commit | Native y, latest rc, sequence, flags bits 0/1/2 for dragging, decelerating and tracking. Frame includes display and targetTime. Commit includes model and deadline |
 | tick, fling | Browser host pulse with duration. Optional trace gives engine release vx/vy in pt/s, current y velocity and first step in duration |
-| render, submit, gpuComplete, presented, skipped | Software frame handoff, Metal submission with decoded y and CPU commit duration, GPU end with GPU duration, actual drawable presentation, or skipped feedback |
+| aggregate, aggregatedSurface, swapAck | Display and participating surface BeginFrames, then the Viz ACK for the output sequence |
+| render, submit | Completed software image and handoff with decoded y |
+| skipped, unavailable | Discard before assignment or assignment with no presentation timestamp |
+| gpuComplete, presented | Historical Metal traces only. GPU end with GPU duration and drawable presentation |
 | quality, image | Inner marker y, sparse white x, edge contrast vx and scan duration. Image y is the worst recovered main image position, target the ruler, active/batchCount found/expected, vx/vy text/image contrast |
 | rasterTask, compositorTick, rendererDraw, tileStats | Optional span durations and missing tiles in x. traceDropped and traceError indicate incomplete evidence |
 
-Render-to-submit includes drawable acquisition and encoding. GPU duration
-covers this command buffer's blit. Overlapping worker spans cannot be summed
-as wall time. A repeated offset, missing presentation and skipped drawable
+Render-to-submit includes marker inspection and unlocking the IOSurface.
+Historical Metal traces include drawable acquisition and encoding instead.
+Overlapping worker spans cannot be summed as wall time. A repeated offset, missing presentation and skipped drawable
 are separate facts. Callback, model and commit times do not establish when
 UIKit pixels reached the physical panel. Input-to-presentation measures the
 first observable motion after contact and cannot prove frame causality during

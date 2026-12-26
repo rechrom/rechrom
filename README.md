@@ -176,6 +176,9 @@ crates/browser/devtools/    local Performance protocol and UI
 vendor/             patched and pinned third-party dependencies
 ```
 
+The [engineering logs](docs/logs/README.md) collect technical findings,
+supporting evidence and open questions by subsystem.
+
 ## Status
 
 Rechrom `0.0.1` is an early development release. It is suitable for engine work, architecture experiments, and running the desktop application. It is not yet a general-purpose replacement for Chromium.

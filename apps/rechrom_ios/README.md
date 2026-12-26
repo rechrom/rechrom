@@ -1,6 +1,6 @@
 # Rechrom for iOS
 
-The native target in [Rechrom.xcodeproj](Rechrom.xcodeproj) links the Rust browser as a static library. Each UIKit scene creates one `browser_app::Application` using `create_application` and `BrowserLayout::MOBILE`. Both the controls and the document are Rechrom Pages. UIKit supplies the window, a CAMetalLayer, display timing, touches, an input client and the system pasteboard.
+The native target in [Rechrom.xcodeproj](Rechrom.xcodeproj) links the Rust browser as a static library. Each UIKit scene creates one `browser_app::Application` using `create_application` and `BrowserLayout::MOBILE`. Both the controls and the document are Rechrom Pages. UIKit supplies the window, an output layer, display timing, touches, an input client and the system pasteboard.
 
 The rendering surface implements UIKit’s `UITextInput` protocol directly. It stays first responder while the scene is active. When a Page reports an editable field, UIKit presents the system keyboard unless the field has `inputmode="none"`. Both the address bar and web forms share this path. The Page owns the text, selection and composition, and acknowledges edits so a delayed update cannot replace a newer candidate. No hidden native text editor or BrowserEngineKit entitlement is required for this input path.
 
@@ -19,22 +19,39 @@ owns gesture disposition, inertia and elastic motion.
 
 ### How a frame reaches the screen
 
-UIKit owns the view and configures its `CAMetalLayer`. The display worker uses
-the same `OutputDevice` interface as other platforms. No UIKit work is needed
-to submit an individual frame.
+The browser and Scroll Probe share the same [software output](../../crates/platform/platform_ios/src/output.rs)
+and [IOSurface implementation](../../crates/platform/platform_ios/ios/RCIOSurface.m).
 
-1. [Surface](../../crates/platform/platform_ios/src/metal.rs) borrows a shared
-   Metal buffer. The software renderer writes BGRA pixels directly into it.
-2. [RCMetal](../../crates/platform/platform_ios/ios/RCMetal.m) copies those
-   pixels to a drawable and submits the command. Once the GPU finishes the
-   copy, RCMetal can reuse that buffer.
-3. The drawable reports when it appeared through `presentedTime`. A skipped
-   frame has no presentation timestamp.
+```text
+Display worker    acquire IOSurface -> lock -> draw BGRA -> unlock -> handoff
+                                                                         |
+Main queue        CALayer.contents <- latest complete IOSurface <---------+
+```
 
-GPU completion and presentation callbacks can arrive in either order.
-The swap ACK lets Viz submit again. It waits for GPU completion and a free
-slot among the two pending drawables. Resizing, suspending or disconnecting
-retires the old generation so late callbacks cannot affect the new surface.
+The worker writes a complete frame into the mapped rows at the pitch returned
+by IOSurface. After handoff it acknowledges the swap to Viz. The main queue
+assigns the newest completed image directly to `CALayer.contents`. This
+joins the current transaction or opens an implicit one. Core Animation
+controls when it commits. [RCSurface](../../crates/platform/platform_ios/ios/RCViewController.m)
+suppresses the action for `contents` only, leaving other view animations
+to UIKit. Neither thread waits for the other to finish a frame.
+
+Each view retains at most three IOSurfaces at rest, one on the layer and
+two spares. An image superseded before delivery gets first priority.
+Otherwise the worker tries the oldest spare first. It checks
+`IOSurfaceIsInUse` before every reuse and allocates a temporary surface
+if neither spare is available. The cache drops excess references as frames
+retire, so no timer or extra refresh is needed to shrink it. Core Animation
+can keep its own references. Resize and suspension clear both spares and
+invalidate pending images.
+
+Superseded and invalidated frames report `DiscardedBeforePresentation`.
+Assignment reports `BackendHasNoTimestamp` because Core Animation can combine
+updates. The [transaction timing investigation](../../docs/logs/ios/iosurface-transaction-timing.md)
+distinguishes assignment, commit and display. Use display events or
+recorded pixels to measure cadence.
+The [Metal link investigation](../../docs/logs/ios/metal-display-link.md)
+describes the previous implementation.
 
 The [standalone scroll probe](../../tools/ios_scroll_probe/README.md) compares a native reference view and a real Rechrom page using the same contacts. It has its own bundle ID, storage and entry point.
 
