@@ -212,6 +212,9 @@ struct ScaledImageKey {
     stable_id: compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageId,
     frame_index: usize,
     source_allocation: usize,
+    bitmap_width: i32,
+    bitmap_height: i32,
+    premultiplied: bool,
     source_x: i32,
     source_y: i32,
     source_width: i32,
@@ -221,9 +224,9 @@ struct ScaledImageKey {
 }
 
 struct ScaledImage {
-    // Keeping the candidate alive makes source_allocation a collision-free
-    // identity for this cache entry even after its PaintRecord is retired.
-    _source: Arc<Vec<u8>>,
+    // Reserve the address used by the key without retaining the original
+    // bitmap's pixels when its owner retires the frame.
+    _source: std::sync::Weak<Vec<u8>>,
     pixels: Arc<Vec<u8>>,
     size: Size,
     scale_adjustment: SizeF,
@@ -245,31 +248,35 @@ impl ScaledImageCache {
         Some(image)
     }
 
+    fn EvictOldest(&mut self) {
+        let key = self.lru.pop_front().expect("nonempty scaled image cache");
+        let old = self.entries.remove(&key).expect("LRU entry");
+        self.bytes -= old.pixels.len();
+    }
+
     fn Insert(&mut self, key: ScaledImageKey, image: Arc<ScaledImage>, budget: usize) {
         let bytes = image.pixels.len();
         if bytes > budget {
             return;
         }
-        while self.bytes.saturating_add(bytes) > budget {
-            let Some(oldest) = self.lru.pop_front() else {
-                break;
-            };
-            if let Some(old) = self.entries.remove(&oldest) {
-                self.bytes = self.bytes.saturating_sub(old.pixels.len());
-            }
+        // Parallel raster tasks can finish the same miss. Account for it
+        // once before evicting unrelated images to make room.
+        if self.entries.contains_key(&key) {
+            return;
         }
-        if let Some(old) = self.entries.insert(key, image) {
-            self.bytes = self.bytes.saturating_sub(old.pixels.len());
-            self.lru.retain(|candidate| *candidate != key);
+        while self.bytes > budget - bytes {
+            self.EvictOldest();
         }
-        self.bytes = self.bytes.saturating_add(bytes);
+        self.entries.insert(key, image);
+        self.bytes += bytes;
         self.lru.push_back(key);
     }
 }
 
 // Source: cc/tiles/software_image_decode_cache_utils.cc:189-263.
 fn GenerateScaledImage(
-    source: Arc<Vec<u8>>,
+    backing: &Arc<Vec<u8>>,
+    source: &[u8],
     source_size: Size,
     source_rect: layerize_commit::geometry::Rect,
     target_size: Size,
@@ -345,7 +352,7 @@ fn GenerateScaledImage(
         return Err(io::Error::other("software image scaling was rejected"));
     }
     Ok(Arc::new(ScaledImage {
-        _source: source,
+        _source: Arc::downgrade(backing),
         pixels: Arc::new(target),
         size: target_size,
         scale_adjustment,
@@ -374,9 +381,14 @@ impl ImageDecodeCacheBackend for SoftwareImages {
             "unavailable color conversions cannot hold a cache ref"
         );
     }
-    // Source: software_image_decode_cache.cc:647-655.
+    // cc/tiles/software_image_decode_cache.cc:39,625-655. Tile task
+    // maintenance trims the LRU. Only ClearCache purges the entire cache.
     fn ReduceCacheUsage(&self) {
-        self.ClearScaledImages();
+        const NORMAL_MAX_ITEMS: usize = 1000;
+        let mut cache = self.scaled_images.lock().unwrap();
+        while cache.entries.len() > NORMAL_MAX_ITEMS {
+            cache.EvictOldest();
+        }
     }
     // Source: software_image_decode_cache.h:62, explicit software no-op.
     fn RecordCacheStats(&self) {}
@@ -424,92 +436,93 @@ impl ImageDecodeCacheBackend for SoftwareImages {
             self.Reject("software image requires an unavailable GPU/color conversion backend");
             return CpuScopedRasterResult::Unavailable;
         }
-        match image.image.0.GetSwSkImage(image.frame_index) {
-            Ok(pixels) => {
-                let use_cache = self.UseCacheForDrawImage(image);
-                match if use_cache {
-                    RasterPlan(image)
-                } else {
-                    SoftwareRasterPlan::Original
-                } {
-                    SoftwareRasterPlan::Original => {
-                        CpuScopedRasterResult::Decoded(Box::new(SoftwareImageLease {
-                            size: image.image.0.size(),
-                            pixels,
-                            scale_adjustment: SizeF::new(1., 1.),
-                            src_rect_offset: Vector2dF::new(0., 0.),
-                            // Source GetDecodedFilterQuality. Cache-owned original
-                            // decodes are capped at bilinear; a concrete eager
-                            // PaintImage keeps the authored quality unchanged.
-                            quality: if use_cache && image.filter_quality != CpuFilterQuality::kNone
-                            {
-                                CpuFilterQuality::kLow
-                            } else {
-                                image.filter_quality
-                            },
-                        }))
-                    }
-                    SoftwareRasterPlan::SubrectAndScale {
-                        source_rect,
-                        target_size,
-                        scale_adjustment,
-                        src_rect_offset,
-                    } => {
-                        let key = ScaledImageKey {
-                            stable_id: image.image.0.stable_id(),
-                            frame_index: image.frame_index,
-                            source_allocation: Arc::as_ptr(&pixels) as usize,
-                            source_x: source_rect.x(),
-                            source_y: source_rect.y(),
-                            source_width: source_rect.width(),
-                            source_height: source_rect.height(),
-                            target_width: target_size.width(),
-                            target_height: target_size.height(),
-                        };
-                        let cached = self.scaled_images.lock().unwrap().Get(key);
-                        let scaled = match cached {
-                            Some(scaled) => Ok(scaled),
-                            None => GenerateScaledImage(
-                                pixels,
-                                image.image.0.size(),
-                                source_rect,
-                                target_size,
-                                scale_adjustment,
-                                src_rect_offset,
-                            )
-                            .inspect(|scaled| {
-                                self.scaled_images.lock().unwrap().Insert(
-                                    key,
-                                    scaled.clone(),
-                                    self.budget,
-                                )
-                            }),
-                        };
-                        match scaled {
-                            Ok(scaled) => {
-                                CpuScopedRasterResult::Decoded(Box::new(SoftwareImageLease {
-                                    size: scaled.size,
-                                    pixels: scaled.pixels.clone(),
-                                    scale_adjustment: scaled.scale_adjustment,
-                                    src_rect_offset: scaled.src_rect_offset,
-                                    // Source GetDecodedFilterQuality: preprocessing
-                                    // has completed, so the final draw is bilinear.
-                                    quality: CpuFilterQuality::kLow,
-                                }))
-                            }
-                            Err(error) => {
-                                self.failure.OnRasterFailure(error);
-                                CpuScopedRasterResult::Unavailable
-                            }
-                        }
-                    }
-                }
-            }
+        match self.Decode(image) {
+            Ok(lease) => CpuScopedRasterResult::Decoded(Box::new(lease)),
             Err(error) => {
                 self.failure.OnRasterFailure(error);
                 CpuScopedRasterResult::Unavailable
             }
         }
+    }
+}
+
+impl SoftwareImages {
+    fn Decode(&self, image: &CpuDrawImage) -> io::Result<SoftwareImageLease> {
+        let paint = &image.image.0;
+        let use_cache = self.UseCacheForDrawImage(image);
+        let plan = if use_cache {
+            RasterPlan(image)
+        } else {
+            SoftwareRasterPlan::Original
+        };
+        let SoftwareRasterPlan::SubrectAndScale {
+            source_rect,
+            target_size,
+            scale_adjustment,
+            src_rect_offset,
+        } = plan
+        else {
+            return Ok(SoftwareImageLease {
+                size: paint.size(),
+                pixels: paint.GetSwSkImage(image.frame_index)?,
+                scale_adjustment: SizeF::new(1., 1.),
+                src_rect_offset: Vector2dF::new(0., 0.),
+                // GetDecodedFilterQuality caps cache-owned decodes at bilinear.
+                quality: if use_cache && image.filter_quality != CpuFilterQuality::kNone {
+                    CpuFilterQuality::kLow
+                } else {
+                    image.filter_quality
+                },
+            });
+        };
+        // cc/paint/paint_image.h:189-212,371 and
+        // cc/tiles/software_image_decode_cache_utils.cc. Use the immutable
+        // frame identity, not the N32 copy made by each playback lease.
+        let (backing, premultiplied) = paint
+            .BitmapFrameBacking(image.frame_index)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing bitmap frame"))?;
+        let key = ScaledImageKey {
+            stable_id: paint.stable_id(),
+            frame_index: image.frame_index,
+            source_allocation: Arc::as_ptr(backing) as usize,
+            bitmap_width: paint.size().width(),
+            bitmap_height: paint.size().height(),
+            premultiplied,
+            source_x: source_rect.x(),
+            source_y: source_rect.y(),
+            source_width: source_rect.width(),
+            source_height: source_rect.height(),
+            target_width: target_size.width(),
+            target_height: target_size.height(),
+        };
+        let cached = self.scaled_images.lock().unwrap().Get(key);
+        let scaled = match cached {
+            Some(scaled) => scaled,
+            None => {
+                let pixels = paint.GetSwSkImage(image.frame_index)?;
+                let scaled = GenerateScaledImage(
+                    backing,
+                    &pixels,
+                    paint.size(),
+                    source_rect,
+                    target_size,
+                    scale_adjustment,
+                    src_rect_offset,
+                )?;
+                self.scaled_images
+                    .lock()
+                    .unwrap()
+                    .Insert(key, scaled.clone(), self.budget);
+                scaled
+            }
+        };
+        Ok(SoftwareImageLease {
+            size: scaled.size,
+            pixels: scaled.pixels.clone(),
+            scale_adjustment: scaled.scale_adjustment,
+            src_rect_offset: scaled.src_rect_offset,
+            quality: CpuFilterQuality::kLow,
+        })
     }
 }
 impl ImageDecodeFactoryBackend for CpuSoftwareImageDecodeFactory {
@@ -677,8 +690,10 @@ mod tests {
                 });
             }
         }
+        let source = Arc::new(source);
         let image = GenerateScaledImage(
-            Arc::new(source),
+            &source,
+            &source,
             Size::new(4, 4),
             Rect::FromXYWH(0, 0, 4, 4),
             Size::new(2, 2),
