@@ -313,23 +313,30 @@ impl<'a> HTMLInputElement<'a> {
         is_keyboard && is_text_field && (event.IsType("keydown") || event.IsType("keypress"))
     }
 
+    /// HTMLInputElement::DispatchFocusInEvent (html_input_element.cc:
+    /// 402-415): before DOMFocusIn is dispatched at this input, its view
+    /// takes the element losing focus and the focus type.
+    pub fn HandleFocusInEvent(
+        &self,
+        old_focused_element: Option<u64>,
+        focus_type: crate::public::mojom::input::focus_type::FocusType,
+    ) {
+        self.CreateInputTypeView()
+            .HandleFocusInEvent(old_focused_element, focus_type);
+    }
+
     // Source: html_input_element.h:423-425; html_input_element.cc:1603-1701.
     // The disabled-control return (InputDisabledHandlerFix) is the class
     // dispatch's, before this runs.
     pub fn DefaultEventHandler(&self, event: &DefaultEvent<'_>) {
         let view = self.CreateInputTypeView();
-        // html_input_element.cc:402-415: HTMLInputElement::
-        // DispatchFocusInEvent hands DOMFocusIn to the view's
-        // HandleFocusInEvent, and TextControlElement::DispatchBlurEvent runs
-        // HandleBlurEvent, each as the element dispatches that event. The
-        // FocusUnit dispatches both without the element hook, so the view
-        // takes them when they reach the element they were fired at.
-        if event.RawTargetNodeId() == Some(self.node) {
-            if event.IsType("DOMFocusIn") {
-                view.HandleFocusInEvent();
-            } else if event.IsType("blur") {
-                view.HandleBlurEvent();
-            }
+        // TextControlElement::DispatchBlurEvent runs HandleBlurEvent as the
+        // element dispatches blur. The FocusUnit dispatches it without the
+        // element hook, so the view takes it when it reaches the element it
+        // was fired at. (DOMFocusIn reaches the view before its dispatch:
+        // `HandleFocusInEvent`.)
+        if event.RawTargetNodeId() == Some(self.node) && event.IsType("blur") {
+            view.HandleBlurEvent();
         }
         let (is_mouse, is_keyboard, is_before_text_inserted) = {
             let native = event.Native().borrow();

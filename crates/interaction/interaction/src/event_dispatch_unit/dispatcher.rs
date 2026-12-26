@@ -33,8 +33,14 @@ impl interaction_focus::core::page::focus_controller::FocusEventDispatch
         target: u64,
         event_type: &'static str,
         related_target: Option<u64>,
-        _focus_type: interaction_default::public::mojom::input::focus_type::FocusType,
+        focus_type: interaction_default::public::mojom::input::focus_type::FocusType,
     ) {
+        // HTMLInputElement::DispatchFocusInEvent (html_input_element.cc:
+        // 402-415): the input's view takes DOMFocusIn before it is dispatched.
+        if event_type == "DOMFocusIn" {
+            interaction_default::default_actions_unit::DefaultActions::new(self.Context())
+                .DispatchInputFocusIn(target, related_target, focus_type);
+        }
         use interaction_event_dispatch::core::{
             dom::events::event::Bubbles, events::focus_event::FocusEvent as NativeFocusEvent,
         };

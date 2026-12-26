@@ -706,17 +706,111 @@ impl<'a> InputTypeView<'a> for PageTemporalInput<'a> {
     fn GetElement(&self) -> &HTMLInputElement<'a> {
         &self.element
     }
+    // MultipleFieldsTemporalInputTypeView::HandleKeydownEvent
+    // (multiple_fields_temporal_input_type_view.cc) -> ForwardEvent ->
+    // DateTimeEditElement::DefaultEventHandler: the event goes to the focused
+    // field. A key at a focused field is handled by that field's own default
+    // handler first (`HandleDateTimeFieldKeyboardEvent`), so only an event
+    // dispatched at the input itself while one of its fields has focus
+    // reaches the field from here.
     fn HandleKeydownEvent(&self, event: &DefaultEvent<'_>) {
-        self.HandleFieldKeyboardEvent(event);
+        self.ForwardToFocusedField(event);
     }
     fn HandleKeypressEvent(&self, event: &DefaultEvent<'_>) {
-        self.HandleFieldKeyboardEvent(event);
+        self.ForwardToFocusedField(event);
+    }
+    // Source: multiple_fields_temporal_input_type_view.cc:413-428.
+    fn HandleFocusInEvent(
+        &self,
+        old_focused_element: Option<u64>,
+        focus_type: crate::public::mojom::input::focus_type::FocusType,
+    ) {
+        use crate::public::mojom::input::focus_type::FocusType;
+        if self.FieldSpans().is_empty() {
+            return;
+        }
+        match focus_type {
+            FocusType::kBackward => {
+                self.c.host.AdvanceFocus(focus_type);
+            }
+            FocusType::kForward => self.FocusByOwner(None),
+            _ => self.FocusByOwner(old_focused_element),
+        }
     }
 }
+/// DateTimeFieldElement::DefaultEventHandler (date_time_field_element.cc:
+/// 54-70) for field `field` of a temporal input: its keydown / keypress edit
+/// that field, or move focus to the previous or next field.
+pub(crate) fn HandleDateTimeFieldKeyboardEvent<'a>(
+    c: &InputTypeContext<'a>,
+    field: u64,
+    event: &DefaultEvent<'_>,
+) {
+    let Some(host) = ReadNode(&c.document, field, |d, _, i| {
+        d.DateTimeFieldOwner(i).map(|host| d.Node(host).Id())
+    })
+    .flatten() else {
+        return;
+    };
+    let element = HTMLInputElement::new(c.clone(), host);
+    PageTemporalInput {
+        id: host,
+        c: c.clone(),
+        element,
+    }
+    .HandleFieldKeyboardEvent(event, Some(field));
+}
 impl PageTemporalInput<'_> {
+    /// DateTimeEditElement::fields_: the field elements, in layout order,
+    /// with their UA pseudo ids.
+    fn FieldSpans(&self) -> Vec<(u64, &'static str)> {
+        ReadNode(&self.c.document, self.id, |d, _, i| {
+            d.DateTimeEditFields(i)
+                .into_iter()
+                .map(|(field, pseudo)| (d.Node(field).Id(), pseudo))
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+    /// DateTimeEditElement::FocusedField: the field that is the Document's
+    /// focused element, read as the raw target of an event at the input.
+    fn ForwardToFocusedField(&self, event: &DefaultEvent<'_>) {
+        let Some(target) = event.RawTargetNodeId() else {
+            return;
+        };
+        if target == self.id || !self.FieldSpans().iter().any(|(field, _)| *field == target) {
+            return;
+        }
+        self.HandleFieldKeyboardEvent(event, Some(target));
+    }
+    fn FocusField(&self, field: u64) -> bool {
+        use interaction_focus::core::dom::focus_params::{FocusParams, FocusTrigger};
+        self.c
+            .host
+            .FocusWithParams(field, &FocusParams::WithTrigger(FocusTrigger::kUserGesture))
+    }
+    // Source: date_time_edit_element.cc:613-626 FocusByOwner and 647-657
+    // FocusOnNextFocusableField(0).
+    fn FocusByOwner(&self, old_focused_element: Option<u64>) {
+        let fields = self.FieldSpans();
+        if let Some(old) = old_focused_element {
+            if fields.iter().any(|(field, _)| *field == old) && self.FocusField(old) {
+                return;
+            }
+        }
+        for (field, _) in fields {
+            if self.FocusField(field) {
+                return;
+            }
+        }
+    }
     // The focused DateTimeEditElement field's keydown / keypress default
-    // (DateTimeFieldElement::DefaultKeyboardEventHandler).
-    fn HandleFieldKeyboardEvent(&self, event: &DefaultEvent<'_>) {
+    // (DateTimeFieldElement::DefaultKeyboardEventHandler). `field` is the
+    // DateTimeFieldElement the event is at; the field it shows becomes the
+    // edited field, and a key that moves to another field moves focus to that
+    // field's element (DateTimeEditElement::FocusOnNextField /
+    // FocusOnPreviousField).
+    fn HandleFieldKeyboardEvent(&self, event: &DefaultEvent<'_>, field: Option<u64>) {
         if !(event.IsType("keydown") || event.IsType("keypress")) {
             return;
         }
@@ -733,6 +827,14 @@ impl PageTemporalInput<'_> {
         .flatten() else {
             return;
         };
+        if let Some(field) = field {
+            let pseudo = ReadNode(&self.c.document, field, |d, _, i| d.DateTimeFieldPseudo(i)).flatten();
+            let index = pseudo.and_then(|pseudo| owner.borrow().FieldIndexForPseudo(pseudo));
+            if let Some(index) = index {
+                owner.borrow_mut().SetFocusedFieldIndex(index);
+            }
+        }
+        let field_before = owner.borrow().FocusedFieldIndex();
         let handled = if event.IsType("keydown") {
             owner
                 .borrow_mut()
@@ -829,6 +931,19 @@ impl PageTemporalInput<'_> {
         // ChangeEvent, a change only when the value differs from the value
         // before the first user edit (text_control_element.cc:386-394).
         self.c.DispatchFormControlChangeEvent(self.id);
+        // DateTimeEditElement::FocusOnNextField / FocusOnPreviousField: the
+        // field the key moved to takes focus.
+        let field_after = owner.borrow().FocusedFieldIndex();
+        if field.is_some() && field_after != field_before {
+            let pseudo = owner.borrow().FieldPseudoAt(field_after);
+            if let Some((next, _)) = self
+                .FieldSpans()
+                .into_iter()
+                .find(|(_, candidate)| Some(*candidate) == pseudo)
+            {
+                self.FocusField(next);
+            }
+        }
     }
 }
 

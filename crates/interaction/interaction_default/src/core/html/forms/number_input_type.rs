@@ -476,7 +476,11 @@ impl<'a> InputTypeView<'a> for NumberInputType<'a> {
     }
     // Source: text_field_input_type.cc:863-879. The datalist / filter
     // half (IsBaseAppearanceCombobox, FilterTarget) is not connected.
-    fn HandleFocusInEvent(&self) {
+    fn HandleFocusInEvent(
+        &self,
+        _old_focused_element: Option<u64>,
+        _type: crate::public::mojom::input::focus_type::FocusType,
+    ) {
         self.UpdateWheelEventRegistration(false);
     }
     // Source: text_field_input_type.cc:404-411. EndEditing and the

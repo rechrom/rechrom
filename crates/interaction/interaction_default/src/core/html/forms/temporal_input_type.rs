@@ -310,7 +310,22 @@ pub enum DateTimeField {
     Second,
     Millisecond,
 }
-/// The literal fallback formats in each subclass's SetupLayoutParameters.
+/// The UA pseudo id of a field's DateTimeFieldElement
+/// (date_time_field_elements.cc: each field class's ShadowPseudoId).
+pub fn FieldPseudo(field: DateTimeField) -> &'static str {
+    use DateTimeField::*;
+    match field {
+        Year => "-webkit-datetime-edit-year-field",
+        Month | SymbolicMonth => "-webkit-datetime-edit-month-field",
+        Day => "-webkit-datetime-edit-day-field",
+        Week => "-webkit-datetime-edit-week-field",
+        Hour | Hour11 | Hour12 | Hour24 => "-webkit-datetime-edit-hour-field",
+        AmPm => "-webkit-datetime-edit-ampm-field",
+        Minute => "-webkit-datetime-edit-minute-field",
+        Second => "-webkit-datetime-edit-second-field",
+        Millisecond => "-webkit-datetime-edit-millisecond-field",
+    }
+}/// The literal fallback formats in each subclass's SetupLayoutParameters.
 pub fn FallbackFieldOrder(kind: Type, seconds: bool, milliseconds: bool) -> Vec<DateTimeField> {
     use DateTimeField::*;
     let mut order = match kind {
@@ -745,6 +760,31 @@ impl TemporalInputType {
                 }
             }
         }
+    }
+    /// DateTimeEditElement::FocusedFieldIndex: the field the Document's
+    /// focused DateTimeFieldElement is.
+    pub fn FocusedFieldIndex(&self) -> usize {
+        self.focused
+    }
+    /// The field whose DateTimeFieldElement now has focus; its typeahead
+    /// state resets on a change of field (DateTimeNumericFieldElement::
+    /// HandleBlurEvent resets the typeahead buffer).
+    pub fn SetFocusedFieldIndex(&mut self, index: usize) {
+        if index < self.order.len() && index != self.focused {
+            self.focused = index;
+            self.typeahead.clear();
+        }
+    }
+    /// The index of the field shown by the DateTimeFieldElement with UA pseudo
+    /// id `pseudo` (each field type appears once in a layout).
+    pub fn FieldIndexForPseudo(&self, pseudo: &str) -> Option<usize> {
+        self.order
+            .iter()
+            .position(|field| FieldPseudo(*field) == pseudo)
+    }
+    /// The UA pseudo id of the field at `index`.
+    pub fn FieldPseudoAt(&self, index: usize) -> Option<&'static str> {
+        self.order.get(index).map(|field| FieldPseudo(*field))
     }
     pub fn AnyEditableFieldsHaveValues(&self) -> bool {
         self.order

@@ -290,7 +290,12 @@ impl PageFocusNavigationSpecialOwners {
         self.Read(node_id, |document, index| {
             let node = document.Node(index);
             FocusNavigationElementFacts {
-                has_custom_focus_logic: document.InputType(index).is_some()
+                // HTMLInputElement::HasCustomFocusLogic -> InputTypeView: true
+                // except MultipleFieldsTemporalInputTypeView, whose field
+                // elements take part in sequential navigation
+                // (multiple_fields_temporal_input_type_view.cc:229-231).
+                has_custom_focus_logic: (document.InputType(index).is_some()
+                    && document.DateTimePickerIndicator(index).is_none())
                     || node.IsHTMLElement("textarea"),
                 is_plugin: document.ContextMenuIsPluginElement(index),
                 is_scroll_marker_scope: document

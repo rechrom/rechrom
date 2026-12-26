@@ -102,8 +102,15 @@ pub trait InputTypeView<'a> {
     fn HandleKeypressEvent(&self, _event: &DefaultEvent<'_>) {}
     fn HandleKeyupEvent(&self, _event: &DefaultEvent<'_>) {}
     fn HandleBlurEvent(&self) {}
-    // Source: input_type_view.cc HandleFocusInEvent (empty base).
-    fn HandleFocusInEvent(&self) {}
+    // Source: input_type_view.cc HandleFocusInEvent (empty base): the
+    // element losing focus and the focus type, as HTMLInputElement::
+    // DispatchFocusInEvent passes them.
+    fn HandleFocusInEvent(
+        &self,
+        _old_focused_element: Option<u64>,
+        _type: crate::public::mojom::input::focus_type::FocusType,
+    ) {
+    }
     // Source: input_type_view.cc:67-71.
     fn HandleBeforeTextInsertedEvent(&self, _event: &DefaultEvent<'_>) {}
     fn HandleDOMActivateEvent(&self, _event: &DefaultEvent<'_>) {}

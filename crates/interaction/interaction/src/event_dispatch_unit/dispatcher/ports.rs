@@ -755,6 +755,23 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
     fn ValidationAnchorIsFocusable(&self, node: u64) -> bool {
         self.DefaultActionsFocus().ValidationAnchorIsFocusable(node)
     }
+    fn AdvanceFocus(
+        &self,
+        focus_type: interaction_default::public::mojom::input::focus_type::FocusType,
+    ) -> bool {
+        use interaction_focus::core::page::focus_controller::FocusDispatchScope;
+        let focus = self.units.focus.focus_navigation.borrow().clone();
+        focus.is_some_and(|focus| {
+            focus.AdvanceFocus(
+                focus_type,
+                self.targets.InputDeviceCapabilities(false),
+                &FocusDispatchScope {
+                    focus_events: Some(self),
+                    ..Default::default()
+                },
+            )
+        })
+    }
     fn DocumentSelectionIsRange(&self) -> bool {
         self.units.editing.editor.DocumentSelectionIsRange(&self.document)
     }

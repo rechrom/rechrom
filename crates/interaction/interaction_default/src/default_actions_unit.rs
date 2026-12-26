@@ -158,6 +158,10 @@ pub trait DefaultActionsHost {
     /// Element::Focus with a keyboard (`focus_visible`) or programmatic type.
     fn Focus(&self, node: u64, focus_visible: bool);
     fn FocusWithParams(&self, node: u64, params: &FocusParams) -> bool;
+    /// FocusController::AdvanceFocus(type) on the Page
+    /// (MultipleFieldsTemporalInputTypeView::HandleFocusInEvent's backward
+    /// focus).
+    fn AdvanceFocus(&self, focus_type: crate::public::mojom::input::focus_type::FocusType) -> bool;
     /// ListedElement's validation anchor (or its host) IsFocusable().
     fn ValidationAnchorIsFocusable(&self, node: u64) -> bool;
     /// Document::ClearFocusedElement with this turn's focus events (the
@@ -442,6 +446,29 @@ impl DefaultActions<'_> {
         self.handler
             .RunActivationBehavior(self.NodeId(node), &event, state.as_ref());
     }
+    /// HTMLInputElement::DispatchFocusInEvent's view hook for `node`, run
+    /// before DOMFocusIn is dispatched at it (html_input_element.cc:402-415).
+    /// Nothing for another element.
+    pub fn DispatchInputFocusIn(
+        &self,
+        node: u64,
+        old_focused_element: Option<u64>,
+        focus_type: crate::public::mojom::input::focus_type::FocusType,
+    ) {
+        let is_input = ReadNode(&self.Context().document, node, |_, element, _| {
+            IsElement(element, "input")
+        })
+        .unwrap_or(false);
+        if !is_input {
+            return;
+        }
+        crate::core::html::forms::html_input_element::HTMLInputElement::new(
+            self.Context().clone(),
+            node,
+        )
+        .HandleFocusInEvent(old_focused_element, focus_type);
+    }
+
     // Source node.cc:3398-3437 (Node::DefaultEventHandler) after the element
     // class overrides in DefaultEventHandler::Handle.
     pub fn DefaultEventHandler(

@@ -177,7 +177,50 @@ impl DocumentFocus {
                 }
             }
         }
+        // DateTimeFieldElement::SetFocused (date_time_field_element.cc) ->
+        // DateTimeEditElement::FieldDidFocus / FieldDidBlur ->
+        // MultipleFieldsTemporalInputTypeView::DidFocusOnControl /
+        // DidBlurFromControl (multiple_fields_temporal_input_type_view.cc:
+        // 181-203): the owner input matches :focus while an element of its
+        // shadow subtree is the Document's focused element.
+        if let Some(owner) = self.DateTimeFieldOwnerElement(element) {
+            let contains_focused = self.ContainsFocusedShadowElement(&owner);
+            if focused == contains_focused {
+                StoreElementFocusedState(&self.document, &self.state, owner.Id(), focused);
+            }
+        }
         StoreElementFocusedState(&self.document, &self.state, element.Id(), focused)
+    }
+    /// The temporal input owning DateTimeFieldElement `element`, if it is one.
+    fn DateTimeFieldOwnerElement(&self, element: &Element) -> Option<Element> {
+        let owner = self.document.borrow();
+        let document = owner.GetDocument();
+        let host = document.DateTimeFieldOwner(element.Index(document)?)?;
+        document.ElementHandle(host)
+    }
+    /// MultipleFieldsTemporalInputTypeView::ContainsFocusedShadowElement:
+    /// the Document's focused element lies in `owner`'s shadow subtree.
+    fn ContainsFocusedShadowElement(&self, owner: &Element) -> bool {
+        let Some(focused) = self.FocusedElement() else {
+            return false;
+        };
+        let document_owner = self.document.borrow();
+        let document = document_owner.GetDocument();
+        let (Some(host), Some(mut node)) = (owner.Index(document), focused.Index(document)) else {
+            return false;
+        };
+        loop {
+            let Some(root) = document.ContainingShadowRoot(node) else {
+                return false;
+            };
+            let Some(shadow_host) = document.ShadowHost(root) else {
+                return false;
+            };
+            if shadow_host == host {
+                return true;
+            }
+            node = shadow_host;
+        }
     }
     /// TextControlElement::SetFocused(false) → DispatchFormControlChangeEvent
     /// (text_control_element.cc:376-395): losing focus finishes editing, so a
@@ -660,6 +703,12 @@ pub fn SetFocusedElementWithScope(
     if let Some(old) = &old {
         owner.SetFocused(old, false, params.r#type);
         owner.DispatchFormControlChangeEventOnBlur(old, scope);
+        // A field's blur clears its owner input's focus state
+        // (DidBlurFromControl -> HTMLInputElement::SetFocused(false)), which
+        // finishes the input's editing as TextControlElement::SetFocused does.
+        if let Some(host) = owner.DateTimeFieldOwnerElement(old) {
+            owner.DispatchFormControlChangeEventOnBlur(&host, scope);
+        }
         owner.SetFocusWithin(old, false, ancestor.as_ref(), true);
         owner.ElementLostFocus(old);
         if !params.omit_blur_events && owner.IsPageFocused() {

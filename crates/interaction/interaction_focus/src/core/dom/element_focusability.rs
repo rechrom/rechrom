@@ -73,6 +73,18 @@ impl<'a> ElementFocusability<'a> {
         tabs_to_links: bool,
         spatial_navigation_enabled: bool,
     ) -> bool {
+        // A temporal input's DateTimeFieldElements are focused by their
+        // owner (DateTimeEditElement::FocusByOwner from HandleFocusInEvent),
+        // by the mouse and by the field arrow keys (FocusOnNextField /
+        // FocusOnPreviousField), but sequential navigation passes them over:
+        // Chromium 6c1d401f moves Tab from the first field to the picker
+        // indicator and Shift+Tab from any field back to the input, whose
+        // HandleFocusInEvent(kBackward) advances focus out of it (measured
+        // against Edge on the same revision line; the skipping predicate in
+        // focus_controller.cc was not located).
+        if self.document.DateTimeFieldOwner(index).is_some() {
+            return false;
+        }
         if !self.IsKeyboardFocusableWithoutRadio(index, tabs_to_links, spatial_navigation_enabled) {
             return false;
         }
@@ -245,6 +257,18 @@ impl<'a> ElementFocusability<'a> {
         // or textarea host.
         if self.document.TextControlInnerEditorHost(index).is_some() {
             return FocusableState::kNotFocusable;
+        }
+        // DateTimeFieldElement::SupportsFocus (date_time_field_element.cc:
+        // 229-233): a field of a multiple-fields temporal input is focusable
+        // unless it or its owner input is disabled.
+        if let Some(owner) = self.document.DateTimeFieldOwner(index) {
+            return if self.document.IsDisabledFormControl(owner)
+                || self.document.Node(index).FindAttribute("disabled").is_some()
+            {
+                FocusableState::kNotFocusable
+            } else {
+                FocusableState::kFocusable
+            };
         }
         if self.document.IsDisabledFormControl(index)
             || self.document.InputType(index) == Some(DOMInputType::kHidden)

@@ -813,6 +813,22 @@ impl PersistentDocument {
         }
     }
 
+    /// The temporal input that owns DateTimeFieldElement `node` (the host
+    /// of its user-agent shadow tree); None for any other node.
+    pub fn DateTimeFieldOwner(&self, node: usize) -> Option<usize> {
+        if !self.date_time_fields.contains_key(&node) {
+            return None;
+        }
+        let root = self.ContainingShadowRoot(node)?;
+        self.ShadowHost(root)
+    }
+
+    /// The UA pseudo id naming DateTimeFieldElement `node`'s field type
+    /// (DateTimeFieldElement::Type), None for any other node.
+    pub fn DateTimeFieldPseudo(&self, node: usize) -> Option<&'static str> {
+        self.date_time_fields.get(&node).map(|kind| Pseudo(*kind))
+    }
+
     /// The picker indicator of a temporal input (PickerIndicatorElement).
     pub fn DateTimePickerIndicator(&self, element: usize) -> Option<usize> {
         self.date_time_edits.get(&element).map(|nodes| nodes.picker)

@@ -330,6 +330,20 @@ impl<'a> DefaultEventHandler<'a> {
         if scroll_marker::HandleDefaultEvent(&self.context, node, event) {
             return;
         }
+        // DateTimeFieldElement::DefaultEventHandler (date_time_field_element.
+        // cc:54-70): a field of a temporal input handles its keyboard events
+        // before HTMLElement / Node.
+        if (event.IsType("keydown") || event.IsType("keypress"))
+            && super::ReadNode(&self.context.document, node, |d, _, i| {
+                d.DateTimeFieldOwner(i).is_some()
+            })
+            .unwrap_or(false)
+        {
+            super::form_validation::HandleDateTimeFieldKeyboardEvent(&self.context, node, event);
+            if event.DefaultHandled() {
+                return;
+            }
+        }
         // Each arm is that class's DefaultEventHandler; an arm that does not
         // handle the event falls through to HTMLElement / Node below, as
         // Blink's overrides call their base class.
