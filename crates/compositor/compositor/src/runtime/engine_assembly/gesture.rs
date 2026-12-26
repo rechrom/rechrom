@@ -64,7 +64,9 @@ impl EngineAssembly {
         let mut pinch = self.gesture_pinch_in_progress;
         let boundary = matches!(event, CompositorInput::ScrollGesture(gesture) if
             gesture.phase != ScrollPhase::Update
-                || ((gesture.host_pan || gesture.fling_step.is_some()) && self.input_client.HasQueuedInput()))
+                || (gesture.fling_step.is_some() && self.input_client.HasQueuedInput()))
+            || matches!(event, CompositorInput::TouchContact { widget_scale: Some(_), .. })
+                && self.input_client.HasQueuedInput()
             || matches!(event, CompositorInput::PinchGesture { .. });
         // A phase boundary cannot overtake BeginImplFrame-aligned updates.
         if boundary {
@@ -199,11 +201,16 @@ impl EngineAssembly {
                     // The fling controller has already integrated this frame.
                     // Never coalesce its interval with a pending finger sample
                     // or run it through the drag predictor a second time.
-                    // The host pan already represents a complete delivered
-                    // batch. Apply it on this sequence before the queued tick.
-                    // A second prediction would carry part of it into release.
-                    let route = if gesture.host_pan || gesture.fling_step.is_some() {
+                    let route = if gesture.fling_step.is_some() {
                         ScrollUpdateRoute::Dispatch(compositor_input::input_handler::QueuedScrollUpdate {
+                            data,
+                            event_timestamp: gesture.event_timestamp,
+                        })
+                    } else if gesture.host_pan {
+                        // Several touch deliveries can precede a single host
+                        // pulse. An old impl deadline must not draw a prefix
+                        // of that batch. Flush before contact changes above.
+                        self.input_client.QueueHostPan(compositor_input::input_handler::QueuedScrollUpdate {
                             data,
                             event_timestamp: gesture.event_timestamp,
                         })

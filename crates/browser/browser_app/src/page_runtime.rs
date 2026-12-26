@@ -2141,6 +2141,10 @@ fn run_impl(
             ImplCommand::Touch { mut touch, queued_at, samples, pending } => {
                 let Some(router) = &mut presentation.touch_router else { continue };
                 let scale = browser::page::InputWidgetScale(presentation.input_scale);
+                router.HitTestTouchEvent(&mut touch, |x, y| {
+                    presentation.viewport.valid()
+                        && presentation.compositor.as_mut().is_some_and(|cc| cc.NoTouchHandlerAt(x, y))
+                });
                 let Some((packet, ack)) = router.Admit(
                     &mut touch, queued_at, scale, presentation.input_document_generation,
                 ) else { continue };
@@ -2180,6 +2184,11 @@ fn run_impl(
                     pending
                 };
                 if browser_tracing::enabled() {
+                    browser_tracing::instant(
+                        "input",
+                        if asynchronous { "Touch.Async" } else { "Touch.Blocking" },
+                        &[("id", ack.unique_touch_event_id as f64)],
+                    );
                     browser_tracing::interval("input", "TouchAdmission",
                         touch.timestamp.unwrap_or(queued_at), Instant::now(), &[
                             ("samples", (touch.coalesced.len() + 1) as f64),
@@ -2195,6 +2204,11 @@ fn run_impl(
                 }
             }
             ImplCommand::TouchAck(ack) => {
+                browser_tracing::instant(
+                    "input",
+                    "Touch.Ack",
+                    &[("id", ack.unique_touch_event_id as f64)],
+                );
                 _pending_input = host_pan.ack(ack.document_generation, ack.unique_touch_event_id);
                 presentation.ack_touch(ack, &main)?;
                 let _ = presentation.flush_frames()?;
@@ -2318,6 +2332,11 @@ fn run_impl(
             }
             ImplCommand::Tick(frame) => {
                 if host_pan.defer(frame, Instant::now()) {
+                    browser_tracing::instant(
+                        "input",
+                        "Touch.Defer",
+                        &[("id", frame.sequence_number as f64)],
+                    );
                     continue;
                 }
                 let _impl_trace = browser_tracing::span("compositor", "Impl.Tick");
@@ -3782,6 +3801,11 @@ fn run_document(
                 }
             }
             Ok(Command::ExternalTouch { touch, packet, mut ack, queued_at, samples }) => {
+                browser_tracing::instant(
+                    "input",
+                    "Touch.Document",
+                    &[("id", ack.unique_touch_event_id as f64)],
+                );
                 if ack.document_generation == page.InputDocumentGeneration() {
                     if page.HasPresentedFrame() {
                         page.QueueCanonicalFrameInput(InputEvent::Touch(touch), packet, queued_at, samples)?;

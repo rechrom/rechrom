@@ -178,6 +178,26 @@ impl EngineAssembly {
         self.scheduler.SetNeedsRedraw(&mut self.core);
         self.Poll()
     }
+    // input_handler_proxy.cc:1411-1450. Finger contacts use a 1 DIP
+    // viewport rect. InputHandler owns the active-tree scale conversion.
+    pub(crate) fn NoTouchHandlerAt(&mut self, x: f64, y: f64) -> bool {
+        use compositor_input::input_handler_types::TouchStartOrMoveEventListenerType;
+        use layerize_commit::geometry::Rect;
+        if !x.is_finite() || !y.is_finite() {
+            return false;
+        }
+        let Some(host) = self.core.host.as_mut() else { return false };
+        let _query = self.core.scheduler_queries.Enter(self.scheduler.IsReadyToActivate());
+        let mut context = HostImplContext { services: &mut self.core.services };
+        let rect = Rect::FromXYWH(x as i32, y as i32, 1, 1);
+        host.BaseMutable().WithInputHandler(&mut context, |input, runtime| {
+            input.is_some_and(|handler| {
+                handler.EventListenerTypeForTouchStartOrMoveAt(runtime, rect, None)
+                    == TouchStartOrMoveEventListenerType::kNoHandler
+            })
+        })
+    }
+
     /// Value conversion only: source InputHandler owns hit testing, latching,
     /// scroll chaining, animation and mutation of the current canonical tree.
     pub(crate) fn Input(
