@@ -9,7 +9,7 @@ even when the root cause is open.
 
 | Area | Question | Finding |
 | --- | --- | --- |
-| iOS | [Why did scrolling shake, then feel one frame late?](ios/scrolling.md) | Metal reuse affected cadence. A bounded wait brought all 342 available drag images into the current UIKit update. Visible latency remains unverified. |
+| iOS | [How can Rechrom keep scrolling smooth and responsive at 120 Hz?](ios/scrolling.md) | Delayed drawable reuse disrupted cadence. A bounded wait brought 342 matched drag images into the current UIKit update. Visible latency remains open. |
 
 ## Where to write
 
