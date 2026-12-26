@@ -1505,6 +1505,14 @@ impl<'a> PaintFragmentCursor<'a> {
         )
     }
 
+    /// Whether this fragment's LayoutObject is a LayoutReplaced (the only
+    /// object with replaced content, `ViewReplacedContent`), read from the
+    /// LayoutObject without creating the fragment's paint sidecar.
+    pub fn IsLayoutReplaced(self) -> bool {
+        unsafe { self.source.GetLayoutObject().as_ref() }
+            .is_some_and(|object| object.IsLayoutReplaced())
+    }
+
     /// svg_shape_painter.cc:282-323 PaintMarker: each painted marker with
     /// the resident fragment of its LayoutSVGResourceMarker, whose subtree
     /// SVGObjectPainter::PaintResourceSubtree paints. None for a marker

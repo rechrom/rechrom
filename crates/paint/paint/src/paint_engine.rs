@@ -704,6 +704,7 @@ fn RecordPaint(
     reuse_admissible: bool,
     frame_resources: &mut FrameResourceOverride,
     painters: &paint_painter_base::PainterRegistry,
+    caret_effect: &paint_painter_base::paint_context::CaretEffectNode,
 ) -> (
     Option<PaintRecording>,
     paint_artifact::SubsequencesData,
@@ -849,6 +850,7 @@ fn RecordPaint(
     );
     paint_context.BindForeignLayers(foreign_layers);
     paint_context.BindPainterRegistry(painters);
+    paint_context.BindCaretEffect(caret_effect);
     paint_context.drag_caret_local_rect = drag_caret_geometry;
     // The documentElement's exact computed opacity is the document-global
     // Paint Timing fact used by every nested PaintLayerPainter scope
@@ -896,6 +898,13 @@ fn RecordPaint(
         trace.set("skipped_phase", walk.skipped_phase as f64);
         trace.set("subsequence_layers", walk.subsequence_layers as f64);
         trace.set("subsequence_needs_repaint", walk.subsequence_needs_repaint as f64);
+    }
+    // FrameCaret::PaintCaret (frame_caret.cc:281-293): an updated caret
+    // effect node needs a full PaintArtifactCompositor update.
+    if caret_effect.TakePaintArtifactCompositorNeedsUpdate() {
+        pre_paint
+            .property_node_store
+            .SetPaintArtifactCompositorNeedsUpdate("caret_effect");
     }
     let subsequences = {
         let _trace = browser_tracing::span("paint_chunk", "PaintChunk.Finish");
@@ -1089,6 +1098,9 @@ pub struct PaintEngine {
     /// The painter entry points (`CreatePainterRegistry`), filled once when
     /// the engine is built and bound into every recording's PaintContext.
     painters: RegisteredPainters,
+    /// FrameCaret::effect_, the caret's persistent effect node, lent to each
+    /// recording (frame_caret.cc:67-72).
+    caret_effect: paint_painter_base::paint_context::CaretEffectNode,
 }
 
 /// LocalFrameView::BaseBackgroundColor / ShouldPaintBaseBackgroundColor and
@@ -1181,6 +1193,24 @@ pub struct ScrollCullRectAdmission {
     pub all_resident: bool,
 }
 
+/// Whether `editing` paints what `last` painted. FrameCaret::
+/// SetVisibleIfActive (frame_caret.cc:254-279) changes only the caret
+/// effect's opacity, directly on the composited effect, and leaves the
+/// caret's display item client valid: a visibility change alone is no paint
+/// input. A caret that must repaint has its client invalidated
+/// (SetNeedsNonCompositedPaintInvalidation), which the comparison sees.
+fn SameEditingPaintInputs(last: &EditingPaintState, editing: &EditingPaintState) -> bool {
+    let mut normalized = editing.clone();
+    if let (Some(caret), Some(last_caret)) = (normalized.caret.as_mut(), last.caret.as_ref()) {
+        if caret.display_item_client_invalidation_reason
+            == foundation::PaintInvalidationReason::kNone
+        {
+            caret.visible = last_caret.visible;
+        }
+    }
+    &normalized == last
+}
+
 /// The PaintEngine's painter table, registered once at construction.
 struct RegisteredPainters(paint_painter_base::PainterRegistry);
 
@@ -1214,7 +1244,10 @@ impl PaintEngine {
         let reuse_admissible = !self.foreign_layers_changed
             && !self.recorded_since_commit
             && !self.pre_paint.HasLocalFrameViews()
-            && self.last_editing.as_ref() == Some(&editing);
+            && self
+                .last_editing
+                .as_ref()
+                .is_some_and(|last| SameEditingPaintInputs(last, &editing));
         self.last_editing = Some(editing.clone());
         self.foreign_layers_changed = false;
         self.recorded_since_commit = true;
@@ -1231,6 +1264,7 @@ impl PaintEngine {
             reuse_admissible,
             &mut self.frame_resources,
             &self.painters.0,
+            &self.caret_effect,
         );
         // This recording consumed every PrePaint walk so far; the retained
         // scroll path may again trust the live dirty bits against it.
@@ -1392,7 +1426,7 @@ impl PaintEngine {
 
     /// Interaction's borrowed hit-test view of the live PrePaint state.
     pub fn Query(&self) -> crate::queries::PaintQuery<'_> {
-        crate::queries::PaintQuery::new(&self.pre_paint)
+        crate::queries::PaintQuery::new(&self.pre_paint, &self.caret_effect)
     }
 
     /// CullRectUpdater's decision for a scroll-only update of `scrollers`,
@@ -1456,12 +1490,20 @@ impl PaintEngine {
     /// the Paint commit, as CompositorAnimations::StartAnimationOnCompositor
     /// reads the element id of the property node PrePaint created
     /// (PendingAnimations::Update runs after RunPaintLifecyclePhase).
+    /// Each node's FragmentData is reached from its LayoutObject
+    /// (`layout`'s resident result), as CompositorAnimations reads the
+    /// animated element's own FragmentData; nothing walks the fragment tree.
     pub fn CompositedAnimationPropertyBindings(
         &self,
+        layout: &layout::result::LayoutPaintOutput<'_>,
         node_ids: &[u64],
     ) -> Vec<prepaint::CompositedAnimationPropertyBinding> {
         let _trace = browser_tracing::span("paint", "PaintEngine.CompositedAnimationBindings");
-        self.pre_paint.CompositedAnimationPropertyBindings(node_ids)
+        let targets = node_ids
+            .iter()
+            .map(|&node_id| (node_id, layout.NodePaintCursor(node_id)))
+            .collect::<Vec<_>>();
+        self.pre_paint.CompositedAnimationPropertyBindings(&targets)
     }
 }
 
@@ -2102,7 +2144,21 @@ impl PaintEngine {
                 self.retained_pre_paint = None;
                 LifecycleInvalidation::NONE
             }
-            PaintMutation::ScrollOffsetChanged => {
+            PaintMutation::SetCaretVisibleIfActive { visible } => {
+                // FrameCaret::SetVisibleIfActive: effect_->Update with the
+                // new opacity, in place; the caller updates the composited
+                // value directly or falls back to a repaint.
+                self.caret_effect.SetVisibleIfActive(visible);
+                LifecycleInvalidation::NONE
+            }
+            PaintMutation::SetPaintArtifactCompositorNeedsUpdate => {
+                // PaintArtifactCompositor::SetNeedsUpdate only: the caller
+                // schedules its own repaint.
+                self.pre_paint
+                    .property_node_store
+                    .SetPaintArtifactCompositorNeedsUpdate("frame_view");
+                LifecycleInvalidation::NONE
+            }            PaintMutation::ScrollOffsetChanged => {
                 // PaintLayerScrollableArea::UpdateScrollOffset marks the
                 // scroll translation for update; the next Update applies it
                 // directly before any walk.

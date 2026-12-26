@@ -164,6 +164,12 @@ pub struct FrameCaret {
     next_blink: Option<Instant>,
     display_item_client: Box<CaretDisplayItemClient>,
     pending_block_text_invalidations: Vec<u64>,
+    /// CaretDisplayItemClient's LocalFrameView::
+    /// SetPaintArtifactCompositorNeedsUpdate request, taken by the frame.
+    paint_artifact_compositor_needs_update: bool,
+    /// FrameCaret::SetVisibleIfActive's visibility for the frame to apply
+    /// to the caret's effect node, taken by the frame.
+    pending_visible_if_active: Option<bool>,
 }
 impl Default for FrameCaret {
     fn default() -> Self {
@@ -175,6 +181,8 @@ impl Default for FrameCaret {
             next_blink: None,
             display_item_client: Box::default(),
             pending_block_text_invalidations: Vec::new(),
+            paint_artifact_compositor_needs_update: false,
+            pending_visible_if_active: None,
         }
     }
 }
@@ -193,6 +201,23 @@ impl FrameCaret {
     }
     pub fn update(&mut self, position: Option<TextCaret>, now: Instant, restart: bool) -> bool {
         let before = self.paint_state();
+        let mut blink_timer_fired = false;
+        // CaretDisplayItemClient::UpdateStyleAndLayoutIfNeeded
+        // (caret_display_item_client.cc:189-200): a new non-null painter
+        // block, or a new box fragment, means the caret property tree space
+        // may have changed: SetPaintArtifactCompositorNeedsUpdate.
+        let painter = |position: Option<TextCaret>| {
+            position.map(|position| {
+                (
+                    position.node_id,
+                    position.native.map(|native| (native.painter, native.fragment)),
+                )
+            })
+        };
+        let (old_painter, new_painter) = (painter(self.position), painter(position));
+        if new_painter.is_some() && old_painter != new_painter {
+            self.paint_artifact_compositor_needs_update = true;
+        }
         // caret_display_item_client.cc:272-299. Invalidate the previous anchor
         // when its character cell moves, and both owners when anchors change.
         let old = self.position.and_then(|state| state.native);
@@ -239,6 +264,7 @@ impl FrameCaret {
                 .map(|_| now + BLINK_INTERVAL);
         } else if let Some(deadline) = self.next_blink {
             if now >= deadline {
+                blink_timer_fired = true;
                 // Preserve phase across delayed host turns without replaying missed frames.
                 let phases =
                     now.duration_since(deadline).as_nanos() / BLINK_INTERVAL.as_nanos() + 1;
@@ -256,10 +282,22 @@ impl FrameCaret {
             }
         }
         let changed = before != self.paint_state();
-        if changed {
+        if changed && blink_timer_fired {
+            // FrameCaret::CaretBlinkTimerFired -> SetVisibleIfActive
+            // (frame_caret.cc:254-279): the caret's effect node takes the new
+            // opacity; the frame updates the composited value directly and
+            // repaints only when that is not available
+            // (`TakeVisibleIfActiveUpdate`).
+            self.pending_visible_if_active = Some(self.visible);
+        } else if changed {
             self.display_item_client.InvalidateForCaretPaint();
         }
         changed
+    }
+    /// The SetVisibleIfActive visibility recorded since the last call.
+    #[allow(non_snake_case)]
+    pub fn TakeVisibleIfActiveUpdate(&mut self) -> Option<bool> {
+        self.pending_visible_if_active.take()
     }
     /// Source: core/editing/frame_caret.cc:187-199. Keep focus enablement on
     /// this same resident caret owner, and invalidate its existing paint client.
@@ -320,6 +358,11 @@ impl FrameCaret {
 
     pub fn display_item_client(&self) -> &CaretDisplayItemClient {
         &self.display_item_client
+    }
+
+    #[allow(non_snake_case)]
+    pub fn TakePaintArtifactCompositorNeedsUpdate(&mut self) -> bool {
+        std::mem::take(&mut self.paint_artifact_compositor_needs_update)
     }
 
     pub fn TakeBlockCaretTextInvalidations(&mut self) -> Vec<u64> {

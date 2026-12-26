@@ -3621,7 +3621,13 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
     fn IsUndefined(&mut self, value: &HostValue) -> bool {
         to_js(self.context, self.state, value).is_ok_and(|v| matches!(v, Value::Undefined))
     }
-    fn CreateNativeFunction(&mut self, callback: Rc<dyn JavaScriptNativeFunction>) -> HostResult {
+    fn HostArgument(&mut self, value: &HostValue) -> HostValue {
+        let state = &host_namespaces::Active(self.state);
+        match to_js_value(self.context, state, value) {
+            Ok(js) => from_js_argument(&js, self.context, self.state, true),
+            Err(_) => value.clone(),
+        }
+    }    fn CreateNativeFunction(&mut self, callback: Rc<dyn JavaScriptNativeFunction>) -> HostResult {
         let state = &host_namespaces::Active(self.state);
         let captures = callback.CapturedValues();
         let _roots = match SynchronizeHostGraph(self.context, state) {

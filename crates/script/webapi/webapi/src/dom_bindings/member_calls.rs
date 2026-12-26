@@ -311,7 +311,13 @@ impl DOMJavaScriptBindings {
             // Range.getClientRects / getBoundingClientRect: host members of
             // the generated Range answered over the Page's range geometry
             // door (range.cc:1681-1695).
-            if matches!(member, "getClientRects" | "getBoundingClientRect") {
+            // CaretPosition.getClientRect: a host member answered over the
+            // Page's range geometry door (caret_position.cc).
+            if member == "getClientRect" {
+                if let Some(result) = self.CaretPositionClientRect(receiver) {
+                    return result;
+                }
+            }            if matches!(member, "getClientRects" | "getBoundingClientRect") {
                 if let Some(result) = self.RangeGeometryCall(receiver, member) {
                     return result;
                 }

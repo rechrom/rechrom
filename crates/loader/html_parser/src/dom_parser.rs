@@ -66,6 +66,20 @@ pub fn ParseFromString(
     Ok(created)
 }
 
+/// SVGResourceDocumentContent::UpdateDocument's static resource Document
+/// (svg_resource_document_content.cc:123-146: IsolatedSVGDocumentHost
+/// builds an SVG XMLDocument whose content is the response data). The
+/// Document is a node of `document`'s arena with no browsing context, as a
+/// DOMParser Document is; its scripts never run. Returns the Document node.
+pub fn ParseSVGResourceDocument(document: &mut PersistentDocument, markup: &str) -> usize {
+    let created = document.CreateXMLDocument(DOMDocumentType::kSVG);
+    let created_handle = document.NodeHandle(created);
+    document.setAllowDeclarativeShadowRoots(created_handle, false);
+    ParseXMLIntoDocument(document, created, markup);
+    document.SetMimeType(created, "image/svg+xml".to_owned());
+    created
+}
+
 /// Document::SetContent for an XMLDocument (XMLDocumentParser over the new
 /// Document): a fatal error stops the parse and XMLErrors::
 /// InsertErrorMessageBlock reports it in the Document

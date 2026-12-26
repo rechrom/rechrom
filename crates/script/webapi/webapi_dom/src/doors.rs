@@ -89,6 +89,16 @@ pub type ScrollElementIntoView = Box<dyn FnMut(dom::Element, ScrollIntoViewReque
 /// (TreeScope::ElementForHitTest).
 pub type HitTestPoint = Box<dyn FnMut(f64, f64, bool) -> Option<Vec<u64>>>;
 
+/// Document::caretRangeFromPoint's HitTestInDocument and
+/// HitTestResult::GetPosition (document.cc, hit_test_result.cc:203-251):
+/// the Page checks PointInFrameContentIfVisible, hit-tests the frame's
+/// LayoutView at the point in CSS pixels (kReadOnly | kActive) and answers
+/// the hit's caret position, parent anchored, as its container node id and
+/// offset. `None`: no layout, a point outside the visible content, or a hit
+/// without a position. Adjusting into the calling TreeScope is the area's
+/// (CreateRangeAdjustedToTreeScope).
+pub type CaretPositionPoint = Box<dyn FnMut(f64, f64) -> Option<(u64, usize)>>;
+
 /// The Page's observer targets of this Window's Document (`observers`):
 /// the canonical layout-backed target an Element (or the Document, as an
 /// explicit root) keeps for its observations (Element::

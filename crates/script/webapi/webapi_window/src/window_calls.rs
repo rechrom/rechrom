@@ -293,10 +293,11 @@ pub fn NavigatorSendBeacon<'c>(call: &'c HostCall<'_>) -> Option<&'c [HostValue]
     }
 }
 
-/// A generated Clipboard.readText / writeText call (clipboard.idl, host
-/// members of the generated Clipboard) on the Window-owned CLIPBOARD
-/// object: the member and its arguments. The facade runs it over the
-/// frame's SystemClipboard (ClipboardPromise).
+/// A generated Clipboard.read / readText / write / writeText call
+/// (clipboard.idl, host members of the generated Clipboard) on the
+/// Window-owned CLIPBOARD object: the member and its arguments (read's
+/// overload index first; write's ClipboardItem elements). The facade runs
+/// it over the frame's SystemClipboard (ClipboardPromise).
 pub fn ClipboardCall<'c>(call: &'c HostCall<'_>) -> Option<(&'c str, &'c [HostValue])> {
     if call.receiver != 0 || call.operation != HostOperation::kCall {
         return None;
@@ -306,7 +307,7 @@ pub fn ClipboardCall<'c>(call: &'c HostCall<'_>) -> Option<(&'c str, &'c [HostVa
             receiver,
             member,
             arguments,
-        } if matches!(member, "readText" | "writeText")
+        } if matches!(member, "read" | "readText" | "write" | "writeText")
             && matches!(Unretained(receiver), HostValue::Object(object) if object.id == CLIPBOARD) =>
         {
             Some((member, arguments))

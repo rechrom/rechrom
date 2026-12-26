@@ -1009,7 +1009,19 @@ impl<'a> DocumentTreeBuilder<'a> {
 
     // cpp: html/html_parser.cc:390-392
     fn InsideTemplate(&self) -> bool {
+        // html_tree_builder.cc HTMLTreeBuilder (fragment constructor): a
+        // fragment parsed for a <template> context (template.innerHTML,
+        // Lit's and other libraries' template strings) starts with
+        // kTemplateContentsMode on the stack of template insertion modes,
+        // so its <tr>, <td>, <col>... take the template's table modes even
+        // though the template itself is not an open element.
         self.site_.HasInOpenElements("template")
+            || self.fragment_context_.is_some_and(|context| {
+                self.site_
+                    .OwnerDocument()
+                    .Node(context)
+                    .IsElement("template", DOMNamespace::kHTML)
+            })
     }
 
     // cpp: html/html_parser.cc:404-420
@@ -1632,20 +1644,6 @@ impl<'a> DocumentTreeBuilder<'a> {
         }
     }
 
-    // cpp: html/html_parser.cc:766-773
-    fn HasTableInCurrentTemplateScope(&self) -> bool {
-        for &entry in self.site_.OpenElements().iter().rev() {
-            let node = self.site_.OwnerDocument().Node(entry);
-            if node.IsHTMLElement("table") {
-                return true;
-            }
-            if node.IsHTMLElement("template") {
-                return false;
-            }
-        }
-        false
-    }
-
     // cpp: html/html_parser.cc:775-786
     fn InsertTemplate(&mut self, token: &HTMLToken) {
         if !self.InsideTemplate() && self.fragment_context_.is_none() {
@@ -2061,19 +2059,11 @@ impl<'a> DocumentTreeBuilder<'a> {
                 }
             }
         }
-        let template_without_table = in_template && !self.HasTableInCurrentTemplateScope();
-        if template_without_table && name == "col" {
-            self.site_
-                .InsertElement("colgroup".to_owned(), Vec::new(), DOMNamespace::kHTML);
-        }
-        if template_without_table && IsOneOf(&name, &["tr", "td", "th"]) {
-            self.site_
-                .InsertElement("tbody".to_owned(), Vec::new(), DOMNamespace::kHTML);
-        }
-        if template_without_table && IsOneOf(&name, &["td", "th"]) {
-            self.site_
-                .InsertElement("tr".to_owned(), Vec::new(), DOMNamespace::kHTML);
-        }
+        // html_tree_builder.cc ProcessStartTag (kTemplateContentsMode): a
+        // <col> switches the template to kInColumnGroupMode, a <tr> to
+        // kInTableBodyMode and a <td>/<th> to kInRowMode, each of which
+        // inserts the element straight into the template contents: no
+        // <colgroup>, <tbody> or <tr> is implied there.
         if name == "tr"
             && self
                 .site_

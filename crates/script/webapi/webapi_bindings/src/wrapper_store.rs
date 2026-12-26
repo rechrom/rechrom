@@ -47,12 +47,15 @@ pub const CLASSED_INTERFACES: &[&str] = &[
     // Blink's WrapperTypeInfo selects V8SVGAnimatedString & co.
     "SVGAnimatedString", "SVGAnimatedLength", "SVGAnimatedRect", "SVGLength", "SVGRect",
     "SVGPoint",
-    "DOMParser", "DOMImplementation", "StaticRange", "Selection", "IntersectionObserver",
+    "DOMParser", "DOMImplementation", "StaticRange", "CaretPosition", "Selection",
+    "IntersectionObserver",
     // core/xml XPath (webapi_dom `xpath_binding`).
     "XPathEvaluator", "XPathExpression", "XPathResult",
     "IntersectionObserverEntry", "ResizeObserver", "ResizeObserverEntry",
     "ResizeObserverSize", "MessageChannel", "MessagePort", "MessageEvent", "Worker", "Storage",
     "FileReader", "BroadcastChannel",
+    // modules/clipboard (webapi_fetch `clipboard_item`).
+    "ClipboardItem",
     // core/scheduler, modules/locks, modules/permissions and modules/quota
     // (webapi_fetch).
     "Scheduler", "TaskController", "TaskSignal", "LockManager", "Lock", "Permissions",

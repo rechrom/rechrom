@@ -291,9 +291,9 @@ impl DOMJavaScriptBindings {
         if let Some(arguments) = webapi_window::window_calls::NavigatorSendBeacon(call) {
             return Some(self.PrepareSendBeacon(arguments));
         }
-        // The generated Clipboard's readText / writeText host members
-        // (`async_clipboard`, ClipboardPromise over the frame's
-        // SystemClipboard).
+        // The generated Clipboard's read / readText / write / writeText host
+        // members (`async_clipboard`, ClipboardPromise over the frame's
+        // SystemClipboard and the fetch area's ClipboardItems).
         if let Some((member, arguments)) = webapi_window::window_calls::ClipboardCall(call) {
             return Some(self.PrepareClipboard(member, arguments));
         }
@@ -696,6 +696,12 @@ impl DOMJavaScriptBindings {
                 return Some(continuation);
             }
             if let Some(continuation) = self.PrepareElementFromPoint(id, member, arguments) {
+                return Some(continuation);
+            }
+            if let Some(continuation) = self.PrepareCaretRangeFromPoint(id, member, arguments) {
+                return Some(continuation);
+            }
+            if let Some(continuation) = self.PrepareCaretPositionFromPoint(id, member, arguments) {
                 return Some(continuation);
             }
             if let Some(continuation) = self.PrepareFullscreen(id, member) {

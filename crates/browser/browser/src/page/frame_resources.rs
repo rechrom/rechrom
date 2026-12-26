@@ -158,6 +158,7 @@ impl FrameDocument {
                 || resources.HasPendingImages()
                 || resources.HasPendingFonts()
                 || resources.HasPendingRawResources()
+                || resources.HasPendingSVGResourceDocuments()
         })
     }
 
@@ -235,6 +236,10 @@ impl FrameDocument {
                 return Err(error);
             }
         }
+        // SVGUseElement::UpdateTargetReference requests a structurally
+        // external use element's resource document from the style update
+        // that built its instance plan (Document::UpdateUseShadowTreesIfNeeded).
+        resources.QueueSVGResourceDocuments();
         // Web font admission (FontFaceSetDocument / CSSFontSelector demand)
         // runs in PollPendingFontsWithBudget below on every pass. Raw
         // keepalive fetches share the completion turn without entering
@@ -264,6 +269,11 @@ impl FrameDocument {
             resources
                 .PollPendingFontsWithBudget(&mut client, remaining_allowance.saturating_sub(images))
         };
+        let svg_documents = {
+            let _trace = browser_tracing::span("lifecycle", "Page.PollSVGResourceDocuments");
+            resources.PollPendingSVGResourceDocuments(&mut client)
+        };
+        trace.set("svg_document_completions", svg_documents as f64);
         trace.set("image_completions", images as f64);
         trace.set("font_completions", fonts as f64);
         trace.set("stylesheet_completions", style_sheets as f64);
@@ -273,7 +283,7 @@ impl FrameDocument {
             let _trace = browser_tracing::span("lifecycle", "Page.FlushScriptTasks");
             window.FlushTasks();
         }
-        Ok(style_sheets + images + fonts)
+        Ok(style_sheets + images + fonts + svg_documents)
     }
 }
 

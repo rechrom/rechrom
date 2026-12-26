@@ -563,6 +563,10 @@ pub trait WindowFetch: WindowFetchStore + Sized {
             crate::permissions::Dispatch(self, Some(&mut *runtime), interface, receiver, operation, member, args)
         } else if interface == "StorageManager" {
             crate::storage_manager::Dispatch(self, Some(&mut *runtime), operation, member, args)
+        } else if interface == "ClipboardItem" {
+            // modules/clipboard: the constructor converts its values to
+            // promises and getType reacts to them in the realm runtime.
+            crate::clipboard_item::Dispatch(self, &mut *runtime, receiver, operation, member, args)
         } else if crate::websocket::IsWebSocket(interface) || interface == "EventSource" {
             // modules/websockets and modules/eventsource over the Window's
             // networking task source.

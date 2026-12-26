@@ -39,7 +39,20 @@ pub enum PaintMutation {
     ScheduleDeferredPropertyUpdates { node_ids: Vec<u64> },
     /// LocalFrameView::RemoveAllPendingUpdates (local_frame_view.cc:5527). Replaces ApplyAnimationMutation(Commit).
     CancelDeferredPropertyUpdates,
-    /// PaintLayerScrollableArea::UpdateScrollOffset
+    /// LocalFrameView::SetPaintArtifactCompositorNeedsUpdate
+    /// (core/frame/local_frame_view.cc:4839-4843) from outside PrePaint:
+    /// CaretDisplayItemClient::UpdateStyleAndLayoutIfNeeded when the caret's
+    /// painter block or box fragment changed, so its property tree space may
+    /// have changed (core/editing/caret_display_item_client.cc:192-200). The
+    /// next published artifact asks Layerize for a full update.
+    SetPaintArtifactCompositorNeedsUpdate,
+    /// FrameCaret::SetVisibleIfActive (core/editing/frame_caret.cc:254-279):
+    /// the caret's persistent effect node takes the visible (1) or hidden
+    /// (0.001) opacity in place. The caller then asks Layerize for
+    /// PaintArtifactCompositor::DirectlyUpdateCompositedOpacityValue on
+    /// `PaintQuery::CaretEffectNode` and repaints the caret only when that
+    /// is rejected.
+    SetCaretVisibleIfActive { visible: bool },    /// PaintLayerScrollableArea::UpdateScrollOffset
     /// (core/paint/paint_layer_scrollable_area.cc:427-481) on a ScrollableArea
     /// whose geometry Layout retained: only scroll offsets changed, which
     /// marks the scroll translations for update. The next

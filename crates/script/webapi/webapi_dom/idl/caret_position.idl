@@ -1,0 +1,15 @@
+// Copyright 2024 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/core/css/cssom/caret_position.idl at
+// 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+
+// https://www.w3.org/TR/cssom-view/#caretposition
+[
+    Exposed=Window
+] interface CaretPosition {
+    readonly attribute Node offsetNode;
+    readonly attribute unsigned long offset;
+    [NewObject] DOMRect? getClientRect();
+};

@@ -283,6 +283,15 @@ pub trait FrameHost {
         frame: InteractionFrameId,
         update: ScrollbarPaintInvalidation,
     );
+    /// LocalFrameView::SetPaintArtifactCompositorNeedsUpdate for `frame`
+    /// (local_frame_view.cc:4839-4843): the local root's
+    /// PaintArtifactCompositor runs a full update at its next update.
+    fn SetPaintArtifactCompositorNeedsUpdate(&self, frame: InteractionFrameId);
+    /// FrameCaret::SetVisibleIfActive (frame_caret.cc:254-279): the caret's
+    /// effect node takes the new opacity and the local root's
+    /// PaintArtifactCompositor updates the composited value directly.
+    /// `false` when that is not available and the caret must be repainted.
+    fn SetCaretVisibleIfActive(&self, frame: InteractionFrameId, visible: bool) -> bool;
     /// The editing-style computation over `frame`'s Document and StyleEngine,
     /// after its style and layout are updated.
     fn ComputeEditingStyle(

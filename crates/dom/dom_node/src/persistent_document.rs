@@ -1886,6 +1886,10 @@ pub struct PersistentDocument {
     corresponding_svg_elements: foundation::TrustedIdentityHashMap<u64, u64>,
     svg_use_instances: HashMap<usize, svg_use_instances::SVGUseInstancePlan>,
     svg_use_instance_status: HashMap<usize, SVGUseInstanceStatus>,
+    // The SVGResourceDocumentContent of each external <use> document URL
+    // and the fetches not yet handed to the resource fetcher.
+    svg_resource_documents: HashMap<String, svg_use_instances::SVGResourceDocumentState>,
+    pending_svg_resource_document_fetches: Vec<String>,
     // The `svg_use_input_revision` UpdateSVGUseInstances last built from.
     svg_use_inputs_revision: Option<u64>,
     // Revision of the inputs an SVG <use> instance tree can read: tree
@@ -2110,6 +2114,8 @@ impl PersistentDocument {
             corresponding_svg_elements: Default::default(),
             svg_use_instances: HashMap::new(),
             svg_use_instance_status: HashMap::new(),
+            svg_resource_documents: HashMap::new(),
+            pending_svg_resource_document_fetches: Vec::new(),
             svg_use_inputs_revision: None,
             svg_use_input_revision: 0,
             has_svg_use_elements: false,
