@@ -219,7 +219,7 @@ const modes = {
 const descriptions = {
   frame: 'UIScrollView at the CADisplayLink callback and the last paired Rechrom drawable observed at that callback.',
   commit: 'UIKit offset sampled after the Core Animation commit on iOS 18+ and the paired Rechrom presentation.',
-  submission: 'Rechrom BGRA offset at Metal submission and the paired UIKit offset. This precedes drawable presentation.',
+  submission: 'Rechrom BGRA offset at submission and the paired UIKit offset. Actual display may differ.',
   presentation: 'Rechrom BGRA offset at the drawable’s presentedTime and the paired UIKit offset.'
 }
 const colors = {native:'#145ec3', rc:'#b4490e', diff:'#b42952', teal:'#08776b', purple:'#754ab6', slate:'#52677b'}
@@ -323,7 +323,7 @@ const seq = n => n == null ? dash : '#'+n
 let run, gesture, mode = 'frame', points, rows, marks, series, lanes, diffs, gaps
 let start, end, left, right, pinned, selectedRow, selectedSeq, seqOnly=false
 
-const frameTags = ['render','submit','softwareSubmit','gpuComplete','completed','presented','quality','anchor','layout','image','skipped']
+const frameTags = ['render','submit','softwareSubmit','gpuComplete','completed','presented','quality','anchor','layout','image','skipped','unavailable']
 const spans = ['rasterTask','compositorTick','rendererDraw']
 function prepare(r) {
   const metadata = r.raw.filter(e => ['bounds','session','ready'].includes(e.event))
@@ -331,6 +331,9 @@ function prepare(r) {
   r.area = metadata.find(e => e.event === 'ready') || metadata.find(e => e.event === 'bounds')
   r.sourceName = sources[r.metrics.source ?? metadata.find(e => num(e.source))?.source] ?? 'Unlabeled'
   r.software = !!r.area?.software
+  r.simulator = !!r.area?.simulator
+  if (r.area?.iosurface) r.sourceName += ' (IOSurface · submitted pixels)'
+  else if (r.simulator) r.sourceName += ' (Simulator · submitted pixels)'
   if (r.software) r.sourceName += ' (Mac software)'
   r.legacyClock = r.legacy || !r.raw.some(e => 'rc' in e)
   r.framesById = new Map(r.frames.map(f => [f.seq,f]))
@@ -472,6 +475,15 @@ function summaries() {
     ['Submit → show p50 / 95 / 99 · ms','submit_to_present_ms'],['Held during movement','held_while_native_moved'],
     ['Metal commit p50 / 95 / 99 · ms','metal_commit_ms'],['Skipped drawables','skipped_drawables'],
     ['Repeated offsets','repeated_offsets'],['Missing presentations','missing_presentations'],
+    ['Moving UIKit intervals','moving_model_intervals'],['Without submission','intervals_without_submit'],
+    ...(run.area?.iosurface ? [
+      ['Assigned to layer','layer_assignments'],['Discarded before assignment','discarded_before_delivery'],
+      ['Submit → layer p50 / 95 / 99 · ms','submit_to_layer_ms'],
+    ] : []),
+    ['Longest alternating 1× / 2× run · gaps','longest_alternating_intervals'],
+    ['Two-period moving gaps','double_period_intervals'],
+    ['With two pending and deferred ACK','double_period_with_swap_wait'],
+    ['First such gap ends at frame','first_double_period_with_swap_wait'],
     ['Missing markers','missing_markers'],['Peak GPU in flight','peak_gpu_inflight'],
     ['Missing GPU timing','gpu_timing_missing'],['Tick p50 / 95 / 99 · ms','main_tick_ms'],
     ['Main render wait · ms','main_render_wait_ms'],['Physical drops','dropped_frames'],
@@ -489,7 +501,8 @@ function summaries() {
 
 // Inspect the comparison and the original event stream on their own clocks.
 const rcLabel = () => run.software ? 'Software' : mode === 'submission' ? 'Submitted' : 'Rechrom'
-const rcField = () => run.software ? 'software_y' : 'presented'
+const rcField = () => run.software ? 'software_y' :
+  (run.simulator || run.area?.iosurface) && mode === 'submission' ? 'submitted' : 'presented'
 function observation(p) {
   if (!p) return 'No comparison at or before this time'
   return [time(p.t), 'UIKit '+fmt(p.native,3), rcLabel()+' '+fmt(p[rcField()],3)+' '+seq(p.seq),
@@ -530,10 +543,14 @@ function inspectFrame(id) {
       [[seq(id),stage('softwareSubmit'),fmt(related.find(e => e.event==='softwareSubmit')?.y,3)]])
     return
   }
-  table('flight',['Frame','Render ready','Metal submit','GPU end','GPU duration','Presented','BGRA y · pt',
+  const delivery = run.area?.iosurface ?
+    ['Submit','Layer assignment','Discarded','Presented'] : ['Metal submit','GPU end','GPU duration','Presented']
+  const stages = run.area?.iosurface ?
+    [stage('unavailable'),stage('skipped')] :
+    [stage('gpuComplete','completed'),num(duration) ? fmt(duration*1000,3)+' ms' : dash]
+  table('flight',['Frame','Render ready',...delivery,'BGRA y · pt',
       'Anchor offset · pt','Anchor Δy · pt','Image edges','Image Δy · pt','Sparse white','Contrast','Diagnostic ms'],
-    [[seq(id),stage('render'),stage('submit'),stage('gpuComplete','completed'),
-      num(duration) ? fmt(duration*1000,3)+' ms' : dash,stage('presented'),fmt(f?.y,3),
+    [[seq(id),stage('render'),stage('submit'),...stages,stage('presented'),fmt(f?.y,3),
       quality && observable(quality) ? fmt(quality.y,3) : dash,
       anchor && measured(anchor) ? signed(anchor.y-anchor.target,3) : dash,
       image ? ratio(image.active,image.batchCount) : dash,
@@ -688,8 +705,13 @@ function buildTracks() {
   lane('Host tick',slate,'tick',...(run.legacyClock ? ['frame'] : []))
   lane('Render',slate,'render')
   lane('Submit',rc,'submit','softwareSubmit')
-  lane('GPU end',purple,'gpuComplete','completed')
-  lane('Presented',teal,'presented')
+  if (run.area?.iosurface) {
+    lane('Layer assigned',teal,'unavailable')
+    lane('Discarded',diff,'skipped')
+  } else {
+    lane('GPU end',purple,'gpuComplete','completed')
+    lane('Presented',teal,'presented')
+  }
   lane('Quality',teal,'quality','anchor','image')
   lane('Raster',purple,'rasterTask')
   lane('Compositor',slate,'compositorTick')
@@ -974,6 +996,11 @@ function selectMode(key,reset=false) {
     basis+(score?.complete===false ? ' · Incomplete coverage' : '')
   $('scoring').textContent = run.legacy ? 'Legacy model-time comparison across all samples.' :
     'Agreement, p95 and maximum error use known moving pairs. Final error and difference navigation include stationary samples.'
+  if (mode === 'submission' && gesture.metrics.moving_model_intervals) {
+    const m = gesture.metrics
+    $('scoring').textContent += ' '+m.intervals_without_submit+' of '+m.moving_model_intervals+
+      ' moving UIKit intervals had no submission. Agreement omits these gaps.'
+  }
   buildTracks()
   if (reset) {
     // Keep the idle tail reachable without letting it obscure a short flick.
