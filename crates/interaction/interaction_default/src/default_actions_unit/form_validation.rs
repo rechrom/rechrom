@@ -784,7 +784,14 @@ impl PageTemporalInput<'_> {
             let Some(i) = d.FindNodeById(self.id) else {
                 return;
             };
+            // MultipleFieldsTemporalInputTypeView::EditControlValueChanged
+            // (multiple_fields_temporal_input_type_view.cc:205-222): an
+            // empty value staying empty, or an unchanged one, only needs a
+            // validity check; a new value is HTMLInputElement::
+            // SetNonAttributeValueByUserEdit, which first records the value
+            // before the first user edit.
             if changed {
+                d.SetValueBeforeFirstUserEditIfNotSet(i);
                 d.SetStoredControlValueUTF16(i, &new_value, true);
             }
             d.SetControlNeedsValidityCheck(i);
@@ -818,7 +825,10 @@ impl PageTemporalInput<'_> {
         if changed {
             self.c.DispatchInputEvent(self.id);
         }
-        self.c.DispatchChangeEvent(self.id);
+        // EditControlDidChangeValueByKeyboard (:476-480): DispatchFormControl
+        // ChangeEvent, a change only when the value differs from the value
+        // before the first user edit (text_control_element.cc:386-394).
+        self.c.DispatchFormControlChangeEvent(self.id);
     }
 }
 
