@@ -1653,7 +1653,11 @@ impl Draw<'_> {
             || paint.getStyle() != crate::src::core::SkPaint::Style::kFill_Style;
         let mut builder = crate::src::core::SkPathBuilder::SkPathBuilder::new();
         let phase_enabled = paint.isAntiAlias()
-            && (self.fRasterPhaseOrigin.fX != 0 || self.fRasterPhaseOrigin.fY != 0);
+            && (self.fRasterPhaseOrigin.fX != 0 || self.fRasterPhaseOrigin.fY != 0)
+            && crate::src::core::SkScan::SkScan::CanUseRasterPhase(
+                clip.get_bounds(),
+                self.fRasterPhaseOrigin,
+            );
         let mut phase_path = None;
         let mut phase_has_residual_translation = false;
         let pdata;
