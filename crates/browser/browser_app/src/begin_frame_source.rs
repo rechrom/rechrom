@@ -175,6 +175,7 @@ mod tests {
             timestamp,
             interval,
             display_time: Some(timestamp + interval),
+            animation_tick: true,
             timer_fallback: false,
         }
     }

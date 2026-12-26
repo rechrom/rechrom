@@ -18,8 +18,23 @@ pub struct TouchFlingStep {
     pub deceleration_rate: f64,
     /// Already applied to the free displacement by the fling curve.
     pub gain: [f64; 2],
-    /// Only the first step of a slow release can require an existing stretch.
-    pub requires_stretch: bool,
+    /// Current pan velocity divided by the widget's minimum speed, first step only.
+    pub release_velocity_ratio: Option<[f64; 2]>,
+}
+
+impl TouchFlingStep {
+    // UIKitCore 23D8133 _updatePanGesture + _endPanNormal. Apply both
+    // constraints before testing the vector. Direction locking is separate.
+    pub(crate) fn requires_stretch(self, axes: [bool; 2]) -> bool {
+        self.release_velocity_ratio.is_some_and(|mut v| {
+            for i in 0..2 {
+                if !axes[i] {
+                    v[i] = 0.;
+                }
+            }
+            v[0].hypot(v[1]) < 1.
+        })
+    }
 }
 
 // iOS 18.6 (22G86) observations, UIKitCore +0x136142c, +0x13610b8,
@@ -86,11 +101,16 @@ pub(super) fn drawn_translation(amount: Vector2dF) -> Vector2dF {
 // a single motion, returning it to the elastic controller on edge impact.
 #[derive(Default)]
 pub(crate) struct PixelMotion {
+    pub origin: PointF,
     residual: [f64; 2],
     momentum: bool,
 }
 
 impl PixelMotion {
+    pub(crate) fn new(origin: PointF) -> Self {
+        Self { origin, ..Default::default() }
+    }
+
     pub(crate) fn consume(
         &mut self,
         delta: Vector2dF,
@@ -495,8 +515,21 @@ mod tests {
             duration: std::time::Duration::from_micros(us),
             deceleration_rate: 0.998,
             gain: [1.; 2],
-            requires_stretch: false,
+            release_velocity_ratio: None,
         }
+    }
+
+    #[test]
+    fn release_uses_only_the_axes_of_the_latched_scroller() {
+        let mut first = step(8333);
+        first.release_velocity_ratio = Some([-151.81 / 250., 199.75 / 250.]);
+        assert!(first.requires_stretch([false, true]));
+        assert!(first.requires_stretch([true, false]));
+        assert!(!first.requires_stretch([true, true]));
+        assert!(first.requires_stretch([false, false]));
+        first.release_velocity_ratio = Some([0., -1.]);
+        assert!(!first.requires_stretch([false, true]));
+        assert!(!step(8333).requires_stretch([false, false]));
     }
 
     fn host_touch(scale: f64) -> TouchOverscroll {

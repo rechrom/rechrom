@@ -87,11 +87,15 @@ impl EngineAssembly {
             CompositorInput::TouchContact { down, time, widget_scale } => {
                 // Raw touch ACKs stay with the touch router. An edge contact
                 // must follow any earlier gesture awaiting a main hit test.
-                let caught = host.WithInputHandler(&mut context, |handler, runtime| {
-                    handler.expect("source bound InputHandler").TouchContact(
-                        runtime, down, time, widget_scale,
-                    )
+                let (caught, travel) = host.WithInputHandler(&mut context, |handler, runtime| {
+                    let handler = handler.expect("source bound InputHandler");
+                    let travel = widget_scale.filter(|s| !down && s.is_finite() && *s > 0.)
+                        .and_then(|scale| handler.HostPanTravel(runtime, scale));
+                    (handler.TouchContact(runtime, down, time, widget_scale), travel)
                 });
+                if let Some(travel) = travel {
+                    self.core.input_effects.push(CompositorInputEffect::TouchPanEnded { travel });
+                }
                 if caught {
                     self.core.input_effects.push(CompositorInputEffect::TouchReturnInterrupted { time });
                 }

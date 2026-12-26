@@ -1,7 +1,6 @@
 // Copyright 2014 The Chromium Authors. BSD-style license.
 // Chromium: ui/events/velocity_tracker/velocity_tracker.cc:267-375,488-668.
 // Raw digitizer samples stay keyed by touch ID through a pointer hand-off.
-// Host pan observations are tracked separately in ScrollViewPan.
 use crate::public::common::input::web_input_event::Type;
 use crate::public::common::input::web_touch_event::WebTouchEvent;
 use crate::public::common::input::web_touch_point::TouchState;
@@ -25,8 +24,16 @@ struct Movement {
 pub(super) struct VelocityTracker {
     samples: HashMap<i32, VecDeque<Movement>>,
     last_time: i64,
+    velocity_from_deliveries: bool,
 }
 impl VelocityTracker {
+    pub(super) fn new(velocity_from_deliveries: bool) -> Self {
+        Self {
+            velocity_from_deliveries,
+            ..Default::default()
+        }
+    }
+
     pub fn Clear(&mut self) {
         self.samples.clear();
     }
@@ -76,7 +83,14 @@ impl VelocityTracker {
                 } else {
                     t == last.ticks
                 };
-                if scroll_view && time - last.time >= PAN_STOPPED {
+                // A delivery carries its own sample interval, including a
+                // long first interval after a stationary press.
+                // After motion has begun, discard the pre-pause velocity
+                // before accepting the next movement.
+                if scroll_view
+                    && time - last.time >= PAN_STOPPED
+                    && (!self.velocity_from_deliveries || samples.len() > 1)
+                {
                     samples.clear();
                 } else if duplicate {
                     samples.pop_back();
@@ -102,7 +116,11 @@ impl VelocityTracker {
         let Some(samples) = self.samples.get(&id) else {
             return PanVelocity::default();
         };
-        PanVelocity::estimate(samples.iter().rev().map(|p| (p.time, [p.x, p.y])), release)
+        PanVelocity::estimate(
+            samples.iter().rev().map(|p| (p.time, [p.x, p.y])),
+            release,
+            self.velocity_from_deliveries,
+        )
     }
 
     // A raw contact can first cross slop on UP. Include that point only
@@ -131,6 +149,7 @@ impl VelocityTracker {
         Some(PanVelocity::estimate(
             std::iter::once((time, [x, y])).chain(previous),
             time,
+            self.velocity_from_deliveries,
         ))
     }
 
@@ -288,44 +307,51 @@ impl PanVelocity {
     // The newest three intervals are c, b, a. When both filters have
     // history this gives 0.60 a + 0.35 b + 0.05 c. At startup a missing
     // interval must not be treated as a zero-speed measurement.
-    pub(super) fn estimate(
+    fn estimate(
         mut samples: impl Iterator<Item = (f64, [f64; 2])>,
         release_time: f64,
+        delivered: bool,
     ) -> Self {
         let Some(mut end) = samples.next() else {
             return Self::default();
         };
-        if !(0.0..PAN_STOPPED).contains(&(release_time - end.0)) {
+        // UP is not a movement. A held finger can still supply the last
+        // pan velocity to a spring when released outside the bounds.
+        let age = release_time - end.0;
+        if !age.is_finite() || age < 0. || (!delivered && age >= PAN_STOPPED) {
             return Self::default();
         }
         let mut intervals = samples.map_while(|start| {
             let dt = end.0 - start.0;
-            if !(dt > 0. && dt < PAN_STOPPED) {
+            if !(dt > 0. && (delivered || dt < PAN_STOPPED)) {
                 return None;
             }
-            let v = std::array::from_fn::<_, 2, _>(|i| (end.1[i] - start.1[i]) / dt);
+            let v = if delivered && dt < 0.001 {
+                [0.; 2]
+            } else {
+                std::array::from_fn(|i| (end.1[i] - start.1[i]) / dt)
+            };
             end = start;
             v.iter().all(|v| v.is_finite()).then_some(v)
         });
         let Some(c) = intervals.next() else {
             return Self::default();
         };
-        let Some(b) = intervals.next() else {
-            return Self {
-                current: c,
-                release: c,
-            };
+        let blend = |a: [f64; 2], b: [f64; 2]| std::array::from_fn(|i| 0.8 * a[i] + 0.2 * b[i]);
+        let (current, previous) = match intervals.next() {
+            Some(b) => (blend(b, c), intervals.next().map_or(b, |a| blend(a, b))),
+            None => (c, [0.; 2]),
         };
-        let a = intervals.next();
-        let current = std::array::from_fn(|i| 0.8 * b[i] + 0.2 * c[i]);
         // _endPanNormal: tests the previous vector for zero. An axis
         // starting late in a diagonal still participates in the blend.
-        let previous = a.map_or(b, |a| std::array::from_fn(|i| 0.8 * a[i] + 0.2 * b[i]));
         let release = if previous == [0.; 2] {
             current
         } else {
             std::array::from_fn(|i| 0.75 * previous[i] + 0.25 * current[i])
         };
+        // Preserve the spring's release estimate without launching free
+        // momentum from a stale fast move after a stationary hold.
+        let current = if age >= PAN_STOPPED { [0.; 2] } else { current };
         Self { current, release }
     }
 }

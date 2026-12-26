@@ -13,7 +13,7 @@ use crate::host::input_event::WebGestureEvent;
 use crate::host::input_event::{
     ConvertedWebInputEvent, InputDispatchType, InputEvent, PointerEvent, PointerType, WheelPhase,
 };
-use crate::host::input_event::{TouchEvent, TouchEventType};
+use crate::host::input_event::{TouchArbitrationChange, TouchEvent, TouchEventType};
 use crate::host::input_preferences::ScrollPreferences;
 use crate::platform::widget::input::main_thread_event_queue::{
     AsyncTouchMoveThrottlingPolicy, BeginMainFrameReason, DispatchType as QueueDispatchType,
@@ -968,6 +968,13 @@ impl TouchInputRouter {
         self.asynchronous = false;
         self.nonblocking_start = false;
     }
+    pub fn TouchArbitrationChanged(&self, change: TouchArbitrationChange, generation: u64) {
+        let mut recognizer = self.ports.recognizer.lock().unwrap();
+        if self.ports.document_generation.load(Ordering::Acquire) == generation {
+            recognizer.TouchArbitrationChanged(change);
+        }
+    }
+
     pub fn OnGestureAck(&mut self, gesture: &WebGestureEvent, consumed: bool) {
         if self.primary != Some(gesture.primary_unique_touch_event_id) {
             return;

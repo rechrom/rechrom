@@ -294,7 +294,7 @@ mod tests {
             moved.delivery.unwrap().time - frame,
             Duration::from_millis(40)
         );
-        assert!(previous.delivery.is_none() && moved.pan.is_none() && previous.pan.is_none());
+        assert!(previous.delivery.is_none());
         assert_eq!(moved.points[0].movement_y, 25);
         assert_eq!(moved.points[0].state, TouchPointState::kMoved);
         assert!(previous.sample_time.unwrap() < moved.sample_time.unwrap());

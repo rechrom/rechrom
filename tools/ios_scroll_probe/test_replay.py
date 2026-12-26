@@ -143,6 +143,33 @@ class ReplayTests(unittest.TestCase):
         area.simulator = 0
         self.assertIsNone(replay.ready([frame, area], "feed"))
 
+    def test_arbitration_requires_ordered_callbacks_for_the_same_touch(self):
+        signals = [SimpleNamespace(event=name, sequence=5, gesture=1, flags=2, valid=True)
+                   for name in ("arbitrationStart", "arbitrationQueued", "arbitrationGrant")]
+        replay.validate_arbitration(signals, [1])
+        for invalid in ([], signals[:2], signals[::-1]):
+            with self.assertRaisesRegex(ValueError, "Gesture gate"):
+                replay.validate_arbitration(invalid, [1])
+        signals[-1].sequence = 4
+        with self.assertRaisesRegex(ValueError, "Gesture gate"):
+            replay.validate_arbitration(signals, [1])
+
+    def test_arbitration_is_opt_in(self):
+        class Launched(Exception):
+            pass
+
+        for enabled in (False, True):
+            args = SimpleNamespace(udid="sim", bundle=replay.BUNDLE, trace=False, quality=False)
+            if enabled:
+                args.arbitration = True
+            with self.subTest(enabled=enabled), patch.object(
+                replay, "execute", side_effect=[str(self.root), Launched()]
+            ) as execute, self.assertRaises(Launched):
+                replay.run(args, self.plan, "single", self.root, "feed")
+            launch = execute.call_args.args
+            self.assertEqual(launch[launch.index("-arbitration") + 1], str(int(enabled)))
+            self.assertIs(json.loads((self.root / "request.json").read_text())["arbitration"], enabled)
+
     def test_capture_only_current_session_through_saved(self):
         src = self.root / "Documents/scroll.csv"
         src.parent.mkdir()

@@ -261,8 +261,8 @@ void rc_probe_wait(RCFrameWait wait, double model, double limit, double entry) {
                     .flags=wait.timedOut | (wait.expired << 1)});
 }
 
-void rc_probe_tick(double model, double period, bool input, double start, double end) {
+void rc_probe_tick(double model, double period, bool input, bool animationTick, double start, double end) {
     lastPeriod = period;
     record((Sample){.event="tick", .t=start, .model=model, .period=period,
-                    .flags=input, .duration=end-start});
+                    .flags=input, .active=animationTick, .duration=end-start});
 }

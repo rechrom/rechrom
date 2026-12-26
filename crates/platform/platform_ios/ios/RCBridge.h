@@ -9,10 +9,11 @@ typedef struct {
     uint8_t phase;
     bool pencil;
 } RCSample;
+// Timing of the delivered sample, in host seconds and Hz. Coalesced
+// samples retain their individual timestamps in RCSample.
 typedef struct {
-    double x, y, vx, vy, delivery, maximumFPS;
-    bool recognized, rebased, released;
-} RCPan;
+    double time, maximumFPS;
+} RCTouchDelivery;
 typedef uint8_t RCTextPhase;
 enum {
     RCInsert, RCCompositionUpdate, RCCompositionEnd, RCSelect, RCReplace
@@ -32,14 +33,19 @@ void rc_focus(RCScene *, bool focused);
 void rc_suspend(RCScene *);
 void rc_open(RCScene *, const char *url);
 bool rc_tick(RCScene *, double modelTime, double mediaNow, double period,
-             double estimatedPresentation, bool input, bool waitForOutput);
+             double estimatedPresentation, bool input, bool waitForOutput, bool animationTick);
 typedef struct {
     double start, end, signal;
     uint32_t calls;
     bool timedOut, expired;
 } RCFrameWait;
 RCFrameWait rc_wait_frame(RCScene *, double modelTime, double deadline, double mediaNow);
-bool rc_touch(RCScene *, const RCSample *, size_t, const RCPan *, double mediaNow);
+// Return the active sequence ID, or zero after the last contact ends.
+uint32_t rc_touch(RCScene *, const RCSample *, size_t, const RCTouchDelivery *, double mediaNow);
+typedef enum : uint8_t {
+    RCTouchGranted, RCTouchPending, RCTouchGrantQueued
+} RCTouchArbitration;
+bool rc_touch_arbitration(RCScene *, uint32_t startID, RCTouchArbitration);
 void rc_cancel_touches(RCScene *);
 void rc_text(RCScene *, RCTextPhase, uint64_t, const uint16_t *, size_t, size_t, size_t);
 void rc_key(RCScene *, const char *, uint8_t, int32_t, bool, bool);
@@ -59,4 +65,9 @@ RCTextInput *rc_text_client(const void *handle);
 
 @interface RCSurface : RCTextInput
 - (RCGeometry)geometry;
+@end
+
+@interface RCGestureWindow (TouchSequence)
+- (void)updateTouchSequence:(uint32_t)startID surface:(RCSurface *)surface;
+- (void)didSendArbitration:(RCTouchArbitration)decision startID:(uint32_t)startID;
 @end

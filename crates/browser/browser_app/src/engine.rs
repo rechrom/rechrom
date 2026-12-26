@@ -245,6 +245,7 @@ pub enum Command {
     Redraw,
     TargetDrag(platform::host::drag::Target),
     Input(InputEvent),
+    TouchArbitrationChanged(TouchArbitrationChange),
     Wheel(platform::host::wheel::WheelSample),
     QueuedInput {
         input: InputEvent,
@@ -298,7 +299,8 @@ impl Command {
             Self::WidgetScreenOrigin { .. } => "Host.WidgetScreenOrigin",
             Self::Redraw => "Host.Redraw",
             Self::TargetDrag(_) => "Host.TargetDrag",
-            Self::Input(_) | Self::QueuedInput { .. } | Self::Wheel(_) => "Host.Input",
+            Self::Input(_) | Self::QueuedInput { .. } | Self::Wheel(_)
+            | Self::TouchArbitrationChanged(_) => "Host.Input",
             Self::FocusAddress => "Host.FocusAddress",
             Self::SetActive(_) => "Host.SetActive",
             Self::SetVisible(_) => "Host.SetVisible",

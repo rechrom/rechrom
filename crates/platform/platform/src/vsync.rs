@@ -12,6 +12,9 @@ pub struct VSyncTick {
     pub timestamp: Instant,
     pub interval: Duration,
     pub display_time: Option<Instant>,
+    /// Whether the host dispatched a display animation step in this update.
+    /// An input-only update can still render and submit a new image.
+    pub animation_tick: bool,
     pub timer_fallback: bool,
 }
 

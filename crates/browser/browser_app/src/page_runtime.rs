@@ -42,7 +42,7 @@ use std::{
 pub(crate) type FrameRoutes = Arc<Mutex<BTreeMap<Document, Arc<FrameRoute>>>>;
 
 mod input_frame;
-use input_frame::{lift_frame_time, FrameSubscription, FrameWait, HostPanFrame, PendingInput};
+use input_frame::{lift_time, FrameSubscription, FrameWait, HostPanFrame, PendingInput};
 
 pub(crate) struct FrameRoute {
     sender: mpsc::Sender<ImplCommand>,
@@ -310,6 +310,7 @@ pub(crate) enum Command {
 }
 pub(crate) enum ImplCommand {
     BindTouchInput(TouchInputRouter, GestureTouchActionFilterHandle),
+    TouchArbitrationChanged(TouchArbitrationChange),
     Touch {
         touch: TouchEvent,
         queued_at: Instant,
@@ -596,6 +597,10 @@ impl Handle {
             let _ = self.impl_sender.send(ImplCommand::CopyOutputFence);
         }
     }
+    pub fn touch_arbitration_changed(&self, change: TouchArbitrationChange) {
+        let _ = self.impl_sender.send(ImplCommand::TouchArbitrationChanged(change));
+    }
+
     pub fn input(&self, input: InputEvent, queued_at: Instant, samples: usize) {
         if self.failed() {
             return;
@@ -1514,6 +1519,13 @@ impl ImplPresentation {
         if let Some(router) = &self.touch_router {
             let scale = browser::page::InputWidgetScale(self.input_scale);
             for gesture in router.Ack(ack, scale) {
+                #[cfg(feature = "detailed_input_tracing")]
+                if gesture.GetType() == interaction::input_events::web::Type::kGestureScrollUpdate {
+                    browser_tracing::instant("input", "Touch.PanDelta", &[
+                        ("id", gesture.unique_touch_event_id as f64),
+                        ("dy", gesture.data.scroll_update.delta_y as f64),
+                    ]);
+                }
                 self.handle_gesture(gesture, main)?;
             }
         }
@@ -2138,6 +2150,11 @@ fn run_impl(
                 // (widget_input_handler_manager.cc:1209-1218).
                 presentation.ack_gesture(dispatch_id, InputEventResultSource::kMainThread, result);
             }
+            ImplCommand::TouchArbitrationChanged(change) => {
+                if let Some(router) = &presentation.touch_router {
+                    router.TouchArbitrationChanged(change, presentation.input_document_generation);
+                }
+            }
             ImplCommand::Touch { mut touch, queued_at, samples, pending } => {
                 let Some(router) = &mut presentation.touch_router else { continue };
                 let scale = browser::page::InputWidgetScale(presentation.input_scale);
@@ -2165,7 +2182,7 @@ fn run_impl(
                 if let Some(down) = contact.filter(|_| presentation.compositor.is_some()) {
                     let widget_scale = scroll.use_scroll_view_gestures.then_some(scale);
                     let stamp = if !down && widget_scale.is_some() {
-                        lift_frame_time(&touch, queued_at, *last_tick.lock().unwrap())
+                        lift_time(&touch, queued_at)
                     } else {
                         touch.timestamp.unwrap_or(queued_at)
                     };
@@ -2175,6 +2192,11 @@ fn run_impl(
                             compositor::input::CompositorInput::TouchContact { down, time, widget_scale },
                         ),
                     )?;
+                    // Use only a synchronous lift result. A delayed hit test
+                    // must never attach old travel to another touch.
+                    if let Some(travel) = result.touch_pan_travel {
+                        presentation.gestures.TouchPanEnded(ack.unique_touch_event_id, travel);
+                    }
                     presentation.finish_gesture_input(result, &main)?;
                 }
                 let asynchronous = touch.compositor_nonblocking;
@@ -2345,7 +2367,9 @@ fn run_impl(
                 let _impl_trace = browser_tracing::span("compositor", "Impl.Tick");
                 *last_tick.lock().unwrap() = Some(frame);
                 let now = presentation.input_time(frame.frame_time);
-                let output = presentation.gestures.ProgressFlingOnFrame(now, &frame.args);
+                let output = presentation.gestures.ProgressFlingOnFrame(
+                    now, &frame.args, frame.animation_tick,
+                );
                 presentation.deliver_fling_output(output, &main)?;
                 if presentation.needs_begin_frames && presentation.compositor.is_some() {
                     let result = presentation.begin_physical_frame(frame.args)?;

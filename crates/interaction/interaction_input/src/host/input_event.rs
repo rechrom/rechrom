@@ -240,6 +240,27 @@ impl Default for TouchPoint {
     }
 }
 
+/// Permission for a mobile pan to start. Platforms without arbitration
+/// never send a change. System takeover uses the normal touch cancellation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TouchArbitration {
+    Pending,
+    /// Optional queue notification. Only requests made before this
+    /// event remain blocked until the matching Granted event.
+    GrantQueued,
+    #[default]
+    Granted,
+}
+
+/// Ordered with raw contacts, including changes between two deliveries.
+/// The ID is the nonzero unique_touch_event_id of the first contact down,
+/// not a pointer ID. A pending decision can precede that contact.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TouchArbitrationChange {
+    pub start_id: u32,
+    pub state: TouchArbitration,
+}
+
 /// One system delivery for the current sample. Historical samples have
 /// their own hardware timestamps but never start another display update.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -248,22 +269,9 @@ pub struct TouchDelivery {
     pub refresh_rate: f64,
 }
 
-/// Optional native pan observation in widget DIPs. Present once per delivered
-/// batch, never on its historical samples. This is not a DOM coordinate.
-/// Sample time uses host monotonic seconds.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct HostPan {
-    pub translation: [f64; 2],
-    pub sample_time: f64,
-    pub recognized: bool,
-    pub rebased: bool,
-    pub release_velocity: Option<[f64; 2]>,
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct TouchEvent {
     pub delivery: Option<TouchDelivery>,
-    pub pan: Option<HostPan>,
     pub sample_time: Option<f64>,
     pub timestamp: Option<std::time::Instant>,
     pub r#type: TouchEventType,
@@ -974,7 +982,6 @@ impl TouchEvent {
         self.touch_start_or_first_touch_move = event.touch_start_or_first_touch_move;
         self.unique_touch_event_id = event.unique_touch_event_id;
         self.delivery = event.delivery;
-        self.pan = event.pan;
         self.sample_time = event.sample_time;
         // Source coalescing replaces the array with the newer host packet.
         // Match by ID because its source algorithm permits reordered contacts.
@@ -1054,7 +1061,6 @@ impl TouchEvent {
         event.touch_start_or_first_touch_move = self.touch_start_or_first_touch_move;
         event.unique_touch_event_id = self.unique_touch_event_id;
         event.delivery = self.delivery;
-        event.pan = self.pan;
         event.sample_time = self.sample_time;
         Ok(event)
     }

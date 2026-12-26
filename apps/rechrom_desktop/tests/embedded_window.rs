@@ -610,7 +610,6 @@ fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
 }
 
 struct PanWindow {
-    native_pan: bool,
     app: Application,
     events: mpsc::Receiver<UserEvent>,
     pixels: mpsc::Receiver<i32>,
@@ -669,7 +668,6 @@ impl PanWindow {
         let EmbeddedWindow { app, events, .. } =
             attach_window(options, services, scale, content_height + toolbar, target);
         let mut host = Self {
-            native_pan: true,
             app,
             events,
             pixels,
@@ -694,7 +692,7 @@ impl PanWindow {
 
     fn touch(&mut self, kind: input_events::TouchEventType, time: Instant, dy: f64) {
         use input_events::{
-            HostPan, InputEvent, Offset, TouchEvent, TouchEventType::*, TouchPoint,
+            InputEvent, Offset, TouchEvent, TouchEventType::*, TouchPoint,
             TouchPointState::*,
         };
         // platform_ios/src/input.rs:25-35,56-67,122-124. Keep one monotonic
@@ -711,9 +709,7 @@ impl PanWindow {
                 device_id: 0,
                 position: Offset {
                     x: 180.,
-                    // A distinct raw location catches accidental fallback
-                    // to contact deltas instead of the recognizer's pan.
-                    y: 300. + dy + if self.native_pan && dy != 0. { 1. } else { 0. },
+                    y: 300. + dy,
                 },
                 state: match kind {
                     kStart => kPressed,
@@ -727,13 +723,6 @@ impl PanWindow {
                 time: time + Duration::from_millis(2),
                 refresh_rate: 60.,
             }),
-            pan: self.native_pan.then_some(HostPan {
-                translation: [0., dy],
-                sample_time,
-                recognized: dy != 0.,
-                release_velocity: (kind == kEnd && dy != 0.).then_some([0., -1250.]),
-                ..Default::default()
-            }),
             ..Default::default()
         };
         self.app
@@ -742,21 +731,11 @@ impl PanWindow {
 }
 
 #[test]
-fn mobile_host_pan_elastic_pixels_at_three_x() {
-    elastic_pixels(true);
-}
-
-#[test]
 fn mobile_raw_contacts_elastic_pixels_at_three_x() {
-    elastic_pixels(false);
-}
-
-fn elastic_pixels(native_pan: bool) {
     use input_events::TouchEventType::*;
     // UIKitCore 22G86, 0x13678d4. These land either side of a negative
     // half-pixel. Measure the marker after the entire browser pipeline.
     let mut window = PanWindow::new(3, 726);
-    window.native_pan = native_pan;
     window.touch(kStart, window.origin, 0.);
     window.touch(kMove, Instant::now(), 130.);
     window.frame("120pt pull", |px| px == -181);
@@ -770,19 +749,9 @@ fn elastic_pixels(native_pan: bool) {
 }
 
 #[test]
-fn mobile_host_pan_resumes_flings_and_brakes_in_bgra_frames() {
-    drag_fling_and_brake(true);
-}
-
-#[test]
 fn mobile_raw_contacts_resume_fling_and_brake_in_bgra_frames() {
-    drag_fling_and_brake(false);
-}
-
-fn drag_fling_and_brake(native_pan: bool) {
     use input_events::TouchEventType::*;
     let mut window = PanWindow::new(2, 348);
-    window.native_pan = native_pan;
     let origin = window.origin;
     let ms = Duration::from_millis;
     window.touch(kStart, origin, 0.);

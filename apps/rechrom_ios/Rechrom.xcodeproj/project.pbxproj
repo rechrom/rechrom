@@ -13,6 +13,7 @@
 		BC0000000000000000000005 /* BrowserTests.swift */ = {isa = PBXBuildFile; fileRef = FC0000000000000000000005; };
 		BC0000000000000000000007 /* RCOutput.m */ = {isa = PBXBuildFile; fileRef = FC0000000000000000000011; };
 		BC0000000000000000000008 /* RCIOSurface.m */ = {isa = PBXBuildFile; fileRef = FC0000000000000000000013; };
+		BC0000000000000000000009 /* RCGestureWindow.m */ = {isa = PBXBuildFile; fileRef = FC0000000000000000000014; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -41,6 +42,7 @@
 		FC0000000000000000000011 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = RCOutput.m; sourceTree = "<group>"; };
 		FC0000000000000000000012 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = RCIOSurface.h; sourceTree = "<group>"; };
 		FC0000000000000000000013 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = RCIOSurface.m; sourceTree = "<group>"; };
+		FC0000000000000000000014 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = RCGestureWindow.m; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -62,7 +64,7 @@
 		};
 		FA0000000000000000000003 = {
 			isa = PBXGroup;
-			children = (FC0000000000000000000007, FC0000000000000000000008, FC0000000000000000000002, FC0000000000000000000003, FC0000000000000000000010, FC0000000000000000000011, FC0000000000000000000012, FC0000000000000000000013,);
+			children = (FC0000000000000000000007, FC0000000000000000000008, FC0000000000000000000002, FC0000000000000000000003, FC0000000000000000000010, FC0000000000000000000011, FC0000000000000000000012, FC0000000000000000000013, FC0000000000000000000014,);
 			name = platform_ios;
 			path = ../../crates/platform/platform_ios/ios;
 			sourceTree = "<group>";
@@ -140,7 +142,7 @@
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
-		BA0000000000000000000001 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (BC0000000000000000000001, BC0000000000000000000002, BC0000000000000000000003, BC0000000000000000000007, BC0000000000000000000008,); runOnlyForDeploymentPostprocessing = 0; };
+		BA0000000000000000000001 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (BC0000000000000000000001, BC0000000000000000000002, BC0000000000000000000003, BC0000000000000000000007, BC0000000000000000000008, BC0000000000000000000009,); runOnlyForDeploymentPostprocessing = 0; };
 		BA0000000000000000000002 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (BC0000000000000000000005,); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 

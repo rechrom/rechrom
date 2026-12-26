@@ -10,12 +10,29 @@ Build with the iOS 18 SDK or newer. Each window injects one frame source via
 `VSyncProvider`. On iOS 18 and later, `UIUpdateLink` observes the first touch
 after idle and requests continuous updates while the browser needs frames.
 UIKit's `modelTime` drives motion and `estimatedPresentationTime` supplies the
-display target. iOS 16 and 17 use `CADisplayLink`. Scroll Probe retains an
-independent display link for measuring UIKit.
+display target. A demand-driven `CADisplayLink` marks updates that advance
+deceleration. It never dispatches a second BeginFrame. On iOS 16 and 17
+it supplies the frame itself. Scroll Probe has an independent measurement
+link.
 
-A passive pan recognizer supplies one translation per delivered batch while
-raw contacts and historical samples remain available to the page. Rechrom
-owns gesture disposition, inertia and elastic motion.
+The [input adapter](../../crates/platform/platform_ios/src/input.rs) forwards
+raw contacts, coalesced samples, sample timestamps and delivery timing.
+Rechrom owns drag recognition, velocity and inertia. It measures each axis
+from touch-down and consumes 10 pt once. The velocity tracker uses the last
+real sample in each delivery. The page retains the full history.
+
+The app enables system gesture arbitration in
+[`RCGestureWindow`](../../crates/platform/platform_ios/ios/RCGestureWindow.m).
+The window forwards the Gesture gate's pending, queued and applied decisions.
+A pan that requested recognition while blocked starts at the position where
+it was released. A pan requested after the grant was queued keeps its excess
+movement. A system takeover cancels the touch. Only Scroll Probe installs a
+separate pan recognizer for comparison.
+
+This uses private UIKit callbacks observed on the iOS 26.3 simulator.
+They can change between OS builds and pose an App Store review risk.
+If the gate or required callback signatures are missing, the app keeps
+immediate recognition. A plain UIWindow also keeps immediate recognition.
 
 ### How a frame reaches the screen
 
@@ -36,8 +53,9 @@ controls when it commits. [RCSurface](../../crates/platform/platform_ios/ios/RCV
 suppresses the action for `contents` only, leaving other view animations
 to UIKit.
 
-On iOS 18+ the main thread can wait once in `beforeCATransactionCommit`
-for a requested update or a recognized drag. The display worker signals
+On iOS 18+ every dispatched UIUpdateLink frame uses the same bounded
+wait in `beforeCATransactionCommit`, including touch-down and lift.
+Gesture recognition has no role in this decision. The display worker signals
 after the draw attempt. If all expected pages have replied without damage,
 the window scheduler can release the wait early. Both paths identify the
 update by its source timestamp. The browser never waits for UIKit and no

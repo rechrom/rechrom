@@ -91,7 +91,7 @@ enum ActiveCurve {
     ScrollView {
         curve: ScrollViewFlingCurve,
         clock: ScrollViewFlingClock,
-        requires_stretch: bool,
+        release_velocity_ratio: Option<[f64; 2]>,
     },
 }
 
@@ -101,7 +101,7 @@ enum ActiveCurve {
 enum ScrollViewFlingClock {
     Lift {
         first_step: Option<Duration>,
-        displayed_move: Option<TimeTicks>,
+        lift_time: Option<Instant>,
     },
     Running {
         ticks: TimeTicks,
@@ -110,44 +110,16 @@ enum ScrollViewFlingClock {
 }
 
 impl ScrollViewFlingClock {
-    // Infer the lift phase only for hosts without an explicit first step.
-    // A final move sampled with the lift may have made the previous draw.
-    fn infer_lift(
-        now: TimeTicks,
-        interval: Duration,
-        params: &ActiveFlingParameters,
-        displayed_move: Option<TimeTicks>,
-    ) -> Option<Duration> {
-        let period = interval.as_micros() as i64;
-        let release = params.fling_start_event_time.ToInternalValue();
-        let split_lift = displayed_move.is_some_and(|last| {
-            !last.is_null() && (0..period).contains(&release.saturating_sub(last.ToInternalValue()))
-        });
-        let anchor = if split_lift {
-            release
-        } else {
-            params.start_time.ToInternalValue()
-        };
-        let elapsed = now.ToInternalValue().saturating_sub(anchor);
-        if period <= 0 || elapsed.saturating_abs() > period * 3 / 2 {
-            return None;
-        }
-        Some(if elapsed > period / 2 {
-            interval
-        } else {
-            Duration::ZERO
-        })
-    }
-
     fn advance(
         &mut self,
         now: TimeTicks,
-        frame: Option<&BeginFrameArgs>,
+        frame: Option<(&BeginFrameArgs, bool)>,
         params: &ActiveFlingParameters,
     ) -> Option<Duration> {
-        let stamp = frame.map(|f| f.frame_time);
+        let mut stamp = frame.map(|(f, _)| f.frame_time);
+        let animation_tick = frame.is_none_or(|(_, tick)| tick);
         let duration = match *self {
-            Self::Running { ticks, .. } if now <= ticks => return None,
+            Self::Running { ticks, .. } if !animation_tick || now <= ticks => return None,
             Self::Running {
                 ticks: previous,
                 stamp: last_stamp,
@@ -167,13 +139,20 @@ impl ScrollViewFlingClock {
             }
             Self::Lift {
                 first_step,
-                displayed_move,
+                lift_time,
             } => {
-                let step = first_step
-                    .or_else(|| Self::infer_lift(now, frame?.interval, params, displayed_move));
-                match step {
+                // The immediate lift step belongs to the gesture. Only a
+                // display callback installs the model time as the next
+                // integration origin (UIKitCore 23D8133 +0x16ff49c,
+                // +0x16fe0c8). A render-only pulse can predate the lift.
+                if !animation_tick {
+                    stamp = lift_time.or(stamp);
+                }
+                // Without a measured first step, use actual elapsed time
+                // from admission. An older callback cannot advance the curve.
+                match first_step {
                     Some(step) => step,
-                    None if now < params.start_time => return None,
+                    None if !animation_tick || now <= params.start_time => return None,
                     None => Duration::from_micros(
                         now.ToInternalValue()
                             .abs_diff(params.start_time.ToInternalValue()),
@@ -190,13 +169,13 @@ pub struct FlingController {
     config: Config,
     fling_booster: FlingBooster,
     scroll_view_booster: ScrollViewFlingBooster,
+    ended_pan: Option<(u32, [Option<f64>; 2])>,
     touchpad_tap_suppression: TapSuppressionController,
     touchscreen_tap_suppression: TapSuppressionController,
     fling_curve: Option<ActiveCurve>,
     current_fling_parameters: ActiveFlingParameters,
     last_progress_time: TimeTicks,
     last_seen_scroll_update: TimeTicks,
-    displayed_touch_update: bool,
     last_wheel_event_consumed: bool,
     sequence: FlingSequence,
 }
@@ -211,6 +190,7 @@ impl FlingController {
             config,
             fling_booster: FlingBooster::default(),
             scroll_view_booster: ScrollViewFlingBooster::default(),
+            ended_pan: None,
             touchpad_tap_suppression: TapSuppressionController::new(
                 config.touchpad_tap_suppression,
             ),
@@ -221,7 +201,6 @@ impl FlingController {
             current_fling_parameters: ActiveFlingParameters::default(),
             last_progress_time: TimeTicks::new(),
             last_seen_scroll_update: TimeTicks::new(),
-            displayed_touch_update: false,
             last_wheel_event_consumed: false,
             sequence: FlingSequence::default(),
         }
@@ -235,6 +214,9 @@ impl FlingController {
     pub(super) fn ContactStoppedMotion(&mut self, sample: TimeTicks) {
         self.touchscreen_tap_suppression
             .GestureFlingCancelStoppedFling(sample);
+    }
+    pub(super) fn TouchPanEnded(&mut self, id: u32, travel: [Option<f64>; 2]) {
+        self.ended_pan = Some((id, travel));
     }
     pub(super) fn ResetTouchFlingGain(&mut self) {
         self.scroll_view_booster.reset_target();
@@ -303,7 +285,6 @@ impl FlingController {
                 match event.GetType() {
                     Type::kGestureScrollUpdate => {
                         self.last_seen_scroll_update = event.TimeStamp();
-                        self.displayed_touch_update = false;
                     }
                     Type::kGestureScrollBegin | Type::kGestureScrollEnd => {
                         self.last_seen_scroll_update = TimeTicks::new()
@@ -363,15 +344,27 @@ impl FlingController {
                 | GestureDevice::kSyntheticAutoscroll
         ));
         let scroll_view = self.use_scroll_view(event);
+        let mut fling = event.data.fling_start;
         let velocity = if scroll_view {
             // The pan recognizer already estimated release velocity. Only
             // displacement can inherit gain from an interrupted touch fling.
             self.fling_booster.Reset();
-            self.scroll_view_booster.release(event);
-            Vector2dF::new(
-                event.data.fling_start.velocity_x,
-                event.data.fling_start.velocity_y,
-            )
+            let travel = self
+                .ended_pan
+                .take()
+                .filter(|(id, _)| *id == event.unique_touch_event_id)
+                .map(|(_, travel)| travel);
+            if let Some(axes) = travel {
+                if axes[0].is_none() {
+                    fling.velocity_x = 0.;
+                }
+                if axes[1].is_none() {
+                    fling.velocity_y = 0.;
+                }
+            }
+            self.scroll_view_booster
+                .release_on_target(event, fling, travel);
+            Vector2dF::new(fling.velocity_x, fling.velocity_y)
         } else {
             self.scroll_view_booster = ScrollViewFlingBooster::default();
             self.fling_booster.GetVelocityForFlingStart(event)
@@ -421,16 +414,17 @@ impl FlingController {
         self.fling_curve = Some(if scroll_view {
             ActiveCurve::ScrollView {
                 curve: ScrollViewFlingCurve::new(
-                    event.data.fling_start.routed_pan_velocity(),
+                    fling.routed_pan_velocity(),
                     self.config.deceleration_rate,
                 ),
                 clock: ScrollViewFlingClock::Lift {
-                    first_step: event.data.fling_start.first_step,
-                    displayed_move: self
-                        .displayed_touch_update
-                        .then_some(self.last_seen_scroll_update),
+                    first_step: fling.first_step,
+                    lift_time: fling.lift_time,
                 },
-                requires_stretch: event.data.fling_start.requires_stretch,
+                release_velocity_ratio: {
+                    let minimum = f64::from(fling.minimum_velocity);
+                    (minimum > 0.).then(|| fling.routed_current_velocity().map(|v| v / minimum))
+                },
             }
         } else {
             ActiveCurve::Platform(WebGestureCurveImpl::CreateFromDefaultPlatformCurve(
@@ -458,7 +452,7 @@ impl FlingController {
         &mut self,
         now: TimeTicks,
         first: Option<TimeTicks>,
-        frame: Option<&BeginFrameArgs>,
+        frame: Option<(&BeginFrameArgs, bool)>,
     ) -> FlingControllerOutput {
         let mut output = FlingControllerOutput::default();
         self.ProgressFlingInto(now, first, frame, &mut output);
@@ -470,21 +464,16 @@ impl FlingController {
         &mut self,
         now: TimeTicks,
         first: Option<TimeTicks>,
-        frame: Option<&BeginFrameArgs>,
+        frame: Option<(&BeginFrameArgs, bool)>,
         output: &mut FlingControllerOutput,
     ) {
         let curve = match &mut self.fling_curve {
-            None => {
-                if frame.is_some() && self.config.use_scroll_view_gestures {
-                    self.displayed_touch_update = !self.last_seen_scroll_update.is_null();
-                }
-                return;
-            }
+            None => return,
             Some(ActiveCurve::Platform(curve)) => curve,
             Some(ActiveCurve::ScrollView {
                 curve,
                 clock,
-                requires_stretch,
+                release_velocity_ratio,
             }) => {
                 output.needs_animation_frame = true;
                 let Some(duration) = clock.advance(now, frame, &self.current_fling_parameters)
@@ -502,7 +491,7 @@ impl FlingController {
                         duration,
                         deceleration_rate: self.config.deceleration_rate.value(),
                         gain,
-                        requires_stretch: std::mem::take(requires_stretch),
+                        release_velocity_ratio: release_velocity_ratio.take(),
                     };
                     self.GenerateAndSendFlingProgressEvents(now, delta, Some(step), output);
                 }
@@ -569,7 +558,7 @@ impl FlingController {
                     ),
                     deceleration_rate: self.config.deceleration_rate.value(),
                     gain: [1.; 2],
-                    requires_stretch: false,
+                    release_velocity_ratio: None,
                 }
             });
             self.GenerateAndSendFlingProgressEvents(generation, delta, step, output);

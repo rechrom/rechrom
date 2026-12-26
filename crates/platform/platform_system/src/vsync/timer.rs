@@ -51,6 +51,7 @@ fn deliver_timer_tick(frame_time: Instant, interval: Duration, notify: &VSyncCal
         timestamp: frame_time,
         interval,
         display_time: None,
+        animation_tick: true,
         timer_fallback: true,
     });
 }

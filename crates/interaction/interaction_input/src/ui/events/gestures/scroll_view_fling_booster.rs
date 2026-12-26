@@ -5,11 +5,11 @@
 // 0x1356aa0 and 0x1356c58 (gain). All distances here precede widget scaling.
 use crate::{
     base::time::time::TimeTicks,
-    public::common::input::web_gesture_event::{InertialPhaseState, WebGestureEvent},
+    public::common::input::web_gesture_event::{FlingStart, InertialPhaseState, WebGestureEvent},
 };
 
 const CONTINUATION_US: i64 = 1_000_000;
-// Same idle interval as the recorded scroll-view release velocity cutoff.
+// A pause breaks a sequence of fast flicks.
 const PAN_IDLE_US: i64 = 80_000;
 const FAST: f64 = 600.;
 const SLOW: f64 = 130.;
@@ -17,7 +17,7 @@ const SLOW: f64 = 130.;
 struct InterruptedPan {
     primary: u32,
     last_sample: TimeTicks,
-    // None means a reversal or slowdown already broke this axis's run.
+    // None marks a reversal. A disabled axis cannot break the run.
     travel: [Option<f64>; 2],
 }
 
@@ -34,11 +34,10 @@ impl InterruptedPan {
 
 #[derive(Default)]
 pub(crate) struct ScrollViewFlingBooster {
-    // _endPanNormal: qualifies the entire flick, then _updatePanGesture
-    // computes each displacement multiplier from that axis's travel.
+    // One run and one displacement gain for the whole scroll view.
     count: u32,
     direction: [f64; 2],
-    extra_gain: [f64; 2],
+    extra_gain: f64,
     // Only the contact which actually stopped a live curve can inherit.
     pan: Option<InterruptedPan>,
 }
@@ -73,56 +72,49 @@ impl ScrollViewFlingBooster {
             *self = Self::default();
             return;
         };
-        for (i, delta) in [update.delta_x, update.delta_y]
-            .map(f64::from)
-            .into_iter()
-            .enumerate()
-        {
-            let Some(distance) = pan.travel[i] else {
-                continue;
-            };
-            // Slop was deducted from the first delta. Do not treat a
-            // still-pending perpendicular axis as a pause.
-            pan.travel[i] = if delta * self.direction[i] < 0.
-                || (distance != 0. && delta.abs() * 1_000_000. < SLOW * us as f64)
-            {
-                None
-            } else {
-                Some(distance + delta)
-            };
+        let delta = [update.delta_x, update.delta_y].map(f64::from);
+        // Slop was deducted from the first delta. Once moving, a slow
+        // component of a fast diagonal does not by itself break the run.
+        if pan.travel != [Some(0.); 2] && delta[0].hypot(delta[1]) * 1_000_000. < SLOW * us as f64 {
+            *self = Self::default();
+            return;
+        }
+        for i in 0..2 {
+            pan.travel[i] = pan.travel[i]
+                .filter(|_| delta[i] * self.direction[i] >= 0.)
+                .map(|distance| distance + delta[i]);
         }
         pan.last_sample = event.TimeStamp();
     }
 
-    pub(crate) fn release(&mut self, event: &WebGestureEvent) {
-        let fling = event.data.fling_start;
+    pub(crate) fn release_on_target(
+        &mut self,
+        event: &WebGestureEvent,
+        fling: FlingStart,
+        applied: Option<[Option<f64>; 2]>,
+    ) {
         let release = fling.routed_pan_velocity();
-        let mut current = fling.current_pan_velocity.unwrap_or(release);
-        for i in 0..2 {
-            if release[i] == 0. {
-                current[i] = 0.;
-            }
-        }
+        let current = fling.routed_current_velocity();
         let speed = current[0].hypot(current[1]);
-        let reversed = self.direction[0] * release[0] + self.direction[1] * release[1] < 0.;
         let pan = self.pan.take().filter(|p| {
             p.interval(event).is_some()
-                && !reversed
                 && speed >= SLOW
-                && (0..2).any(|i| self.direction[i] != 0. && p.travel[i].is_some())
+                && (0..2).all(|i| {
+                    applied.is_some_and(|travel| travel[i].is_none())
+                        || (p.travel[i].is_some()
+                            && self.direction[i] * current[i] >= 0.
+                            && release[i] * current[i] >= 0.)
+                })
         });
         if let Some(pan) = pan {
-            let weight = 1. + f64::from(self.count.saturating_sub(3)) / 2.;
-            for i in 0..2 {
-                if let Some(distance) = pan.travel[i].filter(|_| release[i] * current[i] > 0.) {
-                    if self.count >= 3 {
-                        self.extra_gain[i] = (self.extra_gain[i]
-                            + weight * (distance.abs() / 240.).min(0.9))
-                        .min(15.);
-                    }
-                } else {
-                    self.extra_gain[i] = 0.;
-                }
+            // _updatePanGesture (23D8133 +0x16f2658): measure net
+            // content movement in points. Deferred targets have only
+            // the routed deltas until their hit test completes.
+            if self.count >= 3 {
+                let [x, y] = applied.unwrap_or(pan.travel).map(Option::unwrap_or_default);
+                let weight = 1. + f64::from(self.count - 3) / 2.;
+                self.extra_gain =
+                    (self.extra_gain + weight * (x.hypot(y) / 240.).min(0.9)).min(15.);
             }
         } else {
             *self = Self::default();
@@ -144,12 +136,12 @@ impl ScrollViewFlingBooster {
             // A main-thread hit test may resolve after release. This fling
             // is the first on its new target; its velocity is unchanged.
             self.count = self.count.min(1);
-            self.extra_gain = [0.; 2];
+            self.extra_gain = 0.;
         }
     }
 
     pub(crate) fn gain(&self) -> [f64; 2] {
-        self.extra_gain.map(|v| 1. + v)
+        [1. + self.extra_gain; 2]
     }
 }
 
@@ -159,7 +151,7 @@ mod tests {
     use crate::public::common::input::{web_gesture_event::GestureDevice, web_input_event::Type};
 
     #[test]
-    fn fast_diagonal_burst_and_slow_fourth_use_vector_speed_and_axis_travel() {
+    fn fast_diagonal_burst_and_slow_fourth_use_vector_speed_and_content_distance() {
         let time = TimeTicks::FromInternalValue;
         let mut booster = ScrollViewFlingBooster::default();
         let mut now = 1_000_000;
@@ -177,7 +169,7 @@ mod tests {
             up.data.fling_start.velocity_x = current[0] as f32;
             up.data.fling_start.velocity_y = current[1] as f32;
             up.data.fling_start.current_pan_velocity = Some(current);
-            booster.release(&up);
+            booster.release_on_target(&up, up.data.fling_start, Some([Some(0.), Some(dy.into())]));
             booster.gain()
         };
         for (dy, expected) in [
@@ -190,7 +182,7 @@ mod tests {
         ] {
             let gain = flick(dy, [800., -6100.]);
             assert!((gain[1] - expected).abs() < 1e-5);
-            assert!(gain[0] <= gain[1]);
+            assert_eq!(gain[0], gain[1]);
         }
         // Turn, then three qualifying diagonal releases. Neither axis
         // alone reaches 600 pt/s. The fourth uses gain but ends the run.
@@ -226,34 +218,40 @@ mod tests {
         let mut release = event(Type::kGestureFlingStart, 1_150_000);
         release.data.fling_start.velocity_x = 600.;
         release.data.fling_start.velocity_y = 600.;
-        for dx in [-5., 1.] {
+        for (dx, expected) in [(-5., 1.), (1., 1.9)] {
             let mut booster = burst(990_000);
             drag(&mut booster, 1_110_000, 100.);
             drag(&mut booster, 1_120_000, dx);
             drag(&mut booster, 1_130_000, 100.);
-            booster.release(&release);
-            assert_eq!(booster.gain(), [1., 1.9]);
+            booster.release_on_target(&release, release.data.fling_start, None);
+            assert_eq!(booster.gain(), [expected; 2]);
         }
+
+        let mut stopped = burst(15_000);
+        drag(&mut stopped, 1_110_000, 100.);
+        stopped.update(&event(Type::kGestureScrollUpdate, 1_120_000));
+        stopped.release_on_target(&release, release.data.fling_start, None);
+        assert_eq!(stopped.gain(), [1.; 2]);
 
         let mut slow = burst(15_000);
         drag(&mut slow, 1_110_000, 180.);
         let mut mixed = release.clone();
         mixed.data.fling_start.current_pan_velocity = Some([180., 1200.]);
         mixed.data.fling_start.velocity_y = 500.;
-        slow.release(&mixed);
+        slow.release_on_target(&mixed, mixed.data.fling_start, None);
         // The vector qualifies even though x by itself is slow.
-        assert_eq!(slow.gain(), [1.75, 1. + 100. / 240.]);
+        assert_eq!(slow.gain(), [1. + 180_f64.hypot(100.) / 240.; 2]);
 
         let mut expired = burst(1_000_001);
         drag(&mut expired, 1_110_000, 100.);
-        expired.release(&release);
+        expired.release_on_target(&release, release.data.fling_start, None);
         assert_eq!(expired.gain(), [1.; 2]);
 
         let mut paused = burst(90_000);
         drag(&mut paused, 1_110_000, 100.);
         drag(&mut paused, 1_200_000, 100.);
         release.SetTimeStamp(time(1_210_000));
-        paused.release(&release);
+        paused.release_on_target(&release, release.data.fling_start, None);
         assert_eq!(paused.gain(), [1.; 2]);
     }
 }

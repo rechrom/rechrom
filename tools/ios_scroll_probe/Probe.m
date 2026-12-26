@@ -8,20 +8,29 @@
 
 extern RCScene *rechrom_create(void *, const RCConfiguration *);
 
-@interface RCSurface (ScrollProbe)
-@property(nonatomic, readonly) UIPanGestureRecognizer *pan;
-@end
-
 @interface ProbeContact : NSObject
 @property(nonatomic, strong) UITouch *touch;
 @property(nonatomic, strong) UIView *indicator;
 @property(nonatomic) uint64_t serial;
 @property(nonatomic) NSUInteger slot;
+@property(nonatomic) Sample bridge;
 @end
 @implementation ProbeContact
 @end
 
-@interface ProbeWindow : UIWindow
+// Independent UIKit observations for comparison only. The browser receives
+// the original contacts through RCSurface, never this recognizer's output.
+// Private UIKit diagnostics belong to this standalone target only.
+// The notification reports cancellation, not the new possible bit.
+static NSString *const SystemGestureNotification = @"_UIWindowSystemGestureStateChangedNotification";
+@interface UIWindow (ProbeSystemGestures)
+- (BOOL)_systemGestureRecognitionIsPossible;
+@end
+
+@interface ProbeWindow : RCGestureWindow <UIGestureRecognizerDelegate>
+@property(nonatomic, strong) UIPanGestureRecognizer *observer;
+@property(nonatomic) CGPoint translation, releaseVelocity;
+@property(nonatomic) BOOL recognized, rebased, released;
 @property(nonatomic, weak) RCSurface *surface;
 @property(nonatomic, weak) UIScrollView *reference;
 @property(nonatomic, strong) NSMutableArray<ProbeContact *> *contacts;
@@ -29,6 +38,9 @@ extern RCScene *rechrom_create(void *, const RCConfiguration *);
 @property(nonatomic) double lastInput;
 @property(nonatomic) Sample idleFrame, idleCommit;
 @property(nonatomic) BOOL ready, recording;
+@property(nonatomic) BOOL observeArbitration, forwardArbitration;
+@property(nonatomic) uint32_t gateContact;
+- (void)observeSystemGestures;
 - (ProbeContact *)contactForTouch:(UITouch *)touch;
 - (void)clearContacts;
 @end
@@ -58,34 +70,127 @@ CGFloat rc_probe_hit_x(CGFloat x) {
     return modeIndex == Online && x < 0 ? -x : x;
 }
 
-bool rc_probe_tracks(RCSurface *surface, UITouch *touch) {
-    ProbeWindow *window = (ProbeWindow *)surface.window;
-    BOOL registered = [window contactForTouch:touch] != nil;
-    BOOL admitted = registered || hitsViewport(window, touch, nil);
-    record((Sample){.event="panAdmission", .t=CACurrentMediaTime(), .sampleTime=touch.timestamp,
-                    .valid=admitted, .flags=registered});
-    return admitted;
-}
-
-// This hook is immediately adjacent to rc_touch, after coalescing decisions.
-void rc_probe_pan(RCSurface *surface, UITouch *touch, const RCPan *pan, uint8_t phase, double sampleTime) {
+// Preserve the hostPan CSV clock and batch join next to rc_touch. The
+// recognizer fields now describe only the Probe's independent observer.
+void rc_probe_touch(RCSurface *surface, UITouch *touch, const RCTouchDelivery *delivery,
+                    uint8_t phase, double sampleTime) {
     ProbeWindow *window = (ProbeWindow *)surface.window;
     ProbeContact *contact = [window contactForTouch:touch];
     if (!contact) return;
-    Sample s = {.event="hostPan", .t=pan ? pan->delivery : CACurrentMediaTime(),
+    Sample s = {.event="hostPan", .t=delivery ? delivery->time : CACurrentMediaTime(),
                 .phase=phase, .contact=contact.serial, .batch=window.batch,
-                .sampleTime=sampleTime, .hasPan=pan!=NULL};
-    if (pan) {
-        s.delivery = pan->delivery;
-        s.x = pan->x; s.y = pan->y; s.vx = pan->vx; s.vy = pan->vy;
-        s.recognized = pan->recognized; s.rebased = pan->rebased; s.released = pan->released;
-        s.refreshHz = pan->maximumFPS;
-        s.flags = pan->recognized | (pan->rebased << 1) | (pan->released << 2);
+                .sampleTime=sampleTime};
+    if (delivery) {
+        s.delivery = delivery->time;
+        s.refreshHz = delivery->maximumFPS;
+    }
+    contact.bridge = s;
+}
+
+// Pair the actual bridge timestamp with the independent observer after
+// UIKit has processed this same UIEvent. Never feed the observation back.
+static void recordBridge(ProbeWindow *window, ProbeContact *contact) {
+    Sample s = contact.bridge;
+    if (!s.event || s.batch != window.batch) return;
+    if (s.delivery) {
+        s.hasPan = window.observer != nil;
+        CGPoint position = window.translation;
+        s.x = position.x; s.y = position.y;
+        s.vx = window.releaseVelocity.x; s.vy = window.releaseVelocity.y;
+        s.recognized = window.recognized;
+        s.rebased = window.rebased;
+        s.released = window.released && s.phase == 2;
+        s.flags = s.recognized | (s.rebased << 1) | (s.released << 2);
     }
     record(s);
 }
 
 @implementation ProbeWindow
+- (void)observeSystemGestures {
+    self.observeArbitration = [self respondsToSelector:@selector(_systemGestureRecognitionIsPossible)];
+    self.forwardArbitration = self.observeArbitration &&
+        [NSUserDefaults.standardUserDefaults boolForKey:@"arbitration"] && [self enableGestureArbitration];
+    if (self.observeArbitration) {
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(systemGestureChanged:)
+            name:SystemGestureNotification object:self];
+    }
+}
+
+- (void)stopObservingSystemGestures {
+    [NSNotificationCenter.defaultCenter removeObserver:self name:SystemGestureNotification object:self];
+    _forwardArbitration = NO;
+    _gateContact = 0;
+}
+
+- (void)dealloc { [self stopObservingSystemGestures]; }
+
+- (void)didSendArbitration:(RCTouchArbitration)decision startID:(uint32_t)startID {
+    const char *event = decision == RCTouchPending ? "arbitrationStart"
+        : decision == RCTouchGrantQueued ? "arbitrationQueued" : "arbitrationGrant";
+    _gateContact = decision == RCTouchGranted ? 0 : startID;
+    record((Sample){.event=event, .t=CACurrentMediaTime(), .sequence=startID, .batch=self.batch,
+                    .phase=decision == RCTouchPending, .x=decision == RCTouchPending ? 1 : 6,
+                    .active=self.contacts.count, .valid=startID != 0, .flags=2});
+}
+
+// The window signal remains useful for takeover and as an independent
+// timestamp. It never grants a pan or drives its origin.
+- (void)recordWindowState:(BOOL)initial cancelling:(BOOL)cancelling {
+    double now = CACurrentMediaTime();
+    BOOL possible = self.observeArbitration && [self _systemGestureRecognitionIsPossible];
+    uint32_t startID = _gateContact;
+    if (cancelling) _gateContact = 0;
+    record((Sample){.event=initial ? "arbitrationStart" : "arbitrationChange",
+                    .t=now, .sequence=startID, .batch=self.batch,
+                    .phase=possible, .active=self.contacts.count, .valid=self.observeArbitration,
+                    .flags=cancelling | (self.forwardArbitration << 1)});
+}
+
+- (void)systemGestureChanged:(NSNotification *)note {
+    if (!self.ready || !self.surface.active) return;
+    [self recordWindowState:NO
+                 cancelling:[note.userInfo[@"_UIWindowSystemGestureCancellingTouchesUserInfoKey"] boolValue]];
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch {
+    BOOL registered = [self contactForTouch:touch] != nil;
+    BOOL admitted = registered || hitsViewport(self, touch, nil);
+    record((Sample){.event="panAdmission", .t=CACurrentMediaTime(), .sampleTime=touch.timestamp,
+                    .valid=admitted, .flags=registered});
+    return admitted;
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture
+    shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
+    return gesture == self.observer;
+}
+
+- (void)resetObservation {
+    _recognized = _rebased = _released = NO;
+    _translation = _releaseVelocity = CGPointZero;
+}
+
+- (void)observePan:(UIPanGestureRecognizer *)pan {
+    CGPoint position = [pan translationInView:self];
+    switch (pan.state) {
+        case UIGestureRecognizerStateBegan:
+            _rebased = CGPointEqualToPoint(position, CGPointZero) &&
+                       !CGPointEqualToPoint(_translation, CGPointZero);
+            break;
+        case UIGestureRecognizerStateChanged:
+            break;
+        case UIGestureRecognizerStateEnded:
+            _releaseVelocity = [pan velocityInView:self];
+            _released = YES;
+            break;
+        default:
+            [self resetObservation];
+            return;
+    }
+    _translation = position;
+    _recognized = YES;
+}
+
 - (ProbeContact *)contactForTouch:(UITouch *)touch {
     for (ProbeContact *c in self.contacts) if (c.touch == touch) return c;
     return nil;
@@ -124,6 +229,8 @@ void rc_probe_pan(RCSurface *surface, UITouch *touch, const RCPan *pan, uint8_t 
 - (void)clearContacts {
     for (ProbeContact *c in self.contacts) [c.indicator removeFromSuperview];
     [self.contacts removeAllObjects];
+    _gateContact = 0;
+    [self resetObservation];
 }
 
 - (void)sendEvent:(UIEvent *)event {
@@ -132,6 +239,7 @@ void rc_probe_pan(RCSurface *surface, UITouch *touch, const RCPan *pan, uint8_t 
         return;
     }
     double delivery = CACurrentMediaTime();
+    BOOL firstDown = !self.contacts.count;
     // Touch routing belongs to the full-width scroll view. A touch that
     // actually hit RCSurface would already be delivered by UIKit.
     for (UITouch *touch in event.allTouches) {
@@ -178,20 +286,32 @@ void rc_probe_pan(RCSurface *surface, UITouch *touch, const RCPan *pan, uint8_t 
         }
     }
 
-    [super sendEvent:event];
-    // UIKit has now delivered the same batch to both independent pans.
-    // The browser surface is a sibling of the overlay and did not receive it.
-    if (groups[0]) [self.surface touchesBegan:groups[0] withEvent:event];
+    // The overlay owns UIKit hit testing. Start the sibling browser
+    // directly from the raw batch, before synchronous UIKit handlers
+    // can delay its delivery clock or consume the frame budget.
+    if (groups[0]) {
+        [self.surface touchesBegan:groups[0] withEvent:event];
+        if (firstDown && !_forwardArbitration) [self recordWindowState:YES cancelling:NO];
+    }
     if (groups[1]) [self.surface touchesMoved:groups[1] withEvent:event];
     if (groups[2]) [self.surface touchesEnded:groups[2] withEvent:event];
+    if (groups[3]) [self.surface touchesCancelled:groups[3] withEvent:event];
+
+    [super sendEvent:event];
+    if (!_recognized) _translation = [self.observer translationInView:self];
+    for (ProbeContact *c in self.contacts) recordBridge(self, c);
+    if (groups[1]) _rebased = NO;
     if (groups[3]) {
-        [self.surface touchesCancelled:groups[3] withEvent:event];
         [self clearContacts];
     } else if (groups[2]) {
         for (UITouch *touch in groups[2]) {
             ProbeContact *c = [self contactForTouch:touch];
             [c.indicator removeFromSuperview];
             [self.contacts removeObject:c];
+        }
+        if (!self.contacts.count) {
+            _gateContact = 0;
+            [self resetObservation];
         }
     }
 }
@@ -294,6 +414,7 @@ static NSArray<NSString *> *modes(void) { return @[@"ruler",@"article",@"feed",@
     self.probe = window;
     window.contacts = [NSMutableArray array];
     window.reference = self.reference;
+    [window observeSystemGestures];
     for (UIView *child in self.browser.view.subviews) {
         if ([child isKindOfClass:RCSurface.class]) window.surface = (RCSurface *)child;
     }
@@ -303,11 +424,15 @@ static NSArray<NSString *> *modes(void) { return @[@"ruler",@"article",@"feed",@
     }
     // Only the window forwards touches. Exclude even uncovered safe-area
     // slivers and touches that started before the fixture was ready.
-    // This observer stays independent of UIScrollView's built-in pan. The
-    // shipping recognizer already allows simultaneous, uncancelled delivery.
-    UIPanGestureRecognizer *pan = window.surface.pan;
-    [window.surface removeGestureRecognizer:pan];
     window.surface.userInteractionEnabled = NO;
+    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc]
+        initWithTarget:window action:@selector(observePan:)];
+    pan.allowedTouchTypes = @[@(UITouchTypeDirect)];
+    pan.cancelsTouchesInView = NO;
+    pan.delaysTouchesBegan = NO;
+    pan.delaysTouchesEnded = NO;
+    pan.delegate = window;
+    window.observer = pan;
     [self.view addGestureRecognizer:pan];
     [pan addTarget:self action:@selector(hostPanAction:)];
     self.link = [CADisplayLink displayLinkWithTarget:self selector:@selector(sampleLink:)];
@@ -479,7 +604,7 @@ static NSArray<NSString *> *modes(void) { return @[@"ruler",@"article",@"feed",@
     Sample s = {.event=event, .t=CACurrentMediaTime(), .phase=pan.state, .x=t.x, .y=t.y,
                 .vx=v.x, .vy=v.y, .batch=self.probe.batch, .touchType=self.probe.contacts.firstObject.touch.type};
     record(s);
-    if (pan == self.probe.surface.pan) {
+    if (pan == self.probe.observer) {
         s.event = "panVelocity";
         record(s);
     }
@@ -544,6 +669,7 @@ static NSArray<NSString *> *modes(void) { return @[@"ruler",@"article",@"feed",@
     });
 }
 - (void)sceneDidDisconnect:(UIScene *)scene {
+    [(ProbeWindow *)self.window stopObservingSystemGestures];
     [self.probe.link invalidate];
     [self.probe.browser disconnect];
     saveRecording("disconnect");

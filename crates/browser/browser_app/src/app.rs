@@ -444,6 +444,9 @@ impl Application {
                 }
             }
             WindowEvent::Input(input) => self.send(Command::Input(input)),
+            WindowEvent::TouchArbitrationChanged(change) => {
+                self.send(Command::TouchArbitrationChanged(change))
+            }
             WindowEvent::Wheel(sample) => self.send(Command::Wheel(sample)),
             WindowEvent::Drag(target) => self.send(Command::TargetDrag(target)),
             WindowEvent::BackRequested => self.send(Command::SystemBack),

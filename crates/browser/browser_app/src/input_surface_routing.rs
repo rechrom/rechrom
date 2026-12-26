@@ -4,7 +4,7 @@ use crate::page_presentation::Document;
 use interaction::input_events::web::{GestureDevice, WebGestureEvent, Type, Phase};
 use interaction::input_events::{
     KeyEvent, KeyEventType, MouseEvent, MouseEventType, Offset, PointerEvent, PointerEventType,
-    TouchEvent, TouchEventType, TouchPointState, WheelEvent,
+    TouchArbitration, TouchArbitrationChange, TouchEvent, TouchEventType, TouchPointState, WheelEvent,
 };
 use std::collections::HashMap;
 
@@ -20,7 +20,8 @@ pub(crate) struct InputSurfaceRouting {
     autoscroll: HashMap<Document, AutoscrollHostState>,
     pointer_contacts: HashMap<(u8, u32), SurfaceRoute>,
     pointer_hover: HashMap<(u8, u32), SurfaceRoute>,
-    touch_target: Option<SurfaceRoute>,
+    touch_target: Option<(u32, SurfaceRoute)>,
+    before_down: Option<TouchArbitrationChange>,
     active_touches: usize,
     touchscreen_targets: HashMap<u32, SurfaceRoute>,
     touchscreen_gesture_target: Option<SurfaceRoute>,
@@ -222,9 +223,35 @@ impl InputSurfaceRouting {
         route
     }
 
+    // Only the down event can identify the target. Hold at most one
+    // pre-down decision and consume it even if the next hit misses.
+    pub fn TouchArbitrationChanged(&mut self, change: TouchArbitrationChange) -> Option<SurfaceRoute> {
+        if change.start_id == 0 {
+            return None;
+        }
+        if self.active_touches != 0 {
+            let (start_id, target) = self.touch_target?;
+            return (start_id == change.start_id).then_some(target);
+        }
+        match change.state {
+            TouchArbitration::Pending => self.before_down = Some(change),
+            TouchArbitration::GrantQueued | TouchArbitration::Granted => {
+                if self.before_down.is_some_and(|p| p.start_id == change.start_id) {
+                    self.before_down = None;
+                }
+            }
+        }
+        None
+    }
+
     // Source components/input/render_widget_host_input_event_router.h:428,468;
     // .cc:902-1009. The initial hit owns the complete native touch sequence.
-    pub fn Touch(&mut self, event: &TouchEvent, hit: Option<SurfaceRoute>) -> Option<SurfaceRoute> {
+    pub fn Touch(
+        &mut self,
+        event: &TouchEvent,
+        hit: Option<SurfaceRoute>,
+    ) -> (Option<SurfaceRoute>, Option<TouchArbitrationChange>) {
+        let mut initial = None;
         if event.r#type == TouchEventType::kStart {
             let pressed = event
                 .points
@@ -232,7 +259,9 @@ impl InputSurfaceRouting {
                 .filter(|point| point.state == TouchPointState::kPressed)
                 .count();
             if self.active_touches == 0 {
-                self.touch_target = hit;
+                initial = self.before_down.take()
+                    .filter(|p| p.start_id == event.unique_touch_event_id);
+                self.touch_target = hit.map(|target| (event.unique_touch_event_id, target));
                 self.active_touches = pressed;
                 if event.unique_touch_event_id != 0 {
                     if let Some(route) = hit {
@@ -244,7 +273,7 @@ impl InputSurfaceRouting {
                 self.active_touches = self.active_touches.saturating_add(pressed);
             }
         }
-        let route = self.touch_target;
+        let route = self.touch_target.map(|(_, target)| target);
         if matches!(event.r#type, TouchEventType::kEnd | TouchEventType::kCancel) {
             let ended = event
                 .points
@@ -259,9 +288,10 @@ impl InputSurfaceRouting {
             self.active_touches = self.active_touches.saturating_sub(ended);
             if self.active_touches == 0 {
                 self.touch_target = None;
+                self.before_down = None;
             }
         }
-        route
+        (route, initial)
     }
 
     // Source render_widget_host_input_event_router.cc:1655-1785,1805-1903.
@@ -375,7 +405,7 @@ impl InputSurfaceRouting {
             .retain(|_, target| target.document != document);
         if self
             .touch_target
-            .is_some_and(|target| target.document == document)
+            .is_some_and(|(_, target)| target.document == document)
         {
             self.touch_target = None;
             self.active_touches = 0;
@@ -435,6 +465,30 @@ pub(crate) fn TranslateGesture(event: &mut WebGestureEvent, origin: Offset) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arbitration_follows_the_initial_touch_and_expires_with_its_target() {
+        let mut routes = InputSurfaceRouting::default();
+        let target = SurfaceRoute { document: (7, 2), origin: Offset::default() };
+        let down = |id| TouchEvent {
+            unique_touch_event_id: id,
+            r#type: TouchEventType::kStart,
+            points: vec![interaction::input_events::TouchPoint {
+                state: TouchPointState::kPressed,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let pending = TouchArbitrationChange { start_id: 1, state: TouchArbitration::Pending };
+        let grant = TouchArbitrationChange { state: TouchArbitration::Granted, ..pending };
+        assert_eq!(routes.TouchArbitrationChanged(pending), None);
+        assert_eq!(routes.Touch(&down(1), Some(target)), (Some(target), Some(pending)));
+        assert_eq!(routes.TouchArbitrationChanged(grant), Some(target));
+        routes.SurfaceRemoved(target.document);
+        assert_eq!(routes.TouchArbitrationChanged(pending), None);
+        assert_eq!(routes.Touch(&down(2), Some(target)), (Some(target), None));
+        assert_eq!(routes.TouchArbitrationChanged(grant), None);
+    }
 
     #[test]
     fn raw_char_routing_preserves_widget_identity_across_focus_and_removal() {

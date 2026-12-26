@@ -38,8 +38,8 @@ Change the launch arguments to select a page. The same options work on a phone.
 Use `-mode online` for a separate live browsing check. Select GitHub,
 Wikipedia or RFC 9110 above the page. The native ruler occupies 68 pt on
 the left. Touches starting there mirror their horizontal position into the
-browser for hit testing. The two recognizers still use the original window
-coordinates. The header shows the native offset, the last observed sequence and the page title.
+browser for hit testing. Both UIKit reference recognizers still use the
+original window coordinates. The header shows the native offset, the last observed sequence and the page title.
 A submitted sequence is labeled explicitly. An `onlineFrame` indicates an active viewport,
 not a completed navigation. Live pages have no pixel markers. Their RC
 offsets remain unknown and they are excluded from fixture replay and scoring.
@@ -106,7 +106,7 @@ With `-trace 1`, follow a single drag in timestamp order. The native and
 engine records share the host clock. Keep the identifiers separate.
 
 ```text
-input (all coalesced samples) -> contact / hostPan (last sample)
+input (all coalesced samples) -> contact (last sample) -> browser
                                      |
                              sampleTime = touchSample.t
                                      |
@@ -121,10 +121,27 @@ beforeCommit (latest assignment) -> UIKit flush -> commit (latest worker observa
                  +------------ same model ------------+
 ```
 
-`touchSample` copies the admitted packet's original host time. Several
+The window mirrors the raw batch to Rechrom before UIKit runs the
+reference scroll view's synchronous handlers. `hostPan` keeps the bridge
+timestamp and joins the observer fields after native dispatch. Recognition,
+translation and velocity remain reference data. The iOS browser reads
+only the raw contacts and timing. `touchSample` copies the admitted
+packet's original host time. Several
 contacts can have the same timestamp. Keep ambiguous matches unresolved.
 An input near a pulse need not have affected that frame. Check the input
 and scroll spans, ACKs, participating surfaces and decoded pixel change.
+
+Use `--arbitration` to exercise the browser's
+[window adapter](../../crates/platform/platform_ios/ios/RCGestureWindow.m).
+Both targets observe the Gesture gate's queued and applied phases, preserve
+UIKit's own handlers and use the window notification for cancellation.
+The app enables this at launch. Probe leaves it off by default as a control.
+The separate reference pan supplies measurements only.
+
+The private callbacks depend on UIKit's ABI, checked on the iOS 26.3 simulator. Replay rejects
+missing, out-of-order or mismatched gate events. A recording that ends
+before grant cannot establish the order. Without the option, the Probe
+uses immediate recognition and records the window state for comparison.
 
 On iOS 18+, compare `beforeCommit.sequence` with `assigned.sequence`. The
 former is the last assignment observed on the main thread at that callback.
@@ -298,8 +315,8 @@ historical recordings with presentation timestamps.
 
 Use `--gesture 6` on a six-stroke recording to select stroke six and preserve
 all five preceding inputs. Vectors retain the original sample times, batches,
-host pan, clock observations and initial state. Pass only the input and clock
-data to the system under test. Compare the separate UIKit expectations and
+observer pan, clock observations and initial state. Replay only raw touches
+and clock data. Keep `host_pan_samples` for analysis. Compare the separate UIKit expectations and
 recorded Rechrom output afterward. See [the evidence notes](UIKIT_REVERSE.md)
 for the velocity, projection and boundary hypotheses. The two Python model
 checks operate offline and never drive the app.
@@ -341,8 +358,8 @@ its usual input, scheduling, rendering and zoom behavior.
 Both viewports have the full safe width. The transparent native scroll view
 draws only its left half. ProbeWindow captures original window coordinates and
 coalesced samples, calls UIKit, then forwards the same real contacts once to
-RCSurface. The browser pan recognizer observes the common parent independently.
-Neither native velocity nor offset drives the browser. A contact slot survives
+RCSurface. A passive pan recognizer on the common parent belongs to Probe.
+Its state, translation and velocity stay out of the browser. A contact slot survives
 until lift. New downs precede lifts in one batch. Only the final lift ends the
 sequence. An interrupted recording with missing touches is invalid.
 
@@ -378,13 +395,17 @@ by sequence. A failed decode yields NaN. Inapplicable fields can be zero.
 | layout, anchor | y measured, target expected, valid accepted |
 | input, contact | t and sampleTime from UITouch.timestamp, delivery arrival, x/y window points, phase 0/1/2/3 down/move/up/cancel, contact ID, batch, batchCount per contact, active, touchType, pressure, radius. Contact repeats only the last point |
 | touchSample | Trace only. t is the final sample timestamp of the admitted touch packet identified by x |
+| arbitrationStart | With forwarding, Gesture gate queued possible (x=1). Otherwise the initial window snapshot. Flags bit 1 means forwarding. |
+| arbitrationChange | Window notification for comparison and cancellation. Phase 1 possible, 0 clear. Flags bit 0 means takeover. |
+| arbitrationQueued, arbitrationGrant | Gesture gate queued and applied failure (x=6). Sequence is the original down packet ID. Valid requires a live contact. Batch is the latest touch dispatch. |
+| panDelta | Trace only. Sequence matches touchSample.x. x holds the vertical gesture delta after touch ACK, before compositor scrolling |
 | pan, nativePan, panVelocity | Recognizer state in phase, translation x/y, velocity vx/vy in pt/s |
-| hostPan | Actual host observation at the Rust bridge, hasPan, recognized, rebased, released, sampleTime, delivery, translation, velocity in pt/s |
+| hostPan | Probe-only pan observation at touch delivery, hasPan, recognized, rebased, released, sampleTime, delivery, translation, velocity in pt/s |
 | drag, scroll, release, endDrag, decelerate, settled | UIKit y and panX/panY. Release velocity is in pt/ms in content direction and target is projected y. Finger velocities have the opposite sign |
 | frame, commit | Native y, latest rc, sequence, flags bits 0/1/2 for dragging, decelerating and tracking. Frame includes display and targetTime. Commit includes model, deadline and estimated targetTime |
 | frameWait | Pre-commit drain, including trace-off runs. t first wait start or callback entry if no wait, duration to last return (zero if no wait), batchCount condition calls, delivery signal time or zero, deadline wait cutoff, sequence last assignment after drain. Flags bit 0 condition timeout, bit 1 budget exhausted with frame pending. |
 | assigned, beforeCommit | Trace only. Output sequence immediately after assignment and latest assigned sequence at the pre-flush callback. The callback includes model, deadline and estimated targetTime |
-| tick, fling | Browser host pulse with duration. Optional trace gives engine release vx/vy in pt/s, current y velocity and first step in duration |
+| tick, fling | Browser host pulse with duration. For tick, active marks a display animation callback in this update. Optional trace gives engine release vx/vy in pt/s, current y velocity and first step in duration |
 | aggregate, aggregatedSurface, swapAck | Display and participating surface BeginFrames, then the Viz ACK for the output sequence |
 | render, submit | Completed software image and handoff with decoded y |
 | skipped, unavailable | Discard before assignment or assignment with no presentation timestamp |

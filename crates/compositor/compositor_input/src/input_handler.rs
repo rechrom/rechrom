@@ -889,15 +889,52 @@ impl InputHandler {
             self.last_host_pan_target_ = None;
             return false;
         };
-        let id = self.LatchedScrollerElementId(host);
+        let Some(node) = self.CurrentlyScrollingNode(host) else {
+            return false;
+        };
+        let id = node_read!(host, &node, |n| n.element_id);
         if !id.IsValid() {
             return false;
         }
-        self.host_pan_ = Some(Default::default());
+        let origin = self.GetVisualScrollOffset(host, &node);
+        self.host_pan_ = Some(crate::touch_overscroll::PixelMotion::new(origin));
         self.elastic_overscroll_controller_.configure_pan(id, scale);
         self.last_host_pan_target_
             .replace(id)
             .is_some_and(|previous| previous != id)
+    }
+
+    fn HostPanAxes<D: CompositorDelegateForInput>(
+        &self,
+        host: &mut D,
+        node: &InputScrollNodeId,
+    ) -> [bool; 2] {
+        // Test the full range. A scroller at its lower bound can still
+        // accept an inward fling. Clamping a positive point detects even
+        // a fractional range on a nested scroll node.
+        let max = if host.Viewport_ShouldScroll(node) {
+            host.ActiveTree_TotalMaxScrollOffset()
+        } else {
+            host.ScrollTree_ClampScrollOffsetToLimits(PointF::new(1., 1.), node)
+        };
+        let allowed = self.UserScrollableDelta(host, node, Vector2dF::new(max.x(), max.y()));
+        [allowed.x() > 0., allowed.y() > 0.]
+    }
+
+    /// Sample once after flushing the last drag. None on an axis means
+    /// disabled, while Some(0) is a valid stationary scroll axis.
+    pub fn HostPanTravel<D: CompositorDelegateForInput>(
+        &self,
+        host: &mut D,
+        widget_scale: f32,
+    ) -> Option<[Option<f64>; 2]> {
+        let origin = self.host_pan_.as_ref()?.origin;
+        let node = self.CurrentlyScrollingNode(host)?;
+        let axes = self.HostPanAxes(host, &node);
+        let delta = self.GetVisualScrollOffset(host, &node) - origin;
+        let travel = [delta.x(), delta.y()];
+        let factor = f64::from(host.ActiveTree_page_scale_factor_for_scroll()) / f64::from(widget_scale);
+        Some(std::array::from_fn(|i| axes[i].then(|| f64::from(travel[i]) * factor)))
     }
 
     pub fn ScrollUpdateWithFlingStep<D: CompositorDelegateForInput>(
@@ -917,7 +954,11 @@ impl InputHandler {
             // A slow release is eligible only after the last finger samples
             // have actually reached this node. Stop this particular fling
             // through the same dispatch-id handoff as an elastic collision.
-            if step.is_some_and(|s| s.requires_stretch)
+            let slow = step.filter(|s| s.release_velocity_ratio.is_some()).is_some_and(|s| {
+                self.CurrentlyScrollingNode(host)
+                    .is_some_and(|node| s.requires_stretch(self.HostPanAxes(host, &node)))
+            });
+            if slow
                 && self.scroll_elasticity_helper_.as_ref().is_none_or(|helper| {
                     let stretch = host.StretchAmount(helper, id);
                     helper

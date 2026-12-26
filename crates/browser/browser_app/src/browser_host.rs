@@ -1772,6 +1772,14 @@ impl Host {
                 Ok(())
             }
             Command::Input(input) => self.input(input, Instant::now(), 1),
+            Command::TouchArbitrationChanged(change) => {
+                if let Some(route) = self.input_surfaces.TouchArbitrationChanged(change) {
+                    if let Some(page) = self.input_surface(route.document) {
+                        page.touch_arbitration_changed(change);
+                    }
+                }
+                Ok(())
+            }
             Command::Wheel(sample) => {
                 let (delta_x, delta_y) = (sample.delta.x, sample.delta.y);
                 // MouseWheelPhaseHandler's accepted sample is the common
@@ -2134,11 +2142,11 @@ impl Host {
             _ => unreachable!(),
         };
         let hit = point.and_then(|point| self.input_surface_at(point));
-        let route = match &input {
-            InputEvent::Wheel(event) => self.input_surfaces.Wheel(event, hit),
-            InputEvent::Pointer(event) => self.input_surfaces.Pointer(event, hit),
+        let (route, initial) = match &input {
+            InputEvent::Wheel(event) => (self.input_surfaces.Wheel(event, hit), None),
+            InputEvent::Pointer(event) => (self.input_surfaces.Pointer(event, hit), None),
             InputEvent::Touch(event) => self.input_surfaces.Touch(event, hit),
-            InputEvent::Gesture(event) => self.input_surfaces.Gesture(event, hit),
+            InputEvent::Gesture(event) => (self.input_surfaces.Gesture(event, hit), None),
             _ => unreachable!(),
         };
         let Some(route) = route else {
@@ -2193,6 +2201,11 @@ impl Host {
         }
         if let Some(page) = self.input_surface(route.document) {
             page.input(input, queued_at, samples);
+            if let Some(change) = initial {
+                // The recognizer now exists. This precedes the first move
+                // on the same ordered compositor input channel.
+                page.touch_arbitration_changed(change);
+            }
         }
     }
 
