@@ -8648,9 +8648,13 @@ impl PrePaintTreeWalk {
         self.consuming_walks != self.recorded_consuming_walks
     }
 
+    /// The compositor element ids of each target's animated property
+    /// nodes. Each target is a node with the cursor of its LayoutObject's
+    /// first fragment (None without one), whose FragmentData the walk
+    /// committed; CompositorAnimations reads the element's own FragmentData.
     pub fn CompositedAnimationPropertyBindings(
         &self,
-        targeted_nodes: &[u64],
+        targets: &[(u64, Option<PaintFragmentCursor<'_>>)],
     ) -> Vec<CompositedAnimationPropertyBinding> {
         fn collect_transform(
             node_id: u64,
@@ -8704,26 +8708,29 @@ impl PrePaintTreeWalk {
             })
         }
 
-        let Some(root) = self.retained_root else {
+        if self.retained_root.is_none() {
             return Vec::new();
-        };
-        let targeted = targeted_nodes.iter().copied().collect::<HashSet<_>>();
+        }
+        let targeted = targets.iter().map(|(node_id, _)| *node_id).collect::<HashSet<_>>();
         let mut matched = HashSet::new();
         let mut output = Vec::new();
         let mut seen_transforms = HashSet::new();
         let mut seen_effects = HashSet::new();
-        // The targeted objects' occurrences and their LocalBorderBoxProperties
+        // The targeted objects' FragmentData and their LocalBorderBoxProperties
         // (fragment_data.h:137-142); `applies_transform` is whether the
         // occurrence owns a transform node of its own transform scope, and
         // `applies_opacity` the builder's fact the walk recorded for it.
-        self.VisitWalkedOccurrences(root, &mut |cursor, data| {
-            let node_id = cursor.PaintData().ViewNodeId();
-            if !targeted.contains(&node_id) {
-                return;
-            }
+        let walked = targets.iter().filter_map(|(node_id, cursor)| {
+            let cursor = (*cursor)?;
+            let data = cursor
+                .PrePaintData::<PrePaintFragmentData>()
+                .filter(|data| data.WasWalked())?;
+            Some((*node_id, data))
+        });
+        for (node_id, data) in walked {
             matched.insert(node_id);
             let Some(state) = data.LocalBorderBoxPropertiesRef() else {
-                return;
+                continue;
             };
             let applies_transform = data.PaintProperties().is_some_and(|properties| {
                 properties.PaintOffsetTranslation().is_some()
@@ -8762,7 +8769,7 @@ impl PrePaintTreeWalk {
             if applies_opacity {
                 collect_effect(node_id, Some(&state.effect), &mut seen_effects, &mut output);
             }
-        });
+        }
         for node_id in targeted.difference(&matched) {
             browser_tracing::instant(
                 "prepaint",

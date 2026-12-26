@@ -710,8 +710,19 @@ impl PageLifecycle<'_> {
             .UpdatePaintWithChildFrames(&child_paint, paint::Until::Paint)
             .output
             .expect("Until::Paint commits the held recording");
-        let bindings =
-            self.state.paint_engine.borrow().CompositedAnimationPropertyBindings(&compositor_animation_nodes);
+        let bindings = if compositor_animation_nodes.is_empty() {
+            Vec::new()
+        } else {
+            let _document_lease = crate::page::LeaseLayoutDocument(&main.document);
+            let layout = main.layout.borrow();
+            let layout_output = layout
+                .GetLayoutResult()
+                .expect("a committed Paint borrows the resident LayoutView result");
+            self.state
+                .paint_engine
+                .borrow()
+                .CompositedAnimationPropertyBindings(&layout_output, &compositor_animation_nodes)
+        };
         self.FinishRenderingUpdate(main, Some(output), child_paint, bindings)
     }
 

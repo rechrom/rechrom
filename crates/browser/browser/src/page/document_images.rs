@@ -132,6 +132,15 @@ impl super::lifecycle::PageLifecycle<'_> {
             preferred_color_scheme: u8,
             output: &mut BTreeMap<u64, Vec<image_resource::ContainerKey>>,
         ) {
+            // Only a LayoutReplaced has replaced content; other fragments
+            // are passed over without reading (and so creating) their
+            // paint sidecars.
+            if !node.IsLayoutReplaced() {
+                for child in node.Children() {
+                    collect(child, images, device_pixel_ratio, preferred_color_scheme, output);
+                }
+                return;
+            }
             if let (Some(id), Some(replaced)) = (
                 node.DocumentStyleResources().image_resource_id,
                 node.ViewReplacedContent().as_ref(),

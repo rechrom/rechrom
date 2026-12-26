@@ -475,6 +475,14 @@ impl<'a> LayoutPaintOutput<'a> {
         None
     }
 
+    /// Node::GetLayoutObject's first fragment, in O(1): the cursor of
+    /// `node_id`'s resident LayoutObject (LayoutBox::GetPhysicalFragment(0)
+    /// or its first fragment item). None without a resident fragment.
+    pub fn NodePaintCursor(&self, node_id: u64) -> Option<PaintFragmentCursor<'a>> {
+        let object = self.tree.GetLayoutObjectForNode(node_id)?;
+        self.PaintCursor().ForLayoutObject(object)
+    }
+
     /// Node::GetLayoutObject: whether `node_id` has a resident LayoutObject.
     pub fn HasLayoutObjectForNode(&self, node_id: u64) -> bool {
         self.tree.GetLayoutObjectForNode(node_id).is_some()

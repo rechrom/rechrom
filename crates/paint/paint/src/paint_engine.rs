@@ -1490,12 +1490,20 @@ impl PaintEngine {
     /// the Paint commit, as CompositorAnimations::StartAnimationOnCompositor
     /// reads the element id of the property node PrePaint created
     /// (PendingAnimations::Update runs after RunPaintLifecyclePhase).
+    /// Each node's FragmentData is reached from its LayoutObject
+    /// (`layout`'s resident result), as CompositorAnimations reads the
+    /// animated element's own FragmentData; nothing walks the fragment tree.
     pub fn CompositedAnimationPropertyBindings(
         &self,
+        layout: &layout::result::LayoutPaintOutput<'_>,
         node_ids: &[u64],
     ) -> Vec<prepaint::CompositedAnimationPropertyBinding> {
         let _trace = browser_tracing::span("paint", "PaintEngine.CompositedAnimationBindings");
-        self.pre_paint.CompositedAnimationPropertyBindings(node_ids)
+        let targets = node_ids
+            .iter()
+            .map(|&node_id| (node_id, layout.NodePaintCursor(node_id)))
+            .collect::<Vec<_>>();
+        self.pre_paint.CompositedAnimationPropertyBindings(&targets)
     }
 }
 
