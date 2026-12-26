@@ -66,6 +66,17 @@ fn main() {
                 // getClientRects / getBoundingClientRect: a
                 // `node_binding::NodeRequest` (the Page's geometry door).
                 "getClientRects", "getBoundingClientRect",
+                // aria_attributes.idl (AriaAttributes): the reflected ARIA
+                // attributes (element.cc FastGetAttribute / setAttribute).
+                "ariaAtomic", "ariaAutoComplete", "ariaBusy", "ariaBrailleLabel", "ariaBrailleRoleDescription",
+                "ariaChecked", "ariaColCount", "ariaColIndex", "ariaColIndexText", "ariaColSpan",
+                "ariaCurrent", "ariaDescription", "ariaDisabled", "ariaExpanded", "ariaHasPopup",
+                "ariaHidden", "ariaInvalid", "ariaKeyShortcuts", "ariaLabel", "ariaLevel",
+                "ariaLive", "ariaModal", "ariaMultiLine", "ariaMultiSelectable", "ariaOrientation",
+                "ariaPlaceholder", "ariaPosInSet", "ariaPressed", "ariaReadOnly", "ariaRelevant",
+                "ariaRequired", "ariaRoleDescription", "ariaRowCount", "ariaRowIndex", "ariaRowIndexText",
+                "ariaRowSpan", "ariaSelected", "ariaSetSize", "ariaSort", "ariaValueMax",
+                "ariaValueMin", "ariaValueNow", "ariaValueText",
             ],
             host: &[
                 "scrollTop", "scrollLeft",

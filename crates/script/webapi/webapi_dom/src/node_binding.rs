@@ -1207,6 +1207,31 @@ macro_rules! child_node_insertion {
 
 // ---------------------------------------------------------------- Element
 
+/// `[Reflect]` nullable DOMString attributes of Element (aria_attributes.idl):
+/// `getter / setter = "content attribute"`. The setter runs Element::
+/// setAttribute, or removeAttribute for null, through the element's own
+/// attribute operations.
+macro_rules! reflect_nullable_string {
+    ($($get:ident / $set:ident = $attribute:literal),* $(,)?) => {
+        $(fn $get(&self) -> IDLResult<Option<DOMString>> {
+            Ok(self.Node().FindAttribute($attribute).map(|attribute| Text(attribute.value.as_str())))
+        }
+        fn $set(&mut self, value: Option<DOMString>) -> IDLResult<()> {
+            match value {
+                Some(value) => self
+                    .AttributeOperation(
+                        "setAttribute",
+                        &[HostValue::String($attribute.into()), Self::StringValue(value)],
+                    )
+                    .map(drop),
+                None => self
+                    .AttributeOperation("removeAttribute", &[HostValue::String($attribute.into())])
+                    .map(drop),
+            }
+        })*
+    };
+}
+
 impl ElementImpl for NodeBinding<'_> {
     parent_node_insertion!();
     child_node_insertion!();
@@ -1296,6 +1321,55 @@ impl ElementImpl for NodeBinding<'_> {
         } else {
             node.Name().to_owned()
         }))
+    }
+
+    // aria_attributes.idl: [Reflect=aria_*] DOMString? attributes (Blink
+    // bind_gen reflected nullable strings: FastGetAttribute, null when
+    // absent; setAttribute, or removeAttribute for null).
+    reflect_nullable_string! {
+        ariaAtomic / setAriaAtomic = "aria-atomic",
+        ariaAutoComplete / setAriaAutoComplete = "aria-autocomplete",
+        ariaBusy / setAriaBusy = "aria-busy",
+        ariaBrailleLabel / setAriaBrailleLabel = "aria-braillelabel",
+        ariaBrailleRoleDescription / setAriaBrailleRoleDescription = "aria-brailleroledescription",
+        ariaChecked / setAriaChecked = "aria-checked",
+        ariaColCount / setAriaColCount = "aria-colcount",
+        ariaColIndex / setAriaColIndex = "aria-colindex",
+        ariaColIndexText / setAriaColIndexText = "aria-colindextext",
+        ariaColSpan / setAriaColSpan = "aria-colspan",
+        ariaCurrent / setAriaCurrent = "aria-current",
+        ariaDescription / setAriaDescription = "aria-description",
+        ariaDisabled / setAriaDisabled = "aria-disabled",
+        ariaExpanded / setAriaExpanded = "aria-expanded",
+        ariaHasPopup / setAriaHasPopup = "aria-haspopup",
+        ariaHidden / setAriaHidden = "aria-hidden",
+        ariaInvalid / setAriaInvalid = "aria-invalid",
+        ariaKeyShortcuts / setAriaKeyShortcuts = "aria-keyshortcuts",
+        ariaLabel / setAriaLabel = "aria-label",
+        ariaLevel / setAriaLevel = "aria-level",
+        ariaLive / setAriaLive = "aria-live",
+        ariaModal / setAriaModal = "aria-modal",
+        ariaMultiLine / setAriaMultiLine = "aria-multiline",
+        ariaMultiSelectable / setAriaMultiSelectable = "aria-multiselectable",
+        ariaOrientation / setAriaOrientation = "aria-orientation",
+        ariaPlaceholder / setAriaPlaceholder = "aria-placeholder",
+        ariaPosInSet / setAriaPosInSet = "aria-posinset",
+        ariaPressed / setAriaPressed = "aria-pressed",
+        ariaReadOnly / setAriaReadOnly = "aria-readonly",
+        ariaRelevant / setAriaRelevant = "aria-relevant",
+        ariaRequired / setAriaRequired = "aria-required",
+        ariaRoleDescription / setAriaRoleDescription = "aria-roledescription",
+        ariaRowCount / setAriaRowCount = "aria-rowcount",
+        ariaRowIndex / setAriaRowIndex = "aria-rowindex",
+        ariaRowIndexText / setAriaRowIndexText = "aria-rowindextext",
+        ariaRowSpan / setAriaRowSpan = "aria-rowspan",
+        ariaSelected / setAriaSelected = "aria-selected",
+        ariaSetSize / setAriaSetSize = "aria-setsize",
+        ariaSort / setAriaSort = "aria-sort",
+        ariaValueMax / setAriaValueMax = "aria-valuemax",
+        ariaValueMin / setAriaValueMin = "aria-valuemin",
+        ariaValueNow / setAriaValueNow = "aria-valuenow",
+        ariaValueText / setAriaValueText = "aria-valuetext",
     }
 
     fn id(&self) -> IDLResult<DOMString> {
