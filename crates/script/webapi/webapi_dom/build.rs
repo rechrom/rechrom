@@ -77,6 +77,13 @@ fn main() {
                 "ariaRequired", "ariaRoleDescription", "ariaRowCount", "ariaRowIndex", "ariaRowIndexText",
                 "ariaRowSpan", "ariaSelected", "ariaSetSize", "ariaSort", "ariaValueMax",
                 "ariaValueMin", "ariaValueNow", "ariaValueText",
+                // aria_relationship_attributes.idl (AriaRelationshipAttributes):
+                // element reflection (element.cc:1378-1772, GetElementAttribute /
+                // GetElementArrayAttribute over the dom owner's explicitly set
+                // attr-elements).
+                "ariaActionsElements", "ariaActiveDescendantElement", "ariaControlsElements",
+                "ariaDescribedByElements", "ariaDetailsElements", "ariaErrorMessageElements",
+                "ariaFlowToElements", "ariaLabelledByElements",
             ],
             host: &[
                 "scrollTop", "scrollLeft",

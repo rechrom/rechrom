@@ -205,6 +205,48 @@ function idlAttribute(prototype, interfaceName, member, lenient, setter, unforge
   }
   Object.defineProperty(prototype, member, descriptor);
 }
+// A FrozenArray<Element>? element-array reflection (Element::
+// GetElementArrayAttribute, element.cc:1609-1649): the getter returns the
+// element's cached attr-associated elements while their contents equal the
+// current ones, else a new frozen array it caches (Document's
+// CachedAttrAssociatedElementsMap, per element and attribute); null clears
+// the cache.
+const elementArrayCache = new WeakMap(), elementArrayFreeze = Object.freeze,
+  elementArrayApply = Reflect.apply, elementArrayDefine = Object.defineProperty;
+function idlElementArrayAttribute(prototype, interfaceName, member, lenient, setter, unforgeable) {
+  const native = hostCreateGetter(interfaceName, member, lenient);
+  const get = function() {
+    const elements = elementArrayApply(native, this, []);
+    if (elements === undefined) return elements;
+    let cache = elementArrayCache.get(this);
+    if (elements === null) {
+      if (cache !== undefined) delete cache[member];
+      return null;
+    }
+    if (cache === undefined) {
+      cache = {__proto__: null};
+      elementArrayCache.set(this, cache);
+    }
+    const cached = cache[member];
+    if (cached !== undefined && cached.length === elements.length) {
+      let same = true;
+      for (let i = 0; i < elements.length; i++) {
+        if (cached[i] !== elements[i]) { same = false; break; }
+      }
+      if (same) return cached;
+    }
+    const frozen = elementArrayFreeze(elements);
+    cache[member] = frozen;
+    return frozen;
+  };
+  elementArrayDefine(get, 'name', {value: 'get ' + member, configurable: true});
+  const descriptor = {configurable: !unforgeable, enumerable: true, get};
+  if (setter) {
+    elementArrayDefine(setter, 'name', {value: 'set ' + member, configurable: true});
+    descriptor.set = setter;
+  }
+  elementArrayDefine(prototype, member, descriptor);
+}
 // An EventHandler attribute (Blink bind_gen attribute.py `is_event_handler`:
 // EventTarget::GetAttributeEventListener / SetAttributeEventListener with
 // the attribute name minus `on`) at registration index `index`: its two

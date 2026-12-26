@@ -143,8 +143,11 @@ impl PersistentDocument {
         element: usize,
         candidate: usize,
     ) -> bool {
-        let candidate_root = self.TreeScopeRoot(candidate);
-        let mut element_root = self.TreeScopeRoot(element);
+        // Source: element.cc:548-563. Node::TreeRoot (the topmost inclusive
+        // ancestor), not the TreeScope: a detached element still belongs to
+        // its Document's TreeScope but is not in its tree.
+        let candidate_root = self.TreeRoot(candidate);
+        let mut element_root = self.TreeRoot(element);
         loop {
             if candidate_root == element_root {
                 return true;
@@ -152,7 +155,7 @@ impl PersistentDocument {
             let Some(host) = self.ShadowHost(element_root) else {
                 return false;
             };
-            element_root = self.TreeScopeRoot(host);
+            element_root = self.TreeRoot(host);
         }
     }
     pub fn SetElementAttribute(&mut self, element: usize, name: &str, target: Option<usize>) {
@@ -168,28 +171,99 @@ impl PersistentDocument {
                 },
             );
             self.explicitly_set_element_attributes
-                .insert((element, name.into()), target);
+                .insert((element, name.into()), vec![target]);
         } else {
             self.explicitly_set_element_attributes
                 .remove(&(element, name.into()));
             self.RemoveAttribute(element, name, "");
         }
     }
-    pub fn GetElementAttribute(&self, element: usize, name: &str) -> Option<usize> {
-        if let Some(&target) = self
-            .explicitly_set_element_attributes
+    // Source: element.cc:1351-1365 (GetExplicitlySetElementsForAttr): an
+    // empty explicitly set list counts as none.
+    fn ExplicitlySetElementsForAttr(&self, element: usize, name: &str) -> Option<&[usize]> {
+        self.explicitly_set_element_attributes
             .get(&(element, name.into()))
-        {
+            .map(Vec::as_slice)
+            .filter(|elements| !elements.is_empty())
+    }
+    fn ContentAttribute(&self, element: usize, name: &str) -> Option<&str> {
+        self.Node(element)
+            .attributes
+            .iter()
+            .find(|attribute| attribute.namespace_uri.is_empty() && attribute.local_name == name)
+            .map(|attribute| attribute.value.as_str())
+    }
+    pub fn GetElementAttribute(&self, element: usize, name: &str) -> Option<usize> {
+        if let Some(elements) = self.ExplicitlySetElementsForAttr(element, name) {
+            let target = elements[0];
             return self
                 .ElementIsDescendantOfShadowIncludingAncestor(element, target)
                 .then_some(target);
         }
-        let id = &self
-            .Node(element)
-            .attributes
-            .iter()
-            .find(|attribute| attribute.namespace_uri.is_empty() && attribute.local_name == name)?
-            .value;
+        let id = self.ContentAttribute(element, name)?;
+        self.getElementByIdIncludingDisconnected(element, id)
+    }
+    // Source: element.cc:1593-1607 (GetAttrAssociatedElements): the
+    // explicitly set attr-elements still in a shadow-including ancestor
+    // scope, else the elements named by the content attribute's ASCII
+    // whitespace-separated ids (aria-labelledby falling back to the
+    // aria-labeledby spelling); None when that content attribute is absent.
+    pub fn GetAttrAssociatedElements(&self, element: usize, name: &str) -> Option<Vec<usize>> {
+        if let Some(elements) = self.ExplicitlySetElementsForAttr(element, name) {
+            return Some(
+                elements
+                    .iter()
+                    .copied()
+                    .filter(|&candidate| {
+                        self.ElementIsDescendantOfShadowIncludingAncestor(element, candidate)
+                    })
+                    .collect(),
+            );
+        }
+        let mut attr = name;
+        if attr == "aria-labelledby"
+            && self.ContentAttribute(element, "aria-labeledby").is_some()
+            && self.ContentAttribute(element, "aria-labelledby").is_none()
+        {
+            attr = "aria-labeledby";
+        }
+        let value = self.ContentAttribute(element, attr)?;
+        Some(
+            value
+                .split(|c: char| c.is_ascii_whitespace())
+                .filter(|id| !id.is_empty())
+                .filter_map(|id| self.getElementByIdIncludingDisconnected(element, id))
+                .collect(),
+        )
+    }
+    // Source: element.cc:1651-1706 (SetElementArrayAttribute) for a non-null
+    // value: setAttribute(name, g_empty_atom), then the given elements as the
+    // explicitly set attr-elements (after the content attribute change, which
+    // clears them through SynchronizeContentAttributeAndElementReference).
+    // A null value is Element::removeAttribute, which clears them as well.
+    pub fn SetElementArrayAttribute(&mut self, element: usize, name: &str, targets: &[usize]) {
+        assert_eq!(self.Node(element).Type(), DOMNodeType::kElement);
+        self.SetAttribute(
+            element,
+            DOMAttribute {
+                local_name: name.into(),
+                value: String::new(),
+                ..DOMAttribute::default()
+            },
+        );
+        // GCedHeapLinkedHashSet: insertion order, each element once.
+        let mut stored = Vec::with_capacity(targets.len());
+        for &target in targets {
+            assert_eq!(self.Node(target).Type(), DOMNodeType::kElement);
+            if !stored.contains(&target) {
+                stored.push(target);
+            }
+        }
+        self.explicitly_set_element_attributes
+            .insert((element, name.into()), stored);
+    }
+    // Source: element.cc:1462-1488 (getElementByIdIncludingDisconnected).
+    fn getElementByIdIncludingDisconnected(&self, element: usize, id: &str) -> Option<usize> {
         if id.is_empty() {
             return None;
         }
@@ -216,7 +290,8 @@ impl PersistentDocument {
             }
             None
         }
-        find(self, self.TreeScopeRoot(element), id)
+        // element.cc:1480: ElementTraversal::DescendantsOf(element.TreeRoot()).
+        find(self, self.TreeRoot(element), id)
     }
     pub fn GetShadowReferenceTargetOrSelf(&self, element: usize) -> Option<usize> {
         if !self.ShadowRootReferenceTargetEnabled() {

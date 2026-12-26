@@ -1232,7 +1232,92 @@ macro_rules! reflect_nullable_string {
     };
 }
 
+/// aria_relationship_attributes.idl element reflection:
+/// `getter / setter = "content attribute"` for an `Element?` attribute
+/// (Element::GetElementAttribute / SetElementAttribute, element.cc:
+/// 1378-1516) and `array getter / setter = "content attribute"` for a
+/// `FrozenArray<Element>?` one (GetElementArrayAttribute /
+/// SetElementArrayAttribute, element.cc:1609-1706; the runtime's
+/// idlElementArrayAttribute keeps the cached frozen array). Both read and
+/// write the dom owner's explicitly set attr-elements; null removes the
+/// content attribute, which clears them.
+macro_rules! reflect_elements {
+    (single: $($get:ident / $set:ident = $attribute:literal),* ;
+     array: $($aget:ident / $aset:ident = $aattribute:literal),* $(,)?) => {
+        $(fn $get(&self) -> IDLResult<Option<HostObjectRef>> {
+            Ok(self.Reference(self.document.GetElementAttribute(self.index, $attribute)))
+        }
+        fn $set(&mut self, value: Option<HostObjectRef>) -> IDLResult<()> {
+            let Some(value) = value else {
+                return self.RemoveReflectedElementAttribute($attribute);
+            };
+            let element = self.ResolveReflectedElement(value)?;
+            self.Mutate(DOMMutation {
+                mutation_type: DOMMutationType::kSetAttribute,
+                target_node_id: self.receiver,
+                name: $attribute.into(),
+                source_node_id: self.document.Node(element).Id(),
+                ..Default::default()
+            });
+            Ok(())
+        })*
+        $(fn $aget(&self) -> IDLResult<Option<Vec<HostObjectRef>>> {
+            Ok(self
+                .document
+                .GetAttrAssociatedElements(self.index, $aattribute)
+                .map(|elements| elements.into_iter().map(|e| Object(self.document, e)).collect()))
+        }
+        fn $aset(&mut self, value: Option<Vec<HostObjectRef>>) -> IDLResult<()> {
+            let Some(value) = value else {
+                return self.RemoveReflectedElementAttribute($aattribute);
+            };
+            let mut node_ids = Vec::with_capacity(value.len());
+            for object in value {
+                let element = self.ResolveReflectedElement(object)?;
+                node_ids.push(self.document.Node(element).Id());
+            }
+            self.Mutate(DOMMutation {
+                mutation_type: DOMMutationType::kSetAttribute,
+                target_node_id: self.receiver,
+                name: $aattribute.into(),
+                node_ids,
+                ..Default::default()
+            });
+            Ok(())
+        })*
+    };
+}
+
+impl NodeBinding<'_> {
+    /// An Element argument of an element-reflecting setter (brand-checked
+    /// by the generated wrapper).
+    fn ResolveReflectedElement(&self, object: HostObjectRef) -> IDLResult<usize> {
+        let element = self.Resolve(object)?;
+        if self.document.Node(element).Type() != DOMNodeType::kElement {
+            return Err(IDLException::TypeError("Failed to convert value to 'Element'.".into()));
+        }
+        Ok(element)
+    }
+    /// A null element reflection: Element::removeAttribute (which also
+    /// clears the explicitly set attr-elements).
+    fn RemoveReflectedElementAttribute(&mut self, attribute: &str) -> IDLResult<()> {
+        self.AttributeOperation("removeAttribute", &[HostValue::String(attribute.into())])
+            .map(drop)
+    }
+}
+
 impl ElementImpl for NodeBinding<'_> {
+    reflect_elements! {
+        single: ariaActiveDescendantElement / setAriaActiveDescendantElement = "aria-activedescendant";
+        array:
+        ariaActionsElements / setAriaActionsElements = "aria-actions",
+        ariaControlsElements / setAriaControlsElements = "aria-controls",
+        ariaDescribedByElements / setAriaDescribedByElements = "aria-describedby",
+        ariaDetailsElements / setAriaDetailsElements = "aria-details",
+        ariaErrorMessageElements / setAriaErrorMessageElements = "aria-errormessage",
+        ariaFlowToElements / setAriaFlowToElements = "aria-flowto",
+        ariaLabelledByElements / setAriaLabelledByElements = "aria-labelledby",
+    }
     parent_node_insertion!();
     child_node_insertion!();
     parent_node_children!();

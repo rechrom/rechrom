@@ -254,7 +254,10 @@ pub struct DOMMutation {
     /// `source_node_id` is resolved there, not in the target's arena.
     pub import_source: Option<DOMImportSource>,
     pub before_node_id: u64,
-    /// Ordered source identities for atomic HTMLSlotElement.assign().
+    /// Ordered source identities for atomic HTMLSlotElement.assign(). For
+    /// kSetAttribute, a non-empty list is the explicitly set attr-elements of
+    /// Element::SetElementArrayAttribute (the content attribute becomes the
+    /// empty string).
     pub node_ids: Vec<u64>,
     /// CharacterData::replaceData offsets/counts use UTF-16 code units.
     pub offset: usize,
@@ -490,6 +493,18 @@ pub(crate) fn ValidateDOMMutation(
                 return Err(DOMException {
                     kind: DOMExceptionKind::InvalidArgument,
                     message: "DOM attribute mutation name is empty",
+                });
+            }
+            if mutation.mutation_type == DOMMutationType::kSetAttribute
+                && mutation.node_ids.iter().any(|&id| {
+                    document
+                        .FindNodeById(id)
+                        .is_none_or(|element| document.Node(element).Type() != DOMNodeType::kElement)
+                })
+            {
+                return Err(DOMException {
+                    kind: DOMExceptionKind::InvalidArgument,
+                    message: "reflected attribute elements must be elements",
                 });
             }
             if mutation.mutation_type == DOMMutationType::kSetAttribute
@@ -1105,6 +1120,24 @@ pub fn TryApplyDOMMutations(
                     .FindNodeById(mutation.source_node_id)
                     .expect("validated reflected attribute element must exist");
                 document.SetElementAttribute(target, &mutation.name, Some(element));
+            }
+            DOMMutationType::kSetAttribute if !mutation.node_ids.is_empty() => {
+                // Element::SetElementArrayAttribute (element.cc:1651-1706, a
+                // FrozenArray<Element>? reflecting IDL setter such as
+                // ariaLabelledByElements): setAttribute(name, g_empty_atom),
+                // then the explicitly set attr-elements. An empty list is
+                // the plain empty-string attribute (GetExplicitlySetElementsForAttr
+                // treats an empty set as none).
+                let elements: Vec<usize> = mutation
+                    .node_ids
+                    .iter()
+                    .map(|&id| {
+                        document
+                            .FindNodeById(id)
+                            .expect("validated reflected attribute elements must exist")
+                    })
+                    .collect();
+                document.SetElementArrayAttribute(target, &mutation.name, &elements);
             }
             DOMMutationType::kSetAttribute => {
                 let attribute = DOMAttribute {

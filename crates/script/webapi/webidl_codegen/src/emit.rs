@@ -1025,13 +1025,35 @@ impl Emitter<'_> {
                                 );
                             }
                             let helper = format!("{name}_set_{}", attribute.name.replace('-', "_"));
-                            let _ = writeln!(
-                                helpers,
-                                "{ALLOW}\nfn {helper}(imp: &mut dyn {name}Impl, arguments: &[R::HostValue]) -> R::IDLResult<R::HostResult> {{\n    let undefined = R::HostValue::Undefined(R::JavaScriptUndefined);\n    let ctx = R::IDLContext {{ interface: \"{name}\", member: \"{}\", operation: R::IDLOperation::Set, argument: 0, type_name: \"{}\" }};\n    let v0 = arguments.first().unwrap_or(&undefined);\n    let value = ({})?;\n    Ok(R::Finish(imp.{setter}(value), {raises_set}))\n}}",
-                                attribute.name,
-                                Escape(&attribute.ty.ty.Display()),
-                                Self::Convert(&res, &ext, 0)
-                            );
+                            // A nullable sequence attribute (FrozenArray<T>?):
+                            // emit_js sends null, or the length, the
+                            // [CEReactions] flag and the converted elements
+                            // (the sequence wire), so the elements are read
+                            // from the third value on.
+                            let nullable_sequence = match &res {
+                                Res::Nullable(inner) => match inner.as_ref() {
+                                    Res::Seq(item) if !self.IsStructured(&attribute.ty.ty) => Some(item.as_ref().clone()),
+                                    _ => None,
+                                },
+                                _ => None,
+                            };
+                            if let Some(item) = nullable_sequence {
+                                let _ = writeln!(
+                                    helpers,
+                                    "{ALLOW}\nfn {helper}(imp: &mut dyn {name}Impl, arguments: &[R::HostValue]) -> R::IDLResult<R::HostResult> {{\n    let undefined = R::HostValue::Undefined(R::JavaScriptUndefined);\n    let ctx = R::IDLContext {{ interface: \"{name}\", member: \"{}\", operation: R::IDLOperation::Set, argument: 0, type_name: \"{}\" }};\n    let v0 = arguments.first().unwrap_or(&undefined);\n    let value = if R::IsNullish(v0) {{ None }} else {{\n        let mut items = Vec::new();\n        for v1 in arguments.iter().skip(2) {{ items.push(({})?); }}\n        Some(items)\n    }};\n    Ok(R::Finish(imp.{setter}(value), {raises_set}))\n}}",
+                                    attribute.name,
+                                    Escape(&attribute.ty.ty.Display()),
+                                    Self::Convert(&item, &[], 1)
+                                );
+                            } else {
+                                let _ = writeln!(
+                                    helpers,
+                                    "{ALLOW}\nfn {helper}(imp: &mut dyn {name}Impl, arguments: &[R::HostValue]) -> R::IDLResult<R::HostResult> {{\n    let undefined = R::HostValue::Undefined(R::JavaScriptUndefined);\n    let ctx = R::IDLContext {{ interface: \"{name}\", member: \"{}\", operation: R::IDLOperation::Set, argument: 0, type_name: \"{}\" }};\n    let v0 = arguments.first().unwrap_or(&undefined);\n    let value = ({})?;\n    Ok(R::Finish(imp.{setter}(value), {raises_set}))\n}}",
+                                    attribute.name,
+                                    Escape(&attribute.ty.ty.Display()),
+                                    Self::Convert(&res, &ext, 0)
+                                );
+                            }
                             let _ = writeln!(arms, "        (R::IDLOperation::Set, \"{}\") => {helper}(imp, arguments),", attribute.name);
                         }
                     }

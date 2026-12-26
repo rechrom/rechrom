@@ -1689,7 +1689,10 @@ pub struct PersistentDocument {
     template_override_insertion_targets: HashMap<usize, usize>,
     // cpp: document.h declarative_shadow_root_allow_state_, per Document node.
     declarative_shadow_root_allow_states: HashMap<u64, DeclarativeShadowRootAllowState>,
-    explicitly_set_element_attributes: HashMap<(usize, String), usize>,
+    /// Element::RareData's ExplicitlySetAttrElementsMap: per (element,
+    /// attribute) the ordered explicitly set attr-elements (one for an
+    /// Element? reflection, any number for a FrozenArray<Element>? one).
+    explicitly_set_element_attributes: HashMap<(usize, String), Vec<usize>>,
     shadow_root_reference_target_enabled: bool,
     select_source_features: DOMSelectSourceFeatures,
     select_elements_allocated: usize,

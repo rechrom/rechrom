@@ -376,7 +376,48 @@ impl Emitter<'_> {
                     IdlType::FrozenArray(item) | IdlType::Sequence(item) => Some(item.clone()),
                     _ => None,
                 };
-                let call = if let Some(item) = sequence_item {
+                // A nullable sequence-typed attribute (FrozenArray<T>?, such
+                // as ariaLabelledByElements): null / undefined cross as null,
+                // any other value runs the sequence conversion (Web IDL
+                // 3.2.27: @@iterator, each element converted) and crosses
+                // as the converted array the generated dispatch reads.
+                let nullable_sequence_item = match self.Unalias(&attribute.ty.ty) {
+                    IdlType::Nullable(inner) if !self.IsStructured(inner) => match self.Unalias(inner) {
+                        IdlType::FrozenArray(item) | IdlType::Sequence(item) => Some(item.clone()),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let call = if let Some(item) = nullable_sequence_item {
+                    // An interface element that fails its brand check throws
+                    // NativeValueTraits' ExceptionMessages::
+                    // FailedToConvertJSValue ("Failed to convert value to
+                    // 'T'.") after the setter's context.
+                    let (inner, converted) = match self.Unalias(&item) {
+                        IdlType::Named(item_name)
+                            if matches!(self.model.Lookup(item_name), Kind::Interface(_)) =>
+                        {
+                            (
+                                String::new(),
+                                format!(
+                                    "idlInterfaceValue(v, {}, {})",
+                                    Quote(item_name),
+                                    Quote(&format!(
+                                        "Failed to set the '{}' property on '{}': Failed to convert value to '{item_name}'.",
+                                        attribute.name, name
+                                    ))
+                                ),
+                            )
+                        }
+                        _ => self.ConvertJS(&item, &[], "v", &prefix, &site),
+                    };
+                    statements = format!(
+                        "  const items = value == null ? null : idlSequence(value, v => {{\n{inner}    return {converted}; }}, {});\n",
+                        Quote(&format!("{prefix} cannot be converted to a sequence."))
+                    );
+                    let ce = Has(&attribute.ext, "CEReactions");
+                    format!("(items === null ? S({this}, null, {ce}) : S({this}, items.length, {ce}, ...items))")
+                } else if let Some(item) = sequence_item {
                     let (inner, converted) = self.ConvertJS(&item, &[], "v", &prefix, &site);
                     statements.push_str(&format!(
                         "  const items = idlSequence(value, v => {{\n{inner}    return {converted}; }}, {});\n",
@@ -403,15 +444,26 @@ impl Emitter<'_> {
                 setter_member = true;
                 format!("function(value) {{\n  {check}\n{statements}  {call};\n}}")
             };
+            // A FrozenArray<Element>? attribute is an element-array
+            // reflection (Element::GetElementArrayAttribute): its getter
+            // keeps the cached frozen array while the elements are unchanged.
+            let element_array = matches!(
+                self.Unalias(&attribute.ty.ty),
+                IdlType::Nullable(inner) if matches!(
+                    self.Unalias(inner),
+                    IdlType::FrozenArray(item) if matches!(self.Unalias(item), IdlType::Named(n) if n == "Element")
+                )
+            );
+            let installer = if element_array { "idlElementArrayAttribute" } else { "idlAttribute" };
             if setter_member {
                 let _ = writeln!(
                     out,
-                    "{{ const S = idlMember({q}, {index}, IDL_SETTER);\nidlAttribute({member_target}, {q}, {member_q}, {lenient}, {setter}, {unforgeable}); }}"
+                    "{{ const S = idlMember({q}, {index}, IDL_SETTER);\n{installer}({member_target}, {q}, {member_q}, {lenient}, {setter}, {unforgeable}); }}"
                 );
             } else {
                 let _ = writeln!(
                     out,
-                    "idlAttribute({member_target}, {q}, {member_q}, {lenient}, {setter}, {unforgeable});"
+                    "{installer}({member_target}, {q}, {member_q}, {lenient}, {setter}, {unforgeable});"
                 );
             }
         }
