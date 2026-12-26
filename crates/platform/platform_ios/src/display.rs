@@ -1,4 +1,4 @@
-//! Screen geometry and demand-driven display timing. See metal.rs for output.
+//! Screen geometry and demand-driven display timing. See output.rs for output.
 use super::{Event, Handle, Scene, View};
 use platform::{
     display::{ColorGamut, DisplayProvider, ScreenInfo, ScreenRect},

@@ -29,6 +29,7 @@ RC_SCROLL_PROBE=1 SRCROOT="$PWD/apps/rechrom_ios" PLATFORM_NAME="$sdk" ARCHS=arm
 python3 -B tools/ios_scroll_probe/project.py "$work"
 args=(-project "$work/Rechrom.xcodeproj" -target Rechrom -configuration Iteration -sdk "$sdk"
       "SYMROOT=$out/Products" "OBJROOT=$work/Intermediates.noindex" "RECHROM_BUNDLE_ID=$bundle"
+      'LIBRARY_SEARCH_PATHS=$(inherited) "$(SRCROOT)/library"'
       'GCC_PREPROCESSOR_DEFINITIONS=$(inherited) RC_SCROLL_PROBE=1')
 if [[ $sdk == iphoneos ]]; then args+=("DEVELOPMENT_TEAM=$DEVELOPMENT_TEAM" -allowProvisioningUpdates); fi
 xcodebuild "${args[@]}" build

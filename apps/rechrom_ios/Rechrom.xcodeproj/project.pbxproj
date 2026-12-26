@@ -11,7 +11,8 @@
 		BC0000000000000000000003 /* RCTextInput.m */ = {isa = PBXBuildFile; fileRef = FC0000000000000000000003; };
 		BC0000000000000000000004 /* librechrom_ios.a */ = {isa = PBXBuildFile; fileRef = FC0000000000000000000004; };
 		BC0000000000000000000005 /* BrowserTests.swift */ = {isa = PBXBuildFile; fileRef = FC0000000000000000000005; };
-		BC0000000000000000000006 /* RCMetal.m */ = {isa = PBXBuildFile; fileRef = FC000000000000000000000C; };
+		BC0000000000000000000007 /* RCOutput.m */ = {isa = PBXBuildFile; fileRef = FC0000000000000000000011; };
+		BC0000000000000000000008 /* RCIOSurface.m */ = {isa = PBXBuildFile; fileRef = FC0000000000000000000013; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -36,9 +37,10 @@
 		FC0000000000000000000009 = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "build-rust.sh"; sourceTree = "<group>"; };
 		FC000000000000000000000A = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Rechrom.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		FC000000000000000000000B = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RechromUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		FC000000000000000000000C = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = RCMetal.m; sourceTree = "<group>"; };
-		FC000000000000000000000D = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = RCMetal.h; sourceTree = "<group>"; };
-		FC000000000000000000000E = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = RCMetalFlights.h; sourceTree = "<group>"; };
+		FC0000000000000000000010 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = RCOutput.h; sourceTree = "<group>"; };
+		FC0000000000000000000011 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = RCOutput.m; sourceTree = "<group>"; };
+		FC0000000000000000000012 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = RCIOSurface.h; sourceTree = "<group>"; };
+		FC0000000000000000000013 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = RCIOSurface.m; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -60,7 +62,7 @@
 		};
 		FA0000000000000000000003 = {
 			isa = PBXGroup;
-			children = (FC0000000000000000000007, FC0000000000000000000008, FC0000000000000000000002, FC0000000000000000000003, FC000000000000000000000D, FC000000000000000000000E, FC000000000000000000000C,);
+			children = (FC0000000000000000000007, FC0000000000000000000008, FC0000000000000000000002, FC0000000000000000000003, FC0000000000000000000010, FC0000000000000000000011, FC0000000000000000000012, FC0000000000000000000013,);
 			name = platform_ios;
 			path = ../../crates/platform/platform_ios/ios;
 			sourceTree = "<group>";
@@ -138,7 +140,7 @@
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
-		BA0000000000000000000001 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (BC0000000000000000000001, BC0000000000000000000002, BC0000000000000000000003, BC0000000000000000000006,); runOnlyForDeploymentPostprocessing = 0; };
+		BA0000000000000000000001 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (BC0000000000000000000001, BC0000000000000000000002, BC0000000000000000000003, BC0000000000000000000007, BC0000000000000000000008,); runOnlyForDeploymentPostprocessing = 0; };
 		BA0000000000000000000002 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (BC0000000000000000000005,); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
@@ -175,7 +177,7 @@
 				HEADER_SEARCH_PATHS = ("$(inherited)", "$(SRCROOT)/../../crates/platform/platform_ios/ios",);
 				INFOPLIST_FILE = ios/Info.plist;
 				MARKETING_VERSION = 0.0.1;
-				OTHER_LDFLAGS = ("$(inherited)", "-framework", UIKit, "-framework", Foundation, "-framework", QuartzCore, "-framework", Metal, "-framework", CoreFoundation, "-framework", CoreText, "-framework", CoreGraphics, "-lc++", "-liconv",);
+				OTHER_LDFLAGS = ("$(inherited)", "-framework", UIKit, "-framework", Foundation, "-framework", QuartzCore, "-framework", IOSurface, "-framework", CoreFoundation, "-framework", CoreText, "-framework", CoreGraphics, "-lc++", "-liconv",);
 				PRODUCT_BUNDLE_IDENTIFIER = "$(RECHROM_BUNDLE_ID)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 			};

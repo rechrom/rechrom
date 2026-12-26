@@ -4,12 +4,12 @@
 
 mod display;
 mod input;
-mod metal;
+mod output;
 mod services;
 mod text_input;
 
 use display::{Display, Link};
-use metal::Surface;
+use output::Surface;
 use platform::host::{
     drag,
     window::{

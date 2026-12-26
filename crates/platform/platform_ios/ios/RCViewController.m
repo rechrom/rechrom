@@ -1,5 +1,5 @@
 #import "RCBridge.h"
-#import "RCMetal.h"
+#import "RCIOSurface.h"
 #import <UIKit/UIUpdateActionPhase.h>
 #import <UIKit/UIUpdateInfo.h>
 #import <UIKit/UIUpdateLink.h>
@@ -10,6 +10,7 @@
 #if defined(RC_SCROLL_PROBE)
 extern void rc_probe_tick(double model, double period, bool input, double start, double end);
 extern bool rc_probe_tracks(RCSurface *surface, UITouch *touch);
+extern CGFloat rc_probe_hit_x(CGFloat x);
 extern void rc_probe_pan(RCSurface *surface, UITouch *touch, const RCPan *pan, uint8_t phase, double sampleTime);
 #endif
 
@@ -59,7 +60,7 @@ void rc_title(void *view, const uint8_t *bytes, size_t length) {
 }
 
 @interface RCSurface () <UIGestureRecognizerDelegate>
-@property(nonatomic, strong) RCMetal *output;
+@property(nonatomic, strong) id<RCOutput> output;
 @property(nonatomic, strong) UIPanGestureRecognizer *pan;
 @property(nonatomic, strong) UIUpdateLink *updates API_AVAILABLE(ios(18.0));
 @property(nonatomic, strong) CADisplayLink *legacyLink;
@@ -71,7 +72,7 @@ void rc_arm_link(void *view) {
 }
 
 // Resolve the view exactly once, at attachment on the main queue.
-const void *rc_metal_retain(void *view) {
+const void *rc_output_retain(void *view) {
     return CFBridgingRetain(((__bridge RCSurface *)view).output);
 }
 
@@ -82,7 +83,12 @@ const void *rc_metal_retain(void *view) {
     CGPoint _translation, _releaseVelocity;
 }
 
-+ (Class)layerClass { return CAMetalLayer.class; }
+// Each IOSurface contains a complete frame. Suppress only the transition
+// between frames, including when the host is animating this view.
+- (id<CAAction>)actionForLayer:(CALayer *)layer forKey:(NSString *)key {
+    if ([key isEqualToString:@"contents"] && layer == self.layer) return NSNull.null;
+    return [super actionForLayer:layer forKey:key];
+}
 
 - (void)observeInput {
     self.pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(observePan:)];
@@ -140,7 +146,7 @@ const void *rc_metal_retain(void *view) {
 static const float RCMinimumActiveFPS = 30.f;
 
 // The Rust VSyncProvider owns demand. Select one native source for the
-// lifetime of this surface. Both call back after touch dispatch on the UI thread.
+// lifetime of this surface. Both run on the UI thread.
 - (void)installFrameSource {
     if (@available(iOS 18.0, *)) {
         __weak RCSurface *weakSurface = self;
@@ -225,7 +231,7 @@ static const float RCMinimumActiveFPS = 30.f;
 
 - (void)pulse:(CFTimeInterval)model period:(CFTimeInterval)period target:(CFTimeInterval)target {
     if (!self.active || !self.scene || !_needsFrames || !(model > _lastModel)) return;
-    // Use the model time even if UIKit delivered this callback early.
+    // Preserve the source clock even if UIKit delivered this callback early.
     // The interval is a scheduling hint, never the elapsed physics time.
     if (!(period > 0)) period = 1.0 / MAX(1, self.window.windowScene.screen.maximumFramesPerSecond);
     BOOL input = _inputPending;
@@ -292,6 +298,9 @@ static const float RCMinimumActiveFPS = 30.f;
         for (NSUInteger j = 0; j < count; ++j) {
             UITouch *point = batch.count ? batch[j] : touch;
             CGPoint p = [point preciseLocationInView:self];
+#if defined(RC_SCROLL_PROBE)
+            p.x = rc_probe_hit_x(p.x);
+#endif
             samples[j] = (RCSample){
                 .identity = (uintptr_t)(__bridge void *)touch,
                 .x = p.x, .y = p.y, .timestamp = point.timestamp,
@@ -354,10 +363,10 @@ static const float RCMinimumActiveFPS = 30.f;
     _surface.content = [[UIAccessibilityElement alloc] initWithAccessibilityContainer:_surface];
     _surface.content.accessibilityIdentifier = @"Rechrom.Surface";
     _surface.content.accessibilityLabel = @"Rechrom";
-    _surface.opaque = YES;
-    _surface.output = [[RCMetal alloc] initWithLayer:(CAMetalLayer *)_surface.layer];
+    _surface.opaque = NO;
+    _surface.output = [[RCIOSurface alloc] initWithLayer:_surface.layer];
     if (!_surface.output) {
-        NSLog(@"Rechrom failed to create a Metal output surface");
+        NSLog(@"Rechrom failed to create an output surface");
         [self disconnect];
         return;
     }
