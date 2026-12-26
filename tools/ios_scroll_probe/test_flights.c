@@ -4,39 +4,25 @@
 
 int main(void) {
     RCFlights q = {0};
-    int a, b, c, d, first, second;
-    void *ack;
-    assert(rc_submit(&q, 0, 41, &a));
-    assert(rc_gpu_done(&q, 0, &first) == &first);
-    assert(rc_submit(&q, 0, 42, &b));
-    assert(!rc_submit(&q, 0, 43, &c));
-    assert(!rc_gpu_done(&q, 0, &second));
+    int frame[12], replacement;
+    // Feedback may trail many submissions. The OS owns drawable capacity.
+    for (unsigned i = 0; i < 12; ++i)
+        assert(rc_submit(&q, 0, i, &frame[i]));
+    for (unsigned i = 0; i < 12; ++i) {
+        unsigned j = i * 5 % 12;
+        assert(rc_take_feedback(&q, 0, j) == &frame[j]);
+        assert(!rc_take_feedback(&q, 0, j));
+    }
+    assert(!q.pending);
 
-    // Either drawable can retire first. A duplicate cannot release another swap.
-    assert(rc_take_feedback(&q, 0, 42, &ack) == &b && ack == &second);
-    assert(!rc_take_feedback(&q, 0, 42, &ack) && !ack);
-    assert(rc_submit(&q, 0, 43, &c));
-    assert(!rc_gpu_done(&q, 0, &first));
-    assert(!rc_take_feedback(&q, 0, 42, &ack) && !ack);
-
-    // Invalidate during nextDrawable. An old submission or completion cannot
-    // affect a new scene, even if it reused the same sequence numbers.
+    // Invalidation during acquisition, reuse of a sequence, late callback.
+    assert(rc_submit(&q, 0, 43, &frame[0]));
     RCFlights retired = rc_retire(&q);
-    assert(retired.count == 2 && !q.count);
-    assert(retired.pending[0].feedback == &a && retired.pending[1].feedback == &c);
-    assert(retired.waitingSwap == &first && !q.waitingSwap);
-    assert(!rc_submit(&q, 0, 44, &a));
-    assert(rc_submit(&q, 1, 41, &d));
-    assert(rc_submit(&q, 1, 43, &b));
-    assert(!rc_gpu_done(&q, 1, &second));
-    assert(rc_gpu_done(&q, 0, &first) == &first);
-    assert(!rc_take_feedback(&q, 0, 41, &ack) && !ack);
-    assert(rc_take_feedback(&q, 1, 41, &ack) == &d && ack == &second);
-
-    // Presentation or failed read arrives before the completion handler.
-    assert(rc_take_feedback(&q, 1, 43, &ack) == &b && !ack);
-    assert(rc_gpu_done(&q, 1, &first) == &first);
-    assert(!rc_take_feedback(&q, 1, 43, &ack) && !ack);
-    assert(!q.count && !q.waitingSwap);
+    assert(!rc_submit(&q, 0, 44, &frame[1]));
+    assert(rc_submit(&q, 1, 43, &replacement));
+    assert(!rc_take_feedback(&q, 0, 43));
+    assert(rc_take_feedback(&retired, 0, 43) == &frame[0]);
+    assert(rc_take_feedback(&q, 1, 43) == &replacement);
+    assert(!q.pending && !retired.pending);
     return 0;
 }
