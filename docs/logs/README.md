@@ -9,19 +9,14 @@ even when the root cause is open.
 
 | Area | Question | Finding |
 | --- | --- | --- |
-| iOS | [Why can a fast Metal frame appear a refresh late?](ios/metal-drawable-recycling.md) | In the recorded case, drawable acquisition and submission moved by a refresh while GPU execution barely moved. The exact queue branch remains open. |
-| iOS | [Should CAMetalDisplayLink drive iOS BeginFrames?](ios/metal-display-link.md) | Keep the default. The single-source browser trial issued 113 present requests/s but displayed 58.3 frames/s during scrolling. |
-| iOS | [Does returning from CATransaction.commit mean the frame was sent?](ios/iosurface-transaction-timing.md) | Nested commits can return before sending. Probe label refreshes coincide with a shorter handoff and more work in the following update. |
-| iOS | [Why can smooth IOSurface scrolling follow a drag one update late?](ios/iosurface-scroll-latency.md) | All 597 comparable images missed the regular commit. In 534 associated pairs the system swaps were one apart. |
-| iOS | [How do Flutter and WebKit get a drag into a CA update?](ios/flutter-webkit-drag-timing.md) | Flutter brings frame requests forward. WebKit can move existing pixels independently of web-process repaint. |
-| iOS | [Why can a single Metal canvas look smooth while mixed motion stutters?](ios/metal-game-frame-pacing.md) | A server-driven animation reproduced 60 new images over 90 swaps with zero app transaction sends. The model and presentation intervals alternated in opposite phases. |
-| iOS | [Can Metal join a swap after a UIKit commit?](ios/metal-image-queue-sampling.md) | A later Metal request joined a swap even after transaction receipt. All 540 matched opaque images still trailed their originating tick by one or two swaps. |
+| iOS | [Why did scrolling shake, then feel one frame late?](ios/scrolling.md) | Metal reuse affected cadence. A bounded wait brought all 342 available drag images into the current UIKit update. Visible latency remains unverified. |
 
 ## Where to write
 
 - Use `docs/logs/<area>/<topic>.md`. Use lowercase names with hyphens.
   Search this index and the relevant subsystem first.
-- Keep one entry per question. Update it as evidence changes. Retain the
+- Keep one entry per investigation. Fold related experiments, alternative
+  designs and follow-up measurements into that entry. Retain the
   version and conditions of an older result when they explain a difference.
   Add a row here when introducing a topic.
 - Link to existing subsystem notes, code and fixtures. Keep setup instructions
