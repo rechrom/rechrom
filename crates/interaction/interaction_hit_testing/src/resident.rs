@@ -614,6 +614,19 @@ impl<'a> ResidentLayer<'a> {
     pub fn Identity(&self) -> usize {
         self.resident.Identity()
     }
+    pub fn HasSelfPaintingLayerDescendant(&self) -> bool {
+        self.Native().HasSelfPaintingLayerDescendant()
+    }
+    pub fn ChildPaintBlockedByDisplayLock(&self) -> bool {
+        self.Object().ChildPaintBlockedByDisplayLock()
+    }
+    pub fn IsViewTransitionRoot(&self) -> bool {
+        self.Object().IsViewTransitionRoot()
+    }
+    pub fn IsTraversableInline(&self) -> bool {
+        let object = self.Object();
+        object.IsLayoutInline() && object.CanTraversePhysicalFragments()
+    }
     pub fn Facts(&self) -> LayerFacts {
         let layer = self.Native();
         LayerFacts {
@@ -855,19 +868,15 @@ impl<'a> ResidentLayer<'a> {
     pub fn OverlayOverflowControlsAfter(
         &self,
         child: &ResidentLayer<'_>,
-    ) -> Box<dyn DoubleEndedIterator<Item = ResidentLayer<'a>> + '_> {
-        let source = child
-            .FirstFragment()
-            .LayoutObjectIdentity()
-            .and_then(|identity| self.root.ForPaintObject(identity));
-        let order =
-            source.and_then(|source| self.paint.ResidentOverlayControlsAfter(self.cursor, source));
-        Box::new(
-            order
-                .into_iter()
-                .flatten()
-                .filter_map(|resident| self.ForResident(resident)),
-        )
+    ) -> impl DoubleEndedIterator<Item = ResidentLayer<'a>> + '_ {
+        // paint_layer.cc: HitTestChildren. Overlay controls can only be
+        // reordered by a stacking node. Both cursors already name layers.
+        self.Native()
+            .StackingNode()
+            .and_then(|_| self.paint.ResidentOverlayControlsAfter(self.cursor, child.cursor))
+            .into_iter()
+            .flatten()
+            .filter_map(|resident| self.ForResident(resident))
     }
     pub fn LocalOriginInAncestor(&self, ancestor: &ResidentLayer<'_>) -> PhysicalOffset {
         let root = ancestor.FirstFragment();

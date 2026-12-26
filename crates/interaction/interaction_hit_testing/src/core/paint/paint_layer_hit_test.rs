@@ -577,8 +577,10 @@ pub fn HitTestLayer<'l>(
     let features = layer.Features();
     let request = LayerRequest::Of(result);
     let container_fragment_data = container_fragment.map(|f| f.fragment_data.clone());
-    let container_layout = container.LayoutFacts();
-    debug_assert!(container_layout.can_contain_fixed && container_layout.can_contain_absolute);
+    debug_assert!({
+        let container_layout = container.LayoutFacts();
+        container_layout.can_contain_fixed && container_layout.can_contain_absolute
+    });
     debug_assert!(layout.prepaint_clean);
     if layout.needs_layout && !layout.child_layout_blocked {
         return None;
@@ -991,8 +993,7 @@ pub fn HitTestFragmentsWithPhase(
             continue;
         }
         *inside_clip = true;
-        let facts = layer.LayoutFacts();
-        if facts.layout_inline && facts.can_traverse_fragments {
+        if layer.IsTraversableInline() {
             let fragment_location =
                 HitTestLocation::WithFragmentIndex(location, fragment.fragment_idx);
             if HitTestFragmentWithPhase(
@@ -1127,8 +1128,10 @@ pub fn HitTestFragmentWithPhase(
     location: &HitTestLocation,
     phase: HitTestPhase,
 ) -> bool {
-    let facts = layer.Facts();
-    debug_assert!(facts.self_painting || facts.self_painting_descendant);
+    debug_assert!({
+        let facts = layer.Facts();
+        facts.self_painting || facts.self_painting_descendant
+    });
     let did_hit = if let Some(physical) = physical {
         physical.MayIntersect(result, location, offset)
             && physical.NodeAtPoint(result, location, offset, phase)
@@ -1184,16 +1187,7 @@ pub fn ShouldPaintReplacedNormalFlowInlineLayout(
 pub fn ShouldPaintReplacedNormalFlowInline(
     layer: &ResidentLayer<'_>,
 ) -> bool {
-    let facts = layer.LayoutFacts();
-    ShouldPaintReplacedNormalFlowInlineLayout(
-        ReplacedNormalFlowInlineFacts {
-            svg_foreign_object: facts.svg_foreign_object,
-            replaced_normal_flow_stacking_context: facts.replaced_normal_flow_stacking_context,
-            floating: facts.floating,
-            fragmented: facts.fragmented,
-        },
-        layer.Features(),
-    )
+    layer.services.ShouldPaintReplacedNormalFlowInline(layer.cursor)
 }
 
 // Source: paint_layer.h:608-619; paint_layer.cc:1909-2042
@@ -1211,10 +1205,12 @@ pub fn HitTestChildren<'l>(
     depth_sort: bool,
     transition_pseudo_pass: bool,
 ) -> Option<LayerHitCandidate> {
-    let facts = layer.LayoutFacts();
-    if !layer.Facts().self_painting_descendant || facts.child_paint_blocked {
+    // paint_layer.cc:1921-1927. Test the descendant bit before reading
+    // anything from Layout. This runs once for each paint order group.
+    if !layer.HasSelfPaintingLayerDescendant() || layer.ChildPaintBlockedByDisplayLock() {
         return None;
     }
+    let facts = layer.LayoutFacts();
     if facts.canvas
         && (!layer.Features().canvas_draw_element
             || !facts.canvas_layout_subtree
@@ -1236,7 +1232,7 @@ pub fn HitTestChildren<'l>(
             return false;
         }
         let scoped_transition =
-            !facts.view_transition_root && child.LayoutFacts().view_transition_root;
+            !facts.view_transition_root && child.IsViewTransitionRoot();
         if scoped_transition != transition_pseudo_pass {
             return false;
         }
