@@ -3677,9 +3677,9 @@ impl LayerTreeHostImpl {
             let waiting = self.WithInputHandler(context, |input, host| {
                 input.is_some_and(|input| {
                     // cc/trees/layer_tree_host_impl.cc:3627-3632. A host
-                    // pan is already dispatched before this pulse. An empty
-                    // queue then means the update was applied, not that cc
-                    // should wait for a second event before drawing it.
+                    // pan reaches the input queue before the pulse. An empty
+                    // queue does not require waiting for a second sample
+                    // during momentum or after a contact change.
                     !input.HasHostSampledScroll()
                         && input.IsCurrentlyScrolling(host)
                         && !input.HasQueuedInput()
@@ -9065,6 +9065,18 @@ impl
         self.tree.external_page_scale_factor()
     }
 }
+// cc/layers/picture_layer_impl.cc:516-520,885-897,1503-1511.
+// Look up the live twin without walking the entire picture list for each
+// layer or tile. A recycled allocation with the same layer ID is not a hit.
+fn picture_for_client(
+    tree: &LayerTreeImpl,
+    id: compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId,
+) -> Option<&crate::cc::layers::picture_layer_impl::PictureLayerImpl> {
+    tree.LayerById(id.layer)?
+        .AsPictureLayer()
+        .filter(|picture| picture.identity().stable == id.stable)
+}
+
 /// Exactly the three original resident tree roles. These stack values contain
 /// references only, not cloned layer lists, property trees or client metadata.
 struct HostPictureSiblingQueries<'a,
@@ -9085,10 +9097,8 @@ impl HostPictureSiblingQueries<'_> {
             .into_iter()
             .flatten()
         {
-            for picture in sibling.tree.picture_layers() {
-                if picture.identity().stable as u64 == id.0 {
-                    return (picture, sibling);
-                }
+            if let Some(picture) = picture_for_client(sibling.tree, id) {
+                return (picture, sibling);
             }
         }
         panic!(
@@ -9102,9 +9112,7 @@ impl HostPictureSiblingQueries<'_> {
         &crate::cc::layers::picture_layer_impl::PictureLayerImpl,
         &HostPictureSiblingTree<'_>,
     ) {
-        let (picture, tree) = self.PictureByClient(
-            compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId(id.stable as u64),
-        );
+        let (picture, tree) = self.PictureByClient(id.TilingClient());
         assert_eq!(picture.identity(), id, "native stable Picture identity");
         (picture, tree)
     }
@@ -9153,12 +9161,7 @@ impl compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries
         [&self.active, &self.pending]
             .into_iter()
             .flatten()
-            .any(|sibling| {
-                sibling
-                    .tree
-                    .picture_layers()
-                    .any(|picture| picture.identity().stable as u64 == id.0)
-            })
+            .any(|sibling| picture_for_client(sibling.tree, id).is_some())
     }
     fn TilingStateForClientAndScale(
         &self,
@@ -9175,7 +9178,7 @@ impl compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries
         &self,
         id: compositor_tile::picture_layer_tiling_types::PendingInvalidationId,
     ) -> &Region {
-        self.PictureByClient(compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId(id.0))
+        self.PictureByClient(id.0)
             .0
             .InvalidationForTesting()
     }
@@ -10199,7 +10202,6 @@ pub fn WithCpuTileManagerContext<Output>(
         &mut tile_manager_runtime::Runtime<'_>,
     ) -> Output,
 ) -> Output {
-    let mut picture_locations = HashMap::new();
     let mut tiling_locations = HashMap::new();
     let mut tiling_set_locations = HashMap::new();
     for tree in [
@@ -10213,12 +10215,6 @@ pub fn WithCpuTileManagerContext<Output>(
         for picture in tree.picture_layers() {
             let layer_id = picture.base().id();
             let location = (tree.id, layer_id);
-            picture_locations.insert(
-                compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId(
-                    picture.identity().stable as u64,
-                ),
-                location,
-            );
             let set = picture.picture_layer_tiling_set();
             tiling_set_locations.insert(set.identity(), location);
             for index in 0..set.num_tilings() {
@@ -10265,7 +10261,6 @@ pub fn WithCpuTileManagerContext<Output>(
             raster_provider: &mut host.raster_buffer_provider_,
             raster_queries: &mut host.pending_raster_queries_,
             services: context.services,
-            picture_locations,
             tiling_locations,
             tiling_set_locations,
         };

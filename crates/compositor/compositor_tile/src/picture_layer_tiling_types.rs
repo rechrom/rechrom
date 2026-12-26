@@ -8,10 +8,16 @@ use crate::{
 };
 use compositor_tree::{geometry::Size, region::Region};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct PictureLayerTilingClientId(pub u64);
+pub struct PictureLayerTilingClientId {
+    // cc/layers/picture_layer_impl.cc:516-520,885-897. Resolve the native
+    // pointer through the resident layer map. Twins share a layer number,
+    // but each live allocation has its own stable ID.
+    pub layer: i32,
+    pub stable: i32,
+}
 /// Non-owning identity of an existing owner's resident invalidation field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct PendingInvalidationId(pub u64);
+pub struct PendingInvalidationId(pub PictureLayerTilingClientId);
 pub trait PictureLayerTilingQueries {
     /// Source client pointers are borrowed only for this synchronous call.
     fn WithClient(

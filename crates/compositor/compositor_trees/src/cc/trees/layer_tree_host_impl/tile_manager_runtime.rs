@@ -313,11 +313,7 @@
         pub raster_provider: &'a mut Option<Box<crate::runtime::host_owners::RasterBufferProvider>>,
         pub raster_queries: &'a mut Option<Box<crate::runtime::host_owners::RasterQueryQueue>>,
         pub services: &'a mut crate::runtime::host_services::CpuHostServices,
-        // C++ carries direct PictureLayerTiling*/PictureLayerImpl* identities.
-        // Resolve the Rust IDs once per native TileManager call so hot raster
-        // queue iteration keeps the same O(1) owner lookup semantics instead
-        // of rescanning every layer for every tile.
-        pub picture_locations: HashMap<PictureLayerTilingClientId, (LayerTreeId, i32)>,
+        // Tiling IDs, unlike picture clients, do not carry a layer ID.
         pub tiling_locations: HashMap<PictureLayerTilingId, (LayerTreeId, i32)>,
         pub tiling_set_locations: HashMap<PictureLayerTilingSetId, (LayerTreeId, i32)>,
     }
@@ -381,28 +377,15 @@
                 "source TileManager client is this actual Host"
             );
         }
-        fn FindPictureIn<'a>(
-            trees: [Option<&'a LayerTreeImpl>; 3],
-            locations: &HashMap<PictureLayerTilingClientId, (LayerTreeId, i32)>,
+        fn FindPictureIn(
+            trees: [Option<&LayerTreeImpl>; 3],
             client: PictureLayerTilingClientId,
-        ) -> (
-            &'a crate::cc::layers::picture_layer_impl::PictureLayerImpl,
-            &'a LayerTreeImpl,
-        ) {
-            let &(tree_id, layer_id) = locations
-                .get(&client)
-                .expect("native Picture client pointer must belong to a current resident tree");
-            let tree = trees
+        ) -> &crate::cc::layers::picture_layer_impl::PictureLayerImpl {
+            trees
                 .into_iter()
                 .flatten()
-                .find(|tree| tree.id == tree_id)
-                .expect("indexed Picture tree must remain resident for the manager call");
-            let picture = tree
-                .LayerById(layer_id)
-                .and_then(|layer| layer.AsPictureLayer())
-                .expect("indexed Picture layer must remain resident for the manager call");
-            debug_assert_eq!(picture.identity().stable as u64, client.0);
-            (picture, tree)
+                .find_map(|tree| picture_for_client(tree, client))
+                .expect("native Picture client pointer must belong to a current resident tree")
         }
         fn FindTilingIn<'a>(
             trees: [Option<&'a LayerTreeImpl>; 3],
@@ -451,15 +434,9 @@
         }
         fn PaintWorkletRecordsForClient(&self,id:PictureLayerTilingClientId)->&compositor_layers::cc::layers::picture_layer_impl::context::PaintWorkletRecordMap::<crate::runtime::paint::CpuWorkletInput, crate::runtime::paint::CpuPaintRecord>{
             Self::FindPictureIn(
-                [
-                    self.active.as_deref(),
-                    self.pending.as_deref(),
-                    self.recycle.as_deref(),
-                ],
-                &self.picture_locations,
+                [self.active.as_deref(), self.pending.as_deref(), self.recycle.as_deref()],
                 id,
             )
-            .0
             .GetPaintWorkletRecordMap()
         }
         fn TilingById(&self, id: PictureLayerTilingId) -> &PictureLayerTiling {
@@ -483,10 +460,7 @@
             [self.active.as_deref(), self.pending.as_deref()]
                 .into_iter()
                 .flatten()
-                .any(|tree| {
-                    tree.picture_layers()
-                        .any(|picture| picture.identity().stable as u64 == id.0)
-                })
+                .any(|tree| picture_for_client(tree, id).is_some())
         }
         fn TilingStateForClientAndScale(
             &self,
@@ -494,30 +468,18 @@
             scale: f32,
         ) -> Option<&PictureLayerTilingState> {
             Self::FindPictureIn(
-                [
-                    self.active.as_deref(),
-                    self.pending.as_deref(),
-                    self.recycle.as_deref(),
-                ],
-                &self.picture_locations,
+                [self.active.as_deref(), self.pending.as_deref(), self.recycle.as_deref()],
                 id,
             )
-            .0
             .picture_layer_tiling_set()
             .FindTilingWithScaleKeyRef(scale)
             .map(|tiling| &**tiling)
         }
         fn PendingInvalidationById(&self, id: PendingInvalidationId) -> &Region {
             Self::FindPictureIn(
-                [
-                    self.active.as_deref(),
-                    self.pending.as_deref(),
-                    self.recycle.as_deref(),
-                ],
-                &self.picture_locations,
-                PictureLayerTilingClientId(id.0),
+                [self.active.as_deref(), self.pending.as_deref(), self.recycle.as_deref()],
+                id.0,
             )
-            .0
             .InvalidationForTesting()
         }
     }
@@ -1028,13 +990,8 @@
                 &self.tiling_locations,
                 source,
             );
-            let (picture, _) = Self::FindPictureIn(
-                [
-                    self.active.as_deref(),
-                    self.pending.as_deref(),
-                    self.recycle.as_deref(),
-                ],
-                &self.picture_locations,
+            let picture = Self::FindPictureIn(
+                [self.active.as_deref(), self.pending.as_deref(), self.recycle.as_deref()],
                 tiling.client(),
             );
             ImagePartitionParts {

@@ -49,7 +49,7 @@ use crate::cc::base::region::Region;
 use crate::cc::tiles::picture_layer_tiling::PictureLayerTiling;
 use crate::cc::tiles::picture_layer_tiling_set::PictureLayerTilingSet;
 use crate::cc::tiles::tile_index::TileIndex;
-use compositor_tile::picture_layer_tiling_types::{PictureLayerTilingClientId};
+use compositor_tile::picture_layer_tiling_types::PictureLayerTilingClientId;
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
@@ -107,6 +107,11 @@ pub struct PictureLayerImplId {
     pub tree: LayerTreeId,
     pub layer: i32,
     pub stable: i32,
+}
+impl PictureLayerImplId {
+    pub fn TilingClient(self) -> PictureLayerTilingClientId {
+        PictureLayerTilingClientId { layer: self.layer, stable: self.stable }
+    }
 }
 // Source: cc/layers/picture_layer_impl.h:41-44,286-398.
 // All fields below belong to this resident owner. The state split lends actual
@@ -431,11 +436,10 @@ impl PictureLayerImpl {
         c: &mut crate::cc::layers::picture_layer_impl::context::PictureLayerImplContext<'_>,
     ) -> Self {
         let base = TileBasedLayerImpl::new(tree, id, &mut c.BaseContext());
-        // The source's client pointer denotes this native allocation. Its
-        // already-global stable layer ID supplies a nonowning identity, not a
-        // second owner index or a new mutable-state projection.
-        let client =
-            PictureLayerTilingClientId(base.base().stable_id_for_shared_quad_state() as u64);
+        let client = PictureLayerTilingClientId {
+            layer: id,
+            stable: base.base().stable_id_for_shared_quad_state(),
+        };
         let updated_tiles = TileUpdateSet::new();
         let proposed_scales = BTreeSet::new();
         let tilings = Self::CreatePictureLayerTilingSetForBase(&base, client, c);
@@ -1697,7 +1701,7 @@ impl compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries
         &self,
         id: compositor_tile::picture_layer_tiling_types::PendingInvalidationId,
     ) -> &Region {
-        if id.0 == self.identity.0 {
+        if id.0 == self.identity {
             &self.state.invalidation_
         } else {
             self.environment.PendingInvalidationById(id)
@@ -3649,7 +3653,7 @@ fn PendingOrActiveTwinId(
     q: &dyn compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries,
 ) -> Option<PictureLayerImplId> {
     let twin = twin?;
-    if !q.IsClientOnActiveOrPendingTree(PictureLayerTilingClientId(twin.stable as u64)) {
+    if !q.IsClientOnActiveOrPendingTree(twin.TilingClient()) {
         return None;
     }
     Some(twin)
@@ -3663,7 +3667,7 @@ fn PendingInvalidationForIdentity(
 ) -> Option<compositor_tile::picture_layer_tiling_types::PendingInvalidationId> {
     if tree.IsPendingTree() {
         return Some(compositor_tile::picture_layer_tiling_types::PendingInvalidationId(
-            identity.0,
+            identity,
         ));
     }
     if tree.IsRecycleTree() {
@@ -3671,7 +3675,7 @@ fn PendingInvalidationForIdentity(
     }
     debug_assert!(tree.IsActiveTree());
     PendingOrActiveTwinId(twin, q)
-        .map(|twin| compositor_tile::picture_layer_tiling_types::PendingInvalidationId(twin.stable as u64))
+        .map(|twin| compositor_tile::picture_layer_tiling_types::PendingInvalidationId(twin.TilingClient()))
 }
 // Source: cc/layers/picture_layer_impl.cc:885-897.
 fn TwinTilingForIdentity(
@@ -3683,7 +3687,7 @@ fn TwinTilingForIdentity(
     >,
 ) -> Option<compositor_tile::tile_types::PictureLayerTilingId> {
     let twin = PendingOrActiveTwinId(twin, q)?;
-    let client = PictureLayerTilingClientId(twin.stable as u64);
+    let client = twin.TilingClient();
     let twin_tiling = if let Some(selected) = selected.filter(|selected| {
         selected.client() == client && selected.contents_scale_key() == tiling.contents_scale_key()
     }) {
@@ -3716,7 +3720,7 @@ impl
         q: &dyn compositor_tile::picture_layer_tiling_types::PictureLayerTilingQueries,
     ) -> Option<compositor_tile::picture_layer_tiling_types::PendingInvalidationId> {
         PendingInvalidationForIdentity(
-            PictureLayerTilingClientId(self.view.identity.stable as u64),
+            self.view.identity.TilingClient(),
             self.view.state.twin_layer_,
             self.view.tree,
             q,
