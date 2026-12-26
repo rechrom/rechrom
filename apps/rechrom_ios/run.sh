@@ -25,7 +25,10 @@ scheme=(-scheme Rechrom -derivedDataPath "$derived")
 if [[ "$mode" == device ]]; then
   device="${2:?Supply the paired iPhone or iPad UDID from xcrun xctrace list devices}"
   : "${DEVELOPMENT_TEAM:?Set DEVELOPMENT_TEAM to your Apple development team ID}"
-  "${build[@]}" "${scheme[@]}" -destination "platform=iOS,id=$device" -allowProvisioningUpdates \
+  # A paired phone can be installable through devicectl even when Xcode
+  # rejects scheme destinations because a simulator runtime is missing.
+  "${build[@]}" -target Rechrom -sdk iphoneos -allowProvisioningUpdates \
+      "SYMROOT=$derived/Build/Products" "OBJROOT=$derived/Build/Intermediates.noindex" \
       "DEVELOPMENT_TEAM=$DEVELOPMENT_TEAM" build
   xcrun devicectl device install app --device "$device" "$derived/Build/Products/Iteration-iphoneos/Rechrom.app"
   xcrun devicectl device process launch --device "$device" --terminate-existing "$bundle"
