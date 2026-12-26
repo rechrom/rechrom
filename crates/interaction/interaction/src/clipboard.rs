@@ -8,3 +8,7 @@ pub use interaction_event_dispatch::core::clipboard::data_transfer_item::DataTra
 pub use interaction_event_dispatch::core::clipboard::data_transfer_item_list::{
     DataTransferItemList, DataTransferItemListError,
 };
+/// modules/clipboard ClipboardHtmlWriter / ClipboardSvgWriter's markup
+/// (DOMParser, then CreateMarkup with ResolveUrls::kAll; crate
+/// `interaction_editing`).
+pub use interaction_editing::core::editing::serializers::clipboard_writer_markup::CreateClipboardWriterMarkup;

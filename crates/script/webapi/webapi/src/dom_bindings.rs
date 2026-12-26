@@ -69,7 +69,7 @@ pub use interaction::events::{EventListenerInvocation, EventListenerResult, Even
 pub use doors::{
     CloseWatcherHost, DOMBindingsHost, DOMSelectionHost, DOMWindowViewConverter,
     DOMWindowViewProjector, DocumentFocusState, FrameProperty, FramePropertyGetter,
-    NamedChildFrameGetter, PostMessageSource, ReadPostMessageSource, SystemClipboardHost,
+    ClipboardRepresentations, NamedChildFrameGetter, PostMessageSource, ReadPostMessageSource, SystemClipboardHost,
     TextControlSelectionHost,
 };
 mod viewport_scroll;

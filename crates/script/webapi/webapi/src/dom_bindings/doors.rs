@@ -116,6 +116,22 @@ pub trait SystemClipboardHost {
     fn ReadPlainText(&self) -> Option<String>;
     /// SystemClipboard::WritePlainText + CommitWrite.
     fn WritePlainText(&self, text: &str) -> bool;
+    /// ClipboardPromise's committed write of one ClipboardItem: Systemclipboard::
+    /// WritePlainText / WriteHTML(markup, url) / WriteSvg for each written
+    /// representation, then CommitWrite (clipboard_promise.cc:555-611).
+    fn WriteRepresentations(&self, representations: &ClipboardRepresentations) -> bool;
+    /// The frame Document's URL (LocalFrame::GetDocument()->Url(), the
+    /// HTML writer's base and source URL).
+    fn DocumentURL(&self) -> String;
+}
+
+/// The representations one async-clipboard write commits.
+#[derive(Clone, Debug, Default)]
+pub struct ClipboardRepresentations {
+    pub plain_text: Option<String>,
+    /// The serialized markup and its source URL.
+    pub html: Option<(String, String)>,
+    pub svg: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]

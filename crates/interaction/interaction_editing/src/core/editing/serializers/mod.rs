@@ -1,3 +1,4 @@
+pub mod clipboard_writer_markup;
 pub mod markup_accumulator;
 pub mod markup_formatter;
 pub mod serialization;

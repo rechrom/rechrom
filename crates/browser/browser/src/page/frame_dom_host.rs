@@ -775,6 +775,34 @@ impl webapi::dom_bindings::SystemClipboardHost for FrameSystemClipboard {
         let written = client.borrow().WriteClipboard(&snapshot).is_ok();
         written
     }
+    /// SystemClipboard::WritePlainText / WriteHTML / WriteSvg, then
+    /// CommitWrite: one snapshot replaces the clipboard's contents.
+    fn WriteRepresentations(&self, representations: &webapi::dom_bindings::ClipboardRepresentations) -> bool {
+        let Some(client) = self.Client() else {
+            return false;
+        };
+        let snapshot = interaction::embedder::editing::PrimaryClipboardSnapshot {
+            plain_text: representations.plain_text.clone().unwrap_or_default(),
+            html: representations.html.as_ref().map(|(markup, url)| {
+                interaction::embedder::editing::ClipboardHtml {
+                    markup: markup.clone(),
+                    source_url: url.clone(),
+                    fragment_start: 0,
+                    fragment_end: markup.encode_utf16().count() as u32,
+                }
+            }),
+            svg: representations.svg.clone(),
+            ..Default::default()
+        };
+        let written = client.borrow().WriteClipboard(&snapshot).is_ok();
+        written
+    }
+    fn DocumentURL(&self) -> String {
+        self.document
+            .upgrade()
+            .map(|document| document.document.borrow().GetDocument().DocumentURL().to_owned())
+            .unwrap_or_default()
+    }
 }
 
 /// The FontFace services of one frame Document (`webapi::dom_bindings::

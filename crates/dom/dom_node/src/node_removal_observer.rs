@@ -28,6 +28,20 @@ pub trait DocumentNodeRemovalObserver {
     /// A mutation applied from a script turn runs this step through its
     /// `MutationFocusTurn` instead; this callback covers the others.
     fn RemoveFocusedElementOfSubtree(&self, _node_id: u64, _among_children_only: bool) {}
+
+    /// Document::NotifyUpdateCharacterData (SynchronousMutationObserver::
+    /// DidUpdateCharacterData), from CharacterData::DidModifyData after the
+    /// connected node's data replaced `old_length` units at `offset` with
+    /// `new_length` units. The document holds its borrow.
+    fn DidUpdateCharacterData(
+        &self,
+        _document: &PersistentDocument,
+        _node: usize,
+        _offset: usize,
+        _old_length: usize,
+        _new_length: usize,
+    ) {
+    }
 }
 
 /// The turn that applies one DOM mutation, lent by its caller for that

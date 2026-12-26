@@ -8818,6 +8818,19 @@ impl PersistentDocument {
         self.arena[node].data = String::from_utf16_lossy(&replacement);
         self.character_data_utf16
             .insert(self.arena[node].id, replacement.into());
+        // CharacterData::DidModifyData -> Document::NotifyUpdateCharacterData
+        // (SynchronousMutationObserver::DidUpdateCharacterData, which
+        // SelectionEditor implements), after Range::DidReplaceText above and
+        // the data change.
+        if self.IsConnectedToDocument(node) {
+            let observer = self
+                .node_removal_observer
+                .as_ref()
+                .and_then(std::rc::Weak::upgrade);
+            if let Some(observer) = observer {
+                observer.DidUpdateCharacterData(self, node, offset, count, inserted.len());
+            }
+        }
         if let Some(parent) = self.arena[node].parent {
             self.RecordCharacterDataChange(parent, was_empty, self.arena[node].data.is_empty());
         }

@@ -475,6 +475,9 @@ impl ClipboardWrite {
             };
             clipboard_item_data.push((kind.clone(), data));
         }
+        // The representations ClipboardWriter::WriteToSystem writes into the
+        // SystemClipboard before CommitWrite.
+        let mut representations = super::ClipboardRepresentations::default();
         for (kind, data) in &clipboard_item_data {
             // ClipboardWriter::WriteToSystem: a Blob is read in full
             // (FileReaderLoader); a failed read rejects
@@ -503,8 +506,33 @@ impl ClipboardWrite {
                         (ClipboardItemData::Text(text), None) => text.clone(),
                         (ClipboardItemData::Blob(_), None) => String::new(),
                     };
-                    if let Some(clipboard) = &self.clipboard {
-                        clipboard.WritePlainText(&text);
+                    representations.plain_text = Some(text);
+                }
+                clipboard_item::MIME_TYPE_HTML | clipboard_item::MIME_TYPE_SVG => {
+                    // ClipboardHtmlWriter / ClipboardSvgWriter::WriteString
+                    // (clipboard_writer.cc): the string (a Blob as UTF-8
+                    // text) parsed by DOMParser, serialized by CreateMarkup
+                    // with ResolveUrls::kAll; HTML is written with the
+                    // frame Document's URL.
+                    let text = match (data, bytes) {
+                        (_, Some(bytes)) => webapi_fetch::promise::UTF8Decode(&bytes),
+                        (ClipboardItemData::Text(text), None) => text.clone(),
+                        (ClipboardItemData::Blob(_), None) => String::new(),
+                    };
+                    let url = self
+                        .clipboard
+                        .as_ref()
+                        .map(|clipboard| clipboard.DocumentURL())
+                        .unwrap_or_default();
+                    let svg = kind == clipboard_item::MIME_TYPE_SVG;
+                    if let Some(markup) =
+                        interaction::clipboard::CreateClipboardWriterMarkup(&text, &url, svg)
+                    {
+                        if svg {
+                            representations.svg = Some(markup);
+                        } else {
+                            representations.html = Some((markup, url));
+                        }
                     }
                 }
                 clipboard_item::MIME_TYPE_PNG => {
@@ -516,13 +544,14 @@ impl ClipboardWrite {
                         return;
                     }
                 }
-                // ClipboardHtmlWriter / ClipboardSvgWriter (gap: no WriteHTML
-                // / WriteSvg on the SystemClipboardHost).
                 _ => {}
             }
         }
-        // Commit to system clipboard when all representations are written
-        // (WritePlainText committed its write).
+        // ClipboardPromise::CommitWriteAndResolveIfDone: CommitWrite once
+        // every representation is written.
+        if let Some(clipboard) = &self.clipboard {
+            clipboard.WriteRepresentations(&representations);
+        }
         self.Resolve(runtime);
     }
 

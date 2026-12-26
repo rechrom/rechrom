@@ -807,6 +807,29 @@ impl crate::core::input::mouse_event_manager::MouseFrameDispatch
 }
 
 impl dom::node_removal_observer::DocumentNodeRemovalObserver for FrameDocumentObserver {
+    // Document::NotifyUpdateCharacterData: SelectionEditor::
+    // DidUpdateCharacterData (selection_editor.cc) keeps the frame's DOM
+    // selection inside the replaced text.
+    fn DidUpdateCharacterData(
+        &self,
+        document: &dom::Document,
+        node: usize,
+        offset: usize,
+        old_length: usize,
+        new_length: usize,
+    ) {
+        let Some(units) = self.units.upgrade() else {
+            return;
+        };
+        interaction_editing::core::editing::selection_editor::DidUpdateCharacterData(
+            document,
+            &units.editing.selections,
+            node,
+            offset,
+            old_length,
+            new_length,
+        );
+    }
     // Document::NodeWillBeRemoved, document.cc:6431-6478. The DOM calls this
     // after Range's fixup (document.cc:6455-6457) for the connected subtree
     // root; the frame's part runs in the source's order:
@@ -819,9 +842,16 @@ impl dom::node_removal_observer::DocumentNodeRemovalObserver for FrameDocumentOb
             return;
         };
         let source_input = &units.event_handling.source_input;
-        // ◆ EditingUnit: FrameSelection::NodeWillBeRemoved
-        // (frame_selection.cc:537-553) has no translated body yet; the
-        // selection's DOM boundaries are moved by the Range fixup above.
+        // SelectionEditor::NodeWillBeRemoved (selection_editor.cc, the
+        // Document's SynchronousMutationObserver): the frame's DOM selection
+        // endpoints leave the removed subtree (ComputePositionForNodeRemoval).
+        // FrameSelection::NodeWillBeRemoved (frame_selection.cc:537-553) then
+        // only closes typing outside execCommand.
+        interaction_editing::core::editing::selection_editor::NodeWillBeRemoved(
+            document,
+            &units.editing.selections,
+            node,
+        );
         // ◆ EventHandlingUnit: EventHandler::NodeWillBeRemoved.
         {
             // The removed Node as its EventTarget (no DOM reborrow).
