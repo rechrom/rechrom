@@ -186,6 +186,7 @@ unsafe extern "C" fn callback(
             timestamp: frame_time,
             interval,
             display_time,
+            animation_tick: true,
             timer_fallback: false,
         });
     }

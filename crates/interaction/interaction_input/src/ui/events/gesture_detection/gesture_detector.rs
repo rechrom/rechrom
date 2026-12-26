@@ -62,11 +62,12 @@ impl GestureProvider {
                 && matches!(pointer, PointerType::kTouch | PointerType::kUnknown))
             .then(ScrollViewPan::default);
         }
-        if let Some(pan) = &mut self.scroll_view {
-            pan.track(e, &mut self.velocity, self.max_pointers > 1);
-        } else {
-            self.velocity.AddMovement(e, false);
+        if !start && e.GetType() == Type::kTouchStart {
+            if let Some(pan) = &mut self.scroll_view {
+                pan.hand_off();
+            }
         }
+        self.velocity.AddMovement(e, self.scroll_view.is_some());
         let pointer_up = (e.GetType() == Type::kTouchEnd
             || (self.scroll_view.is_some() && e.GetType() == Type::kTouchCancel))
             && !e.IsTouchSequenceEnd();
@@ -145,7 +146,14 @@ impl GestureProvider {
                     None
                 } else if let Some(pan) = &mut self.scroll_view {
                     self.last_focus = (focus.0, focus.1);
-                    let raw = pan.update(e, self.max_pointers > 1, delta, self.config.touch_slop);
+                    let raw = pan.update(e, delta, self.config.touch_slop);
+                    // Reaching slop rules out a tap even when the excess
+                    // is zero or system arbitration is holding the pan.
+                    if self.within_slop && raw == (0., 0.) && pan.recognized() {
+                        self.within_slop = false;
+                        self.deadlines = [None; 4];
+                        events.push(self.make(Type::kGestureTapCancel, e));
+                    }
                     (raw != (0., 0.)).then_some((raw, raw))
                 } else {
                     self.SnapScrollDelta(e, focus.2, delta)
@@ -186,6 +194,22 @@ impl GestureProvider {
                 );
             }
             Type::kTouchEnd => {
+                // A quick flick can first cross slop on lift. While pending
+                // it must produce neither a fling nor a click on the page.
+                if self.within_slop
+                    && self.scroll_view.as_ref().is_some_and(ScrollViewPan::pending)
+                    && self.max_pointers == 1
+                {
+                    let down = self.down.as_ref().unwrap().touches[0]
+                        .pointer_properties
+                        .PositionInWidget();
+                    if (focus.0 - down.x()).abs().max((focus.1 - down.y()).abs())
+                        >= self.config.touch_slop
+                    {
+                        self.within_slop = false;
+                        events.push(self.make(Type::kGestureTapCancel, e));
+                    }
+                }
                 if let Some(fling) = self.ScrollViewFling(e) {
                     if !self.scrolling {
                         // A short pan may first be recognized on lift. The
@@ -300,13 +324,7 @@ impl GestureProvider {
         {
             return None;
         }
-        let start = pan.release(
-            e,
-            &self.velocity,
-            self.max_pointers > 1,
-            self.scrolling,
-            &self.config,
-        )?;
+        let start = pan.release(e, &self.velocity, self.scrolling, &self.config)?;
         let mut fling = self.make(Type::kGestureFlingStart, e);
         fling.data.fling_start = start;
         Some(fling)

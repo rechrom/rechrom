@@ -143,6 +143,7 @@ extern "C" fn rc_android_tick(
             timestamp,
             interval,
             display_time: timestamp.checked_add(Duration::from_nanos(until_display_ns)),
+            animation_tick: true,
             timer_fallback: false,
         });
     }

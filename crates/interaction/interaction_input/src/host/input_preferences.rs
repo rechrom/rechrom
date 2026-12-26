@@ -82,6 +82,9 @@ pub struct TouchScrollThresholds {
 pub struct ScrollPreferences {
     /// Device-independent scroll-view thresholds and pan/fling policy for touch only.
     pub use_scroll_view_gestures: bool,
+    /// Use the final real contact in each delivery for scroll velocity.
+    /// Coalesced history still travels with the event to the document.
+    pub velocity_from_deliveries: bool,
     pub touch_thresholds: Option<TouchScrollThresholds>,
     pub fling_deceleration_rate: FlingDecelerationRate,
     /// GestureConfiguration::fling_max_cancel_to_down_time_in_ms.

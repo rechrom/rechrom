@@ -53,6 +53,7 @@ pub(super) unsafe fn configure(services: &mut PlatformServices, config: &Configu
     services.input.keyboard.meta_accelerator = true;
     services.input.keyboard.filter_private_function_keys = true;
     services.input.use_touch_select_menu = true;
+    services.input.scroll.velocity_from_deliveries = true;
     services.theme.mobile_media_controls = true;
     services.theme.system_ui_alias = Some("BlinkMacSystemFont");
     services.presentation_thread = Arc::new(|| unsafe { rc_set_presentation_priority() });

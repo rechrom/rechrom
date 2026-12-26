@@ -181,8 +181,8 @@ pub struct TouchFlingStep {
     /// Per-axis displacement multipliers already applied to this delta.
     /// Elastic handoff uses the underlying, unboosted velocity.
     pub gain: [f64; 2],
-    /// Only the first step of a slow release depends on existing stretch.
-    pub requires_stretch: bool,
+    /// First step only. Current pan velocity in units of the fling threshold.
+    pub release_velocity_ratio: Option<[f64; 2]>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -243,7 +243,9 @@ pub struct FlingStart {
     /// Model time to integrate on the release display update. Explicit zero
     /// anchors the curve there, even for an older hardware sample.
     pub first_step: Option<std::time::Duration>,
-    pub requires_stretch: bool,
+    /// Anchor when lift occurs between display animation callbacks.
+    pub lift_time: Option<std::time::Instant>,
+    pub minimum_velocity: f32,
     pub target_viewport: bool,
 }
 impl Default for FlingStart {
@@ -254,12 +256,19 @@ impl Default for FlingStart {
             pan_velocity: None,
             current_pan_velocity: None,
             first_step: None,
-            requires_stretch: false,
+            lift_time: None,
+            minimum_velocity: 0.,
             target_viewport: Default::default(),
         }
     }
 }
 impl FlingStart {
+    pub(crate) fn routed_current_velocity(&self) -> [f64; 2] {
+        let release = self.routed_pan_velocity();
+        let current = self.current_pan_velocity.unwrap_or(release);
+        std::array::from_fn(|i| if release[i] == 0. { 0. } else { current[i] })
+    }
+
     pub(crate) fn routed_pan_velocity(&self) -> [f64; 2] {
         let routed = [self.velocity_x, self.velocity_y];
         std::array::from_fn(|i| {

@@ -10,9 +10,10 @@ pub use interaction_input::host::generated_fling_input::WheelHostSidecar;
 pub use interaction_input::host::host_event_clock::{HostEventClock, HostInputClock};
 pub use interaction_input::host::input_event::{
     CompositionEvent, CompositionEventType, ConvertedWebInputEvent, DomCodeForKey, EventModifiers,
-    FocusEvent, FocusEventType, HostOnlyInputKind, HostPan, InputDispatchType, InputEvent, KeyEvent,
+    FocusEvent, FocusEventType, HostOnlyInputKind, InputDispatchType, InputEvent, KeyEvent,
     KeyEventType, LegacyKeyCode, MouseButton, MouseEvent, MouseEventType, Offset, PointerEvent,
-    PointerEventType, PointerType, ScrollGranularity, TextInputEvent, TextInputRange, TouchDelivery, TouchEvent,
+    PointerEventType, PointerType, ScrollGranularity, TextInputEvent, TextInputRange, TouchArbitration,
+    TouchArbitrationChange, TouchDelivery, TouchEvent,
     TouchEventType, TouchPoint, TouchPointState, WebGestureEvent, WebInputConversionError, WheelEvent,
     WheelMetadata, WheelPhase, WheelRailsMode,
 };

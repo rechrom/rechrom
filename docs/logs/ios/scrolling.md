@@ -32,13 +32,14 @@ changes together when the new image arrives in time.
 UIKit main       UITouch batch --------------------> native bounds change
                    |                                         |
                    v                                         |
-                 contacts + pan     UIUpdateLink pulse       |
+                 contacts + gate    UIUpdateLink pulse       |
                    |                  |                      |
-Browser host       +-> input -------> BeginFrame             |
-                         |              |                    |
-Page document       DOM reply           |                    |
-                         | if needed    |                    |
-Page compositor          +----------> scroll / fling         |
+Browser host       v                  v                      |
+Page compositor    pan + velocity   BeginFrame               |
+                   |                  |                      |
+Page document      DOM ACK if needed  |                      |
+                   |                  v                      |
+Page compositor    +----------------> scroll / fling         |
                                         |                    |
 Window (Viz)                 collect Page frames             |
                                         |                    |
@@ -57,19 +58,210 @@ beside an independently moving UIKit view.
 
 ## Getting the right movement into the frame
 
-**Touch and lift.** UIKit can deliver several samples together.
-[RCSurface](../../../crates/platform/platform_ios/ios/RCViewController.m)
-keeps their contact IDs and timestamps separate from delivery time. A
-passive recognizer adds one cumulative translation per batch. Applying
-that translation on top of the historical deltas would double the motion.
+**Touch and lift.** The earlier adapter sent both raw touches and a UIKit
+pan translation. A change of origin could leave exactly 10 pt between the
+two. At 3x, converting the contact through single-precision coordinates
+could turn that gap into 9.99999 pt. Rechrom then charged its 10 pt drag
+threshold a second time. In gestures 31 and 32 of the wait/wake recording,
+the first two moving updates fell short by 30 device pixels in each drag.
 
-A quick flick can first register as a pan *at lift*.
-[Rechrom](../../../crates/interaction/interaction_input/src/ui/events/gesture_detection/scroll_view_pan.rs)
-can use its own recognizer's release velocity in that case. It computes
-inertia, repeated-flick gain and edge resistance independently of the
-native reference. In one [UIKit study](../../../tools/ios_scroll_probe/UIKIT_REVERSE.md)
-all 26 projected stops matched. A correct landing can still hide a jump
-on the first inertial step.
+[RCSurface](../../../crates/platform/platform_ios/ios/RCViewController.m)
+now sends raw contacts and timing. [Rechrom](../../../crates/interaction/interaction_input/src/ui/events/gesture_detection/scroll_view_pan.rs)
+decides when to start dragging. A quick flick can cross the threshold at
+lift. The [velocity tracker](../../../crates/interaction/interaction_input/src/ui/events/gesture_detection/velocity_tracker.rs)
+uses the final real sample of each delivery, including the initial press.
+Counting every coalesced sample would shorten the time covered by the
+velocity filter. The page still receives the full history. Probe retains
+a separate UIKit observer for comparison.
+
+**Why two drags can finish apart.** The 23D8133 arm64 simulator has
+two separate 10 pt checks. The pan tests displacement from touch-down.
+The system recognizer sums absolute changes per axis (+0xc52c74), so a
+reversal can trigger arbitration before the pan qualifies.
+
+```text
+SpringBoard   total travel >= 10 pt on either axis
+                -> run-loop check relative to CA commit
+                -> no active system recognizers? send / process
+backboardd    combine touch stream decisions -> notify waiting windows
+UIKit         process state change -> resolve the window gate dependency
+```
+
+**Who sets the gate?** SpringBoard registers first-touch and edge gestures
+(+0x603b38). The edge test reads private digitizer flags (UIKitCore
++0xc52f9c). At 10 pt, the manager checks active recognizers (+0xc5abec).
+With none active it requests send/process (+0xc5ad34). A pending edge
+swipe can request send/defer (+0xc5a024). Both deliver touches. Only the
+latter asks the app to hold recognition. A winning system gesture can
+instead cancel app touches.
+
+`backboardd` merges the streams' dispatch modes and ambiguity recommendations
+(+0x785c0). On first down, with stream clients and no competing digitizer
+contacts, it assumes ambiguity if the event is newer than the last system
+clear timestamp (+0x745cc). This handles a race with SpringBoard. It sets
+`systemGesturesPossible` when the final recommendation is 1 (+0x75188,
++0x71f5c) and can send a separate clear event (+0x75440). The public touch
+samples omit the other clients' decisions and their order.
+
+In phone traces, all 65 browser and 38 Settings clear events fell between
+ordinary states 1 and 0 for the same window. The no-active-recognizer
+marker preceded 62 and 38 respectively within 5 ms. This timing association
+cannot identify the releasing recognizer in each Probe drag.
+
+**One update, two possible orders.** UIKit wakes the run loop (+0x107044c).
+The status event bypasses the ordinary sample-time check via flag 0x40
+(+0x12b59e8). In a browser phone trace, 1,204 of 1,283 touch dispatches
+matched an event-thread record by exact timestamp. All 1,204 and all 65
+matched state changes ran in the first update after receipt. Their median
+queue times (6.32 and 7.19 ms) overlap. Adding them would double-count time.
+
+```text
+60 updates    clear pending -> dispatch touch
+ 5 updates    dispatch touch while pending -> clear pending
+```
+
+In 57 of the first 60 the sample even predates the previous dispatch.
+Sample age alone cannot tell us if the system has cleared the gesture.
+
+**Without arbitration.** The compositor recognizes motion on
+arrival. Each axis subtracts 10 pt once, measured from touch-down.
+At exactly 10 pt the tap is cancelled and the page stays still.
+A blocking page can still consume the touch. BeginFrame uses the latest
+allowed movement and advances inertia. A system cancellation ends the
+gesture, so an edge drag may move content briefly before UIKit takes over.
+
+```text
+sample   delivered   finger Y   Rechrom delta
+ 8 ms      18 ms      -15 pt       -5 pt   first 10 pt absorbed
+16 ms      26 ms      -30 pt      -15 pt
+24 ms      34 ms      -27 pt       +3 pt   reversal
+```
+
+We tried using the delivery time of the threshold crossing as a proxy
+for system clearance. In this example the 16 ms sample predates the
+18 ms delivery. The experiment reset the origin at -30 pt and the first
+visible movement could be the reversal. Delivery time cannot tell us
+whether UIKit blocked this particular pan.
+
+We replayed 22 phone recordings with immediate, unconsumed touch replies.
+We grouped movement by recorded display callbacks before lift.
+
+| First movement relative to UIKit | Earlier | Same update | Later |
+| --- | ---: | ---: | ---: |
+| Direct displacement (ungated control) | 607 | 41 | 0 |
+| Pending until fresh input (retired) | 143 | 456 | 49 |
+
+The retired rule matched more UIKit starts but introduced 49 late starts.
+These counts measure recognition on recorded input before presentation.
+In 607 of 648 drags the native pan began with zero translation after
+touch-down. In 604 of those, measuring from that position reproduced
+every subsequent vertical offset before lift to the device pixel.
+
+**What resets the origin?** A pan requests that system gestures fail
+(UIKitCore +0xc77dc0). The window gate can require that dependency
+(+0xc91c9c). Ordinary touches carry `systemGesturesPossible` (+0x1075434).
+When it clears without cancellation, the gate fails (+0xc914d8). Other
+recognizers can also block a pan.
+
+```text
+ordinary pan    subtract slop -> request Began
+  ready         send the remaining translation
+  blocked       on unblock, zero translation before sending actions
+caught fling    Began can precede slop -> subtract slop on a later move
+```
+
+Gestures +0xc604 checks the previous phase for `blocked` before calling
+`gestureNodeWillUnblock:` (+0xc68c). UIKitCore sets bit 40 (+0xc71fa0),
+consumes it before actions (+0xc6d500), then calls `setTranslation:` with
+`CGPointZero` (+0xc792f0). A scroll view can request Began on touch-down
+during deceleration (+0x170eea8) and remove slop later (+0x170f6c0).
+
+The retired rule started two updates late in 38 drags. In 9, UIKit sent
+the excess with Began. In 29, Began had already fired and Changed carried
+the excess. All 29 followed a decelerating frame, as did 507 drags with
+a later zero Began. Deceleration alone cannot predict the reset.
+
+**Window clearance and pan evaluation can be separate.** On the 26.3
+simulator, Probe observed `_UIWindowSystemGestureStateChangedNotification`
+and read the window's possible bit. Granting in the callback started 10
+of 12 drags one move early. In one fast drag the clear came between moves
+1 and 2. UIKit took move 2 as the origin and first scrolled on move 3.
+Always deferring also lost 2.33 pt on a slow drag that crossed from 9.33
+to 12.33 pt **after** clearance.
+
+**Order decides the origin.** On 23D8133 the window creates a Touch
+gate and a Gesture gate. Only the latter orders the pan. We recorded
+both gate callbacks and the native pan independently in 13 drags.
+
+```text
+9   pan requests Began -> gate queues failure -> applies -> unblock -> zero
+3   gate queues failure -> pan requests Began -> applies -> keep excess
+1   gate queues failure -> applies -> pan requests Began -> keep excess
+```
+
+In one slow drag the gate queued failure at 98.907 ms, the pan requested
+Began at 99.508 ms, and failure applied at 99.654 ms. Waiting only for
+application would lose 2.33 pt. Interrupting an active fling can request
+Began on down, before the first move. The same ordering rule covers both.
+
+The [iOS window](../../../crates/platform/platform_ios/ios/RCGestureWindow.m)
+observes the Gesture gate's queued and applied phases. A pending decision
+can arrive before the view receives the down. The window binds it to the
+first contact in that dispatch. A system takeover cancels the sequence.
+Rechrom computes pan displacement and speed from its own input. The
+callbacks are private, so a UIKit update could break this integration.
+
+In a 60 Hz simulator replay before moving the adapter into the browser,
+[`--arbitration`](../../../tools/ios_scroll_probe/README.md) matched 20/20
+starts and 786/786 cumulative drag positions. With forwarding disabled,
+all seven control drags started two or three move packets early.
+
+The heavy single flick still disagreed on 54 of 155 moving updates.
+The first 2 px difference appeared after lift, even though both sides
+released at 1,755.54 pt/s. One timeout held the previous image for a
+53 px error. We compared assigned images with UIKit offsets. These
+observations cannot establish panel latency.
+
+**Release.** The pan tracker estimates velocity from delivered contacts.
+Only recognized drag actions participate in the second blend (75% previous,
+25% current). At lift, the compositor reports actual content travel on
+each enabled axis. A vertical page cannot use sideways speed to qualify
+for free motion (250 pt/s) or a fast flick (600 pt/s). Repeated flicks
+multiply displacement using the length of that travel. The first step
+checks the latched node again after any deferred hit test.
+
+An elastic return starts at lift delivery. Rounding that time to a nearby
+refresh moved the origin by up to half an interval. For free motion, the
+last delivered move and lift determine the initial step. If that timing
+is unavailable, the curve uses elapsed time since admission. A previous
+display callback alone cannot tell us which move reached the screen.
+
+In four old Probe recordings, offline replay with a vertical target removed
+7 false starts in 289 in-bounds releases. All 272 nonzero native vertical
+release velocities matched within 1 pt/s, including stretched releases.
+Some boosted first steps still traveled farther after earlier recognition.
+This comparison excludes browser input queuing and display latency.
+
+**One draw does not always advance inertia.** On a simulator flick
+both sides released at 645 px and 2555.5 pt/s. One UI update dispatched
+no display link. The next native step covered 117 px in about 15.6 ms.
+Rechrom counted the full 16.7 ms and covered 126 px. In UIKitCore
+23D8133, `_startTimer:` stores media time (+0x16ff49c). A display
+callback replaces it with the update stamp even for a skipped integration
+(+0x16fd8b8, +0x16fe0c8).
+
+The adapter marks display callbacks on the existing BeginFrame. The
+release step still runs on lift. Without a display callback the next
+step measures from delivery, and later input-only pulses leave the clock
+alone. Probe mirrors raw input before native handling so the cost of
+the left-hand control cannot postpone delivery on the right.
+
+**A ready image can still miss a turn.** In one drag, the page was
+ready after 0.31 ms. Viz drew 36 ms later on a new pulse. The source
+deadline had passed before input arrived. We removed an experiment that
+allowed a late draw until the predicted presentation time. That estimate
+does not tell us when the system stops accepting work for the frame or
+how much time remains to draw it.
 
 **First frame after idle.** UIUpdateLink can fire before browser demand
 arrives. Losing that pulse costs a refresh. Letting it overtake the move
@@ -77,6 +269,15 @@ draws the previous offset. The [frame source](../../../crates/browser/browser_ap
 retains the pulse, queues it behind input and sends one BeginFrame identity
 through input, the compositor and Viz. A stale request to go idle cannot
 cancel a queued batch.
+
+On the 23D8133 simulator, 237 of 238 moving updates in a reversing feed
+drag logged nonblocking touch admission after the update callback began.
+All 238 produced the current offset in that update. We joined the window
+BeginFrame through the aggregated surface to the pixel offset and layer
+assignment before commit. A separate catch replay missed three of 25 moving
+updates. Each tick already exceeded the wait cutoff by 3.5–7.3 ms. All three
+deltas were correct and the images arrived in the following update. A
+callback boundary does not establish when a pixel appeared on screen.
 
 **Cancelable input.** When a page can prevent scrolling, the
 [input queue](../../../crates/browser/browser_app/src/page_runtime/input_frame.rs)
@@ -202,9 +403,9 @@ one was 20.85 ms apart. The remaining 63 pairs are unresolved.
 
 ## How we get the image into the current update
 
-UIUpdateLink gives us two callbacks. We start browser work at
-`beforeCADisplayLinkDispatch` and let the main thread wait briefly at
-`beforeCATransactionCommit`. The browser keeps running. Time runs right.
+UIUpdateLink starts one browser frame at `afterCADisplayLinkDispatch`.
+The main thread can wait briefly at `beforeCATransactionCommit`.
+The worker can finish the frame independently.
 
 ```text
 Earlier   pulse -> commit N ----------> assign image -> commit N+1
@@ -221,14 +422,14 @@ Current   pulse -> beforeCATransactionCommit [wait] -> assign -> commit N
   attempt. Viz can finish early when all expected Pages report no damage.
   Waiting for a queued main-thread assignment would block the very thread
   needed to run it. The callback takes the latest complete image directly.
-- **Bound the cost.** Skip the wait for unrecognized input. For an armed
-  update, wait once until the earlier of 1 ms before UIKit's completion
+- **Bound the cost.** For each dispatched UIUpdateLink frame, wait once
+  until the earlier of 1 ms before UIKit's completion
   deadline and 75% of the estimated period after the pulse (6.25 ms at
   120 Hz, capped at 12.5 ms). The OS can resume the
   thread later. On expiry, take what's ready and leave late delivery queued.
   iOS 16 and 17 use CADisplayLink without this pre-commit wait.
 
-**Observed after the change.** Another manual feed drag, image 1981,
+**Observed with the first wait/wake implementation.** Feed image 1981,
 gesture 25. Both sides advanced 141 device pixels. Same time origin and
 units as above, from a separate recording with no system swap trace.
 
@@ -249,7 +450,18 @@ Across 349 moving updates, the wait took **2.673 ms median**,
 3.390 ms at P95 and 3.879 ms maximum, with no timeouts in that sample.
 Median signal-to-return time was 4.5 microseconds, included above. All 342
 matched images reached the layer inside the same pre-commit callback.
-339 moved within one device pixel of UIKit.
+339 moved within one device pixel of UIKit. For those 342 updates, the
+median age of the last touch sample was 9.93 ms at window dispatch and
+12.84 ms at layer assignment. The first interval was shared by both sides.
+Neither timestamp measures when the screen changed.
+
+**Lift exposed a gap in that measurement.** The original wait depended on
+the pan still being recognized. The last touch cleared that flag before
+the pulse, even when a final movement was pending. In the same 41 drags,
+all 36 moving lift updates skipped the wait. In every case the worker
+submitted after the post-commit callback. The next update could replace
+that image before CA sent it. We now arm the wait independently of gesture
+state. The effect at lift still needs a new recording.
 
 ## What would prove the browser feels faster?
 
@@ -326,7 +538,8 @@ The nested commit depth check is at `0x183f64560`.
 <details>
 <summary>How to audit the two drag recordings</summary>
 
-Both used an iPhone 14 Pro and the Iteration Probe. Join
+Both used an iPhone 14 Pro and the Iteration Probe. They predate the
+raw-touch refactor and the change to wait on lift. Join
 [Probe events](../../../tools/ios_scroll_probe/README.md#from-touch-samples-to-the-display)
 by model time on the host clock. Require dragging, native movement, a
 recognized move within 8.34 ms before the tick and a following update

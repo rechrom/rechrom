@@ -13,7 +13,7 @@ use output::Surface;
 use platform::host::{
     drag,
     window::{
-        input_events::InputEvent, Cursor, KeyboardInput, PlatformWindow,
+        input_events::{InputEvent, TouchArbitrationChange}, Cursor, KeyboardInput, PlatformWindow,
         WindowBinding, WindowEvent, WindowMetrics,
     },
 };
@@ -83,6 +83,7 @@ enum Event {
     Suspend,
     Focus(bool),
     Input(InputEvent),
+    TouchArbitrationChanged(TouchArbitrationChange),
     Ime(ImeCommand, u64),
     Keyboard(KeyboardInput),
     Open(String),
@@ -187,6 +188,7 @@ where
             Event::Suspend => WindowEvent::Suspended,
             Event::Focus(active) => WindowEvent::Focused(active),
             Event::Input(input) => WindowEvent::Input(input),
+            Event::TouchArbitrationChanged(change) => WindowEvent::TouchArbitrationChanged(change),
             Event::Ime(command, sequence) => return ime.send_with_sequence(command, sequence),
             Event::Keyboard(key) => WindowEvent::Keyboard(key),
             Event::Open(url) => WindowEvent::OpenUrls(vec![url]),

@@ -4,8 +4,9 @@ use super::filtered_gesture_provider::{
     FilteredGestureProvider, GestureProviderConfig, TouchAction,
 };
 use crate::base::time::time::TimeTicks;
+use crate::host::input_event::{TouchArbitration, TouchArbitrationChange};
 use crate::host::input_preferences::ScrollPreferences;
-use crate::host::{HostPan, TouchDelivery};
+use crate::host::TouchDelivery;
 use crate::public::common::input::web_gesture_event::WebGestureEvent;
 use crate::public::common::input::web_input_event::Type::{self, *};
 use crate::public::common::input::web_pointer_properties::PointerType;
@@ -31,12 +32,6 @@ fn touch_at(kind: Type, id: u32, us: i64, translation: [f64; 2]) -> WebTouchEven
         time: *EPOCH.get_or_init(std::time::Instant::now) + Duration::from_secs_f64(time + 0.002),
         refresh_rate: 120.,
     });
-    e.pan = Some(HostPan {
-        translation,
-        sample_time: time,
-        recognized: kind != kTouchStart,
-        ..Default::default()
-    });
     e.touches_length = 1;
     let p = &mut e.touches[0];
     p.pointer_properties.id = 7;
@@ -59,194 +54,116 @@ fn send(p: &mut FilteredGestureProvider, e: WebTouchEvent) -> Vec<WebGestureEven
 
 #[test]
 fn free_pan_charges_each_axis_once_even_on_immediate_reversal() {
-    for raw in [false, true] {
-        let mut p = provider();
-        for (id, translation, expected) in [
-            (1, [0., 0.], [0., 0.]),
-            (2, [80., -4.], [70., 0.]),
-            (3, [80., -30.], [0., -20.]),
-            (4, [4., -2.], [-76., 28.]),
-            (5, [260., 200.], [256., 202.]),
-        ] {
-            let mut e = touch(
-                if id == 1 { kTouchStart } else { kTouchMove },
-                id,
-                translation,
-            );
-            if raw {
-                e.pan = None;
-            }
-            let events = send(&mut p, e);
-            if id == 1 {
-                continue;
-            }
-            if id == 2 {
-                let begin = &events
-                    .iter()
-                    .find(|g| g.GetType() == kGestureScrollBegin)
-                    .unwrap()
-                    .data
-                    .scroll_begin;
-                assert!(begin.host_pan);
-                assert_eq!(begin.delta_x_hint, 70.);
-            }
-            let update = events.last().unwrap();
-            assert_eq!(update.GetType(), kGestureScrollUpdate);
-            let u = update.data.scroll_update;
-            assert!(u.host_pan);
-            assert_eq!([u.delta_x, u.delta_y], expected);
-        }
-    }
-}
-
-#[test]
-fn host_pan_consumes_slop_once_per_axis_and_preserves_reversal() {
     let mut p = provider();
-    send(&mut p, touch(kTouchStart, 1, [0.; 2]));
-    let mut updates = Vec::new();
-    for (id, travel, translation) in [
-        (2, [20., 2.], [0., 0.]),
-        (3, [30., 6.], [10., 4.]),
-        (4, [40., 13.], [20., 11.]),
-        (5, [40., -5.], [20., -7.]),
+    for (id, translation, expected) in [
+        (1, [0., 0.], [0., 0.]),
+        (2, [80., -4.], [70., 0.]),
+        (3, [80., -30.], [0., -20.]),
+        (4, [4., -2.], [-76., 28.]),
+        (5, [260., 200.], [256., 202.]),
     ] {
-        let mut e = touch(kTouchMove, id, travel);
-        e.pan.as_mut().unwrap().translation = translation;
-        for event in send(&mut p, e) {
-            if event.GetType() == kGestureScrollUpdate {
-                let u = event.data.scroll_update;
-                updates.push([u.delta_x, u.delta_y]);
-            }
+        let e = touch(
+            if id == 1 { kTouchStart } else { kTouchMove },
+            id,
+            translation,
+        );
+        let events = send(&mut p, e);
+        if id == 1 {
+            continue;
         }
+        if id == 2 {
+            let begin = &events
+                .iter()
+                .find(|g| g.GetType() == kGestureScrollBegin)
+                .unwrap()
+                .data
+                .scroll_begin;
+            assert!(begin.host_pan);
+            assert_eq!(begin.delta_x_hint, 70.);
+        }
+        let update = events.last().unwrap();
+        assert_eq!(update.GetType(), kGestureScrollUpdate);
+        let u = update.data.scroll_update;
+        assert!(u.host_pan);
+        assert_eq!([u.delta_x, u.delta_y], expected);
     }
-    assert_eq!(updates, [[10., 0.], [10., 3.], [0., -18.]]);
-
-    // Reversal after recognition but before the first nonzero translation.
-    let mut p = provider();
-    send(&mut p, touch(kTouchStart, 1, [0.; 2]));
-    let mut began = touch(kTouchMove, 2, [-11., 0.]);
-    began.pan.as_mut().unwrap().translation = [0.; 2];
-    assert!(send(&mut p, began).is_empty());
-    let mut turn = touch(kTouchMove, 3, [-9.5, 0.]);
-    turn.pan.as_mut().unwrap().translation = [1.5, 0.];
-    let update = send(&mut p, turn).pop().unwrap();
-    assert_eq!(update.data.scroll_update.delta_x, 1.5);
 }
 
 #[test]
-fn deferred_pan_measures_the_second_axis_from_its_recognized_origin() {
-    for rebased in [true, false] {
-        let mut p = provider();
+fn blocked_pan_uses_the_granted_origin_for_both_axes() {
+    for blocked in [true, false] {
+        let mut p = direct_pan();
         send(&mut p, touch(kTouchStart, 1, [0.; 2]));
-        let mut total = 0.;
+        if blocked {
+            p.TouchArbitrationChanged(TouchArbitrationChange {
+                start_id: 1,
+                state: TouchArbitration::Pending,
+            });
+        }
+        let mut total = [0.; 2];
         for i in 1..=4 {
             let n = f64::from(i);
-            let mut e = touch(kTouchMove, i + 1, [43. * n, 4. * n]);
-            let host = e.pan.as_mut().unwrap();
-            host.recognized = i > 1;
-            host.rebased = rebased && i == 2;
-            host.translation = [43. * (n - 1.), 4. * (n - 1.)];
-            for event in send(&mut p, e) {
+            for event in send(&mut p, touch(kTouchMove, i + 1, [43. * n, 4. * n])) {
                 if event.GetType() == kGestureScrollUpdate {
-                    total += event.data.scroll_update.delta_y;
+                    let update = event.data.scroll_update;
+                    total[0] += update.delta_x;
+                    total[1] += update.delta_y;
                 }
             }
+            if blocked && i == 1 {
+                p.TouchArbitrationChanged(TouchArbitrationChange {
+                    start_id: 1,
+                    state: TouchArbitration::Granted,
+                });
+            }
         }
-        assert_eq!(total, if rebased { 2. } else { 6. });
+        assert_eq!(total, if blocked { [129., 2.] } else { [162., 6.] });
     }
 }
 
 #[test]
-fn recognition_rebases_the_translation_and_velocity_together() {
-    for rebase in [false, true] {
-        let mut p = provider();
-        send(&mut p, touch(kTouchStart, 1, [0., 0.]));
-        let mut pending = touch(kTouchMove, 2, [4., 0.]);
-        pending.pan.as_mut().unwrap().recognized = false;
-        assert!(send(&mut p, pending).is_empty());
-        let mut begin = touch(kTouchMove, 3, [4., 0.]);
-        if rebase {
-            let host = begin.pan.as_mut().unwrap();
-            host.rebased = true;
-            host.translation = [0., 0.];
-        }
-        assert!(send(&mut p, begin).is_empty());
-        let mut moved = touch(kTouchMove, 4, [16., 0.]);
-        if rebase {
-            moved.pan.as_mut().unwrap().translation[0] = 12.;
-        }
-        let events = send(&mut p, moved);
-        assert_eq!(
-            events.last().unwrap().data.scroll_update.delta_x,
-            if rebase { 2. } else { 6. }
-        );
-        if rebase {
-            let fling = send(&mut p, touch(kTouchEnd, 5, [12., 0.])).pop().unwrap();
-            assert_eq!(fling.data.fling_start.velocity_x, 1200.);
-        }
-    }
-}
-
-#[test]
-fn velocity_uses_pan_samples_once_and_first_step_uses_delivery_time() {
+fn velocity_uses_delivered_samples_once_and_first_step_uses_delivery_time() {
     for (delay, periods, expected) in [
-        (0.059, 1., Some(1. / 120.)),
-        (0.001, 0.3, Some(0.)),
-        (0.10, 1., None),
+        (0.059, 1., 1. / 120.),
+        (0.001, 0.3, 0.),
     ] {
-        let mut p = provider();
-        let mut last = HostPan::default();
+        let mut p = direct_pan();
+        let mut last_sample = 45.;
         let mut last_delivery = None;
         for (id, x) in [(1, 0.), (2, 20.), (3, 30.), (4, 31.)] {
             if id > 1 {
                 let mut historical = touch(kTouchMove, id, [800., -42.]);
-                historical.pan = None;
-                historical.sample_time = Some(last.sample_time + 0.005);
+                historical.sample_time = Some(last_sample + 0.005);
                 p.AddHistoricalMovement(&historical);
             }
             let mut e = touch(if id == 1 { kTouchStart } else { kTouchMove }, id, [x, 0.]);
-            // Scheduling ticks and DOM coordinates deliberately disagree
-            // with the native sample period and cumulative translation.
-            e.touches[0]
-                .pointer_properties
-                .SetPositionInWidgetXY(900. - id as f32, 2.);
-            let pan = e.pan.as_mut().unwrap();
-            pan.sample_time = 45. + f64::from(id) * 0.0100005;
-            last = *pan;
+            last_sample = 45. + f64::from(id) * 0.0100005;
+            e.sample_time = Some(last_sample);
             last_delivery = e.delivery;
-            e.sample_time = Some(pan.sample_time);
             send(&mut p, e);
         }
         let mut up = touch(kTouchEnd, 5, [31., 0.]);
-        let pan = up.pan.as_mut().unwrap();
-        pan.sample_time = last.sample_time + delay;
+        up.sample_time = Some(last_sample + delay);
         up.delivery.as_mut().unwrap().time =
             last_delivery.unwrap().time + Duration::from_secs_f64(periods / 120.);
-        pan.release_velocity = Some([-5000., 0.]);
-        up.sample_time = Some(pan.sample_time);
         let event = send(&mut p, up).pop().unwrap();
-        if let Some(step) = expected {
-            assert_eq!(event.GetType(), kGestureFlingStart);
-            let f = event.data.fling_start;
-            assert_eq!(f.velocity_x, (15.55_f64 / 0.0100005) as f32);
-            assert_eq!(f.velocity_y, 0.);
-            assert_eq!(f.first_step, Some(Duration::from_secs_f64(step)));
-            assert!(!f.requires_stretch);
-        } else {
-            assert_eq!(event.GetType(), kGestureScrollEnd);
-        }
+        assert_eq!(event.GetType(), kGestureFlingStart);
+        let f = event.data.fling_start;
+        assert_eq!(f.velocity_x, (15.55_f64 / 0.0100005) as f32);
+        assert_eq!(f.velocity_y, 0.);
+        assert_eq!(f.first_step, Some(Duration::from_secs_f64(expected)));
+        assert_eq!(f.minimum_velocity, 250.);
     }
 }
 
 #[test]
 fn last_recognized_stationary_action_sets_the_release_interval() {
-    let mut p = provider();
+    let mut p = direct_pan();
     send(&mut p, touch(kTouchStart, 1, [0.; 2]));
     for (id, y) in [(2, 20.), (3, 30.), (4, 30.)] {
         send(&mut p, touch(kTouchMove, id, [0., y]));
     }
-    let mut historical = touch_at(kTouchMove, 5, 49_000, [0., 31.]);
-    historical.pan = None;
+    let historical = touch_at(kTouchMove, 5, 49_000, [0., 31.]);
     p.AddHistoricalMovement(&historical);
     // Just over one period after the stationary action, over 2.4 periods
     // after the last visible displacement.
@@ -260,29 +177,29 @@ fn last_recognized_stationary_action_sets_the_release_interval() {
 }
 
 #[test]
-fn diagonal_release_uses_pan_translations_and_host_sample_times() {
+fn diagonal_release_uses_contact_positions_and_host_sample_times() {
     // Last four actions from a 3x diagonal Scroll Probe recording.
     let mut p = provider();
     let mut down = touch(kTouchStart, 1, [0.; 2]);
-    down.pan.as_mut().unwrap().sample_time = 2.58;
+    down.sample_time = Some(2.58);
     send(&mut p, down);
-    for (id, seconds, y, translation) in [
-        (2, 2.591812958242, 404.666666667, -166.6666717529297),
-        (3, 2.598334624956, 399., -172.3333282470703),
-        (4, 2.605740333267, 393.666666667, -177.6666717529297),
-        (5, 2.612581208290, 388., -183.3333282470703),
+    for (id, seconds, y) in [
+        (2, 2.591812958242, 404.666666667),
+        (3, 2.598334624956, 399.),
+        (4, 2.605740333267, 393.666666667),
+        (5, 2.612581208290, 388.),
     ] {
         let mut e = touch(kTouchMove, id, [0., y - 581.]);
-        let host = e.pan.as_mut().unwrap();
-        host.sample_time = seconds;
-        host.translation[1] = translation;
+        e.sample_position = Some((7, [100., 300. + (y - 581.)]));
+        e.sample_time = Some(seconds);
         send(&mut p, e);
     }
     let mut end = touch(kTouchEnd, 6, [0., -193.]);
-    end.pan.as_mut().unwrap().sample_time = 2.62;
+    end.sample_time = Some(2.62);
     let fling = send(&mut p, end).pop().unwrap();
     let speed = fling.data.fling_start.pan_velocity.unwrap();
-    assert!((speed[1] + 814.814113).abs() < 0.000001, "{speed:?}");
+    // The raw positions retain subpixel precision lost in the old pan translation.
+    assert!((speed[1] + 814.814642238).abs() < 1e-6, "{speed:?}");
 }
 
 #[test]
@@ -297,22 +214,20 @@ fn current_pan_gates_motion_independently_of_release_velocity() {
     assert_eq!(event.GetType(), kGestureFlingStart);
     assert_eq!(event.data.fling_start.velocity_x, 1275.);
     assert!((event.data.fling_start.current_pan_velocity.unwrap()[0] - 180.).abs() < 0.01);
-    assert!(event.data.fling_start.requires_stretch);
+    assert_eq!(event.data.fling_start.minimum_velocity, 250.);
 }
 
 #[test]
 fn lift_only_pan_waits_for_all_acks_and_never_replays_a_drag() {
     for consumed in 0..=4 {
-        let mut p = provider();
+        let mut p = direct_pan();
         if consumed == 4 {
             p.SetTouchAction(TouchAction::kNone);
         }
         p.OnTouchEvent(&touch(kTouchStart, 1, [0., 0.]));
-        let mut pending = touch_at(kTouchMove, 2, 68_000, [0., -15.]);
-        pending.pan.as_mut().unwrap().recognized = false;
+        let pending = touch_at(kTouchMove, 2, 20_000, [0., -5.]);
         assert!(!p.OnTouchEvent(&pending).moved_beyond_slop_region);
-        let mut end = touch_at(kTouchEnd, 3, 72_000, [0., -95.]);
-        end.pan.as_mut().unwrap().release_velocity = Some([0., -1709.604908]);
+        let end = touch_at(kTouchEnd, 3, 30_000, [0., -25.]);
         p.OnTouchEvent(&end);
         assert!(p.OnTouchEventAck(3, consumed == 3, true).is_empty());
         assert!(p.OnTouchEventAck(2, consumed == 2, true).is_empty());
@@ -335,15 +250,11 @@ fn lift_only_pan_waits_for_all_acks_and_never_replays_a_drag() {
         assert_eq!(events[2].PositionInWidget().y(), 300.);
         assert_eq!(events[2].primary_unique_touch_event_id, 1);
         assert_eq!(events[3].unique_touch_event_id, 3);
-        assert_eq!(
-            events[3].data.fling_start.velocity_y,
-            -1709.604908_f64 as f32
-        );
-        assert_eq!(events[3].data.fling_start.first_step, Some(Duration::ZERO));
-        assert_eq!(
-            events[3].data.fling_start.pan_velocity,
-            Some([0., -1709.604908])
-        );
+        let fling = events[3].data.fling_start;
+        // Two 10 ms intervals, -500 and -2000 pt/s, before any drag action.
+        assert_eq!(fling.velocity_y, -800.);
+        assert_eq!(fling.first_step, Some(Duration::ZERO));
+        assert!((fling.pan_velocity.unwrap()[1] + 800.).abs() < 1e-6);
         assert!(p.NextDeadline().is_none());
     }
 }
@@ -364,7 +275,6 @@ fn alternating_contacts_preserve_focus_and_the_last_fingers_raw_history() {
     moved.touches[1] = moved.touches[0].clone();
     moved.touches[1].pointer_properties.id = 8;
     moved.touches[0] = pair.touches[0].clone();
-    moved.pan = None;
     let update = send(&mut p, moved.clone()).pop().unwrap();
     assert_eq!(update.data.scroll_update.delta_x, 5.);
     let mut up = touch(kTouchEnd, 5, [30., 0.]);
@@ -373,11 +283,9 @@ fn alternating_contacts_preserve_focus_and_the_last_fingers_raw_history() {
     up.touches[1].state = kStateStationary;
     assert!(send(&mut p, up).is_empty());
 
-    // The host translation is now in a different space. Contact 8 has
-    // moved 20 pt since the pointer-up and 30 pt since it joined.
+    // Contact 8 moved 20 pt since the pointer-up and 30 pt since it joined.
     let mut next = touch(kTouchMove, 6, [120., 0.]);
     next.touches[0].pointer_properties.id = 8;
-    next.pan.as_mut().unwrap().translation = [-200., 0.];
     let update = send(&mut p, next).pop().unwrap();
     assert_eq!(update.data.scroll_update.delta_x, 20.);
     let mut end = touch(kTouchEnd, 7, [120., 0.]);
@@ -416,7 +324,6 @@ fn opposite_fingers_can_pinch_and_cancel_without_a_spurious_fling() {
     assert_eq!(events[0].GetType(), kGesturePinchEnd);
     let mut end = touch(kTouchEnd, 5, [200., 0.]);
     end.touches[0].pointer_properties.id = 8;
-    end.pan.as_mut().unwrap().release_velocity = Some([5000., 0.]);
     assert_eq!(
         send(&mut p, end).last().unwrap().GetType(),
         kGestureScrollEnd
@@ -432,21 +339,14 @@ fn opposite_fingers_can_pinch_and_cancel_without_a_spurious_fling() {
 
 #[test]
 fn quick_release_requires_recognition_speed_and_no_long_press() {
-    for (recognized, speed, held) in [
-        (false, 1700., false),
-        (true, 240., false),
-        (true, 1700., true),
-    ] {
+    for (distance, held) in [(1., false), (12., false), (1., true)] {
         let mut p = provider();
         send(&mut p, touch(kTouchStart, 1, [0., 0.]));
         if held {
             let events = p.OnTimeout(TimeTicks::FromInternalValue(700_000));
             assert_eq!(events.last().unwrap().GetType(), kGestureLongPress);
         }
-        let mut up = touch(kTouchEnd, if held { 80 } else { 7 }, [0., -1.]);
-        let pan = up.pan.as_mut().unwrap();
-        pan.recognized = recognized;
-        pan.release_velocity = Some([0., speed]);
+        let up = touch(kTouchEnd, if held { 80 } else { 7 }, [0., -distance]);
         let events = send(&mut p, up);
         assert!(!events
             .iter()
@@ -464,7 +364,7 @@ fn duplicate_or_backwards_sample_times_never_create_extra_intervals() {
     send(&mut p, touch(kTouchStart, 1, [0., 0.]));
     for (id, time, distance) in [(2, 0.020, 15.), (3, 0.020, 20.), (4, 0.019, 30.)] {
         let mut moved = touch(kTouchMove, id, [distance, 0.]);
-        moved.pan.as_mut().unwrap().sample_time = 1000. + time;
+        moved.sample_time = Some(1000. + time);
         send(&mut p, moved);
     }
     let fling = send(&mut p, touch(kTouchEnd, 5, [30., 0.])).pop().unwrap();
@@ -491,65 +391,359 @@ fn touch_action_applies_to_both_free_pan_deltas_and_fling_axes() {
 }
 
 #[test]
-fn raw_contacts_and_equivalent_pan_actions_share_drag_release_and_timing() {
-    let run = |native: bool| {
-        let mut provider = provider();
-        let mut updates = Vec::new();
-        for (id, y) in [
-            (1, 0.),
-            (2, -5.),
-            (3, -20.),
-            (4, -35.),
-            (5, -55.),
-            (6, -55.),
-        ] {
-            let kind = match id {
-                1 => kTouchStart,
-                6 => kTouchEnd,
-                _ => kTouchMove,
-            };
-            let mut e = touch(kind, id, [0., y]);
-            if !native {
-                e.pan = None;
-            }
-            for gesture in send(&mut provider, e) {
-                match gesture.GetType() {
-                    kGestureScrollUpdate => updates.push(gesture.data.scroll_update.delta_y),
-                    kGestureFlingStart => {
-                        let fling = gesture.data.fling_start;
-                        return (
-                            updates,
-                            fling.pan_velocity.unwrap(),
-                            fling.current_pan_velocity.unwrap(),
-                            fling.first_step,
-                        );
-                    }
-                    _ => {}
-                }
+fn raw_contacts_drive_drag_release_and_timing() {
+    let mut p = direct_pan();
+    send(&mut p, touch(kTouchStart, 1, [0.; 2]));
+    let mut updates = Vec::new();
+    for (id, y) in [(2, -5.), (3, -20.), (4, -35.), (5, -55.)] {
+        for gesture in send(&mut p, touch(kTouchMove, id, [0., y])) {
+            if gesture.GetType() == kGestureScrollUpdate {
+                updates.push(gesture.data.scroll_update.delta_y);
             }
         }
-        panic!("expected a fling")
-    };
-    let raw = run(false);
-    assert_eq!(raw, run(true));
-    assert_eq!(raw.0, [-10., -15., -20.]);
-    assert_eq!(raw.3, Some(Duration::from_secs_f64(1. / 120.)));
+    }
+    assert_eq!(updates, [-10., -15., -20.]);
+    let end = send(&mut p, touch(kTouchEnd, 6, [0., -55.])).pop().unwrap();
+    assert_eq!(end.GetType(), kGestureFlingStart);
+    let fling = end.data.fling_start;
+    assert_eq!(fling.velocity_y, -1525.);
+    assert_eq!(fling.first_step, Some(Duration::from_secs_f64(1. / 120.)));
 }
 
 #[test]
 fn raw_lift_only_flick_respects_slop_and_does_not_replay_a_drag() {
     for (y, expected) in [(-8., false), (-20., true)] {
         let mut provider = provider();
-        let mut down = touch(kTouchStart, 1, [0.; 2]);
-        down.pan = None;
+        let down = touch(kTouchStart, 1, [0.; 2]);
         send(&mut provider, down);
-        let mut up = touch(kTouchEnd, 2, [0., y]);
-        up.pan = None;
+        let up = touch(kTouchEnd, 2, [0., y]);
         let result = send(&mut provider, up);
         assert_eq!(
             result.iter().any(|g| g.GetType() == kGestureFlingStart),
             expected
         );
         assert!(!result.iter().any(|g| g.GetType() == kGestureScrollUpdate));
+
+        let mut blocked = direct_pan();
+        send(&mut blocked, contact(kTouchStart, 1, 0, [0.; 2]));
+        blocked.TouchArbitrationChanged(TouchArbitrationChange {
+            start_id: 1,
+            state: TouchArbitration::Pending,
+        });
+        let up = send(&mut blocked, contact(kTouchEnd, 2, 10, [0., y]));
+        let kinds = up.iter().map(|g| g.GetType()).collect::<Vec<_>>();
+        if expected {
+            assert_eq!(kinds, [kGestureTapCancel]);
+        } else {
+            assert_eq!(kinds, [kGestureShowPress, kGestureTap]);
+        }
+    }
+}
+
+#[test]
+fn delivered_contacts_charge_slop_once_and_keep_the_first_velocity_interval() {
+    // One press and two moves. The first interval can include time held
+    // before motion. Coalesced points must not replace either endpoint.
+    let mut p = direct_pan();
+    let raw = |kind, id, us, y| {
+        touch_at(kind, id, us, [0., y])
+    };
+    send(&mut p, raw(kTouchStart, 1, 0, 0.));
+    p.AddHistoricalMovement(&raw(kTouchMove, 2, 95_000, -4.));
+    let first = send(&mut p, raw(kTouchMove, 2, 100_000, -15.));
+    assert_eq!(first.last().unwrap().data.scroll_update.delta_y, -5.);
+    p.AddHistoricalMovement(&raw(kTouchMove, 3, 105_000, -16.));
+    let second = send(&mut p, raw(kTouchMove, 3, 110_000, -25.));
+    assert_eq!(second.last().unwrap().data.scroll_update.delta_y, -10.);
+    let end = send(&mut p, raw(kTouchEnd, 4, 114_000, -25.));
+    let fling = end.last().unwrap();
+    assert_eq!(fling.GetType(), kGestureFlingStart);
+    // The two intervals give -150 and -1000 pt/s. Current pan velocity
+    // is -320 pt/s, and the blended release is -192.5 pt/s.
+    assert_eq!(fling.data.fling_start.velocity_y, -192.5);
+}
+
+#[test]
+fn delivered_short_flick_blends_only_recognized_actions() {
+    let mut p = direct_pan();
+    let mut send_raw = |kind, id, us, y| {
+        send(&mut p, touch_at(kind, id, us, [0., y]))
+    };
+    send_raw(kTouchStart, 1, 0, 0.);
+    send_raw(kTouchMove, 2, 10_000, 8.);
+    send_raw(kTouchMove, 3, 15_000, 11.);
+    let end = send_raw(kTouchEnd, 4, 20_000, 13.).pop().unwrap();
+    // 800 * .8 + 600 * .2. Only one move crossed slop.
+    assert_eq!(end.data.fling_start.velocity_y, 760.);
+}
+
+#[test]
+fn held_lift_preserves_spring_velocity_without_restarting_free_motion() {
+    let mut p = direct_pan();
+    for (id, us, y) in [(1, 0, 0.), (2, 10_000, 20.), (3, 20_000, 30.)] {
+        let e = touch_at(
+            if id == 1 { kTouchStart } else { kTouchMove },
+            id,
+            us,
+            [0., y],
+        );
+        send(&mut p, e);
+    }
+    let up = touch_at(kTouchEnd, 4, 165_000, [0., 30.]);
+    let end = send(&mut p, up).pop().unwrap();
+    let fling = end.data.fling_start;
+    assert_eq!(fling.velocity_y, 1950.);
+    assert_eq!(fling.routed_current_velocity(), [0.; 2]);
+}
+
+fn direct_pan() -> FilteredGestureProvider {
+    FilteredGestureProvider::new(GestureProviderConfig::ForWidget(ScrollPreferences {
+        velocity_from_deliveries: true,
+        ..ScrollPreferences::mobile()
+    }))
+}
+
+fn contact(kind: Type, id: u32, ms: i64, xy: [f64; 2]) -> WebTouchEvent {
+    let mut e = touch_at(kind, id, ms * 1000, xy);
+    e.delivery.as_mut().unwrap().time += Duration::from_millis(8);
+    e
+}
+
+#[test]
+fn grant_rebases_only_a_blocked_pan_and_never_replays_motion() {
+    use TouchArbitration::{Granted, Pending};
+    let mut p = direct_pan();
+    let change = |start_id, state| TouchArbitrationChange { start_id, state };
+    send(&mut p, contact(kTouchStart, 1, 0, [0.; 2]));
+    p.TouchArbitrationChanged(change(1, Pending));
+    let held = send(&mut p, contact(kTouchMove, 2, 8, [4., -15.]));
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].GetType(), kGestureTapCancel);
+    p.TouchArbitrationChanged(change(99, Granted));
+    assert!(send(&mut p, contact(kTouchMove, 3, 16, [9., -39.])).is_empty());
+    p.TouchArbitrationChanged(change(1, Granted));
+    let begin = send(&mut p, contact(kTouchMove, 4, 24, [12., -35.]));
+    assert_eq!(begin[0].GetType(), kGestureScrollBegin);
+    let delta = begin[1].data.scroll_update;
+    assert_eq!((delta.delta_x, delta.delta_y), (0., 4.));
+    p.TouchArbitrationChanged(change(1, Pending));
+    let next = send(&mut p, contact(kTouchMove, 5, 32, [21., -32.]));
+    let delta = next[0].data.scroll_update;
+    assert_eq!((delta.delta_x, delta.delta_y), (2., 3.));
+}
+
+#[test]
+fn caught_fling_rebases_only_when_the_first_move_shares_the_grant() {
+    use TouchArbitration::{Granted, Pending, GrantQueued};
+    for (catch, separate, expected) in [(false, false, -8.), (true, false, 0.), (true, true, -8.)] {
+        let mut p = direct_pan();
+        if catch {
+            send(&mut p, contact(kTouchStart, 1, 0, [0.; 2]));
+            send(&mut p, contact(kTouchMove, 2, 10, [0., -30.]));
+            send(&mut p, contact(kTouchMove, 3, 20, [0., -60.]));
+            let up = send(&mut p, contact(kTouchEnd, 4, 22, [0., -60.]));
+            assert_eq!(up.last().unwrap().GetType(), kGestureFlingStart);
+        }
+        assert!(p.OnTouchEvent(&contact(kTouchStart, 5, 50, [0.; 2])).succeeded);
+        assert_eq!(p.TakePendingFlingCancel().is_some(), catch);
+        p.OnTouchEventAck(5, false, true);
+        let change = |state| TouchArbitrationChange { start_id: 5, state };
+        p.TouchArbitrationChanged(change(Pending));
+        p.TouchArbitrationChanged(change(GrantQueued));
+        if separate {
+            p.TouchArbitrationChanged(change(Granted));
+        }
+        let updates = send(&mut p, contact(kTouchMove, 6, 130, [0., -18.]));
+        let dy = updates.iter().filter(|g| g.GetType() == kGestureScrollUpdate)
+            .map(|g| g.data.scroll_update.delta_y).sum::<f32>();
+        assert_eq!(dy, expected);
+        p.TouchArbitrationChanged(change(Granted));
+        let next = send(&mut p, contact(kTouchMove, 7, 150, [0., -36.]));
+        assert_eq!(next.last().unwrap().data.scroll_update.delta_y, -18.);
+    }
+}
+
+#[test]
+fn release_and_dispatch_can_straddle_the_first_crossing_of_slop() {
+    use TouchArbitration::{Granted, Pending, GrantQueued};
+    for (before, expected) in [(9., 3.), (11., 0.)] {
+        let mut p = direct_pan();
+        let change = |state| TouchArbitrationChange { start_id: 1, state };
+        send(&mut p, contact(kTouchStart, 1, 0, [0.; 2]));
+        p.TouchArbitrationChanged(change(Pending));
+        send(&mut p, contact(kTouchMove, 2, 8, [0., before]));
+        p.TouchArbitrationChanged(change(GrantQueued));
+        let updates = send(&mut p, contact(kTouchMove, 3, 16, [0., 13.]));
+        let dy = updates.iter().filter(|g| g.GetType() == kGestureScrollUpdate)
+            .map(|g| g.data.scroll_update.delta_y).sum::<f32>();
+        assert_eq!(dy, expected);
+        p.TouchArbitrationChanged(change(Granted));
+        let next = send(&mut p, contact(kTouchMove, 4, 24, [0., 15.]));
+        assert_eq!(next.last().unwrap().data.scroll_update.delta_y, 2.);
+    }
+}
+
+#[test]
+fn early_grant_preserves_slop_and_pending_lift_or_cancel_cannot_fling() {
+    use TouchArbitration::{Granted, Pending};
+    for end in [kTouchCancel, kTouchEnd] {
+        let mut p = direct_pan();
+        send(&mut p, contact(kTouchStart, 1, 0, [0.; 2]));
+        p.TouchArbitrationChanged(TouchArbitrationChange {
+            start_id: 1,
+            state: Pending,
+        });
+        send(&mut p, contact(kTouchMove, 2, 8, [0., -32.]));
+        let events = send(&mut p, contact(end, 3, 10, [0., -32.]));
+        assert!(events.iter().all(|g| g.GetType() == kGestureTapCancel));
+        send(&mut p, contact(kTouchStart, 4, 50, [0.; 2]));
+        p.TouchArbitrationChanged(TouchArbitrationChange {
+            start_id: 4,
+            state: Pending,
+        });
+        send(&mut p, contact(kTouchMove, 5, 58, [0., 8.]));
+        p.TouchArbitrationChanged(TouchArbitrationChange {
+            start_id: 4,
+            state: Granted,
+        });
+        let events = send(&mut p, contact(kTouchMove, 6, 66, [0., 15.]));
+        assert_eq!(events.last().unwrap().data.scroll_update.delta_y, 5.);
+    }
+}
+
+#[test]
+fn accumulated_travel_without_a_pan_preserves_tap() {
+    let mut p = direct_pan();
+    send(&mut p, contact(kTouchStart, 1, 0, [0.; 2]));
+    send(&mut p, contact(kTouchMove, 2, 20, [6., 0.]));
+    send(&mut p, contact(kTouchMove, 3, 40, [0., 0.]));
+    let events = send(&mut p, contact(kTouchEnd, 4, 50, [0., 0.]));
+    assert!(events.iter().any(|g| g.GetType() == kGestureTap));
+    assert!(!events
+        .iter()
+        .any(|g| matches!(g.GetType(), kGestureScrollBegin | kGestureFlingStart)));
+}
+
+#[test]
+fn raw_pan_at_threshold_cancels_tap_without_moving_content() {
+    let mut p = direct_pan();
+    send(&mut p, contact(kTouchStart, 1, 0, [0.; 2]));
+    let cross = contact(kTouchMove, 2, 80, [0., -10.]);
+    assert!(p.OnTouchEvent(&cross).moved_beyond_slop_region);
+    let events = p.OnTouchEventAck(2, false, true);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].GetType(), kGestureTapCancel);
+    assert!(p.NextDeadline().is_none());
+    assert!(send(&mut p, contact(kTouchEnd, 3, 160, [0., -10.])).is_empty());
+}
+
+#[test]
+fn raw_pan_delivers_excess_on_crossing_and_keeps_in_flight_reversal() {
+    let mut p = direct_pan();
+    send(&mut p, contact(kTouchStart, 1, 0, [0.; 2]));
+    // The 8 ms sample arrives at 18 ms. The next two samples already exist.
+    let cross = contact(kTouchMove, 2, 8, [7., -24.]);
+    assert!(p.OnTouchEvent(&cross).moved_beyond_slop_region);
+    let events = p.OnTouchEventAck(2, false, true);
+    assert_eq!(
+        events.iter().map(|g| g.GetType()).collect::<Vec<_>>(),
+        [kGestureTapCancel, kGestureScrollBegin, kGestureScrollUpdate]
+    );
+    let delta = events[2].data.scroll_update;
+    assert_eq!((delta.delta_x, delta.delta_y), (0., -14.));
+    assert!(p.NextDeadline().is_none());
+    for (id, ms, xy, expected) in [
+        (3, 12, [9., -18.], (0., 6.)),
+        (4, 16, [13., -5.], (3., 13.)),
+    ] {
+        let events = send(&mut p, contact(kTouchMove, id, ms, xy));
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].GetType(), kGestureScrollUpdate);
+        let delta = events[0].data.scroll_update;
+        assert_eq!((delta.delta_x, delta.delta_y), expected);
+    }
+}
+
+#[test]
+fn raw_pan_respects_document_consumption_with_out_of_order_acks() {
+    for consumed in [false, true] {
+        let mut p = direct_pan();
+        send(&mut p, contact(kTouchStart, 1, 0, [0.; 2]));
+        p.OnTouchEvent(&contact(kTouchMove, 2, 10, [0., -20.]));
+        p.OnTouchEvent(&contact(kTouchEnd, 3, 12, [0., -20.]));
+        assert!(p.OnTouchEventAck(3, false, true).is_empty());
+        let events = p.OnTouchEventAck(2, consumed, true);
+        // A consumed move still brackets the scroll when down was accepted.
+        // It must produce neither a displacement nor momentum.
+        let kinds: Vec<_> = events.iter().map(|g| g.GetType()).collect();
+        if consumed {
+            assert_eq!(
+                kinds,
+                [kGestureTapCancel, kGestureScrollBegin, kGestureScrollEnd]
+            );
+        } else {
+            assert_eq!(
+                kinds,
+                [
+                    kGestureTapCancel,
+                    kGestureScrollBegin,
+                    kGestureScrollUpdate,
+                    kGestureFlingStart
+                ]
+            );
+            assert_eq!(events[2].data.scroll_update.delta_y, -10.);
+            assert_eq!(events[3].data.fling_start.velocity_y, -2000.);
+        }
+    }
+}
+
+#[test]
+fn cancelled_raw_pan_ends_without_a_fling_and_allows_the_next_tap() {
+    let mut p = direct_pan();
+    send(&mut p, contact(kTouchStart, 1, 0, [0.; 2]));
+    send(&mut p, contact(kTouchMove, 2, 10, [0., 15.]));
+    let cancel = send(&mut p, contact(kTouchCancel, 3, 11, [0., 15.]));
+    assert!(cancel.iter().any(|g| g.GetType() == kGestureScrollEnd));
+    assert!(!cancel
+        .iter()
+        .any(|g| matches!(g.GetType(), kGestureTap | kGestureFlingStart)));
+    assert!(
+        !p.OnTouchEvent(&contact(kTouchStart, 4, 12, [0.; 2]))
+            .moved_beyond_slop_region
+    );
+    p.OnTouchEventAck(4, false, true);
+    let tap = send(&mut p, contact(kTouchEnd, 5, 13, [0.; 2]));
+    assert!(tap.iter().any(|g| g.GetType() == kGestureTap));
+}
+
+#[test]
+fn raw_pan_uses_displacement_from_down_across_reversals() {
+    let mut p = direct_pan();
+    send(&mut p, contact(kTouchStart, 1, 0, [0.; 2]));
+    for (id, ms, y) in [(2, 5, 5.), (3, 10, -1.), (4, 16, -7.)] {
+        let e = contact(kTouchMove, id, ms, [0., y]);
+        assert!(!p.OnTouchEvent(&e).moved_beyond_slop_region);
+        assert!(p.OnTouchEventAck(id, false, true).is_empty());
+    }
+    let begin = send(&mut p, contact(kTouchMove, 5, 24, [0., -13.]));
+    assert_eq!(begin[0].GetType(), kGestureTapCancel);
+    assert_eq!(begin[1].GetType(), kGestureScrollBegin);
+    assert_eq!(begin[2].GetType(), kGestureScrollUpdate);
+    assert_eq!(begin[2].data.scroll_update.delta_y, -3.);
+}
+
+#[test]
+fn raw_pan_displacement_is_independent_of_delivery_time() {
+    for delay_ms in [0, 32] {
+        let mut p = direct_pan();
+        send(&mut p, contact(kTouchStart, 1, 0, [0.; 2]));
+        let mut cross = contact(kTouchMove, 2, 8, [0., -14.]);
+        cross.delivery.as_mut().unwrap().time += Duration::from_millis(delay_ms);
+        let begin = send(&mut p, cross);
+        assert_eq!(begin[2].data.scroll_update.delta_y, -4.);
+        let mut reverse = contact(kTouchMove, 3, 12, [0., -11.]);
+        reverse.delivery.as_mut().unwrap().time += Duration::from_millis(delay_ms);
+        let next = send(&mut p, reverse);
+        assert_eq!(next[0].data.scroll_update.delta_y, 3.);
     }
 }

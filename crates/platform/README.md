@@ -95,6 +95,15 @@ app.handle_event(&window, WindowEvent::Attached(binding));
   `WindowEvent::Message(message)`. Send touch and gesture packets through
   `WindowEvent::Input`, physical keys through `WindowEvent::Keyboard` and
   native edits through the window's `TextInputProvider`.
+* Mobile pans start immediately by default. A host that arbitrates gestures
+  can send `WindowEvent::TouchArbitrationChanged` on the same ordered
+  sequence as touch events. Use the first down's nonzero
+  `unique_touch_event_id` as `start_id` for the entire sequence. Send
+  `Pending` before that down or before the pan starts, then `Granted`
+  when the system applies its decision. If the host separately reports
+  enqueuing that grant, send `GrantQueued` then. Only requests already
+  blocked remain pending until `Granted`. System takeover uses the
+  existing touch cancel. No synthetic contact is needed.
 * On backgrounding send `Suspended`. Keep the binding and the application
   alive. On foregrounding send `Resumed(metrics)` with current pixel size,
   scale and content safe area. Send focus separately using `Focused`.

@@ -44,6 +44,7 @@ impl GestureProvider {
         let mut snap_scroll = SnapScrollController::default();
         snap_scroll.SetDisplaySize(config.display_size.0, config.display_size.1);
         Self {
+            velocity: VelocityTracker::new(config.velocity_from_deliveries),
             config,
             down: None,
             previous_up: None,
@@ -57,7 +58,6 @@ impl GestureProvider {
             double_tapping: false,
             tap_count: 0,
             deadlines: [None; 4],
-            velocity: VelocityTracker::default(),
             scroll_view: None,
             snap_scroll,
             initial_span: 0.,

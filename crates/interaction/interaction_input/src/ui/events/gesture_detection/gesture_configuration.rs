@@ -7,6 +7,7 @@ use crate::host::input_preferences::ScrollPreferences;
 pub struct GestureProviderConfig {
     pub display_size: (i32, i32),
     pub use_scroll_view_gestures: bool,
+    pub velocity_from_deliveries: bool,
     pub touch_slop: f32,
     pub stylus_slop: f32,
     pub double_tap_slop: f32,
@@ -29,6 +30,7 @@ impl Default for GestureProviderConfig {
         Self {
             display_size: (0, 0),
             use_scroll_view_gestures: false,
+            velocity_from_deliveries: false,
             touch_slop: 15.,
             stylus_slop: 20.,
             double_tap_slop: 20.,
@@ -53,6 +55,7 @@ impl GestureProviderConfig {
     pub(crate) fn ForWidget(scroll: ScrollPreferences) -> Self {
         let mut config = Self {
             use_scroll_view_gestures: scroll.use_scroll_view_gestures,
+            velocity_from_deliveries: scroll.velocity_from_deliveries,
             ..Self::default()
         };
         if let Some(settings) = scroll.touch_thresholds {

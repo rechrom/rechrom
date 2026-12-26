@@ -15,6 +15,9 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Copy, Debug)]
 pub struct BeginFrame {
     pub args: BeginFrameArgs,
+    /// Whether the host dispatched a display animation step in this update.
+    /// An input-only update can still render and submit a new image.
+    pub animation_tick: bool,
     /// The display's estimated target display time, not a scanout confirmation.
     /// Timer fallback and synthetic callers have no source display target.
     pub display_time: Option<Instant>,
@@ -25,6 +28,7 @@ impl From<BeginFrameArgs> for BeginFrame {
         Self {
             args,
             display_time: None,
+            animation_tick: true,
         }
     }
 }
@@ -112,6 +116,7 @@ impl FrameDemand {
             interval,
             display_time,
             timer_fallback,
+            animation_tick,
         } = tick;
         if interval.is_zero() {
             return None;
@@ -120,7 +125,7 @@ impl FrameDemand {
         let args = self
             .generator
             .generate(source_id, timestamp, deadline, interval);
-        let frame = BeginFrame { args, display_time };
+        let frame = BeginFrame { args, display_time, animation_tick };
         trace_vsync(frame, timer_fallback, self.requested);
         // Keep actual source phase even while idle; never synthesize a new tick.
         self.latest = Some(frame);
@@ -310,6 +315,7 @@ mod tests {
                 timestamp,
                 interval,
                 display_time: Some(timestamp + interval),
+                animation_tick: true,
                 timer_fallback: false,
             }
         };

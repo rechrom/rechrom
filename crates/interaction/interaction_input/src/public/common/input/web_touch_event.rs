@@ -17,7 +17,6 @@ use crate::base::time::time::TimeTicks;
 #[derive(Clone, Debug)]
 pub struct WebTouchEvent {
     pub delivery: Option<crate::host::TouchDelivery>,
-    pub pan: Option<crate::host::HostPan>,
     pub sample_time: Option<f64>,
     // One changed contact per native sample. Keep its original DIP position
     // through scaling for velocity tracking during a multi-finger handoff.
@@ -52,7 +51,6 @@ impl WebTouchEvent {
                 time_stamp,
             ),
             delivery: None,
-            pan: None,
             sample_time: None,
             sample_position: None,
             touches_length: 0,

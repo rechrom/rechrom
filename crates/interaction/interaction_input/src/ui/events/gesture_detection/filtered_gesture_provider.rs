@@ -7,6 +7,7 @@ pub use super::touch_action_filter::TouchAction;
 use super::touch_action_filter::TouchActionFilter;
 use super::touch_disposition_gesture_filter::{GesturePacket, TouchDispositionGestureFilter};
 use crate::base::time::time::TimeTicks;
+use crate::host::input_event::TouchArbitrationChange;
 #[cfg(test)]
 use crate::public::common::input::web_gesture_event::GestureDevice;
 use crate::public::common::input::web_gesture_event::WebGestureEvent;
@@ -65,12 +66,31 @@ impl FilteredGestureProvider {
     // positions feed velocity only. GesturePacket and its ACK belong to the
     // current event, and predicted positions must never enter the tracker.
     pub(crate) fn AddHistoricalMovement(&mut self, e: &WebTouchEvent) {
+        // A coalesced point is not a separate pan action. Keep it in the
+        // original input packet even when this gesture uses delivery cadence.
+        if self.provider.scroll_view.is_some() && self.provider.config.velocity_from_deliveries {
+            return;
+        }
         if self.provider.down.is_some() && e.GetType() == Type::kTouchMove {
             self.provider
                 .velocity
                 .AddMovement(e, self.provider.scroll_view.is_some());
         }
     }
+    // A decision has no sample, DOM disposition or gesture packet of its own.
+    // A late pending hint must never interrupt a pan that already started.
+    pub(crate) fn TouchArbitrationChanged(&mut self, change: TouchArbitrationChange) {
+        if change.start_id == 0
+            || self.provider.PrimaryTouchId() != change.start_id
+            || self.provider.scrolling
+        {
+            return;
+        }
+        if let Some(pan) = &mut self.provider.scroll_view {
+            pan.set_arbitration(change.state);
+        }
+    }
+
     pub fn OnTouchEvent(&mut self, e: &WebTouchEvent) -> TouchHandlingResult {
         let Some(gestures) = self.provider.OnTouchEvent(e) else {
             return TouchHandlingResult::default();
@@ -78,9 +98,14 @@ impl FilteredGestureProvider {
         if e.IsTouchSequenceStart() {
             self.moved_beyond_slop_region = false;
         }
-        self.moved_beyond_slop_region |= gestures
-            .iter()
-            .any(|g| g.GetType() == Type::kGestureScrollBegin);
+        self.moved_beyond_slop_region |= self
+            .provider
+            .scroll_view
+            .as_ref()
+            .is_some_and(|pan| pan.recognized())
+            || gestures
+                .iter()
+                .any(|g| g.GetType() == Type::kGestureScrollBegin);
         let packet = GesturePacket::FromTouch(
             e,
             self.provider.PrimaryTouchId(),
@@ -94,7 +119,13 @@ impl FilteredGestureProvider {
         }
     }
     pub(crate) fn TakePendingFlingCancel(&mut self) -> Option<WebGestureEvent> {
-        self.filter.TakePendingFlingCancel()
+        let cancel = self.filter.TakePendingFlingCancel()?;
+        // This explicit take runs on down only while the compositor
+        // is still decelerating. A queued DOM cancel alone is not a catch.
+        if let Some(pan) = &mut self.provider.scroll_view {
+            pan.request_begin();
+        }
+        Some(cancel)
     }
     pub fn OnTouchEventAck(
         &mut self,

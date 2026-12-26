@@ -232,6 +232,7 @@ fn display_tick(
         timestamp,
         interval,
         display_time,
+        animation_tick: true,
         timer_fallback: false,
     }
 }
@@ -245,6 +246,7 @@ extern "C" fn rc_tick(
     estimated_presentation: f64,
     input: bool,
     wait_for_output: bool,
+    animation_tick: bool,
 ) -> bool {
     let Ok(interval) = Duration::try_from_secs_f64(period) else {
         return true;
@@ -263,13 +265,14 @@ extern "C" fn rc_tick(
         .as_ref()
         .and_then(Weak::upgrade);
     if let Some(callback) = callback {
-        let tick = display_tick(
+        let mut tick = display_tick(
             &scene.clock,
             model_time,
             media_now,
             interval,
             estimated_presentation,
         );
+        tick.animation_tick = animation_tick;
         if wait_for_output {
             scene.link.frame.arm(tick.timestamp);
         }

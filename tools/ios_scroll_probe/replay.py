@@ -389,6 +389,21 @@ def validate(events, expected, manual=False):
                 raise ValueError("two-finger swipe did not move two active contacts")
 
 
+def validate_arbitration(events, expected):
+    # A private callback may be absent on another simulator. Never count
+    # an ungated run as a gated comparison, even if its pixels match.
+    phases = ("arbitrationStart", "arbitrationQueued", "arbitrationGrant")
+    signals = [e for e in events if e.event in phases]
+    if len(signals) != 3 * len(expected):
+        raise ValueError("incomplete Gesture gate callbacks for requested arbitration")
+    for i in range(0, len(signals), 3):
+        group = signals[i:i+3]
+        if (tuple(e.event for e in group) != phases or not group[0].sequence
+                or any(not e.valid or not (e.flags & 2) or e.sequence != group[0].sequence
+                       or e.gesture != group[0].gesture for e in group)):
+            raise ValueError("invalid Gesture gate callback order or touch sequence")
+
+
 def run(args, plan, name, out, mode="ruler"):
     # Launch arguments read via NSUserDefaults can saturate at INT32_MAX.
     # Keep the token in range so a stale session never matches by truncation.
@@ -396,7 +411,9 @@ def run(args, plan, name, out, mode="ruler"):
     manual = name not in plan["cases"]
     preset = getattr(args, "preset", "current")
     axe = getattr(args, "axe", "axe")
-    request = dict(case=name, mode=mode, session=session, preset=preset, plan=plan)
+    arbitration = getattr(args, "arbitration", False)
+    request = dict(case=name, mode=mode, session=session, preset=preset, plan=plan,
+                   arbitration=arbitration)
     (out / "request.json").write_text(json.dumps(request, indent=2, allow_nan=False) + "\n")
 
     def sim(*cmd):
@@ -407,6 +424,7 @@ def run(args, plan, name, out, mode="ruler"):
     sim("launch", "--terminate-running-process", args.udid, args.bundle,
         "-probeSession", str(session), "-mode", mode,
         "-trace", str(int(args.trace)), "-quality", str(int(args.quality)),
+        "-arbitration", str(int(arbitration)),
         "-rows", "13" if name.startswith("edge") else "384",
         "-load", "1" if name in ("loaded", "blockingLoaded") else "0",
         "-blocking", "1" if name in ("blockingPan", "blockingLoaded") else "0")
@@ -432,6 +450,8 @@ def run(args, plan, name, out, mode="ruler"):
             events = wait_for(src, session, dst, mode, expected=expected, tail=args.tail, manual=manual)
             complete = True
         validate(events, expected, manual)
+        if arbitration:
+            validate_arbitration(events, expected)
         stats, _, _ = analyze.metrics(events)
         print(out, "pixel match (%)", stats.get("pixel_match_pct"), "max error (pt)", stats.get("max_abs_pt"))
     finally:
@@ -460,6 +480,8 @@ def main():
     p.add_argument("--record", "--video", "--record-video", action="store_true",
                    help="record screen.mp4 via simctl")
     p.add_argument("--trace", action="store_true", help="request engine timing diagnostics")
+    p.add_argument("--arbitration", action="store_true",
+                   help="forward and verify the system Gesture gate callbacks")
     p.add_argument("--quality", action="store_true", help="also sample image quality on the ruler")
     p.add_argument("--manual", action="store_true",
                    help="show takeover or alternating instructions and optionally check an exported CSV")

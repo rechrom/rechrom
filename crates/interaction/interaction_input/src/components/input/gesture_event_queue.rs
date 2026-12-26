@@ -164,6 +164,9 @@ impl<Callback> GestureEventQueue<Callback> {
     pub fn TouchReturnInterrupted(&mut self, sample: TimeTicks) {
         self.fling_controller.ContactStoppedMotion(sample);
     }
+    pub fn TouchPanEnded(&mut self, id: u32, travel: [Option<f64>; 2]) {
+        self.fling_controller.TouchPanEnded(id, travel);
+    }
     /// The compositor latched a different scroll node for this contact.
     pub fn ResetTouchFlingGain(&mut self) {
         self.fling_controller.ResetTouchFlingGain();
@@ -174,8 +177,9 @@ impl<Callback> GestureEventQueue<Callback> {
         &mut self,
         now: TimeTicks,
         frame: &foundation::begin_frame::BeginFrameArgs,
+        animation_tick: bool,
     ) -> FlingControllerOutput {
-        self.fling_controller.progress(now, None, Some(frame))
+        self.fling_controller.progress(now, None, Some((frame, animation_tick)))
     }
     pub fn ProgressFling(
         &mut self,
@@ -490,6 +494,7 @@ mod tests {
                 source_id: 1,
                 sequence_number: us as u64,
             },
+            true,
         )
     }
 
@@ -516,7 +521,7 @@ mod tests {
             let mut queue = scroll_view_queue();
             let mut start = touch_gesture(Type::kGestureFlingStart, 1_000);
             start.data.fling_start.velocity_y = 69.8;
-            start.data.fling_start.requires_stretch = true;
+            start.data.fling_start.minimum_velocity = 250.;
             start.data.fling_start.first_step = Some(first);
             // Both the ACK and model time are much later than TouchEnd.
             let start = queue.PassToFlingController(&start, time(100_999), false);
@@ -531,7 +536,7 @@ mod tests {
             let update = fling_update(&mut queue, first_frame);
             let step = update.fling_step.unwrap();
             assert_eq!(step.duration, dt);
-            assert!(step.requires_stretch);
+            assert_eq!(step.release_velocity_ratio, Some([0., f64::from(69.8_f32) / 250.]));
             assert!((update.delta_y as f64 - 69.8 * dt.as_secs_f64()).abs() < 0.01);
             for stale in [first_frame, first_frame - 1] {
                 assert!(queue.ProgressFling(time(stale), None).generated.is_empty());
@@ -539,30 +544,58 @@ mod tests {
             let next = fling_update(&mut queue, first_frame + 33_007);
             let step = next.fling_step.unwrap();
             assert_eq!(step.duration, Duration::from_micros(33_007));
-            assert!(!step.requires_stretch);
+            assert!(step.release_velocity_ratio.is_none());
         }
     }
 
     #[test]
-    fn lift_after_a_displayed_move_advances_only_when_sampled_together() {
+    fn render_only_lift_anchors_the_next_animation_at_delivery() {
+        use std::time::{Duration, Instant};
+        let us = Duration::from_micros;
+        let stamp = Instant::now();
+        let mut queue = scroll_view_queue();
+        let mut start = touch_gesture(Type::kGestureFlingStart, 1_000);
+        start.data.fling_start.velocity_y = 2555.495;
+        start.data.fling_start.first_step = Some(Duration::ZERO);
+        start.data.fling_start.lift_time = Some(stamp + us(1_094));
+        queue.PassToFlingController(&start, TimeTicks::FromInternalValue(2_200), false);
+        for offset in [0, 8_333] {
+            let frame = foundation::begin_frame::BeginFrameArgs {
+                frame_time: stamp + us(offset),
+                interval: us(16_667),
+                deadline: stamp + us(offset + 16_667),
+                source_id: 1,
+                sequence_number: offset + 1,
+            };
+            let update = queue.ProgressFlingOnFrame(
+                TimeTicks::FromInternalValue(1_000 + offset as i64), &frame, false,
+            );
+            assert!(update.generated.is_empty() && update.needs_animation_frame);
+        }
+        let update = generated_update(pulse(&mut queue, 17_667, stamp + us(16_667), us(16_667)));
+        assert_eq!(update.fling_step.unwrap().duration, us(15_573));
+        assert_eq!((update.delta_y * 3.).round(), 117.);
+    }
+
+    #[test]
+    fn lift_without_an_explicit_step_uses_elapsed_time_since_admission() {
         let time = TimeTicks::FromInternalValue;
         let stamp = std::time::Instant::now();
-        let interval = std::time::Duration::from_secs_f64(1. / 60.);
-        for (displayed, gap, should_move) in
-            [(true, 32, true), (false, 32, false), (true, 50_000, false)]
-        {
+        let interval = std::time::Duration::from_micros(16_667);
+        for displayed in [true, false] {
             let mut queue = scroll_view_queue();
             let update = touch_gesture(Type::kGestureScrollUpdate, 10_000);
             queue.PassToFlingController(&update, time(10_500), false);
             if displayed {
                 pulse(&mut queue, 10_000, stamp, interval);
             }
-            let mut start = touch_gesture(Type::kGestureFlingStart, 10_000 + gap);
+            let mut start = touch_gesture(Type::kGestureFlingStart, 10_032);
             start.data.fling_start.velocity_y = -800.;
-            let next = if gap > 16_667 { 60_001 } else { 26_667 };
-            queue.PassToFlingController(&start, time(next + 700), false);
-            let result = pulse(&mut queue, next, stamp + interval, interval);
-            assert_eq!(!result.generated.is_empty(), should_move);
+            queue.PassToFlingController(&start, time(27_367), false);
+            let early = pulse(&mut queue, 26_667, stamp + interval, interval);
+            assert!(early.generated.is_empty() && early.needs_animation_frame);
+            let update = generated_update(pulse(&mut queue, 43_334, stamp + interval * 2, interval));
+            assert_eq!(update.fling_step.unwrap().duration.as_micros(), 15_967);
         }
     }
 
@@ -604,7 +637,28 @@ mod tests {
     }
 
     #[test]
-    fn repeated_touch_flicks_scale_only_per_axis_displacement() {
+    fn lift_filters_only_disabled_axes_on_the_matching_touch() {
+        for (id, travel, expected) in [
+            (7, [None, Some(0.)], [0., 400.]),
+            (7, [Some(0.), None], [300., 0.]),
+            (7, [Some(0.), Some(0.)], [300., 400.]),
+            (6, [None, Some(0.)], [300., 400.]),
+        ] {
+            let mut queue = scroll_view_queue();
+            let mut start = touch_gesture(Type::kGestureFlingStart, 10_000);
+            start.unique_touch_event_id = 7;
+            start.data.fling_start.velocity_x = 300.;
+            start.data.fling_start.velocity_y = 400.;
+            start.data.fling_start.pan_velocity = Some([300., 400.]);
+            queue.TouchPanEnded(id, travel);
+            queue.PassToFlingController(&start, start.TimeStamp(), false);
+            let v = queue.CurrentFlingVelocity();
+            assert_eq!([v.x(), v.y()], expected);
+        }
+    }
+
+    #[test]
+    fn repeated_touch_flicks_scale_displacement_by_content_distance() {
         use std::time::Duration;
         let mut queue = scroll_view_queue();
         let mut initial_delta = [0.; 2];
@@ -630,6 +684,8 @@ mod tests {
             let mut start = touch_gesture(Type::kGestureFlingStart, down + 20_000);
             start.data.fling_start.velocity_x = 1000.;
             start.data.fling_start.velocity_y = -2000.;
+            let distance = if index == 4 { 200. } else { 216. };
+            queue.TouchPanEnded(start.unique_touch_event_id, [Some(0.), Some(distance)]);
             start.data.fling_start.first_step = Some(Duration::from_millis(10));
             queue.PassToFlingController(&start, start.TimeStamp(), false);
             assert_eq!(queue.CurrentFlingVelocity().y(), -2000.);
@@ -640,7 +696,7 @@ mod tests {
                 initial_velocity = queue.CurrentFlingVelocity().y();
             }
             if index < 6 {
-                assert_eq!(x, [1., 1., 1., 1.25, 1.625, 2.125][index as usize]);
+                assert_eq!(x, y);
                 assert!((y - [1., 1., 1., 1.9, 3.15, 4.95][index as usize]).abs() < 1e-12);
             } else if index == 13 {
                 assert_eq!(y, 16.);

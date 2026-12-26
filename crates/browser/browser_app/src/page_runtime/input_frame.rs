@@ -6,7 +6,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
         Arc,
     },
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 // The route reads one atomic snapshot. Bit zero is the impl subscription;
@@ -158,27 +158,16 @@ pub(super) enum FrameWait {
     Ready(BeginFrame),
 }
 
-// The touch timestamp belongs to DOM and the velocity tracker. A stationary
-// spring starts on the update which received the lift, even if the hardware
-// sampled it earlier. Preserve the phase of the last real display update.
-pub(super) fn lift_frame_time(
-    touch: &TouchEvent,
-    queued_at: Instant,
-    last: Option<BeginFrame>,
-) -> Instant {
-    let delivery = touch.delivery.map_or(queued_at, |delivery| delivery.time);
-    let Some(frame) = last.filter(|f| !f.interval.is_zero()) else {
-        return delivery;
-    };
-    let elapsed = delivery.saturating_duration_since(frame.frame_time);
-    let periods = (elapsed.as_secs_f64() / frame.interval.as_secs_f64()).round();
-    frame.frame_time + frame.interval * periods as u32
+// Start the elastic return at actual touch delivery. Keep the hardware
+// timestamp for DOM events and velocity, even when the release arrived late.
+pub(super) fn lift_time(touch: &TouchEvent, queued_at: Instant) -> Instant {
+    touch.delivery.map_or(queued_at, |delivery| delivery.time)
 }
 
 #[test]
 fn cancelable_host_pan_keeps_one_pulse_until_its_ack_or_input_deadline() {
     let start = Instant::now();
-    let ms = Duration::from_millis;
+    let ms = std::time::Duration::from_millis;
     let frame: BeginFrame = foundation::begin_frame::BeginFrameArgs {
         source_id: 1,
         sequence_number: 17,
@@ -243,17 +232,9 @@ fn cancelable_host_pan_keeps_one_pulse_until_its_ack_or_input_deadline() {
 }
 
 #[test]
-fn lift_uses_delivery_phase_without_retiming_the_touch() {
+fn lift_uses_delivery_without_retiming_the_touch() {
     let start = Instant::now();
-    let ms = Duration::from_millis;
-    let frame = foundation::begin_frame::BeginFrameArgs {
-        source_id: 1,
-        sequence_number: 1,
-        frame_time: start,
-        deadline: start + ms(10),
-        interval: ms(10),
-    }
-    .into();
+    let ms = std::time::Duration::from_millis;
     let touch = TouchEvent {
         timestamp: Some(start + ms(11)),
         delivery: Some(interaction::input_events::TouchDelivery {
@@ -262,13 +243,7 @@ fn lift_uses_delivery_phase_without_retiming_the_touch() {
         }),
         ..Default::default()
     };
-    assert_eq!(
-        lift_frame_time(&touch, start + ms(52), Some(frame)),
-        start + ms(40)
-    );
-    assert_eq!(
-        lift_frame_time(&touch, start + ms(52), None),
-        start + ms(39)
-    );
+    assert_eq!(lift_time(&touch, start + ms(52)), start + ms(39));
+    assert_eq!(lift_time(&TouchEvent::default(), start + ms(52)), start + ms(52));
     assert_eq!(touch.timestamp, Some(start + ms(11)));
 }

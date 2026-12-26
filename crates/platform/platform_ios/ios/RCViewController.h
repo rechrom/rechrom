@@ -20,6 +20,11 @@ typedef struct {
 } RCConfiguration;
 typedef RCScene *(*RCFactory)(void *view, const RCConfiguration *config);
 
+// Opt in per window. Embedders using a regular UIWindow keep immediate pans.
+@interface RCGestureWindow : UIWindow
+- (BOOL)enableGestureArbitration;
+@end
+
 @interface RCViewController : UIViewController
 - (instancetype)initWithFactory:(RCFactory)factory profile:(NSURL *)directory;
 - (void)setActive:(BOOL)active;

@@ -5,7 +5,7 @@
 
 /// The widget's host input values.
 pub mod input_event;
-pub use input_event::{HostPan, TouchDelivery};
+pub use input_event::TouchDelivery;
 pub mod input_preferences;
 /// The embedding's monotonic clock for host input timestamps.
 pub mod host_event_clock;

@@ -210,6 +210,8 @@ pub enum CompositorInputEffect {
     TouchFlingTransferred { dispatch_id: u64 },
     /// A newly resolved direct manipulation targets a different scroll node.
     TouchTargetChanged,
+    /// Applied drag in DIPs on each enabled axis at the contact boundary.
+    TouchPanEnded { travel: [Option<f64>; 2] },
     TouchReturnInterrupted { time: TimeTicks },
     /// A gesture's InputHandlerProxy disposition (consumed or not).
     GestureDisposition { dispatch_id: u64, handled: bool },

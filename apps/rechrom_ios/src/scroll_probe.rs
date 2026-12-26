@@ -59,6 +59,16 @@ extern "C" fn rechrom_probe_trace_stop(emit: Emit, fling: Fling) -> bool {
     let epoch = media - start.start_ns as f64 * 1e-9;
     for event in &snapshot.instants {
         let tag = match event.name.as_str() {
+            "Touch.PanDelta" => {
+                emit(
+                    c"panDelta".as_ptr(),
+                    epoch + event.start_ns as f64 * 1e-9,
+                    0.,
+                    event.fields.get("dy").copied().unwrap_or_default(),
+                    event.fields.get("id").copied().unwrap_or_default() as u64,
+                );
+                continue;
+            }
             "Touch.Async" => Some(c"asyncTouch"),
             "Touch.Blocking" => Some(c"blockingTouch"),
             "Touch.Document" => Some(c"documentTouch"),

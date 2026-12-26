@@ -11,33 +11,16 @@ use std::{
 };
 
 #[repr(C)]
-struct Pan {
-    x: f64,
-    y: f64,
-    vx: f64,
-    vy: f64,
-    delivery: f64,
+struct Delivery {
+    time: f64,
     maximum_fps: f64,
-    recognized: bool,
-    rebased: bool,
-    released: bool,
-}
-impl Pan {
-    fn observation(&self, sample_time: f64) -> HostPan {
-        HostPan {
-            translation: [self.x, self.y],
-            sample_time,
-            recognized: self.recognized,
-            rebased: self.rebased,
-            release_velocity: self.released.then_some([self.vx, self.vy]),
-        }
-    }
 }
 
 #[derive(Default)]
 pub(super) struct Contacts {
     live: Vec<(usize, TouchPoint)>,
     sequence: u32,
+    start_id: u32,
 }
 #[repr(C)]
 struct Sample {
@@ -51,8 +34,15 @@ struct Sample {
     pencil: bool,
 }
 impl Contacts {
+    fn active_start_id(&self) -> u32 {
+        if self.live.is_empty() { 0 } else { self.start_id }
+    }
+
     fn packet(&mut self, kind: TouchEventType, time: Instant) -> TouchEvent {
         self.sequence = self.sequence.wrapping_add(1).max(1);
+        if kind == TouchEventType::kStart && self.live.len() == 1 {
+            self.start_id = self.sequence;
+        }
         let points = self.live.iter().map(|(_, point)| point.clone()).collect();
         TouchEvent {
             points,
@@ -68,7 +58,7 @@ impl Contacts {
         &mut self,
         clock: &SceneClock,
         batch: &[Sample],
-        pan: Option<&Pan>,
+        delivery: Option<&Delivery>,
         now: f64,
     ) -> Option<TouchEvent> {
         let (sample, history) = batch.split_last()?;
@@ -123,11 +113,10 @@ impl Contacts {
         point.pressure = sample.pressure;
         let mut event = self.packet(kind, clock.at(sample.timestamp, now));
         event.sample_time = Some(sample.timestamp);
-        event.delivery = pan.map(|p| TouchDelivery {
-            time: clock.at(p.delivery, now),
+        event.delivery = delivery.map(|p| TouchDelivery {
+            time: clock.at(p.time, now),
             refresh_rate: p.maximum_fps,
         });
-        event.pan = pan.map(|p| p.observation(sample.timestamp));
         for previous in history {
             let mut points = event.points.clone();
             let point = &mut points[index];
@@ -162,20 +151,37 @@ unsafe extern "C" fn rc_touch(
     scene: &Scene,
     samples: *const Sample,
     count: usize,
-    pan: *const Pan,
+    delivery: *const Delivery,
     media_now: f64,
-) -> bool {
+) -> u32 {
     let event = scene.contacts.borrow_mut().update(
         &scene.clock,
         std::slice::from_raw_parts(samples, count),
-        pan.as_ref(),
+        delivery.as_ref(),
         media_now,
     );
-    let active = !scene.contacts.borrow().live.is_empty();
     if let Some(event) = event {
         scene.send(Event::Input(InputEvent::Touch(event)));
     }
-    active
+    let contacts = scene.contacts.borrow();
+    contacts.active_start_id()
+}
+
+// Window decisions are synchronous on the same UI sequence as rc_touch.
+// Never carry a decision across the gap between contacts.
+#[no_mangle]
+extern "C" fn rc_touch_arbitration(scene: &Scene, start_id: u32, phase: u8) -> bool {
+    if start_id == 0 || scene.contacts.borrow().active_start_id() != start_id {
+        return false;
+    }
+    let state = match phase {
+        0 => TouchArbitration::Granted,
+        1 => TouchArbitration::Pending,
+        2 => TouchArbitration::GrantQueued,
+        _ => return false,
+    };
+    scene.send(Event::TouchArbitrationChanged(TouchArbitrationChange { start_id, state }));
+    true
 }
 
 #[no_mangle]
@@ -264,7 +270,7 @@ mod tests {
     }
 
     #[test]
-    fn handoff_keeps_the_sample_clock_and_pan_is_not_in_history() {
+    fn handoff_preserves_raw_samples_and_one_delivery_time() {
         let mut contacts = Contacts::default();
         let clock = SceneClock::default();
         let start = contacts
@@ -282,22 +288,15 @@ mod tests {
             .update(&clock, &[sample(11, 2, 1.02)], None, 1.04)
             .unwrap();
         assert_eq!(up.points.len(), 2);
-        let pan = Pan {
-            x: 5.,
-            y: -32.,
-            vx: 0.,
-            vy: 0.,
-            delivery: 1.055,
+        let delivery = Delivery {
+            time: 1.055,
             maximum_fps: 120.,
-            recognized: true,
-            rebased: false,
-            released: false,
         };
         let next = contacts
             .update(
                 &clock,
                 &[sample(22, 1, 1.03), sample(22, 1, 1.04)],
-                Some(&pan),
+                Some(&delivery),
                 1.058,
             )
             .unwrap();
@@ -306,10 +305,13 @@ mod tests {
         assert_eq!(next.points[0].position.x, 23.125);
         assert_eq!(next.points[0].radius_y, 2.5);
         assert_eq!(next.coalesced[0].points[0].pressure, 0.75);
-        assert!(next.coalesced[0].pan.is_none());
         assert!(next.coalesced[0].delivery.is_none());
-        assert!(next.delivery.is_some());
-        assert_eq!(next.pan.unwrap().translation, [5., -32.]);
+        let timing = next.delivery.unwrap();
+        assert_eq!(timing.refresh_rate, 120.);
+        assert_eq!(
+            timing.time - next.timestamp.unwrap(),
+            std::time::Duration::from_millis(15)
+        );
         assert_eq!(
             next.timestamp.unwrap() - start.timestamp.unwrap(),
             std::time::Duration::from_millis(40)
