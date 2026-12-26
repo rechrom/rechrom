@@ -1193,6 +1193,24 @@ pub struct ScrollCullRectAdmission {
     pub all_resident: bool,
 }
 
+/// Whether `editing` paints what `last` painted. FrameCaret::
+/// SetVisibleIfActive (frame_caret.cc:254-279) changes only the caret
+/// effect's opacity, directly on the composited effect, and leaves the
+/// caret's display item client valid: a visibility change alone is no paint
+/// input. A caret that must repaint has its client invalidated
+/// (SetNeedsNonCompositedPaintInvalidation), which the comparison sees.
+fn SameEditingPaintInputs(last: &EditingPaintState, editing: &EditingPaintState) -> bool {
+    let mut normalized = editing.clone();
+    if let (Some(caret), Some(last_caret)) = (normalized.caret.as_mut(), last.caret.as_ref()) {
+        if caret.display_item_client_invalidation_reason
+            == foundation::PaintInvalidationReason::kNone
+        {
+            caret.visible = last_caret.visible;
+        }
+    }
+    &normalized == last
+}
+
 /// The PaintEngine's painter table, registered once at construction.
 struct RegisteredPainters(paint_painter_base::PainterRegistry);
 
@@ -1226,7 +1244,10 @@ impl PaintEngine {
         let reuse_admissible = !self.foreign_layers_changed
             && !self.recorded_since_commit
             && !self.pre_paint.HasLocalFrameViews()
-            && self.last_editing.as_ref() == Some(&editing);
+            && self
+                .last_editing
+                .as_ref()
+                .is_some_and(|last| SameEditingPaintInputs(last, &editing));
         self.last_editing = Some(editing.clone());
         self.foreign_layers_changed = false;
         self.recorded_since_commit = true;
@@ -1405,7 +1426,7 @@ impl PaintEngine {
 
     /// Interaction's borrowed hit-test view of the live PrePaint state.
     pub fn Query(&self) -> crate::queries::PaintQuery<'_> {
-        crate::queries::PaintQuery::new(&self.pre_paint)
+        crate::queries::PaintQuery::new(&self.pre_paint, &self.caret_effect)
     }
 
     /// CullRectUpdater's decision for a scroll-only update of `scrollers`,
@@ -2113,6 +2134,13 @@ impl PaintEngine {
                 // The rendering update the set belonged to is over (or a
                 // full PrePaint supersedes it); nothing continues its walk.
                 self.retained_pre_paint = None;
+                LifecycleInvalidation::NONE
+            }
+            PaintMutation::SetCaretVisibleIfActive { visible } => {
+                // FrameCaret::SetVisibleIfActive: effect_->Update with the
+                // new opacity, in place; the caller updates the composited
+                // value directly or falls back to a repaint.
+                self.caret_effect.SetVisibleIfActive(visible);
                 LifecycleInvalidation::NONE
             }
             PaintMutation::SetPaintArtifactCompositorNeedsUpdate => {

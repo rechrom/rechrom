@@ -153,7 +153,7 @@ impl<'a> crate::frame::Interaction<'a> {
         };
 
         // FrameCaret::SetVisibleIfActive / the blink timer.
-        let (changed, previous_node, current_node, block_text_invalidations, needs_pac_update) = {
+        let (changed, previous_node, current_node, block_text_invalidations, needs_pac_update, visible_if_active) = {
             let mut caret = state.caret.borrow_mut();
             let previous_node = caret.paint_state().map(|paint| paint.node_id);
             let changed = caret.update(position, std::time::Instant::now(), restart_blink);
@@ -164,8 +164,19 @@ impl<'a> crate::frame::Interaction<'a> {
                 current_node,
                 caret.TakeBlockCaretTextInvalidations(),
                 caret.TakePaintArtifactCompositorNeedsUpdate(),
+                caret.TakeVisibleIfActiveUpdate(),
             )
         };
+        // FrameCaret::SetVisibleIfActive (frame_caret.cc:254-279): the
+        // composited caret opacity is updated directly; otherwise the caret's
+        // display item client repaints (SetNeedsNonCompositedPaintInvalidation).
+        let directly_updated = visible_if_active.is_some_and(|visible| {
+            let direct = binding.host.SetCaretVisibleIfActive(binding.frame, visible);
+            if !direct {
+                state.caret.borrow().display_item_client().InvalidateForCaretPaint();
+            }
+            direct
+        });
         if needs_pac_update {
             // CaretDisplayItemClient::UpdateStyleAndLayoutIfNeeded: "The caret
             // property tree space may have changed."
@@ -221,6 +232,14 @@ impl<'a> crate::frame::Interaction<'a> {
             }
         }
 
+        if directly_updated && !selection_changed && !drag_changed && previous_node == current_node {
+            // The directly updated opacity rides the commit the update
+            // requested; nothing is repainted.
+            if let Some(scheduler) = editing.Scheduler() {
+                scheduler.ScheduleVisualUpdate(binding.frame);
+            }
+            return true;
+        }
         if changed || selection_changed || drag_changed {
             // FrameCaret and the CaretDisplayItemClient invalidate paint;
             // moving or hiding the caret does not make the text control need

@@ -1094,6 +1094,31 @@ impl PageState {
         }
     }
 
+    /// FrameCaret::SetVisibleIfActive's frame half (frame_caret.cc:254-279):
+    /// Paint updates the caret's effect node in place, then the local root's
+    /// PaintArtifactCompositor::DirectlyUpdateCompositedOpacityValue writes
+    /// the opacity into the main cc effect tree and requests a commit
+    /// (property_tree_manager.cc). `false` when no caret effect is
+    /// composited yet: the caller repaints the caret instead.
+    pub(super) fn SetCaretVisibleIfActive(&self, visible: bool) -> bool {
+        self.ApplyPaintMutation(paint::PaintMutation::SetCaretVisibleIfActive { visible });
+        let Some(effect) = self.paint_engine.borrow().Query().CaretEffectNode() else {
+            return false;
+        };
+        let update = paint::artifact::CompositedAnimationPropertyUpdate {
+            effects: vec![effect],
+            ..Default::default()
+        };
+        let directly_updated = self.widget.layer_tree.DirectlyUpdateCompositedAnimationProperties(&update);
+        if directly_updated {
+            // The value reaches the impl tree through the commit the update
+            // requested; the test presenter must not reuse its last frame.
+            let _ = self.widget.DidMutateMainCompositor();
+            self.widget.InvalidatePreparedArtifact();
+        }
+        directly_updated
+    }
+
     /// The Page's one door into Paint; the caller routes the invalidation.
     pub(super) fn ApplyPaintMutation(&self, mutation: paint::PaintMutation) -> foundation::LifecycleInvalidation {
         self.paint_engine.borrow_mut().Apply(mutation)

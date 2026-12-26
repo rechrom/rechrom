@@ -38,6 +38,27 @@ pub struct CaretEffectNode {
 }
 
 impl CaretEffectNode {
+    /// The node once a caret has been painted.
+    pub fn Node(&self) -> Option<Arc<paint_artifact::paint_property_tree::EffectPaintPropertyNode>> {
+        self.node.borrow().clone()
+    }
+
+    /// FrameCaret::SetVisibleIfActive (frame_caret.cc:254-279):
+    /// `effect_->Update(parent, CaretEffectNodeState(visible, ...))`, which
+    /// changes only the opacity (1, or 0.001 so cc keeps the caret quad).
+    pub fn SetVisibleIfActive(&self, visible: bool) {
+        use paint_artifact::paint_property_tree::EffectAnimationState;
+        if let Some(node) = self.node.borrow().as_ref() {
+            paint_artifact::property_cell::with_writer(|writer| {
+                node.DirectlyUpdateOpacity(
+                    writer,
+                    if visible { 1.0 } else { 0.001 },
+                    EffectAnimationState::default(),
+                )
+            });
+        }
+    }
+
     /// FrameCaret::PaintCaret's LocalFrameView::
     /// SetPaintArtifactCompositorNeedsUpdate request since the last call.
     pub fn TakePaintArtifactCompositorNeedsUpdate(&self) -> bool {

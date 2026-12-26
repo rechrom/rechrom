@@ -30,11 +30,27 @@ pub mod clip_path_clipper {
 #[derive(Clone, Copy)]
 pub struct PaintQuery<'a> {
     pre_paint: &'a PrePaintTreeWalk,
+    caret_effect: &'a paint_painter_base::paint_context::CaretEffectNode,
 }
 
 impl<'a> PaintQuery<'a> {
-    pub(crate) fn new(pre_paint: &'a PrePaintTreeWalk) -> Self {
-        Self { pre_paint }
+    pub(crate) fn new(
+        pre_paint: &'a PrePaintTreeWalk,
+        caret_effect: &'a paint_painter_base::paint_context::CaretEffectNode,
+    ) -> Self {
+        Self {
+            pre_paint,
+            caret_effect,
+        }
+    }
+
+    /// FrameCaret::effect_ once a caret has been painted: the node
+    /// FrameCaret::SetVisibleIfActive hands PaintArtifactCompositor::
+    /// DirectlyUpdateCompositedOpacityValue (frame_caret.cc:254-279).
+    pub fn CaretEffectNode(
+        &self,
+    ) -> Option<std::sync::Arc<paint_artifact::paint_property_tree::EffectPaintPropertyNode>> {
+        self.caret_effect.Node()
     }
 
     /// The PaintLayer `source` names, iterated over Layout's own PaintLayer

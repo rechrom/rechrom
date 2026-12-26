@@ -620,6 +620,19 @@ impl FrameHost for FrameViewHost {
         local.ApplyNativeScrollResult(&doc, result);
     }
 
+    /// FrameCaret::SetVisibleIfActive (frame_caret.cc:254-279) for `frame`'s
+    /// caret: the composited caret opacity is updated directly; `false` when
+    /// the caller must repaint the caret instead.
+    fn SetCaretVisibleIfActive(&self, frame: InteractionFrameId, visible: bool) -> bool {
+        let Ok((_, local, _)) = self.Owners(frame) else {
+            return false;
+        };
+        let Some(page) = local.Page() else {
+            return false;
+        };
+        page.SetCaretVisibleIfActive(visible)
+    }
+
     /// LocalFrameView::SetPaintArtifactCompositorNeedsUpdate
     /// (local_frame_view.cc:4839-4843): the local root's Paint engine
     /// versions its next artifact for a full PaintArtifactCompositor update.
