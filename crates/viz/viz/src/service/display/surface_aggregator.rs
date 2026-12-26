@@ -151,18 +151,47 @@ impl SurfaceAggregator {
         else {
             return Ok(None);
         };
-        let previous = self
-            .resolved_frames_
-            .get(&surface_id)
-            .map_or(0, |record| record.frame_index);
-        Ok(Some(ResolvedFrameData::new_with_previous(
+        Ok(self.ResolveFrame(surface_id, frame))
+    }
+
+    // Source: components/viz/service/display/surface_aggregator.cc:671-740
+    // (GetResolvedFrame) with resolved_frame_data.cc:167-275
+    // (UpdateForAggregation). A frame that fails validation (duplicate render
+    // pass ids, a missing resource or render pass, ...) is marked invalid and
+    // resolves to nullptr: the surface aggregates as if it had no frame
+    // (PrewalkSurface returns empty damage, cc:1991; Aggregate returns an empty
+    // frame for an invalid root, cc:2164). It never fails the display.
+    fn ResolveFrame<'a>(
+        &self,
+        surface_id: CoreSurfaceId,
+        frame: &'a crate::service::surfaces::surface::FrameData,
+    ) -> Option<ResolvedFrameData<'a>> {
+        match ResolvedFrameData::new_with_previous(
             surface_id,
             frame,
-            previous,
+            self.resolved_frames_
+                .get(&surface_id)
+                .map_or(0, |record| record.frame_index),
             self.resolved_frames_
                 .get(&surface_id)
                 .map(|record| record.root_pass_id.0),
-        )?))
+        ) {
+            Ok(resolved) => Some(resolved),
+            Err(error) => {
+                // resolved_frame_data.cc:238-272 DLOG(ERROR)s the reason.
+                let pass_ids: Vec<_> = frame
+                    .frame
+                    .render_pass_list
+                    .iter()
+                    .map(|pass| pass.id)
+                    .collect();
+                eprintln!(
+                    "viz-frame-invalid surface={surface_id:?} frame_index={} error={error:?} render_pass_ids={pass_ids:?}",
+                    frame.frame_index
+                );
+                None
+            }
+        }
     }
 
     fn GetResolvedSurfaceForRange(
@@ -203,17 +232,11 @@ impl SurfaceAggregator {
             .GetSurfaceForId(core_id)
             .ok_or(VizError::InvalidSurface)?;
         let frame = surface.active_frame().ok_or(VizError::InvalidSurface)?;
-        let resolved = ResolvedFrameData::new_with_previous(
-            core_id,
-            frame,
-            self.resolved_frames_
-                .get(&core_id)
-                .map_or(0, |record| record.frame_index),
-            self.resolved_frames_
-                .get(&core_id)
-                .map(|record| record.root_pass_id.0),
-        )
-        .map_err(VizError::Frame)?;
+        // An invalid frame draws nothing for this placement
+        // (surface_aggregator.cc:2164-2167).
+        let Some(resolved) = self.ResolveFrame(core_id, frame) else {
+            return Ok(());
+        };
 
         let surface_damage = self.PrewalkSurface(manager, damage, core_id, false, result)?;
         let source_rect = resolved.root_pass().render_pass().output_rect;
@@ -465,18 +488,13 @@ impl SurfaceAggregator {
                         }
                         let child_surface = manager.GetSurfaceForId(child_id);
                         let child_frame = child_surface.and_then(|surface| surface.active_frame());
-                        if let Some(child_frame) = child_frame {
-                            let child_resolved = ResolvedFrameData::new_with_previous(
-                                child_id,
-                                child_frame,
-                                self.resolved_frames_
-                                    .get(&child_id)
-                                    .map_or(0, |record| record.frame_index),
-                                self.resolved_frames_
-                                    .get(&child_id)
-                                    .map(|record| record.root_pass_id.0),
-                            )
-                            .map_err(VizError::Frame)?;
+                        // An invalid child frame is a missing surface
+                        // (GetResolvedFrame returns nullptr, cc:671-740).
+                        let child = child_frame.and_then(|child_frame| {
+                            self.ResolveFrame(child_id, child_frame)
+                                .map(|resolved| (child_frame, resolved))
+                        });
+                        if let Some((child_frame, child_resolved)) = child {
                             self.CopyPassesOwned(
                                 manager,
                                 Rect::default(),
@@ -1272,17 +1290,11 @@ impl SurfaceAggregator {
             result.referenced_surfaces.remove(&surface_id);
             return Ok(Rect::default());
         };
-        let resolved = ResolvedFrameData::new_with_previous(
-            surface_id,
-            frame,
-            self.resolved_frames_
-                .get(&surface_id)
-                .map_or(0, |record| record.frame_index),
-            self.resolved_frames_
-                .get(&surface_id)
-                .map(|record| record.root_pass_id.0),
-        )
-        .map_err(VizError::Frame)?;
+        // surface_aggregator.cc:1988-1992: the surface stays referenced, but an
+        // invalid frame contributes no damage.
+        let Some(resolved) = self.ResolveFrame(surface_id, frame) else {
+            return Ok(Rect::default());
+        };
 
         // Chromium requires full damage when an active Surface frame skips an
         // index because the producer damage only describes adjacent frames.

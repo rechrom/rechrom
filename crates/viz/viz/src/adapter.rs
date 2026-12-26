@@ -12,7 +12,7 @@ use crate::{
     service::{
         display::{
             display_damage_tracker::DisplayDamageTracker,
-            resolved_frame_data::{FrameValidationError, ValidateFrame},
+            resolved_frame_data::FrameValidationError,
             surface_aggregator::SurfaceAggregator,
         },
         surfaces::{
@@ -276,7 +276,15 @@ impl VizEngine {
         if id.0 == 0 {
             return Err(VizError::InvalidSurface);
         }
-        ValidateFrame(&frame).map_err(VizError::Frame)?;
+        // compositor_frame_mojom_traits.cc:22-30: deserialization rejects an
+        // empty pass list. Duplicate pass ids, missing resources and pass
+        // references are checked at aggregation, where the frame is marked
+        // invalid and its surface skipped
+        // (ResolvedFrameData::UpdateForAggregation, resolved_frame_data.cc:
+        // 167-275), never failing the display.
+        if frame.render_pass_list.is_empty() {
+            return Err(VizError::MissingRenderPass);
+        }
         let core = *self.ids.entry(id).or_insert_with(|| Self::CoreId(id));
         if self.manager.GetSurfaceForId(core).is_none() {
             let root = frame
