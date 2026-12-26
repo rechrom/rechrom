@@ -76,11 +76,21 @@ extern "C" fn rechrom_probe_trace_stop(emit: Emit, fling: Fling) -> bool {
             _ => continue,
         };
         if let Some(tag) = tag {
+            let id = event.fields.get("id").copied().unwrap_or_default();
+            // iOS preserves the final UITouch timestamp in host seconds.
+            // Do not add the trace epoch again when exporting this value.
+            if matches!(event.name.as_str(), "Touch.Async" | "Touch.Blocking") {
+                if let Some(&sample) = event.fields.get("sample_time") {
+                    if sample.is_finite() && sample > 0. {
+                        emit(c"touchSample".as_ptr(), sample, 0., id, 0);
+                    }
+                }
+            }
             emit(
                 tag.as_ptr(),
                 epoch + event.start_ns as f64 * 1e-9,
                 0.,
-                event.fields.get("id").copied().unwrap_or_default(),
+                id,
                 event.fields.get("present_sequence").copied().unwrap_or_default() as u64,
             );
             continue;

@@ -245,6 +245,22 @@ RCProbeSubmission rc_probe_iosurface(const RCOutputFrame *frame, uint64_t sequen
     };
 }
 
+// Main thread only. This records an assignment even if CA later coalesces it.
+static uint64_t assignedSequence;
+void rc_probe_assigned(uint64_t sequence, double time) {
+    assignedSequence = sequence;
+    if (!traceEnabled) return;
+    record((Sample){.event="assigned", .t=time, .sequence=sequence});
+}
+
+// Always retain the pre-commit sample, even with the engine trace off.
+void rc_probe_wait(RCFrameWait wait, double model, double limit, double entry) {
+    record((Sample){.event="frameWait", .model=model, .deadline=limit,
+                    .t=wait.calls ? wait.start : entry, .duration=wait.end-wait.start,
+                    .delivery=wait.signal, .batchCount=wait.calls, .sequence=assignedSequence,
+                    .flags=wait.timedOut | (wait.expired << 1)});
+}
+
 void rc_probe_tick(double model, double period, bool input, double start, double end) {
     lastPeriod = period;
     record((Sample){.event="tick", .t=start, .model=model, .period=period,

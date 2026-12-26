@@ -32,7 +32,13 @@ void rc_focus(RCScene *, bool focused);
 void rc_suspend(RCScene *);
 void rc_open(RCScene *, const char *url);
 bool rc_tick(RCScene *, double modelTime, double mediaNow, double period,
-             double estimatedPresentation, bool input);
+             double estimatedPresentation, bool input, bool waitForOutput);
+typedef struct {
+    double start, end, signal;
+    uint32_t calls;
+    bool timedOut, expired;
+} RCFrameWait;
+RCFrameWait rc_wait_frame(RCScene *, double modelTime, double deadline, double mediaNow);
 bool rc_touch(RCScene *, const RCSample *, size_t, const RCPan *, double mediaNow);
 void rc_cancel_touches(RCScene *);
 void rc_text(RCScene *, RCTextPhase, uint64_t, const uint16_t *, size_t, size_t, size_t);

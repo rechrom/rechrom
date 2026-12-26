@@ -8,6 +8,7 @@
 #import <pthread/qos.h>
 
 #if defined(RC_SCROLL_PROBE)
+extern void rc_probe_wait(RCFrameWait wait, double model, double limit, double entry);
 extern void rc_probe_tick(double model, double period, bool input, double start, double end);
 extern bool rc_probe_tracks(RCSurface *surface, UITouch *touch);
 extern CGFloat rc_probe_hit_x(CGFloat x);
@@ -60,7 +61,7 @@ void rc_title(void *view, const uint8_t *bytes, size_t length) {
 }
 
 @interface RCSurface () <UIGestureRecognizerDelegate>
-@property(nonatomic, strong) id<RCOutput> output;
+@property(nonatomic, strong) RCIOSurface *output;
 @property(nonatomic, strong) UIPanGestureRecognizer *pan;
 @property(nonatomic, strong) UIUpdateLink *updates API_AVAILABLE(ios(18.0));
 @property(nonatomic, strong) CADisplayLink *legacyLink;
@@ -77,7 +78,7 @@ const void *rc_output_retain(void *view) {
 }
 
 @implementation RCSurface {
-    CFTimeInterval _lastModel, _lastPresentation;
+    CFTimeInterval _lastModel, _lastPresentation, _waitUntil;
     BOOL _needsFrames, _inputPending;
     BOOL _recognized, _rebased, _released;
     CGPoint _translation, _releaseVelocity;
@@ -155,6 +156,10 @@ static const float RCMinimumActiveFPS = 30.f;
                               handler:^(UIUpdateLink *link, UIUpdateInfo *info) {
             [weakSurface updateLinkDidFire:info];
         }];
+        [self.updates addActionToPhase:UIUpdateActionPhase.beforeCATransactionCommit
+                              handler:^(UIUpdateLink *link, UIUpdateInfo *info) {
+            [weakSurface beforeCommit:info];
+        }];
     } else {
         self.legacyLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
         self.legacyLink.paused = YES;
@@ -190,6 +195,7 @@ static const float RCMinimumActiveFPS = 30.f;
     if (@available(iOS 18.0, *)) self.updates.enabled = active;
     [self setFrameDemand:_needsFrames];
     if (!active) {
+        _waitUntil = 0;
         _lastModel = 0;
         _inputPending = NO;
         [self resetObservation];
@@ -239,7 +245,14 @@ static const float RCMinimumActiveFPS = 30.f;
     _lastModel = model;
     _lastPresentation = target;
     double start = CACurrentMediaTime();
-    BOOL next = rc_tick(self.scene, model, start, period, target, input);
+    RC_FRAME_EVENT(self.output, "FramePulse",
+                   "start=%{public}.9f model=%{public}.9f estimated=%{public}.9f input=%{public}d",
+                   start, model, target, input);
+    // Reserve the tail of this update for UIKit. Never extend a wait to
+    // cover a missed refresh or a long period after idle.
+    BOOL waitForOutput = !self.legacyLink && (!input || _recognized);
+    BOOL next = rc_tick(self.scene, model, start, period, target, input, waitForOutput);
+    _waitUntil = next && waitForOutput ? start + 0.75 * MIN(period, 1.0 / 60.0) : 0;
 #if defined(RC_SCROLL_PROBE)
     rc_probe_tick(model, period, input, start, CACurrentMediaTime());
 #endif
@@ -255,6 +268,23 @@ static const float RCMinimumActiveFPS = 30.f;
     // A missed update must not extend the next input deadline without bound.
     period = MIN(period, 1.0 / RCMinimumActiveFPS);
     [self pulse:info.modelTime period:period target:target];
+}
+
+- (void)beforeCommit:(UIUpdateInfo *)info API_AVAILABLE(ios(18.0)) {
+    if (!_waitUntil || !self.active || !self.scene || info.modelTime != _lastModel) return;
+    CFTimeInterval limit = MIN(_waitUntil, info.completionDeadlineTime - 0.001);
+    _waitUntil = 0;
+    CFTimeInterval start = CACurrentMediaTime();
+    // The worker can finish without executing any main-queue task.
+    // If time runs out, take whatever is ready and leave late delivery queued.
+    RCFrameWait wait = rc_wait_frame(self.scene, _lastModel, limit, start);
+    [self.output deliverPending];
+#if defined(RC_SCROLL_PROBE)
+    rc_probe_wait(wait, _lastModel, limit, start);
+#endif
+    RC_FRAME_EVENT(self.output, "FrameWait",
+                   "model=%{public}.9f duration=%{public}.9f calls=%{public}u timeout=%{public}d expired=%{public}d",
+                   _lastModel, wait.end - wait.start, wait.calls, wait.timedOut, wait.expired);
 }
 
 - (void)tick:(CADisplayLink *)link {
@@ -310,6 +340,9 @@ static const float RCMinimumActiveFPS = 30.f;
         }
         --remaining;
         const RCPan *observation = (phase != 1 || !remaining) && touch.type == UITouchTypeDirect ? &pan : NULL;
+        RC_FRAME_EVENT(self.output, "TouchBatch",
+                       "phase=%{public}u count=%{public}lu first=%{public}.9f last=%{public}.9f delivery=%{public}.9f",
+                       (unsigned)phase, (unsigned long)count, samples[0].timestamp, samples[count-1].timestamp, delivery);
 #if defined(RC_SCROLL_PROBE)
         rc_probe_pan(self, touch, observation, phase, samples[count-1].timestamp);
 #endif

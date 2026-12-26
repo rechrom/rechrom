@@ -32,6 +32,8 @@ pub enum PresentationOutcome {
 pub type SwapAck = Box<dyn FnOnce(Instant, Instant) + Send>;
 pub type Presentation = Box<dyn FnOnce(PresentationOutcome) + Send>;
 
+pub type FrameCompletion = std::sync::Arc<dyn Fn(Instant) + Send + Sync>;
+
 /// A host lease moves through Renderer and back without copying pixels.
 // Kept: SurfaceOzoneCanvas buffer, impl in platform_desktop.
 pub trait OutputBuffer: HostPixelStorage {
@@ -42,6 +44,12 @@ pub trait OutputBuffer: HostPixelStorage {
 
 // Kept: SoftwareOutputDevice, impl in platform_desktop.
 pub trait OutputDevice: Send {
+    /// Optional window-level notification keyed by the source tick timestamp.
+    /// The current draw attempt has returned or all producers are idle.
+    /// Late damage may still arrive. This is neither an ACK nor a swap time.
+    fn frame_completion(&self) -> Option<FrameCompletion> {
+        None
+    }
     fn invalidate_pending_presentations(&mut self);
     fn prepare_render_target(
         &mut self,

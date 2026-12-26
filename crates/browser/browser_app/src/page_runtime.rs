@@ -2187,7 +2187,10 @@ fn run_impl(
                     browser_tracing::instant(
                         "input",
                         if asynchronous { "Touch.Async" } else { "Touch.Blocking" },
-                        &[("id", ack.unique_touch_event_id as f64)],
+                        &[
+                            ("id", ack.unique_touch_event_id as f64),
+                            ("sample_time", touch.sample_time.unwrap_or_default()),
+                        ],
                     );
                     browser_tracing::interval("input", "TouchAdmission",
                         touch.timestamp.unwrap_or(queued_at), Instant::now(), &[

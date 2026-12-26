@@ -9,12 +9,13 @@ use std::{
     cell::Cell,
     io,
     rc::Rc,
-    sync::{Arc, Mutex, Weak},
-    time::Duration,
+    sync::{Arc, Condvar, Mutex, Weak},
+    time::{Duration, Instant},
 };
 
 extern "C" {
     fn rc_arm_link(view: View);
+    fn CACurrentMediaTime() -> f64;
 }
 
 #[repr(C)]
@@ -96,7 +97,82 @@ impl LinkState {
     }
 }
 
+// One scene, one current UI update. BeginFrame preserves the exact VSync
+// timestamp. An older worker finishing after timeout cannot release a
+// newer update, and a completion before wait is remembered.
+#[derive(Default)]
+enum FrameState {
+    #[default]
+    Cancelled,
+    Pending(Instant),
+    Finished(f64),
+}
+
+// Mirrors RCFrameWait. Native host seconds bracket the condition wait,
+// excluding the layer assignment and the rest of the UIKit callback.
+#[repr(C)]
+#[derive(Default)]
+struct FrameWait {
+    start: f64,
+    end: f64,
+    signal: f64,
+    calls: u32,
+    timed_out: bool,
+    expired: bool,
+}
+
+#[derive(Default)]
+pub(super) struct FrameSignal {
+    state: Mutex<FrameState>,
+    wake: Condvar,
+}
+
+impl FrameSignal {
+    fn arm(&self, tick: Instant) {
+        *self.state.lock().unwrap() = FrameState::Pending(tick);
+    }
+
+    pub(super) fn finish(&self, tick: Instant) {
+        let mut state = self.state.lock().unwrap();
+        if matches!(*state, FrameState::Pending(time) if time == tick) {
+            *state = FrameState::Finished(unsafe { CACurrentMediaTime() });
+            self.wake.notify_one();
+        }
+    }
+
+    pub(super) fn cancel(&self) {
+        *self.state.lock().unwrap() = FrameState::Cancelled;
+        self.wake.notify_one();
+    }
+
+    fn wait(&self, tick: Instant, deadline: Instant) -> FrameWait {
+        let mut result = FrameWait::default();
+        let mut state = self.state.lock().unwrap();
+        while matches!(*state, FrameState::Pending(time) if time == tick) {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                *state = FrameState::Cancelled;
+                result.expired = true;
+                break;
+            }
+            if result.calls == 0 {
+                result.start = unsafe { CACurrentMediaTime() };
+            }
+            let (guard, status) = self.wake.wait_timeout(state, remaining).unwrap();
+            result.end = unsafe { CACurrentMediaTime() };
+            result.calls += 1;
+            result.timed_out |= status.timed_out();
+            state = guard;
+        }
+        if let FrameState::Finished(signal) = *state {
+            result.signal = signal;
+        }
+        result
+    }
+}
+
 pub(super) struct Link {
+    pub(super) frame: Arc<FrameSignal>,
     state: Arc<Mutex<LinkState>>,
     handle: Arc<Handle>,
     callback: Mutex<Option<Weak<dyn Fn(VSyncTick) + Send + Sync>>>,
@@ -105,6 +181,7 @@ impl Link {
     pub(super) fn new(handle: Arc<Handle>) -> Self {
         Self {
             handle,
+            frame: Arc::default(),
             callback: Mutex::default(),
             state: Arc::default(),
         }
@@ -167,6 +244,7 @@ extern "C" fn rc_tick(
     period: f64,
     estimated_presentation: f64,
     input: bool,
+    wait_for_output: bool,
 ) -> bool {
     let Ok(interval) = Duration::try_from_secs_f64(period) else {
         return true;
@@ -185,15 +263,26 @@ extern "C" fn rc_tick(
         .as_ref()
         .and_then(Weak::upgrade);
     if let Some(callback) = callback {
-        callback(display_tick(
+        let tick = display_tick(
             &scene.clock,
             model_time,
             media_now,
             interval,
             estimated_presentation,
-        ));
+        );
+        if wait_for_output {
+            scene.link.frame.arm(tick.timestamp);
+        }
+        callback(tick);
     }
     true
+}
+
+// Called only from the UIKit pre-commit phase, outside the source callback.
+#[no_mangle]
+extern "C" fn rc_wait_frame(scene: &Scene, model: f64, deadline: f64, now: f64) -> FrameWait {
+    let tick = scene.clock.at(model, now);
+    scene.link.frame.wait(tick, scene.clock.at(deadline, now))
 }
 
 #[cfg(test)]

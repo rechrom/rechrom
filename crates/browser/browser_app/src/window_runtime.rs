@@ -8,6 +8,7 @@ use crate::{
     window_surface::DisplayTarget,
 };
 use foundation::begin_frame::BeginFrameSource;
+use platform::host::output::FrameCompletion;
 use std::{
     collections::BTreeMap,
     io,
@@ -387,6 +388,7 @@ fn apply_display_work(
     display: &mut Display,
     acks: &mpsc::Receiver<u64>,
     work: DisplayWork,
+    completion: Option<&FrameCompletion>,
     post_swap_skipped: &Arc<dyn Fn() + Send + Sync>,
     post_ack: &Arc<dyn Fn(u64) + Send + Sync>,
 ) -> io::Result<Vec<display::Effect>> {
@@ -401,7 +403,15 @@ fn apply_display_work(
         )?);
     }
     if let DisplayWork::Command(message) = work {
-        effects.extend(display.Handle(message, post_swap_skipped, post_ack)?);
+        let tick = match &message {
+            display::Message::Submit { frame } => Some(frame.frame_time),
+            _ => None,
+        };
+        let result = display.Handle(message, post_swap_skipped, post_ack);
+        if let (Some(done), Some(time)) = (completion, tick) {
+            done(time);
+        }
+        effects.extend(result?);
     }
     Ok(effects)
 }
@@ -415,6 +425,10 @@ fn run(
     receiver: mpsc::Receiver<Command>,
     reply: mpsc::Sender<Command>,
 ) -> io::Result<()> {
+    let completion = match &target {
+        DisplayTarget::Window(device) => device.frame_completion(),
+        DisplayTarget::Offscreen { .. } => None,
+    };
     let (acks, ack_receiver) = mpsc::channel();
     let swap_skipped_reply = reply.clone();
     let post_swap_skipped: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
@@ -433,6 +447,7 @@ fn run(
         let source = source.clone();
         let post_swap_skipped = post_swap_skipped.clone();
         let post_ack = post_ack.clone();
+        let completion = completion.clone();
         std::thread::Builder::new()
             .name("window-display".into())
             .stack_size(16 * 1024 * 1024)
@@ -447,6 +462,7 @@ fn run(
                         &mut display,
                         &ack_receiver,
                         work,
+                        completion.as_ref(),
                         &post_swap_skipped,
                         &post_ack,
                     );
@@ -477,7 +493,14 @@ fn run(
                 .send(work)
                 .map_err(|_| io::Error::other("Display stopped"))?;
         } else if let Some((display, acks)) = &mut local {
-            for _ in apply_display_work(display, acks, work, &post_swap_skipped, &post_ack)? {
+            for _ in apply_display_work(
+                display,
+                acks,
+                work,
+                completion.as_ref(),
+                &post_swap_skipped,
+                &post_ack,
+            )? {
                 source.request_begin_frame();
             }
         }
@@ -490,6 +513,7 @@ fn run(
     let mut surfaces = SurfaceReadiness::default();
     // DisplayScheduler::current_begin_frame_args_ (its frame id).
     let mut current_begin_frame = viz::BeginFrameId::default();
+    let mut awaiting_damage = None;
     loop {
         let timeout = scheduler
             .NextDeadline()
@@ -618,6 +642,7 @@ fn run(
                 );
                 let timing = display_timing(frame);
                 current_begin_frame = timing.frame_id;
+                awaiting_damage = completion.as_ref().map(|_| timing.frame_time);
                 if let Some(previous) = scheduler.OnBeginFrameContinuation(frame, timing) {
                     surfaces.did_schedule_draw();
                     dispatch(scheduled_draw(&mut scheduler, previous))?;
@@ -658,8 +683,21 @@ fn run(
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
         if let Some(frame) = scheduler.TakeIfDrawDue(Instant::now()) {
+            awaiting_damage = None;
             surfaces.did_schedule_draw();
             dispatch(scheduled_draw(&mut scheduler, frame))?;
+        }
+        // Only the display worker completes a scheduled draw. For an idle
+        // tick all expected Page replies precede this decision. Don't keep
+        // the host waiting for Viz's late deadline or change that deadline.
+        if let (Some(done), Some(time)) = (&completion, awaiting_damage) {
+            if !scheduler.InsideBeginFrameDeadlineInterval()
+                || (!scheduler.ShouldDraw()
+                    && !surfaces.has_pending_begin_frame_surfaces(current_begin_frame))
+            {
+                awaiting_damage = None;
+                done(time);
+            }
         }
     }
 }

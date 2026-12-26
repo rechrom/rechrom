@@ -1,5 +1,5 @@
 #!/bin/bash
-# Use the regular app’s single-job Iteration archive build, with an isolated UIKit target.
+# Use the regular app’s Iteration archive build, with an isolated UIKit target.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 case "${1:-simulator}" in
@@ -21,7 +21,7 @@ fi
 out="$PWD/target/scroll-probe"
 work="$out/$sdk"
 mkdir -p "$work/Rechrom.xcodeproj" "$work/ios" "$work/library"
-# Run the exact same locked -j 1 build and archive refresh as Rechrom.
+# Run the exact same locked build and archive refresh as Rechrom.
 RC_SCROLL_PROBE=1 SRCROOT="$PWD/apps/rechrom_ios" PLATFORM_NAME="$sdk" ARCHS=arm64 RECHROM_PROFILE=iteration \
   BUILT_PRODUCTS_DIR="$work/library" /bin/bash apps/rechrom_ios/ios/build-rust.sh
 # Reuse the exact platform source list, link flags and signing settings. Keep

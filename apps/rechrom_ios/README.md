@@ -34,7 +34,20 @@ assigns the newest completed image directly to `CALayer.contents`. This
 joins the current transaction or opens an implicit one. Core Animation
 controls when it commits. [RCSurface](../../crates/platform/platform_ios/ios/RCViewController.m)
 suppresses the action for `contents` only, leaving other view animations
-to UIKit. Neither thread waits for the other to finish a frame.
+to UIKit.
+
+On iOS 18+ the main thread can wait once in `beforeCATransactionCommit`
+for a requested update or a recognized drag. The display worker signals
+after the draw attempt. If all expected pages have replied without damage,
+the window scheduler can release the wait early. Both paths identify the
+update by its source timestamp. The browser never waits for UIKit and no
+nested RunLoop runs. The main thread takes the newest complete image
+directly. Late images still use the queued delivery path.
+
+The requested wait cutoff is the earlier of 1 ms before UIKit's completion deadline
+and 75% of the estimated refresh interval after the pulse (12.5 ms maximum).
+Wakeup can occur after this cutoff. See the [scrolling investigation](../../docs/logs/ios/scrolling.md)
+for measured wait times, display cadence and the earlier Metal path.
 
 Each view retains at most three IOSurfaces at rest, one on the layer and
 two spares. An image superseded before delivery gets first priority.
@@ -47,11 +60,7 @@ invalidate pending images.
 
 Superseded and invalidated frames report `DiscardedBeforePresentation`.
 Assignment reports `BackendHasNoTimestamp` because Core Animation can combine
-updates. The [transaction timing investigation](../../docs/logs/ios/iosurface-transaction-timing.md)
-distinguishes assignment, commit and display. Use display events or
-recorded pixels to measure cadence.
-The [Metal link investigation](../../docs/logs/ios/metal-display-link.md)
-describes the previous implementation.
+updates. Use display events or recorded pixels to measure cadence.
 
 The [standalone scroll probe](../../tools/ios_scroll_probe/README.md) compares a native reference view and a real Rechrom page using the same contacts. It has its own bundle ID, storage and entry point.
 

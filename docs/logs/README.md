@@ -9,15 +9,14 @@ even when the root cause is open.
 
 | Area | Question | Finding |
 | --- | --- | --- |
-| iOS | [Why can a fast Metal frame appear a refresh late?](ios/metal-drawable-recycling.md) | In the recorded case, drawable acquisition and submission moved by a refresh while GPU execution barely moved. The exact queue branch remains open. |
-| iOS | [Should CAMetalDisplayLink drive iOS BeginFrames?](ios/metal-display-link.md) | Keep the default. The single-source browser trial issued 113 present requests/s but displayed 58.3 frames/s during scrolling. |
-| iOS | [Does returning from CATransaction.commit mean the frame was sent?](ios/iosurface-transaction-timing.md) | Nested commits can return before sending. Probe label refreshes coincide with a shorter handoff and more work in the following update. |
+| iOS | [How can Rechrom keep scrolling smooth and responsive at 120 Hz?](ios/scrolling.md) | Delayed drawable reuse disrupted cadence. A bounded wait brought 342 matched drag images into the current UIKit update. Visible latency remains open. |
 
 ## Where to write
 
 - Use `docs/logs/<area>/<topic>.md`. Use lowercase names with hyphens.
   Search this index and the relevant subsystem first.
-- Keep one entry per question. Update it as evidence changes. Retain the
+- Keep one entry per investigation. Fold related experiments, alternative
+  designs and follow-up measurements into that entry. Retain the
   version and conditions of an older result when they explain a difference.
   Add a row here when introducing a topic.
 - Link to existing subsystem notes, code and fixtures. Keep setup instructions
