@@ -169,7 +169,7 @@ where
         display: Box::new(display.clone()),
         controls: Rc::default(),
         services: services::window_services(config),
-        output: Box::new(Surface::new(view)),
+        output: Box::new(Surface::new(view, link.frame.clone())),
         connect_vsync: Box::new(move |_, callback| source.connect(callback)),
     };
     let window = Window(view);
@@ -212,6 +212,7 @@ unsafe extern "C" fn rc_disconnect(scene: *mut Scene) {
 }
 #[no_mangle]
 extern "C" fn rc_suspend(scene: &Scene) {
+    scene.link.frame.cancel();
     scene.clock.reset();
     input::cancel(scene);
     scene.send(Event::Suspend);

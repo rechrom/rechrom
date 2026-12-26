@@ -1,4 +1,16 @@
 #import "RCViewController.h"
+#import <os/signpost.h>
+
+// One signpost ID per output, shared by the UI thread and display worker.
+// Dynamic tracing stays off until a profiler enables it.
+os_log_t rc_frame_log(void);
+#define RC_FRAME_EVENT(output, name, ...) do { \
+    os_log_t log = rc_frame_log(); \
+    if (os_signpost_enabled(log)) { \
+        os_signpost_id_t sid = os_signpost_id_make_with_pointer(log, (__bridge const void *)(output)); \
+        os_signpost_event_emit(log, sid, name, __VA_ARGS__); \
+    } \
+} while (0)
 
 // platform_ios::output::Frame. The worker supplies dimensions and a preferred
 // pitch. Acquire returns the actual pitch and a retained native write lease.
@@ -38,6 +50,7 @@ void rc_output_feedback(void *feedback, double age, double interval);
 // Capture the CPU marker under the write lock. Publish it only if accepted.
 typedef void (^RCProbeSubmission)(double time);
 RCProbeSubmission rc_probe_iosurface(const RCOutputFrame *frame, uint64_t sequence);
+void rc_probe_assigned(uint64_t sequence, double time);
 void rc_probe_output(const char *event, uint64_t sequence, double time,
                      const uint8_t *bgra, size_t width, size_t height,
                      size_t stride, double duration, double scale);

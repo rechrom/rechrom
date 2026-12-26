@@ -197,10 +197,16 @@ static IOSurfaceRef createSurface(const RCOutputFrame *frame, id colorSpace) CF_
 
 // Main queue. The swap ACK is independent of this handoff. Core Animation
 // can coalesce multiple assignments and provides no drawable timestamp.
-- (void)deliver {
+- (void)deliverPending {
+    [self deliverFromQueue:NO];
+}
+
+- (void)deliverFromQueue:(BOOL)queued {
     RCPixelLease *next;
     @synchronized (self) {
-        _posted = NO;
+        // Pre-commit may drain first. Only the posted task retires its
+        // queue slot, so a late frame still has exactly one fallback.
+        if (queued) _posted = NO;
         next = _pending;
         _pending = nil;
     }
@@ -209,6 +215,11 @@ static IOSurfaceRef createSurface(const RCOutputFrame *frame, id colorSpace) CF_
     // Join the current transaction or let Core Animation open an implicit
     // one. RCSurface disables the contents action without a per-frame commit.
     _layer.contents = (__bridge id)next->surface;
+#if defined(RC_SCROLL_PROBE)
+    rc_probe_assigned(next->sequence, CACurrentMediaTime());
+#endif
+    RC_FRAME_EVENT(self, "LayerAssigned", "sequence=%{public}llu surface=%{public}u",
+                   next->sequence, IOSurfaceGetID(next->surface));
     _front = next;
     [self recycle:previous delivered:YES];
     [next finish:false];
@@ -226,6 +237,8 @@ static IOSurfaceRef createSurface(const RCOutputFrame *frame, id colorSpace) CF_
 #endif
         if (IOSurfaceUnlock(lease->surface, 0, NULL) != KERN_SUCCESS) return false;
         lease->locked = false;
+        RC_FRAME_EVENT(self, "ImageReady", "sequence=%{public}llu surface=%{public}u",
+                       sequence, IOSurfaceGetID(lease->surface));
         RCPixelLease *superseded;
         BOOL post;
         @synchronized (self) {
@@ -243,7 +256,7 @@ static IOSurfaceRef createSurface(const RCOutputFrame *frame, id colorSpace) CF_
         }
         // One main-queue task drains the latest complete image. A busy
         // run loop must not accumulate a backlog of stale scroll positions.
-        if (post) dispatch_async(dispatch_get_main_queue(), ^{ [self deliver]; });
+        if (post) dispatch_async(dispatch_get_main_queue(), ^{ [self deliverFromQueue:YES]; });
 #if defined(RC_SCROLL_PROBE)
         submitted(handoff);
 #endif

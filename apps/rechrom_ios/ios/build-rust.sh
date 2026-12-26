@@ -19,7 +19,7 @@ if [[ "${RC_SCROLL_PROBE:-0}" == 1 ]]; then
   set -- --features scroll_probe
 fi
 cargo rustc "$@" --locked --profile "$profile" --target "$target" --target-dir "$PWD/target" \
-  -p rechrom_ios --lib --crate-type staticlib -j 1
+  -p rechrom_ios --lib --crate-type staticlib -j "${CARGO_BUILD_JOBS:-4}"
 # Keep the library out of the application bundle. ld reads it from the
 # configuration-specific build directory after this phase has completed.
 library="$PWD/target/$target/$profile/librechrom_ios.a"

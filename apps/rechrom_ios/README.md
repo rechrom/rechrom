@@ -34,7 +34,21 @@ assigns the newest completed image directly to `CALayer.contents`. This
 joins the current transaction or opens an implicit one. Core Animation
 controls when it commits. [RCSurface](../../crates/platform/platform_ios/ios/RCViewController.m)
 suppresses the action for `contents` only, leaving other view animations
-to UIKit. Neither thread waits for the other to finish a frame.
+to UIKit.
+
+On iOS 18+ the main thread can wait once in `beforeCATransactionCommit`
+for a requested update or a recognized drag. The display worker signals
+after the draw attempt. If all expected pages have replied without damage,
+the window scheduler can release the wait early. Both paths identify the
+update by its source timestamp. The browser never waits for UIKit and no
+nested RunLoop runs. The main thread takes the newest complete image
+directly. Late images still use the queued delivery path.
+
+The wait expires at the earlier of 1 ms before UIKit's completion deadline
+and 75% of the estimated refresh interval after the pulse (12.5 ms maximum).
+These initial limits leave time for the host to commit. They do not
+guarantee a particular display swap. See the
+[drag timing report](../../docs/logs/ios/iosurface-scroll-latency.md).
 
 Each view retains at most three IOSurfaces at rest, one on the layer and
 two spares. An image superseded before delivery gets first priority.

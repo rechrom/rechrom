@@ -318,6 +318,16 @@ static NSArray<NSString *> *modes(void) { return @[@"ruler",@"article",@"feed",@
     if (@available(iOS 18.0, *)) {
         self.updates = [UIUpdateLink updateLinkForView:self.view];
         __weak ProbeController *weakSelf = self;
+        if (traceEnabled) {
+            [self.updates addActionToPhase:UIUpdateActionPhase.beforeCATransactionCommit
+                handler:^(UIUpdateLink *link, UIUpdateInfo *info) {
+                    if (!weakSelf.probe.recording) return;
+                    record((Sample){.event="beforeCommit", .t=CACurrentMediaTime(),
+                                    .sequence=assignedSequence, .model=info.modelTime,
+                                    .deadline=info.completionDeadlineTime,
+                                    .targetTime=info.estimatedPresentationTime});
+                }];
+        }
         [self.updates addActionToPhase:UIUpdateActionPhase.afterCATransactionCommit
             handler:^(UIUpdateLink *link, UIUpdateInfo *info) {
                 [weakSelf committed:info];
@@ -432,6 +442,7 @@ static NSArray<NSString *> *modes(void) { return @[@"ruler",@"article",@"feed",@
     Sample s = [self nativeSample:"commit"];
     s.model = info.modelTime;
     s.deadline = info.completionDeadlineTime;
+    s.targetTime = info.estimatedPresentationTime;
     if (self.probe.recording) record(s);
     else if (self.probe.ready) self.probe.idleCommit = s;
     [self displaySample:s];

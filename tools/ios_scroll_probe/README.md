@@ -100,6 +100,55 @@ main queue records `unavailable` after assigning the image to the layer.
 A `skipped` image was discarded before assignment. None of these events
 provides the actual presentation time.
 
+### From touch samples to the display
+
+With `-trace 1`, follow a single drag in timestamp order. The native and
+engine records share the host clock. Keep the identifiers separate.
+
+```text
+input (all coalesced samples) -> contact / hostPan (last sample)
+                                     |
+                             sampleTime = touchSample.t
+                                     |
+                              packet x -> asyncTouch or blockingTouch -> touchAck
+
+physicalBeginFrame -> aggregatedSurface -> aggregate -> submit -> assigned
+                       producer x          display x      |          |
+                            +--------- output sequence ---+----------+
+
+beforeCommit (latest assignment) -> UIKit flush -> commit (latest worker observation)
+                 |                                    |
+                 +------------ same model ------------+
+```
+
+`touchSample` copies the admitted packet's original host time. Several
+contacts can have the same timestamp. Keep ambiguous matches unresolved.
+An input near a pulse need not have affected that frame. Check the input
+and scroll spans, ACKs, participating surfaces and decoded pixel change.
+
+On iOS 18+, compare `beforeCommit.sequence` with `assigned.sequence`. The
+former is the last assignment observed on the main thread at that callback.
+The existing `commit.sequence` is a worker observation and can differ.
+Multiple assignments can be coalesced. Neither callback identifies a server
+transaction or proves that an image was displayed. `targetTime` is UIKit's
+estimate. Leave presentation time unknown when no independent evidence exists.
+
+Both the browser and Probe expose dynamic signposts in `org.rechrom.frames`.
+In Instruments, add os_signpost to Animation Hitches and enable dynamic
+tracing. Group by signpost ID (one output). `TouchBatch` gives the first
+and last UIKit timestamps, count, phase and host delivery. `FramePulse`
+gives the model and estimated presentation times. `ImageReady` follows
+unlock and precedes acceptance. `LayerAssigned` follows the contents write.
+`FrameWait` measures elapsed seconds across the condition wait, including
+wake scheduling and lock reacquisition. It excludes layer assignment.
+The CSV keeps `frameWait` even without engine tracing. Match by `model`
+to `tick` and `commit`. A signal can also mean no damage. Check for a new
+assignment separately.
+Match by output sequence, since IOSurface IDs are reused. Compare with
+Commits, Renders and Frame Lifetimes. If the system trace cannot identify
+which image was visible, verify the pixels independently. Do not assign the
+next display timestamp to every submitted frame.
+
 The analyzer also reads historical Metal traces. In those traces, `drawable`
 records the start and duration of `nextDrawable`, `gpuComplete` records GPU
 completion and a positive `presentedTime` establishes a presentation.
@@ -282,8 +331,9 @@ runs separately. Drawable presentation and GPU timing remain unavailable.
 
 ## Measurement contract
 
-The generated Xcode target uses the normal locked, single-job Iteration Rust
-build, rechrom_create, BrowserLayout::MOBILE and the shared IOSurface output.
+The generated Xcode target uses the normal locked Iteration Rust build
+(`CARGO_BUILD_JOBS` defaults to 4), rechrom_create, BrowserLayout::MOBILE
+and the shared IOSurface output.
 Only the probe enables the scroll_probe feature and RC_SCROLL_PROBE hooks.
 Pinch zoom is disabled in this comparison target. The production app retains
 its usual input, scheduling, rendering and zoom behavior.
@@ -326,11 +376,14 @@ by sequence. A failed decode yields NaN. Inapplicable fields can be zero.
 | --- | --- |
 | session, ready, bounds | source 0–3 selects the table order above. Session includes OS, simulator and iosurface flags, and launch token. Area x, y, width, height, scale, rate, contentHeight, target for maximum offset |
 | layout, anchor | y measured, target expected, valid accepted |
-| input, contact | t and sampleTime hardware time, delivery arrival, x/y window points, phase 0/1/2/3 down/move/up/cancel, contact ID, batch, batchCount per contact, active, touchType, pressure, radius. Contact repeats only the last point |
+| input, contact | t and sampleTime from UITouch.timestamp, delivery arrival, x/y window points, phase 0/1/2/3 down/move/up/cancel, contact ID, batch, batchCount per contact, active, touchType, pressure, radius. Contact repeats only the last point |
+| touchSample | Trace only. t is the final sample timestamp of the admitted touch packet identified by x |
 | pan, nativePan, panVelocity | Recognizer state in phase, translation x/y, velocity vx/vy in pt/s |
 | hostPan | Actual host observation at the Rust bridge, hasPan, recognized, rebased, released, sampleTime, delivery, translation, velocity in pt/s |
 | drag, scroll, release, endDrag, decelerate, settled | UIKit y and panX/panY. Release velocity is in pt/ms in content direction and target is projected y. Finger velocities have the opposite sign |
-| frame, commit | Native y, latest rc, sequence, flags bits 0/1/2 for dragging, decelerating and tracking. Frame includes display and targetTime. Commit includes model and deadline |
+| frame, commit | Native y, latest rc, sequence, flags bits 0/1/2 for dragging, decelerating and tracking. Frame includes display and targetTime. Commit includes model, deadline and estimated targetTime |
+| frameWait | Pre-commit drain, including trace-off runs. t first wait start or callback entry if no wait, duration to last return (zero if no wait), batchCount condition calls, delivery signal time or zero, deadline wait cutoff, sequence last assignment after drain. Flags bit 0 condition timeout, bit 1 budget exhausted with frame pending. |
+| assigned, beforeCommit | Trace only. Output sequence immediately after assignment and latest assigned sequence at the pre-flush callback. The callback includes model, deadline and estimated targetTime |
 | tick, fling | Browser host pulse with duration. Optional trace gives engine release vx/vy in pt/s, current y velocity and first step in duration |
 | aggregate, aggregatedSurface, swapAck | Display and participating surface BeginFrames, then the Viz ACK for the output sequence |
 | render, submit | Completed software image and handoff with decoded y |

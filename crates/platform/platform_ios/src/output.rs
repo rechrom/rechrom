@@ -1,11 +1,12 @@
 //! Shared iOS software output. The native backend owns allocation and
 //! presentation. An accepted handoff and a displayed frame are independent.
-use super::View;
+use super::{display::FrameSignal, View};
 use platform::host::output::*;
 use std::{
     any::Any,
     ffi::c_void,
     io,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -114,12 +115,12 @@ impl OutputBuffer for Frame {
 
 // Only attach resolves a UIKit view. The retained output can be used
 // by the Display worker independently of the lifetime of that view.
-pub(super) struct Surface(*const c_void);
+pub(super) struct Surface(*const c_void, Arc<FrameSignal>);
 unsafe impl Send for Surface {}
 
 impl Surface {
-    pub(super) fn new(view: View) -> Self {
-        Self(unsafe { rc_output_retain(view) })
+    pub(super) fn new(view: View, frame: Arc<FrameSignal>) -> Self {
+        Self(unsafe { rc_output_retain(view) }, frame)
     }
 }
 
@@ -131,8 +132,14 @@ impl Drop for Surface {
 }
 
 impl OutputDevice for Surface {
+    fn frame_completion(&self) -> Option<FrameCompletion> {
+        let frame = self.1.clone();
+        Some(Arc::new(move |tick| frame.finish(tick)))
+    }
+
     fn invalidate_pending_presentations(&mut self) {
         unsafe { rc_output_invalidate(self.0) }
+        self.1.cancel();
     }
 
     fn prepare_render_target(
