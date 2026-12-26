@@ -206,12 +206,17 @@ impl FrameDocument {
             }
         };
         resolve_styles();
+        // Which owner asked for discovery: the invalidations merged since
+        // the last pass, or a resolved style naming new image sources.
+        trace.set("dirty_flags_from_invalidations", discovery.0 as f64);
         if discover_now {
             let revision = self
                 .document
                 .borrow()
                 .GetDocument()
                 .StyleImageReferenceRevision();
+            let style_images_changed = self.discovered_style_image_revision.get() != revision;
+            trace.set("style_image_revision_changed", style_images_changed as u8 as f64);
             if self.discovered_style_image_revision.replace(revision) != revision {
                 discovery.Insert(super::ResourceReferenceDirty(
                     super::ResourceReferenceDirty::IMAGES,

@@ -386,7 +386,14 @@ pub(super) fn FrameWindowDOMHost(
             Box::new(move || {
                 let lifecycle = doc.document.borrow().GetDocument().Lifecycle().clone();
                 lifecycle.ScheduleVisualUpdate();
-                invalidate(LifecycleInvalidation::STYLE_AND_RESOURCES);
+                // A sheet change reaches no image element: CSS images are
+                // requested by each element's style resolution
+                // (StyleImageReferenceRevision).
+                invalidate(LifecycleInvalidation {
+                    style: true,
+                    active_style_sheets: true,
+                    ..LifecycleInvalidation::NONE
+                });
             })
         }),
         read_viewport_scroll: Some({

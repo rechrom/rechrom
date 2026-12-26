@@ -1253,6 +1253,11 @@ impl LocalFrame {
             ));
         }
         if invalidation.image_sources {
+            browser_tracing::instant(
+                "lifecycle",
+                "Page.ImageDiscoveryInvalidation",
+                &[("active_style_sheets", invalidation.active_style_sheets as u8 as f64)],
+            );
             references.Insert(super::ResourceReferenceDirty(super::ResourceReferenceDirty::IMAGES));
         }
         if invalidation.style {

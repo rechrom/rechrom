@@ -366,10 +366,24 @@ pub fn ApplyDOMMutationInTurn(
         layout: affects_active_tree
             && !attribute_mutation
             && (!geometry_recorded_by_dom || geometry_changed),
-        active_style_sheets: affects_active_tree && !inline_style_only,
-        image_sources: affects_active_tree && !inline_style_only,
+        active_style_sheets: affects_active_tree
+            && !inline_style_only
+            && !IsControlStateMutation(mutation.mutation_type),
+        image_sources: affects_active_tree
+            && !inline_style_only
+            && MayChangeImageSelection(owner, mutation),
         ..LifecycleInvalidation::NONE
     };
+    if invalidation.image_sources {
+        // Trace attribution: which mutations ask for the document's image
+        // discovery (the resource pass's whole-document walk).
+        browser_tracing::instant_with_text(
+            "dom",
+            "DOM.ImageDiscoveryRequested",
+            crate::dom_mutation::DOMMutationTypeName(mutation.mutation_type),
+            &[],
+        );
+    }
     ScheduleDocumentLifecycle(owner.borrow().GetDocument(), invalidation);
     Ok(DocumentEffects {
         invalidation,
@@ -447,6 +461,65 @@ fn ChangedImageRequest(
         .map(|_| ResourceRequest::ResetImage {
             node_id: mutation.target_node_id,
         })
+}
+
+/// Whether `mutation` can reach an image-selection hook, and so needs the
+/// document's image discovery. Blink's ImageLoader and source selection
+/// react only to their own hooks: HTMLImageElement / HTMLSourceElement /
+/// HTMLInputElement / SVG image ParseAttribute for their request
+/// attributes, and InsertedInto / RemovedFrom for tree changes. A control
+/// value, character data, a textContent replacement or an unrelated
+/// attribute reaches none; CSS
+/// images follow the element's own style resolution
+/// (`StyleImageReferenceRevision`).
+/// A form control's value or editing state (HTMLInputElement /
+/// TextControlElement setters): it restyles the control (:user-invalid,
+/// :placeholder-shown) but reaches no style sheet owner and no image hook.
+fn IsControlStateMutation(mutation_type: DOMMutationType) -> bool {
+    matches!(
+        mutation_type,
+        DOMMutationType::kSetControlValue
+            | DOMMutationType::kSetNonDirtyControlValue
+            | DOMMutationType::kSetControlUserEdited
+            | DOMMutationType::kSetControlNeedsValidityCheck
+            | DOMMutationType::kSetTextControlInnerEditorValue
+            | DOMMutationType::kSyncTextControlValueFromInnerEditor
+    )
+}
+
+fn MayChangeImageSelection(owner: &Rc<RefCell<DOM>>, mutation: &DOMMutation) -> bool {
+    if IsControlStateMutation(mutation.mutation_type) {
+        return false;
+    }
+    match mutation.mutation_type {
+        // RemovedFrom: a removed image element keeps its request; nothing
+        // needs selecting.
+        DOMMutationType::kRemoveChild => false,
+        // InsertedInto of a Text, Comment or ProcessingInstruction node
+        // reaches no image hook.
+        DOMMutationType::kAppendChild
+        | DOMMutationType::kInsertBefore
+        | DOMMutationType::kReplaceChild => {
+            let owner = owner.borrow();
+            let tree = owner.GetDocument();
+            tree.FindNodeById(mutation.child_node_id).is_none_or(|child| {
+                !matches!(
+                    tree.Node(child).Type(),
+                    DOMNodeType::kText | DOMNodeType::kComment | DOMNodeType::kProcessingInstruction
+                )
+            })
+        }
+        DOMMutationType::kReplaceCharacterData
+        // Node::setTextContent leaves at most one Text node: it can remove
+        // image elements but inserts none.
+        | DOMMutationType::kSetTextContent => false,
+        DOMMutationType::kSetAttribute | DOMMutationType::kRemoveAttribute => matches!(
+            mutation.name.to_ascii_lowercase().as_str(),
+            "src" | "srcset" | "sizes" | "media" | "type" | "href" | "referrerpolicy"
+                | "crossorigin" | "loading" | "width" | "height" | "data" | "poster"
+        ) || mutation.name.to_ascii_lowercase().ends_with(":href"),
+        _ => true,
+    }
 }
 
 fn IsImageRequestAttribute(mutation: &DOMMutation) -> bool {
