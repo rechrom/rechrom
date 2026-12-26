@@ -766,10 +766,6 @@ impl SurfaceAggregator {
                     && pass.filters.IsEmpty()
                     && pass.backdrop_filters.IsEmpty()
                     && pass.backdrop_filter_bounds.is_none()
-                    && pass
-                        .shared_quad_state_list
-                        .iter()
-                        .all(|state| state.mask_filter_info.IsEmpty())
                     && pass.quad_list.iter().all(|quad| {
                         quad.geometry
                             .shared_quad_state
@@ -912,6 +908,13 @@ impl SurfaceAggregator {
                     .quad_to_target_transform
                     .transform_mut()
                     .PostTranslate(dx as f32, dy as f32);
+                // surface_aggregator.cc:74-83,1376-1381. The display root
+                // embeds with no mask of its own. A child's mask is already
+                // in pass space, so only the embedding translation applies.
+                // Radii and gradient direction are unchanged by translation.
+                if !state.mask_filter_info.IsEmpty() {
+                    state.mask_filter_info.rounded_corner_bounds.rect.Offset(dx as f32, dy as f32);
+                }
                 let mut clip = state.clip_rect.unwrap_or(*destination);
                 if state.clip_rect.is_some() {
                     clip.set_x(clip.x().saturating_add(dx));
