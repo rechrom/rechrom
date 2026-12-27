@@ -1141,6 +1141,8 @@ impl SkRasterPipeline {
 
         if self.empty() {
             return Ok(CompiledPipeline {
+                #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+                scaled: None,
                 program: ptr::null_mut(),
                 patches: ptr::null_mut(),
                 num_memory_ctxs: 0,
@@ -1163,6 +1165,8 @@ impl SkRasterPipeline {
         let tail_pointer = self.fTailPointer;
         let start_pipeline = self.buildPipeline(program.add(stages_needed))?;
         Ok(CompiledPipeline {
+            #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+            scaled: scaled_bilerp::Program::match_lowp(self, start_pipeline),
             program,
             patches,
             num_memory_ctxs,
@@ -1237,9 +1241,14 @@ impl core::fmt::Display for MissingStage {
     }
 }
 impl std::error::Error for MissingStage {}
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+mod scaled_bilerp;
+
 // Rust representation of the original arena-backed std::function capture.
 // It retains the program and patches, and prevents safe shared concurrent calls.
 pub struct CompiledPipeline<'a> {
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    scaled: Option<scaled_bilerp::Program>,
     program: *mut SkRasterPipelineStage,
     patches: *mut MemoryCtxPatch,
     num_memory_ctxs: usize,
@@ -1257,6 +1266,12 @@ impl CompiledPipeline<'_> {
     pub unsafe fn run(&mut self, x: usize, y: usize, w: usize, h: usize) {
         if self.program.is_null() {
             return;
+        }
+        #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+        if let Some(program) = &self.scaled {
+            if program.run(x, y, w, h) {
+                return;
+            }
         }
         let patches = if self.num_memory_ctxs == 0 {
             &mut []
