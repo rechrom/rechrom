@@ -659,6 +659,25 @@ mod tests {
     }
 
     #[test]
+    fn multiple_quads_can_export_the_same_image_but_not_conflicting_images() {
+        use crate::service::display::resolved_frame_data::ValidateFrame;
+
+        let mut frame = frame_with_gpu_like_resource(1);
+        let pass = &mut frame.render_pass_list[0];
+        pass.quad_list.push(pass.quad_list[0].clone());
+        frame.resource_list.push(frame.resource_list[0].clone());
+        assert_eq!(ValidateFrame(&frame), Ok(()));
+        let second = &mut frame.resource_list[1];
+        second.shared_image = RasterSharedImage::new(Arc::new(GpuLikeSharedImage {
+            allocation: ResourceId(701),
+            token: second.sync_token,
+        }));
+        assert_eq!(ValidateFrame(&frame), Err(FrameValidationError::DuplicateResource));
+        frame.resource_list.clear();
+        assert_eq!(ValidateFrame(&frame), Err(FrameValidationError::MissingResource));
+    }
+
+    #[test]
     fn aggregate_retains_non_host_readable_transferable_resource_for_gpu_renderer() {
         let surface = SurfaceId(70);
         let rect = DeviceRect::FromXYWH(0, 0, 10, 10);
