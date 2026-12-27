@@ -685,6 +685,8 @@ pub(super) fn FrameWindowDOMHost(
                 // can query the frame before the normal layout pass runs.
                 let frame = doc.Frame()?;
                 let page = frame.Page()?;
+                // Blink: local_dom_window.cc:1746-1749 GetViewportSize: only the
+                // main frame's viewport depends on the page scale.
                 if !frame.IsMainFrame() || page.visual_viewport.constraints.borrow().widget.is_none() {
                     return None;
                 }

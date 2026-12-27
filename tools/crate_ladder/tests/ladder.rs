@@ -3515,8 +3515,14 @@ fn browser_main_frame_branches_are_cited() {
         ("page/anchor_navigation.rs", 2),
         // DOMVisualViewport: only the main frame reads the Page's
         // VisualViewport (window.visualViewport of a subframe is its
-        // LocalFrameView).
-        ("page/frame_dom_host.rs", 1),
+        // LocalFrameView). LocalDOMWindow::GetViewportSize: only the main
+        // frame's viewport depends on the page scale
+        // (local_dom_window.cc:1746-1749).
+        ("page/frame_dom_host.rs", 2),
+        // Document::LayoutUpdated: ChromeClient::MainFrameLayoutUpdated
+        // (WebViewImpl::ResizeAfterLayout) runs for the main frame only
+        // (document.cc:3183-3185).
+        ("page/lifecycle/frame_step.rs", 1),
         // LocalFrameView::GetScrollableArea: the RootFrameViewport is the
         // main frame's alone.
         ("page/frame_view_host.rs", 1),

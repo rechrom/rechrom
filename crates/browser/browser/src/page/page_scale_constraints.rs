@@ -2,12 +2,12 @@
 //! touch-enabled WebView. Layout sizes are CSS pixels. The frame and scroll
 //! bounds use Layout's zoomed pixels, independent of the pinch scale.
 use super::*;
-use layout::values::{IntSize, Size};
+use layout::values::Size;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct PageScaleConstraints {
-    layout: Size,
-    initial: Option<f32>,
+pub(super) struct PageScaleConstraints {
+    pub(super) layout: Size,
+    pub(super) initial: Option<f32>,
     minimum: f32,
     maximum: f32,
 }
@@ -105,7 +105,7 @@ impl PageScaleConstraints {
     }
 
     // PageScaleConstraints::FitToContentsWidth and ResolveAutoInitialScale.
-    fn FitToContentsWidth(self, width: i32, contents: i32) -> (f32, f32, f32) {
+    pub(super) fn FitToContentsWidth(self, width: i32, contents: i32) -> (f32, f32, f32) {
         let fit = width as f32 / contents.max(1) as f32;
         let minimum = self.minimum.max(fit);
         let maximum = self.maximum.max(minimum);
@@ -120,11 +120,11 @@ impl PageScaleConstraints {
 #[derive(Default)]
 pub(super) struct PageScaleConstraintsSet {
     pub(super) widget: Option<Size>,
-    resolved: Option<PageScaleConstraints>,
+    pub(super) resolved: Option<PageScaleConstraints>,
     generation: Option<u64>,
     meta: Option<Rc<str>>,
-    needs_reset: bool,
-    contents_width: i32,
+    pub(super) needs_reset: bool,
+    pub(super) contents_width: i32,
 }
 
 impl PageScaleConstraintsSet {
@@ -135,7 +135,7 @@ impl PageScaleConstraintsSet {
         }
     }
 
-    fn UpdatePageDefinedConstraints(
+    pub(super) fn UpdatePageDefinedConstraints(
         &mut self,
         generation: u64,
         meta: Option<Rc<str>>,
@@ -155,109 +155,6 @@ impl PageScaleConstraintsSet {
         self.meta = meta;
         self.resolved = Some(next);
         Some(next.layout)
-    }
-}
-
-impl PageState {
-    /// WebViewImpl::UpdatePageDefinedViewportConstraints, before style and
-    /// layout so media queries and viewport units see the layout size.
-    pub(super) fn UpdatePageDefinedViewportConstraints(
-        &self,
-        frame: &local_frame::LocalFrame,
-        doc: &FrameDocument,
-    ) -> bool {
-        let mut set = self.visual_viewport.constraints.borrow_mut();
-        if set.widget.is_none() {
-            return false;
-        }
-        let meta = doc.document.borrow().GetDocument().ViewportMetaContent();
-        let Some(size) = set.UpdatePageDefinedConstraints(frame.generation.get(), meta) else {
-            return false;
-        };
-        drop(set);
-        if doc.view.layout_size.get() != size {
-            if let Some(window) = doc.Window() {
-                window.ResizeViewport(
-                    size.width,
-                    size.height,
-                    self.FrameEnvironment().device_pixel_ratio,
-                );
-            }
-            self.ResizeLayoutViewport(document::ViewportMutation { size });
-        }
-        true
-    }
-
-    /// WebViewImpl::ResizeAfterLayout. Only a change to the frame bounds
-    /// requires another layout pass. Pinches never resize the CSS viewport.
-    pub(super) fn RefreshPageScaleFactor(&self, doc: &FrameDocument) -> bool {
-        let viewport = &self.visual_viewport;
-        let Some(page) = viewport.constraints.borrow().resolved else {
-            return false;
-        };
-        let Some(mut geometry) = doc.view.layout_viewport.get() else {
-            return false;
-        };
-        let Some(mut facts) = viewport.ViewportFacts(self.MainFrame()) else {
-            return false;
-        };
-        let widget = self.WidgetSize();
-        let width = self.WidgetViewportSize().width();
-        let contents = facts
-            .document_size
-            .width()
-            .max(self.ZoomedSize(page.layout).width());
-        let (initial, minimum, maximum) = page.FitToContentsWidth(width, contents);
-        let mut zoom = viewport.zoom.borrow_mut();
-        let mut settings = zoom.Settings();
-        // DidChangeContentsSize: follow late growth only while still at
-        // the old fit scale and the page requested a smaller or auto scale.
-        let mut set = viewport.constraints.borrow_mut();
-        let grew = contents > std::mem::replace(&mut set.contents_width, contents);
-        let reset = std::mem::take(&mut set.needs_reset)
-            || (grew
-                && zoom.Scale() == settings.minimum_scale
-                && page.initial.is_none_or(|v| v < settings.minimum_scale));
-        drop(set);
-        let scale = if reset {
-            initial
-        } else {
-            zoom.Scale().clamp(minimum, maximum)
-        };
-        if scale != zoom.Scale() {
-            viewport.resize_pending.set(true);
-        }
-        settings.minimum_scale = minimum;
-        settings.maximum_scale = maximum;
-        zoom.SetScaleAndSettings(scale, settings);
-        self.widget.layer_tree.UpdatePageScale(&zoom);
-        // WebViewImpl::MainFrameSize: at minimum scale the entire visual
-        // viewport must fit inside the scrollable frame.
-        let size = IntSize {
-            width: (widget.width as f32 / minimum).ceil() as i32,
-            height: (widget.height as f32 / minimum).ceil() as i32,
-        };
-        facts.layout_viewport_size = self.ZoomedSize(Size {
-            width: size.width.into(),
-            height: size.height.into(),
-        });
-        let max = zoom.MaximumScrollOffset(&facts);
-        let offset = zoom.VisualOffset();
-        let delta = gfx::Vector2dF::new(
-            offset.x().clamp(0., max.x()) - offset.x(),
-            offset.y().clamp(0., max.y()) - offset.y(),
-        );
-        if delta != gfx::Vector2dF::default() {
-            zoom.ApplyVisualOffsetDelta(delta);
-            viewport.scroll_pending.set(true);
-        }
-        drop(zoom);
-        let expanded = (size != geometry.size).then_some(size);
-        if geometry.root_scroller_visible_size == expanded {
-            return false;
-        }
-        geometry.root_scroller_visible_size = expanded;
-        doc.SetLayoutSize(doc.view.layout_size.get(), Some(geometry))
     }
 }
 

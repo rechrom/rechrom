@@ -440,6 +440,9 @@ impl PageState {
                         }
                         continue;
                     }
+                    // Blink: document.cc:3183-3185 Document::LayoutUpdated calls
+                    // ChromeClient::MainFrameLayoutUpdated (WebViewImpl::
+                    // ResizeAfterLayout) only for the main frame.
                     if frame.IsMainFrame() && self.RefreshPageScaleFactor(doc) {
                         continue;
                     }
