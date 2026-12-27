@@ -91,6 +91,13 @@ impl DOMJavaScriptBindings {
         if call.symbol != HostSymbol::kNone || call.operation == HostOperation::kGet {
             return None;
         }
+        // A generated attribute getter on a node of this Document: only the
+        // node branches of this chain can answer it
+        // (`PrepareNodeAttributeGetter`), so it skips the Window-store,
+        // fetch, events and CSS probes below.
+        if let Some(prepared) = self.PrepareNodeAttributeGetter(call) {
+            return prepared;
+        }
         // The global's indexed property getter (V8Window's indexed
         // interceptor, `GLOBAL_INDEXED_GETTER`): DOMWindow::
         // AnonymousIndexedGetter (dom_window.cc:462-472), the frame's child
@@ -120,9 +127,8 @@ impl DOMJavaScriptBindings {
             member: "defaultView",
             receiver: HostValue::Object(object),
         }) = GeneratedCall::Read(call) {
-            if let Some(getter) = self.services.host.read_frame.clone() {
-                let id = object.id;
-                return Some(Box::new(move |runtime| getter(id, FrameProperty::DefaultView, runtime)));
+            if let Some(continuation) = self.PrepareDefaultViewGetter(object.id) {
+                return Some(continuation);
             }
         }
         // DOMWindow::closed / length / openerForBindings (dom_window.cc:
@@ -231,23 +237,8 @@ impl DOMJavaScriptBindings {
             if let [HostValue::Object(HostObjectRef { id: element }), HostValue::String(interface), HostValue::String(member), ..] =
                 call.arguments
             {
-                if member == "style"
-                    && matches!(interface.as_str(), "HTMLElement" | "SVGElement" | "MathMLElement")
-                {
-                    if !self.ImplementsDOMInterface(*element, interface) {
-                        return Some(Box::new(|_| Self::type_error("Illegal invocation")));
-                    }
-                    return Some(self.PrepareStyleDeclaration(CSSWrapperKey::InlineStyle(*element)));
-                }
-                // HTMLOrSVGOrMathMLElement::dataset: the element's
-                // DOMStringMap (`dataset`).
-                if member == "dataset"
-                    && matches!(interface.as_str(), "HTMLElement" | "SVGElement" | "MathMLElement")
-                {
-                    if !self.ImplementsDOMInterface(*element, interface) {
-                        return Some(Box::new(|_| Self::type_error("Illegal invocation")));
-                    }
-                    return Some(self.PrepareDataset(*element));
+                if let Some(continuation) = self.PrepareElementStyleGetter(*element, interface, member) {
+                    return Some(continuation);
                 }
             }
         }
@@ -724,28 +715,7 @@ impl DOMJavaScriptBindings {
             _ => None,
         };
         if let Some((id, member)) = frame_member {
-            let valid = self.node(id).is_some_and(|index| {
-                self.document
-                    .borrow()
-                    .GetDocument()
-                    .Node(index)
-                    .IsHTMLElement("iframe")
-            });
-            if !valid {
-                return Some(Box::new(|_| Self::type_error("Illegal invocation")));
-            }
-            let property = if member == "contentWindow" {
-                FrameProperty::ContentWindow
-            } else {
-                FrameProperty::ContentDocument
-            };
-            let getter = self.services.host.read_frame.clone();
-            return Some(Box::new(move |runtime| {
-                getter.as_ref().map_or_else(
-                    || Self::value(HostValue::Null(JavaScriptNull)),
-                    |getter| getter(id, property, runtime),
-                )
-            }));
+            return Some(self.PrepareFrameOwnerContentGetter(id, member));
         }
         if call.operation == HostOperation::kCall
             && (member.starts_with("__abort")
@@ -973,6 +943,150 @@ impl DOMJavaScriptBindings {
             return Some(self.PrepareDocumentParserMember(call, id));
         }
         self.PrepareScopedMutation(call, member)
+    }
+
+    /// PrepareHostInvocation for a generated attribute getter
+    /// (`__domAttributeGetter(receiver, interface, member)`, which reaches
+    /// the host as a raw `kCall` on the global with no binding member) whose
+    /// receiver is a node wrapper of this Document. `None` for any other
+    /// call, which keeps the full chain; otherwise the chain's answer.
+    ///
+    /// Blink's generated attribute callback (V8Node's nodeType getter,
+    /// `make_attribute_get_callback_def`) calls the receiver's own C++
+    /// getter directly; it never asks every other wrapper type first.
+    /// Here the chain's other branches answer no node receiver:
+    ///
+    /// - The receiver-keyed branches look the receiver up in a table of
+    ///   non-node wrappers (the Window store's Storage, IdleDeadline,
+    ///   Performance, GPU, Animation, IndexedDB, canvas, fetch,
+    ///   DataTransfer, History, MediaQueryList and supplement objects, the
+    ///   CSS wrapper table, the native record classes). A node's wrapper id
+    ///   is its arena id (`FindNodeById` accepts only 1..=arena length);
+    ///   those tables allocate from 1 << 62 (or down from `u64::MAX` for the
+    ///   Window-owned objects), so no lookup finds a node.
+    /// - The Window getters (frame facts, storage, history, navigation,
+    ///   customElements, trustedTypes, indexedDB) require receiver id 0,
+    ///   which names no node.
+    /// - The rest match operations, setters, constructors or raw members,
+    ///   never a getter; the `'operations` group runs with the global (id 0)
+    ///   and the member `__domAttributeGetter`, which none accepts.
+    ///
+    /// The node branches are therefore the only ones that answer, and they
+    /// run here in the chain's order, together with the two branches whose
+    /// binding side effects the chain runs for every getter that reaches
+    /// them (`PrepareAnimationMember` binds the Document's animation host,
+    /// `PrepareIndexedDBMember` the Page's IndexedDB backend). A branch added
+    /// to PrepareHostInvocation that answers a getter on a node receiver
+    /// must also be added here.
+    fn PrepareNodeAttributeGetter(&self, call: &HostCall<'_>) -> Option<Option<HostContinuation>> {
+        if call.receiver != 0
+            || call.operation != HostOperation::kCall
+            || call.symbol != HostSymbol::kNone
+            || call.binding.is_some()
+            || call.member != "__domAttributeGetter"
+        {
+            return None;
+        }
+        let [HostValue::Object(HostObjectRef { id }), HostValue::String(interface), HostValue::String(member), ..] =
+            call.arguments
+        else {
+            return None;
+        };
+        let id = *id;
+        if !self.IsNodeWrapper(id) {
+            return None;
+        }
+        let (interface, member) = (interface.as_str(), member.as_str());
+        // Document::defaultView (the chain's GeneratedCall::Getter branch).
+        if interface == "Document" && member == "defaultView" {
+            if let Some(continuation) = self.PrepareDefaultViewGetter(id) {
+                return Some(Some(continuation));
+            }
+        }
+        // ElementCSSInlineStyle::style and HTMLOrSVGOrMathMLElement::dataset.
+        if let Some(continuation) = self.PrepareElementStyleGetter(id, interface, member) {
+            return Some(Some(continuation));
+        }
+        // DocumentAnimation::timeline (`webapi_dom::animatable`), and the
+        // animation host binding the chain runs for every getter.
+        let local = |value: &HostValue| self.LocalHostObject(value);
+        if let Some(continuation) = self.PrepareAnimationMember(call, &local) {
+            return Some(Some(continuation));
+        }
+        // No IndexedDB wrapper is a node; the call binds the backend as the
+        // chain's does.
+        if let Some(continuation) = self.PrepareIndexedDBMember(call, &local) {
+            return Some(Some(continuation));
+        }
+        // HTMLFrameOwnerElement::contentWindow / contentDocument.
+        if interface == "HTMLIFrameElement" && matches!(member, "contentWindow" | "contentDocument") {
+            return Some(Some(self.PrepareFrameOwnerContentGetter(id, member)));
+        }
+        // The chain's raw-member tail declines `__domAttributeGetter`: the
+        // generated getter is dispatched by the invocation.
+        Some(None)
+    }
+
+    /// Document::defaultView (document.idl): the Window projected into the
+    /// accessing realm, as HTMLFrameOwnerElement::contentWindow. `None`
+    /// without a Frame host.
+    fn PrepareDefaultViewGetter(&self, document: HostObjectId) -> Option<HostContinuation> {
+        let getter = self.services.host.read_frame.clone()?;
+        Some(Box::new(move |runtime| getter(document, FrameProperty::DefaultView, runtime)))
+    }
+
+    /// ElementCSSInlineStyle::style (element_css_inline_style.idl, a host
+    /// member of the generated HTMLElement / SVGElement / MathMLElement):
+    /// the element's one InlineCSSStyleDeclaration; and
+    /// HTMLOrSVGOrMathMLElement::dataset: the element's DOMStringMap
+    /// (`dataset`). `None` for any other attribute.
+    fn PrepareElementStyleGetter(
+        &self,
+        element: HostObjectId,
+        interface: &str,
+        member: &str,
+    ) -> Option<HostContinuation> {
+        if !matches!(member, "style" | "dataset")
+            || !matches!(interface, "HTMLElement" | "SVGElement" | "MathMLElement")
+        {
+            return None;
+        }
+        if !self.ImplementsDOMInterface(element, interface) {
+            return Some(Box::new(|_| Self::type_error("Illegal invocation")));
+        }
+        Some(if member == "style" {
+            self.PrepareStyleDeclaration(CSSWrapperKey::InlineStyle(element))
+        } else {
+            self.PrepareDataset(element)
+        })
+    }
+
+    /// HTMLFrameOwnerElement::contentWindow / contentDocument (host members
+    /// of the generated HTMLIFrameElement), read through the host's Frame
+    /// tree once the bindings and DOM borrows are released.
+    fn PrepareFrameOwnerContentGetter(&self, id: HostObjectId, member: &str) -> HostContinuation {
+        let valid = self.node(id).is_some_and(|index| {
+            self.document
+                .borrow()
+                .GetDocument()
+                .Node(index)
+                .IsHTMLElement("iframe")
+        });
+        if !valid {
+            return Box::new(|_| Self::type_error("Illegal invocation"));
+        }
+        let property = if member == "contentWindow" {
+            FrameProperty::ContentWindow
+        } else {
+            FrameProperty::ContentDocument
+        };
+        let getter = self.services.host.read_frame.clone();
+        Box::new(move |runtime| {
+            getter.as_ref().map_or_else(
+                || Self::value(HostValue::Null(JavaScriptNull)),
+                |getter| getter(id, property, runtime),
+            )
+        })
     }
 
     pub(super) fn InvokeHostWithRuntime(

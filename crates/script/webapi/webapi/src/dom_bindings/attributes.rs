@@ -252,7 +252,7 @@ impl DOMJavaScriptBindings {
     /// Whether `receiver` is a node wrapper of this Document (its arena
     /// id); `false` while the Document is borrowed, so the caller keeps its
     /// full routing.
-    fn IsNodeWrapper(&self, receiver: HostObjectId) -> bool {
+    pub(super) fn IsNodeWrapper(&self, receiver: HostObjectId) -> bool {
         self.document
             .try_borrow()
             .is_ok_and(|owner| owner.GetDocument().FindNodeById(receiver).is_some())
