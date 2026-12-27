@@ -109,13 +109,6 @@ impl Page {
     }
 }
 
-impl PageState {
-    pub(super) fn VisibleViewportSize(&self) -> gfx::Size {
-        let frame = self.WidgetViewportSize();
-        let bottom = self.widget.layer_tree.viewport_inset_bottom.get();
-        gfx::Size::new(frame.width(), (frame.height() - bottom).max(0))
-    }
-}
 
 // VisualViewport reads its main frame (VisualViewport::MainFrame, the
 // Page's main LocalFrame) for the layout viewport and LocalFrameView size.

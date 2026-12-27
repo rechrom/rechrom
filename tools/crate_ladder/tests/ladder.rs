@@ -3513,6 +3513,10 @@ fn browser_main_frame_branches_are_cited() {
         // Navigation API top-level gate) and FrameLoader::StartNavigation's
         // SetRequestContextFrameType.
         ("page/anchor_navigation.rs", 2),
+        // DOMVisualViewport: only the main frame reads the Page's
+        // VisualViewport (window.visualViewport of a subframe is its
+        // LocalFrameView).
+        ("page/frame_dom_host.rs", 1),
         // LocalFrameView::GetScrollableArea: the RootFrameViewport is the
         // main frame's alone.
         ("page/frame_view_host.rs", 1),

@@ -671,6 +671,9 @@ pub(super) fn FrameWindowDOMHost(
             let doc = doc.clone();
             Box::new(move || {
                 let frame = doc.Frame()?;
+                // Blink: DOMVisualViewport reads the Page's VisualViewport only
+                // for the main frame (dom_visual_viewport.cc: a subframe's
+                // visual viewport is its LocalFrameView).
                 if !frame.IsMainFrame() {
                     return None;
                 }
