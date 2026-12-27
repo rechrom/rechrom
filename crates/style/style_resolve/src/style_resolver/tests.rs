@@ -254,6 +254,36 @@ fn translated_html_ua_lh_math_uses_current_computed_line_height() {
 }
 
 #[test]
+fn calculated_line_height_applies_layout_zoom_once() {
+    let _heap = foundation::LayoutHeapScope::new();
+    let media = MediaValuesCachedData {
+        layout_zoom_factor: 3.0,
+        ..Default::default()
+    };
+    let owner = html_parser::html_parser::ParseHTML("<!doctype html><div id=target>x</div>");
+    let initial = InitialStyleForDocument(&media, ColorSchemeSettings::default());
+    for value in ["48px", "calc(48px - 0 * 12px)", "calc(3em + 12px)", "calc(100% + 36px)"] {
+        let rule = rule_set(&format!("div {{ font-size:12px; line-height:{value} }}"), &media);
+        let output = StyleResolver::ResolveStyleForElement(BaseStyleInputs {
+            matching: RuleMatchingInputs {
+                document: owner.GetDocument(),
+                element_index: element_with_id(owner.GetDocument(), "target"),
+                media: &media,
+                html_user_agent_rules: ua_rule_set("", &media),
+                svg_user_agent_rules: None,
+                mathml_user_agent_rules: None,
+                author_rule_sets: Rc::new(vec![rule]),
+            },
+            parent: Some(initial.clone()),
+            collaborators: StyleResolverInputs::ordinary(media.em_size),
+        })
+        .unwrap();
+        let style = unsafe { &*output.style.Get() };
+        assert_eq!(style.LineHeight().Pixels(), 144.0, "{value}");
+    }
+}
+
+#[test]
 fn translated_rlh_uses_document_root_computed_line_height() {
     let _heap = foundation::LayoutHeapScope::new();
     let media = MediaValuesCachedData::default();
