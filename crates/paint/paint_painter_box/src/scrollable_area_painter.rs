@@ -269,6 +269,8 @@ impl<'n, 'f, 'c, 'o> ScrollableAreaPainter<'n, 'f, 'c, 'o> {
         }
         let theme = controls.Theme();
         let uses_overlay_scrollbars = controls.HasOverlayScrollbars();
+        let rounded_thumb = theme.uses_fluent_scrollbars
+            || (uses_overlay_scrollbars && theme.rounded_overlay_thumb_dip.is_some());
         let _border_properties = OverflowControlsProperties(self.node)
             .map(|state| ScopedPaintChunkProperties::state(self.context, state))
             .or_else(|| {
@@ -429,6 +431,7 @@ impl<'n, 'f, 'c, 'o> ScrollableAreaPainter<'n, 'f, 'c, 'o> {
                     is_opaque: axis.is_opaque,
                     painted_opacity: axis.painted_opacity,
                     painted_thumb_width: axis.painted_thumb_width,
+                    rounded_thumb,
                     is_solid_color: theme.is_solid_color,
                     uses_solid_color_thumb: controls.UsesSolidColorThumb(),
                     uses_macos_painted_scrollbars: theme.uses_macos_painted_scrollbars,
@@ -460,7 +463,7 @@ impl<'n, 'f, 'c, 'o> ScrollableAreaPainter<'n, 'f, 'c, 'o> {
             );
             if axis.thumb_size.width > 0.0 && axis.thumb_size.height > 0.0 {
                 let rect = AbsoluteRoundedRect(self.node, axis.thumb_offset, axis.thumb_size);
-                if theme.uses_fluent_scrollbars {
+                if rounded_thumb {
                     // NativeThemeFluent::PaintScrollbarThumb
                     // (native_theme_fluent.cc:262-282): an anti-aliased
                     // SkRRect::MakeRectXY(rect, 999, 999), whose radii

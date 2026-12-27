@@ -47,6 +47,7 @@ pub struct Scrollbar {
     is_opaque: bool,
     painted_opacity: f32,
     painted_thumb_width: i32,
+    rounded_thumb: bool,
     is_solid_color: bool,
     uses_solid_color_thumb: bool,
     uses_macos_painted_scrollbars: bool,
@@ -97,6 +98,7 @@ impl Scrollbar {
             is_opaque: value.is_opaque,
             painted_opacity: value.painted_opacity,
             painted_thumb_width: value.painted_thumb_width,
+            rounded_thumb: value.rounded_thumb,
             is_solid_color: value.is_solid_color,
             uses_solid_color_thumb: value.uses_solid_color_thumb,
             uses_macos_painted_scrollbars: value.uses_macos_painted_scrollbars,
@@ -114,6 +116,7 @@ impl Scrollbar {
     /// into the replacement snapshot.
     pub fn ReplacingSnapshot(&self, next: Arc<Self>) -> Arc<Self> {
         let repaint = self.thumb_needs_repaint
+            || self.rounded_thumb != next.rounded_thumb
             || self.painted_thumb_width != next.painted_thumb_width
             || self.thumb_color != next.thumb_color;
         // A changed button part (its painting state or geometry) is a
@@ -492,7 +495,15 @@ impl ScrollbarContract<ScrollbarCanvas> for Scrollbar {
             // the theme's thumb color, as the non-composited
             // ScrollableAreaPainter records it.
             let (rect, color) = (*rect, self.thumb_color);
-            canvas.Paint(|canvas| DrawRect(canvas, rect, color));
+            if self.rounded_thumb {
+                let radius = rect.width().min(rect.height()) as f32 * 0.5;
+                let thumb = SkRRect::MakeRectXY(&SkRectFromRect(rect), radius, radius);
+                canvas.Paint(|canvas| {
+                    let _ = unsafe { canvas.draw_rrect(&thumb, &Flags(color, true)) };
+                });
+            } else {
+                canvas.Paint(|canvas| DrawRect(canvas, rect, color));
+            }
         }
         // scrollbar_layer_delegate.cc:205-216.
         self.thumb_needs_repaint = false;

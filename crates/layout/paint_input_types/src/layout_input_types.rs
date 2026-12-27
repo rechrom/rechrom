@@ -12,6 +12,8 @@ pub struct ScrollbarThemeMetrics {
     pub minimum_thumb_length: i32,
     pub has_buttons: bool,
     pub uses_overlay_scrollbars: bool,
+    /// Width of a capsule-shaped mobile indicator, independent of its track.
+    pub rounded_overlay_thumb_dip: Option<u8>,
     /// ScrollbarTheme::IsSolidColor(). Native macOS scrollbars are painted;
     /// keep the platform choice as input rather than inferring it in cc.
     pub is_solid_color: bool,
@@ -81,6 +83,7 @@ impl Default for ScrollbarThemeMetrics {
             minimum_thumb_length: 0,
             has_buttons: false,
             uses_overlay_scrollbars: false,
+            rounded_overlay_thumb_dip: None,
             is_solid_color: true,
             uses_macos_painted_scrollbars: false,
             allows_hit_test: true,

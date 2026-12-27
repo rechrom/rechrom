@@ -51,6 +51,7 @@ pub struct ScrollbarDisplayItemData {
     pub is_opaque: bool,
     pub painted_opacity: f32,
     pub painted_thumb_width: i32,
+    pub rounded_thumb: bool,
     pub is_solid_color: bool,
     /// ScrollbarTheme::UsesSolidColorThumb() (true for ScrollbarThemeFluent,
     /// scrollbar_theme_fluent.h:39): cc draws the thumb as a solid color
@@ -179,6 +180,7 @@ mod tests {
             is_opaque: true,
             painted_opacity: 1.0,
             painted_thumb_width: 0,
+            rounded_thumb: false,
             is_solid_color: false,
             uses_solid_color_thumb: false,
             uses_macos_painted_scrollbars: false,
