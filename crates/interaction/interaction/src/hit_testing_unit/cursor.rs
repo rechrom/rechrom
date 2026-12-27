@@ -43,6 +43,7 @@ impl ResidentCursorLocation {
 }
 
 use crate::core::input::event_handler_cursor as source_cursor;
+use interaction_hit_testing::core::layout::hit_test_location::HitTestLocation;
 // The hit result, node and LayoutObject owners SelectCursor reads
 // (core/input/event_handler_cursor_owners.rs).
 use crate::core::input::event_handler_cursor::CursorHitTestResult;
@@ -135,12 +136,19 @@ fn HitTestPreparedResidentWithRequest(
     query: &PreparedResidentCursorQuery<'_>,
     request_bits: u32,
 ) -> Result<(ResidentCursorHitResult, CursorGap), ResidentCursorError> {
+    let location = HitTestLocation::FromPhysicalOffset(CSSPoint(query.fragments, point));
+    HitTestPreparedResidentAtLocation(document, location, query, request_bits)
+}
+
+fn HitTestPreparedResidentAtLocation(
+    document: &crate::ownership::InteractionDocument,
+    location: HitTestLocation,
+    query: &PreparedResidentCursorQuery<'_>,
+    request_bits: u32,
+) -> Result<(ResidentCursorHitResult, CursorGap), ResidentCursorError> {
     use foundation::{PhysicalOffset, PhysicalRect};
     use interaction_hit_testing::core::{
-        layout::{
-            hit_test_location::HitTestLocation,
-            hit_test_result::{HitTestResult, HitTestResultRequest},
-        },
+        layout::hit_test_result::{HitTestResult, HitTestResultRequest},
         paint::paint_layer_hit_test,
     };
     if !query.lifecycle_clean {
@@ -188,7 +196,6 @@ fn HitTestPreparedResidentWithRequest(
     if layer.resident.Identity() != paint_root.Identity() {
         return Err(ResidentCursorError::LayerIdentityMismatch);
     }
-    let location = HitTestLocation::FromPhysicalOffset(CSSPoint(query.fragments, point));
     // Source: event_handler.cc:525-535 (read-only cursor query),
     // paint_layer.cc:1039-1094, event_handler.cc:573-854 (selection).
     let request = HitTestResultRequest::<()>::new(request_bits, None);
@@ -347,12 +354,18 @@ pub fn QueryPreparedResidentScrollContainer(
 /// (web_frame_widget_impl.cc, HitTestResultAtLocation into child frame
 /// content): the hit node under `point`, whichever local frame's Document
 /// holds it.
-pub fn QueryPreparedResidentHitNode(
+pub(super) fn QueryPreparedResidentHitNode(
     document: &crate::ownership::InteractionDocument,
-    point: layout::values::Offset,
+    point_in_frame: gfx::PointF,
     query: PreparedResidentCursorQuery<'_>,
 ) -> Result<Option<dom::Node>, ResidentCursorError> {
-    let (result, _) = HitTestPreparedResident(document, point, &query, 0)?;
+    use interaction_hit_testing::core::layout::hit_test_request::RequestType;
+    let (result, _) = HitTestPreparedResidentAtLocation(
+        document,
+        HitTestLocation::FromPointF(point_in_frame),
+        &query,
+        RequestType::kReadOnly as u32 | RequestType::kAllowChildFrameContent as u32,
+    )?;
     Ok(result.InnerNode().cloned())
 }
 

@@ -52,7 +52,7 @@ impl super::input::WidgetInputHandler<'_, '_> {
     /// child frame content and returns the scroller of the hit node's frame.
     fn ScrollableContainerAt(
         &mut self,
-        point: Offset,
+        point: gfx::PointF,
     ) -> io::Result<Option<compositor_values::input_types::ElementId>> {
         let binding = self.LocalRootHitTestBinding()?;
         let id = self.lifecycle.state
@@ -90,19 +90,9 @@ impl super::input::WidgetInputHandler<'_, '_> {
             if browser_tracing::profile_input() {
                 eprintln!("page-find-scroll-target request={request} position={position:?}");
             }
-            // InputRouter hands cc a root-widget point after applying the
-            // layout zoom. WidgetInputHandlerManager performs its fallback
-            // hit test in Blink's CSS viewport coordinates, so cross back
-            // through the same current active-artifact scale before
-            // borrowing Interaction's resident cursor.
-            let widget_scale = f64::from(super::compositor_input::InputWidgetScale(
-                self.lifecycle.state.widget.PresenterInputScale(),
-            ));
-            let scroll_element_id = self.ScrollableContainerAt(Offset {
-                x: f64::from(position.x()) / widget_scale,
-                y: f64::from(position.y()) / widget_scale,
-            })?;
-            trace.set("widget_scale", widget_scale);
+            // InputRouter has already scaled the point to widget pixels.
+            // The local root owns the viewport-to-frame transform.
+            let scroll_element_id = self.ScrollableContainerAt(position)?;
             trace.set("element", scroll_element_id.map_or(0, |id| id.GetInternalValue()) as f64);
             let reply = InputToImpl::ContinueWheelScroll {
                 request,
