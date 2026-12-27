@@ -31,7 +31,6 @@ use layout_base::internal::layout_box::LayoutBox;
 
 use layout_base::internal::layout_object::{ImplicitAnchorElement, LayoutObject, LayoutObjectForNode};
 use layout_base::internal::layout_pass_scope::LayoutPassScope;
-use layout_base::internal::layout_view::LayoutView;
 use layout_base::internal::length_utils::{
     AddScrollbarFreeze, CalculateInitialFragmentGeometry, ColumnInlineProgression, ComputeBorders,
     ComputeBordersForInline, ComputePadding, ComputeReplacedSize, ComputeScrollbarsForNonAnonymous,
@@ -3059,14 +3058,14 @@ impl OutOfFlowLayoutPart {
         if !box_.IsLayoutView() || box_.IsPrintingForLayout() {
             return None;
         }
-        let view = To::<LayoutView>(box_ptr);
-        let layout_size = unsafe { &*view }.GetLayoutSize(
-            layout_base::internal::scroll_types::IncludeScrollbarsInRect::kIncludeScrollbars,
-        );
+        // LocalFrameView::Size can exceed the initial containing block
+        // when the minimum page scale fits overflowing content.
+        let viewport = box_.ViewportGeometryForLayout();
+        let size = viewport.root_scroller_visible_size.unwrap_or(viewport.size);
         Some(ToLogicalSize(
             PhysicalSize::new(
-                LayoutUnit::from_signed(layout_size.width()),
-                LayoutUnit::from_signed(layout_size.height()),
+                LayoutUnit::from_signed(size.width),
+                LayoutUnit::from_signed(size.height),
             ),
             container.Style().GetWritingMode(),
         ))

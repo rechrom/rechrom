@@ -571,6 +571,7 @@ impl InteractionEngine {
                     layout::result::PaintFragmentCursor::TryFromHandle(retained.Handle())?;
                 let child_frames = FrameTreeChildFrames { tree: view.tree };
                 let query = PreparedResidentCursorQuery {
+                    frame_size: view.view.physical_size,
                     layout: output,
                     fragments,
                     paint: view.paint,

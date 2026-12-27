@@ -96,6 +96,9 @@ pub trait WindowDocument {
     /// ExecutionContext::IsSecureContext, including the ancestor check
     /// in SecurityContext::SetSecurityOrigin (security_context.cc:117-140).
     fn IsSecureContext(&self) -> bool;
+    /// LocalDOMWindow::GetViewportSize in CSS pixels when page scale
+    /// determines the main frame's dimensions.
+    fn ViewportSize(&self) -> Option<(i32, i32)>;
     /// LocalDOMWindow::scrollX / scrollY (local_dom_window.cc): the layout
     /// viewport's scroll offset on one axis, after the style/layout update.
     fn ViewportScrollOffset(&self, axis_x: bool) -> f64;

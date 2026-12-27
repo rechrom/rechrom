@@ -71,6 +71,7 @@ pub type ResidentCursorScrollOwner = interaction_scrolling::core::input::scroll_
 /// Hit traversal borrows canonical resident owners. Lifecycle must be clean
 /// before traversal; the returned hit drops every loan before cursor policy.
 pub struct PreparedResidentCursorQuery<'a> {
+    pub frame_size: foundation::PhysicalSize,
     pub layout: LayoutOutput<'a>,
     pub fragments: PaintFragmentCursor<'a>,
     pub paint: paint::queries::PaintQuery<'a>,
@@ -192,7 +193,7 @@ fn HitTestPreparedResidentWithRequest(
     // paint_layer.cc:1039-1094, event_handler.cc:573-854 (selection).
     let request = HitTestResultRequest::<()>::new(request_bits, None);
     let mut result = HitTestResult::new(&request, &location);
-    let area = PhysicalRect::new(PhysicalOffset::default(), query.fragments.Cursor().Size());
+    let area = PhysicalRect::new(PhysicalOffset::default(), query.frame_size);
     paint_layer_hit_test::HitTest(&layer, &location, &mut result, &area);
     // LayoutView::HitTestNoLifecycleUpdate's scrollbar step (layout_view.cc:
     // 160-231): a hit on a scrollbar names its owner box's node, the same

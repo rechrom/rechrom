@@ -1962,6 +1962,23 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
         if let Some(scrollbars) = view_scrollbars()
             .filter(|scrollbars| scrollbars.uses_overlay_scrollbars)
         {
+            // VisualViewport::TransformNodeForViewportScrollbars
+            // (core/frame/visual_viewport.cc:135-143). Keep the widget inset
+            // but leave page scale, visual scroll and elasticity on the content.
+            let scrollbar_transform = if self.walk.local_frame_depth == 0
+                && fragment.GetLayoutObject().is_some_and(|object| object.IsLayoutView())
+            {
+                let store = &self.walk.property_node_store;
+                store
+                    .overscroll_elasticity_transform()
+                    .or_else(|| store.page_scale())
+                    .and_then(|node| {
+                        paint_artifact::property_cell::with_access(|a| node.Parent(a).cloned())
+                    })
+            } else {
+                None
+            }
+            .unwrap_or_else(|| border_box_properties.nodes.transform.clone());
             for (axis, role, horizontal) in [
                 (
                     scrollbars.horizontal.as_ref(),
@@ -1997,7 +2014,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                         backdrop_filter_bounds: None,
                         self_or_ancestor_participates_in_view_transition: false,
                         parent: Some(node.properties.nodes.effect.clone()),
-                        local_transform_space: border_box_properties.nodes.transform.clone(),
+                        local_transform_space: scrollbar_transform.clone(),
                         output_clip: Some(border_box_properties.nodes.clip.clone()),
                         filter_reference_box: None,
                         filter_viewport: None,
@@ -2018,7 +2035,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                     .with_inherited_view_transition(),
                 );
                 let state = paint_artifact::paint_property_tree::PropertyTreeState {
-                    transform: border_box_properties.nodes.transform.clone(),
+                    transform: scrollbar_transform.clone(),
                     clip: node.overflow_controls_properties.as_ref().map_or_else(
                         || border_box_properties.nodes.clip.clone(),
                         |properties| properties.clip.clone(),

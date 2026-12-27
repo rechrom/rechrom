@@ -169,9 +169,9 @@ impl Page {
         let mut page = context.create_page(host, client, scripting)?;
         page.state.settings.main_frame_clips_content.set(preferences.main_frame_clips_content);
         if preferences.touch_zoom {
-            // WebViewImpl::SetDefaultPageScaleLimits (web_view_impl.cc:1783)
-            // and web_preferences.h:322-324. The layout viewport already
-            // fits the device, so its content-fit minimum is one.
+            // WebViewImpl::SetDefaultPageScaleLimits. Layout supplies the
+            // content-fit minimum once the document has a LayoutView.
+            page.state.visual_viewport.constraints.borrow_mut().Resize(size);
             let mut zoom = page.state.visual_viewport.zoom.borrow_mut();
             let mut settings = zoom.Settings();
             settings.maximum_scale = 5.0;

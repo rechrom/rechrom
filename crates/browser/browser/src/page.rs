@@ -1492,6 +1492,7 @@ mod javascript_url;
 mod native_drag;
 pub use interaction::output::ChromeEffect as EventHandlerChromeEffect;
 pub use script_runner::navigation_window::RestoreHistoryRequest;
+mod page_scale_constraints;
 mod visual_viewport;
 mod popup_tasks;
 mod programmatic_scroll;
@@ -2002,7 +2003,7 @@ impl Page {
         let page_zoom = old_layout_zoom / old_device_scale.max(f64::MIN_POSITIVE);
         let layout_zoom = device_scale * page_zoom;
         let unchanged = {
-            let size = self.state.MainFrame().View().layout_size.get();
+            let size = self.state.WidgetSize();
             size.width.to_bits() == width.to_bits()
                 && size.height.to_bits() == height.to_bits()
                 && old_device_scale.to_bits() == device_scale.to_bits()
@@ -2038,6 +2039,9 @@ impl Page {
             // update below (MediaQueryAffectingValueChanged).
             self.state.NativeThemeChanged();
             self.state.MainFrame().InvalidateStyle();
+        }
+        if self.state.visual_viewport.constraints.borrow().widget.is_some() {
+            self.state.visual_viewport.constraints.borrow_mut().Resize(layout::values::Size { width, height });
         }
         if let Some(window) = self.state.MainFrame().DomWindow() {
             window.ResizeViewport(width, height, device_scale);

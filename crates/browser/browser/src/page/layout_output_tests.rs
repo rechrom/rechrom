@@ -474,3 +474,33 @@ fn opacity_queries_retain_geometry_but_frame_exports_current_paint() {
         );
     });
 }
+
+#[test]
+fn page_scale_constraints_resize_fixed_objects_without_resizing_css_layout() {
+    crate::test_thread::run(|| {
+        let page = state(r#"<!doctype html>
+            <meta name="viewport" content="width=device-width,initial-scale=1">
+            <body style="margin:0">
+            <div id="wide" style="width:640px;height:1000px"></div>
+            <div id="fixed" style="position:fixed;inset:0 0 auto;height:30px"></div>"#);
+        page.visual_viewport.constraints.borrow_mut().Resize(Size { width: 320., height: 200. });
+        let fixed = id(&page, "fixed");
+        assert_eq!(geometry(&page, fixed)[0].width, 640.);
+        assert_eq!(page.visual_viewport.zoom.borrow().Scale(), 1.);
+        assert_eq!(page.visual_viewport.zoom.borrow().Settings().minimum_scale, 0.5);
+
+        page.ApplyDOMMutation(
+            &DOMMutation {
+                mutation_type: DOMMutationType::kSetAttribute,
+                target_node_id: id(&page, "wide"),
+                name: "style".into(),
+                value: "width:800px;height:1000px".into(),
+                ..Default::default()
+            },
+            &mut |_, _| panic!("unexpected image callback"),
+        );
+        assert_eq!(geometry(&page, fixed)[0].width, 800.);
+        assert_eq!(page.MainFrame().View().layout_size.get().width, 320.);
+        assert_eq!(page.visual_viewport.zoom.borrow().Settings().minimum_scale, 0.4);
+    });
+}

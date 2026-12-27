@@ -54,6 +54,7 @@ fn WithResidentQuery<T>(
     // block bounds), as the pointer hit test and Paint do.
     let _svg_resources = view.layout.Pointer().SVGResourceQueryScope();
     read(PreparedResidentCursorQuery {
+        frame_size: view.view.physical_size,
         layout: output,
         fragments,
         paint: view.paint,

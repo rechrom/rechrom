@@ -84,6 +84,12 @@ impl webapi_window::doors::WindowDocument for CurrentWindowDocument {
         owner.GetDocument().SecurityContext().IsSecureContext()
     }
 
+    fn ViewportSize(&self) -> Option<(i32, i32)> {
+        let bindings = self.bindings.borrow();
+        let read = bindings.services.host.read_viewport_size.as_ref()?;
+        read()
+    }
+
     fn ViewportScrollOffset(&self, axis_x: bool) -> f64 {
         self.bindings.borrow_mut().ViewportScrollOffset(axis_x)
     }

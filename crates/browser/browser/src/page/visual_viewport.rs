@@ -12,12 +12,13 @@ use interaction::embedder::timing::{ViewportFacts, WebViewZoom};
 /// offset, double-tap and page-scale animation state).
 pub(super) struct VisualViewport {
     pub(super) zoom: RefCell<WebViewZoom>,
+    pub(super) constraints: RefCell<super::page_scale_constraints::PageScaleConstraintsSet>,
     /// The visual viewport's paint-property identity
     /// (VisualViewport::UniqueId).
     pub(super) identity: u64,
     // ScriptedAnimationController coalesces each event type per frame.
-    resize_pending: Cell<bool>,
-    scroll_pending: Cell<bool>,
+    pub(super) resize_pending: Cell<bool>,
+    pub(super) scroll_pending: Cell<bool>,
     top_fixed_color: Cell<Option<foundation::Color>>,
 }
 
@@ -25,6 +26,7 @@ impl VisualViewport {
     pub(super) fn new() -> Self {
         Self {
             zoom: Default::default(),
+            constraints: Default::default(),
             identity: foundation::NewUniqueObjectId(),
             resize_pending: Cell::new(false),
             scroll_pending: Cell::new(false),
@@ -141,7 +143,7 @@ impl Page {
         if page.widget.layer_tree.viewport_insets.replace(insets) == insets {
             return;
         }
-        let frame = page.WidgetViewportSize();
+        let frame = page.MainFrameSize();
         let visible = page.VisibleViewportSize();
         let editor = if insets.occluded > 0 { self.FocusedEditableBounds() } else { None };
         let mut zoom = page.visual_viewport.zoom.borrow_mut();
@@ -183,7 +185,7 @@ impl VisualViewport {
         };
         // LocalFrameView::Size of the main frame.
         main_frame.View().layout_viewport.get()?;
-        let frame_view_size = page.WidgetViewportSize();
+        let frame_view_size = page.MainFrameSize();
         Some(ViewportFacts {
             size: page.VisibleViewportSize(),
             document_size: native.document_size,
@@ -210,7 +212,7 @@ impl VisualViewport {
         }
         // The scroll node's container is the visible size and its contents
         // are the entire frame view (visual_viewport.cc:249-252,951-959).
-        let size = page.WidgetViewportSize();
+        let size = page.MainFrameSize();
         let zoom = self.zoom.borrow();
         let facts = ViewportFacts {
             size: page.VisibleViewportSize(),

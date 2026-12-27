@@ -1302,7 +1302,8 @@ impl PaintLayerScrollableArea {
     pub fn Size(&self) -> PhysicalSize {
         let box_ = unsafe { &*self.GetLayoutBox() };
         if box_.IsLayoutView() {
-            let viewport_size = box_.ViewportGeometryForLayout().size;
+            let viewport = box_.ViewportGeometryForLayout();
+            let viewport_size = viewport.root_scroller_visible_size.unwrap_or(viewport.size);
             PhysicalSize::new(
                 LayoutUnit::from_signed(viewport_size.width),
                 LayoutUnit::from_signed(viewport_size.height),

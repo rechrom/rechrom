@@ -43,6 +43,7 @@ pub use super::frame_hit_test::FramePointerGeometry;
 pub use crate::core::input::pointer_event_manager_frame::FramePointerFrame;
 pub struct PreparedPointerHitTest<'a> {
     pub document: &'a InteractionDocument,
+    pub frame_size: foundation::PhysicalSize,
     pub layout: LayoutOutput<'a>,
     pub fragments: PaintFragmentCursor<'a>,
     pub paint: paint::queries::PaintQuery<'a>,
@@ -141,7 +142,7 @@ impl PreparedPointerHitTest<'_> {
             None,
         );
         let mut result = PointerHitResult::new(&request, &location);
-        let area = PhysicalRect::new(PhysicalOffset::default(), self.fragments.Cursor().Size());
+        let area = PhysicalRect::new(PhysicalOffset::default(), self.frame_size);
         interaction_hit_testing::core::paint::paint_layer_hit_test::HitTest(
             &layer,
             &location,

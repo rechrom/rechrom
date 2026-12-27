@@ -193,9 +193,10 @@ impl LayoutEngine {
     pub fn VisualViewportFrameSize(&self) -> Option<gfx::Size> {
         let input = self.FrameState();
         let viewport = input.viewport.as_ref()?;
+        let size = viewport.root_scroller_visible_size.unwrap_or(viewport.size);
         Some(gfx::ToRoundedSize(gfx::SizeF::new(
-            (viewport.size.width as f64 * input.layout_zoom_factor) as f32,
-            (viewport.size.height as f64 * input.layout_zoom_factor) as f32,
+            (size.width as f64 * input.layout_zoom_factor) as f32,
+            (size.height as f64 * input.layout_zoom_factor) as f32,
         )))
     }
     pub fn LogicalScrollAreaForScrollbar(

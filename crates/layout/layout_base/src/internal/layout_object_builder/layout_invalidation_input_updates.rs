@@ -459,7 +459,21 @@ pub(super) fn invalidate_paint_resource_clients(
         invalidated += 1;
     }
     if viewport {
+        // LocalFrameView::InvalidateLayoutForViewportConstrainedObjects.
+        // The frame can resize without changing the CSS containing block.
+        let layout_box = DynamicTo::<crate::internal::layout_box::LayoutBox>(root);
+        let constrained = unsafe { layout_box.as_ref() }.is_some_and(|view| {
+            view.IsLayoutView() && !view.NeedsLayout()
+                && view.PhysicalFragments().into_iter().any(|fragment| {
+                    !fragment.StickyDescendants().is_empty()
+                        || (fragment.HasOutOfFlowFragmentChild()
+                            && fragment.Children().iter().any(|child| child.IsFixedPositioned()))
+                })
+        });
         let view = unsafe { &mut *root };
+        if constrained {
+            view.MarkNeedsSimplifiedLayout();
+        }
         view.SetShouldCheckForPaintInvalidation();
         view.SetNeedsPaintPropertyUpdate();
         invalidated += 1;

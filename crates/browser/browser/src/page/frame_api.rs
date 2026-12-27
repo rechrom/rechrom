@@ -236,8 +236,25 @@ impl PageState {
         let frame = self.WidgetViewportSize();
         gfx::Size::new(frame.width(), self.widget.layer_tree.viewport_insets.get().visible_height(frame.height()))
     }
+    pub(super) fn WidgetSize(&self) -> layout::values::Size {
+        self.visual_viewport.constraints.borrow().widget
+            .unwrap_or_else(|| self.MainFrame().View().layout_size.get())
+    }
+
+    pub(super) fn MainFrameSize(&self) -> gfx::Size {
+        let view = self.MainFrame().View();
+        let size = match view.layout_viewport.get().and_then(|v| v.root_scroller_visible_size) {
+            Some(frame) => layout::values::Size { width: frame.width.into(), height: frame.height.into() },
+            None => view.layout_size.get(),
+        };
+        self.ZoomedSize(size)
+    }
+
     pub(super) fn WidgetViewportSize(&self) -> gfx::Size {
-        let size = self.MainFrame().View().layout_size.get();
+        self.ZoomedSize(self.WidgetSize())
+    }
+
+    pub(super) fn ZoomedSize(&self, size: layout::values::Size) -> gfx::Size {
         let zoom = self.FrameEnvironment().layout_zoom_factor;
         gfx::Size::new(
             (size.width * zoom).round() as i32,

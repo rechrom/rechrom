@@ -677,6 +677,25 @@ pub(super) fn FrameWindowDOMHost(
                     .flatten()
             })
         }),
+        read_viewport_size: Some({
+            let doc = doc.clone();
+            Box::new(move || {
+                // LocalDOMWindow::GetViewportSize (local_dom_window.cc:1733-1781).
+                // Minimum page scale depends on content width. A resize listener
+                // can query the frame before the normal layout pass runs.
+                let frame = doc.Frame()?;
+                let page = frame.Page()?;
+                if !frame.IsMainFrame() || page.visual_viewport.constraints.borrow().widget.is_none() {
+                    return None;
+                }
+                let lifecycle = doc.document.borrow().GetDocument().Lifecycle().clone();
+                lifecycle.UpdateStyleAndLayout();
+                let size = page.MainFrameSize();
+                let zoom = FrameLayoutZoomFactor(&doc);
+                Some(((f64::from(size.width()) / zoom).round() as i32,
+                      (f64::from(size.height()) / zoom).round() as i32))
+            })
+        }),
         read_visual_viewport: Some({
             let doc = doc.clone();
             Box::new(move || {

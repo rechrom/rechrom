@@ -38,8 +38,17 @@ pub struct Viewport {
     pub scale: f64,
 }
 
+/// Insets in the receiving Page's coordinates. The widget's layout and
+/// visible viewports use device pixels. CSS env() values use logical pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PageInsets {
+    pub viewport: browser::page::ViewportInsets,
+    pub safe_area: Option<platform::display::SafeAreaInsets>,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct ResizeRequest {
+    pub(crate) insets: PageInsets,
     pub viewport: Viewport,
     /// Root browser viewport that owns this visual-properties update. A Page
     /// may receive a derived child viewport (toolbar or content), but the root
@@ -54,15 +63,17 @@ impl ResizeRequest {
         Self {
             viewport,
             root_viewport: viewport,
+            insets: PageInsets::default(),
             queued_at,
             samples: 1,
         }
     }
-    pub fn with_viewport(self, viewport: Viewport) -> Self {
-        Self { viewport, ..self }
+    pub(crate) fn for_page(self, viewport: Viewport, insets: PageInsets) -> Self {
+        Self { viewport, insets, ..self }
     }
     pub fn merge(&mut self, next: Self) {
         self.viewport = next.viewport;
+        self.insets = next.insets;
         self.root_viewport = next.root_viewport;
         self.queued_at = self.queued_at.min(next.queued_at);
         self.samples = self.samples.saturating_add(next.samples);
@@ -426,7 +437,7 @@ pub(crate) fn home_url(autofocus: bool) -> String {
     }
 }
 
-const HOME: &str = r#"<!doctype html><html><head><title>New Tab</title><style>
+const HOME: &str = r#"<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>New Tab</title><style>
 *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%}
 body{display:flex;align-items:center;justify-content:center;padding:0 20px;background:#fdfefe;color:#062142;font:14px Arial,sans-serif}
 main{width:100%;max-width:560px;min-width:0;margin:auto}
