@@ -422,6 +422,7 @@ impl Application {
                 self.refresh_display(metrics.content_safe_area);
                 self.update_metrics(metrics, false);
             }
+            WindowEvent::ViewportInsetBottom(px) => self.send(Command::ViewportInsetBottom(px)),
             WindowEvent::Resized(metrics) => {
                 self.refresh_display(metrics.content_safe_area);
                 self.update_metrics(metrics, true);

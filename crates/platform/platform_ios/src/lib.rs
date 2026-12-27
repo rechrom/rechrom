@@ -79,6 +79,7 @@ struct Window(View);
 enum Event {
     Message,
     Resize(WindowMetrics),
+    ViewportInsetBottom(u32),
     Resume(WindowMetrics),
     Suspend,
     Focus(bool),
@@ -183,6 +184,7 @@ where
                 };
                 WindowEvent::Message(value)
             }
+            Event::ViewportInsetBottom(px) => WindowEvent::ViewportInsetBottom(px),
             Event::Resize(metrics) => WindowEvent::Resized(metrics),
             Event::Resume(metrics) => WindowEvent::Resumed(metrics),
             Event::Suspend => WindowEvent::Suspended,

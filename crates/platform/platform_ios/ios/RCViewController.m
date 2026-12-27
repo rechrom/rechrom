@@ -336,6 +336,7 @@ static const float RCMinimumActiveFPS = 30.f;
     NSURL *_profile;
     RCSurface *_surface;
     RCGeometry _last;
+    uint32_t _viewportInsetBottom;
     NSURL *_pendingURL;
     BOOL _disconnected;
 }
@@ -356,6 +357,8 @@ static const float RCMinimumActiveFPS = 30.f;
     _surface.content.accessibilityIdentifier = @"Rechrom.Surface";
     _surface.content.accessibilityLabel = @"Rechrom";
     _surface.opaque = NO;
+    // Never resample a previous frame during a window resize.
+    _surface.contentMode = UIViewContentModeTopLeft;
     _surface.output = [[RCIOSurface alloc] initWithLayer:_surface.layer];
     if (!_surface.output) {
         NSLog(@"Rechrom failed to create an output surface");
@@ -371,22 +374,37 @@ static const float RCMinimumActiveFPS = 30.f;
     menu.cancelsTouchesInView = NO;
     menu.delaysTouchesEnded = NO;
     [_surface addGestureRecognizer:menu];
-    [self.view addSubview:_surface];
+    UIView *viewport = [UIView new];
+    viewport.translatesAutoresizingMaskIntoConstraints = NO;
+    viewport.clipsToBounds = YES;
+    [self.view addSubview:viewport];
+    [viewport addSubview:_surface];
     [_surface installFrameSource];
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
-    // The docked keyboard guide tracks interactive dismissal. Floating iPad
-    // keyboards do not shrink the entire viewport.
+    // The keyboard occludes the widget without resizing its backing store.
     [NSLayoutConstraint activateConstraints:@[
-        [_surface.topAnchor constraintEqualToAnchor:safe.topAnchor],
-        [_surface.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
-        [_surface.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
-        [_surface.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor],
+        [viewport.topAnchor constraintEqualToAnchor:safe.topAnchor],
+        [viewport.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
+        [viewport.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
+        [viewport.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor],
+        [_surface.topAnchor constraintEqualToAnchor:viewport.topAnchor],
+        [_surface.leadingAnchor constraintEqualToAnchor:viewport.leadingAnchor],
+        [_surface.trailingAnchor constraintEqualToAnchor:viewport.trailingAnchor],
+        [_surface.heightAnchor constraintEqualToAnchor:safe.heightAnchor],
     ]];
 }
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     [self updateGeometry:NO];
+    if (!_surface.scene) return;
+    // Only a docked keyboard removes space from the visual viewport.
+    CGFloat overlap = _surface.bounds.size.height - _surface.superview.bounds.size.height;
+    uint32_t bottom = lround(MAX(0, overlap) * _last.scale);
+    if (bottom != _viewportInsetBottom) {
+        _viewportInsetBottom = bottom;
+        rc_viewport_inset_bottom(_surface.scene, bottom);
+    }
 }
 
 - (void)updateGeometry:(BOOL)resume {

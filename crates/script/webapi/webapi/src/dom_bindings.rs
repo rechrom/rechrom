@@ -66,6 +66,7 @@ pub use webapi_events::event_listeners::DOMEventListenerInterest;
 /// `DispatchEvent(*Event::Create(...))`, core/script/script_loader.cc,
 /// core/dom/document.cc) and names it here, not through the Interaction facade.
 pub use interaction::events::{EventListenerInvocation, EventListenerResult, EventPhase};
+pub use webapi_window::window_supplements::VisualViewportGeometry;
 pub use doors::{
     CloseWatcherHost, DOMBindingsHost, DOMSelectionHost, DOMWindowViewConverter,
     DOMWindowViewProjector, DocumentFocusState, FrameProperty, FramePropertyGetter,

@@ -29,6 +29,7 @@ enum { RCDefault, RCEmail, RCURL, RCTel, RCNumeric, RCDecimal, RCSearch };
 enum { RCReturn, RCDone, RCGo, RCNext, RCFind, RCSend };
 void rc_disconnect(RCScene *);
 void rc_geometry(RCScene *, const RCGeometry *, bool resume);
+void rc_viewport_inset_bottom(RCScene *, uint32_t pixels);
 void rc_focus(RCScene *, bool focused);
 void rc_suspend(RCScene *);
 void rc_open(RCScene *, const char *url);

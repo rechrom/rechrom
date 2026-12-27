@@ -275,6 +275,7 @@ pub(crate) enum Command {
     ProxyMain(compositor::ImplToMainTask),
     Resize(ResizeRequest),
     DisplayChanged(crate::engine::DisplayProperties),
+    ViewportInsetBottom(u32),
     SystemCursorSize(platform::host::SystemCursorSize),
     ContextMenuWidgetGeometry(interaction::embedder::event_handler::NativeContextMenuWidgetGeometry),
     InteractionTextSettings(platform::host::InteractionTextSettings),
@@ -567,6 +568,7 @@ pub(crate) struct Handle {
     source: Arc<FrameDemand>,
     controls: bool,
     failure: Arc<Mutex<Option<PageError>>>,
+    viewport_inset_bottom: std::sync::atomic::AtomicU32,
     next_patch_revision: AtomicU64,
     visual_properties: Arc<Mutex<VisualPropertiesThrottle>>,
 }
@@ -644,6 +646,12 @@ impl Handle {
             queued_at,
             samples,
         });
+    }
+
+    pub fn set_viewport_inset_bottom(&self, px: u32) {
+        if self.viewport_inset_bottom.swap(px, Ordering::Relaxed) != px {
+            self.send(Command::ViewportInsetBottom(px));
+        }
     }
 
     pub fn visible(&self, visible: bool) {
@@ -883,6 +891,7 @@ pub(crate) fn spawn(params: Params) -> io::Result<Handle> {
         source,
         controls,
         failure,
+        viewport_inset_bottom: Default::default(),
         next_patch_revision: AtomicU64::new(0),
         visual_properties,
     })
@@ -3947,6 +3956,9 @@ fn run_document(
             }
             Ok(Command::ContextMenuWidgetGeometry(geometry)) => {
                 page.Apply(browser::page::PageHostInput::ContextMenuWidgetGeometry(geometry))?;
+            }
+            Ok(Command::ViewportInsetBottom(px)) => {
+                page.Apply(browser::page::PageHostInput::ViewportInsetBottom(px))?;
             }
             Ok(Command::DisplayChanged(display)) => {
                 page.Apply(browser::page::PageHostInput::ScreenInfo(display.screen))?;

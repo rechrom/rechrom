@@ -29,8 +29,18 @@ private final class Fixture {
                   input{display:block;width:80%;height:56px;font:20px sans-serif}
                   div{height:180px;background:#ef2b31}input:valid+div{background:#19c951}
                   footer{height:2400px}
+                  #viewport{position:fixed;right:0;top:0;width:32px;height:32px;background:#174adb}
                 </style>
-                <input required><div>中文 🙂</div><footer></footer>
+                <input required><div>中文 🙂</div><footer></footer><span id="viewport"></span>
+                <script>
+                  const layoutHeight = innerHeight;
+                  visualViewport.addEventListener('resize', event => {
+                    const stable = event.isTrusted && innerHeight === layoutHeight;
+                    const covered = visualViewport.height < layoutHeight;
+                    document.getElementById('viewport').style.background =
+                      stable ? (covered ? '#19c951' : '#174adb') : '#ef2b31';
+                  });
+                </script>
                 """
                 let headers = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n" +
                     "Content-Length: \(html.utf8.count)\r\nConnection: close\r\n\r\n"
@@ -232,8 +242,18 @@ final class BrowserTests: XCTestCase {
         XCTAssertTrue(input.waitForExistence(timeout: 5))
         app.typeText("hello")
         try waitFor("Typed in page") { self.matches(sample, [25, 201, 81]) }
+        // Only a docked software keyboard should reduce the visual viewport.
+        let keyboard = app.keyboards.firstMatch
+        let docked = keyboard.exists && keyboard.frame.width >= frame.width
+        let viewport = CGPoint(x: frame.maxX - 16, y: frame.minY + 68)
+        if docked {
+            try waitFor("Only visual viewport shrank") { self.matches(viewport, [25, 201, 81]) }
+        }
         at(155, 210).tap()
         try waitFor("Keyboard dismissed") { !input.exists }
+        if docked {
+            try waitFor("Visual viewport restored") { self.matches(viewport, [23, 74, 219]) }
+        }
         at(180, surface.frame.height - 45).press(forDuration: 0.08, thenDragTo: at(180, 120),
                                           withVelocity: .fast, thenHoldForDuration: 0)
         try waitFor("Scrolled document") { self.matches(sample, [23, 74, 219]) }

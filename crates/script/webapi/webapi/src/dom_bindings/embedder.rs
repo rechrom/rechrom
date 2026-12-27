@@ -530,6 +530,14 @@ impl DOMJavaScriptBindings {
         let owner = self.window_store.clone();
         Box::new(move |runtime| owner.DispatchMediaQueryChanges(runtime))
     }
+    pub fn VisualViewportDispatch(
+        &self, resize: bool, scroll: bool,
+    ) -> Box<dyn Fn(&mut dyn JavaScriptHostRuntime)> {
+        let owner = self.window_store.clone();
+        Box::new(move |runtime| {
+            webapi_window::window_supplements::DispatchVisualViewportEvents(&*owner, runtime, resize, scroll)
+        })
+    }
     /// Whether wrapper `receiver` is an IdleDeadline of the Window's store.
     pub(super) fn IdleDeadlineImplements(&self, receiver: HostObjectId) -> bool {
         window_members::IdleDeadlineImplements(&*self.window_store, receiver)
@@ -684,6 +692,9 @@ impl DOMJavaScriptBindings {
                 if let (Some(element), Some(read)) = (element, self.services.host.read_metric.as_mut()) {
                     facts.visual_viewport.width = read(element, "clientWidth");
                     facts.visual_viewport.height = read(element, "clientHeight");
+                }
+                if let Some(read) = &self.services.host.read_visual_viewport {
+                    facts.visual_viewport.geometry = read();
                 }
             }
             WindowSupplement::UserActivation => {

@@ -465,6 +465,12 @@ impl LocalDOMWindow {
         self.PerformMicrotaskCheckpoint();
     }
 
+    pub fn DispatchVisualViewportEvents(&self, resize: bool, scroll: bool) {
+        let dispatch = self.web_api.DOMBindings().borrow().VisualViewportDispatch(resize, scroll);
+        let _ = self.WithHostRuntime(&mut |runtime| dispatch(runtime));
+        self.PerformMicrotaskCheckpoint();
+    }
+
     /// ScriptedAnimationController::DispatchEvents for this Window's
     /// Document's queued scroll events (Document::EnqueueScrollEventForNode,
     /// core/dom/document.cc; scripted_animation_controller.cc): each target

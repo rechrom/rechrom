@@ -14,9 +14,8 @@
 //! The Page facts a member reads (the layout viewport's scroll offset and
 //! visible size, the frame's user activation) are taken by the facade when
 //! it prepares the call ([`SupplementFacts`]), as the Blink members read
-//! the frame and its view at call time. Known gaps: the Page reports no
-//! pinch-zoom state to the Window (offsetLeft / offsetTop are 0, scale 1),
-//! sends no VisualViewport resize / scroll / scrollend event and no
+//! the frame and its view at call time. Known gaps: no VisualViewport
+//! scrollend event and no
 //! orientation or network change; Rechrom has no network quality estimator
 //! (NetworkStateNotifier without an estimate: "4g", rtt 0, downlink 10).
 
@@ -94,11 +93,22 @@ pub struct WindowSupplementState {
     objects: RefCell<Vec<Rc<SupplementObject>>>,
 }
 
-/// DOMVisualViewport's view facts at the call (the Page's layout viewport).
+/// DOMVisualViewport values relative to the layout viewport, in CSS pixels.
+#[derive(Clone, Copy, Debug)]
+pub struct VisualViewportGeometry {
+    pub offset_left: f64,
+    pub offset_top: f64,
+    pub width: f64,
+    pub height: f64,
+    pub scale: f64,
+}
+
+/// The visual viewport and the layout viewport's web-exposed scroll offset.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct VisualViewportFacts {
     /// The layout viewport's web-exposed scroll offset in CSS pixels
     /// (pageLeft / pageTop without a pinch-zoomed visual viewport).
+    pub geometry: Option<VisualViewportGeometry>,
     pub page_left: f64,
     pub page_top: f64,
     /// VisualViewport::Width / Height (VisibleWidthCSSPx: the visible rect
@@ -305,6 +315,33 @@ pub fn PrepareSupplementMember<S: WindowAreaStore>(
     })
 }
 
+/// Deliver to an existing wrapper only. No binding or store borrow may be
+/// held while JavaScript reads the new viewport from an event handler.
+pub fn DispatchVisualViewportEvents<S: WindowAreaStore>(
+    store: &S,
+    runtime: &mut dyn javascript::javascript_runtime::JavaScriptHostRuntime,
+    resize: bool,
+    scroll: bool,
+) {
+    use interaction::events::{Event, EventRef};
+    let target = store.WindowState().supplements.objects.borrow().iter()
+        .find(|object| object.kind == WindowSupplement::VisualViewport)
+        .and_then(|object| object.EventTarget());
+    let (Some(target), Some(clock)) = (target, store.Clock()) else { return };
+    if target.GetExecutionContext().is_none() {
+        return;
+    }
+    store.WithEventInvocation(runtime, &mut |invoker| {
+        for (pending, name) in [(resize, "resize"), (scroll, "scroll")] {
+            if pending {
+                let event = EventRef::new(Event::CreateWithType(name, clock.as_ref()));
+                event.borrow_mut().BaseEventMut().SetTrusted(true);
+                target.DispatchEventInternalWithTarget(&event, target.clone(), Some(invoker));
+            }
+        }
+    });
+}
+
 /// DOMVisualViewport of the Window's frame.
 struct VisualViewportBinding<'a> {
     facts: VisualViewportFacts,
@@ -313,34 +350,36 @@ struct VisualViewportBinding<'a> {
 
 impl VisualViewportImpl for VisualViewportBinding<'_> {
     // dom_visual_viewport.cc offsetLeft / offsetTop: the visual viewport's
-    // offset in the layout viewport, 0 without pinch zoom.
+    // offset in the layout viewport, including keyboard avoidance.
     fn offsetLeft(&self) -> IDLResult<f64> {
-        Ok(0.0)
+        Ok(self.facts.geometry.map_or(0., |g| g.offset_left))
     }
     fn offsetTop(&self) -> IDLResult<f64> {
-        Ok(0.0)
+        Ok(self.facts.geometry.map_or(0., |g| g.offset_top))
     }
     // dom_visual_viewport.cc pageLeft / pageTop: the layout viewport's
     // web-exposed scroll offset (after UpdateStyleAndLayout) plus the visual
     // viewport's own, unzoomed.
     fn pageLeft(&self) -> IDLResult<f64> {
-        Ok(self.facts.page_left)
+        Ok(self.facts.page_left + self.offsetLeft()?)
     }
     fn pageTop(&self) -> IDLResult<f64> {
-        Ok(self.facts.page_top)
+        Ok(self.facts.page_top + self.offsetTop()?)
     }
     // dom_visual_viewport.cc width / height: VisualViewport::Width / Height
     // (the visible size excluding scrollbars, in CSS pixels).
     fn width(&self) -> IDLResult<f64> {
-        Ok(self.facts.width.unwrap_or(self.viewport.width))
+        let layout = self.facts.width.unwrap_or(self.viewport.width);
+        Ok(self.facts.geometry.map_or(layout, |g| g.width.min(layout) / g.scale))
     }
     fn height(&self) -> IDLResult<f64> {
-        Ok(self.facts.height.unwrap_or(self.viewport.height))
+        let layout = self.facts.height.unwrap_or(self.viewport.height);
+        Ok(self.facts.geometry.map_or(layout, |g| g.height.min(layout) / g.scale))
     }
     // dom_visual_viewport.cc scale: ScaleForVisualViewport, 1 without
     // pinch zoom.
     fn scale(&self) -> IDLResult<f64> {
-        Ok(1.0)
+        Ok(self.facts.geometry.map_or(1., |g| g.scale))
     }
 }
 

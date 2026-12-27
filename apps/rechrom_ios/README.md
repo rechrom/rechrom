@@ -4,6 +4,13 @@ The native target in [Rechrom.xcodeproj](Rechrom.xcodeproj) links the Rust brows
 
 The rendering surface implements UIKit’s `UITextInput` protocol directly. It stays first responder while the scene is active. When a Page reports an editable field, UIKit presents the system keyboard unless the field has `inputmode="none"`. Both the address bar and web forms share this path. The Page owns the text, selection and composition, and acknowledges edits so a delayed update cannot replace a newer candidate. No hidden native text editor or BrowserEngineKit entitlement is required for this input path.
 
+A docked keyboard changes the visible part of the document. The output
+surface keeps its safe-area size while a clipping view follows UIKit’s
+keyboard layout guide. The host reports the bottom occlusion in device
+pixels to the active Page. Its visual viewport can pan to reveal the
+focused field. The layout viewport, CSS viewport units and toolbar stay
+in place. Web content can observe the change through `window.visualViewport`.
+
 ## Scrolling and display
 
 Build with the iOS 18 SDK or newer. Each window injects one frame source via

@@ -15,6 +15,9 @@ pub(super) struct VisualViewport {
     /// The visual viewport's paint-property identity
     /// (VisualViewport::UniqueId).
     pub(super) identity: u64,
+    // ScriptedAnimationController coalesces each event type per frame.
+    resize_pending: Cell<bool>,
+    scroll_pending: Cell<bool>,
 }
 
 impl VisualViewport {
@@ -22,6 +25,8 @@ impl VisualViewport {
         Self {
             zoom: Default::default(),
             identity: foundation::NewUniqueObjectId(),
+            resize_pending: Cell::new(false),
+            scroll_pending: Cell::new(false),
         }
     }
 
@@ -30,13 +35,85 @@ impl VisualViewport {
     /// (VisualViewport::SetScaleAndLocation).
     pub(super) fn ApplyCompositorChanges(&self, page_scale_delta: f32, inner_scroll_delta: gfx::Vector2dF) {
         let mut zoom = self.zoom.borrow_mut();
+        let old_scale = zoom.Scale();
+        let old_offset = zoom.VisualOffset();
         zoom.ApplyScaleDelta(page_scale_delta);
         zoom.ApplyVisualOffsetDelta(inner_scroll_delta);
+        if zoom.Scale() != old_scale {
+            self.resize_pending.set(true);
+        }
+        if zoom.VisualOffset() != old_offset {
+            self.scroll_pending.set(true);
+        }
+    }
+
+    pub(super) fn DispatchEvents(&self, window: &LocalDOMWindow) {
+        let resize = self.resize_pending.take();
+        let scroll = self.scroll_pending.take();
+        if resize || scroll {
+            window.DispatchVisualViewportEvents(resize, scroll);
+        }
     }
 
     /// WebViewImpl::DidCompletePageScaleAnimation.
     pub(super) fn DidCompletePageScaleAnimation(&self) {
         self.zoom.borrow_mut().DidCompletePageScaleAnimation();
+    }
+}
+
+impl Page {
+    // Use the focused box, independently of caret blinking, selection and
+    // whether the first paint for this editor has been published.
+    fn FocusedEditableBounds(&self) -> Option<gfx::RectF> {
+        let node = self.TextInputState()?.node_id;
+        let _lease = self.LeaseLayoutDocument();
+        let layout = self.GetLayoutEngine();
+        let query = layout.Query();
+        let bounds = query.Output()?.Node(node)?.HTMLBoundingClientRectNoLifecycleUpdate(1.);
+        (!bounds.IsEmpty()).then_some(bounds)
+    }
+
+    /// RenderWidgetHostViewAndroid::GetVisibleViewportSizeDevicePx and
+    /// WebViewImpl::ResizeVisualViewport. Keep the frame, layout and surface
+    /// sizes stable. Only the inner viewport can pan over the obscured area.
+    pub(super) fn SetViewportInsetBottom(&self, pixels: u32) {
+        let page = &self.state;
+        let inset = &page.widget.layer_tree.viewport_inset_bottom;
+        let bottom = pixels.min(i32::MAX as u32) as i32;
+        if inset.replace(bottom) == bottom {
+            return;
+        }
+        let frame = page.WidgetViewportSize();
+        let visible = page.VisibleViewportSize();
+        let editor = if bottom > 0 { self.FocusedEditableBounds() } else { None };
+        let mut zoom = page.visual_viewport.zoom.borrow_mut();
+        let offset = zoom.VisualOffset().y();
+        let height = visible.height() as f32 / zoom.Scale();
+        let max_y = (frame.height() as f32 - height).max(0.);
+        // WebViewImpl::ComputeScaleAndScrollForEditableElementRects:
+        // leave a visible field alone, otherwise center it within the range.
+        let y = match editor {
+            Some(rect) if rect.y() < offset || rect.bottom() > offset + height => {
+                rect.y() - (height - rect.height()).max(0.) / 2.
+            }
+            _ => offset,
+        }.clamp(0., max_y);
+        page.visual_viewport.resize_pending.set(true);
+        if y != offset {
+            zoom.ApplyVisualOffsetDelta(gfx::Vector2dF::new(0., y - offset));
+            page.visual_viewport.scroll_pending.set(true);
+        }
+        drop(zoom);
+        page.visual_viewport.UpdatePaintPropertyNodesIfNeeded(page.MainFrame());
+        page.ScheduleFrame();
+    }
+}
+
+impl PageState {
+    pub(super) fn VisibleViewportSize(&self) -> gfx::Size {
+        let frame = self.WidgetViewportSize();
+        let bottom = self.widget.layer_tree.viewport_inset_bottom.get();
+        gfx::Size::new(frame.width(), (frame.height() - bottom).max(0))
     }
 }
 
@@ -57,15 +134,9 @@ impl VisualViewport {
         main_frame.View().layout_viewport.get()?;
         let frame_view_size = page.WidgetViewportSize();
         Some(ViewportFacts {
-            size: frame_view_size,
+            size: page.VisibleViewportSize(),
             document_size: native.document_size,
-            // Source: VisualViewport::ContentsSize() returns
-            // LocalFrameView::Size(), not LayoutViewport's visible content
-            // rect.  This Page currently has one host frame viewport, so the
-            // same retained constraint supplies both values.  Feeding the
-            // root scroll area's geometry here gives the inner viewport the
-            // document's scroll range at scale 1 and lets cc move pixels
-            // without advancing Window.scrollY.
+            // VisualViewport::ContentsSize is the frame view, not the document.
             layout_viewport_size: frame_view_size,
             layout_scroll_offset: native.layout_scroll_offset,
             visual_scroll_offset: self.zoom.borrow().VisualOffset(),
@@ -86,13 +157,12 @@ impl VisualViewport {
         if main_frame.View().layout_viewport.get().is_none() {
             return;
         }
-        // visual_viewport.cc:249-252,951-959. Both scroll node rects use
-        // the full frame view here. GeometryMapper::VisibilityLimit clips
-        // layers in this transform space to the scroll contents.
+        // The scroll node's container is the visible size and its contents
+        // are the entire frame view (visual_viewport.cc:249-252,951-959).
         let size = page.WidgetViewportSize();
         let zoom = self.zoom.borrow();
         let facts = ViewportFacts {
-            size,
+            size: page.VisibleViewportSize(),
             document_size: size,
             layout_scroll_offset: Default::default(),
             visual_scroll_offset: zoom.VisualOffset(),

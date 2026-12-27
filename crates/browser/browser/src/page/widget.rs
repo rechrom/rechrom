@@ -164,6 +164,7 @@ pub(super) struct LayerTreeView {
     // ScrollingCoordinator's animation timeline, shared by this local root.
     scroll_animation_timeline: std::cell::OnceCell<i32>,
     input_scale: Cell<f64>,
+    pub(super) viewport_inset_bottom: Cell<i32>,
 }
 
 impl LayerTreeView {
@@ -179,6 +180,7 @@ impl LayerTreeView {
             pushed_paint_artifact: RefCell::new(None),
             scroll_animation_timeline: Default::default(),
             input_scale: Cell::new(1.0),
+            viewport_inset_bottom: Cell::new(0),
         }
     }
 
@@ -306,14 +308,12 @@ impl LayerTreeView {
             // WidgetBase::UpdateVisualProperties (widget_base.cc:564-566):
             // LayerTreeHost::SetVisualDeviceViewportSize(ScaleToCeiledSize(
             // visible_viewport_size_device_px, device_scale_factor)). The
-            // widget's visible viewport is its whole device-pixel size (no
-            // virtual keyboard occludes it). cc reads it to resolve page
-            // deltas (input_handler.cc:1785-1813): left at 0x0 a scrollbar
-            // track press paged by 1px.
+            // output surface stays full size even when an input view occludes it.
+            let visible_height = (viewport.size.height() - self.viewport_inset_bottom.get()).max(0);
             let dsf = viewport.device_scale_factor;
             layerize.Apply(LayerizeMutation::SetVisualDeviceViewportSize(CompositorSize::new(
                 (viewport.size.width() as f32 * dsf).ceil() as i32,
-                (viewport.size.height() as f32 * dsf).ceil() as i32,
+                (visible_height as f32 * dsf).ceil() as i32,
             )));
             layerize.Apply(LayerizeMutation::SetPageScaleFactorAndLimits {
                 page_scale_factor: viewport.page_scale_factor,

@@ -237,6 +237,7 @@ pub enum Command {
     Navigate(String),
     Resize(ResizeRequest),
     DisplayChanged(DisplayProperties),
+    ViewportInsetBottom(u32),
     WidgetScreenOrigin {
         x_dip: i32,
         y_dip: i32,
@@ -295,6 +296,7 @@ impl Command {
         match self {
             Self::Navigate(_) => "Host.Navigate",
             Self::Resize(_) => "Host.Resize",
+            Self::ViewportInsetBottom(_) => "Host.ViewportInsetBottom",
             Self::DisplayChanged(_) => "Host.DisplayChanged",
             Self::WidgetScreenOrigin { .. } => "Host.WidgetScreenOrigin",
             Self::Redraw => "Host.Redraw",
