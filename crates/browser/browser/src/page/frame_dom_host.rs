@@ -191,6 +191,16 @@ pub(super) fn FrameWindowDOMHost(
         read_document_focus: Some(Rc::new(move |identity| {
             focus_domain.upgrade()?.DocumentFocusState(frame, identity)
         })),
+        read_page_visibility: Some({
+            let domain = domain.clone();
+            let document = Rc::downgrade(&doc.document);
+            Rc::new(move || {
+                let (Some(tree), Some(doc)) = (domain.upgrade(), document.upgrade()) else {
+                    return false;
+                };
+                tree.IsVisible() && tree.Document(frame).is_some_and(|d| Rc::ptr_eq(&doc, &d))
+            })
+        }),
         read_frame: Some(local_frame_window::FrameReader(
             domain.clone(),
             frame,

@@ -285,6 +285,38 @@ fn nested_dispatch_restores_outer_path_and_listener_removal() {
 }
 
 #[test]
+fn page_visibility_is_live_and_bubbles_once_per_transition() {
+    test_thread::run(|| {
+        let mut page = fixture();
+        evaluate(
+            &mut page,
+            r#"
+            check('hidden' in document && !document.hidden, 'initially visible');
+            check(document.visibilityState === 'visible', 'visible state');
+            const detached = document.implementation.createHTMLDocument('');
+            check(detached.hidden && detached.visibilityState === 'hidden', 'detached');
+            const changes = [];
+            document.onvisibilitychange = e => {
+                changes.push([e.target === document, e.bubbles, e.cancelable, document.hidden].join('/'));
+            };
+            window.addEventListener('visibilitychange', () => changes.push(document.visibilityState));
+            document.addEventListener('webkitvisibilitychange', () => changes.push(document.webkitVisibilityState));
+            "#,
+        );
+        for visible in [false, false, true] {
+            page.NotifyPageVisibilityChanged(visible, std::time::Instant::now());
+        }
+        evaluate(
+            &mut page,
+            r#"
+            check(changes.join(',') === 'true/true/false/true,hidden,hidden,true/true/false/false,visible,visible', 'visibility events ' + changes);
+            check(!document.webkitHidden && !document.hidden, 'visible again');
+            "#,
+        );
+    });
+}
+
+#[test]
 fn document_window_and_load_paths_match_dispatch_endpoints() {
     test_thread::run(|| {
         let mut page = fixture();

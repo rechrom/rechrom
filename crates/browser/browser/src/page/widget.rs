@@ -2033,12 +2033,14 @@ impl Page {
         *self.state.widget.external_clock.borrow_mut() = Some(clock);
     }
 
-    pub fn NotifyPerformancePageVisibilityChanged(
+    pub fn NotifyPageVisibilityChanged(
         &self,
         visible: bool,
         changed_at: std::time::Instant,
     ) {
-        self.state.performance_visible.set(visible);
+        if self.state.page_visible.replace(visible) == visible {
+            return;
+        }
         self.state
             .performance_visibility_changed_at
             .set(Some(changed_at));
@@ -2059,6 +2061,7 @@ impl Page {
                         time,
                     },
                 );
+                window.DispatchVisibilityChange();
             }
         }
     }

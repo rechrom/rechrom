@@ -465,6 +465,32 @@ impl LocalDOMWindow {
         self.PerformMicrotaskCheckpoint();
     }
 
+    /// Document::DidChangeVisibilityState (core/dom/document.cc). Both
+    /// events bubble from the Document after the Page has changed state.
+    pub fn DispatchVisibilityChange(&self) {
+        use dom::document_parser_lifecycle::DocumentLoadEventProgress;
+        use interaction::events::{Event, EventRef};
+        let target = {
+            let owner = self.document.borrow();
+            let doc = owner.GetDocument();
+            if doc.LoadEventProgress() >= DocumentLoadEventProgress::UnloadVisibilityChangeInProgress {
+                return;
+            }
+            doc.Node(doc.Root()).Id()
+        };
+        let document = self.document.Handle();
+        let _ = self.WithHostRuntime(&mut |runtime| {
+            self.interaction.WithScriptRuntime(runtime, |engine| {
+                for name in ["visibilitychange", "webkitvisibilitychange"] {
+                    let clock = engine.Query().EventClock();
+                    let event = EventRef::new(Event::CreateBubble(name, clock.as_ref()));
+                    engine.DispatchNativeDOMEvent(event, target, &document);
+                }
+            });
+        });
+        self.PerformMicrotaskCheckpoint();
+    }
+
     pub fn DispatchVisualViewportEvents(&self, resize: bool, scroll: bool) {
         let dispatch = self.web_api.DOMBindings().borrow().VisualViewportDispatch(resize, scroll);
         let _ = self.WithHostRuntime(&mut |runtime| dispatch(runtime));

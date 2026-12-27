@@ -236,6 +236,7 @@ fn main() {
         Binding {
             interface: "Document",
             native: &[
+                "hidden", "visibilityState", "webkitHidden", "webkitVisibilityState",
                 "readyState", "defaultView", "documentElement", "doctype", "scrollingElement", "head",
                 "body", "createElement", "createElementNS", "createDocumentFragment",
                 "createTextNode", "createComment", "importNode", "adoptNode", "getElementById",

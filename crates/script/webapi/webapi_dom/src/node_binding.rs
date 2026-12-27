@@ -27,6 +27,8 @@ pub trait NodeBindingHost {
     /// Document::hasFocus (core/dom/document.cc): the Page's
     /// FocusController state for this document's frame.
     fn DocumentHasFocus(&self, document: &Document) -> bool;
+    /// Whether the document is attached to a visible Page.
+    fn IsPageVisible(&self) -> bool;
     /// Path::length (platform/geometry/path.cc) of parsed SVG path data,
     /// over the platform path value service; `None` for invalid geometry.
     fn PathLength(&self, path: &dom::svg_path_parser::ParsedSVGPath) -> Option<f32>;
@@ -230,6 +232,9 @@ pub enum ElementsCollectionKind {
 pub struct NoNodeBindingHost;
 
 impl NodeBindingHost for NoNodeBindingHost {
+    fn IsPageVisible(&self) -> bool {
+        false
+    }
     fn DocumentHasFocus(&self, _: &Document) -> bool {
         false
     }
@@ -2209,6 +2214,24 @@ impl DocumentImpl for NodeBinding<'_> {
     fn contentType(&self) -> IDLResult<DOMString> {
         Ok(Text(self.document.ContentType(self.index)))
     }
+    // Document::IsPageVisible and hidden (core/dom/document.cc). Detached
+    // documents and documents in the unload visibility step are hidden.
+    fn hidden(&self) -> IDLResult<bool> {
+        use dom::document_parser_lifecycle::DocumentLoadEventProgress;
+        Ok(self.index != self.document.Root()
+            || !self.document.HasDOMWindow()
+            || self.document.LoadEventProgress() >= DocumentLoadEventProgress::UnloadVisibilityChangeInProgress
+            || !self.host.IsPageVisible())
+    }
+
+    fn visibilityState(&self) -> IDLResult<VisibilityState> {
+        Ok(if self.hidden()? { VisibilityState::Hidden } else { VisibilityState::Visible })
+    }
+
+    fn visibilityStateAsString(&self) -> IDLResult<DOMString> {
+        Ok(Text(self.visibilityState()?.AsStr()))
+    }
+
     fn readyState(&self) -> IDLResult<DocumentReadyState> {
         Ok(match self.document.ReadyState().Name() {
             "loading" => DocumentReadyState::Loading,

@@ -3829,7 +3829,7 @@ fn run_document(
                 visible,
                 changed_at,
             }) => {
-                page.NotifyPerformancePageVisibilityChanged(visible, changed_at);
+                page.NotifyPageVisibilityChanged(visible, changed_at);
             }
             Ok(Command::ClickActivated {
                 source_document,

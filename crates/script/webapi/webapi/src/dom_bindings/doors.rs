@@ -178,6 +178,8 @@ pub struct DOMBindingsHost {
     >,
     /// Live page/frame focus projected for this original Document identity.
     pub read_document_focus: Option<Rc<dyn Fn(dom::Node) -> Option<DocumentFocusState>>>,
+    /// Whether this Window still belongs to a visible Page.
+    pub read_page_visibility: Option<Rc<dyn Fn() -> bool>>,
     pub read_frame: Option<FramePropertyGetter>,
     pub write_frame_name: Option<Rc<dyn Fn(Rc<[u16]>)>>,
     /// The Window's named child frames (`NamedChildFrameGetter`). None

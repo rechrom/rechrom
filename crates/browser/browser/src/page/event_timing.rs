@@ -131,7 +131,7 @@ impl super::local_frame::LocalFrame {
             // WindowPerformance's constructor reads GetPage()->IsPageVisible()
             // for its first visibility-state entry (window_performance.cc:
             // 315-316).
-            timing.SetInitialPageVisible(page.performance_visible.get());
+            timing.SetInitialPageVisible(page.page_visible.get());
             use interaction::input_events::HostInputClock;
             let origin = page
                 .compositor_executor

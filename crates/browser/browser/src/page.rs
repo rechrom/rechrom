@@ -941,7 +941,7 @@ struct PageState {
     base_background_color: Rc<Cell<Color>>,
     should_clear_document_background: Rc<Cell<bool>>,
     event_timing_widget: Rc<event_timing::PageEventTimingWidget>,
-    performance_visible: Cell<bool>,
+    page_visible: Cell<bool>,
     performance_visibility_changed_at: Cell<Option<std::time::Instant>>,
     has_begin_frame_source: Rc<Cell<bool>>,
     begin_frame_source: RefCell<Option<Arc<dyn foundation::begin_frame::BeginFrameSource>>>,

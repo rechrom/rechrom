@@ -478,7 +478,7 @@ impl FrameTree {
     pub fn IsVisible(&self) -> bool {
         self.main_frame
             .Page()
-            .is_some_and(|page| page.performance_visible.get())
+            .is_some_and(|page| page.page_visible.get())
     }
     pub fn NeedsLifecycle(&self) -> bool {
         self.dirty.get()

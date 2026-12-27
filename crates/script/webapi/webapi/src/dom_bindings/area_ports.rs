@@ -10,6 +10,10 @@
 use super::*;
 
 impl webapi_dom::bindings::NodeBindingHost for DOMJavaScriptBindings {
+    fn IsPageVisible(&self) -> bool {
+        self.services.host.read_page_visibility.as_ref().is_some_and(|read| read())
+    }
+
     /// Document::hasFocus (core/dom/document.cc): the Page's
     /// FocusController state for the document's frame.
     fn DocumentHasFocus(&self, document: &dom::Document) -> bool {
