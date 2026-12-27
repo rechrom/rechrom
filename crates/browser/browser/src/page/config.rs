@@ -57,6 +57,8 @@ pub struct PagePreferences {
     pub smooth_scrolling: bool,
     /// Allow touch gestures to change the visual viewport scale.
     pub touch_zoom: bool,
+    /// Leave clipping to the embedding viewport for edge-to-edge content.
+    pub main_frame_clips_content: bool,
     /// None preserves the scrollbar theme supplied by the platform.
     pub overlay_scrollbars: Option<bool>,
 }
@@ -67,6 +69,7 @@ impl Default for PagePreferences {
             prefers_reduced_motion: false,
             smooth_scrolling: true,
             touch_zoom: false,
+            main_frame_clips_content: true,
             overlay_scrollbars: None,
         }
     }
@@ -164,6 +167,7 @@ impl Page {
 
         let scripting = scripts.create(context, platform);
         let mut page = context.create_page(host, client, scripting)?;
+        page.state.settings.main_frame_clips_content.set(preferences.main_frame_clips_content);
         if preferences.touch_zoom {
             // WebViewImpl::SetDefaultPageScaleLimits (web_view_impl.cc:1783)
             // and web_preferences.h:322-324. The layout viewport already

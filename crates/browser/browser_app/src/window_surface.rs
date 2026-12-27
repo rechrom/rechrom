@@ -135,7 +135,7 @@ impl DisplayTarget {
                     pixels,
                     viewport.width as usize,
                     viewport.width,
-                    toolbar_height,
+                    viewport.content_top(),
                     viewport.height.saturating_sub(toolbar_height),
                 );
             }
@@ -156,10 +156,10 @@ impl DisplayTarget {
                 let toolbar_height = viewport.toolbar_pixels();
                 let (start_y, height) = match target {
                     crate::engine::CopyOutputTarget::Page => (
-                        toolbar_height,
+                        viewport.content_top(),
                         viewport.height.saturating_sub(toolbar_height),
                     ),
-                    crate::engine::CopyOutputTarget::Toolbar => (0, toolbar_height),
+                    crate::engine::CopyOutputTarget::Toolbar => (viewport.toolbar_top(), toolbar_height),
                     crate::engine::CopyOutputTarget::Root => (0, viewport.height),
                 };
                 Ok(crate::engine::CopyOutputResult {
@@ -405,8 +405,8 @@ fn readback_pixels(
     Ok(crate::engine::WindowFrame {
         provenance: None,
         viewport,
-        toolbar: rows(0, toolbar_height)?,
-        content: rows(toolbar_height, viewport.height - toolbar_height)?,
+        toolbar: rows(viewport.toolbar_top(), toolbar_height)?,
+        content: rows(viewport.content_top(), viewport.height - toolbar_height)?,
     })
 }
 
@@ -638,6 +638,7 @@ mod tests {
         TestPagePixels {
             viewport: crate::engine::Viewport {
                 toolbar_height: 0,
+                toolbar_at_bottom: false,
                 width,
                 height,
                 scale: 1.0,
@@ -652,6 +653,7 @@ mod tests {
         let placement = crate::page_presentation::DeviceRect::new(0, 0, 4, 2);
         let viewport = crate::engine::Viewport {
             toolbar_height: 0,
+            toolbar_at_bottom: false,
             width: 4,
             height: 2,
             scale: 1.0,
@@ -673,6 +675,7 @@ mod tests {
         for scale in [1.0, 2.0] {
             let viewport = crate::engine::Viewport {
                 toolbar_height: 48,
+                toolbar_at_bottom: false,
                 width: 4,
                 height: (48.0_f64 * scale).round() as u32 + 3,
                 scale,
@@ -705,6 +708,7 @@ mod tests {
     fn completed_offscreen_target_supports_on_demand_copy_output() {
         let viewport = crate::engine::Viewport {
             toolbar_height: 48,
+            toolbar_at_bottom: false,
             width: 2,
             height: 48 + 1,
             scale: 1.0,
@@ -766,6 +770,7 @@ mod tests {
     fn readback_swizzle_matches_scalar_bytes_for_contiguous_and_padded_rows() {
         let viewport = crate::engine::Viewport {
             toolbar_height: 48,
+            toolbar_at_bottom: false,
             width: 17,
             height: 48 + 3,
             scale: 1.0,

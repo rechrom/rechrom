@@ -704,6 +704,8 @@ fn RecordPaint(
     reuse_admissible: bool,
     frame_resources: &mut FrameResourceOverride,
     painters: &paint_painter_base::PainterRegistry,
+    layout_output: &layout::result::LayoutPaintOutput<'_>,
+    highlight: Option<&mut crate::link_highlight_impl::LinkHighlightImpl>,
     caret_effect: &paint_painter_base::paint_context::CaretEffectNode,
 ) -> (
     Option<PaintRecording>,
@@ -890,6 +892,9 @@ fn RecordPaint(
             // LocalFrameViews.
             let frames: &dyn crate::paint_layer_painter::LocalFrameRoots = &*pre_paint;
             PaintLayerPainter::new(fragments.Cursor(), &context, Some(frames)).Paint();
+            if let Some(highlight) = highlight {
+                highlight.Paint(layout_output, &context);
+            }
         }
         let walk = context.borrow().walk_metrics;
         trace.set("layers", walk.layer_visits as f64);
@@ -1056,7 +1061,9 @@ pub struct PaintEngine {
     performance: crate::performance::PaintPerformanceSnapshot,
     animation_targeted_nodes: Vec<u64>,
     foreign_layers: foundation::TrustedIdentityHashMap<u64, Arc<dyn ForeignLayer>>,
-    foreign_layers_changed: bool,
+    changed_foreign_layers: Vec<u64>,
+    link_highlight: Option<crate::link_highlight_impl::LinkHighlightImpl>,
+    link_highlight_changed: bool,
     recorded_since_commit: bool,
     /// A PaintController cycle committed a new artifact since the last
     /// commit (`CommitPaint`). Chromium validates clients and clears
@@ -1241,7 +1248,8 @@ impl PaintEngine {
         // the editing state, foreign layer bindings and embedded frames.
         // A second recording before the commit (the Until::PaintRecorded
         // document-image container re-recording) always records.
-        let reuse_admissible = !self.foreign_layers_changed
+        let reuse_admissible = !self.link_highlight_changed
+            && self.changed_foreign_layers.is_empty()
             && !self.recorded_since_commit
             && !self.pre_paint.HasLocalFrameViews()
             && self
@@ -1249,7 +1257,10 @@ impl PaintEngine {
                 .as_ref()
                 .is_some_and(|last| SameEditingPaintInputs(last, &editing));
         self.last_editing = Some(editing.clone());
-        self.foreign_layers_changed = false;
+        self.link_highlight_changed = false;
+        for node_id in self.changed_foreign_layers.drain(..) {
+            layout_output.SetPaintingLayerNeedsRepaint(node_id);
+        }
         self.recorded_since_commit = true;
         let (result, subsequences, performance) = RecordPaint(
             &mut self.pre_paint,
@@ -1264,6 +1275,8 @@ impl PaintEngine {
             reuse_admissible,
             &mut self.frame_resources,
             &self.painters.0,
+            layout_output,
+            self.link_highlight.as_mut(),
             &self.caret_effect,
         );
         // This recording consumed every PrePaint walk so far; the retained
@@ -2144,6 +2157,12 @@ impl PaintEngine {
                 self.retained_pre_paint = None;
                 LifecycleInvalidation::NONE
             }
+            PaintMutation::SetTapHighlight(target) => {
+                self.link_highlight = target.map(crate::link_highlight_impl::LinkHighlightImpl::new);
+                self.link_highlight_changed = true;
+                self.pre_paint.property_node_store.SetPaintArtifactCompositorNeedsUpdate("link_highlight");
+                LifecycleInvalidation::PAINT
+            }
             PaintMutation::SetCaretVisibleIfActive { visible } => {
                 // FrameCaret::SetVisibleIfActive: effect_->Update with the
                 // new opacity, in place; the caller updates the composited
@@ -2218,13 +2237,16 @@ impl PaintEngine {
     /// unrelated paint resources or the package graph.
     /// Returns whether the node's layer identity changed.
     fn SetForeignLayer(&mut self, node_id: u64, layer: Option<Arc<dyn ForeignLayer>>) -> bool {
-        self.foreign_layers_changed = true;
-        if let Some(layer) = layer {
+        let changed = if let Some(layer) = layer {
             let previous = self.foreign_layers.insert(node_id, layer.clone());
             !previous.is_some_and(|previous| Arc::ptr_eq(&previous, &layer))
         } else {
             self.foreign_layers.remove(&node_id).is_some()
+        };
+        if changed {
+            self.changed_foreign_layers.push(node_id);
         }
+        changed
     }
 
     /// Publish actual EmbeddedContentView owners for the next cross-document

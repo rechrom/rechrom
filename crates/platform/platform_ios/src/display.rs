@@ -30,6 +30,8 @@ pub struct Geometry {
     hz: u32,
     angle: u16,
     p3: bool,
+    safe_top: u32,
+    safe_bottom: u32,
 }
 impl Geometry {
     pub(super) fn screen(&self) -> ScreenInfo {
@@ -50,8 +52,11 @@ impl Geometry {
                 scale: self.scale,
             },
             origin_dip: Some((self.x, self.y)),
-            // The UIKit content view has already been inset to the safe area.
-            content_safe_area: Some(Default::default()),
+            content_safe_area: Some(platform::display::SafeAreaInsets {
+                top: self.safe_top,
+                bottom: self.safe_bottom,
+                ..Default::default()
+            }),
         }
     }
 }

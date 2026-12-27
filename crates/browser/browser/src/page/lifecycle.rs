@@ -10,6 +10,7 @@ use super::local_frame::{FrameTree, LocalFrame, LocalFramePaint};
 use dom::document_lifecycle::LifecycleState;
 use std::rc::Rc;
 
+pub(super) mod link_highlight;
 pub(super) mod page_animator;
 pub(crate) mod frame_step;
 pub(crate) mod frame_environment;
@@ -777,6 +778,7 @@ impl PageLifecycle<'_> {
         }
         // The artifact enters the compositor before its KeyframeModels.
         self.StartCompositorAnimations(&bindings)?;
+        self.state.StartLinkHighlightAnimation()?;
         self.UpdateCursor();
         Ok(())
     }

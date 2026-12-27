@@ -2038,8 +2038,8 @@ fn NeedsOverflowClipForReplacedContents(node: &FragmentPaintData) -> bool {
     true
 }
 
-// Source: paint_property_tree_builder.cc:2928-2952. The LocalFrame
-// ClipsContent exception remains an explicit unsupported frame-tree input.
+// Source: paint_property_tree_builder.cc:2928-2952. The property builder
+// checks LocalFrame::ClipsContent separately to keep scroll node geometry.
 fn NeedsOverflowClip(node: &FragmentPaintData) -> bool {
     if !node.paint.HasSource() || !node.ViewEstablishesPaintState() {
         return false;
@@ -4899,6 +4899,18 @@ fn ArtifactViewport(resources: Option<&PaintResources>) -> Option<PaintRect> {
 }
 
 impl PrePaintTreeWalk {
+    // LocalFrame::ClipsContent and CullRectUpdater::ShouldUseInfiniteCullRect
+    // (cull_rect_updater.cc:108-112,261-275). Without a frame overflow clip
+    // there is no scroll cull expansion. Leave both root rects infinite,
+    // but let descendants apply their own clips. Printing uses a page cull.
+    fn IsUnclippedLayoutView(&self, fragment: &FragmentPaintData) -> bool {
+        self.local_frame_depth == 0
+            && self.visual_viewport_state.is_some_and(|s| !s.main_frame_clips_content)
+            && fragment.GetLayoutObject().is_some_and(|object| {
+                object.IsLayoutView() && !object.IsPrintingForLayout()
+            })
+    }
+
     pub fn IntersectionObservationState(
         &self,
     ) -> dom_values::intersection_observation_state::IntersectionObservationState {
@@ -4916,9 +4928,12 @@ impl PrePaintTreeWalk {
         // A scale or translation changes the mapping even for descendants
         // whose inherited cull rect stays numerically equal during resize.
         if self.visual_viewport_state.is_none_or(|old| {
-            old.scale != state.scale || old.offset != state.offset
+            old.scale != state.scale || old.offset != state.offset || old.origin_y != state.origin_y
         }) {
             self.PropertyValuesChangedOutsideWalk();
+        }
+        if changed {
+            self.property_node_store.UpdateVisualViewportScrollOffset(state);
         }
         self.visual_viewport_state = Some(state);
         changed
@@ -6536,7 +6551,7 @@ impl PrePaintTreeWalk {
             non_composited,
             paint_artifact::PaintResult::kMayBeClippedByCullRect,
         );
-        let (new_self, new_contents, expanded) = if infinite.use_infinite {
+        let (new_self, new_contents, expanded) = if infinite.use_infinite || self.IsUnclippedLayoutView(fragment) {
             (None, None, (false, false))
         } else {
             let expansion_ratio = crate::cull_rect_updater::ExpansionRatio(
@@ -7515,7 +7530,14 @@ impl PrePaintTreeWalk {
         self.logical_effects_changed.clear();
         self.visited_inline_outline = false;
         self.property_node_store.BeginUpdate();
-        let viewport = ArtifactViewport(root.Cursor().DocumentResources().map(|resources| &**resources));
+        let mut viewport = ArtifactViewport(root.Cursor().DocumentResources().map(|resources| &**resources));
+        // The embedding surface clips the underlay. Extending the clip must
+        // not extend the scrollport used by fixed and sticky descendants.
+        if let (Some(clip), Some(state)) = (&mut viewport, self.visual_viewport_state) {
+            if !state.main_frame_clips_content {
+                clip.height += f64::from(state.origin_y) + f64::from(state.bottom_inset);
+            }
+        }
         // The device scale factor between Rechrom's DIPs and Blink's space:
         // the frame's DevicePixelRatio over its LayoutZoomFactor
         // (LocalFrame::DevicePixelRatio multiplies the two).
@@ -8264,7 +8286,7 @@ impl PrePaintTreeWalk {
                 non_composited,
                 previous_paint_result,
             );
-            if infinite.use_infinite {
+            if infinite.use_infinite || self.IsUnclippedLayoutView(fragment) {
                 if old_self.is_some() || old_contents.is_some() {
                     return Err(8);
                 }

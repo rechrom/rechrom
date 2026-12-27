@@ -44,6 +44,10 @@ impl LayerizeEngine {
                 self.MainMut().SetVisualDeviceViewportSize(size);
                 LifecycleInvalidation::NONE
             }
+            LayerizeMutation::SetTopOverscrollColor(color) => {
+                self.MainMut().SetTopOverscrollColor(color);
+                LifecycleInvalidation::NONE
+            }
             // web_frame_widget_impl.cc:5362-5368 -> layer_tree_host.cc:1592-1625.
             LayerizeMutation::SetPageScaleFactorAndLimits {
                 page_scale_factor,

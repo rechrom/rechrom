@@ -34,6 +34,7 @@ mod paint_event;
 mod paint_timing;
 mod paint_commit;
 mod paint_engine;
+mod link_highlight_impl;
 mod performance;
 mod scroll_paint_update;
 

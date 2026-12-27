@@ -3,6 +3,7 @@
 //! move-only CompositorFrames cross into the window-owned Viz domain.
 use crate::{
     begin_frame_source::BeginFrame,
+    chrome::web_contents,
     engine::{ResizeRequest, Viewport},
     page_dom::{control_id, find_id},
     page_error::{error_kind, panic_error, ConsoleMessage, PageError},
@@ -15,7 +16,7 @@ use browser::page::{
     FindScrollTargetRequest, CompositorWheelResult, PageChildCompositorFrame,
     PageReturnedResource,
 };
-use browser::page::{Page, WebViewClient, WebLocalFrameClient};
+use browser::page::{Page, ViewportInsets, WebViewClient, WebLocalFrameClient};
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use foundation::begin_frame::BeginFrameSource;
 use interaction::input_events::web::GestureTouchActionFilterHandle;
@@ -91,7 +92,10 @@ impl FrameRoute {
 }
 #[derive(Clone)]
 pub(crate) enum Event {
+    SurfaceChanged(viz::adapter::SurfaceId),
+    TopFixedColor(Option<u32>),
     Favicon(Option<image_resource::ImmutableImageBitmap>),
+    LoadProgress(u8),
     Status {
         url: String,
         title: String,
@@ -115,6 +119,7 @@ pub(crate) enum Event {
     DropNavigate(browser::page::DropNavigationRequest),
     StartSystemDrag(platform::host::drag::Start),
     Chrome(crate::chrome::controls::Action),
+    WebContents(Document, web_contents::Command),
     ValidationMessage(browser::page::ValidationMessageUpdate),
     ValidationMessageVisibility(browser::page::ValidationMessageVisibility),
     /// WebViewImpl::OpenPagePopup for an InternalPopupMenu: the host shows
@@ -153,14 +158,24 @@ pub(crate) enum Event {
         caret: Option<browser::page::CaretRect>,
         text_input: Option<interaction::queries::TextInputState>,
     },
-    DragRegions {
-        regions: Vec<crate::chrome::DragRegion>,
-        root_viewport: Option<Viewport>,
+    BrowserLayout {
+        viewport: Viewport,
+        content: Option<web_contents::Geometry>,
+        regions: crate::chrome::controls::InputRegions,
+        resize: Option<ResizeRequest>,
     },
     Error(PageError),
 }
 #[derive(Clone)]
 pub(crate) enum Patch {
+    WebContents {
+        target: web_contents::Target,
+        surface: Option<viz::adapter::SurfaceId>,
+    },
+    Embed {
+        id: String,
+        surface: Option<viz::adapter::SurfaceId>,
+    },
     Image {
         id: String,
         source: String,
@@ -275,13 +290,13 @@ pub(crate) enum Command {
     ProxyMain(compositor::ImplToMainTask),
     Resize(ResizeRequest),
     DisplayChanged(crate::engine::DisplayProperties),
-    ViewportInsetBottom(u32),
+    ViewportInsets(ViewportInsets),
     SystemCursorSize(platform::host::SystemCursorSize),
     ContextMenuWidgetGeometry(interaction::embedder::event_handler::NativeContextMenuWidgetGeometry),
     InteractionTextSettings(platform::host::InteractionTextSettings),
     ResizeTask,
     Active(bool),
-    Patch(Vec<(u64, Patch)>),
+    Patch(Vec<(Option<u64>, Patch)>),
     StopLoading,
     TraverseHistory(browser::navigation_controller::HistoryEntry),
     SessionHistoryState(browser::navigation_controller::HistoryEntry),
@@ -502,6 +517,7 @@ impl BeginFrameSource for FrameDemand {
 struct VisualPropertiesThrottle {
     document_sender: mpsc::Sender<Command>,
     last_sent: Viewport,
+    insets: ViewportInsets,
     ack_pending: bool,
     pending_latest: Option<ResizeRequest>,
 }
@@ -511,6 +527,7 @@ impl VisualPropertiesThrottle {
         Self {
             document_sender,
             last_sent: initial,
+            insets: ViewportInsets::default(),
             // The renderer is created with initial VisualProperties. Its first
             // accepted CompositorFrame is the corresponding ACK.
             ack_pending: true,
@@ -568,7 +585,6 @@ pub(crate) struct Handle {
     source: Arc<FrameDemand>,
     controls: bool,
     failure: Arc<Mutex<Option<PageError>>>,
-    viewport_inset_bottom: std::sync::atomic::AtomicU32,
     next_patch_revision: AtomicU64,
     visual_properties: Arc<Mutex<VisualPropertiesThrottle>>,
 }
@@ -648,9 +664,11 @@ impl Handle {
         });
     }
 
-    pub fn set_viewport_inset_bottom(&self, px: u32) {
-        if self.viewport_inset_bottom.swap(px, Ordering::Relaxed) != px {
-            self.send(Command::ViewportInsetBottom(px));
+    pub fn set_viewport_insets(&self, insets: ViewportInsets) {
+        let mut properties = self.visual_properties.lock().unwrap();
+        if properties.insets != insets {
+            properties.insets = insets;
+            let _ = properties.document_sender.send(Command::ViewportInsets(insets));
         }
     }
 
@@ -688,9 +706,14 @@ impl Handle {
             self.visual_properties.lock().unwrap().resize(resize);
         }
     }
+    /// Cosmetic changes must not fence child scrolling on a browser root
+    /// commit. Keep their ordering with the surrounding embedding changes.
+    pub fn visual_patch(&self, patch: Patch) {
+        self.send(Command::Patch(vec![(None, patch)]));
+    }
     pub fn patch(&self, patch: Patch) -> u64 {
         let revision = self.next_patch_revision.fetch_add(1, Ordering::AcqRel) + 1;
-        self.send(Command::Patch(vec![(revision, patch)]));
+        self.send(Command::Patch(vec![(Some(revision), patch)]));
         revision
     }
     pub fn patches(&self, patches: Vec<Patch>) -> u64 {
@@ -707,7 +730,7 @@ impl Handle {
             .map(|patch| {
                 let current = revision;
                 revision += 1;
-                (current, patch)
+                (Some(current), patch)
             })
             .collect();
         self.send(Command::Patch(patches));
@@ -891,7 +914,6 @@ pub(crate) fn spawn(params: Params) -> io::Result<Handle> {
         source,
         controls,
         failure,
-        viewport_inset_bottom: Default::default(),
         next_patch_revision: AtomicU64::new(0),
         visual_properties,
     })
@@ -1051,6 +1073,7 @@ struct ImplPresentation {
     viewport: Viewport,
     copy_output_redraw_pending: bool,
     pending_resize: Option<ResizeProvenance>,
+    surface_changed: Arc<dyn Fn(viz::adapter::SurfaceId) + Send + Sync>,
     visual_properties_ack: Arc<dyn Fn() + Send + Sync>,
     presentation_feedback: Arc<dyn Fn(browser::page::PageFramePresentationFeedback) + Send + Sync>,
     /// The browser's DispatchEventCallback for the input this compositor
@@ -1106,6 +1129,10 @@ impl ImplPresentation {
             copy_output_redraw_pending: false,
             pending_resize: None,
             visual_properties_ack,
+            surface_changed: {
+                let events = events.clone();
+                Arc::new(move |id| events(document, Event::SurfaceChanged(id)))
+            },
             events,
         }
     }
@@ -1748,6 +1775,7 @@ impl ImplPresentation {
                 .filter(|pass| pass.output_rect.width() > 0 && pass.output_rect.height() > 0)
                 .map(|pass| Viewport {
                     toolbar_height: 0,
+                    toolbar_at_bottom: false,
                     width: pass.output_rect.width() as u32,
                     height: pass.output_rect.height() as u32,
                     scale: if frame.frame.metadata.device_scale_factor.is_finite()
@@ -1797,6 +1825,7 @@ impl ImplPresentation {
                     // routed into the parent cc provider where their numeric
                     // namespace could collide with a tile resource.
                     child_reclaim: Arc::new(|_| {}),
+                    surface_changed: self.surface_changed.clone(),
                     visual_properties_ack: self.visual_properties_ack.clone(),
                     presentation_feedback: self.presentation_feedback.clone(),
                 },
@@ -2567,7 +2596,7 @@ struct DocumentQueue {
     resize_queued: bool,
     pending_resize: Option<ResizeRequest>,
     patches_queued: bool,
-    pending_patches: Vec<(u64, Patch)>,
+    pending_patches: Vec<(Option<u64>, Patch)>,
 }
 struct SelectedCommand(Option<Command>);
 impl event_loop::EventLoopExecutor<Command, MainThreadEvent> for SelectedCommand {
@@ -2986,6 +3015,9 @@ impl WebViewClient for Client {
     ) {
         (self.events)(self.document, Event::Autoscroll(effect));
     }
+    fn DidChangeTopFixedColor(&mut self, color: Option<foundation::Color>) {
+        (self.events)(self.document, Event::TopFixedColor(color.map(|c| c.Rgb())));
+    }
     fn DidChangeCursor(&mut self, cursor: interaction::output::Cursor) {
         (self.events)(self.document, Event::CursorChanged(cursor));
     }
@@ -3191,10 +3223,43 @@ fn set_file_input_files(
 }
 fn apply_patch(
     page: &mut Page,
-    omnibox: &mut crate::chrome::omnibox::OmniboxView,
+    controls: &mut crate::chrome::controls::Controls,
+    params: &Params,
     patch: &Patch,
 ) -> io::Result<bool> {
     let id: &str = match patch {
+        Patch::WebContents { target, surface } => {
+            if !params.controls || params.document != crate::browser_host::TOOLBAR {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "not the browser Page",
+                ));
+            }
+            if controls.contents.is_none() {
+                let Some(element) = crate::page_dom::find_web_contents(page, "content") else {
+                    return Ok(false);
+                };
+                controls.contents = Some(web_contents::WebContentsElement::install(
+                    page,
+                    element,
+                    *target,
+                    params.events.clone(),
+                )?);
+            }
+            controls
+                .contents
+                .as_ref()
+                .unwrap()
+                .update(page, *target, *surface)?;
+            return Ok(true);
+        }
+        Patch::Embed { id, surface } => {
+            let Some(element) = crate::page_dom::find_web_contents(page, id) else {
+                return Ok(false);
+            };
+            page.SetEmbeddedSurface(element, *surface)?;
+            return Ok(true);
+        }
         Patch::Image { id, .. }
         | Patch::Attribute { id, .. }
         | Patch::Html { id, .. }
@@ -3235,6 +3300,7 @@ fn apply_patch(
             name.clone(),
             value.clone().unwrap_or_default(),
         ),
+        Patch::WebContents { .. } | Patch::Embed { .. } => unreachable!(),
         Patch::Image { source, bitmap, .. } => {
             page.SetEmbeddedImage(source, bitmap)?;
             return Ok(true);
@@ -3246,15 +3312,15 @@ fn apply_patch(
             value.clone(),
         ),
         Patch::Omnibox(state) => {
-            omnibox.show(page, target, state)?;
+            controls.omnibox.show(page, target, state)?;
             return Ok(true);
         }
         Patch::FocusAddress => {
-            omnibox.focus_all(page, target)?;
+            controls.omnibox.focus_all(page, target)?;
             return Ok(true);
         }
         Patch::BlurAddress => {
-            omnibox.blur(page, target)?;
+            controls.omnibox.blur(page, target)?;
             return Ok(true);
         }
         Patch::Focus { .. } => {
@@ -3286,6 +3352,16 @@ fn run_document(
     impl_sender: mpsc::Sender<ImplCommand>,
 ) -> io::Result<()> {
     let mut viewport = params.viewport;
+    let mut insets = ViewportInsets::default();
+    // WebFrameWidgetImpl::ApplyVisualPropertiesSizing. Keep the full
+    // compositor surface independent of the layout and visible viewports.
+    let resize_layout = |page: &mut Page, viewport: Viewport, insets: ViewportInsets| {
+        page.ResizeViewport(
+            viewport.logical_width(),
+            f64::from(insets.layout_height(viewport.height)) / viewport.scale,
+            viewport.scale,
+        )
+    };
     let mut safe_area = params.display.safe_area;
     let mut text_settings = params.page_services.text.clone();
     let cursor_wake = wake.clone();
@@ -3333,12 +3409,10 @@ fn run_document(
             height: f64::from(viewport.height) / viewport.scale,
         },
         scale: viewport.scale,
-        display: Some(platform::display::DisplayProperties {
-            safe_area: safe_area.filter(|_| !params.controls),
-            ..params.display
-        }),
+        display: Some(params.display),
         preferences: browser::PagePreferences {
             touch_zoom: params.preferences.touch_zoom && !params.controls,
+            main_frame_clips_content: params.controls || params.preferences.main_frame_clips_content,
             ..params.preferences
         },
         scripts,
@@ -3439,6 +3513,7 @@ fn run_document(
     // ContentFrameProvenance (Display waits for a fresh main frame).
     let mut main_frame_count = 0u64;
     let mut status: Option<(String, String, bool)> = None;
+    let mut reported_progress = 10u8;
     // (Document identity, DOM tree version) of the last reported title.
     let mut status_title_key: Option<(u128, u64)> = None;
     let mut favicon = params.load_favicon.then(crate::favicon::FaviconHandler::default);
@@ -3449,7 +3524,8 @@ fn run_document(
     let mut press_discarded = false;
     let mut resize_event_pending = false;
     let mut pending_resize_provenance: Option<ResizeProvenance> = None;
-    let mut resize_root_viewport = None;
+    let mut layout_resize = None;
+    let mut reported_content_geometry = None;
     let mut copy_output_fence_pending = false;
     let mut queue = DocumentQueue::new();
     loop {
@@ -3662,16 +3738,31 @@ fn run_document(
                         })
                         .map_err(|_| io::Error::other("Page compositor executor stopped"))?;
                     copy_output_fence_pending = false;
-                    if committed {
-                        if params.document.0 == 0 {
+                    // Layout can produce the first usable embedding box even
+                    // when cc has no new layers to commit. Do not gate child
+                    // creation or resizing on ReadyToCommit.
+                    if params.document == crate::browser_host::TOOLBAR {
+                        let content = web_contents::WebContentsElement::geometry(
+                            &page, viewport.scale,
+                        );
+                        if committed || content != reported_content_geometry || layout_resize.is_some() {
+                            reported_content_geometry = content;
                             (params.events)(
                                 params.document,
-                                Event::DragRegions {
-                                    regions: crate::chrome::controls::drag_regions(&page, viewport.scale),
-                                    root_viewport: resize_root_viewport.take(),
+                                Event::BrowserLayout {
+                                    viewport,
+                                    content,
+                                    regions: crate::chrome::controls::input_regions(
+                                        &page,
+                                        viewport.scale,
+                                        controls.contents.as_ref().and_then(|c| c.binding()),
+                                    ),
+                                    resize: layout_resize.take(),
                                 },
                             );
                         }
+                    }
+                    if committed {
                         // Blink reports the title from Document::UpdateTitle
                         // (document.cc:2140-2185 -> DispatchDidReceiveTitle)
                         // only when it changes. The title is a function of
@@ -3917,7 +4008,7 @@ fn run_document(
             Ok(Command::Resize(resize)) => {
                 let started = Instant::now();
                 let next = resize.viewport;
-                resize_root_viewport = Some(resize.root_viewport);
+                layout_resize = Some(resize);
                 browser_tracing::interval(
                     "resize",
                     "ResizeDocumentQueue",
@@ -3931,11 +4022,7 @@ fn run_document(
                 trace.set("height", next.height as f64);
                 trace.set("device_scale", next.scale);
                 viewport = next;
-                page.ResizeViewport(
-                    f64::from(next.width) / next.scale,
-                    f64::from(next.height) / next.scale,
-                    next.scale,
-                )?;
+                resize_layout(&mut page, viewport, insets)?;
                 let provenance = ResizeProvenance {
                     id: resize.trace_id(),
                     queued_at: resize.queued_at,
@@ -3957,12 +4044,18 @@ fn run_document(
             Ok(Command::ContextMenuWidgetGeometry(geometry)) => {
                 page.Apply(browser::page::PageHostInput::ContextMenuWidgetGeometry(geometry))?;
             }
-            Ok(Command::ViewportInsetBottom(px)) => {
-                page.Apply(browser::page::PageHostInput::ViewportInsetBottom(px))?;
+            Ok(Command::ViewportInsets(next)) => {
+                let resized = next.layout_height(viewport.height) != insets.layout_height(viewport.height);
+                insets = next;
+                page.Apply(browser::page::PageHostInput::ViewportInsets(insets))?;
+                if resized {
+                    resize_layout(&mut page, viewport, insets)?;
+                    resize_event_pending = true;
+                }
             }
             Ok(Command::DisplayChanged(display)) => {
                 page.Apply(browser::page::PageHostInput::ScreenInfo(display.screen))?;
-                if !params.controls && safe_area != display.safe_area {
+                if safe_area != display.safe_area {
                     page.Apply(browser::page::PageHostInput::SafeAreaInsets(
                         display.safe_area.unwrap_or_default(),
                     ))?;
@@ -3998,10 +4091,15 @@ fn run_document(
             }
         }
         let count = patches.len();
+        let mut visual_change = false;
         for _ in 0..count {
             let (revision, patch) = patches.pop_front().unwrap();
-            if apply_patch(&mut page, &mut controls.omnibox, &patch)? {
-                completed_patch_revisions.insert(revision);
+            if apply_patch(&mut page, &mut controls, params, &patch)? {
+                if let Some(revision) = revision {
+                    completed_patch_revisions.insert(revision);
+                } else {
+                    visual_change = true;
+                }
             } else {
                 patches.push_back((revision, patch));
             }
@@ -4010,7 +4108,7 @@ fn run_document(
         while completed_patch_revisions.remove(&(ready_embedder_revision + 1)) {
             ready_embedder_revision += 1;
         }
-        if ready_embedder_revision != previous_ready_embedder_revision {
+        if visual_change || ready_embedder_revision != previous_ready_embedder_revision {
             // Browser UI state and the root scene are fenced by this revision.
             // A patch may be a semantic no-op (for example, clicking content
             // while the omnibox is already unfocused), so DOM invalidation is
@@ -4091,6 +4189,15 @@ fn run_document(
         // A request from an ordinary task asks for its own main frame
         // (ProxyMain::SetNeedsAnimate); a rendering turn already answered one.
         send_event_timing_requests(&page, &impl_sender, !processing_main_frame)?;
+        // Progress is independent of rendering: the loader can receive
+        // bytes while the first paint is still blocked.
+        if !params.controls && reported_progress < 90 && page.IsLoading() {
+            let progress = page.EstimatedLoadProgress();
+            if progress >= reported_progress + 2 || progress == 90 {
+                reported_progress = progress;
+                (params.events)(params.document, Event::LoadProgress(progress));
+            }
+        }
         if status.as_ref().is_some_and(|s| s.2 != page.IsLoading()) {
             if let Some((url, title, _)) = status.take() {
                 let loading = page.IsLoading();
@@ -4304,6 +4411,7 @@ mod queue_tests {
                 .send(Command::Resize(ResizeRequest::new(
                     Viewport {
                         toolbar_height: 0,
+                        toolbar_at_bottom: false,
                         width,
                         height: 700,
                         scale: 1.0,
@@ -4325,6 +4433,7 @@ mod queue_tests {
         let (sender, receiver) = mpsc::channel();
         let initial = Viewport {
             toolbar_height: 0,
+            toolbar_at_bottom: false,
             width: 800,
             height: 600,
             scale: 1.0,
@@ -4366,6 +4475,7 @@ mod queue_tests {
         let (sender, receiver) = mpsc::channel();
         let initial = Viewport {
             toolbar_height: 0,
+            toolbar_at_bottom: false,
             width: 800,
             height: 600,
             scale: 1.0,
@@ -4385,6 +4495,7 @@ mod queue_tests {
         let (sender, receiver) = mpsc::channel();
         let initial = Viewport {
             toolbar_height: 0,
+            toolbar_at_bottom: false,
             width: 800,
             height: 600,
             scale: 1.0,
@@ -4422,6 +4533,7 @@ mod queue_tests {
         let (sender, receiver) = mpsc::channel();
         let initial = Viewport {
             toolbar_height: 0,
+            toolbar_at_bottom: false,
             width: 800,
             height: 600,
             scale: 1.0,

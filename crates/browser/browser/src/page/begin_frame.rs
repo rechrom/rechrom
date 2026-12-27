@@ -207,6 +207,7 @@ impl Page {
             trace.set("font_fallback_candidates", fonts.fallback_candidates as f64);
             trace.set("font_system_queries", fonts.system_queries as f64);
         }
+        let result = result.and_then(|()| self.UpdateTopFixedColor());
         trace.set("success", result.is_ok() as u8 as f64);
         trace.set(
             "presented_sequence",

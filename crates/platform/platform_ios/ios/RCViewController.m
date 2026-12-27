@@ -160,7 +160,7 @@ static const float RCMinimumActiveFPS = 30.f;
     self.displayLink = nil;
 }
 
-- (RCGeometry)geometry {
+- (RCGeometry)geometryInView:(UIView *)container {
     UIWindowScene *scene = self.window.windowScene;
     UIScreen *screen = scene.screen;
     CGRect rect = [self convertRect:self.bounds toCoordinateSpace:screen.coordinateSpace];
@@ -173,11 +173,17 @@ static const float RCMinimumActiveFPS = 30.f;
         case UIInterfaceOrientationPortraitUpsideDown: angle = 180; break;
         default: break;
     }
+    // The keyboard clips the surface's superview, so its propagated safe
+    // insets can disappear. Measure the controller's safe area in the
+    // full surface instead. Keyboard overlap is reported separately.
+    CGRect safe = [self convertRect:container.safeAreaLayoutGuide.layoutFrame fromView:container];
     return (RCGeometry){
         .width = lround(self.bounds.size.width * scale), .height = lround(self.bounds.size.height * scale),
         .scale = scale, .x = lround(rect.origin.x), .y = lround(rect.origin.y),
         .screenWidth = lround(size.width), .screenHeight = lround(size.height),
         .hz = (uint32_t)screen.maximumFramesPerSecond, .angle = angle,
+        .safeTop = lround(MAX(0, CGRectGetMinY(safe) - CGRectGetMinY(self.bounds))),
+        .safeBottom = lround(MAX(0, CGRectGetMaxY(self.bounds) - CGRectGetMaxY(safe))),
         .p3 = self.traitCollection.displayGamut == UIDisplayGamutP3,
     };
 }
@@ -381,25 +387,45 @@ static const float RCMinimumActiveFPS = 30.f;
     [viewport addSubview:_surface];
     [_surface installFrameSource];
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
-    // The keyboard occludes the widget without resizing its backing store.
+    // A docked keyboard occludes the widget without resizing its backing
+    // store. Draw behind the status bar and home indicator. The probe's
+    // comparison scroll view still occupies the original safe rectangle.
+    NSLayoutYAxisAnchor *top = safe.topAnchor;
+    NSLayoutYAxisAnchor *bottom = safe.bottomAnchor;
+    NSLayoutYAxisAnchor *clip = self.view.keyboardLayoutGuide.topAnchor;
+#if !defined(RC_SCROLL_PROBE)
+    top = self.view.topAnchor;
+    bottom = self.view.bottomAnchor;
+    if (@available(iOS 17.0, *)) {
+        self.view.keyboardLayoutGuide.usesBottomSafeArea = NO;
+    } else {
+        clip = bottom;
+    }
+#endif
     [NSLayoutConstraint activateConstraints:@[
-        [viewport.topAnchor constraintEqualToAnchor:safe.topAnchor],
+        [viewport.topAnchor constraintEqualToAnchor:top],
         [viewport.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
         [viewport.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
-        [viewport.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor],
+        [viewport.bottomAnchor constraintEqualToAnchor:clip],
         [_surface.topAnchor constraintEqualToAnchor:viewport.topAnchor],
         [_surface.leadingAnchor constraintEqualToAnchor:viewport.leadingAnchor],
         [_surface.trailingAnchor constraintEqualToAnchor:viewport.trailingAnchor],
-        [_surface.heightAnchor constraintEqualToAnchor:safe.heightAnchor],
+        [_surface.bottomAnchor constraintEqualToAnchor:bottom],
     ]];
 }
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
+    // The clipping viewport is our direct child. Finish its own layout
+    // before reading the nested surface bounds and keyboard overlap.
+    [_surface.superview layoutIfNeeded];
     [self updateGeometry:NO];
     if (!_surface.scene) return;
     // Only a docked keyboard removes space from the visual viewport.
-    CGFloat overlap = _surface.bounds.size.height - _surface.superview.bounds.size.height;
+    CGFloat keyboardTop = CGRectGetMinY(self.view.keyboardLayoutGuide.layoutFrame);
+    CGFloat surfaceBottom = CGRectGetMaxY([_surface convertRect:_surface.bounds toView:self.view]);
+    CGFloat overlap = keyboardTop < CGRectGetMaxY(self.view.safeAreaLayoutGuide.layoutFrame)
+        ? surfaceBottom - keyboardTop : 0;
     uint32_t bottom = lround(MAX(0, overlap) * _last.scale);
     if (bottom != _viewportInsetBottom) {
         _viewportInsetBottom = bottom;
@@ -409,7 +435,7 @@ static const float RCMinimumActiveFPS = 30.f;
 
 - (void)updateGeometry:(BOOL)resume {
     if (_disconnected || !_surface.window.windowScene || CGRectIsEmpty(_surface.bounds)) return;
-    RCGeometry g = _surface.geometry;
+    RCGeometry g = [_surface geometryInView:self.view];
     if (!g.width || !g.height) return;
     _surface.content.accessibilityFrameInContainerSpace = _surface.bounds;
     if (_surface.contentScaleFactor != g.scale) _surface.contentScaleFactor = g.scale;
@@ -422,6 +448,7 @@ static const float RCMinimumActiveFPS = 30.f;
             .profile = _profile.fileSystemRepresentation,
             .locale = language.UTF8String, .zone = NSTimeZone.localTimeZone.name.UTF8String,
             .systemVersion = UIDevice.currentDevice.systemVersion.UTF8String,
+            .reduceMotion = UIAccessibilityIsReduceMotionEnabled(),
             .tablet = self.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPad, .geometry = g,
         };
         _surface.scene = _factory((__bridge void *)_surface, &config);
@@ -438,6 +465,7 @@ static const float RCMinimumActiveFPS = 30.f;
     if (g.hz != _last.hz) [_surface updateRefreshRate:g.hz];
     if (resume || g.width != _last.width || g.height != _last.height || g.scale != _last.scale ||
         g.x != _last.x || g.y != _last.y || g.hz != _last.hz || g.p3 != _last.p3 ||
+        g.safeTop != _last.safeTop || g.safeBottom != _last.safeBottom ||
         g.angle != _last.angle || g.screenWidth != _last.screenWidth || g.screenHeight != _last.screenHeight) {
         _last = g;
         rc_geometry(_surface.scene, &g, resume);

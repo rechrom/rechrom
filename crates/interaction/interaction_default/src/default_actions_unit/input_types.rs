@@ -1276,6 +1276,31 @@ impl PageSelectOperations<'_, '_> {
                 ui.detail = 1;
             }
         }
+        // DirectDispatchMousePointerEvent passes no pointer override.
+        // MouseEventManager::DispatchMouseEvent (mouse_event_manager.cc:
+        // 232-246 and .h:55-65) still constructs a PointerEvent for click.
+        if kind == "click" {
+            use interaction_event_dispatch::core::events::{
+                pointer_event::{PointerEvent, PointerEventInit},
+                pointer_event_factory::PointerEventFactory,
+            };
+            let event = PointerEvent::new(
+                kind,
+                &PointerEventInit {
+                    mouse_event_init: init,
+                    pointer_id: Some(PointerEventFactory::kInvalidId),
+                    pointer_type: Some(String::new()),
+                    ..Default::default()
+                },
+                self.c.clock.Now(),
+                SyntheticEventType::kRealOrIndistinguishable,
+                MenuSourceType::kNone,
+                false,
+                MouseCoordinateContext::default(),
+            );
+            self.c.DispatchEvent(self.node, EventRef::new(event));
+            return;
+        }
         let event = MouseEvent::new(
             kind,
             &init,

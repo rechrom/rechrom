@@ -21,9 +21,10 @@ pub fn run(
         -> io::Result<Box<dyn platform::vsync::VSyncProvider>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     options.validate_layout()?;
-    let viewport = Viewport::for_content(
+    let mut viewport = Viewport::for_content(
         options.width, options.height, options.device_scale_factor, options.chrome_height(),
     );
+    viewport.toolbar_at_bottom = options.bottom_navigation();
     if !viewport.valid() {
         return Err(
             io::Error::other("headless device viewport exceeds render target limits").into(),

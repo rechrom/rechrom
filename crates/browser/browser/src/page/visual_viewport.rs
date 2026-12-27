@@ -18,6 +18,7 @@ pub(super) struct VisualViewport {
     // ScriptedAnimationController coalesces each event type per frame.
     resize_pending: Cell<bool>,
     scroll_pending: Cell<bool>,
+    top_fixed_color: Cell<Option<foundation::Color>>,
 }
 
 impl VisualViewport {
@@ -27,6 +28,7 @@ impl VisualViewport {
             identity: foundation::NewUniqueObjectId(),
             resize_pending: Cell::new(false),
             scroll_pending: Cell::new(false),
+            top_fixed_color: Cell::new(None),
         }
     }
 
@@ -62,6 +64,64 @@ impl VisualViewport {
 }
 
 impl Page {
+    /// WebKit LocalFrameView::fixedContainerEdges, for a solid top edge.
+    /// Reuse Blink's prepared hit test and client geometry in a single view
+    /// borrow. Only a changed color crosses the WebViewClient boundary.
+    pub(super) fn UpdateTopFixedColor(&self) -> io::Result<()> {
+        let page = &self.state;
+        if !page.widget.layer_tree.HasHost() {
+            return Ok(());
+        }
+        let next = if page.widget.layer_tree.viewport_insets.get().top == 0 {
+            None
+        } else {
+            let _trace = browser_tracing::span("lifecycle", "Page.TopFixedColor");
+            let Some(frame) = frame_view_host::FrameViewHost::Binding(page.MainFrame()) else { return Ok(()) };
+            let result = frame.ReadView(|view| {
+                if !view.IsPrePaintClean() {
+                    return None;
+                }
+                let layout = view.LayoutOutput()?;
+                if !layout.HasViewportConstrainedObjects() {
+                    return Some(None);
+                }
+                let zoom = view.LayoutZoomFactor();
+                let origin = view.page.visual_viewport_offset;
+                let width = view.page.widget_viewport_size.width() as f32 / view.PageScaleFactor();
+                // PageColorSampler::fixedContainerSampleRectMargin in CSS pixels.
+                let point = Offset {
+                    x: f64::from((origin.x() + width * 0.5) / zoom),
+                    y: f64::from(origin.y() / zoom) + 4.0,
+                };
+                let hit = page.interaction_engine.HitTesting().VisualNodeAtPoint(view, point).ok()?;
+                Some(hit.and_then(|id| {
+                    let (node, color) = layout.Node(id)?.ViewportConstrainedBackground()?;
+                    // Absolute quads include sticky offsets and fixed containers.
+                    let bounds = node.HTMLBoundingClientRectNoLifecycleUpdate(1.);
+                    let overlap = bounds.right().min(origin.x() + width) - bounds.x().max(origin.x());
+                    (bounds.y() <= origin.y() && bounds.bottom() > origin.y()
+                        && overlap >= width * 0.9 && bounds.height() > 10.0 * zoom)
+                        .then_some(color)
+                }))
+            });
+            // A busy frame or unavailable layout has no new observation.
+            let Ok(Some(color)) = result else { return Ok(()) };
+            color
+        };
+        if page.visual_viewport.top_fixed_color.get() != next {
+            let color = next.map(|color| {
+                let (red, green, blue) = color.ToSRGB();
+                CompositorColor4f { red, green, blue, alpha: 1.0 }
+            });
+            page.widget.layer_tree.Mutate(
+                layerize::mutation::LayerizeMutation::SetTopOverscrollColor(color),
+            )?;
+            page.visual_viewport.top_fixed_color.set(next);
+            page.view_client.borrow_mut().DidChangeTopFixedColor(next);
+        }
+        Ok(())
+    }
+
     // Use the focused box, independently of caret blinking, selection and
     // whether the first paint for this editor has been published.
     fn FocusedEditableBounds(&self) -> Option<gfx::RectF> {
@@ -74,18 +134,16 @@ impl Page {
     }
 
     /// RenderWidgetHostViewAndroid::GetVisibleViewportSizeDevicePx and
-    /// WebViewImpl::ResizeVisualViewport. Keep the frame, layout and surface
-    /// sizes stable. Only the inner viewport can pan over the obscured area.
-    pub(super) fn SetViewportInsetBottom(&self, pixels: u32) {
+    /// WebViewImpl::ResizeVisualViewport. The keyboard can pan the inner
+    /// viewport without resizing the layout viewport or output surface.
+    pub(super) fn SetViewportInsets(&self, insets: ViewportInsets) {
         let page = &self.state;
-        let inset = &page.widget.layer_tree.viewport_inset_bottom;
-        let bottom = pixels.min(i32::MAX as u32) as i32;
-        if inset.replace(bottom) == bottom {
+        if page.widget.layer_tree.viewport_insets.replace(insets) == insets {
             return;
         }
         let frame = page.WidgetViewportSize();
         let visible = page.VisibleViewportSize();
-        let editor = if bottom > 0 { self.FocusedEditableBounds() } else { None };
+        let editor = if insets.occluded > 0 { self.FocusedEditableBounds() } else { None };
         let mut zoom = page.visual_viewport.zoom.borrow_mut();
         let offset = zoom.VisualOffset().y();
         let height = visible.height() as f32 / zoom.Scale();
@@ -172,6 +230,9 @@ impl VisualViewport {
         let _consumed_by_pre_paint = page.ApplyPaintMutation(paint::PaintMutation::VisualViewportChanged(
             paint::mutation::PaintVisualViewportState {
                 unique_id: self.identity,
+                main_frame_clips_content: page.settings.main_frame_clips_content.get(),
+                origin_y: page.widget.layer_tree.viewport_insets.get().top as i32,
+                bottom_inset: page.widget.layer_tree.viewport_insets.get().bottom as i32,
                 scale: zoom.Scale(),
                 offset: facts.visual_scroll_offset,
                 size: facts.size,
@@ -191,11 +252,13 @@ impl super::input::WidgetInputHandler<'_, '_> {
         if !self.lifecycle.state.visual_viewport.zoom.borrow().DoubleTapEnabled() {
             return Ok(());
         }
+        let position = event.PositionInRootFrame();
+        let top = self.lifecycle.state.widget.layer_tree.viewport_insets.get().top;
         let point = self.lifecycle.state
             .visual_viewport
             .zoom
             .borrow()
-            .ViewportToRootFrame(event.PositionInRootFrame());
+            .ViewportToRootFrame(gfx::PointF::new(position.x(), position.y() - top as f32));
         let point = gfx::Point::new(point.x().floor() as i32, point.y().floor() as i32);
         let bounds = self.BlockBoundsAt(Offset {
             x: point.x() as f64,

@@ -102,7 +102,7 @@ impl ButtonView {
 // LocationBarModelImpl::GetURLForDisplay (location_bar_model_impl.cc:59-77).
 // Keep meaningful subdomains, IPv6 brackets and non-default ports. A label
 // never becomes the navigation target, selection or saved edit for a tab.
-fn site_label(location: &str) -> String {
+pub(super) fn site_label(location: &str) -> String {
     match location {
         "about:home" | "about:blank" | "" => return "New Tab".into(),
         _ if location.starts_with("data:") => return "Data URL".into(),

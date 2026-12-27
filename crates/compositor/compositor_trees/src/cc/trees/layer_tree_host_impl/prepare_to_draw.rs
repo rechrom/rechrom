@@ -1292,8 +1292,15 @@
                                 root
                             ));
                         }
+                        let pass = self.frame.render_passes.last_mut().unwrap();
+                        if let Some((strip, color)) = tree.TopOverscrollFill(pass.output_rect) {
+                            let mut exposed = fill_region.clone();
+                            exposed.Intersect(&strip);
+                            AppendQuadsToFillScreen(pass, Some(root), color, &exposed);
+                            fill_region.Subtract(&strip);
+                        }
                         AppendQuadsToFillScreen(
-                            self.frame.render_passes.last_mut().unwrap(),
+                            pass,
                             Some(root),
                             self.background_color,
                             &fill_region,

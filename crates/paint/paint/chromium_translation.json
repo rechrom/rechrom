@@ -4851,7 +4851,7 @@
               697
             ]
           ],
-          "note": "temporary override snapshots/custom input, forced under-invalidation repaint, unclipped LocalFrame roots, proactive-update shortcuts, view transitions, pagination state, embedded subframe recursion, and the out-of-cull PrePaint shortcut are absent; Pages own independent frame trees and unsupported branches are not approximated"
+          "note": "temporary override snapshots/custom input, forced under-invalidation repaint, proactive-update shortcuts, view transitions, pagination state, embedded subframe recursion, and the out-of-cull PrePaint shortcut are absent; Pages own independent frame trees and unsupported branches are not approximated"
         },
         {
           "status": "not_applicable",
@@ -9543,7 +9543,7 @@
             ]
           ],
           "rust": "crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs",
-          "note": "CSS border-shape paths, LocalFrame::ClipsContent, missing-actual-fragment fallback, stitched-fragment clip offsets, non-round contoured clip paths, video pre-snapping and overscroll clip-parent metadata remain unsupported; no inferred substitute branch is used"
+          "note": "CSS border-shape paths, missing-actual-fragment fallback, stitched-fragment clip offsets, non-round contoured clip paths, video pre-snapping and overscroll clip-parent metadata remain unsupported; no inferred substitute branch is used"
         },
         {
           "status": "translated",
@@ -27951,14 +27951,15 @@
       "path": "third_party/blink/renderer/core/paint/link_highlight_impl.cc",
       "mappings": [
         {
+          "status": "translated",
+          "lines": [[72, 73], [80, 93], [97, 100], [150, 183]],
+          "rust": "crates/paint/paint/src/link_highlight_impl.rs; crates/browser/browser/src/page/lifecycle/link_highlight.rs; crates/animation/src/compositor_animations.rs",
+          "note": "The page owns the target lifetime and schedules the minimum visible interval plus the 100 ms ease fade. Paint binds the primary opacity effect and the compositor runs the float curve."
+        },
+        {
           "status": "unsupported",
-          "lines": [
-            [72, 73],
-            [76, 93],
-            [97, 121],
-            [125, 409]
-          ],
-          "note": "Rechrom parses -webkit-tap-highlight-color and knows the generic LinkHighlight compositing reason/display-item type, but has no link-highlight producer or lifecycle. It does not create per-fragment picture layers and paths, collect outline rectangles, attach an opacity effect/element id, record the foreign layer, drive the minimum-visible-time plus 100ms compositor fade, synchronize pre-paint/after-paint, or release on throttling/animation completion. Dormant downstream enum handling is not claimed as this implementation."
+          "lines": [[76, 79], [101, 121], [125, 149], [184, 409]],
+          "note": "The Rust implementation records fragment geometry into composited drawing chunks. The separate foreign PictureLayer client, web-test opacity override and cc animation delegate are not translated. The page scheduler releases the highlight at the curve deadline."
         },
         {
           "status": "not_applicable",
@@ -27987,7 +27988,7 @@
             [82, 89],
             [95, 134]
           ],
-          "note": "The Node-owned highlight object, compositor animation client/delegate, effect property, fragment picture layers, paint/update hooks, path/color storage and lifecycle flags have no resident Rust owner or browser interaction entry point."
+          "note": "Page and Paint share the highlight lifetime through SetTapHighlight. The C++ PictureLayer client and animation delegate contract is not implemented."
         },
         {
           "status": "not_applicable",

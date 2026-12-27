@@ -355,6 +355,19 @@ pub fn QueryPreparedResidentHitNode(
     Ok(result.InnerNode().cloned())
 }
 
+/// LayoutView::HitTestNoLifecycleUpdate for a visual query. Stay in the
+/// local document and include painted content with pointer-events:none.
+pub(super) fn VisualNodeAtPoint(
+    document: &crate::ownership::InteractionDocument,
+    point: layout::values::Offset,
+    query: PreparedResidentCursorQuery<'_>,
+) -> Result<Option<u64>, ResidentCursorError> {
+    use interaction_hit_testing::core::layout::hit_test_request::RequestType;
+    let flags = RequestType::kReadOnly as u32 | RequestType::kIgnorePointerEventsNone as u32;
+    let (result, _) = HitTestPreparedResidentWithRequest(document, point, &query, flags)?;
+    Ok(result.InnerNode().map(|node| node.Id()))
+}
+
 /// TreeScope's LayoutView::HitTest (tree_scope.cc:246-261, 268-271,
 /// 422-436): the frame's own content only (no kAllowChildFrameContent),
 /// with HitTestRequest::kReadOnly | kActive, plus kListBased |

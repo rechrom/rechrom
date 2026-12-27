@@ -36,7 +36,7 @@ pub use config::{PageConfig, PagePreferences, ScriptConfig};
 mod routing;
 mod input;
 mod host;
-pub use host::PageHostInput;
+pub use host::{PageHostInput, ViewportInsets};
 use viz_common::ResourceId;
 use compositor_tree::geometry::{
     PointF as CompositorPointF, Rect as CompositorRect, RectF as CompositorRectF,
@@ -637,6 +637,8 @@ pub trait WebViewClient {
     /// Host notification independent of frame painting; map this to the window cursor.
     /// chrome_client.h `ChromeClient::SetCursor`.
     fn DidChangeCursor(&mut self, _cursor: Cursor) {}
+    /// Embedding extension for the top obscured inset (WebKit FixedContainerEdges).
+    fn DidChangeTopFixedColor(&mut self, _color: Option<foundation::Color>) {}
     /// ValidationMessageClient's browser-owned overlay state. Coordinates are
     /// CSS pixels in this Page's content viewport, independent of author DOM.
     /// Page-level: core/page/validation_message_client.h, owned by the Page
@@ -955,6 +957,7 @@ struct PageState {
     /// The root LocalFrameView's PaintController and PaintArtifactCompositor
     /// inputs; a main-frame commit starts a new one.
     paint_engine: RefCell<paint::PaintEngine>,
+    link_highlight: std::cell::Cell<Option<lifecycle::link_highlight::LinkHighlight>>,
     /// The Page's platform font service (FontCache's platform half), lent to
     /// a Document's FontEngine when its recorded system-font misses are
     /// completed (FontEngine::CompleteSystemQueries).
@@ -994,6 +997,7 @@ pub(super) struct PageSettings {
     /// PaintLayerScrollableArea::ScrollAnimatorEnabled reads
     /// (paint_layer_scrollable_area.cc:751-757).
     pub(super) scroll_animator_enabled: Cell<bool>,
+    pub(super) main_frame_clips_content: Cell<bool>,
     /// Settings::GetPrimaryPointerType / GetAvailablePointerTypes /
     /// GetPrimaryHoverType / GetAvailableHoverTypes / GetMaxTouchPoints,
     /// which WebViewImpl::ApplyWebPreferences copies from the host's

@@ -206,10 +206,9 @@ impl Display {
                 // A tab/document switch, popup transition, scale change or
                 // different browser UI revision must still fence old output.
                 let same_embedding = self.scene.as_ref().is_some_and(|old| {
-                    old.toolbar_revision == scene.toolbar_revision
+                    old.root_revision == scene.root_revision
                         && old.viewport.scale == scene.viewport.scale
-                        && old.placements.iter().map(|p| p.document)
-                            .eq(scene.placements.iter().map(|p| p.document))
+                        && old.visible_documents().eq(scene.visible_documents())
                 });
                 if !same_embedding {
                     self.target.invalidate_pending_presentations();
@@ -403,9 +402,8 @@ impl Display {
             return;
         };
         let retained: Vec<_> = scene
-            .placements
-            .iter()
-            .filter_map(|p| self.Selected(p.document))
+            .visible_documents()
+            .filter_map(|doc| self.Selected(doc))
             .collect();
         let removed: Vec<_> = self
             .pages
@@ -434,6 +432,12 @@ impl Display {
                 ..Default::default()
             })
         });
+        if Self::DiagnoseRoots() {
+            eprintln!(
+                "display-page document={document:?} token={}",
+                submitted.frame.frame.metadata.frame_token,
+            );
+        }
         browser_tracing::instant(
             "frame",
             "DisplayPageFrameReceived",
@@ -502,6 +506,7 @@ impl Display {
             .get(&document)
             .and_then(|current| current.provenance.content)
             .and_then(|content| content.resize);
+        let new_surface = generation_changed || !self.pages.contains_key(&document);
         let (surface, mut child_surfaces) = if generation_changed {
             let mut previous = self.pages.remove(&document).expect("Page surface exists");
             let children = std::mem::take(&mut previous.child_surfaces);
@@ -585,11 +590,11 @@ impl Display {
                 presentation_feedback: submitted.presentation_feedback,
             },
         );
+        if new_surface && document.0 != 0 {
+            (submitted.surface_changed)(surface);
+        }
         let affects_current_scene = self.scene.as_ref().is_some_and(|scene| {
-            scene
-                .placements
-                .iter()
-                .any(|placement| self.Selected(placement.document) == Some(document))
+            scene.visible_documents().any(|doc| self.Selected(doc) == Some(document))
         });
         if affects_current_scene {
             if !same_embedding {
@@ -607,6 +612,11 @@ impl Display {
         Ok(vec![])
     }
 
+    fn DiagnoseRoots() -> bool {
+        static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ENABLED.get_or_init(|| std::env::var_os("RECHROM_DIAG_ROOTS").is_some())
+    }
+
     fn DrawPending(&mut self, frame: crate::begin_frame_source::BeginFrame) -> io::Result<()> {
         if self.pending.is_none() {
             return Ok(());
@@ -621,13 +631,24 @@ impl Display {
         let mut stale_surfaces = 0usize;
         let mut missing_surfaces = 0usize;
         let mut provenance = FrameProvenance {
-            document: scene
-                .placements
-                .iter()
-                .find(|p| p.document.0 != 0 && p.document.0 != u64::MAX)
-                .map_or((0, 0), |p| p.document),
+            document: scene.active_document.unwrap_or((0, 0)),
             content: None,
         };
+        // Child frames are reached recursively through the root Surface.
+        // Keep feedback and interaction state tied to the exact bindings
+        // the root committed, including the previous navigation generation.
+        for &(document, surface) in &scene.embedded {
+            let Some(page) = self.pages.get(&document).filter(|p| p.surface == surface) else {
+                // The producer resized. Wait for the new binding, never
+                // publish the old root with a missing child.
+                return Ok(());
+            };
+            presentation_routes.insert(surface, page.presentation_feedback.clone());
+            is_handling_interaction |= page.is_handling_interaction;
+            if scene.active_document.is_some_and(|active| active.0 == document.0) {
+                provenance = page.provenance;
+            }
+        }
         for placement in &scene.placements {
             let Some(document) = self.Selected(placement.document) else {
                 // A newly selected WebContents can have no CompositorFrame yet.
@@ -648,7 +669,7 @@ impl Display {
                     .provenance
                     .content
                     .map_or(0, |content| content.embedder_revision)
-                    != scene.toolbar_revision
+                    != scene.root_revision
             {
                 browser_tracing::instant(
                     "frame",
@@ -661,7 +682,7 @@ impl Display {
                                 .map_or(0, |content| content.embedder_revision)
                                 as f64,
                         ),
-                        ("required_revision", scene.toolbar_revision as f64),
+                        ("required_revision", scene.root_revision as f64),
                     ],
                 );
                 // Browser UI and the selected child Surface form one root
@@ -694,7 +715,7 @@ impl Display {
                     local.height as i32,
                 ),
             });
-            if placement.document.0 != 0 && placement.document.0 != u64::MAX {
+            if scene.active_document == Some(placement.document) {
                 provenance = page.provenance;
             }
         }
@@ -763,8 +784,7 @@ impl Display {
         // the retained host target before a transparent Page root is drawn.
         let full_redraw = stale_surfaces != 0
             || self.last_rendered_placements.as_ref() != Some(&placements);
-        static DIAG_ROOTS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if *DIAG_ROOTS.get_or_init(|| std::env::var_os("RECHROM_DIAG_ROOTS").is_some()) {
+        if Self::DiagnoseRoots() {
             let roots = aggregate
                 .Frame()
                 .RenderPasses()
@@ -1236,10 +1256,7 @@ impl Display {
             // size or failing rapid resize sampling.
             request.expected_viewport = scene.viewport;
             request.minimum_main_frame_epochs.retain(|(document, _)| {
-                scene
-                    .placements
-                    .iter()
-                    .any(|placement| placement.document == *document)
+                scene.visible_documents().any(|doc| doc == *document)
             });
             waiting.push_back(request);
         }
@@ -1255,6 +1272,7 @@ mod tests {
     fn viewport(width: u32) -> Viewport {
         Viewport {
             toolbar_height: 48,
+            toolbar_at_bottom: false,
             width,
             height: 48 + 1,
             scale: 1.0,
@@ -1268,10 +1286,12 @@ mod tests {
                 background_color: [255; 4],
                 solid_color_quads: Vec::new(),
             },
+            active_document: None,
+            embedded: Vec::new(),
             placements: Vec::new(),
             live_documents: Vec::new(),
             metadata: Vec::new(),
-            toolbar_revision: 0,
+            root_revision: 0,
         }
     }
 
@@ -1375,7 +1395,7 @@ mod tests {
         root.placements[0].document = (2, 1);
         send_scene(&mut display, &root);
         assert!(cancelled.swap(false, Ordering::AcqRel));
-        root.toolbar_revision += 1;
+        root.root_revision += 1;
         send_scene(&mut display, &root);
         assert!(cancelled.load(Ordering::Acquire));
         display.Handle(Message::SwapAck(17), &post_swap_skipped(), &post_swap_ack()).unwrap();

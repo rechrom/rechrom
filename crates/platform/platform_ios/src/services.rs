@@ -72,7 +72,22 @@ pub(super) unsafe fn window_services(config: &Configuration) -> Arc<WindowServic
         color_chooser: None,
         drag_support: None,
         kill_ring: Arc::new(|| Rc::new(EmptyRing)),
-        scrollbar_theme: Arc::new(|_| {}),
+        scrollbar_theme: Arc::new(|theme| {
+            // Keep the painted thumb available while cc fades its layer.
+            // Disabling a hidden scrollbar would publish an empty ThumbRect
+            // until the next main-thread paint.
+            theme.should_disable_invisible_scrollbars = false;
+            theme.rounded_overlay_thumb_dip = Some(3);
+            // The indicator floats over the page. Preserve author colors.
+            for (colors, value) in [(&mut theme.light_colors, 0.), (&mut theme.dark_colors, 1.)] {
+                colors.track = Default::default();
+                colors.thumb = foundation::PaintColor {
+                    red: value, green: value, blue: value, alpha: 0.44,
+                };
+                colors.thumb_hovered = colors.thumb;
+                colors.thumb_pressed = colors.thumb;
+            }
+        }),
     })
 }
 

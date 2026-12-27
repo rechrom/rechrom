@@ -15,13 +15,23 @@ pub use platform::{host::window::WindowEvent, PlatformServices};
 pub fn create_application(
     services: PlatformServices,
     user_data_dir: Option<PathBuf>,
+    prefers_reduced_motion: bool,
     notify: Arc<dyn Fn(UserEvent) + Send + Sync>,
 ) -> io::Result<Application> {
+    #[cfg(feature = "scroll_probe")]
+    let layout = scroll_probe::LAYOUT;
+    #[cfg(not(feature = "scroll_probe"))]
+    let layout = BrowserLayout::MOBILE;
     let options = Options {
-        layout: Some(BrowserLayout::MOBILE),
+        // Closing the last tab must keep the iOS scene alive.
+        layout: Some(BrowserLayout {
+            replace_last_tab: true,
+            ..layout
+        }),
         // Keep the probe's two viewport scales identical during handoffs.
         touch_zoom: !cfg!(feature = "scroll_probe"),
         user_data_dir,
+        prefers_reduced_motion,
         ..Options::default()
     };
     Application::new(options, services, notify)
@@ -40,7 +50,7 @@ unsafe extern "C" fn rechrom_create(
         config,
         platform_system::services(),
         |services, profile, notify| {
-            let mut app = create_application(services, Some(profile), notify)?;
+            let mut app = create_application(services, Some(profile), config.reduce_motion, notify)?;
             Ok(
                 move |window: &dyn platform::host::window::PlatformWindow, event| {
                     app.handle_event(window, event)

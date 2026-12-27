@@ -3169,15 +3169,10 @@ impl PaintPropertyNodeStore {
             foundation::CompositorElementIdNamespace::kScroll,
         );
 
-        // Source: VisualViewport::UpdatePaintPropertyNodesIfNeeded. On
-        // platforms with root elastic overscroll, this stable identity node
-        // sits immediately above page scale. PAC publishes this same node to
-        // cc as ViewportPropertyIds::overscroll_elasticity_transform.
-        let overscroll_key = PaintPropertyKey {
-            owner: PaintPropertyOwner::Viewport,
-            role: PaintPropertyRole::OverscrollElasticityTransform,
-        };
-        let overscroll = TransformPaintPropertyNode::new(Default::default(), self.SlotId(Some(overscroll_key)), TransformPaintPropertyNodeState {
+        // VisualViewport::UpdatePaintPropertyNodesIfNeeded places the
+        // widget transform above overscroll and page scale. An inset moves
+        // the visible origin, never the outer clip or the scroll offset.
+        let mut viewport_transform = TransformPaintPropertyNodeState {
             compositor: TransformCompositorState {
                 in_subtree_of_page_scale: false,
                 ..Default::default()
@@ -3192,7 +3187,27 @@ impl PaintPropertyNodeStore {
             scroll_parent_scroll_translation: None,
             sticky_constraint: None,
             direct_compositing_reasons: Default::default(),
-        });
+        };
+        if let Some(origin) = visual_state.map(|s| s.origin_y).filter(|&y| y != 0) {
+            let key = PaintPropertyKey {
+                owner: PaintPropertyOwner::Viewport,
+                role: PaintPropertyRole::PaintOffsetTranslation,
+            };
+            let mut translation = viewport_transform.clone();
+            translation.matrix.values[13] = f64::from(origin);
+            let node = TransformPaintPropertyNode::new(
+                Default::default(), self.SlotId(Some(key)), translation,
+            );
+            viewport_transform.parent = Some(self.UpdateTransform(writer, Some(key), node).0);
+        }
+        // PAC publishes this identity node to cc independently of the inset.
+        let overscroll_key = PaintPropertyKey {
+            owner: PaintPropertyOwner::Viewport,
+            role: PaintPropertyRole::OverscrollElasticityTransform,
+        };
+        let overscroll = TransformPaintPropertyNode::new(
+            Default::default(), self.SlotId(Some(overscroll_key)), viewport_transform,
+        );
         let (overscroll, _) = self.UpdateTransform(writer, Some(overscroll_key), overscroll);
 
         let page_scale_key = PaintPropertyKey {
@@ -3308,6 +3323,30 @@ impl PaintPropertyNodeStore {
         let nodes = (overscroll, page_scale, visual_translation);
         self.viewport_nodes = Some((inputs, nodes.clone()));
         nodes
+    }
+
+    /// VisualViewport::UpdatePaintPropertyNodesIfNeeded (visual_viewport.cc:288-320).
+    /// cc has already applied this scroll. Keep the shared Paint node current
+    /// even when the next commit reuses the artifact without a PrePaint walk.
+    /// Geometry changes still go through the full viewport builder.
+    pub fn UpdateVisualViewportScrollOffset(&mut self, state: crate::PaintVisualViewportState) {
+        let Some((inputs, (_, _, translation))) = &mut self.viewport_nodes else { return };
+        let Some(previous) = inputs.visual_state else { return };
+        if previous.offset == state.offset || (crate::PaintVisualViewportState {
+            offset: state.offset, ..previous
+        }) != state {
+            return;
+        }
+        let mut matrix = TransformMatrix::default();
+        matrix.values[12] = -f64::from(state.offset.x());
+        matrix.values[13] = -f64::from(state.offset.y());
+        let update = RetainedScrollTranslationUpdate {
+            node: translation.clone(),
+            matrix,
+            sticky_constraint: None,
+        };
+        inputs.visual_state = Some(state);
+        crate::property_cell::with_writer(|writer| self.ApplyRetainedScrollUpdate(writer, &[update]));
     }
 
     pub fn overscroll_elasticity_transform(&self) -> Option<&Arc<TransformPaintPropertyNode>> {

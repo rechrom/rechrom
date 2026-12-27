@@ -174,6 +174,20 @@ impl LayoutNode<'_> {
                 .height(),
         ))
     }
+    /// Untransformed device-pixel bounds for a surface painted into a CSS box.
+    /// Snap both edges at the fragment's paint offset, as in
+    /// PaintLayerScrollableArea::PixelSnappedBorderBoxSize.
+    pub fn PixelSnappedBorderBoxSize(&self) -> Option<gfx::Size> {
+        let _scope = LayoutPassScope::new(
+            &self.output.engine.algorithms_,
+            &self.output.engine.objects_,
+        );
+        let box_ = unsafe { DynamicTo::<LayoutBox>(self.object as *const _).as_ref() }?;
+        let mut rect = box_.PhysicalBorderBoxRect();
+        rect.offset = box_.FirstFragment().PaintOffset();
+        Some(foundation::ToPixelSnappedRect(rect).size())
+    }
+
     /// LayoutEmbeddedContent::UpdateGeometry, cc:433-481. Child layout uses
     /// the pixel-snapped replaced rect, including its absolute subpixel origin.
     /// Transform/scroll mapping stays on the original native LayoutObject.
@@ -2452,6 +2466,20 @@ impl<'a> LayoutOutput<'a> {
         })
     }
 
+    /// LocalFrameView::hasViewportConstrainedObjects, using Blink's
+    /// propagated PhysicalFragment::StickyDescendants and PaintLayer flags.
+    /// Read only after PrePaint has updated descendant-dependent flags.
+    pub fn HasViewportConstrainedObjects(self) -> bool {
+        if self.FragmentRoot().and_then(|root| root.PhysicalFragment())
+            .is_some_and(|fragment| !fragment.StickyDescendants().is_empty())
+        {
+            return true;
+        }
+        // The resident layout tree owns the root's layer during this borrow.
+        let layer = self.Root().object.EnclosingLayer();
+        unsafe { layer.as_ref() }.is_some_and(|layer| layer.HasFixedPositionDescendant())
+    }
+
     pub fn Node(self, id: u64) -> Option<LayoutNode<'a>> {
         Some(LayoutNode {
             object: self.engine.tree_.as_ref()?.OutputNode(id)?,
@@ -2821,6 +2849,29 @@ impl<'a> LayoutNode<'a> {
             && y >= bounds.y() as f64
             && y < bounds.bottom() as f64
     }
+    /// Borrow the enclosing fixed or sticky box and its plain background.
+    /// This query has no knowledge of the viewport edge or embedding UI.
+    pub fn ViewportConstrainedBackground(&self) -> Option<(Self, foundation::Color)> {
+        let mut object = self.object;
+        let mut background = None;
+        loop {
+            let style = object.StyleRef();
+            if style.HasBackdropFilter() || style.HasFilter() || style.Opacity() < 1.0 {
+                return None;
+            }
+            if background.is_none() && (object.IsFixedPositioned() || style.HasStickyConstrainedPosition()) {
+                let color = style.ResolvedColor(style.BackgroundColor(), None);
+                if !color.IsOpaque() || style.HasBackgroundImage() {
+                    return None;
+                }
+                background = Some((LayoutNode { object, output: self.output }, color));
+            }
+            // The LayoutOutput borrow holds the resident tree for this traversal.
+            let Some(parent) = (unsafe { object.Parent().as_ref() }) else { return background };
+            object = parent;
+        }
+    }
+
     /// Element::VisibleBoundsRespectingClipsInLocalRoot, element.cc:3313-3336.
     /// Stop at this engine's native LayoutView: the embedding supplies each
     /// actual LocalFrame owner separately, rather than fabricating a native
@@ -2986,6 +3037,9 @@ impl LayoutNode<'_> {
             self.object as *const _ as *mut _,
         )
     }
+    pub fn VisibleToHitTesting(&self) -> bool {
+        self.object.VisibleToHitTesting()
+    }
     pub fn HitTestFacts(&self) -> LayoutHitTestFacts {
         LayoutHitTestFacts {
             image: self.object.IsImage(),
@@ -3134,5 +3188,73 @@ impl LayoutOutput<'_> {
         self,
     ) -> Option<crate::engine::scroll::page_scale_geometry::NativePageScaleGeometry> {
         self.engine.PageScaleGeometry()
+    }
+}
+
+impl<'a> LayoutPaintOutput<'a> {
+    /// A changed cc layer invalidates the owning box's paint subsequence,
+    /// even if layout and computed style remained identical.
+    pub fn SetPaintingLayerNeedsRepaint(&self, node_id: u64) {
+        let Some(object) = self.tree.GetLayoutObjectForNode(node_id) else {
+            return;
+        };
+        for cursor in self.PaintCursor().FragmentsForLayoutObject(object) {
+            cursor.PaintOccurrence().PaintData().paint.SetPaintingLayerNeedsRepaint();
+        }
+    }
+
+    /// LayoutObject::CollectOutlineRectsAndAdvance (layout_object.cc:5591-5634).
+    /// A decoration-free inline can be culled from the fragment tree. The
+    /// inline cursor then visits the actual items of that inline, while the
+    /// color still comes from the link's LayoutObject.
+    pub fn VisitHighlightFragments(
+        &self,
+        node_id: u64,
+        mut visit: impl FnMut(PaintFragmentCursor<'a>, &StyleComputedStyle),
+    ) {
+        let Some(object) = self.tree.GetLayoutObjectForNode(node_id) else {
+            return;
+        };
+        let root = self.PaintCursor();
+        if object.IsLayoutInline()
+            && object.IsInLayoutNGInlineFormattingContext()
+            && !object.FragmentItemsContainer().is_null()
+        {
+            let mut inline = crate::inline_cursor::InlineCursor::default();
+            inline.MoveToIncludingCulledInline(object);
+            while inline.IsNotNull() {
+                if let Some(cursor) = root.ForNativeInlineCursor(&inline) {
+                    visit(cursor, object.StyleRef());
+                }
+                inline.MoveToNextForSameLayoutObject();
+            }
+        } else {
+            for cursor in root.FragmentsForLayoutObject(object) {
+                visit(cursor.PaintOccurrence(), object.StyleRef());
+            }
+        }
+    }
+}
+
+impl PaintFragmentCursor<'_> {
+    /// PhysicalBoxFragment::AddSelfOutlineRects includes anchor ink overflow
+    /// even when the author has not set a CSS outline.
+    pub fn CollectHighlightRects(self) -> Vec<PhysicalRect> {
+        use crate::internal::outline_rect_collector::VectorOutlineRectCollector;
+        use layout_style::style::outline_type::OutlineType;
+        if let Some(fragment) = self.PaintData().ResidentBoxFragment() {
+            let mut collector = VectorOutlineRectCollector::default();
+            fragment.AddSelfOutlineRects(
+                PhysicalOffset::default(),
+                OutlineType::kIncludeBlockInkOverflow,
+                &mut collector,
+                None,
+            );
+            return collector.TakeRects().into_iter().collect();
+        }
+        vec![PhysicalRect {
+            offset: PhysicalOffset::default(),
+            size: self.Cursor().Size(),
+        }]
     }
 }

@@ -57,12 +57,11 @@ impl SurfaceReadiness {
     fn affects_current_scene(&self, document: crate::page_presentation::Document) -> bool {
         self.scene.as_ref().is_some_and(|scene| {
             scene
-                .placements
-                .iter()
+                .visible_documents()
                 // The document generation may advance during a same-tab
                 // navigation. It still replaces the Surface embedded by this
                 // tab view. A different tab id is unreachable from this root.
-                .any(|placement| placement.document.0 == document.0)
+                .any(|visible| visible.0 == document.0)
         })
     }
 
@@ -169,8 +168,8 @@ impl SurfaceReadiness {
     fn all_placed_surfaces_available(&self) -> bool {
         self.scene.as_ref().is_some_and(|scene| {
             !scene.placements.is_empty()
-                && scene.placements.iter().all(|placement| {
-                    let selected = self.viewports.get(&placement.document).or_else(|| {
+                && scene.visible_documents().all(|requested| {
+                    let selected = self.viewports.get(&requested).or_else(|| {
                         // DelegatedFrameHost keeps the previous document's
                         // Surface in the same tab view until the new
                         // document submits its first frame.
@@ -178,7 +177,7 @@ impl SurfaceReadiness {
                             .iter()
                             .rev()
                             .find_map(|(document, viewport)| {
-                                (document.0 == placement.document.0).then_some(viewport)
+                                (document.0 == requested.0).then_some(viewport)
                             })
                     });
                     let surface_available = selected.is_some()
@@ -188,15 +187,14 @@ impl SurfaceReadiness {
                             // view is different: before its first frame Chromium
                             // draws the root with that child absent, exposing the
                             // view background instead of retaining the old tab.
-                            && placement.document.0 != 0
-                            && placement.document.0 != u64::MAX);
-                    let revision_ready = placement.document.0 != 0
+                            && scene.active_document == Some(requested));
+                    let revision_ready = requested.0 != 0
                         || self
                             .embedder_revisions
-                            .get(&placement.document)
+                            .get(&requested)
                             .copied()
                             .unwrap_or(0)
-                            == scene.toolbar_revision;
+                            == scene.root_revision;
                     // BrowserView adopts new root bounds synchronously. Until
                     // our Page-backed toolbar submits that size, its existing
                     // Surface is the same zero-frame-deadline fallback used by
@@ -840,35 +838,35 @@ mod tests {
         state.observe(&display::Message::Scene(Scene {
             viewport: Viewport {
                 toolbar_height: 86,
+                toolbar_at_bottom: false,
                 width: 1000,
                 height: 700,
                 scale: 1.0,
             },
             browser_root: Default::default(),
-            placements: vec![
-                Placement {
-                    document: toolbar,
-                    destination: DeviceRect::new(0, 0, 1000, 86),
-                },
-                Placement {
-                    document: content,
-                    destination: DeviceRect::new(0, 86, 1000, 614),
-                },
-            ],
+            active_document: Some(content),
+            embedded: vec![(content, viz::adapter::SurfaceId(2))],
+            placements: vec![Placement {
+                document: toolbar,
+                destination: DeviceRect::new(0, 0, 1000, 700),
+            }],
             live_documents: vec![toolbar, content],
             metadata: Vec::new(),
-            toolbar_revision: 0,
+            root_revision: 0,
         }));
 
         state.viewports.insert(
             toolbar,
             Viewport {
                 toolbar_height: 0,
+                toolbar_at_bottom: false,
                 width: 1000,
-                height: 86,
+                height: 700,
                 scale: 1.0,
             },
         );
+        assert!(state.affects_current_scene(content));
+        assert!(!state.affects_current_scene((2, 1)));
         assert!(state.observe_page(true));
         assert!(state.has_ready_damage());
         assert!(state.has_interaction_damage());
@@ -876,6 +874,7 @@ mod tests {
             content,
             Viewport {
                 toolbar_height: 0,
+                toolbar_at_bottom: false,
                 width: 900,
                 height: 614,
                 scale: 1.0,
@@ -887,6 +886,7 @@ mod tests {
             content,
             Viewport {
                 toolbar_height: 0,
+                toolbar_at_bottom: false,
                 width: 1000,
                 height: 614,
                 scale: 1.0,
@@ -907,7 +907,7 @@ mod tests {
         assert!(!state.observe_page(false));
         assert!(!state.has_ready_damage());
         let mut next_toolbar_scene = state.scene.clone().unwrap();
-        next_toolbar_scene.toolbar_revision = 1;
+        next_toolbar_scene.root_revision = 1;
         assert_eq!(
             state.observe(&display::Message::Scene(next_toolbar_scene)),
             Some(true)
@@ -919,24 +919,21 @@ mod tests {
             state.observe(&display::Message::Scene(Scene {
                 viewport: Viewport {
                     toolbar_height: 86,
+                    toolbar_at_bottom: false,
                     width: 1000,
                     height: 700,
                     scale: 1.0,
                 },
                 browser_root: Default::default(),
-                placements: vec![
-                    Placement {
-                        document: toolbar,
-                        destination: DeviceRect::new(0, 0, 1000, 86),
-                    },
-                    Placement {
-                        document: next_content,
-                        destination: DeviceRect::new(0, 86, 1000, 614),
-                    },
-                ],
+                active_document: Some(next_content),
+                embedded: vec![(content, viz::adapter::SurfaceId(2))],
+                placements: vec![Placement {
+                    document: toolbar,
+                    destination: DeviceRect::new(0, 0, 1000, 700),
+                }],
                 live_documents: vec![toolbar, next_content],
                 metadata: Vec::new(),
-                toolbar_revision: 1,
+                root_revision: 1,
             })),
             Some(true),
             "the previous document surface keeps a same-tab navigation drawable"
@@ -954,8 +951,9 @@ mod tests {
             toolbar,
             Viewport {
                 toolbar_height: 0,
+                toolbar_at_bottom: false,
                 width: 1000,
-                height: 86,
+                height: 700,
                 scale: 1.0,
             },
         );
@@ -963,6 +961,7 @@ mod tests {
             content,
             Viewport {
                 toolbar_height: 0,
+                toolbar_at_bottom: false,
                 width: 1000,
                 height: 614,
                 scale: 1.0,
@@ -971,24 +970,21 @@ mod tests {
         let resized = Scene {
             viewport: Viewport {
                 toolbar_height: 86,
+                toolbar_at_bottom: false,
                 width: 1100,
                 height: 700,
                 scale: 1.0,
             },
             browser_root: Default::default(),
-            placements: vec![
-                Placement {
-                    document: toolbar,
-                    destination: DeviceRect::new(0, 0, 1100, 86),
-                },
-                Placement {
-                    document: content,
-                    destination: DeviceRect::new(0, 86, 1100, 614),
-                },
-            ],
+            active_document: Some(content),
+            embedded: vec![(content, viz::adapter::SurfaceId(2))],
+            placements: vec![Placement {
+                document: toolbar,
+                destination: DeviceRect::new(0, 0, 1100, 700),
+            }],
             live_documents: vec![toolbar, content],
             metadata: Vec::new(),
-            toolbar_revision: 0,
+            root_revision: 0,
         };
 
         assert_eq!(state.observe(&display::Message::Scene(resized)), Some(true));
@@ -1006,8 +1002,9 @@ mod tests {
             toolbar,
             Viewport {
                 toolbar_height: 0,
+                toolbar_at_bottom: false,
                 width: 1100,
-                height: 86,
+                height: 700,
                 scale: 1.0,
             },
         );

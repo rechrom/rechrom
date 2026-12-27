@@ -5,14 +5,41 @@ use std::{fmt, ops::Deref, sync::Arc};
 pub struct SharedFontBytes(Arc<Backing>);
 
 enum Backing {
+    Selected(SharedFontBytes, u32, Box<dyn std::any::Any + Send + Sync>),
     Owned(Arc<[u8]>),
     Static(&'static [u8]),
     Mapped(Box<dyn AsRef<[u8]> + Send + Sync>),
 }
 
 impl SharedFontBytes {
+    /// Share the embedder's immutable platform typeface with its backend.
+    /// Selections belong to one collection entry, never the cached file.
+    /// FontEngine only reads the underlying bytes for shaping.
+    pub fn with_platform_typeface<T: Send + Sync + 'static>(&self, index: u32, face: T) -> Self {
+        Self(Arc::new(Backing::Selected(
+            self.storage().clone(),
+            index,
+            Box::new(face),
+        )))
+    }
+
+    pub fn platform_typeface<T: 'static>(&self, index: u32) -> Option<&T> {
+        match &*self.0 {
+            Backing::Selected(_, i, face) if *i == index => face.downcast_ref(),
+            _ => None,
+        }
+    }
+
+    fn storage(&self) -> &Self {
+        match &*self.0 {
+            Backing::Selected(bytes, ..) => bytes,
+            _ => self,
+        }
+    }
+
     /// Whether these handles retain the same underlying storage, without reading it.
     pub fn ptr_eq(a: &Self, b: &Self) -> bool {
+        let (a, b) = (a.storage(), b.storage());
         Arc::ptr_eq(&a.0, &b.0)
             || match (&*a.0, &*b.0) {
                 (Backing::Owned(a), Backing::Owned(b)) => Arc::ptr_eq(a, b),
@@ -31,6 +58,7 @@ impl SharedFontBytes {
     pub fn is_mapped(&self) -> bool {
         match &*self.0 {
             Backing::Owned(_) | Backing::Static(_) => false,
+            Backing::Selected(bytes, ..) => bytes.is_mapped(),
             Backing::Mapped(_) => true,
         }
     }
@@ -51,6 +79,7 @@ impl Deref for SharedFontBytes {
         match &*self.0 {
             Backing::Owned(bytes) => bytes,
             Backing::Static(bytes) => bytes,
+            Backing::Selected(bytes, ..) => bytes,
             Backing::Mapped(mapping) => mapping.as_ref().as_ref(),
         }
     }
@@ -118,6 +147,21 @@ mod tests {
         assert!(a != SharedFontBytes::from(b"other font"));
         assert!(!a.is_mapped());
         assert!(SharedFontBytes::default().is_empty());
+    }
+
+    #[test]
+    fn platform_typeface_is_scoped_to_the_opened_collection_face() {
+        struct Typeface(u32);
+        let file = SharedFontBytes::from(b"collection");
+        let a = file.with_platform_typeface(1, Typeface(42));
+        let b = a.with_platform_typeface(2, Typeface(99));
+        assert!(SharedFontBytes::ptr_eq(&file, &b));
+        assert_eq!(a.as_ptr(), b.as_ptr());
+        assert!(file.platform_typeface::<Typeface>(1).is_none());
+        assert_eq!(a.platform_typeface::<Typeface>(1).unwrap().0, 42);
+        assert!(a.platform_typeface::<Typeface>(2).is_none());
+        assert!(b.platform_typeface::<Typeface>(1).is_none());
+        assert_eq!(b.platform_typeface::<Typeface>(2).unwrap().0, 99);
     }
 
     #[test]

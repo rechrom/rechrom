@@ -2,7 +2,9 @@
 
 The Kotlin Activity owns the Android lifecycle. The Rust entry creates one
 `browser_app::Application` with `BrowserLayout::MOBILE` and touch zoom.
-Rechrom renders both the controls and web content to a single SurfaceView.
+The browser Page shares its floating address bar, load progress and tab
+preview cards with iOS. Android insets the single SurfaceView for system
+bars, display cutouts and the keyboard before Rechrom lays out the Page.
 The [platform adapter](../../crates/platform/platform_android) owns Android
 input, display timing, software output, JNI and clipboard access.
 

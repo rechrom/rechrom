@@ -27,6 +27,7 @@ use crate::{
     },
     runtime::paint::{
         ArtifactClientDebugName, ArtifactClientOwnerNodeId, ArtifactPaintChunk,
+        ArtifactDisplayItemType, DisplayItemGetType,
         ArtifactPaintChunkCount, ChunkBackgroundColor, ChunkBounds, ChunkClientId,
         ChunkFirstDisplayItem, ChunkFirstDisplayItemIsForeignLayerVideo, ChunkHasHitTestData,
         ChunkHasText, ChunkHitTestOpaqueness, ChunkNonCompositedScrollTranslation,
@@ -656,6 +657,7 @@ impl PendingLayer {
         let item = self.FirstDisplayItem(&access);
         let visual_rect = ForeignLayerVisualRect(item);
         let layer_offset = Vector2dF::new(visual_rect.x(), visual_rect.y());
+        let remote_frame = matches!(DisplayItemGetType(item), ArtifactDisplayItemType::ForeignLayerRemoteFrame);
         let foreign_layer = DisplayItemForeignLayer(item);
         let video_style = if self.HasVideo() {
             Some(
@@ -671,13 +673,13 @@ impl PendingLayer {
             .cc_layer_
             .as_ref()
             .expect("foreign display item supplies its resident layer");
-        // VideoPainter sizes CcLayer to the pixel-snapped replaced-content
-        // rectangle before recording kForeignLayerVideo. Paint's package
-        // boundary retains that size in the display item's visual rect; apply
-        // it here where the live LayerContext is available.
+        // Both painters record the pixel-snapped bounds. Apply them once
+        // the resident layer's LayerContext is available.
         if let Some((filter_quality, dynamic_range_limit)) = video_style {
             layer.SetFilterQuality(filter_quality, c);
             layer.SetDynamicRangeLimit(dynamic_range_limit, c);
+        }
+        if remote_frame || video_style.is_some() {
             layer.SetBounds(
                 Size::new(
                     visual_rect.width().round().max(0.0) as i32,

@@ -87,7 +87,7 @@ pub(crate) fn attach_offscreen(commands: &mpsc::Sender<Command>, initial_viewpor
     let expected_viewport = Arc::new(Mutex::new(initial_viewport));
     attach_offscreen_screenshots(commands, expected_viewport.clone());
     crate::screencast::attach();
-    attach_commands_with_expected_viewport(commands, Some(expected_viewport), initial_viewport.toolbar_height);
+    attach_commands_with_expected_viewport(commands, Some(expected_viewport), initial_viewport);
 }
 
 fn copy_screenshot(
@@ -114,8 +114,14 @@ fn copy_screenshot(
             }
             let mut pixels =
                 Vec::with_capacity(frame.toolbar.pixels().len() + frame.content.pixels().len());
-            pixels.extend_from_slice(frame.toolbar.pixels());
-            pixels.extend_from_slice(frame.content.pixels());
+            let regions = if frame.viewport.toolbar_at_bottom {
+                [&frame.content, &frame.toolbar]
+            } else {
+                [&frame.toolbar, &frame.content]
+            };
+            for region in regions {
+                pixels.extend_from_slice(region.pixels());
+            }
             return Ok((
                 toolbar_width,
                 toolbar_height + content_height,
@@ -173,25 +179,35 @@ fn encode_screenshot(
     Ok(encoded)
 }
 
-pub(crate) fn attach_commands(commands: &mpsc::Sender<Command>, toolbar_height: u32) {
-    attach_commands_with_expected_viewport(commands, None, toolbar_height);
+pub(crate) fn attach_commands(commands: &mpsc::Sender<Command>, viewport: Viewport) {
+    attach_commands_with_expected_viewport(commands, None, viewport);
+}
+
+fn target_top(viewport: Viewport, target: u64) -> f64 {
+    match target {
+        1 => viewport.content_top_dip(),
+        2 => f64::from(viewport.toolbar_top()) / viewport.scale,
+        _ => 0.0,
+    }
 }
 
 fn attach_commands_with_expected_viewport(
     commands: &mpsc::Sender<Command>,
     expected_viewport: Option<Arc<Mutex<Viewport>>>,
-    toolbar_height: u32,
+    initial: Viewport,
 ) {
+    let viewport_state = expected_viewport.unwrap_or_else(|| Arc::new(Mutex::new(initial)));
+    let mouse_viewport = viewport_state.clone();
+    let touch_viewport = viewport_state.clone();
     let resize_commands = commands.clone();
     devtools::set_device_metrics_handler(Arc::new(move |metrics| {
         let scale = metrics.device_scale_factor;
-        let viewport = Viewport::for_content(metrics.width, metrics.height, scale, toolbar_height);
+        let mut viewport = Viewport::for_content(metrics.width, metrics.height, scale, initial.toolbar_height);
+        viewport.toolbar_at_bottom = initial.toolbar_at_bottom;
         if !viewport.valid() {
             return Err("device viewport exceeds render target limits".into());
         }
-        if let Some(expected_viewport) = &expected_viewport {
-            *expected_viewport.lock().unwrap() = viewport;
-        }
+        *viewport_state.lock().unwrap() = viewport;
         resize_commands
             .send(Command::Resize(ResizeRequest::new(
                 viewport,
@@ -333,12 +349,7 @@ fn attach_commands_with_expected_viewport(
                         // native queue uses full-window CSS coordinates.
                         position: Offset {
                             x: mouse.x,
-                            y: mouse.y
-                                + if mouse.target_id == 1 {
-                                    f64::from(toolbar_height)
-                                } else {
-                                    0.0
-                                },
+                            y: mouse.y + target_top(*mouse_viewport.lock().unwrap(), mouse.target_id),
                         },
                         ..Default::default()
                     }),
@@ -365,11 +376,7 @@ fn attach_commands_with_expected_viewport(
             T::End => TouchEventType::kEnd,
             T::Cancel => TouchEventType::kCancel,
         };
-        let y_offset = if touch.target_id == 1 {
-            f64::from(toolbar_height)
-        } else {
-            0.0
-        };
+        let y_offset = target_top(*touch_viewport.lock().unwrap(), touch.target_id);
         let points = touch
             .points
             .into_iter()

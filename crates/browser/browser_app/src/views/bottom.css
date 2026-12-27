@@ -1,0 +1,99 @@
+/* Browser-owned overlays live above the embedded WebContents. */
+/* The status bar overlays the page. Fade to clear at the first safe row. */
+#top-inset{position:absolute;z-index:1;pointer-events:none;top:0;left:0;right:0;height:env(safe-area-inset-top);background:linear-gradient(180deg,rgba(246,248,251,.9),rgba(246,248,251,.78) 58%,rgba(246,248,251,0))}
+/* Three raised controls share the same baseline and touch height. The
+   fade extends past the home indicator and never takes part in hit testing. */
+#navigation{position:absolute;z-index:3;left:0;right:0;bottom:0;padding-left:14px;padding-right:14px;color:#101b2b}
+#navigation::before{content:"";position:absolute;left:0;right:0;top:-16px;bottom:-40px;pointer-events:none;background:linear-gradient(180deg,rgba(246,248,251,0),rgba(246,248,251,.5) 52%,rgba(246,248,251,.85) 86%)}
+#navigation #back,#navigation #omnibox,#tools,#navigation #cancel{position:relative;background:rgba(255,255,255,.96);border-radius:32px;box-shadow:0 2px 12px rgba(12,29,54,.16),0 0 0 .5px rgba(24,42,68,.08)}
+#navigation #omnibox{margin:0 9px}
+#navigation #field{display:none}
+/* Clip the straight fill to the same silhouette as the address field. */
+#load-track{position:absolute;inset:0;display:flex;align-items:flex-end;padding:0 12px;overflow:hidden;border-radius:inherit;pointer-events:none}
+#load-progress{display:none;height:3px;width:0;background:#1676ed;border-radius:0 2px 2px 0}
+#navigation.editing #load-track{visibility:hidden}
+#navigation #location{font:500 16px system-ui,sans-serif;letter-spacing:-.15px}
+#navigation #site{margin:0 0 0 2px}
+#navigation #reload{margin-right:2px}
+#navigation #site svg{width:22px;height:22px}
+#navigation #reload svg{width:23px;height:23px}
+#navigation #back svg,#navigation #menu svg{width:24px;height:24px}
+#navigation #back[disabled] path{stroke:#9da6b3}
+#navigation #site path,#navigation #reload path{fill:#1c293b}
+#tools{display:flex;align-items:center;flex-shrink:0}
+#tools .navbutton{flex:1;min-width:0}
+#navigation #tabsearch{font:650 13px system-ui,sans-serif}
+#counter{min-width:22px;height:22px;border:2px solid #182638;border-radius:7px}
+/* Keep the surrounding groups in the flex row. The same omnibox grows
+   in place on focus, including when a reversal interrupts the transition. */
+#navigation.editing #back,#navigation.editing #tools .navbutton{display:flex}
+#navigation.editing #back{width:0}
+#navigation.editing{padding-left:8px;padding-right:8px}
+#navigation.editing #back,#navigation.editing #tools{opacity:0;pointer-events:none;visibility:hidden}
+#navigation.editing #omnibox{margin:0 8px 0 0}
+#navigation #address:focus{outline:none;border:none;box-shadow:none}
+#navigation.editing #address:placeholder-shown ~ #clear{visibility:hidden}
+#navigation.editing #address{padding-left:12px;caret-color:#2163c5}
+#navigation #cancel{display:flex;position:absolute;right:8px;opacity:0;visibility:hidden;pointer-events:none}
+#navigation #cancel svg{width:42px;height:42px}
+#navigation #cancel path{stroke:#192332;stroke-width:1.35;stroke-linecap:round}
+#navigation.editing #cancel{opacity:1;visibility:visible;pointer-events:auto}
+@media(max-width:375px){#navigation{padding-left:8px;padding-right:8px}#navigation #omnibox{margin:0 5px}#navigation #location{font-size:14px}}
+
+/* The controls supply their own press state in place of the web tap overlay. */
+#navigation,#panel,#navigation *,#panel *{-webkit-tap-highlight-color:transparent}
+#navigation button:not([disabled]):active,#navigation button.hovered.pressed,#panel button:not(#shade):active,#panel #switcher #panel-newtab:active{background-color:#dce4ef}
+@media (prefers-reduced-motion:no-preference){
+  /* UIKit reports the destination inset once. Animate within the root
+     Page so intermediate positions never need a new window scene. */
+  #navigation,#panel{transition:bottom 270ms cubic-bezier(.32,0,.26,1),padding-left 260ms ease-out,padding-right 260ms ease-out}
+  #navigation.editing{transition-timing-function:cubic-bezier(.23,.52,.25,1),ease-out,ease-out}
+  #load-progress{transition:width 140ms ease-out}
+  #navigation #omnibox{transition:margin-left 260ms cubic-bezier(.2,.8,.2,1),margin-right 260ms cubic-bezier(.2,.8,.2,1)}
+  #navigation #back,#tools{transition:width 260ms cubic-bezier(.2,.8,.2,1),opacity 140ms ease-out 65ms,visibility 0s,transform 200ms ease-out,background-color 180ms ease-out}
+  #navigation.editing #back,#navigation.editing #tools{transition:width 260ms cubic-bezier(.2,.8,.2,1),opacity 85ms ease-out,visibility 0s linear 90ms}
+  #navigation #cancel{transform:translateX(8px);transition:opacity 95ms ease-out,transform 180ms ease-out,visibility 0s linear 100ms}
+  #navigation.editing #cancel{transform:translateX(0px);transition:opacity 155ms ease-out 60ms,transform 220ms cubic-bezier(.2,.8,.2,1),background-color 180ms ease-out}
+  #navigation #address,#navigation #clear{animation:reveal-address 180ms ease-out}
+  #navigation button,#panel button:not(#shade){transition:transform 210ms cubic-bezier(.2,.85,.3,1),background-color 180ms ease-out}
+  #navigation button:not([disabled]):active,#navigation button.hovered.pressed,#panel button:not(#shade):active{transform:scale(.89);transition:transform 65ms ease-out,background-color 55ms ease-out}
+  #panel .choose:active,#panel .action:active{transform:scale(.96)}
+  #panel .bubble{transform-origin:90% 100%;animation:show-controls 195ms cubic-bezier(.18,.85,.28,1)}
+  #panel .site-info{transform-origin:18% 100%}
+  #panel #shade{animation:show-shade 160ms ease-out}
+}
+@keyframes reveal-address{from{opacity:.4;transform:translateY(2px)}to{opacity:1;transform:translateY(0px)}}
+@keyframes show-controls{from{opacity:0;transform:translateY(9px) scale(.95)}to{opacity:1;transform:translateY(0px) scale(1)}}
+@keyframes show-shade{from{opacity:0}to{opacity:1}}
+
+#panel{position:absolute;z-index:2;left:0;right:0;top:0;pointer-events:none;font:15px system-ui,sans-serif;color:#17263d}
+#panel button{font:inherit;color:inherit}
+#shade{position:absolute;left:0;top:0;width:100%;height:150%;background:rgba(18,29,48,.24);pointer-events:auto}
+.bubble{position:absolute;bottom:10px;right:10px;background:#f6f8fc;border:1px solid #fff;border-radius:24px;box-shadow:0 6px 24px rgba(20,36,62,.18);pointer-events:auto;overflow:hidden}
+/* The card scroller and each preview already clip their contents.
+   Keep the rounded background without masking the entire scaled subtree. */
+#switcher{left:10px;overflow:visible}
+#switcher.single{left:auto;width:212px}
+.single #cards{justify-content:center}
+.bubble-title{display:flex;align-items:center;justify-content:space-between;height:56px;padding:0 14px 0 18px;font-size:19px;font-weight:650}
+#panel #switcher #panel-newtab{height:34px;padding:0 14px;border-radius:18px;font-size:14px;font-weight:600;background:#deeaff;color:#194b9c}
+#switcher #panel-newtab svg{width:15px;height:15px;margin-right:6px}
+#switcher #panel-newtab path{fill:#194b9c}
+#cards{display:flex;align-items:flex-start;overflow-x:auto;overflow-y:hidden;padding:0 12px 14px;scrollbar-width:none}
+.card{position:relative;flex-shrink:0;min-width:156px;width:156px;height:218px;border-radius:17px;background:#e3e8f0;padding:3px}
+.card+.card{margin-left:10px}
+.card.current{background:#2565cc;color:white}
+#panel .choose{display:block;width:100%;height:100%;text-align:left;border-radius:14px;overflow:hidden}
+.preview{display:block;position:relative;width:100%;height:172px;overflow:hidden;border-radius:14px;background:white;pointer-events:none}
+.preview-source{position:absolute;left:0;top:0;display:block;transform-origin:0 0;pointer-events:none}
+.caption{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;margin:0 36px 0 9px;line-height:40px;font-size:13px;font-weight:600}
+.close-card{position:absolute;bottom:0;right:0;width:40px;height:44px;border-radius:50%}
+.close-card svg{width:18px;height:18px}
+.close-card path{stroke:currentColor;stroke-width:3}
+#actions{width:252px;max-width:94%;max-height:95%;overflow-y:auto;padding:6px}
+#actions.site-info{left:12px;right:auto;width:310px}
+#panel .action{width:100%;min-height:46px;justify-content:flex-start;padding:0 14px;border-radius:16px;text-align:left;overflow-wrap:anywhere}
+.action svg{margin-right:12px}
+#panel .action:active,#panel .choose:active,#panel .close-card:active{background:rgba(34,88,170,.14)}
+#panel #panel-close{color:#b32c3b}
+@media(max-height:400px){.bubble-title{height:44px}.card{height:152px}.preview{height:106px}}

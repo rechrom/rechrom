@@ -1,15 +1,58 @@
 # Rechrom for iOS
 
-The native target in [Rechrom.xcodeproj](Rechrom.xcodeproj) links the Rust browser as a static library. Each UIKit scene creates one `browser_app::Application` using `create_application` and `BrowserLayout::MOBILE`. Both the controls and the document are Rechrom Pages. UIKit supplies the window, an output layer, display timing, touches, an input client and the system pasteboard.
+The native target in [Rechrom.xcodeproj](Rechrom.xcodeproj) links the Rust
+browser as a static library. Each UIKit scene creates one
+`browser_app::Application` using `create_application` and the mobile layout.
+The browser Page owns the floating address bar, tab switcher and menus.
+Its JavaScript handles address submission and navigation buttons through
+a private WebIDL interface on the active `<web-contents>` element. Rust
+routes commands to the selected tab and rejects stale document targets.
+Each tab owns an independent WebContents. The main element's first
+nonempty layout supplies the initial widget size in device pixels.
+Subsequent changes resize the selected tab, including its pending Page.
+The tab switcher reuses the last submitted Viz surfaces in passive
+instances of the same element. Preview transforms never resize a tab.
+
+The browser Page marks its active element with the private `native-input`
+attribute. Layout publishes that element's bound Surface and visible box
+along with the foreground controls marked `data-input-overlay`. These
+regions describe the browser UI's axis-aligned rectangles. Mark any new
+interactive overlay that covers the content. Passive previews have no route.
+
+BrowserHost selects the target on first contact using the published regions.
+Touch and arbitration never wait for a browser Document task or JavaScript.
+The sequence stays with its original widget, even across a control. With
+a zero origin the packet passes through unchanged. Otherwise only widget
+coordinates are translated, including coalesced and predicted samples.
+Keep the original timestamps and the child compositor's frame admission.
+The Scroll Probe keeps its top row
+under the measurement strip.
+
+UIKit supplies the window, an output layer, display timing, touches, an
+input client and the system pasteboard.
 
 The rendering surface implements UIKit’s `UITextInput` protocol directly. It stays first responder while the scene is active. When a Page reports an editable field, UIKit presents the system keyboard unless the field has `inputmode="none"`. Both the address bar and web forms share this path. The Page owns the text, selection and composition, and acknowledges edits so a delayed update cannot replace a newer candidate. No hidden native text editor or BrowserEngineKit entitlement is required for this input path.
 
-A docked keyboard changes the visible part of the document. The output
-surface keeps its safe-area size while a clipping view follows UIKit’s
-keyboard layout guide. The host reports the bottom occlusion in device
-pixels to the active Page. Its visual viewport can pan to reveal the
-focused field. The layout viewport, CSS viewport units and toolbar stay
-in place. Web content can observe the change through `window.visualViewport`.
+The tab draws across the full window, including the areas behind the
+translucent controls. The layout viewport runs from the top safe edge to
+the resting toolbar. This keeps sticky headers below the status bar and
+lets the last line scroll above the toolbar. When the keyboard opens, the
+toolbar rises and only the visual viewport shrinks. It can pan to reveal
+the focused field while the layout viewport and CSS viewport units stay
+stable. Pages can observe the change through `window.visualViewport`.
+
+The status bar normally overlays a gradient. When an opaque fixed or
+sticky header spans the top edge, the browser Page extends its solid
+background into the top inset. The tab reports color changes through
+`WebViewClient` after a read-only hit on the prepared main frame. This
+follows WebKit’s `LocalFrameView::fixedContainerEdges` design. UIKit
+chooses the status bar contrast.
+
+The browser UI fills the resting inset. The tab commits the same optional
+color to cc. During a top bounce, cc fills only the exposed background
+between the resting edge and the inner viewport’s drawn origin. Both
+edges use the current frame’s transforms, so the extension follows the
+elastic return without a browser UI update on each frame.
 
 ## Scrolling and display
 

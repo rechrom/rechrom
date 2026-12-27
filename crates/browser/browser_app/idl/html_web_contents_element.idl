@@ -1,0 +1,9 @@
+// Browser UI only. Never registered in a content Window's interface table.
+[Exposed=Window] interface HTMLWebContentsElement : HTMLElement {
+    undefined navigate(USVString url);
+    undefined goBack();
+    undefined goForward();
+    undefined reload();
+    undefined stop();
+    boolean isLoading();
+};

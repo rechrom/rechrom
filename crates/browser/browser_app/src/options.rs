@@ -4,7 +4,11 @@ use browser::PagePreferences;
 
 impl Options {
     pub(crate) fn chrome_height(&self) -> u32 {
-        self.layout.map_or(0, |layout| layout.top_height())
+        self.layout.map_or(0, |layout| layout.controls_height())
+    }
+
+    pub(crate) fn bottom_navigation(&self) -> bool {
+        self.layout.is_some_and(|layout| layout.navigation.at_bottom)
     }
 
     pub(crate) fn validate_layout(&self) -> io::Result<()> {
@@ -19,6 +23,9 @@ impl Options {
             prefers_reduced_motion: self.prefers_reduced_motion,
             smooth_scrolling: self.smooth_scrolling,
             touch_zoom: self.touch_zoom,
+            // A floating toolbar leaves the area behind it visible. The
+            // embedding viewport clips the page, outside the visual pan.
+            main_frame_clips_content: !self.bottom_navigation(),
             overlay_scrollbars: overlay_scrollbars()?,
         })
     }

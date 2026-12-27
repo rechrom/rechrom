@@ -339,6 +339,8 @@ dependencies = [
  "serde_json",
  "url",
  "viz",
+ "webapi_bindings",
+ "webidl_codegen",
  "weborigin",
 ]
 
@@ -3785,6 +3787,7 @@ dependencies = [
  "image_resource",
  "layout",
  "layout_style",
+ "layout_style_paint",
  "paint_artifact",
  "paint_chunk_conversion",
  "paint_input_types",

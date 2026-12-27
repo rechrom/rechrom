@@ -14,6 +14,46 @@ fn initial_document_owns_the_first_tab_subtree() {
     assert!(html.contains("html,body{margin:0;width:100%;height:100%;font:13px sans-serif;color:#1f1f1f;background:transparent"));
     assert!(html.contains("#navigation{display:flex;align-items:center;height:46px;padding:6px;background:transparent}"));
     assert!(html.contains("id=\"forward\""));
+    assert_eq!(html.matches(" native-input>").count(), 1);
+    assert!(html.contains(r#"<web-contents id="content" class="embedded-view" native-input></web-contents>"#));
+}
+
+#[test]
+fn mobile_controls_float_over_content_and_open_the_tab_card_panel() {
+    let layout = BrowserLayout::MOBILE;
+    layout.validate().unwrap();
+    assert_eq!(layout.top_height(), 0);
+    assert_eq!(layout.controls_height(), 64);
+    let mut tabs = Tabs::new();
+    tabs.add_background();
+    let view = BrowserView::new(layout, &tabs);
+    let html = view.document();
+    assert!(html.contains(r#"id="load-progress""#));
+    assert!(html.contains(r#"<div id="panel">"#));
+    assert_eq!(html.matches(" native-input>").count(), 1);
+
+    let mut viewport = Viewport::for_content(390, 700, 2.0, layout.controls_height());
+    viewport.toolbar_at_bottom = layout.navigation.at_bottom;
+    let frame = FrameLayout::new(viewport, Some(&view));
+    assert_eq!(frame.content.y, 0);
+    assert_eq!(frame.content.height, frame.root.height);
+    assert_eq!(viewport.toolbar_top(), 1400);
+    let panel = view.panel(MenuKind::Tabs, &tabs, viewport, &Default::default());
+    assert!(panel.html.contains(r#"id="cards""#));
+    assert_eq!(panel.html.matches(r#"class="choose""#).count(), 2);
+}
+
+#[test]
+fn mobile_top_reserves_the_measurement_strip_above_content() {
+    let layout = BrowserLayout::MOBILE_TOP;
+    layout.validate().unwrap();
+    assert_eq!(layout.top_height(), 52);
+    let view = BrowserView::new(layout, &Tabs::<()>::new());
+    let viewport = Viewport::for_content(390, 700, 2.0, layout.top_height());
+    let frame = FrameLayout::new(viewport, Some(&view));
+    assert_eq!(frame.content.y, 104);
+    assert_eq!(frame.content.height, 1400);
+    assert!(!view.document().contains(r#"<div id="panel">"#));
 }
 
 #[test]
@@ -28,11 +68,8 @@ fn browser_root_backdrops_follow_toolbar_dpr_and_front_to_back_order() {
         let viewport = Viewport::for_content(320, 400, scale, BrowserLayout::DESKTOP.top_height());
         let layout = FrameLayout::new(viewport, Some(&view));
         assert_eq!(layout.content.y, toolbar_height);
-        assert_eq!(layout.controls.height, toolbar_height as u32);
-        assert_eq!(
-            layout.content.height + layout.controls.height,
-            viewport.height
-        );
+        assert_eq!(layout.root.height, viewport.height);
+        assert_eq!(layout.content.height + toolbar_height as u32, layout.root.height);
         let root = layout.background;
         assert_eq!(root.background_color, frame::NAVIGATION_BACKGROUND);
         assert_eq!(
@@ -78,6 +115,7 @@ fn layout_controls_order_state_and_frame_without_a_product_switch() {
             ..BrowserLayout::DESKTOP.navigation
         },
         menu_width: 205,
+        ..BrowserLayout::DESKTOP
     };
     layout.validate().unwrap();
     let mut tabs = Tabs::<()>::new();

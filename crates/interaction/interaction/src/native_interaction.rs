@@ -437,7 +437,21 @@ impl<'scope> Interaction<'scope> {
                         "gesture scroll requires compositor routing".into(),
                     ));
                 }
-                owners.handler.HandleGestureEvent(&*turn, &event)
+                // WebFrameWidgetImpl::HandleGestureEvent: one adjusted hit for
+                // both the page highlight and the normal event dispatch.
+                use crate::interaction_contract::{InteractionEffect as Effect, InteractionOutput};
+                use interaction_event_handling::core::input::event_handler_cursor_owners::BestTapNode;
+                let targeted = owners.handler.TargetGestureEvent(&*turn, &event, false);
+                let effect = match event.GetType() {
+                    Type::kGestureShowPress => Some(Effect::SetTapHighlight(BestTapNode(&targeted.result))),
+                    Type::kGestureTap | Type::kGestureTapCancel
+                    | Type::kGestureShortPress | Type::kGestureLongPress => Some(Effect::FadeTapHighlight),
+                    _ => None,
+                };
+                if let Some(effect) = effect {
+                    (owners.widget_source.interaction.units.emit)(InteractionOutput::Effect(effect));
+                }
+                owners.handler.HandleTargetedGestureEvent(&*turn, &targeted)
             }
             ConvertedWebInputEvent::Mouse(event) => {
                 owners.widget_source.NotifyInput(&event);

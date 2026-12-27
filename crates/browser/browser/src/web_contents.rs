@@ -16,12 +16,15 @@ pub struct PageStatus {
     pub location: String,
     pub title: String,
     pub loading: bool,
+    /// Monotonic estimate for this navigation, in percent.
+    pub load_progress: u8,
 }
 
 struct PendingNavigation<P> {
     generation: u64,
     page: Option<P>,
     previous: PageStatus,
+    user_activated: bool,
 }
 
 /// The native client only needs the selected entry and whether to refresh
@@ -100,6 +103,7 @@ impl<P> WebContents<P> {
             location,
             title,
             loading: true,
+            load_progress: 10,
         };
         let outgoing = std::mem::replace(&mut self.status, status);
         let previous = self
@@ -111,6 +115,8 @@ impl<P> WebContents<P> {
             generation: self.document_generation,
             page: None,
             previous,
+            user_activated: request.navigation.as_ref()
+                .is_some_and(|metadata| metadata.had_transient_user_activation),
         });
         self.document_generation
     }
@@ -124,6 +130,18 @@ impl<P> WebContents<P> {
         }
         pending.page = Some(page);
         Ok(())
+    }
+
+    /// Navigator::DidNavigate checks the final origin after redirects.
+    /// For cross-origin loads require activation on the navigation itself.
+    pub fn can_hold_previous_paint(&self, committed_url: &str) -> bool {
+        let Some(pending) = &self.pending_navigation else { return false };
+        if pending.user_activated {
+            return true;
+        }
+        let origin = |s: &str| url::Url::parse(s).ok().map(|u| u.origin());
+        matches!((origin(&pending.previous.location), origin(committed_url)),
+            (Some(old), Some(new)) if old == new)
     }
 
     /// A stale commit or an unbound destination leaves the live Page intact.

@@ -164,7 +164,7 @@ pub(super) struct LayerTreeView {
     // ScrollingCoordinator's animation timeline, shared by this local root.
     scroll_animation_timeline: std::cell::OnceCell<i32>,
     input_scale: Cell<f64>,
-    pub(super) viewport_inset_bottom: Cell<i32>,
+    pub(super) viewport_insets: Cell<ViewportInsets>,
 }
 
 impl LayerTreeView {
@@ -180,7 +180,7 @@ impl LayerTreeView {
             pushed_paint_artifact: RefCell::new(None),
             scroll_animation_timeline: Default::default(),
             input_scale: Cell::new(1.0),
-            viewport_inset_bottom: Cell::new(0),
+            viewport_insets: Cell::new(Default::default()),
         }
     }
 
@@ -309,7 +309,9 @@ impl LayerTreeView {
             // LayerTreeHost::SetVisualDeviceViewportSize(ScaleToCeiledSize(
             // visible_viewport_size_device_px, device_scale_factor)). The
             // output surface stays full size even when an input view occludes it.
-            let visible_height = (viewport.size.height() - self.viewport_inset_bottom.get()).max(0);
+            let insets = self.viewport_insets.get();
+            let layout_height = insets.layout_height(viewport.size.height() as u32);
+            let visible_height = insets.visible_height(layout_height as i32);
             let dsf = viewport.device_scale_factor;
             layerize.Apply(LayerizeMutation::SetVisualDeviceViewportSize(CompositorSize::new(
                 (viewport.size.width() as f32 * dsf).ceil() as i32,
@@ -1715,6 +1717,33 @@ impl WebFrameWidget {
 }
 
 impl Page {
+    /// Attach a browser-owned remote view to a local layout box. Only the
+    /// Surface identity crosses this boundary. The producer retains its Page,
+    /// resources and frame clock.
+    pub fn SetEmbeddedSurface(
+        &mut self,
+        element: dom::Element,
+        surface: Option<viz::adapter::SurfaceId>,
+    ) -> io::Result<()> {
+        {
+            let owner = self.Document();
+            let document = owner.GetDocument();
+            if !element.Index(document).is_some_and(|index| document.IsConnectedToDocument(index)) {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid embedding element"));
+            }
+        }
+        let node_id = element.Id();
+        let layer = surface.map(|id| {
+            let range = viz::adapter::VizEngine::RuntimeSurfaceRange(id);
+            self.state.widget.layer_tree.Host().layerize.borrow_mut()
+                .CreateEmbeddedSurfaceLayer(range)
+        });
+        self.state.ApplyPaintMutation(paint::PaintMutation::SetCcLayer { node_id, layer });
+        self.state.ApplyPaintMutation(paint::PaintMutation::SetPaintArtifactCompositorNeedsUpdate);
+        self.state.MainFrame().ApplyInvalidation(foundation::LifecycleInvalidation::PAINT);
+        Ok(())
+    }
+
     pub(crate) fn SetBeginFrameSource(&mut self, source: Option<Arc<dyn BeginFrameSource>>) {
         *self.state.begin_frame_source.borrow_mut() = source.clone();
         self.state.has_begin_frame_source.set(source.is_some());

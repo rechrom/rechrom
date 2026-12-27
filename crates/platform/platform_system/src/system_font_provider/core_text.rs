@@ -1,7 +1,7 @@
 //! On-demand CoreText discovery at the browser's host boundary.
 //!
-//! Keep the selected CTFont inside the Apple provider. Only metadata and
-//! font bytes cross the FontEngine boundary. See Chromium 6c1d401fcca5,
+//! Give Skia the selected CTFont when opening the face. FontEngine
+//! uses only its metadata and bytes. See Chromium 6c1d401fcca5,
 //! third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm:127-183,
 //! 199-278,313-373 and font_fallback_iterator.cc:242-284.
 #![allow(non_snake_case)]
@@ -138,6 +138,15 @@ impl MatchedFont {
             .unwrap();
         selected.face = face;
         selected
+    }
+
+    pub(super) fn open_typeface(
+        &self,
+        bytes: &font_engine::embedder::SharedFontBytes,
+        index: u32,
+    ) -> Option<font_engine::embedder::SharedFontBytes> {
+        // SAFETY: self.native owns the CTFont for this call. Skia retains it.
+        unsafe { raster::SkiaFontBackendFactory::FromCTFont(bytes, index, self.font()) }
     }
 
     fn font(&self) -> Ref {
@@ -1151,7 +1160,7 @@ mod tests {
                 count: isize,
             ) -> bool;
         }
-        for generic in ["system-ui", "sans-serif"] {
+        for (generic, weight) in [("system-ui", 400.), ("system-ui", 600.), ("sans-serif", 400.)] {
             let mut provider = BrowserSystemFontProvider::default();
             let context_version = provider.ContextVersion();
             let request = |id, query| SystemFontRequest {
@@ -1163,7 +1172,7 @@ mod tests {
                 1,
                 SystemFontQuery::MatchGeneric {
                     generic: generic.into(),
-                    weight: 400.,
+                    weight,
                     italic: false,
                     locale: "en".into(),
                 },
@@ -1175,7 +1184,7 @@ mod tests {
                 2,
                 SystemFontQuery::Fallback {
                     text: text.clone(),
-                    weight: 400.,
+                    weight,
                     italic: false,
                     locale: "en".into(),
                     presentation: FontPresentation::Text,
@@ -1198,6 +1207,31 @@ mod tests {
                 panic!("cannot open {generic} fallback")
             };
             assert_eq!(CharactersToGlyphs(&opened, &['你', '好']).unwrap(), native);
+
+            // A UI fallback can shape correctly from its collection bytes
+            // but fail when Skia tries to reopen them for a tab caption.
+            // Exercise both metrics and glyphs after the provider goes away.
+            drop(provider);
+            use font_engine::embedder::FontBackendFactory;
+            let factory = raster::SkiaFontBackendFactory::new(
+                super::super::PlatformFontRenderSettings(),
+            );
+            let backend = factory.Create(
+                &opened.bytes,
+                opened.face_index,
+                &opened.variations,
+                &opened.resolved_family,
+                &opened.metrics_family,
+                opened.weight,
+                opened.italic,
+            );
+            drop(opened);
+            for size in [16., 48.] {
+                assert!(backend.Metrics(size, false, false).ascent > 0.);
+                for glyph in native {
+                    assert!(backend.GlyphMetrics(glyph, size, false, false).advance > 0.);
+                }
+            }
         }
     }
 

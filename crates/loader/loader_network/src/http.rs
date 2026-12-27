@@ -362,6 +362,7 @@ impl crate::URLStreamOperation for HTTPURLStream {
             HTTPStreamEvent::Response {
                 redirects,
                 headers: _,
+                expected_content_length,
                 status,
                 final_url,
                 content_type,
@@ -380,6 +381,7 @@ impl crate::URLStreamOperation for HTTPURLStream {
                 require_document_policy,
             } => {
                 let mut head = URLResponseHead {
+                    expected_content_length,
                     redirects,
                     final_url,
                     status_code: status,

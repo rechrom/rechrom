@@ -151,6 +151,23 @@ pub(crate) fn LiveScrollbarPaintAxis(
     };
     SetScrollbarThumb(&mut axis, scrollbar);
     axis.custom_parts = CustomScrollbarPartsPaint(scrollbar);
+    // ScrollbarThemeOverlay::ThumbRect (scrollbar_theme_overlay.cc:146-159).
+    // Keep the track and hit geometry intact. A left-side vertical thumb
+    // leaves its margin on the opposite edge.
+    if scrollbar.IsOverlayScrollbar() && !scrollbar.IsCustomScrollbar() {
+        if let Some(dip) = scrollbar.ThemeMetrics().rounded_overlay_thumb_dip {
+            let pixels = (f64::from(dip) * area.ScaleFromDIP()).round().max(1.);
+            let size = &mut axis.thumb_size;
+            if horizontal {
+                size.height = size.height.min(pixels);
+            } else {
+                if axis.left_side_vertical {
+                    axis.thumb_offset.x += (size.width - pixels).max(0.);
+                }
+                size.width = size.width.min(pixels);
+            }
+        }
+    }
     // ScrollbarThemeAura::PaintButton (scrollbar_theme_aura.cc:308-339)
     // paints each button in ButtonPartPaintingParams' part and state
     // (lines 88-105) through NativeThemeFluent::PaintArrowButton

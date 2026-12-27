@@ -44,6 +44,8 @@ pub enum LayerizeMutation<'a> {
     /// LayerTreeHost::SetVisualDeviceViewportSize (layer_tree_host.cc:
     /// 1543-1551).
     SetVisualDeviceViewportSize(crate::commit::geometry::Size),
+    /// Optional background exposed above the root viewport during elastic scrolling.
+    SetTopOverscrollColor(Option<compositor_values::color4f::Color4f>),
     /// WebFrameWidgetImpl::SetPageScaleStateAndLimits
     /// (core/frame/web_frame_widget_impl.cc:5362-5368) ->
     /// LayerTreeHost::SetPageScaleFactorAndLimits (layer_tree_host.cc:

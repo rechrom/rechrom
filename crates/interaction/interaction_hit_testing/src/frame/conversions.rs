@@ -124,7 +124,7 @@ impl FrameView<'_> {
         let offset = self.page.visual_viewport_offset;
         gfx::PointF::new(
             point.x() / scale + offset.x(),
-            point.y() / scale + offset.y(),
+            (point.y() - self.page.visual_viewport_origin_y) / scale + offset.y(),
         )
     }
 
@@ -134,7 +134,7 @@ impl FrameView<'_> {
         let offset = self.page.visual_viewport_offset;
         gfx::PointF::new(
             (point.x() - offset.x()) * scale,
-            (point.y() - offset.y()) * scale,
+            (point.y() - offset.y()) * scale + self.page.visual_viewport_origin_y,
         )
     }
 
