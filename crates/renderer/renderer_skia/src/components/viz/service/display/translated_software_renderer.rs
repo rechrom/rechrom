@@ -10,6 +10,7 @@
 
 use crate::{render_target::RenderTarget, translated_adapter::*};
 use gfx::geometry::{PointF, Rect, RectF, Size};
+use paint_artifact::cc::paint::{filter_operation::FilterType, filter_operations::FilterOperations};
 use viz_common::SkBlendMode as BlendMode;
 use viz_common::draw_quad::{QuadMaterial, RenderPassId};
 use renderer::{RenderPassRequirements, RenderUpdate, RendererBackend, RendererSettings};
@@ -115,9 +116,23 @@ fn CanDrawRootDirect(
         && output == target_bounds
 }
 
+// SoftwareRenderer reads back a fresh bitmap even when a scrolling blur
+// and its backdrop moved together. A render pass id alone cannot establish
+// reuse: compare the actual N32 input and all local filter/clip parameters.
+// The mask and destination clip are applied after this intermediate.
+struct BlurredBackdrop {
+    source: PassBacking,
+    filters: FilterOperations,
+    local: SkMatrix,
+    bounds: Option<SkPath>,
+    opacity: f32,
+    clipped: PassBacking,
+}
+
 #[derive(Default)]
 pub struct TranslatedSoftwareRenderer {
     render_pass_bitmaps: BTreeMap<RenderPassId, PassBacking>,
+    backdrops: BTreeMap<RenderPassId, BlurredBackdrop>,
     video_bypass_passes: BTreeSet<RenderPassId>,
     settings: RendererSettings,
     update: RenderUpdate,
@@ -1614,6 +1629,8 @@ impl TranslatedSoftwareRenderer {
                 )
             });
             let draw_result = Self::DrawBackdropFilter(
+                &mut self.backdrops,
+                *render_pass_id,
                 target,
                 &mut self.update,
                 child.BackdropFilters(),
@@ -2102,8 +2119,79 @@ impl TranslatedSoftwareRenderer {
         Ok(result)
     }
 
+    fn FilterAndClipBackdrop(
+        captured: &PassBacking,
+        filters: &FilterOperations,
+        bounds: Option<&SkPath>,
+        filter_matrix: &SkMatrix,
+        image_tf: &SkMatrix,
+        output: Rect,
+        opacity: f32,
+        update: &mut RenderUpdate,
+    ) -> io::Result<PassBacking> {
+        let filter_started = std::time::Instant::now();
+        let filtered = Self::ApplyBackdropFilterWithExactOutputSize(
+            filters,
+            captured,
+            filter_matrix,
+            output,
+            update,
+        )?;
+        update.backdrop_filter_ns = update
+            .backdrop_filter_ns
+            .saturating_add(filter_started.elapsed().as_nanos().min(u64::MAX as u128) as u64);
+
+        let clip_started = std::time::Instant::now();
+        let mut clipped = PassBacking::new(Rect::FromXYWH(0, 0, output.width(), output.height()))?;
+        {
+            let mut clip_target = RasterTarget::new(
+                bytemuck::cast_slice_mut(clipped.pixels.as_mut_slice()),
+                output.width(),
+                output.height(),
+                output.width() as usize * 4,
+                PixelFormat::Bgra8888,
+                None,
+            )
+            .map_err(|error| raster_error("translated backdrop clip allocation failed", error))?;
+            if let Some(path) = bounds {
+                let mut clip_matrix = image_tf.clone();
+                clip_matrix.preConcat(filter_matrix);
+                clip_target.set_matrix(&clip_matrix);
+                clip_target.clip_path(path, SkClipOp::kIntersect, true);
+                clip_target.set_matrix(SkMatrix::I());
+            }
+            let image = filtered.image()?;
+            let image_rect = SkRect::MakeLTRB(0., 0., output.width() as f32, output.height() as f32);
+            let mut paint = SkPaint::default();
+            paint.setAlphaf(opacity);
+            paint.setBlendMode(SkBlendMode::kSrcOver);
+            unsafe {
+                clip_target.draw_image_rect(
+                    &image,
+                    Some(&image_rect),
+                    &image_rect,
+                    &SkSamplingOptions::with_filter(SkFilterMode::kNearest),
+                    Some(&paint),
+                    SrcRectConstraint::kStrict_SrcRectConstraint,
+                )
+            }
+            .map_err(|error| raster_error("translated backdrop clip draw failed", error))?;
+            clip_target
+                .finish()
+                .map_err(|error| raster_error("translated backdrop clip finish failed", error))?;
+            clipped.drawn_rect = clipped.rect;
+        };
+        update.backdrop_clip_ns = update
+            .backdrop_clip_ns
+            .saturating_add(clip_started.elapsed().as_nanos().min(u64::MAX as u128) as u64);
+
+        Ok(clipped)
+    }
+
     /// Source: components/viz/service/display/software_renderer.cc:888-1028.
     fn DrawBackdropFilter(
+        backdrops: &mut BTreeMap<RenderPassId, BlurredBackdrop>,
+        id: RenderPassId,
         target: &mut RasterTarget<'_>,
         update: &mut RenderUpdate,
         filters: &paint_artifact::cc::paint::filter_operations::FilterOperations,
@@ -2189,68 +2277,46 @@ impl TranslatedSoftwareRenderer {
         update.backdrop_readback_ns = update
             .backdrop_readback_ns
             .saturating_add(readback_started.elapsed().as_nanos().min(u64::MAX as u128) as u64);
-        let filter_started = std::time::Instant::now();
-        let filtered = Self::ApplyBackdropFilterWithExactOutputSize(
-            filters,
-            &captured,
-            filter_matrix,
-            output,
-            update,
-        )?;
-        update.backdrop_filter_ns = update
-            .backdrop_filter_ns
-            .saturating_add(filter_started.elapsed().as_nanos().min(u64::MAX as u128) as u64);
-
-        let clip_started = std::time::Instant::now();
-        let mut clipped = PassBacking::new(Rect::FromXYWH(0, 0, output.width(), output.height()))?;
-        let clipped_image = {
-            let mut clip_target = RasterTarget::new(
-                bytemuck::cast_slice_mut(clipped.pixels.as_mut_slice()),
-                output.width(),
-                output.height(),
-                output.width() as usize * 4,
-                PixelFormat::Bgra8888,
-                None,
-            )
-            .map_err(|error| raster_error("translated backdrop clip allocation failed", error))?;
-            let mut image_tf = SkMatrix::Translate(-(left as f32), -(top as f32));
-            image_tf.preConcat(&matrix);
-            if let Some(path) = bounds {
-                let mut clip_matrix = image_tf.clone();
-                clip_matrix.preConcat(filter_matrix);
-                clip_target.set_matrix(&clip_matrix);
-                clip_target.clip_path(path, SkClipOp::kIntersect, true);
-                clip_target.set_matrix(SkMatrix::I());
-            }
-            let image = filtered.image()?;
-            let image_rect = SkRect::MakeLTRB(0., 0., output.width() as f32, output.height() as f32);
-            let mut paint = SkPaint::default();
-            paint.setAlphaf(opacity);
-            paint.setBlendMode(SkBlendMode::kSrcOver);
-            unsafe {
-                clip_target.draw_image_rect(
-                    &image,
-                    Some(&image_rect),
-                    &image_rect,
-                    &SkSamplingOptions::with_filter(SkFilterMode::kNearest),
-                    Some(&paint),
-                    SrcRectConstraint::kStrict_SrcRectConstraint,
-                )
-            }
-            .map_err(|error| raster_error("translated backdrop clip draw failed", error))?;
-            clip_target
-                .finish()
-                .map_err(|error| raster_error("translated backdrop clip finish failed", error))?;
-            clipped.drawn_rect = clipped.rect;
-            clipped.image()?
-        };
-        update.backdrop_clip_ns = update
-            .backdrop_clip_ns
-            .saturating_add(clip_started.elapsed().as_nanos().min(u64::MAX as u128) as u64);
-
-        let composite_started = std::time::Instant::now();
         let mut image_tf = SkMatrix::Translate(-(left as f32), -(top as f32));
         image_tf.preConcat(&matrix);
+        // For an unclipped integer translation, input and output have the
+        // same origin and extent. No destination coordinates enter the blur.
+        let reusable = image_tf.isIdentity()
+            && output == captured.rect
+            && filters.size() == 1
+            && filters.at(0).r#type() == FilterType::BLUR;
+        let previous = backdrops.remove(&id).filter(|old| {
+            reusable
+                && old.source.rect == captured.rect
+                && old.filters == *filters
+                && old.local == *filter_matrix
+                && old.bounds.as_ref() == bounds
+                && old.opacity == opacity
+                && old.source.pixels.as_slice() == captured.pixels.as_slice()
+        });
+        let clipped = if let Some(old) = previous {
+            old.clipped
+        } else {
+            Self::FilterAndClipBackdrop(
+                &captured, filters, bounds, filter_matrix, &image_tf, output, opacity, update,
+            )?
+        };
+        let composite_started = std::time::Instant::now();
+        let clipped_image = clipped.image()?;
+        // Bound retained storage to one viewport each for source and result.
+        if reusable {
+            let occupied: u64 = backdrops.values().map(|b| b.source.rect.size().Area64()).sum();
+            if output.size().Area64() <= viewport.Area64().saturating_sub(occupied) {
+                backdrops.insert(id, BlurredBackdrop {
+                    source: captured,
+                    filters: filters.clone(),
+                    local: filter_matrix.clone(),
+                    bounds: bounds.cloned(),
+                    opacity,
+                    clipped,
+                });
+            }
+        }
         let Some(image_tf_inv) = image_tf.invert() else {
             return Ok(());
         };
@@ -2271,10 +2337,13 @@ impl TranslatedSoftwareRenderer {
                 })?;
             }
             let sampling = SkSamplingOptions::with_filter(SkFilterMode::kNearest);
+            // The device clip above is exactly the image rectangle for a
+            // pixel-aligned translation. No nearest sample can be outside it.
+            let tile = if image_tf.isIdentity() { SkTileMode::kClamp } else { SkTileMode::kDecal };
             let shader = clipped_image
                 .makeShaderWithMatrix(
-                    SkTileMode::kDecal,
-                    SkTileMode::kDecal,
+                    tile,
+                    tile,
                     &sampling,
                     &image_tf_inv,
                 )
@@ -2314,13 +2383,18 @@ impl TranslatedSoftwareRenderer {
         result
     }
 
-    fn DidChangeVisibility(&mut self, _visible: bool) {}
+    fn DidChangeVisibility(&mut self, visible: bool) {
+        if !visible {
+            self.backdrops.clear();
+        }
+    }
 
     fn UpdateRenderPassTextures(
         &mut self,
         _input: &VizOutput,
         requirements: &BTreeMap<RenderPassId, RenderPassRequirements>,
     ) -> io::Result<()> {
+        self.backdrops.retain(|id, _| requirements.contains_key(id));
         let mut delete = Vec::new();
         for (id, backing) in &self.render_pass_bitmaps {
             let Some(required) = requirements.get(id) else {
@@ -2618,6 +2692,7 @@ impl TranslatedSoftwareRenderer {
         self.pending_draws.clear();
         self.pending_clear = None;
         self.render_pass_bitmaps.clear();
+        self.backdrops.clear();
         self.framebuffer_damage.clear();
         self.drawn_damage.clear();
         self.frame_target = None;
@@ -2750,6 +2825,57 @@ impl RendererBackend for TranslatedSoftwareRenderer {
 mod tests {
     use super::{CanDrawRootDirect, PendingClear, PixelFormat, RasterTarget, SK_ColorBLUE};
     use gfx::geometry::Rect;
+
+    #[test]
+    fn backdrop_reuse_requires_identical_pixels_and_filter() {
+        use super::{
+            BTreeMap, FilterOperations, RenderPassId, RenderUpdate, SkMatrix,
+            TranslatedSoftwareRenderer,
+        };
+        use paint_artifact::cc::paint::filter_operation::FilterOperation;
+
+        let mut cache = BTreeMap::new();
+        let mut draw = |color: u32, sigma: f32| {
+            let mut pixels = vec![0xff00_0000_u32; 32 * 32];
+            pixels[..512].fill(color);
+            let mut target = RasterTarget::new(
+                bytemuck::cast_slice_mut(&mut pixels),
+                32,
+                32,
+                128,
+                PixelFormat::Bgra8888,
+                None,
+            )
+            .unwrap();
+            let rect = Rect::FromXYWH(0, 0, 32, 32);
+            let mut update = RenderUpdate::default();
+            let filters = FilterOperations::new(vec![FilterOperation::CreateBlurFilter(sigma)]);
+            TranslatedSoftwareRenderer::DrawBackdropFilter(
+                &mut cache,
+                RenderPassId(1),
+                &mut target,
+                &mut update,
+                &filters,
+                None,
+                &SkMatrix::I(),
+                rect,
+                1.,
+                rect.size(),
+                None,
+            )
+            .unwrap();
+            target.finish().unwrap();
+            (pixels, update)
+        };
+        let (first, _) = draw(0xffff_ffff, 3.);
+        let (same, update) = draw(0xffff_ffff, 3.);
+        assert_eq!(same, first);
+        assert_eq!(update.backdrop_filter_ns, 0);
+        let (changed, _) = draw(0xffff_0000, 3.);
+        assert_ne!(changed, first);
+        let (sharper, _) = draw(0xffff_0000, 1.);
+        assert_ne!(sharper, changed);
+    }
 
     #[test]
     fn opaque_pass_clear_is_debug_only() {
