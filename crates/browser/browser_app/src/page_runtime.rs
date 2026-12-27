@@ -93,6 +93,7 @@ impl FrameRoute {
 pub(crate) enum Event {
     SurfaceChanged(viz::adapter::SurfaceId),
     Favicon(Option<image_resource::ImmutableImageBitmap>),
+    LoadProgress(u8),
     Status {
         url: String,
         title: String,
@@ -286,7 +287,7 @@ pub(crate) enum Command {
     InteractionTextSettings(platform::host::InteractionTextSettings),
     ResizeTask,
     Active(bool),
-    Patch(Vec<(u64, Patch)>),
+    Patch(Vec<(Option<u64>, Patch)>),
     StopLoading,
     TraverseHistory(browser::navigation_controller::HistoryEntry),
     SessionHistoryState(browser::navigation_controller::HistoryEntry),
@@ -693,9 +694,14 @@ impl Handle {
             self.visual_properties.lock().unwrap().resize(resize);
         }
     }
+    /// Cosmetic changes must not fence child scrolling on a browser root
+    /// commit. Keep their ordering with the surrounding embedding changes.
+    pub fn visual_patch(&self, patch: Patch) {
+        self.send(Command::Patch(vec![(None, patch)]));
+    }
     pub fn patch(&self, patch: Patch) -> u64 {
         let revision = self.next_patch_revision.fetch_add(1, Ordering::AcqRel) + 1;
-        self.send(Command::Patch(vec![(revision, patch)]));
+        self.send(Command::Patch(vec![(Some(revision), patch)]));
         revision
     }
     pub fn patches(&self, patches: Vec<Patch>) -> u64 {
@@ -712,7 +718,7 @@ impl Handle {
             .map(|patch| {
                 let current = revision;
                 revision += 1;
-                (current, patch)
+                (Some(current), patch)
             })
             .collect();
         self.send(Command::Patch(patches));
@@ -2579,7 +2585,7 @@ struct DocumentQueue {
     resize_queued: bool,
     pending_resize: Option<ResizeRequest>,
     patches_queued: bool,
-    pending_patches: Vec<(u64, Patch)>,
+    pending_patches: Vec<(Option<u64>, Patch)>,
 }
 struct SelectedCommand(Option<Command>);
 impl event_loop::EventLoopExecutor<Command, MainThreadEvent> for SelectedCommand {
@@ -3457,6 +3463,7 @@ fn run_document(
     // ContentFrameProvenance (Display waits for a fresh main frame).
     let mut main_frame_count = 0u64;
     let mut status: Option<(String, String, bool)> = None;
+    let mut reported_progress = 10u8;
     // (Document identity, DOM tree version) of the last reported title.
     let mut status_title_key: Option<(u128, u64)> = None;
     let mut favicon = params.load_favicon.then(crate::favicon::FaviconHandler::default);
@@ -4016,10 +4023,15 @@ fn run_document(
             }
         }
         let count = patches.len();
+        let mut visual_change = false;
         for _ in 0..count {
             let (revision, patch) = patches.pop_front().unwrap();
             if apply_patch(&mut page, &mut controls.omnibox, &patch)? {
-                completed_patch_revisions.insert(revision);
+                if let Some(revision) = revision {
+                    completed_patch_revisions.insert(revision);
+                } else {
+                    visual_change = true;
+                }
             } else {
                 patches.push_back((revision, patch));
             }
@@ -4028,7 +4040,7 @@ fn run_document(
         while completed_patch_revisions.remove(&(ready_embedder_revision + 1)) {
             ready_embedder_revision += 1;
         }
-        if ready_embedder_revision != previous_ready_embedder_revision {
+        if visual_change || ready_embedder_revision != previous_ready_embedder_revision {
             // Browser UI state and the root scene are fenced by this revision.
             // A patch may be a semantic no-op (for example, clicking content
             // while the omnibox is already unfocused), so DOM invalidation is
@@ -4109,6 +4121,15 @@ fn run_document(
         // A request from an ordinary task asks for its own main frame
         // (ProxyMain::SetNeedsAnimate); a rendering turn already answered one.
         send_event_timing_requests(&page, &impl_sender, !processing_main_frame)?;
+        // Progress is independent of rendering: the loader can receive
+        // bytes while the first paint is still blocked.
+        if !params.controls && reported_progress < 90 && page.IsLoading() {
+            let progress = page.EstimatedLoadProgress();
+            if progress >= reported_progress + 2 || progress == 90 {
+                reported_progress = progress;
+                (params.events)(params.document, Event::LoadProgress(progress));
+            }
+        }
         if status.as_ref().is_some_and(|s| s.2 != page.IsLoading()) {
             if let Some((url, title, _)) = status.take() {
                 let loading = page.IsLoading();

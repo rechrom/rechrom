@@ -89,6 +89,20 @@ impl Page {
             .LoadingFailure()
             .map(str::to_owned)
     }
+    /// Blink ProgressTracker::MaybeSendProgress, in percent. Count the
+    /// main resource here. Subresources still gate IsLoading completion.
+    pub fn EstimatedLoadProgress(&self) -> u8 {
+        let frame = self.state.MainFrame();
+        let loader = frame.Loader().Query();
+        if !loader.HasCommittedDocument() {
+            return 10;
+        }
+        let parsed = matches!(loader.Status(), LoaderStatus::WaitingForCompletion | LoaderStatus::Finished);
+        let painted = frame.CurrentDocument()
+            .is_some_and(|doc| doc.paint_timing.HasFirstContentfulPaint());
+        20 + 10 * u8::from(parsed) + 10 * u8::from(painted) + (50.0 * loader.BodyProgress()) as u8
+    }
+
     pub fn LoaderStatus(&self) -> LoaderStatus {
         self.state.MainFrameLoader().Query().Status()
     }

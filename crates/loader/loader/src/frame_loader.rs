@@ -170,6 +170,9 @@ impl FrameLoaderQuery<'_> {
     pub fn Status(&self) -> LoaderStatus {
         self.0.Query().Status()
     }
+    pub fn BodyProgress(&self) -> f64 {
+        self.0.Query().BodyProgress()
+    }
     pub fn LoaderStatus(&self) -> DocumentLoaderStatus {
         self.0.Query().LoaderStatus()
     }

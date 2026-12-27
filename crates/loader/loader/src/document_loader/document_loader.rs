@@ -90,6 +90,7 @@ pub struct DocumentLoader {
     parser: Option<DocumentParserState>,
     status: DocumentLoaderStatus,
     body_finished: bool,
+    received_bytes: u64,
     needs_input: bool,
     failure: Option<(io::ErrorKind, String)>,
     wake: Option<URLWakeCallback>,
@@ -180,6 +181,7 @@ impl DocumentLoader {
             parser: None,
             status: DocumentLoaderStatus::kIdle,
             body_finished: false,
+            received_bytes: 0,
             needs_input: true,
             failure: None,
             wake: None,
@@ -261,6 +263,20 @@ impl DocumentLoader {
             .as_ref()
             .is_some_and(DocumentParserState::IsPaused)
     }
+    // ProgressTracker::IncrementProgress. A missing length gets a 1 MiB
+    // estimate. Decoded bytes can outgrow the advertised transfer length.
+    pub(crate) fn BodyProgress(&self) -> f64 {
+        if self.body_finished {
+            return 1.0;
+        }
+        let estimate = self.response.as_ref()
+            .and_then(|head| head.expected_content_length)
+            .filter(|&length| length > 0)
+            .unwrap_or(1024 * 1024);
+        let received = self.received_bytes as f64;
+        if self.received_bytes > estimate { 0.5 } else { received / estimate as f64 }
+    }
+
     pub fn Status(&self) -> DocumentLoaderStatus {
         self.status
     }
@@ -634,6 +650,7 @@ impl DocumentLoader {
                                 "invalid document body chunk",
                             ));
                         }
+                        self.received_bytes += bytes.len() as u64;
                         remaining -= bytes.len();
                         body_bytes += bytes.len();
                         made_progress = true;

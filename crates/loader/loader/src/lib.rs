@@ -456,6 +456,9 @@ impl<'a> LoaderQuery<'a> {
     pub fn Status(&self) -> LoaderStatus {
         self.0.Status()
     }
+    pub fn BodyProgress(&self) -> f64 {
+        self.0.loader.BodyProgress()
+    }
     pub fn LoaderStatus(&self) -> DocumentLoaderStatus {
         self.0.LoaderStatus()
     }

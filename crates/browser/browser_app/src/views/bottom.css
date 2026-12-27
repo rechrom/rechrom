@@ -6,6 +6,10 @@
 #navigation #back,#navigation #omnibox,#tools,#navigation #cancel{position:relative;background:rgba(255,255,255,.96);border-radius:32px;box-shadow:0 2px 12px rgba(12,29,54,.16),0 0 0 .5px rgba(24,42,68,.08)}
 #navigation #omnibox{margin:0 9px}
 #navigation #field{display:none}
+/* Clip the straight fill to the same silhouette as the address field. */
+#load-track{position:absolute;inset:0;display:flex;align-items:flex-end;padding:0 12px;overflow:hidden;border-radius:inherit;pointer-events:none}
+#load-progress{display:none;height:3px;width:0;background:#1676ed;border-radius:0 2px 2px 0}
+#navigation.editing #load-track{visibility:hidden}
 #navigation #location{font:500 16px system-ui,sans-serif;letter-spacing:-.15px}
 #navigation #site{margin:0 0 0 2px}
 #navigation #reload{margin-right:2px}
@@ -42,6 +46,7 @@
      Page so intermediate positions never need a new window scene. */
   #navigation,#panel{transition:bottom 270ms cubic-bezier(.32,0,.26,1),padding-left 260ms ease-out,padding-right 260ms ease-out}
   #navigation.editing{transition-timing-function:cubic-bezier(.23,.52,.25,1),ease-out,ease-out}
+  #load-progress{transition:width 140ms ease-out}
   #navigation #omnibox{transition:margin-left 260ms cubic-bezier(.2,.8,.2,1),margin-right 260ms cubic-bezier(.2,.8,.2,1)}
   #navigation #back,#tools{transition:width 260ms cubic-bezier(.2,.8,.2,1),opacity 140ms ease-out 65ms,visibility 0s,transform 200ms ease-out,background-color 180ms ease-out}
   #navigation.editing #back,#navigation.editing #tools{transition:width 260ms cubic-bezier(.2,.8,.2,1),opacity 85ms ease-out,visibility 0s linear 90ms}

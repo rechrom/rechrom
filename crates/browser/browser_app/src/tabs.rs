@@ -23,6 +23,7 @@ impl<P> Tab<P> {
                     location: "about:home".into(),
                     title: "New tab".into(),
                     loading: false,
+                    load_progress: 0,
                 },
             ),
             omnibox: Default::default(),

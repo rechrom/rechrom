@@ -64,6 +64,10 @@ pub(crate) struct DocumentPaintTiming {
 }
 
 impl DocumentPaintTiming {
+    pub(super) fn HasFirstContentfulPaint(&self) -> bool {
+        self.first_contentful_paint.get()
+    }
+
     /// PaintTimingDetector::NotifyScroll (paint_timing_detector.cc): a user
     /// or compositor scroll stops the largest contentful paint candidates.
     pub(super) fn NotifyScroll(&self, scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType) {

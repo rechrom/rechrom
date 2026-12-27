@@ -26,6 +26,7 @@ pub enum HTTPStreamEvent {
         /// The response's header fields (Content-Range, Accept-Ranges and
         /// Content-Length for a ranged media load).
         headers: Vec<(String, String)>,
+        expected_content_length: Option<u64>,
         status: i64,
         final_url: String,
         content_type: String,
@@ -282,7 +283,7 @@ async fn transfer(
     let ResponseStart {
         redirects,
         send_start: _,
-        expected_content_length: _,
+        expected_content_length,
         headers,
         mut incoming,
         status,
@@ -307,6 +308,7 @@ async fn transfer(
     send(
         tx,
         Ok(HTTPStreamEvent::Response {
+            expected_content_length,
             redirects,
             headers,
             status,

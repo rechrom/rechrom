@@ -23,7 +23,10 @@ impl Options {
             prefers_reduced_motion: self.prefers_reduced_motion,
             smooth_scrolling: self.smooth_scrolling,
             touch_zoom: self.touch_zoom,
-            main_frame_clips_content: !self.bottom_navigation(),
+            // WebView::ApplyWebPreferences only disables the root clip
+            // for whole-document recording. Toolbar placement affects the
+            // visual viewport, never the scroll node's cull expansion.
+            main_frame_clips_content: true,
             overlay_scrollbars: overlay_scrollbars()?,
         })
     }

@@ -114,10 +114,34 @@ struct BrowserRoot {
     menu: Option<MenuKind>,
     panel: Panel,
     dock_bottom: Option<u32>,
+    load_progress: Option<u8>,
+    // Only the active main view can inherit a committed predecessor's pixels.
+    paint_holding: Option<(Document, Instant)>,
     bindings: [Option<(Document, viz::adapter::SurfaceId)>; EMBEDDED_VIEWS.len()],
 }
 
 impl BrowserRoot {
+    // RenderFrameHostManager::CommitPending / RenderWidgetHostImpl::
+    // InitializePaintHolding. Start at commit, never during the request.
+    fn commit_navigation(&mut self, previous: Document, next: Document, allowed: bool) {
+        // blink/common/widget/constants.cc, kNewContentRenderingDelay.
+        const NEW_CONTENT_RENDERING_DELAY: Duration = Duration::from_secs(4);
+        self.paint_holding = (allowed && self.bindings[0].is_some_and(|(doc, _)| doc == previous)
+            && !self.surfaces.contains_key(&next))
+            .then(|| (next, Instant::now() + NEW_CONTENT_RENDERING_DELAY));
+    }
+
+    fn update_progress(&mut self, status: &browser::web_contents::PageStatus) {
+        if !self.view.layout.navigation.at_bottom {
+            return;
+        }
+        let next = status.loading.then_some(status.load_progress);
+        if self.load_progress != next {
+            self.load_progress = next;
+            self.page.visual_patch(BrowserView::load_progress(next));
+        }
+    }
+
     /// Keep the previous Surface during a same-tab navigation, but never
     /// show another tab's pixels or resurrect a dismissed overlay.
     fn embed(
@@ -127,6 +151,13 @@ impl BrowserRoot {
         viewport: Viewport,
         dock_bottom: u32,
     ) -> u64 {
+        self.update_progress(&tabs.active.contents.status);
+        // A tab change, the new frame or the deadline releases this fallback.
+        // Unrelated toolbar changes must never renew the deadline.
+        self.paint_holding = self.paint_holding.filter(|(target, deadline)| {
+            Some(*target) == documents[0] && !self.surfaces.contains_key(target)
+                && Instant::now() < *deadline
+        });
         let mut patches = Vec::new();
         if viewport.toolbar_at_bottom && self.dock_bottom != Some(dock_bottom) {
             self.dock_bottom = Some(dock_bottom);
@@ -142,11 +173,9 @@ impl BrowserRoot {
         for ((binding, id), document) in self.bindings.iter_mut().zip(EMBEDDED_VIEWS).zip(documents) {
             let next = document.and_then(|doc| {
                 self.surfaces.get(&doc).map(|&surface| (doc, surface))
-                    .or_else(|| {
-                        binding.filter(|(previous, _)| {
-                            Some(doc) == documents[0] && previous.0 == doc.0
-                        })
-                    })
+                    .or_else(|| binding.filter(|_| {
+                        self.paint_holding.is_some_and(|(target, _)| target == doc)
+                    }))
             });
             if *binding != next {
                 *binding = next;
@@ -498,6 +527,8 @@ pub(crate) fn spawn(
             menu: None,
             panel: Panel::default(),
             dock_bottom: None,
+            load_progress: None,
+            paint_holding: None,
             bindings: Default::default(),
         })
     } else {
@@ -559,13 +590,21 @@ pub(crate) fn spawn(
             }
             let mut pending_message = None;
             loop {
-                host.expire_validation_message(Instant::now());
+                let now = Instant::now();
+                host.expire_validation_message(now);
+                let paint_deadline = host.toolbar.as_ref()
+                    .and_then(|root| root.paint_holding.map(|(_, deadline)| deadline));
+                if paint_deadline.is_some_and(|deadline| now >= deadline) {
+                    host.scene();
+                    continue;
+                }
                 let message = if let Some(message) = pending_message.take() {
                     message
                 } else if let Some(deadline) = host
                     .wheel_input
                     .pending_wheel_end_deadline()
                     .into_iter()
+                    .chain(paint_deadline)
                     .chain(
                         host.validation_overlay
                             .as_ref()
@@ -2151,6 +2190,14 @@ impl Host {
         }
     }
 
+    // InputRouterImpl stays inactive for the replacement while the visible
+    // pixels still belong to the old widget. Browser controls remain live.
+    fn interactive_content(&self) -> Option<&Handle> {
+        let page = self.tabs.active.contents.primary_page()?;
+        let holding = self.toolbar.as_ref().and_then(|root| root.paint_holding);
+        (!holding.is_some_and(|(target, _)| target == page.document)).then_some(page)
+    }
+
     fn input_surface_at(&self, point: Offset) -> Option<SurfaceRoute> {
         let content_origin = Offset {
             x: 0.0,
@@ -2182,7 +2229,7 @@ impl Host {
                 origin: Offset::default(),
             })
         } else {
-            self.tabs.active.contents.primary_page().map(|page| SurfaceRoute {
+            self.interactive_content().map(|page| SurfaceRoute {
                 document: page.document,
                 origin: content_origin,
             })
@@ -2469,7 +2516,7 @@ impl Host {
                     if self.tabs.active.omnibox.focused {
                         Some(TOOLBAR)
                     } else {
-                        self.tabs.active.contents.primary_page().map(|page| page.document)
+                        self.interactive_content().map(|page| page.document)
                     }
                 });
             let Some(target) = self.input_surfaces.Keyboard(key, current) else {
@@ -2622,7 +2669,7 @@ impl Host {
             if let Some(toolbar) = &self.toolbar {
                 toolbar.page.input(input, queued_at, samples);
             }
-        } else if let Some(page) = self.tabs.active.contents.primary_page() {
+        } else if let Some(page) = self.interactive_content() {
             page.input(input, queued_at, samples);
         }
         Ok(())
@@ -2704,13 +2751,17 @@ impl Host {
         let tab_id = document.0;
         if self.tabs.get(tab_id).and_then(|tab| tab.contents.pending_generation()) == Some(document.1) {
             match &event {
-                Event::HistoryCommitted { .. } => {
+                Event::HistoryCommitted { item, .. } => {
                     let active = self.tabs.active.id == tab_id;
                     let tab = self.tabs.get_mut(tab_id).expect("pending tab");
                     // ContentFaviconDriver::DidFinishNavigation. A pending or
                     // cancelled navigation keeps the previous entry's icon.
                     tab.favicon = None;
+                    let allow_holding = active && tab.contents.can_hold_previous_paint(&item.url);
                     if let Some(previous) = tab.contents.commit_pending_navigation(document.1) {
+                        if let Some(root) = self.toolbar.as_mut().filter(|_| active) {
+                            root.commit_navigation(previous.document, document, allow_holding);
+                        }
                         self.input_surfaces.SurfaceRemoved(previous.document);
                         self.auxiliary_navigation_targets
                             .retain(|_, target| target.source != previous.document);
@@ -2896,6 +2947,16 @@ impl Host {
                 }
                 self.drag_regions = regions;
                 self.scene();
+            }
+            Event::LoadProgress(progress) if !toolbar && !popup => {
+                let Some(tab) = self.tabs.get_mut(document.0) else { return Ok(()) };
+                let status = tab.contents.primary_status_mut();
+                status.load_progress = status.load_progress.max(progress);
+                if active && tab.contents.pending_generation().is_none() {
+                    if let Some(chrome) = &mut self.toolbar {
+                        chrome.update_progress(&tab.contents.status);
+                    }
+                }
             }
             Event::Favicon(icon) if !toolbar && !popup => {
                 // The Page identity check above rejects retired generations.

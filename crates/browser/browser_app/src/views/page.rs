@@ -35,6 +35,17 @@ impl BrowserView {
         }
     }
 
+    pub fn load_progress(percent: Option<u8>) -> Patch {
+        Patch::Attribute {
+            id: "load-progress".into(),
+            name: "style".into(),
+            value: Some(match percent {
+                Some(p) => format!("display:block;width:{p}%"),
+                None => "display:none".into(),
+            }),
+        }
+    }
+
     pub fn document(&self) -> String {
         let mut html = String::from(r#"<!doctype html><html><head><style>"#);
         html.push_str(include_str!("controls.css"));
@@ -129,6 +140,9 @@ input{{flex:1;min-width:8px;width:100%;height:{input}px;padding:0 10px 0 {left}p
                 include_str!("icons/clear.svg")
             )
             .unwrap();
+        }
+        if nav.at_bottom {
+            html.push_str(r#"<div id="load-track"><div id="load-progress"></div></div>"#);
         }
         html.push_str("</div>");
         if nav.at_bottom {
