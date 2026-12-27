@@ -108,8 +108,8 @@ static void recordBridge(ProbeWindow *window, ProbeContact *contact) {
 @implementation ProbeWindow
 - (void)observeSystemGestures {
     self.observeArbitration = [self respondsToSelector:@selector(_systemGestureRecognitionIsPossible)];
-    self.forwardArbitration = self.observeArbitration &&
-        [NSUserDefaults.standardUserDefaults boolForKey:@"arbitration"] && [self enableGestureArbitration];
+    self.forwardArbitration = [NSUserDefaults.standardUserDefaults boolForKey:@"arbitration"] &&
+        [self enableGestureArbitration];
     if (self.observeArbitration) {
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(systemGestureChanged:)
             name:SystemGestureNotification object:self];
@@ -501,6 +501,7 @@ static NSArray<NSString *> *modes(void) { return @[@"ruler",@"article",@"feed",@
     if (self.probe.ready || !o.serial || o.serial == self.checkedSerial) return;
     self.checkedSerial = o.serial;
     Sample area = [self boundsSample:"ready"];
+    area.flags = self.probe.forwardArbitration << 1;
     if (o.time < self.geometryTime || o.width != lround((area.width-self.page.laneWidth)*area.scale) ||
         o.height != lround((area.height+Toolbar)*area.scale) || o.scale != area.scale) return;
     if (modeIndex == Online) {
@@ -683,6 +684,7 @@ static NSArray<NSString *> *modes(void) { return @[@"ruler",@"article",@"feed",@
 @implementation ProbeApp
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
     NSUserDefaults *settings = NSUserDefaults.standardUserDefaults;
+    [settings registerDefaults:@{@"arbitration": @YES}];
     modeIndex = [modes() indexOfObject:[settings stringForKey:@"mode"] ?: @"ruler"];
     if (modeIndex == NSNotFound) modeIndex = 0;
     rowCount = [settings integerForKey:@"rows"] == 13 ? 13 : 384;
