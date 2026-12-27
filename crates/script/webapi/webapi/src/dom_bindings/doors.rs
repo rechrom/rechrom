@@ -123,6 +123,24 @@ pub trait SystemClipboardHost {
     /// The frame Document's URL (LocalFrame::GetDocument()->Url(), the
     /// HTML writer's base and source URL).
     fn DocumentURL(&self) -> String;
+    /// SystemClipboard::ReadAvailableTypes with ReadPlainText / ReadHTML /
+    /// ReadSvg over the clipboard's current contents; None when the frame has
+    /// no SystemClipboard.
+    fn ReadRepresentations(&self) -> Option<ClipboardReadRepresentations>;
+    /// CreateStrictlyProcessedMarkupWithContext(frame Document, markup,
+    /// fragment_start, fragment_end, url, kIncludeNode, ResolveUrls::kAll), the
+    /// ClipboardHtmlReader / ClipboardSvgReader sanitization; None when the
+    /// markup does not stabilize.
+    fn CreateStrictlyProcessedMarkup(&self, markup: &str, start: usize, end: usize, url: &str) -> Option<String>;
+}
+
+/// The clipboard's readable representations.
+#[derive(Clone, Debug, Default)]
+pub struct ClipboardReadRepresentations {
+    pub plain_text: String,
+    /// The markup, its source URL and fragment start / end (UTF-16 offsets).
+    pub html: Option<(String, String, usize, usize)>,
+    pub svg: Option<String>,
 }
 
 /// The representations one async-clipboard write commits.

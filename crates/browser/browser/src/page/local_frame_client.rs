@@ -324,6 +324,11 @@ impl WebLocalFrameClient for SubframeWebClient {
             .map(|host| host.borrow().ClipboardAccessPolicy())
             .unwrap_or_default()
     }
+    fn ClipboardPermissionGranted(&self, origin: &str, write: bool, has_user_gesture: bool) -> bool {
+        self.Host()
+            .map(|host| host.borrow().ClipboardPermissionGranted(origin, write, has_user_gesture))
+            .unwrap_or(write && has_user_gesture)
+    }
     fn DidRequestDropNavigation(&mut self, request: &DropNavigationRequest) {
         if let Some(host) = self.Host() {
             host.borrow_mut().DidRequestDropNavigation(request);

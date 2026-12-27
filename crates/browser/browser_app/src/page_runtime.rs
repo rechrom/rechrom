@@ -2985,6 +2985,19 @@ impl WebViewClient for Client {
     }
 }
 impl WebLocalFrameClient for Client {
+    /// PermissionControllerImpl: a DevTools permission override for the
+    /// origin decides; otherwise ClipboardPermissionContext grants a
+    /// sanitized write made with a user gesture.
+    fn ClipboardPermissionGranted(&self, origin: &str, write: bool, has_user_gesture: bool) -> bool {
+        let read_write = devtools::permission_override(origin, "clipboardReadWrite");
+        if !write {
+            return read_write == Some(true);
+        }
+        match devtools::permission_override(origin, "clipboardSanitizedWrite") {
+            Some(granted) => granted || read_write == Some(true),
+            None => read_write == Some(true) || has_user_gesture,
+        }
+    }
     fn CaptureMouseEventsToWidget(&mut self, capture: bool) {
         (self.events)(self.document, Event::CaptureMouseEventsToWidget(capture));
     }

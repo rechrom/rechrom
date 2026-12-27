@@ -751,11 +751,17 @@ impl webapi::dom_bindings::SystemClipboardHost for FrameSystemClipboard {
             return false;
         };
         let policy = client.borrow().ClipboardAccessPolicy();
-        if write {
-            policy.allow_write || has_transient_user_activation
-        } else {
-            policy.allow_read
+        if if write { policy.allow_write } else { policy.allow_read } {
+            return true;
         }
+        // The permission service for the frame Document's origin.
+        let origin = url::Url::parse(&self.DocumentURL())
+            .map(|url| url.origin().ascii_serialization())
+            .unwrap_or_default();
+        let granted = client
+            .borrow()
+            .ClipboardPermissionGranted(&origin, write, has_transient_user_activation);
+        granted
     }
     /// SystemClipboard::ReadPlainText(kStandard).
     fn ReadPlainText(&self) -> Option<String> {
@@ -796,6 +802,38 @@ impl webapi::dom_bindings::SystemClipboardHost for FrameSystemClipboard {
         };
         let written = client.borrow().WriteClipboard(&snapshot).is_ok();
         written
+    }
+    fn ReadRepresentations(&self) -> Option<webapi::dom_bindings::ClipboardReadRepresentations> {
+        let client = self.Client()?;
+        let snapshot = client.borrow().ReadClipboard().ok()?;
+        Some(webapi::dom_bindings::ClipboardReadRepresentations {
+            plain_text: snapshot.plain_text,
+            html: snapshot.html.map(|html| {
+                (
+                    html.markup,
+                    html.source_url,
+                    html.fragment_start as usize,
+                    html.fragment_end as usize,
+                )
+            }),
+            svg: snapshot.svg,
+        })
+    }
+    fn CreateStrictlyProcessedMarkup(&self, markup: &str, start: usize, end: usize, url: &str) -> Option<String> {
+        let units: Vec<u16> = markup.encode_utf16().collect();
+        let end = end.min(units.len());
+        let start = start.min(end);
+        interaction::clipboard::CreateStrictlyProcessedMarkupWithContext(
+            &crate::markup_sanitization::BrowserMarkupSanitizationHost,
+            &units,
+            start,
+            end,
+            url,
+            interaction::embedder::editing::ResolveUrls::All,
+        )
+        .ok()
+        .flatten()
+        .map(|units| String::from_utf16_lossy(&units))
     }
     fn DocumentURL(&self) -> String {
         self.document

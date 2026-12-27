@@ -701,6 +701,16 @@ pub trait WebLocalFrameClient {
     {
         Default::default()
     }
+    /// The browser's PermissionService answer for the async Clipboard API
+    /// (ClipboardPromise::ValidatePreconditions after content settings, for
+    /// the frame's `origin`): clipboard-read, or clipboard-write
+    /// (CLIPBOARD_SANITIZED_WRITE) with the descriptor's has_user_gesture.
+    /// Without an embedder answer Chrome's ClipboardPermissionContext grants a
+    /// sanitized write made with a user gesture and has no prompt to grant
+    /// anything else.
+    fn ClipboardPermissionGranted(&self, _origin: &str, write: bool, has_user_gesture: bool) -> bool {
+        write && has_user_gesture
+    }
     /// This capability is advertised only by a host that routes the complete
     /// foreground/background navigation request after the Page task returns.
     /// DragController::PerformDrag navigates the main frame:

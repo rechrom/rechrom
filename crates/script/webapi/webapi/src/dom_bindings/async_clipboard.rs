@@ -302,28 +302,64 @@ impl DOMJavaScriptBindings {
             } else {
                 // GetSystemClipboardOrReject, then
                 // ReadAvailableCustomAndStandardFormats.
-                let text = clipboard.as_ref().and_then(|clipboard| clipboard.ReadPlainText());
-                match (clipboard.clone(), text) {
-                    (Some(clipboard), Some(text)) => {
-                        let format_names: Vec<String> = if text.is_empty() {
-                            Vec::new()
-                        } else {
-                            vec![clipboard_item::MIME_TYPE_PLAIN_TEXT.to_owned()]
-                        };
+                let representations =
+                    clipboard.as_ref().and_then(|clipboard| clipboard.ReadRepresentations());
+                match (clipboard.clone(), representations) {
+                    (Some(clipboard), Some(representations)) => {
+                        // SystemClipboard::ReadAvailableTypes: the standard
+                        // formats present on the clipboard.
+                        let mut format_names: Vec<String> = Vec::new();
+                        if !representations.plain_text.is_empty() {
+                            format_names.push(clipboard_item::MIME_TYPE_PLAIN_TEXT.to_owned());
+                        }
+                        if representations.html.as_ref().is_some_and(|html| !html.0.is_empty()) {
+                            format_names.push(clipboard_item::MIME_TYPE_HTML.to_owned());
+                        }
+                        if representations.svg.as_ref().is_some_and(|svg| !svg.is_empty()) {
+                            format_names.push(clipboard_item::MIME_TYPE_SVG.to_owned());
+                        }
                         let item_mime_types: Vec<String> = format_names
                             .into_iter()
                             .filter(|format_name| {
                                 clipboard_item::Supports(format_name, format_name.encode_utf16().count())
                             })
                             .collect();
-                        // ClipboardItem::ReadRepresentationFromClipboardReader
-                        // -> ClipboardTextReader::Read: the plain text's
-                        // UTF-8 bytes; no other format has a reader here.
+                        // ClipboardItem::ReadRepresentationFromClipboardReader:
+                        // ClipboardTextReader (the plain text's UTF-8 bytes),
+                        // ClipboardHtmlReader (the HTML strictly processed
+                        // with its fragment and source URL) and
+                        // ClipboardSvgReader (the SVG strictly processed with
+                        // an empty URL), clipboard_reader.cc.
                         let reader: ClipboardFormatReader = Rc::new(move |format: &str| {
-                            if format != clipboard_item::MIME_TYPE_PLAIN_TEXT {
-                                return None;
+                            let current = clipboard.ReadRepresentations()?;
+                            match format {
+                                clipboard_item::MIME_TYPE_PLAIN_TEXT => {
+                                    Some(current.plain_text.into_bytes())
+                                }
+                                clipboard_item::MIME_TYPE_HTML => {
+                                    let (markup, url, start, end) = current.html?;
+                                    if markup.is_empty() {
+                                        return Some(Vec::new());
+                                    }
+                                    Some(
+                                        clipboard
+                                            .CreateStrictlyProcessedMarkup(&markup, start, end, &url)
+                                            .unwrap_or_default()
+                                            .into_bytes(),
+                                    )
+                                }
+                                clipboard_item::MIME_TYPE_SVG => {
+                                    let svg = current.svg?;
+                                    let length = svg.encode_utf16().count();
+                                    Some(
+                                        clipboard
+                                            .CreateStrictlyProcessedMarkup(&svg, 0, length, "")
+                                            .unwrap_or_default()
+                                            .into_bytes(),
+                                    )
+                                }
+                                _ => None,
                             }
-                            clipboard.ReadPlainText().map(String::into_bytes)
                         });
                         let item = Rc::new(ClipboardItem::Lazy(item_mime_types, reader));
                         let id = NativeWrapperStore::Allocate(&*native_store);

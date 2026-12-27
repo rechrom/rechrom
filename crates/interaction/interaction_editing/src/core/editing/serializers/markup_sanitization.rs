@@ -174,6 +174,7 @@ impl StagingDocument {
         &mut self,
         markup: &[u16],
         base_url: &str,
+        resolve: ResolveUrls,
     ) -> Result<Vec<u16>, FragmentError> {
         let fragment = markup_fragment::CreateFragmentFromMarkup(
             self.document.GetDocumentMut(),
@@ -186,17 +187,21 @@ impl StagingDocument {
             &markup_accumulator::MarkupDocument(self.document.GetDocument()),
             fragment,
             false,
-            ResolveUrls::None,
+            resolve,
         ))
     }
 }
 
+/// serialization.cc:860-932 with kIncludeNode; `resolve` is its
+/// should_resolve_urls (the header default is ResolveUrls::kNone; the
+/// async Clipboard readers pass kAll).
 pub fn CreateStrictlyProcessedMarkupWithContext(
     host: &dyn MarkupSanitizationHost,
     markup: &[u16],
     start: usize,
     end: usize,
     base_url: &str,
+    resolve: ResolveUrls,
 ) -> Result<Option<Vec<u16>>, FragmentError> {
     if markup.is_empty() {
         return Ok(None);
@@ -213,6 +218,7 @@ pub fn CreateStrictlyProcessedMarkupWithContext(
         start,
         end,
         base_url,
+        resolve,
     )
 }
 /// Source creates the final native fragment in the live target Document only
@@ -233,7 +239,8 @@ pub fn CreateStrictlyProcessedFragmentFromMarkupWithContext(
         }
         document.RootHandle().Identity()
     };
-    let Some(markup) = CreateStrictlyProcessedMarkupWithContext(host, markup, start, end, "")?
+    let Some(markup) =
+        CreateStrictlyProcessedMarkupWithContext(host, markup, start, end, "", ResolveUrls::None)?
     else {
         return Ok(None);
     };

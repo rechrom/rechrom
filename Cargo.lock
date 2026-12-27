@@ -977,6 +977,7 @@ dependencies = [
  "browser_tracing",
  "serde",
  "serde_json",
+ "url",
 ]
 
 [[package]]

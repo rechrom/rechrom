@@ -378,6 +378,54 @@ pub fn set_file_input_files_handler(handler: FileInputFilesHandler) {
     *file_input_files_handler().lock().unwrap() = Some(handler);
 }
 
+/// content/browser/permissions/permission_overrides.cc (PermissionOverrides,
+/// the DevTools Browser.grantPermissions / setPermission / resetPermissions
+/// state of PermissionControllerImpl): per origin, or for every origin
+/// (`None`), the overridden status of each permission by its DevTools
+/// PermissionType name. `true` is GRANTED; `false` is DENIED or ASK (a
+/// headless browser shows no prompt).
+#[derive(Default)]
+struct PermissionOverrideState {
+    overrides: std::collections::HashMap<Option<String>, std::collections::HashMap<String, bool>>,
+}
+fn permission_override_state() -> &'static std::sync::Mutex<PermissionOverrideState> {
+    static STATE: std::sync::OnceLock<std::sync::Mutex<PermissionOverrideState>> =
+        std::sync::OnceLock::new();
+    STATE.get_or_init(Default::default)
+}
+/// The DevTools PermissionType names (protocol browser.pdl) the overrides
+/// cover; GrantPermissions denies every one it does not list.
+const DEVTOOLS_PERMISSION_TYPES: &[&str] = &[
+    "ar", "audioCapture", "automaticFullscreen", "backgroundFetch", "backgroundSync",
+    "cameraPanTiltZoom", "capturedSurfaceControl", "clipboardReadWrite",
+    "clipboardSanitizedWrite", "displayCapture", "durableStorage", "geolocation",
+    "handTracking", "idleDetection", "keyboardLock", "localFonts", "localNetworkAccess",
+    "midi", "midiSysex", "nfc", "notifications", "paymentHandler", "periodicBackgroundSync",
+    "pointerLock", "protectedMediaIdentifier", "sensors", "smartCard", "speakerSelection",
+    "storageAccess", "topLevelStorageAccess", "videoCapture", "vr", "wakeLockScreen",
+    "wakeLockSystem", "webAppInstallation", "webPrinting", "windowManagement",
+];
+/// The origin key of a request's optional `origin` (url::Origin of it).
+fn permission_origin(params: &Value) -> Result<Option<String>, String> {
+    match params.get("origin").and_then(Value::as_str) {
+        None => Ok(None),
+        Some(origin) => url::Url::parse(origin)
+            .map(|url| Some(url.origin().ascii_serialization()))
+            .map_err(|_| "Permission can't be granted to opaque origins.".to_owned()),
+    }
+}
+/// PermissionOverrides::Get: the origin's override, else the one for every
+/// origin; None when the permission is not overridden.
+pub fn permission_override(origin: &str, name: &str) -> Option<bool> {
+    let state = permission_override_state().lock().unwrap();
+    state
+        .overrides
+        .get(&Some(origin.to_owned()))
+        .and_then(|map| map.get(name))
+        .or_else(|| state.overrides.get(&None).and_then(|map| map.get(name)))
+        .copied()
+}
+
 /// Rechrom extension (Chromium DevTools has no color chooser domain): how a
 /// held color chooser answers its Page. `Some(color)` is ColorChooserClient::
 /// DidChooseColor with an opaque SkColor (0xAARRGGBB); `end` closes the
@@ -1588,6 +1636,65 @@ fn dispatch(request: Value) -> Result<ApiResult, String> {
         // intercept the color chooser). While enabled, a color input's
         // chooser is held instead of shown; disabling ends every held
         // chooser without a color.
+        // browser_handler.cc BrowserHandler::GrantPermissions: every listed
+        // permission GRANTED and every other DENIED for the origin (or all
+        // origins), replacing its previous overrides.
+        "Browser.grantPermissions" => {
+            let origin = permission_origin(&params)?;
+            let permissions: Vec<String> = params
+                .get("permissions")
+                .and_then(Value::as_array)
+                .ok_or("permissions must be an array")?
+                .iter()
+                .map(|value| value.as_str().map(str::to_owned).ok_or("permissions must be strings"))
+                .collect::<Result<_, _>>()?;
+            if let Some(unknown) = permissions
+                .iter()
+                .find(|name| !DEVTOOLS_PERMISSION_TYPES.contains(&name.as_str()))
+            {
+                return Err(format!("Unknown permission type: {unknown}"));
+            }
+            let map = DEVTOOLS_PERMISSION_TYPES
+                .iter()
+                .map(|name| ((*name).to_owned(), permissions.iter().any(|p| p == name)))
+                .collect();
+            permission_override_state().lock().unwrap().overrides.insert(origin, map);
+            Ok(json!({}))
+        }
+        // BrowserHandler::SetPermission: one permission (descriptor name)
+        // set to granted, denied or prompt for the origin (or all origins).
+        "Browser.setPermission" => {
+            let origin = permission_origin(&params)?;
+            let name = params
+                .get("permission")
+                .and_then(|permission| permission.get("name"))
+                .and_then(Value::as_str)
+                .ok_or("permission.name must be a string")?;
+            let granted = match params.get("setting").and_then(Value::as_str) {
+                Some("granted") => true,
+                Some("denied") | Some("prompt") => false,
+                _ => return Err("Invalid permission setting".into()),
+            };
+            // PermissionDescriptor names map to their PermissionType.
+            let name = match name {
+                "clipboard-read" => "clipboardReadWrite",
+                "clipboard-write" => "clipboardSanitizedWrite",
+                other => other,
+            };
+            permission_override_state()
+                .lock()
+                .unwrap()
+                .overrides
+                .entry(origin)
+                .or_default()
+                .insert(name.to_owned(), granted);
+            Ok(json!({}))
+        }
+        // BrowserHandler::ResetPermissions.
+        "Browser.resetPermissions" => {
+            permission_override_state().lock().unwrap().overrides.clear();
+            Ok(json!({}))
+        }
         "Page.setInterceptColorChooserDialog" => {
             let enabled = params
                 .get("enabled")

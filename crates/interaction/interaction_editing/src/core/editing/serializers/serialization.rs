@@ -229,6 +229,7 @@ pub(crate) fn CreateStrictlyProcessedMarkupWithContext(
     mut start: usize,
     mut end: usize,
     base_url: &str,
+    resolve: super::markup_formatter::ResolveUrls,
 ) -> Result<Option<Vec<u16>>, super::selection_markup::FragmentError> {
     if raw.is_empty() {
         return Ok(None);
@@ -248,7 +249,7 @@ pub(crate) fn CreateStrictlyProcessedMarkupWithContext(
         end = markup.len();
     }
     if last_markup == markup {
-        context.ParseAndSerializeFinal(&markup, base_url).map(Some)
+        context.ParseAndSerializeFinal(&markup, base_url, resolve).map(Some)
     } else {
         Ok(None)
     }
