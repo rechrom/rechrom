@@ -42,6 +42,25 @@ pub trait DocumentNodeRemovalObserver {
         _new_length: usize,
     ) {
     }
+
+    /// Document::DidSplitTextNode (SynchronousMutationObserver::
+    /// DidSplitTextNode), from Text::splitText after the connected `old` node
+    /// was truncated and its new next sibling inserted.
+    fn DidSplitTextNode(&self, _document: &PersistentDocument, _old: usize) {}
+
+    /// Document::DidMergeTextNodes (SynchronousMutationObserver::
+    /// DidMergeTextNodes), from Text::MergeNextSiblingNodesIfPossible after
+    /// `merged` took `removed`'s data at `old_length` and before `removed`
+    /// (child `removed_index` of their parent) leaves the tree.
+    fn DidMergeTextNodes(
+        &self,
+        _document: &PersistentDocument,
+        _merged: usize,
+        _removed: usize,
+        _removed_index: usize,
+        _old_length: usize,
+    ) {
+    }
 }
 
 /// The turn that applies one DOM mutation, lent by its caller for that

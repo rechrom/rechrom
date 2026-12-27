@@ -699,7 +699,11 @@ pub(crate) fn Normalize<T: TreeMutation>(tree: &mut T, root: usize) -> Result<()
             if !data.is_empty() {
                 tree.Write(|d| {
                     let offset = length(d, node);
-                    d.ReplaceDataUTF16(node, offset, 0, &data)
+                    d.ReplaceDataUTF16(node, offset, 0, &data)?;
+                    // Document::DidMergeTextNodes(*this, *next_text, offset)
+                    // before next_text->remove() (text.cc).
+                    d.NotifyMergeTextNodes(node, next, offset);
+                    Ok::<(), crate::range::DOMRangeError>(())
                 })?;
             }
             if !tree.RemoveNode(next) {

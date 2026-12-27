@@ -188,3 +188,108 @@ fn RefreshActiveControlSelection(
         );
     }
 }
+
+/// SelectionEditor::DidSplitTextNode (selection_editor.cc): an endpoint in
+/// the split Text past its new length moves into the new next sibling
+/// (UpdatePostionAfterAdoptingTextNodeSplit).
+pub fn DidSplitTextNode(
+    document: &dom::Document,
+    selections: &layout::values::SelectionState,
+    old: usize,
+) {
+    use layout::values::{EditingPosition, EditingPositionAnchorType as Anchor};
+    let Some(selection) = selections.DOMSelection() else {
+        return;
+    };
+    let old_id = document.Node(old).Id();
+    let old_length = document.CharacterDataUTF16(old).len();
+    let Some(next) = document
+        .Node(old)
+        .Parent()
+        .and_then(|parent| {
+            let children = document.Node(parent).Children();
+            let index = children.iter().position(|&child| child == old)?;
+            children.get(index + 1).copied()
+        })
+    else {
+        return;
+    };
+    let next_id = document.Node(next).Id();
+    let update = |position: EditingPosition| {
+        if position.node_id != Some(old_id)
+            || position.anchor != Anchor::OffsetInAnchor
+            || position.offset <= old_length
+        {
+            return position;
+        }
+        EditingPosition::new(next_id, position.offset - old_length)
+    };
+    let anchor = update(selection.anchor);
+    let focus = update(selection.focus);
+    if anchor == selection.anchor && focus == selection.focus {
+        return;
+    }
+    let adjusted = layout::values::DOMSelection {
+        anchor,
+        focus,
+        affinity: selection.affinity,
+    };
+    selections.AdjustDOMSelectionForMutation(adjusted);
+    RefreshActiveControlSelection(document, selections, adjusted);
+}
+
+/// SelectionEditor::DidMergeTextNodes (selection_editor.cc,
+/// UpdatePostionAfterAdoptingTextNodesMerged): an endpoint in the removed
+/// Text moves into the merged one after its old data, and the boundary just
+/// before the removed node becomes the merged node's old end.
+pub fn DidMergeTextNodes(
+    document: &dom::Document,
+    selections: &layout::values::SelectionState,
+    merged: usize,
+    removed: usize,
+    removed_index: usize,
+    old_length: usize,
+) {
+    use layout::values::{EditingPosition, EditingPositionAnchorType as Anchor};
+    let Some(selection) = selections.DOMSelection() else {
+        return;
+    };
+    let merged_id = document.Node(merged).Id();
+    let merged_length = document.CharacterDataUTF16(merged).len();
+    let removed_id = document.Node(removed).Id();
+    let parent_id = document.Node(removed).Parent().map(|parent| document.Node(parent).Id());
+    let update = |position: EditingPosition| match position.anchor {
+        Anchor::BeforeAnchor if position.node_id == Some(removed_id) => {
+            EditingPosition::new(merged_id, merged_length)
+        }
+        Anchor::AfterAnchor if position.node_id == Some(removed_id) => {
+            EditingPosition::new(merged_id, merged_length)
+        }
+        Anchor::AfterAnchor if position.node_id == Some(merged_id) => {
+            EditingPosition::new(merged_id, old_length)
+        }
+        Anchor::OffsetInAnchor if position.node_id == Some(removed_id) => {
+            EditingPosition::new(merged_id, old_length + position.offset)
+        }
+        Anchor::OffsetInAnchor
+            if position.node_id.is_some()
+                && position.node_id == parent_id
+                && position.offset == removed_index =>
+        {
+            EditingPosition::new(merged_id, old_length)
+        }
+        _ => position,
+    };
+    let anchor = update(selection.anchor);
+    let focus = update(selection.focus);
+    if anchor == selection.anchor && focus == selection.focus {
+        return;
+    }
+    let adjusted = layout::values::DOMSelection {
+        anchor,
+        focus,
+        affinity: selection.affinity,
+    };
+    selections.AdjustDOMSelectionForMutation(adjusted);
+    RefreshActiveControlSelection(document, selections, adjusted);
+}

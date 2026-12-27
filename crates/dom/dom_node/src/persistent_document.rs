@@ -8838,6 +8838,30 @@ impl PersistentDocument {
         Ok(())
     }
 
+    /// Document::DidMergeTextNodes's observer step (text.cc
+    /// MergeNextSiblingNodesIfPossible): `merged` has taken `removed`'s data
+    /// at `old_length`; `removed` is still its next sibling.
+    pub(crate) fn NotifyMergeTextNodes(&self, merged: usize, removed: usize, old_length: usize) {
+        if !self.IsConnectedToDocument(merged) {
+            return;
+        }
+        let Some(parent) = self.arena[removed].parent else {
+            return;
+        };
+        let removed_index = self.arena[parent]
+            .children
+            .iter()
+            .position(|&child| child == removed)
+            .unwrap_or(0);
+        let observer = self
+            .node_removal_observer
+            .as_ref()
+            .and_then(std::rc::Weak::upgrade);
+        if let Some(observer) = observer {
+            observer.DidMergeTextNodes(self, merged, removed, removed_index, old_length);
+        }
+    }
+
     // cpp: core/dom/text.cc Text::splitText.
     pub fn SplitText(
         &mut self,
@@ -8873,6 +8897,17 @@ impl PersistentDocument {
                 self.AppendChild(parent, next);
             }
             self.RangeTextNodeSplit(node, next, offset);
+            // Document::DidSplitTextNode: the Ranges above, then the
+            // SynchronousMutationObservers (SelectionEditor).
+            if self.IsConnectedToDocument(node) {
+                let observer = self
+                    .node_removal_observer
+                    .as_ref()
+                    .and_then(std::rc::Weak::upgrade);
+                if let Some(observer) = observer {
+                    observer.DidSplitTextNode(self, node);
+                }
+            }
         } else {
             self.RangeCharacterDataReplaced(node, offset, old.len() - offset, 0);
         }

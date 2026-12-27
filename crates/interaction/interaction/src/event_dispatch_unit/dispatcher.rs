@@ -807,6 +807,38 @@ impl crate::core::input::mouse_event_manager::MouseFrameDispatch
 }
 
 impl dom::node_removal_observer::DocumentNodeRemovalObserver for FrameDocumentObserver {
+    // Document::DidSplitTextNode / DidMergeTextNodes: SelectionEditor's
+    // DidSplitTextNode / DidMergeTextNodes (selection_editor.cc).
+    fn DidSplitTextNode(&self, document: &dom::Document, old: usize) {
+        let Some(units) = self.units.upgrade() else {
+            return;
+        };
+        interaction_editing::core::editing::selection_editor::DidSplitTextNode(
+            document,
+            &units.editing.selections,
+            old,
+        );
+    }
+    fn DidMergeTextNodes(
+        &self,
+        document: &dom::Document,
+        merged: usize,
+        removed: usize,
+        removed_index: usize,
+        old_length: usize,
+    ) {
+        let Some(units) = self.units.upgrade() else {
+            return;
+        };
+        interaction_editing::core::editing::selection_editor::DidMergeTextNodes(
+            document,
+            &units.editing.selections,
+            merged,
+            removed,
+            removed_index,
+            old_length,
+        );
+    }
     // Document::NotifyUpdateCharacterData: SelectionEditor::
     // DidUpdateCharacterData (selection_editor.cc) keeps the frame's DOM
     // selection inside the replaced text.
