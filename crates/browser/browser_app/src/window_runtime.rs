@@ -43,6 +43,14 @@ struct SurfaceReadiness {
 struct SurfaceBeginFrameState {
     last_args: Option<viz::BeginFrameId>,
     last_ack: Option<viz::BeginFrameId>,
+    // Used only by the host pre-commit wait. Viz still requires a real ack.
+    late_deadline: Option<viz::BeginFrameId>,
+}
+
+impl SurfaceBeginFrameState {
+    fn pending(&self, frame_id: viz::BeginFrameId) -> bool {
+        self.last_args == Some(frame_id) && self.last_ack != Some(frame_id)
+    }
 }
 
 impl SurfaceReadiness {
@@ -267,8 +275,21 @@ impl SurfaceReadiness {
     /// itself), so the exemption never applies here.
     fn has_pending_begin_frame_surfaces(&self, current: viz::BeginFrameId) -> bool {
         current.IsSequenceValid()
+            && self.begin_frame_states.values().any(|state| state.pending(current))
+    }
+
+    fn late_deadline(&mut self, document: crate::page_presentation::Document, frame_id: viz::BeginFrameId) {
+        if let Some(state) = self.begin_frame_states.get_mut(&document) {
+            if state.pending(frame_id) {
+                state.late_deadline = Some(frame_id);
+            }
+        }
+    }
+
+    fn has_pending_host_draw(&self, current: viz::BeginFrameId) -> bool {
+        current.IsSequenceValid()
             && self.begin_frame_states.values().any(|state| {
-                state.last_args == Some(current) && state.last_ack != Some(current)
+                state.pending(current) && state.late_deadline != Some(current)
             })
     }
 
@@ -290,6 +311,10 @@ pub(crate) enum Command {
     /// SurfaceManager::SurfaceDamageExpected: a Page producer that needs
     /// BeginFrames was sent this one (CompositorFrameSinkSupport::OnBeginFrame).
     SurfaceDamageExpected {
+        document: crate::page_presentation::Document,
+        frame_id: viz::BeginFrameId,
+    },
+    LateDeadline {
         document: crate::page_presentation::Document,
         frame_id: viz::BeginFrameId,
     },
@@ -538,6 +563,9 @@ fn run(
                 // deadline interval the next OnBeginFrame recomputes it.
                 scheduler.OnPendingSurfacesChanged(surfaces.has_pending_surfaces(current_begin_frame));
             }
+            Ok(Command::LateDeadline { document, frame_id }) => {
+                surfaces.late_deadline(document, frame_id);
+            }
             Ok(Command::DidNotProduceFrame { document, frame_id }) => {
                 browser_tracing::instant(
                     "compositor",
@@ -687,13 +715,13 @@ fn run(
             surfaces.did_schedule_draw();
             dispatch(scheduled_draw(&mut scheduler, frame))?;
         }
-        // Only the display worker completes a scheduled draw. For an idle
-        // tick all expected Page replies precede this decision. Don't keep
-        // the host waiting for Viz's late deadline or change that deadline.
+        // Only the worker completes a scheduled draw. A Page waiting solely
+        // for a possible new tree need not hold the host transaction open.
+        // Keep its Viz deadline and submission path intact.
         if let (Some(done), Some(time)) = (&completion, awaiting_damage) {
             if !scheduler.InsideBeginFrameDeadlineInterval()
                 || (!scheduler.ShouldDraw()
-                    && !surfaces.has_pending_begin_frame_surfaces(current_begin_frame))
+                    && !surfaces.has_pending_host_draw(current_begin_frame))
             {
                 awaiting_damage = None;
                 done(time);
@@ -736,6 +764,29 @@ mod tests {
         state.surface_damage_expected(content, frame(6));
         assert!(state.has_pending_begin_frame_surfaces(frame(6)));
         assert!(!state.has_pending_begin_frame_surfaces(frame(5)));
+    }
+
+    #[test]
+    fn late_input_deadline_releases_only_its_own_host_wait() {
+        let mut state = SurfaceReadiness::default();
+        let content = (1, 1);
+        let controls = (0, 0);
+        let frame = viz::BeginFrameId { source_id: 1, sequence_number: 5 };
+        let next = viz::BeginFrameId { sequence_number: 6, ..frame };
+        state.surface_damage_expected(content, frame);
+        state.surface_damage_expected(controls, frame);
+        state.late_deadline(content, frame);
+        assert!(state.has_pending_host_draw(frame));
+        assert!(state.surface_acked(controls, frame));
+        assert!(!state.has_pending_host_draw(frame));
+        assert!(state.has_pending_begin_frame_surfaces(frame));
+        assert!(state.surface_acked(content, frame));
+        assert!(!state.has_pending_begin_frame_surfaces(frame));
+
+        state.surface_damage_expected(content, next);
+        state.late_deadline(content, frame);
+        assert!(state.has_pending_host_draw(next));
+        assert!(state.has_pending_begin_frame_surfaces(next));
     }
 
     #[test]

@@ -63,9 +63,12 @@ to UIKit.
 On iOS 18+ every dispatched UIUpdateLink frame uses the same bounded
 wait in `beforeCATransactionCommit`, including touch-down and lift.
 Gesture recognition has no role in this decision. The display worker signals
-after the draw attempt. If all expected pages have replied without damage,
-the window scheduler can release the wait early. Both paths identify the
-update by its source timestamp. The browser never waits for UIKit and no
+after the draw attempt. When no draw is scheduled, the window can wake
+UIKit once each expected Page has acknowledged the frame or reported
+that its input batch left the active tree idle at a cc `LATE` deadline.
+Viz still waits for the real Page submission or acknowledgement.
+Animation-only frames retain the normal wait. Both wake paths identify
+the update by its source timestamp. The browser never waits for UIKit and no
 nested RunLoop runs. The main thread takes the newest complete image
 directly. Late images still use the queued delivery path.
 

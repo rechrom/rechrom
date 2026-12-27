@@ -648,6 +648,29 @@ fn release_and_dispatch_can_straddle_the_first_crossing_of_slop() {
 }
 
 #[test]
+fn lift_immediately_after_grant_keeps_the_recognized_pan_velocity() {
+    use TouchArbitration::{GrantQueued, Granted, Pending};
+    for lift_delta in [2., 12.] {
+        let mut p = direct_pan();
+        let change = |state| TouchArbitrationChange { start_id: 1, state };
+        send(&mut p, contact(kTouchStart, 1, 0, [0.; 2]));
+        p.TouchArbitrationChanged(change(Pending));
+        send(&mut p, contact(kTouchMove, 2, 10, [0., 15.]));
+        p.TouchArbitrationChanged(change(GrantQueued));
+        assert!(send(&mut p, contact(kTouchMove, 3, 20, [0., 45.])).is_empty());
+        p.TouchArbitrationChanged(change(Granted));
+
+        let up = send(&mut p, contact(kTouchEnd, 4, 24, [0., 45. + lift_delta]));
+        assert_eq!(
+            up.iter().map(|e| e.GetType()).collect::<Vec<_>>(),
+            [kGestureScrollBegin, kGestureFlingStart]
+        );
+        // Began observes 0.8 * 1500 + 0.2 * 3000 pt/s before the rebase.
+        assert_eq!(up[1].data.fling_start.velocity_y, 1800.);
+    }
+}
+
+#[test]
 fn early_grant_preserves_slop_and_pending_lift_or_cancel_cannot_fling() {
     use TouchArbitration::{Granted, Pending};
     for end in [kTouchCancel, kTouchEnd] {

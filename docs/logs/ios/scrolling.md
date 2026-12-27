@@ -458,7 +458,13 @@ Current   pulse -> beforeCATransactionCommit [wait] -> assign -> commit N
   and matches the source timestamp so a late signal cannot wake the next
   update.
 - **Wake without the main queue.** The display worker signals after the draw
-  attempt. Viz can finish early when all expected Pages report no damage.
+  attempt. A touch batch requests an impl frame directly. Routing that request
+  through `SetNeedsAnimate` also scheduled document work on every contact.
+  When input interrupts a fling, cc can still keep a `LATE` deadline open
+  for a possible new tree. With no draw scheduled, the window releases UIKit
+  once each expected Page has replied or reported that its input left the
+  active tree idle. This preserves Viz's real acknowledgements and deadlines.
+  Animation-only frames still wait for the document.
   Waiting for a queued main-thread assignment would block the very thread
   needed to run it. The callback takes the latest complete image directly.
 - **Bound the cost.** For each dispatched UIUpdateLink frame, wait once

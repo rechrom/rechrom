@@ -143,6 +143,10 @@ impl EngineAssembly {
             shut_down: false,
         })
     }
+    pub(crate) fn HasLateDeadline(&self, id: compositor_scheduler::begin_frame::BeginFrameId) -> bool {
+        self.scheduler.HasLateDeadline(id)
+    }
+
     pub(crate) fn BeginFrame(
         &mut self,
         args: BeginFrameArgs,

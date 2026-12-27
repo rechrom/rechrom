@@ -123,7 +123,10 @@ impl ScrollViewPan {
         if self.pending() {
             return None;
         }
-        let mut velocity = if scrolling {
+        // A grant can rebase a recognized pan just before lift, with no
+        // scroll delta delivered yet. Only an unrecognized pan needs UP
+        // to cross slop and contribute a new velocity sample.
+        let mut velocity = if self.recognized() {
             self.velocity(e, raw)
         } else if e.delivery.is_some() {
             raw.lift_velocity(e, self.travel, config.touch_slop)?
