@@ -230,6 +230,34 @@ for free motion (250 pt/s) or a fast flick (600 pt/s). Repeated flicks
 multiply displacement using the length of that travel. The first step
 checks the latched node again after any deferred hit test.
 
+**What breaks a run of fast flicks?** Verified in UIKitCore 23D8133,
+arm64 simulator, UUID F305BAE9-D353-3315-B495-FF836066D169.
+Offsets below are relative to the image base for ordinary scrolling.
+
+```text
+_beginTrackingWithEvent: +0x17062e0    catch live motion within 1 s of lift
+_updatePanGesture        +0x16f2334    check enabled axes even at zero travel
+_endPanNormal:           +0x16f441c    clear gain and count outside bounds
+                         +0x16f4a60    count a fast lift or clear both
+```
+
+A reversal or a nonzero speed below 130 pt/s breaks continuity during
+the pan. A fast lift (at least 600 pt/s before the release blend) can
+then start a new run. The fourth qualifying flick gets the first boost.
+Using an 80 ms gap between scroll deltas lost both the initial velocity
+and the distinction between a delayed start and a slow one.
+
+In a 120 Hz feed recording on iOS 26.4, flick 51 began at 14.8 pt/s
+with zero travel. Counting from 51 gave gains of 1.576 and 2.270 on
+54 and 55. Skipping only that initial velocity check in replay gave
+5.026 and 6.413. Flick 119 began at 239.6 pt/s and kept its boost
+despite 83.4 ms from down to the first sample that moved the page.
+
+Replaying contacts and grants through the input code matched 84/84
+interior targets to the pixel, up from 75/84. This projects travel from
+the recorded lift offset and estimates stretch from the last assigned
+Rechrom image. It does not measure presentation or edge collisions.
+
 An elastic return starts at lift delivery. Rounding that time to a nearby
 refresh moved the origin by up to half an interval. For free motion, the
 last delivered move and lift determine the initial step. If that timing

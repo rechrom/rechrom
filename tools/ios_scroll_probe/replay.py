@@ -411,9 +411,8 @@ def run(args, plan, name, out, mode="ruler"):
     manual = name not in plan["cases"]
     preset = getattr(args, "preset", "current")
     axe = getattr(args, "axe", "axe")
-    arbitration = getattr(args, "arbitration", False)
     request = dict(case=name, mode=mode, session=session, preset=preset, plan=plan,
-                   arbitration=arbitration)
+                   arbitration=args.arbitration)
     (out / "request.json").write_text(json.dumps(request, indent=2, allow_nan=False) + "\n")
 
     def sim(*cmd):
@@ -424,7 +423,7 @@ def run(args, plan, name, out, mode="ruler"):
     sim("launch", "--terminate-running-process", args.udid, args.bundle,
         "-probeSession", str(session), "-mode", mode,
         "-trace", str(int(args.trace)), "-quality", str(int(args.quality)),
-        "-arbitration", str(int(arbitration)),
+        "-arbitration", str(int(args.arbitration)),
         "-rows", "13" if name.startswith("edge") else "384",
         "-load", "1" if name in ("loaded", "blockingLoaded") else "0",
         "-blocking", "1" if name in ("blockingPan", "blockingLoaded") else "0")
@@ -450,7 +449,7 @@ def run(args, plan, name, out, mode="ruler"):
             events = wait_for(src, session, dst, mode, expected=expected, tail=args.tail, manual=manual)
             complete = True
         validate(events, expected, manual)
-        if arbitration:
+        if args.arbitration:
             validate_arbitration(events, expected)
         stats, _, _ = analyze.metrics(events)
         print(out, "pixel match (%)", stats.get("pixel_match_pct"), "max error (pt)", stats.get("max_abs_pt"))
@@ -480,8 +479,8 @@ def main():
     p.add_argument("--record", "--video", "--record-video", action="store_true",
                    help="record screen.mp4 via simctl")
     p.add_argument("--trace", action="store_true", help="request engine timing diagnostics")
-    p.add_argument("--arbitration", action="store_true",
-                   help="forward and verify the system Gesture gate callbacks")
+    p.add_argument("--arbitration", action=argparse.BooleanOptionalAction, default=True,
+                   help="forward and verify the system Gesture gate callbacks (default on)")
     p.add_argument("--quality", action="store_true", help="also sample image quality on the ruler")
     p.add_argument("--manual", action="store_true",
                    help="show takeover or alternating instructions and optionally check an exported CSV")

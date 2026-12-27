@@ -231,8 +231,19 @@ impl Default for ScrollEnd {
         }
     }
 }
+/// Signs and slowdowns of recognized pan velocities. The scroll node
+/// determines which axes count, possibly only after the last pan action.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PanMotion {
+    pub(crate) positive: [bool; 2],
+    pub(crate) negative: [bool; 2],
+    pub(crate) slow_axis: [bool; 2],
+    pub(crate) slow_vector: bool,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct FlingStart {
+    pub pan_motion: PanMotion,
     /// Original blended velocity in DIPs/s, before narrowing to the routed
     /// velocity components. Only unchanged axes can retain this precision.
     pub pan_velocity: Option<[f64; 2]>,
@@ -253,6 +264,7 @@ impl Default for FlingStart {
         Self {
             velocity_x: Default::default(),
             velocity_y: Default::default(),
+            pan_motion: PanMotion::default(),
             pan_velocity: None,
             current_pan_velocity: None,
             first_step: None,

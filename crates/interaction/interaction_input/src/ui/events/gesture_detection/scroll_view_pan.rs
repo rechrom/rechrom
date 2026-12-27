@@ -7,7 +7,7 @@ use super::gesture_configuration::GestureProviderConfig;
 use super::velocity_tracker::{sample_time, PanVelocity, VelocityTracker};
 use crate::host::input_event::TouchArbitration;
 use crate::host::TouchDelivery;
-use crate::public::common::input::web_gesture_event::FlingStart;
+use crate::public::common::input::web_gesture_event::{FlingStart, PanMotion};
 use crate::public::common::input::web_touch_event::WebTouchEvent;
 use crate::ui::events::gestures::fling_curve::ScrollViewFlingCurve;
 use std::time::{Duration, Instant};
@@ -20,6 +20,8 @@ pub(super) struct ScrollViewPan {
     // slop and interrupting active deceleration both request Began.
     pending: bool,
     begin_requested: bool,
+    pending_velocity: [f64; 2],
+    motion: PanMotion,
     has_previous_action: bool,
     last_delivery: Option<Instant>,
 }
@@ -53,6 +55,9 @@ impl ScrollViewPan {
             TouchArbitration::Granted if self.pending => {
                 self.pending = false;
                 if self.recognized() {
+                    // Began has zero translation after rebasing, but its
+                    // velocity still participates in flick continuity.
+                    self.motion.observe(self.pending_velocity);
                     self.rebase();
                 }
             }
@@ -72,6 +77,7 @@ impl ScrollViewPan {
         e: &WebTouchEvent,
         focus_delta: (f32, f32),
         slop: f32,
+        raw: &VelocityTracker,
     ) -> (f32, f32) {
         let slop = f64::from(slop);
         let movement = [f64::from(focus_delta.0), f64::from(focus_delta.1)];
@@ -90,9 +96,12 @@ impl ScrollViewPan {
             return (0., 0.);
         }
         self.request_begin();
+        let current = self.velocity(e, raw).current;
         if self.pending() {
+            self.pending_velocity = current;
             return (0., 0.);
         }
+        self.motion.observe(current);
         // Pre-slop samples still contribute to velocity. Only a delivered
         // pan action can start the interval used by the release step.
         self.has_previous_action = was_recognized;
@@ -150,6 +159,7 @@ impl ScrollViewPan {
             return None;
         }
         Some(FlingStart {
+            pan_motion: self.motion,
             pan_velocity: Some(release),
             current_pan_velocity: Some(current),
             velocity_x: vx,

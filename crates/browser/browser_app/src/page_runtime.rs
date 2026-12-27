@@ -2194,8 +2194,10 @@ fn run_impl(
                     )?;
                     // Use only a synchronous lift result. A delayed hit test
                     // must never attach old travel to another touch.
-                    if let Some(travel) = result.touch_pan_travel {
-                        presentation.gestures.TouchPanEnded(ack.unique_touch_event_id, travel);
+                    if let Some(end) = result.touch_pan_end {
+                        presentation.gestures.TouchPanEnded(
+                            ack.unique_touch_event_id, end.travel, end.stretched,
+                        );
                     }
                     presentation.finish_gesture_input(result, &main)?;
                 }

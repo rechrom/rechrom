@@ -154,21 +154,22 @@ class ReplayTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Gesture gate"):
             replay.validate_arbitration(signals, [1])
 
-    def test_arbitration_is_opt_in(self):
+    def test_arbitration_defaults_on_and_allows_control_runs(self):
         class Launched(Exception):
             pass
 
-        for enabled in (False, True):
-            args = SimpleNamespace(udid="sim", bundle=replay.BUNDLE, trace=False, quality=False)
-            if enabled:
-                args.arbitration = True
-            with self.subTest(enabled=enabled), patch.object(
-                replay, "execute", side_effect=[str(self.root), Launched()]
-            ) as execute, self.assertRaises(Launched):
-                replay.run(args, self.plan, "single", self.root, "feed")
+        for flags, enabled in (([], True), (["--arbitration"], True), (["--no-arbitration"], False)):
+            out = self.root / (flags[0] if flags else "default")
+            argv = ["replay.py", "sim", "single", "--out", str(out), *flags]
+            with (self.subTest(flags=flags), patch("sys.argv", argv),
+                  patch.object(replay.shutil, "which", return_value="tool"),
+                  patch.object(replay, "execute", side_effect=[str(self.root), Launched()]) as execute,
+                  self.assertRaises(Launched)):
+                replay.main()
             launch = execute.call_args.args
             self.assertEqual(launch[launch.index("-arbitration") + 1], str(int(enabled)))
-            self.assertIs(json.loads((self.root / "request.json").read_text())["arbitration"], enabled)
+            request = next(out.glob("*/request.json"))
+            self.assertIs(json.loads(request.read_text())["arbitration"], enabled)
 
     def test_capture_only_current_session_through_saved(self):
         src = self.root / "Documents/scroll.csv"
@@ -211,7 +212,7 @@ class ReplayTests(unittest.TestCase):
             src.write_text(stream.getvalue() + "frame,7.")
 
         args = SimpleNamespace(udid="sim", bundle=replay.BUNDLE, record=False, tail=8,
-                               trace=False, quality=False)
+                               trace=False, quality=False, arbitration=False)
         with patch.object(replay, "execute", side_effect=simulator), patch.object(replay.time, "sleep") as sleep:
             replay.run(args, self.plan, "twoFinger", out, "feed")
         sleep.assert_called_once_with(2)

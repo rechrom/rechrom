@@ -2,6 +2,7 @@
 //! subscription state and the synchronous InputHandlerProxy results of an
 //! input call) and the value-only error.
 
+pub use compositor_input::input_handler::TouchPanEnd;
 pub use crate::engine::{
     CompositorError, CompositorInputEffect, CompositorOutput, CompositorPaintInputKind,
 };

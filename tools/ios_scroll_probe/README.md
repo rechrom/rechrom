@@ -131,17 +131,20 @@ contacts can have the same timestamp. Keep ambiguous matches unresolved.
 An input near a pulse need not have affected that frame. Check the input
 and scroll spans, ACKs, participating surfaces and decoded pixel change.
 
-Use `--arbitration` to exercise the browser's
-[window adapter](../../crates/platform/platform_ios/ios/RCGestureWindow.m).
-Both targets observe the Gesture gate's queued and applied phases, preserve
-UIKit's own handlers and use the window notification for cancellation.
-The app enables this at launch. Probe leaves it off by default as a control.
-The separate reference pan supplies measurements only.
+The browser, standalone Probe and replay all enable system gesture
+arbitration by default. The shared
+[window adapter](../../crates/platform/platform_ios/ios/RCGestureWindow.m)
+observes the Gesture gate's queued and applied phases, preserves UIKit's
+own handlers and uses the window notification for cancellation. The
+separate reference pan supplies measurements only.
 
 The private callbacks depend on UIKit's ABI, checked on the iOS 26.3 simulator. Replay rejects
 missing, out-of-order or mismatched gate events. A recording that ends
-before grant cannot establish the order. Without the option, the Probe
-uses immediate recognition and records the window state for comparison.
+before grant cannot establish the order. For an immediate-recognition
+control, pass `--no-arbitration` to replay or `-arbitration 0` to the app.
+The Probe still records window state for comparison. Bit 1 of `ready.flags`
+reports whether the adapter was enabled. Check the gesture events below
+to confirm that the callbacks fired for a particular touch.
 
 On iOS 18+, compare `beforeCommit.sequence` with `assigned.sequence`. The
 former is the last assignment observed on the main thread at that callback.

@@ -5,31 +5,51 @@
 // 0x1356aa0 and 0x1356c58 (gain). All distances here precede widget scaling.
 use crate::{
     base::time::time::TimeTicks,
-    public::common::input::web_gesture_event::{FlingStart, InertialPhaseState, WebGestureEvent},
+    public::common::input::web_gesture_event::{FlingStart, InertialPhaseState, PanMotion, WebGestureEvent},
 };
 
 const CONTINUATION_US: i64 = 1_000_000;
-// A pause breaks a sequence of fast flicks.
-const PAN_IDLE_US: i64 = 80_000;
 const FAST: f64 = 600.;
 const SLOW: f64 = 130.;
 
-struct InterruptedPan {
-    primary: u32,
-    last_sample: TimeTicks,
-    // None marks a reversal. A disabled axis cannot break the run.
-    travel: [Option<f64>; 2],
+impl PanMotion {
+    // UIKitCore 23D8133 _updatePanGesture 0x16f2334..0x16f2454.
+    // These checks use the filtered velocity, including Began. Zero
+    // velocity leaves the direction and the inherited gain unchanged.
+    pub(crate) fn observe(&mut self, v: [f64; 2]) {
+        for (i, speed) in v.into_iter().enumerate() {
+            self.positive[i] |= speed > 0.;
+            self.negative[i] |= speed < 0.;
+            self.slow_axis[i] |= speed != 0. && speed.abs() < SLOW;
+        }
+        let squared = v[0] * v[0] + v[1] * v[1];
+        self.slow_vector |= squared > 0. && squared < SLOW * SLOW;
+    }
+
+    fn continues(self, direction: [f64; 2], axes: [bool; 2]) -> bool {
+        let slow = match axes {
+            [true, true] => self.slow_vector,
+            [true, false] => self.slow_axis[0],
+            [false, true] => self.slow_axis[1],
+            [false, false] => return false,
+        };
+        !slow && (0..2).all(|i| {
+            if !axes[i] {
+                return true;
+            }
+            match (self.positive[i], self.negative[i]) {
+                (true, true) => false,
+                (true, false) => direction[i] >= 0.,
+                (false, true) => direction[i] <= 0.,
+                (false, false) => true,
+            }
+        })
+    }
 }
 
-impl InterruptedPan {
-    fn interval(&self, event: &WebGestureEvent) -> Option<i64> {
-        let us = event
-            .TimeStamp()
-            .ToInternalValue()
-            .saturating_sub(self.last_sample.ToInternalValue());
-        (self.primary == event.primary_unique_touch_event_id && (0..PAN_IDLE_US).contains(&us))
-            .then_some(us)
-    }
+struct InterruptedPan {
+    primary: u32,
+    travel: [f64; 2],
 }
 
 #[derive(Default)]
@@ -57,8 +77,7 @@ impl ScrollViewFlingBooster {
         }
         self.pan = Some(InterruptedPan {
             primary: down.primary_unique_touch_event_id,
-            last_sample: down.TimeStamp(),
-            travel: [Some(0.); 2],
+            travel: [0.; 2],
         });
     }
 
@@ -68,23 +87,13 @@ impl ScrollViewFlingBooster {
             return;
         }
         let Some(pan) = &mut self.pan else { return };
-        let Some(us) = pan.interval(event) else {
-            *self = Self::default();
-            return;
-        };
-        let delta = [update.delta_x, update.delta_y].map(f64::from);
-        // Slop was deducted from the first delta. Once moving, a slow
-        // component of a fast diagonal does not by itself break the run.
-        if pan.travel != [Some(0.); 2] && delta[0].hypot(delta[1]) * 1_000_000. < SLOW * us as f64 {
+        if pan.primary != event.primary_unique_touch_event_id {
             *self = Self::default();
             return;
         }
-        for i in 0..2 {
-            pan.travel[i] = pan.travel[i]
-                .filter(|_| delta[i] * self.direction[i] >= 0.)
-                .map(|distance| distance + delta[i]);
-        }
-        pan.last_sample = event.TimeStamp();
+        // Fallback for a hit test that has not resolved at release.
+        pan.travel[0] += f64::from(update.delta_x);
+        pan.travel[1] += f64::from(update.delta_y);
     }
 
     pub(crate) fn release_on_target(
@@ -93,25 +102,23 @@ impl ScrollViewFlingBooster {
         fling: FlingStart,
         applied: Option<[Option<f64>; 2]>,
     ) {
-        let release = fling.routed_pan_velocity();
+        // _endPanNormal: 0x16f4a60..0x16f4aa8 tests the current
+        // velocity before blending and clears both count and gain.
         let current = fling.routed_current_velocity();
-        let speed = current[0].hypot(current[1]);
+        if current[0].hypot(current[1]) < FAST {
+            *self = Self::default();
+            return;
+        }
+        let axes = applied.map_or([true; 2], |travel| travel.map(|d| d.is_some()));
+        let mut motion = fling.pan_motion;
+        motion.observe(current);
         let pan = self.pan.take().filter(|p| {
-            p.interval(event).is_some()
-                && speed >= SLOW
-                && (0..2).all(|i| {
-                    applied.is_some_and(|travel| travel[i].is_none())
-                        || (p.travel[i].is_some()
-                            && self.direction[i] * current[i] >= 0.
-                            && release[i] * current[i] >= 0.)
-                })
+            p.primary == event.primary_unique_touch_event_id && motion.continues(self.direction, axes)
         });
         if let Some(pan) = pan {
-            // _updatePanGesture (23D8133 +0x16f2658): measure net
-            // content movement in points. Deferred targets have only
-            // the routed deltas until their hit test completes.
+            // _updatePanGesture 0x16f2658 measures net content travel.
             if self.count >= 3 {
-                let [x, y] = applied.unwrap_or(pan.travel).map(Option::unwrap_or_default);
+                let [x, y] = applied.map_or(pan.travel, |d| d.map(Option::unwrap_or_default));
                 let weight = 1. + f64::from(self.count - 3) / 2.;
                 self.extra_gain =
                     (self.extra_gain + weight * (x.hypot(y) / 240.).min(0.9)).min(15.);
@@ -119,14 +126,8 @@ impl ScrollViewFlingBooster {
         } else {
             *self = Self::default();
         }
-        // A slower fourth flick still uses the gain earned on contact.
-        // Only a fast release can pass that gain on to the next contact.
-        self.count = if speed >= FAST {
-            self.count.saturating_add(1)
-        } else {
-            0
-        };
-        self.direction = release;
+        self.count = self.count.saturating_add(1);
+        self.direction = current;
     }
 
     pub(crate) fn reset_target(&mut self) {
@@ -185,73 +186,45 @@ mod tests {
             assert_eq!(gain[0], gain[1]);
         }
         // Turn, then three qualifying diagonal releases. Neither axis
-        // alone reaches 600 pt/s. The fourth uses gain but ends the run.
+        // alone reaches 600 pt/s. A slow release clears gain immediately.
         for _ in 0..3 {
             assert_eq!(flick(-180., [400., 500.]), [1.; 2]);
         }
-        assert_eq!(flick(-180., [0., 400.])[1], 1.75);
+        assert_eq!(flick(-180., [0., 400.]), [1.; 2]);
         assert_eq!(flick(-180., [0., 900.]), [1.; 2]);
     }
 
     #[test]
-    fn interrupted_burst_cannot_recover_gain_after_reversal_slowdown_or_pause() {
+    fn continuity_uses_filtered_velocity_on_enabled_axes_after_recognition() {
         let time = TimeTicks::FromInternalValue;
         let event = |kind, us| WebGestureEvent::new(kind, 0, time(us), GestureDevice::kTouchscreen);
-        let burst = |gap: i64| {
+        let gain = |gap: i64, velocity, horizontal: bool| {
             let mut booster = ScrollViewFlingBooster {
                 count: 3,
                 direction: [600.; 2],
                 ..Default::default()
             };
-            booster.interrupt(
-                &event(Type::kGestureFlingCancel, 1_100_000),
-                time(1_100_000 - gap),
-            );
-            booster
+            booster.interrupt(&event(Type::kGestureFlingCancel, 1_100_000), time(1_100_000 - gap));
+            // Recognition may take longer than 80 ms. Even the first
+            // recognized action with no displacement has a velocity.
+            let mut drag = event(Type::kGestureScrollUpdate, 1_210_000);
+            drag.data.scroll_update.delta_y = 120.;
+            booster.update(&drag);
+            let up = event(Type::kGestureFlingStart, 1_220_000);
+            let mut fling = up.data.fling_start;
+            fling.velocity_y = 900.;
+            fling.pan_motion.observe(velocity);
+            let axes = [horizontal.then_some(0.), Some(120.)];
+            booster.release_on_target(&up, fling, Some(axes));
+            booster.gain()[1]
         };
-        let drag = |booster: &mut ScrollViewFlingBooster, us, dx| {
-            let mut update = event(Type::kGestureScrollUpdate, us);
-            update.data.scroll_update.delta_x = dx;
-            update.data.scroll_update.delta_y = 100.;
-            booster.update(&update);
-        };
-        let mut release = event(Type::kGestureFlingStart, 1_150_000);
-        release.data.fling_start.velocity_x = 600.;
-        release.data.fling_start.velocity_y = 600.;
-        for (dx, expected) in [(-5., 1.), (1., 1.9)] {
-            let mut booster = burst(990_000);
-            drag(&mut booster, 1_110_000, 100.);
-            drag(&mut booster, 1_120_000, dx);
-            drag(&mut booster, 1_130_000, 100.);
-            booster.release_on_target(&release, release.data.fling_start, None);
-            assert_eq!(booster.gain(), [expected; 2]);
-        }
-
-        let mut stopped = burst(15_000);
-        drag(&mut stopped, 1_110_000, 100.);
-        stopped.update(&event(Type::kGestureScrollUpdate, 1_120_000));
-        stopped.release_on_target(&release, release.data.fling_start, None);
-        assert_eq!(stopped.gain(), [1.; 2]);
-
-        let mut slow = burst(15_000);
-        drag(&mut slow, 1_110_000, 180.);
-        let mut mixed = release.clone();
-        mixed.data.fling_start.current_pan_velocity = Some([180., 1200.]);
-        mixed.data.fling_start.velocity_y = 500.;
-        slow.release_on_target(&mixed, mixed.data.fling_start, None);
-        // The vector qualifies even though x by itself is slow.
-        assert_eq!(slow.gain(), [1. + 180_f64.hypot(100.) / 240.; 2]);
-
-        let mut expired = burst(1_000_001);
-        drag(&mut expired, 1_110_000, 100.);
-        expired.release_on_target(&release, release.data.fling_start, None);
-        assert_eq!(expired.gain(), [1.; 2]);
-
-        let mut paused = burst(90_000);
-        drag(&mut paused, 1_110_000, 100.);
-        drag(&mut paused, 1_200_000, 100.);
-        release.SetTimeStamp(time(1_210_000));
-        paused.release_on_target(&release, release.data.fling_start, None);
-        assert_eq!(paused.gain(), [1.; 2]);
+        assert_eq!(gain(1_000_000, [0., 130.], false), 1.5);
+        assert_eq!(gain(1_000_001, [0., 130.], false), 1.);
+        assert_eq!(gain(10_000, [0., 0.], false), 1.5);
+        assert_eq!(gain(10_000, [100., 100.], true), 1.5);
+        assert_eq!(gain(10_000, [100., 100.], false), 1.);
+        assert_eq!(gain(10_000, [-400., 250.], true), 1.);
+        assert_eq!(gain(10_000, [-400., 250.], false), 1.5);
+        assert_eq!(gain(10_000, [0., -400.], false), 1.);
     }
 }

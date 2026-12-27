@@ -95,7 +95,7 @@ pub struct CompositorWheelResult {
     /// Newest transfer in the ordered batch drained after a hit test.
     pub touch_fling_transfer: Option<u64>,
     pub touch_target_changed: bool,
-    pub touch_pan_travel: Option<[Option<f64>; 2]>,
+    pub touch_pan_end: Option<compositor::output::TouchPanEnd>,
     pub touch_return_interrupted: Option<interaction::events::TimeTicks>,
     pub dom_ack: Option<u64>,
     /// Original gesture completions, including deferred hit-test dispatches.
@@ -114,7 +114,7 @@ impl CompositorWheelResult {
                 ));
             }
             E::TouchTargetChanged => self.touch_target_changed = true,
-            E::TouchPanEnded { travel } => self.touch_pan_travel = Some(travel),
+            E::TouchPanEnded(end) => self.touch_pan_end = Some(end),
             E::TouchFlingTransferred { dispatch_id } => {
                 self.touch_fling_transfer = Some(dispatch_id);
             }

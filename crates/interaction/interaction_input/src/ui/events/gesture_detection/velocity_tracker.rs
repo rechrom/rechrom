@@ -83,14 +83,10 @@ impl VelocityTracker {
                 } else {
                     t == last.ticks
                 };
-                // A delivery carries its own sample interval, including a
-                // long first interval after a stationary press.
-                // After motion has begun, discard the pre-pause velocity
-                // before accepting the next movement.
-                if scroll_view
-                    && time - last.time >= PAN_STOPPED
-                    && (!self.velocity_from_deliveries || samples.len() > 1)
-                {
+                // UIPanGestureRecognizer (23D8133 +0xc78c98, +0xc787e8)
+                // rotates delivery samples even across a long interval.
+                // A late move is distinct from a stationary lift.
+                if scroll_view && !self.velocity_from_deliveries && time - last.time >= PAN_STOPPED {
                     samples.clear();
                 } else if duplicate {
                     samples.pop_back();

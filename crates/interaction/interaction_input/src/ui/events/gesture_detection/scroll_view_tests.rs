@@ -157,6 +157,20 @@ fn velocity_uses_delivered_samples_once_and_first_step_uses_delivery_time() {
 }
 
 #[test]
+fn slow_interval_between_deliveries_can_break_a_fast_flick_run() {
+    let mut p = direct_pan();
+    send(&mut p, contact(kTouchStart, 1, 0, [0.; 2]));
+    // 2500, 200 and 2000 pt/s. The 110 ms middle interval counts.
+    for (id, ms, y) in [(2, 10, 25.), (3, 120, 47.), (4, 130, 67.)] {
+        send(&mut p, contact(kTouchMove, id, ms, [0., y]));
+    }
+    let up = send(&mut p, contact(kTouchEnd, 5, 135, [0., 67.]));
+    let fling = up.last().unwrap().data.fling_start;
+    assert!((fling.current_pan_velocity.unwrap()[1] - 560.).abs() < 1e-5);
+    assert!((fling.velocity_y - 1670.).abs() < 1e-3);
+}
+
+#[test]
 fn last_recognized_stationary_action_sets_the_release_interval() {
     let mut p = direct_pan();
     send(&mut p, touch(kTouchStart, 1, [0.; 2]));
@@ -530,6 +544,31 @@ fn grant_rebases_only_a_blocked_pan_and_never_replays_motion() {
     let next = send(&mut p, contact(kTouchMove, 5, 32, [21., -32.]));
     let delta = next[0].data.scroll_update;
     assert_eq!((delta.delta_x, delta.delta_y), (2., 3.));
+}
+
+#[test]
+fn rebased_begin_keeps_its_velocity_even_without_a_scroll_delta() {
+    use TouchArbitration::{Granted, Pending};
+    for (first, second, slow) in [(10., 4., true), (-10., -16., false)] {
+        let mut p = direct_pan();
+        let change = |state| TouchArbitrationChange { start_id: 1, state };
+        send(&mut p, contact(kTouchStart, 1, 0, [0.; 2]));
+        p.TouchArbitrationChanged(change(Pending));
+        // Only the last blocked sample becomes Began. The first pair
+        // blends to about -12 pt/s, the second to about -288 pt/s.
+        send(&mut p, contact(kTouchMove, 2, 58, [0., first]));
+        send(&mut p, contact(kTouchMove, 3, 66, [0., second]));
+        p.TouchArbitrationChanged(change(Granted));
+        for id in 4..=7 {
+            let y = second - f64::from(id - 3) * 16.;
+            send(&mut p, contact(kTouchMove, id, 66 + 8 * i64::from(id - 3), [0., y]));
+        }
+        let up = send(&mut p, contact(kTouchEnd, 8, 102, [0., second - 64.]));
+        let fling = up.last().unwrap();
+        assert_eq!(fling.GetType(), kGestureFlingStart);
+        assert_eq!(fling.data.fling_start.pan_motion.slow_axis[1], slow);
+        assert!(!fling.data.fling_start.pan_motion.positive[1]);
+    }
 }
 
 #[test]
