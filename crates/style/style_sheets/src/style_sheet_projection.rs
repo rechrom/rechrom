@@ -543,19 +543,22 @@ use style_values::{CSSPropertyID};
 /// Read the package's existing CSSOM accepted-declaration view from its
 /// retained property set. This ownership migration keeps that output contract;
 /// the full CSSPropertyValueSet shorthand serializer is not yet connected.
+/// AbstractPropertySetCSSStyleDeclaration::getPropertyValue
+/// (abstract_property_set_css_style_declaration.cc:71-83): the name resolves
+/// to a property id (a custom property by its name) and
+/// `PropertySet().GetPropertyValue(id)` answers, which serializes a
+/// shorthand from its longhands (CSSPropertyValueSet::SerializeShorthand), so
+/// `style.borderRadius` and `getPropertyValue("outline")` read the declared
+/// shorthand; "" for an unknown property.
 pub fn GetInlineCSSDeclaration(
     style: &cssom::CSSInlineStyle,
     name: &str,
     standard_mode: bool,
 ) -> String {
-    let parsed = ResolveInlineStyle(style, InlineParserMode(standard_mode));
-    parsed
-        .properties
-        .Properties()
-        .iter()
-        .rev()
-        .find(|property| property.Name().ToAtomicString().EqualsUtf8(name))
-        .map_or_else(String::new, |property| property.Value().CssText().Utf8())
+    InlinePropertyValue(
+        &ResolveInlineStyle(style, InlineParserMode(standard_mode)),
+        name,
+    )
 }
 
 pub fn GetInlineCSSDeclarationWithContext(
@@ -563,14 +566,21 @@ pub fn GetInlineCSSDeclarationWithContext(
     name: &str,
     context: &crate::DocumentCSSOMContext,
 ) -> String {
-    let parsed = ResolveInlineStyleWithContext(style, context);
+    InlinePropertyValue(&ResolveInlineStyleWithContext(style, context), name)
+}
+
+fn InlinePropertyValue(parsed: &ParsedInlineStyle, name: &str) -> String {
+    let Some(id) = CSSOMPropertyID(name) else {
+        return String::new();
+    };
+    if id == style_values::CSSPropertyID::kVariable {
+        let custom = foundation::AtomicString::from_str(name);
+        return parsed.properties.GetPropertyValue(&custom).Utf8();
+    }
     parsed
         .properties
-        .Properties()
-        .iter()
-        .rev()
-        .find(|property| property.Name().ToAtomicString().EqualsUtf8(name))
-        .map_or_else(String::new, |property| property.Value().CssText().Utf8())
+        .GetPropertyValue(crate::css_property_names::ResolveCSSPropertyID(id))
+        .Utf8()
 }
 
 fn ResolveInlineStyleFor(
