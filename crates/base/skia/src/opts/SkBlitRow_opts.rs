@@ -313,6 +313,26 @@ pub unsafe fn blit_row_color32_raw(mut dst: *mut u32, mut count: i32, color: u32
         }
         result
     };
+    // SkBlitRow_opts.h:243-275 uses a skvx::Vec<16, uint8_t>. Keep
+    // its widening multiply and truncating shift (not rounded / 255).
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    unsafe {
+        use core::arch::aarch64::*;
+        let inv_a = SkAlpha255To256(255 - SkGetPackedA32(color));
+        debug_assert!(inv_a > 0 && inv_a < 256);
+        let scale = vdup_n_u8(inv_a as u8);
+        let add = vreinterpretq_u8_u32(vdupq_n_u32(color));
+        while count >= N as i32 {
+            let pixels = vld1q_u8(dst.cast());
+            let lo = vmull_u8(vget_low_u8(pixels), scale);
+            let hi = vmull_u8(vget_high_u8(pixels), scale);
+            let scaled = vcombine_u8(vshrn_n_u16::<8>(lo), vshrn_n_u16::<8>(hi));
+            vst1q_u8(dst.cast(), vaddq_u8(scaled, add));
+            dst = dst.add(N);
+            count -= N as i32;
+        }
+    }
+    #[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
     while count >= N as i32 {
         unsafe {
             let pixels = core::array::from_fn(|i| dst.add(i).read());
