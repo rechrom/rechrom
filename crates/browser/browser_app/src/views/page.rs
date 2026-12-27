@@ -129,7 +129,9 @@ input{{flex:1;min-width:8px;width:100%;height:{input}px;padding:0 10px 0 {left}p
             write!(html, r#"<button id="site" aria-label="Page information" title="Page information">{}</button>"#, include_str!("icons/site.svg")).unwrap();
         }
         if let Some(label) = &self.navigation.location {
-            write!(html, r#"<span id="location">{}</span>"#, escape(label)).unwrap();
+            // The outer box elides from the left. Isolate the URL itself so
+            // a leading numeric label keeps its left-to-right order.
+            write!(html, r#"<span id="location"><bdi id="site-label" dir="ltr">{}</bdi></span>"#, escape(label)).unwrap();
         }
         let placeholder = if nav.expandable() {
             r#" placeholder="Search or type URL""#
@@ -330,7 +332,7 @@ impl Changes {
 
     pub fn location_label(&mut self, label: &str) {
         self.0.push(Patch::Text {
-            id: "location".into(),
+            id: "site-label".into(),
             value: label.into(),
         });
     }
