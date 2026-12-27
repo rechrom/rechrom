@@ -21,9 +21,10 @@
 // MaskRepeat 11646-11652, MaskSize 11659-11666;
 // shorthands/shorthands_custom.cc (BackgroundPosition 545-552, BorderImage
 // 819-826, ContainIntrinsicSize 2054-2068, Offset 4476-4483,
-// WebkitMaskBoxImage 6007-6014, MaskPosition 6048-6055);
+// WebkitMaskBoxImage 6007-6014, Mask 6025-6032, MaskPosition 6048-6055);
 // core/css/properties/computed_style_utils.cc (ValueForPosition 144-157,
 // ValueForOffset 159-194, BackgroundImageOrMaskImage 242-258,
+// AppendValuesForMaskClipAndOrigin 397-417, ValuesForMaskShorthand 456-524,
 // BackgroundSizeOrMaskSize 285-294, BackgroundPositionOrMaskPosition 526-536,
 // BackgroundPositionX/YOrWebkitMaskPositionX/Y 538-568, ValueForImageSlice
 // 570-581, ValueForNinePieceImageSlice 583-620, ValueForBorderImageLength
@@ -67,7 +68,8 @@ use layout_style::{
         clip_path_operation::{ClipPathOperation, OperationType as ClipPathType},
         computed_style::ComputedStyle,
         computed_style_constants::{
-            BackgroundEdgeOrigin, CompositingOperator, CoordBox, EFillMaskMode, GeometryBox,
+            BackgroundEdgeOrigin, CompositingOperator, CoordBox, EFillBox, EFillLayerType,
+            EFillMaskMode, GeometryBox,
             OffsetRotationType, QuoteType,
         },
         content_data::{
@@ -225,6 +227,8 @@ pub(crate) fn EffectValue(
                 .map(|layer| ValueForFillSize(&layer.Size(), style))
                 .collect(),
         )),
+        // shorthands_custom.cc:6025-6032 (Mask).
+        P::kMask => ValuesForMaskShorthand(style, options),
         // longhands_custom.cc:1452-1559.
         P::kBorderImageOutset => Ok(ValueForNinePieceImageQuad(style.BorderImage().Outset(), style)),
         P::kBorderImageRepeat => Ok(ValueForNinePieceImageRepeat(style.BorderImage())),
@@ -544,6 +548,84 @@ fn PositionXOrY(style: &ComputedStyle, layers: &FillLayer, x: bool) -> Rc<Value>
             })
             .collect(),
     )
+}
+
+// computed_style_utils.cc:397-417 AppendValuesForMaskClipAndOrigin.
+fn AppendValuesForMaskClipAndOrigin(
+    result_list: &mut Vec<Rc<Value>>,
+    origin: EFillBox,
+    clip: EFillBox,
+) -> Result<(), ComputedStyleValueError> {
+    if origin == clip {
+        // If both values are border-box, omit everything as it is the
+        // default.
+        if origin == EFillBox::kBorder {
+            return Ok(());
+        }
+        // If the values are the same, only emit one value. Note that
+        // mask-origin does not support no-clip.
+        result_list.push(FillBoxIdent(origin)?);
+    } else if origin == EFillBox::kBorder && clip == EFillBox::kNoClip {
+        // Mask-origin does not support no-clip, so mask-origin can be
+        // omitted if it is the default.
+        result_list.push(FillBoxIdent(clip)?);
+    } else {
+        result_list.push(FillBoxIdent(origin)?);
+        result_list.push(FillBoxIdent(clip)?);
+    }
+    Ok(())
+}
+
+// computed_style_utils.cc:456-524 ValuesForMaskShorthand: per layer, the
+// non-initial components in canonical <mask-layer> order, or `none`.
+fn ValuesForMaskShorthand(style: &ComputedStyle, options: ComputedStyleValueOptions) -> Computed {
+    let mask = EFillLayerType::kMask;
+    let initial_size = FillLayer::InitialFillSize(mask);
+    let mut result = Vec::new();
+    for layer in Layers(style.MaskLayers()) {
+        let mut list = Vec::new();
+        // <mask-reference>
+        if !layer.GetImage().is_null() {
+            list.push(ComputedImage(layer.GetImage(), style, options, P::kMask)?);
+        }
+        // <position> [ / <bg-size> ]?
+        let size = layer.Size();
+        if *layer.PositionX() != FillLayer::InitialFillPositionX(mask)
+            || *layer.PositionY() != FillLayer::InitialFillPositionY(mask)
+            || size != initial_size
+        {
+            let mut position_size_list = vec![CreatePositionListForLayer(layer, style)];
+            if size != initial_size {
+                position_size_list.push(ValueForFillSize(&size, style));
+            }
+            list.push(SlashList(position_size_list));
+        }
+        // <repeat-style>
+        if *layer.Repeat() != FillLayer::InitialFillRepeat(mask) {
+            list.push(ValueForFillRepeat(layer));
+        }
+        // <geometry-box> [ <geometry-box> | no-clip ]
+        AppendValuesForMaskClipAndOrigin(&mut list, layer.Origin(), layer.Clip())
+            .map_err(|_| ComputedStyleValueError::UnsupportedProperty(P::kMask))?;
+        // <compositing-operator>
+        if layer.CompositingOperator() != FillLayer::InitialFillCompositingOperator(mask) {
+            list.push(Ident(CompositingOperatorID(layer.CompositingOperator())));
+        }
+        // <masking-mode>
+        if layer.MaskMode() != FillLayer::InitialFillMaskMode(mask) {
+            list.push(Ident(match layer.MaskMode() {
+                EFillMaskMode::kAlpha => V::kAlpha,
+                EFillMaskMode::kLuminance => V::kLuminance,
+                EFillMaskMode::kMatchSource => V::kMatchSource,
+            }));
+        }
+        result.push(if list.is_empty() {
+            Ident(V::kNone)
+        } else {
+            SpaceList(list)
+        });
+    }
+    Ok(CommaList(result))
 }
 
 // css_identifier_value_mappings.h CSSIdentifierValue(CompositingOperator).

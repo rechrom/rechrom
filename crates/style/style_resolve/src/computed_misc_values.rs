@@ -3,7 +3,7 @@
 // Source: core/css/properties/longhands/longhands_custom.cc
 // CSSValueFromComputedStyleInternal of AspectRatio 891-915, BackgroundBlendMode
 // 978-989, BoxDecorationBreak 1998-2007, ColumnSpan 2801-2809, ColumnWidth
-// 2811-2820, Contain 2888-2923, ContainerName 2943-2959, ContainerType
+// 2811-2820, ColumnHeight 2822-2831, Contain 2888-2923, ContainerName 2943-2959, ContainerType
 // 2967-2992, Cursor 3465-3488, ImageOrientation 5338-5347, OutlineStyle
 // 7554-7563, Perspective 8275-8284, PerspectiveOrigin 8300-8327,
 // ScrollPaddingBottom/Left/Right/Top 9050-9084, ScrollSnapAlign 9110-9117,
@@ -208,6 +208,14 @@ pub(crate) fn MiscValue(
                 Ident(V::kAuto)
             } else {
                 utils::ZoomAdjustedPixelValue(style.ColumnWidth(), style)
+            }
+        }
+        // longhands_custom.cc:2822-2831.
+        P::kColumnHeight => {
+            if style.HasAutoColumnHeight() {
+                Ident(V::kAuto)
+            } else {
+                utils::ZoomAdjustedPixelValue(style.ColumnHeight(), style)
             }
         }
         // longhands_custom.cc:1998-2007.

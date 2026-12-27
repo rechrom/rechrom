@@ -172,6 +172,17 @@ impl<'a> CSSComputedStyleDeclaration<'a> {
         if matches!(property, P::kPaddingBlock | P::kPaddingInline) {
             facts.padding = true;
         }
+        // InsetBlock/InsetInline::IsLayoutDependent (shorthands_custom.cc
+        // 4101-4104, 4149-4152): a box resolves its logical insets.
+        if matches!(property, P::kInsetBlock | P::kInsetInline) {
+            facts.position_offset = true;
+        }
+        // Grid / GridTemplate read grid-template-rows/-columns (and, for
+        // grid-template, whether the element is a grid container).
+        if matches!(property, P::kGrid | P::kGridTemplate) {
+            facts.grid_columns = true;
+            facts.grid_rows = true;
+        }
         facts
     }
 }
