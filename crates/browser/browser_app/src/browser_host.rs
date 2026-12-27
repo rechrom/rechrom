@@ -1,5 +1,5 @@
 //! Browser policy and wiring. This host owns window handles, tabs, focus and
-//! Surface placement; it never calls DOM, JS, lifecycle, paint or raster.
+//! Surface bindings; it never calls DOM, JS, lifecycle, paint or raster.
 use crate::{
     begin_frame_source,
     chrome::controls::Action as ChromeAction,
@@ -7,7 +7,7 @@ use crate::{
     input_surface_routing::{InputSurfaceRouting, SurfaceRoute},
     page_presentation::{Document, Placement, Scene},
     page_runtime::{self as page, Event, Handle, Patch},
-    views::{BrowserView, FrameLayout, Menu, MenuKind},
+    views::{BrowserView, FrameLayout, Menu, MenuKind, Panel, EMBEDDED_VIEWS},
     window_runtime,
 };
 use interaction::input_events::*;
@@ -107,9 +107,73 @@ struct NativeDropRoute {
 }
 const TOOLBAR: Document = (0, 0);
 
-struct ChromeSurface {
+struct BrowserRoot {
     page: Handle,
     view: BrowserView,
+    surfaces: BTreeMap<Document, viz::adapter::SurfaceId>,
+    menu: Option<MenuKind>,
+    panel: Panel,
+    dock_bottom: Option<u32>,
+    bindings: [Option<(Document, viz::adapter::SurfaceId)>; EMBEDDED_VIEWS.len()],
+}
+
+impl BrowserRoot {
+    /// Keep the previous Surface during a same-tab navigation, but never
+    /// show another tab's pixels or resurrect a dismissed overlay.
+    fn embed(
+        &mut self,
+        documents: [Option<Document>; EMBEDDED_VIEWS.len()],
+        tabs: &crate::tabs::Tabs<Handle>,
+        viewport: Viewport,
+        dock_bottom: u32,
+    ) -> u64 {
+        let mut patches = Vec::new();
+        if viewport.toolbar_at_bottom && self.dock_bottom != Some(dock_bottom) {
+            self.dock_bottom = Some(dock_bottom);
+            let bottom = f64::from(dock_bottom) / viewport.scale;
+            for (id, offset) in [("navigation", bottom), ("panel", bottom + viewport.toolbar_dip())] {
+                patches.push(Patch::Attribute {
+                    id: id.into(),
+                    name: "style".into(),
+                    value: Some(format!("bottom:{offset}px")),
+                });
+            }
+        }
+        for ((binding, id), document) in self.bindings.iter_mut().zip(EMBEDDED_VIEWS).zip(documents) {
+            let next = document.and_then(|doc| {
+                self.surfaces.get(&doc).map(|&surface| (doc, surface))
+                    .or_else(|| {
+                        binding.filter(|(previous, _)| {
+                            Some(doc) == documents[0] && previous.0 == doc.0
+                        })
+                    })
+            });
+            if *binding != next {
+                *binding = next;
+                patches.push(Patch::Embed {
+                    id: id.into(),
+                    surface: next.map(|(_, surface)| surface),
+                });
+            }
+        }
+        if self.menu.is_some() || !self.panel.html.is_empty() {
+            let next = self.menu.map_or_else(Panel::default, |kind| {
+                self.view.panel(kind, tabs, viewport, &self.surfaces)
+            });
+            if self.panel != next {
+                // Release bindings while their DOM nodes are still attached.
+                for (id, _) in self.panel.previews.drain(..) {
+                    patches.push(Patch::Embed { id, surface: None });
+                }
+                patches.push(Patch::Html { id: "panel".into(), value: next.html.clone() });
+                for (id, surface) in &next.previews {
+                    patches.push(Patch::Embed { id: id.clone(), surface: Some(*surface) });
+                }
+                self.panel = next;
+            }
+        }
+        self.page.patches(patches)
+    }
 }
 
 struct Host {
@@ -119,7 +183,7 @@ struct Host {
     viewport: Viewport,
     viewport_inset_bottom: u32,
     output: Output,
-    toolbar: Option<ChromeSurface>,
+    toolbar: Option<BrowserRoot>,
     tabs: crate::tabs::Tabs<Handle>,
     validation_overlay: Option<ValidationOverlay>,
     validation_generation: u64,
@@ -140,7 +204,6 @@ struct Host {
     services: Arc<platform::host::WindowServices>,
     drag_regions: Vec<crate::chrome::DragRegion>,
     wheel_input: browser::mouse_wheel_phase_handler::MouseWheelPhaseHandler,
-    toolbar_revision: u64,
     next_navigation_preparation: u64,
     navigation_preparations: BTreeMap<u64, NavigationPreparation>,
     auxiliary_navigation_targets: BTreeMap<u64, AuxiliaryNavigationTarget>,
@@ -184,6 +247,7 @@ mod tests {
             ResizeRequest::new(
                 Viewport {
                     toolbar_height: 0,
+                    toolbar_at_bottom: false,
                     width,
                     height: 700,
                     scale: 1.0,
@@ -233,6 +297,7 @@ mod tests {
     fn identical_root_visual_properties_are_a_no_op() {
         let current = Viewport {
             toolbar_height: 0,
+            toolbar_at_bottom: false,
             width: 900,
             height: 700,
             scale: 2.0,
@@ -266,6 +331,7 @@ mod tests {
         let (sender, inbox) = mpsc::channel();
         let viewport = Viewport {
             toolbar_height: 0,
+            toolbar_at_bottom: false,
             width: 900,
             height: 700,
             scale: 2.0,
@@ -399,8 +465,8 @@ pub(crate) fn spawn(
             document: TOOLBAR,
             url: "browser://toolbar".into(),
             viewport: Viewport {
-                height: viewport.toolbar_pixels(),
                 toolbar_height: 0,
+                toolbar_at_bottom: false,
                 ..viewport
             },
             request: loader::network::URLRequest {
@@ -416,9 +482,8 @@ pub(crate) fn spawn(
             session_storage: None,
             load_favicon: false,
             // BrowserView owns the tab-strip/navigation backdrops in the root Viz
-            // frame. ToolbarView contributes only controls above those quads, so
-            // its delegated Surface must preserve alpha instead of repainting the
-            // same browser-owned pixels through the Page lifecycle.
+            // frame. The BrowserView Page draws controls and embeds remote
+            // views above those quads, so its own background must preserve alpha.
             transparent: true,
             controls: true,
             source: source.clone(),
@@ -426,7 +491,15 @@ pub(crate) fn spawn(
             frames: frames.clone(),
             events: events.clone(),
         })?;
-        Some(ChromeSurface { page, view })
+        Some(BrowserRoot {
+            page,
+            view,
+            surfaces: BTreeMap::new(),
+            menu: None,
+            panel: Panel::default(),
+            dock_bottom: None,
+            bindings: Default::default(),
+        })
     } else {
         None
     };
@@ -466,7 +539,6 @@ pub(crate) fn spawn(
                 services,
                 drag_regions: vec![],
                 wheel_input: browser::mouse_wheel_phase_handler::MouseWheelPhaseHandler::default(),
-                toolbar_revision: 0,
                 next_navigation_preparation: 0,
                 navigation_preparations: BTreeMap::new(),
                 auxiliary_navigation_targets: BTreeMap::new(),
@@ -546,7 +618,7 @@ impl Host {
         };
         let geometry = |content: bool| {
             interaction::embedder::event_handler::NativeContextMenuWidgetGeometry {
-            screen_origin_dip: gfx::Point::new(x, y.saturating_add(if content { self.viewport.toolbar_dip().round() as i32 } else { 0 })),
+            screen_origin_dip: gfx::Point::new(x, y.saturating_add(if content { self.viewport.content_top_dip().round() as i32 } else { 0 })),
             blink_to_dip_scale: (1.0 / scale) as f32,
         }
         };
@@ -566,10 +638,30 @@ impl Host {
                 .send(page::Command::ContextMenuWidgetGeometry(geometry(true)));
         }
     }
+    // The painted controls end at the safe edge. The row already includes
+    // bottom padding, which becomes the gap above a docked keyboard.
+    fn dock_bottom(&self) -> u32 {
+        let safe = self.display.safe_area.map_or(0, |s| s.bottom);
+        let padding = self.toolbar.as_ref().map_or(0, |root| {
+            u32::from(root.view.layout.navigation.padding)
+        });
+        let offset = f64::from(safe.saturating_sub(padding)) * self.viewport.scale;
+        self.viewport_inset_bottom.max(offset.round() as u32)
+    }
+
+    fn content_inset(&self) -> u32 {
+        if self.viewport.toolbar_at_bottom {
+            self.dock_bottom().saturating_add(self.viewport.toolbar_pixels())
+        } else {
+            self.viewport_inset_bottom
+        }
+    }
+
     fn content_viewport(&self) -> Viewport {
         Viewport {
             toolbar_height: 0,
-            height: self.viewport.content_pixels(),
+            toolbar_at_bottom: false,
+            height: self.viewport.page_pixels(),
             ..self.viewport
         }
     }
@@ -612,18 +704,29 @@ impl Host {
         if let Some((x, y, scale)) = self.widget_screen_origin {
             page.send(page::Command::ContextMenuWidgetGeometry(
                 interaction::embedder::event_handler::NativeContextMenuWidgetGeometry {
-                    screen_origin_dip: gfx::Point::new(x, y.saturating_add(self.viewport.toolbar_dip().round() as i32)),
+                    screen_origin_dip: gfx::Point::new(x, y.saturating_add(self.viewport.content_top_dip().round() as i32)),
                     blink_to_dip_scale: (1.0 / scale) as f32,
                 },
             ));
         }
         Ok(page)
     }
-    fn scene(&self) {
-        self.scene_at(self.viewport);
+    /// BrowserView paint order. Input remains routed to the child widget
+    /// and copy requests fence the same set of producers as the root.
+    fn child_views(&self) -> [Option<&Handle>; EMBEDDED_VIEWS.len()] {
+        let active = self.tabs.active.contents.primary_page();
+        let owner = active.map(|page| page.document);
+        [
+            active,
+            self.popup.as_ref().map(|p| &p.page),
+            self.select_popup.as_ref().filter(|p| Some(p.owner) == owner).map(|p| &p.page),
+            self.validation_overlay.as_ref().filter(|p| Some(p.owner) == owner).map(|p| &p.page),
+        ]
     }
-    fn scene_at(&self, viewport: Viewport) {
-        let FrameLayout { controls, content, background: mut browser_root } =
+
+    fn scene(&mut self) {
+        let viewport = self.viewport;
+        let FrameLayout { root, content, background: mut browser_root } =
             FrameLayout::new(viewport, self.toolbar.as_ref().map(|surface| &surface.view));
         if std::env::var("RECHROM_TRANSPARENT_BACKGROUND").as_deref() == Ok("1") {
             // Preserve the toolbar's explicit opaque quads while leaving the
@@ -632,16 +735,7 @@ impl Host {
             // parity diagnostics.
             browser_root.background_color = [0; 4];
         }
-        let mut placements = Vec::new();
         let mut live_documents = Vec::new();
-        if let Some(toolbar) = &self.toolbar {
-            let document = toolbar.page.document;
-            placements.push(Placement {
-                document,
-                destination: controls,
-            });
-            live_documents.push(document);
-        }
         for tab in self.tabs.ordered() {
             if let Some(page) = tab.contents.primary_page() {
                 live_documents.push(page.document);
@@ -650,53 +744,35 @@ impl Host {
                 live_documents.push(page.document);
             }
         }
-        if let Some(page) = self.tabs.active.contents.primary_page() {
-            placements.push(Placement {
-                document: page.document,
-                destination: content,
-            });
-        }
-        if let Some(popup) = &self.popup {
-            placements.push(Placement {
-                document: popup.page.document,
-                destination: content,
-            });
-            live_documents.push(popup.page.document);
-        }
-        if let Some(popup) = &self.select_popup {
-            if self
-                .tabs
-                .active.contents.primary_page()
-                .is_some_and(|page| page.document == popup.owner)
-            {
-                placements.push(Placement {
-                    document: popup.page.document,
-                    destination: content,
-                });
-                live_documents.push(popup.page.document);
-            }
-        }
-        if let Some(overlay) = &self.validation_overlay {
-            if self
-                .tabs
-                .active.contents.primary_page()
-                .is_some_and(|page| page.document == overlay.owner)
-            {
-                placements.push(Placement {
-                    document: overlay.page.document,
-                    destination: content,
-                });
-                live_documents.push(overlay.page.document);
-            }
+        let children = self.child_views().map(|page| page.map(|p| p.document));
+        live_documents.extend(children.iter().skip(1).flatten().copied());
+        let mut placements = Vec::new();
+        let mut embedded = Vec::new();
+        let dock_bottom = self.dock_bottom();
+        let mut root_revision = 0;
+        if let Some(chrome) = &mut self.toolbar {
+            let document = chrome.page.document;
+            live_documents.push(document);
+            placements.push(Placement { document, destination: root });
+            chrome.surfaces.retain(|doc, _| live_documents.contains(doc));
+            root_revision = chrome.embed(children, &self.tabs, viewport, dock_bottom);
+            embedded.extend(chrome.bindings.iter().flatten().copied());
+        } else {
+            // Content-only windows have no BrowserView Page to embed into.
+            placements.extend(children.into_iter().flatten().map(|document| {
+                Placement { document, destination: content }
+            }));
         }
         let _ = self.frames.send(window_runtime::Command::Display(
             crate::display::Message::Scene(Scene {
                 viewport,
                 browser_root,
+                active_document: children[0],
                 placements,
+                embedded,
                 live_documents,
                 metadata: self.drag_regions.clone(),
-                toolbar_revision: self.toolbar_revision,
+                root_revision,
             }),
         ));
         // Cross-thread frame delivery starts only after embedding metadata is
@@ -705,7 +781,7 @@ impl Host {
             toolbar.page.visible(self.visible);
         }
         if let Some(page) = self.tabs.active.contents.primary_page() {
-            page.set_viewport_inset_bottom(self.viewport_inset_bottom);
+            page.set_viewport_inset_bottom(self.content_inset());
             page.visible(self.visible);
         }
         // A provisional main frame is not embedded until HistoryCommitted,
@@ -777,7 +853,7 @@ impl Host {
     }
     fn patch_toolbar(&mut self, patches: Vec<Patch>) {
         if let Some(toolbar) = &self.toolbar {
-            self.toolbar_revision = self.toolbar_revision.max(toolbar.page.patches(patches));
+            toolbar.page.patches(patches);
         }
     }
     /// Commit the browser-owned state for one user action as one toolbar
@@ -1068,7 +1144,15 @@ impl Host {
         );
         Ok(true)
     }
-    fn close(&mut self, id: u64) {
+    fn close(&mut self, id: u64) -> io::Result<()> {
+        if self.tabs.is_only(id) && self.toolbar.as_ref().is_some_and(|root| root.view.layout.replace_last_tab) {
+            // Drop the old WebContents and its history just like any other
+            // closed tab. Never stop a single-window host on its last close.
+            self.new_tab(loader::network::URLRequest {
+                url: "about:home".into(),
+                ..Default::default()
+            }, false)?;
+        }
         self.navigation_preparations.remove(&id);
         self.auxiliary_navigation_targets
             .retain(|_, target| target.source.0 != id && target.tab_id != id);
@@ -1084,7 +1168,7 @@ impl Host {
         }
         if self.tabs.is_only(id) {
             (self.output.notify)(UserEvent::CloseWindow);
-            return;
+            return Ok(());
         }
         if self.tabs.close(id) {
             self.show();
@@ -1092,6 +1176,7 @@ impl Host {
             self.refresh();
             self.scene();
         }
+        Ok(())
     }
     fn history(&mut self, delta: isize) -> io::Result<()> {
         self.history_for(self.tabs.active.id, delta)
@@ -1346,6 +1431,13 @@ impl Host {
     }
     fn popup(&mut self, kind: MenuKind) -> io::Result<()> {
         self.dismiss_validation_message();
+        if self.viewport.toolbar_at_bottom {
+            if let Some(root) = &mut self.toolbar {
+                root.menu = (root.menu != Some(kind)).then_some(kind);
+            }
+            self.scene();
+            return Ok(());
+        }
         if self.popup.take().is_some() {
             self.scene();
             return Ok(());
@@ -1415,7 +1507,7 @@ impl Host {
                 true,
             ),
             "close" => {
-                self.close(self.tabs.active.id);
+                self.close(self.tabs.active.id)?;
                 Ok(())
             }
             "devtools" => {
@@ -1429,7 +1521,7 @@ impl Host {
             "site" => self.popup(MenuKind::Site),
             id if id.starts_with("close-") => {
                 if let Ok(id) = id[6..].parse() {
-                    self.close(id);
+                    self.close(id)?;
                 }
                 Ok(())
             }
@@ -1446,14 +1538,14 @@ impl Host {
         let viewport = resize.viewport;
         let previous_toolbar = Viewport {
             toolbar_height: 0,
-            height: self.viewport.toolbar_pixels(),
+            toolbar_at_bottom: false,
             ..self.viewport
         };
         self.viewport = viewport;
         self.dismiss_popup();
         let toolbar_viewport = Viewport {
             toolbar_height: 0,
-            height: viewport.toolbar_pixels(),
+            toolbar_at_bottom: false,
             ..viewport
         };
         if toolbar_viewport != previous_toolbar {
@@ -1492,7 +1584,7 @@ impl Host {
             ),
             Command::Reload => self.reload(),
             Command::SystemBack => {
-                if self.popup.is_some() || self.select_popup.is_some() {
+                if self.panel_open() || self.popup.is_some() || self.select_popup.is_some() {
                     self.dismiss_popup();
                     self.scene();
                 } else if self.tabs.active.omnibox.focused {
@@ -1500,7 +1592,7 @@ impl Host {
                 } else if let Some(action) = self.tabs.active.contents.controller.go_to_offset(-1) {
                     return self.apply_history_navigation(self.tabs.active.id, action);
                 } else {
-                    self.close(self.tabs.active.id);
+                    self.close(self.tabs.active.id)?;
                 }
                 Ok(())
             }
@@ -1514,7 +1606,7 @@ impl Host {
                 true,
             ),
             Command::CloseActiveTab => {
-                self.close(self.tabs.active.id);
+                self.close(self.tabs.active.id)?;
                 Ok(())
             }
             Command::CycleTab(delta) => {
@@ -1630,14 +1722,20 @@ impl Host {
             }
             Command::ViewportInsetBottom(px) => {
                 self.viewport_inset_bottom = px;
-                if let Some(page) = self.tabs.active.contents.primary_page() {
+                if self.viewport.toolbar_at_bottom {
+                    self.scene();
+                } else if let Some(page) = self.tabs.active.contents.primary_page() {
                     page.set_viewport_inset_bottom(px);
                 }
                 Ok(())
             }
             Command::DisplayChanged(next) => {
                 let previous = self.display.screen;
+                let insets_changed = self.display.safe_area != next.safe_area;
                 self.display = next;
+                if insets_changed && self.viewport.toolbar_at_bottom {
+                    self.scene();
+                }
                 if previous.display_id != next.screen.display_id ||
                     previous.refresh_rate_millihertz != next.screen.refresh_rate_millihertz {
                     self.source.update_display(next.screen);
@@ -1703,38 +1801,21 @@ impl Host {
                 target,
                 reply,
             } => {
-                let fresh_documents = match target {
-                    crate::engine::CopyOutputTarget::Page => self
-                        .tabs
-                        .active.contents.primary_page()
-                        .map(|page| vec![page.document])
-                        .unwrap_or_default(),
+                let pages: Vec<&Handle> = match target {
+                    crate::engine::CopyOutputTarget::Page => {
+                        self.tabs.active.contents.primary_page().into_iter().collect()
+                    }
                     crate::engine::CopyOutputTarget::Toolbar => {
-                        let Some(toolbar) = &self.toolbar else {
+                        let Some(root) = &self.toolbar else {
                             let _ = reply.send(Err("no toolbar in this window".into()));
                             return Ok(());
                         };
-                        vec![toolbar.page.document]
+                        vec![&root.page]
                     }
-                    crate::engine::CopyOutputTarget::Root => {
-                        let mut documents: Vec<_> = self.toolbar.iter().map(|t| t.page.document).collect();
-                        if let Some(page) = self.tabs.active.contents.primary_page() {
-                            documents.push(page.document);
-                        }
-                        if let Some(popup) = &self.popup {
-                            documents.push(popup.page.document);
-                        }
-                        if let Some(overlay) = &self.validation_overlay {
-                            if self
-                                .tabs
-                                .active.contents.primary_page()
-                                .is_some_and(|page| page.document == overlay.owner)
-                            {
-                                documents.push(overlay.page.document);
-                            }
-                        }
-                        documents
-                    }
+                    crate::engine::CopyOutputTarget::Root => self.toolbar.iter()
+                        .map(|root| &root.page)
+                        .chain(self.child_views().into_iter().flatten())
+                        .collect(),
                 };
                 // Register the display-side minimum before asking any Page to
                 // advance. The window-runtime channel therefore observes this
@@ -1745,35 +1826,13 @@ impl Host {
                         crate::display::Message::CopyOutput {
                             expected_viewport,
                             target,
-                            fresh_documents: fresh_documents.clone(),
+                            fresh_documents: pages.iter().map(|p| p.document).collect(),
                             reply,
                         },
                     ))
                     .map_err(|_| io::Error::other("Display stopped"))?;
-                for document in fresh_documents {
-                    if document == TOOLBAR {
-                        if let Some(toolbar) = &self.toolbar {
-                            toolbar.page.copy_output_fence();
-                        }
-                    } else if let Some(page) = self
-                        .tabs
-                        .active.contents.primary_page()
-                        .filter(|page| page.document == document)
-                    {
-                        page.copy_output_fence();
-                    } else if let Some(popup) = self
-                        .popup
-                        .as_ref()
-                        .filter(|popup| popup.page.document == document)
-                    {
-                        popup.page.copy_output_fence();
-                    } else if let Some(overlay) = self
-                        .validation_overlay
-                        .as_ref()
-                        .filter(|overlay| overlay.page.document == document)
-                    {
-                        overlay.page.copy_output_fence();
-                    }
+                for page in pages {
+                    page.copy_output_fence();
                 }
                 Ok(())
             }
@@ -1876,7 +1935,14 @@ impl Host {
             Command::Wake(_) | Command::Stop => Ok(()),
         }
     }
+    fn panel_open(&self) -> bool {
+        self.toolbar.as_ref().is_some_and(|root| root.menu.is_some())
+    }
+
     fn dismiss_popup(&mut self) {
+        if let Some(root) = &mut self.toolbar {
+            root.menu = None;
+        }
         if let Some(popup) = self.popup.take() {
             self.input_surfaces.SurfaceRemoved(popup.page.document);
         }
@@ -2057,8 +2123,8 @@ impl Host {
         self.select_popup.as_ref().is_some_and(|popup| {
             point.x >= popup.x
                 && point.x < popup.x + popup.width
-                && point.y >= self.viewport.toolbar_dip() + popup.y
-                && point.y < self.viewport.toolbar_dip() + popup.y + popup.height
+                && point.y >= self.viewport.content_top_dip() + popup.y
+                && point.y < self.viewport.content_top_dip() + popup.y + popup.height
         })
     }
     fn surface_route(&self, document: Document) -> Option<SurfaceRoute> {
@@ -2069,15 +2135,26 @@ impl Host {
                 y: if document == TOOLBAR {
                     0.
                 } else {
-                    self.viewport.toolbar_dip()
+                    self.viewport.content_top_dip()
                 },
             },
         })
     }
+    fn hits_browser_ui(&self, y: f64) -> bool {
+        if self.panel_open() {
+            return true;
+        }
+        if self.viewport.toolbar_at_bottom {
+            y >= f64::from(self.viewport.height.saturating_sub(self.content_inset())) / self.viewport.scale
+        } else {
+            y < self.viewport.content_top_dip()
+        }
+    }
+
     fn input_surface_at(&self, point: Offset) -> Option<SurfaceRoute> {
         let content_origin = Offset {
             x: 0.0,
-            y: self.viewport.toolbar_dip(),
+            y: self.viewport.content_top_dip(),
         };
         if self.select_popup_contains(point) {
             if let Some(popup) = &self.select_popup {
@@ -2090,8 +2167,8 @@ impl Host {
         if let Some(popup) = &self.popup {
             if point.x >= popup.x
                 && point.x < popup.x + popup.width
-                && point.y >= self.viewport.toolbar_dip()
-                && point.y < self.viewport.toolbar_dip() + popup.height
+                && point.y >= self.viewport.content_top_dip()
+                && point.y < self.viewport.content_top_dip() + popup.height
             {
                 return Some(SurfaceRoute {
                     document: popup.page.document,
@@ -2099,7 +2176,7 @@ impl Host {
                 });
             }
         }
-        if self.toolbar.is_some() && point.y < self.viewport.toolbar_dip() {
+        if self.toolbar.is_some() && self.hits_browser_ui(point.y) {
             Some(SurfaceRoute {
                 document: TOOLBAR,
                 origin: Offset::default(),
@@ -2322,6 +2399,15 @@ impl Host {
         queued_at: Instant,
         samples: usize,
     ) -> io::Result<()> {
+        if self.panel_open() && matches!(&input, InputEvent::Key(_) | InputEvent::TextInput(_) | InputEvent::Composition(_)) {
+            if matches!(&input, InputEvent::Key(e) if e.r#type == KeyEventType::kDown && e.key == "Escape") {
+                self.dismiss_popup();
+                self.scene();
+            } else if let Some(root) = &self.toolbar {
+                root.page.input(input, queued_at, samples);
+            }
+            return Ok(());
+        }
         if self.select_popup.is_some() {
             match &mut input {
                 // WebFrameWidgetImpl::HandleKeyEvent / HandleCharEvent
@@ -2355,7 +2441,7 @@ impl Host {
                                 MouseEventType::kUp => popup.pressed = false,
                                 _ => {}
                             }
-                            e.position.y -= self.viewport.toolbar_dip();
+                            e.position.y -= self.viewport.content_top_dip();
                             popup.page.input(input, queued_at, samples);
                         }
                         return Ok(());
@@ -2364,7 +2450,7 @@ impl Host {
                     // (the browser UI) cancels it; a press on the owner Page
                     // reaches that Page's widget, which cancels it.
                     let owner_press = e.r#type == MouseEventType::kDown
-                        && e.position.y >= self.viewport.toolbar_dip();
+                        && !self.hits_browser_ui(e.position.y);
                     if e.r#type == MouseEventType::kDown && !owner_press {
                         self.close_select_popup(Some(
                             interaction::embedder::popup::PopupMenuClose::Cancel,
@@ -2472,10 +2558,10 @@ impl Host {
             if let InputEvent::Mouse(e) = &mut input {
                 let inside = e.position.x >= popup.x
                     && e.position.x < popup.x + popup.width
-                    && e.position.y >= self.viewport.toolbar_dip()
-                    && e.position.y < self.viewport.toolbar_dip() + popup.height;
+                    && e.position.y >= self.viewport.content_top_dip()
+                    && e.position.y < self.viewport.content_top_dip() + popup.height;
                 if inside {
-                    e.position.y -= self.viewport.toolbar_dip();
+                    e.position.y -= self.viewport.content_top_dip();
                     popup.page.input(input, queued_at, samples);
                     return Ok(());
                 }
@@ -2500,7 +2586,7 @@ impl Host {
                 let toolbar = if e.r#type == MouseEventType::kLeave {
                     self.in_toolbar
                 } else {
-                    self.toolbar.is_some() && e.position.y < self.viewport.toolbar_dip()
+                    self.toolbar.is_some() && self.hits_browser_ui(e.position.y)
                 };
                 // A toolbar hit alone doesn't transfer keyboard focus. The
                 // toolbar Page reports focus after resolving the actual control.
@@ -2526,7 +2612,7 @@ impl Host {
                 }
                 self.in_toolbar = toolbar;
                 if !toolbar {
-                    e.position.y -= self.viewport.toolbar_dip();
+                    e.position.y -= self.viewport.content_top_dip();
                 }
                 toolbar
             }
@@ -2542,6 +2628,13 @@ impl Host {
         Ok(())
     }
     fn event(&mut self, document: Document, event: Event) -> io::Result<()> {
+        if let Event::SurfaceChanged(surface) = event {
+            if let Some(chrome) = &mut self.toolbar {
+                chrome.surfaces.insert(document, surface);
+                self.scene();
+            }
+            return Ok(());
+        }
         if let Event::NavigationPrepared { token } = event {
             return self.continue_prepared_navigation(document, Some(token));
         }
@@ -2958,15 +3051,20 @@ impl Host {
                         self.focus_address();
                     }
                 } else if let Some(action) = target {
-                    if popup {
+                    let action = action.strip_prefix("panel-").unwrap_or(&action);
+                    let dismiss = popup || (self.panel_open()
+                        && !matches!(action, "tabsearch" | "menu" | "site"));
+                    if dismiss {
                         self.dismiss_popup();
+                    }
+                    self.action(action)?;
+                    if dismiss {
                         self.scene();
                     }
-                    self.action(&action)?;
                 }
             }
             Event::Chrome(ChromeAction::TabPressed(id)) if toolbar => self.activate(id),
-            Event::Chrome(ChromeAction::TabCloseRequested(id)) if toolbar => self.close(id),
+            Event::Chrome(ChromeAction::TabCloseRequested(id)) if toolbar => self.close(id)?,
             Event::Chrome(ChromeAction::Omnibox(owner, action)) if toolbar => {
                 use crate::chrome::omnibox::Action;
                 // This toolbar is shared by all WebContents. A queued edit
@@ -3027,7 +3125,7 @@ impl Host {
             }
             Event::StartSystemDrag(mut start) => {
                 if toolbar || popup || active {
-                    start.origin = (0., if toolbar { 0. } else { self.viewport.toolbar_dip() });
+                    start.origin = (0., if toolbar { 0. } else { self.viewport.content_top_dip() });
                     (self.output.notify)(UserEvent::StartSystemDrag(start));
                 } else {
                     start.fail(platform::host::drag::Failure::BusyOrUnavailable);
@@ -3059,7 +3157,7 @@ impl Host {
                 {
                     if !toolbar {
                         if let Some(rect) = &mut caret {
-                            rect.y += self.viewport.toolbar_dip();
+                            rect.y += self.viewport.content_top_dip();
                         }
                     }
                     (self.output.notify)(UserEvent::TextInputChanged {

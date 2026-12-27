@@ -238,12 +238,14 @@ impl PageState {
                 interaction_text_settings: RefCell::new(None),
                 temporal_input_locale: RefCell::new(None),
                 scroll_animator_enabled: Cell::new(true),
+                main_frame_clips_content: Cell::new(true),
                 // WebViewImpl::ApplyWebPreferences: the host's pointer and
                 // hover types and touch points.
                 pointer_device: Cell::new(pointer_device),
             },
             interaction_engine,
             paint_engine: RefCell::new(paint_engine),
+            link_highlight: Default::default(),
             system_fonts: RefCell::new((font_services.create_provider)()),
             font_settings: font_services.settings,
             font_render: font_services.render,
@@ -322,6 +324,7 @@ impl PageState {
     /// the Page's validation bubble and frame flags, then every frame's
     /// StyleEngine binds the new main Document's CSSFontSelector.
     pub(super) fn DidCommitMainFrameDocument(self: &Rc<Self>) {
+        self.SetTapHighlight(None);
         // The new outermost Document's FontCache becomes the Page
         // environment's, which every frame's Layout reads.
         let main = self

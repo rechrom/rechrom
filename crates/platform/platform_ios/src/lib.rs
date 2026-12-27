@@ -116,6 +116,7 @@ pub struct Configuration {
     pub zone: *const c_char,
     pub system_version: *const c_char,
     pub tablet: bool,
+    pub reduce_motion: bool,
     pub geometry: display::Geometry,
 }
 

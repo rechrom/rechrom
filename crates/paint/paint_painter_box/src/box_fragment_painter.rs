@@ -1522,6 +1522,38 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         if phase == PaintPhase::kForeground && is_visible && fragment.paint.SvgShape().is_some() {
             (self.painters.paint_svg_shape)(self.node, paint_info);
         }
+        // A browser-owned remote view contributes a SurfaceDrawQuad at
+        // the box's foreground paint position. Replaced elements have their
+        // own painters for video, canvas and embedded local frames.
+        if phase == PaintPhase::kForeground
+            && is_visible
+            && kind == FragmentKind::kBox
+            && source_kind != NodeKind::kReplaced
+            && fragment.ViewEstablishesPaintState()
+            && !paint_info.ShouldOmitCompositingInfo()
+        {
+            let layer = self.context.borrow().ForeignLayerForNode(fragment.ViewNodeId());
+            if let Some(layer) = layer {
+                let rect = PixelSnappedBorderBoxRect(self.node, self.fragment_data, fragment.ViewSize());
+                layer.SetBounds(paint_artifact::ForeignLayerSize {
+                    width: rect.width,
+                    height: rect.height,
+                });
+                paint_artifact::RecordForeignLayer(
+                    &mut self.context.borrow_mut(),
+                    DisplayItemId {
+                        client_id: fragment.paint.DisplayItemClientId(),
+                        r#type: DisplayItemIdType::kForeignLayerRemoteFrame,
+                        fragment: self.node.DisplayItemFragment(),
+                    },
+                    crate::paint_chunker::DisplayItemClientInfo::from_fragment(fragment),
+                    layer,
+                    Offset { x: rect.x, y: rect.y },
+                    paint_artifact::RasterEffectOutset::kNone,
+                    None,
+                );
+            }
+        }
         // LayoutSVGImage::Paint -> SVGImagePainter::Paint
         // (layout_svg_image.cc:197-200).
         if phase == PaintPhase::kForeground && is_visible && source_kind == NodeKind::kSvgImage {

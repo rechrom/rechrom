@@ -23,6 +23,7 @@ pub struct PaintCompositorViewport {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PaintVisualViewportState {
     pub unique_id: u64,
+    pub main_frame_clips_content: bool,
     pub scale: f32,
     pub offset: gfx::Vector2dF,
     pub size: gfx::Size,

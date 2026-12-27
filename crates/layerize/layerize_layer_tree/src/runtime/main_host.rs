@@ -111,24 +111,19 @@ impl LayerTreeHost {
         self.id
     }
 
-    /// Creates Blink's video ForeignLayer through the resident main-host
-    /// context. Browser receives only Paint's type-erased layer handle; cc
-    /// services, LayerContext and the concrete SurfaceLayer stay internal.
-    pub fn CreateVideoSurfaceForeignLayer(
+    /// The embedding policy belongs to the caller. Remote views retain their
+    /// own device scale while video fits its CSS destination.
+    pub fn CreateSurfaceForeignLayer(
         &mut self,
         services: &MainLayerServices,
         range: compositor_values::surface_id::SurfaceRange,
+        stretch: bool,
+        deadline: Option<u32>,
     ) -> Arc<dyn paint_artifact::ForeignLayer> {
         let layer = crate::cc::layers::surface_layer::SurfaceLayer::Create(services);
         self.with_layer_context(services, |c| {
-            layer.SetSurfaceRange(range, None, c);
-            // Blink's SurfaceLayerBridge stretches the child Surface into the
-            // layer bounds.  Besides ordinary element resizing, this is what
-            // maps a child frame expressed in CSS-pixel dimensions onto the
-            // device-pixel bounds used at higher device scale factors.
-            // Source: third_party/blink/renderer/platform/graphics/
-            //         surface_layer_bridge.cc:126-143.
-            layer.SetStretchContentToFillBounds(true, c);
+            layer.SetSurfaceRange(range, deadline, c);
+            layer.SetStretchContentToFillBounds(stretch, c);
             layer.SetIsDrawable(true, c);
             layer.SetHitTestable(true, c);
             Arc::new(ForeignLayerRef::new(layer, c)) as Arc<dyn paint_artifact::ForeignLayer>

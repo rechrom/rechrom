@@ -59,6 +59,8 @@ pub(crate) struct PageFrame {
     /// ResourceProvider. Keep their return route separate so a coincident
     /// numeric ResourceId cannot retire a parent tile.
     pub child_reclaim: Arc<dyn Fn(Vec<PageReturnedResource>) + Send + Sync>,
+    /// Published only when Viz starts accepting a new Surface identity.
+    pub surface_changed: Arc<dyn Fn(viz::adapter::SurfaceId) + Send + Sync>,
     /// Browser-side VisualProperties ACK on a new LocalSurfaceId, before
     /// activation and independent of the display's swap acknowledgement.
     pub visual_properties_ack: Arc<dyn Fn() + Send + Sync>,
@@ -139,7 +141,12 @@ pub(crate) struct Scene {
     /// toolbar and WebContents Surfaces. Keeping them in the root frame makes
     /// resize fallback gutters participate in Viz damage and color handling.
     pub browser_root: BrowserRootFrame,
+    /// Only these roots are placed by the window. Descendant geometry
+    /// and stacking live in the embedding Page's compositor frame.
     pub placements: Vec<Placement>,
+    /// WebContents provenance excludes browser controls and overlay widgets.
+    pub active_document: Option<Document>,
+    pub embedded: Vec<(Document, viz::adapter::SurfaceId)>,
     pub live_documents: Vec<Document>,
     pub metadata: Vec<DragRegion>,
     /// Exact browser chrome revision belonging to this root commit.
@@ -147,5 +154,12 @@ pub(crate) struct Scene {
     /// A minimum revision fence is insufficient: the toolbar Page can finish
     /// the next mutation before this Scene reaches Display, which would pair
     /// new browser chrome with the previous tab Surface for one frame.
-    pub toolbar_revision: u64,
+    pub root_revision: u64,
+}
+
+impl Scene {
+    pub fn visible_documents(&self) -> impl Iterator<Item = Document> + '_ {
+        self.placements.iter().map(|p| p.document)
+            .chain(self.embedded.iter().map(|&(document, _)| document))
+    }
 }

@@ -9,6 +9,8 @@ pub struct BrowserLayout {
     pub tab_strip: Option<TabStripLayout>,
     pub navigation: NavigationLayout,
     pub menu_width: u16,
+    /// Single-window hosts can stay open on a fresh tab after the last close.
+    pub replace_last_tab: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -23,6 +25,8 @@ pub struct TabStripLayout {
 /// The address field fills the space between two ordered groups of buttons.
 #[derive(Clone, Copy, Debug)]
 pub struct NavigationLayout {
+    /// Place the single navigation row below the WebContents viewport.
+    pub at_bottom: bool,
     pub address: AddressLayout,
     pub before_address: &'static [NavigationButton],
     pub after_address: &'static [NavigationButton],
@@ -81,6 +85,7 @@ impl BrowserLayout {
             preferred_tab_width: 232,
         }),
         navigation: NavigationLayout {
+            at_bottom: false,
             address: AddressLayout::Inline,
             before_address: &[Back, Forward, Reload],
             after_address: &[Menu],
@@ -92,12 +97,14 @@ impl BrowserLayout {
             font_size: 14,
         },
         menu_width: 280,
+        replace_last_tab: false,
     };
 
     /// One row with a site label, an inset reload action and a tab picker.
     pub const MOBILE: Self = Self {
         tab_strip: None,
         navigation: NavigationLayout {
+            at_bottom: false,
             address: AddressLayout::Expandable { field_height: 38 },
             before_address: &[Back],
             after_address: &[TabCount, Menu],
@@ -109,6 +116,7 @@ impl BrowserLayout {
             font_size: 16,
         },
         menu_width: 360,
+        replace_last_tab: false,
     };
 
     pub(crate) fn strip_height(self) -> u32 {
@@ -117,14 +125,19 @@ impl BrowserLayout {
         })
     }
 
-    /// Content begins immediately below the two rows, or below the navigation
-    /// row alone when tabs are selected from the tab counter.
     pub fn top_height(self) -> u32 {
+        if self.navigation.at_bottom { 0 } else { self.controls_height() }
+    }
+
+    pub fn controls_height(self) -> u32 {
         self.strip_height() + self.navigation.height()
     }
 
     pub(crate) fn validate(self) -> io::Result<()> {
         let invalid = |reason| io::Error::new(io::ErrorKind::InvalidInput, reason);
+        if self.navigation.at_bottom && !self.navigation.expandable() {
+            return Err(invalid("bottom navigation requires a single expandable row"));
+        }
         if self.navigation.button_size == 0
             || self.navigation.font_size == 0
             || self.menu_width == 0

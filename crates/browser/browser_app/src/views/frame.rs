@@ -8,17 +8,16 @@ use crate::{
 };
 
 pub(crate) struct FrameLayout {
-    pub controls: DeviceRect,
+    pub root: DeviceRect,
     pub content: DeviceRect,
     pub background: BrowserRootFrame,
 }
 
 impl FrameLayout {
     pub fn new(viewport: Viewport, view: Option<&BrowserView>) -> Self {
-        let height = viewport.toolbar_pixels();
         Self {
-            controls: DeviceRect::new(0, 0, viewport.width, height),
-            content: DeviceRect::new(0, height as i32, viewport.width, viewport.content_pixels()),
+            root: DeviceRect::new(0, 0, viewport.width, viewport.height),
+            content: DeviceRect::new(0, viewport.content_top() as i32, viewport.width, viewport.page_pixels()),
             background: view.map_or_else(BrowserRootFrame::default, |view| {
                 background(viewport, view.layout)
             }),
@@ -54,11 +53,14 @@ fn covered_color(background: [u8; 4], foreground: [u8; 4], coverage: f64) -> [u8
 
 fn background(viewport: Viewport, layout: BrowserLayout) -> BrowserRootFrame {
     let toolbar_height = viewport.toolbar_pixels();
+    if layout.navigation.at_bottom {
+        return BrowserRootFrame::default();
+    }
     if layout.tab_strip.is_none() {
         return BrowserRootFrame {
             background_color: NAVIGATION_BACKGROUND,
             solid_color_quads: vec![BrowserRootSolidColorQuad {
-                destination: DeviceRect::new(0, 0, viewport.width, toolbar_height),
+                destination: DeviceRect::new(0, viewport.toolbar_top() as i32, viewport.width, toolbar_height),
                 color: [0xf1, 0xf3, 0xf4, 0xff],
             }],
         };

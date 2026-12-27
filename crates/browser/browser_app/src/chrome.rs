@@ -8,8 +8,7 @@ pub fn escape(text: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
 }
-/// Browser-owned popups are separate small Pages; their document never mutates
-/// the site's DOM. Coordinates are in the content viewport below the toolbar.
+/// Top-bar menus have a separate popup Page positioned in content coordinates.
 pub fn popup_document(
     rows: &[(String, String, String)],
     width: f64,

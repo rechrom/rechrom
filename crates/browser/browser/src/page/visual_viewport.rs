@@ -172,6 +172,7 @@ impl VisualViewport {
         let _consumed_by_pre_paint = page.ApplyPaintMutation(paint::PaintMutation::VisualViewportChanged(
             paint::mutation::PaintVisualViewportState {
                 unique_id: self.identity,
+                main_frame_clips_content: page.settings.main_frame_clips_content.get(),
                 scale: zoom.Scale(),
                 offset: facts.visual_scroll_offset,
                 size: facts.size,

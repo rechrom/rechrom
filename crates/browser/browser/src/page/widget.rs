@@ -1715,6 +1715,20 @@ impl WebFrameWidget {
 }
 
 impl Page {
+    /// Attach a browser-owned remote view to a local layout box. Only the
+    /// Surface identity crosses this boundary. The producer retains its Page,
+    /// resources and frame clock.
+    pub fn SetEmbeddedSurface(&mut self, node_id: u64, surface: Option<viz::adapter::SurfaceId>) {
+        let layer = surface.map(|id| {
+            let range = viz::adapter::VizEngine::RuntimeSurfaceRange(id);
+            self.state.widget.layer_tree.Host().layerize.borrow_mut()
+                .CreateEmbeddedSurfaceLayer(range)
+        });
+        self.state.ApplyPaintMutation(paint::PaintMutation::SetCcLayer { node_id, layer });
+        self.state.ApplyPaintMutation(paint::PaintMutation::SetPaintArtifactCompositorNeedsUpdate);
+        self.state.MainFrame().ApplyInvalidation(foundation::LifecycleInvalidation::PAINT);
+    }
+
     pub(crate) fn SetBeginFrameSource(&mut self, source: Option<Arc<dyn BeginFrameSource>>) {
         *self.state.begin_frame_source.borrow_mut() = source.clone();
         self.state.has_begin_frame_source.set(source.is_some());

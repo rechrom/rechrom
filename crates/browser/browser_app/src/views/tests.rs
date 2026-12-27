@@ -14,6 +14,7 @@ fn initial_document_owns_the_first_tab_subtree() {
     assert!(html.contains("html,body{margin:0;width:100%;height:100%;font:13px sans-serif;color:#1f1f1f;background:transparent"));
     assert!(html.contains("#navigation{display:flex;align-items:center;height:46px;padding:6px;background:transparent}"));
     assert!(html.contains("id=\"forward\""));
+    assert!(html.contains(r#"<div id="web-contents" class="embedded-view"></div>"#));
 }
 
 #[test]
@@ -28,11 +29,8 @@ fn browser_root_backdrops_follow_toolbar_dpr_and_front_to_back_order() {
         let viewport = Viewport::for_content(320, 400, scale, BrowserLayout::DESKTOP.top_height());
         let layout = FrameLayout::new(viewport, Some(&view));
         assert_eq!(layout.content.y, toolbar_height);
-        assert_eq!(layout.controls.height, toolbar_height as u32);
-        assert_eq!(
-            layout.content.height + layout.controls.height,
-            viewport.height
-        );
+        assert_eq!(layout.root.height, viewport.height);
+        assert_eq!(layout.content.height + toolbar_height as u32, layout.root.height);
         let root = layout.background;
         assert_eq!(root.background_color, frame::NAVIGATION_BACKGROUND);
         assert_eq!(
@@ -78,6 +76,7 @@ fn layout_controls_order_state_and_frame_without_a_product_switch() {
             ..BrowserLayout::DESKTOP.navigation
         },
         menu_width: 205,
+        ..BrowserLayout::DESKTOP
     };
     layout.validate().unwrap();
     let mut tabs = Tabs::<()>::new();

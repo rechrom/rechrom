@@ -261,6 +261,8 @@ impl LocalFrame {
                 }
                 local.ApplyInvalidation(invalidation);
             }
+            O::Effect(E::SetTapHighlight(target)) => page.SetTapHighlight(target),
+            O::Effect(E::FadeTapHighlight) => page.FadeTapHighlight(),
             O::Effect(E::MouseClickActivation { target_node_id }) => {
                 let document = doc.document.borrow().GetDocument().RootHandle().Identity();
                 page.view_client

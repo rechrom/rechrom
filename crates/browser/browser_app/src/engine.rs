@@ -32,6 +32,7 @@ pub use platform::display::DisplayProperties;
 pub struct Viewport {
     /// Reserved logical height in the root viewport. Child surfaces have no inset.
     pub toolbar_height: u32,
+    pub toolbar_at_bottom: bool,
     pub width: u32,
     pub height: u32,
     pub scale: f64,
@@ -90,6 +91,7 @@ impl Viewport {
             height: (f64::from(height) * scale).round() as u32,
             scale,
             toolbar_height,
+            toolbar_at_bottom: false,
         };
         root.height = root.height.saturating_add(root.toolbar_pixels());
         root
@@ -100,11 +102,25 @@ impl Viewport {
     pub fn toolbar_pixels(self) -> u32 {
         (self.toolbar_dip() * self.scale).round() as u32
     }
+    pub fn content_top(self) -> u32 {
+        if self.toolbar_at_bottom { 0 } else { self.toolbar_pixels() }
+    }
+    pub fn content_top_dip(self) -> f64 {
+        if self.toolbar_at_bottom { 0.0 } else { self.toolbar_dip() }
+    }
+    pub fn toolbar_top(self) -> u32 {
+        if self.toolbar_at_bottom { self.content_pixels() } else { 0 }
+    }
     pub fn logical_width(self) -> f64 {
         f64::from(self.width) / self.scale
     }
     pub fn content_pixels(self) -> u32 {
         self.height.saturating_sub(self.toolbar_pixels()).max(1)
+    }
+    /// Bottom controls float over the document. Its frame extends under
+    /// the controls while the visible viewport stops above them.
+    pub fn page_pixels(self) -> u32 {
+        if self.toolbar_at_bottom { self.height } else { self.content_pixels() }
     }
     pub fn content_height(self) -> f64 {
         f64::from(self.content_pixels()) / self.scale

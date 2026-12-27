@@ -1681,106 +1681,117 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                     precise_layout_clip = local;
                 }
             }
-            node.local_clip = Some(local);
-            let mut resolved_clip_radii = PaintCornerRadii::default();
-            if let Some(style) =
-                style.filter(|_| fragment.paint.SourceKind() != NodeKind::kSvgViewportContainer)
-            {
-                if let Some(outsets) = fragment
-                    .ViewOverflowClipMarginOutsets()
-                    .filter(|_| !replaced_always_clips)
+            // LocalFrame::ClipsContent (local_frame.cc:2645) and
+            // NeedsOverflowClip (paint_property_tree_builder.cc:2949).
+            // The embedding viewport can own the only clip. Do not move a
+            // second clip with the inner viewport when it pans. The scroll
+            // node still needs the layout view's exact container bounds.
+            let frame_clips = !self.walk.visual_viewport_state.is_some_and(|s| {
+                !s.main_frame_clips_content
+                    && fragment.GetLayoutObject().is_some_and(LayoutObject::IsLayoutView)
+            });
+            if frame_clips {
+                node.local_clip = Some(local);
+                let mut resolved_clip_radii = PaintCornerRadii::default();
+                if let Some(style) =
+                    style.filter(|_| fragment.paint.SourceKind() != NodeKind::kSvgViewportContainer)
                 {
-                    resolved_clip_radii = ExpandCornerRadiiEdges(
-                        ResolveCornerRadiiForStyle(
+                    if let Some(outsets) = fragment
+                        .ViewOverflowClipMarginOutsets()
+                        .filter(|_| !replaced_always_clips)
+                    {
+                        resolved_clip_radii = ExpandCornerRadiiEdges(
+                            ResolveCornerRadiiForStyle(
+                                style,
+                                &fragment.BorderSides(),
+                                fragment.ViewSize(),
+                                Edges::default(),
+                            ),
+                            outsets,
+                            Size {
+                                width: inner_radius_clip.width,
+                                height: inner_radius_clip.height,
+                            },
+                        );
+                    } else {
+                        resolved_clip_radii = ResolveCornerRadiiForStyle(
                             style,
                             &fragment.BorderSides(),
                             fragment.ViewSize(),
-                            Edges::default(),
+                            clip_inset,
+                        );
+                    }
+                }
+                if NeedsInnerBorderRadiusClip(fragment) {
+                    let inner_clip = node.PixelSnappedRect(&inner_radius_clip);
+                    node.local_inner_border_radius_clip = Some(inner_clip);
+                    node.local_inner_border_radius_radii = resolved_clip_radii;
+                    let id = self.walk.RegisterProperty(fragment, PaintPropertyRole::InnerBorderRadiusClip);
+                    node.properties.nodes.clip = self.UpdateClipProperty(
+                        ClipPaintPropertyNode::new(Default::default(), id, paint_artifact::paint_property_tree::ClipPaintPropertyNodeState {
+                            layout_clip_rects: Default::default(),
+                            parent: Some(node.properties.nodes.clip.clone()),
+                            local_transform_space: node.properties.nodes.transform.clone(),
+                            rect: Some(inner_clip),
+                            radii: resolved_clip_radii,
+                            clip_path: None,
+                            clip_path_error: None,
+                            pixel_moving_filter: None,
+                        })
+                        .with_layout_clips()
+                        .with_layout_clip_values(
+                            Some(inner_radius_clip),
+                            None,
+                            None,
                         ),
-                        outsets,
-                        Size {
-                            width: inner_radius_clip.width,
-                            height: inner_radius_clip.height,
-                        },
-                    );
-                } else {
-                    resolved_clip_radii = ResolveCornerRadiiForStyle(
-                        style,
-                        &fragment.BorderSides(),
-                        fragment.ViewSize(),
-                        clip_inset,
                     );
                 }
-            }
-            if NeedsInnerBorderRadiusClip(fragment) {
-                let inner_clip = node.PixelSnappedRect(&inner_radius_clip);
-                node.local_inner_border_radius_clip = Some(inner_clip);
-                node.local_inner_border_radius_radii = resolved_clip_radii;
-                let id = self.walk.RegisterProperty(fragment, PaintPropertyRole::InnerBorderRadiusClip);
+                node.local_clip_radii = if replaced_always_clips {
+                    resolved_clip_radii
+                } else {
+                    PaintCornerRadii::default()
+                };
+                node.properties.clip_id = self.walk.RegisterProperty(fragment, PaintPropertyRole::OverflowClip);
+                let mut excluding_overlay = precise_layout_clip;
+                if let Some(scrollbars) = view_scrollbars()
+                    .filter(|bars| bars.uses_overlay_scrollbars)
+                {
+                    if let Some(vertical) = &scrollbars.vertical {
+                        if vertical.track_offset.x <= clip_inset.left {
+                            excluding_overlay.x += vertical.track_size.width;
+                        }
+                        excluding_overlay.width =
+                            (excluding_overlay.width - vertical.track_size.width).max(0.0);
+                    }
+                    if let Some(horizontal) = &scrollbars.horizontal {
+                        if horizontal.track_offset.y <= clip_inset.top {
+                            excluding_overlay.y += horizontal.track_size.height;
+                        }
+                        excluding_overlay.height =
+                            (excluding_overlay.height - horizontal.track_size.height).max(0.0);
+                    }
+                }
                 node.properties.nodes.clip = self.UpdateClipProperty(
-                    ClipPaintPropertyNode::new(Default::default(), id, paint_artifact::paint_property_tree::ClipPaintPropertyNodeState {
+                    ClipPaintPropertyNode::new(Default::default(), node.properties.clip_id, paint_artifact::paint_property_tree::ClipPaintPropertyNodeState {
                         layout_clip_rects: Default::default(),
                         parent: Some(node.properties.nodes.clip.clone()),
                         local_transform_space: node.properties.nodes.transform.clone(),
-                        rect: Some(inner_clip),
-                        radii: resolved_clip_radii,
+                        rect: Some(local),
+                        radii: node.local_clip_radii,
                         clip_path: None,
                         clip_path_error: None,
                         pixel_moving_filter: None,
                     })
                     .with_layout_clips()
                     .with_layout_clip_values(
-                        Some(inner_radius_clip),
+                        Some(precise_layout_clip),
                         None,
-                        None,
+                        (fragment.paint.SourceKind() != NodeKind::kSvgViewportContainer)
+                            .then_some(excluding_overlay),
                     ),
                 );
+                node.applies_overflow_clip = true;
             }
-            node.local_clip_radii = if replaced_always_clips {
-                resolved_clip_radii
-            } else {
-                PaintCornerRadii::default()
-            };
-            node.properties.clip_id = self.walk.RegisterProperty(fragment, PaintPropertyRole::OverflowClip);
-            let mut excluding_overlay = precise_layout_clip;
-            if let Some(scrollbars) = view_scrollbars()
-                .filter(|bars| bars.uses_overlay_scrollbars)
-            {
-                if let Some(vertical) = &scrollbars.vertical {
-                    if vertical.track_offset.x <= clip_inset.left {
-                        excluding_overlay.x += vertical.track_size.width;
-                    }
-                    excluding_overlay.width =
-                        (excluding_overlay.width - vertical.track_size.width).max(0.0);
-                }
-                if let Some(horizontal) = &scrollbars.horizontal {
-                    if horizontal.track_offset.y <= clip_inset.top {
-                        excluding_overlay.y += horizontal.track_size.height;
-                    }
-                    excluding_overlay.height =
-                        (excluding_overlay.height - horizontal.track_size.height).max(0.0);
-                }
-            }
-            node.properties.nodes.clip = self.UpdateClipProperty(
-                ClipPaintPropertyNode::new(Default::default(), node.properties.clip_id, paint_artifact::paint_property_tree::ClipPaintPropertyNodeState {
-                    layout_clip_rects: Default::default(),
-                    parent: Some(node.properties.nodes.clip.clone()),
-                    local_transform_space: node.properties.nodes.transform.clone(),
-                    rect: Some(local),
-                    radii: node.local_clip_radii,
-                    clip_path: None,
-                    clip_path_error: None,
-                    pixel_moving_filter: None,
-                })
-                .with_layout_clips()
-                .with_layout_clip_values(
-                    Some(precise_layout_clip),
-                    None,
-                    (fragment.paint.SourceKind() != NodeKind::kSvgViewportContainer)
-                        .then_some(excluding_overlay),
-                ),
-            );
-            node.applies_overflow_clip = true;
             if fragment.paint.SourceKind() != NodeKind::kSvgViewportContainer
                 && NeedsScrollAndScrollTranslation(fragment)
             {
@@ -1907,7 +1918,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                     owner_node_id: u64::try_from(fragment.paint.DisplayItemClientOwnerNodeId())
                         .unwrap_or_default(),
                     parent: inherited.properties.nodes.nearest_scroll(),
-                    overflow_clip: Some(node.properties.nodes.clip.clone()),
+                    overflow_clip: frame_clips.then(|| node.properties.nodes.clip.clone()),
                     container_rect: local,
                     contents_rect: PaintRect {
                         x: local.x,

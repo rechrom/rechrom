@@ -192,6 +192,7 @@ impl Application {
         let size = metrics.pixels;
         let viewport = Viewport {
             toolbar_height: self.options.chrome_height(),
+            toolbar_at_bottom: self.options.bottom_navigation(),
             width: size.width,
             height: size.height,
             scale: size.scale,
@@ -229,7 +230,10 @@ impl Application {
                 | Command::FocusAddress
                 | Command::SetActive(false)
         ) || matches!(&command, Command::Input(interaction::input_events::InputEvent::Mouse(event))
-                if event.r#type == interaction::input_events::MouseEventType::kDown && event.position.y < f64::from(self.options.chrome_height()))
+                if event.r#type == interaction::input_events::MouseEventType::kDown && self.viewport.is_some_and(|v| {
+                    let y = event.position.y - f64::from(v.toolbar_top()) / v.scale;
+                    y >= 0. && y < v.toolbar_dip()
+                }))
             || matches!(&command, Command::Input(interaction::input_events::InputEvent::Key(event)) if event.key == "Enter");
         if changes_chrome {
             if let Some(controls) = &self.controls {
@@ -282,7 +286,13 @@ impl Application {
         }
         let metrics = binding.metrics;
         let size = metrics.pixels;
-        let viewport = Viewport { toolbar_height: self.options.chrome_height(), width: size.width, height: size.height, scale: size.scale };
+        let viewport = Viewport {
+            toolbar_height: self.options.chrome_height(),
+            toolbar_at_bottom: self.options.bottom_navigation(),
+            width: size.width,
+            height: size.height,
+            scale: size.scale,
+        };
         let screen = binding.display.screen_info().filter(|info| info.valid())
             .unwrap_or_else(|| viewport.virtual_display().screen);
         let display = engine::DisplayProperties { screen, safe_area: metrics.content_safe_area };
@@ -305,7 +315,7 @@ impl Application {
             self.options.page_preferences()?,
         )?;
         if self.devtools_url.is_some() {
-            crate::devtools_host::attach_commands(&commands, self.options.chrome_height());
+            crate::devtools_host::attach_commands(&commands, viewport);
         }
         // Native callbacks are ordered by the UI loop, just like key events.
         // A callback retained beyond shutdown must not keep the host alive.

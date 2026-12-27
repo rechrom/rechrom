@@ -178,6 +178,7 @@ static const float RCMinimumActiveFPS = 30.f;
         .scale = scale, .x = lround(rect.origin.x), .y = lround(rect.origin.y),
         .screenWidth = lround(size.width), .screenHeight = lround(size.height),
         .hz = (uint32_t)screen.maximumFramesPerSecond, .angle = angle,
+        .safeBottom = lround(self.safeAreaInsets.bottom),
         .p3 = self.traitCollection.displayGamut == UIDisplayGamutP3,
     };
 }
@@ -381,25 +382,43 @@ static const float RCMinimumActiveFPS = 30.f;
     [viewport addSubview:_surface];
     [_surface installFrameSource];
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
-    // The keyboard occludes the widget without resizing its backing store.
+    // A docked keyboard occludes the widget without resizing its backing
+    // store. Let the browser draw behind the home indicator. The probe's
+    // comparison scroll view still occupies the original safe rectangle.
+    NSLayoutYAxisAnchor *bottom = safe.bottomAnchor;
+    NSLayoutYAxisAnchor *clip = self.view.keyboardLayoutGuide.topAnchor;
+#if !defined(RC_SCROLL_PROBE)
+    bottom = self.view.bottomAnchor;
+    if (@available(iOS 17.0, *)) {
+        self.view.keyboardLayoutGuide.usesBottomSafeArea = NO;
+    } else {
+        clip = bottom;
+    }
+#endif
     [NSLayoutConstraint activateConstraints:@[
         [viewport.topAnchor constraintEqualToAnchor:safe.topAnchor],
         [viewport.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
         [viewport.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
-        [viewport.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor],
+        [viewport.bottomAnchor constraintEqualToAnchor:clip],
         [_surface.topAnchor constraintEqualToAnchor:viewport.topAnchor],
         [_surface.leadingAnchor constraintEqualToAnchor:viewport.leadingAnchor],
         [_surface.trailingAnchor constraintEqualToAnchor:viewport.trailingAnchor],
-        [_surface.heightAnchor constraintEqualToAnchor:safe.heightAnchor],
+        [_surface.bottomAnchor constraintEqualToAnchor:bottom],
     ]];
 }
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
+    // The clipping viewport is our direct child. Finish its own layout
+    // before reading the nested surface bounds and keyboard overlap.
+    [_surface.superview layoutIfNeeded];
     [self updateGeometry:NO];
     if (!_surface.scene) return;
     // Only a docked keyboard removes space from the visual viewport.
-    CGFloat overlap = _surface.bounds.size.height - _surface.superview.bounds.size.height;
+    CGFloat keyboardTop = CGRectGetMinY(self.view.keyboardLayoutGuide.layoutFrame);
+    CGFloat surfaceBottom = CGRectGetMaxY([_surface convertRect:_surface.bounds toView:self.view]);
+    CGFloat overlap = keyboardTop < CGRectGetMaxY(self.view.safeAreaLayoutGuide.layoutFrame)
+        ? surfaceBottom - keyboardTop : 0;
     uint32_t bottom = lround(MAX(0, overlap) * _last.scale);
     if (bottom != _viewportInsetBottom) {
         _viewportInsetBottom = bottom;
@@ -422,6 +441,7 @@ static const float RCMinimumActiveFPS = 30.f;
             .profile = _profile.fileSystemRepresentation,
             .locale = language.UTF8String, .zone = NSTimeZone.localTimeZone.name.UTF8String,
             .systemVersion = UIDevice.currentDevice.systemVersion.UTF8String,
+            .reduceMotion = UIAccessibilityIsReduceMotionEnabled(),
             .tablet = self.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPad, .geometry = g,
         };
         _surface.scene = _factory((__bridge void *)_surface, &config);
@@ -438,7 +458,7 @@ static const float RCMinimumActiveFPS = 30.f;
     if (g.hz != _last.hz) [_surface updateRefreshRate:g.hz];
     if (resume || g.width != _last.width || g.height != _last.height || g.scale != _last.scale ||
         g.x != _last.x || g.y != _last.y || g.hz != _last.hz || g.p3 != _last.p3 ||
-        g.angle != _last.angle || g.screenWidth != _last.screenWidth || g.screenHeight != _last.screenHeight) {
+        g.safeBottom != _last.safeBottom || g.angle != _last.angle || g.screenWidth != _last.screenWidth || g.screenHeight != _last.screenHeight) {
         _last = g;
         rc_geometry(_surface.scene, &g, resume);
     }

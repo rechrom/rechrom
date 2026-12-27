@@ -2,6 +2,7 @@
 use super::BrowserView;
 use crate::{layout::NavigationButton, tabs::Tabs};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MenuKind {
     Browser,
     Tabs,

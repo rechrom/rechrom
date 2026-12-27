@@ -3136,3 +3136,71 @@ impl LayoutOutput<'_> {
         self.engine.PageScaleGeometry()
     }
 }
+
+impl<'a> LayoutPaintOutput<'a> {
+    /// A changed cc layer invalidates the owning box's paint subsequence,
+    /// even if layout and computed style remained identical.
+    pub fn SetPaintingLayerNeedsRepaint(&self, node_id: u64) {
+        let Some(object) = self.tree.GetLayoutObjectForNode(node_id) else {
+            return;
+        };
+        for cursor in self.PaintCursor().FragmentsForLayoutObject(object) {
+            cursor.PaintOccurrence().PaintData().paint.SetPaintingLayerNeedsRepaint();
+        }
+    }
+
+    /// LayoutObject::CollectOutlineRectsAndAdvance (layout_object.cc:5591-5634).
+    /// A decoration-free inline can be culled from the fragment tree. The
+    /// inline cursor then visits the actual items of that inline, while the
+    /// color still comes from the link's LayoutObject.
+    pub fn VisitHighlightFragments(
+        &self,
+        node_id: u64,
+        mut visit: impl FnMut(PaintFragmentCursor<'a>, &StyleComputedStyle),
+    ) {
+        let Some(object) = self.tree.GetLayoutObjectForNode(node_id) else {
+            return;
+        };
+        let root = self.PaintCursor();
+        if object.IsLayoutInline()
+            && object.IsInLayoutNGInlineFormattingContext()
+            && !object.FragmentItemsContainer().is_null()
+        {
+            let mut inline = crate::inline_cursor::InlineCursor::default();
+            inline.MoveToIncludingCulledInline(object);
+            while inline.IsNotNull() {
+                if let Some(cursor) = root.ForNativeInlineCursor(&inline) {
+                    visit(cursor, object.StyleRef());
+                }
+                inline.MoveToNextForSameLayoutObject();
+            }
+        } else {
+            for cursor in root.FragmentsForLayoutObject(object) {
+                visit(cursor.PaintOccurrence(), object.StyleRef());
+            }
+        }
+    }
+}
+
+impl PaintFragmentCursor<'_> {
+    /// PhysicalBoxFragment::AddSelfOutlineRects includes anchor ink overflow
+    /// even when the author has not set a CSS outline.
+    pub fn CollectHighlightRects(self) -> Vec<PhysicalRect> {
+        use crate::internal::outline_rect_collector::VectorOutlineRectCollector;
+        use layout_style::style::outline_type::OutlineType;
+        if let Some(fragment) = self.PaintData().ResidentBoxFragment() {
+            let mut collector = VectorOutlineRectCollector::default();
+            fragment.AddSelfOutlineRects(
+                PhysicalOffset::default(),
+                OutlineType::kIncludeBlockInkOverflow,
+                &mut collector,
+                None,
+            );
+            return collector.TakeRects().into_iter().collect();
+        }
+        vec![PhysicalRect {
+            offset: PhysicalOffset::default(),
+            size: self.Cursor().Size(),
+        }]
+    }
+}

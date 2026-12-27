@@ -955,6 +955,7 @@ struct PageState {
     /// The root LocalFrameView's PaintController and PaintArtifactCompositor
     /// inputs; a main-frame commit starts a new one.
     paint_engine: RefCell<paint::PaintEngine>,
+    link_highlight: std::cell::Cell<Option<lifecycle::link_highlight::LinkHighlight>>,
     /// The Page's platform font service (FontCache's platform half), lent to
     /// a Document's FontEngine when its recorded system-font misses are
     /// completed (FontEngine::CompleteSystemQueries).
@@ -994,6 +995,7 @@ pub(super) struct PageSettings {
     /// PaintLayerScrollableArea::ScrollAnimatorEnabled reads
     /// (paint_layer_scrollable_area.cc:751-757).
     pub(super) scroll_animator_enabled: Cell<bool>,
+    pub(super) main_frame_clips_content: Cell<bool>,
     /// Settings::GetPrimaryPointerType / GetAvailablePointerTypes /
     /// GetPrimaryHoverType / GetAvailableHoverTypes / GetMaxTouchPoints,
     /// which WebViewImpl::ApplyWebPreferences copies from the host's

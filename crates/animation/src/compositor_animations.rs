@@ -406,3 +406,36 @@ impl AnimationEngine {
         std::mem::take(&mut self.compositor.pending_replacements)
     }
 }
+
+/// LinkHighlightImpl::StartCompositorAnimation (link_highlight_impl.cc:151-187).
+/// The initial plateau is part of the curve, so a quick tap also paints
+/// at full opacity even if press and release arrive in a single frame.
+pub fn LinkHighlightFade(
+    identity: u64,
+    element_id: u64,
+    hold: std::time::Duration,
+    fade: std::time::Duration,
+    start_time: TimeTicks,
+) -> PropertyAnimationMutation {
+    let ease = || TimingFunction::CubicBezier(CubicBezier::new(0.25, 0.1, 0.25, 1.0));
+    let mut curve = KeyframedFloatAnimationCurve::default();
+    curve.AddKeyframe(Seconds(0.0), 1.0, ease());
+    if !hold.is_zero() {
+        curve.AddKeyframe(Seconds(hold.as_secs_f64()), 1.0, ease());
+    }
+    curve.AddKeyframe(Seconds((hold + fade).as_secs_f64()), 0.0, ease());
+    PropertyAnimationMutation::Install {
+        identity,
+        element: ElementId::new(element_id),
+        curve: CompositorAnimationCurve::Float(curve),
+        target_property: TargetProperty::OPACITY as i32,
+        iterations: 1.0,
+        iteration_start: 0.0,
+        start_delay: Seconds(0.0),
+        direction: Direction::NORMAL,
+        playback_rate: 1.0,
+        fill_mode: FillMode::BOTH,
+        start_time: Some(start_time),
+        hold_time: None,
+    }
+}

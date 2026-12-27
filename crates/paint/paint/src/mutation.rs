@@ -8,9 +8,18 @@ use std::sync::Arc;
 pub use crate::paint_engine::{ForeignLayer, ForeignLayerSize, PaintResources};
 pub use paint_artifact::PaintVisualViewportState;
 
+/// The target and stable drawing client of a page's LinkHighlightImpl.
+#[derive(Clone, Copy)]
+pub struct TapHighlight {
+    pub node_id: u64,
+    pub client_id: u64,
+}
+
 /// Every outside input to Paint. Each variant cites the Chromium call it stands for
 /// (revision 6c1d401fcca5e1b0030563a90c2f2bba168e0c15).
 pub enum PaintMutation {
+    /// LinkHighlight::SetTapHighlight / RemoveHighlight (core/page/link_highlight.cc).
+    SetTapHighlight(Option<TapHighlight>),
     /// LayoutObject::ImageChanged (core/layout/layout_object.cc:4662-4674) ->
     /// LayoutImage::ImageChanged (core/layout/layout_image.cc:139-196). Applied in place
     /// to the current artifact's resources (same logic as today's

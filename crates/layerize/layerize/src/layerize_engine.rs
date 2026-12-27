@@ -244,7 +244,17 @@ impl LayerizeEngine {
         range: SurfaceRange,
     ) -> Arc<dyn ::paint::artifact::ForeignLayer> {
         self.main.GetMut(&self.endpoint)
-            .CreateVideoSurfaceForeignLayer(&**self.paint.CcServices(), range)
+            .CreateSurfaceForeignLayer(&**self.paint.CcServices(), range, true, None)
+    }
+
+    /// Like DelegatedFrameHost::EmbedSurface, present at the child's own
+    /// scale with a zero-frame deadline during a live resize.
+    pub fn CreateEmbeddedSurfaceLayer(
+        &mut self,
+        range: SurfaceRange,
+    ) -> Arc<dyn ::paint::artifact::ForeignLayer> {
+        self.main.GetMut(&self.endpoint)
+            .CreateSurfaceForeignLayer(&**self.paint.CcServices(), range, false, Some(0))
     }
 
     /// Main half of ProxyMain::BeginMainFrame's delta application

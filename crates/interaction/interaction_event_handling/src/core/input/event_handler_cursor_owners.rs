@@ -594,3 +594,74 @@ impl source::CursorImage for ContainerImage {
 fn Contains(size: source::Size, point: source::Point) -> bool {
     point.x >= 0 && point.y >= 0 && point.x < size.width && point.y < size.height
 }
+
+/// WebViewImpl::BestTapNode + Node::IsLinkHighlightCandidate. Resolve the
+/// hit synchronously, while its LayoutObject and document are still live.
+/// An explicit non-hand cursor stops inheritance, even inside a link.
+pub fn BestTapNode(hit: &super::event_handler::HitTestResult) -> Option<u64> {
+    use style_values::ECursor;
+    let mut node = Node::ForNode(
+        hit.InnerNodeDocument()?,
+        *hit.InnerNode()?,
+        hit.InnerLayoutObject(),
+    );
+    while node.GetLayoutObject().is_none() {
+        node = node.FlatTreeParentElement()?;
+    }
+    if node.IsEditable() {
+        return None;
+    }
+    let mut best = None;
+    let mut default_cursor = false;
+    loop {
+        if node.GetLayoutObject().is_some() {
+            // Touch feedback for push buttons follows WebKit's control
+            // behavior. The UA sheet gives them (and their labels) a
+            // default cursor even when the page replaces the native face.
+            let button = node.IsHTMLElement("button")
+                || (node.IsHTMLElement("input")
+                    && node.FastGetAttribute("type").is_some_and(|kind| {
+                        ["button", "submit", "reset", "image"]
+                            .iter()
+                            .any(|t| kind.eq_ignore_ascii_case(t))
+                    }));
+            if button {
+                if node.Read(|doc, i| doc.IsDisabledFormControl(i))? {
+                    return None;
+                }
+                best = Some(node);
+                break;
+            }
+            let candidate = match node.WithStyle(SourceCursor)? {
+                ECursor::kDefault => {
+                    default_cursor = true;
+                    false
+                }
+                _ if default_cursor => break,
+                ECursor::kPointer => true,
+                ECursor::kAuto => source::EventHandlerCursorPolicy::UsesHandCursor(Some(
+                    &CursorNode::new(node.clone()),
+                )),
+                _ => break,
+            };
+            if candidate {
+                best = (!node.IsTextNode()).then(|| node.clone());
+            }
+        }
+        let Some(parent) = node.FlatTreeParentElement() else {
+            break;
+        };
+        node = parent;
+    }
+    // LinkHighlight::SetTapHighlight: a transparent color opts out
+    // entirely, including scheduling and allocation of the effect.
+    let best = best?;
+    let visible = best.WithStyle(|style| {
+        style
+            .TapHighlightColor()
+            .Resolve(style.GetCurrentColor(None), style.UsedColorScheme(), None)
+            .Alpha()
+            > 0.0
+    })?;
+    visible.then(|| best.Id())
+}

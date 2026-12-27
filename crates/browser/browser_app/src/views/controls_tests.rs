@@ -126,6 +126,7 @@ fn site_favicon_paints_the_entire_slot_after_downsampling() {
             let mut handler = FaviconHandler::default();
             let viewport = Viewport {
                 toolbar_height: 0,
+                toolbar_at_bottom: false,
                 width: 900,
                 height: 86,
                 scale: 1.,

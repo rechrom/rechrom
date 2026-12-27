@@ -154,6 +154,11 @@ keeps one `loader::LocalFrameClient` implementation.
 `browser_app::Application` manages one browser window on the UI sequence.
 It assembles WebContents, Page runtimes, input and presentation. BrowserView
 owns the shared Rust components, control updates, menus and frame layout.
+In a window with browser chrome its full-window Page embeds the active
+WebContents and popup Surfaces in layout boxes. BrowserHost binds Surface
+identities through typed patches. Viz aggregates from this one Page root
+and can reuse its frame when a child alone updates. Content-only windows
+place their own roots directly.
 Keep the controls Page adapter and the `BrowserLayout::DESKTOP` and
 `BrowserLayout::MOBILE` presets in this library.
 Concrete applications under `apps/` select a layout and inject platform
@@ -544,7 +549,7 @@ artifact }) -> Result<LayerizeUpdateResult, LayerizeError>` (Blink
 `LocalFrameView::PushPaintArtifactToCompositor` →
 `PaintArtifactCompositor::Update`) and `Query()` (a
 `layerize::queries::LayerizeQuery` view), plus construction, `Shutdown`
-and, for now, `CreateVideoSurfaceForeignLayer`. The other public topics are
+and the factory methods for video and embedded Surface layers. The other public topics are
 `layerize::host` (`ProxyMain`, `ProxyMainState`, `ProxyMainClient`,
 `MainFrameClient`, `MainFrameResult`, `MainHostParams`,
 `CreateMainHostParams`; commit deferral is

@@ -1030,6 +1030,18 @@ impl InputHandler {
             );
             result.did_scroll |= unwound;
         }
+        // A nested scroller can exhaust its range without handing velocity
+        // to an elastic return. An invisible fling would consume the next
+        // tap as a stop. Check the unrounded delta on both axes so a frame
+        // below the pixel threshold cannot end a free-moving fling.
+        if !transferred && direct && step.is_some() && self.host_pan_.is_some()
+            && !result.did_scroll && !event_delta.IsZero() && !self.HasDrawnStretch(host, id)
+        {
+            transferred = self.CurrentlyScrollingNode(host).is_some_and(|node| {
+                !host.Viewport_ShouldScroll(&node)
+                    && self.ComputeScrollDelta(host, &node, event_delta, None).IsZero()
+            });
+        }
         (result, transferred)
     }
     // Source: cc/input/input_handler.cc:518-556

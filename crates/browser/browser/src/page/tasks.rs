@@ -112,6 +112,9 @@ impl Page {
         let main_loader = self.state.MainFrameLoader().clone();
         trace.set("loading", main_loader.IsLoading() as u8 as f64);
         let prologue_trace = browser_tracing::span("lifecycle", "Page.TaskTurnPrologue");
+        if self.state.LinkHighlightDeadline().is_some_and(|end| end <= std::time::Instant::now()) {
+            self.state.SetTapHighlight(None);
+        }
         self.state.RunTextOverflowLayoutInvalidationTasks();
         {
             // IntersectionObserverController::DeliverNotifications posted on
@@ -199,6 +202,7 @@ impl Page {
     /// value covers timers and tasks already runnable.
     pub fn NextTaskDeadline(&self, now: std::time::Instant) -> Option<std::time::Instant> {
         self.Scheduler().NextTaskDeadline(now)
+            .into_iter().chain(self.state.LinkHighlightDeadline()).min()
     }
 
     fn Scheduler(&self) -> PageScheduler<'_> {

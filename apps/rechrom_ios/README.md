@@ -1,15 +1,27 @@
 # Rechrom for iOS
 
-The native target in [Rechrom.xcodeproj](Rechrom.xcodeproj) links the Rust browser as a static library. Each UIKit scene creates one `browser_app::Application` using `create_application` and `BrowserLayout::MOBILE`. Both the controls and the document are Rechrom Pages. UIKit supplies the window, an output layer, display timing, touches, an input client and the system pasteboard.
+The native target in [Rechrom.xcodeproj](Rechrom.xcodeproj) links the Rust
+browser as a static library. Each UIKit scene creates one
+`browser_app::Application` using `create_application` and the mobile layout.
+The browser Page owns the floating address bar, tab switcher and menus.
+Rust updates their HTML and CSS. Each tab has an independent WebContents.
+The browser Page embeds the active tab's Viz surface and reuses the last
+submitted surfaces for horizontal tab previews. The Scroll Probe keeps
+its top row under the measurement strip.
+
+UIKit supplies the window, an output layer, display timing, touches, an
+input client and the system pasteboard.
 
 The rendering surface implements UIKit’s `UITextInput` protocol directly. It stays first responder while the scene is active. When a Page reports an editable field, UIKit presents the system keyboard unless the field has `inputmode="none"`. Both the address bar and web forms share this path. The Page owns the text, selection and composition, and acknowledges edits so a delayed update cannot replace a newer candidate. No hidden native text editor or BrowserEngineKit entitlement is required for this input path.
 
-A docked keyboard changes the visible part of the document. The output
-surface keeps its safe-area size while a clipping view follows UIKit’s
-keyboard layout guide. The host reports the bottom occlusion in device
-pixels to the active Page. Its visual viewport can pan to reveal the
-focused field. The layout viewport, CSS viewport units and toolbar stay
-in place. Web content can observe the change through `window.visualViewport`.
+The drawing surface runs from the top safe edge to the bottom of the
+window. UIKit reports the bottom safe inset and any keyboard overlap.
+The browser positions the controls above the home gesture or keyboard,
+and reserves their combined height in the document's visual viewport.
+The page can scroll its last line above the controls. When the keyboard
+opens, the bar rises and the viewport can pan to reveal the focused field.
+The layout viewport and CSS viewport units stay stable. Web content can
+observe the change through `window.visualViewport`.
 
 ## Scrolling and display
 

@@ -91,6 +91,7 @@ impl FrameRoute {
 }
 #[derive(Clone)]
 pub(crate) enum Event {
+    SurfaceChanged(viz::adapter::SurfaceId),
     Favicon(Option<image_resource::ImmutableImageBitmap>),
     Status {
         url: String,
@@ -161,6 +162,10 @@ pub(crate) enum Event {
 }
 #[derive(Clone)]
 pub(crate) enum Patch {
+    Embed {
+        id: String,
+        surface: Option<viz::adapter::SurfaceId>,
+    },
     Image {
         id: String,
         source: String,
@@ -1051,6 +1056,7 @@ struct ImplPresentation {
     viewport: Viewport,
     copy_output_redraw_pending: bool,
     pending_resize: Option<ResizeProvenance>,
+    surface_changed: Arc<dyn Fn(viz::adapter::SurfaceId) + Send + Sync>,
     visual_properties_ack: Arc<dyn Fn() + Send + Sync>,
     presentation_feedback: Arc<dyn Fn(browser::page::PageFramePresentationFeedback) + Send + Sync>,
     /// The browser's DispatchEventCallback for the input this compositor
@@ -1106,6 +1112,10 @@ impl ImplPresentation {
             copy_output_redraw_pending: false,
             pending_resize: None,
             visual_properties_ack,
+            surface_changed: {
+                let events = events.clone();
+                Arc::new(move |id| events(document, Event::SurfaceChanged(id)))
+            },
             events,
         }
     }
@@ -1748,6 +1758,7 @@ impl ImplPresentation {
                 .filter(|pass| pass.output_rect.width() > 0 && pass.output_rect.height() > 0)
                 .map(|pass| Viewport {
                     toolbar_height: 0,
+                    toolbar_at_bottom: false,
                     width: pass.output_rect.width() as u32,
                     height: pass.output_rect.height() as u32,
                     scale: if frame.frame.metadata.device_scale_factor.is_finite()
@@ -1797,6 +1808,7 @@ impl ImplPresentation {
                     // routed into the parent cc provider where their numeric
                     // namespace could collide with a tile resource.
                     child_reclaim: Arc::new(|_| {}),
+                    surface_changed: self.surface_changed.clone(),
                     visual_properties_ack: self.visual_properties_ack.clone(),
                     presentation_feedback: self.presentation_feedback.clone(),
                 },
@@ -3195,7 +3207,8 @@ fn apply_patch(
     patch: &Patch,
 ) -> io::Result<bool> {
     let id: &str = match patch {
-        Patch::Image { id, .. }
+        Patch::Embed { id, .. }
+        | Patch::Image { id, .. }
         | Patch::Attribute { id, .. }
         | Patch::Html { id, .. }
         | Patch::Text { id, .. }
@@ -3235,6 +3248,10 @@ fn apply_patch(
             name.clone(),
             value.clone().unwrap_or_default(),
         ),
+        Patch::Embed { surface, .. } => {
+            page.SetEmbeddedSurface(target, *surface);
+            return Ok(true);
+        }
         Patch::Image { source, bitmap, .. } => {
             page.SetEmbeddedImage(source, bitmap)?;
             return Ok(true);
@@ -3339,6 +3356,7 @@ fn run_document(
         }),
         preferences: browser::PagePreferences {
             touch_zoom: params.preferences.touch_zoom && !params.controls,
+            main_frame_clips_content: params.controls || params.preferences.main_frame_clips_content,
             ..params.preferences
         },
         scripts,
@@ -4304,6 +4322,7 @@ mod queue_tests {
                 .send(Command::Resize(ResizeRequest::new(
                     Viewport {
                         toolbar_height: 0,
+                        toolbar_at_bottom: false,
                         width,
                         height: 700,
                         scale: 1.0,
@@ -4325,6 +4344,7 @@ mod queue_tests {
         let (sender, receiver) = mpsc::channel();
         let initial = Viewport {
             toolbar_height: 0,
+            toolbar_at_bottom: false,
             width: 800,
             height: 600,
             scale: 1.0,
@@ -4366,6 +4386,7 @@ mod queue_tests {
         let (sender, receiver) = mpsc::channel();
         let initial = Viewport {
             toolbar_height: 0,
+            toolbar_at_bottom: false,
             width: 800,
             height: 600,
             scale: 1.0,
@@ -4385,6 +4406,7 @@ mod queue_tests {
         let (sender, receiver) = mpsc::channel();
         let initial = Viewport {
             toolbar_height: 0,
+            toolbar_at_bottom: false,
             width: 800,
             height: 600,
             scale: 1.0,
@@ -4422,6 +4444,7 @@ mod queue_tests {
         let (sender, receiver) = mpsc::channel();
         let initial = Viewport {
             toolbar_height: 0,
+            toolbar_at_bottom: false,
             width: 800,
             height: 600,
             scale: 1.0,

@@ -71,6 +71,20 @@ input{{flex:1;min-width:8px;width:100%;height:{input}px;padding:0 10px 0 {left}p
             input=size.saturating_sub(4),font=nav.font_size,
         ).unwrap();
         }
+        write!(
+            html,
+            ".embedded-view{{position:absolute;left:0;right:0;top:{}px;bottom:0;overflow:hidden;pointer-events:none}}",
+            self.layout.top_height(),
+        ).unwrap();
+        if nav.at_bottom {
+            html.push_str(include_str!("bottom.css"));
+            write!(
+                html,
+                "#panel{{bottom:{}px}}#tools{{width:{}px}}#navigation.editing #tools,#navigation #cancel{{width:{size}px}}",
+                nav.height(),
+                usize::from(size) * self.navigation.after.len(),
+            ).unwrap();
+        }
         html.push_str(r#"</style></head><body id="chrome">"#);
         if let Some(strip) = &self.tab_strip {
             write!(html, r#"<div id="dragstrip" data-window-drag></div><div id="tabrow"><button id="tabsearch" aria-label="Search tabs" title="Search tabs">{search}</button><div id="tabs">{tabs}</div><button id="newtab" aria-label="New tab" title="New tab (⌘T)">{add}</button><div id="dragspace" data-window-drag></div></div>"#,
@@ -117,6 +131,9 @@ input{{flex:1;min-width:8px;width:100%;height:{input}px;padding:0 10px 0 {left}p
             .unwrap();
         }
         html.push_str("</div>");
+        if nav.at_bottom {
+            html.push_str(r#"<div id="tools">"#);
+        }
         append_group(
             &mut html,
             &self.navigation.after,
@@ -124,10 +141,21 @@ input{{flex:1;min-width:8px;width:100%;height:{input}px;padding:0 10px 0 {left}p
             0,
             nav.expandable(),
         );
-        if nav.expandable() {
-            html.push_str(r#"<button id="cancel" aria-label="Cancel">Cancel</button>"#);
+        if nav.at_bottom {
+            html.push_str("</div>");
         }
-        html.push_str("</div></body></html>");
+        if nav.expandable() {
+            let cancel = if nav.at_bottom { include_str!("icons/close.svg") } else { "Cancel" };
+            write!(html, r#"<button id="cancel" aria-label="Cancel">{cancel}</button>"#).unwrap();
+        }
+        html.push_str("</div>");
+        for id in super::EMBEDDED_VIEWS {
+            write!(html, r#"<div id="{id}" class="embedded-view"></div>"#).unwrap();
+        }
+        if nav.at_bottom {
+            html.push_str(r#"<div id="panel"></div>"#);
+        }
+        html.push_str("</body></html>");
         html
     }
 }

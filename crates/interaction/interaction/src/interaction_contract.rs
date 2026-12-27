@@ -47,6 +47,9 @@ pub struct PreparedFormSubmission {
 
 #[derive(Clone)]
 pub enum InteractionEffect {
+    /// WebFrameWidgetImpl::HandleGestureEvent (web_frame_widget_impl.cc:1317-1333).
+    SetTapHighlight(Option<u64>),
+    FadeTapHighlight,
     MouseClickActivation {
         target_node_id: u64,
     },
