@@ -41,3 +41,7 @@ layout = { path = "../../layout/layout" }
 url = "2.5"
 serde_json = "1"
 png = "0.18"
+webapi_bindings = { path = "../../script/webapi/webapi_bindings" }
+
+[build-dependencies]
+webidl_codegen = { path = "../../script/webapi/webidl_codegen" }

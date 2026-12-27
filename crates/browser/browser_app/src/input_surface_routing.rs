@@ -3,7 +3,7 @@
 use crate::page_presentation::Document;
 use interaction::input_events::web::{GestureDevice, WebGestureEvent, Type, Phase};
 use interaction::input_events::{
-    KeyEvent, KeyEventType, MouseEvent, MouseEventType, Offset, PointerEvent, PointerEventType,
+    InputEvent, KeyEvent, KeyEventType, MouseEvent, MouseEventType, Offset, PointerEvent, PointerEventType,
     TouchArbitration, TouchArbitrationChange, TouchEvent, TouchEventType, TouchPointState, WheelEvent,
 };
 use std::collections::HashMap;
@@ -42,6 +42,62 @@ struct AutoscrollHostState {
 }
 
 impl InputSurfaceRouting {
+    /// Only an unlatched sequence needs a new RenderWidget target. In
+    /// particular a move, extra finger or touch release stays on the impl
+    /// input path even if the contact has crossed another HTML control.
+    pub fn HitTestPoint(&self, input: &InputEvent) -> Option<Offset> {
+        match input {
+            InputEvent::Touch(e)
+                if e.r#type == TouchEventType::kStart && self.active_touches == 0 =>
+            {
+                e.points.first().map(|point| point.position)
+            }
+            InputEvent::Pointer(e)
+                if e.r#type != PointerEventType::kLeave
+                    && !self
+                        .pointer_contacts
+                        .contains_key(&(e.pointer_type as u8, e.pointer_id)) =>
+            {
+                Some(e.position)
+            }
+            InputEvent::Mouse(e)
+                if e.r#type != MouseEventType::kLeave
+                    && (self.widget_mouse_capture.is_none()
+                        || (e.r#type == MouseEventType::kMove && e.buttons == 0)
+                        || (e.r#type == MouseEventType::kDown && self.mouse_buttons == 0)) =>
+            {
+                Some(e.position)
+            }
+            InputEvent::Wheel(e) if Self::BeginsWheel(e) => Some(e.position),
+            InputEvent::Gesture(e) => {
+                let needs_hit = match e.SourceDevice() {
+                    GestureDevice::kTouchscreen => {
+                        e.unique_touch_event_id == 0
+                            || (e.GetType() == Type::kGestureTapDown
+                                && !self
+                                    .touchscreen_targets
+                                    .contains_key(&e.unique_touch_event_id))
+                    }
+                    GestureDevice::kTouchpad => matches!(
+                        e.GetType(),
+                        Type::kGesturePinchBegin
+                            | Type::kGestureDoubleTap
+                            | Type::kGestureFlingCancel
+                    ),
+                    _ => false,
+                };
+                needs_hit.then(|| {
+                    let point = e.PositionInRootFrame();
+                    Offset {
+                        x: point.x().into(),
+                        y: point.y().into(),
+                    }
+                })
+            }
+            _ => None,
+        }
+    }
+
     /// RawKeyDown and its native Char belong to the same originating widget,
     /// even if that key changes embedding focus. Retain only identity/time;
     /// the Page's WidgetKeyboardState owns all handled/keypress policy.
@@ -135,6 +191,11 @@ impl InputSurfaceRouting {
     pub fn ReleaseMouseCapture(&mut self) {
         self.widget_mouse_capture = None;
     }
+    fn BeginsWheel(event: &WheelEvent) -> bool {
+        let phase = event.phase.ToWebPhase();
+        phase == Phase::kPhaseBegan || phase == Phase::kPhaseMayBegin
+    }
+
     // Source render_widget_host_input_event_router.cc:769-828,1836-1856.
     pub fn Wheel(&mut self, event: &WheelEvent, hit: Option<SurfaceRoute>) -> Option<SurfaceRoute> {
         // MouseWheelPhaseHandler has already normalized phase-less native
@@ -146,7 +207,7 @@ impl InputSurfaceRouting {
         let momentum = event
             .native
             .map_or(0, |native| native.momentum_phase as u32);
-        if phase == Phase::kPhaseBegan.0 || phase == Phase::kPhaseMayBegin.0 {
+        if Self::BeginsWheel(event) {
             self.wheel_target = hit;
         }
         let target = self.wheel_target;
@@ -488,6 +549,54 @@ mod tests {
         assert_eq!(routes.TouchArbitrationChanged(pending), None);
         assert_eq!(routes.Touch(&down(2), Some(target)), (Some(target), None));
         assert_eq!(routes.TouchArbitrationChanged(grant), None);
+    }
+
+    #[test]
+    fn only_first_contact_selects_a_widget_and_all_samples_keep_their_clock() {
+        use interaction::input_events::TouchPoint;
+        let mut router = InputSurfaceRouting::default();
+        let target = SurfaceRoute {
+            document: (4, 1),
+            origin: Offset { x: 72., y: 80. },
+        };
+        let sample = |time, kind, state| TouchEvent {
+            r#type: kind,
+            sample_time: Some(time),
+            points: vec![TouchPoint {
+                position: Offset { x: 126., y: 202. },
+                state,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let down = sample(1., TouchEventType::kStart, TouchPointState::kPressed);
+        assert_eq!(
+            router.HitTestPoint(&InputEvent::Touch(down.clone())),
+            Some(down.points[0].position)
+        );
+        router.Touch(&down, Some(target));
+        assert_eq!(router.HitTestPoint(&InputEvent::Touch(down.clone())), None);
+        let mut moved = sample(2., TouchEventType::kMove, TouchPointState::kMoved);
+        moved
+            .coalesced
+            .push(sample(1.5, TouchEventType::kMove, TouchPointState::kMoved));
+        moved
+            .predicted
+            .push(sample(2.5, TouchEventType::kMove, TouchPointState::kMoved));
+        assert_eq!(router.HitTestPoint(&InputEvent::Touch(moved.clone())), None);
+        assert_eq!(router.Touch(&moved, None).0, Some(target));
+        TranslateTouch(&mut moved, target.origin);
+        for (point, time) in [
+            (&moved, 2.),
+            (&moved.coalesced[0], 1.5),
+            (&moved.predicted[0], 2.5),
+        ] {
+            assert_eq!(point.points[0].position, Offset { x: 54., y: 122. });
+            assert_eq!(point.sample_time, Some(time));
+        }
+        let up = sample(3., TouchEventType::kEnd, TouchPointState::kReleased);
+        assert_eq!(router.Touch(&up, None).0, Some(target));
+        assert!(router.HitTestPoint(&InputEvent::Touch(down)).is_some());
     }
 
     #[test]

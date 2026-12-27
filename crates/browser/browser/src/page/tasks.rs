@@ -7,6 +7,67 @@ use super::*;
 
 /// Script evaluation and task turns.
 impl Page {
+    /// Run a trusted installer once in the current main world's scope. Native
+    /// functions are arguments to the installer, never properties of Window.
+    /// Only the embedding can supply the source and the capability objects.
+    pub fn InstallMainWorldBindings(
+        &mut self,
+        source: &'static str,
+        name: &'static str,
+        bindings: impl IntoIterator<
+            Item = (
+                &'static str,
+                Rc<dyn javascript::javascript_runtime::JavaScriptNativeFunction>,
+            ),
+        >,
+    ) -> io::Result<()> {
+        use javascript::javascript_runtime::{HostResult, HostValue, JavaScriptHostRuntime};
+        fn checked(
+            runtime: &mut dyn JavaScriptHostRuntime,
+            result: HostResult,
+        ) -> io::Result<HostValue> {
+            if let Some(thrown) = result.thrown {
+                let message = runtime.ExceptionMessage(&thrown);
+                return Err(io::Error::other(String::from_utf16_lossy(&message.message)));
+            }
+            if let Some(error) = result.exception {
+                return Err(io::Error::other(error.message));
+            }
+            Ok(result.value)
+        }
+
+        let frame = self.MainFrame();
+        let document = frame
+            .CurrentDocument()
+            .ok_or_else(|| io::Error::other("no current document"))?;
+        let window = frame
+            .EnsureDomWindow(&document)?
+            .ok_or_else(|| io::Error::other("bindings require a scripted Page"))?;
+        let mut bindings = bindings.into_iter();
+        let mut result = Ok(());
+        window.WithHostRuntime(&mut |runtime| {
+            result = (|| {
+                let script =
+                    runtime.EvaluateClassicScript(&source.encode_utf16().collect::<Vec<_>>(), name);
+                let install = checked(runtime, script)?;
+                let mut methods = Vec::new();
+                for (member, callback) in bindings.by_ref() {
+                    let function = runtime.CreateNativeFunction(callback);
+                    methods.push((member.to_owned(), checked(runtime, function)?));
+                }
+                let call = runtime.CallValue(
+                    &install,
+                    &HostValue::default(),
+                    &[HostValue::Record(methods)],
+                );
+                checked(runtime, call).map(|_| ())
+            })();
+        })?;
+        window.PerformMicrotaskCheckpoint();
+        window.FlushTasks();
+        result
+    }
+
     pub fn Evaluate(&mut self, source: &str, source_name: &str) -> io::Result<JavaScriptResult> {
         self.EvaluateWithDisposition(source, source_name, false)
     }

@@ -339,6 +339,8 @@ dependencies = [
  "serde_json",
  "url",
  "viz",
+ "webapi_bindings",
+ "webidl_codegen",
  "weborigin",
 ]
 

@@ -144,7 +144,6 @@ pub struct Presentation {
 #[derive(Clone)]
 pub enum Action {
     Changed(String, Selection),
-    Accept(String),
     Revert,
     Blur,
 }
@@ -311,19 +310,6 @@ impl OmniboxView {
                     && !k.is_composing =>
             {
                 match k.key.as_str() {
-                    "Enter" => {
-                        // The key can arrive without an IME flag. Consult the
-                        // focused editor, including composition-only updates.
-                        let Some(state) = page.TextInputState() else {
-                            return Ok(None);
-                        };
-                        if state.composition.is_some() {
-                            return Ok(None);
-                        }
-                        let text = String::from_utf16_lossy(&state.text);
-                        return Ok((!text.trim().is_empty())
-                            .then_some((self.document, Action::Accept(text))));
-                    }
                     // OmniboxEditModel::OnEscapeKeyPressed (omnibox_edit_model.cc:
                     // 1313-1367) reverts and selects the full permanent text.
                     "Escape" => return Ok(Some((self.document, Action::Revert))),

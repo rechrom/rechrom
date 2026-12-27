@@ -2,7 +2,7 @@ use super::*;
 use super::tab_strip::TabIcon;
 use crate::{
     chrome::{
-        controls::{drag_regions, Action, Controls},
+        controls::{input_regions, Action, Controls},
         omnibox::OmniboxState,
     },
     engine::{data_url, Viewport},
@@ -65,13 +65,77 @@ fn fixture(scale: f64, html: &str) -> Page {
 }
 
 #[test]
+fn embedded_viewport_uses_the_untransformed_layout_box_before_any_surface() {
+    use crate::chrome::web_contents::WebContentsElement;
+
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| {
+            let html = r#"<!doctype html>
+                <web-contents id="content"
+                    style="display:block;width:124px;height:48px;transform:scale(.5)">
+                </web-contents>
+                <web-contents id="preview-1" style="display:block;width:80px;height:20px">
+                </web-contents>"#;
+            for scale in [1., 1.25, 2.] {
+                let page = fixture(scale, html);
+                assert_eq!(
+                    WebContentsElement::geometry(&page, scale).map(|g| g.viewport),
+                    Some(Viewport::for_content(124, 48, scale, 0))
+                );
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn native_input_regions_follow_the_bound_box_and_foreground_controls() {
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| {
+            let html = r#"<!doctype html><style>
+                web-contents, div { position:absolute; left:10px; top:4px;
+                    width:120px; height:32px; display:block }
+                div { left:60px; width:40px }
+                #passive { left:10px; pointer-events:none }
+                </style>
+                <web-contents id="content" native-input></web-contents>
+                <web-contents id="preview" style="pointer-events:none"></web-contents>
+                <div data-input-overlay></div>
+                <div data-input-overlay id="passive"></div>"#;
+            for scale in [1., 1.25, 2.] {
+                let mut page = fixture(scale, html);
+                let id = find_id(&page, "content").unwrap();
+                let surface = viz::adapter::SurfaceId(7);
+                let regions = input_regions(&page, scale, Some((id, surface)));
+                for x in [5., 15., 50., 75., 110., 135.] {
+                    let point = Offset { x, y: 16. };
+                    let hit = page.HitTestNode(point).unwrap();
+                    assert_eq!(regions.content_at(point), (hit == Some(id)).then_some(surface));
+                }
+                assert_eq!(regions.content_at(Offset { x: 15., y: 16. }), Some(surface));
+                assert_eq!(regions.content_at(Offset { x: 75., y: 16. }), None);
+                assert_eq!(regions.content_at(Offset { x: 130., y: 16. }), None);
+                let preview = find_id(&page, "preview").unwrap();
+                let unbound = input_regions(&page, scale, Some((preview, surface)));
+                assert_eq!(unbound.content_at(Offset { x: 15., y: 16. }), None);
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
 fn window_caption_excludes_tabs_and_toolbar() {
     std::thread::Builder::new()
         .stack_size(16 * 1024 * 1024)
         .spawn(|| {
             for scale in [1., 1.25, 2.] {
                 let page = toolbar(scale);
-                let regions = drag_regions(&page, scale);
+                let regions = input_regions(&page, scale, None).drag;
                 let caption = |x, y| regions.iter().any(|r| r.contains(x, y));
                 // Tab search, favicon, title, close, second tab and new tab.
                 for x in [106., 148., 193., 346., 410., 624.] {

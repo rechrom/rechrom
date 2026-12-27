@@ -1,6 +1,7 @@
 //! Shared control behavior and content-owned popups.
 pub(crate) mod controls;
 pub(crate) mod omnibox;
+pub(crate) mod web_contents;
 
 pub fn escape(text: &str) -> String {
     text.replace('&', "&amp;")

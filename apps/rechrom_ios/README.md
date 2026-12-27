@@ -4,10 +4,29 @@ The native target in [Rechrom.xcodeproj](Rechrom.xcodeproj) links the Rust
 browser as a static library. Each UIKit scene creates one
 `browser_app::Application` using `create_application` and the mobile layout.
 The browser Page owns the floating address bar, tab switcher and menus.
-Rust updates their HTML and CSS. Each tab has an independent WebContents.
-The browser Page embeds the active tab's Viz surface and reuses the last
-submitted surfaces for horizontal tab previews. The Scroll Probe keeps
-its top row under the measurement strip.
+Its JavaScript handles address submission and navigation buttons through
+a private WebIDL interface on the active `<web-contents>` element. Rust
+routes commands to the selected tab and rejects stale document targets.
+Each tab owns an independent WebContents. The main element's first
+nonempty layout supplies the initial widget size in device pixels.
+Subsequent changes resize the selected tab, including its pending Page.
+The tab switcher reuses the last submitted Viz surfaces in passive
+instances of the same element. Preview transforms never resize a tab.
+
+The browser Page marks its active element with the private `native-input`
+attribute. Layout publishes that element's bound Surface and visible box
+along with the foreground controls marked `data-input-overlay`. These
+regions describe the browser UI's axis-aligned rectangles. Mark any new
+interactive overlay that covers the content. Passive previews have no route.
+
+BrowserHost selects the target on first contact using the published regions.
+Touch and arbitration never wait for a browser Document task or JavaScript.
+The sequence stays with its original widget, even across a control. With
+a zero origin the packet passes through unchanged. Otherwise only widget
+coordinates are translated, including coalesced and predicted samples.
+Keep the original timestamps and the child compositor's frame admission.
+The Scroll Probe keeps its top row
+under the measurement strip.
 
 UIKit supplies the window, an output layer, display timing, touches, an
 input client and the system pasteboard.

@@ -8,34 +8,73 @@ use browser::page::Page;
 use interaction::input_events::*;
 use std::io;
 
-/// BrowserView::NonClientHitTest (browser_view.cc:4710-4720). Only a
-/// toolbar can nominate caption regions. Resolve their connected boxes in
-/// the layout being presented so hits use the same scale as the frame.
-pub fn drag_regions(page: &Page, scale: f64) -> Vec<super::DragRegion> {
+/// The trusted browser document declares rectangular input planes. Publish
+/// them with its layout, never by calling into the document from a hit test.
+#[derive(Clone, Default)]
+pub(crate) struct InputRegions {
+    pub drag: Vec<super::DragRegion>,
+    content: Option<(gfx::RectF, viz::adapter::SurfaceId)>,
+    overlays: Vec<gfx::RectF>,
+}
+
+impl InputRegions {
+    pub fn content_at(&self, point: Offset) -> Option<viz::adapter::SurfaceId> {
+        let (bounds, surface) = self.content?;
+        let contains = |rect: &gfx::RectF| {
+            point.x >= f64::from(rect.x())
+                && point.x < f64::from(rect.right())
+                && point.y >= f64::from(rect.y())
+                && point.y < f64::from(rect.bottom())
+        };
+        (contains(&bounds) && !self.overlays.iter().any(contains)).then_some(surface)
+    }
+}
+
+// BrowserView::NonClientHitTest (browser_view.cc:4710-4720). Use the
+// same connected layout boxes for caption regions and widget targeting.
+pub(crate) fn input_regions(
+    page: &Page,
+    scale: f64,
+    binding: Option<(u64, viz::adapter::SurfaceId)>,
+) -> InputRegions {
+    let mut regions = InputRegions::default();
     let _lease = page.LeaseLayoutDocument();
     let layout = page.GetLayoutEngine();
     let query = layout.Query();
     let Some(output) = query.Output() else {
-        return Vec::new();
+        return regions;
     };
     let owner = page.Document();
     let document = owner.GetDocument();
     let mut pending = vec![document.Root()];
-    let mut regions = Vec::new();
     while let Some(index) = pending.pop() {
         let node = document.Node(index);
-        if node.FindAttribute("data-window-drag").is_some() {
-            if let Some(layout_node) = output.Node(node.Id()) {
-                let bounds = layout_node.HTMLBoundingClientRectNoLifecycleUpdate(scale as f32);
-                regions.push(super::DragRegion {
-                    x: bounds.x().into(),
-                    y: bounds.y().into(),
-                    width: bounds.width().into(),
-                    height: bounds.height().into(),
-                });
+        pending.extend(node.Children().iter().copied());
+        let drag = node.FindAttribute("data-window-drag").is_some();
+        let overlay = node.FindAttribute("data-input-overlay").is_some();
+        let surface = binding.filter(|(id, _)| *id == node.Id()).map(|(_, id)| id);
+        if !drag && !overlay && surface.is_none() {
+            continue;
+        }
+        let Some(layout_node) = output.Node(node.Id()) else { continue };
+        let bounds = layout_node.HTMLBoundingClientRectNoLifecycleUpdate(scale as f32);
+        if drag {
+            regions.drag.push(super::DragRegion {
+                x: bounds.x().into(),
+                y: bounds.y().into(),
+                width: bounds.width().into(),
+                height: bounds.height().into(),
+            });
+        }
+        if layout_node.VisibleToHitTesting() {
+            if overlay {
+                regions.overlays.push(bounds);
+            } else if let Some(id) = surface {
+                if node.FindAttribute("native-input").is_some() {
+                    regions.content = Some((bounds, id));
+                }
             }
         }
-        pending.extend(node.Children().iter().copied());
     }
     regions
 }
@@ -53,6 +92,7 @@ pub struct Controls {
     pressed_tab: Option<(MouseButton, u64)>,
     pressed_button: Option<u64>,
     pub omnibox: omnibox::OmniboxView,
+    pub contents: Option<std::rc::Rc<super::web_contents::WebContentsElement>>,
 }
 
 impl Controls {

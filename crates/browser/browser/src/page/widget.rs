@@ -1720,7 +1720,19 @@ impl Page {
     /// Attach a browser-owned remote view to a local layout box. Only the
     /// Surface identity crosses this boundary. The producer retains its Page,
     /// resources and frame clock.
-    pub fn SetEmbeddedSurface(&mut self, node_id: u64, surface: Option<viz::adapter::SurfaceId>) {
+    pub fn SetEmbeddedSurface(
+        &mut self,
+        element: dom::Element,
+        surface: Option<viz::adapter::SurfaceId>,
+    ) -> io::Result<()> {
+        {
+            let owner = self.Document();
+            let document = owner.GetDocument();
+            if !element.Index(document).is_some_and(|index| document.IsConnectedToDocument(index)) {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid embedding element"));
+            }
+        }
+        let node_id = element.Id();
         let layer = surface.map(|id| {
             let range = viz::adapter::VizEngine::RuntimeSurfaceRange(id);
             self.state.widget.layer_tree.Host().layerize.borrow_mut()
@@ -1729,6 +1741,7 @@ impl Page {
         self.state.ApplyPaintMutation(paint::PaintMutation::SetCcLayer { node_id, layer });
         self.state.ApplyPaintMutation(paint::PaintMutation::SetPaintArtifactCompositorNeedsUpdate);
         self.state.MainFrame().ApplyInvalidation(foundation::LifecycleInvalidation::PAINT);
+        Ok(())
     }
 
     pub(crate) fn SetBeginFrameSource(&mut self, source: Option<Arc<dyn BeginFrameSource>>) {

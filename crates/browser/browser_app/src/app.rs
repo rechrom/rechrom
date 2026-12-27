@@ -420,8 +420,8 @@ impl Application {
                 }
             }
             WindowEvent::Resumed(metrics) => {
-                self.refresh_display(metrics.content_safe_area);
                 self.update_metrics(metrics, true);
+                self.refresh_display(metrics.content_safe_area);
                 if self.suspended {
                     self.suspended = false;
                     self.send(Command::SetVisible(true));
@@ -434,8 +434,10 @@ impl Application {
             }
             WindowEvent::ViewportInsetBottom(px) => self.send(Command::ViewportInsetBottom(px)),
             WindowEvent::Resized(metrics) => {
-                self.refresh_display(metrics.content_safe_area);
+                // Invalidate the old embedding size before the new safe area
+                // can be applied to a tab from the previous orientation.
                 self.update_metrics(metrics, true);
+                self.refresh_display(metrics.content_safe_area);
             }
             WindowEvent::Focused(active) => {
                 self.focused = active;

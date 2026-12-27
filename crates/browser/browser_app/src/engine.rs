@@ -72,6 +72,11 @@ impl ResizeRequest {
     }
 }
 impl Viewport {
+    /// A Page widget has no browser toolbar of its own.
+    pub(crate) fn widget(self) -> Self {
+        Self { toolbar_height: 0, toolbar_at_bottom: false, ..self }
+    }
+
     pub fn virtual_display(self) -> DisplayProperties {
         let rect = platform::display::ScreenRect::new(
             0, 0, self.logical_width().round() as i32,

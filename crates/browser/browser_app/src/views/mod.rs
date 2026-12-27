@@ -17,7 +17,7 @@ use navigation::NavigationBar;
 use tab_strip::TabStrip;
 
 pub(crate) const EMBEDDED_VIEWS: [&str; 4] = [
-    "web-contents", "browser-popup", "select-popup", "validation-overlay",
+    "content", "browser-popup", "select-popup", "validation-overlay",
 ];
 
 pub(crate) struct BrowserView {

@@ -3,6 +3,7 @@
 //! move-only CompositorFrames cross into the window-owned Viz domain.
 use crate::{
     begin_frame_source::BeginFrame,
+    chrome::web_contents,
     engine::{ResizeRequest, Viewport},
     page_dom::{control_id, find_id},
     page_error::{error_kind, panic_error, ConsoleMessage, PageError},
@@ -118,6 +119,7 @@ pub(crate) enum Event {
     DropNavigate(browser::page::DropNavigationRequest),
     StartSystemDrag(platform::host::drag::Start),
     Chrome(crate::chrome::controls::Action),
+    WebContents(Document, web_contents::Command),
     ValidationMessage(browser::page::ValidationMessageUpdate),
     ValidationMessageVisibility(browser::page::ValidationMessageVisibility),
     /// WebViewImpl::OpenPagePopup for an InternalPopupMenu: the host shows
@@ -156,14 +158,20 @@ pub(crate) enum Event {
         caret: Option<browser::page::CaretRect>,
         text_input: Option<interaction::queries::TextInputState>,
     },
-    DragRegions {
-        regions: Vec<crate::chrome::DragRegion>,
-        root_viewport: Option<Viewport>,
+    BrowserLayout {
+        viewport: Viewport,
+        content: Option<web_contents::Geometry>,
+        regions: crate::chrome::controls::InputRegions,
+        resize: Option<ResizeRequest>,
     },
     Error(PageError),
 }
 #[derive(Clone)]
 pub(crate) enum Patch {
+    WebContents {
+        target: web_contents::Target,
+        surface: Option<viz::adapter::SurfaceId>,
+    },
     Embed {
         id: String,
         surface: Option<viz::adapter::SurfaceId>,
@@ -3215,12 +3223,44 @@ fn set_file_input_files(
 }
 fn apply_patch(
     page: &mut Page,
-    omnibox: &mut crate::chrome::omnibox::OmniboxView,
+    controls: &mut crate::chrome::controls::Controls,
+    params: &Params,
     patch: &Patch,
 ) -> io::Result<bool> {
     let id: &str = match patch {
-        Patch::Embed { id, .. }
-        | Patch::Image { id, .. }
+        Patch::WebContents { target, surface } => {
+            if !params.controls || params.document != crate::browser_host::TOOLBAR {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "not the browser Page",
+                ));
+            }
+            if controls.contents.is_none() {
+                let Some(element) = crate::page_dom::find_web_contents(page, "content") else {
+                    return Ok(false);
+                };
+                controls.contents = Some(web_contents::WebContentsElement::install(
+                    page,
+                    element,
+                    *target,
+                    params.events.clone(),
+                )?);
+            }
+            controls
+                .contents
+                .as_ref()
+                .unwrap()
+                .update(page, *target, *surface)?;
+            return Ok(true);
+        }
+        Patch::Embed { id, surface } => {
+            let Some(element) = crate::page_dom::find_web_contents(page, id) else {
+                return Ok(false);
+            };
+            page.SetEmbeddedSurface(element, *surface)?;
+            return Ok(true);
+        }
+        Patch::Image { id, .. }
         | Patch::Attribute { id, .. }
         | Patch::Html { id, .. }
         | Patch::Text { id, .. }
@@ -3260,10 +3300,7 @@ fn apply_patch(
             name.clone(),
             value.clone().unwrap_or_default(),
         ),
-        Patch::Embed { surface, .. } => {
-            page.SetEmbeddedSurface(target, *surface);
-            return Ok(true);
-        }
+        Patch::WebContents { .. } | Patch::Embed { .. } => unreachable!(),
         Patch::Image { source, bitmap, .. } => {
             page.SetEmbeddedImage(source, bitmap)?;
             return Ok(true);
@@ -3275,15 +3312,15 @@ fn apply_patch(
             value.clone(),
         ),
         Patch::Omnibox(state) => {
-            omnibox.show(page, target, state)?;
+            controls.omnibox.show(page, target, state)?;
             return Ok(true);
         }
         Patch::FocusAddress => {
-            omnibox.focus_all(page, target)?;
+            controls.omnibox.focus_all(page, target)?;
             return Ok(true);
         }
         Patch::BlurAddress => {
-            omnibox.blur(page, target)?;
+            controls.omnibox.blur(page, target)?;
             return Ok(true);
         }
         Patch::Focus { .. } => {
@@ -3487,7 +3524,8 @@ fn run_document(
     let mut press_discarded = false;
     let mut resize_event_pending = false;
     let mut pending_resize_provenance: Option<ResizeProvenance> = None;
-    let mut resize_root_viewport = None;
+    let mut layout_resize = None;
+    let mut reported_content_geometry = None;
     let mut copy_output_fence_pending = false;
     let mut queue = DocumentQueue::new();
     loop {
@@ -3700,16 +3738,31 @@ fn run_document(
                         })
                         .map_err(|_| io::Error::other("Page compositor executor stopped"))?;
                     copy_output_fence_pending = false;
-                    if committed {
-                        if params.document.0 == 0 {
+                    // Layout can produce the first usable embedding box even
+                    // when cc has no new layers to commit. Do not gate child
+                    // creation or resizing on ReadyToCommit.
+                    if params.document == crate::browser_host::TOOLBAR {
+                        let content = web_contents::WebContentsElement::geometry(
+                            &page, viewport.scale,
+                        );
+                        if committed || content != reported_content_geometry || layout_resize.is_some() {
+                            reported_content_geometry = content;
                             (params.events)(
                                 params.document,
-                                Event::DragRegions {
-                                    regions: crate::chrome::controls::drag_regions(&page, viewport.scale),
-                                    root_viewport: resize_root_viewport.take(),
+                                Event::BrowserLayout {
+                                    viewport,
+                                    content,
+                                    regions: crate::chrome::controls::input_regions(
+                                        &page,
+                                        viewport.scale,
+                                        controls.contents.as_ref().and_then(|c| c.binding()),
+                                    ),
+                                    resize: layout_resize.take(),
                                 },
                             );
                         }
+                    }
+                    if committed {
                         // Blink reports the title from Document::UpdateTitle
                         // (document.cc:2140-2185 -> DispatchDidReceiveTitle)
                         // only when it changes. The title is a function of
@@ -3955,7 +4008,7 @@ fn run_document(
             Ok(Command::Resize(resize)) => {
                 let started = Instant::now();
                 let next = resize.viewport;
-                resize_root_viewport = Some(resize.root_viewport);
+                layout_resize = Some(resize);
                 browser_tracing::interval(
                     "resize",
                     "ResizeDocumentQueue",
@@ -4041,7 +4094,7 @@ fn run_document(
         let mut visual_change = false;
         for _ in 0..count {
             let (revision, patch) = patches.pop_front().unwrap();
-            if apply_patch(&mut page, &mut controls.omnibox, &patch)? {
+            if apply_patch(&mut page, &mut controls, params, &patch)? {
                 if let Some(revision) = revision {
                     completed_patch_revisions.insert(revision);
                 } else {

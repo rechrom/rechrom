@@ -174,6 +174,20 @@ impl LayoutNode<'_> {
                 .height(),
         ))
     }
+    /// Untransformed device-pixel bounds for a surface painted into a CSS box.
+    /// Snap both edges at the fragment's paint offset, as in
+    /// PaintLayerScrollableArea::PixelSnappedBorderBoxSize.
+    pub fn PixelSnappedBorderBoxSize(&self) -> Option<gfx::Size> {
+        let _scope = LayoutPassScope::new(
+            &self.output.engine.algorithms_,
+            &self.output.engine.objects_,
+        );
+        let box_ = unsafe { DynamicTo::<LayoutBox>(self.object as *const _).as_ref() }?;
+        let mut rect = box_.PhysicalBorderBoxRect();
+        rect.offset = box_.FirstFragment().PaintOffset();
+        Some(foundation::ToPixelSnappedRect(rect).size())
+    }
+
     /// LayoutEmbeddedContent::UpdateGeometry, cc:433-481. Child layout uses
     /// the pixel-snapped replaced rect, including its absolute subpixel origin.
     /// Transform/scroll mapping stays on the original native LayoutObject.
@@ -3022,6 +3036,9 @@ impl LayoutNode<'_> {
         crate::internal::layout_box::LayoutBox::HasHorizontallyScrollableAncestor(
             self.object as *const _ as *mut _,
         )
+    }
+    pub fn VisibleToHitTesting(&self) -> bool {
+        self.object.VisibleToHitTesting()
     }
     pub fn HitTestFacts(&self) -> LayoutHitTestFacts {
         LayoutHitTestFacts {

@@ -7,7 +7,10 @@ pub struct Tab<P> {
     pub contents: WebContents<P>,
     pub omnibox: crate::chrome::omnibox::OmniboxState,
     pub favicon: Option<image_resource::ImmutableImageBitmap>,
+    /// Last widget size synchronized to this tab, retained while hidden.
     pub viewport: Option<crate::engine::Viewport>,
+    /// A navigation reserved while awaiting the browser Page's layout.
+    pub awaiting_layout: Option<loader::network::URLRequest>,
     pub title_node_id: Option<u64>,
     pub metadata_nodes: usize,
     pub metadata_sequence: u64,
@@ -29,6 +32,7 @@ impl<P> Tab<P> {
             omnibox: Default::default(),
             favicon: None,
             viewport: None,
+            awaiting_layout: None,
             title_node_id: None,
             metadata_nodes: 0,
             metadata_sequence: 0,

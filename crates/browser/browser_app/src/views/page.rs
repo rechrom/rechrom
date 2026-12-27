@@ -1,5 +1,5 @@
 //! Page presentation of the native component tree. Only this adapter needs
-//! to know how a view is encoded for the script-disabled controls surface.
+//! to know how a view is encoded for the browser Page.
 use super::{
     navigation::{ButtonContent, ButtonView},
     tab_strip::{TabIcon, TabStrip, TabView},
@@ -55,7 +55,7 @@ impl BrowserView {
     }
 
     pub fn document(&self) -> String {
-        let mut html = String::from(r#"<!doctype html><html><head><style>"#);
+        let mut html = String::from(r#"<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="script-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'"><style>"#);
         html.push_str(include_str!("controls.css"));
         if let Some(strip) = self.layout.tab_strip {
             strip_style(&mut html, strip, self.layout.strip_height());
@@ -92,7 +92,7 @@ input{{flex:1;min-width:8px;width:100%;height:{input}px;padding:0 10px 0 {left}p
         }
         write!(
             html,
-            ".embedded-view{{position:absolute;left:0;right:0;top:{}px;bottom:0;overflow:hidden;pointer-events:none}}",
+            ".embedded-view{{display:block;position:absolute;left:0;right:0;top:{}px;bottom:0;overflow:hidden;pointer-events:none}}.embedded-view[native-input]{{pointer-events:auto}}",
             self.layout.top_height(),
         ).unwrap();
         if nav.at_bottom {
@@ -113,7 +113,7 @@ input{{flex:1;min-width:8px;width:100%;height:{input}px;padding:0 10px 0 {left}p
         if nav.at_bottom {
             html.push_str(r#"<div id="top-inset" aria-hidden="true"></div>"#);
         }
-        html.push_str(r#"<div id="navigation">"#);
+        html.push_str(r#"<div id="navigation" data-input-overlay>"#);
         append_group(
             &mut html,
             &self.navigation.before,
@@ -175,7 +175,8 @@ input{{flex:1;min-width:8px;width:100%;height:{input}px;padding:0 10px 0 {left}p
         }
         html.push_str("</div>");
         for id in super::EMBEDDED_VIEWS {
-            write!(html, r#"<div id="{id}" class="embedded-view"></div>"#).unwrap();
+            let input = if id == "content" { " native-input" } else { "" };
+            write!(html, r#"<web-contents id="{id}" class="embedded-view"{input}></web-contents>"#).unwrap();
         }
         if nav.at_bottom {
             html.push_str(r#"<div id="panel"></div>"#);

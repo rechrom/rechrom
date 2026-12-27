@@ -24,7 +24,7 @@ impl BrowserView {
     ) -> Panel {
         let mut panel = Panel::default();
         let html = &mut panel.html;
-        html.push_str(r#"<button id="shade" aria-label="Dismiss"></button>"#);
+        html.push_str(r#"<button id="shade" data-input-overlay aria-label="Dismiss"></button>"#);
         if kind != MenuKind::Tabs {
             let menu = self.menu(kind, tabs, viewport.logical_width());
             let class = if kind == MenuKind::Site {
@@ -71,17 +71,17 @@ impl BrowserView {
             });
             let current = if id == tabs.active.id { " current" } else { "" };
             write!(html, r#"<div class="card{current}"><button class="choose" id="activate-{id}" aria-label="{label}"><span class="preview">"#).unwrap();
-            if let Some(&surface) = tab
+            if let Some((&surface, source)) = tab
                 .contents
                 .primary_page()
                 .and_then(|page| surfaces.get(&page.document))
+                .zip(tab.viewport)
             {
-                let source = tab.viewport.unwrap_or(viewport);
                 let width = source.logical_width();
-                let height = f64::from(source.page_pixels()) / source.scale;
+                let height = f64::from(source.height) / source.scale;
                 let scale = 150.0 / width.max(1.0);
                 let node = format!("preview-{id}");
-                write!(html, r#"<span id="{node}" class="preview-source" style="width:{width}px;height:{height}px;transform:scale({scale})"></span>"#).unwrap();
+                write!(html, r#"<web-contents id="{node}" class="preview-source" style="width:{width}px;height:{height}px;transform:scale({scale})"></web-contents>"#).unwrap();
                 panel.previews.push((node, surface));
             }
             write!(html, r#"</span><span class="caption">{label}</span></button><button class="close-card" id="close-{id}" aria-label="Close {label}">{}</button></div>"#, include_str!("icons/close.svg")).unwrap();

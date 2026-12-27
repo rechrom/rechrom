@@ -2,24 +2,29 @@
 use browser::page::Page;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use std::io;
-pub fn find_id(page: &Page, name: &str) -> Option<u64> {
+// Use the same connected TreeScope index as Document.getElementById.
+// Replacing a panel can leave disconnected nodes with the same id in the arena.
+fn find_element(page: &Page, name: &str) -> Option<dom::Element> {
     let owner = page.Document();
     let document = owner.GetDocument();
-    let mut pending = vec![document.Root()];
-    while let Some(index) = pending.pop() {
-        let node = document.Node(index);
-        if node
-            .FindAttribute("id")
-            .is_some_and(|attribute| attribute.value == name)
-        {
-            return Some(node.Id());
-        }
-        pending.extend(node.Children().iter().rev().copied());
-    }
-    // InnerHTML leaves detached arena nodes alive; only the connected tree is
-    // the current chrome. An old tab label may have the same element id.
-    None
+    let index = document.FindElementByIdInTreeScope(document.Root(), name)?;
+    document.ElementHandle(index)
 }
+
+pub fn find_web_contents(page: &Page, name: &str) -> Option<dom::Element> {
+    let element = find_element(page, name)?;
+    let owner = page.Document();
+    let document = owner.GetDocument();
+    document
+        .Node(element.Index(document)?)
+        .IsHTMLElement("web-contents")
+        .then_some(element)
+}
+
+pub fn find_id(page: &Page, name: &str) -> Option<u64> {
+    find_element(page, name).map(dom::Element::Id)
+}
+
 pub(crate) fn chrome_hover_chain(page: &Page, target: Option<u64>) -> Vec<u64> {
     let owner = page.Document();
     let doc = owner.GetDocument();

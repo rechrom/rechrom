@@ -14,7 +14,8 @@ fn initial_document_owns_the_first_tab_subtree() {
     assert!(html.contains("html,body{margin:0;width:100%;height:100%;font:13px sans-serif;color:#1f1f1f;background:transparent"));
     assert!(html.contains("#navigation{display:flex;align-items:center;height:46px;padding:6px;background:transparent}"));
     assert!(html.contains("id=\"forward\""));
-    assert!(html.contains(r#"<div id="web-contents" class="embedded-view"></div>"#));
+    assert_eq!(html.matches(" native-input>").count(), 1);
+    assert!(html.contains(r#"<web-contents id="content" class="embedded-view" native-input></web-contents>"#));
 }
 
 #[test]
