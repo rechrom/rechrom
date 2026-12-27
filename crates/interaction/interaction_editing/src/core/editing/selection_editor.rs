@@ -50,14 +50,13 @@ pub fn NodeWillBeRemoved(
     if anchor == selection.anchor && focus == selection.focus {
         return;
     }
-    selections.SetDOMSelection(
-        Some(layout::values::DOMSelection {
-            anchor,
-            focus,
-            affinity: selection.affinity,
-        }),
-        None,
-    );
+    let adjusted = layout::values::DOMSelection {
+        anchor,
+        focus,
+        affinity: selection.affinity,
+    };
+    selections.AdjustDOMSelectionForMutation(adjusted);
+    RefreshActiveControlSelection(document, selections, adjusted);
 }
 
 /// editing_utilities.cc:1493-1532 (ComputePositionForNodeRemoval) over a
@@ -124,14 +123,13 @@ pub fn DidUpdateCharacterData(
     if anchor == selection.anchor && focus == selection.focus {
         return;
     }
-    selections.SetDOMSelection(
-        Some(layout::values::DOMSelection {
-            anchor,
-            focus,
-            affinity: selection.affinity,
-        }),
-        None,
-    );
+    let adjusted = layout::values::DOMSelection {
+        anchor,
+        focus,
+        affinity: selection.affinity,
+    };
+    selections.AdjustDOMSelectionForMutation(adjusted);
+    RefreshActiveControlSelection(document, selections, adjusted);
 }
 
 /// selection_editor.cc UpdatePositionAfterAdoptingTextReplacement (DOM
@@ -159,4 +157,34 @@ fn UpdatePositionAfterAdoptingTextReplacement(
     }
     position_offset = position_offset.min(node_length);
     EditingPosition::new(node_id, position_offset)
+}
+
+/// A focused TextControlElement computes selectionStart / selectionEnd from
+/// FrameSelection (TextControlElement::ComputeSelectionStart / End); Rechrom
+/// keeps them as the active control's cached offsets, so they follow the
+/// adjusted endpoints, projected as FrameSelection's text-control cache is.
+fn RefreshActiveControlSelection(
+    document: &dom::Document,
+    selections: &layout::values::SelectionState,
+    selection: layout::values::DOMSelection,
+) {
+    let Some(control) = selections.ActiveControl() else {
+        return;
+    };
+    let Some(index) = document.FindNodeById(control) else {
+        return;
+    };
+    let offset = |position: layout::values::EditingPosition| {
+        let point = crate::core::editing::local_frame_selection::NativeEditingBoundaryPoint(
+            document, position,
+        )?;
+        document.TextControlInnerEditorOffset(index, point)
+    };
+    if let Some((anchor, focus)) = offset(selection.anchor).zip(offset(selection.focus)) {
+        selections.SetActiveControlSelection(
+            document,
+            control,
+            layout::values::Selection { anchor, focus },
+        );
+    }
 }

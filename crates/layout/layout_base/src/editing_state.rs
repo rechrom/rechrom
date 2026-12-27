@@ -204,6 +204,19 @@ impl SelectionState {
             self.revision.set(self.revision.get().wrapping_add(1));
         }
     }
+    /// SelectionEditor's mutation-observer updates (NodeWillBeRemoved,
+    /// DidUpdateCharacterData, ...): only the canonical DOM endpoints move and
+    /// the derived state is dirtied (MarkCacheDirty). The active text control
+    /// and its cached offsets stay as they are; FrameSelection notifies the
+    /// control when the editing command sets its final selection.
+    pub fn AdjustDOMSelectionForMutation(&self, selection: DOMSelection) {
+        if self.dom_selection.get() != Some(selection) {
+            self.layout_selection.borrow_mut().SetHasPendingSelection();
+            self.dom_selection.set(Some(selection));
+            self.document.set(None);
+            self.revision.set(self.revision.get().wrapping_add(1));
+        }
+    }
     pub fn SetDocument(&self, selection: Option<DocumentSelection>) {
         // Legacy text selections already carry canonical DOM text endpoints.
         // Production FrameSelection calls SetDOMSelection directly; it never
