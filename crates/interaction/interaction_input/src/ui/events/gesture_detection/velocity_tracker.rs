@@ -1,6 +1,7 @@
 // Copyright 2014 The Chromium Authors. BSD-style license.
 // Chromium: ui/events/velocity_tracker/velocity_tracker.cc:267-375,488-668.
 // Raw digitizer samples stay keyed by touch ID through a pointer hand-off.
+use crate::public::common::input::web_gesture_event::PanVelocity;
 use crate::public::common::input::web_input_event::Type;
 use crate::public::common::input::web_touch_event::WebTouchEvent;
 use crate::public::common::input::web_touch_point::TouchState;
@@ -86,7 +87,7 @@ impl VelocityTracker {
                 // UIPanGestureRecognizer (23D8133 +0xc78c98, +0xc787e8)
                 // rotates delivery samples even across a long interval.
                 // A late move is distinct from a stationary lift.
-                if scroll_view && !self.velocity_from_deliveries && time - last.time >= PAN_STOPPED {
+                if scroll_view && !self.velocity_from_deliveries && time - last.time >= RAW_PAN_GAP {
                     samples.clear();
                 } else if duplicate {
                     samples.pop_back();
@@ -287,22 +288,14 @@ impl VelocityTracker {
     }
 }
 
-// iOS 18.6 (22G86), observed UIPanGestureRecognizer velocityInView:
-// (UIKitCore 0x98f838), UIScrollView _updatePanGesture and _endPanNormal:
-// (0x1356588, 0x1358d1c). A 54–59 ms hold still carried velocity on device.
-// Keep this cutoff separate from the 40 ms Chromium tracker.
-const PAN_STOPPED: f64 = 0.080;
-
-#[derive(Default, Clone, Copy, Debug)]
-pub(super) struct PanVelocity {
-    pub current: [f64; 2],
-    pub release: [f64; 2],
-}
+// Only the raw-sample fallback expires history across gaps. UIKit
+// rotates its velocity samples on movement (23D8133 0xc78c98..0xc78d30).
+const RAW_PAN_GAP: f64 = 0.080;
 
 impl PanVelocity {
-    // The newest three intervals are c, b, a. When both filters have
-    // history this gives 0.60 a + 0.35 b + 0.05 c. At startup a missing
-    // interval must not be treated as a zero-speed measurement.
+    // The two newest intervals estimate the current pan. With delivered
+    // events, ScrollViewPan owns the previous recognized action. Only the
+    // raw-sample path needs to reconstruct it from a third interval.
     fn estimate(
         mut samples: impl Iterator<Item = (f64, [f64; 2])>,
         release_time: f64,
@@ -311,15 +304,13 @@ impl PanVelocity {
         let Some(mut end) = samples.next() else {
             return Self::default();
         };
-        // UP is not a movement. A held finger can still supply the last
-        // pan velocity to a spring when released outside the bounds.
         let age = release_time - end.0;
-        if !age.is_finite() || age < 0. || (!delivered && age >= PAN_STOPPED) {
+        if !age.is_finite() || age < 0. || (!delivered && age >= RAW_PAN_GAP) {
             return Self::default();
         }
         let mut intervals = samples.map_while(|start| {
             let dt = end.0 - start.0;
-            if !(dt > 0. && (delivered || dt < PAN_STOPPED)) {
+            if !(dt > 0. && (delivered || dt < RAW_PAN_GAP)) {
                 return None;
             }
             let v = if delivered && dt < 0.001 {
@@ -335,19 +326,10 @@ impl PanVelocity {
         };
         let blend = |a: [f64; 2], b: [f64; 2]| std::array::from_fn(|i| 0.8 * a[i] + 0.2 * b[i]);
         let (current, previous) = match intervals.next() {
+            Some(b) if delivered => (blend(b, c), [0.; 2]),
             Some(b) => (blend(b, c), intervals.next().map_or(b, |a| blend(a, b))),
             None => (c, [0.; 2]),
         };
-        // _endPanNormal: tests the previous vector for zero. An axis
-        // starting late in a diagonal still participates in the blend.
-        let release = if previous == [0.; 2] {
-            current
-        } else {
-            std::array::from_fn(|i| 0.75 * previous[i] + 0.25 * current[i])
-        };
-        // Preserve the spring's release estimate without launching free
-        // momentum from a stale fast move after a stationary hold.
-        let current = if age >= PAN_STOPPED { [0.; 2] } else { current };
-        Self { current, release }
+        Self { current, previous }
     }
 }

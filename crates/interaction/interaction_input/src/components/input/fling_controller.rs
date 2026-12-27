@@ -95,18 +95,12 @@ enum ActiveCurve {
     },
 }
 
-// UIKitCore 18.6 (22G86), _endPanNormal: 0x1358834, 0x1358f50.
-// Only the first step may be quantized. Subsequent displacements and the
-// compositor's impact split must see the very same elapsed display time.
-enum ScrollViewFlingClock {
-    Lift {
-        first_step: Option<Duration>,
-        lift_time: Option<Instant>,
-    },
-    Running {
-        ticks: TimeTicks,
-        stamp: Option<Instant>,
-    },
+// UIKitCore 23D8133 _startTimer: 0x16ff49c starts at media time.
+// The first display callback switches to model time, even when that
+// update began before lift. A render-only pulse leaves the clock alone.
+struct ScrollViewFlingClock {
+    stamp: Option<Instant>,
+    last_tick: Option<TimeTicks>,
 }
 
 impl ScrollViewFlingClock {
@@ -114,54 +108,27 @@ impl ScrollViewFlingClock {
         &mut self,
         now: TimeTicks,
         frame: Option<(&BeginFrameArgs, bool)>,
-        params: &ActiveFlingParameters,
+        start: TimeTicks,
     ) -> Option<Duration> {
-        let mut stamp = frame.map(|(f, _)| f.frame_time);
-        let animation_tick = frame.is_none_or(|(_, tick)| tick);
-        let duration = match *self {
-            Self::Running { ticks, .. } if !animation_tick || now <= ticks => return None,
-            Self::Running {
-                ticks: previous,
-                stamp: last_stamp,
-            } => {
-                let elapsed = match stamp.zip(last_stamp) {
-                    Some((end, start)) => end.checked_duration_since(start)?,
-                    None => Duration::from_micros(
-                        now.ToInternalValue().abs_diff(previous.ToInternalValue()),
-                    ),
-                };
-                // Ignore a second callback in the same update. Keep the
-                // previous stamp so the next real step includes this time.
-                if elapsed < Duration::from_millis(1) {
+        if matches!(frame, Some((_, false))) || self.last_tick.is_some_and(|t| now <= t) {
+            return None;
+        }
+        let stamp = frame.map(|(f, _)| f.frame_time);
+        let elapsed = match stamp.zip(self.stamp) {
+            Some((end, origin)) => end.saturating_duration_since(origin),
+            None => {
+                let origin = self.last_tick.unwrap_or(start);
+                if now <= origin {
                     return None;
                 }
-                elapsed
-            }
-            Self::Lift {
-                first_step,
-                lift_time,
-            } => {
-                // The immediate lift step belongs to the gesture. Only a
-                // display callback installs the model time as the next
-                // integration origin (UIKitCore 23D8133 +0x16ff49c,
-                // +0x16fe0c8). A render-only pulse can predate the lift.
-                if !animation_tick {
-                    stamp = lift_time.or(stamp);
-                }
-                // Without a measured first step, use actual elapsed time
-                // from admission. An older callback cannot advance the curve.
-                match first_step {
-                    Some(step) => step,
-                    None if !animation_tick || now <= params.start_time => return None,
-                    None => Duration::from_micros(
-                        now.ToInternalValue()
-                            .abs_diff(params.start_time.ToInternalValue()),
-                    ),
-                }
+                Duration::from_micros(now.ToInternalValue().abs_diff(origin.ToInternalValue()))
             }
         };
-        *self = Self::Running { ticks: now, stamp };
-        (!duration.is_zero()).then_some(duration)
+        // _smoothScrollSyncWithUpdateTime: 0x16fd8b8, 0x16fe0c8.
+        // A sub-millisecond interval skips motion but still updates time.
+        self.last_tick = Some(now);
+        self.stamp = stamp;
+        (elapsed >= Duration::from_millis(1)).then_some(elapsed)
     }
 }
 
@@ -357,12 +324,7 @@ impl FlingController {
             self.fling_booster.Reset();
             let end = self.ended_pan.take().filter(|p| p.id == event.unique_touch_event_id);
             if let Some(axes) = end.as_ref().map(|p| p.travel) {
-                if axes[0].is_none() {
-                    fling.velocity_x = 0.;
-                }
-                if axes[1].is_none() {
-                    fling.velocity_y = 0.;
-                }
+                fling.restrict_pan_axes(axes.map(|d| d.is_some()));
             }
             // UIKitCore 23D8133 _endPanNormal: 0x16f441c..0x16f44bc.
             // An inward fling from outside the bounds can still run, but
@@ -425,9 +387,9 @@ impl FlingController {
                     fling.routed_pan_velocity(),
                     self.config.deceleration_rate,
                 ),
-                clock: ScrollViewFlingClock::Lift {
-                    first_step: fling.first_step,
-                    lift_time: fling.lift_time,
+                clock: ScrollViewFlingClock {
+                    stamp: fling.lift_time,
+                    last_tick: None,
                 },
                 release_velocity_ratio: {
                     let minimum = f64::from(fling.minimum_velocity);
@@ -442,10 +404,15 @@ impl FlingController {
             ))
         });
         self.last_progress_time = TimeTicks::new();
-        if self.config.progress_fling_on_fling_start && !scroll_view {
+        output.needs_animation_frame = true;
+        if scroll_view {
+            // _endPanNormal: 0x16f4960..0x16f49d8. The optional full
+            // period is part of lift and never consumes a display callback.
+            if let Some(step) = fling.first_step.filter(|step| !step.is_zero()) {
+                self.AdvanceScrollViewFling(now, step, output);
+            }
+        } else if self.config.progress_fling_on_fling_start {
             self.ProgressFlingInto(now, None, None, output);
-        } else {
-            output.needs_animation_frame = true;
         }
     }
     pub fn ProgressFling(
@@ -467,6 +434,37 @@ impl FlingController {
         output.sequence = self.sequence;
         output
     }
+    fn AdvanceScrollViewFling(
+        &mut self,
+        now: TimeTicks,
+        duration: Duration,
+        output: &mut FlingControllerOutput,
+    ) {
+        let Some(ActiveCurve::ScrollView { curve, release_velocity_ratio, .. }) = &mut self.fling_curve
+        else {
+            return;
+        };
+        let gain = self.scroll_view_booster.gain();
+        let (active, delta, velocity) = curve.advance(duration, gain);
+        self.current_fling_parameters.velocity = velocity;
+        // Even a sub-0.1 DIP step can carry an inward boundary release.
+        // Keep its exact interval for the compositor's impact split.
+        if delta.x() != 0. || delta.y() != 0. {
+            let step = TouchFlingStep {
+                frame_time: now,
+                duration,
+                deceleration_rate: self.config.deceleration_rate.value(),
+                gain,
+                release_velocity_ratio: release_velocity_ratio.take(),
+            };
+            self.GenerateAndSendFlingProgressEvents(now, delta, Some(step), output);
+        }
+        if !active {
+            self.scroll_view_booster = ScrollViewFlingBooster::default();
+            self.EndCurrentFling(now, output);
+        }
+    }
+
     // Source .cc:209-271. Signed source ticks are used without clock rebasing.
     fn ProgressFlingInto(
         &mut self,
@@ -478,34 +476,10 @@ impl FlingController {
         let curve = match &mut self.fling_curve {
             None => return,
             Some(ActiveCurve::Platform(curve)) => curve,
-            Some(ActiveCurve::ScrollView {
-                curve,
-                clock,
-                release_velocity_ratio,
-            }) => {
+            Some(ActiveCurve::ScrollView { clock, .. }) => {
                 output.needs_animation_frame = true;
-                let Some(duration) = clock.advance(now, frame, &self.current_fling_parameters)
-                else {
-                    return;
-                };
-                let gain = self.scroll_view_booster.gain();
-                let (active, delta, velocity) = curve.advance(duration, gain);
-                self.current_fling_parameters.velocity = velocity;
-                // Even a sub-0.1 DIP step can carry an inward boundary release.
-                // Keep its exact interval for the compositor's impact split.
-                if delta.x() != 0. || delta.y() != 0. {
-                    let step = TouchFlingStep {
-                        frame_time: now,
-                        duration,
-                        deceleration_rate: self.config.deceleration_rate.value(),
-                        gain,
-                        release_velocity_ratio: release_velocity_ratio.take(),
-                    };
-                    self.GenerateAndSendFlingProgressEvents(now, delta, Some(step), output);
-                }
-                if !active {
-                    self.scroll_view_booster = ScrollViewFlingBooster::default();
-                    self.EndCurrentFling(now, output);
+                if let Some(dt) = clock.advance(now, frame, self.current_fling_parameters.start_time) {
+                    self.AdvanceScrollViewFling(now, dt, output);
                 }
                 return;
             }

@@ -169,7 +169,6 @@ mod tests {
             let mut up = event(Type::kGestureFlingStart, now);
             up.data.fling_start.velocity_x = current[0] as f32;
             up.data.fling_start.velocity_y = current[1] as f32;
-            up.data.fling_start.current_pan_velocity = Some(current);
             booster.release_on_target(&up, up.data.fling_start, Some([Some(0.), Some(dy.into())]));
             booster.gain()
         };

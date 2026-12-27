@@ -139,7 +139,7 @@ static BOOL installGateObservers(void) {
     RCSurface *surface = _touchSurface;
     uint32_t startID = _startID;
     if (!surface.active || !surface.scene || surface.window != self) return;
-    if (!rc_touch_arbitration(surface.scene, startID, decision)) return;
+    if (!rc_touch_arbitration(surface.scene, startID, decision, CACurrentMediaTime())) return;
     _pending = decision != RCTouchGranted;
     [self didSendArbitration:decision startID:startID];
 }

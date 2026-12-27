@@ -170,7 +170,7 @@ unsafe extern "C" fn rc_touch(
 // Window decisions are synchronous on the same UI sequence as rc_touch.
 // Never carry a decision across the gap between contacts.
 #[no_mangle]
-extern "C" fn rc_touch_arbitration(scene: &Scene, start_id: u32, phase: u8) -> bool {
+extern "C" fn rc_touch_arbitration(scene: &Scene, start_id: u32, phase: u8, time: f64) -> bool {
     if start_id == 0 || scene.contacts.borrow().active_start_id() != start_id {
         return false;
     }
@@ -180,7 +180,11 @@ extern "C" fn rc_touch_arbitration(scene: &Scene, start_id: u32, phase: u8) -> b
         2 => TouchArbitration::GrantQueued,
         _ => return false,
     };
-    scene.send(Event::TouchArbitrationChanged(TouchArbitrationChange { start_id, state }));
+    scene.send(Event::TouchArbitrationChanged(TouchArbitrationChange {
+        start_id,
+        state,
+        time: scene.clock.at(time, time),
+    }));
     true
 }
 

@@ -211,10 +211,15 @@ impl Return {
         let speed = delta / decay.travel(rate, dt);
         // Preserve the boosted travel up to the edge, including the
         // fractional residual. Only the unboosted speed enters the spring.
-        let residual = if before == 0. {
-            position
-        } else {
+        let residual = if before > 0. {
             speed * decay.travel(rate, before) - (delta - unused)
+        } else if position == 0. && matches!(decay, Decay::ScrollView) {
+            // UIKitCore 23D8133 0x16fcff8..0x16fd040. Starting exactly
+            // on the edge keeps the tentative offset. An already stretched
+            // view skips the free step altogether (0x16fcf6c).
+            unused
+        } else {
+            position
         };
         let mut motion = Self {
             time,
@@ -564,11 +569,33 @@ mod tests {
     }
 
     #[test]
+    fn impact_matches_native_inside_on_and_outside_either_edge() {
+        // UIKitCore 23D8133 _getBouncingDecelerationOffset: on a 1000 pt
+        // range. One 8.333 ms step with 20 pt free travel at rate 0.998.
+        // The inputs are distance from the edge and excess, in points.
+        for (start, unused, position, velocity) in [
+            (-1., 19., 17.548628052289, 2.200608687109),
+            (0., 20., 36.790404027724, 2.191446715844),
+            (1., 20., 19.314962114555, 2.191446715844),
+        ] {
+            for sign in [-1., 1.] {
+                let motion = Return::impact(
+                    ms(0), step(8333), f64::max(start, 0.) * sign,
+                    20. * sign, unused * sign, 1., Decay::ScrollView,
+                );
+                assert!((motion.position - position * sign).abs() < 1e-9);
+                assert!((motion.velocity - velocity * sign).abs() < 1e-9);
+            }
+        }
+    }
+
+    #[test]
     fn impact_strips_gain_and_uses_elapsed_frame_steps() {
         let tick = step(8333);
         let regular = Return::impact(ms(0), tick, 0., 20., 20., 1., Decay::ScrollView);
         let mut boosted = Return::impact(ms(0), tick, 0., 65., 65., 3.25, Decay::ScrollView);
-        assert!((boosted.position - regular.position).abs() < 1e-9);
+        let free_difference = (65. - 20.) * Decay::ScrollView.envelope(8.333);
+        assert!((boosted.position - regular.position - free_difference).abs() < 1e-9);
         assert!((boosted.velocity - regular.velocity).abs() < 1e-9);
         let sampled = boosted.at(ms(16), Some(3.));
         assert!(sampled > 20.);

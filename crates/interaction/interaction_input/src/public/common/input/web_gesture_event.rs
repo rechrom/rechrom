@@ -241,20 +241,48 @@ pub struct PanMotion {
     pub(crate) slow_vector: bool,
 }
 
+/// Two pan actions in DIPs/s. Keep both until the scroll target is known.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PanVelocity {
+    pub current: [f64; 2],
+    pub previous: [f64; 2],
+}
+
+impl PanVelocity {
+    // UIKitCore 23D8133 _updatePanGesture 0x16f226c, 0x16f22e8.
+    pub(crate) fn restrict(&mut self, axes: [bool; 2]) {
+        for (i, enabled) in axes.into_iter().enumerate() {
+            if !enabled {
+                self.previous[i] = 0.;
+                self.current[i] = 0.;
+            }
+        }
+    }
+
+    // _endPanNormal: 0x16f472c..0x16f4784 tests the whole vector.
+    pub(crate) fn release(self, maximum: f32) -> [f64; 2] {
+        let limit = f64::from(maximum);
+        let velocity = if self.previous == [0.; 2] {
+            self.current
+        } else {
+            std::array::from_fn(|i| 0.75 * self.previous[i] + 0.25 * self.current[i])
+        };
+        velocity.map(|v| v.clamp(-limit, limit))
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct FlingStart {
     pub pan_motion: PanMotion,
-    /// Original blended velocity in DIPs/s, before narrowing to the routed
-    /// velocity components. Only unchanged axes can retain this precision.
-    pub pan_velocity: Option<[f64; 2]>,
-    /// Speed before the release blend, for thresholds and repeated flicks.
-    pub current_pan_velocity: Option<[f64; 2]>,
+    pub pan_velocity: Option<PanVelocity>,
+    /// Apply the cap after projecting the actions and blending them.
+    pub maximum_velocity: f32,
     pub velocity_x: f32,
     pub velocity_y: f32,
-    /// Model time to integrate on the release display update. Explicit zero
-    /// anchors the curve there, even for an older hardware sample.
+    /// Optional immediate motion at lift, independent of display callbacks.
+    /// Zero means that only a subsequent animation tick can move the view.
     pub first_step: Option<std::time::Duration>,
-    /// Anchor when lift occurs between display animation callbacks.
+    /// Delivery time of lift, in the same clock domain as BeginFrame.
     pub lift_time: Option<std::time::Instant>,
     pub minimum_velocity: f32,
     pub target_viewport: bool,
@@ -266,7 +294,7 @@ impl Default for FlingStart {
             velocity_y: Default::default(),
             pan_motion: PanMotion::default(),
             pan_velocity: None,
-            current_pan_velocity: None,
+            maximum_velocity: f32::MAX,
             first_step: None,
             lift_time: None,
             minimum_velocity: 0.,
@@ -275,16 +303,36 @@ impl Default for FlingStart {
     }
 }
 impl FlingStart {
+    pub(crate) fn restrict_pan_axes(&mut self, axes: [bool; 2]) {
+        if axes == [true; 2] {
+            return;
+        }
+        if let Some(pan) = &mut self.pan_velocity {
+            pan.restrict(axes);
+            [self.velocity_x, self.velocity_y] = pan.release(self.maximum_velocity).map(|v| v as f32);
+        } else {
+            if !axes[0] {
+                self.velocity_x = 0.;
+            }
+            if !axes[1] {
+                self.velocity_y = 0.;
+            }
+        }
+    }
+
     pub(crate) fn routed_current_velocity(&self) -> [f64; 2] {
-        let release = self.routed_pan_velocity();
-        let current = self.current_pan_velocity.unwrap_or(release);
-        std::array::from_fn(|i| if release[i] == 0. { 0. } else { current[i] })
+        let limit = f64::from(self.maximum_velocity);
+        self.pan_velocity.map_or_else(
+            || self.routed_pan_velocity(),
+            |pan| pan.current.map(|v| v.clamp(-limit, limit)),
+        )
     }
 
     pub(crate) fn routed_pan_velocity(&self) -> [f64; 2] {
         let routed = [self.velocity_x, self.velocity_y];
+        let precise = self.pan_velocity.map(|pan| pan.release(self.maximum_velocity));
         std::array::from_fn(|i| {
-            self.pan_velocity
+            precise
                 .map(|v| v[i])
                 .filter(|&v| v as f32 == routed[i])
                 .unwrap_or_else(|| f64::from(routed[i]))

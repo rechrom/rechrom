@@ -1595,7 +1595,14 @@ impl ImplPresentation {
         gesture: WebGestureEvent,
         main: &mpsc::Sender<Command>,
     ) -> Result<(), RuntimeFailure> {
-        let now = self.input_time(Instant::now());
+        // The release step belongs to touch delivery, even if the page
+        // acknowledged the gesture later. Keep its timestamp for edge impact.
+        let instant = if gesture.GetType() == interaction::input_events::web::Type::kGestureFlingStart {
+            gesture.data.fling_start.lift_time.unwrap_or_else(Instant::now)
+        } else {
+            Instant::now()
+        };
+        let now = self.input_time(instant);
         let output = self.gestures.PassToFlingController(&gesture, now, !self.viewport.valid());
         let consumed = output.consumed;
         self.deliver_fling_output(output, main)?;
