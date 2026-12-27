@@ -9,7 +9,9 @@ use crate::{
 };
 use style_values::CSSPropertyID as P;
 pub fn IsComputablePropertyWebExposed(id: P) -> Option<bool> {
-    if CSSProperty::Get(id).IsInternal() {
+    if !crate::properties::css_exposure::HasPropertyImplementation(id)
+        || CSSProperty::Get(id).IsInternal()
+    {
         return Some(false);
     }
     use P::*;

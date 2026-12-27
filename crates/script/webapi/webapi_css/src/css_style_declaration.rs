@@ -102,27 +102,18 @@ pub fn CssPropertyInfo(name: &str) -> Option<Rc<CSSNamedProperty>> {
     if let Some(cached) = PROPERTIES.with(|map| map.borrow().get(name).cloned()) {
         return cached;
     }
-    let property = ParseCSSPropertyName(name)
-        .filter(|property| {
-            !property.starts_with("--")
-                && style::css_property_names::FindProperty(property.as_bytes()).is_some()
-        })
-        .map(|property| {
-            Rc::new(CSSNamedProperty {
-                id: style::CSSOMPropertyID(&property)
-                    .filter(|id| *id != style_values::CSSPropertyID::kVariable),
-                name: property,
-            })
-        });
+    let property = ParseCSSPropertyName(name).and_then(|name| {
+        let id = style::CSSOMPropertyID(&name)?;
+        (id != style_values::CSSPropertyID::kVariable).then(|| Rc::new(CSSNamedProperty { id, name }))
+    });
     PROPERTIES.with(|map| map.borrow_mut().insert(name.to_owned(), property.clone()));
     property
 }
 
-/// One CssPropertyInfo entry: the CSS property name and, when the name maps
-/// to a known property, its unresolved CSSPropertyID.
+/// One exposed CSS property name and its unresolved CSSPropertyID.
 pub struct CSSNamedProperty {
     pub name: String,
-    pub id: Option<style_values::CSSPropertyID>,
+    pub id: style_values::CSSPropertyID,
 }
 
 /// The property a CSSOM inline-style write names: the CSSOM name of
@@ -223,7 +214,7 @@ pub fn ResolveNamedPropertyCall<'a>(
 // core/css/css_style_declaration.idl:38-44 and generated
 // css_property_names.cc:1886-1895.
 pub fn HasNamedProperty(property: &str) -> bool {
-    style::css_property_names::FindProperty(property.to_ascii_lowercase().as_bytes()).is_some()
+    style::CSSOMPropertyID(property).is_some_and(|id| id != style_values::CSSPropertyID::kVariable)
 }
 
 /// The element's inline declaration and the parser inputs every
@@ -354,9 +345,7 @@ pub fn SetPropertyInternal(
         context: cssom_context,
     } = InlineDeclarationOf(document, index, cssom_document, cssom_world);
     let result = match property {
-        InlineStyleProperty::Resolved(CSSNamedProperty { id: Some(id), .. })
-            if priority.is_empty() =>
-        {
+        InlineStyleProperty::Resolved(CSSNamedProperty { id, .. }) if priority.is_empty() => {
             let value = foundation::String::FromUtf8(value.as_bytes());
             Some(match &cssom_context {
                 Some(context) => style::SetInlineCSSPropertyWithContext(
