@@ -3561,6 +3561,12 @@ impl PersistentDocument {
         for child in children {
             self.AdoptNodeByHandle(child, owner);
         }
+        // TreeScopeAdopter::MoveTreeToNewDocument (tree_scope_adopter.cc):
+        // each node's shadow tree, a text control's UA shadow included, moves
+        // into the new Document with its host.
+        if let Some(shadow_root) = self.ShadowRoot(node) {
+            self.AdoptNodeByHandle(shadow_root, owner);
+        }
         // HTMLTemplateElement::DidMoveToNewDocument (html_template_element.cc:
         // 98-104): the content moves into the new Document's template
         // document, never into the Document itself.
