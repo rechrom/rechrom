@@ -353,6 +353,8 @@ pub fn GenerateLayerTreeSettings(
     // layer_tree_settings.cc:331-338. Mobile and Apple desktops enable root elastic
     // overscroll; the compositor keeps the live helper/controller state.
     settings.enable_elastic_overscroll_on_root = config.preferences.elastic_overscroll_on_root;
+    settings.enable_elastic_overscroll_for_subscroll =
+        features.OverscrollEffectOnNonRootScrollers() && config.preferences.elastic_overscroll_supported;
     // Source: layer_tree_settings.cc:456 enable_fluent_scrollbar =
     // ui::IsFluentScrollbarEnabled(), true on Windows and Linux
     // (native_theme_features.cc:68-75). PaintedScrollbarLayerImpl rounds the
@@ -492,6 +494,22 @@ mod host_preferences_tests {
     use super::*;
     use compositor_values::compositor_config::{BrowserControlsMode, CompositorConfig};
     use compositor_values::layer_tree_settings_features::LayerTreeSettingsFeatureValues;
+
+    #[test]
+    fn subscroll_elasticity_uses_platform_support_and_feature_independently_of_root() {
+        let mut features = LayerTreeSettingsFeatureValues::CpuDesktop();
+        let mut config = CompositorConfig::default();
+        assert!(!GenerateLayerTreeSettings(&config, &features).enable_elastic_overscroll_for_subscroll);
+        config.preferences.elastic_overscroll_supported = true;
+        let child_only = GenerateLayerTreeSettings(&config, &features);
+        assert!(child_only.enable_elastic_overscroll_for_subscroll);
+        assert!(!child_only.enable_elastic_overscroll_on_root);
+        config.preferences.elastic_overscroll_on_root = true;
+        features.overscroll_effect_on_non_root_scrollers = false;
+        let root_only = GenerateLayerTreeSettings(&config, &features);
+        assert!(root_only.enable_elastic_overscroll_on_root);
+        assert!(!root_only.enable_elastic_overscroll_for_subscroll);
+    }
 
     #[test]
     fn widget_preferences_keep_their_own_controls_and_scale_policy() {

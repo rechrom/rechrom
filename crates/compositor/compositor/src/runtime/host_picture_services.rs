@@ -79,6 +79,9 @@ impl LayerTreeSettingsFeatures for HostPictureFeatures {
     fn ScrollEventDispatchMode(&self) -> &str {
         self.settings.ScrollEventDispatchMode()
     }
+    fn OverscrollEffectOnNonRootScrollers(&self) -> bool {
+        self.settings.OverscrollEffectOnNonRootScrollers()
+    }
     fn WaitForLateScrollEvents(&self) -> bool {
         self.settings.WaitForLateScrollEvents()
     }

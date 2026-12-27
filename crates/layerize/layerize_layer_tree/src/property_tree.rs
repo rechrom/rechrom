@@ -669,6 +669,13 @@ impl<T: PropertyTreeTransform> TransformTree<T> {
         } else if offset.IsZero() {
             ElasticOverscrollTransform::None
         } else {
+            // Touch displacement is in widget pixels. The root elasticity
+            // transform is above page scale, but a local scroll transform
+            // inherits it and needs the translation in its own coordinates.
+            let mut offset = offset;
+            if !viewport_property_ids.is_some_and(|ids| ids.overscroll_elasticity_transform == node_id) {
+                offset.ScaleUniform(1. / self.page_scale_factor());
+            }
             ElasticOverscrollTransform::Translate { offset }
         };
         let sticky_offset = self.StickyPositionOffset(node_id, context);

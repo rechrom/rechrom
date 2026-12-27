@@ -491,6 +491,10 @@
     ) {
         HostImplInputFacade::SetStretchAmount(self, helper, id, amount)
     }
+    fn ElasticScrollBoundsInWidget(&self, helper: &ScrollElasticityHelperImpl, id: ElementId)
+        -> Vector2dF {
+        self.ElasticScrollBoundsInWidgetForInput(helper, id)
+    }
     fn ElasticScrollOffset(&self, helper: &Box<ScrollElasticityHelperImpl>, id: ElementId)
         -> PointF {
         HostImplInputFacade::ElasticScrollOffset(self, helper, id)

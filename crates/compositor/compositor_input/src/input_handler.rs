@@ -725,7 +725,7 @@ impl InputHandler {
             WillScrollContent(node_read!(host, node, |n| n.element_id))
         );
         let initial_controls = delegate!(host, GetBrowserControlsTopOffset());
-        self.ScrollLatchedScroller(host, &mut state, delayed_by);
+        let excess = self.ScrollLatchedScroller(host, &mut state, delayed_by);
         self.delta_consumed_for_scroll_gesture_ |= state.delta_consumed_for_scroll_sequence();
         let consumption = crate::scroll_update::ClassifyScrollConsumption(
             Vector2dF::new(state.delta_x() as f32, state.delta_y() as f32),
@@ -777,20 +777,19 @@ impl InputHandler {
                 };
                 accumulated += unused;
             }
-            let non_root_effects =
-                host.feature(InputFeature::OverscrollEffectOnNonRootScrollers);
-            if !non_root_effects && !root {
-                unused = Vector2dF::default();
-            }
-            if host.feature(InputFeature::OverscrollEffectOnNonRootScrollers) && !root {
-                if !node_read!(host, &node, |n| n.overscroll_behavior.HasXLocalBorderEffects()) {
-                    unused.set_x(0.0);
-                }
-                if !node_read!(host, &node, |n| n.overscroll_behavior.HasYLocalBorderEffects()) {
-                    unused.set_y(0.0);
-                }
-            }
-            let overscroll_behavior = if state.is_scroll_chain_cut() {
+            // A chain cut stops propagation to ancestors. Local effects on
+            // the latched node still follow its own per-axis CSS policy.
+            let overscroll_behavior = if !root {
+                let behavior = node_read!(host, &node, |n| n.overscroll_behavior);
+                unused = if host.feature(InputFeature::OverscrollEffectOnNonRootScrollers) {
+                    crate::scroll_update::LocalOverscrollDelta(
+                        behavior, unused, state.is_direct_manipulation().then_some(excess),
+                    )
+                } else {
+                    Vector2dF::default()
+                };
+                behavior
+            } else if state.is_scroll_chain_cut() {
                 OverscrollBehavior::FromType(crate::overscroll_behavior::Type::kNone)
             } else {
                 host.ActiveTree_overscroll_behavior()
@@ -2894,7 +2893,7 @@ impl InputHandler {
         host: &mut D,
         state: &mut ScrollState,
         delay: TimeDelta,
-    ) {
+    ) -> Vector2dF {
         debug_assert!(self.CurrentlyScrollingNode(host).is_some());
         debug_assert!(self.latched_scroll_type_.is_some());
         let node = self.CurrentlyScrollingNode(host).unwrap();
@@ -2967,14 +2966,17 @@ impl InputHandler {
             }
             strategy_offset = Some(self.GetVisualScrollOffset(host, &node));
         }
-        self.overscroll_delta_for_main_thread_ += delta - applied;
+        // Preserve the actual edge crossing before cc projects the consumed
+        // direction for scroll chaining (cc/input/input_handler.cc:2276-2289).
+        let excess = delta - applied;
+        self.overscroll_delta_for_main_thread_ += excess;
         let mut scrolled = applied.x().abs() > kScrollEpsilon;
         scrolled = scrolled || applied.y().abs() > kScrollEpsilon;
         if !scrolled {
             if node_read!(host, node, |n| n.scrolls_outer_viewport) {
                 state.ConsumeDelta(applied.x() as f64, applied.y() as f64);
             }
-            return;
+            return excess;
         }
         if !host.Viewport_ShouldScroll(&node) {
             if MathUtil::SmallestAngleBetweenVectors(applied, delta) < 45. {
@@ -2999,6 +3001,7 @@ impl InputHandler {
                 SnapReason::kScrollOffsetAnimationFinished,
             ));
         }
+        excess
     }
     // Source: cc/input/input_handler.cc:2316-2319
     fn CanPropagate<D: CompositorDelegateForInput>(

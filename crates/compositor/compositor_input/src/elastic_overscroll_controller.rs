@@ -53,10 +53,10 @@ impl<D: CompositorDelegateForInput> ElasticContext<'_, D> {
     }
     fn touch_extent(&mut self, id: ElementId) -> Vector2dF {
         let max = self.max_scroll_offset(id);
-        let size = self.host.VisualDeviceViewportSize();
+        let size = self.host.ElasticScrollBoundsInWidget(self.helper, id);
         Vector2dF::new(
-            if max.x() > 0. { size.width() as f32 } else { 0. },
-            if max.y() > 0. { size.height() as f32 } else { 0. },
+            if max.x() > 0. { size.x() } else { 0. },
+            if max.y() > 0. { size.y() } else { 0. },
         )
     }
     fn request_one_begin_frame(&mut self) {

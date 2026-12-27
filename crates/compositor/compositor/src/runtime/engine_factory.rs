@@ -386,6 +386,8 @@ impl FactoryOptions {
         // The renderer widget's settings, shared with the main half.
         let settings =
             layerize_commit::layer_tree_settings::GenerateLayerTreeSettings(config, picture.as_ref());
+        let overscroll_effect_on_non_root_scrollers =
+            picture.settings.overscroll_effect_on_non_root_scrollers;
         Self {
             settings,
             picture,
@@ -463,7 +465,7 @@ impl FactoryOptions {
                 // Keep this capability in lockstep with the picture feature
                 // and the queue-aware InputHandlerClient above.
                 wait_for_late_scroll_events: true,
-                overscroll_effect_on_non_root_scrollers: true,
+                overscroll_effect_on_non_root_scrollers,
                 snap_fling_near_extremes: true,
                 limit_scroll_delta_to_scroller_size: true,
                 scroll_event_dispatch_mode: "DispatchScrollEventsUntilDeadline".into(),

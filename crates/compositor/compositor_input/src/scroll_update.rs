@@ -30,6 +30,23 @@ pub fn ClassifyScrollConsumption(
     }
 }
 
+/// A latched touch can hit the edge midway through one update even if
+/// the scroll chain consumes the entire gesture direction.
+pub(crate) fn LocalOverscrollDelta(
+    behavior: OverscrollBehavior,
+    chain_remainder: Vector2dF,
+    touch_excess: Option<Vector2dF>,
+) -> Vector2dF {
+    let mut delta = touch_excess.unwrap_or(chain_remainder);
+    if !behavior.HasXLocalBorderEffects() {
+        delta.set_x(0.);
+    }
+    if !behavior.HasYLocalBorderEffects() {
+        delta.set_y(0.);
+    }
+    delta
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct OverscrollRoutingResult {
     pub unused_scroll_delta: Vector2dF,
@@ -41,6 +58,17 @@ pub struct OverscrollRoutingResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_touch_keeps_partial_impact_only_on_axes_with_border_effects() {
+        use crate::overscroll_behavior::Type;
+        let behavior = OverscrollBehavior::FromAxes(Type::kNone, Type::kContain);
+        let consumed = Vector2dF::default();
+        let excess = Vector2dF::new(8., -15.);
+        assert_eq!(LocalOverscrollDelta(behavior, consumed, Some(excess)), Vector2dF::new(0., -15.));
+        assert_eq!(LocalOverscrollDelta(behavior, consumed, None), consumed);
+        assert_eq!(LocalOverscrollDelta(OverscrollBehavior::new(), consumed, Some(excess)), excess);
+    }
 
     #[test]
     fn classifies_content_and_controls_independently() {
