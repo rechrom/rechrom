@@ -318,6 +318,13 @@ struct ScrollHitTestResult<N> {
     main_thread_hit_test_reasons: MainThreadHitTestReasons,
 }
 
+/// Content movement in DIPs and visible elastic stretch at lift.
+#[derive(Clone, Copy, Debug)]
+pub struct TouchPanEnd {
+    pub travel: [Option<f64>; 2],
+    pub stretched: bool,
+}
+
 // Source: cc/input/input_handler.h:786-937
 pub struct InputHandler {
     owner_id_: u64,
@@ -921,20 +928,31 @@ impl InputHandler {
         [allowed.x() > 0., allowed.y() > 0.]
     }
 
+    fn HasDrawnStretch<D: CompositorDelegateForInput>(&self, host: &mut D, id: ElementId) -> bool {
+        self.scroll_elasticity_helper_.as_ref().is_some_and(|helper| {
+            let stretch = host.StretchAmount(helper, id);
+            !helper.DrawnStretchAmount(stretch, host.GetSettings().stretch_overscroll).IsZero()
+        })
+    }
+
     /// Sample once after flushing the last drag. None on an axis means
     /// disabled, while Some(0) is a valid stationary scroll axis.
-    pub fn HostPanTravel<D: CompositorDelegateForInput>(
+    pub fn HostPanEnd<D: CompositorDelegateForInput>(
         &self,
         host: &mut D,
         widget_scale: f32,
-    ) -> Option<[Option<f64>; 2]> {
+    ) -> Option<TouchPanEnd> {
         let origin = self.host_pan_.as_ref()?.origin;
         let node = self.CurrentlyScrollingNode(host)?;
         let axes = self.HostPanAxes(host, &node);
         let delta = self.GetVisualScrollOffset(host, &node) - origin;
         let travel = [delta.x(), delta.y()];
         let factor = f64::from(host.ActiveTree_page_scale_factor_for_scroll()) / f64::from(widget_scale);
-        Some(std::array::from_fn(|i| axes[i].then(|| f64::from(travel[i]) * factor)))
+        let id = self.LatchedScrollerElementId(host);
+        Some(TouchPanEnd {
+            travel: std::array::from_fn(|i| axes[i].then(|| f64::from(travel[i]) * factor)),
+            stretched: self.HasDrawnStretch(host, id),
+        })
     }
 
     pub fn ScrollUpdateWithFlingStep<D: CompositorDelegateForInput>(
@@ -958,14 +976,7 @@ impl InputHandler {
                 self.CurrentlyScrollingNode(host)
                     .is_some_and(|node| s.requires_stretch(self.HostPanAxes(host, &node)))
             });
-            if slow
-                && self.scroll_elasticity_helper_.as_ref().is_none_or(|helper| {
-                    let stretch = host.StretchAmount(helper, id);
-                    helper
-                        .DrawnStretchAmount(stretch, host.GetSettings().stretch_overscroll)
-                        .IsZero()
-                })
-            {
+            if slow && !self.HasDrawnStretch(host, id) {
                 return (InputHandlerScrollResult::default(), true);
             }
             let mut remaining = event_delta;

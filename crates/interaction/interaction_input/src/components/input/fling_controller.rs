@@ -165,11 +165,17 @@ impl ScrollViewFlingClock {
     }
 }
 
+struct EndedPan {
+    id: u32,
+    travel: [Option<f64>; 2],
+    stretched: bool,
+}
+
 pub struct FlingController {
     config: Config,
     fling_booster: FlingBooster,
     scroll_view_booster: ScrollViewFlingBooster,
-    ended_pan: Option<(u32, [Option<f64>; 2])>,
+    ended_pan: Option<EndedPan>,
     touchpad_tap_suppression: TapSuppressionController,
     touchscreen_tap_suppression: TapSuppressionController,
     fling_curve: Option<ActiveCurve>,
@@ -215,8 +221,8 @@ impl FlingController {
         self.touchscreen_tap_suppression
             .GestureFlingCancelStoppedFling(sample);
     }
-    pub(super) fn TouchPanEnded(&mut self, id: u32, travel: [Option<f64>; 2]) {
-        self.ended_pan = Some((id, travel));
+    pub(super) fn TouchPanEnded(&mut self, id: u32, travel: [Option<f64>; 2], stretched: bool) {
+        self.ended_pan = Some(EndedPan { id, travel, stretched });
     }
     pub(super) fn ResetTouchFlingGain(&mut self) {
         self.scroll_view_booster.reset_target();
@@ -349,12 +355,8 @@ impl FlingController {
             // The pan recognizer already estimated release velocity. Only
             // displacement can inherit gain from an interrupted touch fling.
             self.fling_booster.Reset();
-            let travel = self
-                .ended_pan
-                .take()
-                .filter(|(id, _)| *id == event.unique_touch_event_id)
-                .map(|(_, travel)| travel);
-            if let Some(axes) = travel {
+            let end = self.ended_pan.take().filter(|p| p.id == event.unique_touch_event_id);
+            if let Some(axes) = end.as_ref().map(|p| p.travel) {
                 if axes[0].is_none() {
                     fling.velocity_x = 0.;
                 }
@@ -362,8 +364,14 @@ impl FlingController {
                     fling.velocity_y = 0.;
                 }
             }
-            self.scroll_view_booster
-                .release_on_target(event, fling, travel);
+            // UIKitCore 23D8133 _endPanNormal: 0x16f441c..0x16f44bc.
+            // An inward fling from outside the bounds can still run, but
+            // cannot inherit gain or seed the next sequence.
+            if end.as_ref().is_some_and(|p| p.stretched) {
+                self.scroll_view_booster = ScrollViewFlingBooster::default();
+            } else {
+                self.scroll_view_booster.release_on_target(event, fling, end.map(|p| p.travel));
+            }
             Vector2dF::new(fling.velocity_x, fling.velocity_y)
         } else {
             self.scroll_view_booster = ScrollViewFlingBooster::default();

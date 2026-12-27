@@ -164,8 +164,8 @@ impl<Callback> GestureEventQueue<Callback> {
     pub fn TouchReturnInterrupted(&mut self, sample: TimeTicks) {
         self.fling_controller.ContactStoppedMotion(sample);
     }
-    pub fn TouchPanEnded(&mut self, id: u32, travel: [Option<f64>; 2]) {
-        self.fling_controller.TouchPanEnded(id, travel);
+    pub fn TouchPanEnded(&mut self, id: u32, travel: [Option<f64>; 2], stretched: bool) {
+        self.fling_controller.TouchPanEnded(id, travel, stretched);
     }
     /// The compositor latched a different scroll node for this contact.
     pub fn ResetTouchFlingGain(&mut self) {
@@ -650,7 +650,7 @@ mod tests {
             start.data.fling_start.velocity_x = 300.;
             start.data.fling_start.velocity_y = 400.;
             start.data.fling_start.pan_velocity = Some([300., 400.]);
-            queue.TouchPanEnded(id, travel);
+            queue.TouchPanEnded(id, travel, false);
             queue.PassToFlingController(&start, start.TimeStamp(), false);
             let v = queue.CurrentFlingVelocity();
             assert_eq!([v.x(), v.y()], expected);
@@ -685,7 +685,7 @@ mod tests {
             start.data.fling_start.velocity_x = 1000.;
             start.data.fling_start.velocity_y = -2000.;
             let distance = if index == 4 { 200. } else { 216. };
-            queue.TouchPanEnded(start.unique_touch_event_id, [Some(0.), Some(distance)]);
+            queue.TouchPanEnded(start.unique_touch_event_id, [Some(0.), Some(distance)], false);
             start.data.fling_start.first_step = Some(Duration::from_millis(10));
             queue.PassToFlingController(&start, start.TimeStamp(), false);
             assert_eq!(queue.CurrentFlingVelocity().y(), -2000.);
@@ -710,6 +710,23 @@ mod tests {
             fling_update(&mut queue, 1_340_001).fling_step.unwrap().gain,
             [1.; 2]
         );
+    }
+
+    #[test]
+    fn stretched_release_runs_unboosted_and_does_not_seed_the_next_burst() {
+        let mut queue = scroll_view_queue();
+        for (index, expected) in [1., 1., 1., 1., 1., 1., 1., 1.5].into_iter().enumerate() {
+            let down = 1 + 100_000 * index as i64;
+            let cancel = touch_gesture(Type::kGestureFlingCancel, down);
+            queue.PassToFlingController(&cancel, cancel.TimeStamp(), false);
+            let mut start = touch_gesture(Type::kGestureFlingStart, down + 30_000);
+            start.data.fling_start.velocity_y = 1800.;
+            start.data.fling_start.first_step = Some(std::time::Duration::from_millis(8));
+            queue.TouchPanEnded(start.unique_touch_event_id, [None, Some(120.)], index == 3);
+            queue.PassToFlingController(&start, start.TimeStamp(), false);
+            let update = fling_update(&mut queue, down + 31_000);
+            assert_eq!(update.fling_step.unwrap().gain[1], expected, "flick {index}");
+        }
     }
 
     #[test]

@@ -146,7 +146,7 @@ impl GestureProvider {
                     None
                 } else if let Some(pan) = &mut self.scroll_view {
                     self.last_focus = (focus.0, focus.1);
-                    let raw = pan.update(e, delta, self.config.touch_slop);
+                    let raw = pan.update(e, delta, self.config.touch_slop, &self.velocity);
                     // Reaching slop rules out a tap even when the excess
                     // is zero or system arbitration is holding the pan.
                     if self.within_slop && raw == (0., 0.) && pan.recognized() {
