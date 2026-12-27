@@ -38,6 +38,20 @@ impl<'a> MarkupDocument<'a> {
             SerializationType::Xml
         }
     }
+    /// The serialization type of a MarkupAccumulator started at `node`
+    /// (markup_accumulator.cc: its own Document's IsHTMLDocument). A DOMParser
+    /// or createDocument Document shares the arena with the Window's.
+    pub fn SerializationTypeFor(&self, node: usize) -> SerializationType {
+        let owner = self
+            .0
+            .FindNodeById(self.0.NodeDocumentHandle(node).Id())
+            .unwrap_or(self.0.Root());
+        if self.0.DocumentType(owner) == dom::persistent_document::DOMDocumentType::kHTML {
+            SerializationType::Html
+        } else {
+            SerializationType::Xml
+        }
+    }
     pub fn ElementNamespace(&self, node: usize) -> &'a [u16] {
         &self.0.Node(node).QualifiedNameUTF16().namespace_uri
     }
@@ -48,9 +62,10 @@ impl<'a> MarkupDocument<'a> {
     pub fn IsCDATASection(&self, node: usize) -> bool {
         self.0.Node(node).IsCDATASection()
     }
-    pub fn XMLDeclaration(&self) -> Option<(&'a [u16], &'a [u16], Option<bool>)> {
+    /// The XML declaration of the Document node `document`.
+    pub fn XMLDeclaration(&self, document: usize) -> Option<(&'a [u16], &'a [u16], Option<bool>)> {
         self.0
-            .XMLDeclaration()
+            .XMLDeclarationOf(document)
             .map(|d| (d.version.as_ref(), d.encoding.as_ref(), d.standalone))
     }
     pub fn DocumentTypeIdentifiers(&self, node: usize) -> (&'a [u16], &'a [u16]) {
@@ -245,7 +260,7 @@ pub(super) fn AppendNonElement(
             fmt::Append(out, "?>");
         }
         MarkupNodeKind::Document => {
-            if let Some((version, encoding, standalone)) = document.XMLDeclaration() {
+            if let Some((version, encoding, standalone)) = document.XMLDeclaration(node) {
                 fmt::Append(out, "<?xml version=\"");
                 out.extend_from_slice(version);
                 if !encoding.is_empty() {
@@ -316,11 +331,11 @@ fn SerializeNodes(
     node: usize,
     children_only: bool,
     resolve: ResolveUrls,
+    serialization: SerializationType,
     namespaces: &mut NamespaceState,
     out: &mut Vec<u16>,
 ) {
     let kind = document.Kind(node);
-    let serialization = document.SerializationType();
     let mut name = document.QualifiedName(node);
     if kind == MarkupNodeKind::Element && serialization == SerializationType::Xml {
         namespaces.Push();
@@ -356,6 +371,7 @@ fn SerializeNodes(
                 document.ChildAt(parent, index),
                 false,
                 resolve,
+                serialization,
                 namespaces,
                 out,
             );
@@ -379,16 +395,48 @@ pub fn CreateMarkup(
     children_only: bool,
     resolve: ResolveUrls,
 ) -> Vec<u16> {
+    CreateMarkupWithSerializationType(
+        document,
+        node,
+        children_only,
+        resolve,
+        document.SerializationTypeFor(node),
+    )
+}
+/// MarkupAccumulator(resolve_urls, serialization_type).SerializeNodes: an
+/// explicit serialization type (XMLSerializer forces kXML,
+/// xml_serializer.cc).
+pub fn CreateMarkupWithSerializationType(
+    document: &MarkupDocument<'_>,
+    node: usize,
+    children_only: bool,
+    resolve: ResolveUrls,
+    serialization: SerializationType,
+) -> Vec<u16> {
     let mut result = Vec::new();
     SerializeNodes(
         document,
         node,
         children_only,
         resolve,
+        serialization,
         &mut NamespaceState::new(),
         &mut result,
     );
     result
+}
+
+/// XMLSerializer::serializeToString (xml_serializer.cc):
+/// MarkupAccumulator(ResolveUrls::kNone, SerializationType::kXML)
+/// .SerializeNodes(root, kIncludeNode).
+pub fn SerializeToXMLString(document: &dom::Document, node: usize) -> String {
+    String::from_utf16_lossy(&CreateMarkupWithSerializationType(
+        &MarkupDocument(document),
+        node,
+        false,
+        ResolveUrls::None,
+        SerializationType::Xml,
+    ))
 }
 
 #[cfg(test)]

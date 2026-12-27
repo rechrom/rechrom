@@ -306,16 +306,15 @@ impl XMLDocumentParserState {
                     let encoding = declaration
                         .filter(|bytes| bytes.windows(8).any(|window| window == b"encoding"))
                         .map_or("", |_| encoding.as_str());
-                    // The arena keeps its frame Document's XML declaration
-                    // only; a DOMParser Document's is not stored yet.
-                    if !self.detached_document {
-                        document.SetXMLDeclaration(
-                            version.as_str(),
-                            encoding,
-                            standalone,
-                            standalone.is_some() || declaration.is_some(),
-                        );
-                    }
+                    // XMLDocumentParser::StartDocument: the parsed Document's
+                    // own XML declaration (a DOMParser Document's included).
+                    document.SetXMLDeclarationFor(
+                        self.document_node,
+                        version.as_str(),
+                        encoding,
+                        standalone,
+                        standalone.is_some() || declaration.is_some(),
+                    );
                 }
                 XmlEvent::StartElement {
                     name,
@@ -337,6 +336,13 @@ impl XMLDocumentParserState {
                             .and_then(|old| old.get(prefix))
                             .is_some_and(|old| old == uri)
                             || (self.namespaces.is_empty() && prefix.is_empty() && uri.is_empty())
+                            // The predefined xml and xmlns bindings are not
+                            // declarations: libxml2's SAX2 startElementNs
+                            // reports only the element's declared namespaces
+                            // (XMLDocumentParser::StartElementNs ->
+                            // HandleNamespaceAttributes).
+                            || (prefix == "xml" && uri == "http://www.w3.org/XML/1998/namespace")
+                            || (prefix == "xmlns" && uri == "http://www.w3.org/2000/xmlns/")
                         {
                             continue;
                         }

@@ -204,12 +204,10 @@ impl PersistentDocument {
             DOMDocumentType::kXML => return "application/xml",
             DOMDocumentType::kHTML => {}
         }
-        // xmlStandalone(): the frame Document's XML declaration (the arena
-        // keeps the frame Document's only).
-        if document == self.Root()
-            && self
-                .XMLDeclaration()
-                .is_some_and(|declaration| declaration.standalone == Some(true))
+        // xmlStandalone() of this Document's XML declaration.
+        if self
+            .XMLDeclarationOf(document)
+            .is_some_and(|declaration| declaration.standalone == Some(true))
         {
             return "text/xml";
         }
@@ -240,7 +238,20 @@ impl PersistentDocument {
         standalone: Option<bool>,
         has_declaration: bool,
     ) {
-        let id = self.Node(self.Root()).Id();
+        self.SetXMLDeclarationFor(self.Root(), version, encoding, standalone, has_declaration);
+    }
+    /// Document::SetXMLVersion / SetXMLEncoding / SetXMLStandalone and
+    /// HasXmlDeclaration for the Document node `document` (the frame's, or a
+    /// DOMParser / createDocument Document in the same arena).
+    pub fn SetXMLDeclarationFor(
+        &mut self,
+        document: usize,
+        version: &str,
+        encoding: &str,
+        standalone: Option<bool>,
+        has_declaration: bool,
+    ) {
+        let id = self.Node(document).Id();
         self.document_metadata
             .entry(id)
             .or_default()
@@ -253,8 +264,11 @@ impl PersistentDocument {
         let _ = version;
     }
     pub fn XMLDeclaration(&self) -> Option<&XMLDeclaration> {
+        self.XMLDeclarationOf(self.Root())
+    }
+    pub fn XMLDeclarationOf(&self, document: usize) -> Option<&XMLDeclaration> {
         self.document_metadata
-            .get(&self.Node(self.Root()).Id())?
+            .get(&self.Node(document).Id())?
             .xml_declaration
             .as_ref()
     }

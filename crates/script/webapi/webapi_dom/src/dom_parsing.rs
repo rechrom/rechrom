@@ -44,18 +44,15 @@ impl XMLSerializerImpl for XMLSerializerBinding<'_> {
     }
 
     // cpp: xml_serializer.cc XMLSerializer::serializeToString:
-    // MarkupAccumulator(kXml).SerializeNodes(root, kIncludeNode). The
-    // area's serializer is `serialization::SerializeNode` (the markup the
-    // hand-written XMLSerializer returned).
+    // MarkupAccumulator(kXml).SerializeNodes(root, kIncludeNode), the
+    // editing serializer in forced XML mode.
     fn serializeToString(&mut self, root: HostObjectRef) -> IDLResult<DOMString> {
         NativeOf::<XMLSerializerOwner>(self.store, self.receiver)?;
         let index = self
             .document
             .FindNodeById(root.id)
             .ok_or_else(|| IDLException::TypeError("parameter 1 is not of type 'Node'.".into()))?;
-        let mut output = String::new();
-        crate::serialization::SerializeNode(self.document, index, &mut output);
-        Ok(DOMString::Text(output))
+        Ok(DOMString::Text(interaction::editor::SerializeToXMLString(self.document, index)))
     }
 }
 

@@ -7,3 +7,6 @@ pub use crate::frame::{
     DOMSelectionSnapshot, DocumentEditorCommandOperation, DocumentEditorCommandResult,
     TextControlSelectionSnapshot,
 };
+/// core/xml XMLSerializer's markup (MarkupAccumulator in forced XML mode,
+/// crate `interaction_editing`).
+pub use interaction_editing::core::editing::serializers::markup_accumulator::SerializeToXMLString;
