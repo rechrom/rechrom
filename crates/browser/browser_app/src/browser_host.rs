@@ -688,7 +688,7 @@ impl Host {
         self.viewport_inset_bottom.max(offset.round() as u32)
     }
 
-    fn content_inset(&self) -> u32 {
+    fn content_inset_bottom(&self) -> u32 {
         if self.viewport.toolbar_at_bottom {
             self.dock_bottom().saturating_add(self.viewport.toolbar_pixels())
         } else {
@@ -819,8 +819,15 @@ impl Host {
         if let Some(toolbar) = &self.toolbar {
             toolbar.page.visible(self.visible);
         }
+        let top = if viewport.toolbar_at_bottom {
+            let safe = self.display.safe_area.map_or(0, |s| s.top);
+            (f64::from(safe) * viewport.scale).round() as u32
+        } else {
+            0
+        };
+        let bottom = self.content_inset_bottom();
         if let Some(page) = self.tabs.active.contents.primary_page() {
-            page.set_viewport_inset_bottom(self.content_inset());
+            page.set_viewport_insets(top, bottom);
             page.visible(self.visible);
         }
         // A provisional main frame is not embedded until HistoryCommitted,
@@ -829,6 +836,7 @@ impl Host {
         // consumes the initial physical pulse while cc is waiting on main;
         // the committed replacement can then never publish its first frame.
         if let Some(page) = self.tabs.active.contents.pending_page() {
+            page.set_viewport_insets(top, bottom);
             page.visible(self.visible);
         }
         if let Some(popup) = &self.popup {
@@ -1764,7 +1772,7 @@ impl Host {
                 if self.viewport.toolbar_at_bottom {
                     self.scene();
                 } else if let Some(page) = self.tabs.active.contents.primary_page() {
-                    page.set_viewport_inset_bottom(px);
+                    page.set_viewport_insets(0, px);
                 }
                 Ok(())
             }
@@ -2184,7 +2192,7 @@ impl Host {
             return true;
         }
         if self.viewport.toolbar_at_bottom {
-            y >= f64::from(self.viewport.height.saturating_sub(self.content_inset())) / self.viewport.scale
+            y >= f64::from(self.viewport.height.saturating_sub(self.content_inset_bottom())) / self.viewport.scale
         } else {
             y < self.viewport.content_top_dip()
         }

@@ -135,7 +135,8 @@ pub(super) struct InfiniteCullRectDecision {
 
 /// Supported branches of `cull_rect_updater.cc:92-190`.
 ///
-/// The global InfiniteCullRect runtime override, unclipped LocalFrame root,
+/// PrePaintTreeWalk handles the unclipped LocalFrame root with the frame
+/// settings. The global InfiniteCullRect runtime override,
 /// ElementCanvasTransform and view-transition pseudo-element branches are not
 /// exported by the current Layout boundary and remain explicitly unsupported
 /// in the translation ledger. Previous-result repaint scheduling on an actual

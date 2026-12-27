@@ -30,6 +30,7 @@ pub struct Geometry {
     hz: u32,
     angle: u16,
     p3: bool,
+    safe_top: u32,
     safe_bottom: u32,
 }
 impl Geometry {
@@ -52,6 +53,7 @@ impl Geometry {
             },
             origin_dip: Some((self.x, self.y)),
             content_safe_area: Some(platform::display::SafeAreaInsets {
+                top: self.safe_top,
                 bottom: self.safe_bottom,
                 ..Default::default()
             }),

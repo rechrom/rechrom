@@ -1,4 +1,6 @@
 /* Browser-owned overlays live above the embedded WebContents. */
+/* The status bar overlays the page. Fade to clear at the first safe row. */
+#chrome::after{content:"";position:absolute;z-index:1;pointer-events:none;top:0;left:0;right:0;height:env(safe-area-inset-top);background:linear-gradient(180deg,rgba(246,248,251,.9),rgba(246,248,251,.78) 58%,rgba(246,248,251,0))}
 /* Three raised controls share the same baseline and touch height. The
    fade extends past the home indicator and never takes part in hit testing. */
 #navigation{position:absolute;z-index:3;left:0;right:0;bottom:0;padding-left:14px;padding-right:14px;color:#101b2b}

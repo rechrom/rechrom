@@ -102,6 +102,8 @@ pub struct PageViewState {
     pub page_scale: f32,
     /// VisualViewport::GetScrollOffset, in root-frame coordinates.
     pub visual_viewport_offset: ::gfx::Vector2dF,
+    /// Origin in widget pixels, before page scale or scrolling.
+    pub visual_viewport_origin_y: f32,
     /// Whether the page scale can change (WebViewImpl minimum != maximum
     /// page scale): VisualViewport::VisibleRect is the visible rect then.
     pub page_scalable: bool,
@@ -146,6 +148,7 @@ impl Default for PageViewState {
         Self {
             page_scale: 1.0,
             visual_viewport_offset: ::gfx::Vector2dF::default(),
+            visual_viewport_origin_y: 0.,
             page_scalable: false,
             visual_viewport_size: ::gfx::Size::default(),
             page_focused: false,

@@ -3169,15 +3169,10 @@ impl PaintPropertyNodeStore {
             foundation::CompositorElementIdNamespace::kScroll,
         );
 
-        // Source: VisualViewport::UpdatePaintPropertyNodesIfNeeded. On
-        // platforms with root elastic overscroll, this stable identity node
-        // sits immediately above page scale. PAC publishes this same node to
-        // cc as ViewportPropertyIds::overscroll_elasticity_transform.
-        let overscroll_key = PaintPropertyKey {
-            owner: PaintPropertyOwner::Viewport,
-            role: PaintPropertyRole::OverscrollElasticityTransform,
-        };
-        let overscroll = TransformPaintPropertyNode::new(Default::default(), self.SlotId(Some(overscroll_key)), TransformPaintPropertyNodeState {
+        // VisualViewport::UpdatePaintPropertyNodesIfNeeded places the
+        // widget transform above overscroll and page scale. An inset moves
+        // the visible origin, never the outer clip or the scroll offset.
+        let mut viewport_transform = TransformPaintPropertyNodeState {
             compositor: TransformCompositorState {
                 in_subtree_of_page_scale: false,
                 ..Default::default()
@@ -3192,7 +3187,27 @@ impl PaintPropertyNodeStore {
             scroll_parent_scroll_translation: None,
             sticky_constraint: None,
             direct_compositing_reasons: Default::default(),
-        });
+        };
+        if let Some(origin) = visual_state.map(|s| s.origin_y).filter(|&y| y != 0) {
+            let key = PaintPropertyKey {
+                owner: PaintPropertyOwner::Viewport,
+                role: PaintPropertyRole::PaintOffsetTranslation,
+            };
+            let mut translation = viewport_transform.clone();
+            translation.matrix.values[13] = f64::from(origin);
+            let node = TransformPaintPropertyNode::new(
+                Default::default(), self.SlotId(Some(key)), translation,
+            );
+            viewport_transform.parent = Some(self.UpdateTransform(writer, Some(key), node).0);
+        }
+        // PAC publishes this identity node to cc independently of the inset.
+        let overscroll_key = PaintPropertyKey {
+            owner: PaintPropertyOwner::Viewport,
+            role: PaintPropertyRole::OverscrollElasticityTransform,
+        };
+        let overscroll = TransformPaintPropertyNode::new(
+            Default::default(), self.SlotId(Some(overscroll_key)), viewport_transform,
+        );
         let (overscroll, _) = self.UpdateTransform(writer, Some(overscroll_key), overscroll);
 
         let page_scale_key = PaintPropertyKey {

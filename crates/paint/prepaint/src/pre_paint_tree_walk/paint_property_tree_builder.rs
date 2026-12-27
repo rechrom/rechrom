@@ -445,7 +445,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             inputs.has_non_composited_transform,
             self.previous_paint_result,
         );
-        if infinite_cull.use_infinite {
+        if infinite_cull.use_infinite || self.walk.IsUnclippedLayoutView(fragment) {
             node.cull_rect = None;
             node.self_cull_rect = None;
         } else {
@@ -1686,10 +1686,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             // The embedding viewport can own the only clip. Do not move a
             // second clip with the inner viewport when it pans. The scroll
             // node still needs the layout view's exact container bounds.
-            let frame_clips = !self.walk.visual_viewport_state.is_some_and(|s| {
-                !s.main_frame_clips_content
-                    && fragment.GetLayoutObject().is_some_and(LayoutObject::IsLayoutView)
-            });
+            let frame_clips = !self.walk.IsUnclippedLayoutView(fragment);
             if frame_clips {
                 node.local_clip = Some(local);
                 let mut resolved_clip_radii = PaintCornerRadii::default();

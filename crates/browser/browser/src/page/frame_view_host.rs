@@ -145,6 +145,7 @@ fn PageView(frame: &LocalFrame) -> Option<PageViewState> {
     Some(PageViewState {
         page_scale,
         visual_viewport_offset,
+        visual_viewport_origin_y: page.widget.layer_tree.viewport_insets.get().0 as f32,
         page_scalable,
         visual_viewport_size,
         page_focused: page.IsPageFocused(),

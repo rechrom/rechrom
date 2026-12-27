@@ -76,11 +76,11 @@ impl Page {
     /// RenderWidgetHostViewAndroid::GetVisibleViewportSizeDevicePx and
     /// WebViewImpl::ResizeVisualViewport. Keep the frame, layout and surface
     /// sizes stable. Only the inner viewport can pan over the obscured area.
-    pub(super) fn SetViewportInsetBottom(&self, pixels: u32) {
+    pub(super) fn SetViewportInsets(&self, top: u32, bottom: u32) {
         let page = &self.state;
-        let inset = &page.widget.layer_tree.viewport_inset_bottom;
-        let bottom = pixels.min(i32::MAX as u32) as i32;
-        if inset.replace(bottom) == bottom {
+        let top = top.min(i32::MAX as u32) as i32;
+        let bottom = bottom.min(i32::MAX as u32) as i32;
+        if page.widget.layer_tree.viewport_insets.replace((top, bottom)) == (top, bottom) {
             return;
         }
         let frame = page.WidgetViewportSize();
@@ -173,6 +173,7 @@ impl VisualViewport {
             paint::mutation::PaintVisualViewportState {
                 unique_id: self.identity,
                 main_frame_clips_content: page.settings.main_frame_clips_content.get(),
+                origin_y: page.widget.layer_tree.viewport_insets.get().0,
                 scale: zoom.Scale(),
                 offset: facts.visual_scroll_offset,
                 size: facts.size,
@@ -192,11 +193,13 @@ impl super::input::WidgetInputHandler<'_, '_> {
         if !self.lifecycle.state.visual_viewport.zoom.borrow().DoubleTapEnabled() {
             return Ok(());
         }
+        let position = event.PositionInRootFrame();
+        let top = self.lifecycle.state.widget.layer_tree.viewport_insets.get().0;
         let point = self.lifecycle.state
             .visual_viewport
             .zoom
             .borrow()
-            .ViewportToRootFrame(event.PositionInRootFrame());
+            .ViewportToRootFrame(gfx::PointF::new(position.x(), position.y() - top as f32));
         let point = gfx::Point::new(point.x().floor() as i32, point.y().floor() as i32);
         let bounds = self.BlockBoundsAt(Offset {
             x: point.x() as f64,

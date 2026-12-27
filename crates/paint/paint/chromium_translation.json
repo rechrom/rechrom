@@ -4851,7 +4851,7 @@
               697
             ]
           ],
-          "note": "temporary override snapshots/custom input, forced under-invalidation repaint, unclipped LocalFrame roots, proactive-update shortcuts, view transitions, pagination state, embedded subframe recursion, and the out-of-cull PrePaint shortcut are absent; Pages own independent frame trees and unsupported branches are not approximated"
+          "note": "temporary override snapshots/custom input, forced under-invalidation repaint, proactive-update shortcuts, view transitions, pagination state, embedded subframe recursion, and the out-of-cull PrePaint shortcut are absent; Pages own independent frame trees and unsupported branches are not approximated"
         },
         {
           "status": "not_applicable",
@@ -9543,7 +9543,7 @@
             ]
           ],
           "rust": "crates/paint/prepaint/src/pre_paint_tree_walk/paint_property_tree_builder.rs",
-          "note": "CSS border-shape paths, LocalFrame::ClipsContent, missing-actual-fragment fallback, stitched-fragment clip offsets, non-round contoured clip paths, video pre-snapping and overscroll clip-parent metadata remain unsupported; no inferred substitute branch is used"
+          "note": "CSS border-shape paths, missing-actual-fragment fallback, stitched-fragment clip offsets, non-round contoured clip paths, video pre-snapping and overscroll clip-parent metadata remain unsupported; no inferred substitute branch is used"
         },
         {
           "status": "translated",

@@ -178,6 +178,7 @@ static const float RCMinimumActiveFPS = 30.f;
         .scale = scale, .x = lround(rect.origin.x), .y = lround(rect.origin.y),
         .screenWidth = lround(size.width), .screenHeight = lround(size.height),
         .hz = (uint32_t)screen.maximumFramesPerSecond, .angle = angle,
+        .safeTop = lround(self.safeAreaInsets.top),
         .safeBottom = lround(self.safeAreaInsets.bottom),
         .p3 = self.traitCollection.displayGamut == UIDisplayGamutP3,
     };
@@ -350,6 +351,11 @@ static const float RCMinimumActiveFPS = 30.f;
     return self;
 }
 
+#if !defined(RC_SCROLL_PROBE)
+// The browser draws a light scrim behind the status bar in both appearances.
+- (UIStatusBarStyle)preferredStatusBarStyle { return UIStatusBarStyleDarkContent; }
+#endif
+
 - (void)loadView {
     self.view = [UIView new];
     self.view.backgroundColor = UIColor.systemBackgroundColor;
@@ -383,11 +389,13 @@ static const float RCMinimumActiveFPS = 30.f;
     [_surface installFrameSource];
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
     // A docked keyboard occludes the widget without resizing its backing
-    // store. Let the browser draw behind the home indicator. The probe's
+    // store. Draw behind the status bar and home indicator. The probe's
     // comparison scroll view still occupies the original safe rectangle.
+    NSLayoutYAxisAnchor *top = safe.topAnchor;
     NSLayoutYAxisAnchor *bottom = safe.bottomAnchor;
     NSLayoutYAxisAnchor *clip = self.view.keyboardLayoutGuide.topAnchor;
 #if !defined(RC_SCROLL_PROBE)
+    top = self.view.topAnchor;
     bottom = self.view.bottomAnchor;
     if (@available(iOS 17.0, *)) {
         self.view.keyboardLayoutGuide.usesBottomSafeArea = NO;
@@ -396,7 +404,7 @@ static const float RCMinimumActiveFPS = 30.f;
     }
 #endif
     [NSLayoutConstraint activateConstraints:@[
-        [viewport.topAnchor constraintEqualToAnchor:safe.topAnchor],
+        [viewport.topAnchor constraintEqualToAnchor:top],
         [viewport.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
         [viewport.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
         [viewport.bottomAnchor constraintEqualToAnchor:clip],
@@ -458,7 +466,8 @@ static const float RCMinimumActiveFPS = 30.f;
     if (g.hz != _last.hz) [_surface updateRefreshRate:g.hz];
     if (resume || g.width != _last.width || g.height != _last.height || g.scale != _last.scale ||
         g.x != _last.x || g.y != _last.y || g.hz != _last.hz || g.p3 != _last.p3 ||
-        g.safeBottom != _last.safeBottom || g.angle != _last.angle || g.screenWidth != _last.screenWidth || g.screenHeight != _last.screenHeight) {
+        g.safeTop != _last.safeTop || g.safeBottom != _last.safeBottom ||
+        g.angle != _last.angle || g.screenWidth != _last.screenWidth || g.screenHeight != _last.screenHeight) {
         _last = g;
         rc_geometry(_surface.scene, &g, resume);
     }

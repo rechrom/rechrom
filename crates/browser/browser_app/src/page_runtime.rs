@@ -281,7 +281,7 @@ pub(crate) enum Command {
     ProxyMain(compositor::ImplToMainTask),
     Resize(ResizeRequest),
     DisplayChanged(crate::engine::DisplayProperties),
-    ViewportInsetBottom(u32),
+    ViewportInsets { top: u32, bottom: u32 },
     SystemCursorSize(platform::host::SystemCursorSize),
     ContextMenuWidgetGeometry(interaction::embedder::event_handler::NativeContextMenuWidgetGeometry),
     InteractionTextSettings(platform::host::InteractionTextSettings),
@@ -574,7 +574,7 @@ pub(crate) struct Handle {
     source: Arc<FrameDemand>,
     controls: bool,
     failure: Arc<Mutex<Option<PageError>>>,
-    viewport_inset_bottom: std::sync::atomic::AtomicU32,
+    viewport_insets: AtomicU64,
     next_patch_revision: AtomicU64,
     visual_properties: Arc<Mutex<VisualPropertiesThrottle>>,
 }
@@ -654,9 +654,10 @@ impl Handle {
         });
     }
 
-    pub fn set_viewport_inset_bottom(&self, px: u32) {
-        if self.viewport_inset_bottom.swap(px, Ordering::Relaxed) != px {
-            self.send(Command::ViewportInsetBottom(px));
+    pub fn set_viewport_insets(&self, top: u32, bottom: u32) {
+        let key = (u64::from(top) << 32) | u64::from(bottom);
+        if self.viewport_insets.swap(key, Ordering::Relaxed) != key {
+            self.send(Command::ViewportInsets { top, bottom });
         }
     }
 
@@ -902,7 +903,7 @@ pub(crate) fn spawn(params: Params) -> io::Result<Handle> {
         source,
         controls,
         failure,
-        viewport_inset_bottom: Default::default(),
+        viewport_insets: Default::default(),
         next_patch_revision: AtomicU64::new(0),
         visual_properties,
     })
@@ -3356,10 +3357,7 @@ fn run_document(
             height: f64::from(viewport.height) / viewport.scale,
         },
         scale: viewport.scale,
-        display: Some(platform::display::DisplayProperties {
-            safe_area: safe_area.filter(|_| !params.controls),
-            ..params.display
-        }),
+        display: Some(params.display),
         preferences: browser::PagePreferences {
             touch_zoom: params.preferences.touch_zoom && !params.controls,
             main_frame_clips_content: params.controls || params.preferences.main_frame_clips_content,
@@ -3982,12 +3980,12 @@ fn run_document(
             Ok(Command::ContextMenuWidgetGeometry(geometry)) => {
                 page.Apply(browser::page::PageHostInput::ContextMenuWidgetGeometry(geometry))?;
             }
-            Ok(Command::ViewportInsetBottom(px)) => {
-                page.Apply(browser::page::PageHostInput::ViewportInsetBottom(px))?;
+            Ok(Command::ViewportInsets { top, bottom }) => {
+                page.Apply(browser::page::PageHostInput::ViewportInsets { top, bottom })?;
             }
             Ok(Command::DisplayChanged(display)) => {
                 page.Apply(browser::page::PageHostInput::ScreenInfo(display.screen))?;
-                if !params.controls && safe_area != display.safe_area {
+                if safe_area != display.safe_area {
                     page.Apply(browser::page::PageHostInput::SafeAreaInsets(
                         display.safe_area.unwrap_or_default(),
                     ))?;

@@ -164,10 +164,15 @@ pub(super) struct LayerTreeView {
     // ScrollingCoordinator's animation timeline, shared by this local root.
     scroll_animation_timeline: std::cell::OnceCell<i32>,
     input_scale: Cell<f64>,
-    pub(super) viewport_inset_bottom: Cell<i32>,
+    pub(super) viewport_insets: Cell<(i32, i32)>,
 }
 
 impl LayerTreeView {
+    pub(super) fn VisibleHeight(&self, height: i32) -> i32 {
+        let (top, bottom) = self.viewport_insets.get();
+        (height - top.saturating_add(bottom)).max(0)
+    }
+
     fn new(lcd_enabled: bool) -> Self {
         Self {
             lcd_enabled,
@@ -180,7 +185,7 @@ impl LayerTreeView {
             pushed_paint_artifact: RefCell::new(None),
             scroll_animation_timeline: Default::default(),
             input_scale: Cell::new(1.0),
-            viewport_inset_bottom: Cell::new(0),
+            viewport_insets: Cell::new((0, 0)),
         }
     }
 
@@ -309,7 +314,7 @@ impl LayerTreeView {
             // LayerTreeHost::SetVisualDeviceViewportSize(ScaleToCeiledSize(
             // visible_viewport_size_device_px, device_scale_factor)). The
             // output surface stays full size even when an input view occludes it.
-            let visible_height = (viewport.size.height() - self.viewport_inset_bottom.get()).max(0);
+            let visible_height = self.VisibleHeight(viewport.size.height());
             let dsf = viewport.device_scale_factor;
             layerize.Apply(LayerizeMutation::SetVisualDeviceViewportSize(CompositorSize::new(
                 (viewport.size.width() as f32 * dsf).ceil() as i32,

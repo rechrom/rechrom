@@ -231,12 +231,10 @@ impl PageState {
     /// 2105-2162) supplies the widget and visible viewport in Blink coordinates.
     /// The host keeps the main frame's layout size in CSS pixels. Apply layout
     /// zoom once, before rounding, just as for the widget's paint geometry.
-    /// The visible viewport: the widget viewport less the bottom inset an
-    /// on-screen keyboard covers (VisualViewport's visible size).
+    /// The visible viewport excludes overlapping controls and the keyboard.
     pub(super) fn VisibleViewportSize(&self) -> gfx::Size {
         let frame = self.WidgetViewportSize();
-        let bottom = self.widget.layer_tree.viewport_inset_bottom.get();
-        gfx::Size::new(frame.width(), (frame.height() - bottom).max(0))
+        gfx::Size::new(frame.width(), self.widget.layer_tree.VisibleHeight(frame.height()))
     }
     pub(super) fn WidgetViewportSize(&self) -> gfx::Size {
         let size = self.MainFrame().View().layout_size.get();

@@ -12,7 +12,7 @@ typedef struct {
     uint32_t hz;
     uint16_t angle;
     bool p3;
-    uint32_t safeBottom; // DIPs inside the output surface
+    uint32_t safeTop, safeBottom; // DIPs inside the output surface
 } RCGeometry;
 typedef struct {
     const char *profile, *locale, *zone, *systemVersion;
