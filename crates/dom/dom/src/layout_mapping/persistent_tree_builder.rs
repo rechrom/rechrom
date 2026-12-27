@@ -1085,13 +1085,17 @@ fn AppendSelectedChildren<'a>(
         }
 
         if node.Type() == DOMNodeType::kText {
-            // SVG character data creates layout text only in SVG text-content
-            // elements. Text under <g>, <defs>, shapes, etc. stays in the DOM
-            // but is not a child of SVGContentContainer in Chromium.
-            let svg_text_parent = dom_parent.Namespace() == DOMNamespace::kSVG
-                && matches!(dom_parent.Name(), "text" | "tspan" | "textPath" | "a");
-            if dom_parent.Namespace() == DOMNamespace::kSVG && !svg_text_parent {
-                continue;
+            // SVG character data creates layout text only in SVG text content:
+            // LayoutTreeBuilderForText drops the LayoutText its parent's
+            // IsChildAllowed refuses, and only LayoutSVGText and LayoutSVGInline
+            // (tspan, textPath, an <a> inside text) admit it. Text under <g>,
+            // <defs>, shapes or an <a> outside <text> (a transformable
+            // container) stays in the DOM only.
+            if dom_parent.Namespace() == DOMNamespace::kSVG {
+                let layout_parent = unsafe { &*parent };
+                if !(layout_parent.IsSVGText() || layout_parent.IsSVGInline()) {
+                    continue;
+                }
             }
             let style = flattened.or_else(|| {
                 document
