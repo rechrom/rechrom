@@ -65,9 +65,14 @@ RCTextInput *rc_text_client(const void *handle);
 
 @interface RCSurface : RCTextInput
 - (RCGeometry)geometry;
+- (void)dispatchTouch:(UITouch *)touch phase:(uint8_t)phase event:(UIEvent *)event;
+#if defined(RC_SCROLL_PROBE)
+@property(nonatomic, copy) void (^observeFrame)(CADisplayLink *);
+#endif
 @end
 
 @interface RCGestureWindow (TouchSequence)
+- (RCSurface *)surfaceForTouch:(UITouch *)touch event:(UIEvent *)event;
 - (void)updateTouchSequence:(uint32_t)startID surface:(RCSurface *)surface;
 - (void)didSendArbitration:(RCTouchArbitration)decision startID:(uint32_t)startID;
 @end

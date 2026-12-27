@@ -12,8 +12,15 @@ after idle and requests continuous updates while the browser needs frames.
 UIKit's `modelTime` drives motion and `estimatedPresentationTime` supplies the
 display target. A demand-driven `CADisplayLink` marks updates that advance
 deceleration. It never dispatches a second BeginFrame. On iOS 16 and 17
-it supplies the frame itself. Scroll Probe has an independent measurement
-link.
+it supplies the frame itself. Scroll Probe samples this same display
+link and saves its recording on a timer so idle measurement requests no
+extra frames.
+
+In both apps, `RCGestureWindow.sendEvent:` forwards each contact to
+`RCSurface` before UIKit dispatches the event to recognizers and views.
+The browser uses the original hit view. Probe maps its reference viewport
+to the browser surface. View callbacks still handle plain `UIWindow`
+embedders and UIKit cancellation.
 
 The [input adapter](../../crates/platform/platform_ios/src/input.rs) forwards
 raw contacts, coalesced samples, sample timestamps and delivery timing.

@@ -54,9 +54,10 @@ impl ScrollViewPan {
             TouchArbitration::GrantQueued if !self.begin_requested => self.pending = false,
             TouchArbitration::Granted if self.pending => {
                 self.pending = false;
-                if self.recognized() {
-                    // Began has zero translation after rebasing, but its
-                    // velocity still participates in flick continuity.
+                // Catching inertia requests Began on down. The grant
+                // resets the origin even if neither axis has crossed slop.
+                if self.begin_requested {
+                    // A recognized axis still contributes its velocity.
                     self.motion.observe(self.pending_velocity);
                     self.rebase();
                 }

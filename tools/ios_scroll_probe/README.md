@@ -121,8 +121,11 @@ beforeCommit (latest assignment) -> UIKit flush -> commit (latest worker observa
                  +------------ same model ------------+
 ```
 
-The window mirrors the raw batch to Rechrom before UIKit runs the
-reference scroll view's synchronous handlers. `hostPan` keeps the bridge
+Both apps forward touches from `RCGestureWindow` before UIKit dispatch.
+Probe maps hits in the reference viewport to the browser surface.
+The `frame` samples follow the browser's demand-driven display link.
+Idle gaps can exceed one refresh interval. A timer flushes the recording
+six seconds after the last lift. `hostPan` keeps the bridge
 timestamp and joins the observer fields after native dispatch. Recognition,
 translation and velocity remain reference data. The iOS browser reads
 only the raw contacts and timing. `touchSample` copies the admitted

@@ -79,7 +79,31 @@ static BOOL installGateObservers(void) {
     [self updateTouchSequence:0 surface:_touchSurface];
 }
 
+- (RCSurface *)surfaceForTouch:(UITouch *)touch event:(UIEvent *)event {
+    // UIKit may not have assigned the initial hit yet. Never retarget a
+    // moving finger just because it crossed a view boundary.
+    UIView *hit = touch.view;
+    if (!hit && touch.phase == UITouchPhaseBegan)
+        hit = [self hitTest:[touch locationInView:self] withEvent:event];
+    return [hit isKindOfClass:RCSurface.class] && hit.window == self ? (RCSurface *)hit : nil;
+}
+
 - (void)sendEvent:(UIEvent *)event {
+    // Both hosts deliver the same batch before UIKit runs its recognizers.
+    // A replacement contact must be down before the old one lifts.
+    if (event.type == UIEventTypeTouches) {
+        static const UITouchPhase phases[] = {
+            UITouchPhaseBegan, UITouchPhaseMoved, UITouchPhaseEnded, UITouchPhaseCancelled
+        };
+        NSSet<UITouch *> *touches = event.allTouches;
+        for (uint8_t phase = 0; phase < 4; ++phase) {
+            for (UITouch *touch in touches) {
+                if (touch.phase != phases[phase]) continue;
+                RCSurface *surface = [self surfaceForTouch:touch event:event];
+                [surface dispatchTouch:touch phase:phase event:event];
+            }
+        }
+    }
     [super sendEvent:event];
     // A down outside the browser must not arm a later contact.
     _beforeDown = NO;
@@ -90,8 +114,7 @@ static BOOL installGateObservers(void) {
     _startID = startID;
     _touchSurface = startID ? surface : nil;
     _pending = NO;
-    // UIKit can enqueue possible before the view receives touchesBegan:.
-    // In Probe the raw down reaches the browser first.
+    // Preserve a gate decision already queued for this dispatch.
     if (startID && _beforeDown) [self sendArbitration:RCTouchPending];
     _beforeDown = NO;
 }

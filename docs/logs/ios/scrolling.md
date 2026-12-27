@@ -176,6 +176,14 @@ consumes it before actions (+0xc6d500), then calls `setTranslation:` with
 `CGPointZero` (+0xc792f0). A scroll view can request Began on touch-down
 during deceleration (+0x170eea8) and remove slop later (+0x170f6c0).
 
+When a grant releases a blocked Began, rebase even if the finger has
+yet to cross 10 pt. In two catches on a 3x phone, the finger moved 22 px
+before the grant. Keeping the down origin gave the browser a persistent
+22 px lead each time. Replaying the same contacts and gate events with
+the corrected origin matched 1,149 of 1,149 vertical pan samples across
+84 in-bounds starts, up from 1,096. The replay used recorded browser
+edge crossings to stop inertia. It compares drag translation only.
+
 The retired rule started two updates late in 38 drags. In 9, UIKit sent
 the excess with Began. In 29, Began had already fired and Changed carried
 the excess. All 29 followed a decelerating frame, as did 507 drags with
@@ -281,8 +289,11 @@ callback replaces it with the update stamp even for a skipped integration
 The adapter marks display callbacks on the existing BeginFrame. The
 release step still runs on lift. Without a display callback the next
 step measures from delivery, and later input-only pulses leave the clock
-alone. Probe mirrors raw input before native handling so the cost of
-the left-hand control cannot postpone delivery on the right.
+alone. Probe used to forward touches before UIKit dispatch while the
+browser waited for view callbacks. Both now use the same window entry
+and the same demand-driven display link. Probe still has a reference
+scroll view and instrumentation, so matching its offsets alone cannot
+establish the browser's touch-to-display latency.
 
 **A ready image can still miss a turn.** In one drag, the page was
 ready after 0.31 ms. Viz drew 36 ms later on a new pulse. The source
