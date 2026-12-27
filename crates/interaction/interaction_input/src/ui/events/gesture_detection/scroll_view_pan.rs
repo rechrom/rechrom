@@ -54,9 +54,10 @@ impl ScrollViewPan {
             TouchArbitration::GrantQueued if !self.begin_requested => self.pending = false,
             TouchArbitration::Granted if self.pending => {
                 self.pending = false;
-                if self.recognized() {
-                    // Began has zero translation after rebasing, but its
-                    // velocity still participates in flick continuity.
+                // Catching inertia requests Began on down. The grant
+                // resets the origin even if neither axis has crossed slop.
+                if self.begin_requested {
+                    // A recognized axis still contributes its velocity.
                     self.motion.observe(self.pending_velocity);
                     self.rebase();
                 }
@@ -122,7 +123,10 @@ impl ScrollViewPan {
         if self.pending() {
             return None;
         }
-        let mut velocity = if scrolling {
+        // A grant can rebase a recognized pan just before lift, with no
+        // scroll delta delivered yet. Only an unrecognized pan needs UP
+        // to cross slop and contribute a new velocity sample.
+        let mut velocity = if self.recognized() {
             self.velocity(e, raw)
         } else if e.delivery.is_some() {
             raw.lift_velocity(e, self.travel, config.touch_slop)?

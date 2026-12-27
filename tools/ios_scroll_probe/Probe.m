@@ -35,7 +35,6 @@ static NSString *const SystemGestureNotification = @"_UIWindowSystemGestureState
 @property(nonatomic, weak) UIScrollView *reference;
 @property(nonatomic, strong) NSMutableArray<ProbeContact *> *contacts;
 @property(nonatomic) uint64_t nextContact, batch;
-@property(nonatomic) double lastInput;
 @property(nonatomic) Sample idleFrame, idleCommit;
 @property(nonatomic) BOOL ready, recording;
 @property(nonatomic) BOOL observeArbitration, forwardArbitration;
@@ -233,6 +232,18 @@ static void recordBridge(ProbeWindow *window, ProbeContact *contact) {
     [self resetObservation];
 }
 
+// The reference owns the hit. Route only contacts admitted in its viewport.
+- (RCSurface *)surfaceForTouch:(UITouch *)touch event:(UIEvent *)event {
+    return [self contactForTouch:touch] ? self.surface : nil;
+}
+
+- (void)finishRecording {
+    if (!self.recording || self.contacts.count) return;
+    self.recording = NO;
+    saveRecording("saved");
+    [self setNeedsLayout];
+}
+
 - (void)sendEvent:(UIEvent *)event {
     if (event.type != UIEventTypeTouches || !self.surface.scene || !self.surface.active || !self.ready) {
         [super sendEvent:event];
@@ -251,8 +262,8 @@ static void recordBridge(ProbeWindow *window, ProbeContact *contact) {
         return;
     }
     ++self.batch;
-    self.lastInput = delivery;
-    NSMutableSet<UITouch *> *groups[4] = {nil};
+    if (firstDown) [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(finishRecording) object:nil];
+    BOOL moved = NO, cancelled = NO;
     Observation shown = observation();
     NSUInteger remaining = self.contacts.count;
     // Observe original window coordinates. A coalesced UITouch copy is
@@ -261,8 +272,8 @@ static void recordBridge(ProbeWindow *window, ProbeContact *contact) {
         for (ProbeContact *c in self.contacts) {
             UITouch *touch = c.touch;
             if (![event.allTouches containsObject:touch] || phaseOf(touch) != phase) continue;
-            if (!groups[phase]) groups[phase] = [NSMutableSet set];
-            [groups[phase] addObject:touch];
+            moved |= phase == 1;
+            cancelled |= phase == 3;
             c.indicator.center = [touch preciseLocationInView:self];
             NSArray *history = phase == 1 ? [event coalescedTouchesForTouch:touch] : nil;
             if (!history.count) history = @[touch];
@@ -286,34 +297,25 @@ static void recordBridge(ProbeWindow *window, ProbeContact *contact) {
         }
     }
 
-    // The overlay owns UIKit hit testing. Start the sibling browser
-    // directly from the raw batch, before synchronous UIKit handlers
-    // can delay its delivery clock or consume the frame budget.
-    if (groups[0]) {
-        [self.surface touchesBegan:groups[0] withEvent:event];
-        if (firstDown && !_forwardArbitration) [self recordWindowState:YES cancelling:NO];
-    }
-    if (groups[1]) [self.surface touchesMoved:groups[1] withEvent:event];
-    if (groups[2]) [self.surface touchesEnded:groups[2] withEvent:event];
-    if (groups[3]) [self.surface touchesCancelled:groups[3] withEvent:event];
-
+    if (firstDown && !_forwardArbitration) [self recordWindowState:YES cancelling:NO];
+    // RCGestureWindow forwards the touches before UIKit dispatch.
     [super sendEvent:event];
     if (!_recognized) _translation = [self.observer translationInView:self];
     for (ProbeContact *c in self.contacts) recordBridge(self, c);
-    if (groups[1]) _rebased = NO;
-    if (groups[3]) {
+    if (moved) _rebased = NO;
+    if (cancelled) {
         [self clearContacts];
-    } else if (groups[2]) {
-        for (UITouch *touch in groups[2]) {
-            ProbeContact *c = [self contactForTouch:touch];
+    } else if (remaining < self.contacts.count) {
+        for (ProbeContact *c in self.contacts.copy) {
+            if (c.touch.phase != UITouchPhaseEnded) continue;
             [c.indicator removeFromSuperview];
             [self.contacts removeObject:c];
         }
-        if (!self.contacts.count) {
-            _gateContact = 0;
-            [self resetObservation];
-        }
+        if (!self.contacts.count) [self clearContacts];
     }
+    // The browser clock sleeps at idle. Save without requesting extra frames.
+    if (!self.contacts.count)
+        [self performSelector:@selector(finishRecording) withObject:nil afterDelay:6 inModes:@[NSRunLoopCommonModes]];
 }
 @end
 
@@ -324,7 +326,7 @@ static void recordBridge(ProbeWindow *window, ProbeContact *contact) {
 @property(nonatomic, strong) UILabel *readings, *caption;
 @property(nonatomic, strong) UISegmentedControl *sites;
 @property(nonatomic, copy) NSString *lastTitle;
-@property(nonatomic, strong) CADisplayLink *link;
+@property(nonatomic) double observedHz;
 @property(nonatomic, strong) UIUpdateLink *updates API_AVAILABLE(ios(18.0));
 @property(nonatomic) CFTimeInterval lastLabel, geometryTime;
 @property(nonatomic) uint64_t checkedSerial;
@@ -435,14 +437,12 @@ static NSArray<NSString *> *modes(void) { return @[@"ruler",@"article",@"feed",@
     window.observer = pan;
     [self.view addGestureRecognizer:pan];
     [pan addTarget:self action:@selector(hostPanAction:)];
-    self.link = [CADisplayLink displayLinkWithTarget:self selector:@selector(sampleLink:)];
-    self.link.paused = YES;
-    float maximum = MAX(30,window.windowScene.screen.maximumFramesPerSecond);
-    self.link.preferredFrameRateRange = CAFrameRateRangeMake(30,maximum,maximum);
-    [self.link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    __weak ProbeController *weakSelf = self;
+    window.surface.observeFrame = ^(CADisplayLink *link) {
+        [weakSelf sampleLink:link];
+    };
     if (@available(iOS 18.0, *)) {
         self.updates = [UIUpdateLink updateLinkForView:self.view];
-        __weak ProbeController *weakSelf = self;
         if (traceEnabled) {
             [self.updates addActionToPhase:UIUpdateActionPhase.beforeCATransactionCommit
                 handler:^(UIUpdateLink *link, UIUpdateInfo *info) {
@@ -556,15 +556,13 @@ static NSArray<NSString *> *modes(void) { return @[@"ruler",@"article",@"feed",@
     ProbeWindow *window = self.probe;
     if (window.recording) record(s);
     else if (window.ready) window.idleFrame = s;
-    if (window.recording && !window.contacts.count && s.t-window.lastInput >= 6) {
-        window.recording = NO;
-        saveRecording("saved");
-    }
+    self.observedHz = s.refreshHz;
     if (@available(iOS 18.0, *)) return;
     [self displaySample:s];
 }
 
 - (void)committed:(UIUpdateInfo *)info API_AVAILABLE(ios(18.0)) {
+    [self checkLayout:observation()];
     Sample s = [self nativeSample:"commit"];
     s.model = info.modelTime;
     s.deadline = info.completionDeadlineTime;
@@ -595,9 +593,8 @@ static NSArray<NSString *> *modes(void) { return @[@"ruler",@"article",@"feed",@
         : [NSString stringWithFormat:@"UIKit %.2f     Δ —    RC —",s.native];
     NSString *status = self.reference.dragging ? @"Dragging" :
         self.reference.decelerating ? @"Decelerating" : self.probe.recording ? @"Recording" : @"Ready";
-    double dt = self.link.targetTimestamp-self.link.timestamp;
     self.caption.text = [NSString stringWithFormat:@"%@   ·   %@ · submitted   ·   %.0f Hz   ·   %.0f pt/s",
-        self.page.mode.capitalizedString,status,dt>0 ? 1./dt : 0,-s.vy];
+        self.page.mode.capitalizedString,status,self.observedHz,-s.vy];
 }
 
 - (void)logPan:(UIPanGestureRecognizer *)pan event:(const char *)event {
@@ -634,7 +631,6 @@ static NSArray<NSString *> *modes(void) { return @[@"ruler",@"article",@"feed",@
 
 - (void)setActive:(BOOL)active {
     if (@available(iOS 18.0, *)) self.updates.enabled = active;
-    self.link.paused = !active;
     [self.browser setActive:active];
     if (!active) {
         self.probe.idleFrame = self.probe.idleCommit = (Sample){0};
@@ -671,7 +667,6 @@ static NSArray<NSString *> *modes(void) { return @[@"ruler",@"article",@"feed",@
 }
 - (void)sceneDidDisconnect:(UIScene *)scene {
     [(ProbeWindow *)self.window stopObservingSystemGestures];
-    [self.probe.link invalidate];
     [self.probe.browser disconnect];
     saveRecording("disconnect");
     self.probe = nil;

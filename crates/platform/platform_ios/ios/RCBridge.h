@@ -29,6 +29,7 @@ enum { RCDefault, RCEmail, RCURL, RCTel, RCNumeric, RCDecimal, RCSearch };
 enum { RCReturn, RCDone, RCGo, RCNext, RCFind, RCSend };
 void rc_disconnect(RCScene *);
 void rc_geometry(RCScene *, const RCGeometry *, bool resume);
+void rc_viewport_inset_bottom(RCScene *, uint32_t pixels);
 void rc_focus(RCScene *, bool focused);
 void rc_suspend(RCScene *);
 void rc_open(RCScene *, const char *url);
@@ -65,9 +66,14 @@ RCTextInput *rc_text_client(const void *handle);
 
 @interface RCSurface : RCTextInput
 - (RCGeometry)geometry;
+- (void)dispatchTouch:(UITouch *)touch phase:(uint8_t)phase event:(UIEvent *)event;
+#if defined(RC_SCROLL_PROBE)
+@property(nonatomic, copy) void (^observeFrame)(CADisplayLink *);
+#endif
 @end
 
 @interface RCGestureWindow (TouchSequence)
+- (RCSurface *)surfaceForTouch:(UITouch *)touch event:(UIEvent *)event;
 - (void)updateTouchSequence:(uint32_t)startID surface:(RCSurface *)surface;
 - (void)didSendArbitration:(RCTouchArbitration)decision startID:(uint32_t)startID;
 @end

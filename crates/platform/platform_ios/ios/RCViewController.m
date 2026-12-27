@@ -240,6 +240,9 @@ static const float RCMinimumActiveFPS = 30.f;
 }
 
 - (void)tick:(CADisplayLink *)link {
+#if defined(RC_SCROLL_PROBE)
+    if (self.observeFrame) self.observeFrame(link);
+#endif
     if (@available(iOS 18.0, *)) {
         _animationTick = YES;
         return;
@@ -252,66 +255,74 @@ static const float RCMinimumActiveFPS = 30.f;
 // Source: content/browser/renderer_host/render_widget_host_view_ios_uiview.mm:239-287.
 // UITouch has a stable identity for a contact. UIKit coordinates are points
 // in the surface, including when the keyboard resizes the surface.
-- (void)contacts:(NSSet<UITouch *> *)touches phase:(uint8_t)phase event:(UIEvent *)event {
-    if (!self.scene || !self.active || !touches.count) return;
+- (void)dispatchTouch:(UITouch *)touch phase:(uint8_t)phase event:(UIEvent *)event {
+    if (!self.scene || !self.active) return;
+    if (phase == 3) {
+        [self cancelContacts];
+        return;
+    }
+    // Restore a displaced responder even when the text state is unchanged.
+    if (phase == 0 && !self.isFirstResponder) [self becomeFirstResponder];
     RCTouchDelivery delivery = {
         .time = CACurrentMediaTime(),
         .maximumFPS = self.window.windowScene.screen.maximumFramesPerSecond,
     };
     _inputPending = YES;
-    // touchesEnded: can precede touchesBegan: for a replacement contact
-    // within one UIEvent. The Rust contact set ignores duplicate starts.
-    if (phase == 2) {
-        for (UITouch *other in [event touchesForView:self]) {
-            if (other.phase == UITouchPhaseBegan)
-                [self contacts:[NSSet setWithObject:other] phase:0 event:event];
-        }
-    }
-    for (UITouch *touch in touches) {
-        // UIKit includes the latest point. Historical UITouch objects do
-        // not identify distinct contacts or separate recognizer actions.
-        NSArray<UITouch *> *batch = phase == 1 ? [event coalescedTouchesForTouch:touch] : nil;
-        NSUInteger count = MAX(batch.count, 1u);
-        RCSample single;
-        __attribute__((objc_precise_lifetime)) NSMutableData *storage =
-            count > 1 ? [NSMutableData dataWithLength:count * sizeof(RCSample)] : nil;
-        RCSample *samples = storage ? storage.mutableBytes : &single;
-        for (NSUInteger j = 0; j < count; ++j) {
-            UITouch *point = batch.count ? batch[j] : touch;
-            CGPoint p = [point preciseLocationInView:self];
+    // UIKit includes the latest point. Historical UITouch objects do
+    // not identify distinct contacts or separate recognizer actions.
+    NSArray<UITouch *> *batch = phase == 1 ? [event coalescedTouchesForTouch:touch] : nil;
+    NSUInteger count = MAX(batch.count, 1u);
+    RCSample single;
+    __attribute__((objc_precise_lifetime)) NSMutableData *storage =
+        count > 1 ? [NSMutableData dataWithLength:count * sizeof(RCSample)] : nil;
+    RCSample *samples = storage ? storage.mutableBytes : &single;
+    for (NSUInteger j = 0; j < count; ++j) {
+        UITouch *point = batch.count ? batch[j] : touch;
+        CGPoint p = [point preciseLocationInView:self];
 #if defined(RC_SCROLL_PROBE)
-            p.x = rc_probe_hit_x(p.x);
+        p.x = rc_probe_hit_x(p.x);
 #endif
-            samples[j] = (RCSample){
-                .identity = (uintptr_t)(__bridge void *)touch,
-                .x = p.x, .y = p.y, .timestamp = point.timestamp,
-                .pressure = point.maximumPossibleForce > 0 ? point.force / point.maximumPossibleForce : NAN,
-                .radius = point.majorRadius, .phase = phase, .pencil = touch.type == UITouchTypePencil,
-            };
-        }
-        const RCTouchDelivery *timing = touch.type == UITouchTypeDirect ? &delivery : NULL;
-        RC_FRAME_EVENT(self.output, "TouchBatch",
-                       "phase=%{public}u count=%{public}lu first=%{public}.9f last=%{public}.9f delivery=%{public}.9f",
-                       (unsigned)phase, (unsigned long)count, samples[0].timestamp, samples[count-1].timestamp, delivery.time);
-#if defined(RC_SCROLL_PROBE)
-        rc_probe_touch(self, touch, timing, phase, samples[count-1].timestamp);
-#endif
-        uint32_t startID = rc_touch(self.scene, samples, count, timing, CACurrentMediaTime());
-        if (phase != 1) [self updateTouchSequence:startID];
+        samples[j] = (RCSample){
+            .identity = (uintptr_t)(__bridge void *)touch,
+            .x = p.x, .y = p.y, .timestamp = point.timestamp,
+            .pressure = point.maximumPossibleForce > 0 ? point.force / point.maximumPossibleForce : NAN,
+            .radius = point.majorRadius, .phase = phase, .pencil = touch.type == UITouchTypePencil,
+        };
     }
+    const RCTouchDelivery *timing = touch.type == UITouchTypeDirect ? &delivery : NULL;
+    RC_FRAME_EVENT(self.output, "TouchBatch",
+                   "phase=%{public}u count=%{public}lu first=%{public}.9f last=%{public}.9f delivery=%{public}.9f",
+                   (unsigned)phase, (unsigned long)count, samples[0].timestamp, samples[count-1].timestamp, delivery.time);
+#if defined(RC_SCROLL_PROBE)
+    rc_probe_touch(self, touch, timing, phase, samples[count-1].timestamp);
+#endif
+    uint32_t startID = rc_touch(self.scene, samples, count, timing, CACurrentMediaTime());
+    if (phase != 1) [self updateTouchSequence:startID];
     if (!_needsFrames) [self setFrameDemand:YES];
 }
-- (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event {
-    // RenderWidgetUIView::touchesBegan also restores a displaced responder
-    // when tapping an already-focused field produces no new text state.
-    if (self.scene && self.active && !self.isFirstResponder) [self becomeFirstResponder];
-    [self contacts:touches phase:0 event:event];
+
+- (void)cancelContacts {
+    [self updateTouchSequence:0];
+    if (self.scene) rc_cancel_touches(self.scene);
 }
+
+// Plain UIWindow embedders receive raw input here. RCGestureWindow has
+// already forwarded it before UIKit dispatch, including delayed callbacks.
+- (void)contacts:(NSSet<UITouch *> *)touches phase:(uint8_t)phase event:(UIEvent *)event {
+    if ([self.window isKindOfClass:RCGestureWindow.class]) return;
+    if (phase == 2) {
+        for (UITouch *other in [event touchesForView:self]) {
+            if (other.phase == UITouchPhaseBegan) [self dispatchTouch:other phase:0 event:event];
+        }
+    }
+    for (UITouch *touch in touches) [self dispatchTouch:touch phase:phase event:event];
+}
+- (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event { [self contacts:touches phase:0 event:event]; }
 - (void)touchesMoved:(NSSet *)touches withEvent:(UIEvent *)event { [self contacts:touches phase:1 event:event]; }
 - (void)touchesEnded:(NSSet *)touches withEvent:(UIEvent *)event { [self contacts:touches phase:2 event:event]; }
 - (void)touchesCancelled:(NSSet *)touches withEvent:(UIEvent *)event {
-    [self updateTouchSequence:0];
-    if (self.scene) rc_cancel_touches(self.scene);
+    // A recognizer can cancel the view without a cancelled window event.
+    [self cancelContacts];
 }
 - (void)editMenu:(UILongPressGestureRecognizer *)recognizer {
     if (recognizer.state == UIGestureRecognizerStateBegan) {
@@ -325,6 +336,7 @@ static const float RCMinimumActiveFPS = 30.f;
     NSURL *_profile;
     RCSurface *_surface;
     RCGeometry _last;
+    uint32_t _viewportInsetBottom;
     NSURL *_pendingURL;
     BOOL _disconnected;
 }
@@ -345,6 +357,8 @@ static const float RCMinimumActiveFPS = 30.f;
     _surface.content.accessibilityIdentifier = @"Rechrom.Surface";
     _surface.content.accessibilityLabel = @"Rechrom";
     _surface.opaque = NO;
+    // Never resample a previous frame during a window resize.
+    _surface.contentMode = UIViewContentModeTopLeft;
     _surface.output = [[RCIOSurface alloc] initWithLayer:_surface.layer];
     if (!_surface.output) {
         NSLog(@"Rechrom failed to create an output surface");
@@ -360,22 +374,37 @@ static const float RCMinimumActiveFPS = 30.f;
     menu.cancelsTouchesInView = NO;
     menu.delaysTouchesEnded = NO;
     [_surface addGestureRecognizer:menu];
-    [self.view addSubview:_surface];
+    UIView *viewport = [UIView new];
+    viewport.translatesAutoresizingMaskIntoConstraints = NO;
+    viewport.clipsToBounds = YES;
+    [self.view addSubview:viewport];
+    [viewport addSubview:_surface];
     [_surface installFrameSource];
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
-    // The docked keyboard guide tracks interactive dismissal. Floating iPad
-    // keyboards do not shrink the entire viewport.
+    // The keyboard occludes the widget without resizing its backing store.
     [NSLayoutConstraint activateConstraints:@[
-        [_surface.topAnchor constraintEqualToAnchor:safe.topAnchor],
-        [_surface.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
-        [_surface.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
-        [_surface.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor],
+        [viewport.topAnchor constraintEqualToAnchor:safe.topAnchor],
+        [viewport.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
+        [viewport.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
+        [viewport.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor],
+        [_surface.topAnchor constraintEqualToAnchor:viewport.topAnchor],
+        [_surface.leadingAnchor constraintEqualToAnchor:viewport.leadingAnchor],
+        [_surface.trailingAnchor constraintEqualToAnchor:viewport.trailingAnchor],
+        [_surface.heightAnchor constraintEqualToAnchor:safe.heightAnchor],
     ]];
 }
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     [self updateGeometry:NO];
+    if (!_surface.scene) return;
+    // Only a docked keyboard removes space from the visual viewport.
+    CGFloat overlap = _surface.bounds.size.height - _surface.superview.bounds.size.height;
+    uint32_t bottom = lround(MAX(0, overlap) * _last.scale);
+    if (bottom != _viewportInsetBottom) {
+        _viewportInsetBottom = bottom;
+        rc_viewport_inset_bottom(_surface.scene, bottom);
+    }
 }
 
 - (void)updateGeometry:(BOOL)resume {

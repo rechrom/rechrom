@@ -241,6 +241,8 @@ pub struct DOMBindingsHost {
     /// None means this used metric is not applicable (for example CSS width
     /// on a non-replaced inline); CSSOM then serializes the computed value.
     pub read_metric: Option<webapi_dom::doors::ReadUsedMetric>,
+    /// The outermost main frame's VisualViewport. Subframes use their own layout size.
+    pub read_visual_viewport: Option<Box<dyn Fn() -> Option<VisualViewportGeometry>>>,
     /// getComputedStyle of a custom property: Style's computed `--name`.
     pub read_custom_property: Option<webapi_css::doors::ReadComputedCustomProperty>,
     /// HTMLElement.innerText's getter: the Page's ElementInnerTextCollector

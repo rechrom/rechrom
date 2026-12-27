@@ -63,6 +63,11 @@ impl DisplayProvider for Display {
     }
 }
 #[no_mangle]
+extern "C" fn rc_viewport_inset_bottom(scene: &Scene, pixels: u32) {
+    scene.send(Event::ViewportInsetBottom(pixels));
+}
+
+#[no_mangle]
 extern "C" fn rc_geometry(scene: &Scene, geometry: &Geometry, resume: bool) {
     scene.display.0.set(geometry.screen());
     let metrics = geometry.metrics();

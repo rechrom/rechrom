@@ -122,6 +122,11 @@ impl PageAnimator<'_> {
                 Some(Err(error)) => return Err(io::Error::other(error)),
             }
         }
+        // The outermost frame owns the visual viewport. Dispatch its
+        // resize and scroll before requestAnimationFrame, outside layout.
+        if let Some(window) = self.state.MainFrame().DomWindow() {
+            self.state.visual_viewport.DispatchEvents(&window);
+        }
         // Step 9 (page_animator.cc:263-272): the scroll steps, the scroll
         // events each frame's ScrollableAreas queued (they stay off the
         // ordinary task queue so page loading cannot delay scroll-driven

@@ -4,6 +4,13 @@ The native target in [Rechrom.xcodeproj](Rechrom.xcodeproj) links the Rust brows
 
 The rendering surface implements UIKit’s `UITextInput` protocol directly. It stays first responder while the scene is active. When a Page reports an editable field, UIKit presents the system keyboard unless the field has `inputmode="none"`. Both the address bar and web forms share this path. The Page owns the text, selection and composition, and acknowledges edits so a delayed update cannot replace a newer candidate. No hidden native text editor or BrowserEngineKit entitlement is required for this input path.
 
+A docked keyboard changes the visible part of the document. The output
+surface keeps its safe-area size while a clipping view follows UIKit’s
+keyboard layout guide. The host reports the bottom occlusion in device
+pixels to the active Page. Its visual viewport can pan to reveal the
+focused field. The layout viewport, CSS viewport units and toolbar stay
+in place. Web content can observe the change through `window.visualViewport`.
+
 ## Scrolling and display
 
 Build with the iOS 18 SDK or newer. Each window injects one frame source via
@@ -12,8 +19,15 @@ after idle and requests continuous updates while the browser needs frames.
 UIKit's `modelTime` drives motion and `estimatedPresentationTime` supplies the
 display target. A demand-driven `CADisplayLink` marks updates that advance
 deceleration. It never dispatches a second BeginFrame. On iOS 16 and 17
-it supplies the frame itself. Scroll Probe has an independent measurement
-link.
+it supplies the frame itself. Scroll Probe samples this same display
+link and saves its recording on a timer so idle measurement requests no
+extra frames.
+
+In both apps, `RCGestureWindow.sendEvent:` forwards each contact to
+`RCSurface` before UIKit dispatches the event to recognizers and views.
+The browser uses the original hit view. Probe maps its reference viewport
+to the browser surface. View callbacks still handle plain `UIWindow`
+embedders and UIKit cancellation.
 
 The [input adapter](../../crates/platform/platform_ios/src/input.rs) forwards
 raw contacts, coalesced samples, sample timestamps and delivery timing.
@@ -56,9 +70,12 @@ to UIKit.
 On iOS 18+ every dispatched UIUpdateLink frame uses the same bounded
 wait in `beforeCATransactionCommit`, including touch-down and lift.
 Gesture recognition has no role in this decision. The display worker signals
-after the draw attempt. If all expected pages have replied without damage,
-the window scheduler can release the wait early. Both paths identify the
-update by its source timestamp. The browser never waits for UIKit and no
+after the draw attempt. When no draw is scheduled, the window can wake
+UIKit once each expected Page has acknowledged the frame or reported
+that its input batch left the active tree idle at a cc `LATE` deadline.
+Viz still waits for the real Page submission or acknowledgement.
+Animation-only frames retain the normal wait. Both wake paths identify
+the update by its source timestamp. The browser never waits for UIKit and no
 nested RunLoop runs. The main thread takes the newest complete image
 directly. Late images still use the queued delivery path.
 

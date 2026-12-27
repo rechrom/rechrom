@@ -66,6 +66,8 @@ pub enum WindowEvent<T> {
     Moved(WindowMetrics),
     DisplayChanged(WindowMetrics),
     Resized(WindowMetrics),
+    /// Bottom occlusion in device pixels. Leaves the output and layout size unchanged.
+    ViewportInsetBottom(u32),
     Redraw,
     Focused(bool),
     Input(InputEvent),

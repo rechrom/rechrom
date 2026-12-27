@@ -275,6 +275,7 @@ pub(crate) enum Command {
     ProxyMain(compositor::ImplToMainTask),
     Resize(ResizeRequest),
     DisplayChanged(crate::engine::DisplayProperties),
+    ViewportInsetBottom(u32),
     SystemCursorSize(platform::host::SystemCursorSize),
     ContextMenuWidgetGeometry(interaction::embedder::event_handler::NativeContextMenuWidgetGeometry),
     InteractionTextSettings(platform::host::InteractionTextSettings),
@@ -564,9 +565,10 @@ pub(crate) struct Handle {
     impl_sender: mpsc::Sender<ImplCommand>,
     visible: Arc<AtomicBool>,
     routes: FrameRoutes,
-    source: Arc<dyn BeginFrameSource>,
+    source: Arc<FrameDemand>,
     controls: bool,
     failure: Arc<Mutex<Option<PageError>>>,
+    viewport_inset_bottom: std::sync::atomic::AtomicU32,
     next_patch_revision: AtomicU64,
     visual_properties: Arc<Mutex<VisualPropertiesThrottle>>,
 }
@@ -613,7 +615,11 @@ impl Handle {
             let sampled = pending.is_some();
             let command = ImplCommand::Touch { touch, queued_at, samples, pending };
             if self.impl_sender.send(command).is_ok() && sampled {
-                self.source.request_begin_frame();
+                // InputHandler::SetNeedsAnimateInput requests an impl frame
+                // (cc/trees/layer_tree_host_impl.cc:943-944). The input ticket
+                // already covers this Page. Routing through SetNeedsAnimate
+                // would also request a BeginMainFrame for every contact.
+                self.source.frame_source.request_begin_frame();
             }
             return;
         }
@@ -640,6 +646,12 @@ impl Handle {
             queued_at,
             samples,
         });
+    }
+
+    pub fn set_viewport_inset_bottom(&self, px: u32) {
+        if self.viewport_inset_bottom.swap(px, Ordering::Relaxed) != px {
+            self.send(Command::ViewportInsetBottom(px));
+        }
     }
 
     pub fn visible(&self, visible: bool) {
@@ -879,6 +891,7 @@ pub(crate) fn spawn(params: Params) -> io::Result<Handle> {
         source,
         controls,
         failure,
+        viewport_inset_bottom: Default::default(),
         next_patch_revision: AtomicU64::new(0),
         visual_properties,
     })
@@ -1220,6 +1233,7 @@ impl ImplPresentation {
     fn begin_physical_frame(
         &mut self,
         args: foundation::begin_frame::BeginFrameArgs,
+        sampled_input: bool,
     ) -> io::Result<CompositorWheelResult> {
         use compositor::frame::{BeginFrameArgs, BeginFrameArgsType, BeginFrameId};
         let Some(compositor) = self.compositor.as_mut() else {
@@ -1231,16 +1245,17 @@ impl ImplPresentation {
         let interval = compositor::frame::TimeDelta::Microseconds(
             args.interval.as_micros().min(i64::MAX as u128) as i64,
         );
+        let frame_id = BeginFrameId {
+            source_id: args.source_id,
+            sequence_number: args.sequence_number,
+        };
         let output = compositor
             .BeginFrame(BeginFrameArgs {
                 frame_time: self.clock.TimeTicks(args.frame_time),
                 deadline: self.clock.TimeTicks(args.deadline),
                 interval,
                 unthrottled_interval: interval,
-                frame_id: BeginFrameId {
-                    source_id: args.source_id,
-                    sequence_number: args.sequence_number,
-                },
+                frame_id,
                 trace_id: args.sequence_number.min(i64::MAX as u64) as i64,
                 dispatch_time: self.clock.TimeTicks(Instant::now()),
                 client_arrival_time: self.clock.TimeTicks(Instant::now()),
@@ -1248,6 +1263,23 @@ impl ImplPresentation {
                 ..BeginFrameArgs::default()
             })
             .map_err(|error| io::Error::other(error.to_string()))?;
+        // A sampled input batch needs the active tree's response. A LATE
+        // deadline leaves only a possible document update. Animation-only
+        // ticks still wait for that update (e.g. requestAnimationFrame).
+        if sampled_input
+            && output.frame.is_none()
+            && !output.work_pending
+            && !output.main_commit_pending
+            && compositor.HasLateDeadline(frame_id)
+        {
+            let _ = self.frames.send(window_runtime::Command::LateDeadline {
+                document: self.document,
+                frame_id: viz::BeginFrameId {
+                    source_id: args.source_id,
+                    sequence_number: args.sequence_number,
+                },
+            });
+        }
         self.output_result(output)
     }
 
@@ -1920,6 +1952,7 @@ fn run_impl(
     // CompositorThreadEventQueue similarly closes a batch at BeginFrame.
     let mut tick_due_after_input = false;
     let mut host_pan = HostPanFrame::default();
+    let mut sampled_input = false;
     // Delayed tasks of this thread's task runner, held until due (the
     // sequence manager's delayed incoming queue for the compositor thread).
     let mut delayed_tasks: Vec<(Instant, executor::Task)> = Vec::new();
@@ -2201,6 +2234,7 @@ fn run_impl(
                     }
                     presentation.finish_gesture_input(result, &main)?;
                 }
+                sampled_input |= pending.is_some();
                 let asynchronous = touch.compositor_nonblocking;
                 _pending_input = if scroll.use_scroll_view_gestures {
                     host_pan.admit(&touch, ack.document_generation, ack.unique_touch_event_id, pending)
@@ -2249,6 +2283,7 @@ fn run_impl(
                 if let Some(stale) = host_pan.reset() {
                     presentation.did_not_produce_frame(stale.source_id, stale.sequence_number);
                 }
+                sampled_input = false;
                 presentation.input_document_generation = generation;
                 if let Some(router) = &mut presentation.touch_router {
                     router.Reset();
@@ -2366,6 +2401,7 @@ fn run_impl(
                     );
                     continue;
                 }
+                let has_input = std::mem::take(&mut sampled_input);
                 let _impl_trace = browser_tracing::span("compositor", "Impl.Tick");
                 *last_tick.lock().unwrap() = Some(frame);
                 let now = presentation.input_time(frame.frame_time);
@@ -2374,7 +2410,7 @@ fn run_impl(
                 );
                 presentation.deliver_fling_output(output, &main)?;
                 if presentation.needs_begin_frames && presentation.compositor.is_some() {
-                    let result = presentation.begin_physical_frame(frame.args)?;
+                    let result = presentation.begin_physical_frame(frame.args, has_input)?;
                     presentation.gesture_acks(&result.gesture_acks);
                     presentation.deliver_input_effects(result.effects, &main);
                 } else {
@@ -3920,6 +3956,9 @@ fn run_document(
             }
             Ok(Command::ContextMenuWidgetGeometry(geometry)) => {
                 page.Apply(browser::page::PageHostInput::ContextMenuWidgetGeometry(geometry))?;
+            }
+            Ok(Command::ViewportInsetBottom(px)) => {
+                page.Apply(browser::page::PageHostInput::ViewportInsetBottom(px))?;
             }
             Ok(Command::DisplayChanged(display)) => {
                 page.Apply(browser::page::PageHostInput::ScreenInfo(display.screen))?;

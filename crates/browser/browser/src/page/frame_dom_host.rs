@@ -667,6 +667,27 @@ pub(super) fn FrameWindowDOMHost(
                     .flatten()
             })
         }),
+        read_visual_viewport: Some({
+            let doc = doc.clone();
+            Box::new(move || {
+                let frame = doc.Frame()?;
+                if !frame.IsMainFrame() {
+                    return None;
+                }
+                let page = frame.Page()?;
+                let size = page.VisibleViewportSize();
+                let zoom = page.visual_viewport.zoom.borrow();
+                let offset = zoom.VisualOffset();
+                let layout_zoom = FrameLayoutZoomFactor(&doc);
+                Some(webapi::dom_bindings::VisualViewportGeometry {
+                    offset_left: f64::from(offset.x()) / layout_zoom,
+                    offset_top: f64::from(offset.y()) / layout_zoom,
+                    width: f64::from(size.width()) / layout_zoom,
+                    height: f64::from(size.height()) / layout_zoom,
+                    scale: f64::from(zoom.Scale()),
+                })
+            })
+        }),
         read_geometry: Some(Box::new(move |element: dom::Element| {
             let id = element.Id();
             if !UpdateStyleAndLayoutForNode(&doc, id) {

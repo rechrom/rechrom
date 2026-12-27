@@ -263,6 +263,14 @@ impl<B: SchedulerTypes> Scheduler<B> {
         return self.state_machine_.RedrawPending();
     }
 
+    // cc/scheduler/scheduler.cc:831-844. A late deadline keeps the
+    // opportunity open for a new tree, with no active-tree draw requested.
+    pub fn HasLateDeadline(&self, id: crate::begin_frame::BeginFrameId) -> bool {
+        self.deadline_mode_ == BeginImplFrameDeadlineMode::LATE
+            && self.state_machine_.begin_impl_frame_state() == BeginImplFrameState::INSIDE_BEGIN_FRAME
+            && self.begin_impl_frame_tracker_.Current().frame_id == id
+    }
+
     // Source: cc/scheduler/scheduler.h:230-232
     pub fn PrepareTilesPending(&self) -> bool {
         return self.state_machine_.PrepareTilesPending();

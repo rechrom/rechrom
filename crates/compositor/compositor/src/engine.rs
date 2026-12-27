@@ -408,6 +408,11 @@ impl CompositorEngine {
     pub fn BeginFrame(&mut self, args: BeginFrameArgs) -> Result<CompositorOutput, CompositorError> {
         self.assembly.BeginFrame(args)
     }
+    /// The current active tree has no draw scheduled for this frame.
+    /// A later main-thread commit may still produce a submission.
+    pub fn HasLateDeadline(&self, id: BeginFrameId) -> bool {
+        self.assembly.HasLateDeadline(id)
+    }
     /// Every other outside input (see `CompositorMutation`; each variant
     /// cites its Chromium call).
     pub fn Apply(

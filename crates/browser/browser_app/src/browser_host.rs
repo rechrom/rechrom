@@ -117,6 +117,7 @@ struct Host {
     display: crate::engine::DisplayProperties,
     widget_screen_origin: Option<(i32, i32, f64)>,
     viewport: Viewport,
+    viewport_inset_bottom: u32,
     output: Output,
     toolbar: Option<ChromeSurface>,
     tabs: crate::tabs::Tabs<Handle>,
@@ -442,6 +443,7 @@ pub(crate) fn spawn(
                 display,
                 widget_screen_origin: None,
                 viewport,
+                viewport_inset_bottom: 0,
                 output,
                 toolbar,
                 tabs,
@@ -703,6 +705,7 @@ impl Host {
             toolbar.page.visible(self.visible);
         }
         if let Some(page) = self.tabs.active.contents.primary_page() {
+            page.set_viewport_inset_bottom(self.viewport_inset_bottom);
             page.visible(self.visible);
         }
         // A provisional main frame is not embedded until HistoryCommitted,
@@ -1623,6 +1626,13 @@ impl Host {
                 }
                 self.widget_screen_origin = Some((x_dip, y_dip, scale));
                 self.publish_widget_screen_geometry();
+                Ok(())
+            }
+            Command::ViewportInsetBottom(px) => {
+                self.viewport_inset_bottom = px;
+                if let Some(page) = self.tabs.active.contents.primary_page() {
+                    page.set_viewport_inset_bottom(px);
+                }
                 Ok(())
             }
             Command::DisplayChanged(next) => {

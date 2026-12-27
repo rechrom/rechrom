@@ -603,6 +603,31 @@ fn caught_fling_rebases_only_when_the_first_move_shares_the_grant() {
 }
 
 #[test]
+fn catching_a_fling_rebases_even_before_crossing_slop() {
+    use TouchArbitration::{Granted, GrantQueued, Pending};
+    let mut p = direct_pan();
+    send(&mut p, contact(kTouchStart, 1, 0, [0.; 2]));
+    send(&mut p, contact(kTouchMove, 2, 10, [0., -30.]));
+    send(&mut p, contact(kTouchEnd, 3, 15, [0., -30.]));
+    assert!(p.OnTouchEvent(&contact(kTouchStart, 4, 50, [0.; 2])).succeeded);
+    assert!(p.TakePendingFlingCancel().is_some());
+    p.OnTouchEventAck(4, false, true);
+
+    let change = |state| TouchArbitrationChange { start_id: 4, state };
+    p.TouchArbitrationChanged(change(Pending));
+    send(&mut p, contact(kTouchMove, 5, 58, [0., -5.]));
+    p.TouchArbitrationChanged(change(GrantQueued));
+    send(&mut p, contact(kTouchMove, 6, 66, [0., -7.]));
+    p.TouchArbitrationChanged(change(Granted));
+
+    // Began was requested on down. The 10 pt threshold now starts at -7.
+    let early = send(&mut p, contact(kTouchMove, 7, 74, [0., -13.]));
+    assert!(!early.iter().any(|e| e.GetType() == kGestureScrollUpdate));
+    let next = send(&mut p, contact(kTouchMove, 8, 82, [0., -22.]));
+    assert_eq!(next.last().unwrap().data.scroll_update.delta_y, -5.);
+}
+
+#[test]
 fn release_and_dispatch_can_straddle_the_first_crossing_of_slop() {
     use TouchArbitration::{Granted, Pending, GrantQueued};
     for (before, expected) in [(9., 3.), (11., 0.)] {
@@ -619,6 +644,29 @@ fn release_and_dispatch_can_straddle_the_first_crossing_of_slop() {
         p.TouchArbitrationChanged(change(Granted));
         let next = send(&mut p, contact(kTouchMove, 4, 24, [0., 15.]));
         assert_eq!(next.last().unwrap().data.scroll_update.delta_y, 2.);
+    }
+}
+
+#[test]
+fn lift_immediately_after_grant_keeps_the_recognized_pan_velocity() {
+    use TouchArbitration::{GrantQueued, Granted, Pending};
+    for lift_delta in [2., 12.] {
+        let mut p = direct_pan();
+        let change = |state| TouchArbitrationChange { start_id: 1, state };
+        send(&mut p, contact(kTouchStart, 1, 0, [0.; 2]));
+        p.TouchArbitrationChanged(change(Pending));
+        send(&mut p, contact(kTouchMove, 2, 10, [0., 15.]));
+        p.TouchArbitrationChanged(change(GrantQueued));
+        assert!(send(&mut p, contact(kTouchMove, 3, 20, [0., 45.])).is_empty());
+        p.TouchArbitrationChanged(change(Granted));
+
+        let up = send(&mut p, contact(kTouchEnd, 4, 24, [0., 45. + lift_delta]));
+        assert_eq!(
+            up.iter().map(|e| e.GetType()).collect::<Vec<_>>(),
+            [kGestureScrollBegin, kGestureFlingStart]
+        );
+        // Began observes 0.8 * 1500 + 0.2 * 3000 pt/s before the rebase.
+        assert_eq!(up[1].data.fling_start.velocity_y, 1800.);
     }
 }
 
