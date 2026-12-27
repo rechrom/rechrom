@@ -100,23 +100,34 @@ impl BrowserLayout {
         replace_last_tab: false,
     };
 
-    /// One row with a site label, an inset reload action and a tab picker.
+    /// Floating bottom controls and a tab switcher on the browser Page.
     pub const MOBILE: Self = Self {
         tab_strip: None,
         navigation: NavigationLayout {
-            at_bottom: false,
+            at_bottom: true,
             address: AddressLayout::Expandable { field_height: 38 },
             before_address: &[Back],
             after_address: &[TabCount, Menu],
             site_info: true,
-            button_size: 44,
-            padding: 4,
+            button_size: 48,
+            padding: 8,
             button_gap: 0,
             address_gap: 0,
             font_size: 16,
         },
         menu_width: 360,
         replace_last_tab: false,
+    };
+
+    /// Reserve a compact row above the document for hosts with a top strip.
+    pub const MOBILE_TOP: Self = Self {
+        navigation: NavigationLayout {
+            at_bottom: false,
+            button_size: 44,
+            padding: 4,
+            ..Self::MOBILE.navigation
+        },
+        ..Self::MOBILE
     };
 
     pub(crate) fn strip_height(self) -> u32 {

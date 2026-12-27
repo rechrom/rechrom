@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-// BrowserLayout::MOBILE (browser_app/src/layout.rs:98-113): 44 + 2*4 DIP.
+// BrowserLayout::MOBILE_TOP reserves 44 + 2*4 DIP for the measurement strip.
 enum { Toolbar = 52, Row = 80 };
 static int rowIndex(const uint8_t *pixel) {
     int r = pixel[2] - 32, g = pixel[1] - 60;

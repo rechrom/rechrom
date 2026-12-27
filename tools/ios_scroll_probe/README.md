@@ -355,7 +355,7 @@ runs separately. Drawable presentation and GPU timing remain unavailable.
 ## Measurement contract
 
 The generated Xcode target uses the normal locked Iteration Rust build
-(`CARGO_BUILD_JOBS` defaults to 4), rechrom_create, BrowserLayout::MOBILE
+(`CARGO_BUILD_JOBS` defaults to 4), rechrom_create, BrowserLayout::MOBILE_TOP
 and the shared IOSurface output.
 Only the probe enables the scroll_probe feature and RC_SCROLL_PROBE hooks.
 Pinch zoom is disabled in this comparison target. The production app retains

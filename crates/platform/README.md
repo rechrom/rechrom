@@ -19,21 +19,23 @@ desktop event loop.
 ## Choosing the window controls
 
 `browser_app::layout::BrowserLayout` describes the window in logical units.
-`browser_app` provides two [layout presets](../browser/browser_app/src/layout.rs).
-`BrowserLayout::DESKTOP` includes a tab strip. `BrowserLayout::MOBILE` puts a
-tab counter and a menu after the address field. Both use the same
+`browser_app` provides [layout presets](../browser/browser_app/src/layout.rs).
+`BrowserLayout::DESKTOP` includes a tab strip. Android and iOS use
+`BrowserLayout::MOBILE` for the floating bottom controls and tab previews.
+`BrowserLayout::MOBILE_TOP` reserves a compact top row for hosts such as
+Scroll Probe. All presets use the same
 [BrowserView](../browser/browser_app/src/views/mod.rs) and the same
 navigation, editing, tab and menu components.
 
 A host can change the order and size of the controls when constructing its
-window. For example, this layout moves Reload before the address field.
+window. For example, this layout moves the tab counter before the address field.
 
 ```rust
 use browser_app::layout::{BrowserLayout, NavigationButton::*};
 
 let mut layout = BrowserLayout::MOBILE;
-layout.navigation.before_address = &[Back, Reload];
-layout.navigation.after_address = &[TabCount, NewTab];
+layout.navigation.before_address = &[Back, TabCount];
+layout.navigation.after_address = &[NewTab, Menu];
 let options = browser_app::Options {
     layout: Some(layout),
     ..Default::default()

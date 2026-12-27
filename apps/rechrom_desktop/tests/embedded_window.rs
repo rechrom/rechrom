@@ -240,13 +240,14 @@ fn external_run_loop_keeps_the_document_and_surface_across_suspension() {
 }
 
 #[test]
-fn mobile_touches_navigate_scroll_restore_tabs_and_pinch() {
+fn top_toolbar_touches_navigate_scroll_restore_tabs_and_pinch() {
+    let layout = BrowserLayout::MOBILE_TOP;
     let options = Options {
-        layout: Some(BrowserLayout::MOBILE),
+        layout: Some(layout),
         touch_zoom: true,
         ..Options::default()
     };
-    exercise_window(options, 52, 2);
+    exercise_window(options, layout.top_height() as usize, 2);
 }
 
 fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
@@ -627,9 +628,10 @@ impl PanWindow {
         for red in 32..64 {
             address.push_str(&format!("<div style='background:rgb({red},60,193)'></div>"));
         }
+        let layout = BrowserLayout::MOBILE_TOP;
         let options = Options {
             address,
-            layout: Some(BrowserLayout::MOBILE),
+            layout: Some(layout),
             touch_zoom: true,
             ..Options::default()
         };
@@ -641,7 +643,7 @@ impl PanWindow {
         services.compositor.painted_overlay_scrollbars = true;
         services.compositor.fluent_scrollbars = false;
         services.input.scroll = platform::ScrollPreferences::mobile();
-        let toolbar = BrowserLayout::MOBILE.top_height() as u32;
+        let toolbar = layout.top_height();
         let (send, pixels) = mpsc::channel();
         let target = Target {
             format: PixelFormat::Bgra8888,

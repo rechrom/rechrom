@@ -1,11 +1,15 @@
 //! Optional entry points for the separate scroll probe. Observe existing
 //! trace spans without introducing a second timing path in any engine.
+use browser_app::layout::BrowserLayout;
 use browser_tracing as trace;
 use std::ffi::c_char;
 
+// The measurement strip covers the browser's top row.
+pub(super) const LAYOUT: BrowserLayout = BrowserLayout::MOBILE_TOP;
+
 #[no_mangle]
 extern "C" fn rechrom_probe_toolbar_height() -> u32 {
-    browser_app::layout::BrowserLayout::MOBILE.top_height()
+    LAYOUT.top_height()
 }
 
 // Called from the probe's serial recording queue. Record a clock marker in

@@ -19,6 +19,44 @@ fn initial_document_owns_the_first_tab_subtree() {
 }
 
 #[test]
+fn mobile_controls_float_over_content_and_open_the_tab_card_panel() {
+    let layout = BrowserLayout::MOBILE;
+    layout.validate().unwrap();
+    assert_eq!(layout.top_height(), 0);
+    assert_eq!(layout.controls_height(), 64);
+    let mut tabs = Tabs::new();
+    tabs.add_background();
+    let view = BrowserView::new(layout, &tabs);
+    let html = view.document();
+    assert!(html.contains(r#"id="load-progress""#));
+    assert!(html.contains(r#"<div id="panel">"#));
+    assert_eq!(html.matches(" native-input>").count(), 1);
+
+    let mut viewport = Viewport::for_content(390, 700, 2.0, layout.controls_height());
+    viewport.toolbar_at_bottom = layout.navigation.at_bottom;
+    let frame = FrameLayout::new(viewport, Some(&view));
+    assert_eq!(frame.content.y, 0);
+    assert_eq!(frame.content.height, frame.root.height);
+    assert_eq!(viewport.toolbar_top(), 1400);
+    let panel = view.panel(MenuKind::Tabs, &tabs, viewport, &Default::default());
+    assert!(panel.html.contains(r#"id="cards""#));
+    assert_eq!(panel.html.matches(r#"class="choose""#).count(), 2);
+}
+
+#[test]
+fn mobile_top_reserves_the_measurement_strip_above_content() {
+    let layout = BrowserLayout::MOBILE_TOP;
+    layout.validate().unwrap();
+    assert_eq!(layout.top_height(), 52);
+    let view = BrowserView::new(layout, &Tabs::<()>::new());
+    let viewport = Viewport::for_content(390, 700, 2.0, layout.top_height());
+    let frame = FrameLayout::new(viewport, Some(&view));
+    assert_eq!(frame.content.y, 104);
+    assert_eq!(frame.content.height, 1400);
+    assert!(!view.document().contains(r#"<div id="panel">"#));
+}
+
+#[test]
 fn browser_root_backdrops_follow_toolbar_dpr_and_front_to_back_order() {
     for (scale, toolbar_height, tabstrip_height, full_border_height, fractional) in [
         (1.0, 86, 40, 1, None),

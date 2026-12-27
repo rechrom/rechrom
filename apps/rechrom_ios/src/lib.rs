@@ -18,16 +18,16 @@ pub fn create_application(
     prefers_reduced_motion: bool,
     notify: Arc<dyn Fn(UserEvent) + Send + Sync>,
 ) -> io::Result<Application> {
-    let mut layout = BrowserLayout::MOBILE;
-    // The comparison fixture covers the top row with its readout.
-    layout.replace_last_tab = true;
-    if !cfg!(feature = "scroll_probe") {
-        layout.navigation.at_bottom = true;
-        layout.navigation.button_size = 48;
-        layout.navigation.padding = 8;
-    }
+    #[cfg(feature = "scroll_probe")]
+    let layout = scroll_probe::LAYOUT;
+    #[cfg(not(feature = "scroll_probe"))]
+    let layout = BrowserLayout::MOBILE;
     let options = Options {
-        layout: Some(layout),
+        // Closing the last tab must keep the iOS scene alive.
+        layout: Some(BrowserLayout {
+            replace_last_tab: true,
+            ..layout
+        }),
         // Keep the probe's two viewport scales identical during handoffs.
         touch_zoom: !cfg!(feature = "scroll_probe"),
         user_data_dir,
