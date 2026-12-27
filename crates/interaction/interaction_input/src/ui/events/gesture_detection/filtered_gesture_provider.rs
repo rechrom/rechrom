@@ -87,7 +87,7 @@ impl FilteredGestureProvider {
             return;
         }
         if let Some(pan) = &mut self.provider.scroll_view {
-            pan.set_arbitration(change.state);
+            pan.set_arbitration(change);
         }
     }
 

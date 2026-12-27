@@ -474,3 +474,63 @@ fn opacity_queries_retain_geometry_but_frame_exports_current_paint() {
         );
     });
 }
+
+#[test]
+fn page_scale_constraints_resize_fixed_objects_without_resizing_css_layout() {
+    crate::test_thread::run(|| {
+        let page = state(r#"<!doctype html>
+            <meta name="viewport" content="width=device-width,initial-scale=1">
+            <body style="margin:0">
+            <div id="wide" style="width:640px;height:1000px"></div>
+            <div id="fixed" style="position:fixed;inset:0 0 auto;height:30px"></div>"#);
+        page.visual_viewport.constraints.borrow_mut().Resize(Size { width: 320., height: 200. });
+        let fixed = id(&page, "fixed");
+        assert_eq!(geometry(&page, fixed)[0].width, 640.);
+        assert_eq!(page.visual_viewport.zoom.borrow().Scale(), 1.);
+        assert_eq!(page.visual_viewport.zoom.borrow().Settings().minimum_scale, 0.5);
+
+        page.ApplyDOMMutation(
+            &DOMMutation {
+                mutation_type: DOMMutationType::kSetAttribute,
+                target_node_id: id(&page, "wide"),
+                name: "style".into(),
+                value: "width:800px;height:1000px".into(),
+                ..Default::default()
+            },
+            &mut |_, _| panic!("unexpected image callback"),
+        );
+        assert_eq!(geometry(&page, fixed)[0].width, 800.);
+        assert_eq!(page.MainFrame().View().layout_size.get().width, 320.);
+        assert_eq!(page.visual_viewport.zoom.borrow().Settings().minimum_scale, 0.4);
+    });
+}
+
+#[test]
+fn scroll_target_follows_the_visual_viewport_over_a_short_horizontal_scroller() {
+    crate::test_thread::run(|| {
+        let page = state(r#"<!doctype html><body style="margin:0;height:800px">
+            <pre id="code" style="margin:40px 0 0 80px;width:120px;height:32px;overflow:auto"><span style="display:block;width:600px">code</span></pre>"#);
+        let root = frame_view_host::FrameViewHost::Binding(page.MainFrame()).unwrap();
+        let hit = |x, y| page.interaction_engine.HitTesting()
+            .ScrollableContainerAt(&root, gfx::PointF::new(x, y)).unwrap();
+        let outer = hit(100., 110.);
+        let code = hit(100., 56.);
+        assert!(code.is_some() && code != outer);
+
+        page.0.SetViewportInsets(ViewportInsets { top: 62, ..Default::default() });
+        assert_eq!(hit(100., 118.), code);
+        assert_eq!(hit(100., 144.), outer);
+
+        // At 2x with visual offset (70, 20), frame point (100, 56)
+        // appears at widget point (60, 134), below the same top inset.
+        {
+            let mut zoom = page.visual_viewport.zoom.borrow_mut();
+            let mut settings = zoom.Settings();
+            settings.maximum_scale = 2.;
+            zoom.SetScaleAndSettings(2., settings);
+            zoom.ApplyVisualOffsetDelta(gfx::Vector2dF::new(70., 20.));
+        }
+        assert_eq!(hit(60., 134.), code);
+        assert_eq!(hit(60., 178.), outer);
+    });
+}

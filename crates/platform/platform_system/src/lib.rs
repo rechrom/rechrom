@@ -125,6 +125,7 @@ fn input_preferences() -> platform::InputPreferences {
 }
 
 fn compositor_preferences() -> platform::CompositorPreferences {
+    let elastic_overscroll_supported = cfg!(any(target_vendor = "apple", target_os = "android"));
     platform::CompositorPreferences {
         browser_controls: if cfg!(target_os = "android") {
             platform::BrowserControlsMode::OffsetTags
@@ -141,7 +142,8 @@ fn compositor_preferences() -> platform::CompositorPreferences {
         xr_hit_testing: cfg!(target_os = "android"),
         opaque_solid_color_layers_only: cfg!(target_os = "macos"),
         uniform_corner_radii_only: cfg!(target_os = "macos"),
-        elastic_overscroll_on_root: cfg!(any(target_vendor = "apple", target_os = "android")),
+        elastic_overscroll_supported,
+        elastic_overscroll_on_root: elastic_overscroll_supported,
         high_dpi_tile_size: cfg!(target_vendor = "apple").then_some(512),
         painted_overlay_scrollbars: cfg!(target_vendor = "apple"),
         fluent_scrollbars: cfg!(any(target_os = "windows", target_os = "linux")),

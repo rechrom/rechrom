@@ -32,6 +32,7 @@ pub struct CompositorPreferences {
     pub xr_hit_testing: bool,
     pub opaque_solid_color_layers_only: bool,
     pub uniform_corner_radii_only: bool,
+    pub elastic_overscroll_supported: bool,
     pub elastic_overscroll_on_root: bool,
     pub high_dpi_tile_size: Option<u16>,
     pub painted_overlay_scrollbars: bool,

@@ -760,16 +760,6 @@ impl WebFrameWidget {
         self.layer_tree.Shutdown();
     }
 
-    /// Invert the same InputRouter scale that produced the widget point.
-    /// The external impl receives the artifact zoom via CompositorInputScale
-    /// (page_runtime.rs). Only the synchronous presenter keeps it here.
-    pub(super) fn PresenterInputScale(&self) -> f64 {
-        self.presenter
-            .borrow()
-            .as_ref()
-            .map_or_else(|| self.layer_tree.InputScale(), |presenter| presenter.InputScale())
-    }
-
     fn PresenterNeedsBeginFrames(&self) -> bool {
         self.presenter
             .borrow()
@@ -2033,12 +2023,14 @@ impl Page {
         *self.state.widget.external_clock.borrow_mut() = Some(clock);
     }
 
-    pub fn NotifyPerformancePageVisibilityChanged(
+    pub fn NotifyPageVisibilityChanged(
         &self,
         visible: bool,
         changed_at: std::time::Instant,
     ) {
-        self.state.performance_visible.set(visible);
+        if self.state.page_visible.replace(visible) == visible {
+            return;
+        }
         self.state
             .performance_visibility_changed_at
             .set(Some(changed_at));
@@ -2059,6 +2051,7 @@ impl Page {
                         time,
                     },
                 );
+                window.DispatchVisibilityChange();
             }
         }
     }
@@ -2090,14 +2083,13 @@ impl WebFrameWidget {
 }
 
 #[test]
-fn external_scroll_hit_test_uses_the_input_router_scale() {
+fn external_widget_publishes_the_input_router_scale() {
     let executor = Arc::new(PageCompositorExecutor::new(Arc::new(executor::InlineExecutor)));
     let widget = WebFrameWidget::new(executor.clone(), executor, false);
     widget.external.set(true);
     // No synchronous presenter exists when the embedder owns the impl thread.
-    // A widget point (1488, 800) must land inside the 1280x800 CSS viewport.
     widget.layer_tree.input_scale.set(2.0);
-    assert_eq!(widget.PresenterInputScale(), 2.0);
+    assert_eq!(widget.layer_tree.InputScale(), 2.0);
     widget.layer_tree.input_scale.set(1.0);
-    assert_eq!(widget.PresenterInputScale(), 1.0);
+    assert_eq!(widget.layer_tree.InputScale(), 1.0);
 }

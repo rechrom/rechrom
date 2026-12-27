@@ -10,6 +10,7 @@ use initial_render_surface_list::{
 };
 use super::{
     clip_node::ConditionalClip,
+    damage_reason::DamageReason,
     effect_node::{EffectNode, RenderSurfaceReason, RenderSurfaceReasonToString},
     property_ids::*,
     property_tree::{ClipTree, TransformTree},
@@ -1524,6 +1525,11 @@ pub fn UpdatePageScaleFactor(
     node.local = GfxTransform::default();
     node.local.Scale(factor, factor);
     node.needs_local_transform_update = true;
+    // At the scroll limit, PinchUpdate can change scale without moving the
+    // inner viewport. Damage the transformed subtree independently of scroll
+    // so retained passes redraw both its old and new visible bounds.
+    node.SetTransformChanged(DamageReason::kUntracked);
+    p.set_changed(true);
     let (tree, mut context) = p.transform_tree_with_context();
     tree.set_needs_update(true, &mut context);
 }
@@ -1626,4 +1632,33 @@ pub fn LogDoubleBackgroundBlur(
         }
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use layerize_commit::property_tree_services::PropertyTreesOwnerId;
+
+    #[test]
+    fn scale_without_pan_damages_only_the_scaled_subtree() {
+        let mut trees = DrawPropertyTrees::new(PropertyTreesOwnerId::FromOwnerValue(1));
+        let tree = trees.transform_tree_mutable();
+        let scale = tree.Insert(&TransformNode::default(), kRootPropertyNodeId);
+        let content = tree.Insert(&TransformNode::default(), scale);
+        let sibling = tree.Insert(&TransformNode::default(), kRootPropertyNodeId);
+        trees.ResetAllChangeTracking();
+
+        UpdatePageScaleFactor(&mut trees, Some(scale), 0.75);
+        assert!(trees.changed());
+        let tree = trees.transform_tree_mutable();
+        tree.UpdateTransformChanged(content);
+        tree.UpdateTransformChanged(sibling);
+        assert!(tree.Node(content).transform_changed());
+        assert!(!tree.Node(sibling).transform_changed());
+
+        trees.ResetAllChangeTracking();
+        UpdatePageScaleFactor(&mut trees, Some(scale), 0.75);
+        assert!(!trees.changed());
+        assert!(!trees.transform_tree().Node(scale).transform_changed());
+    }
 }

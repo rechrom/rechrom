@@ -191,6 +191,16 @@ pub(super) fn FrameWindowDOMHost(
         read_document_focus: Some(Rc::new(move |identity| {
             focus_domain.upgrade()?.DocumentFocusState(frame, identity)
         })),
+        read_page_visibility: Some({
+            let domain = domain.clone();
+            let document = Rc::downgrade(&doc.document);
+            Rc::new(move || {
+                let (Some(tree), Some(doc)) = (domain.upgrade(), document.upgrade()) else {
+                    return false;
+                };
+                tree.IsVisible() && tree.Document(frame).is_some_and(|d| Rc::ptr_eq(&doc, &d))
+            })
+        }),
         read_frame: Some(local_frame_window::FrameReader(
             domain.clone(),
             frame,
@@ -665,6 +675,25 @@ pub(super) fn FrameWindowDOMHost(
                     .CaretPositionAtPoint(&binding, layout::values::Offset { x, y })
                     .ok()
                     .flatten()
+            })
+        }),
+        read_viewport_size: Some({
+            let doc = doc.clone();
+            Box::new(move || {
+                // LocalDOMWindow::GetViewportSize (local_dom_window.cc:1733-1781).
+                // Minimum page scale depends on content width. A resize listener
+                // can query the frame before the normal layout pass runs.
+                let frame = doc.Frame()?;
+                let page = frame.Page()?;
+                if !frame.IsMainFrame() || page.visual_viewport.constraints.borrow().widget.is_none() {
+                    return None;
+                }
+                let lifecycle = doc.document.borrow().GetDocument().Lifecycle().clone();
+                lifecycle.UpdateStyleAndLayout();
+                let size = page.MainFrameSize();
+                let zoom = FrameLayoutZoomFactor(&doc);
+                Some(((f64::from(size.width()) / zoom).round() as i32,
+                      (f64::from(size.height()) / zoom).round() as i32))
             })
         }),
         read_visual_viewport: Some({

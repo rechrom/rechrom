@@ -82,12 +82,10 @@ impl TouchActionFilter {
                     return true;
                 }
                 let data = &mut event.data.fling_start;
-                if !action.has(TouchAction::kPanX) {
-                    data.velocity_x = 0.;
-                }
-                if !action.has(TouchAction::kPanY) {
-                    data.velocity_y = 0.;
-                }
+                data.restrict_pan_axes([
+                    action.has(TouchAction::kPanX),
+                    action.has(TouchAction::kPanY),
+                ]);
                 if data.velocity_x == 0. && data.velocity_y == 0. {
                     event.SetType(kGestureScrollEnd);
                 }

@@ -531,13 +531,13 @@ use style_values::{CSSPropertyID};
     }
     let entry = crate::css_property_names::FindProperty(name.to_ascii_lowercase().as_bytes())?;
     let raw = entry.id_and_exposed_bit & !crate::css_property_names::kNotKnownExposedPropertyBit;
-    if raw <= style_values::kLastCSSProperty as i32 {
-        Some(style_values::ConvertToCSSPropertyID(raw))
+    let id = if raw <= style_values::kLastCSSProperty as i32 {
+        style_values::ConvertToCSSPropertyID(raw)
     } else {
-        crate::css_property_names::kCSSPropertyAliasList
-            .get((raw - style_values::kLastCSSProperty as i32 - 1) as usize)
-            .copied()
-    }
+        *crate::css_property_names::kCSSPropertyAliasList
+            .get((raw - style_values::kLastCSSProperty as i32 - 1) as usize)?
+    };
+    crate::properties::css_exposure::HasPropertyImplementation(id).then_some(id)
 }
 
 /// Read the package's existing CSSOM accepted-declaration view from its

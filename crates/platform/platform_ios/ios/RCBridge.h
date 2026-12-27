@@ -46,7 +46,7 @@ uint32_t rc_touch(RCScene *, const RCSample *, size_t, const RCTouchDelivery *, 
 typedef enum : uint8_t {
     RCTouchGranted, RCTouchPending, RCTouchGrantQueued
 } RCTouchArbitration;
-bool rc_touch_arbitration(RCScene *, uint32_t startID, RCTouchArbitration);
+bool rc_touch_arbitration(RCScene *, uint32_t startID, RCTouchArbitration, double time);
 void rc_cancel_touches(RCScene *);
 void rc_text(RCScene *, RCTextPhase, uint64_t, const uint16_t *, size_t, size_t, size_t);
 void rc_key(RCScene *, const char *, uint8_t, int32_t, bool, bool);

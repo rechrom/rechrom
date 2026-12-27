@@ -23,7 +23,7 @@ For a runtime check, use the probe's own `scrollViewWillEndDragging:withVelocity
 | Projection and time integration | `0x1357d10`, `0x136142c`, `0x13610b8`. Short intervals use the second-order expansion, switching to exp below −0.5 | Compare adjacent updates, including skipped frames and refresh changes |
 | Resistance | `0x13678d4`, `0x1367ab8`. Coefficient 0.55 | At 726 pt and 3×, check 120 pt and 440 pt raw pull against −181 and −545 device pixels |
 
-The normal public deceleration rate is 0.998 per millisecond. Treat the 10 pt slop, 250 and 17,000 pt/s limits, 80 ms release idle cutoff, 1 s continuity window, 600 and 130 pt/s burst thresholds, 10 pt/s stopping threshold, gain function and −0.01005/ms return envelope as **model parameters** requiring device checks. The exact sub-frame collision time is estimated from the unused fraction of the delta. The early reverse and rebase rules, sparse velocity samples, low-speed inward release, negative half-pixel rounding and two-finger handoff also need contact recordings. A unit test using those parameters validates implementation consistency, without proving framework equivalence.
+The normal public deceleration rate is 0.998 per millisecond. Treat the 10 pt slop, 250 and 17,000 pt/s limits, 1 s continuity window, 600 and 130 pt/s burst thresholds, 10 pt/s stopping threshold, gain function and −0.01005/ms return envelope as **model parameters** requiring device checks. The exact sub-frame collision time is estimated from the unused fraction of the delta. The early reverse and rebase rules, sparse velocity samples, low-speed inward release, negative half-pixel rounding and two-finger handoff also need contact recordings. A unit test using those parameters validates implementation consistency, without proving framework equivalence.
 
 ## Measured cases to keep separate
 
@@ -33,6 +33,10 @@ The Mac investigation used vertical, non-paging scroll views at the normal rate.
 * In the fast, straight runs the first three gains were 1. The next three were 1.9, 3.15 and 4.95 with selected-screen input, and 1.875, 3.1875 and 4.9875 with legacy input. The delivered gaps of 772 ms and 1394 ms gave fourth gains of 1.875 and 1 respectively. The projection matched all 26 delegate targets to a pixel, including eight accelerated releases. This result measures target prediction only.
 * For those runs, after n ≥ 3 qualifying flicks, the gain was `min(16, gain_at_down + (1 + (n - 3)/2) × min(0.9, abs(axis_translation)/240))`. The delegate velocity stays unscaled. Check impact separately. One 3.25× device fling started at 433⅔ pt, crossed the top on step four and reached −28⅓ pt.
 * An in-range device drag with a final 223.74 pt/s update and approximately 109.87 pt/s blended speed released at zero. A pull 1 pt beyond the top retained an inward 69.80 pt/s. Check the boundary after the last drag, since that drag and lift can arrive in one refresh.
+
+## Release after a gap (iOS 26.3 Simulator, 23D8133)
+
+The pan recognizer rotates velocity samples on movement (+0xc78c98). Ending a recognized pan (+0xc79cf4) leaves those samples intact. The scroll view reads the recognizer at +0x16f43e8. In an isolated release check, a 1500 pt/s pan retained its speed through a 500 ms gap without moves. One additional move at the same position gave 1425 pt/s on release. Two gave zero inside the bounds and 900 pt/s while stretched. A physical hold can deliver further moves. Compare the actual event sequence when replaying a hold. The 80 ms history cutoff applies only to Rechrom’s raw-sample fallback.
 
 ## Scheduling and output
 

@@ -229,6 +229,9 @@ impl ScrollElasticityHelperImpl {
             return host.enable_elastic_overscroll_on_root();
         }
         host.enable_elastic_overscroll_for_subscroll()
+            && self.GetNode(host, id).is_some_and(|node| {
+                ShouldAllowOverscrollEffect(node, host.GetScrollTree(), Some(host))
+            })
     }
     // Source: cc/input/scroll_elasticity_helper.cc:148-165.
     pub fn StretchAmount<C: ElasticityQueries>(&self, host: &C, id: ElementId) -> Vector2dF {

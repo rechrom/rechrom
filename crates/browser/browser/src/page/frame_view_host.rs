@@ -303,7 +303,7 @@ impl FrameHost for FrameViewHost {
         // against a physical HitTestLocation. The root's layout_size is
         // in CSS pixels. Its widget, like a child FrameView, is already zoomed.
         let size = if local.IsLocalRoot() {
-            page_view.widget_viewport_size
+            page.MainFrameSize()
         } else {
             doc.view.size.get()
         };

@@ -405,15 +405,17 @@ pub(super) fn ApplyLineHeight(
                         Some(font as f64),
                     )
                     .map_err(|_| LonghandApplicationError::Unsupported(id))?;
-                if m.Category() == C::LengthFunction {
-                    Length::Fixed(number as f32)
-                } else {
-                    scalar(
-                        number,
-                        m.expression
-                            .CanonicalUnit()
-                            .ok_or(LonghandApplicationError::InvalidValue(id))?,
-                    )?
+                match m.Category() {
+                    // ConvertLineHeight: MathLengthResolver already returned
+                    // zoomed pixels. Only numbers and percentages still need
+                    // conversion relative to the font size.
+                    C::Length => Length::Fixed(
+                        layout_style::css::css_primitive_value::ClampToCSSLengthRange(number),
+                    ),
+                    C::LengthFunction => Length::Fixed(number as f32),
+                    C::Number => scalar(number, UnitType::kNumber)?,
+                    C::Percent => scalar(number, UnitType::kPercentage)?,
+                    _ => return Err(LonghandApplicationError::InvalidValue(id)),
                 }
             }
             _ => return Err(LonghandApplicationError::InvalidValue(id)),

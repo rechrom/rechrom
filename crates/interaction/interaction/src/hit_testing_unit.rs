@@ -54,6 +54,7 @@ fn WithResidentQuery<T>(
     // block bounds), as the pointer hit test and Paint do.
     let _svg_resources = view.layout.Pointer().SVGResourceQueryScope();
     read(PreparedResidentCursorQuery {
+        frame_size: view.view.physical_size,
         layout: output,
         fragments,
         paint: view.paint,
@@ -181,7 +182,7 @@ impl HitTestingUnit {
     pub fn ScrollableContainerAt(
         &self,
         root: &crate::frame_host::FrameHostBinding,
-        point: layout::values::Offset,
+        point_in_viewport: gfx::PointF,
     ) -> Result<Option<foundation::CompositorElementId>, ResidentCursorError> {
         if !LayoutViewHitTestBarrier(root)? {
             // EventHandler::PerformHitTest without a laid-out LayoutView
@@ -191,6 +192,10 @@ impl HitTestingUnit {
         }
         let node = root
             .ReadView(|view| {
+                // WebFrameWidgetImpl::CoreHitTestResultAt (web_frame_widget_impl.cc:3884-3889).
+                // Use the same FrameView for the conversion and the hit test.
+                let point = view.ViewportToFrame(point_in_viewport)
+                    .ok_or(ResidentCursorError::MissingFrameGeometry)?;
                 WithResidentQuery(view, |query| {
                     cursor::QueryPreparedResidentHitNode(view.document, point, query)
                 })

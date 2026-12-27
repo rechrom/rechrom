@@ -401,13 +401,14 @@ impl crate::idl::WindowImpl for WindowGlobalBinding<'_, '_> {
     }
 
     fn innerWidth(&self) -> IDLResult<i32> {
-        Ok(self.viewport.width as i32)
+        Ok(self.document.and_then(|doc| doc.ViewportSize())
+            .map_or(self.viewport.width as i32, |size| size.0))
     }
     fn innerHeight(&self) -> IDLResult<i32> {
-        Ok(self.viewport.height as i32)
+        Ok(self.document.and_then(|doc| doc.ViewportSize())
+            .map_or(self.viewport.height as i32, |size| size.1))
     }
-    // The embeddings inject one viewport size, which is also the outer
-    // window's.
+    // Page scale does not resize the outer window.
     fn outerWidth(&self) -> IDLResult<i32> {
         Ok(self.viewport.width as i32)
     }

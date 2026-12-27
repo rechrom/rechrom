@@ -401,7 +401,7 @@ impl<Callback> GestureEventQueue<Callback> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::public::common::input::web_gesture_event::GestureDevice;
+    use crate::public::common::input::web_gesture_event::{GestureDevice, PanVelocity};
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -523,17 +523,17 @@ mod tests {
             start.data.fling_start.velocity_y = 69.8;
             start.data.fling_start.minimum_velocity = 250.;
             start.data.fling_start.first_step = Some(first);
-            // Both the ACK and model time are much later than TouchEnd.
-            let start = queue.PassToFlingController(&start, time(100_999), false);
-            assert!(start.generated.is_empty() && start.needs_animation_frame);
-            let (first_frame, dt) = if first.is_zero() {
-                let anchor = queue.ProgressFling(time(100_000), None);
-                assert!(anchor.generated.is_empty() && anchor.needs_animation_frame);
-                (101_000, Duration::from_millis(1))
+            // The hardware timestamp is older than release. An immediate
+            // displacement consumes the stretch check here, otherwise the
+            // first advancing callback consumes it.
+            let lift = queue.PassToFlingController(&start, time(100_000), false);
+            assert!(lift.needs_animation_frame);
+            let (first_frame, dt, update) = if first.is_zero() {
+                assert!(lift.generated.is_empty());
+                (101_000, Duration::from_millis(1), fling_update(&mut queue, 101_000))
             } else {
-                (100_000, first)
+                (100_000, first, generated_update(lift))
             };
-            let update = fling_update(&mut queue, first_frame);
             let step = update.fling_step.unwrap();
             assert_eq!(step.duration, dt);
             assert_eq!(step.release_velocity_ratio, Some([0., f64::from(69.8_f32) / 250.]));
@@ -545,6 +545,65 @@ mod tests {
             let step = next.fling_step.unwrap();
             assert_eq!(step.duration, Duration::from_micros(33_007));
             assert!(step.release_velocity_ratio.is_none());
+        }
+    }
+
+    #[test]
+    fn measured_lift_and_display_callbacks_are_separate_steps() {
+        use std::time::{Duration, Instant};
+        let us = Duration::from_micros;
+        let stamp = Instant::now();
+        let period = us(8_333);
+        // UIKitCore 23D8133, 2000 pt/s with a callback 7 ms after lift.
+        for (first, total) in [(Duration::ZERO, 13.88799069), (period, 30.16867942)] {
+            let mut queue = scroll_view_queue();
+            let mut start = touch_gesture(Type::kGestureFlingStart, 9_000);
+            start.data.fling_start.velocity_y = 2000.;
+            start.data.fling_start.first_step = Some(first);
+            start.data.fling_start.lift_time = Some(stamp);
+            let lift = queue.PassToFlingController(&start, TimeTicks::FromInternalValue(10_000), false);
+            assert!(lift.needs_animation_frame);
+            let initial = if first.is_zero() {
+                assert!(lift.generated.is_empty());
+                0.
+            } else {
+                let update = generated_update(lift);
+                let step = update.fling_step.unwrap();
+                assert_eq!(step.duration, first);
+                assert_eq!(step.frame_time, TimeTicks::FromInternalValue(10_000));
+                f64::from(update.delta_y)
+            };
+            // No callback in the release update. The next one is already
+            // 7 ms after lift and must not be spent just starting the clock.
+            let next = generated_update(pulse(&mut queue, 17_000, stamp + us(7_000), period));
+            assert_eq!(next.fling_step.unwrap().duration, us(7_000));
+            assert!((initial + f64::from(next.delta_y) - total).abs() < 0.00001);
+        }
+    }
+
+    #[test]
+    fn display_updates_reset_the_clock_even_when_too_short_to_move() {
+        use std::time::{Duration, Instant};
+        let us = Duration::from_micros;
+        let stamp = Instant::now();
+        // UIKitCore 23D8133 _smoothScrollSyncWithUpdateTime:, 2000 pt/s,
+        // 0.998 per ms. The first callback may even precede lift in model time.
+        for (gap, expected) in [(-500, 17.49227848), (0, 16.51044515), (500, 15.52761181)] {
+            let mut queue = scroll_view_queue();
+            let mut start = touch_gesture(Type::kGestureFlingStart, 9_000);
+            start.data.fling_start.velocity_y = 2000.;
+            start.data.fling_start.first_step = Some(Duration::ZERO);
+            start.data.fling_start.lift_time = Some(stamp);
+            queue.PassToFlingController(&start, TimeTicks::FromInternalValue(10_000), false);
+            let anchor = stamp - us(500) + us((500 + gap) as u64);
+            let first = pulse(&mut queue, 10_000 + gap, anchor, us(8_333));
+            assert!(first.generated.is_empty());
+            let step = generated_update(pulse(&mut queue, 18_333, stamp + us(8_333), us(8_333)));
+            assert!((f64::from(step.delta_y) - expected).abs() < 0.00001);
+            let short = pulse(&mut queue, 18_833, stamp + us(8_833), us(8_333));
+            assert!(short.generated.is_empty());
+            let next = generated_update(pulse(&mut queue, 26_666, stamp + us(16_666), us(8_333)));
+            assert_eq!(next.fling_step.unwrap().duration, us(7_833));
         }
     }
 
@@ -608,11 +667,15 @@ mod tests {
         let mut start = touch_gesture(Type::kGestureFlingStart, 1);
         let speed = 752.528794;
         start.data.fling_start.velocity_y = speed as f32;
-        start.data.fling_start.pan_velocity = Some([0., speed]);
+        start.data.fling_start.pan_velocity = Some(PanVelocity {
+            current: [0., speed],
+            ..Default::default()
+        });
+        let stamp = Instant::now();
         start.data.fling_start.first_step = Some(Duration::ZERO);
+        start.data.fling_start.lift_time = Some(stamp + Duration::from_micros(700));
         let time = TimeTicks::FromInternalValue;
         queue.PassToFlingController(&start, time(50_700), false);
-        let stamp = Instant::now();
         let period = Duration::from_secs_f64(1. / 60.);
         assert!(pulse(&mut queue, 50_000, stamp, period)
             .generated
@@ -649,7 +712,10 @@ mod tests {
             start.unique_touch_event_id = 7;
             start.data.fling_start.velocity_x = 300.;
             start.data.fling_start.velocity_y = 400.;
-            start.data.fling_start.pan_velocity = Some([300., 400.]);
+            start.data.fling_start.pan_velocity = Some(PanVelocity {
+                current: [300., 400.],
+                ..Default::default()
+            });
             queue.TouchPanEnded(id, travel, false);
             queue.PassToFlingController(&start, start.TimeStamp(), false);
             let v = queue.CurrentFlingVelocity();
@@ -687,9 +753,9 @@ mod tests {
             let distance = if index == 4 { 200. } else { 216. };
             queue.TouchPanEnded(start.unique_touch_event_id, [Some(0.), Some(distance)], false);
             start.data.fling_start.first_step = Some(Duration::from_millis(10));
-            queue.PassToFlingController(&start, start.TimeStamp(), false);
-            assert_eq!(queue.CurrentFlingVelocity().y(), -2000.);
-            let update = fling_update(&mut queue, down + 21_000);
+            let lift = queue.PassToFlingController(&start, start.TimeStamp(), false);
+            let update = generated_update(lift);
+            assert_eq!(update.fling_step.unwrap().duration, Duration::from_millis(10));
             let [x, y] = update.fling_step.unwrap().gain;
             if index == 0 {
                 initial_delta = [update.delta_x, update.delta_y];
@@ -723,8 +789,8 @@ mod tests {
             start.data.fling_start.velocity_y = 1800.;
             start.data.fling_start.first_step = Some(std::time::Duration::from_millis(8));
             queue.TouchPanEnded(start.unique_touch_event_id, [None, Some(120.)], index == 3);
-            queue.PassToFlingController(&start, start.TimeStamp(), false);
-            let update = fling_update(&mut queue, down + 31_000);
+            let lift = queue.PassToFlingController(&start, start.TimeStamp(), false);
+            let update = generated_update(lift);
             assert_eq!(update.fling_step.unwrap().gain[1], expected, "flick {index}");
         }
     }

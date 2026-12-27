@@ -86,6 +86,7 @@ pub(crate) struct DocumentMetadata {
     render_blocking_body_presence: std::rc::Rc<std::cell::Cell<bool>>,
     rendering_has_begun: std::rc::Rc<std::cell::Cell<bool>>,
     content_language: Option<std::rc::Rc<[u16]>>,
+    viewport_content: std::cell::OnceCell<Option<std::rc::Rc<str>>>,
 }
 /// Document's XML prologue fields, independent from decoded transport encoding.
 /// Source document.h:580-598; xml_document_parser_rs.cc:319-353.
@@ -96,6 +97,38 @@ pub struct XMLDeclaration {
     pub standalone: Option<bool>,
 }
 impl PersistentDocument {
+    pub(crate) fn IsViewportMetaElement(&self, index: usize) -> bool {
+        let node = self.Node(index);
+        node.IsHTMLElement("meta")
+            && node.FindAttribute("name").is_some_and(|a| a.value.eq_ignore_ascii_case("viewport"))
+    }
+
+    /// HTMLMetaElement::ProcessViewportContentAttribute. Cache the last
+    /// connected viewport declaration until a meta mutation changes it.
+    pub fn ViewportMetaContent(&self) -> Option<std::rc::Rc<str>> {
+        let data = self.document_metadata.get(&self.Node(self.Root()).Id())?;
+        data.viewport_content.get_or_init(|| {
+            let mut content = None;
+            let mut cursor = self.InclusiveDescendantCursor(self.Root());
+            while let Some(id) = cursor.Next(self) {
+                let index = self.FindNodeById(id)?;
+                if self.IsViewportMetaElement(index) {
+                    if let Some(attr) = self.Node(index).FindAttribute("content") {
+                        content = Some(std::rc::Rc::from(attr.value.as_str()));
+                    }
+                }
+            }
+            content
+        }).clone()
+    }
+
+    pub(crate) fn InvalidateViewportMeta(&mut self) {
+        let id = self.Node(self.Root()).Id();
+        if let Some(data) = self.document_metadata.get_mut(&id) {
+            data.viewport_content.take();
+        }
+    }
+
     pub fn IsInitialEmptyDocument(&self) -> bool {
         self.document_metadata
             .get(&self.Node(self.Root()).Id())

@@ -313,6 +313,8 @@ pub trait CompositorDelegateForInput {
         id: ElementId,
         amount: &Vector2dF,
     );
+    fn ElasticScrollBoundsInWidget(&self, helper: &ScrollElasticityHelperImpl, id: ElementId)
+        -> Vector2dF;
     fn ElasticScrollOffset(&self, helper: &Box<ScrollElasticityHelperImpl>, id: ElementId)
         -> PointF;
     fn ElasticMaxScrollOffset(

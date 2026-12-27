@@ -223,7 +223,7 @@ impl PageState {
             })),
             should_clear_document_background: Rc::new(Cell::new(true)),
             event_timing_widget: Default::default(),
-            performance_visible: Cell::new(true),
+            page_visible: Cell::new(true),
             performance_visibility_changed_at: Cell::new(None),
             has_begin_frame_source: Rc::new(Cell::new(false)),
             begin_frame_source: RefCell::new(None),

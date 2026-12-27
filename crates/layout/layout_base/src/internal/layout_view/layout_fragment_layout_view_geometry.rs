@@ -142,8 +142,8 @@ impl LayoutView {
             .expect("layout viewport required");
         let size = viewport
             .transition_snapshot_size
-            .as_ref()
-            .unwrap_or(&viewport.size);
+            .or(viewport.root_scroller_visible_size)
+            .unwrap_or(viewport.size);
         PhysicalRect::new(
             PhysicalOffset::default(),
             PhysicalSize::new(

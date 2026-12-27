@@ -692,6 +692,8 @@ impl<'n, 'f> PaintObject<'n, 'f> {
             if let Some(clip) = properties.OverflowControlsClip() {
                 state.clip = clip.clone();
             }
+            // The viewport scrollbar effect lives above the page scale.
+            state.transform = with_access(|a| effect.LocalTransformSpace(a).clone());
             state.effect = effect;
             Some(state)
         })

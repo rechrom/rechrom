@@ -17,6 +17,15 @@ pub enum CSSExposure {
     kWeb,
 }
 
+/// Rechrom capability gate shared by CSSOM and supports queries. Parsing
+/// position-try descriptors is insufficient: OutOfFlowLayoutPart's style
+/// iterator cannot yet resolve a second candidate via UpdateStyleForOutOfFlow.
+/// Keep the parser and computed representation available to the style engine.
+pub fn HasPropertyImplementation(id: style_values::CSSPropertyID) -> bool {
+    use style_values::CSSPropertyID::*;
+    !matches!(id, kPositionTry | kPositionTryFallbacks | kPositionTryOrder)
+}
+
 pub fn IsUAExposed(exposure: CSSExposure) -> bool {
     exposure >= CSSExposure::kUA
 }

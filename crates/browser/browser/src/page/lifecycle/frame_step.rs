@@ -195,7 +195,7 @@ impl PageState {
     /// LayoutObject.
     fn UpdateFrameViewSize(&self, frame: &LocalFrame, doc: &FrameDocument) -> Option<bool> {
         let Some(owner) = frame.state.Owner() else {
-            return Some(false);
+            return Some(self.UpdatePageDefinedViewportConstraints(frame, doc));
         };
         let size = self.FrameTree().WithParentLayout(frame, |layout| {
             layout
@@ -438,6 +438,9 @@ impl PageState {
                                 layout.Apply(owner.GetDocument(), LayoutMutation::FontCatalogChanged);
                             }
                         }
+                        continue;
+                    }
+                    if frame.IsMainFrame() && self.RefreshPageScaleFactor(doc) {
                         continue;
                     }
                     // Scrollbars this layout created (or restyled) resolve

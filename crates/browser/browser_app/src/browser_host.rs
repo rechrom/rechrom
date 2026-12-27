@@ -3,7 +3,7 @@
 use crate::{
     begin_frame_source,
     chrome::controls::Action as ChromeAction,
-    engine::{Command, Output, ResizeRequest, UserEvent, Viewport},
+    engine::{Command, Output, PageInsets, ResizeRequest, UserEvent, Viewport},
     input_surface_routing::{InputSurfaceRouting, SurfaceRoute},
     page_presentation::{Document, Placement, Scene},
     page_runtime::{self as page, Event, Handle, Patch},
@@ -59,6 +59,47 @@ fn coalesce_pending_resizes(
 fn root_resize_changes_visual_properties(current: Viewport, requested: Viewport) -> bool {
     requested.valid() && requested != current
 }
+
+// Project the window edges onto the embedded widget, then expose only
+// the safe area still inside its layout viewport. Like WKWebViewIOS.mm
+// _computedUnobscuredSafeAreaInset and Blink Page::UpdateSafeAreaInsetWithBrowserControls,
+// subtract permanent obstructions once. The keyboard only clips the visual viewport.
+fn embedded_insets(
+    root: Viewport,
+    child: Viewport,
+    origin: Offset,
+    reserved: browser::page::ViewportInsets,
+    safe_area: Option<platform::display::SafeAreaInsets>,
+) -> PageInsets {
+    let px = |dip: f64| (dip * root.scale).round() as i64;
+    let left = px(origin.x);
+    let top = px(origin.y);
+    let right = i64::from(root.width) - left - i64::from(child.width);
+    let bottom = i64::from(root.height) - top - i64::from(child.height);
+    let overlap = |inset: u32, gap: i64, extent: u32| {
+        (i64::from(inset) - gap.max(0)).clamp(0, i64::from(extent)) as u32
+    };
+    let mut viewport = browser::page::ViewportInsets::default();
+    viewport.top = overlap(reserved.top, top, child.height);
+    viewport.bottom = overlap(reserved.bottom, bottom, child.height);
+    viewport.occluded = overlap(reserved.bottom.saturating_add(reserved.occluded), bottom, child.height)
+        .saturating_sub(viewport.bottom);
+    let safe_area = safe_area.map(|safe| {
+        let remaining = |dip: u32, gap: i64, extent: u32| {
+            let pixels = overlap(px(f64::from(dip)) as u32, gap, extent);
+            (f64::from(pixels) / child.scale).round() as u32
+        };
+        let height = viewport.layout_height(child.height);
+        platform::display::SafeAreaInsets {
+            top: remaining(safe.top, top + i64::from(viewport.top), height),
+            bottom: remaining(safe.bottom, bottom + i64::from(viewport.bottom), height),
+            left: remaining(safe.left, left, child.width),
+            right: remaining(safe.right, right, child.width),
+        }
+    });
+    PageInsets { viewport, safe_area }
+}
+
 struct Popup {
     page: Handle,
     x: f64,
@@ -289,6 +330,47 @@ mod tests {
         sync::mpsc,
         time::{Duration, Instant},
     };
+
+    #[test]
+    fn embedded_insets_follow_all_four_edges_and_widget_origin() {
+        use platform::display::SafeAreaInsets;
+        use super::{embedded_insets, Offset};
+
+        let root = Viewport::for_content(402, 874, 3., 0);
+        let safe = SafeAreaInsets { top: 62, bottom: 34, left: 48, right: 44 };
+        let child = Viewport::for_content(362, 794, 3., 0);
+        let local = |x, y| embedded_insets(root, child, Offset { x, y }, Default::default(), Some(safe));
+        assert_eq!(local(0., 0.).safe_area, Some(SafeAreaInsets {
+            top: 62, bottom: 0, left: 48, right: 4,
+        }));
+        assert_eq!(local(10., 20.).safe_area, Some(SafeAreaInsets {
+            top: 42, bottom: 0, left: 38, right: 14,
+        }));
+        assert_eq!(local(40., 80.).safe_area, Some(SafeAreaInsets {
+            top: 0, bottom: 34, left: 8, right: 44,
+        }));
+    }
+
+    #[test]
+    fn embedded_insets_consume_controls_once_and_keep_keyboard_out_of_layout() {
+        use browser::page::ViewportInsets;
+        use platform::display::SafeAreaInsets;
+        use super::{embedded_insets, Offset};
+
+        let root = Viewport::for_content(402, 874, 3., 0);
+        let safe = Some(SafeAreaInsets { top: 62, bottom: 34, ..Default::default() });
+        let reserved = ViewportInsets { top: 186, bottom: 270, occluded: 600 };
+        let full = embedded_insets(root, root, Offset::default(), reserved, safe);
+        assert_eq!(full.safe_area, Some(SafeAreaInsets::default()));
+        assert_eq!(full.viewport.layout_height(root.height), 722 * 3);
+        assert_eq!(full.viewport.occluded, 600);
+        let child = Viewport::for_content(402, 722, 3., 0);
+        let inset = embedded_insets(root, child, Offset { x: 0., y: 62. }, reserved, safe);
+        assert_eq!(inset.viewport, ViewportInsets { occluded: 600, ..Default::default() });
+        assert_eq!(inset.safe_area, full.safe_area);
+        let keyboard = ViewportInsets { occluded: 600, ..Default::default() };
+        assert_eq!(embedded_insets(root, root, Offset::default(), keyboard, safe).safe_area, safe);
+    }
 
     #[test]
     fn host_coalesces_only_adjacent_resize_samples() {
@@ -522,7 +604,8 @@ pub(crate) fn spawn(
             },
             scripting: true,
             preferences,
-            display,
+            screen: display.screen,
+            insets: PageInsets { safe_area: display.safe_area, ..Default::default() },
             page_services: services.page_services()?,
             context: context.clone(),
             services: services.clone(),
@@ -742,6 +825,24 @@ impl Host {
         }
     }
 
+    fn tab_insets(&self, viewport: Viewport) -> PageInsets {
+        let mut reserved = browser::page::ViewportInsets::default();
+        if self.viewport.toolbar_at_bottom {
+            let safe_top = self.display.safe_area.map_or(0, |s| s.top);
+            reserved.top = (f64::from(safe_top) * self.viewport.scale).round() as u32;
+            reserved.bottom = self.resting_dock_bottom().saturating_add(self.viewport.toolbar_pixels());
+        }
+        reserved.occluded = self.content_inset_bottom().saturating_sub(reserved.bottom);
+        embedded_insets(self.viewport, viewport, self.content_origin(), reserved, self.display.safe_area)
+    }
+
+    fn overlay_insets(&self) -> PageInsets {
+        embedded_insets(
+            self.viewport, self.overlay_viewport(), self.overlay_origin(),
+            Default::default(), self.display.safe_area,
+        )
+    }
+
     fn make_page(
         &self,
         document: Document,
@@ -768,7 +869,8 @@ impl Host {
             request,
             scripting: !controls,
             preferences: self.preferences,
-            display: self.display,
+            screen: self.display.screen,
+            insets: if controls { self.overlay_insets() } else { self.tab_insets(viewport) },
             page_services: self.services.page_services()?,
             context: self.context.clone(),
             services: self.services.clone(),
@@ -852,28 +954,7 @@ impl Host {
         if let Some(toolbar) = &self.toolbar {
             toolbar.page.visible(self.visible);
         }
-        let top = if viewport.toolbar_at_bottom {
-            let safe = self.display.safe_area.map_or(0, |s| s.top);
-            (f64::from(safe) * viewport.scale).round() as u32
-        } else {
-            0
-        };
-        let bottom = if viewport.toolbar_at_bottom {
-            self.resting_dock_bottom().saturating_add(viewport.toolbar_pixels())
-        } else {
-            0
-        };
-        // The safe area belongs to this root layout. Applying it to the
-        // previous box would expose a spurious intermediate window.resize.
-        let insets = self.tab_viewport().map(|_| browser::page::ViewportInsets {
-            top,
-            bottom,
-            occluded: self.content_inset_bottom().saturating_sub(bottom),
-        });
         if let Some(page) = self.tabs.active.contents.primary_page() {
-            if let Some(insets) = insets {
-                page.set_viewport_insets(insets);
-            }
             page.visible(self.visible);
         }
         // A provisional main frame is not embedded until HistoryCommitted,
@@ -882,9 +963,6 @@ impl Host {
         // consumes the initial physical pulse while cc is waiting on main;
         // the committed replacement can then never publish its first frame.
         if let Some(page) = self.tabs.active.contents.pending_page() {
-            if let Some(insets) = insets {
-                page.set_viewport_insets(insets);
-            }
             page.visible(self.visible);
         }
         if let Some(popup) = &self.popup {
@@ -1115,9 +1193,7 @@ impl Host {
         self.tabs.active.omnibox.restore();
         // WasShown synchronizes even if a hidden widget dropped a pending
         // resize. The widget's visual-properties throttle deduplicates it.
-        if let Some(viewport) = self.tab_viewport() {
-            self.resize_tab(ResizeRequest::new(self.viewport, Instant::now()).with_viewport(viewport));
-        }
+        self.sync_tab_geometry();
         self.sync_toolbar();
         self.scene();
         (self.output.notify)(UserEvent::Location(self.tabs.active.contents.status.location.clone()));
@@ -1640,7 +1716,14 @@ impl Host {
             _ => Ok(()),
         }
     }
-    fn resize_tab(&mut self, resize: ResizeRequest) {
+    fn sync_tab_geometry(&mut self) {
+        if let Some(viewport) = self.tab_viewport() {
+            self.resize_tab(ResizeRequest::new(self.viewport, Instant::now()), viewport);
+        }
+    }
+
+    fn resize_tab(&mut self, resize: ResizeRequest, viewport: Viewport) {
+        let resize = resize.for_page(viewport, self.tab_insets(viewport));
         let tab = &mut self.tabs.active;
         let contents = &tab.contents;
         for page in contents.primary_page().into_iter().chain(contents.pending_page()) {
@@ -1656,11 +1739,11 @@ impl Host {
             self.publish_widget_screen_geometry();
         }
         let viewport = geometry.viewport;
-        if previous.map(|g| g.viewport) == Some(viewport) {
+        if previous == Some(geometry) {
             return;
         }
         let resize = resize.unwrap_or_else(|| ResizeRequest::new(self.viewport, Instant::now()));
-        self.resize_tab(resize.with_viewport(viewport));
+        self.resize_tab(resize, viewport);
         if previous.is_some() {
             return;
         }
@@ -1689,14 +1772,16 @@ impl Host {
         if let Some(toolbar) = &mut self.toolbar {
             if viewport.widget() != previous_toolbar {
                 toolbar.content_geometry = None;
-                toolbar.page.resize(resize.with_viewport(viewport.widget()));
+                toolbar.page.resize(resize.for_page(viewport.widget(), PageInsets {
+                    safe_area: self.display.safe_area, ..Default::default()
+                }));
             }
         } else {
             // Content-only windows have no parent layout.
-            self.resize_tab(resize.with_viewport(self.overlay_viewport()));
+            self.resize_tab(resize, self.overlay_viewport());
         }
         if let Some(overlay) = &self.validation_overlay {
-            overlay.page.resize(resize.with_viewport(self.overlay_viewport()));
+            overlay.page.resize(resize.for_page(self.overlay_viewport(), self.overlay_insets()));
         }
         // Publish the new root immediately. Its next layout sizes the tab.
         self.scene();
@@ -1759,7 +1844,10 @@ impl Host {
                 // both committed and provisional widgets across suspension.
                 if self.visible != visible {
                     self.visible = visible;
-                    if !visible {
+                    if visible {
+                        // WasHidden drops any unacknowledged widget resize.
+                        self.sync_tab_geometry();
+                    } else {
                         self.source.set_paused(true);
                     }
                     let _ = self.frames.send(window_runtime::Command::Display(
@@ -1852,10 +1940,9 @@ impl Host {
             }
             Command::ViewportInsetBottom(px) => {
                 self.viewport_inset_bottom = px;
+                self.sync_tab_geometry();
                 if self.viewport.toolbar_at_bottom {
                     self.scene();
-                } else if let Some(page) = self.tabs.active.contents.primary_page() {
-                    page.set_viewport_insets(browser::page::ViewportInsets { occluded: px, ..Default::default() });
                 }
                 Ok(())
             }
@@ -1863,34 +1950,41 @@ impl Host {
                 let previous = self.display.screen;
                 let insets_changed = self.display.safe_area != next.safe_area;
                 self.display = next;
-                if insets_changed && self.viewport.toolbar_at_bottom {
-                    self.scene();
-                }
                 if previous.display_id != next.screen.display_id ||
                     previous.refresh_rate_millihertz != next.screen.refresh_rate_millihertz {
                     self.source.update_display(next.screen);
                 }
-                // Pending producers and hidden tabs can outlive the current
-                // window geometry without receiving a resize.
+                // Screen characteristics are global. Local viewport geometry
+                // follows the active slot, including the provisional Page.
+                let resize = ResizeRequest::new(self.viewport, Instant::now());
                 if let Some(toolbar) = &self.toolbar {
-                    toolbar.page.send(page::Command::DisplayChanged(next));
-                }
-                for tab in self.tabs.ordered() {
-                    for page in [tab.contents.primary_page(), tab.contents.pending_page()]
-                        .into_iter()
-                        .flatten()
-                    {
-                        page.send(page::Command::DisplayChanged(next));
+                    toolbar.page.send(page::Command::ScreenInfo(next.screen));
+                    if insets_changed {
+                        toolbar.page.resize(resize.for_page(self.viewport.widget(), PageInsets {
+                            safe_area: next.safe_area, ..Default::default()
+                        }));
                     }
                 }
-                if let Some(popup) = &self.popup {
-                    popup.page.send(page::Command::DisplayChanged(next));
+                for tab in self.tabs.ordered() {
+                    for page in tab.contents.primary_page().into_iter().chain(tab.contents.pending_page()) {
+                        page.send(page::Command::ScreenInfo(next.screen));
+                    }
                 }
-                if let Some(popup) = &self.select_popup {
-                    popup.page.send(page::Command::DisplayChanged(next));
+                for page in [
+                    self.popup.as_ref().map(|popup| &popup.page),
+                    self.select_popup.as_ref().map(|popup| &popup.page),
+                    self.validation_overlay.as_ref().map(|overlay| &overlay.page),
+                ].into_iter().flatten() {
+                    page.send(page::Command::ScreenInfo(next.screen));
+                    if insets_changed {
+                        page.resize(resize.for_page(self.overlay_viewport(), self.overlay_insets()));
+                    }
                 }
-                if let Some(overlay) = &self.validation_overlay {
-                    overlay.page.send(page::Command::DisplayChanged(next));
+                if insets_changed {
+                    self.sync_tab_geometry();
+                    if self.viewport.toolbar_at_bottom {
+                        self.scene();
+                    }
                 }
                 Ok(())
             }

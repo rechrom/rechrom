@@ -269,6 +269,21 @@
         ) {
             helper.SetStretchAmount(&mut Context { host: self }, id, amount)
         }
+        pub fn ElasticScrollBoundsInWidgetForInput(
+            &self,
+            helper: &scroll_elasticity_helper::ScrollElasticityHelperImpl,
+            id: ElementId,
+        ) -> Vector2dF {
+            let context = ReadContext { host: self };
+            // The viewport already uses widget pixels. Overflow scroll nodes
+            // live below the page scale transform.
+            let (bounds, scale) = if helper.IsRoot(&context, id) {
+                (self.VisualDeviceViewportSize(), 1.)
+            } else {
+                (helper.ScrollBounds(&context, id), self.PageScaleFactor())
+            };
+            Vector2dF::new(bounds.width() as f32 * scale, bounds.height() as f32 * scale)
+        }
         pub fn ElasticScrollOffsetForInput(
             &self,
             helper: &Box<crate::cc::input::scroll_elasticity_helper::ScrollElasticityHelperImpl>,

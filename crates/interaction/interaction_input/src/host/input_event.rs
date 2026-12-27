@@ -259,6 +259,8 @@ pub enum TouchArbitration {
 pub struct TouchArbitrationChange {
     pub start_id: u32,
     pub state: TouchArbitration,
+    /// Host delivery time, on the same clock as the raw contact.
+    pub time: std::time::Instant,
 }
 
 /// One system delivery for the current sample. Historical samples have

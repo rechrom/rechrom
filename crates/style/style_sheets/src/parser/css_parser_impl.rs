@@ -453,7 +453,10 @@ impl<'a> CSSParserImpl<'a> {
         let observer_copy = self.observer_.take();
         self.ConsumeDeclaration(stream, RuleType::kStyle, false);
         self.observer_ = observer_copy;
-        let result = !self.parsed_properties_.is_empty();
+        let result = !self.parsed_properties_.is_empty()
+            && self.parsed_properties_.iter().all(|property| {
+                crate::properties::css_exposure::HasPropertyImplementation(property.PropertyID())
+            });
         self.parsed_properties_.truncate(0); // Source resize(0) retains capacity.
         result
     }

@@ -39,6 +39,7 @@ pub fn WithPreparedHitTest<T>(
     let child_frames = FrameTreeChildFrames { tree: view.tree };
     let query = PreparedPointerHitTest {
         document: view.document,
+        frame_size: view.view.physical_size,
         layout: output,
         fragments,
         paint: view.paint,

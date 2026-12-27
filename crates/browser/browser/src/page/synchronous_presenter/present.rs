@@ -120,11 +120,6 @@ impl SynchronousPresenter {
         self.needs_begin_frames
     }
 
-    /// The InputRouter widget scale of the active tree.
-    pub(in crate::page) fn InputScale(&self) -> f64 {
-        self.input_scale
-    }
-
     pub(in crate::page) fn InvalidatePresented(&mut self) {
         self.presented = None;
     }

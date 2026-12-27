@@ -178,6 +178,8 @@ pub struct DOMBindingsHost {
     >,
     /// Live page/frame focus projected for this original Document identity.
     pub read_document_focus: Option<Rc<dyn Fn(dom::Node) -> Option<DocumentFocusState>>>,
+    /// Whether this Window still belongs to a visible Page.
+    pub read_page_visibility: Option<Rc<dyn Fn() -> bool>>,
     pub read_frame: Option<FramePropertyGetter>,
     pub write_frame_name: Option<Rc<dyn Fn(Rc<[u16]>)>>,
     /// The Window's named child frames (`NamedChildFrameGetter`). None
@@ -241,6 +243,8 @@ pub struct DOMBindingsHost {
     /// None means this used metric is not applicable (for example CSS width
     /// on a non-replaced inline); CSSOM then serializes the computed value.
     pub read_metric: Option<webapi_dom::doors::ReadUsedMetric>,
+    /// LocalDOMWindow::GetViewportSize after updating the mobile frame.
+    pub read_viewport_size: Option<Box<dyn Fn() -> Option<(i32, i32)>>>,
     /// The outermost main frame's VisualViewport. Subframes use their own layout size.
     pub read_visual_viewport: Option<Box<dyn Fn() -> Option<VisualViewportGeometry>>>,
     /// getComputedStyle of a custom property: Style's computed `--name`.

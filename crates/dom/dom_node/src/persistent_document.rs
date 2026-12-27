@@ -7142,6 +7142,9 @@ impl PersistentDocument {
                     .RecordAnchorRemoved(self.arena[node].id);
             }
             self.RemoveExpectRenderBlockingLink(node);
+            if stateful_insertion_point_connected && self.IsViewportMetaElement(node) {
+                self.InvalidateViewportMeta();
+            }
             if stateful_insertion_point_connected && self.IsTextScaleMetaElement(node) {
                 self.TextScaleMetaChanged();
             }
@@ -8135,7 +8138,7 @@ impl PersistentDocument {
             &lifecycle_change.name,
             &lifecycle_change.namespace,
         );
-        self.EditingMetaAttributeChanged(element, &lifecycle_change);
+        self.MetaAttributeChanged(element, &lifecycle_change);
         self.CanvasDimensionAttributeChanged(
             element,
             &lifecycle_change.name,
@@ -8606,7 +8609,7 @@ impl PersistentDocument {
             &lifecycle_change.name,
             &lifecycle_change.namespace,
         );
-        self.EditingMetaAttributeChanged(element, &lifecycle_change);
+        self.MetaAttributeChanged(element, &lifecycle_change);
         self.CanvasDimensionAttributeChanged(
             element,
             &lifecycle_change.name,
@@ -9961,6 +9964,9 @@ impl PersistentDocument {
             {
                 self.attribute_lifecycle
                     .RecordAnchorInserted(self.arena[node].id);
+            }
+            if self.IsViewportMetaElement(node) && self.IsConnectedToDocument(node) {
+                self.InvalidateViewportMeta();
             }
             if self.IsTextScaleMetaElement(node) && self.IsConnectedToDocument(node) {
                 self.TextScaleMetaChanged();

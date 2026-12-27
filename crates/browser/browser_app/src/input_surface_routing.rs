@@ -540,7 +540,11 @@ mod tests {
             }],
             ..Default::default()
         };
-        let pending = TouchArbitrationChange { start_id: 1, state: TouchArbitration::Pending };
+        let pending = TouchArbitrationChange {
+            start_id: 1,
+            state: TouchArbitration::Pending,
+            time: std::time::Instant::now(),
+        };
         let grant = TouchArbitrationChange { state: TouchArbitration::Granted, ..pending };
         assert_eq!(routes.TouchArbitrationChanged(pending), None);
         assert_eq!(routes.Touch(&down(1), Some(target)), (Some(target), Some(pending)));

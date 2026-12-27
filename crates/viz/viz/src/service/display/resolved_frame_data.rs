@@ -10,7 +10,7 @@ use viz_common::draw_quad::{QuadMaterial, RenderPassId};
 use viz_common::offset_tag::OffsetTag;
 use viz_common::{CompositorFrame, CompositorRenderPass, ResourceId};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     error::Error,
     fmt,
 };
@@ -446,10 +446,19 @@ pub fn ValidateFrame(frame: &CompositorFrame) -> Result<(), FrameValidationError
             return Err(FrameValidationError::DuplicateRenderPass);
         }
     }
-    let mut resources = HashSet::new();
+    // LayerTreeHostImpl::GenerateCompositorFrame exports one reference per
+    // quad. As in DisplayResourceProvider::ReceiveFromChild, repeated uses
+    // share a mapping. Keep every export for Surface::ReturnedResources.
+    let mut resources = HashMap::with_capacity(frame.resource_list.len());
     for resource in &frame.resource_list {
-        if !resources.insert(resource.id) {
-            return Err(FrameValidationError::DuplicateResource);
+        if let Some(previous) = resources.insert(resource.id, resource) {
+            if previous.shared_image.RasterAllocationId() != resource.shared_image.RasterAllocationId()
+                || previous.sync_token != resource.sync_token
+                || previous.synchronization_type != resource.synchronization_type
+                || previous.source != resource.source
+            {
+                return Err(FrameValidationError::DuplicateResource);
+            }
         }
     }
     for (parent_index, pass) in frame.render_pass_list.iter().enumerate() {
@@ -463,7 +472,7 @@ pub fn ValidateFrame(frame: &CompositorFrame) -> Result<(), FrameValidationError
             match quad.material {
                 QuadMaterial::Tile { resource_id, .. }
                 | QuadMaterial::Texture { resource_id, .. }
-                    if !resources.contains(&resource_id) =>
+                    if !resources.contains_key(&resource_id) =>
                 {
                     return Err(FrameValidationError::MissingResource);
                 }
@@ -482,7 +491,7 @@ pub fn ValidateFrame(frame: &CompositorFrame) -> Result<(), FrameValidationError
                     if child_index >= parent_index {
                         return Err(FrameValidationError::InvalidRenderPassOrder);
                     }
-                    if mask_resource_id.0 != 0 && !resources.contains(&mask_resource_id) {
+                    if mask_resource_id.0 != 0 && !resources.contains_key(&mask_resource_id) {
                         return Err(FrameValidationError::MissingResource);
                     }
                 }

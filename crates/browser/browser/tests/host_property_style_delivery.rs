@@ -153,6 +153,30 @@ fn assert_control_state(page: &Page, control_id: u64, checked: bool, value: &str
 }
 
 #[test]
+fn position_try_detection_agrees_across_style_and_supports_queries() {
+    test_thread::run(|| {
+        let (mut page, _) = fixture();
+        evaluate(
+            &mut page,
+            r#"
+            const style = document.documentElement.style;
+            if (!('position' in style) || !CSS.supports('position', 'fixed'))
+                throw new Error('missing fixed positioning');
+            for (const [name, property, value] of [
+                ['positionTry', 'position-try', 'flip-block'],
+                ['positionTryFallbacks', 'position-try-fallbacks', 'flip-block'],
+                ['positionTryOrder', 'position-try-order', 'most-height']
+            ]) {
+                if (name in style || property in style || name in getComputedStyle(document.body)
+                    || CSS.supports(property, value) || CSS.supports(property + ': ' + value))
+                    throw new Error('advertised unavailable fallback placement: ' + property);
+            }
+            "#,
+        );
+    });
+}
+
+#[test]
 fn author_checked_and_value_accessors_deliver_shadow_style_and_source_control_state() {
     test_thread::run(|| {
         let (mut page, errors) = fixture();

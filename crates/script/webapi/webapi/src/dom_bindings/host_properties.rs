@@ -523,6 +523,7 @@ pub(super) fn is_event_handler(name: &str) -> bool {
             | "onmouseup"
             | "onmousemove"
             | "onreadystatechange"
+            | "onvisibilitychange"
             | "onfullscreenchange"
             | "onfullscreenerror"
     )

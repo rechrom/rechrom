@@ -98,7 +98,7 @@ impl PersistentDocument {
                 .AttributeValueUTF16("name")
                 .is_some_and(|v| AsciiEqual(&v, b"text-scale"))
     }
-    pub(super) fn EditingMetaAttributeChanged(
+    pub(super) fn MetaAttributeChanged(
         &mut self,
         node: usize,
         change: &crate::attribute_lifecycle::AttributeChange,
@@ -109,14 +109,15 @@ impl PersistentDocument {
         {
             return;
         }
-        let changed_text_scale_name = change.name == "name"
-            && change
-                .old_value
-                .as_ref()
-                .is_some_and(|v| v.eq_ignore_ascii_case("text-scale"));
-        if matches!(change.name.as_str(), "name" | "content")
-            && (self.IsTextScaleMetaElement(node) || changed_text_scale_name)
-        {
+        if !matches!(change.name.as_str(), "name" | "content") {
+            return;
+        }
+        let renamed = |name| change.name == "name"
+            && change.old_value.as_ref().is_some_and(|v| v.eq_ignore_ascii_case(name));
+        if self.IsViewportMetaElement(node) || renamed("viewport") {
+            self.InvalidateViewportMeta();
+        }
+        if self.IsTextScaleMetaElement(node) || renamed("text-scale") {
             self.TextScaleMetaChanged();
         }
     }

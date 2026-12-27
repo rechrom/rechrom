@@ -8,6 +8,7 @@ pub trait LayerTreeSettingsFeatures {
     fn DeferImplInvalidation(&self) -> bool;
     fn DeferImplInvalidationFrames(&self) -> i32;
     fn ScrollEventDispatchMode(&self) -> &str;
+    fn OverscrollEffectOnNonRootScrollers(&self) -> bool;
     fn WaitForLateScrollEvents(&self) -> bool;
     fn WaitForLateScrollEventsDeadlineRatio(&self) -> f64;
     fn ImageDecodeWorkingSetBytes(&self, for_renderer: bool) -> usize;
@@ -28,6 +29,7 @@ pub struct LayerTreeSettingsFeatureValues {
     pub defer_impl_invalidation: bool,
     pub defer_impl_invalidation_frames: i32,
     pub scroll_event_dispatch_mode: String,
+    pub overscroll_effect_on_non_root_scrollers: bool,
     pub wait_for_late_scroll_events: bool,
     pub wait_for_late_scroll_events_deadline_ratio: f64,
     pub renderer_image_decode_working_set_bytes: usize,
@@ -44,6 +46,8 @@ impl LayerTreeSettingsFeatureValues {
             defer_impl_invalidation: true,
             defer_impl_invalidation_frames: 4,
             scroll_event_dispatch_mode: "DispatchScrollEventsUntilDeadline".into(),
+            // cc/base/features.cc kOverscrollEffectOnNonRootScrollers.
+            overscroll_effect_on_non_root_scrollers: true,
             // QueuedInputHandlerClient is the embedding's CTEQ boundary. It
             // reports queued precision-wheel updates and InputHandler drains
             // them from WillBeginImplFrame before the deadline decision.
@@ -72,6 +76,9 @@ impl LayerTreeSettingsFeatures for LayerTreeSettingsFeatureValues {
     }
     fn ScrollEventDispatchMode(&self) -> &str {
         &self.scroll_event_dispatch_mode
+    }
+    fn OverscrollEffectOnNonRootScrollers(&self) -> bool {
+        self.overscroll_effect_on_non_root_scrollers
     }
     fn WaitForLateScrollEvents(&self) -> bool {
         self.wait_for_late_scroll_events
