@@ -2,6 +2,7 @@
 //! This is the explicitly local Rust command interface, not a translation of Chromium's
 //! DisplayItemList or an assertion of C++ SkCanvas API/ABI equivalence.
 #![allow(non_camel_case_types)]
+use font_engine::embedder::SharedFontBytes;
 use std::sync::Arc;
 
 #[repr(C)]
@@ -843,7 +844,7 @@ pub struct FontFace<'a> {
     /// Optional retained immutable backing. Implementations must expose the same
     /// stable immutable full slice for their lifetime. Its view must match `bytes`;
     /// borrowed/reassigned views safely fall back to an owned exact-byte copy.
-    pub bytes_owner: Option<std::sync::Arc<dyn AsRef<[u8]> + Send + Sync>>,
+    pub bytes_owner: Option<Arc<SharedFontBytes>>,
     pub face_index: u32,
     pub variations: Vec<FontVariation>,
 }
@@ -859,7 +860,7 @@ pub struct DirectTypeface {
     pub weight: f64,
     pub italic: bool,
     pub bytes: &'static [u8],
-    pub bytes_owner: std::sync::Arc<dyn AsRef<[u8]> + Send + Sync>,
+    pub bytes_owner: Arc<SharedFontBytes>,
     pub face_index: u32,
 }
 impl DirectTypeface {
@@ -883,7 +884,7 @@ impl PartialEq for DirectTypeface {
 }
 impl FontFace<'_> {
     #[doc(hidden)]
-    pub fn shared_bytes(&self) -> Option<&std::sync::Arc<dyn AsRef<[u8]> + Send + Sync>> {
+    pub fn shared_bytes(&self) -> Option<&Arc<SharedFontBytes>> {
         self.bytes_owner.as_ref().filter(|owner| {
             let view: &[u8] = owner.as_ref().as_ref();
             view.as_ptr() == self.bytes.as_ptr() && view.len() == self.bytes.len()
@@ -894,7 +895,7 @@ impl FontFace<'_> {
 // immutable owner, like SkTypeface/SkData, or copy unowned source bytes. A live
 // owner makes its full-slice address a safe fast path, without address reuse.
 enum FontDataBacking {
-    Shared(std::sync::Arc<dyn AsRef<[u8]> + Send + Sync>),
+    Shared(Arc<SharedFontBytes>),
     Copied(Box<[u8]>),
 }
 #[doc(hidden)]
@@ -1072,8 +1073,8 @@ mod font_identity_tests {
             !identity.matches(&face(&bytes)),
             "same allocation, new bytes"
         );
-        let owner: std::sync::Arc<dyn AsRef<[u8]> + Send + Sync> =
-            std::sync::Arc::new(vec![5; 2 * 1024 * 1024 + 1]);
+        let owner: std::sync::Arc<font_engine::embedder::SharedFontBytes> =
+            std::sync::Arc::new(vec![5; 2 * 1024 * 1024 + 1].into());
         let weak = std::sync::Arc::downgrade(&owner);
         let mut shared = face(owner.as_ref().as_ref());
         shared.bytes_owner = Some(owner.clone());

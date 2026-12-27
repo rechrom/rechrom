@@ -271,7 +271,17 @@ impl BrowserSystemFontProvider {
                 }
             }
         }
-        face.bytes = bytes.clone();
+        #[cfg(target_vendor = "apple")]
+        {
+            let Some(opened) = host.open_typeface(bytes, face.face_index) else {
+                return SystemFontAnswer::Unavailable;
+            };
+            face.bytes = opened;
+        }
+        #[cfg(not(target_vendor = "apple"))]
+        {
+            face.bytes = bytes.clone();
+        }
         SystemFontAnswer::Face(face)
     }
 }

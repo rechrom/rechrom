@@ -282,6 +282,21 @@ impl RecordShaderCache {
     }
 }
 
+fn needs_sized_typeface(
+    bytes: &[u8],
+    index: u32,
+    _owner: Option<&font_engine::embedder::SharedFontBytes>,
+) -> bool {
+    #[cfg(target_vendor = "apple")]
+    if _owner
+        .and_then(|b| exact_system_font::selected(b, index))
+        .is_some()
+    {
+        return false;
+    }
+    sfnt_face_table(bytes, index, b"hvgl").is_some()
+}
+
 struct CachedTypeface {
     identity: command::FontDataIdentity,
     variations: Vec<command::FontVariation>,
@@ -309,12 +324,16 @@ impl TypefaceCache {
         // SkTypeface identity is face + variation coordinates. Text size lives
         // on SkFont and must not split the typeface cache; doing so repeatedly
         // rebuilt the selected face of a TTC into an owned standalone SFNT.
-        // Apple's private `hvgl` faces are the exception because their guarded
-        // font reconstruction is explicitly size-dependent.
-        let font_size_bits = sfnt_face_table(face.bytes, face.face_index, b"hvgl")
-            .is_some()
-            .then(|| item.font_size.to_bits())
-            .unwrap_or_default();
+        // Reconstructing hvgl without a retained face still depends on size.
+        let font_size_bits = if needs_sized_typeface(
+            face.bytes,
+            face.face_index,
+            face.shared_bytes().map(Arc::as_ref),
+        ) {
+            item.font_size.to_bits()
+        } else {
+            0
+        };
         let matches = |entry: &CachedTypeface| {
             entry.font_size_bits == font_size_bits
                 && entry.variations.as_slice() == variations.as_ref()
@@ -401,6 +420,7 @@ fn sfnt_face_table<'a>(bytes: &'a [u8], face_index: u32, tag: &[u8; 4]) -> Optio
 #[cfg(target_vendor = "apple")]
 mod exact_system_font {
     use super::*;
+    use font_engine::embedder::SharedFontBytes;
     use core::ffi::c_void;
     use skia::src::ports::SkTypeface_mac_ct::{
         CFData, CFString, CFStringRef, CTFont, CTFontRef, SkMakeTypefaceFromCTFont,
@@ -410,7 +430,7 @@ mod exact_system_font {
 
     impl<T> Owned<T> {
         unsafe fn new(value: *mut T) -> Option<Self> {
-            (!value.is_null()).then_some(Self(value))
+            (!value.is_null()).then(|| Self(value))
         }
 
         fn get(&self) -> *mut T {
@@ -465,24 +485,56 @@ mod exact_system_font {
             && unsafe { core::slice::from_raw_parts(data, length as usize) } == expected
     }
 
-    /// Font selection already chose the exact face. Recover an installed
-    /// system face by its PostScript identity and accept it only when the same
-    /// core SFNT tables match. Chromium keeps the selected CTFont/SkTypeface;
-    /// this guarded reconstruction preserves that path instead of copying a
-    /// large TTC into a standalone SFNT. Web fonts whose tables do not match
-    /// an installed face continue through the stream fallback below. Apple's
-    /// private `hvgl` faces additionally require this path for correctness.
-    pub(super) fn make(
-        bytes: &[u8],
-        face_index: u32,
-        resolved_family: &str,
-        size: f32,
-    ) -> Option<skia::src::core::SkTypeface::SkTypefaceRef> {
-        let matches = |font: CTFontRef| {
-            [b"name", b"head", b"maxp", b"cmap"]
-                .iter()
-                .all(|tag| table_matches(font, bytes, face_index, *tag))
-        };
+    type Typeface = skia::src::core::SkTypeface::SkTypefaceRef;
+
+    // Only this backend can attach a verified SkTypeface to a selection.
+    struct SelectedTypeface(Typeface);
+
+    fn matches_face(font: CTFontRef, bytes: &[u8], index: u32) -> bool {
+        [b"name", b"head", b"maxp", b"cmap"]
+            .iter()
+            .all(|tag| table_matches(font, bytes, index, *tag))
+    }
+
+    impl SkiaFontBackendFactory {
+        /// Blink font_platform_data_mac.mm, FontPlatformDataFromCTFont.
+        /// Keep the selected typeface for both metrics and raster. Private UI
+        /// fallbacks cannot reliably be recreated from a family name or stream.
+        ///
+        /// # Safety
+        /// The caller must keep a valid CTFont alive through this call.
+        pub unsafe fn FromCTFont(
+            bytes: &SharedFontBytes,
+            index: u32,
+            font: *const c_void,
+        ) -> Option<SharedFontBytes> {
+            let font: CTFontRef = font.cast_mut().cast();
+            if matches_face(font, bytes, index) {
+                if let Some(typeface) = unsafe { SkMakeTypefaceFromCTFont(font) } {
+                    return Some(bytes.with_platform_typeface(index, SelectedTypeface(typeface)));
+                }
+            }
+            // A normal SFNT still has the stream path. Reject a private
+            // hvgl face here if we cannot supply a matching native typeface.
+            sfnt_face_table(bytes, index, b"hvgl").is_none().then(|| bytes.clone())
+        }
+    }
+
+    pub(super) fn selected(bytes: &SharedFontBytes, index: u32) -> Option<&Typeface> {
+        bytes
+            .platform_typeface::<SelectedTypeface>(index)
+            .map(|t| &t.0)
+    }
+
+    pub(super) fn make(face: &command::FontFace<'_>, size: f32) -> Option<Typeface> {
+        let (bytes, face_index, resolved_family) = (face.bytes, face.face_index, face.resolved_family);
+        if let Some(typeface) = face.shared_bytes().and_then(|b| selected(b, face_index)) {
+            return Some(typeface.clone());
+        }
+
+        // Byte-only sources may reuse an installed face only if its SFNT
+        // tables agree. Otherwise they go through the stream path.
+        let matches = |font: CTFontRef| matches_face(font, bytes, face_index);
         let finish = |font: CTFontRef| unsafe { SkMakeTypefaceFromCTFont(font) };
 
         // CoreText intentionally rejects direct requests for dot-prefixed
@@ -677,12 +729,7 @@ fn create_raster_typeface(
     if face.bytes.is_empty() {
         return Err(io::Error::other("translated glyph font has no bytes"));
     }
-    let base = if let Some(typeface) = exact_system_font::make(
-        face.bytes,
-        face.face_index,
-        face.resolved_family,
-        item.font_size as f32,
-    ) {
+    let base = if let Some(typeface) = exact_system_font::make(face, item.font_size as f32) {
         typeface
     } else {
         let font_data = standalone_font_data(face.bytes, face.face_index)?;
@@ -1039,9 +1086,7 @@ impl SkiaFontBackend {
         resolved_family: Arc<str>,
         variations: Vec<font_engine::description::FontVariation>,
     ) -> Self {
-        // Apple's private hvgl faces cannot be reconstructed from their SFNT
-        // bytes and are selected through CTFont at the requested size.
-        let size_dependent = sfnt_face_table(&bytes, face_index, b"hvgl").is_some();
+        let size_dependent = needs_sized_typeface(&bytes, face_index, Some(&bytes));
         let typeface = (!size_dependent)
             .then(|| Self::CreateTypeface(&bytes, face_index, &resolved_family, &variations, 12.0));
         Self {
@@ -1320,7 +1365,7 @@ fn font_face_data(face: &command::FontFace<'_>) -> Arc<skia::src::core::SkData::
     unsafe extern "C" fn release(_bytes: *const u8, context: *mut core::ffi::c_void) {
         unsafe {
             drop(Box::from_raw(
-                context.cast::<Arc<dyn AsRef<[u8]> + Send + Sync>>(),
+                context.cast::<Arc<font_engine::embedder::SharedFontBytes>>(),
             ));
         }
     }
