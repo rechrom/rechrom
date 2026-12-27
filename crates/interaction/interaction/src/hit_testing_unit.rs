@@ -239,6 +239,16 @@ impl HitTestingUnit {
             .map_err(|_| ResidentCursorError::MissingFrameGeometry)?
     }
 
+    /// Read-only visual hit after the local root has completed PrePaint.
+    /// Do not dispatch input, cross a child frame or force a lifecycle update.
+    pub fn VisualNodeAtPoint(
+        &self,
+        view: &interaction_hit_testing::frame::FrameView<'_>,
+        point: layout::values::Offset,
+    ) -> Result<Option<u64>, ResidentCursorError> {
+        WithResidentQuery(view, |query| cursor::VisualNodeAtPoint(view.document, point, query))
+    }
+
     /// Document::caretRangeFromPoint / caretPositionFromPoint's caret
     /// position of `frame` at `point` (CSS pixels of the frame's viewport):
     /// HitTestInDocument (LayoutView::HitTest after its PrePaintClean

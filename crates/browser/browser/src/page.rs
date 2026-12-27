@@ -36,7 +36,7 @@ pub use config::{PageConfig, PagePreferences, ScriptConfig};
 mod routing;
 mod input;
 mod host;
-pub use host::PageHostInput;
+pub use host::{PageHostInput, ViewportInsets};
 use viz_common::ResourceId;
 use compositor_tree::geometry::{
     PointF as CompositorPointF, Rect as CompositorRect, RectF as CompositorRectF,
@@ -637,6 +637,8 @@ pub trait WebViewClient {
     /// Host notification independent of frame painting; map this to the window cursor.
     /// chrome_client.h `ChromeClient::SetCursor`.
     fn DidChangeCursor(&mut self, _cursor: Cursor) {}
+    /// Embedding extension for the top obscured inset (WebKit FixedContainerEdges).
+    fn DidChangeTopFixedColor(&mut self, _color: Option<foundation::Color>) {}
     /// ValidationMessageClient's browser-owned overlay state. Coordinates are
     /// CSS pixels in this Page's content viewport, independent of author DOM.
     /// Page-level: core/page/validation_message_client.h, owned by the Page

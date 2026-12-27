@@ -114,6 +114,7 @@ struct BrowserRoot {
     menu: Option<MenuKind>,
     panel: Panel,
     dock_bottom: Option<u32>,
+    top_colors: BTreeMap<Document, u32>,
     load_progress: Option<u8>,
     // Only the active main view can inherit a committed predecessor's pixels.
     paint_holding: Option<(Document, Instant)>,
@@ -170,6 +171,7 @@ impl BrowserRoot {
                 });
             }
         }
+        let previous_document = self.bindings[0].map(|(doc, _)| doc);
         for ((binding, id), document) in self.bindings.iter_mut().zip(EMBEDDED_VIEWS).zip(documents) {
             let next = document.and_then(|doc| {
                 self.surfaces.get(&doc).map(|&surface| (doc, surface))
@@ -184,6 +186,12 @@ impl BrowserRoot {
                     surface: next.map(|(_, surface)| surface),
                 });
             }
+        }
+        // Follow the surface that is actually shown, including paint holding.
+        let shown = self.bindings[0].map(|(doc, _)| doc);
+        if viewport.toolbar_at_bottom && shown != previous_document {
+            let color = shown.and_then(|doc| self.top_colors.get(&doc).copied());
+            patches.push(BrowserView::top_inset(color));
         }
         if self.menu.is_some() || !self.panel.html.is_empty() {
             let next = self.menu.map_or_else(Panel::default, |kind| {
@@ -527,6 +535,7 @@ pub(crate) fn spawn(
             menu: None,
             panel: Panel::default(),
             dock_bottom: None,
+            top_colors: BTreeMap::new(),
             load_progress: None,
             paint_holding: None,
             bindings: Default::default(),
@@ -679,13 +688,17 @@ impl Host {
     }
     // The painted controls end at the safe edge. The row already includes
     // bottom padding, which becomes the gap above a docked keyboard.
-    fn dock_bottom(&self) -> u32 {
+    fn resting_dock_bottom(&self) -> u32 {
         let safe = self.display.safe_area.map_or(0, |s| s.bottom);
         let padding = self.toolbar.as_ref().map_or(0, |root| {
             u32::from(root.view.layout.navigation.padding)
         });
         let offset = f64::from(safe.saturating_sub(padding)) * self.viewport.scale;
-        self.viewport_inset_bottom.max(offset.round() as u32)
+        offset.round() as u32
+    }
+
+    fn dock_bottom(&self) -> u32 {
+        self.viewport_inset_bottom.max(self.resting_dock_bottom())
     }
 
     fn content_inset_bottom(&self) -> u32 {
@@ -793,6 +806,7 @@ impl Host {
             let document = chrome.page.document;
             live_documents.push(document);
             placements.push(Placement { document, destination: root });
+            chrome.top_colors.retain(|doc, _| live_documents.contains(doc));
             chrome.surfaces.retain(|doc, _| live_documents.contains(doc));
             root_revision = chrome.embed(children, &self.tabs, viewport, dock_bottom);
             embedded.extend(chrome.bindings.iter().flatten().copied());
@@ -825,9 +839,18 @@ impl Host {
         } else {
             0
         };
-        let bottom = self.content_inset_bottom();
+        let bottom = if viewport.toolbar_at_bottom {
+            self.resting_dock_bottom().saturating_add(viewport.toolbar_pixels())
+        } else {
+            0
+        };
+        let insets = browser::page::ViewportInsets {
+            top,
+            bottom,
+            occluded: self.content_inset_bottom().saturating_sub(bottom),
+        };
         if let Some(page) = self.tabs.active.contents.primary_page() {
-            page.set_viewport_insets(top, bottom);
+            page.set_viewport_insets(insets);
             page.visible(self.visible);
         }
         // A provisional main frame is not embedded until HistoryCommitted,
@@ -836,7 +859,7 @@ impl Host {
         // consumes the initial physical pulse while cc is waiting on main;
         // the committed replacement can then never publish its first frame.
         if let Some(page) = self.tabs.active.contents.pending_page() {
-            page.set_viewport_insets(top, bottom);
+            page.set_viewport_insets(insets);
             page.visible(self.visible);
         }
         if let Some(popup) = &self.popup {
@@ -1772,7 +1795,7 @@ impl Host {
                 if self.viewport.toolbar_at_bottom {
                     self.scene();
                 } else if let Some(page) = self.tabs.active.contents.primary_page() {
-                    page.set_viewport_insets(0, px);
+                    page.set_viewport_insets(browser::page::ViewportInsets { occluded: px, ..Default::default() });
                 }
                 Ok(())
             }
@@ -2683,6 +2706,19 @@ impl Host {
         Ok(())
     }
     fn event(&mut self, document: Document, event: Event) -> io::Result<()> {
+        if let Event::TopFixedColor(color) = event {
+            if let Some(chrome) = &mut self.toolbar {
+                if let Some(color) = color {
+                    chrome.top_colors.insert(document, color);
+                } else {
+                    chrome.top_colors.remove(&document);
+                }
+                if chrome.bindings[0].is_some_and(|(doc, _)| doc == document) {
+                    chrome.page.visual_patch(BrowserView::top_inset(color));
+                }
+            }
+            return Ok(());
+        }
         if let Event::SurfaceChanged(surface) = event {
             if let Some(chrome) = &mut self.toolbar {
                 chrome.surfaces.insert(document, surface);

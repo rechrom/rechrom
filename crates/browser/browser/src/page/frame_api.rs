@@ -234,7 +234,7 @@ impl PageState {
     /// The visible viewport excludes overlapping controls and the keyboard.
     pub(super) fn VisibleViewportSize(&self) -> gfx::Size {
         let frame = self.WidgetViewportSize();
-        gfx::Size::new(frame.width(), self.widget.layer_tree.VisibleHeight(frame.height()))
+        gfx::Size::new(frame.width(), self.widget.layer_tree.viewport_insets.get().visible_height(frame.height()))
     }
     pub(super) fn WidgetViewportSize(&self) -> gfx::Size {
         let size = self.MainFrame().View().layout_size.get();

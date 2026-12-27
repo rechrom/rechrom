@@ -4932,6 +4932,9 @@ impl PrePaintTreeWalk {
         }) {
             self.PropertyValuesChangedOutsideWalk();
         }
+        if changed {
+            self.property_node_store.UpdateVisualViewportScrollOffset(state);
+        }
         self.visual_viewport_state = Some(state);
         changed
     }
@@ -7527,7 +7530,14 @@ impl PrePaintTreeWalk {
         self.logical_effects_changed.clear();
         self.visited_inline_outline = false;
         self.property_node_store.BeginUpdate();
-        let viewport = ArtifactViewport(root.Cursor().DocumentResources().map(|resources| &**resources));
+        let mut viewport = ArtifactViewport(root.Cursor().DocumentResources().map(|resources| &**resources));
+        // The embedding surface clips the underlay. Extending the clip must
+        // not extend the scrollport used by fixed and sticky descendants.
+        if let (Some(clip), Some(state)) = (&mut viewport, self.visual_viewport_state) {
+            if !state.main_frame_clips_content {
+                clip.height += f64::from(state.origin_y) + f64::from(state.bottom_inset);
+            }
+        }
         // The device scale factor between Rechrom's DIPs and Blink's space:
         // the frame's DevicePixelRatio over its LayoutZoomFactor
         // (LocalFrame::DevicePixelRatio multiplies the two).

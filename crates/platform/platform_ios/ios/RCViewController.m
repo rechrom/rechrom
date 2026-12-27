@@ -160,7 +160,7 @@ static const float RCMinimumActiveFPS = 30.f;
     self.displayLink = nil;
 }
 
-- (RCGeometry)geometry {
+- (RCGeometry)geometryInView:(UIView *)container {
     UIWindowScene *scene = self.window.windowScene;
     UIScreen *screen = scene.screen;
     CGRect rect = [self convertRect:self.bounds toCoordinateSpace:screen.coordinateSpace];
@@ -173,13 +173,17 @@ static const float RCMinimumActiveFPS = 30.f;
         case UIInterfaceOrientationPortraitUpsideDown: angle = 180; break;
         default: break;
     }
+    // The keyboard clips the surface's superview, so its propagated safe
+    // insets can disappear. Measure the controller's safe area in the
+    // full surface instead. Keyboard overlap is reported separately.
+    CGRect safe = [self convertRect:container.safeAreaLayoutGuide.layoutFrame fromView:container];
     return (RCGeometry){
         .width = lround(self.bounds.size.width * scale), .height = lround(self.bounds.size.height * scale),
         .scale = scale, .x = lround(rect.origin.x), .y = lround(rect.origin.y),
         .screenWidth = lround(size.width), .screenHeight = lround(size.height),
         .hz = (uint32_t)screen.maximumFramesPerSecond, .angle = angle,
-        .safeTop = lround(self.safeAreaInsets.top),
-        .safeBottom = lround(self.safeAreaInsets.bottom),
+        .safeTop = lround(MAX(0, CGRectGetMinY(safe) - CGRectGetMinY(self.bounds))),
+        .safeBottom = lround(MAX(0, CGRectGetMaxY(self.bounds) - CGRectGetMaxY(safe))),
         .p3 = self.traitCollection.displayGamut == UIDisplayGamutP3,
     };
 }
@@ -351,11 +355,6 @@ static const float RCMinimumActiveFPS = 30.f;
     return self;
 }
 
-#if !defined(RC_SCROLL_PROBE)
-// The browser draws a light scrim behind the status bar in both appearances.
-- (UIStatusBarStyle)preferredStatusBarStyle { return UIStatusBarStyleDarkContent; }
-#endif
-
 - (void)loadView {
     self.view = [UIView new];
     self.view.backgroundColor = UIColor.systemBackgroundColor;
@@ -436,7 +435,7 @@ static const float RCMinimumActiveFPS = 30.f;
 
 - (void)updateGeometry:(BOOL)resume {
     if (_disconnected || !_surface.window.windowScene || CGRectIsEmpty(_surface.bounds)) return;
-    RCGeometry g = _surface.geometry;
+    RCGeometry g = [_surface geometryInView:self.view];
     if (!g.width || !g.height) return;
     _surface.content.accessibilityFrameInContainerSpace = _surface.bounds;
     if (_surface.contentScaleFactor != g.scale) _surface.contentScaleFactor = g.scale;

@@ -14,14 +14,26 @@ input client and the system pasteboard.
 
 The rendering surface implements UIKit’s `UITextInput` protocol directly. It stays first responder while the scene is active. When a Page reports an editable field, UIKit presents the system keyboard unless the field has `inputmode="none"`. Both the address bar and web forms share this path. The Page owns the text, selection and composition, and acknowledges edits so a delayed update cannot replace a newer candidate. No hidden native text editor or BrowserEngineKit entitlement is required for this input path.
 
-The drawing surface runs from the top safe edge to the bottom of the
-window. UIKit reports the bottom safe inset and any keyboard overlap.
-The browser positions the controls above the home gesture or keyboard,
-and reserves their combined height in the document's visual viewport.
-The page can scroll its last line above the controls. When the keyboard
-opens, the bar rises and the viewport can pan to reveal the focused field.
-The layout viewport and CSS viewport units stay stable. Web content can
-observe the change through `window.visualViewport`.
+The tab draws across the full window, including the areas behind the
+translucent controls. The layout viewport runs from the top safe edge to
+the resting toolbar. This keeps sticky headers below the status bar and
+lets the last line scroll above the toolbar. When the keyboard opens, the
+toolbar rises and only the visual viewport shrinks. It can pan to reveal
+the focused field while the layout viewport and CSS viewport units stay
+stable. Pages can observe the change through `window.visualViewport`.
+
+The status bar normally overlays a gradient. When an opaque fixed or
+sticky header spans the top edge, the browser Page extends its solid
+background into the top inset. The tab reports color changes through
+`WebViewClient` after a read-only hit on the prepared main frame. This
+follows WebKit’s `LocalFrameView::fixedContainerEdges` design. UIKit
+chooses the status bar contrast.
+
+The browser UI fills the resting inset. The tab commits the same optional
+color to cc. During a top bounce, cc fills only the exposed background
+between the resting edge and the inner viewport’s drawn origin. Both
+edges use the current frame’s transforms, so the extension follows the
+elastic return without a browser UI update on each frame.
 
 ## Scrolling and display
 

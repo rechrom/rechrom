@@ -2452,6 +2452,20 @@ impl<'a> LayoutOutput<'a> {
         })
     }
 
+    /// LocalFrameView::hasViewportConstrainedObjects, using Blink's
+    /// propagated PhysicalFragment::StickyDescendants and PaintLayer flags.
+    /// Read only after PrePaint has updated descendant-dependent flags.
+    pub fn HasViewportConstrainedObjects(self) -> bool {
+        if self.FragmentRoot().and_then(|root| root.PhysicalFragment())
+            .is_some_and(|fragment| !fragment.StickyDescendants().is_empty())
+        {
+            return true;
+        }
+        // The resident layout tree owns the root's layer during this borrow.
+        let layer = self.Root().object.EnclosingLayer();
+        unsafe { layer.as_ref() }.is_some_and(|layer| layer.HasFixedPositionDescendant())
+    }
+
     pub fn Node(self, id: u64) -> Option<LayoutNode<'a>> {
         Some(LayoutNode {
             object: self.engine.tree_.as_ref()?.OutputNode(id)?,
@@ -2821,6 +2835,29 @@ impl<'a> LayoutNode<'a> {
             && y >= bounds.y() as f64
             && y < bounds.bottom() as f64
     }
+    /// Borrow the enclosing fixed or sticky box and its plain background.
+    /// This query has no knowledge of the viewport edge or embedding UI.
+    pub fn ViewportConstrainedBackground(&self) -> Option<(Self, foundation::Color)> {
+        let mut object = self.object;
+        let mut background = None;
+        loop {
+            let style = object.StyleRef();
+            if style.HasBackdropFilter() || style.HasFilter() || style.Opacity() < 1.0 {
+                return None;
+            }
+            if background.is_none() && (object.IsFixedPositioned() || style.HasStickyConstrainedPosition()) {
+                let color = style.ResolvedColor(style.BackgroundColor(), None);
+                if !color.IsOpaque() || style.HasBackgroundImage() {
+                    return None;
+                }
+                background = Some((LayoutNode { object, output: self.output }, color));
+            }
+            // The LayoutOutput borrow holds the resident tree for this traversal.
+            let Some(parent) = (unsafe { object.Parent().as_ref() }) else { return background };
+            object = parent;
+        }
+    }
+
     /// Element::VisibleBoundsRespectingClipsInLocalRoot, element.cc:3313-3336.
     /// Stop at this engine's native LayoutView: the embedding supplies each
     /// actual LocalFrame owner separately, rather than fabricating a native

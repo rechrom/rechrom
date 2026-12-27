@@ -131,6 +131,7 @@ pub struct CommitState {
     pub overscroll_behavior: OverscrollBehavior,
     // Source: cc/trees/commit_state.h:114.
     pub background_color: Color4f,
+    pub top_overscroll_color: Option<Color4f>,
     // Source: cc/trees/commit_state.h:115.
     pub viewport_property_ids: ViewportPropertyIds,
     // Source: cc/trees/commit_state.h:116.
@@ -234,6 +235,7 @@ impl CommitState {
             selection: LayerSelection::default(),
             debug_state: LayerTreeDebugState::default(),
             overscroll_behavior: OverscrollBehavior::default(),
+            top_overscroll_color: None,
             background_color: Color4f {
                 red: 1.0,
                 green: 1.0,
@@ -306,6 +308,7 @@ impl CommitState {
         copy.debug_state = self.debug_state.clone();
         copy.overscroll_behavior = self.overscroll_behavior.clone();
         copy.background_color = self.background_color.clone();
+        copy.top_overscroll_color = self.top_overscroll_color;
         copy.viewport_property_ids = self.viewport_property_ids.clone();
         copy.local_surface_id_from_parent = self.local_surface_id_from_parent.clone();
         copy.primary_main_frame_item_sequence_number =

@@ -65,7 +65,7 @@ void rc_paste_data(void *out, bool html, const uint8_t *, size_t);
 RCTextInput *rc_text_client(const void *handle);
 
 @interface RCSurface : RCTextInput
-- (RCGeometry)geometry;
+- (RCGeometry)geometryInView:(UIView *)container;
 - (void)dispatchTouch:(UITouch *)touch phase:(uint8_t)phase event:(UIEvent *)event;
 #if defined(RC_SCROLL_PROBE)
 @property(nonatomic, copy) void (^observeFrame)(CADisplayLink *);

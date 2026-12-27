@@ -136,6 +136,7 @@ pub struct LayerTreeImpl {
     hud_layer_: Option<i32>,
     property_trees_: PropertyTreesFor,
     background_color_: Color4f,
+    top_overscroll_color_: Option<Color4f>,
     viewport_property_ids_: ViewportPropertyIds,
     selection_: LayerSelection,
     page_scale_factor_: Rc<RefCell<SyncedScale>>,
@@ -215,6 +216,7 @@ impl LayerTreeImpl {
             hud_layer_: None,
             property_trees_: PropertyTrees::new(property_owner),
             background_color_: Color4f::default(),
+            top_overscroll_color_: None,
             viewport_property_ids_: ViewportPropertyIds::default(),
             selection_: LayerSelection::default(),
             page_scale_factor_: page_scale_factor,
@@ -1469,6 +1471,7 @@ impl crate::tree_sync::commit_properties::CommitPropertyContext
     fn pull_background_color(&mut self) {
         self.tree
             .set_background_color(self.commit.background_color);
+        self.tree.top_overscroll_color_ = self.commit.top_overscroll_color;
     }
 
     fn pull_scroll_event_handler_state(&mut self) {
@@ -1959,6 +1962,7 @@ impl crate::tree_sync::property_push::PropertyPushContext
     fn transfer_background_and_event_state(&mut self) {
         self.target
             .set_background_color(self.source.background_color());
+        self.target.top_overscroll_color_ = self.source.top_overscroll_color_;
         self.target
             .set_have_scroll_event_handlers(self.source.have_scroll_event_handlers());
         self.target.did_raster_inducing_scroll_ = self.source.did_raster_inducing_scroll_;
@@ -4690,6 +4694,28 @@ impl LayerTreeImpl {
     pub fn trace_id(&self) -> compositor_tree::commit_types::BeginMainFrameTraceId {
         self.trace_id_
     }
+    // Extend the top edge only over the exposed background. The inner
+    // viewport carries the drawn translation, including pixel snapping.
+    // Map the resting and displaced origins in the root pass's pixel space.
+    pub(super) fn TopOverscrollFill(&self, bounds: Rect) -> Option<(Rect, Color4f)> {
+        let color = self.top_overscroll_color_?;
+        let inner = self.InnerViewportScrollNode()?;
+        let transforms = self.property_trees().transform_tree();
+        if transforms.GetDrawnElasticOverscroll(inner.element_id).y() >= 0.0 {
+            return None;
+        }
+        let viewport = self.OverscrollElasticityTransformNode()?.parent_id;
+        let origin_y = |id| transforms.ToScreen(id).MapPoint(PointF::default()).y();
+        let top = origin_y(viewport);
+        let bottom = origin_y(inner.transform_id);
+        if bottom <= top {
+            return None;
+        }
+        let y = top.floor() as i32;
+        let strip = Rect::FromXYWH(bounds.x(), y, bounds.width(), bottom.ceil() as i32 - y);
+        Some((strip, color))
+    }
+
     pub fn background_color(&self) -> Color4f {
         self.background_color_
     }

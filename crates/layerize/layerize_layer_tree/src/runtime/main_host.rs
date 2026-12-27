@@ -498,6 +498,13 @@ impl LayerTreeHost {
         self.SetNeedsCommit();
     }
 
+    pub fn SetTopOverscrollColor(&mut self, color: Option<compositor_values::color4f::Color4f>) {
+        if self.pending.top_overscroll_color != color {
+            self.pending.top_overscroll_color = color;
+            self.SetNeedsCommit();
+        }
+    }
+
     pub fn PageScaleFactor(&self) -> f32 {
         self.pending.page_scale_factor
     }

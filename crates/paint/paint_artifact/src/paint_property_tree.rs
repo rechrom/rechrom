@@ -3325,6 +3325,30 @@ impl PaintPropertyNodeStore {
         nodes
     }
 
+    /// VisualViewport::UpdatePaintPropertyNodesIfNeeded (visual_viewport.cc:288-320).
+    /// cc has already applied this scroll. Keep the shared Paint node current
+    /// even when the next commit reuses the artifact without a PrePaint walk.
+    /// Geometry changes still go through the full viewport builder.
+    pub fn UpdateVisualViewportScrollOffset(&mut self, state: crate::PaintVisualViewportState) {
+        let Some((inputs, (_, _, translation))) = &mut self.viewport_nodes else { return };
+        let Some(previous) = inputs.visual_state else { return };
+        if previous.offset == state.offset || (crate::PaintVisualViewportState {
+            offset: state.offset, ..previous
+        }) != state {
+            return;
+        }
+        let mut matrix = TransformMatrix::default();
+        matrix.values[12] = -f64::from(state.offset.x());
+        matrix.values[13] = -f64::from(state.offset.y());
+        let update = RetainedScrollTranslationUpdate {
+            node: translation.clone(),
+            matrix,
+            sticky_constraint: None,
+        };
+        inputs.visual_state = Some(state);
+        crate::property_cell::with_writer(|writer| self.ApplyRetainedScrollUpdate(writer, &[update]));
+    }
+
     pub fn overscroll_elasticity_transform(&self) -> Option<&Arc<TransformPaintPropertyNode>> {
         self.transforms.get(&PaintPropertyKey {
             owner: PaintPropertyOwner::Viewport,

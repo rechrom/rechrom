@@ -8,6 +8,26 @@ use super::*;
 use foundation::begin_frame::BeginFrameSource;
 use std::ffi::CString;
 
+/// Vertical insets in device pixels. Permanent controls bound the layout
+/// viewport. Temporary occlusion only reduces the visible viewport inside it.
+/// See WebViewImpl::ResizeWithBrowserControls (web_view_impl.cc:1422-1485).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ViewportInsets {
+    pub top: u32,
+    pub bottom: u32,
+    pub occluded: u32,
+}
+
+impl ViewportInsets {
+    pub fn layout_height(self, surface_height: u32) -> u32 {
+        surface_height.saturating_sub(self.top).saturating_sub(self.bottom).max(1)
+    }
+
+    pub(super) fn visible_height(self, layout_height: i32) -> i32 {
+        (layout_height - self.occluded.min(i32::MAX as u32) as i32).max(0)
+    }
+}
+
 /// One host input to the Page. Each variant names the Blink or Chromium
 /// call the embedding makes.
 pub enum PageHostInput {
@@ -56,9 +76,8 @@ pub enum PageHostInput {
     ContextMenuWidgetGeometry(interaction::embedder::event_handler::NativeContextMenuWidgetGeometry),
     /// VisualProperties::screen_infos for this widget and all its local frames.
     ScreenInfo(platform::display::ScreenInfo),
-    /// VisualProperties::visible_viewport_size_device_px, expressed as
-    /// vertical occlusion of the full widget in device pixels.
-    ViewportInsets { top: u32, bottom: u32 },
+    /// Widget placement and temporary occlusion inside the output surface.
+    ViewportInsets(ViewportInsets),
     /// The content view's insets in CSS pixels, independent of display work area.
     SafeAreaInsets(platform::display::SafeAreaInsets),
     /// ScreenInfo's system cursor size in DIPs.
@@ -137,7 +156,7 @@ impl Page {
                 return self.SetContextMenuWidgetGeometry(geometry);
             }
             PageHostInput::ScreenInfo(info) => self.SetScreenInfo(info)?,
-            PageHostInput::ViewportInsets { top, bottom } => self.SetViewportInsets(top, bottom),
+            PageHostInput::ViewportInsets(insets) => self.SetViewportInsets(insets),
             PageHostInput::SafeAreaInsets(insets) => self.SetSafeAreaInsets(insets),
             PageHostInput::SystemCursorSize {
                 width_dip,

@@ -15,7 +15,7 @@ use browser::page::{
     FindScrollTargetRequest, CompositorWheelResult, PageChildCompositorFrame,
     PageReturnedResource,
 };
-use browser::page::{Page, WebViewClient, WebLocalFrameClient};
+use browser::page::{Page, ViewportInsets, WebViewClient, WebLocalFrameClient};
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use foundation::begin_frame::BeginFrameSource;
 use interaction::input_events::web::GestureTouchActionFilterHandle;
@@ -92,6 +92,7 @@ impl FrameRoute {
 #[derive(Clone)]
 pub(crate) enum Event {
     SurfaceChanged(viz::adapter::SurfaceId),
+    TopFixedColor(Option<u32>),
     Favicon(Option<image_resource::ImmutableImageBitmap>),
     LoadProgress(u8),
     Status {
@@ -281,7 +282,7 @@ pub(crate) enum Command {
     ProxyMain(compositor::ImplToMainTask),
     Resize(ResizeRequest),
     DisplayChanged(crate::engine::DisplayProperties),
-    ViewportInsets { top: u32, bottom: u32 },
+    ViewportInsets(ViewportInsets),
     SystemCursorSize(platform::host::SystemCursorSize),
     ContextMenuWidgetGeometry(interaction::embedder::event_handler::NativeContextMenuWidgetGeometry),
     InteractionTextSettings(platform::host::InteractionTextSettings),
@@ -508,6 +509,7 @@ impl BeginFrameSource for FrameDemand {
 struct VisualPropertiesThrottle {
     document_sender: mpsc::Sender<Command>,
     last_sent: Viewport,
+    insets: ViewportInsets,
     ack_pending: bool,
     pending_latest: Option<ResizeRequest>,
 }
@@ -517,6 +519,7 @@ impl VisualPropertiesThrottle {
         Self {
             document_sender,
             last_sent: initial,
+            insets: ViewportInsets::default(),
             // The renderer is created with initial VisualProperties. Its first
             // accepted CompositorFrame is the corresponding ACK.
             ack_pending: true,
@@ -574,7 +577,6 @@ pub(crate) struct Handle {
     source: Arc<FrameDemand>,
     controls: bool,
     failure: Arc<Mutex<Option<PageError>>>,
-    viewport_insets: AtomicU64,
     next_patch_revision: AtomicU64,
     visual_properties: Arc<Mutex<VisualPropertiesThrottle>>,
 }
@@ -654,10 +656,11 @@ impl Handle {
         });
     }
 
-    pub fn set_viewport_insets(&self, top: u32, bottom: u32) {
-        let key = (u64::from(top) << 32) | u64::from(bottom);
-        if self.viewport_insets.swap(key, Ordering::Relaxed) != key {
-            self.send(Command::ViewportInsets { top, bottom });
+    pub fn set_viewport_insets(&self, insets: ViewportInsets) {
+        let mut properties = self.visual_properties.lock().unwrap();
+        if properties.insets != insets {
+            properties.insets = insets;
+            let _ = properties.document_sender.send(Command::ViewportInsets(insets));
         }
     }
 
@@ -903,7 +906,6 @@ pub(crate) fn spawn(params: Params) -> io::Result<Handle> {
         source,
         controls,
         failure,
-        viewport_insets: Default::default(),
         next_patch_revision: AtomicU64::new(0),
         visual_properties,
     })
@@ -3005,6 +3007,9 @@ impl WebViewClient for Client {
     ) {
         (self.events)(self.document, Event::Autoscroll(effect));
     }
+    fn DidChangeTopFixedColor(&mut self, color: Option<foundation::Color>) {
+        (self.events)(self.document, Event::TopFixedColor(color.map(|c| c.Rgb())));
+    }
     fn DidChangeCursor(&mut self, cursor: interaction::output::Cursor) {
         (self.events)(self.document, Event::CursorChanged(cursor));
     }
@@ -3310,6 +3315,16 @@ fn run_document(
     impl_sender: mpsc::Sender<ImplCommand>,
 ) -> io::Result<()> {
     let mut viewport = params.viewport;
+    let mut insets = ViewportInsets::default();
+    // WebFrameWidgetImpl::ApplyVisualPropertiesSizing. Keep the full
+    // compositor surface independent of the layout and visible viewports.
+    let resize_layout = |page: &mut Page, viewport: Viewport, insets: ViewportInsets| {
+        page.ResizeViewport(
+            viewport.logical_width(),
+            f64::from(insets.layout_height(viewport.height)) / viewport.scale,
+            viewport.scale,
+        )
+    };
     let mut safe_area = params.display.safe_area;
     let mut text_settings = params.page_services.text.clone();
     let cursor_wake = wake.clone();
@@ -3954,11 +3969,7 @@ fn run_document(
                 trace.set("height", next.height as f64);
                 trace.set("device_scale", next.scale);
                 viewport = next;
-                page.ResizeViewport(
-                    f64::from(next.width) / next.scale,
-                    f64::from(next.height) / next.scale,
-                    next.scale,
-                )?;
+                resize_layout(&mut page, viewport, insets)?;
                 let provenance = ResizeProvenance {
                     id: resize.trace_id(),
                     queued_at: resize.queued_at,
@@ -3980,8 +3991,14 @@ fn run_document(
             Ok(Command::ContextMenuWidgetGeometry(geometry)) => {
                 page.Apply(browser::page::PageHostInput::ContextMenuWidgetGeometry(geometry))?;
             }
-            Ok(Command::ViewportInsets { top, bottom }) => {
-                page.Apply(browser::page::PageHostInput::ViewportInsets { top, bottom })?;
+            Ok(Command::ViewportInsets(next)) => {
+                let resized = next.layout_height(viewport.height) != insets.layout_height(viewport.height);
+                insets = next;
+                page.Apply(browser::page::PageHostInput::ViewportInsets(insets))?;
+                if resized {
+                    resize_layout(&mut page, viewport, insets)?;
+                    resize_event_pending = true;
+                }
             }
             Ok(Command::DisplayChanged(display)) => {
                 page.Apply(browser::page::PageHostInput::ScreenInfo(display.screen))?;

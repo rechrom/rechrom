@@ -35,6 +35,14 @@ impl BrowserView {
         }
     }
 
+    pub fn top_inset(color: Option<u32>) -> Patch {
+        Patch::Attribute {
+            id: "top-inset".into(),
+            name: "style".into(),
+            value: color.map(|argb| format!("background:#{:06x}", argb & 0xffffff)),
+        }
+    }
+
     pub fn load_progress(percent: Option<u8>) -> Patch {
         Patch::Attribute {
             id: "load-progress".into(),
@@ -101,6 +109,9 @@ input{{flex:1;min-width:8px;width:100%;height:{input}px;padding:0 10px 0 {left}p
             write!(html, r#"<div id="dragstrip" data-window-drag></div><div id="tabrow"><button id="tabsearch" aria-label="Search tabs" title="Search tabs">{search}</button><div id="tabs">{tabs}</div><button id="newtab" aria-label="New tab" title="New tab (⌘T)">{add}</button><div id="dragspace" data-window-drag></div></div>"#,
                 search=include_str!("icons/chevron.svg"),tabs=strip.html(),add=include_str!("icons/add.svg")
             ).unwrap();
+        }
+        if nav.at_bottom {
+            html.push_str(r#"<div id="top-inset" aria-hidden="true"></div>"#);
         }
         html.push_str(r#"<div id="navigation">"#);
         append_group(
