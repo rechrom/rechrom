@@ -14,7 +14,12 @@
 // ValueForAnimationTimeline 2839-2886, ValueForAnimationName 2985-3011,
 // CreateTransitionPropertyValue 3420-3434, CreateTransitionBehaviorValue
 // 3436-3446, ValueForTransitionProperty 3448-3460, ValueForTransitionBehavior
-// 3462-3473).
+// 3462-3473, AnimationNameIs* 3012-3040); core/css/properties/shorthands/
+// shorthands_custom.cc (CheckAnimationNameConflicts 133-156,
+// CSSValueFromComputedAnimation 160-250, SingleAnimationRangeCSSValueFrom
+// ComputedStyle / AnimationRangeCSSValueFromComputedStyle 346-391,
+// Transition 5598-5669 CSSValueFromComputedStyleInternal);
+// core/animation/css/css_animation_data.h:154-169.
 //! The computed values of the animation-* and transition-* list longhands,
 //! read from the element's CSSAnimationData / CSSTransitionData owners.
 use crate::{
@@ -412,4 +417,206 @@ fn CreateTransitionPropertyValue(property: &TransitionProperty) -> Rc<Value> {
             },
         ))),
     }
+}
+
+// shorthands_custom.cc:5598-5669 Transition::CSSValueFromComputedStyleInternal.
+pub(crate) fn TransitionShorthandValue(style: &ComputedStyle) -> Rc<Value> {
+    let Some(transition_data) = (unsafe { style.Transitions().Get().as_ref() }) else {
+        // transition-property default value.
+        return values::list(vec![Ident(V::kAll)], values::ListSeparator::Space);
+    };
+    let mut transitions_list = Vec::with_capacity(transition_data.PropertyList().len());
+    for i in 0..transition_data.PropertyList().len() {
+        let mut list = Vec::new();
+        let property = &transition_data.PropertyList()[i];
+        if *property != CSSTransitionData::InitialProperty() {
+            list.push(CreateTransitionPropertyValue(property));
+        }
+        // If we have a transition-delay but no transition-duration set, we
+        // must serialize the transition-duration because they're both <time>
+        // values and transition-duration comes first.
+        let delay = CSSTimingData::GetRepeated(transition_data.DelayStartList(), i);
+        let duration = (*CSSTimingData::GetRepeated(transition_data.DurationList(), i))
+            .expect("transition-duration is never auto");
+        let shows_delay = *delay != CSSTimingData::InitialDelayStart();
+        let shows_duration = shows_delay || Some(duration) != CSSTransitionData::InitialDuration();
+        if shows_duration {
+            list.push(values::numeric(duration, UnitType::kSeconds));
+        }
+        let timing_function = CSSTimingData::GetRepeated(transition_data.TimingFunctionList(), i);
+        let timing_function = ValueForAnimationTimingFunction(&**timing_function);
+        if !matches!(timing_function.Payload(), CSSValuePayload::kIdentifierClass(id) if id.0 == V::kEase)
+        {
+            list.push(timing_function);
+        }
+        if shows_delay {
+            list.push(ValueForAnimationDelay(delay));
+        }
+        let behavior = *CSSTimingData::GetRepeated(transition_data.BehaviorList(), i);
+        if behavior != CSSTransitionData::InitialBehavior() {
+            list.push(Ident(match behavior {
+                TransitionBehavior::kNormal => V::kNormal,
+                TransitionBehavior::kAllowDiscrete => V::kAllowDiscrete,
+            }));
+        }
+        if list.is_empty() {
+            list.push(CreateTransitionPropertyValue(&CSSTransitionData::InitialProperty()));
+        }
+        transitions_list.push(values::list(list, values::ListSeparator::Space));
+    }
+    values::list(transitions_list, values::ListSeparator::Comma)
+}
+
+// computed_style_utils.cc:3012-3040 AnimationNameIs*; shorthands_custom.cc:
+// 133-156 AnimationNameConflict / CheckAnimationNameConflicts.
+#[derive(PartialEq)]
+enum AnimationNameConflict {
+    kNoConflict,
+    kTimingFunctionConflict,
+    kFillModeConflict,
+    kDirectionConflict,
+    kPlayStateConflict,
+}
+fn CheckAnimationNameConflicts(name: &AtomicString) -> AnimationNameConflict {
+    let is_any = |keywords: &[&str]| {
+        keywords
+            .iter()
+            .any(|keyword| name.EqualsUtf8IgnoringAsciiCase(keyword))
+    };
+    if is_any(&["linear", "ease", "ease-in", "ease-out", "ease-in-out", "step-start", "step-end"]) {
+        return AnimationNameConflict::kTimingFunctionConflict;
+    }
+    if is_any(&["none", "forwards", "backwards", "both"]) {
+        return AnimationNameConflict::kFillModeConflict;
+    }
+    if is_any(&["normal", "reverse", "alternate", "alternate-reverse"]) {
+        return AnimationNameConflict::kDirectionConflict;
+    }
+    if is_any(&["running", "paused"]) {
+        return AnimationNameConflict::kPlayStateConflict;
+    }
+    AnimationNameConflict::kNoConflict
+}
+
+// shorthands_custom.cc:160-250 CSSValueFromComputedAnimation (Animation
+// 291-298). The shorthand cannot represent non-initial reset-only
+// longhands: nullptr (`NoValue`).
+pub(crate) fn AnimationShorthandValue(
+    style: &ComputedStyle,
+) -> Result<Rc<Value>, ComputedStyleValueError> {
+    let Some(animation_data) = (unsafe { style.Animations().Get().as_ref() }) else {
+        return Ok(values::list(vec![Ident(V::kNone)], values::ListSeparator::Space));
+    };
+    // css_animation_data.h:154-165 HasSingleInitial*; css_timing_data.h
+    // HasSingleInitialDelayEnd (InitialDelayEnd is Timing::Delay()).
+    let delay_end = animation_data.DelayEndList();
+    let range_start = animation_data.RangeStartList();
+    let range_end = animation_data.RangeEndList();
+    if !HasSingleInitialTimeline(animation_data)
+        || !(delay_end.len() == 1 && delay_end[0] == TimingDelay::default())
+        || !(range_start.len() == 1 && range_start[0] == CSSAnimationData::InitialRangeStart())
+        || !(range_end.len() == 1 && range_end[0] == CSSAnimationData::InitialRangeEnd())
+    {
+        return Err(ComputedStyleValueError::NoValue(P::kAnimation));
+    }
+    let initial_timing_function = CSSAnimationData::InitialTimingFunction();
+    let mut animations_list = Vec::with_capacity(animation_data.NameList().len());
+    for (i, scoped_name) in animation_data.NameList().iter().enumerate() {
+        let mut list = Vec::new();
+        let scoped_name = unsafe { scoped_name.Get().as_ref() };
+        // CSSAnimationData::InitialNameString() is the null atom.
+        let name = scoped_name
+            .map(|scoped_name| scoped_name.GetName().clone())
+            .unwrap_or_default();
+        let conflict = CheckAnimationNameConflicts(&name);
+        let duration = *CSSTimingData::GetRepeated(animation_data.DurationList(), i);
+        if duration != CSSAnimationData::InitialDuration() {
+            list.push(ValueForAnimationDuration(duration, true));
+        }
+        let timing_function = CSSTimingData::GetRepeated(animation_data.TimingFunctionList(), i);
+        if **timing_function != *initial_timing_function
+            || conflict == AnimationNameConflict::kTimingFunctionConflict
+        {
+            list.push(ValueForAnimationTimingFunction(&**timing_function));
+        }
+        let delay_start = CSSTimingData::GetRepeated(animation_data.DelayStartList(), i);
+        if *delay_start != CSSAnimationData::InitialDelayStart() {
+            if duration == CSSAnimationData::InitialDuration() {
+                // If delay is specified without duration, we need to add the
+                // initial duration to keep the order of values correct.
+                list.push(ValueForAnimationDuration(CSSAnimationData::InitialDuration(), true));
+            }
+            list.push(ValueForAnimationDelay(delay_start));
+        }
+        let iteration_count = *CSSTimingData::GetRepeated(animation_data.IterationCountList(), i);
+        if iteration_count != CSSAnimationData::InitialIterationCount() {
+            list.push(ValueForAnimationIterationCount(iteration_count));
+        }
+        let direction = *CSSTimingData::GetRepeated(animation_data.DirectionList(), i);
+        if direction != CSSAnimationData::InitialDirection()
+            || conflict == AnimationNameConflict::kDirectionConflict
+        {
+            list.push(ValueForAnimationDirection(direction));
+        }
+        let fill_mode = *CSSTimingData::GetRepeated(animation_data.FillModeList(), i);
+        if fill_mode != CSSAnimationData::InitialFillMode()
+            || conflict == AnimationNameConflict::kFillModeConflict
+        {
+            list.push(ValueForAnimationFillMode(fill_mode));
+        }
+        let play_state = *CSSTimingData::GetRepeated(animation_data.PlayStateList(), i);
+        if play_state != CSSAnimationData::InitialPlayState()
+            || conflict == AnimationNameConflict::kPlayStateConflict
+        {
+            list.push(ValueForAnimationPlayState(play_state));
+        }
+        if scoped_name.is_some() {
+            list.push(ValueForAnimationName(&name));
+        }
+        if list.is_empty() {
+            // All properties have their initial value, so use the initial
+            // value of the shorthand.
+            list.push(Ident(V::kNone));
+        }
+        animations_list.push(values::list(list, values::ListSeparator::Space));
+    }
+    Ok(values::list(animations_list, values::ListSeparator::Comma))
+}
+
+// shorthands_custom.cc:346-391 SingleAnimationRangeCSSValueFromComputedStyle /
+// AnimationRangeCSSValueFromComputedStyle (AnimationRange 497-513).
+pub(crate) fn AnimationRangeShorthandValue(
+    style: &ComputedStyle,
+) -> Result<Rc<Value>, ComputedStyleValueError> {
+    let animations: Option<&CSSAnimationData> = unsafe { style.Animations().Get().as_ref() };
+    let initial_start = [CSSAnimationData::InitialRangeStart()];
+    let initial_end = [CSSAnimationData::InitialRangeEnd()];
+    let (range_start_list, range_end_list): (&[Option<TimelineOffset>], &[Option<TimelineOffset>]) =
+        match animations {
+            Some(data) => (data.RangeStartList().as_slice(), data.RangeEndList().as_slice()),
+            None => (&initial_start[..], &initial_end[..]),
+        };
+    if range_start_list.len() != range_end_list.len() {
+        return Err(ComputedStyleValueError::NoValue(P::kAnimationRange));
+    }
+    let offset = |name: TimelineNamedRange, offset: Length| TimelineOffset {
+        name,
+        offset,
+        style_dependent_offset: None,
+        zoom: None,
+    };
+    let default_start = offset(TimelineNamedRange::kNone, Length::Percent(0.0));
+    let default_end = offset(TimelineNamedRange::kNone, Length::Percent(100.0));
+    let mut outer_list = Vec::with_capacity(range_start_list.len());
+    for (start, end) in range_start_list.iter().zip(range_end_list) {
+        let mut list = vec![ValueForAnimationRange(start.as_ref(), style, &Length::Percent(0.0))];
+        // The form "name X name 100%" must contract to "name X".
+        let omittable_end =
+            offset(start.as_ref().unwrap_or(&default_start).name, Length::Percent(100.0));
+        if *end.as_ref().unwrap_or(&default_end) != omittable_end {
+            list.push(ValueForAnimationRange(end.as_ref(), style, &Length::Percent(100.0)));
+        }
+        outer_list.push(values::list(list, values::ListSeparator::Space));
+    }
+    Ok(values::list(outer_list, values::ListSeparator::Comma))
 }

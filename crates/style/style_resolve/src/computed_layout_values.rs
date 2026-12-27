@@ -632,7 +632,7 @@ fn BorderStyleID(style: EBorderStyle) -> V {
 }
 
 // css_value_id_mappings.h CSSIdentifierValue(TimelineAxis).
-fn TimelineAxisID(axis: TimelineAxis) -> V {
+pub(crate) fn TimelineAxisID(axis: TimelineAxis) -> V {
     match axis {
         TimelineAxis::kBlock => V::kBlock,
         TimelineAxis::kInline => V::kInline,
@@ -682,7 +682,7 @@ fn PaintOrderArray(paint_order: EPaintOrder) -> [EPaintOrderType; 3] {
 }
 
 // computed_style_utils.cc:4975-4981 ValueForCustomIdentOrNone.
-fn ValueForCustomIdentOrNone(ident: &AtomicString) -> Rc<Value> {
+pub(crate) fn ValueForCustomIdentOrNone(ident: &AtomicString) -> Rc<Value> {
     if ident.empty() {
         Ident(V::kNone)
     } else {
@@ -691,7 +691,7 @@ fn ValueForCustomIdentOrNone(ident: &AtomicString) -> Rc<Value> {
 }
 
 // computed_style_utils.cc:2888-2897 ValueForTimelineInset.
-fn ValueForTimelineInset(inset: &TimelineInset, style: &ComputedStyle) -> Rc<Value> {
+pub(crate) fn ValueForTimelineInset(inset: &TimelineInset, style: &ComputedStyle) -> Rc<Value> {
     Pair(
         utils::ZoomAdjustedPixelValueForLength(inset.GetStart(), style),
         utils::ZoomAdjustedPixelValueForLength(inset.GetEnd(), style),
@@ -1082,6 +1082,61 @@ fn ValueForGridTrackListWithoutContainer(
     };
     PopulateGridTrackListComputedValues(&mut list, &collector, track_list, style);
     SpaceList(list)
+}
+
+/// computed_style_utils.cc:2121-2246 ValueForGridTrackList with
+/// `force_computed_value` (ValuesForGridTemplateShorthand, cc:4501-4506):
+/// the computed track listing even for a laid-out grid container. A
+/// container's subgrid validity (CachedPlacementData) and the in-layout
+/// named-line collector (OrderedNamedLinesCollector with is_layout_grid)
+/// are not carried by ComputedStyleLayoutObject: those stay unsupported.
+pub(crate) fn GridTrackListForGridTemplate(
+    columns: bool,
+    style: &ComputedStyle,
+    layout_object: Option<&ComputedStyleLayoutObject>,
+    property: P,
+) -> Result<Rc<Value>, ComputedStyleValueError> {
+    let computed = if columns {
+        style.GridTemplateColumns()
+    } else {
+        style.GridTemplateRows()
+    };
+    let container_tracks = layout_object.and_then(|object| {
+        if columns {
+            object.grid_column_tracks.as_ref()
+        } else {
+            object.grid_row_tracks.as_ref()
+        }
+    });
+    let Some(tracks) = container_tracks else {
+        return Ok(ValueForGridTrackListWithoutContainer(computed, style));
+    };
+    let track_list = computed.GetTrackList();
+    // An empty grid has a sole grid line per axis (no used tracks).
+    let is_track_list_empty = track_list.RepeaterCount() == 0 && tracks.is_empty();
+    if computed.IsSubgriddedAxis() {
+        return Err(ComputedStyleValueError::UnsupportedProperty(property));
+    }
+    if is_track_list_empty {
+        return Ok(Ident(V::kNone));
+    }
+    // Treat repeat(auto-fill, <intrinsic-track-size>) as none in Grid.
+    if !style.IsDisplayGridLanes() && track_list.HasIntrinsicSizedRepeater() {
+        return Ok(Ident(V::kNone));
+    }
+    if !computed.GetOrderedNamedGridLines().empty()
+        || !computed.GetOrderedAutoRepeatNamedGridLines().empty()
+    {
+        return Err(ComputedStyleValueError::UnsupportedProperty(property));
+    }
+    let collector = OrderedNamedLinesCollector {
+        ordered_named_grid_lines: computed.GetOrderedNamedGridLines(),
+        ordered_named_auto_repeat_grid_lines: computed.GetOrderedAutoRepeatNamedGridLines(),
+        is_subgridded_axis: false,
+    };
+    let mut list = Vec::new();
+    PopulateGridTrackListComputedValues(&mut list, &collector, track_list, style);
+    Ok(SpaceList(list))
 }
 
 // computed_style_utils.cc:5027-5092 PositionAreaSpanToCSSValueID;

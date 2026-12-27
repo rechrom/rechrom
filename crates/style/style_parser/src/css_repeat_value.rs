@@ -26,6 +26,12 @@ impl CSSRepeatValue {
             .expect("source non-auto repetitions")
             .as_ref()
     }
+    /// The shared repetitions value (`None` for `auto`), for callers that
+    /// rebuild a repeat() around the same count (ComputedStyleUtils::
+    /// ValueForGapDecorationRuleShorthand).
+    pub fn RepetitionsValue(&self) -> Option<&Rc<Value>> {
+        self.repetitions.as_ref()
+    }
     pub fn IsAutoRepeatValue(&self) -> bool {
         self.repetitions.is_none()
     }
