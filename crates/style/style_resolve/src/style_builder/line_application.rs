@@ -111,7 +111,7 @@ fn LengthValue(
                 )
                 .map_err(|_| LonghandApplicationError::Unsupported(id))?;
             Ok(Length::Fixed(
-                crate::css_value_clamping_utils::CSSValueClampingUtils::ClampLength(px),
+                layout_style::css::css_primitive_value::ClampToCSSLengthRange(px),
             ))
         }
         CSSValuePayload::kMathFunctionClass(m) if percent || m.Category() == C::Length => {
@@ -121,7 +121,7 @@ fn LengthValue(
                     .map_err(|_| LonghandApplicationError::Unsupported(id))?
                     * b.EffectiveZoom() as f64;
                 return Ok(Length::Fixed(
-                    crate::css_value_clamping_utils::CSSValueClampingUtils::ClampLength(px),
+                    layout_style::css::css_primitive_value::ClampToCSSLengthRange(px),
                 ));
             }
             m.ConvertToLength(&mut r)

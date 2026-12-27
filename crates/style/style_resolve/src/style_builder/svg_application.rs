@@ -76,7 +76,7 @@ pub(super) fn ConvertLength(
                 .ComputeValue(&mut resolver, None)
                 .map_err(|_| LonghandApplicationError::Unsupported(id))?;
             return Ok(Length::Fixed(
-                crate::css_value_clamping_utils::CSSValueClampingUtils::ClampLength(
+                layout_style::css::css_primitive_value::ClampToCSSLengthRange(
                     number * zoom as f64,
                 ),
             ));
@@ -111,7 +111,7 @@ pub(super) fn ConvertLength(
         )
         .map_err(|_| LonghandApplicationError::Unsupported(id))?;
     Ok(Length::Fixed(
-        crate::css_value_clamping_utils::CSSValueClampingUtils::ClampLength(pixels),
+        layout_style::css::css_primitive_value::ClampToCSSLengthRange(pixels),
     ))
 }
 

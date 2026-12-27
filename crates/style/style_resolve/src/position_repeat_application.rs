@@ -92,7 +92,7 @@ pub(super) fn ConvertLength(
         .ComputeLength(value.DoubleValue(), value.GetType())
         .map_err(|_| LonghandApplicationError::Unsupported(id))?;
     Ok(Length::Fixed(
-        crate::css_value_clamping_utils::CSSValueClampingUtils::ClampLength(pixels),
+        layout_style::css::css_primitive_value::ClampToCSSLengthRange(pixels),
     ))
 }
 // cpp: style_builder_converter.h:541-574 ConvertPositionLength.

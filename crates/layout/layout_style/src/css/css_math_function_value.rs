@@ -60,11 +60,14 @@ impl CSSMathFunctionValue {
     ) -> Result<Length, MathError> {
         use CalculationResultCategory::*;
         Ok(match self.Category() {
-            Length => foundation::Length::Fixed(
-                super::css_value_clamping_utils::CSSValueClampingUtils::ClampLength(
-                    self.ComputeValue(resolver, None)?,
-                ),
-            ),
+            // CSSPrimitiveValue::ConvertToLength (css_primitive_value.cc:
+            // 548-551): a resolvable length is ComputeLength<Length>, whose
+            // Length::Fixed holds ClampToCSSLengthRange of the pixels (the
+            // LayoutUnit range, css_primitive_value.cc:60-65,328-332), so a
+            // calc(infinity * 1px) border radius stays constrainable.
+            Length => foundation::Length::Fixed(super::css_primitive_value::ClampToCSSLengthRange(
+                self.ComputeValue(resolver, None)?,
+            )),
             Percent => foundation::Length::Percent(
                 super::css_value_clamping_utils::CSSValueClampingUtils::ClampLength(
                     self.ComputeValue(resolver, None)?,

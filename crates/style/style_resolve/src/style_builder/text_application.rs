@@ -94,7 +94,7 @@ pub(super) fn ConvertLength(
         .ComputeLength(number.DoubleValue(), number.GetType())
         .map_err(|_| LonghandApplicationError::Unsupported(id))?;
     Ok(Length::Fixed(
-        crate::css_value_clamping_utils::CSSValueClampingUtils::ClampLength(pixels),
+        layout_style::css::css_primitive_value::ClampToCSSLengthRange(pixels),
     ))
 }
 

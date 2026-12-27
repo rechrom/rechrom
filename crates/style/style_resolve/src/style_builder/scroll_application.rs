@@ -83,7 +83,7 @@ fn ConvertLength(
                 .map_err(|_| LonghandApplicationError::Unsupported(id))?
                 * b.EffectiveZoom() as f64;
             return Ok(Length::Fixed(
-                crate::css_value_clamping_utils::CSSValueClampingUtils::ClampLength(pixels),
+                layout_style::css::css_primitive_value::ClampToCSSLengthRange(pixels),
             ));
         }
         if !padding && math.Category() != C::Length {
@@ -118,7 +118,7 @@ fn ConvertLength(
                 )
                 .map_err(|_| LonghandApplicationError::Unsupported(id))?;
             Ok(Length::Fixed(
-                crate::css_value_clamping_utils::CSSValueClampingUtils::ClampLength(pixels),
+                layout_style::css::css_primitive_value::ClampToCSSLengthRange(pixels),
             ))
         }
         _ => Err(LonghandApplicationError::InvalidValue(id)),

@@ -111,7 +111,7 @@ pub(super) fn LengthValue(
         media,
     )? * f64::from(b.EffectiveZoom());
     Ok(Length::Fixed(
-        crate::css_value_clamping_utils::CSSValueClampingUtils::ClampLength(pixels) as f32,
+        layout_style::css::css_primitive_value::ClampToCSSLengthRange(pixels) as f32,
     ))
 }
 // cpp: filter_operation_resolver.cc:47-73,128-170,174-190,192-273. Missing SVG URL/

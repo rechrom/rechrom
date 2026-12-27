@@ -2408,15 +2408,19 @@ fn ApplyResolved(
             let length = if value.GetType() == UnitType::kPercentage {
                 Length::Percent(value.DoubleValue())
             } else {
-                Length::Fixed(PixelsForStyle(
-                    id,
-                    value.DoubleValue(),
-                    value.GetType(),
-                    b,
-                    root,
-                    media,
-                    length_context,
-                )?)
+                // CSSPrimitiveValue::ComputeLength<Length>: Length::Fixed of
+                // ClampToCSSLengthRange (css_primitive_value.cc:328-332).
+                Length::Fixed(layout_style::css::css_primitive_value::ClampToCSSLengthRange(
+                    PixelsForStyle(
+                        id,
+                        value.DoubleValue(),
+                        value.GetType(),
+                        b,
+                        root,
+                        media,
+                        length_context,
+                    )?,
+                ))
             };
             ApplyConvertedLength(id, b, &length)
         }
