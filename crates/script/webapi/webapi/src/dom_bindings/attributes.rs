@@ -146,10 +146,19 @@ impl DOMJavaScriptBindings {
         }
         // Attributes of the generated CSS interfaces (`css_wrappers`), then
         // of the generated events-area interfaces, then the generated
-        // getter of the area that owns the receiver.
-        let result = match self.DispatchCSS(receiver, IDLOperation::Get, member, &[]) {
+        // getter of the area that owns the receiver. A node receiver is no
+        // CSS wrapper (the CSS wrapper table's ids are allocated from
+        // 1 << 62, never a node's arena id), so its getter skips that
+        // probe, as Blink's generated callback reaches the receiver's own
+        // C++ getter without trying other wrapper types.
+        let css = if self.IsNodeWrapper(receiver) {
+            None
+        } else {
+            self.DispatchCSS(receiver, IDLOperation::Get, member, &[])
+        };
+        let result = match css {
             Some(result) => result,
-            None => match self.DispatchEventsMember(receiver, IDLOperation::Get, member, &[]) {
+            None => match self.DispatchEventsAttribute(receiver, member) {
                 Some(result) => result,
                 None => self.GeneratedAttributeGetter(receiver, member),
             },
@@ -168,6 +177,16 @@ impl DOMJavaScriptBindings {
     /// `make_attribute_get_callback_def`), so no member-name routing
     /// remains here.
     fn GeneratedAttributeGetter(&mut self, receiver: HostObjectId, member: &str) -> HostResult {
+        // A node: the most derived generated interface that declares the
+        // attribute, in its area (dom, html, canvas). Asked first: a node's
+        // arena id is never a bound Event's (1 << 63 up) or a live
+        // collection's (1 << 62 up) wrapper id, so the probes below answer
+        // no node.
+        if self.IsNodeWrapper(receiver) {
+            if let Some(result) = self.GeneratedNodeAttributeGetter(receiver, member) {
+                return result;
+            }
+        }
         // A bound Event whose generated getter declines (UIEvent.view
         // projecting a WindowProxy of another realm, or a dispatch-state
         // read of the wrapper): the events area's projection of its
@@ -190,8 +209,25 @@ impl DOMJavaScriptBindings {
         if let Some(result) = collection {
             return result.unwrap_or_else(Self::unhandled);
         }
-        // A node: the most derived generated interface that declares the
-        // attribute, in its area (dom, html, canvas).
+        // A node the first check could not read (the Document was borrowed).
+        if let Some(result) = self.GeneratedNodeAttributeGetter(receiver, member) {
+            return result;
+        }
+        // The DOM area's other wrappers: live Ranges, the geometry
+        // interfaces, DOMTokenLists and its platform objects
+        // (`dom_objects`).
+        self.DispatchGeneratedRange(receiver, IDLOperation::Get, member, &[])
+            .or_else(|| self.DispatchGeneratedGeometry(receiver, IDLOperation::Get, member, &[]))
+            .or_else(|| self.DispatchGeneratedTokenList(receiver, IDLOperation::Get, member, &[]))
+            .or_else(|| self.DispatchDOMObject(receiver, IDLOperation::Get, member, &[]))
+            .unwrap_or_else(|| Self::type_error("host object no longer exists"))
+    }
+
+    /// The generated getter of `member` on node `receiver`: the most derived
+    /// generated interface that declares it and that the node implements,
+    /// in its area (dom, html, canvas). `None` when `receiver` is no node
+    /// of this Document.
+    fn GeneratedNodeAttributeGetter(&mut self, receiver: HostObjectId, member: &str) -> Option<HostResult> {
         let operation = {
             let owner = self.document.borrow();
             let document = owner.GetDocument();
@@ -206,20 +242,38 @@ impl DOMJavaScriptBindings {
                     &[],
                 )
             })
-        };
-        match operation {
-            Some(Some(operation)) => return self.RunGenerated(receiver, operation),
-            Some(None) => return Self::unhandled(),
-            None => {}
+        }?;
+        Some(match operation {
+            Some(operation) => self.RunGenerated(receiver, operation),
+            None => Self::unhandled(),
+        })
+    }
+
+    /// Whether `receiver` is a node wrapper of this Document (its arena
+    /// id); `false` while the Document is borrowed, so the caller keeps its
+    /// full routing.
+    fn IsNodeWrapper(&self, receiver: HostObjectId) -> bool {
+        self.document
+            .try_borrow()
+            .is_ok_and(|owner| owner.GetDocument().FindNodeById(receiver).is_some())
+    }
+
+    /// An attribute of the generated events-area interfaces
+    /// (`DispatchEventsMember`). Its most-derived selection accepts only an
+    /// events-area interface that declares `member`; when none does, it
+    /// answers no receiver, so the getter skips it without the per-entry
+    /// area scan (most node attributes: nodeType, parentElement, ...).
+    fn DispatchEventsAttribute(&mut self, receiver: HostObjectId, member: &str) -> Option<HostResult> {
+        let table = GeneratedBindings();
+        if !table
+            .registry
+            .Declaring(member)
+            .iter()
+            .any(|entry| table.Area(entry.name) == Some(IDLArea::Events))
+        {
+            return None;
         }
-        // The DOM area's other wrappers: live Ranges, the geometry
-        // interfaces, DOMTokenLists and its platform objects
-        // (`dom_objects`).
-        self.DispatchGeneratedRange(receiver, IDLOperation::Get, member, &[])
-            .or_else(|| self.DispatchGeneratedGeometry(receiver, IDLOperation::Get, member, &[]))
-            .or_else(|| self.DispatchGeneratedTokenList(receiver, IDLOperation::Get, member, &[]))
-            .or_else(|| self.DispatchDOMObject(receiver, IDLOperation::Get, member, &[]))
-            .unwrap_or_else(|| Self::type_error("host object no longer exists"))
+        self.DispatchEventsMember(receiver, IDLOperation::Get, member, &[])
     }
 
     pub(super) fn UsesOrdinaryNodeProperties(&self, receiver: HostObjectId) -> bool {
@@ -229,6 +283,29 @@ impl DOMJavaScriptBindings {
     }
 
     pub(super) fn ImplementsDOMInterface(&self, receiver: HostObjectId, interface: &str) -> bool {
+        // A node wrapper of this Document and a node interface it
+        // implements: V8Node::HasInstance / V8HTMLElement::HasInstance read
+        // the wrapper's own WrapperTypeInfo chain (wrapper_type_info.h
+        // WrapperTypeInfo::IsSubclass), never every other kind of object.
+        // A node's wrapper id is its arena id (`FindNodeById` accepts only
+        // 1..=arena length); every other wrapper id of these bindings comes
+        // from a disjoint range (the global is 0, WebGL wrappers count from
+        // 1 << 60, collections, records, CSSOM and Window-store wrappers
+        // from 1 << 62, bound Events from 1 << 63), so no receiver-keyed
+        // check below answers a node id. No name-keyed check below names an
+        // interface `NodeImplements` accepts (the dom / html / canvas node
+        // interfaces) except "Node", whose `DOMObjectImplements` answers
+        // `None` for a node id. The positive answer is therefore the tail's;
+        // every other case keeps the full routing below.
+        if let Ok(owner) = self.document.try_borrow() {
+            let document = owner.GetDocument();
+            if document
+                .FindNodeById(receiver)
+                .is_some_and(|index| NodeImplements(interface, document, index))
+            {
+                return true;
+            }
+        }
         // A NavigateEvent of the Window store implements Event
         // (navigate_event.idl: `interface NavigateEvent : Event`).
         if interface == "Event"
