@@ -1,0 +1,244 @@
+//! Web implementation of FontCache's platform queries (font_cache.cc:229-253).
+//! The browser decides which CSS families to try. We only probe that family,
+//! then open its worker-independent typeface when the engine requests it.
+mod strike;
+
+use font_engine::{
+    description::{FontFace, FontFallbackRole},
+    embedder::{PlatformFont, SharedFontBytes},
+    system::{
+        FontContextVersion, SystemFontAnswer as Answer, SystemFontFace, SystemFontFaceId,
+        SystemFontProvider, SystemFontQuery as Query, SystemFontRequest,
+    },
+};
+use platform::font::FontServices;
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::{Arc, Mutex},
+};
+
+#[link(wasm_import_module = "fonts")]
+extern "C" {
+    fn available() -> bool;
+    fn matches(name: *const u8, len: usize, scalar: u32) -> bool;
+}
+
+pub(super) fn services() -> FontServices {
+    let mut services = FontServices::default();
+    if unsafe { available() } {
+        let cache = Arc::new(Mutex::new(VecDeque::new()));
+        services.backend = Some(Arc::new(raster::SkiaFontBackendFactory::new(
+            services.render,
+        )));
+        services.create_provider = Arc::new(move || {
+            Box::new(Provider {
+                cache: cache.clone(),
+                version: FontContextVersion::default(),
+                faces: HashMap::new(),
+            })
+        });
+    }
+    services
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct Selection {
+    family: String,
+    generic: bool,
+    weight: u16,
+    italic: bool,
+    locale: String,
+}
+
+impl Selection {
+    fn descriptor(&self) -> FontFace {
+        FontFace {
+            family: self.family.clone(),
+            resolved_family: self.family.clone(),
+            metrics_family: self.family.clone(),
+            weight: self.weight.into(),
+            italic: self.italic,
+            fallback_locales: vec![self.locale.clone()],
+            ..Default::default()
+        }
+    }
+
+    fn open(&self) -> SharedFontBytes {
+        let css = if self.generic {
+            self.family.clone()
+        } else {
+            format!(
+                "\"{}\"",
+                self.family.replace('\\', "\\\\").replace('"', "\\\"")
+            )
+        };
+        let face = Arc::new(Face {
+            selection: self.clone(),
+            css,
+            map: Mutex::default(),
+        });
+        let typeface = strike::typeface(face.clone());
+        SharedFontBytes::from_platform(face).with_platform_typeface(0, typeface)
+    }
+}
+
+type Cache = Arc<Mutex<VecDeque<(Selection, SharedFontBytes)>>>;
+
+struct Provider {
+    // Page and toolbar have independent query IDs, but matching selections
+    // share SkTypeface identity (and thus SkStrikeCache) across workers.
+    cache: Cache,
+    version: FontContextVersion,
+    faces: HashMap<SystemFontFaceId, Selection>,
+}
+
+impl SystemFontProvider for Provider {
+    fn SetContextVersion(&mut self, version: FontContextVersion) {
+        self.version = version;
+        self.faces.clear();
+        self.cache.lock().unwrap().clear();
+    }
+
+    fn Resolve(&mut self, request: &SystemFontRequest) -> Answer {
+        if request.context_version != self.version {
+            return Answer::Unavailable;
+        }
+        let (family, weight, italic, locale, generic) = match &request.query {
+            Query::OpenFace { id } => {
+                let Some(key) = self.faces.get(id) else {
+                    return Answer::Unavailable;
+                };
+                let mut cache = self.cache.lock().unwrap();
+                let entry = cache
+                    .iter()
+                    .position(|(s, _)| s == key)
+                    .and_then(|i| cache.remove(i))
+                    .unwrap_or_else(|| (key.clone(), key.open()));
+                let mut face = key.descriptor();
+                face.bytes = entry.1.clone();
+                if cache.len() >= 64 {
+                    cache.pop_front();
+                }
+                cache.push_back(entry);
+                return Answer::Face(face);
+            }
+            Query::MatchFamily {
+                family,
+                weight,
+                italic,
+                locale,
+            } => (family.as_str(), *weight, *italic, locale.as_str(), false),
+            Query::MatchGeneric {
+                generic,
+                weight,
+                italic,
+                locale,
+            } => {
+                let name = match generic.as_str() {
+                    "-webkit-standard" => "serif",
+                    "serif" | "sans-serif" | "monospace" | "cursive" | "fantasy" | "system-ui"
+                    | "ui-serif" | "ui-sans-serif" | "ui-monospace" | "ui-rounded" | "math" => {
+                        generic
+                    }
+                    _ => return Answer::Unavailable,
+                };
+                (name, *weight, *italic, locale.as_str(), true)
+            }
+            Query::Fallback {
+                weight,
+                italic,
+                locale,
+                ..
+            } => ("sans-serif", *weight, *italic, locale.as_str(), true),
+            // Canvas cannot verify a PostScript or full name for src:local().
+            Query::MatchUniqueName { .. } => return Answer::Unavailable,
+        };
+        if !generic
+            && (family.chars().any(char::is_control)
+                || !unsafe { matches(family.as_ptr(), family.len(), 0) })
+        {
+            return Answer::Unavailable;
+        }
+        let key = Selection {
+            family: family.into(),
+            generic,
+            weight: weight.round().clamp(1., 1000.) as u16,
+            italic,
+            locale: locale.into(),
+        };
+        let mut face = key.descriptor();
+        match &request.query {
+            Query::MatchGeneric { generic, .. } => face.family = generic.clone(),
+            Query::Fallback { .. } => face.fallback_role = FontFallbackRole::kText,
+            _ => {}
+        }
+        let id = self
+            .faces
+            .iter()
+            .find(|(_, v)| **v == key)
+            .map(|(id, _)| id.clone())
+            .unwrap_or_else(|| {
+                SystemFontFaceId(format!("canvas:{}:{}", self.version.0, self.faces.len()))
+            });
+        self.faces.entry(id.clone()).or_insert(key);
+        Answer::Faces(vec![SystemFontFace { id, face }])
+    }
+}
+
+// Canvas takes Unicode, SkStrike takes u16 glyphs. Never truncate a scalar
+// or recycle an ID while a retained text blob can still name it.
+#[derive(Default)]
+struct GlyphMap {
+    ids: HashMap<u32, u16>,
+    scalars: Vec<u32>,
+}
+
+struct Face {
+    selection: Selection,
+    css: String,
+    map: Mutex<GlyphMap>,
+}
+
+impl Face {
+    fn scalar(&self, id: u16) -> u32 {
+        self.map
+            .lock()
+            .unwrap()
+            .scalars
+            .get(usize::from(id).wrapping_sub(1))
+            .copied()
+            .unwrap_or(0xfffd)
+    }
+}
+
+impl PlatformFont for Face {
+    fn family(&self) -> &str {
+        &self.selection.family
+    }
+
+    fn glyph(&self, scalar: u32) -> u16 {
+        if char::from_u32(scalar).is_none_or(char::is_control)
+            || matches!(scalar, 0xfe00..=0xfe0f | 0xe0100..=0xe01ef)
+        {
+            return 0;
+        }
+        let mut map = self.map.lock().unwrap();
+        if let Some(&id) = map.ids.get(&scalar) {
+            return id;
+        }
+        if map.scalars.len() >= usize::from(u16::MAX) - 1 {
+            return 0;
+        }
+        let name = self.family();
+        if !self.selection.generic && !unsafe { matches(name.as_ptr(), name.len(), scalar) } {
+            if map.ids.len() < 65535 {
+                map.ids.insert(scalar, 0);
+            }
+            return 0;
+        }
+        map.scalars.push(scalar);
+        let id = map.scalars.len() as u16;
+        map.ids.insert(scalar, id);
+        id
+    }
+}

@@ -4,7 +4,7 @@
 //! platform_event_source.h.
 use super::{
     drag,
-    output::{OutputDevice, OutputSize},
+    output::{OutputDevice, OutputSize, PixelBuffer},
     wheel::WheelSample,
     WindowServices,
 };
@@ -46,13 +46,15 @@ pub struct WindowMetrics {
 }
 
 /// Supplied once per active window lifetime, on the UI sequence.
-pub struct WindowBinding {
+/// T is fixed by the renderer consuming this window. Software output uses
+/// mapped pixels. A texture renderer can bind its own native target type.
+pub struct WindowBinding<T: ?Sized + 'static = dyn PixelBuffer> {
     pub metrics: WindowMetrics,
     pub display: Box<dyn crate::display::DisplayProvider>,
     pub text_input: Box<dyn crate::text_input::TextInputProvider>,
     pub controls: Rc<WindowControls>,
     pub services: Arc<WindowServices>,
-    pub output: Box<dyn OutputDevice>,
+    pub output: Box<dyn OutputDevice<Target = T>>,
     pub connect_vsync: Box<dyn FnOnce(crate::display::ScreenInfo, VSyncCallback) -> io::Result<Box<dyn VSyncProvider>>>,
 }
 

@@ -1,116 +1,93 @@
 //! Display capture and memory output. The native device is supplied by the host.
-use platform::host::output::{OutputBuffer, OutputDevice, OutputSize, Presentation, SwapAck};
-use renderer_skia::{HostPixelStorage, PixelFormat};
 #[cfg(test)]
-use std::sync::Arc;
-use std::{any::Any, io};
+use platform::host::output::OutputSize;
+use platform::host::output::{
+    FrameRequest, OutputDevice, PixelBuffer, PixelFormat, PresentationOutcome,
+    PresentationUnavailableReason, SoftwareBuffer, SoftwareFrame, SoftwareOutputDevice,
+};
+use std::{
+    io,
+    sync::{Arc, Mutex},
+};
 
-/// Host allocation/presentation choice. Both targets consume the one completed
-/// window-level Renderer output; offscreen owns ordinary CPU memory.
 pub(crate) enum DisplayTarget {
-    Window(Box<dyn OutputDevice>),
-    Offscreen { pixels: Vec<u32> },
+    Window(Box<SoftwareOutputDevice>),
+    Offscreen(MemoryOutput),
 }
 
-pub(crate) enum PreparedDisplayTarget {
-    Window(Box<dyn OutputBuffer>),
-    Offscreen {
-        pixels: Vec<u32>,
-        row_stride: usize,
-        retained: bool,
-    },
+#[derive(Default)]
+pub(crate) struct MemoryOutput {
+    last: Arc<Mutex<Option<SoftwareBuffer>>>,
 }
 
-impl PreparedDisplayTarget {
-    fn pixels(&self) -> &[u32] {
-        match self {
-            Self::Window(frame) => frame.pixels(),
-            Self::Offscreen { pixels, .. } => pixels,
-        }
+impl OutputDevice for MemoryOutput {
+    type Target = dyn PixelBuffer;
+
+    fn invalidate_pending_presentations(&mut self) {
+        // Keep the last completed image available for CopyOutput. Abandoned
+        // candidates cannot be published to the next surface.
+        let previous = self.last.lock().unwrap().take();
+        self.last = Arc::new(Mutex::new(previous));
     }
 
-    fn pixels_mut(&mut self) -> &mut [u32] {
-        match self {
-            Self::Window(frame) => frame.pixels_mut(),
-            Self::Offscreen { pixels, .. } => pixels,
-        }
-    }
-
-    pub(crate) fn row_stride(&self) -> usize {
-        match self {
-            Self::Window(frame) => frame.row_stride(),
-            Self::Offscreen { row_stride, .. } => *row_stride,
-        }
-    }
-
-    pub(crate) fn format(&self) -> PixelFormat {
-        match self {
-            Self::Window(frame) => frame.format(),
-            Self::Offscreen { .. } => PixelFormat::Bgra8888,
-        }
-    }
-
-    pub(crate) fn retained(&self) -> bool {
-        match self {
-            Self::Window(frame) => frame.retained(),
-            Self::Offscreen { retained, .. } => *retained,
-        }
-    }
-
-    pub(crate) fn finish_render(
-        &mut self,
-        viewport: crate::engine::Viewport,
-        present_sequence: u64,
-    ) {
-        static OPTICAL_PROBE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let optical_probe = *OPTICAL_PROBE.get_or_init(|| {
-            std::env::var_os("BROWSER_PRESENTATION_PROBE").is_some_and(|v| v == "1")
-        });
-        if optical_probe {
-            let stride = self.row_stride();
-            let format = self.format();
-            paint_optical_sequence(
-                self.pixels_mut(),
-                stride,
-                viewport.width,
-                viewport.height,
-                viewport.scale,
-                format,
-                present_sequence,
-            );
-        }
-    }
-
-    pub(crate) fn take_readback_rgba(
-        &mut self,
-        viewport: crate::engine::Viewport,
-    ) -> io::Result<crate::engine::WindowFrame> {
-        match self {
-            Self::Window(frame) => readback_pixels(
-                frame.pixels(),
-                frame.row_stride(),
-                matches!(frame.format(), PixelFormat::Bgra8888),
-                viewport,
-            ),
-            Self::Offscreen {
-                pixels, row_stride, ..
-            } => readback_pixels(pixels, *row_stride, true, viewport),
-        }
+    fn acquire_frame(&mut self, request: FrameRequest) -> io::Result<SoftwareFrame> {
+        let previous = self.last.lock().unwrap().take();
+        let (buffer, repair) = SoftwareBuffer::acquire(previous, &request, PixelFormat::Bgra8888)?;
+        let destination = self.last.clone();
+        let sequence = request.sequence;
+        Ok(
+            request.bind_software(buffer, repair, move |buffer, _, swap, feedback| {
+                let now = std::time::Instant::now();
+                browser_tracing::instant(
+                    "frame",
+                    "OffscreenFrameComplete",
+                    &[("present_sequence", sequence as f64)],
+                );
+                *destination.lock().unwrap() = Some(buffer);
+                swap(now, now);
+                feedback(PresentationOutcome::Unavailable(
+                    PresentationUnavailableReason::OffscreenTarget,
+                ));
+                Ok(())
+            }),
+        )
     }
 }
 
-impl HostPixelStorage for PreparedDisplayTarget {
-    fn pixels(&self) -> &[u32] {
-        self.pixels()
+pub(crate) fn finish_render(
+    frame: &mut SoftwareFrame,
+    viewport: crate::engine::Viewport,
+    sequence: u64,
+) {
+    static OPTICAL_PROBE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *OPTICAL_PROBE
+        .get_or_init(|| std::env::var_os("BROWSER_PRESENTATION_PROBE").is_some_and(|v| v == "1"))
+    {
+        let buffer = frame.target_mut();
+        let stride = buffer.row_stride();
+        let format = buffer.format();
+        paint_optical_sequence(
+            buffer.pixels_mut(),
+            stride,
+            viewport.width,
+            viewport.height,
+            viewport.scale,
+            format,
+            sequence,
+        );
     }
+}
 
-    fn pixels_mut(&mut self) -> &mut [u32] {
-        self.pixels_mut()
-    }
-
-    fn into_any(self: Box<Self>) -> Box<dyn Any> {
-        self
-    }
+pub(crate) fn readback_frame(
+    buffer: &dyn PixelBuffer,
+    viewport: crate::engine::Viewport,
+) -> io::Result<crate::engine::WindowFrame> {
+    readback_pixels(
+        buffer.pixels(),
+        buffer.row_stride(),
+        matches!(buffer.format(), PixelFormat::Bgra8888),
+        viewport,
+    )
 }
 
 impl DisplayTarget {
@@ -118,16 +95,39 @@ impl DisplayTarget {
         matches!(self, Self::Window(_))
     }
 
-    pub(crate) fn invalidate_pending_presentations(&mut self) {
-        if let Self::Window(target) = self {
-            target.invalidate_pending_presentations();
+    pub(crate) fn device(&mut self) -> &mut SoftwareOutputDevice {
+        match self {
+            Self::Window(device) => device.as_mut(),
+            Self::Offscreen(device) => device,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_pixels(pixels: Vec<u32>) -> Self {
+        let request = FrameRequest {
+            size: OutputSize {
+                width: pixels.len() as u32,
+                height: 1,
+                scale: 1.,
+            },
+            sequence: 0,
+            damage: Vec::new(),
+        };
+        let (mut buffer, _) =
+            SoftwareBuffer::acquire(None, &request, PixelFormat::Bgra8888).unwrap();
+        buffer.pixels_mut().copy_from_slice(&pixels);
+        Self::Offscreen(MemoryOutput {
+            last: Arc::new(Mutex::new(Some(buffer))),
+        })
     }
 
     /// Sample the completed memory target's page region for an active
     /// DevTools screencast.
     pub(crate) fn screencast(&self, viewport: crate::engine::Viewport, sequence: u64) {
-        if let Self::Offscreen { pixels } = self {
+        if let Self::Offscreen(device) = self {
+            let last = device.last.lock().unwrap();
+            let Some(buffer) = last.as_ref() else { return };
+            let pixels = buffer.pixels();
             let toolbar_height = viewport.toolbar_pixels();
             if pixels.len() >= viewport.width as usize * viewport.height as usize {
                 crate::screencast::capture(
@@ -152,14 +152,21 @@ impl DisplayTarget {
         target: crate::engine::CopyOutputTarget,
     ) -> io::Result<crate::engine::CopyOutputResult> {
         match self {
-            Self::Offscreen { pixels } => {
+            Self::Offscreen(device) => {
+                let last = device.last.lock().unwrap();
+                let pixels = last
+                    .as_ref()
+                    .ok_or_else(|| io::Error::other("no completed frame"))?
+                    .pixels();
                 let toolbar_height = viewport.toolbar_pixels();
                 let (start_y, height) = match target {
                     crate::engine::CopyOutputTarget::Page => (
                         viewport.content_top(),
                         viewport.height.saturating_sub(toolbar_height),
                     ),
-                    crate::engine::CopyOutputTarget::Toolbar => (viewport.toolbar_top(), toolbar_height),
+                    crate::engine::CopyOutputTarget::Toolbar => {
+                        (viewport.toolbar_top(), toolbar_height)
+                    }
                     crate::engine::CopyOutputTarget::Root => (0, viewport.height),
                 };
                 Ok(crate::engine::CopyOutputResult {
@@ -178,78 +185,6 @@ impl DisplayTarget {
             }
             Self::Window(_) => Err(io::Error::other(
                 "native CopyOutput uses the retained diagnostic frame",
-            )),
-        }
-    }
-
-    pub(crate) fn prepare_render_target(
-        &mut self,
-        viewport: crate::engine::Viewport,
-        present_sequence: u64,
-        damage: &[compositor::frame::Rect],
-    ) -> io::Result<PreparedDisplayTarget> {
-        match self {
-            Self::Window(target) => target
-                .prepare_render_target(
-                    OutputSize {
-                        width: viewport.width,
-                        height: viewport.height,
-                        scale: viewport.scale,
-                    },
-                    present_sequence,
-                    damage,
-                )
-                .map(PreparedDisplayTarget::Window),
-            Self::Offscreen { pixels } => {
-                let length = viewport.width as usize * viewport.height as usize;
-                let retained = pixels.len() == length;
-                let mut pixels = std::mem::take(pixels);
-                pixels.resize(length, 0);
-                Ok(PreparedDisplayTarget::Offscreen {
-                    pixels,
-                    row_stride: viewport.width as usize,
-                    retained,
-                })
-            }
-        }
-    }
-
-    pub(crate) fn present_prepared(
-        &mut self,
-        prepared: PreparedDisplayTarget,
-        sequence: u64,
-        on_complete: SwapAck,
-        on_presentation: Presentation,
-    ) -> io::Result<()> {
-        match (self, prepared) {
-            (Self::Window(target), PreparedDisplayTarget::Window(frame)) => {
-                target.present_prepared(frame, sequence, on_complete, on_presentation)
-            }
-            (
-                Self::Offscreen { pixels },
-                PreparedDisplayTarget::Offscreen {
-                    pixels: completed, ..
-                },
-            ) => {
-                // A memory swap completes synchronously. The caller registers
-                // the swap before presenting and posts its completion token to
-                // the Display owner, just like an asynchronous native target.
-                let now = std::time::Instant::now();
-                browser_tracing::instant(
-                    "frame",
-                    "OffscreenFrameComplete",
-                    &[("present_sequence", sequence as f64)],
-                );
-                *pixels = completed;
-                on_complete(now, now);
-                on_presentation(browser::page::PagePresentationOutcome::Unavailable(
-                    browser::page::PagePresentationUnavailableReason::OffscreenTarget,
-                ));
-                Ok(())
-            }
-            _ => Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "prepared frame target mismatch",
             )),
         }
     }
@@ -683,12 +618,7 @@ mod tests {
             let toolbar_pixels = viewport.toolbar_pixels() as usize * viewport.width as usize;
             let mut pixels = vec![0xff33_2211; viewport.width as usize * viewport.height as usize];
             pixels[toolbar_pixels..].fill(0xff91_3a7f);
-            let mut prepared = PreparedDisplayTarget::Offscreen {
-                pixels,
-                row_stride: 4,
-                retained: false,
-            };
-            let frame = prepared.take_readback_rgba(viewport).unwrap();
+            let frame = readback_pixels(&pixels, 4, true, viewport).unwrap();
             assert_eq!(frame.content.size(), (4, 3));
             assert_eq!(frame.toolbar.size(), (4, viewport.toolbar_pixels()));
             assert!(frame
@@ -716,9 +646,7 @@ mod tests {
         let toolbar_pixels = viewport.toolbar_pixels() as usize * viewport.width as usize;
         let mut pixels = vec![0xff30_2010; viewport.width as usize * viewport.height as usize];
         pixels[toolbar_pixels..].fill(0xff60_5040);
-        let target = DisplayTarget::Offscreen {
-            pixels: pixels.clone(),
-        };
+        let target = DisplayTarget::with_pixels(pixels.clone());
 
         let toolbar = target
             .copy_output_rgba(viewport, crate::engine::CopyOutputTarget::Toolbar)
@@ -755,9 +683,7 @@ mod tests {
         );
 
         // A toolbar request does not inspect or convert the page rows.
-        let toolbar_only = DisplayTarget::Offscreen {
-            pixels: pixels[..toolbar_pixels].to_vec(),
-        };
+        let toolbar_only = DisplayTarget::with_pixels(pixels[..toolbar_pixels].to_vec());
         assert!(toolbar_only
             .copy_output_rgba(viewport, crate::engine::CopyOutputTarget::Toolbar)
             .is_ok());
@@ -815,18 +741,23 @@ mod tests {
 
     #[test]
     fn offscreen_completion_acknowledges_once_without_window_target() {
-        let mut target = DisplayTarget::Offscreen { pixels: Vec::new() };
+        let mut target = DisplayTarget::Offscreen(Default::default());
         assert!(!target.is_window());
         let completions = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let observed = completions.clone();
         target
-            .present_prepared(
-                PreparedDisplayTarget::Offscreen {
-                    pixels: vec![0],
-                    row_stride: 1,
-                    retained: false,
+            .device()
+            .acquire_frame(FrameRequest {
+                size: OutputSize {
+                    width: 1,
+                    height: 1,
+                    scale: 1.,
                 },
-                42,
+                sequence: 42,
+                damage: Vec::new(),
+            })
+            .unwrap()
+            .present(
                 Box::new(move |started, finished| {
                     assert_eq!(started, finished);
                     observed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);

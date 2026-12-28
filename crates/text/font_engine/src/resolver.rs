@@ -422,7 +422,7 @@ fn PrepareFontFace(face: &FontFace, factory: Option<&dyn FontBackendFactory>) ->
         supports_weight: face.variations.iter().any(|axis| axis.tag == WEIGHT_TAG)
             || font.HasVariationAxis(WEIGHT_TAG),
         font,
-        backend: factory.map(|factory| {
+        backend: factory.filter(|f| f.Supports(&face.bytes)).map(|factory| {
             factory.Create(
                 &face.bytes,
                 face.face_index,

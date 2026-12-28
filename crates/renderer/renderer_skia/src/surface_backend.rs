@@ -196,7 +196,7 @@ mod tests {
             row_stride: 8,
             format: PixelFormat::Bgra8888,
             pixels: PixelStorage::owned(vec![0; 6]),
-            retained: false,
+            framebuffer_damage: gfx::geometry::Rect::FromXYWH(0, 0, 2, 3),
         };
         let surface =
             RenderSurface::select(target, BackendPreference::MetalIfCanvasPlaybackAvailable);

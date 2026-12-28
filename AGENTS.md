@@ -866,11 +866,11 @@ swap/present are host responsibilities.
   hold no JavaScript or IDL (never `webapi*` or `javascript`), and publish
   frames and shared images as values; `webapi_webgl` / `webapi_webgpu` bind
   them.
-- **`font_engine`**: input is decoded faces shared by `Arc` plus typed
-  font-rule/loading and versioned system-query mutations; output is retained
-  ShapeResult/metrics or explicit host requests. Owns selection, lazy face
-  admission, fallback and shaping caches (HarfRust, read-fonts). Platform
-  discovery, file I/O and OS facts are supplied by the embedding through
+- **`font_engine`**: input is decoded faces or platform faces shared by `Arc`
+  plus typed font-rule/loading and versioned system-query mutations. Output
+  is retained ShapeResult/metrics or explicit host requests. Owns selection,
+  lazy face admission, fallback and shaping caches (HarfRust, read-fonts).
+  Platform discovery, file I/O and OS facts are supplied by the embedding through
   `SystemFontProvider` and completed outside compute; `font_engine` makes no
   OS calls. Style may announce the final FontDescription as a pure cache miss;
   Page completes it before Layout. The synchronous Layout adapter may collect
@@ -974,11 +974,12 @@ swap/present are host responsibilities.
   `webapi_html::html_media_element`.
 - **`raster`**: input is raster work selected by Compositor (moved, records
   shared by `Arc`); output is raster resources and typed completions. Owns the
-  backend-neutral raster-command vocabulary, Skia replay (typefaces through
-  CoreText on Apple, DirectWrite on Windows, Fontations elsewhere; on
-  Windows the CBDT/CBLC, COLRv1, sbix, CFF2 and avar2 faces Blink's
-  WebFontTypefaceFactory sends to Fontations use Fontations too) and tile
-  pixel resources. Text gamma, contrast and LCD order reach every raster
+  backend-neutral raster-command vocabulary, Skia replay and tile pixel
+  resources. Replay uses CoreText on Apple, DirectWrite on Windows, a
+  Canvas-backed SkTypeface for Web host fonts and Fontations elsewhere.
+  On Windows it also uses Fontations for the CBDT/CBLC, COLRv1, sbix,
+  CFF2 and avar2 faces Blink's WebFontTypefaceFactory sends to Fontations.
+  Text gamma, contrast and LCD order reach every raster
   surface's SkSurfaceProps from the embedding's `FontRenderSettings`
   (skia::LegacyDisplayGlobals). Never
   owns layerization, layers, tilings, tile priority, activation, DOM, Style,
@@ -1031,7 +1032,11 @@ swap/present are host responsibilities.
 - The window binds the current screen, display target and frame source
   independently. The UI sequence reads `DisplayProvider` and sends screen
   values to every widget. The presentation sequence owns the surface's
-  `OutputDevice` across monitor changes. A platform
+  `OutputDevice` across monitor changes. All output devices, including
+  headless, acquire a single-use `OutputFrame` and report framebuffer damage
+  in output pixels. Renderer combines it with Viz damage. The frame owns
+  its device-specific `OutputDevice::Target` and submit operation. Only
+  software output requires a `PixelBuffer` mapping. A platform
   `VSyncProvider` reports physical timing. The browser library's
   `ExternalBeginFrameSource` coalesces demand and assigns frame identities.
   The host enqueues input, compositor and display work in that order.

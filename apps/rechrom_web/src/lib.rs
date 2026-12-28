@@ -2,7 +2,7 @@
 //! exports. The application's rendering and document threads run separately.
 #![cfg(all(target_arch = "wasm32", target_os = "wasi"))]
 use browser_app::{layout::BrowserLayout, Application, Options, UserEvent};
-use platform::host::window::WindowEvent;
+use platform::{host::window::WindowEvent, pointer_device::PointerDevices};
 use platform_web::{CanvasWindow, Fetch};
 use std::{
     cell::RefCell,
@@ -40,7 +40,13 @@ fn event_strings() -> Vec<String> {
     })
 }
 impl Browser {
-    fn new(width: u32, height: u32, scale: f64, cores: usize) -> io::Result<Self> {
+    fn new(
+        width: u32,
+        height: u32,
+        scale: f64,
+        cores: usize,
+        pointers: PointerDevices,
+    ) -> io::Result<Self> {
         let args = event_strings();
         let [address, origin, language, zone, navigator, host_intl, transport] = args.as_slice() else {
             return Err(io::ErrorKind::InvalidInput.into());
@@ -52,7 +58,7 @@ impl Browser {
             "http" => platform::NetworkTransport::http(wire),
             _ => return Err(io::ErrorKind::InvalidInput.into()),
         };
-        let services = platform_web::services(http, cores, navigator);
+        let services = platform_web::services(http, cores, navigator, pointers);
         // Only the selected preset is reachable from the Wasm entry point.
         // The engine uses the same per-context registry in either build.
         let host_script = option_env!("RECHROM_HOST_SCRIPT").is_some();
@@ -142,8 +148,25 @@ impl Browser {
 }
 
 #[no_mangle]
-pub extern "C" fn start(width: u32, height: u32, scale: f64, cores: usize) -> bool {
-    match Browser::new(width, height, scale, cores) {
+pub extern "C" fn start(
+    width: u32,
+    height: u32,
+    scale: f64,
+    cores: usize,
+    pointer_types: i32,
+    hover_types: i32,
+    primary_pointer: i32,
+    primary_hover: i32,
+    max_touch_points: i32,
+) -> bool {
+    let pointers = PointerDevices {
+        pointer_types,
+        hover_types,
+        primary_pointer,
+        primary_hover,
+        max_touch_points,
+    };
+    match Browser::new(width, height, scale, cores, pointers) {
         Ok(b) => {
             BROWSER.set(Some(b));
             true
@@ -174,6 +197,10 @@ pub extern "C" fn pump() {
     })
 }
 #[no_mangle]
+pub extern "C" fn presented(id: u32, shown: bool) {
+    dispatch(|b| b.window.presented(id, shown))
+}
+#[no_mangle]
 pub extern "C" fn frame(t: f64, now: f64, interval: f64) {
     dispatch(|b| b.window.tick(t, now, interval))
 }
@@ -202,6 +229,25 @@ pub extern "C" fn mouse(
     dispatch(|b| b.send(b.window.mouse(kind, x, y, button, buttons, count, flags)))
 }
 #[no_mangle]
+pub extern "C" fn touch(
+    kind: u32,
+    id: i32,
+    x: f64,
+    y: f64,
+    radius_x: f32,
+    radius_y: f32,
+    pressure: f32,
+    flags: u8,
+    time: f64,
+    now: f64,
+) {
+    dispatch(|b| {
+        if let Some(event) = b.window.touch(kind, id, x, y, radius_x, radius_y, pressure, flags, time, now) {
+            b.send(event);
+        }
+    })
+}
+#[no_mangle]
 pub extern "C" fn wheel(x: f64, y: f64, dx: f64, dy: f64, precise: bool, flags: u8) {
     dispatch(|b| b.send(b.window.wheel(x, y, dx, dy, precise, flags)))
 }
@@ -221,6 +267,24 @@ pub extern "C" fn key(down: bool, key_code: u32, location: u32, flags: u8, repea
             ))
         })
     }
+}
+#[no_mangle]
+pub extern "C" fn ime(editor: u32, sequence: u32, kind: u8, start: usize, end: usize) {
+    use platform::text_input::ImeCommand;
+    let text = INPUT.with_borrow(|bytes| String::from_utf8_lossy(bytes).into_owned());
+    let command = match kind {
+        0 => ImeCommand::CommitText(text),
+        1 => ImeCommand::SetComposition {
+            text,
+            selection: Some(start..end),
+            spans: Vec::new(),
+        },
+        2 => ImeCommand::FinishComposition,
+        3 => ImeCommand::SetSelection(start..end),
+        4 => ImeCommand::ReplaceText { range: start..end, text },
+        _ => return,
+    };
+    dispatch(|b| b.window.ime(editor, sequence, command))
 }
 #[no_mangle]
 pub extern "C" fn resource(id: u32, kind: u32) {

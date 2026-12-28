@@ -129,7 +129,6 @@ pub struct RenderTarget {
     pub format: PixelFormat,
     /// Move-only output storage bound directly as the root framebuffer.
     pub pixels: PixelStorage,
-    /// The target still contains the pixels from this Renderer instance's
-    /// previous completed aggregate at the same size and format.
-    pub retained: bool,
+    /// Extra output pixels to restore from this aggregate, in device coordinates.
+    pub framebuffer_damage: gfx::geometry::Rect,
 }

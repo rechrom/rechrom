@@ -6,9 +6,10 @@
 use crate::page_presentation::{Document, FrameProvenance, PageFrame as SubmittedFrame, Scene};
 use crate::{
     engine::{CopyOutputResult, CopyOutputTarget, Output, UserEvent, Viewport},
-    window_surface::{DisplayTarget, PreparedDisplayTarget},
+    window_surface::{self, DisplayTarget},
 };
 use browser::page::PageReturnedResource;
+use platform::host::output::{FrameRequest, OutputSize, SoftwareFrame};
 use renderer_skia::RendererSkiaBackend;
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -64,7 +65,7 @@ struct PageSurface {
 }
 struct PreparedDisplayFrame {
     presentation: Vec<PresentationParticipant>,
-    output: PreparedDisplayTarget,
+    output: SoftwareFrame,
     provenance: FrameProvenance,
     sequence: u64,
     viewport: Viewport,
@@ -154,7 +155,7 @@ impl Display {
                 // prepared output while retaining the last submitted surfaces.
                 self.visible = visible;
                 if !visible {
-                    self.target.invalidate_pending_presentations();
+                    self.target.device().invalidate_pending_presentations();
                     self.prepared = None;
                     self.last_rendered_placements = None;
                     self.last_presented_frame = None;
@@ -189,7 +190,7 @@ impl Display {
                         && old.visible_documents().eq(scene.visible_documents())
                 });
                 if !same_embedding {
-                    self.target.invalidate_pending_presentations();
+                    self.target.device().invalidate_pending_presentations();
                 }
                 // Unsubmitted aggregates always belong to the exact old scene.
                 self.prepared = None;
@@ -581,7 +582,7 @@ impl Display {
         });
         if affects_current_scene {
             if !same_embedding {
-                self.target.invalidate_pending_presentations();
+                self.target.device().invalidate_pending_presentations();
             }
 
             // Only damage reachable from the current root can replace a
@@ -891,19 +892,24 @@ impl Display {
         } else {
             aggregate.OutputDamageRects().to_vec()
         };
-        let output = self
-            .target
-            .prepare_render_target(viewport, sequence, &output_damage)?;
-        let row_stride = output.row_stride();
-        let format = output.format();
-        // The native target retains pixels outside Viz damage. A different
-        // root scene cannot inherit those pixels: the incoming Page may be
-        // smaller while its LocalSurfaceId catches up, and the uncovered
-        // region must show the output background rather than the previous
-        // tab. Chromium expresses this through full root damage when the
-        // embedded surface changes. Preserve partial damage for ordinary
-        // frames and scrolling.
-        let retained = output.retained() && !full_redraw;
+        let output = self.target.device().acquire_frame(FrameRequest {
+            size: OutputSize {
+                width: viewport.width,
+                height: viewport.height,
+                scale: viewport.scale,
+            },
+            sequence,
+            damage: output_damage,
+        })?;
+        let row_stride = output.target().row_stride();
+        let format = output.target().format();
+        // A changed root may expose pixels outside the incoming Page. Device
+        // repair damage and scene invalidation are independent.
+        let framebuffer_damage = if full_redraw {
+            output_rect
+        } else {
+            output.framebuffer_damage()
+        };
         let (update, target) = self.renderer.Render(
             &mut aggregate,
             renderer_skia::RenderTarget {
@@ -912,17 +918,14 @@ impl Display {
                 pixels: renderer_skia::PixelStorage::host(output),
                 format,
                 row_stride,
-                // Native buffers rotate behind WindowServer ownership. Until
-                // their accumulated-damage owner is translated, only the
-                // single retained offscreen allocation may use partial damage.
-                retained,
+                framebuffer_damage,
             },
         )?;
         let mut output = *target
             .pixels
-            .into_host::<PreparedDisplayTarget>()
+            .into_host::<SoftwareFrame>()
             .map_err(|_| io::Error::other("Renderer returned a foreign host target"))?;
-        output.finish_render(viewport, sequence);
+        window_surface::finish_render(&mut output, viewport, sequence);
         self.viz.DidDraw(aggregate);
         self.last_rendered_placements = Some(placements);
         prepare_trace.set("direct_root_target", update.direct_root_target as u8 as f64);
@@ -1060,7 +1063,7 @@ impl Display {
         };
         let PreparedDisplayFrame {
             presentation: participants,
-            mut output,
+            output,
             provenance,
             sequence,
             viewport,
@@ -1087,7 +1090,7 @@ impl Display {
         // failed candidates never replace the last published frame.
         if self.target.is_window() {
             if let Some(diagnostic) = &self.diagnostic_output {
-                let mut readback = output.take_readback_rgba(viewport)?;
+                let mut readback = window_surface::readback_frame(output.target(), viewport)?;
                 readback.provenance = Some(provenance);
                 diagnostic.publish(readback);
             }
@@ -1099,9 +1102,7 @@ impl Display {
         // native sequence before the potentially synchronous swap callback.
         self.pending_swap = Some(sequence);
         let present_trace = browser_tracing::span("present", "Display.PresentPrepared");
-        let presented = self.target.present_prepared(
-            output,
-            sequence,
+        let presented = output.present(
             Box::new(move |_, finished| {
                 if let Some(resize) = resize {
                     browser_tracing::interval(
@@ -1343,7 +1344,7 @@ mod tests {
     fn replacing_output_at_the_same_size_redraws_an_unchanged_scene() {
         let root = scene(viewport(320));
         let mut display = Display::New(
-            DisplayTarget::Offscreen { pixels: Vec::new() },
+            DisplayTarget::Offscreen(Default::default()),
             output(),
             false,
             Default::default(),
@@ -1368,24 +1369,19 @@ mod tests {
     #[test]
     fn queued_native_swap_survives_resize_but_not_an_embedding_change() {
         use crate::page_presentation::{DeviceRect, Placement};
-        use platform::host::output::{OutputBuffer, OutputDevice, OutputSize, Presentation, Rect, SwapAck};
+        use platform::host::output::{OutputDevice, PixelBuffer};
         use std::sync::atomic::{AtomicBool, Ordering};
 
         // Model a platform callback still queued on the window thread.
         struct PendingOutput(Arc<AtomicBool>);
         impl OutputDevice for PendingOutput {
+            type Target = dyn PixelBuffer;
+
             fn invalidate_pending_presentations(&mut self) {
                 self.0.store(true, Ordering::Release);
             }
-            fn prepare_render_target(
-                &mut self, _: OutputSize, _: u64, _: &[Rect],
-            ) -> io::Result<Box<dyn OutputBuffer>> {
+            fn acquire_frame(&mut self, _: FrameRequest) -> io::Result<SoftwareFrame> {
                 unreachable!("the pending swap occupies the only slot")
-            }
-            fn present_prepared(
-                &mut self, _: Box<dyn OutputBuffer>, _: u64, _: SwapAck, _: Presentation,
-            ) -> io::Result<()> {
-                unreachable!("no second swap before ACK")
             }
         }
 
@@ -1429,9 +1425,7 @@ mod tests {
         let old = viewport(2);
         let new = viewport(3);
         let mut display = Display::New(
-            DisplayTarget::Offscreen {
-                pixels: vec![0xff11_1111; old.width as usize * old.height as usize],
-            },
+            DisplayTarget::with_pixels(vec![0xff11_1111; old.width as usize * old.height as usize]),
             output(),
             true,
             Default::default(),
@@ -1469,9 +1463,7 @@ mod tests {
         assert!(matches!(effects.as_slice(), [Effect::RequestBeginFrame]));
         assert!(result.try_recv().is_err());
 
-        display.target = DisplayTarget::Offscreen {
-            pixels: vec![0xff60_5040; new.width as usize * new.height as usize],
-        };
+        display.target = DisplayTarget::with_pixels(vec![0xff60_5040; new.width as usize * new.height as usize]);
         display.FulfillCopyOutputs(new, provenance());
         let captured = result.recv().unwrap().unwrap();
         assert_eq!((captured.width, captured.height), (3, 1));
@@ -1484,7 +1476,7 @@ mod tests {
         let expected = viewport(3);
         let replacement = viewport(4);
         let mut display = Display::New(
-            DisplayTarget::Offscreen { pixels: Vec::new() },
+            DisplayTarget::Offscreen(Default::default()),
             output(),
             true,
             Default::default(),
@@ -1516,9 +1508,7 @@ mod tests {
 
         assert!(result.try_recv().is_err());
         assert_eq!(display.pending_copy_outputs.len(), 1);
-        display.target = DisplayTarget::Offscreen {
-            pixels: vec![0xff30_2010; replacement.width as usize * replacement.height as usize],
-        };
+        display.target = DisplayTarget::with_pixels(vec![0xff30_2010; replacement.width as usize * replacement.height as usize]);
         display.FulfillCopyOutputs(replacement, provenance());
         let captured = result.recv().unwrap().unwrap();
         assert_eq!(captured.width, replacement.width);

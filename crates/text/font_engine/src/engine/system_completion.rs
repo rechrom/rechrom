@@ -64,7 +64,7 @@ impl FontEngine {
                     let answer = provider.Resolve(&request);
                     let face_opened = matches!(
                         &answer,
-                        SystemFontAnswer::Face(face) if !face.bytes.is_empty()
+                        SystemFontAnswer::Face(face) if face.bytes.has_face()
                     );
                     admitted |= face_opened;
                     opened_faces += face_opened as usize;

@@ -3,7 +3,6 @@
 use super::{display::FrameSignal, View};
 use platform::host::output::*;
 use std::{
-    any::Any,
     ffi::c_void,
     io,
     sync::Arc,
@@ -48,8 +47,8 @@ impl Frame {
         Ok(row_bytes)
     }
 
-    fn acquire(output: &Surface, size: OutputSize) -> io::Result<Box<Self>> {
-        let mut frame = Box::new(Self {
+    fn acquire(output: &Surface, size: OutputSize) -> io::Result<Self> {
+        let mut frame = Self {
             width: size.width,
             height: size.height,
             scale: size.scale,
@@ -57,8 +56,8 @@ impl Frame {
             generation: 0,
             pixels: std::ptr::null_mut(),
             buffer: std::ptr::null(),
-        });
-        if !unsafe { rc_output_acquire(output.0, &mut frame) } {
+        };
+        if !unsafe { rc_output_acquire(output.0.ptr, &mut frame) } {
             return Err(io::Error::other("iOS output allocation failed"));
         }
         // IOSurface can impose additional alignment on the requested pitch.
@@ -88,7 +87,7 @@ impl Drop for Frame {
     }
 }
 
-impl HostPixelStorage for Frame {
+impl PixelBuffer for Frame {
     fn pixels(&self) -> &[u32] {
         // Acquired storage is initialized and mapped for the lifetime of Frame.
         unsafe { std::slice::from_raw_parts(self.pixels, self.len()) }
@@ -96,85 +95,83 @@ impl HostPixelStorage for Frame {
     fn pixels_mut(&mut self) -> &mut [u32] {
         unsafe { std::slice::from_raw_parts_mut(self.pixels, self.len()) }
     }
-    fn into_any(self: Box<Self>) -> Box<dyn Any> {
-        self
-    }
-}
-impl OutputBuffer for Frame {
     fn row_stride(&self) -> usize {
         self.row_bytes / size_of::<u32>()
     }
     fn format(&self) -> PixelFormat {
         PixelFormat::Bgra8888
     }
-    fn retained(&self) -> bool {
-        // A recycled buffer may be several frames old. Require full damage.
-        false
+}
+
+// The frame lease keeps the native output alive even if the window detaches.
+// Invalidation still happens when Surface drops, before releasing its handle.
+struct NativeOutput {
+    ptr: *const c_void,
+}
+impl Drop for NativeOutput {
+    fn drop(&mut self) {
+        unsafe { rc_output_release(self.ptr) }
     }
 }
 
 // Only attach resolves a UIKit view. The retained output can be used
 // by the Display worker independently of the lifetime of that view.
-pub(super) struct Surface(*const c_void, Arc<FrameSignal>);
+pub(super) struct Surface(Arc<NativeOutput>, Arc<FrameSignal>);
 unsafe impl Send for Surface {}
 
 impl Surface {
     pub(super) fn new(view: View, frame: Arc<FrameSignal>) -> Self {
-        Self(unsafe { rc_output_retain(view) }, frame)
+        Self(
+            Arc::new(NativeOutput {
+                ptr: unsafe { rc_output_retain(view) },
+            }),
+            frame,
+        )
     }
 }
 
 impl Drop for Surface {
     fn drop(&mut self) {
         self.invalidate_pending_presentations();
-        unsafe { rc_output_release(self.0) }
     }
 }
 
 impl OutputDevice for Surface {
+    type Target = dyn PixelBuffer;
+
     fn frame_completion(&self) -> Option<FrameCompletion> {
         let frame = self.1.clone();
         Some(Arc::new(move |tick| frame.finish(tick)))
     }
 
     fn invalidate_pending_presentations(&mut self) {
-        unsafe { rc_output_invalidate(self.0) }
+        unsafe { rc_output_invalidate(self.0.ptr) }
         self.1.cancel();
     }
 
-    fn prepare_render_target(
-        &mut self,
-        size: OutputSize,
-        _: u64,
-        _: &[Rect],
-    ) -> io::Result<Box<dyn OutputBuffer>> {
-        Ok(Frame::acquire(self, size)?)
-    }
-
-    fn present_prepared(
-        &mut self,
-        buffer: Box<dyn OutputBuffer>,
-        sequence: u64,
-        swap: SwapAck,
-        feedback: Presentation,
-    ) -> io::Result<()> {
-        let frame = buffer
-            .into_any()
-            .downcast::<Frame>()
-            .map_err(|_| io::Error::other("foreign iOS buffer"))?;
-        // components/viz/service/display/software_output_device.cc:59-67.
-        // The swap ACK posts back to Viz once Display has handed off the
-        // buffer. Neither reuse nor presentation feedback gates the next
-        // BeginFrame.
-        let started = Instant::now();
-        let feedback = Box::into_raw(Box::new(feedback)).cast();
-        let accepted = unsafe { rc_output_present(self.0, &frame, sequence, feedback) };
-        swap(started, Instant::now());
-        if !accepted {
-            // No native callback took ownership on rejection.
-            unsafe { rc_output_feedback(feedback, -1., 0.) }
-        }
-        Ok(())
+    fn acquire_frame(&mut self, request: FrameRequest) -> io::Result<SoftwareFrame> {
+        let frame = Frame::acquire(self, request.size)?;
+        let output = self.0.clone();
+        let sequence = request.sequence;
+        // A recycled IOSurface may be several frames old.
+        let repair = request.bounds();
+        Ok(
+            request.bind_software(frame, repair, move |frame, _, swap, feedback| {
+                // components/viz/service/display/software_output_device.cc:59-67.
+                // The swap ACK posts back to Viz once Display has handed off the
+                // buffer. Neither reuse nor presentation feedback gates the next
+                // BeginFrame.
+                let started = Instant::now();
+                let feedback = Box::into_raw(Box::new(feedback)).cast();
+                let accepted = unsafe { rc_output_present(output.ptr, &frame, sequence, feedback) };
+                swap(started, Instant::now());
+                if !accepted {
+                    // No native callback took ownership on rejection.
+                    unsafe { rc_output_feedback(feedback, -1., 0.) }
+                }
+                Ok(())
+            }),
+        )
     }
 }
 
@@ -182,7 +179,9 @@ impl OutputDevice for Surface {
 // Subtract their difference at callback entry, never GPU or submit latency.
 fn presentation_outcome(now: Instant, age: f64, interval: f64) -> PresentationOutcome {
     if age.is_nan() {
-        return PresentationOutcome::Unavailable(PresentationUnavailableReason::BackendHasNoTimestamp);
+        return PresentationOutcome::Unavailable(
+            PresentationUnavailableReason::BackendHasNoTimestamp,
+        );
     }
     let timestamp = Duration::try_from_secs_f64(age)
         .ok()

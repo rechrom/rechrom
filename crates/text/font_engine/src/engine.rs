@@ -476,9 +476,9 @@ impl FontEngine {
                 if !valid
                     || match &response.answer {
                         SystemFontAnswer::Faces(faces) => {
-                            faces.iter().any(|f| !f.face.bytes.is_empty())
+                            faces.iter().any(|f| f.face.bytes.has_face())
                         }
-                        SystemFontAnswer::Face(face) => face.bytes.is_empty(),
+                        SystemFontAnswer::Face(face) => !face.bytes.has_face(),
                         SystemFontAnswer::Unavailable => false,
                         SystemFontAnswer::Failed(_) => unreachable!("failure handled above"),
                     }

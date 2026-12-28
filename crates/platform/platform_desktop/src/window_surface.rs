@@ -1,91 +1,43 @@
 //! Desktop host buffer acquisition, swap and native presentation feedback.
-use platform::host::output::{OutputBuffer, OutputDevice, OutputSize, Presentation, SwapAck};
+#[cfg(not(target_os = "macos"))]
+use platform::host::output::SoftwareBuffer;
+use platform::host::output::{FrameRequest, OutputDevice, PixelBuffer, PixelFormat, SoftwareFrame};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
-use renderer::{HostPixelStorage, PixelFormat};
-#[cfg(target_os = "macos")]
-use std::sync::Arc;
-use std::{any::Any, io, num::NonZeroU32};
+use std::{
+    io,
+    num::NonZeroU32,
+    sync::{Arc, Mutex},
+};
 pub(crate) type WindowTarget =
     WindowSurface<std::sync::Arc<winit::window::Window>, std::sync::Arc<winit::window::Window>>;
 
 pub struct WindowSurface<D, W> {
-    surface: softbuffer::Surface<D, W>,
+    surface: Arc<Mutex<softbuffer::Surface<D, W>>>,
     _context: softbuffer::Context<D>,
+    #[cfg(not(target_os = "macos"))]
+    last: Arc<Mutex<Option<SoftwareBuffer>>>,
     width: u32,
     height: u32,
 }
 
-pub(crate) struct PreparedWindowFrame {
-    #[cfg(target_os = "macos")]
-    buffer: softbuffer::PreparedBuffer,
-    #[cfg(not(target_os = "macos"))]
-    pixels: Vec<u32>,
-    #[cfg(not(target_os = "macos"))]
-    row_stride: usize,
-}
+#[cfg(target_os = "macos")]
+struct PreparedWindowFrame(softbuffer::PreparedBuffer);
 
-impl HostPixelStorage for PreparedWindowFrame {
+#[cfg(target_os = "macos")]
+impl PixelBuffer for PreparedWindowFrame {
     fn pixels(&self) -> &[u32] {
-        #[cfg(target_os = "macos")]
-        {
-            self.buffer.pixels()
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            &self.pixels
-        }
+        self.0.pixels()
     }
-
     fn pixels_mut(&mut self) -> &mut [u32] {
-        #[cfg(target_os = "macos")]
-        {
-            self.buffer.pixels_mut()
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            &mut self.pixels
-        }
+        self.0.pixels_mut()
     }
-
-    fn into_any(self: Box<Self>) -> Box<dyn Any> {
-        self
-    }
-}
-
-impl OutputBuffer for PreparedWindowFrame {
     fn row_stride(&self) -> usize {
-        #[cfg(target_os = "macos")]
-        {
-            self.buffer.row_stride()
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            self.row_stride
-        }
+        self.0.row_stride()
     }
-
     fn format(&self) -> PixelFormat {
-        #[cfg(target_os = "macos")]
-        {
-            match self.buffer.pixel_format() {
-                softbuffer::BufferFormat::Xrgb8888 => PixelFormat::Bgrx8888,
-                softbuffer::BufferFormat::Argb8888 => PixelFormat::Bgra8888,
-            }
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            PixelFormat::Bgrx8888
-        }
-    }
-
-    fn retained(&self) -> bool {
-        #[cfg(target_os = "macos")]
-        {
-            self.buffer.retained()
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            false
+        match self.0.pixel_format() {
+            softbuffer::BufferFormat::Xrgb8888 => PixelFormat::Bgrx8888,
+            softbuffer::BufferFormat::Argb8888 => PixelFormat::Bgra8888,
         }
     }
 }
@@ -94,13 +46,47 @@ fn error(error: softbuffer::SoftBufferError) -> io::Error {
     io::Error::other(error.to_string())
 }
 
+fn presentation_outcome(
+    feedback: softbuffer::PresentationFeedback,
+) -> platform::host::output::PresentationOutcome {
+    use platform::host::output::{
+        PresentationOutcome as Outcome, PresentationUnavailableReason as Reason,
+    };
+    match feedback {
+        softbuffer::PresentationFeedback::Presented {
+            timestamp,
+            interval,
+            flags,
+        } => Outcome::Presented {
+            timestamp,
+            interval,
+            flags,
+        },
+        softbuffer::PresentationFeedback::Unavailable(reason) => {
+            Outcome::Unavailable(match reason {
+                softbuffer::PresentationUnavailableReason::BackendHasNoTimestamp => {
+                    Reason::BackendHasNoTimestamp
+                }
+                softbuffer::PresentationUnavailableReason::DiscardedBeforePresentation => {
+                    Reason::DiscardedBeforePresentation
+                }
+                softbuffer::PresentationUnavailableReason::OffscreenTarget => {
+                    Reason::OffscreenTarget
+                }
+            })
+        }
+    }
+}
+
 impl<D: HasDisplayHandle, W: HasWindowHandle> WindowSurface<D, W> {
     pub fn new(display: D, window: W) -> io::Result<Self> {
         let context = softbuffer::Context::new(display).map_err(error)?;
         let surface = softbuffer::Surface::new(&context, window).map_err(error)?;
         Ok(Self {
-            surface,
+            surface: Arc::new(Mutex::new(surface)),
             _context: context,
+            #[cfg(not(target_os = "macos"))]
+            last: Arc::default(),
             width: 0,
             height: 0,
         })
@@ -110,25 +96,32 @@ impl<D: HasDisplayHandle, W: HasWindowHandle> WindowSurface<D, W> {
         self.width = width;
         self.height = height;
         if let (Some(w), Some(h)) = (NonZeroU32::new(width), NonZeroU32::new(height)) {
-            self.surface.resize(w, h).map_err(error)?;
+            self.surface.lock().unwrap().resize(w, h).map_err(error)?;
         }
         Ok(())
     }
 }
 
 impl OutputDevice for WindowTarget {
+    type Target = dyn PixelBuffer;
+
     fn invalidate_pending_presentations(&mut self) {
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.last = Arc::default();
+        }
         #[cfg(target_os = "macos")]
-        self.surface.invalidate_pending_prepared_presentations();
+        self.surface
+            .lock()
+            .unwrap()
+            .invalidate_pending_prepared_presentations();
     }
 
     /// Acquire the host-owned target that Renderer will bind directly.
-    fn prepare_render_target(
-        &mut self,
-        viewport: OutputSize,
-        present_sequence: u64,
-        damage: &[compositor_tree::geometry::Rect],
-    ) -> io::Result<Box<dyn OutputBuffer>> {
+    fn acquire_frame(&mut self, request: FrameRequest) -> io::Result<SoftwareFrame> {
+        let viewport = request.size;
+        let present_sequence = request.sequence;
+        let damage = &request.damage;
         let mut frame_trace = browser_tracing::span("present", "PrepareWindowFrame");
         frame_trace.set("present_sequence", present_sequence as f64);
         frame_trace.set("width", viewport.width as f64);
@@ -162,16 +155,20 @@ impl OutputDevice for WindowTarget {
                     })
                 })
                 .collect();
-            let buffer = self
-                .surface
+            self.surface
+                .lock()
+                .unwrap()
                 .prepared_buffer_with_damage(&native_damage)
-                .map_err(error)?;
-            buffer
+                .map_err(error)?
         };
         #[cfg(not(target_os = "macos"))]
-        let buffer = vec![0u32; self.width as usize * self.height as usize];
+        let (prepared, repair) = SoftwareBuffer::acquire(
+            self.last.lock().unwrap().take(),
+            &request,
+            PixelFormat::Bgrx8888,
+        )?;
         #[cfg(not(target_os = "macos"))]
-        let row_stride = self.width as usize;
+        let last = self.last.clone();
         drop(acquire_trace);
         frame_trace.set(
             "damage_pixels",
@@ -183,128 +180,100 @@ impl OutputDevice for WindowTarget {
 
         frame_trace.set("succeeded", 1.0);
         #[cfg(target_os = "macos")]
-        {
-            Ok(Box::new(PreparedWindowFrame { buffer }))
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            Ok(Box::new(PreparedWindowFrame {
-                pixels: buffer,
-                row_stride,
-            }))
-        }
-    }
-
-    /// Submit a complete frame. No page, tile, raster or composition work is
-    /// performed here; macOS transfers the prepared IOSurface without a copy.
-    fn present_prepared(
-        &mut self,
-        prepared: Box<dyn OutputBuffer>,
-        present_sequence: u64,
-        on_swap_ack: SwapAck,
-        on_presentation: Presentation,
-    ) -> io::Result<()> {
-        let prepared = *prepared
-            .into_any()
-            .downcast::<PreparedWindowFrame>()
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "foreign window buffer"))?;
-        let on_presentation: softbuffer::PresentationCallback = Box::new(move |feedback| {
-            use platform::host::output::{
-                PresentationOutcome as Outcome, PresentationUnavailableReason as Reason,
-            };
-            on_presentation(match feedback {
-                softbuffer::PresentationFeedback::Presented {
-                    timestamp,
-                    interval,
-                    flags,
-                } => Outcome::Presented {
-                    timestamp,
-                    interval,
-                    flags,
-                },
-                softbuffer::PresentationFeedback::Unavailable(reason) => {
-                    Outcome::Unavailable(match reason {
-                        softbuffer::PresentationUnavailableReason::BackendHasNoTimestamp => {
-                            Reason::BackendHasNoTimestamp
-                        }
-                        softbuffer::PresentationUnavailableReason::DiscardedBeforePresentation => {
-                            Reason::DiscardedBeforePresentation
-                        }
-                        softbuffer::PresentationUnavailableReason::OffscreenTarget => {
-                            Reason::OffscreenTarget
-                        }
-                    })
-                }
-            });
-        });
-        let context = browser_tracing::context();
-        let ready_at = std::time::Instant::now();
-        let mut trace = browser_tracing::span("present", "PresentPreparedFrame");
-        trace.set("present_sequence", present_sequence as f64);
-        trace.set("succeeded", 0.0);
-        let callback: softbuffer::PresentCallback = Box::new(move |started, finished| {
-            let _context = browser_tracing::scope(context);
-            browser_tracing::interval("present", "PresentQueue", ready_at, started, &[]);
-            browser_tracing::interval(
-                "present",
-                "PresentReturn",
-                started,
-                finished,
-                &[
-                    ("succeeded", 1.0),
-                    ("window_thread", cfg!(target_os = "macos") as u8 as f64),
-                    ("present_sequence", present_sequence as f64),
-                ],
-            );
-            on_swap_ack(started, finished);
-        });
-        #[cfg(target_os = "macos")]
-        static OPTICAL_PROBE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        #[cfg(target_os = "macos")]
-        let optical_probe = *OPTICAL_PROBE.get_or_init(|| {
-            std::env::var_os("BROWSER_PRESENTATION_PROBE").is_some_and(|v| v == "1")
-        });
-        #[cfg(target_os = "macos")]
-        if optical_probe {
-            self.surface
-                .present_prepared_with_presentation_feedback(
-                    prepared.buffer,
-                    callback,
-                    on_presentation,
-                    Some(transaction_observer(context, present_sequence)),
-                )
-                .map_err(error)?;
+        let repair = if buffer.retained() {
+            Default::default()
         } else {
-            self.surface
-                .present_prepared_with_presentation_feedback(
-                    prepared.buffer,
-                    callback,
-                    on_presentation,
-                    None,
-                )
-                .map_err(error)?;
-        }
+            request.bounds()
+        };
+        #[cfg(target_os = "macos")]
+        let prepared = PreparedWindowFrame(buffer);
         #[cfg(not(target_os = "macos"))]
-        {
-            let mut buffer = self.surface.buffer_mut().map_err(error)?;
-            let target_stride = buffer.row_stride();
-            if target_stride == prepared.row_stride {
-                buffer.copy_from_slice(&prepared.pixels);
-            } else {
-                for (source, target) in prepared
-                    .pixels
-                    .chunks_exact(prepared.row_stride)
-                    .zip(buffer.chunks_exact_mut(target_stride))
-                {
-                    target[..self.width as usize].copy_from_slice(&source[..self.width as usize]);
+        let bounds = request.bounds();
+        let surface = self.surface.clone();
+        Ok(request.bind_software(
+            prepared,
+            repair,
+            move |prepared, _damage, on_swap_ack, on_presentation| {
+                let mut surface = surface.lock().unwrap();
+                let on_presentation: softbuffer::PresentationCallback =
+                    Box::new(move |feedback| on_presentation(presentation_outcome(feedback)));
+                let context = browser_tracing::context();
+                let ready_at = std::time::Instant::now();
+                let mut trace = browser_tracing::span("present", "PresentPreparedFrame");
+                trace.set("present_sequence", present_sequence as f64);
+                trace.set("succeeded", 0.0);
+                let callback: softbuffer::PresentCallback = Box::new(move |started, finished| {
+                    let _context = browser_tracing::scope(context);
+                    browser_tracing::interval("present", "PresentQueue", ready_at, started, &[]);
+                    browser_tracing::interval(
+                        "present",
+                        "PresentReturn",
+                        started,
+                        finished,
+                        &[
+                            ("succeeded", 1.0),
+                            ("window_thread", cfg!(target_os = "macos") as u8 as f64),
+                            ("present_sequence", present_sequence as f64),
+                        ],
+                    );
+                    on_swap_ack(started, finished);
+                });
+                #[cfg(target_os = "macos")]
+                static OPTICAL_PROBE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                #[cfg(target_os = "macos")]
+                let optical_probe = *OPTICAL_PROBE.get_or_init(|| {
+                    std::env::var_os("BROWSER_PRESENTATION_PROBE").is_some_and(|v| v == "1")
+                });
+                #[cfg(target_os = "macos")]
+                if optical_probe {
+                    surface
+                        .present_prepared_with_presentation_feedback(
+                            prepared.0,
+                            callback,
+                            on_presentation,
+                            Some(transaction_observer(context, present_sequence)),
+                        )
+                        .map_err(error)?;
+                } else {
+                    surface
+                        .present_prepared_with_presentation_feedback(
+                            prepared.0,
+                            callback,
+                            on_presentation,
+                            None,
+                        )
+                        .map_err(error)?;
                 }
-            }
-            buffer
-                .present_with_presentation_feedback(callback, on_presentation)
-                .map_err(error)?;
-        }
-        trace.set("succeeded", 1.0);
-        Ok(())
+                #[cfg(not(target_os = "macos"))]
+                {
+                    let mut buffer = surface.buffer_mut().map_err(error)?;
+                    let target_stride = buffer.row_stride();
+                    // The staging image is complete. Only trust native pixels
+                    // outside damage when this was the last posted buffer.
+                    let rects = if buffer.age() == 1 {
+                        _damage
+                    } else {
+                        std::slice::from_ref(&bounds)
+                    };
+                    for rect in rects {
+                        let x = rect.x() as usize;
+                        let width = rect.width() as usize;
+                        for row in rect.y() as usize..rect.bottom() as usize {
+                            let src = row * prepared.row_stride() + x;
+                            let dst = row * target_stride + x;
+                            buffer[dst..dst + width]
+                                .copy_from_slice(&prepared.pixels()[src..src + width]);
+                        }
+                    }
+                    buffer
+                        .present_with_presentation_feedback(callback, on_presentation)
+                        .map_err(error)?;
+                    *last.lock().unwrap() = Some(prepared);
+                }
+                trace.set("succeeded", 1.0);
+                Ok(())
+            },
+        ))
     }
 }
 

@@ -4227,8 +4227,16 @@ fn run_document(
         // Page's document executor can run many resource and BeginFrame tasks
         // between native input events. Enqueue caret feedback only when its
         // value changes. Cursor updates arrive through PageClient::SetCursor.
-        let next_caret = page.Caret().map(|c| c.rect);
         let next_text_input = page.TextInputState();
+        // Blink widget pixels to window DIPs, before adding the content origin.
+        let next_caret = next_text_input.as_ref().and_then(|state| {
+            let mut rect = page.TextInputBounds(state)?;
+            rect.x /= viewport.scale;
+            rect.y /= viewport.scale;
+            rect.width /= viewport.scale;
+            rect.height /= viewport.scale;
+            Some(rect)
+        });
         if caret_feedback.as_ref() != Some(&next_caret)
             || text_input_feedback.as_ref() != Some(&next_text_input)
         {

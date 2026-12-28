@@ -4,16 +4,19 @@
 mod script_runtime;
 pub use script_runtime::WebScriptRuntimeProvider;
 mod fetch;
+mod fonts;
 mod intl;
 pub use intl::intl;
 mod output;
 mod services;
+mod text_input;
+mod touch;
+use text_input::TextInput;
 pub use fetch::Fetch;
 use input_events::*;
 use platform::{
     display::{DisplayProvider, ScreenInfo, ScreenRect},
     host::{drag, output::OutputSize, wheel::WheelSample, window::*, SceneClock},
-    text_input::{CaretRect, ImeCommands, TextInputProvider, TextInputState},
     vsync::{VSyncCallback, VSyncProvider, VSyncTick},
 };
 use std::{
@@ -32,17 +35,24 @@ extern "C" {
     fn title(ptr: *const u8, len: usize);
     fn close_window();
     fn cursor(ptr: *const u8, len: usize);
-    fn text_input(active: bool);
 }
 
 pub fn services(
     http: platform::NetworkTransport,
     cores: usize,
     navigator: &str,
+    pointers: platform::pointer_device::PointerDevices,
 ) -> platform::PlatformServices {
     use platform::{PlatformServices, UserAgentPlatform};
     PlatformServices {
         http,
+        // Match the Canvas backing so software tiles can use the N32 blitter.
+        compositor: platform::CompositorPreferences {
+            bgra_output: true,
+            ..Default::default()
+        },
+        fonts: fonts::services(),
+        pointer_devices: Arc::new(move || pointers),
         available_parallelism: std::num::NonZeroUsize::new(cores),
         user_agent: UserAgentPlatform {
             navigator: navigator.to_owned(),
@@ -74,20 +84,6 @@ impl DisplayProvider for Monitor {
         ))
     }
 }
-#[derive(Default)]
-struct TextInput(ImeCommands);
-impl TextInputProvider for TextInput {
-    fn commands(&self) -> &ImeCommands {
-        &self.0
-    }
-    fn update_state(&self, s: Option<TextInputState>) {
-        unsafe { text_input(s.is_some()) }
-    }
-    fn cancel_composition(&self) {
-        unsafe { text_input(false) }
-    }
-    fn update_geometry(&self, _: Option<CaretRect>) {}
-}
 struct FrameSource;
 impl VSyncProvider for FrameSource {
     fn request_vsync(&self) {
@@ -96,6 +92,9 @@ impl VSyncProvider for FrameSource {
 }
 
 pub struct CanvasWindow {
+    output: output::Canvas,
+    text_input: TextInput,
+    contacts: touch::Contacts,
     size: Rc<Cell<OutputSize>>,
     controls: Rc<WindowControls>,
     devices: Arc<services::Devices>,
@@ -105,6 +104,9 @@ pub struct CanvasWindow {
 impl CanvasWindow {
     pub fn new(width: u32, height: u32, scale: f64) -> Self {
         Self {
+            output: output::Canvas::default(),
+            text_input: TextInput::default(),
+            contacts: touch::Contacts::default(),
             size: Rc::new(Cell::new(OutputSize {
                 width,
                 height,
@@ -121,15 +123,18 @@ impl CanvasWindow {
         WindowBinding {
             metrics: self.metrics(),
             display: Box::new(Monitor(self.size.clone())),
-            text_input: Box::<TextInput>::default(),
+            text_input: Box::new(self.text_input.clone()),
             controls: self.controls.clone(),
             services: services::window_services(self.devices.clone(), language, zone),
-            output: Box::new(output::Canvas),
+            output: Box::new(self.output.clone()),
             connect_vsync: Box::new(move |_, notify| {
                 callback.replace(Some(notify));
                 Ok(Box::new(FrameSource))
             }),
         }
+    }
+    pub fn presented(&self, id: u32, shown: bool) {
+        self.output.presented(id, shown);
     }
     pub fn tick(&self, t: f64, now: f64, interval: f64) {
         if let Some(cb) = self.callback.borrow().as_ref() {

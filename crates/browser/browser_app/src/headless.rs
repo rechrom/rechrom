@@ -52,7 +52,7 @@ pub fn run(
         services,
         viewport,
         output,
-        target: DisplayTarget::Offscreen { pixels: Vec::new() },
+        target: DisplayTarget::Offscreen(Default::default()),
         frame_source,
         config: crate::app::presentation_config(true),
     };

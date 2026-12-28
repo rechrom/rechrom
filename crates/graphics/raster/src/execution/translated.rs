@@ -1007,7 +1007,7 @@ impl FontRenderSettings {
 /// SkFont strike that later rasterizes it.  The immutable font-engine package
 /// keeps this host implementation behind FontBackendFactory so Layout does not
 /// acquire a dependency on Raster or Skia.
-#[cfg(any(target_vendor = "apple", windows))]
+#[cfg(any(target_vendor = "apple", windows, target_arch = "wasm32"))]
 pub struct SkiaFontBackendFactory {
     // FontEngine is Document-scoped, while Chromium's FontPlatformData cache
     // survives Document replacement. Keep the platform backend cache on this
@@ -1022,7 +1022,7 @@ pub struct SkiaFontBackendFactory {
     render_settings: FontRenderSettings,
 }
 
-#[cfg(any(target_vendor = "apple", windows))]
+#[cfg(any(target_vendor = "apple", windows, target_arch = "wasm32"))]
 impl SkiaFontBackendFactory {
     pub fn new(render_settings: FontRenderSettings) -> Self {
         Self {
@@ -1032,7 +1032,7 @@ impl SkiaFontBackendFactory {
     }
 }
 
-#[cfg(any(target_vendor = "apple", windows))]
+#[cfg(any(target_vendor = "apple", windows, target_arch = "wasm32"))]
 struct SkiaFontBackend {
     #[cfg_attr(not(windows), allow(dead_code))]
     render_settings: FontRenderSettings,
@@ -1045,7 +1045,7 @@ struct SkiaFontBackend {
         Arc<std::sync::Mutex<Vec<(u32, skia::src::core::SkTypeface::SkTypefaceRef)>>>,
 }
 
-#[cfg(any(target_vendor = "apple", windows))]
+#[cfg(any(target_vendor = "apple", windows, target_arch = "wasm32"))]
 impl SkiaFontBackend {
     fn CreateTypeface(
         bytes: &font_engine::embedder::SharedFontBytes,
@@ -1135,8 +1135,13 @@ impl SkiaFontBackend {
     }
 }
 
-#[cfg(any(target_vendor = "apple", windows))]
+#[cfg(any(target_vendor = "apple", windows, target_arch = "wasm32"))]
 impl font_engine::embedder::FontBackendFactory for SkiaFontBackendFactory {
+    #[cfg(target_arch = "wasm32")]
+    fn Supports(&self, bytes: &font_engine::embedder::SharedFontBytes) -> bool {
+        bytes.platform_font().is_some()
+    }
+
     fn Create(
         &self,
         bytes: &font_engine::embedder::SharedFontBytes,
@@ -1174,7 +1179,7 @@ impl font_engine::embedder::FontBackendFactory for SkiaFontBackendFactory {
     }
 }
 
-#[cfg(any(target_vendor = "apple", windows))]
+#[cfg(any(target_vendor = "apple", windows, target_arch = "wasm32"))]
 impl font_engine::embedder::FontBackend for SkiaFontBackend {
     fn MetricPolicy(&self) -> font_engine::embedder::FontMetricPolicy {
         self.render_settings.metric_policy
@@ -1444,6 +1449,12 @@ fn create_raster_typeface(
     variations: &[command::FontVariation],
 ) -> io::Result<skia::src::core::SkTypeface::SkTypefaceRef> {
     use skia::include::core::SkFontArguments::{Coordinate, VariationPosition};
+    #[cfg(target_arch = "wasm32")]
+    if let Some(selected) = face.shared_bytes().and_then(|owner| {
+        owner.platform_typeface::<skia::src::core::SkTypeface::SkTypefaceRef>(face.face_index)
+    }) {
+        return Ok(selected.clone());
+    }
     if face.bytes.is_empty() {
         return Err(io::Error::other("translated glyph font has no bytes"));
     }

@@ -13,7 +13,7 @@ desktop event loop.
 | Window | `WindowServices`, `PlatformWindow` and `WindowEventLoop` supply system operations and events | The application owns tabs, controls, navigation and surface routing |
 | Window text input | `TextInputProvider` connects the native text client to one window | The focused Page owns the text, selection and composition |
 | Window on a display | `DisplayProvider::screen_info()` reads the monitor nearest this window | The UI sequence delivers the current `ScreenInfo` to all pages of the window |
-| Output surface | `OutputDevice` prepares a render target and presents buffers | The window presentation sequence owns the device until the surface is released |
+| Output surface | `OutputDevice` acquires a single-use `OutputFrame` | The window presentation sequence owns the device until the surface is released |
 | Display timing | `VSyncProvider` delivers monotonic `VSyncTick` samples | `ExternalBeginFrameSource` owns frame sequence numbers, demand and delivery |
 
 ## HTTP transport
@@ -232,6 +232,36 @@ change. If the monitor is temporarily unavailable, the app retains the last
 valid reading. A host without a monitor starts with a virtual screen sized
 to the initial window.
 
+## Acquiring and presenting a frame
+
+The display calls `OutputDevice::acquire_frame(FrameRequest)` for native,
+Web and headless windows. The request carries output size and scale, the
+presentation sequence and Viz damage in device pixels. Each device declares
+`OutputDevice::Target`, the resource its renderer understands. For example,
+a texture device can return `request.bind(texture, framebuffer_damage, submit)`
+with a texture, its context and synchronization state held together by the
+target. The renderer borrows it through `frame.target_mut()`.
+
+`WindowBinding<T>` defaults to `dyn PixelBuffer` for the current browser
+software renderer. Software devices use `request.bind_software` with a
+buffer that supplies pixels, row stride and pixel format. A GPU-only target
+can implement the frame contract without a CPU mapping. Drawing to one
+requires a renderer that understands that target type.
+
+Report any extra pixels that have lost their previous contents in
+`framebuffer_damage`. Use an empty rectangle for a current buffer and
+`request.bounds()` when previous contents are unknown. The renderer combines
+this repair with the current scene damage. `SoftwareBuffer::acquire` handles
+the single-buffer case, including skipped sequences, scale and size changes.
+
+After drawing, `OutputFrame::present` consumes the frame and passes its
+original target, clipped damage, swap acknowledgement and presentation
+feedback to the bound operation. Keep only successfully submitted storage
+for reuse. Dropping a candidate before submission releases its resources
+without acknowledging a swap. Invalidate outstanding submissions when the
+surface changes. An acknowledgement releases the scheduler slot. Presentation
+feedback separately reports the display timestamp or why it is unavailable.
+
 ## Rendering preferences
 
 * `ExecutionContextPreferences` supplies native line endings, the gzip
@@ -242,7 +272,10 @@ to the initial window.
   sheet cache distinguishes the desktop and mobile variants.
 * The font backend supplies its metric policy. A catalog can retain immutable
   mapped bytes behind `SharedFontBytes`. The host owns the mapping until the
-  last consumer releases it.
+  last consumer releases it. Web can instead retain a `PlatformFont` and its
+  Skia typeface on the same handle. The worker measures glyphs and fills
+  masks through Canvas 2D on demand. Both layout and raster use the same
+  per-face mapping from Unicode scalars to glyph IDs.
 * The compositor uses one configuration on the main and impl threads.
   `BrowserControlsMode` selects the controls metadata to send. Scroll curves,
   property trees and surface synchronization stay in the rendering pipeline.

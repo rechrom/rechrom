@@ -272,6 +272,30 @@ pub mod loong {
     }
 }
 
+// Source: src/opts/SkBlitRow_opts.h:74-88. Same four-lane integer
+// SrcOver as SSE2, including the 256 - alpha scale and saturated add.
+#[cfg(target_arch = "wasm32")]
+#[target_feature(enable = "simd128")]
+unsafe fn blit_wasm(dst: *mut u32, src: *const u32, count: usize) {
+    use core::arch::wasm32::*;
+    let mask = u32x4_splat(0x00ff00ff);
+    for i in (0..count).step_by(4) {
+        let s = v128_load(src.add(i).cast());
+        let out = dst.add(i).cast();
+        let a = u32x4_shr(s, 24);
+        if i32x4_all_true(i32x4_eq(a, i32x4_splat(255))) {
+            v128_store(out, s);
+        } else if v128_any_true(s) {
+            let d = v128_load(out);
+            let scale = u32x4_sub(u32x4_splat(256), a);
+            let scale = v128_or(scale, u32x4_shl(scale, 16));
+            let rb = u16x8_shr(u16x8_mul(v128_and(d, mask), scale), 8);
+            let ga = v128_andnot(u16x8_mul(u16x8_shr(d, 8), scale), mask);
+            v128_store(out, u8x16_add_sat(s, v128_or(rb, ga)));
+        }
+    }
+}
+
 // Source: src/opts/SkBlitRow_opts.h:164-166
 // Source: src/opts/SkBlitRow_opts.h:234-239
 /// Safety: initialized/readable source, initialized/exclusively writable dst for
@@ -284,6 +308,17 @@ pub unsafe fn blit_row_s32a_opaque_raw(
     alpha: u32,
 ) {
     crate::SkASSERT!(@source b"src/opts/SkBlitRow_opts.h\0".as_ptr(),165; @condition b"alpha == 0xFF\0".as_ptr(); alpha==255);
+    #[cfg(target_arch = "wasm32")]
+    if len >= 4 && dst.addr().abs_diff(src.addr()) >= 16 {
+        // A partial overlap inside a vector requires scalar load/store order.
+        let count = len as usize & !3;
+        unsafe {
+            blit_wasm(dst, src, count);
+            src = src.add(count);
+            dst = dst.add(count);
+        }
+        len -= count as i32;
+    }
     while len > 0 {
         unsafe {
             dst.write(SkPMSrcOver(src.read(), dst.read()));

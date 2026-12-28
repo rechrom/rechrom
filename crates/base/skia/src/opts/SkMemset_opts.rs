@@ -71,9 +71,27 @@ pub fn rect_memset64(
 pub unsafe fn memsetT_raw<T: WideLane>(buffer: *mut T, value: T, count: usize) {
     memset_wide(buffer, value, count);
 }
+// All WideLane implementations provide 16 bytes of repeated lanes.
+// Use an unaligned SIMD store for WebAssembly's portable vector width.
+#[cfg(target_arch = "wasm32")]
+#[target_feature(enable = "simd128")]
+unsafe fn fill_vectors(dst: *mut u8, value: *const u8, n: usize) {
+    use core::arch::wasm32::{v128_load, v128_store};
+    let lanes = v128_load(value.cast());
+    for i in 0..n {
+        v128_store(dst.add(i * 16).cast(), lanes);
+    }
+}
 // Source: src/opts/SkMemset_opts.h:25-36
 unsafe fn memset_wide<T: WideLane>(mut buffer: *mut T, value: T, mut count: usize) {
     let wide_value = T::splat_wide(value);
+    #[cfg(target_arch = "wasm32")]
+    if count >= T::WIDTH && core::mem::size_of::<T::Wide>() == 16 {
+        let n = count / T::WIDTH;
+        fill_vectors(buffer.cast(), core::ptr::addr_of!(wide_value).cast(), n);
+        buffer = buffer.add(n * T::WIDTH);
+        count -= n * T::WIDTH;
+    }
     while count >= T::WIDTH {
         T::store_wide(&wide_value, buffer);
         buffer = buffer.add(T::WIDTH);

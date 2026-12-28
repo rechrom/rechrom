@@ -860,15 +860,56 @@ pub(crate) fn publish(
                 .map(|destination| (pass, destination))
         })
         .collect();
-    // A software Display commonly publishes several already-rasterized root
-    // planes into one host target (for example toolbar and document
-    // surfaces). They are BGRA bitmaps in device pixels, so routing every
-    // unscaled plane back through SkImage/Canvas turns a row copy into a full
-    // image draw. Opaque planes can keep the same kSrc ordering and damage
-    // clipping while copying directly into the borrowed output buffer.
-    // Transparent roots must go through Skia so that their clear pixels do
-    // not erase the roots below them.
-    let direct_roots = target.format == PixelFormat::Bgra8888
+    // The intermediate roots are complete images. Translate pass-local
+    // damage into output space and repair any lost framebuffer pixels under
+    // each plane (direct_renderer.cc:1146-1158).
+    let mut repair = target.framebuffer_damage;
+    repair.Intersect(full_bounds);
+    // Recompose all planes intersecting a change, including unchanged planes
+    // above it. Blending just a changed translucent plane over its own prior
+    // pixels would accumulate color on every frame.
+    let mut repaint = repair;
+    for (pass, destination) in &root_passes {
+        let destination = *destination;
+        let source = pass.OutputRect();
+        let drawn = drawn_damage.get(&pass.RenderPassId()).copied().unwrap_or_default();
+        let mut damage = if drawn.IsEmpty() {
+            Rect::default()
+        } else if source.width() == destination.width() && source.height() == destination.height() {
+            Rect::FromXYWH(
+                destination.x().saturating_add(drawn.x().saturating_sub(source.x())),
+                destination.y().saturating_add(drawn.y().saturating_sub(source.y())),
+                drawn.width(),
+                drawn.height(),
+            )
+        } else {
+            destination
+        };
+        damage.Intersect(destination);
+        repaint.Union(damage);
+    }
+    repaint.Intersect(full_bounds);
+    if repaint.IsEmpty() {
+        return Ok(());
+    }
+    let damage_for = |destination: Rect| {
+        let mut damage = repaint;
+        damage.Intersect(destination);
+        damage
+    };
+    // Restore the background in gaps and below transparent root planes.
+    let clear = if root_passes.iter().any(|(pass, _)| pass.has_transparent_background) {
+        repaint
+    } else {
+        repair
+    };
+    for y in clear.y()..clear.bottom() {
+        let start = y as usize * target.row_stride + clear.x() as usize;
+        target.pixels[start..start + clear.width() as usize].fill(u32::MAX);
+    }
+    // Unscaled opaque planes can use a row copy or a red/blue swizzle
+    // without building an intermediate SkImage for the complete plane.
+    let direct_roots = matches!(target.format, PixelFormat::Bgra8888 | PixelFormat::Rgba8888)
         && root_passes.iter().all(|(pass, destination)| {
             let source = pass.OutputRect();
             let Some(backing) = backings.get(&pass.RenderPassId()) else {
@@ -883,36 +924,12 @@ pub(crate) fn publish(
                 && backing.drawn_rect.height() == source.height()
         });
     if direct_roots {
-        if !target.retained {
-            target.pixels.fill(u32::MAX);
-        }
         for (pass, destination) in &root_passes {
-            let source = pass.OutputRect();
-            let backing = backings
-                .get(&pass.RenderPassId())
-                .ok_or_else(|| io::Error::other("completed translated root pass is unavailable"))?;
-            let mut damage = if target.retained {
-                let damage = drawn_damage
-                    .get(&pass.RenderPassId())
-                    .copied()
-                    .unwrap_or_default();
-                Rect::FromXYWH(
-                    destination
-                        .x()
-                        .saturating_add(damage.x().saturating_sub(source.x())),
-                    destination
-                        .y()
-                        .saturating_add(damage.y().saturating_sub(source.y())),
-                    damage.width(),
-                    damage.height(),
-                )
-            } else {
-                *destination
-            };
-            damage.Intersect(full_bounds);
+            let damage = damage_for(*destination);
             if damage.IsEmpty() {
                 continue;
             }
+            let backing = &backings[&pass.RenderPassId()];
             let source_x = damage.x().saturating_sub(destination.x()) as usize;
             let source_y = damage.y().saturating_sub(destination.y()) as usize;
             let row_pixels = damage.width() as usize;
@@ -920,57 +937,16 @@ pub(crate) fn publish(
                 let source_start = (source_y + row) * backing.rect.width() as usize + source_x;
                 let target_start =
                     (damage.y() as usize + row) * target.row_stride + damage.x() as usize;
-                target.pixels[target_start..target_start + row_pixels]
-                    .copy_from_slice(&backing.pixels[source_start..source_start + row_pixels]);
+                let src = &backing.pixels[source_start..source_start + row_pixels];
+                let dst = &mut target.pixels[target_start..target_start + row_pixels];
+                if target.format == PixelFormat::Bgra8888 {
+                    dst.copy_from_slice(src);
+                } else if !crate::render_target::swizzle_bgra_to_rgba(src, bytemuck::cast_slice_mut(dst)) {
+                    return Err(io::Error::other("invalid RGBA output row"));
+                }
             }
         }
         return Ok(());
-    }
-    // SoftwareRenderer's usual Page output is one unscaled BGRA root pass.
-    // Publishing it through a copied SkImage performs two full-frame memory
-    // passes before the embedding even reaches its host target. The backing is
-    // already complete immutable N32 output, so copy its valid damage rows
-    // directly into the borrowed target, matching SoftwareOutputDevice's
-    // same-format bitmap handoff.
-    if target.format == PixelFormat::Bgra8888 && root_passes.len() == 1 {
-        let (pass, destination) = root_passes[0];
-        let backing = backings
-            .get(&pass.RenderPassId())
-            .ok_or_else(|| io::Error::other("completed translated root pass is unavailable"))?;
-        if !pass.has_transparent_background
-            && destination == full_bounds
-            && backing.drawn_rect.width() == destination.width()
-            && backing.drawn_rect.height() == destination.height()
-        {
-            let source = pass.OutputRect();
-            let mut damage = if target.retained {
-                let damage = drawn_damage
-                    .get(&pass.RenderPassId())
-                    .copied()
-                    .unwrap_or_default();
-                Rect::FromXYWH(
-                    damage.x().saturating_sub(source.x()),
-                    damage.y().saturating_sub(source.y()),
-                    damage.width(),
-                    damage.height(),
-                )
-            } else {
-                full_bounds
-            };
-            damage.Intersect(full_bounds);
-            if !damage.IsEmpty() {
-                let source_stride = backing.rect.width() as usize;
-                let target_stride = target.row_stride;
-                let row_pixels = damage.width() as usize;
-                for y in damage.y() as usize..damage.bottom() as usize {
-                    let source_start = y * source_stride + damage.x() as usize;
-                    let target_start = y * target_stride + damage.x() as usize;
-                    target.pixels[target_start..target_start + row_pixels]
-                        .copy_from_slice(&backing.pixels[source_start..source_start + row_pixels]);
-                }
-            }
-            return Ok(());
-        }
     }
     let format = target_format(target.format);
     let row_bytes = target
@@ -987,47 +963,11 @@ pub(crate) fn publish(
         None,
     )
     .map_err(|error| raster_error("translated host target creation failed", error))?;
-    if !target.retained {
-        output
-            .draw_color(
-                &SkColor4f {
-                    fR: 1.,
-                    fG: 1.,
-                    fB: 1.,
-                    fA: 1.,
-                },
-                SkBlendMode::kSrc,
-            )
-            .map_err(|error| raster_error("translated host clear failed", error))?;
-    }
     for (pass, destination) in root_passes {
         let backing = backings
             .get(&pass.RenderPassId())
             .ok_or_else(|| io::Error::other("completed translated root pass is unavailable"))?;
-        let mut damage = if target.retained {
-            let source = pass.OutputRect();
-            let damage = drawn_damage
-                .get(&pass.RenderPassId())
-                .copied()
-                .unwrap_or_default();
-            if source.width() == destination.width() && source.height() == destination.height() {
-                Rect::FromXYWH(
-                    destination
-                        .x()
-                        .saturating_add(damage.x().saturating_sub(source.x())),
-                    destination
-                        .y()
-                        .saturating_add(damage.y().saturating_sub(source.y())),
-                    damage.width(),
-                    damage.height(),
-                )
-            } else {
-                destination
-            }
-        } else {
-            destination
-        };
-        damage.Intersect(full_bounds);
+        let damage = damage_for(destination);
         if damage.IsEmpty() {
             continue;
         }

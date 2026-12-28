@@ -12,7 +12,7 @@ while (( $# )); do
   esac
   shift
 done
-for entry in _initialize wasi_thread_start input start pump frame resize focus timer mouse wheel key resource navigate; do
+for entry in _initialize wasi_thread_start input start pump frame presented resize focus timer mouse touch wheel key ime resource navigate; do
   args+=("--export=$entry")
 done
 if [[ -n ${RECHROM_HOST_SCRIPT:-} ]]; then

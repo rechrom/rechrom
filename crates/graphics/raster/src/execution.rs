@@ -6,7 +6,7 @@ mod backend;
 mod image_operations;
 pub use image_operations::ResizeImageBitmap;
 mod translated;
-#[cfg(any(target_vendor = "apple", windows))]
+#[cfg(any(target_vendor = "apple", windows, target_arch = "wasm32"))]
 pub use translated::SkiaFontBackendFactory;
 pub use translated::{
     BuildTranslatedFilterOperations, Canvas2DRasterBackendFactory, FontRenderSettings,

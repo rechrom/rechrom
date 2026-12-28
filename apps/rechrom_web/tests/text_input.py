@@ -1,0 +1,152 @@
+"""Check host glyphs, touch and mouse routing, IME edits and caret placement in the Web example."""
+
+import argparse
+import os
+
+from playwright.sync_api import sync_playwright
+
+# Only the guest observes its own input. A change in the canvas therefore
+# verifies the editor transaction, even when the host also mirrors the value.
+GUEST = """<!doctype html><meta charset="utf-8">
+<style>
+body { margin: 0; background: white }
+input { display:block; box-sizing:border-box; padding:5px; font-size:24px;
+        width:460px; height:60px; margin:15px 30px; background:#ffffcc }
+#pad { height:200px; background:#eee }
+#glyphs { display:flex; position:absolute; left:600px; top:20px; font:32px/50px sans-serif }
+#glyphs span { display:block; width:60px; text-align:center }
+</style>
+<div id="glyphs"><span>中</span><span>文</span><span>中</span></div>
+<input id="field"><input inputmode="numeric" enterkeyhint="next">
+<input type="password" value="secret">
+<div id="pad"></div>
+<script>
+const pad = document.getElementById('pad');
+let clicks = 0, source = '';
+pad.addEventListener('pointerdown', e => { source = e.pointerType; });
+pad.addEventListener('click', () => {
+  ++clicks;
+  if (source === 'touch' && clicks === 1 && navigator.maxTouchPoints > 0)
+    pad.style.backgroundColor = '#010203';
+  else if (source === 'mouse' && clicks === 2)
+    pad.style.backgroundColor = '#040506';
+  else pad.style.backgroundColor = 'red';
+});
+pad.addEventListener('touchstart', e => {
+  if (e.touches.length === 2) pad.style.backgroundColor = '#070809';
+});
+pad.addEventListener('touchcancel', () => { pad.style.backgroundColor = '#0a0b0c'; });
+const field = document.getElementById('field');
+field.addEventListener('input', () => {
+  field.style.backgroundColor = field.value === '中文' ? '#014325' : '#ddd';
+});
+</script>"""
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("url", nargs="?", default="http://127.0.0.1:8080/")
+    parser.add_argument("--chromium", default=os.environ.get("CHROMIUM"))
+    args = parser.parse_args()
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=args.chromium)
+        try:
+            page = browser.new_page(viewport={"width": 920, "height": 640},
+                                    device_scale_factor=2, has_touch=True, is_mobile=True)
+            page.route("**/welcome.html", lambda route: route.fulfill(
+                content_type="text/html;charset=utf-8", body=GUEST))
+            page.route("**/second.html", lambda route: route.fulfill(
+                content_type="text/html", body="<body style='background:#174637'>Second page"))
+            cdp = page.context.new_cdp_session(page)
+            cdp.send("Emulation.setTouchEmulationEnabled", dict(enabled=True, maxTouchPoints=5))
+            # The UI worker may be ready long before the first pixels arrive.
+            page.add_init_script("""{
+              const proto = CanvasRenderingContext2D.prototype;
+              const put = proto.putImageData;
+              proto.putImageData = function(...args) {
+                const result = put.apply(this, args);
+                if (this.canvas === document.querySelector('canvas')) {
+                  window.coveredAtFirstFrame ??= !document.querySelector('output').hidden;
+                  if (args.length === 7 && args[5] * args[6] < this.canvas.width * this.canvas.height)
+                    window.receivedPatch = true;
+                }
+                return result;
+              };
+            }""")
+            page.goto(args.url, wait_until="commit")
+            page.wait_for_function("document.querySelector('output')?.hidden")
+            assert page.evaluate("window.coveredAtFirstFrame"), "Canvas exposed before first frame"
+            page.evaluate("""() => {
+              const context = document.querySelector('canvas').getContext('2d');
+              window.color = (y = 250) => context.getImageData(700, y, 1, 1).data.slice(0, 3).join();
+            }""")
+            page.wait_for_function("color() === '255,255,204'")
+            # Compare ink at the same pixel phase. Repeated missing-glyph
+            # boxes and blank text must both fail, regardless of host font.
+            page.wait_for_function("""() => {
+              const ctx = document.querySelector('canvas').getContext('2d');
+              const ink = x => {
+                const pixels = ctx.getImageData(x, 210, 120, 100).data;
+                const result = [];
+                for (let i = 0; i < pixels.length; i += 4)
+                  if (pixels[i] < 160) result.push(i);
+                return result.join();
+              };
+              const first = ink(1200), second = ink(1320);
+              return first && second && first !== second && first === ink(1440);
+            }""")
+            page.touchscreen.tap(320, 420)
+            page.wait_for_function("color(840) === '1,2,3'")
+            page.mouse.click(490, 420)
+            page.wait_for_function("color(840) === '4,5,6'")
+            cdp.send("Input.dispatchTouchEvent", dict(type="touchStart", touchPoints=[
+                dict(x=300, y=410, id=1), dict(x=450, y=410, id=2)]))
+            page.wait_for_function("color(840) === '7,8,9'")
+            cdp.send("Input.dispatchTouchEvent", dict(type="touchCancel", touchPoints=[]))
+            page.wait_for_function("color(840) === '10,11,12'")
+            page.touchscreen.tap(145, 135)
+            page.wait_for_function("""() => {
+              const input = document.activeElement;
+              const r = input.getBoundingClientRect();
+              return input.inputMode === 'text' && r.x > 29 && r.x < 60 && r.y > 100 && r.y < 150;
+            }""")
+            for text in ["zhong", "zhongwen"]:
+                cdp.send("Input.imeSetComposition", dict(
+                    text=text, selectionStart=len(text), selectionEnd=len(text)))
+            cdp.send("Input.insertText", {"text": "中文"})
+            page.wait_for_function("color() === '1,67,37'")
+            page.keyboard.press("Backspace")
+            page.wait_for_function("document.activeElement.value === '中'")
+            page.touchscreen.tap(145, 210)
+            page.wait_for_function("""document.activeElement.inputMode === 'numeric' &&
+                                      document.activeElement.enterKeyHint === 'next'""")
+            page.touchscreen.tap(145, 285)
+            page.wait_for_function("""document.activeElement.type === 'password' &&
+                                      document.activeElement.value === '••••••'""")
+            page.touchscreen.tap(650, 435)
+            page.wait_for_function("document.activeElement.tagName === 'CANVAS'")
+            page.touchscreen.tap(340, 60)
+            page.wait_for_function("""() => {
+              const input = document.activeElement;
+              const r = input.getBoundingClientRect();
+              return input.enterKeyHint === 'go' && input.selectionEnd > input.selectionStart &&
+                     r.x > 120 && r.x < 870 && r.y > 40 && r.y < 85;
+            }""")
+            page.keyboard.insert_text("中文")
+            page.keyboard.press("Backspace")
+            page.wait_for_function("document.activeElement.value === '中'")
+            page.keyboard.press("Control+a")
+            page.wait_for_function("""document.activeElement.selectionStart === 0 &&
+                                      document.activeElement.selectionEnd === 1""")
+            assert page.evaluate("window.receivedPatch"), "All edits transferred the full surface"
+            address = page.evaluate("location.origin + '/second.html'")
+            page.keyboard.insert_text(address)
+            page.keyboard.press("Enter")
+            page.wait_for_function("color() === '23,70,55'")
+            print("Passed Chinese host glyphs, mouse, touch, multi-touch cancellation, composition, editor changes and address navigation at 2x")
+        finally:
+            browser.close()
+
+
+if __name__ == "__main__":
+    main()

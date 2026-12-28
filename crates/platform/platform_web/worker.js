@@ -1,3 +1,4 @@
+import { fontImports } from './fonts.js';
 import { wasiImports } from './wasi.js';
 
 let api, memory, counters, timer;
@@ -24,11 +25,24 @@ const rechrom = {
   title(ptr, length) { send({ type: 'title', value: read(ptr, length) }); },
   cursor(ptr, length) { send({ type: 'cursor', value: read(ptr, length) }); },
   close_window() { send({ type: 'close' }); },
-  text_input(active) { send({ type: 'text', active }); },
-  present(ptr, width, height) {
-    // Snapshot the renderer's lease before returning it to the worker pool.
-    const pixels = new Uint8ClampedArray(memory.buffer, ptr, width * height * 4).slice();
-    send({ type: 'present', width, height, pixels }, [pixels.buffer]);
+  text_input(editor, sequence, ptr, length, start, end, kind, mode, action, x, y, width, height) {
+    // Copy the borrowed UTF-16 snapshot before returning to Rust.
+    const units = new Uint16Array(memory.buffer, ptr, ptr ? length : 0);
+    let value = '';
+    for (let i = 0; i < units.length; i += 8192)
+      value += String.fromCharCode(...units.subarray(i, i + 8192));
+    const inputType = ['text', 'textarea', 'password', 'search', 'email', 'number', 'tel', 'url'][kind];
+    const inputMode = ['', 'none', 'text', 'tel', 'url', 'email', 'numeric', 'decimal', 'search'][mode];
+    const enterKeyHint = ['', 'enter', 'done', 'go', 'next', 'previous', 'search', 'send'][action];
+    send({ type: 'text', editor, state: { sequence, inputType, inputMode, enterKeyHint,
+      value: ptr ? value : '•'.repeat(length), start, end, caret: { x, y, width, height } } });
+  },
+  text_input_end() { send({ type: 'text', state: null }); },
+  present_bgra(ptr, width, height, rects, count, id) {
+    // Rust owns the shared frame until the UI acknowledges this swap.
+    // The rectangle list alone is borrowed for the duration of the import.
+    const damage = new Uint32Array(memory.buffer, rects, count * 4).slice();
+    send({ type: 'present', ptr, width, height, damage, id }, [damage.buffer]);
   },
   fetch_start(id, method, methodLen, url, urlLen, headers, headerLen, body, bodyLen) {
     const fields = new Uint8Array(memory.buffer, headers, headerLen).slice();
@@ -50,6 +64,7 @@ self.onmessage = async ({ data: msg }) => {
       case 'boot': {
         ({ memory, counters } = msg);
         const imports = wasiImports(memory, counters, send);
+        imports.fonts = fontImports(memory, msg.fonts);
         const modules = new Set(WebAssembly.Module.imports(msg.module).map(i => i.module));
         if (modules.has('intl') || modules.has('scriptruntime')) {
           loading = Promise.all([
@@ -76,7 +91,7 @@ self.onmessage = async ({ data: msg }) => {
         }
         api._initialize();
         input(encoder.encode(msg.settings.join('\0')));
-        if (!api.start(...msg.size, navigator.hardwareConcurrency || 0)) {
+        if (!api.start(...msg.size, navigator.hardwareConcurrency || 0, ...msg.pointers)) {
           throw new Error('Rechrom startup failed');
         }
         send({ type: 'ready' });
@@ -94,11 +109,14 @@ self.onmessage = async ({ data: msg }) => {
         input(msg.data);
         api.resource(msg.id, msg.kind);
         break;
-      case 'key': case 'navigate':
+      case 'key': case 'navigate': case 'ime':
         input(encoder.encode(msg.strings.join('\0')));
         api[msg.type](...msg.args);
         break;
-      case 'mouse': case 'wheel': case 'focus': case 'resize':
+      case 'touch':
+        api.touch(...msg.args, (performance.timeOrigin + performance.now()) / 1000);
+        break;
+      case 'presented': case 'mouse': case 'wheel': case 'focus': case 'resize':
         api[msg.type](...msg.args);
         break;
     }

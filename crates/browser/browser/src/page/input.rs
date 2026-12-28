@@ -111,6 +111,46 @@ impl Page {
         self.CurrentPaintArtifact()
             .and_then(|artifact| artifact.caret)
     }
+    /// WebFrameWidgetImpl::CalculateSelectionBounds (web_frame_widget_impl.cc).
+    /// The IME needs the focus edge even while a range hides the painted bar.
+    /// Read existing clean layout only, without forcing another lifecycle.
+    pub fn TextInputBounds(&self, state: &interaction::queries::TextInputState) -> Option<CaretRect> {
+        use interaction::embedder::editing::{
+            CaretBoundsForSelectionForFocus, CurrentDOMSelectionForFocus, RevealExtentOption,
+        };
+        if state.selection.is_empty() {
+            return self.Caret().map(|caret| caret.rect);
+        }
+        let frame = self.state.MainFrame();
+        let doc = frame.CurrentDocument()?;
+        let binding = frame_view_host::FrameViewHost::Binding(frame)?;
+        binding.ReadView(|view| {
+            if !view.IsPrePaintClean() {
+                return None;
+            }
+            let document = view.dom.GetDocument();
+            let selection = CurrentDOMSelectionForFocus(document, &doc.editing.selections)?;
+            let bounds = CaretBoundsForSelectionForFocus(
+                document,
+                view.LayoutOutput()?,
+                Some(selection),
+                RevealExtentOption::kRevealExtent,
+                f64::from(view.DeviceScaleFactor().max(1.0)),
+            );
+            if bounds.height() == 0 {
+                return None;
+            }
+            let origin = view.RootFrameToViewport(view.ConvertToRootFrame(
+                gfx::PointF::new(bounds.x() as f32, bounds.y() as f32),
+            ));
+            Some(CaretRect {
+                x: f64::from(origin.x()),
+                y: f64::from(origin.y()),
+                width: f64::from(bounds.width()) * f64::from(view.PageScaleFactor()),
+                height: f64::from(bounds.height()) * f64::from(view.PageScaleFactor()),
+            })
+        }).ok().flatten()
+    }
     pub fn TextInputState(&self) -> Option<interaction::queries::TextInputState> {
         // WebFrameWidgetImpl::TextInputInfo of the local root's Document.
         let document = self.state.MainFrame().CurrentDocument()?.document.Handle();

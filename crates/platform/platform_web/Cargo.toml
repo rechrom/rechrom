@@ -13,3 +13,6 @@ interaction = { path = "../../interaction/interaction" }
 foundation = { path = "../../base/foundation" }
 fileapi = { path = "../../script/webapi/fileapi" }
 javascript = { path = "../../script/javascript" }
+font_engine = { path = "../../text/font_engine" }
+raster = { path = "../../graphics/raster" }
+skia = { path = "../../base/skia" }

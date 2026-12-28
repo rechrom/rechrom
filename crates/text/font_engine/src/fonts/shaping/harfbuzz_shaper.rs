@@ -174,6 +174,11 @@ fn UnmatchedVariationSequence(
         return false;
     }
     let font = data.PlatformData().RawFont();
+    // A font without a stream has no cmap format 14 or color tables to
+    // inspect. The platform supplies the default presentation.
+    if font.PlatformFont().is_some() {
+        return false;
+    }
     let mut face = None;
     let mut index = start;
     while index < end {

@@ -27,6 +27,16 @@ impl BackendAdvances {
 }
 
 impl FontFuncs for BackendAdvances {
+    // HarfBuzzGetGlyph, harfbuzz_face.cc. Preserve the parent's cmap for
+    // OpenType files. A platform-only strike maps its own stable indices.
+    fn nominal_glyph(&self, font: &ShaperFont, c: u32) -> Option<GlyphId> {
+        let raw = self.platform().RawFont();
+        if raw.PlatformFont().is_some() {
+            return raw.GlyphForCharacter(c).map(GlyphId::new);
+        }
+        font.default_nominal_glyph(c)
+    }
+
     fn glyph_h_advance(&self, _font: &ShaperFont, glyph: GlyphId) -> i32 {
         let Ok(glyph) = u16::try_from(glyph.to_u32()) else {
             // kUnmatchedVSGlyphId is intentionally measured on the second pass.

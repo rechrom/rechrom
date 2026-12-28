@@ -442,16 +442,13 @@ fn run(
     initialize_thread: platform::ThreadInitializer,
     font_render: platform::font::FontRenderSettings,
     config: Config,
-    target: DisplayTarget,
+    mut target: DisplayTarget,
     output: Output,
     source: Arc<LogicalBeginFrameSource>,
     receiver: mpsc::Receiver<Command>,
     reply: mpsc::Sender<Command>,
 ) -> io::Result<()> {
-    let completion = match &target {
-        DisplayTarget::Window(device) => device.frame_completion(),
-        DisplayTarget::Offscreen { .. } => None,
-    };
+    let completion = target.device().frame_completion();
     let (acks, ack_receiver) = mpsc::channel();
     let swap_skipped_reply = reply.clone();
     let post_swap_skipped: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {

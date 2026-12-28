@@ -310,8 +310,8 @@ fn ValidateReplayResources(resources: Option<&PaintResources>) {
         }
     }
     for font in &resources.fonts {
-        if font.bytes.is_empty() {
-            panic!("PaintResources font bytes are empty");
+        if !font.bytes.has_face() {
+            panic!("PaintResources font has no backing");
         }
     }
     let mut image_ids = HashSet::new();

@@ -1,10 +1,19 @@
-//! Shared immutable font data, retaining either an allocation or a read-only mapping.
+//! Shared face resource. A platform strike can own a character map without
+//! exposing its file. Such handles compare by identity, never by empty slices.
 use std::{fmt, ops::Deref, sync::Arc};
 
 #[derive(Clone)]
 pub struct SharedFontBytes(Arc<Backing>);
 
+/// A platform face with stable glyph indices for the lifetime of its strikes.
+/// As for SkTypeface, zero means missing. Glyphs are shared across sizes.
+pub trait PlatformFont: Send + Sync {
+    fn family(&self) -> &str;
+    fn glyph(&self, scalar: u32) -> u16;
+}
+
 enum Backing {
+    Platform(Arc<dyn PlatformFont>),
     Selected(SharedFontBytes, u32, Box<dyn std::any::Any + Send + Sync>),
     Owned(Arc<[u8]>),
     Static(&'static [u8]),
@@ -12,9 +21,24 @@ enum Backing {
 }
 
 impl SharedFontBytes {
+    pub fn from_platform(font: Arc<dyn PlatformFont>) -> Self {
+        Self(Arc::new(Backing::Platform(font)))
+    }
+
+    pub fn platform_font(&self) -> Option<&dyn PlatformFont> {
+        match &*self.storage().0 {
+            Backing::Platform(font) => Some(&**font),
+            _ => None,
+        }
+    }
+
+    pub fn has_face(&self) -> bool {
+        self.platform_font().is_some() || !self.is_empty()
+    }
+
     /// Share the embedder's immutable platform typeface with its backend.
     /// Selections belong to one collection entry, never the cached file.
-    /// FontEngine only reads the underlying bytes for shaping.
+    /// Shaping uses the underlying file or the platform character map.
     pub fn with_platform_typeface<T: Send + Sync + 'static>(&self, index: u32, face: T) -> Self {
         Self(Arc::new(Backing::Selected(
             self.storage().clone(),
@@ -57,7 +81,7 @@ impl SharedFontBytes {
 
     pub fn is_mapped(&self) -> bool {
         match &*self.0 {
-            Backing::Owned(_) | Backing::Static(_) => false,
+            Backing::Platform(_) | Backing::Owned(_) | Backing::Static(_) => false,
             Backing::Selected(bytes, ..) => bytes.is_mapped(),
             Backing::Mapped(_) => true,
         }
@@ -77,6 +101,7 @@ impl Deref for SharedFontBytes {
     type Target = [u8];
     fn deref(&self) -> &[u8] {
         match &*self.0 {
+            Backing::Platform(_) => &[],
             Backing::Owned(bytes) => bytes,
             Backing::Static(bytes) => bytes,
             Backing::Selected(bytes, ..) => bytes,
@@ -93,7 +118,8 @@ impl AsRef<[u8]> for SharedFontBytes {
 
 impl PartialEq for SharedFontBytes {
     fn eq(&self, other: &Self) -> bool {
-        Self::ptr_eq(self, other) || **self == **other
+        Self::ptr_eq(self, other)
+            || (self.platform_font().is_none() && other.platform_font().is_none() && **self == **other)
     }
 }
 impl Eq for SharedFontBytes {}

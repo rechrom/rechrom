@@ -1,7 +1,9 @@
 import { createBrowser } from './rechrom/rechrom.js';
 
+let failed = false;
 const status = document.querySelector('output');
 function showError(error) {
+  failed = true;
   status.hidden = false;
   status.textContent = error.message;
   console.error(error);
@@ -17,10 +19,10 @@ try {
     canvas: document.querySelector('canvas'),
     transport,
     url: transport?.url ?? new URL('./welcome.html', location.href).href,
+    onFirstFrame() { if (!failed) status.hidden = true; },
     onTitle(title) { document.title = title || 'Rechrom'; },
     onError: showError,
   });
-  status.hidden = true;
   addEventListener('pagehide', e => { if (!e.persisted) browser.dispose(); });
 } catch (error) {
   transport?.close();

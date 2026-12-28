@@ -21,7 +21,7 @@ pub use png::EncodeRgbaPng;
 pub use reflection_mask::CompileReflectionMaskLayers;
 
 pub mod execution;
-#[cfg(any(target_vendor = "apple", windows))]
+#[cfg(any(target_vendor = "apple", windows, target_arch = "wasm32"))]
 pub use execution::SkiaFontBackendFactory;
 pub use execution::{
     Canvas2DRasterBackendFactory, FontRenderSettings, ImageBitmapRespectingOrientation, MapResourceForRead,

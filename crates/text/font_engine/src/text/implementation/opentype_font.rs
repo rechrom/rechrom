@@ -109,12 +109,23 @@ impl OpenTypeFont {
     ) -> Self {
         let bytes = bytes.into();
         assert!(
-            !bytes.is_empty() && bytes.len() <= u32::MAX as usize,
+            bytes.has_face() && bytes.len() <= u32::MAX as usize,
             "invalid OpenType font request"
         );
         check_size(size);
-        let blob = Blob::Shared(Arc::new(bytes.clone()));
-        let face = Font::new(blob, face_index & 0xffff).expect("invalid OpenType font or face index");
+        let face = if bytes.platform_font().is_some() {
+            // HarfBuzzFace uses a table callback for a non-streaming typeface
+            // (platform/fonts/shaping/harfbuzz_face.cc). The host supplies
+            // nominal glyphs and strike advances. Only declare the capacity
+            // of that 16-bit map (maxp 0.5), never invent layout tables.
+            let tables = harfrust::font::TableFunction::new(Arc::new(|tag| {
+                (tag == Tag::new(b"maxp")).then_some(Blob::Static(&[0, 0, 0x50, 0, 0xff, 0xff]))
+            }));
+            Font::new(tables, 0)
+        } else {
+            Font::new(Blob::Shared(Arc::new(bytes.clone())), face_index & 0xffff)
+        }
+        .expect("invalid OpenType font or face index");
         assert!(face.num_glyphs() != 0, "font contains no glyphs");
         let has_table = |tag: &[u8; 4]| {
             face.tables()
@@ -243,7 +254,14 @@ impl OpenTypeFont {
             .unwrap_or_default()
     }
 
+    pub(crate) fn PlatformFont(&self) -> Option<&dyn crate::embedder::PlatformFont> {
+        self.source_bytes.platform_font()
+    }
+
     pub fn FamilyName(&self) -> String {
+        if let Some(face) = self.PlatformFont() {
+            return face.family().to_owned();
+        }
         let family = self.Name(16);
         if family.is_empty() {
             self.Name(1)
@@ -269,6 +287,10 @@ impl OpenTypeFont {
             character <= 0x10ffff && !(0xd800..=0xdfff).contains(&character),
             "invalid Unicode scalar"
         );
+        if let Some(face) = self.PlatformFont() {
+            let glyph = face.glyph(character);
+            return (glyph != 0).then_some(u32::from(glyph));
+        }
         self.ShaperFont()
             .nominal_glyph(character)
             .map(|glyph| glyph.to_u32())

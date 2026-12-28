@@ -1143,6 +1143,8 @@ impl SkRasterPipeline {
             return Ok(CompiledPipeline {
                 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
                 scaled: None,
+                #[cfg(target_arch = "wasm32")]
+                gradient: None,
                 program: ptr::null_mut(),
                 patches: ptr::null_mut(),
                 num_memory_ctxs: 0,
@@ -1167,6 +1169,8 @@ impl SkRasterPipeline {
         Ok(CompiledPipeline {
             #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
             scaled: scaled_bilerp::Program::match_lowp(self, start_pipeline),
+            #[cfg(target_arch = "wasm32")]
+            gradient: repeated_gradient::Program::recognize(self),
             program,
             patches,
             num_memory_ctxs,
@@ -1243,12 +1247,16 @@ impl core::fmt::Display for MissingStage {
 impl std::error::Error for MissingStage {}
 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
 mod scaled_bilerp;
+#[cfg(target_arch = "wasm32")]
+mod repeated_gradient;
 
 // Rust representation of the original arena-backed std::function capture.
 // It retains the program and patches, and prevents safe shared concurrent calls.
 pub struct CompiledPipeline<'a> {
     #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     scaled: Option<scaled_bilerp::Program>,
+    #[cfg(target_arch = "wasm32")]
+    gradient: Option<repeated_gradient::Program>,
     program: *mut SkRasterPipelineStage,
     patches: *mut MemoryCtxPatch,
     num_memory_ctxs: usize,
@@ -1273,6 +1281,17 @@ impl CompiledPipeline<'_> {
                 return;
             }
         }
+        #[cfg(target_arch = "wasm32")]
+        if let Some(gradient) = self.gradient {
+            if gradient.run(x, y, w, h, |width, height| self.run_program(x, y, width, height)) {
+                return;
+            }
+        }
+        self.run_program(x, y, w, h);
+    }
+
+    #[inline]
+    unsafe fn run_program(&mut self, x: usize, y: usize, w: usize, h: usize) {
         let patches = if self.num_memory_ctxs == 0 {
             &mut []
         } else {

@@ -1,3 +1,6 @@
+import { createTextInput } from './text_input.js';
+export { createTextInput };
+
 // The default transport only receives anonymous same-origin GETs. A custom
 // transport gets one prepared HTTP exchange, including duplicate fields.
 const localFetch = {
@@ -32,8 +35,8 @@ function encodeHeaders(headers) {
   return Uint8Array.from(lines.join('\n'), c => c.charCodeAt(0));
 }
 
-export async function createBrowser({ canvas, url = 'about:home', transport = localFetch,
-  wasm = new URL('./rechrom.wasm', import.meta.url), onTitle, onError = console.error }) {
+export async function createBrowser({ canvas, url = 'about:home', transport = localFetch, textInput = createTextInput, fonts = true,
+  wasm = new URL('./rechrom.wasm', import.meta.url), onFirstFrame, onTitle, onError = console.error }) {
   if (!crossOriginIsolated) throw new Error('Rechrom needs cross-origin isolation (COOP and COEP)');
   if (typeof transport?.start !== 'function') throw new TypeError('Expected transport.start(request)');
   const context = canvas.getContext('2d', { alpha: false });
@@ -50,13 +53,33 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
   const ready = Promise.withResolvers();
   let ui, raf, interval = 1 / 60, previous;
   const post = (type, args = [], strings = []) => ui.postMessage({ type, args, strings });
+  let editor, sequence = 0;
+  function edit(kind, text = '', start = 0, end = start) {
+    if (editor === undefined || signal.aborted) return;
+    sequence = (sequence + 1) >>> 0 || 1;
+    post('ime', [editor, sequence, kind, start, end], [text]);
+  }
+  function key(down, keyCode, key, code, location = 0, modifiers = 0, repeat = false) {
+    post('key', [down, keyCode, location, modifiers, repeat], [key, code]);
+  }
+  const client = textInput?.({ canvas, signal,
+    commit: text => edit(0, text),
+    compose: (text, start = text.length, end = start) => edit(1, text, start, end),
+    finish: () => edit(2),
+    select: (start, end) => edit(3, '', start, end),
+    replace: (start, end, text) => edit(4, text, start, end),
+    enter() { for (const down of [true, false]) key(down, 13, 'Enter', 'Enter'); },
+  });
+  // Changing the backing dimensions clears an opaque canvas to black.
+  // Keep displaying the last frame until its replacement arrives.
+  let width = canvas.width, height = canvas.height;
   function resize() {
     const scale = window.devicePixelRatio || 1;
     const w = Math.round(canvas.clientWidth * scale), h = Math.round(canvas.clientHeight * scale);
     if (w === 0 || h === 0) return;
-    if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = w;
-      canvas.height = h;
+    if (width !== w || height !== h) {
+      width = w;
+      height = h;
       if (ui) post('resize', [w, h, scale]);
     }
   }
@@ -119,6 +142,28 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
       reply(id, 0, encoder.encode(String(error)));
     }
   }
+  // ImageData requires unshared RGBA storage. Convert only damaged pixels
+  // while reading the leased BGRA surface, reusing one image across frames.
+  let image, words;
+  function present({ ptr, damage }) {
+    if (!image || image.width !== width || image.height !== height) {
+      if (canvas.width !== width) canvas.width = width;
+      if (canvas.height !== height) canvas.height = height;
+      image = context.createImageData(width, height);
+      words = new Uint32Array(image.data.buffer);
+    }
+    const src = new Uint32Array(memory.buffer, ptr, width * height);
+    for (let i = 0; i < damage.length; i += 4) {
+      const x = damage[i], y = damage[i + 1], w = damage[i + 2], h = damage[i + 3];
+      for (let row = 0, offset = y * width + x; row < h; row++, offset += width) {
+        for (let j = offset, end = offset + w; j < end; j++) {
+          const p = src[j];
+          words[j] = (p & 0xff00ff00) | ((p & 255) << 16) | ((p >>> 16) & 255);
+        }
+      }
+      context.putImageData(image, 0, 0, x, y, w, h);
+    }
+  }
   function startWorker(options) {
     const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
     workers.add(worker);
@@ -138,14 +183,36 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
           });
           break;
         case 'present':
-          if (m.width === canvas.width && m.height === canvas.height)
-            context.putImageData(new ImageData(m.pixels, m.width, m.height), 0, 0);
+          if (m.width !== width || m.height !== height) {
+            post('presented', [m.id, false]);
+            break;
+          }
+          try {
+            present(m);
+          } catch (error) {
+            post('presented', [m.id, false]);
+            fail(error);
+            break;
+          }
+          post('presented', [m.id, true]);
+          if (onFirstFrame) {
+            onFirstFrame();
+            onFirstFrame = undefined;
+          }
           break;
         case 'fetch': load(m); break;
         case 'read': read(m); break;
         case 'cancel': requests.get(m.id)?.controller.abort(); requests.delete(m.id); break;
         case 'title': onTitle?.(m.value); break;
-        case 'text': canvas.inputMode = m.active ? 'text' : 'none'; break;
+        case 'text':
+          if (editor !== m.editor) {
+            editor = m.editor;
+            sequence = 0;
+          }
+          // A Page echo must not overwrite a more recent local IME edit.
+          if (!sequence || (m.state?.sequence >>> 0) === sequence)
+            client?.updateState(m.state);
+          break;
         case 'cursor':
           canvas.style.cursor = m.value.includes('kHand') ? 'pointer' : m.value.includes('kIBeam') ? 'text' : 'auto';
           break;
@@ -155,7 +222,7 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
         case 'close': dispose(); break;
       }
     };
-    worker.postMessage({ type: 'boot', module, memory, counters, ...options });
+    worker.postMessage({ type: 'boot', module, memory, counters, fonts: !!fonts, ...options });
     return worker;
   }
   resize();
@@ -164,7 +231,14 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
   const host = globalThis.Intl;
   const zone = host?.DateTimeFormat?.().resolvedOptions().timeZone || 'UTC';
   const canFormat = host?.DateTimeFormat && host.Collator && host.RelativeTimeFormat;
-  ui = startWorker({ size: [canvas.width, canvas.height, devicePixelRatio],
+  // ui/base/pointer/pointer_device.h bit masks. Hybrid devices can have
+  // both coarse and fine pointers, independent of the primary pointer.
+  const matches = query => matchMedia('(' + query + ')').matches;
+  const pointerTypes = prefix => ((matches(prefix + 'pointer: coarse') ? 2 : 0) |
+    (matches(prefix + 'pointer: fine') ? 4 : 0)) || 1;
+  const hover = prefix => matches(prefix + 'hover: hover') ? 2 : 1;
+  const pointers = [pointerTypes('any-'), hover('any-'), pointerTypes(''), hover(''), navigator.maxTouchPoints];
+  ui = startWorker({ pointers, size: [width, height, devicePixelRatio],
     settings: [url, location.origin, navigator.language, zone, navigator.platform,
       canFormat ? '1' : '0', transport === localFetch ? 'fetch' : 'http'] });
   observer.observe(canvas);
@@ -172,24 +246,52 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
   const on = (type, fn) => canvas.addEventListener(type, fn, { signal, passive: false });
   const flags = e => e.shiftKey | e.ctrlKey << 1 | e.altKey << 2 | e.metaKey << 3;
   canvas.tabIndex = 0;
-  on('focus', () => post('focus', [true]));
-  on('blur', () => post('focus', [false]));
-  for (const [kind, name] of ['pointermove', 'pointerdown', 'pointerup', 'pointerenter', 'pointerleave'].entries()) {
+  // The canvas and its native editor form one focused Rechrom window.
+  const surfaces = new Set([canvas, ...(client?.elements ?? [])]);
+  for (const element of surfaces) {
+    for (const type of ['focus', 'blur']) element.addEventListener(type, e => {
+      if (!surfaces.has(e.relatedTarget)) post('focus', [type === 'focus']);
+    }, { signal });
+    for (const type of ['keydown', 'keyup']) element.addEventListener(type, e => {
+      if (e.isComposing || e.keyCode === 229 || e.key === 'Process' ||
+          e.key === 'Dead' || e.key === 'Unidentified') return;
+      if (element !== canvas && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') return;
+      e.preventDefault();
+      key(type === 'keydown', e.keyCode, e.key, e.code, e.location, flags(e), e.repeat);
+    }, { signal });
+  }
+  // Let Rechrom arbitrate scrolling and pinch on the canvas. Listen only
+  // to Pointer Events so a host compatibility mouse event can't tap twice.
+  const previousTouchAction = canvas.style.touchAction;
+  canvas.style.touchAction = 'none';
+  signal.addEventListener('abort', () => { canvas.style.touchAction = previousTouchAction; }, { once: true });
+  const pointerEvents = ['pointermove', 'pointerdown', 'pointerup', 'pointerenter', 'pointerleave',
+    'pointercancel', 'lostpointercapture'];
+  for (const [kind, name] of pointerEvents.entries()) {
     on(name, e => {
-      if (!e.isPrimary) return;
-      if (kind === 1) { canvas.focus({ preventScroll: true }); canvas.setPointerCapture(e.pointerId); }
-      post('mouse', [kind, e.offsetX, e.offsetY, e.button, e.buttons, e.detail || 1, flags(e)]);
+      const touch = e.pointerType === 'touch';
+      if (touch ? kind === 3 || kind === 4 : !e.isPrimary || kind >= 5) return;
+      if (kind === 1) {
+        if (e.isPrimary) {
+          const focused = canvas.ownerDocument.activeElement;
+          if (surfaces.has(focused) && focused !== canvas) e.preventDefault();
+          else canvas.focus({ preventScroll: true });
+        }
+        canvas.setPointerCapture(e.pointerId);
+      }
+      if (kind === 2 && e.isPrimary) client?.activate?.();
+      if (touch) {
+        post('touch', [kind, e.pointerId, e.offsetX, e.offsetY, e.width / 2, e.height / 2,
+          e.pressure, flags(e), (performance.timeOrigin + e.timeStamp) / 1000]);
+      } else {
+        post('mouse', [kind, e.offsetX, e.offsetY, e.button, e.buttons, e.detail || 1, flags(e)]);
+      }
     });
   }
   on('wheel', e => {
     e.preventDefault();
     const unit = e.deltaMode === 2 ? canvas.clientHeight : 1;
     post('wheel', [e.offsetX, e.offsetY, e.deltaX * unit, e.deltaY * unit, e.deltaMode !== 1, flags(e)]);
-  });
-  for (const type of ['keydown', 'keyup']) on(type, e => {
-    if (e.isComposing) return;
-    e.preventDefault();
-    post('key', [type === 'keydown', e.keyCode, e.location, flags(e), e.repeat], [e.key, e.code]);
   });
   await ready.promise;
   return { dispose, navigate(address) { post('navigate', [], [address]); } };

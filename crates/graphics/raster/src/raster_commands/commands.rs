@@ -922,6 +922,12 @@ impl FontDataIdentity {
     }
 
     pub fn matches(&self, face: &FontFace<'_>) -> bool {
+        if let FontDataBacking::Shared(owner) = &self.bytes {
+            if owner.platform_font().is_some() {
+                return self.face_index == face.face_index
+                    && face.shared_bytes().is_some_and(|other| SharedFontBytes::ptr_eq(owner, other));
+            }
+        }
         let bytes = self.as_slice();
         self.face_index == face.face_index
             && (std::ptr::eq(bytes, face.bytes) || bytes == face.bytes)

@@ -570,7 +570,11 @@ impl SynchronousPresenter {
                     pixels: renderer_skia::PixelStorage::owned(owned_target),
                     format,
                     row_stride: stride,
-                    retained: retained && self.rendered_surface == Some(surface),
+                    framebuffer_damage: if retained && self.rendered_surface == Some(surface) {
+                        Default::default()
+                    } else {
+                        output
+                    },
                 },
             )?;
             target.copy_from_slice(&rendered_target.pixels);

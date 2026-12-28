@@ -1715,3 +1715,71 @@ fn gradient_mask_layers_honor_global_bounds_after_tile_translation() {
         "gradient alpha must decrease: {left:?} {right:?}"
     );
 }
+
+#[test]
+fn strict_offset_subset_matches_origin_with_row_padding_and_clipping() {
+    use skia::include::core::{
+        SkAlphaType::SkAlphaType::kPremul_SkAlphaType,
+        SkColorType::SkColorType::{kBGRA_8888_SkColorType, kRGBA_8888_SkColorType},
+    };
+    use skia::src::core::SkCanvas::SrcRectConstraint::kStrict_SrcRectConstraint;
+    // Five pixels include a vector tail. Source rows also contain padding
+    // and a visible guard color on every side of the borrowed subset.
+    for (ct, format) in [
+        (kBGRA_8888_SkColorType, PixelFormat::Bgra8888),
+        (kRGBA_8888_SkColorType, PixelFormat::Rgba8888),
+    ] {
+        let mut src = vec![255u8; 11 * 5 * 4];
+        for y in 0..3 {
+            for x in 0..5 {
+                let offset = 4 * (11 * (y + 1) + x + 2);
+                src[offset..offset + 4].copy_from_slice(&[
+                    (10 * x) as u8,
+                    (20 * y) as u8,
+                    92,
+                    if x % 2 == 0 { 127 } else { 255 },
+                ]);
+            }
+        }
+        let draw = |offset: bool, phase: f32| {
+            let (w, h, x, y, ptr) = if offset {
+                (9, 5, 2., 1., src.as_ptr())
+            } else {
+                (5, 3, 0., 0., src[4 * 13..].as_ptr())
+            };
+            let info = SkImageInfo::Make(w, h, ct, kPremul_SkAlphaType);
+            let map = SkPixmap::new(&info, ptr, 11 * 4);
+            let image = unsafe { RasterFromPixmapCopy(&map) }.unwrap();
+            let mut dst = vec![255u8; 10 * 5 * 4];
+            let mut target = RasterTarget::new(&mut dst, 8, 5, 40, format, None).unwrap();
+            target.clip_rect(
+                &SkRect::MakeXYWH(2., 1., 4., 3.),
+                SkClipOp::kIntersect,
+                false,
+            );
+            let mut paint = SkPaint::default();
+            paint.setBlendMode(SkBlendMode::kSrcOver);
+            unsafe {
+                target
+                    .draw_image_rect(
+                        &image,
+                        Some(&SkRect::MakeXYWH(x + phase, y, 5. - phase, 3.)),
+                        &SkRect::MakeXYWH(1., 1., 5., 3.),
+                        &SkSamplingOptions::with_filter(SkFilterMode::kLinear),
+                        Some(&paint),
+                        kStrict_SrcRectConstraint,
+                    )
+                    .unwrap();
+            }
+            target.finish().unwrap();
+            dst
+        };
+        for phase in [0., 0.25] {
+            let result = draw(true, phase);
+            assert_eq!(result, draw(false, phase));
+            assert_eq!(&result[44..48], &[255; 4]);
+            assert_ne!(&result[48..52], &[255; 4]);
+            assert_eq!(&result[64..80], &[255; 16]);
+        }
+    }
+}

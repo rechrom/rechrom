@@ -127,6 +127,11 @@ pub trait FontBackend: Send + Sync {
 // Kept: embedder service. Creates the FontBackend for an admitted face;
 // the embedding passes it to FontEngine::new (Raster implements it).
 pub trait FontBackendFactory: Send + Sync {
+    /// Embedders may supply a strike only for their own platform faces.
+    fn Supports(&self, _bytes: &crate::SharedFontBytes) -> bool {
+        true
+    }
+
     fn Create(
         &self,
         bytes: &crate::SharedFontBytes,

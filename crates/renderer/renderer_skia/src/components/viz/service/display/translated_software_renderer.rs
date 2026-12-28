@@ -140,7 +140,6 @@ pub struct TranslatedSoftwareRenderer {
     current_rect: Rect,
     scissor_rect: Option<Rect>,
     profile_input: bool,
-    n32_tile_blit: bool,
     framebuffer_damage: BTreeMap<RenderPassId, Rect>,
     drawn_damage: BTreeMap<RenderPassId, Rect>,
     pending_draws: Vec<PendingDraw>,
@@ -168,7 +167,6 @@ impl TranslatedSoftwareRenderer {
         self.update = RenderUpdate::default();
         self.video_bypass_passes.clear();
         self.profile_input = browser_tracing::profile_input();
-        self.n32_tile_blit = std::env::var_os("BROWSER_DISABLE_N32_TILE_BLIT").is_none();
         self.framebuffer_damage.clear();
         self.drawn_damage.clear();
         // SkiaRenderer bypasses a one-quad RenderPass and draws its content
@@ -319,8 +317,10 @@ impl TranslatedSoftwareRenderer {
             Some(pass.RenderPassId())
         });
         if let Some(id) = direct {
-            if !target.retained {
-                self.framebuffer_damage.insert(id, full_bounds);
+            // OutputSurface::GetCurrentFramebufferDamage, output_surface.h:229-237.
+            // DirectRenderer unions this with the current pass damage.
+            if !target.framebuffer_damage.IsEmpty() {
+                self.framebuffer_damage.insert(id, target.framebuffer_damage);
             }
             self.direct_root_pass = Some(id);
             self.update.direct_root_target = true;
@@ -579,8 +579,6 @@ impl TranslatedSoftwareRenderer {
                             shared,
                             blend,
                             antialias,
-                            draw_region.is_none(),
-                            draw_region,
                         )?;
                         self.update.tile_quads += 1;
                     }
@@ -592,7 +590,6 @@ impl TranslatedSoftwareRenderer {
                             shared,
                             blend,
                             antialias,
-                            draw_region.is_none(),
                         )?;
                         self.update.tile_quads += 1;
                     }
@@ -742,6 +739,8 @@ impl TranslatedSoftwareRenderer {
             .map_err(|error| raster_error("translated debug-border draw failed", error))
     }
 
+    // Source: components/viz/service/display/software_renderer.cc:494-513.
+    // The Canvas owns clip, matrix, sprite selection and pixel format dispatch.
     fn DrawTileQuad(
         &mut self,
         target: &mut RasterTarget<'_>,
@@ -750,8 +749,6 @@ impl TranslatedSoftwareRenderer {
         shared: &SharedQuadState,
         blend: SkBlendMode,
         antialias: bool,
-        has_rectangular_clip: bool,
-        draw_region: Option<&[PointF; 4]>,
     ) -> io::Result<()> {
         let QuadMaterial::Tile {
             resource_id,
@@ -767,47 +764,18 @@ impl TranslatedSoftwareRenderer {
             RectF::from(quad.geometry.rect),
             RectF::from(quad.geometry.visible_rect),
         );
-        // A one-to-one, pixel-aligned translation samples every source pixel at
-        // its exact center. Linear and nearest filtering are therefore
-        // identical, while the latter lets raster Skia use its copy/blend fast
-        // path. Keep Chromium's requested filter for every scaled, rotated,
-        // skewed or fractional mapping.
-        let transform = shared.quad_to_target_transform.as_source();
-        let nearly = |a: f64, b: f64| (a - b).abs() <= 1. / 4096.;
-        let integral = |value: f64| (value - value.round()).abs() <= 1. / 4096.;
-        // Sprite eligibility depends on the complete source-to-device matrix,
-        // not on the source and CTM translations being integral separately.
-        // Equal fractional source and device origins cancel: every destination
-        // pixel center still lands exactly on a source pixel center. This is
-        // the same condition SkTreatAsSprite evaluates after drawImageRect has
-        // concatenated the subset matrix with the device CTM.
-        let device_left = quad.geometry.visible_rect.x() as f64 + transform.rc(0, 3);
-        let device_top = quad.geometry.visible_rect.y() as f64 + transform.rc(1, 3);
-        let axis_aligned_one_to_one = nearly(
-            source.width() as f64,
-            quad.geometry.visible_rect.width() as f64,
-        ) && nearly(
-            source.height() as f64,
-            quad.geometry.visible_rect.height() as f64,
-        ) && !transform.HasPerspective()
-            && nearly(transform.rc(0, 0), 1.)
-            && nearly(transform.rc(1, 1), 1.)
-            && nearly(transform.rc(0, 1), 0.)
-            && nearly(transform.rc(1, 0), 0.);
-        let pixel_aligned_one_to_one = axis_aligned_one_to_one
-            && integral(device_left - source.x() as f64)
-            && integral(device_top - source.y() as f64);
         let sampling = SkSamplingOptions::with_filter(if *nearest_neighbor {
             SkFilterMode::kNearest
         } else {
             SkFilterMode::kLinear
         });
-        let fractional = |value: f32| (value - value.round()).abs() > 1. / 4096.;
-        let fractional_source = fractional(source.x())
-            || fractional(source.y())
-            || fractional(source.right())
-            || fractional(source.bottom());
         if self.profile_input {
+            let transform = shared.quad_to_target_transform.as_source();
+            let fractional = |value: f32| (value - value.round()).abs() > 1. / 4096.;
+            let fractional_source = fractional(source.x())
+                || fractional(source.y())
+                || fractional(source.right())
+                || fractional(source.bottom());
             let source_width = source.width().max(0.);
             let source_height = source.height().max(0.);
             let target_scale_x = (transform.rc(0, 0).powi(2) + transform.rc(1, 0).powi(2)).sqrt();
@@ -839,430 +807,6 @@ impl TranslatedSoftwareRenderer {
         // resource lifetime protocol releases it before cc attempts partial
         // raster into the same backing on a later frame.
         let lease = resource(input, *resource_id)?;
-        let alpha = skia::src::core::SkFloatingPoint::sk_float_round2int(
-            shared.opacity.clamp(0., 1.) * 255.,
-        )
-        .clamp(0, 255) as u8;
-        let mask = &shared.mask_filter_info;
-        let mut rounded_corner_regions = None;
-        let blend_supported = matches!(
-            blend,
-            SkBlendMode::kSrc | SkBlendMode::kSrcOver | SkBlendMode::kDstIn
-        );
-        let blit_eligible = self.n32_tile_blit
-            && pixel_aligned_one_to_one
-            && has_rectangular_clip
-            && !antialias
-            && !mask.HasGradientMask()
-            && blend_supported;
-        let integral_source_subset = integral(source.x() as f64)
-            && integral(source.y() as f64)
-            && integral(source.right() as f64)
-            && integral(source.bottom() as f64);
-        // SkImageShader keeps linear filtering for a fractional translation,
-        // even at 1:1 scale. Use the same clamp-bilerp semantics specialized
-        // to the alpha-only software mask operation that otherwise dominates
-        // the offscreen pass.
-        let linear_dst_in_eligible = self.n32_tile_blit
-            && blend == SkBlendMode::kDstIn
-            && !*nearest_neighbor
-            && axis_aligned_one_to_one
-            && !pixel_aligned_one_to_one
-            && integral_source_subset
-            && (has_rectangular_clip || draw_region.is_some())
-            && !antialias
-            && mask.IsEmpty();
-        let linear_src_over_eligible = self.n32_tile_blit
-            && blend == SkBlendMode::kSrcOver
-            && alpha == 255
-            && !*nearest_neighbor
-            && axis_aligned_one_to_one
-            && !pixel_aligned_one_to_one
-            && integral_source_subset
-            && has_rectangular_clip
-            && !antialias
-            && mask.IsEmpty();
-        let linear_n32_eligible = linear_dst_in_eligible || linear_src_over_eligible;
-        let mut tile_trace = browser_tracing::span("renderer", "Renderer.Skia.TilePath");
-        tile_trace.set("axis_one_to_one", axis_aligned_one_to_one as u8 as f64);
-        tile_trace.set("scale_x", transform.rc(0, 0));
-        tile_trace.set("skew_x", transform.rc(0, 1));
-        tile_trace.set("skew_y", transform.rc(1, 0));
-        tile_trace.set("scale_y", transform.rc(1, 1));
-        tile_trace.set("blend", blend as u8 as f64);
-        tile_trace.set("source_width", source.width().into());
-        tile_trace.set("source_height", source.height().into());
-        tile_trace.set("target_width", quad.geometry.visible_rect.width() as f64);
-        tile_trace.set("target_height", quad.geometry.visible_rect.height() as f64);
-        tile_trace.set("alignment_x", device_left - source.x() as f64);
-        tile_trace.set("alignment_y", device_top - source.y() as f64);
-        if !self.n32_tile_blit {
-            self.update.tile_blit_disabled_quads += 1;
-        } else if !pixel_aligned_one_to_one && !linear_n32_eligible {
-            self.update.tile_blit_misaligned_quads += 1;
-        } else if !has_rectangular_clip {
-            self.update.tile_blit_complex_clip_quads += 1;
-        } else if antialias {
-            self.update.tile_blit_antialias_quads += 1;
-        } else if mask.HasGradientMask() {
-            self.update.tile_blit_gradient_mask_quads += 1;
-        } else if !blend_supported {
-            self.update.tile_blit_unsupported_blend_quads += 1;
-        }
-        if self.direct_root_pass == self.current_pass {
-            if let Some((trace_x, trace_y)) = std::env::var("RECHROM_TRACE_COMPOSITOR_PIXEL")
-                .ok()
-                .and_then(|value| {
-                    let (x, y) = value.split_once(',')?;
-                    Some((x.parse::<i32>().ok()?, y.parse::<i32>().ok()?))
-                })
-            {
-                let device_right = device_left + quad.geometry.visible_rect.width() as f64;
-                let device_bottom = device_top + quad.geometry.visible_rect.height() as f64;
-                if (trace_x as f64) >= device_left.floor()
-                    && (trace_x as f64) < device_right.ceil()
-                    && (trace_y as f64) >= device_top.floor()
-                    && (trace_y as f64) < device_bottom.ceil()
-                {
-                    eprintln!(
-                        "tile-blit-choice target=({trace_x},{trace_y}) resource={resource_id:?} eligible={blit_eligible} enabled={} aligned={pixel_aligned_one_to_one} rectangular_clip={has_rectangular_clip} antialias={antialias} gradient_mask={} blend={blend:?} source={source:?} visible={:?} transform={transform:?}",
-                        self.n32_tile_blit,
-                        mask.HasGradientMask(),
-                        quad.geometry.visible_rect,
-                    );
-                }
-            }
-        }
-        if linear_n32_eligible {
-            self.update.tile_blit_eligible_quads += 1;
-            let mapping = raster::execution::MapResourceForRead(lease.as_ref())?;
-            let format = mapping.format();
-            if format == viz_common::shared_image_format::SinglePlaneFormat::BGRA_8888
-                || format == viz_common::shared_image_format::SinglePlaneFormat::BGRX_8888
-            {
-                // With AA disabled, Skia covers exactly the device pixels
-                // whose centers lie inside the mapped destination rectangle.
-                let target_left = device_left - self.current_rect.x() as f64;
-                let target_top = device_top - self.current_rect.y() as f64;
-                let target_right = target_left + quad.geometry.visible_rect.width() as f64;
-                let target_bottom = target_top + quad.geometry.visible_rect.height() as f64;
-                let mut destination = Rect::FromBounds(
-                    (target_left - 0.5).ceil() as i32,
-                    (target_top - 0.5).ceil() as i32,
-                    (target_right - 0.5).ceil() as i32,
-                    (target_bottom - 0.5).ceil() as i32,
-                );
-                destination.Intersect(Rect::FromXYWH(
-                    0,
-                    0,
-                    self.current_rect.width(),
-                    self.current_rect.height(),
-                ));
-                if let Some(scissor) = self.scissor_rect {
-                    destination.Intersect(scissor);
-                }
-                if destination.IsEmpty() {
-                    self.update.tile_blit_quads += 1;
-                    return Ok(());
-                }
-                let mut spans = Vec::with_capacity(destination.height().max(0) as usize);
-                if let Some(region) = draw_region {
-                    let points = region.map(|point| {
-                        (
-                            point.x() as f64 - quad.geometry.visible_rect.x() as f64,
-                            point.y() as f64 - quad.geometry.visible_rect.y() as f64,
-                        )
-                    });
-                    let transform_x = transform.rc(0, 3);
-                    let transform_y = transform.rc(1, 3);
-                    for y in destination.y()..destination.bottom() {
-                        // This is the non-AA pixel-center scan conversion of
-                        // the same local polygon installed by
-                        // SoftwareRenderer::DoDrawQuad.
-                        let local_y = y as f64 + self.current_rect.y() as f64 + 0.5 - transform_y;
-                        let mut intersections = [0.; 4];
-                        let mut count = 0;
-                        for edge in 0..4 {
-                            let (x0, y0) = points[edge];
-                            let (x1, y1) = points[(edge + 1) % 4];
-                            if (y0 <= local_y && local_y < y1) || (y1 <= local_y && local_y < y0) {
-                                intersections[count] = x0 + (local_y - y0) * (x1 - x0) / (y1 - y0);
-                                count += 1;
-                            }
-                        }
-                        if count < 2 {
-                            continue;
-                        }
-                        let (mut left, mut right) = (intersections[0], intersections[0]);
-                        for &x in &intersections[1..count] {
-                            left = left.min(x);
-                            right = right.max(x);
-                        }
-                        let start = ((transform_x + left - self.current_rect.x() as f64 - 0.5).ceil()
-                            as i32)
-                            .max(destination.x());
-                        let end = ((transform_x + right - self.current_rect.x() as f64 - 0.5).ceil()
-                            as i32)
-                            .min(destination.right());
-                        if start < end {
-                            spans.push((start, y, end - start));
-                        }
-                    }
-                } else {
-                    spans.extend(
-                        (destination.y()..destination.bottom())
-                            .map(|y| (destination.x(), y, destination.width())),
-                    );
-                }
-                if spans.is_empty() {
-                    self.update.tile_blit_quads += 1;
-                    return Ok(());
-                }
-                let source_translate_x = (self.current_rect.x() as f64 - device_left) as f32;
-                let source_translate_y = (self.current_rect.y() as f64 - device_top) as f32;
-                let blitted = if linear_dst_in_eligible {
-                    target.blit_n32_linear_dst_in_spans(
-                        mapping.bytes(),
-                        mapping.size().width(),
-                        mapping.size().height(),
-                        mapping.row_bytes(),
-                        source.x().round() as i32,
-                        source.y().round() as i32,
-                        source.width().round() as i32,
-                        source.height().round() as i32,
-                        source_translate_x,
-                        source_translate_y,
-                        &spans,
-                        alpha,
-                    )
-                } else {
-                    target.blit_n32_linear_src_over_spans(
-                        mapping.bytes(),
-                        mapping.size().width(),
-                        mapping.size().height(),
-                        mapping.row_bytes(),
-                        source.x().round() as i32,
-                        source.y().round() as i32,
-                        source.width().round() as i32,
-                        source.height().round() as i32,
-                        source_translate_x,
-                        source_translate_y,
-                        &spans,
-                        alpha,
-                        lease.is_opaque(),
-                    )
-                };
-                if blitted {
-                    self.update.tile_blit_quads += 1;
-                    return Ok(());
-                }
-                self.update.tile_blit_failed_quads += 1;
-            } else {
-                self.update.tile_blit_unsupported_format_quads += 1;
-            }
-        }
-        if blit_eligible {
-            self.update.tile_blit_eligible_quads += 1;
-            let mapping = raster::execution::MapResourceForRead(lease.as_ref())?;
-            let format = mapping.format();
-            if let Some((trace_x, trace_y)) = std::env::var("RECHROM_TRACE_COMPOSITOR_PIXEL")
-                .ok()
-                .and_then(|value| {
-                    let (x, y) = value.split_once(',')?;
-                    Some((x.parse::<i32>().ok()?, y.parse::<i32>().ok()?))
-                })
-                .filter(|_| {
-                    nearly(transform.rc(0, 0), 1.)
-                        && nearly(transform.rc(1, 1), 1.)
-                        && nearly(transform.rc(0, 1), 0.)
-                        && nearly(transform.rc(1, 0), 0.)
-                })
-            {
-                let local_x = trace_x - transform.rc(0, 3).round() as i32;
-                let local_y = trace_y - transform.rc(1, 3).round() as i32;
-                if local_x >= quad.geometry.visible_rect.x()
-                    && local_x < quad.geometry.visible_rect.right()
-                    && local_y >= quad.geometry.visible_rect.y()
-                    && local_y < quad.geometry.visible_rect.bottom()
-                {
-                    let source_x = source.x().round() as i32
-                        + local_x.saturating_sub(quad.geometry.visible_rect.x());
-                    let source_y = source.y().round() as i32
-                        + local_y.saturating_sub(quad.geometry.visible_rect.y());
-                    if source_x >= 0
-                        && source_x < mapping.size().width()
-                        && source_y >= 0
-                        && source_y < mapping.size().height()
-                    {
-                        let offset =
-                            source_y as usize * mapping.row_bytes() + source_x as usize * 4;
-                        let bytes = mapping.bytes();
-                        if offset + 4 <= bytes.len() {
-                            eprintln!(
-                                "tile-source-pixel target=({trace_x},{trace_y}) resource={resource_id:?} source=({source_x},{source_y}) value={:?} format={format:?} size={:?} row_bytes={} source_rect={source:?}",
-                                &bytes[offset..offset + 4],
-                                mapping.size(),
-                                mapping.row_bytes(),
-                            );
-                        }
-                    }
-                }
-            }
-            if format == viz_common::shared_image_format::SinglePlaneFormat::BGRA_8888
-                || format == viz_common::shared_image_format::SinglePlaneFormat::BGRX_8888
-            {
-                let mode = match blend {
-                    SkBlendMode::kSrc => N32BlitMode::Src,
-                    SkBlendMode::kSrcOver => N32BlitMode::SrcOver,
-                    SkBlendMode::kDstIn => N32BlitMode::DstIn,
-                    _ => unreachable!("blend_supported admits only N32 fast-path modes"),
-                };
-
-                // Skia's sprite path can still use its row blitter under a
-                // rounded clip. Decompose the rrect into three disjoint,
-                // guaranteed-interior rectangles (top stem, full-width
-                // middle, bottom stem), then leave only the small corner
-                // pieces to Canvas. This preserves the exact rrect clip while
-                // avoiding an image shader over the large interior.
-                let visible = quad.geometry.visible_rect;
-                let mut direct_regions = Vec::with_capacity(3);
-                let mut corner_regions = Vec::with_capacity(4);
-                if mask.IsEmpty() {
-                    direct_regions.push(visible);
-                } else if mask.HasRoundedCorners() {
-                    // MaskFilterInfo is expressed in render-target space and
-                    // is installed before the quad-to-target matrix. Sprite
-                    // eligibility above guarantees this matrix is a pure 1:1
-                    // translation, so move the mask bounds back into the
-                    // quad's local space before intersecting tile geometry.
-                    let target_bounds = mask.rounded_corner_bounds.rect;
-                    let bounds = RectF::FromXYWH(
-                        target_bounds.x() - transform.rc(0, 3) as f32,
-                        target_bounds.y() - transform.rc(1, 3) as f32,
-                        target_bounds.width(),
-                        target_bounds.height(),
-                    );
-                    let radii = &mask.rounded_corner_bounds.corner_radii;
-                    let left = (bounds.x() + radii[0].x().max(radii[3].x())).ceil() as i32;
-                    let right = (bounds.right() - radii[1].x().max(radii[2].x())).floor() as i32;
-                    let top = (bounds.y() + radii[0].y().max(radii[1].y())).ceil() as i32;
-                    let bottom = (bounds.bottom() - radii[3].y().max(radii[2].y())).floor() as i32;
-                    let bounds = Rect::FromBounds(
-                        bounds.x().ceil() as i32,
-                        bounds.y().ceil() as i32,
-                        bounds.right().floor() as i32,
-                        bounds.bottom().floor() as i32,
-                    );
-                    if left <= right && top <= bottom {
-                        direct_regions.push(Rect::FromBounds(left, bounds.y(), right, top));
-                        direct_regions.push(Rect::FromBounds(
-                            bounds.x(),
-                            top,
-                            bounds.right(),
-                            bottom,
-                        ));
-                        direct_regions.push(Rect::FromBounds(left, bottom, right, bounds.bottom()));
-                        corner_regions.push(Rect::FromBounds(bounds.x(), bounds.y(), left, top));
-                        corner_regions.push(Rect::FromBounds(right, bounds.y(), bounds.right(), top));
-                        corner_regions.push(Rect::FromBounds(
-                            bounds.x(),
-                            bottom,
-                            left,
-                            bounds.bottom(),
-                        ));
-                        corner_regions.push(Rect::FromBounds(
-                            right,
-                            bottom,
-                            bounds.right(),
-                            bounds.bottom(),
-                        ));
-                    }
-                } else {
-                    let target_bounds = mask.rounded_corner_bounds.rect;
-                    let bounds = RectF::FromXYWH(
-                        target_bounds.x() - transform.rc(0, 3) as f32,
-                        target_bounds.y() - transform.rc(1, 3) as f32,
-                        target_bounds.width(),
-                        target_bounds.height(),
-                    );
-                    direct_regions.push(Rect::FromBounds(
-                        bounds.x().ceil() as i32,
-                        bounds.y().ceil() as i32,
-                        bounds.right().floor() as i32,
-                        bounds.bottom().floor() as i32,
-                    ));
-                }
-
-                for region in &mut direct_regions {
-                    region.Intersect(visible);
-                }
-                direct_regions.retain(|region| !region.IsEmpty());
-                let direct_region_count = direct_regions.len();
-                let mut successful_regions = Vec::with_capacity(direct_region_count);
-                for region in direct_regions {
-                    let mut destination = Rect::FromXYWH(
-                        region.x() + transform.rc(0, 3).round() as i32 - self.current_rect.x(),
-                        region.y() + transform.rc(1, 3).round() as i32 - self.current_rect.y(),
-                        region.width(),
-                        region.height(),
-                    );
-                    let original_destination = destination;
-                    destination.Intersect(Rect::FromXYWH(
-                        0,
-                        0,
-                        self.current_rect.width(),
-                        self.current_rect.height(),
-                    ));
-                    if let Some(scissor) = self.scissor_rect {
-                        destination.Intersect(scissor);
-                    }
-                    if destination.IsEmpty() {
-                        successful_regions.push(region);
-                        continue;
-                    }
-                    let source_x = source.x().round() as i32
-                        + region.x().saturating_sub(visible.x())
-                        + destination.x().saturating_sub(original_destination.x());
-                    let source_y = source.y().round() as i32
-                        + region.y().saturating_sub(visible.y())
-                        + destination.y().saturating_sub(original_destination.y());
-                    if target.blit_n32(
-                        mapping.bytes(),
-                        mapping.size().width(),
-                        mapping.size().height(),
-                        mapping.row_bytes(),
-                        source_x,
-                        source_y,
-                        destination.x(),
-                        destination.y(),
-                        destination.width(),
-                        destination.height(),
-                        mode,
-                        alpha,
-                        lease.is_opaque(),
-                    ) {
-                        successful_regions.push(region);
-                    }
-                }
-                if !successful_regions.is_empty() {
-                    let direct_complete = successful_regions.len() == direct_region_count;
-                    self.update.tile_blit_quads += 1;
-                    if mask.IsEmpty() {
-                        return Ok(());
-                    }
-                    for region in successful_regions {
-                        target.clip_rect(&rect(region), SkClipOp::kDifference, false);
-                    }
-                    if direct_complete && direct_region_count > 0 && corner_regions.len() == 4 {
-                        rounded_corner_regions = Some(corner_regions);
-                    }
-                } else {
-                    self.update.tile_blit_failed_quads += 1;
-                }
-            } else {
-                self.update.tile_blit_unsupported_format_quads += 1;
-            }
-        }
         let image_started = self.profile_input.then(std::time::Instant::now);
         let image = lease_image(lease)?;
         if let Some(started) = image_started {
@@ -1272,55 +816,21 @@ impl TranslatedSoftwareRenderer {
                 .saturating_add(started.elapsed().as_nanos().min(u64::MAX as u128) as u64);
         }
         let mut paint = SkPaint::default();
-        paint.setAlphaf(alpha as f32 / 255.);
+        paint.setAlphaf(shared.opacity.clamp(0., 1.));
         paint.setBlendMode(blend);
         paint.setAntiAlias(antialias);
         let draw_started = self.profile_input.then(std::time::Instant::now);
-        let result = if let Some(corner_regions) = rounded_corner_regions {
-            let mut result = Ok(());
-            for mut region in corner_regions {
-                region.Intersect(quad.geometry.visible_rect);
-                if region.IsEmpty() {
-                    continue;
-                }
-                let source_region = RectF::FromXYWH(
-                    source.x() + (region.x() - quad.geometry.visible_rect.x()) as f32,
-                    source.y() + (region.y() - quad.geometry.visible_rect.y()) as f32,
-                    region.width() as f32,
-                    region.height() as f32,
-                );
-                target.save();
-                target.clip_rect(&rect(region), SkClipOp::kIntersect, false);
-                let draw_result = unsafe {
-                    target.draw_image_rect(
-                        &image,
-                        Some(&rectf(source_region)),
-                        &rect(region),
-                        &sampling,
-                        Some(&paint),
-                        SrcRectConstraint::kStrict_SrcRectConstraint,
-                    )
-                }
-                .map_err(|error| raster_error("translated rounded tile draw failed", error));
-                let restore_result = target
-                    .restore()
-                    .map_err(|error| raster_error("translated rounded tile restore failed", error));
-                result = result.and(draw_result).and(restore_result);
-            }
-            result
-        } else {
-            unsafe {
-                target.draw_image_rect(
-                    &image,
-                    Some(&rectf(source)),
-                    &rect(quad.geometry.visible_rect),
-                    &sampling,
-                    Some(&paint),
-                    SrcRectConstraint::kStrict_SrcRectConstraint,
-                )
-            }
-            .map_err(|error| raster_error("translated tile draw failed", error))
-        };
+        let result = unsafe {
+            target.draw_image_rect(
+                &image,
+                Some(&rectf(source)),
+                &rect(quad.geometry.visible_rect),
+                &sampling,
+                Some(&paint),
+                SrcRectConstraint::kStrict_SrcRectConstraint,
+            )
+        }
+        .map_err(|error| raster_error("translated tile draw failed", error));
         if let Some(started) = draw_started {
             self.update.tile_draw_ns = self
                 .update
@@ -1342,7 +852,6 @@ impl TranslatedSoftwareRenderer {
         shared: &SharedQuadState,
         blend: SkBlendMode,
         antialias: bool,
-        has_rectangular_clip: bool,
     ) -> io::Result<()> {
         let QuadMaterial::Texture {
             resource_id,
@@ -1433,8 +942,6 @@ impl TranslatedSoftwareRenderer {
             shared,
             blend,
             antialias,
-            has_rectangular_clip,
-            None,
         )
     }
 

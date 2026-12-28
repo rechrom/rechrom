@@ -17,7 +17,7 @@ rustup target add wasm32-wasip1-threads
 bash apps/rechrom_web/build.sh
 ```
 
-The build writes `rechrom.js`, `worker.js`, `wasi.js` and `rechrom.wasm`
+The build writes `rechrom.js`, `fonts.js`, `text_input.js`, `worker.js`, `wasi.js` and `rechrom.wasm`
 in `target/web/`. The default build also writes `intl.js`. Deploy the files
 from the same build together.
 To create a local npm tarball run `npm pack` from the output directory.
@@ -341,8 +341,79 @@ const browser = await createBrowser({
 // Call browser.dispose() when removing the canvas.
 ```
 
+The promise resolves when the UI worker starts. For a loading overlay,
+pass `onFirstFrame()` to `createBrowser` and hide the overlay there. It runs
+once, after the first frame matching the current canvas size is drawn.
+Use `onError` to report startup or rendering failures.
+
 See [browser-in-browser](../../examples/browser-in-browser) for a complete
 example and local HTTP server.
+
+### Host fonts
+
+By default, Rechrom uses the host browser's fonts for page content and
+browser controls. The Web platform probes requested CSS families on demand
+and measures glyphs in a worker-local `OffscreenCanvas`. Skia caches the
+resulting alpha masks. There is no font enumeration, Local Font Access
+permission request or extra font download for this backend. The host needs
+fonts covering the scripts you want to display.
+
+Pass `createBrowser({ canvas, fonts: false })` to disable host fonts.
+The same fallback applies when worker 2D canvas is unavailable. Bundled
+fonts and downloaded `@font-face` files keep their OpenType shaping path.
+
+Family detection compares text measurements across CSS fallback stacks.
+It can miss fonts with identical metrics and cannot verify unique names
+in `src: local(...)`. Canvas exposes individual rendered characters without
+the underlying font tables. Contextual shaping, ligatures, variation
+sequences and color emoji may differ from native text.
+
+### Pointer input
+
+The canvas forwards mouse and wheel input separately from touch contacts.
+Rechrom recognizes gestures and dispatches compatibility mouse events for
+taps. Each touch packet includes active contacts, their canvas coordinates,
+contact radii, pressure and the host event timestamp. Pointer cancellation
+or unexpected capture loss cancels the active touch sequence. The SDK sets
+`touch-action: none` on the canvas until disposal so the outer page does
+not take over scrolling. Pointer and hover media queries and the maximum
+touch count come from the host browser at startup.
+
+### Text input
+
+The default `createTextInput` provider attaches a transparent native editor
+at the focused control's caret. The Page owns the text, selection and
+composition. This works for the address bar and guest text fields. The
+host browser decides whether to show a soft keyboard and may require a
+direct tap. Pass `textInput: null` for hardware key events only.
+
+To provide a different native client, pass a factory as `textInput` to
+`createBrowser`. It receives one object per canvas with these properties.
+
+- `canvas` and the lifetime `signal`. Remove native controls on abort.
+- `compose(text, start, end)`, `commit(text)` and `finish()` for IME edits.
+  The optional selection is relative to the preedit.
+- `select(start, end)` and `replace(start, end, text)` use absolute offsets.
+  All offsets are UTF-16 code units. `enter()` delivers a Return key.
+
+Return an object with `updateState(state)`, optional `elements` that share
+canvas focus and keyboard dispatch, and optional `activate()` for a primary
+pointer release. State includes `value`, `start`, `end`, `inputType`, `inputMode`,
+`enterKeyHint`, `sequence` and a canvas-local `caret` rectangle. Passwords are
+masked. A null state discards preedit and releases the previous editor.
+Only install trusted providers since they receive field data and input.
+
+Run `python3 apps/rechrom_web/tests/text_input.py` against the locally
+served example with QuickJS enabled and a Chinese font installed on the
+host. It verifies distinct Chinese glyphs and uses Playwright Chromium with
+mouse and touch input at 2× scale and checks event types, multi-touch
+cancellation and a committed edit through guest paint.
+
+Run `python3 apps/rechrom_web/tests/output.py` against the same example
+to measure large solid-color and moving gradient updates at 1× and 2×.
+The probe counts at most one update per host animation frame and requires
+a changed region covering at least 75% of the canvas. It reports delivery
+rate and the 95th percentile interval between updates.
 
 ### Optional HTTP transport
 
@@ -371,9 +442,20 @@ implements the JS interface without adding a server dependency to this package.
 Each instance shares one WebAssembly memory among its own workers. One worker
 owns the application event loop. A thread created by the engine runs
 `wasi_thread_start` in another worker with that memory. The outer UI thread
-does not block on Rust. The host supplies animation frames on demand, copies
-the rendered RGBA buffer before releasing its lease, and reports that Canvas
-does not expose a physical presentation timestamp.
+does not block on Rust. The host supplies animation frames on demand.
+
+The Web output device and compositor use BGRA8888 to match Skia's native
+software tiles. WebAssembly SIMD128 accelerates SrcOver and wide fills.
+For an axis-aligned linear gradient with no destination input, the compiled
+pipeline can repeat an identical span after a complete dither period.
+
+The worker sends the frame's shared-memory offset, dimensions, swap ID and
+clipped damage rectangles. The UI reads the leased pixels directly into one
+reusable RGBA ImageData and calls putImageData with the dirty rectangles.
+It returns the swap ID even if a resize made the frame obsolete. Until that
+acknowledgement, Rust keeps the frame alive and read-only. Only successfully
+consumed frames can seed incremental rendering. A new or invalidated surface
+requests full damage. Canvas does not expose a physical presentation timestamp.
 
 The shared network service admits requests by priority and applies request
 policy on each hop. The default Web adapter sends one prepared request through Fetch.
@@ -386,7 +468,6 @@ This experimental host is intended for trusted examples on a dedicated
 origin. Its default provider accepts same-origin GET requests without
 credentials or redirects. The Web package includes no proxy server. Raw
 sockets, host files, system clipboard access, persistent profiles and native dialogs are
-unavailable. Keyboard input currently covers direct keys without IME
-composition. A primary pointer maps to mouse input. The Web host needs a
-browser with WASM threads, tail calls, module workers and Fetch byte streams
+unavailable. The Web host needs a
+browser with WASM threads, SIMD128, tail calls, module workers and Fetch byte streams
 with BYOB readers.

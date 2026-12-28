@@ -798,8 +798,12 @@ impl SkBitmapDevice<'_, '_> {
             if dx != 0.0 || dy != 0.0 {
                 matrix.preTranslate(dx, dy);
             }
-            // Selected native configuration leaves SK_DRAWBITMAPRECT_FAST_OFFSET undefined.
-            use_draw_bitmap = SkRect::MakeIWH(bitmap_ptr.width(), bitmap_ptr.height()) == tmp_src;
+            // SkBitmapDevice.cpp:500-515, SK_DRAWBITMAPRECT_FAST_OFFSET.
+            // Compare the extracted bitmap in the source coordinate space.
+            // A fractional subset still requires the strict shader below.
+            use_draw_bitmap = SkRect::MakeXYWH(
+                dx, dy, bitmap_ptr.width() as f32, bitmap_ptr.height() as f32,
+            ) == tmp_src;
         }
         if !force_shader && use_draw_bitmap && CanApplyDstMatrixAsCTM(&matrix, paint) {
             return unsafe {

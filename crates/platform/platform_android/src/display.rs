@@ -7,7 +7,6 @@ use platform::{
     vsync::{VSyncCallback, VSyncProvider, VSyncTick},
 };
 use std::{
-    any::Any,
     cell::Cell,
     ffi::c_void,
     io,
@@ -161,7 +160,7 @@ impl Drop for NativeWindow {
 #[derive(Default)]
 struct Target {
     window: Option<NativeWindow>,
-    last_posted: Option<Box<Frame>>,
+    last_posted: Option<SoftwareBuffer>,
     generation: u64,
 }
 #[derive(Clone)]
@@ -184,120 +183,62 @@ impl Surface {
     }
 }
 
-// A staging buffer keeps the native window unlocked during raster and
-// permits a stale frame to be discarded without posting it to a new surface.
-struct Frame {
-    pixels: Vec<u32>,
-    sequence: u64,
-    retained: bool,
-    width: u32,
-    height: u32,
-    generation: u64,
-}
-impl HostPixelStorage for Frame {
-    fn pixels(&self) -> &[u32] {
-        &self.pixels
-    }
-    fn pixels_mut(&mut self) -> &mut [u32] {
-        &mut self.pixels
-    }
-    fn into_any(self: Box<Self>) -> Box<dyn Any> {
-        self
-    }
-}
-impl OutputBuffer for Frame {
-    fn row_stride(&self) -> usize {
-        self.width as usize
-    }
-    fn format(&self) -> PixelFormat {
-        PixelFormat::Rgba8888
-    }
-    fn retained(&self) -> bool {
-        self.retained
-    }
-}
 impl OutputDevice for Surface {
+    type Target = dyn PixelBuffer;
+
     fn invalidate_pending_presentations(&mut self) {
         let mut target = self.target.lock().unwrap();
         target.generation = target.generation.wrapping_add(1);
         target.last_posted = None;
     }
-    fn prepare_render_target(
-        &mut self,
-        size: OutputSize,
-        sequence: u64,
-        _: &[Rect],
-    ) -> io::Result<Box<dyn OutputBuffer>> {
-        // The staging allocation belongs to us, so it can preserve pixels
-        // outside Viz damage even though Android rotates its native buffers.
-        // A skipped swap, resize or surface replacement requires a full draw.
+    fn acquire_frame(&mut self, request: FrameRequest) -> io::Result<SoftwareFrame> {
+        // Keep the native window unlocked during raster. A staging allocation
+        // preserves pixels even when Android rotates its native buffers.
         let (generation, previous) = {
             let mut target = self.target.lock().unwrap();
             (target.generation, target.last_posted.take())
         };
-        if let Some(mut frame) = previous {
-            if frame.width == size.width && frame.height == size.height {
-                frame.retained = frame.sequence.checked_add(1) == Some(sequence);
-                frame.sequence = sequence;
-                return Ok(frame);
-            }
-        }
-        let len = size.width as usize * size.height as usize;
-        let mut pixels = Vec::new();
-        pixels.try_reserve_exact(len).map_err(io::Error::other)?;
-        pixels.resize(len, 0);
-        Ok(Box::new(Frame {
-            pixels,
-            sequence,
-            retained: false,
-            width: size.width,
-            height: size.height,
-            generation,
-        }))
-    }
-    fn present_prepared(
-        &mut self,
-        buffer: Box<dyn OutputBuffer>,
-        _: u64,
-        swap: SwapAck,
-        feedback: Presentation,
-    ) -> io::Result<()> {
-        let frame = buffer
-            .into_any()
-            .downcast::<Frame>()
-            .map_err(|_| io::Error::other("foreign Android buffer"))?;
-        let start = Instant::now();
-        let status = {
-            let mut target = self.target.lock().unwrap();
-            let status = target
-                .window
-                .as_ref()
-                .filter(|_| target.generation == frame.generation)
-                .map(|window| unsafe {
-                    rc_present(window.0, frame.pixels.as_ptr(), frame.width, frame.height)
-                });
-            if status == Some(0) {
-                target.last_posted = Some(frame);
-            }
-            status
-        };
-        swap(start, Instant::now());
-        feedback(PresentationOutcome::Unavailable(if status == Some(0) {
-            PresentationUnavailableReason::BackendHasNoTimestamp
-        } else {
-            PresentationUnavailableReason::DiscardedBeforePresentation
-        }));
-        // Surface::lock propagates dequeueBuffer's negative status. Only
-        // transient backpressure needs another scheduled draw. Replaced or
-        // disconnected windows must wait for SurfaceHolder callbacks.
-        if let Some(code) = status.filter(|&code| code < 0) {
-            if matches!(
-                io::Error::from_raw_os_error(code.saturating_neg()).kind(),
-                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
-            ) {
-                (self.request_redraw)();
-            }
-        }
-        Ok(())
+        let (frame, repair) = SoftwareBuffer::acquire(previous, &request, PixelFormat::Rgba8888)?;
+        let size = request.size;
+        let surface = self.clone();
+        Ok(
+            request.bind_software(frame, repair, move |frame, _, swap, feedback| {
+                let start = Instant::now();
+                let status = {
+                    let mut target = surface.target.lock().unwrap();
+                    let status = target
+                        .window
+                        .as_ref()
+                        .filter(|_| target.generation == generation)
+                        .map(|window| unsafe {
+                            rc_present(window.0, frame.pixels().as_ptr(), size.width, size.height)
+                        });
+                    if status == Some(0) {
+                        target.last_posted = Some(frame);
+                    }
+                    status
+                };
+                swap(start, Instant::now());
+                feedback(PresentationOutcome::Unavailable(if status == Some(0) {
+                    PresentationUnavailableReason::BackendHasNoTimestamp
+                } else {
+                    PresentationUnavailableReason::DiscardedBeforePresentation
+                }));
+                // Surface::lock propagates dequeueBuffer's negative status. Only
+                // transient backpressure needs another scheduled draw. Replaced or
+                // disconnected windows must wait for SurfaceHolder callbacks.
+                if let Some(code) = status.filter(|&code| code < 0) {
+                    if matches!(
+                        io::Error::from_raw_os_error(code.saturating_neg()).kind(),
+                        io::ErrorKind::WouldBlock
+                            | io::ErrorKind::TimedOut
+                            | io::ErrorKind::Interrupted
+                    ) {
+                        (surface.request_redraw)();
+                    }
+                }
+                Ok(())
+            }),
+        )
     }
 }

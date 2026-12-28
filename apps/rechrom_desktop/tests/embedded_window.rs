@@ -8,7 +8,6 @@ use platform::{
     text_input::{CaretRect, ImeCommand, ImeCommands, TextInputProvider, TextInputState},
 };
 use std::{
-    any::Any,
     cell::Cell,
     io,
     rc::Rc,
@@ -63,26 +62,18 @@ struct Buffer {
     stride: usize,
     format: PixelFormat,
 }
-impl HostPixelStorage for Buffer {
+impl PixelBuffer for Buffer {
     fn pixels(&self) -> &[u32] {
         &self.pixels
     }
     fn pixels_mut(&mut self) -> &mut [u32] {
         &mut self.pixels
     }
-    fn into_any(self: Box<Self>) -> Box<dyn Any> {
-        self
-    }
-}
-impl OutputBuffer for Buffer {
     fn row_stride(&self) -> usize {
         self.stride
     }
     fn format(&self) -> PixelFormat {
         self.format
-    }
-    fn retained(&self) -> bool {
-        false
     }
 }
 
@@ -99,41 +90,35 @@ struct Samples {
 
 struct Target {
     format: PixelFormat,
-    on_frame: Box<dyn Fn(&dyn OutputBuffer) + Send>,
+    on_frame: Arc<dyn Fn(&dyn PixelBuffer) + Send + Sync>,
 }
 impl OutputDevice for Target {
+    type Target = dyn PixelBuffer;
+
     fn invalidate_pending_presentations(&mut self) {}
-    fn prepare_render_target(
-        &mut self,
-        size: OutputSize,
-        _: u64,
-        _: &[Rect],
-    ) -> io::Result<Box<dyn OutputBuffer>> {
-        Ok(Box::new(Buffer {
+    fn acquire_frame(&mut self, request: FrameRequest) -> io::Result<SoftwareFrame> {
+        let size = request.size;
+        let buffer = Buffer {
             pixels: vec![0; size.width as usize * size.height as usize],
             stride: size.width as usize,
             format: self.format,
+        };
+        let repair = request.bounds();
+        let on_frame = self.on_frame.clone();
+        Ok(request.bind_software(buffer, repair, move |buffer, _, swap, present| {
+            on_frame(&buffer);
+            let now = Instant::now();
+            swap(now, now);
+            present(PresentationOutcome::Unavailable(
+                PresentationUnavailableReason::OffscreenTarget,
+            ));
+            Ok(())
         }))
-    }
-    fn present_prepared(
-        &mut self,
-        buffer: Box<dyn OutputBuffer>,
-        _: u64,
-        swap: SwapAck,
-        present: Presentation,
-    ) -> io::Result<()> {
-        (self.on_frame)(&*buffer);
-        let now = Instant::now();
-        swap(now, now);
-        present(PresentationOutcome::Unavailable(
-            PresentationUnavailableReason::OffscreenTarget,
-        ));
-        Ok(())
     }
 }
 
 impl Samples {
-    fn read(buffer: &dyn OutputBuffer, content_y: usize) -> Self {
+    fn read(buffer: &dyn PixelBuffer, content_y: usize) -> Self {
         let sample = |x: usize, y: usize| {
             let pixel = buffer.pixels()[y * buffer.row_stride() + x].to_ne_bytes();
             [pixel[0], pixel[1], pixel[2]]
@@ -277,7 +262,7 @@ fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
         400,
         Target {
             format: PixelFormat::Rgba8888,
-            on_frame: Box::new(move |buffer| {
+            on_frame: Arc::new(move |buffer| {
                 let _ = target.send(Samples::read(buffer, toolbar_height * scale as usize));
             }),
         },
@@ -647,7 +632,7 @@ impl PanWindow {
         let (send, pixels) = mpsc::channel();
         let target = Target {
             format: PixelFormat::Bgra8888,
-            on_frame: Box::new(move |buffer| {
+            on_frame: Arc::new(move |buffer| {
                 let column = buffer
                     .pixels()
                     .chunks_exact(buffer.row_stride())

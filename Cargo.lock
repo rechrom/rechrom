@@ -4288,12 +4288,15 @@ version = "0.0.1"
 dependencies = [
  "dom_values",
  "fileapi",
+ "font_engine",
  "foundation",
  "icu",
  "interaction",
  "javascript",
  "network_transport",
  "platform",
+ "raster",
+ "skia",
 ]
 
 [[package]]
