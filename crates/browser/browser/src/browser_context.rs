@@ -13,6 +13,8 @@ use std::{cell::RefCell, io, rc::Rc, sync::Arc};
 /// presentation surfaces are local to each embedding.
 #[derive(Default)]
 pub struct BrowserContext {
+    /// None keeps the engine's Unicode and Date support without ECMA-402.
+    pub intl: Option<Arc<crate::IntlProvider>>,
     pub network: loader::network::DefaultURLLoaderOptions,
     pub platform: platform::PlatformServices,
     pub threads: crate::page::PageThreads,
@@ -29,10 +31,11 @@ impl BrowserContext {
     /// The widget uses integer dimensions while the initial containing
     /// block can have a fractional size in CSS pixels.
     pub fn page_environment(&self, size: layout::values::Size) -> crate::PageHostEnvironment {
-        let mut host = crate::CreatePageHostEnvironmentWithPlatform(
+        let mut host = crate::page_environment(
             size.width.ceil() as u32,
             size.height.ceil() as u32,
             &self.platform,
+            self.intl.as_deref(),
         );
         host.layout_size = size;
         host
@@ -134,6 +137,7 @@ mod tests {
                 (
                     BrowserContext {
                         platform,
+                        intl: Default::default(),
                         network: Default::default(),
                         threads: Default::default(),
                     },

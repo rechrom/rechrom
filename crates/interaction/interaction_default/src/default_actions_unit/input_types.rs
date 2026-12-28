@@ -7,6 +7,7 @@
 //! `core/html/forms` (InputType::CreateView, HTMLInputElement); this module
 //! keeps only the form-side ports those classes and the Page call.
 
+use interaction_output::core::editing::editing_behavior::InteractionTextSettings;
 use super::default_event::DefaultEvent;
 use interaction_event_dispatch::core::dom::events::{
     event::{Event as NativeEvent, EventInit, EventRef},
@@ -147,6 +148,10 @@ impl DefaultActionState {
     }
 }
 impl DefaultActionState {
+    pub(super) fn TypeAheadSettings(&self) -> Option<InteractionTextSettings> {
+        self.select_host.borrow().as_ref()?.TextSettings()
+    }
+
     pub fn Anchor(
         &self,
         owner: dom::Node,
@@ -1504,6 +1509,9 @@ impl PageSelectOperations<'_, '_> {
 // Source HTMLSelectElement's TypeAheadDataSource, cc:1469-1483. List
 // indices include optgroup/hr; disabled/non-option entries yield empty text.
 impl TypeAheadDataSource for PageSelectOperations<'_, '_> {
+    fn TextSettings(&self) -> Option<InteractionTextSettings> {
+        self.c.default_action_state.TypeAheadSettings()
+    }
     fn IndexOfSelectedOption(&self) -> i32 {
         HTMLSelectElement::TypeAheadSelectedListIndexWithOperations(self)
     }

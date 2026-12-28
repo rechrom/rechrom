@@ -9,6 +9,7 @@
 //!
 //! Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15:
 //! core/html/forms/select_type.cc, core/html/forms/html_select_element.cc.
+use interaction_output::core::editing::editing_behavior::InteractionTextSettings;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
@@ -134,6 +135,9 @@ impl SelectControlHost for FrameSelectControls {
     fn HasExistingAXObjectCache(&self) -> bool {
         self.Clients()
             .is_some_and(|clients| clients.chrome.HasExistingAXObjectCache())
+    }
+    fn TextSettings(&self) -> Option<InteractionTextSettings> {
+        self.Clients()?.chrome.InteractionTextSettings()
     }
     /// Locale's "%d selected" string (MenuListSelectType::UpdateTextStyle).
     fn MultipleOptionsSelectedText(&self, count: usize) -> Rc<[u16]> {

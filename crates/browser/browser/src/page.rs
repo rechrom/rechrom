@@ -986,6 +986,8 @@ pub(super) struct PageSettings {
     pub(super) compositor: platform::CompositorPreferences,
     pub(super) preferred_color_scheme: Cell<PreferredColorScheme>,
     pub(super) forced_colors: Cell<ForcedColors>,
+    pub(super) collation: Option<std::sync::Arc<dyn icu::intl::CollationProvider>>,
+    pub(super) word_break: std::sync::Arc<dyn icu::intl::WordBreakProvider>,
     pub(super) interaction_text_settings:
         RefCell<Option<interaction::embedder::hit_test::InteractionTextSettings>>,
     /// The platform Locale's date/time format data (Locale::DefaultLocale),
@@ -1506,7 +1508,7 @@ pub(crate) mod compositor_input;
 pub use compositor_input::{
     CanonicalFlingWheelInput, CompositorWheelResult, GestureCompositorInput,
     GestureCompositorInputWithDispatchId, InputWidgetScale, ScaleGestureForRenderer,
-    NewCompositorServices, PageCompositorFrame,
+    NewCompositorServices, NewWindowFrameSink, PageCompositorFrame,
     ImplInput, PresentationFeedbackDetails, WheelCompositorInput, FindScrollTargetRequest,
 };
 

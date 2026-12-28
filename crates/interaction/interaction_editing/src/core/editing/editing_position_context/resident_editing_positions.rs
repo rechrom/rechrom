@@ -1,5 +1,6 @@
 //! HitTestResult editing-position leaves using short resident query leases.
 //! Source hit_test_result.cc:203-280; editing_utilities.cc:1437-1466.
+use text_break::word_break_iterator::TextBreakLocale;
 use foundation::PhysicalOffset;
 use interaction_hit_testing::core::layout::hit_test_result::{
     self as hit, CaretPositionQuery, HitTestPositionData,
@@ -16,7 +17,7 @@ pub fn QueryPositionForPoint(
     object: &LayoutObject,
     point: &PhysicalOffset,
     options: layout::values::EditingPositionOptions,
-    ui_locale: &std::ffi::CStr,
+    ui_locale: &TextBreakLocale,
 ) -> Option<HitTestPositionData> {
     // The hit object's real DOM node (LayoutObject::GetNode).
     let native = layout.PositionForNativeNode(object.GetNode()?, point, options)?;
@@ -30,7 +31,7 @@ pub fn QueryCaretPosition(
     layout: LayoutOutput<'_>,
     node: u64,
     query: CaretPositionQuery,
-    ui_locale: &std::ffi::CStr,
+    ui_locale: &TextBreakLocale,
 ) -> Option<HitTestPositionData> {
     Project(
         document,
@@ -43,7 +44,7 @@ pub fn QuerySelectionContains(
     document: &dom::Document,
     layout: LayoutOutput<'_>,
     selections: &layout::values::SelectionState,
-    locale: &std::ffi::CStr,
+    locale: &TextBreakLocale,
     point: &PhysicalOffset,
     hit: impl FnOnce() -> Option<layout::values::EditingPositionWithAffinity>,
 ) -> bool {

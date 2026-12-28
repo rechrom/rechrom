@@ -1,6 +1,7 @@
 //! Read-only stages of TypingCommand deletion borrow the current resident
 //! geometry for one query. Original modifier state survives as an opaque source
 //! owner; it contains positions, never Document/Layout borrows or copied trees.
+use text_break::word_break_iterator::TextBreakLocale;
 use super::*;
 use crate::core::editing::{
     commands::{
@@ -14,7 +15,6 @@ use crate::core::editing::{
     text_granularity::TextGranularity,
     visible_selection::VisibleSelection,
 };
-use std::ffi::CStr;
 
 pub enum TypingDeletionGeometryQuery {
     BeginBackward {
@@ -168,7 +168,7 @@ fn Action(action: DeletionGeometryAction<Selection>) -> DeletionGeometryAction<D
 pub fn Query(
     document: &Document,
     layout: LayoutOutput<'_>,
-    locale: &CStr,
+    locale: &TextBreakLocale,
     behavior: EditingBehaviorType,
     query: TypingDeletionGeometryQuery,
 ) -> TypingDeletionGeometryResult {

@@ -387,7 +387,7 @@ impl TouchAdjustmentContext for AdjustmentContext<'_, '_, '_, '_> {
         let text = document.CharacterDataUTF16(index);
         let _ = text_break::word_break_iterator::WordBreakIterator(
             text.as_ref(),
-            settings.ui_locale.as_c_str(),
+            &settings.ui_locale,
             |iterator| {
                 let mut last = iterator.First();
                 if last == text_break::word_break_iterator::kTextBreakDone {

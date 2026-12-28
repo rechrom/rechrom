@@ -2,6 +2,8 @@
 #![cfg(all(target_arch = "wasm32", target_os = "wasi"))]
 
 mod fetch;
+mod intl;
+pub use intl::intl;
 mod output;
 mod services;
 pub use fetch::Fetch;

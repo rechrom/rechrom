@@ -10,6 +10,7 @@ mod ustring;
 
 pub mod date_time_locale;
 pub mod idna;
+pub mod intl;
 pub mod string_search;
 pub mod text_search_icu;
 pub mod ubidi_ffi;

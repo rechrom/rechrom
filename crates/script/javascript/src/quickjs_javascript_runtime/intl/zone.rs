@@ -9,7 +9,7 @@
 //! zone arrives as a typed `HostTimeZone` value.
 use super::super::HostTimeZone;
 use icu_time::zone::iana::IanaParserExtended;
-use icu_time::zone::{IanaParser, TimeZone, WindowsParser};
+use icu_time::zone::{TimeZone, WindowsParser};
 use std::sync::OnceLock;
 
 /// ICU's canonical ids are CLDR's "first alias" ids (bcp47/timezone.xml),
@@ -177,15 +177,4 @@ pub(super) fn OffsetSeconds(canonical: &str, epoch_ms: f64) -> i32 {
     jiff::Timestamp::from_millisecond(clamped)
         .map(|timestamp| zone.to_offset(timestamp).seconds())
         .unwrap_or(0)
-}
-
-/// The CLDR identity ICU4X names a zone by in time zone display names.
-pub(super) fn DisplayIdentity(canonical: &str) -> TimeZone {
-    if canonical == "UTC" {
-        return TimeZone::from_iana_id("Etc/UTC");
-    }
-    if parse_offset(canonical).is_some() {
-        return TimeZone::UNKNOWN;
-    }
-    IanaParser::new().parse(canonical)
 }

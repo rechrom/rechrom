@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+icu = { path = "../../base/icu" }
 foundation = { path = "../../base/foundation" }
 # ui/gfx geometry the ChromeClient drag packets carry (drag_object_rect).
 gfx = { path = "../../base/gfx" }

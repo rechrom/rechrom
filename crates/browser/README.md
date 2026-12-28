@@ -84,12 +84,23 @@ fn context(start_thread: platform::ThreadInitializer) -> browser::BrowserContext
     let mut platform = platform_system::services();
     platform.presentation_thread = start_thread;
     browser::BrowserContext {
+        intl: None,
         network: Default::default(),
         platform,
         threads: Default::default(),
     }
 }
 ```
+
+A standalone `BrowserContext::default()` has `intl: None`. It keeps Unicode
+word boundaries, case-insensitive form type-ahead and basic JavaScript
+date, number and string operations. The platform supplies the default time
+zone independently. To enable ECMA-402, set `intl` to
+`Some(std::sync::Arc::new(browser::IntlProvider::full()))` before creating Pages.
+The application also passes that provider to dedicated workers. The
+`minimal()` preset and individual provider overrides allow smaller data sets. See the
+[web embedding example](../../apps/rechrom_web/README.md#internationalization)
+for a custom combination.
 
 Create the view through the same context that creates the Page. That step
 samples pointer capabilities and system colors. Audio output and video decoder

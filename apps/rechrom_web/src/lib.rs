@@ -42,7 +42,7 @@ fn event_strings() -> Vec<String> {
 impl Browser {
     fn new(width: u32, height: u32, scale: f64, cores: usize) -> io::Result<Self> {
         let args = event_strings();
-        let [address, origin, language, zone, navigator] = args.as_slice() else {
+        let [address, origin, language, zone, navigator, host_intl] = args.as_slice() else {
             return Err(io::ErrorKind::InvalidInput.into());
         };
         let fetch = Fetch::default();
@@ -53,7 +53,13 @@ impl Browser {
             width: (width as f64 / scale).round() as u32,
             height: (height as f64 / scale).round() as u32,
             device_scale_factor: scale,
-            ..Default::default()
+            ..Options::with_intl(if cfg!(feature = "full_intl") {
+                Some(browser_app::IntlProvider::full())
+            } else if cfg!(feature = "host_intl") && host_intl == "1" {
+                Some(platform_web::intl())
+            } else {
+                None
+            })
         };
         let (tx, messages) = mpsc::channel();
         let mut app = Application::new(

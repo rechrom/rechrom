@@ -122,9 +122,13 @@ export async function createBrowser({ canvas, url = 'about:home',
     return worker;
   }
   resize();
+  // A time zone is a platform fact, independent of the guest's Intl API.
+  // The host itself may be an engine built without ECMA-402.
+  const host = globalThis.Intl;
+  const zone = host?.DateTimeFormat?.().resolvedOptions().timeZone || 'UTC';
+  const canFormat = host?.DateTimeFormat && host.Collator && host.RelativeTimeFormat;
   ui = startWorker({ size: [canvas.width, canvas.height, devicePixelRatio],
-    settings: [url, location.origin, navigator.language,
-      Intl.DateTimeFormat().resolvedOptions().timeZone, navigator.platform] });
+    settings: [url, location.origin, navigator.language, zone, navigator.platform, canFormat ? '1' : '0'] });
   observer.observe(canvas);
   window.addEventListener('resize', resize, { signal });
   const on = (type, fn) => canvas.addEventListener(type, fn, { signal, passive: false });

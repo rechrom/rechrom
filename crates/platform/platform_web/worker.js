@@ -37,12 +37,22 @@ const rechrom = {
   fetch_cancel(id) { send({ type: 'cancel', id }); },
 };
 
-self.onmessage = ({ data: msg }) => {
+// Keep startup messages in delivery order while the optional bridge loads.
+// The no-Intl and bundled builds never fetch intl.js.
+let loading;
+self.onmessage = async ({ data: msg }) => {
   try {
+    if (loading) await loading;
     switch (msg.type) {
       case 'boot': {
         ({ memory, counters } = msg);
         const imports = wasiImports(memory, counters, send);
+        if (WebAssembly.Module.imports(msg.module).some(i => i.module === 'intl')) {
+          loading = import('./intl.js');
+          const { intlImports } = await loading;
+          loading = undefined;
+          imports.intl = intlImports(memory);
+        }
         api = new WebAssembly.Instance(msg.module, { ...imports, rechrom }).exports;
         if (msg.tid) {
           api.wasi_thread_start(msg.tid, msg.arg);

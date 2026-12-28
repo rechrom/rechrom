@@ -271,6 +271,7 @@ impl SurfaceAggregator {
         &mut self,
         manager: &SurfaceManager,
         damage_tracker: &DisplayDamageTracker,
+        surface_id: CoreSurfaceId,
         frame: &CompositorFrame,
         pass_index: usize,
         pass_damage: &BTreeMap<RenderPassId, Rect>,
@@ -304,6 +305,7 @@ impl SurfaceAggregator {
                     let damage = self.PrewalkRenderPass(
                         manager,
                         damage_tracker,
+                        surface_id,
                         frame,
                         child_index,
                         pass_damage,
@@ -362,7 +364,15 @@ impl SurfaceAggregator {
                         child_damage.Intersect(clip);
                     }
                 }
-                damage.Union(child_damage);
+                // Every intermediate pass can have a retained backing. An
+                // embedded Surface can advance without the embedder drawing a
+                // new frame (surface_aggregator.cc:997-1118,1694-1700).
+                child_damage.Intersect(pass.output_rect);
+                if !child_damage.IsEmpty() {
+                    result.pass_damage.entry((surface_id, pass.id)).or_default()
+                        .Union(child_damage);
+                    damage.Union(child_damage);
+                }
             }
         }
         visiting.remove(&pass.id);
@@ -582,6 +592,12 @@ impl SurfaceAggregator {
                 source.shared_quad_state_list.len(),
                 source.quad_list.len(),
             );
+            // DirectRenderer::CanSkipRenderPass (direct_renderer.cc:876-897)
+            // consults the contributing-content flag even for a pass with
+            // nonempty damage. A previously drawn embedder still has to
+            // refresh its backing when a child changes.
+            let contributing = prewalk_damage.get(&(surface_id, source.id))
+                .is_some_and(|rect| !rect.IsEmpty());
             copy.SetAll(
                 remapped_ids[&source.id],
                 output,
@@ -590,7 +606,8 @@ impl SurfaceAggregator {
                 frame.frame.metadata.content_color_usage,
                 source.has_transparent_background,
                 source.cache_render_pass,
-                full_frame_damage || (!frame.frame_drawn && source.has_damage_from_contributing_content),
+                full_frame_damage || contributing
+                    || (!frame.frame_drawn && source.has_damage_from_contributing_content),
                 source.generate_mipmap,
             );
             copy.is_from_surface_root_pass = index + 1 == frame.frame.render_pass_list.len();
@@ -1329,6 +1346,7 @@ impl SurfaceAggregator {
         let mut surface_damage = self.PrewalkRenderPass(
             manager,
             damage_tracker,
+            surface_id,
             &frame.frame,
             root_index,
             &pass_damage,
@@ -1525,6 +1543,29 @@ impl SurfaceAggregator {
                 .and_then(|surface| surface.active_frame())
                 .ok_or(VizError::InvalidSurface)?;
             display_background_color.get_or_insert(source.frame.metadata.root_background_color);
+            self.HandleSurfacePlacement(
+                manager,
+                damage,
+                placement.surface_id,
+                core,
+                placement.destination,
+                &mut prewalk,
+                &mut passes,
+                &mut resources,
+                &mut roots,
+                &mut receipt,
+                &core_to_public,
+                &mut copied_surfaces,
+                &mut copy_stack,
+            )?;
+        }
+
+        // Nested producers now include the browser UI and WebContents. Visit
+        // each drawn Surface exactly once, even when multiple quads embed it.
+        // Undrawn metadata-only references must not contribute to this frame.
+        for core in copied_surfaces {
+            let Some(source) = manager.GetSurfaceForId(core)
+                .and_then(|surface| surface.active_frame()) else { continue };
             frame
                 .latency_info
                 .extend(source.frame.metadata.latency_info.iter().cloned());
@@ -1547,21 +1588,6 @@ impl SurfaceAggregator {
                 .render_pass_list
                 .iter()
                 .any(|pass| !pass.copy_requests.is_empty());
-            self.HandleSurfacePlacement(
-                manager,
-                damage,
-                placement.surface_id,
-                core,
-                placement.destination,
-                &mut prewalk,
-                &mut passes,
-                &mut resources,
-                &mut roots,
-                &mut receipt,
-                &core_to_public,
-                &mut copied_surfaces,
-                &mut copy_stack,
-            )?;
         }
 
         if !placement_damage.IsEmpty() {

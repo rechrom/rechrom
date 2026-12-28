@@ -8,6 +8,7 @@
 //! the live DOM and resident LayoutObjects; this module retains neither
 //! positions nor a projected tree.
 pub use prepared_editing_geometry::PreparedEditingGeometry;
+use text_break::word_break_iterator::TextBreakLocale;
 use crate::core::editing::frame_selection::SelectionValue;
 use dom::{DOMBoundaryPoint, DOMFormControlClass, DOMNamespace, DOMNodeType, Document};
 use foundation::{LayoutUnit, TextDirection, WritingMode};
@@ -138,7 +139,7 @@ pub struct EditingPositionContext<'a> {
     document: &'a Document,
     layout: Option<LayoutOutput<'a>>,
     flat: bool,
-    ui_locale: Option<&'a std::ffi::CStr>,
+    ui_locale: Option<&'a TextBreakLocale>,
     behavior: Option<EditingBehaviorType>,
 }
 impl<'a> EditingPositionContext<'a> {
@@ -147,7 +148,7 @@ impl<'a> EditingPositionContext<'a> {
     pub fn NewForSelectionModifier(
         document: &'a Document,
         layout: LayoutOutput<'a>,
-        ui_locale: &'a std::ffi::CStr,
+        ui_locale: &'a TextBreakLocale,
         behavior: EditingBehaviorType,
     ) -> Self {
         Self {
@@ -851,7 +852,7 @@ pub fn ResidentSelectionContains(
     document: &Document,
     layout: LayoutOutput<'_>,
     selections: &layout::values::SelectionState,
-    locale: &std::ffi::CStr,
+    locale: &TextBreakLocale,
     point: &foundation::PhysicalOffset,
     hit: impl FnOnce() -> Option<EditingPositionWithAffinity>,
 ) -> bool {
@@ -1746,7 +1747,7 @@ pub fn ResidentHitCaretPosition(
     layout: LayoutOutput<'_>,
     node: u64,
     query: interaction_hit_testing::core::layout::hit_test_result::CaretPositionQuery,
-    ui_locale: &std::ffi::CStr,
+    ui_locale: &TextBreakLocale,
 ) -> Option<EditingPositionWithAffinity> {
     use interaction_hit_testing::core::layout::hit_test_result::CaretPositionQuery as Query;
     document.FindNodeById(node)?;
@@ -1779,7 +1780,7 @@ pub fn AdjustResidentPointPosition(
     document: &Document,
     layout: LayoutOutput<'_>,
     native: EditingPositionWithAffinity,
-    ui_locale: &std::ffi::CStr,
+    ui_locale: &TextBreakLocale,
 ) -> Option<EditingPositionWithAffinity> {
     let context = EditingPositionContext {
         document,

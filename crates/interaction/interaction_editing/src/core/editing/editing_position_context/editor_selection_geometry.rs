@@ -1,4 +1,5 @@
 //! Native leaves for Editor selection commands, over the resident owners.
+use text_break::word_break_iterator::TextBreakLocale;
 use super::*;
 use crate::core::editing::{
     commands::{editor_selection_commands as commands, move_commands},
@@ -63,7 +64,7 @@ fn Native(
 pub fn Query(
     document: &Document,
     layout: LayoutOutput<'_>,
-    locale: &std::ffi::CStr,
+    locale: &TextBreakLocale,
     behavior: EditingBehaviorType,
     query: EditorSelectionGeometryQuery,
 ) -> EditorSelectionGeometryResult {

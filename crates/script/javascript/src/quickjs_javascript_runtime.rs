@@ -149,7 +149,6 @@ struct State {
     realm: WeakContext,
 }
 
-#[derive(Default)]
 struct Hooks {
     wrappers: Rc<RefCell<host_namespaces::WrapperOrigins>>,
     task_tracker: Option<Rc<dom_values::task_attribution::TaskAttributionTracker>>,
@@ -196,10 +195,20 @@ pub enum HostTimeZone {
 }
 
 /// Platform facts the ECMA-402 implementation needs from the embedding.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone)]
 pub struct IntlEnvironment {
+    pub provider: Option<std::sync::Arc<icu::intl::IntlProvider>>,
     /// None means UTC, as ICU falls back when detection fails.
     pub default_time_zone: Option<HostTimeZone>,
+}
+
+impl Default for IntlEnvironment {
+    fn default() -> Self {
+        Self {
+            provider: Some(Default::default()),
+            default_time_zone: None,
+        }
+    }
 }
 /// One host call in progress (`Hooks::host_call_depth`).
 struct HostCallScope(Rc<Hooks>);
@@ -303,17 +312,7 @@ struct QuickJsModuleCompilationJob {
 }
 impl Default for QuickJsJavaScriptRuntime {
     fn default() -> Self {
-        Self {
-            realms: Default::default(),
-            stack_budget: 1024 * 1024,
-            compilation_executor: Some(executor::inline()),
-            module_worker: None,
-            module_worker_unavailable: false,
-            prepared_classic_scripts: Vec::new(),
-            module_compilation_wake: None,
-            code_cache: None,
-            intl: Default::default(),
-        }
+        Self::with_environment(None, IntlEnvironment::default())
     }
 }
 impl QuickJsJavaScriptRuntime {
@@ -331,6 +330,12 @@ impl QuickJsJavaScriptRuntime {
     /// and select a budget below the actual stack available on its thread.
     /// The default remains 1 MiB for threads whose stack size is unknown.
     pub fn with_max_stack_size(bytes: usize) -> Self {
+        Self::with_environment(Some(bytes), IntlEnvironment::default())
+    }
+    /// Construct directly with the context's providers so a hosted embedding
+    /// need not link the standalone ICU implementations.
+    pub fn with_environment(stack_budget: Option<usize>, environment: IntlEnvironment) -> Self {
+        let bytes = stack_budget.unwrap_or(1024 * 1024);
         assert!(
             bytes > 0,
             "the maximum stack size must retain overflow protection"
@@ -344,7 +349,7 @@ impl QuickJsJavaScriptRuntime {
             prepared_classic_scripts: Vec::new(),
             module_compilation_wake: None,
             code_cache: None,
-            intl: Default::default(),
+            intl: Rc::new(environment),
         }
     }
 }
@@ -1767,12 +1772,25 @@ fn create_realm(
     let hooks = shared_hooks.unwrap_or_else(|| {
         Rc::new(Hooks {
             task_tracker: Some(context.task_attribution_tracker()),
+            // Construct with the agent's services. A default Hooks would
+            // instantiate a second set of locale providers for every realm.
             intl,
-            ..Default::default()
+            wrappers: Default::default(),
+            script_tool_invocation: Default::default(),
+            checkpoint_running: Default::default(),
+            checkpoint_suppression: Default::default(),
+            rejections: Default::default(),
+            exceptions: Default::default(),
+            host_call_depth: Default::default(),
         })
     });
     context.set_rejection_tracker(Some(Box::new(Tracker(hooks.clone()))));
-    intl::install(&mut context, &hooks.intl).expect("ICU Locale installation");
+    // QuickJS already supplies the ECMA-262 locale methods. Only replace
+    // them when the embedder has supplied the optional ECMA-402 services.
+    if let Some(provider) = &hooks.intl.provider {
+        intl::install(&mut context, hooks.intl.default_time_zone.as_ref(), provider.clone())
+            .expect("Intl installation");
+    }
     console::install(&mut context).expect("console installation");
     regexp::install(&mut context).expect("RegExp legacy state installation");
     array_from_async::install(&mut context).expect("Array.fromAsync installation");
@@ -4652,6 +4670,28 @@ mod tests {
     }
 
     #[test]
+    fn intl_absent_keeps_quickjs_locale_methods() {
+        let mut runtime = QuickJsJavaScriptRuntime::with_environment(
+            None,
+            IntlEnvironment { provider: None, default_time_zone: None },
+        );
+        let realm = runtime.CreateRealm(Rc::new(RefCell::new(EmptyHost)));
+        let result = runtime.Evaluate(&realm, r#"
+            const date = new Date(Date.UTC(2024, 6, 1, 12));
+            JSON.stringify([
+                "Intl" in globalThis, "a".localeCompare("b") < 0,
+                (1234.5).toLocaleString(), date.toLocaleDateString().length > 0,
+                Number.isFinite(date.getTimezoneOffset()), date.getUTCHours()
+            ])
+        "#, "no-intl.js");
+        assert!(result.Succeeded(), "{:?}", result.exception);
+        assert_eq!(
+            result.value.Implementation::<JsValue>().unwrap().as_string().unwrap().to_string_lossy(),
+            r#"[false,true,"1234.5",true,true,12]"#,
+        );
+    }
+
+    #[test]
     fn intl_locale_maximizes_script_and_region() {
         let mut runtime = QuickJsJavaScriptRuntime::new();
         let realm = runtime.CreateRealm(Rc::new(RefCell::new(EmptyHost)));
@@ -4693,6 +4733,41 @@ mod tests {
                 .to_string_lossy(),
             r#"[["en","de-DE","zh-CN"],"1.234,50","-2",[["integer","1"],["group","."],["integer","234"],["decimal",","],["fraction","50"]],[["minusSign","-"],["infinity","∞"]],"10/15/2026","two","two","other"]"#
         );
+    }
+
+    #[test]
+    fn intl_names_and_dictionary_are_independent_of_transition_rules() {
+        use icu::intl::IntlProvider;
+        let evaluate = |provider| {
+            let mut runtime = QuickJsJavaScriptRuntime::new().with_intl_environment(IntlEnvironment {
+                default_time_zone: Some(HostTimeZone::Iana("America/New_York".into())),
+                provider: Some(std::sync::Arc::new(provider)),
+            });
+            let realm = runtime.CreateRealm(Rc::new(RefCell::new(EmptyHost)));
+            let result = runtime.Evaluate(&realm, r#"
+                const region = fallback => new Intl.DisplayNames("en", {type:"region", fallback}).of("US");
+                const words = new Intl.Segmenter("zh", {granularity:"word"});
+                const zone = (month, timeZoneName) => {
+                    const f = new Intl.DateTimeFormat("en", {hour:"numeric", timeZoneName});
+                    const date = Date.UTC(2024, month, 1, 12);
+                    const parts = f.formatToParts(date);
+                    if (parts.map(p => p.value).join("") !== f.format(date)) throw Error("parts");
+                    return parts.find(p => p.type === "timeZoneName").value;
+                };
+                JSON.stringify([region("code"), region("none"), words.segment("你好世界").containing(0).segment,
+                    zone(0,"long"), zone(6,"long"), zone(6,"shortOffset")])
+            "#, "intl-provider.js");
+            assert!(result.Succeeded(), "{:?}", result.exception);
+            result.value.Implementation::<JsValue>().unwrap().as_string().unwrap().to_string_lossy().to_string()
+        };
+        assert_eq!(evaluate(IntlProvider::minimal()),
+            r#"["US",null,"你","GMT-05:00","GMT-04:00","GMT-4"]"#);
+        assert_eq!(evaluate(IntlProvider::full()),
+            r#"["United States","United States","你好","Eastern Standard Time","Eastern Daylight Time","GMT-4"]"#);
+        assert_eq!(evaluate(IntlProvider {
+            word_break: IntlProvider::full().word_break,
+            ..IntlProvider::minimal()
+        }), r#"["US",null,"你好","GMT-05:00","GMT-04:00","GMT-4"]"#);
     }
 
     #[test]
