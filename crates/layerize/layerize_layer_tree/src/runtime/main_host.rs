@@ -57,6 +57,9 @@ pub struct LayerTreeHost {
     in_paint_layer_contents: bool,
     inside_will_commit: bool,
     next_ui_resource_id: i32,
+    // Immutable UIResourceClient bitmaps, shared with the commit queue.
+    // Their lifetime follows Create/Delete, independent of impl eviction.
+    ui_resources: BTreeMap<UIResourceId, UIBitmap>,
     // Source: cc/trees/layer_tree_host.h:1097-1100,1129; source external Proxy/
     // task-runner effects are lent via one independent typed capability.
     settings: LayerTreeSettings,
@@ -100,6 +103,7 @@ impl LayerTreeHost {
             in_paint_layer_contents: false,
             inside_will_commit: false,
             next_ui_resource_id: 1,
+            ui_resources: BTreeMap::new(),
             settings,
             id,
             threaded,
@@ -812,6 +816,7 @@ impl LayerTreeHost {
             .next_ui_resource_id
             .checked_add(1)
             .expect("UIResourceId overflow");
+        self.ui_resources.insert(id, bitmap.clone());
         self.pending
             .ui_resource_sizes
             .insert(id, bitmap.GetSize());
@@ -822,7 +827,21 @@ impl LayerTreeHost {
         id
     }
 
+    // UIResourceManager::RecreateUIResources, cc/resources/ui_resource_manager.cc:52-64.
+    // Existing requests take precedence, including those from a deferred commit.
+    pub fn RecreateUIResources(&mut self) {
+        let requests = &mut self.pending.ui_resource_request_queue;
+        for (&id, bitmap) in &self.ui_resources {
+            if !requests.iter().any(|request| request.id == id) {
+                requests.push(UIResourceRequest::new(
+                    UIResourceRequestType::kCreate, id, bitmap.clone(),
+                ));
+            }
+        }
+    }
+
     pub fn DeleteUIResource(&mut self, id: UIResourceId) {
+        self.ui_resources.remove(&id);
         self.pending.ui_resource_sizes.remove(&id);
         // DELETE retains the source request shape. The bitmap payload is not
         // read by LayerTreeHostImpl for this request type.

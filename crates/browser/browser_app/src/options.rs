@@ -52,6 +52,9 @@ pub struct Options {
     pub images: Option<std::sync::Arc<dyn browser::ImageProvider>>,
     /// None gives the entire surface to web content, including all input.
     pub layout: Option<crate::layout::BrowserLayout>,
+    /// Per-window limit for full tab frames, including the selected tab.
+    /// The selected tab always keeps its frame.
+    pub max_saved_frames: usize,
     pub address: String,
     pub width: u32,
     pub height: u32,
@@ -112,6 +115,9 @@ impl Options {
             images: None,
             intl: intl.into().map(std::sync::Arc::new),
             layout: None,
+            // Shared host policy, using the upper baseline in
+            // components/viz/client/frame_eviction_manager.cc:37-50.
+            max_saved_frames: 5,
             address: "about:home".into(),
             width: 1280,
             height: 800,

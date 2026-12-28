@@ -497,6 +497,11 @@ impl ProxyMain {
         // and its lifecycle, including Paint and PaintArtifactCompositor::
         // Update (RequestMainFrameUpdate -> UpdateLayerTreeHost).
         client.BeginMainFrame(&state.begin_frame_args);
+        // cc/trees/proxy_main.cc:369-377. Replay before the lifecycle can
+        // replace or delete resources while updating the layer tree.
+        if state.evicted_ui_resources {
+            layerize.borrow_mut().RecreateUIResources();
+        }
         client.UpdateLayerTreeHost();
         let mut main = layerize.borrow_mut();
         // proxy_main.cc:379-387.
@@ -517,6 +522,11 @@ impl ProxyMain {
         // proxy_main.cc:434-460.
         let should_update_layers = {
             let mut pipeline = self.endpoint.pipeline();
+            // cc/trees/proxy_main.cc:437-442. CanDraw stays false until
+            // these requests commit, including for a static document.
+            if state.evicted_ui_resources {
+                pipeline.final_stage = CommitPipelineStage::COMMIT_PIPELINE_STAGE;
+            }
             pipeline.current = CommitPipelineStage::UPDATE_LAYERS_PIPELINE_STAGE;
             pipeline.final_stage >= CommitPipelineStage::UPDATE_LAYERS_PIPELINE_STAGE
         };

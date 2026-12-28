@@ -5,7 +5,7 @@ use crate::{
     chrome::controls::Action as ChromeAction,
     engine::{Command, Output, PageInsets, ResizeRequest, UserEvent, Viewport},
     input_surface_routing::{InputSurfaceRouting, SurfaceRoute},
-    page_presentation::{Document, Placement, Scene},
+    page_presentation::{Document, Placement, Scene, SurfaceUpdate, Thumbnail},
     page_runtime::{self as page, Event, Handle, Patch},
     views::{BrowserView, FrameLayout, Menu, MenuKind, Panel, EMBEDDED_VIEWS},
     window_runtime,
@@ -152,6 +152,7 @@ struct BrowserRoot {
     page: Handle,
     view: BrowserView,
     surfaces: BTreeMap<Document, viz::adapter::SurfaceId>,
+    thumbnails: BTreeMap<Document, Thumbnail>,
     menu: Option<MenuKind>,
     panel: Panel,
     dock_bottom: Option<u32>,
@@ -250,7 +251,7 @@ impl BrowserRoot {
         }
         if self.menu.is_some() || !self.panel.html.is_empty() {
             let next = self.menu.map_or_else(Panel::default, |kind| {
-                self.view.panel(kind, tabs, viewport, &self.surfaces)
+                self.view.panel(kind, tabs, viewport, &self.thumbnails)
             });
             if self.panel != next {
                 // Release bindings while their DOM nodes are still attached.
@@ -634,6 +635,7 @@ pub(crate) fn spawn(
             page,
             view,
             surfaces: BTreeMap::new(),
+            thumbnails: BTreeMap::new(),
             menu: None,
             panel: Panel::default(),
             dock_bottom: None,
@@ -919,9 +921,13 @@ impl Host {
             browser_root.background_color = [0; 4];
         }
         let mut live_documents = Vec::new();
+        let mut background_documents = Vec::new();
         for tab in self.tabs.ordered() {
             if let Some(page) = tab.contents.primary_page() {
                 live_documents.push(page.document);
+                if tab.id != self.tabs.active.id {
+                    background_documents.push(page.document);
+                }
             }
             if let Some(page) = tab.contents.pending_page() {
                 live_documents.push(page.document);
@@ -939,6 +945,7 @@ impl Host {
             placements.push(Placement { document, destination: root });
             chrome.top_colors.retain(|doc, _| live_documents.contains(doc));
             chrome.surfaces.retain(|doc, _| live_documents.contains(doc));
+            chrome.thumbnails.retain(|doc, _| live_documents.contains(doc));
             root_revision = chrome.embed(children, &self.tabs, viewport, dock_bottom);
             embedded.extend(chrome.bindings.iter().flatten().copied());
         } else {
@@ -965,6 +972,8 @@ impl Host {
                 placements,
                 embedded,
                 live_documents,
+                background_documents,
+                tab_switcher_open: self.toolbar.as_ref().is_some_and(|root| root.menu == Some(MenuKind::Tabs)),
                 metadata: self.input_regions.drag.clone(),
                 root_revision,
             }),
@@ -2984,9 +2993,38 @@ impl Host {
             }
             return Ok(());
         }
-        if let Event::SurfaceChanged(surface) = event {
+        if let Event::SurfaceChanged(update) = event {
+            if let SurfaceUpdate::Evicted(_) = update {
+                if let Some(page) = self.tabs.get(document.0)
+                    .and_then(|tab| tab.contents.primary_page())
+                    .filter(|page| page.document == document)
+                {
+                    page.surface_evicted();
+                }
+            }
             if let Some(chrome) = &mut self.toolbar {
-                chrome.surfaces.insert(document, surface);
+                match update {
+                    SurfaceUpdate::Available(surface) => {
+                        chrome.surfaces.insert(document, surface);
+                    }
+                    SurfaceUpdate::Evicted(surface) => {
+                        if chrome.surfaces.get(&document) != Some(&surface) {
+                            return Ok(());
+                        }
+                        chrome.surfaces.remove(&document);
+                    }
+                    SurfaceUpdate::Thumbnail(thumbnail) => {
+                        if !self.tabs.get(document.0).is_some_and(|tab| {
+                            tab.contents.primary_page().is_some_and(|p| p.document == document)
+                        }) {
+                            return Ok(());
+                        }
+                        chrome.thumbnails.insert(document, thumbnail);
+                        if chrome.menu != Some(MenuKind::Tabs) {
+                            return Ok(());
+                        }
+                    }
+                }
                 self.scene();
             }
             return Ok(());

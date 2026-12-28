@@ -1,9 +1,12 @@
-//! Contents of the browser Page's bottom-anchored popover. Previews
-//! reference the tab's current Viz Surface, including a hidden tab's
-//! retained last frame. No readback or second WebContents is needed.
+//! The switcher embeds only independent thumbnail surfaces. A card never
+//! keeps the original WebContents frame or its delegated children alive.
 use super::{navigation::site_label, BrowserView, MenuKind};
 use crate::{
-    chrome::escape, engine::Viewport, page_presentation::Document, page_runtime::Handle, tabs::Tabs,
+    chrome::escape,
+    engine::Viewport,
+    page_presentation::{Document, Thumbnail},
+    page_runtime::Handle,
+    tabs::Tabs,
 };
 use std::{collections::BTreeMap, fmt::Write};
 use viz::adapter::SurfaceId;
@@ -20,7 +23,7 @@ impl BrowserView {
         kind: MenuKind,
         tabs: &Tabs<Handle>,
         viewport: Viewport,
-        surfaces: &BTreeMap<Document, SurfaceId>,
+        thumbnails: &BTreeMap<Document, Thumbnail>,
     ) -> Panel {
         let mut panel = Panel::default();
         let html = &mut panel.html;
@@ -71,15 +74,20 @@ impl BrowserView {
             });
             let current = if id == tabs.active.id { " current" } else { "" };
             write!(html, r#"<div class="card{current}"><button class="choose" id="activate-{id}" aria-label="{label}"><span class="preview">"#).unwrap();
-            if let Some((&surface, source)) = tab
+            if let Some(&Thumbnail {
+                surface,
+                width,
+                height,
+            }) = tab
                 .contents
                 .primary_page()
-                .and_then(|page| surfaces.get(&page.document))
-                .zip(tab.viewport)
+                .and_then(|page| thumbnails.get(&page.document))
             {
-                let width = source.logical_width();
-                let height = f64::from(source.height) / source.scale;
-                let scale = 150.0 / width.max(1.0);
+                // Embedded surfaces use physical pixels. Express their native
+                // extent in the panel's CSS coordinates before fitting the card.
+                let width = f64::from(width) / viewport.scale;
+                let height = f64::from(height) / viewport.scale;
+                let scale = 150.0 / width;
                 let node = format!("preview-{id}");
                 write!(html, r#"<web-contents id="{node}" class="preview-source" style="width:{width}px;height:{height}px;transform:scale({scale})"></web-contents>"#).unwrap();
                 panel.previews.push((node, surface));

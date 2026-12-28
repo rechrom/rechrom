@@ -40,6 +40,22 @@ pub(crate) struct FrameProvenance {
     pub document: Document,
     pub content: Option<ContentFrameProvenance>,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Thumbnail {
+    pub surface: viz::adapter::SurfaceId,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum SurfaceUpdate {
+    Available(viz::adapter::SurfaceId),
+    Evicted(viz::adapter::SurfaceId),
+    Thumbnail(Thumbnail),
+}
+
+pub(crate) type SurfaceChanged = Arc<dyn Fn(SurfaceUpdate) + Send + Sync>;
+
 /// A Page's move-only FrameSink submission. The window display owns the sole
 /// Viz/Renderer service and returns resources to this Page's compositor.
 pub(crate) struct PageFrame {
@@ -60,8 +76,8 @@ pub(crate) struct PageFrame {
     /// ResourceProvider. Keep their return route separate so a coincident
     /// numeric ResourceId cannot retire a parent tile.
     pub child_reclaim: Arc<dyn Fn(Vec<PageReturnedResource>) + Send + Sync>,
-    /// Published only when Viz starts accepting a new Surface identity.
-    pub surface_changed: Arc<dyn Fn(viz::adapter::SurfaceId) + Send + Sync>,
+    /// Ordered updates from Display for this document incarnation.
+    pub surface_changed: SurfaceChanged,
     /// Browser-side VisualProperties ACK on a new LocalSurfaceId, before
     /// activation and independent of the display's swap acknowledgement.
     pub visual_properties_ack: Arc<dyn Fn() + Send + Sync>,
@@ -151,6 +167,9 @@ pub(crate) struct Scene {
     pub active_document: Option<Document>,
     pub embedded: Vec<(Document, viz::adapter::SurfaceId)>,
     pub live_documents: Vec<Document>,
+    /// Only hidden primary WebContents can lose their delegated frame.
+    pub background_documents: Vec<Document>,
+    pub tab_switcher_open: bool,
     pub metadata: Vec<DragRegion>,
     /// Exact browser chrome revision belonging to this root commit.
     ///

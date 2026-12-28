@@ -32,7 +32,7 @@ pub fn run(
     Ok(())
 }
 
-pub(crate) fn presentation_config(capture_frames: bool) -> crate::presentation_runtime::Config {
+pub(crate) fn presentation_config(capture_frames: bool, max_saved_frames: usize) -> crate::presentation_runtime::Config {
     crate::presentation_runtime::Config {
         // Placement is a host policy. Compositor and Display keep the same
         // message boundary whichever executor and render target are chosen.
@@ -42,6 +42,7 @@ pub(crate) fn presentation_config(capture_frames: bool) -> crate::presentation_r
             crate::presentation_runtime::DisplayExecutor::DedicatedThread
         },
         capture_frames,
+        max_saved_frames,
     }
 }
 
@@ -306,7 +307,10 @@ impl Application {
             frame_source: crate::begin_frame_source::OrderedBeginFrameSource::new(
                 |notify| (binding.connect_vsync)(screen, notify),
             )?,
-            config: presentation_config(std::env::var_os("RECHROM_CAPTURE_FRAMES").is_some()),
+            config: presentation_config(
+                std::env::var_os("RECHROM_CAPTURE_FRAMES").is_some(),
+                self.options.max_saved_frames,
+            ),
         };
         let commands = crate::browser_host::spawn(
             self.context.clone(),

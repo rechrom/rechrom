@@ -281,40 +281,39 @@ impl LayerTreeView {
         }
     }
 
-    /// LayerTreeHost::SetViewportRectAndScale with the parent LocalSurfaceId
-    /// and page scale limits (Blink applies VisualProperties on
-    /// the main thread; layer_tree_host.cc:1477-1530).
-    pub(super) fn SetViewport(&self, viewport: CompositorViewportState) -> io::Result<()> {
-        let parameters = (viewport.size, viewport.device_scale_factor.to_bits());
-        if self
-            .surface_parameters
-            .get()
-            .is_some_and(|previous| previous != parameters)
-        {
-            let mut id = self.local_surface_id.get().expect("created main compositor half");
+    fn SetSurfaceParameters(
+        &self,
+        size: CompositorSize,
+        scale: f32,
+        allocate: bool,
+    ) -> io::Result<()> {
+        let mut id = self.local_surface_id.get().expect("created main compositor half");
+        if allocate {
             id.parent_sequence_number = id
                 .parent_sequence_number
                 .checked_add(1)
                 .ok_or_else(|| io::Error::other("parent LocalSurfaceId sequence exhausted"))?;
             self.local_surface_id.set(Some(id));
         }
-        self.surface_parameters.set(Some(parameters));
+        self.surface_parameters.set(Some((size, scale.to_bits())));
+        self.Host().layerize.borrow_mut().Apply(LayerizeMutation::SetViewportRectAndScale {
+            device_viewport_rect: CompositorRect::FromXYWH(0, 0, size.width(), size.height()),
+            device_scale_factor: scale,
+            local_surface_id_from_parent: id,
+        });
+        Ok(())
+    }
+
+    /// LayerTreeHost::SetViewportRectAndScale with the parent LocalSurfaceId
+    /// and page scale limits (Blink applies VisualProperties on
+    /// the main thread; layer_tree_host.cc:1477-1530).
+    pub(super) fn SetViewport(&self, viewport: CompositorViewportState) -> io::Result<()> {
+        let parameters = (viewport.size, viewport.device_scale_factor.to_bits());
+        let changed = self.surface_parameters.get().is_some_and(|old| old != parameters);
+        self.SetSurfaceParameters(viewport.size, viewport.device_scale_factor, changed)?;
         let host = self.Host();
         {
             let mut layerize = host.layerize.borrow_mut();
-            layerize.Apply(LayerizeMutation::SetViewportRectAndScale {
-                device_viewport_rect: CompositorRect::FromXYWH(
-                    0,
-                    0,
-                    viewport.size.width(),
-                    viewport.size.height(),
-                ),
-                device_scale_factor: viewport.device_scale_factor,
-                local_surface_id_from_parent: self
-                    .local_surface_id
-                    .get()
-                    .expect("created main compositor half"),
-            });
             // WidgetBase::UpdateVisualProperties (widget_base.cc:564-566):
             // LayerTreeHost::SetVisualDeviceViewportSize(ScaleToCeiledSize(
             // visible_viewport_size_device_px, device_scale_factor)). The
@@ -2031,6 +2030,18 @@ impl Page {
 
     pub fn BindExternalCompositorPresentationClock(&self, clock: PageCompositorClockMapping) {
         *self.state.widget.external_clock.borrow_mut() = Some(clock);
+    }
+
+    /// RenderWidgetHostViewAura::ShowWithVisibility (render_widget_host_view_aura.cc:
+    /// 1064-1077,3726-3728). Resynchronize an evicted surface even when the
+    /// viewport and PaintArtifact have not changed. The new parent sequence
+    /// requests a normal cc commit via SetLocalSurfaceIdFromParent.
+    pub fn RestoreEvictedSurface(&self) -> io::Result<()> {
+        let tree = &self.state.widget.layer_tree;
+        if let Some((size, scale)) = tree.surface_parameters.get() {
+            tree.SetSurfaceParameters(size, f32::from_bits(scale), true)?;
+        }
+        Ok(())
     }
 
     pub fn NotifyPageVisibilityChanged(

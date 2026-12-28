@@ -92,7 +92,7 @@ impl FrameRoute {
 }
 #[derive(Clone)]
 pub(crate) enum Event {
-    SurfaceChanged(viz::adapter::SurfaceId),
+    SurfaceChanged(crate::page_presentation::SurfaceUpdate),
     Selection(crate::touch_selection::Handles),
     TopFixedColor(Option<u32>),
     Favicon(Option<image_resource::ImmutableImageBitmap>),
@@ -253,6 +253,7 @@ pub(crate) enum Command {
         swap_time: Instant,
     },
     EventTimingDidPresent(browser::page::PageFramePresentationFeedback),
+    RestoreEvictedSurface,
     Visibility {
         visible: bool,
         changed_at: Instant,
@@ -590,6 +591,7 @@ pub(crate) struct Handle {
     source: Arc<FrameDemand>,
     controls: bool,
     failure: Arc<Mutex<Option<PageError>>>,
+    surface_evicted: std::cell::Cell<bool>,
     next_patch_revision: AtomicU64,
     visual_properties: Arc<Mutex<VisualPropertiesThrottle>>,
 }
@@ -669,9 +671,21 @@ impl Handle {
         });
     }
 
+    pub fn surface_evicted(&self) {
+        // The Display callback can race a rapid switch back to this tab.
+        if self.visible.load(Ordering::Acquire) {
+            self.send(Command::RestoreEvictedSurface);
+        } else {
+            self.surface_evicted.set(true);
+        }
+    }
+
     pub fn visible(&self, visible: bool) {
         if self.failed() {
             return;
+        }
+        if visible && self.surface_evicted.replace(false) {
+            self.send(Command::RestoreEvictedSurface);
         }
         let was_visible = self.visible.swap(visible, Ordering::AcqRel);
         if visible != was_visible {
@@ -920,6 +934,7 @@ pub(crate) fn spawn(params: Params) -> io::Result<Handle> {
         source,
         controls,
         failure,
+        surface_evicted: std::cell::Cell::new(false),
         next_patch_revision: AtomicU64::new(0),
         visual_properties,
     })
@@ -1080,7 +1095,7 @@ struct ImplPresentation {
     viewport: Viewport,
     copy_output_redraw_pending: bool,
     pending_resize: Option<ResizeProvenance>,
-    surface_changed: Arc<dyn Fn(viz::adapter::SurfaceId) + Send + Sync>,
+    surface_changed: crate::page_presentation::SurfaceChanged,
     visual_properties_ack: Arc<dyn Fn() + Send + Sync>,
     presentation_feedback: Arc<dyn Fn(browser::page::PageFramePresentationFeedback) + Send + Sync>,
     /// The browser's DispatchEventCallback for the input this compositor
@@ -3842,6 +3857,7 @@ fn run_document(
                 swap_time,
             }) => page.EventTimingDidNotSwap(requests, swap_time),
             Ok(Command::EventTimingDidPresent(feedback)) => page.EventTimingDidPresent(feedback),
+            Ok(Command::RestoreEvictedSurface) => page.RestoreEvictedSurface()?,
             Ok(Command::Visibility {
                 visible,
                 changed_at,

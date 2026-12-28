@@ -463,6 +463,24 @@ impl VizEngine {
             None,
         )
     }
+    /// Aggregate a surface subtree for an independent copy. A readback must
+    /// neither change display pass IDs/merge history nor consume draw damage
+    /// or presentation feedback. Drop the output after rendering the copy.
+    pub fn AggregateForCopy(
+        &self,
+        surface_id: SurfaceId,
+        destination: DeviceRect,
+    ) -> Result<VizOutput, VizError> {
+        SurfaceAggregator::new().Aggregate(
+            &self.manager,
+            &self.damage,
+            &self.ids,
+            destination,
+            &[SurfacePlacement { surface_id, destination }],
+            None,
+        )
+    }
+
     pub fn AggregateWithDisplayRoot(
         &mut self,
         output: DeviceRect,

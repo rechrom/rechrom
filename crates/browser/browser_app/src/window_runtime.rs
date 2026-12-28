@@ -476,7 +476,7 @@ fn run(
             .stack_size(crate::thread_stack::RENDER)
             .spawn(move || {
                 initialize_thread();
-                let mut display = Display::New(target, output.clone(), config.capture_frames, font_render);
+                let mut display = Display::New(target, output.clone(), config, font_render);
                 while let Ok(work) = receiver.recv() {
                     if matches!(work, DisplayWork::Command(display::Message::Stop)) {
                         break;
@@ -506,7 +506,7 @@ fn run(
             })?;
     } else {
         local = Some((
-            Display::New(target, output, config.capture_frames, font_render),
+            Display::New(target, output, config, font_render),
             ack_receiver,
         ));
     }
@@ -872,6 +872,8 @@ mod tests {
                 destination: DeviceRect::new(0, 0, 1000, 700),
             }],
             live_documents: vec![toolbar, content],
+            background_documents: Vec::new(),
+            tab_switcher_open: false,
             metadata: Vec::new(),
             root_revision: 0,
         }));
@@ -954,6 +956,8 @@ mod tests {
                     destination: DeviceRect::new(0, 0, 1000, 700),
                 }],
                 live_documents: vec![toolbar, next_content],
+                background_documents: Vec::new(),
+                tab_switcher_open: false,
                 metadata: Vec::new(),
                 root_revision: 1,
             })),
@@ -1006,6 +1010,8 @@ mod tests {
                 destination: DeviceRect::new(0, 0, 1100, 700),
             }],
             live_documents: vec![toolbar, content],
+            background_documents: Vec::new(),
+            tab_switcher_open: false,
             metadata: Vec::new(),
             root_revision: 0,
         };

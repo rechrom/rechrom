@@ -386,6 +386,10 @@ impl LayerizeEngine {
         self.main.GetMut(&self.endpoint).NotifyTransitionRequestsFinished(id, rects)
     }
 
+    pub(crate) fn RecreateUIResources(&mut self) {
+        self.main.GetMut(&self.endpoint).RecreateUIResources();
+    }
+
     /// LayerTreeHost::UpdateLayers (layer_tree_host.cc:958-972), run by
     /// ProxyMain::BeginMainFrame when the frame requested UPDATE_LAYERS
     /// (proxy_main.cc:441-455). Returns whether a layer's content updated.

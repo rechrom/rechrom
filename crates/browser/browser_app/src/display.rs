@@ -8,7 +8,10 @@ use crate::{
     engine::{CopyOutputResult, CopyOutputTarget, Output, UserEvent, Viewport},
     window_surface::{self, DisplayTarget},
 };
+use crate::page_presentation::{SurfaceChanged, SurfaceUpdate, Thumbnail};
 use browser::page::PageReturnedResource;
+mod tab_frames;
+use tab_frames::FrameEvictionManager;
 use platform::host::output::{FrameRequest, OutputSize, SoftwareFrame};
 use renderer_skia::RendererSkiaBackend;
 use std::{
@@ -49,6 +52,7 @@ struct PresentationParticipant {
     notify: Arc<dyn Fn(browser::page::PageFramePresentationFeedback) + Send + Sync>,
 }
 struct PageSurface {
+    surface_changed: SurfaceChanged,
     selection_changed: Arc<dyn Fn(crate::touch_selection::Handles) + Send + Sync>,
     render_metadata: Option<Arc<compositor::frame::RenderFrameMetadata>>,
     surface: viz::adapter::SurfaceId,
@@ -87,6 +91,8 @@ pub(crate) struct Display {
     window: crate::window_compositor::WindowCompositor,
     renderer: renderer::Renderer<RendererSkiaBackend>,
     pages: BTreeMap<Document, PageSurface>,
+    frames: FrameEvictionManager,
+    thumbnails: BTreeMap<Document, Thumbnail>,
     scene: Option<Scene>,
     pending: Option<()>,
     prepared: Option<PreparedDisplayFrame>,
@@ -105,7 +111,7 @@ impl Display {
     pub(crate) fn New(
         target: DisplayTarget,
         output: Output,
-        capture_frames: bool,
+        config: crate::presentation_runtime::Config,
         font_render: platform::font::FontRenderSettings,
     ) -> Self {
         Self {
@@ -117,6 +123,8 @@ impl Display {
                 RendererSkiaBackend::default().WithFontRenderSettings(font_render),
             ),
             pages: BTreeMap::new(),
+            frames: FrameEvictionManager::new(config.max_saved_frames),
+            thumbnails: BTreeMap::new(),
             scene: None,
             pending: None,
             prepared: None,
@@ -127,7 +135,7 @@ impl Display {
             // submitted verbatim as required by its SurfaceDrawQuad.
             next_surface: 1_u64 << 63,
             notify: output.notify.clone(),
-            diagnostic_output: capture_frames.then_some(output),
+            diagnostic_output: config.capture_frames.then_some(output),
             pending_swap: None,
             last_rendered_placements: None,
             last_presented_frame: None,
@@ -144,6 +152,7 @@ impl Display {
     ) -> io::Result<Vec<Effect>> {
         let effects = match message {
             Message::Stop => {
+                self.ReleaseThumbnails(&[]);
                 self.window.release(&mut self.viz);
                 for request in self.pending_copy_outputs.drain(..) {
                     let _ = request.reply.send(Err("Display stopped".into()));
@@ -196,6 +205,7 @@ impl Display {
                 self.prepared = None;
                 self.UpdateCopyOutputsForScene(&scene);
                 self.window.set_background(&scene.browser_root);
+                self.UpdateTabFrames(&scene);
                 self.scene = Some(scene);
                 self.PrunePages();
                 self.pending = Some(());
@@ -402,6 +412,10 @@ impl Display {
 
     fn Prepare(&mut self, mut submitted: SubmittedFrame) -> io::Result<Vec<Effect>> {
         let document = submitted.provenance.document;
+        if self.frames.was_evicted(document) {
+            Self::ReclaimUnsubmitted(&submitted);
+            return Ok(Vec::new());
+        }
         let resize = submitted
             .provenance
             .content
@@ -575,6 +589,7 @@ impl Display {
         self.pages.insert(
             document,
             PageSurface {
+                surface_changed: submitted.surface_changed.clone(),
                 selection_changed: submitted.selection_changed,
                 render_metadata: submitted.frame.render_metadata,
                 surface,
@@ -589,7 +604,8 @@ impl Display {
             },
         );
         if new_surface && document.0 != 0 {
-            (submitted.surface_changed)(surface);
+            (submitted.surface_changed)(SurfaceUpdate::Available(surface));
+            self.OnNewTabSurface(document);
         }
         let affects_current_scene = self.scene.as_ref().is_some_and(|scene| {
             scene.visible_documents().any(|doc| self.Selected(doc) == Some(document))
@@ -600,9 +616,7 @@ impl Display {
             }
 
             // Only damage reachable from the current root can replace a
-            // prepared aggregate or request another display draw. Background
-            // tabs still submit into Viz so their latest Surface is ready for
-            // activation, but their frames are not part of this root scene.
+            // prepared aggregate or request another display draw.
             self.prepared = None;
             self.pending = Some(());
         }
@@ -1332,6 +1346,8 @@ mod tests {
             embedded: Vec::new(),
             placements: Vec::new(),
             live_documents: Vec::new(),
+            background_documents: Vec::new(),
+            tab_switcher_open: false,
             metadata: Vec::new(),
             root_revision: 0,
         }
@@ -1360,12 +1376,116 @@ mod tests {
     }
 
     #[test]
+    fn tab_preview_survives_eviction_and_reactivation() {
+        use compositor::slim::{Layer, LayerTree};
+        use viz::adapter::{Color4f, DeviceRect};
+        let mut display = Display::New(
+            DisplayTarget::Offscreen(Default::default()),
+            output(),
+            crate::presentation_runtime::Config { max_saved_frames: 1, ..Default::default() },
+            Default::default(),
+        );
+        let mut size = viewport(600);
+        size.height = 400;
+        size.toolbar_at_bottom = true;
+        let doc = (1, 1);
+        let mut root = scene(size);
+        root.active_document = Some(doc);
+        root.live_documents.push(doc);
+        let update = |display: &mut Display, root: &Scene| {
+            display
+                .Handle(
+                    Message::Scene(root.clone()),
+                    &post_swap_skipped(),
+                    &post_swap_ack(),
+                )
+                .unwrap();
+        };
+        update(&mut display, &root);
+        let (tx, rx) = mpsc::channel();
+        let submit = |display: &mut Display| {
+            let mut tree = LayerTree::default();
+            let bounds = DeviceRect::FromXYWH(0, 0, 600, 400);
+            tree.set_viewport(
+                bounds,
+                1.,
+                Color4f {
+                    blue: 1.,
+                    alpha: 1.,
+                    ..Default::default()
+                },
+            );
+            tree.set_group(
+                0,
+                bounds,
+                vec![Layer::SolidColor {
+                    bounds: DeviceRect::FromXYWH(0, 0, 300, 400),
+                    color: Color4f {
+                        red: 1.,
+                        alpha: 1.,
+                        ..Default::default()
+                    },
+                }],
+            );
+            let mut sink = browser::page::NewWindowFrameSink(Default::default());
+            let send = tx.clone();
+            display
+                .Prepare(SubmittedFrame {
+                    selection_changed: Arc::new(|_| {}),
+                    provenance: provenance(),
+                    viewport: size,
+                    is_handling_interaction: false,
+                    child_frames: vec![],
+                    frame: browser::page::PageCompositorFrame {
+                        render_metadata: None,
+                        local_surface_id: Default::default(),
+                        frame: tree.generate_frame(&mut sink, Default::default()).unwrap(),
+                    },
+                    reclaim: Arc::new(|_| {}),
+                    child_reclaim: Arc::new(|_| {}),
+                    surface_changed: Arc::new(move |event| send.send(event).unwrap()),
+                    visual_properties_ack: Arc::new(|| {}),
+                    presentation_feedback: Arc::new(|_| {}),
+                })
+                .unwrap();
+        };
+        submit(&mut display);
+        let original = display.pages[&doc].surface;
+        root.active_document = None;
+        root.background_documents.push(doc);
+        update(&mut display, &root);
+        assert!(!display.viz.HasActiveFrame(original));
+        let preview = display.thumbnails[&doc];
+        assert_eq!((preview.width, preview.height), (300, 200));
+        let pixels = display.CopyTabSurface(preview.surface, 300, 200).unwrap();
+        assert_eq!(pixels[300 * 100 + 50], 0xffff0000);
+        assert_eq!(pixels[300 * 100 + 250], 0xff0000ff);
+        assert!(matches!(rx.try_recv(), Ok(SurfaceUpdate::Available(id)) if id == original));
+        assert!(matches!(rx.try_recv(), Ok(SurfaceUpdate::Thumbnail(img)) if img == preview));
+        assert!(matches!(rx.try_recv(), Ok(SurfaceUpdate::Evicted(id)) if id == original));
+
+        // An in-flight submit after WasHidden cannot resurrect the evicted surface.
+        submit(&mut display);
+        assert!(!display.pages.contains_key(&doc));
+        root.background_documents.clear();
+        root.active_document = Some(doc);
+        update(&mut display, &root);
+        submit(&mut display);
+        assert_ne!(display.pages[&doc].surface, original);
+        assert!(display.viz.HasActiveFrame(display.pages[&doc].surface));
+        root.active_document = None;
+        root.live_documents.clear();
+        update(&mut display, &root);
+        assert!(!display.viz.HasActiveFrame(preview.surface));
+    }
+
+    #[test]
     fn replacing_output_at_the_same_size_redraws_an_unchanged_scene() {
         let root = scene(viewport(320));
         let mut display = Display::New(
             DisplayTarget::Offscreen(Default::default()),
             output(),
-            false,
+            Default::default(),
             Default::default(),
         );
         display.scene = Some(root.clone());
@@ -1408,7 +1528,7 @@ mod tests {
         let mut display = Display::New(
             DisplayTarget::Window(Box::new(PendingOutput(cancelled.clone()))),
             output(),
-            false,
+            Default::default(),
             Default::default(),
         );
         let mut root = scene(viewport(900));
@@ -1446,7 +1566,7 @@ mod tests {
         let mut display = Display::New(
             DisplayTarget::with_pixels(vec![0xff11_1111; old.width as usize * old.height as usize]),
             output(),
-            true,
+            crate::presentation_runtime::Config { capture_frames: true, ..Default::default() },
             Default::default(),
         );
         display.scene = Some(scene(old));
@@ -1497,7 +1617,7 @@ mod tests {
         let mut display = Display::New(
             DisplayTarget::Offscreen(Default::default()),
             output(),
-            true,
+            crate::presentation_runtime::Config { capture_frames: true, ..Default::default() },
             Default::default(),
         );
         display.scene = Some(scene(expected));

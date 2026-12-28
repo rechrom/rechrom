@@ -224,7 +224,9 @@ impl EngineCore {
             completed_image_decode_requests,
             mutator_events,
             active_sequence_trackers: 0,
-            evicted_ui_resources: false,
+            // cc/trees/proxy_impl.cc:823-824. A hidden widget can lose
+            // scrollbar resources even when Viz keeps its last frame.
+            evicted_ui_resources: host.EvictedUIResourcesExist(),
             trace_id: args.trace_id,
             consecutive_no_damage_main_frames: 0,
         };

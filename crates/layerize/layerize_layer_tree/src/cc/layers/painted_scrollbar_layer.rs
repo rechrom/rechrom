@@ -376,6 +376,21 @@ impl LayerObject for PaintedScrollbarLayer {
         host: Option<MainLayerHostId>,
         c: &mut LayerContext<'_>,
     ) {
+        // cc/layers/painted_scrollbar_layer.cc:123-132. Detaching drops
+        // both ScopedUIResources. Neither bitmap may be recreated by the
+        // previous host after this scrollbar has gone away.
+        if let Some(old) = self.base().host_id().filter(|id| Some(*id) != host) {
+            c.Host(old).WaitForProtectedSequenceCompletion();
+            let mut state = self.state_.write().unwrap_or_else(|e| e.into_inner());
+            for id in [
+                std::mem::take(&mut state.thumb_resource),
+                std::mem::take(&mut state.track_and_buttons_resource),
+            ] {
+                if id != UIResourceId::default() {
+                    c.HostMut(old).DeleteUIResource(id);
+                }
+            }
+        }
         LayerObject::SetLayerTreeHost(self.base(), allocation, host, c);
     }
 }

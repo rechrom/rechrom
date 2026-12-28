@@ -106,6 +106,32 @@ impl WindowCompositor {
         Ok(())
     }
 
+    pub fn release_thumbnail(&mut self, viz: &mut VizEngine, surface: SurfaceId) {
+        if let Some(resources) = viz.DestroySurface(surface) {
+            self.sink.reclaim(resources);
+        }
+    }
+
+    /// The thumbnail is an immutable slim UI resource. No layer in this
+    /// tree references the tab surface or its frame sink.
+    pub fn submit_thumbnail(
+        &mut self,
+        viz: &mut VizEngine,
+        thumbnail: crate::page_presentation::Thumbnail,
+        pixels: &[u32],
+    ) -> io::Result<()> {
+        let bounds = DeviceRect::FromXYWH(0, 0, thumbnail.width as i32, thumbnail.height as i32);
+        let image = self.sink.create_ui_resource(bounds.size(), bytemuck::cast_slice(pixels))?;
+        let mut tree = LayerTree::default();
+        tree.set_viewport(bounds, 1., Color4f::default());
+        tree.set_group(0, bounds, vec![Layer::UIResource { bounds, image, opacity: 1. }]);
+        let frame = tree.generate_frame(&mut self.sink, Default::default())
+            .ok_or_else(|| io::Error::other("empty thumbnail"))?;
+        let submission = viz.SubmitFrame(thumbnail.surface, frame).map_err(io::Error::other)?;
+        self.sink.reclaim(submission.returned_resources);
+        Ok(())
+    }
+
     pub fn release(&mut self, viz: &mut VizEngine) {
         if let Some((root, _)) = self.root.take() {
             if let Some(resources) = viz.DestroySurface(root.surface_id) {

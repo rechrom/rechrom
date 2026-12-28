@@ -11,4 +11,5 @@ pub(crate) enum DisplayExecutor {
 pub(crate) struct Config {
     pub display_executor: DisplayExecutor,
     pub capture_frames: bool,
+    pub max_saved_frames: usize,
 }

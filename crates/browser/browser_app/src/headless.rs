@@ -54,7 +54,7 @@ pub fn run(
         output,
         target: DisplayTarget::Offscreen(Default::default()),
         frame_source,
-        config: crate::app::presentation_config(true),
+        config: crate::app::presentation_config(true, options.max_saved_frames),
     };
     let commands = crate::browser_host::spawn(
         context,
