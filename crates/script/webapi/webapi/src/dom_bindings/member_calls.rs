@@ -50,9 +50,25 @@ impl DOMJavaScriptBindings {
         if matches!(member, "__cssStyleLength" | "__cssStyleItem") {
             return self.CallCSSStyleDeclaration(receiver, member, arguments);
         }
-        // Operations of the generated CSS interfaces (`css_wrappers`).
-        if let Some(result) = self.DispatchCSS(receiver, IDLOperation::Call, member, arguments) {
-            return result;
+        // Whether the receiver is a node wrapper of this Document. Blink's
+        // generated operation callback (bind_gen operation.py
+        // `make_operation_callback_def`) calls the receiver's own C++
+        // method; it never asks the other wrapper types first. A node's
+        // wrapper id is its arena id (`FindNodeById` accepts only 1..=arena
+        // length), and the receiver-keyed tables probed below allocate
+        // from disjoint ranges (CSSOM and ElementInternals / CustomStateSet
+        // wrappers from 1 << 62, WebGL contexts from 1 << 60), so those
+        // probes answer no node id and a node receiver skips them. Arena
+        // ids are never reused for those tables, so the answer stays valid
+        // for the rest of this call. `false` while the Document is borrowed
+        // keeps the full routing.
+        let node_receiver = self.IsNodeWrapper(receiver);
+        // Operations of the generated CSS interfaces (`css_wrappers`): the
+        // CSS area answers only a CSS wrapper (`CSSArea::ReceiverOf`).
+        if !node_receiver {
+            if let Some(result) = self.DispatchCSS(receiver, IDLOperation::Call, member, arguments) {
+                return result;
+            }
         }
         // Operations of the generated EventTarget and Event-family
         // interfaces (`webapi_events::bindings`).
@@ -112,10 +128,15 @@ impl DOMJavaScriptBindings {
                 return HostResult::default();
             }
         }
-        if let Some(result) =
-            self.DispatchElementInternalsMember(receiver, IDLOperation::Call, member, arguments)
-        {
-            return result;
+        // ElementInternals / CustomStateSet operations: the area answers
+        // only its own native objects in the store (`InternalsArea::
+        // Dispatch`), never a node id.
+        if !node_receiver {
+            if let Some(result) =
+                self.DispatchElementInternalsMember(receiver, IDLOperation::Call, member, arguments)
+            {
+                return result;
+            }
         }
         // Constraint validation (Blink core/html/forms; `webapi_html`).
         if webapi_html::form_validation::IsFormValidationMember(member) {
@@ -129,7 +150,9 @@ impl DOMJavaScriptBindings {
                 arguments,
             );
         }
-        if self.webgl_contexts.Contains(receiver) {
+        // A WebGL context's id counts from 1 << 60 (`WebGLContexts`), never
+        // a node's arena id.
+        if !node_receiver && self.webgl_contexts.Contains(receiver) {
             // The generated WebGLRenderingContextBase members
             // (modules/webgl), then the host-answered ones; draw calls mark
             // the canvas dirty through the Page handler.

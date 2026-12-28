@@ -98,6 +98,14 @@ impl DOMJavaScriptBindings {
         if let Some(prepared) = self.PrepareNodeAttributeGetter(call) {
             return prepared;
         }
+        // A generated operation, attribute setter or EventHandler accessor
+        // on a node of this Document: only the node branches of this chain
+        // and its receiver-member tail can answer it
+        // (`PrepareNodeBindingMember`), so it skips the Window-store, fetch,
+        // events, CSS and WebGL probes below.
+        if let Some(prepared) = self.PrepareNodeBindingMember(call) {
+            return prepared;
+        }
         // The global's indexed property getter (V8Window's indexed
         // interceptor, `GLOBAL_INDEXED_GETTER`): DOMWindow::
         // AnonymousIndexedGetter (dom_window.cc:462-472), the frame's child
@@ -400,31 +408,8 @@ impl DOMJavaScriptBindings {
             }
         }
         // HTMLElement.innerText's setter and HTMLOptionsCollection's
-        // mutators (`webapi_html::html_element_text`, `options_collection`):
-        // several DOM mutations, each applied before the next is computed.
-        let options_root = |id: HostObjectId| {
-            self.collections
-                .borrow()
-                .get(&id)
-                .filter(|collection| collection.kind == "options")
-                .map(|collection| collection.root)
-        };
-        let realm = webapi_html::text_and_options_members::TextAndOptionsRealm {
-            document: &self.document,
-            emit: &self.emit_mutation,
-            options_root: &options_root,
-            local: &|value| self.LocalHostObject(value),
-            is_html_element: &|id| self.ImplementsDOMInterface(id, "HTMLElement"),
-            dom_exception: &|name, message| {
-                self.CreateNativeDOMExceptionValues(
-                    HostValue::String(name.to_owned()),
-                    HostValue::String(message.to_owned()),
-                )
-            },
-        };
-        if let Some(continuation) =
-            webapi_html::text_and_options_members::PrepareTextAndOptionsMember(&realm, call)
-        {
+        // mutators (`PrepareTextAndOptions`).
+        if let Some(continuation) = self.PrepareTextAndOptions(call) {
             return Some(continuation);
         }
         // FontFaceSet.ready (a host member: the Document's ready property)
@@ -623,6 +608,20 @@ impl DOMJavaScriptBindings {
         if let Some(continuation) = self.PrepareXPathMember(call) {
             return Some(continuation);
         }
+        self.PrepareReceiverMember(call)
+    }
+
+    /// The tail of PrepareHostInvocation, shared with
+    /// `PrepareNodeBindingMember`: the members keyed on the receiver's own
+    /// host member once every wrapper-table branch above has declined (the
+    /// `'operations` group: range selection, element scroll,
+    /// scrollIntoView, checkVisibility, the point queries, fullscreen and
+    /// the editor commands; the fetch-area raw members; the DOMException
+    /// constructor; dispatchEvent; ElementInternals validation; focus /
+    /// blur, select, click, checkValidity / reportValidity, submit /
+    /// requestSubmit; Document.open / close / write / writeln; the scoped
+    /// mutation).
+    fn PrepareReceiverMember(&mut self, call: &HostCall<'_>) -> Option<HostContinuation> {
         // Ordinary properties are resolved by the JavaScript engine. Do not
         // prepare a native mutation until an installed IDL setter is selected.
         if call.operation == HostOperation::kSet && self.UsesOrdinaryNodeProperties(call.receiver) {
@@ -1025,6 +1024,114 @@ impl DOMJavaScriptBindings {
         // The chain's raw-member tail declines `__domAttributeGetter`: the
         // generated getter is dispatched by the invocation.
         Some(None)
+    }
+
+    /// PrepareHostInvocation for a generated member function's typed call
+    /// (`HostCall::binding`: an operation, the stringifier, an attribute
+    /// setter or an EventHandler accessor, with the receiver first) whose
+    /// receiver is a node wrapper of this Document. `None` for any other
+    /// call, which keeps the full chain; otherwise the chain's answer.
+    ///
+    /// Blink's generated operation and attribute-setter callbacks
+    /// (bind_gen operation.py `make_operation_callback_def`, attribute.py
+    /// `make_attribute_set_callback_def`) call the receiver's own C++
+    /// method directly; they never ask every other wrapper type first.
+    /// By the time this runs the chain's head has run (the cross-document
+    /// Node members, `PrepareCrossDocumentNodeMember`), and of the branches
+    /// between here and the receiver-member tail none other than the four
+    /// below answers a node receiver:
+    ///
+    /// - The receiver-keyed branches look the receiver up in a table of
+    ///   non-node wrappers: the Window store's Storage, IdleDeadline,
+    ///   Performance, GPU, Path2D and 2D-context objects, the WebGL
+    ///   contexts, the CSS wrapper table (FontFace.load, CSSStyleSheet.
+    ///   replace, FontFaceSet.load), the fetch area's objects, DataTransfer
+    ///   and setDragImage, CustomElementRegistry, CloseWatcher, History,
+    ///   MediaQueryList, the supplements and TreeWalker / NodeIterator. A
+    ///   node's wrapper id is its arena id (`FindNodeById` accepts only
+    ///   1..=arena length); those tables allocate from 1 << 62 (WebGL from
+    ///   1 << 60, the Window-owned Navigator and Clipboard down from
+    ///   `u64::MAX`), so no lookup finds a node.
+    /// - The Window branches (name setter, fetch, createImageBitmap,
+    ///   postMessage, getComputedStyle, matchMedia) require receiver id 0,
+    ///   which names no node; the rest match raw members (`member` is empty
+    ///   for a typed call) or getters (`__domAttributeGetter` only).
+    ///
+    /// The node branches run here in the chain's order: `PrepareAnimationMember`
+    /// (Animatable.animate / getAnimations, and the animation host binding
+    /// the chain runs for every call reaching it), `PrepareIndexedDBMember`
+    /// (no IndexedDB wrapper is a node; the call binds the Page's backend as
+    /// the chain's does), `PrepareTextAndOptions` (HTMLElement.innerText /
+    /// outerText setters, HTMLSelectElement.length and add / remove) and
+    /// `PrepareXPathMember` (Document.createExpression / createNSResolver /
+    /// evaluate), then the chain's receiver-member tail
+    /// (`PrepareReceiverMember`: the `'operations` group, focus / blur,
+    /// select, click, validation, submit, the Document parser members and
+    /// the scoped mutation) unchanged. A branch added to
+    /// PrepareHostInvocation that answers a typed call on a node receiver
+    /// must also be added here, in the same relative order.
+    fn PrepareNodeBindingMember(&mut self, call: &HostCall<'_>) -> Option<Option<HostContinuation>> {
+        if call.receiver != 0
+            || call.operation != HostOperation::kCall
+            || call.symbol != HostSymbol::kNone
+            || BindingMemberRef::Of(call).is_none()
+        {
+            return None;
+        }
+        // The tail reads the receiver of a typed call only as a plain
+        // object reference (a retained one keeps the full chain).
+        let [HostValue::Object(HostObjectRef { id }), ..] = call.arguments else {
+            return None;
+        };
+        if !self.IsNodeWrapper(*id) {
+            return None;
+        }
+        {
+            let local = |value: &HostValue| self.LocalHostObject(value);
+            // Element / Document's animation members (`webapi_dom::
+            // animatable`), and the animation host binding.
+            if let Some(continuation) = self.PrepareAnimationMember(call, &local) {
+                return Some(Some(continuation));
+            }
+            // Binds the IndexedDB backend as the chain's does.
+            if let Some(continuation) = self.PrepareIndexedDBMember(call, &local) {
+                return Some(Some(continuation));
+            }
+        }
+        if let Some(continuation) = self.PrepareTextAndOptions(call) {
+            return Some(Some(continuation));
+        }
+        if let Some(continuation) = self.PrepareXPathMember(call) {
+            return Some(Some(continuation));
+        }
+        Some(self.PrepareReceiverMember(call))
+    }
+
+    /// HTMLElement.innerText's setter and HTMLOptionsCollection's mutators
+    /// (`webapi_html::html_element_text`, `options_collection`): several
+    /// DOM mutations, each applied before the next is computed.
+    fn PrepareTextAndOptions(&self, call: &HostCall<'_>) -> Option<HostContinuation> {
+        let options_root = |id: HostObjectId| {
+            self.collections
+                .borrow()
+                .get(&id)
+                .filter(|collection| collection.kind == "options")
+                .map(|collection| collection.root)
+        };
+        let realm = webapi_html::text_and_options_members::TextAndOptionsRealm {
+            document: &self.document,
+            emit: &self.emit_mutation,
+            options_root: &options_root,
+            local: &|value| self.LocalHostObject(value),
+            is_html_element: &|id| self.ImplementsDOMInterface(id, "HTMLElement"),
+            dom_exception: &|name, message| {
+                self.CreateNativeDOMExceptionValues(
+                    HostValue::String(name.to_owned()),
+                    HostValue::String(message.to_owned()),
+                )
+            },
+        };
+        webapi_html::text_and_options_members::PrepareTextAndOptionsMember(&realm, call)
     }
 
     /// Document::defaultView (document.idl): the Window projected into the
