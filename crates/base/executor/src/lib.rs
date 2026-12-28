@@ -1,5 +1,12 @@
 //! Injectable execution of finite, owned work. No engine or Page dependencies.
-use std::{io, sync::Arc, time::Duration};
+use std::{
+    io,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex,
+    },
+    time::Duration,
+};
 pub type Task = Box<dyn FnOnce() + Send + 'static>;
 
 /// A single waiting sequence with a coalescing wake. Wake must be retained
@@ -54,7 +61,7 @@ impl DelayedTasks {
     fn run(
         &self,
         receiver: std::sync::mpsc::Receiver<(std::time::Instant, Task)>,
-        ready: std::sync::mpsc::Sender<Task>,
+        ready: Arc<PoolWorkers>,
     ) -> io::Result<()> {
         let mut pending = Vec::new();
         loop {
@@ -72,9 +79,7 @@ impl DelayedTasks {
             if let Some((index, deadline)) = next {
                 if deadline <= std::time::Instant::now() {
                     let (_, task) = pending.swap_remove(index);
-                    if ready.send(task).is_err() {
-                        return Ok(());
-                    }
+                    ready.post(task)?;
                     continue;
                 }
             }
@@ -155,12 +160,80 @@ pub fn inline() -> Arc<dyn Executor> {
 // A reusable platform pool with inline progress for nested work when saturated.
 thread_local! { static CURRENT_POOL: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) }; }
 static NEXT_POOL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-pub struct PoolExecutor {
+// Chromium base/task/thread_pool/thread_group_impl.cc:907-949,995-1035
+// separates the concurrency limit from the number of workers started.
+// Each Rechrom pool has its own queue, so avoid a standby thread per pool.
+// A started lane stays available for subsequent bursts (including raster).
+struct PoolWorkers {
     id: u64,
+    name: String,
+    stack_size: usize,
+    initialize_thread: Arc<dyn Fn() + Send + Sync>,
     lanes: usize,
-    busy: Arc<std::sync::atomic::AtomicUsize>,
+    started: AtomicUsize,
+    starting: Mutex<()>,
+    outstanding: Arc<AtomicUsize>,
     sender: std::sync::mpsc::Sender<Task>,
-    delayed_sender: std::sync::mpsc::Sender<(std::time::Instant, Task)>,
+    receiver: Arc<Mutex<std::sync::mpsc::Receiver<Task>>>,
+}
+
+impl PoolWorkers {
+    #[cold]
+    fn start_lane_if_needed(&self) -> io::Result<()> {
+        let _guard = self.starting.lock().unwrap();
+        let started = self.started.load(Ordering::Relaxed);
+        // Other posters can arrive out of order or finish while we wait.
+        if started >= self.lanes || started >= self.outstanding.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        let id = self.id;
+        let receiver = self.receiver.clone();
+        let outstanding = self.outstanding.clone();
+        let initialize_thread = self.initialize_thread.clone();
+        std::thread::Builder::new()
+            .name(format!("{}-{}", self.name, started))
+            .stack_size(self.stack_size)
+            .spawn(move || {
+                initialize_thread();
+                CURRENT_POOL.set(Some(id));
+                loop {
+                    let task = receiver.lock().unwrap_or_else(|e| e.into_inner()).recv();
+                    let Ok(task) = task else { break };
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(task));
+                    outstanding.fetch_sub(1, Ordering::SeqCst);
+                }
+            })?;
+        self.started.store(started + 1, Ordering::Release);
+        Ok(())
+    }
+
+    fn post(&self, task: Task) -> io::Result<()> {
+        // Count queued work too. Concurrent coordinators may both submit
+        // children and wait before a newly spawned lane begins executing.
+        let previous = self.outstanding.fetch_add(1, Ordering::SeqCst);
+        let nested = CURRENT_POOL.get() == Some(self.id);
+        if previous >= self.lanes && nested {
+            self.outstanding.fetch_sub(1, Ordering::SeqCst);
+            task();
+            return Ok(());
+        }
+        let started = self.started.load(Ordering::Acquire);
+        if previous >= started && started < self.lanes {
+            if let Err(error) = self.start_lane_if_needed() {
+                self.outstanding.fetch_sub(1, Ordering::SeqCst);
+                return Err(error);
+            }
+        }
+        self.sender.send(task).map_err(|_| {
+            self.outstanding.fetch_sub(1, Ordering::SeqCst);
+            io::Error::other("executor stopped")
+        })
+    }
+}
+
+pub struct PoolExecutor {
+    workers: Arc<PoolWorkers>,
+    delayed_sender: Mutex<Option<std::sync::mpsc::Sender<(std::time::Instant, Task)>>>,
     delayed: Arc<DelayedTasks>,
 }
 impl PoolExecutor {
@@ -202,83 +275,61 @@ impl PoolExecutor {
                 "executor requires a lane",
             ));
         }
-        let id = NEXT_POOL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let busy = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let (sender, receiver) = std::sync::mpsc::channel::<Task>();
-        let receiver = Arc::new(std::sync::Mutex::new(receiver));
-        for lane in 0..lanes {
-            let receiver = receiver.clone();
-            let busy = busy.clone();
-            let initialize_thread = initialize_thread.clone();
-            std::thread::Builder::new()
-                .name(format!("{name}-{lane}"))
-                .stack_size(stack_size)
-                .spawn(move || {
-                    initialize_thread();
-                    CURRENT_POOL.set(Some(id));
-                    loop {
-                        let task = receiver.lock().unwrap_or_else(|e| e.into_inner()).recv();
-                        let Ok(task) = task else {
-                            break;
-                        };
-                        // The task owns result/error delivery. Preserve the worker
-                        // after a task panic; the normal panic hook remains visible.
-                        busy.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(task));
-                        busy.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-                    }
-                })?;
+        let (sender, receiver) = std::sync::mpsc::channel();
+        Ok(Self {
+            workers: Arc::new(PoolWorkers {
+                id: NEXT_POOL.fetch_add(1, Ordering::Relaxed),
+                name: name.to_owned(),
+                stack_size,
+                initialize_thread,
+                lanes,
+                started: AtomicUsize::new(0),
+                starting: Mutex::new(()),
+                outstanding: Arc::new(AtomicUsize::new(0)),
+                sender,
+                receiver: Arc::new(Mutex::new(receiver)),
+            }),
+            delayed_sender: Mutex::new(None),
+            delayed: Arc::new(DelayedTasks {
+                timer,
+                stopped: std::sync::atomic::AtomicBool::new(false),
+            }),
+        })
+    }
+
+    // An immediate-only pool needs no dedicated deadline waiter.
+    // On Web each such waiter otherwise owns a Worker, Wasm instance and stack.
+    fn timer_sender(&self) -> io::Result<std::sync::mpsc::Sender<(std::time::Instant, Task)>> {
+        let mut slot = self.delayed_sender.lock().unwrap();
+        if let Some(sender) = &*slot {
+            return Ok(sender.clone());
         }
-        // A delayed task waits on this timer thread and enters the worker queue
-        // only when due. Sleeping in a worker would starve the pool when callers
-        // repeatedly replace deadlines, as compositor schedulers routinely do.
-        let (delayed_sender, delayed_receiver) =
-            std::sync::mpsc::channel::<(std::time::Instant, Task)>();
-        let ready = sender.clone();
-        let delayed = Arc::new(DelayedTasks {
-            timer,
-            stopped: std::sync::atomic::AtomicBool::new(false),
-        });
-        let worker = delayed.clone();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let ready = self.workers.clone();
+        let worker = self.delayed.clone();
+        let initialize_thread = self.workers.initialize_thread.clone();
         std::thread::Builder::new()
-            .name(format!("{name}-timer"))
-            .stack_size(stack_size)
+            .name(format!("{}-timer", self.workers.name))
+            .stack_size(self.workers.stack_size)
             .spawn(move || {
                 initialize_thread();
-                if let Err(error) = worker.run(delayed_receiver, ready) {
+                if let Err(error) = worker.run(receiver, ready) {
                     eprintln!("executor-delayed-timer: {error}");
                 }
             })?;
-        Ok(Self {
-            id,
-            lanes,
-            busy,
-            sender,
-            delayed_sender,
-            delayed,
-        })
+        *slot = Some(sender.clone());
+        Ok(sender)
     }
 }
 impl Executor for PoolExecutor {
     fn execute(&self, task: Task) -> io::Result<()> {
-        // A raster coordinator may submit child tiles and wait for them.
-        // Execute a child directly when this pool has no free lane, including
-        // a one-lane pool. This avoids worker starvation and also permits a
-        // synchronous executor without changing engine control flow.
-        if CURRENT_POOL.get() == Some(self.id)
-            && self.busy.load(std::sync::atomic::Ordering::SeqCst) >= self.lanes
-        {
-            task();
-            return Ok(());
-        }
-        self.sender
-            .send(task)
-            .map_err(|_| io::Error::other("executor stopped"))
+        self.workers.post(task)
     }
 
     fn execute_after(&self, delay: Duration, task: Task) -> io::Result<()> {
-        self.delayed_sender
-            .send((std::time::Instant::now() + delay, task))
+        let deadline = std::time::Instant::now() + delay;
+        self.timer_sender()?
+            .send((deadline, task))
             .map_err(|_| io::Error::other("executor timer stopped"))?;
         self.delayed.timer.wake();
         Ok(())
@@ -287,6 +338,9 @@ impl Executor for PoolExecutor {
 
 impl Drop for PoolExecutor {
     fn drop(&mut self) {
+        if self.delayed_sender.get_mut().unwrap().is_none() {
+            return;
+        }
         self.delayed
             .stopped
             .store(true, std::sync::atomic::Ordering::Release);
@@ -325,7 +379,7 @@ mod tests {
         )
         .unwrap();
         let timeout = Duration::from_secs(3);
-        assert_eq!(waits.recv_timeout(timeout).unwrap(), None);
+        assert!(pool.delayed_sender.lock().unwrap().is_none());
         let (tx, tasks) = std::sync::mpsc::channel();
         let later = tx.clone();
         pool.execute_after(
@@ -333,7 +387,8 @@ mod tests {
             Box::new(move || later.send(2).unwrap()),
         )
         .unwrap();
-        assert!(waits.recv_timeout(timeout).unwrap().is_some());
+        // The waiter may run before the first message arrives.
+        while waits.recv_timeout(timeout).unwrap().is_none() {}
         pool.execute_after(Duration::ZERO, Box::new(move || tx.send(1).unwrap()))
             .unwrap();
         assert_eq!(tasks.recv_timeout(timeout).unwrap(), 1);
@@ -343,6 +398,28 @@ mod tests {
             tasks.recv_timeout(timeout),
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
         );
+    }
+
+    #[test]
+    fn pool_starts_only_demanded_lanes() {
+        let pool = PoolExecutor::new("demand", 1024 * 1024, 3).unwrap();
+        let timeout = Duration::from_secs(3);
+        assert_eq!(pool.workers.started.load(Ordering::Acquire), 0);
+        let (tx, started) = std::sync::mpsc::channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        let first = tx.clone();
+        pool.execute(Box::new(move || {
+            first.send(()).unwrap();
+            wait.recv_timeout(timeout).unwrap();
+        }))
+        .unwrap();
+        started.recv_timeout(timeout).unwrap();
+        assert_eq!(pool.workers.started.load(Ordering::Acquire), 1);
+        pool.execute(Box::new(move || tx.send(()).unwrap()))
+            .unwrap();
+        started.recv_timeout(timeout).unwrap();
+        assert_eq!(pool.workers.started.load(Ordering::Acquire), 2);
+        release.send(()).unwrap();
     }
 
     #[test]
@@ -380,5 +457,6 @@ mod tests {
                 .unwrap(),
             local
         );
+        assert!(pool.delayed_sender.lock().unwrap().is_none());
     }
 }

@@ -456,6 +456,19 @@ owns the application event loop. A thread created by the engine runs
 `wasi_thread_start` in another worker with that memory. The outer UI thread
 does not block on Rust. The host supplies animation frames on demand.
 
+The executor starts pool threads as tasks arrive, up to each pool's
+concurrency limit. It reuses started threads and creates a timer thread
+only when a pool receives delayed work. Document and compositor event
+loops still have dedicated threads.
+
+For uncaught Worker failures, `onError` receives an Error whose message
+includes the cause, Worker ID, phase, linear memory size and Worker count.
+Use `error.stack` for the full trace. Resident memory can differ from the
+addressable size shown here. A browser that terminates the
+page may never run this callback. Run
+`python3 apps/rechrom_web/tests/worker_error.py URL --engine webkit`
+against the locally served example to test reporting with a real Wasm trap.
+
 The Web host imports 64 MiB for static data and the reactor stack. Before
 spawning workers it asks the WASI allocator to reserve heap space and immediately
 returns it for reuse. This reduces concurrent shared memory growth during

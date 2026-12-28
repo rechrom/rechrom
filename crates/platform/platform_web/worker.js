@@ -6,6 +6,11 @@ const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 const read = (ptr, size) => decoder.decode(new Uint8Array(memory.buffer, ptr, size).slice());
 const send = (message, transfer = []) => postMessage(message, transfer);
+function reportError(error, phase) {
+  // JavaScriptCore's stack can contain only WebAssembly locations. Keep the
+  // exception text independent of the stack so the host can show the cause.
+  send({ type: 'error', phase, message: String(error), stack: error?.stack });
+}
 function input(data) {
   const ptr = api.input(data.byteLength);
   new Uint8Array(memory.buffer, ptr, data.byteLength).set(data);
@@ -20,7 +25,9 @@ const rechrom = {
   },
   deadline(delay) {
     clearTimeout(timer);
-    if (delay >= 0) timer = setTimeout(() => api.timer(), Math.min(2147483647, delay));
+    if (delay >= 0) timer = setTimeout(() => {
+      try { api.timer(); } catch (error) { reportError(error, 'timer'); }
+    }, Math.min(2147483647, delay));
   },
   title(ptr, length) { send({ type: 'title', value: read(ptr, length) }); },
   cursor(ptr, length) { send({ type: 'cursor', value: read(ptr, length) }); },
@@ -58,6 +65,7 @@ const rechrom = {
 // await between imports would let queued input run before instantiation.
 let loading;
 self.onmessage = async ({ data: msg }) => {
+  let phase = msg.type;
   try {
     if (loading) await loading;
     switch (msg.type) {
@@ -76,8 +84,10 @@ self.onmessage = async ({ data: msg }) => {
           if (intl) imports.intl = intl.intlImports(memory);
           if (script) imports.scriptruntime = script.scriptImports(memory, () => api);
         }
+        phase = 'instantiate';
         api = new WebAssembly.Instance(msg.module, { ...imports, rechrom }).exports;
         if (msg.tid) {
+          phase = 'wasi_thread_start';
           if (imports.scriptruntime) {
             // The document thread has a synchronous Rust event loop. Allow
             // the host VM to run its jobs at Rechrom microtask checkpoints.
@@ -89,6 +99,7 @@ self.onmessage = async ({ data: msg }) => {
           self.close();
           return;
         }
+        phase = 'start';
         api._initialize();
         input(encoder.encode(msg.settings.join('\0')));
         if (!api.start(...msg.size, navigator.hardwareConcurrency || 0, ...msg.pointers, msg.initialHeapBytes)) {
@@ -121,6 +132,6 @@ self.onmessage = async ({ data: msg }) => {
         break;
     }
   } catch (error) {
-    send({ type: 'error', message: String(error.stack || error) });
+    reportError(error, phase);
   }
 };

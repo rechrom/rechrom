@@ -118,6 +118,7 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
     ready.reject(new Error('Rechrom closed during startup'));
   }
   function fail(error) {
+    if (signal.aborted) return;
     ready.reject(error);
     dispose();
     onError(error);
@@ -190,9 +191,22 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
     return !context.isContextLost?.();
   }
   function startWorker(options) {
-    const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+    function workerFailed(phase, message, stack) {
+      if (signal.aborted) return;
+      const size = Math.ceil(memory.buffer.byteLength / 1048576);
+      const error = new Error(`${message} [Worker ${options.tid ?? 'UI'}, ${phase}, WASM ${size} MiB, workers=${workers.size}]`);
+      if (stack) error.stack = error.message + '\n' + stack;
+      fail(error);
+    }
+    let worker;
+    try {
+      worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+    } catch (error) {
+      workerFailed('create', String(error), error.stack);
+      return;
+    }
     workers.add(worker);
-    worker.onerror = event => fail(new Error(event.message || 'Worker failed'));
+    worker.onerror = event => workerFailed('uncaught', event.message || 'Worker failed', event.error?.stack);
     worker.onmessage = ({ data: m }) => {
       if (signal.aborted) return;
       switch (m.type) {
@@ -236,13 +250,17 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
         case 'cursor':
           canvas.style.cursor = m.value.includes('kHand') ? 'pointer' : m.value.includes('kIBeam') ? 'text' : 'auto';
           break;
-        case 'error': fail(new Error(m.message)); break;
+        case 'error': workerFailed(m.phase, m.message, m.stack); break;
         case 'log': (m.fd === 1 ? console.log : console.error)(m.text); break;
         case 'ready': ready.resolve(); break;
         case 'close': dispose(); break;
       }
     };
-    worker.postMessage({ type: 'boot', module, memory, counters, fonts: !!fonts, ...options });
+    try {
+      worker.postMessage({ type: 'boot', module, memory, counters, fonts: !!fonts, ...options });
+    } catch (error) {
+      workerFailed('boot', String(error), error.stack);
+    }
     return worker;
   }
   resize();
@@ -261,6 +279,7 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
   ui = startWorker({ pointers, initialHeapBytes: initialHeapMiB * 1048576, size: [width, height, devicePixelRatio],
     settings: [url, location.origin, navigator.language, zone, navigator.platform,
       canFormat ? '1' : '0', transport === localFetch ? 'fetch' : 'http'] });
+  if (signal.aborted) return ready.promise;
   observer.observe(canvas);
   window.addEventListener('resize', resize, { signal });
   const on = (type, fn) => canvas.addEventListener(type, fn, { signal, passive: false });
