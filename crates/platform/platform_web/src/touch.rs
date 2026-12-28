@@ -4,6 +4,31 @@
 use super::CanvasWindow;
 use platform::host::window::{input_events::*, WindowEvent};
 
+pub struct TouchSample {
+    pub x: f64,
+    pub y: f64,
+    pub radius_x: f32,
+    pub radius_y: f32,
+    pub pressure: f32,
+    pub time: f64,
+}
+
+impl TouchSample {
+    fn apply(&self, point: &mut TouchPoint, previous: Option<Offset>) {
+        if let Some(previous) = previous {
+            point.movement_x = (self.x - previous.x).round() as i32;
+            point.movement_y = (self.y - previous.y).round() as i32;
+        }
+        point.position = Offset {
+            x: self.x,
+            y: self.y,
+        };
+        point.radius_x = self.radius_x;
+        point.radius_y = self.radius_y;
+        point.pressure = self.pressure;
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Contacts {
     live: Vec<(i32, TouchPoint)>,
@@ -16,13 +41,11 @@ impl CanvasWindow {
         &mut self,
         kind: u32,
         id: i32,
-        x: f64,
-        y: f64,
-        radius_x: f32,
-        radius_y: f32,
-        pressure: f32,
+        sample: TouchSample,
+        history: impl ExactSizeIterator<Item = TouchSample>,
         flags: u8,
-        time: f64,
+        delivered_at: f64,
+        refresh_rate: f64,
         now: f64,
     ) -> Option<WindowEvent<T>> {
         let modifiers = self.modifiers(flags);
@@ -64,30 +87,47 @@ impl CanvasWindow {
             p.movement_x = 0;
             p.movement_y = 0;
         }
+        let mut previous = live[index].1.position;
         if !cancel {
             let point = &mut live[index].1;
-            if kind == TouchEventType::kMove {
-                point.movement_x = (x - point.position.x).round() as i32;
-                point.movement_y = (y - point.position.y).round() as i32;
-            }
             point.state = state;
-            point.position = Offset { x, y };
-            point.radius_x = radius_x;
-            point.radius_y = radius_y;
-            point.pressure = pressure;
+            sample.apply(point, (kind == TouchEventType::kMove).then_some(previous));
         }
         contacts.sequence = contacts.sequence.wrapping_add(1).max(1);
-        let event = TouchEvent {
+        let mut event = TouchEvent {
             r#type: kind,
             points: live.iter().map(|(_, p)| p.clone()).collect(),
             modifiers,
-            timestamp: Some(self.clock.at(time, now)),
-            sample_time: Some(time),
+            timestamp: Some(self.clock.at(sample.time, now)),
+            sample_time: Some(sample.time),
+            delivery: Some(TouchDelivery {
+                time: self.clock.at(delivered_at, now),
+                refresh_rate,
+            }),
             touch_start_or_first_touch_move: kind == TouchEventType::kStart
                 || (contacts.first_move && kind == TouchEventType::kMove),
             unique_touch_event_id: contacts.sequence,
             ..Default::default()
         };
+        // As on iOS, the parent spans the whole move. Each historical point
+        // advances only the moving contact, without another delivery or ACK.
+        if kind == TouchEventType::kMove {
+            event.coalesced.reserve(history.len());
+            for earlier in history {
+                let mut points = event.points.clone();
+                earlier.apply(&mut points[index], Some(previous));
+                previous = points[index].position;
+                event.coalesced.push(TouchEvent {
+                    r#type: kind,
+                    points,
+                    modifiers,
+                    timestamp: Some(self.clock.at(earlier.time, now)),
+                    sample_time: Some(earlier.time),
+                    unique_touch_event_id: contacts.sequence,
+                    ..Default::default()
+                });
+            }
+        }
         contacts.first_move = kind == TouchEventType::kStart;
         if cancel {
             live.clear();

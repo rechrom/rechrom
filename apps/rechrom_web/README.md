@@ -377,11 +377,16 @@ sequences and color emoji may differ from native text.
 The canvas forwards mouse and wheel input separately from touch contacts.
 Rechrom recognizes gestures and dispatches compatibility mouse events for
 taps. Each touch packet includes active contacts, their canvas coordinates,
-contact radii, pressure and the host event timestamp. Pointer cancellation
-or unexpected capture loss cancels the active touch sequence. The SDK sets
-`touch-action: none` on the canvas until disposal so the outer page does
-not take over scrolling. Pointer and hover media queries and the maximum
-touch count come from the host browser at startup.
+contact radii, pressure and the host event timestamp. When the host exposes
+`getCoalescedEvents()`, earlier samples for the moving contact travel in
+the same packet. An empty or unavailable history gives a single sample.
+Each packet carries the main thread's delivery time and the refresh rate
+estimated from animation frames (initially 60 Hz).
+
+Pointer cancellation or unexpected capture loss cancels the active touch
+sequence. The SDK sets `touch-action: none` on the canvas until disposal
+so the outer page does not take over scrolling. Pointer and hover media
+queries and the maximum touch count come from the host browser at startup.
 
 ### Text input
 
@@ -412,6 +417,10 @@ served example with QuickJS enabled and a Chinese font installed on the
 host. It verifies distinct Chinese glyphs and uses Playwright Chromium with
 mouse and touch input at 2× scale and checks event types, multi-touch
 cancellation and a committed edit through guest paint.
+
+With `--scroll-probe`, run `python3 apps/rechrom_web/tests/touch_timing.py URL`
+against the example to check the number and timing of samples admitted by
+the engine during a two-finger gesture.
 
 Run `python3 apps/rechrom_web/tests/output.py` against the same example
 to measure large solid-color and moving gradient updates at 1× and 2×.

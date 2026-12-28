@@ -11,6 +11,7 @@ mod output;
 mod services;
 mod text_input;
 mod touch;
+pub use touch::TouchSample;
 use text_input::TextInput;
 pub use fetch::Fetch;
 use input_events::*;

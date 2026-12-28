@@ -3,7 +3,7 @@
 #![cfg(all(target_arch = "wasm32", target_os = "wasi"))]
 use browser_app::{layout::BrowserLayout, Application, Options, UserEvent};
 use platform::{host::window::WindowEvent, pointer_device::PointerDevices};
-use platform_web::{CanvasWindow, Fetch};
+use platform_web::{CanvasWindow, Fetch, TouchSample};
 use std::{
     cell::RefCell,
     ffi::CString,
@@ -258,10 +258,42 @@ pub extern "C" fn touch(
     pressure: f32,
     flags: u8,
     time: f64,
+    delivered_at: f64,
+    refresh_rate: f64,
+    history_bytes: usize,
     now: f64,
 ) {
     dispatch(|b| {
-        if let Some(event) = b.window.touch(kind, id, x, y, radius_x, radius_y, pressure, flags, time, now) {
+        let sample = TouchSample {
+            x,
+            y,
+            radius_x,
+            radius_y,
+            pressure,
+            time,
+        };
+        let event = INPUT.with_borrow(|data| {
+            // canvas.js touchHistory packs six doubles per sample. The shared
+            // byte buffer has no alignment guarantee and may hold another input
+            // when this dispatch has no history.
+            let (values, _) = data[..history_bytes].as_chunks::<8>();
+            let (rows, _) = values.as_chunks::<6>();
+            let history = rows.iter().map(|row| {
+                let [x, y, radius_x, radius_y, pressure, time] = row.map(f64::from_le_bytes);
+                TouchSample {
+                    x,
+                    y,
+                    radius_x: radius_x as f32,
+                    radius_y: radius_y as f32,
+                    pressure: pressure as f32,
+                    time,
+                }
+            });
+            b.window.touch(
+                kind, id, sample, history, flags, delivered_at, refresh_rate, now,
+            )
+        });
+        if let Some(event) = event {
             b.send(event);
         }
     })

@@ -35,6 +35,28 @@ function encodeHeaders(headers) {
   return Uint8Array.from(lines.join('\n'), c => c.charCodeAt(0));
 }
 
+// Pointer Events § Coalesced events. The parent move already carries the
+// latest sample. Historical events may have no target for offsetX/Y, so
+// locate them relative to the dispatched event in the same CSS coordinates.
+function touchHistory(event, x, y) {
+  const samples = event.getCoalescedEvents?.();
+  if (!samples?.length) return;
+  let data, n = 0, last = -Infinity;
+  for (const sample of samples) {
+    if (sample.pointerId !== event.pointerId ||
+        !(last < sample.timeStamp && sample.timeStamp < event.timeStamp)) continue;
+    last = sample.timeStamp;
+    data ??= new Float64Array(samples.length * 6);
+    data[n++] = x + (sample.clientX - event.clientX);
+    data[n++] = y + (sample.clientY - event.clientY);
+    data[n++] = sample.width / 2;
+    data[n++] = sample.height / 2;
+    data[n++] = sample.pressure;
+    data[n++] = (performance.timeOrigin + sample.timeStamp) / 1000;
+  }
+  if (n) return new Uint8Array(data.buffer, 0, n * Float64Array.BYTES_PER_ELEMENT);
+}
+
 export async function createBrowser({ canvas, url = 'about:home', transport = localFetch, textInput = createTextInput, fonts = true,
   initialHeapMiB = 672,
   wasm = new URL('./rechrom.wasm', import.meta.url), onFirstFrame, onTitle, onError = console.error }) {
@@ -333,6 +355,7 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
     on(name, e => {
       const touch = e.pointerType === 'touch';
       if (touch ? kind === 3 || kind === 4 : !e.isPrimary || kind >= 5) return;
+      const delivery = touch && (performance.timeOrigin + performance.now()) / 1000;
       if (kind === 1) {
         if (e.isPrimary) {
           const focused = canvas.ownerDocument.activeElement;
@@ -343,8 +366,12 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
       }
       if (kind === 2 && e.isPrimary) client?.activate?.();
       if (touch) {
-        post('touch', [kind, e.pointerId, e.offsetX, e.offsetY, e.width / 2, e.height / 2,
-          e.pressure, flags(e), (performance.timeOrigin + e.timeStamp) / 1000]);
+        const x = e.offsetX, y = e.offsetY;
+        const args = [kind, e.pointerId, x, y, e.width / 2, e.height / 2, e.pressure,
+          flags(e), (performance.timeOrigin + e.timeStamp) / 1000, delivery, 1 / interval];
+        const data = kind === 0 ? touchHistory(e, x, y) : undefined;
+        if (data) ui.postMessage({ type: 'touch', args, data }, [data.buffer]);
+        else post('touch', args);
       } else {
         post('mouse', [kind, e.offsetX, e.offsetY, e.button, e.buttons, e.detail || 1, flags(e)]);
       }
