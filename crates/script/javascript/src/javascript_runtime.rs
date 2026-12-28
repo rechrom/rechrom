@@ -683,7 +683,7 @@ pub struct JavaScriptNativeObjectReference {
     binding: JavaScriptValue,
 }
 impl JavaScriptNativeObjectReference {
-    pub(crate) fn new(
+    pub fn new(
         namespace: WeakJavaScriptHostObjectNamespace,
         native: Rc<dyn Any>,
         binding: JavaScriptValue,
@@ -1086,7 +1086,7 @@ struct JavaScriptCallbackContextState {
     terminating: std::cell::Cell<bool>,
 }
 impl JavaScriptCallbackContext {
-    pub(crate) fn new(identity: u64, world_id: i32) -> Self {
+    pub fn new(identity: u64, world_id: i32) -> Self {
         Self(Rc::new(JavaScriptCallbackContextState {
             identity,
             world_id,
@@ -1110,10 +1110,10 @@ impl JavaScriptCallbackContext {
     pub fn IsExecutionTerminating(&self) -> bool {
         self.0.terminating.get()
     }
-    pub(crate) fn Invalidate(&self) {
+    pub fn Invalidate(&self) {
         self.0.valid.set(false);
     }
-    pub(crate) fn SetPaused(&self, value: bool) {
+    pub fn SetPaused(&self, value: bool) {
         self.0.paused.set(value);
     }
     pub(crate) fn SetTerminating(&self) {

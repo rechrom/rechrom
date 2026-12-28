@@ -37,8 +37,8 @@ const rechrom = {
   fetch_cancel(id) { send({ type: 'cancel', id }); },
 };
 
-// Keep startup messages in delivery order while the optional bridge loads.
-// The no-Intl and bundled builds never fetch intl.js.
+// Hold startup messages until all optional imports are ready. A second
+// await between imports would let queued input run before instantiation.
 let loading;
 self.onmessage = async ({ data: msg }) => {
   try {
@@ -47,15 +47,26 @@ self.onmessage = async ({ data: msg }) => {
       case 'boot': {
         ({ memory, counters } = msg);
         const imports = wasiImports(memory, counters, send);
-        if (WebAssembly.Module.imports(msg.module).some(i => i.module === 'intl')) {
-          loading = import('./intl.js');
-          const { intlImports } = await loading;
+        const modules = new Set(WebAssembly.Module.imports(msg.module).map(i => i.module));
+        if (modules.has('intl') || modules.has('scriptruntime')) {
+          loading = Promise.all([
+            modules.has('intl') && import('./intl.js'),
+            modules.has('scriptruntime') && import('./scriptruntime.js'),
+          ]);
+          const [intl, script] = await loading;
           loading = undefined;
-          imports.intl = intlImports(memory);
+          if (intl) imports.intl = intl.intlImports(memory);
+          if (script) imports.scriptruntime = script.scriptImports(memory, () => api);
         }
         api = new WebAssembly.Instance(msg.module, { ...imports, rechrom }).exports;
         if (msg.tid) {
-          api.wasi_thread_start(msg.tid, msg.arg);
+          if (imports.scriptruntime) {
+            // The document thread has a synchronous Rust event loop. Allow
+            // the host VM to run its jobs at Rechrom microtask checkpoints.
+            await WebAssembly.promising(api.wasi_thread_start)(msg.tid, msg.arg);
+          } else {
+            api.wasi_thread_start(msg.tid, msg.arg);
+          }
           send({ type: 'finished' });
           self.close();
           return;

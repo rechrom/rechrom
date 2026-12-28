@@ -23,5 +23,16 @@ cross-origin isolation headers required by WebAssembly threads. A different
 port can be selected with `--port`.
 
 Click **Run JavaScript** inside the inner page. Each click updates the button
-and document title in QuickJS. Try scrolling and resizing the canvas. Only
+and document title. QuickJS is the default. Try scrolling and resizing the canvas. Only
 credential-free same-origin GET requests are supported in this example.
+
+For a **trusted local page** you can run the inner scripts in the outer
+browser's VM. Rechrom still owns the document and all pixels in the canvas.
+
+```sh
+bash examples/browser-in-browser/build.sh --compact --host-script --minimal-web-api --no-intl
+python3 examples/browser-in-browser/serve.py
+```
+
+This experimental mode requires JSPI. Guest code has access to Worker
+capabilities. See [host script limits and the Chromium test](../../apps/rechrom_web/README.md#experimental-host-javascript-runtime).

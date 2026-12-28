@@ -15,5 +15,8 @@ done
 for entry in _initialize wasi_thread_start input start pump frame resize focus timer mouse wheel key resource navigate; do
   args+=("--export=$entry")
 done
+if [[ -n ${RECHROM_HOST_SCRIPT:-} ]]; then
+  args+=(--export=rechrom_script_dispatch)
+fi
 # rustc adds the selected toolchain's bin directory to PATH for the linker.
 exec rust-lld "${args[@]}"

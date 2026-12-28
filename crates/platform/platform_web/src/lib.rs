@@ -1,6 +1,8 @@
 //! Web-hosted external event loop. Browser policy lives in the app package.
 #![cfg(all(target_arch = "wasm32", target_os = "wasi"))]
 
+mod script_runtime;
+pub use script_runtime::WebScriptRuntimeProvider;
 mod fetch;
 mod intl;
 pub use intl::intl;

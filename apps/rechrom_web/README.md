@@ -66,6 +66,48 @@ The factory is shared across threads. Each VM stays on its own thread.
 Construct a scriptless app directly to let the linker discard the VM.
 Clearing a field after constructing the default preset may retain code.
 
+### Experimental host JavaScript runtime
+
+For **trusted local documents only**, build the example with the browser's
+JavaScript engine. This requires a host with WebAssembly JS Promise
+Integration (JSPI) and permission to compile JavaScript strings in Workers.
+
+```sh
+bash examples/browser-in-browser/build.sh --compact --host-script --minimal-web-api --no-intl
+python3 examples/browser-in-browser/serve.py
+```
+
+Open <http://127.0.0.1:8080/> in Chromium. To check the adapter, run the
+following in another terminal with Python Playwright installed. Omit
+`--chromium` to use Playwright's installed Chromium.
+
+```sh
+python3 apps/rechrom_web/tests/host_script.py --chromium /path/to/chromium
+```
+
+The application injects `platform_web::WebScriptRuntimeProvider`. Each
+document thread keeps JS values in its Worker. The optional
+`scriptruntime.js` module exchanges handles with Rust and calls the same
+WebIDL bindings used by QuickJS. Rechrom owns DOM, input, timers, layout
+and pixels. At an outer microtask checkpoint, JSPI suspends the synchronous
+WASI thread until the Worker has drained native jobs, including promises
+and Rechrom's queued callbacks. Other builds omit the adapter and its
+Wasm dispatch export.
+
+**This is not a security boundary.** Guest code can reach Worker globals
+and shares the host engine's intrinsics, including Intl and WebAssembly.
+Use an isolated test origin without credentials. The adapter uses the core
+Web feature set and leaves image and media selection independent. It cannot
+be combined with `--no-script`, `--guest-wasm` or `--web-crypto`.
+
+The adapter supports classic scripts. A per-Window chain of lexical scopes
+lets later scripts read earlier bindings. Global declaration semantics
+differ from a native realm. In particular, top-level `var` does not create
+a Window property and strict mode can carry over. Modules, persistent
+serialization and complete cross-frame realm behavior are unsupported.
+Wrappers and registered callbacks can stay alive until their document or
+realm is released. Use the default backend for general browsing.
+
 ## Web features
 
 `bash apps/rechrom_web/build.sh --minimal-web-api` selects the core preset
@@ -189,7 +231,8 @@ For media, pass `--no-media PATH` for a full build without playback, or
 `--minimal-audio-only PATH` and `--minimal-video-only PATH` for the two
 single-stream builds using `--minimal-web-api`. Supply `--no-images PATH`
 and `--minimal-with-images PATH` for the two bitmap overrides. Pass
-`--minimal-no-script PATH` for a core build with `--no-script`. The AV1
+`--minimal-no-script PATH` for a core build with `--no-script` and
+`--minimal-host-script PATH` for the core host VM build. The AV1
 decoder is shared by AVIF and video and should disappear only when both
 are omitted.
 

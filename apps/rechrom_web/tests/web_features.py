@@ -6,7 +6,7 @@ from pathlib import Path
 
 def check(
     module: bytes, name: str, *, worker: bool, guest_wasm: bool,
-    crypto: bool, media: str, images: bool, script: bool = True,
+    crypto: bool, media: str, images: bool, runtime: str = 'quickjs',
 ) -> None:
     if not module.startswith(b"\0asm\x01\0\0\0"):
         raise AssertionError(f"Expected a Wasm module for {name}")
@@ -24,9 +24,11 @@ def check(
     # libregexp serves native form validation even without a page VM.
     # Probe the VM and its browser adapter separately from the matcher.
     expect("form regexp", b"quickjs/src/libregexp", True)
-    expect("QuickJS interpreter", b"quickjs/src/quickjs/", script)
-    expect("QuickJS host bridge", b"quickjs_javascript_runtime/adapter", script)
-    if script:
+    expect("QuickJS interpreter", b"quickjs/src/quickjs/", runtime == "quickjs")
+    expect("QuickJS host bridge", b"quickjs_javascript_runtime/adapter", runtime == "quickjs")
+    expect("host script imports", b"scriptruntime", runtime == "host")
+    expect("host callback export", b"rechrom_script_dispatch", runtime == "host")
+    if runtime != "none":
         expect("core messaging", b"MessageChannel", True)
     expect("Window binding", b"class Worker extends EventTarget", worker)
     expect("thread entry", b"DedicatedWorker thread", worker)
@@ -55,7 +57,7 @@ def check(
     expect("AVIF container", b"crabby-avif", images)
     expect("shared AV1 decoder", b"rav1d/src", images or media in ("full", "video"))
     print(
-        f"{name}: script={script}, DedicatedWorker={worker}, guest WebAssembly={guest_wasm}, "
+        f"{name}: runtime={runtime}, DedicatedWorker={worker}, guest WebAssembly={guest_wasm}, "
         f"Web Crypto backend={crypto}, media={media}, images={images}"
     )
 
@@ -74,6 +76,7 @@ if __name__ == "__main__":
     parser.add_argument("--no-images", type=Path, help="full Web features without bitmap decoders")
     parser.add_argument("--minimal-with-images", type=Path, help="core Web APIs with bitmap decoders")
     parser.add_argument("--minimal-no-script", type=Path, help="core preset without a JS runtime")
+    parser.add_argument("--minimal-host-script", type=Path, help="core preset using the browser VM")
     args = parser.parse_args()
     # The full build is a positive control for every probe. An encoding
     # change must never look like a successful removal.
@@ -102,5 +105,10 @@ if __name__ == "__main__":
     if args.minimal_no_script:
         check(
             args.minimal_no_script.read_bytes(), "minimal-no-script",
-            worker=False, guest_wasm=False, crypto=False, media="none", images=False, script=False,
+            worker=False, guest_wasm=False, crypto=False, media="none", images=False, runtime="none",
+        )
+    if args.minimal_host_script:
+        check(
+            args.minimal_host_script.read_bytes(), "minimal-host-script",
+            worker=False, guest_wasm=False, crypto=False, media="none", images=False, runtime="host",
         )

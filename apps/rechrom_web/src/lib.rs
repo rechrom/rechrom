@@ -49,7 +49,8 @@ impl Browser {
         let services = platform_web::services(origin, &fetch, cores, navigator)?;
         // Only the selected preset is reachable from the Wasm entry point.
         // The engine uses the same per-context registry in either build.
-        let scripts = option_env!("RECHROM_NO_SCRIPT").is_none();
+        let host_script = option_env!("RECHROM_HOST_SCRIPT").is_some();
+        let quickjs = !host_script && option_env!("RECHROM_NO_SCRIPT").is_none();
         let minimal = option_env!("RECHROM_MINIMAL_WEB_API").is_some();
         let features = if minimal {
             browser_app::web_modules::minimal
@@ -57,12 +58,12 @@ impl Browser {
             browser_app::web_modules::full
         };
         // Guest execution is independent of the outer WebAssembly host.
-        let wasm = scripts && match option_env!("RECHROM_GUEST_WASM") {
+        let wasm = quickjs && match option_env!("RECHROM_GUEST_WASM") {
             Some("1") => true,
             Some("0") => false,
             _ => !minimal,
         };
-        let crypto = scripts && match option_env!("RECHROM_WEB_CRYPTO") {
+        let crypto = quickjs && match option_env!("RECHROM_WEB_CRYPTO") {
             Some("1") => true,
             Some("0") => false,
             _ => !minimal,
@@ -81,12 +82,15 @@ impl Browser {
             height: (height as f64 / scale).round() as u32,
             device_scale_factor: scale,
             wasm: wasm.then(browser_app::Wasm::default),
-            ..if scripts {
+            ..if quickjs {
                 Options::with_features(intl, features)
             } else {
                 Options::without_script(intl)
             }
         };
+        if host_script {
+            options.script = Some(Arc::new(platform_web::WebScriptRuntimeProvider));
+        }
         // Construct the trait object only on the enabled path. A conditional
         // struct field can retain the backend vtable even for a null Arc.
         if crypto {

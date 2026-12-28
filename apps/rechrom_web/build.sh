@@ -7,10 +7,11 @@ target_dir="${CARGO_TARGET_DIR:-$PWD/target}"
 out="$target_dir/web"
 mode=
 intl=host
-unset RECHROM_NO_SCRIPT RECHROM_MINIMAL_WEB_API RECHROM_GUEST_WASM RECHROM_WEB_CRYPTO RECHROM_WEB_MEDIA RECHROM_WEB_IMAGES
+unset RECHROM_HOST_SCRIPT RECHROM_NO_SCRIPT RECHROM_MINIMAL_WEB_API RECHROM_GUEST_WASM RECHROM_WEB_CRYPTO RECHROM_WEB_MEDIA RECHROM_WEB_IMAGES
 features=()
 for flag in "$@"; do
   case "$flag" in
+    --host-script) export RECHROM_HOST_SCRIPT=1; continue ;;
     --no-script) export RECHROM_NO_SCRIPT=1; continue ;;
     --minimal-web-api) export RECHROM_MINIMAL_WEB_API=1; continue ;;
     --images|--no-images)
@@ -42,11 +43,15 @@ for flag in "$@"; do
       if [[ $intl == host ]]; then intl=$flag; continue; fi ;;
     --compact|--with-names) if [[ -z $mode ]]; then mode=$flag; continue; fi ;;
   esac
-  echo "Usage: bash apps/rechrom_web/build.sh [--compact | --with-names] [--no-intl | --full-intl] [--minimal-web-api] [--no-script] [--guest-wasm | --no-guest-wasm] [--web-crypto | --no-web-crypto] [--media | --no-media | --audio-only | --video-only] [--images | --no-images]" >&2
+  echo "Usage: bash apps/rechrom_web/build.sh [--compact | --with-names] [--no-intl | --full-intl] [--minimal-web-api] [--no-script | --host-script] [--guest-wasm | --no-guest-wasm] [--web-crypto | --no-web-crypto] [--media | --no-media | --audio-only | --video-only] [--images | --no-images]" >&2
   exit 2
 done
-if [[ -n ${RECHROM_NO_SCRIPT:-} && ( ${RECHROM_GUEST_WASM:-} == 1 || ${RECHROM_WEB_CRYPTO:-} == 1 ) ]]; then
-  echo "--guest-wasm and --web-crypto require a script runtime" >&2
+if [[ -n ${RECHROM_HOST_SCRIPT:-} && -n ${RECHROM_NO_SCRIPT:-} ]]; then
+  echo "--host-script and --no-script are mutually exclusive" >&2
+  exit 2
+fi
+if [[ -n ${RECHROM_NO_SCRIPT:-}${RECHROM_HOST_SCRIPT:-} && ( ${RECHROM_GUEST_WASM:-} == 1 || ${RECHROM_WEB_CRYPTO:-} == 1 ) ]]; then
+  echo "--guest-wasm and --web-crypto require the QuickJS backend" >&2
   exit 2
 fi
 case "$intl" in
@@ -104,6 +109,11 @@ mkdir -p "$out"
 cp "$wasm" "$out/rechrom.wasm"
 cp crates/platform/platform_web/canvas.js "$out/rechrom.js"
 cp crates/platform/platform_web/{worker,wasi}.js apps/rechrom_web/{package.json,README.md} "$out/"
+if [[ -n ${RECHROM_HOST_SCRIPT:-} ]]; then
+  cp crates/platform/platform_web/scriptruntime.js "$out/"
+else
+  rm -f "$out/scriptruntime.js"
+fi
 if [[ $intl == host ]]; then
   cp crates/platform/platform_web/intl.js "$out/"
 else
