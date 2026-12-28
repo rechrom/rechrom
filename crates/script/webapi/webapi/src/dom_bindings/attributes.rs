@@ -205,11 +205,12 @@ impl DOMJavaScriptBindings {
         // attribute, in its area (dom, html, canvas). Asked first: a node's
         // arena id is never a bound Event's (1 << 63 up) or a live
         // collection's (1 << 62 up) wrapper id, so the probes below answer
-        // no node.
-        if self.IsNodeWrapper(receiver) {
-            if let Some(result) = self.GeneratedNodeAttributeGetter(receiver, member) {
-                return result;
-            }
+        // no node. One Document read decides it: `true` reads it with
+        // try_borrow and answers `None` exactly when `IsNodeWrapper` would
+        // be false (the Document borrowed, or no node with this id), so the
+        // node check and the node's dispatch share one lookup.
+        if let Some(result) = self.GeneratedNodeAttributeGetter(receiver, member, true) {
+            return result;
         }
         // A bound Event whose generated getter declines (UIEvent.view
         // projecting a WindowProxy of another realm, or a dispatch-state
@@ -234,7 +235,7 @@ impl DOMJavaScriptBindings {
             return result.unwrap_or_else(Self::unhandled);
         }
         // A node the first check could not read (the Document was borrowed).
-        if let Some(result) = self.GeneratedNodeAttributeGetter(receiver, member) {
+        if let Some(result) = self.GeneratedNodeAttributeGetter(receiver, member, false) {
             return result;
         }
         // The DOM area's other wrappers: live Ranges, the geometry
@@ -250,10 +251,20 @@ impl DOMJavaScriptBindings {
     /// The generated getter of `member` on node `receiver`: the most derived
     /// generated interface that declares it and that the node implements,
     /// in its area (dom, html, canvas). `None` when `receiver` is no node
-    /// of this Document.
-    fn GeneratedNodeAttributeGetter(&mut self, receiver: HostObjectId, member: &str) -> Option<HostResult> {
+    /// of this Document, or, with `try_borrow`, while the Document is
+    /// borrowed (as `IsNodeWrapper` answers then).
+    fn GeneratedNodeAttributeGetter(
+        &mut self,
+        receiver: HostObjectId,
+        member: &str,
+        try_borrow: bool,
+    ) -> Option<HostResult> {
         let operation = {
-            let owner = self.document.borrow();
+            let owner = if try_borrow {
+                self.document.try_borrow().ok()?
+            } else {
+                self.document.borrow()
+            };
             let document = owner.GetDocument();
             document.FindNodeById(receiver).map(|index| {
                 DispatchGeneratedMember(
@@ -288,16 +299,29 @@ impl DOMJavaScriptBindings {
     /// answers no receiver, so the getter skips it without the per-entry
     /// area scan (most node attributes: nodeType, parentElement, ...).
     fn DispatchEventsAttribute(&mut self, receiver: HostObjectId, member: &str) -> Option<HostResult> {
+        if !Self::EventsAreaDeclares(member) {
+            return None;
+        }
+        self.DispatchEventsMember(receiver, IDLOperation::Get, member, &[])
+    }
+
+    /// Whether an interface of the events area declares `member`. When none
+    /// does, `DispatchEventsMember` answers `None` for every receiver and
+    /// operation without effect: its `MostDerivedDeclaring` accepts only an
+    /// entry of `webapi_events::bindings::INTERFACES` among the entries
+    /// declaring `member` (testing that before the receiver's `Implements`),
+    /// and those are exactly the entries whose area is `IDLArea::Events`
+    /// (`GeneratedBindings` registers each area's entries under its area,
+    /// and the registry rejects a name registered twice). A hash lookup
+    /// here replaces the scan of the events area's interface list per
+    /// declaring entry.
+    pub(super) fn EventsAreaDeclares(member: &str) -> bool {
         let table = GeneratedBindings();
-        if !table
+        table
             .registry
             .Declaring(member)
             .iter()
             .any(|entry| table.Area(entry.name) == Some(IDLArea::Events))
-        {
-            return None;
-        }
-        self.DispatchEventsMember(receiver, IDLOperation::Get, member, &[])
     }
 
     pub(super) fn UsesOrdinaryNodeProperties(&self, receiver: HostObjectId) -> bool {

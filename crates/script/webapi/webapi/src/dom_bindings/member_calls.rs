@@ -35,6 +35,23 @@ impl DOMJavaScriptBindings {
         arguments: &[HostValue],
         binding: Option<&BindingMemberRef>,
     ) -> HostResult {
+        // A generated attribute getter (`__domAttributeGetter`, a raw call
+        // on the global, id 0; Blink's generated attribute callback calls
+        // the receiver's C++ getter): every step below before
+        // `AttributeGetter` declines it without effect, so it goes there
+        // directly, inside the same opt-in profile scope:
+        // - `NamedPropertyCallback::FromMember` names only the
+        //   `__idlNamed*` members; `CallImportNodeOfAnotherDocument` only
+        //   `importNode`; the CSS declaration, query-validity refresh,
+        //   attachInternals, getTrackById, showPicker and form-validation
+        //   branches only their own members;
+        // - id 0 names no node (`FindNodeById` rejects 0) and no token list,
+        //   so `global_attribute_getter` skips the CSS, events, internals
+        //   and canvas probes.
+        if receiver == 0 && member == "__domAttributeGetter" {
+            let _profile = Self::ProfileDOMCall(receiver, member, arguments, binding);
+            return self.AttributeGetter(arguments);
+        }
         // A named property interceptor's callback (the generated named
         // property handler of the holder's interface,
         // `webapi_bindings::named_properties`): no other host operation can
@@ -99,7 +116,14 @@ impl DOMJavaScriptBindings {
         // Event table takes ids from 1 << 63 or from the Window store, which
         // allocates from the same counter while it is this bindings' own
         // (`OwnsWindowStore`), so the token list skips the probe then.
-        let skips_events = global_attribute_getter || (token_list_receiver && self.OwnsWindowStore());
+        // A member no events-area interface declares (getAttribute,
+        // querySelector, appendChild, ...) is answered by no receiver there
+        // (`EventsAreaDeclares`), so its call skips the probe too, as
+        // Blink's generated operation callback reaches Element's C++ method
+        // without consulting EventTarget's.
+        let skips_events = global_attribute_getter
+            || (token_list_receiver && self.OwnsWindowStore())
+            || !Self::EventsAreaDeclares(member);
         if !skips_events {
             if let Some(result) =
                 self.DispatchEventsMember(receiver, IDLOperation::Call, member, arguments)
@@ -191,61 +215,7 @@ impl DOMJavaScriptBindings {
                 }
             }
         }
-        // Opt-in attribution of read/query work hidden inside JS callbacks.
-        // Recording observes this native binding only; it never calls JS.
-        enum CallProfile {
-            Off,
-            All,
-            Layout,
-        }
-        static PROFILE_CALLS: std::sync::OnceLock<CallProfile> = std::sync::OnceLock::new();
-        let mode = PROFILE_CALLS.get_or_init(|| {
-            match std::env::var("BROWSER_PROFILE_DOM_CALLS").as_deref() {
-                Ok("1") => CallProfile::All,
-                Ok("layout") => CallProfile::Layout,
-                _ => CallProfile::Off,
-            }
-        });
-        let selected = matches!(mode, CallProfile::All)
-            || (matches!(mode, CallProfile::Layout)
-                && matches!(
-                    member,
-                    "getClientRects" | "getBoundingClientRect" | "metric" | "scrollOffset"
-                        | "computedStyle"
-                ));
-        let _profile = selected.then(|| {
-            let trace = browser_tracing::span("dom", "DOM.Call");
-            if browser_tracing::enabled() {
-                let name = match (member, arguments) {
-                    (
-                        "__domAttributeGetter",
-                        [_, HostValue::String(interface), HostValue::String(attribute), ..],
-                    ) => format!("{interface}.{attribute}"),
-                    ("__domAttributeSet", _) => binding.map_or_else(
-                        || member.to_owned(),
-                        |binding| {
-                            format!(
-                                "{}.{}",
-                                binding.interface.name,
-                                binding.member.map_or("", |entry| entry.name)
-                            )
-                        },
-                    ),
-                    (
-                        "metric" | "computedStyle" | "scrollOffset",
-                        [HostValue::String(property), ..],
-                    ) => format!("{member}.{property}"),
-                    _ => member.to_owned(),
-                };
-                browser_tracing::instant_with_text(
-                    "dom",
-                    "DOM.CallName",
-                    &name,
-                    &[("receiver", receiver as f64)],
-                );
-            }
-            trace
-        });
+        let _profile = Self::ProfileDOMCall(receiver, member, arguments, binding);
         if member == "__domAttributeGetter" {
             return self.AttributeGetter(arguments);
         }
@@ -420,6 +390,71 @@ impl DOMJavaScriptBindings {
 }
 
 impl DOMJavaScriptBindings {
+    /// Opt-in attribution of read/query work hidden inside JS callbacks
+    /// (`BROWSER_PROFILE_DOM_CALLS`, read once per process): the `DOM.Call`
+    /// span over host call `member` while the returned guard lives.
+    /// Recording observes this native binding only; it never calls JS.
+    fn ProfileDOMCall(
+        receiver: HostObjectId,
+        member: &str,
+        arguments: &[HostValue],
+        binding: Option<&BindingMemberRef>,
+    ) -> Option<browser_tracing::Span> {
+        enum CallProfile {
+            Off,
+            All,
+            Layout,
+        }
+        static PROFILE_CALLS: std::sync::OnceLock<CallProfile> = std::sync::OnceLock::new();
+        let mode = PROFILE_CALLS.get_or_init(|| {
+            match std::env::var("BROWSER_PROFILE_DOM_CALLS").as_deref() {
+                Ok("1") => CallProfile::All,
+                Ok("layout") => CallProfile::Layout,
+                _ => CallProfile::Off,
+            }
+        });
+        let selected = matches!(mode, CallProfile::All)
+            || (matches!(mode, CallProfile::Layout)
+                && matches!(
+                    member,
+                    "getClientRects" | "getBoundingClientRect" | "metric" | "scrollOffset"
+                        | "computedStyle"
+                ));
+        selected.then(|| {
+            let trace = browser_tracing::span("dom", "DOM.Call");
+            if browser_tracing::enabled() {
+                let name = match (member, arguments) {
+                    (
+                        "__domAttributeGetter",
+                        [_, HostValue::String(interface), HostValue::String(attribute), ..],
+                    ) => format!("{interface}.{attribute}"),
+                    ("__domAttributeSet", _) => binding.map_or_else(
+                        || member.to_owned(),
+                        |binding| {
+                            format!(
+                                "{}.{}",
+                                binding.interface.name,
+                                binding.member.map_or("", |entry| entry.name)
+                            )
+                        },
+                    ),
+                    (
+                        "metric" | "computedStyle" | "scrollOffset",
+                        [HostValue::String(property), ..],
+                    ) => format!("{member}.{property}"),
+                    _ => member.to_owned(),
+                };
+                browser_tracing::instant_with_text(
+                    "dom",
+                    "DOM.CallName",
+                    &name,
+                    &[("receiver", receiver as f64)],
+                );
+            }
+            trace
+        })
+    }
+
     /// One named property callback on `holder`, answered by the area of
     /// the holder's interface: Storage (V8Storage, storage_area.cc:129-183,
     /// the Window area), CSSStyleDeclaration (V8CSSStyleDeclaration,

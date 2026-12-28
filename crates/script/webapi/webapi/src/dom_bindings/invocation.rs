@@ -1361,12 +1361,16 @@ impl DOMJavaScriptBindings {
         self.Invoke(call)
     }
     pub(super) fn InvokeHost(&mut self, call: &HostCall<'_>) -> HostResult {
-        if self.DocumentHostObjectId() == Some(call.receiver)
-            && call.operation == HostOperation::kGet
+        // The operation and member are tested before the Document's id is
+        // read (a Document borrow): the conjunction is pure, so its answer
+        // is the same, and a generated getter or member call (kCall) no
+        // longer reads the Document's root here.
+        if call.operation == HostOperation::kGet
             && matches!(
                 call.member,
                 "URL" | "documentURI" | "domain" | "location" | "cookie"
             )
+            && self.DocumentHostObjectId() == Some(call.receiver)
         {
             // An old Document remains in its original namespace after the
             // Window's current Document changes. Its URL and detached-Window

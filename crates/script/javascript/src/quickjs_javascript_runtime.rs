@@ -746,9 +746,30 @@ fn invoke(
     ctx: &mut Context,
     state: &Rc<RefCell<State>>,
     call: &HostCall<'_>,
-    mut arguments: Vec<HostValue>,
+    arguments: Vec<HostValue>,
     receiver_origin: Option<(Rc<RefCell<State>>, HostObjectId)>,
 ) -> HostResult {
+    invoke_with_receiver(ctx, state, call, arguments, receiver_origin, None)
+}
+
+/// `invoke`, where `deferred_this` (a host function's call only: no
+/// `HostCall::binding`, `receiver_origin` its `this` wrapper's origin) is
+/// the script `this` whose host value crossed as the plain reference
+/// `HostValue::Object` of `receiver_origin`'s id in `arguments[0]`, in
+/// place of its native reference (`native_wrapper_argument`). The native
+/// reference is built here only when the call's host could observe it.
+fn invoke_with_receiver(
+    ctx: &mut Context,
+    state: &Rc<RefCell<State>>,
+    call: &HostCall<'_>,
+    mut arguments: Vec<HostValue>,
+    receiver_origin: Option<(Rc<RefCell<State>>, HostObjectId)>,
+    deferred_this: Option<&Value>,
+) -> HostResult {
+    debug_assert!(
+        deferred_this.is_none() || (receiver_origin.is_some() && call.binding.is_none()),
+        "a deferred `this` names the receiver of a host function call"
+    );
     // Host operation dispatch: receiver/namespace resolution, the host's
     // PrepareInvocation and its invocation (V8 callback -> Blink method).
     let mut trace = browser_tracing::span("javascript", "HostCall.Dispatch");
@@ -796,6 +817,38 @@ fn invoke(
                     host = host_namespaces::ObjectHost(&origin, receiver.id);
                 }
             }
+        }
+    }
+    // A host function's `this` wrapper (`Action::Callback`, such as the
+    // generated attribute getter of `el.tagName`: Blink's per-attribute V8
+    // getter callback, which reads its holder's ScriptWrappable directly).
+    // Its native reference names `origin` (`native_wrapper_argument`
+    // tags it with `JavaScriptHostObjectNamespace::new(origin)`), and that
+    // reference is observable only through `arguments` before the
+    // `Localize` below; after it the host sees what Localize leaves. When
+    // `host` is not the realm's global host and not a Window host:
+    // - its ArgumentNamespace is the trait's default `None`: only the
+    //   Window host (`IsWindowHost`) overrides it; every other host
+    //   (Document bindings, dedicated worker global scope, script runner and
+    //   test hosts) keeps the default, so the argument form is never read
+    //   and `runtime_origin` is `origin`;
+    // - `!global_host` holds, so Localize runs over `arguments` with
+    //   `runtime_origin` = `origin`, and strips the reference tagged with
+    //   `origin` (TaggedIn upgrades it to the same state; the Wrap form
+    //   used without a native object is stripped alike) back to exactly
+    //   `HostValue::Object { id: receiver }`.
+    // So the plain reference the Callback arm passed is what the host sees
+    // either way, and the native reference (a NativeObject lookup in the
+    // host and three allocations, stripped again at once) is built only
+    // for the global or a Window host, where it may cross as it is. The
+    // wrapper is `this` of the running call, so it is live: the release
+    // delivery above retired neither its id nor its native object, and
+    // the reference built here equals the one built before it.
+    if let Some(this) = deferred_this {
+        let localized = !Rc::ptr_eq(&host, &origin.borrow().global_host)
+            && !host.borrow().IsWindowHost();
+        if !localized {
+            arguments[0] = native_wrapper_argument(origin.clone(), receiver, this);
         }
     }
     let argument_namespace = host.borrow().ArgumentNamespace(&HostCall {
@@ -934,9 +987,13 @@ impl HostCallable for HostFunction {
                     // `this` as from_js_argument converts it: a wrapper (its
                     // origin just resolved above; the registry is not
                     // changed in between) crosses as its native reference,
-                    // any other value through from_js_argument.
+                    // any other value through from_js_argument. The
+                    // wrapper's reference is deferred: it crosses as its
+                    // plain id, and `invoke_with_receiver` builds the
+                    // native reference only for a host that can observe it
+                    // (its proof).
                     values.push(match &receiver_origin {
-                        Some((origin, id)) => native_wrapper_argument(origin.clone(), *id, this),
+                        Some((_, id)) => HostValue::Object(HostObjectRef { id: *id }),
                         None => from_js_argument(this, ctx, state, false),
                     });
                     // The captured data are the function's immutable
@@ -960,7 +1017,8 @@ impl HostCallable for HostFunction {
                     );
                     values
                 };
-                let answer = invoke(
+                let deferred_this = receiver_origin.is_some().then_some(this);
+                let answer = invoke_with_receiver(
                     ctx,
                     state,
                     &HostCall {
@@ -973,6 +1031,7 @@ impl HostCallable for HostFunction {
                     },
                     values,
                     receiver_origin,
+                    deferred_this,
                 );
                 host_result(ctx, state, with_exception_context(answer, *context))
             }
