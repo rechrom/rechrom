@@ -1,0 +1,13 @@
+[package]
+name = "platform_web"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "wasi"))'.dependencies]
+platform = { path = "../platform" }
+network_transport = { path = "../../base/network_transport" }
+interaction = { path = "../../interaction/interaction" }
+foundation = { path = "../../base/foundation" }
+fileapi = { path = "../../script/webapi/fileapi" }
+javascript = { path = "../../script/javascript" }

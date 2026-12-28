@@ -1,0 +1,22 @@
+[package]
+name = "platform_http"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+network_transport = { path = "../../base/network_transport" }
+bytes = "1"
+http = "1"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+http-body-util = "0.1"
+hyper = { version = "1.11", features = ["client", "http1", "http2"] }
+hyper-util = { version = "0.1.21", features = ["client", "client-legacy", "client-proxy", "http1", "http2", "tokio"] }
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "custom-provider"] }
+rustls-rustcrypto = "=0.0.2-alpha"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "io-util"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["tls12"] }
+tower-service = "0.3"
+webpki-roots = "1"

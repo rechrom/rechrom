@@ -58,6 +58,7 @@ pub struct UserAgentPlatform {
 }
 
 pub use executor::DeadlineTimer;
+pub use loader::network::NetworkTransport;
 pub use webapi_bindings::ExecutionContextPreferences;
 /// Each call creates an independent wake source for one waiting sequence.
 pub type TimerProvider = Arc<dyn Fn() -> std::io::Result<Arc<dyn DeadlineTimer>> + Send + Sync>;
@@ -72,6 +73,7 @@ pub type ThreadInitializer = Arc<dyn Fn() + Send + Sync>;
 /// handle lives here. Each consumer receives just the services it needs.
 #[derive(Clone)]
 pub struct PlatformServices {
+    pub http: NetworkTransport,
     pub fonts: font::FontServices,
     pub input: InputPreferences,
     pub theme: RendererTheme,
@@ -93,6 +95,7 @@ pub struct PlatformServices {
 impl Default for PlatformServices {
     fn default() -> Self {
         Self {
+            http: NetworkTransport::default(),
             fonts: Default::default(),
             input: Default::default(),
             theme: Default::default(),

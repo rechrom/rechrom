@@ -1,7 +1,7 @@
 //! Diagnostic transport events. No context guard crosses an async suspension:
 //! Tokio can resume a request on another thread, so context is scoped only
 //! around each synchronous event emission. The recorder owns the event bound.
-use crate::http_transport::http_request::{HTTPRequestData, TransferError};
+use super::{policy::TransferError, HTTPRequestData};
 use std::time::Instant;
 
 #[derive(Clone, Copy, Default)]

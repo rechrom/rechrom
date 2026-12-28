@@ -110,7 +110,6 @@ impl RRectBlurRec {
 // owner. RecLinks is touched only by the externally synchronized owning cache.
 unsafe impl Send for RRectBlurRec {}
 // The unique embedded links/key stay fixed while the owning cache pins this boxed record.
-#[cfg(target_pointer_width = "64")]
 unsafe impl Rec for RRectBlurRec {
     fn links(&self) -> &RecLinks {
         &self.links
@@ -146,7 +145,6 @@ unsafe impl Rec for RRectBlurRec {
             .diagnostic_only_getDiscardable()
     }
 }
-#[cfg(target_pointer_width = "64")]
 impl RRectBlurRec {
     pub fn visitor(&self) -> Option<MaskValue> {
         Self::Visitor(self)
@@ -171,7 +169,6 @@ impl RRectBlurRec {
 }
 
 // Bridge the native SkTLazy result/context without allocating or changing visitor ownership.
-#[cfg(target_pointer_width = "64")]
 unsafe fn rrect_find_visitor(rec: &dyn Rec, context: *mut std::ffi::c_void) -> bool {
     if let Some(value) = RRectBlurRec::Visitor(rec) {
         *context.cast::<Option<MaskValue>>() = Some(value);
@@ -182,7 +179,6 @@ unsafe fn rrect_find_visitor(rec: &dyn Rec, context: *mut std::ffi::c_void) -> b
 }
 // Source: src/core/SkMaskCache.cpp:88-95
 // Source: src/core/SkMaskCache.cpp:97-100
-#[cfg(target_pointer_width = "64")]
 /// Safety: callers obey the native cache callback/no-reentry contract. The returned
 /// cached-data client keeps mask pixels locked; the nonowning mask must not outlive it.
 pub unsafe fn FindAndRefRRect(
@@ -212,7 +208,6 @@ pub unsafe fn FindAndRefRRect(
     Some(result.fData)
 }
 // Source: src/core/SkMaskCache.cpp:102-107
-#[cfg(target_pointer_width = "64")]
 pub unsafe fn AddRRect(
     sigma: f32,
     style: SkBlurStyle,
@@ -325,7 +320,6 @@ impl RectsBlurRec {
 // owner. RecLinks is touched only by the externally synchronized owning cache.
 unsafe impl Send for RectsBlurRec {}
 // The unique embedded links/key stay fixed while the owning cache pins this boxed record.
-#[cfg(target_pointer_width = "64")]
 unsafe impl Rec for RectsBlurRec {
     fn links(&self) -> &RecLinks {
         &self.links
@@ -361,7 +355,6 @@ unsafe impl Rec for RectsBlurRec {
             .diagnostic_only_getDiscardable()
     }
 }
-#[cfg(target_pointer_width = "64")]
 impl RectsBlurRec {
     pub fn visitor(&self) -> Option<MaskValue> {
         Self::Visitor(self)
@@ -385,7 +378,6 @@ impl RectsBlurRec {
     }
 }
 
-#[cfg(target_pointer_width = "64")]
 unsafe fn rects_find_visitor(rec: &dyn Rec, context: *mut std::ffi::c_void) -> bool {
     if let Some(value) = RectsBlurRec::Visitor(rec) {
         *context.cast::<Option<MaskValue>>() = Some(value);
@@ -396,7 +388,6 @@ unsafe fn rects_find_visitor(rec: &dyn Rec, context: *mut std::ffi::c_void) -> b
 }
 // Source: src/core/SkMaskCache.cpp:176-185
 // Source: src/core/SkMaskCache.cpp:187-190
-#[cfg(target_pointer_width = "64")]
 /// Safety: same native callback/no-reentry and returned mask/client lifetime contract
 /// as FindAndRefRRect. Rect count must be one or two, as in the native key constructor.
 pub unsafe fn FindAndRefRects(
@@ -426,7 +417,6 @@ pub unsafe fn FindAndRefRects(
     Some(result.fData)
 }
 // Source: src/core/SkMaskCache.cpp:192-200
-#[cfg(target_pointer_width = "64")]
 pub unsafe fn AddRects(
     sigma: f32,
     style: SkBlurStyle,
@@ -444,10 +434,8 @@ pub unsafe fn AddRects(
 }
 
 // Logical native eviction accounting, independent of Rust Box/Arc/trait-object allocations.
-// 64-bit values152/128 verified against pinned C++ sizeof. The32-bit C++ ABI
-// (including key/member alignment) remains pending; pointer width alone is insufficient.
-// This does not claim host heap bytes or ABI equivalence.
-#[cfg(target_pointer_width = "64")]
+// Rec has a vtable pointer and two links. Key and MaskValue each have
+// pointer alignment (SkResourceCache.h and SkMaskCache.cpp).
 fn record_overhead(key_payload: usize) -> usize {
     let ptr = std::mem::size_of::<usize>();
     let align = |n: usize| (n + ptr - 1) & !(ptr - 1);

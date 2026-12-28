@@ -55,16 +55,15 @@ pub fn DeriveRawLocalNetworkClientSecurityState(
         local_network_access_request_policy: policy,
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RawNetworkTransport {
-    Direct,
-    Proxied,
-}
+pub use network_transport::Route as RawNetworkTransport;
 #[derive(Clone, Copy, Debug)]
 pub struct RawNetworkConnection {
     pub transport: RawNetworkTransport,
     /// Actual socket peer from the connector, after its existing DNS resolution.
     pub peer: SocketAddr,
+}
+impl From<network_transport::Peer> for RawNetworkConnection {
+    fn from(value:network_transport::Peer)->Self{Self{transport:value.transport,peer:value.peer}}
 }
 impl RawNetworkConnection {
     pub fn AddressSpace(&self, security: &RawFetchSecurityContext) -> Space {

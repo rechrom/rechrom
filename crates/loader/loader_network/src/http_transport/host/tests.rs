@@ -1,0 +1,180 @@
+use super::*;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+#[derive(Default, Debug)]
+struct Wire {
+    requests: Mutex<Vec<WireRequest>>,
+    reads: Arc<AtomicUsize>,
+}
+
+impl HTTPTransport for Wire {
+    fn start(&self, request: WireRequest) -> io::Result<Box<dyn HTTPTransfer>> {
+        let mut head = http::Response::builder();
+        head = match request.uri().path() {
+            "/redirect" => head.status(302).header("Location", "/ok"),
+            "/escape" => head.status(302).header("Location", "https://outside.test/"),
+            _ => head
+                .header("Content-Type", "text/plain; charset=utf-8")
+                .header("Content-DPR", "-2"),
+        };
+        let delayed = request.uri().path() == "/delayed";
+        self.requests.lock().unwrap().push(request);
+        Ok(Box::new(Reply {
+            head: Some(head.body(()).unwrap()),
+            delayed,
+            reads: self.reads.clone(),
+            body: b"abcd".to_vec(),
+        }))
+    }
+}
+struct Reply {
+    head: Option<WireResponse>,
+    reads: Arc<AtomicUsize>,
+    delayed: bool,
+    body: Vec<u8>,
+}
+impl HTTPTransfer for Reply {
+    fn poll_headers(&mut self, _: &mut Context<'_>) -> Poll<io::Result<WireResponse>> {
+        Poll::Ready(Ok(self.head.take().unwrap()))
+    }
+    fn poll_read(
+        &mut self,
+        cx: &mut Context<'_>,
+        max: usize,
+    ) -> Poll<io::Result<Option<WireBytes>>> {
+        self.reads.fetch_add(1, Ordering::Relaxed);
+        if std::mem::take(&mut self.delayed) {
+            cx.waker().wake_by_ref();
+            return Poll::Pending;
+        }
+        Poll::Ready(Ok(
+            (!self.body.is_empty()).then(|| self.body.drain(..max.min(self.body.len())).collect())
+        ))
+    }
+}
+
+fn client(slots: usize, limit: usize) -> (Arc<Wire>, HTTPRequestTransport) {
+    let wire = Arc::new(Wire::default());
+    let transport = HTTPRequestTransport::new(HTTPTransportOptions {
+        backend: NetworkTransport::same_origin("https://example.test", wire.clone()).unwrap(),
+        max_parallel_requests: slots,
+        max_response_bytes: limit,
+        ..Default::default()
+    })
+    .unwrap();
+    (wire, transport)
+}
+fn get(path: &str) -> HTTPRequestData {
+    HTTPRequestData {
+        method: "GET".into(),
+        url: format!("https://example.test/{path}"),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn policy_follows_redirects_and_filters_credentials_before_each_exchange() {
+    let (wire, mut client) = client(1, 4);
+    let mut request = get("redirect");
+    request.headers = vec![
+        ("Cookie".into(), "a=b".into()),
+        ("Range".into(), "bytes=0-3".into()),
+    ];
+    let response = client.Start(&request).unwrap().Poll().unwrap().unwrap();
+    assert_eq!(response.final_url, "https://example.test/ok");
+    assert_eq!(response.redirects.len(), 1);
+    assert_eq!(response.content_dpr, None);
+    assert_eq!(response.body, b"abcd");
+    let requests = wire.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].headers()["range"], "bytes=0-3");
+    assert!(requests.iter().all(|r| !r.headers().contains_key("cookie")));
+}
+
+#[test]
+fn origin_check_applies_to_redirects_before_transport() {
+    let (wire, mut client) = client(1, 4);
+    assert!(client.Start(&get("escape")).is_err());
+    assert!(client
+        .Start(&HTTPRequestData {
+            method: "POST".into(),
+            ..get("ok")
+        })
+        .is_err());
+    assert_eq!(wire.requests.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn cancel_releases_lane_and_stream_reads_only_on_demand() {
+    let (wire, mut client) = client(1, 4);
+    let mut first = client.StartStream(&get("ok")).unwrap();
+    assert!(matches!(
+        first.Poll(2).unwrap(),
+        Some(HTTPStreamEvent::Response { .. })
+    ));
+    let mut next = client.Start(&get("ok")).unwrap();
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let count = wakes.clone();
+    next.SetWakeCallback(Arc::new(move || {
+        count.fetch_add(1, Ordering::Relaxed);
+    }));
+    assert_eq!(wire.reads.load(Ordering::Relaxed), 0);
+    assert!(next.Poll().unwrap().is_none());
+    drop(first);
+    assert!(wakes.load(Ordering::Relaxed) > 0);
+    assert_eq!(next.Poll().unwrap().unwrap().body, b"abcd");
+}
+
+#[test]
+fn a_pending_read_can_complete_into_smaller_buffers() {
+    let (wire, mut client) = client(1, 4);
+    let mut stream = client.StartStream(&get("delayed")).unwrap();
+    stream.Poll(4).unwrap();
+    assert!(stream.Poll(4).unwrap().is_none());
+    for expected in [b"ab", b"cd"] {
+        assert!(
+            matches!(stream.Poll(2).unwrap(),Some(HTTPStreamEvent::Data(data)) if data==expected)
+        );
+    }
+    assert_eq!(wire.reads.load(Ordering::Relaxed), 2);
+    assert!(matches!(
+        stream.Poll(1).unwrap(),
+        Some(HTTPStreamEvent::Finished)
+    ));
+}
+
+#[test]
+fn oversized_body_releases_admission_immediately() {
+    let (_, mut client) = client(1, 3);
+    let mut op = client.Start(&get("ok")).unwrap();
+    assert_eq!(op.Poll().unwrap_err().kind(), io::ErrorKind::InvalidData);
+    assert_eq!(
+        client.Start(&get("ok")).unwrap().HasResponseStarted(),
+        Some(true)
+    );
+}
+
+#[test]
+fn priority_change_admits_queued_work_without_reissuing() {
+    let (wire, mut client) = client(4, 4);
+    let _a = client.Start(&get("ok")).unwrap();
+    let _b = client.Start(&get("ok")).unwrap();
+    let mut waiting = client.Start(&get("ok")).unwrap();
+    assert_eq!(waiting.HasResponseStarted(), Some(false));
+    waiting.SetPriority(HTTPRequestPriority::High);
+    assert!(waiting.Poll().unwrap().is_some());
+    assert_eq!(wire.requests.lock().unwrap().len(), 3);
+}
+
+#[test]
+fn default_transport_does_not_open_a_connection() {
+    let mut client = HTTPRequestTransport::new(HTTPTransportOptions::default()).unwrap();
+    assert_eq!(
+        client.Start(&get("page")).err().unwrap().kind(),
+        io::ErrorKind::NotConnected
+    );
+    assert_eq!(
+        client.StartStream(&get("page")).err().unwrap().kind(),
+        io::ErrorKind::NotConnected
+    );
+}

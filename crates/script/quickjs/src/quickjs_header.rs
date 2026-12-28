@@ -7,7 +7,7 @@ use core::ffi::c_void;
 pub type JS_BOOL = i32;
 pub type JSAtom = u32;
 pub type JSClassID = u32;
-pub const JS_LIMB_BITS: usize = usize::BITS as usize;
+pub const JS_LIMB_BITS: usize = u64::BITS as usize;
 pub const JS_SHORT_BIG_INT_BITS: usize = JS_LIMB_BITS;
 mod quickjs_header_constants;
 pub use quickjs_header_constants::*;
@@ -15,7 +15,8 @@ pub use quickjs_header_constants::*;
 pub struct JSRefCountHeader {
     pub ref_count: i32,
 }
-#[cfg(target_pointer_width = "64")]
+// The translated VM accesses the tag and payload directly. Use the same
+// tagged representation on every target, independent of pointer width.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub union JSValueUnion {
@@ -24,37 +25,24 @@ pub union JSValueUnion {
     pub ptr: *mut c_void,
     pub short_big_int: i64,
 }
-#[cfg(target_pointer_width = "64")]
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct JSValue {
     pub u: JSValueUnion,
     pub tag: i64,
 }
-#[cfg(target_pointer_width = "32")]
-pub type JSValue = u64;
 pub type JSValueConst = JSValue;
 pub const JS_FLOAT64_NAN: f64 = f64::NAN;
 pub const JS_FLOAT64_TAG_ADDEND: i32 = 0x7ff80000 - JS_TAG_FIRST + 1;
-#[cfg(target_pointer_width = "64")]
 pub const JS_NAN: JSValue = JSValue {
     u: JSValueUnion {
         float64: JS_FLOAT64_NAN,
     },
     tag: JS_TAG_FLOAT64 as i64,
 };
-#[cfg(target_pointer_width = "32")]
-pub const JS_NAN: JSValue =
-    0x7ff8000000000000u64.wrapping_sub((JS_FLOAT64_TAG_ADDEND as u64) << 32);
-#[cfg(target_pointer_width = "64")]
 #[inline]
 pub const fn JS_VALUE_GET_TAG(v: JSValue) -> i32 {
     v.tag as i32
-}
-#[cfg(target_pointer_width = "32")]
-#[inline]
-pub const fn JS_VALUE_GET_TAG(v: JSValue) -> i32 {
-    (v >> 32) as i32
 }
 #[inline]
 pub fn JS_VALUE_GET_NORM_TAG(v: JSValue) -> i32 {
@@ -65,51 +53,26 @@ pub fn JS_VALUE_GET_NORM_TAG(v: JSValue) -> i32 {
         tag
     }
 }
-#[cfg(target_pointer_width = "64")]
 #[inline]
 pub fn JS_VALUE_GET_INT(v: JSValue) -> i32 {
     unsafe { v.u.uint64 as i32 }
-}
-#[cfg(target_pointer_width = "32")]
-#[inline]
-pub fn JS_VALUE_GET_INT(v: JSValue) -> i32 {
-    v as i32
 }
 #[inline]
 pub fn JS_VALUE_GET_BOOL(v: JSValue) -> i32 {
     JS_VALUE_GET_INT(v)
 }
-#[cfg(target_pointer_width = "64")]
 #[inline]
 pub fn JS_VALUE_GET_FLOAT64(v: JSValue) -> f64 {
     unsafe { v.u.float64 }
 }
-#[cfg(target_pointer_width = "32")]
-#[inline]
-pub fn JS_VALUE_GET_FLOAT64(v: JSValue) -> f64 {
-    f64::from_bits(v.wrapping_add((JS_FLOAT64_TAG_ADDEND as u64) << 32))
-}
-#[cfg(target_pointer_width = "64")]
 #[inline]
 pub fn JS_VALUE_GET_SHORT_BIG_INT(v: JSValue) -> i64 {
     unsafe { v.u.short_big_int }
 }
-#[cfg(target_pointer_width = "32")]
-#[inline]
-pub fn JS_VALUE_GET_SHORT_BIG_INT(v: JSValue) -> i32 {
-    v as i32
-}
-#[cfg(target_pointer_width = "64")]
 #[inline]
 pub fn JS_VALUE_GET_PTR(v: JSValue) -> *mut c_void {
     unsafe { v.u.ptr }
 }
-#[cfg(target_pointer_width = "32")]
-#[inline]
-pub fn JS_VALUE_GET_PTR(v: JSValue) -> *mut c_void {
-    v as usize as *mut c_void
-}
-#[cfg(target_pointer_width = "64")]
 #[inline]
 pub const fn JS_MKVAL(tag: i32, val: i32) -> JSValue {
     JSValue {
@@ -119,12 +82,6 @@ pub const fn JS_MKVAL(tag: i32, val: i32) -> JSValue {
         tag: tag as i64,
     }
 }
-#[cfg(target_pointer_width = "32")]
-#[inline]
-pub const fn JS_MKVAL(tag: i32, val: i32) -> JSValue {
-    ((tag as u64) << 32) | val as u32 as u64
-}
-#[cfg(target_pointer_width = "64")]
 #[inline]
 pub fn JS_MKPTR(tag: i32, p: *mut c_void) -> JSValue {
     JSValue {
@@ -132,32 +89,16 @@ pub fn JS_MKPTR(tag: i32, p: *mut c_void) -> JSValue {
         tag: tag as i64,
     }
 }
-#[cfg(target_pointer_width = "32")]
-#[inline]
-pub fn JS_MKPTR(tag: i32, p: *mut c_void) -> JSValue {
-    ((tag as u64) << 32) | p as usize as u64
-}
 #[inline]
 pub fn JS_TAG_IS_FLOAT64(tag: i32) -> JS_BOOL {
-    if cfg!(target_pointer_width = "32") {
-        ((tag.wrapping_sub(JS_TAG_FIRST) as u32) >= (JS_TAG_FLOAT64 - JS_TAG_FIRST) as u32) as i32
-    } else {
-        ((tag as u32) == JS_TAG_FLOAT64 as u32) as i32
-    }
+    (tag == JS_TAG_FLOAT64) as i32
 }
 #[inline]
 pub fn JS_VALUE_IS_NAN(v: JSValue) -> JS_BOOL {
-    #[cfg(target_pointer_width = "64")]
-    {
-        if v.tag != JS_TAG_FLOAT64 as i64 {
-            return 0;
-        }
-        ((unsafe { v.u.float64 }.to_bits() & 0x7fffffffffffffff) > 0x7ff0000000000000) as i32
+    if v.tag != JS_TAG_FLOAT64 as i64 {
+        return 0;
     }
-    #[cfg(target_pointer_width = "32")]
-    {
-        (JS_VALUE_GET_TAG(v) == (JS_NAN >> 32) as i32) as i32
-    }
+    ((unsafe { v.u.float64 }.to_bits() & 0x7fffffffffffffff) > 0x7ff0000000000000) as i32
 }
 #[inline]
 pub fn JS_VALUE_IS_BOTH_INT(v1: JSValue, v2: JSValue) -> JS_BOOL {
@@ -180,35 +121,17 @@ pub const JS_EXCEPTION: JSValue = JS_MKVAL(JS_TAG_EXCEPTION, 0);
 pub const JS_UNINITIALIZED: JSValue = JS_MKVAL(JS_TAG_UNINITIALIZED, 0);
 #[inline]
 pub fn __JS_NewFloat64(_ctx: *mut JSContext, d: f64) -> JSValue {
-    #[cfg(target_pointer_width = "64")]
-    {
-        JSValue {
-            u: JSValueUnion { float64: d },
-            tag: JS_TAG_FLOAT64 as i64,
-        }
-    }
-    #[cfg(target_pointer_width = "32")]
-    {
-        let bits = d.to_bits();
-        if (bits & 0x7fffffffffffffff) > 0x7ff0000000000000 {
-            JS_NAN
-        } else {
-            bits.wrapping_sub((JS_FLOAT64_TAG_ADDEND as u64) << 32)
-        }
+    JSValue {
+        u: JSValueUnion { float64: d },
+        tag: JS_TAG_FLOAT64 as i64,
     }
 }
-#[cfg(target_pointer_width = "64")]
 #[inline]
 pub fn __JS_NewShortBigInt(_ctx: *mut JSContext, d: i64) -> JSValue {
     JSValue {
         u: JSValueUnion { short_big_int: d },
         tag: JS_TAG_SHORT_BIG_INT as i64,
     }
-}
-#[cfg(target_pointer_width = "32")]
-#[inline]
-pub fn __JS_NewShortBigInt(_ctx: *mut JSContext, d: i32) -> JSValue {
-    JS_MKVAL(JS_TAG_SHORT_BIG_INT, d)
 }
 #[inline]
 pub fn JS_NewBool(_ctx: *mut JSContext, val: JS_BOOL) -> JSValue {

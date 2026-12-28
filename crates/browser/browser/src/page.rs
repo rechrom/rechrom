@@ -2190,7 +2190,8 @@ impl Drop for PageState {
 
 
 // cpp: browser/browser.cc:1859-1877
-/// Real network navigation with the translated Rust runtime and Page services.
+/// Standalone navigation with portable, offline defaults. Use OpenUrlWithPlatform
+/// to supply HTTP transport and other host services.
 /// The returned Page owns its original DOM, runtime, resources and latest frame.
 pub fn OpenUrl(
     url: &str,
@@ -2198,9 +2199,23 @@ pub fn OpenUrl(
     height: u32,
     client: Rc<RefCell<dyn PageClient>>,
 ) -> io::Result<Page> {
-    let options = loader::network::DefaultURLLoaderOptions::default();
+    OpenUrlWithPlatform(url, width, height, client, &platform::PlatformServices::default())
+}
+
+pub fn OpenUrlWithPlatform(
+    url: &str,
+    width: u32,
+    height: u32,
+    client: Rc<RefCell<dyn PageClient>>,
+    platform: &platform::PlatformServices,
+) -> io::Result<Page> {
+    let options = loader::network::DefaultURLLoaderOptions {
+        backend: platform.http.clone(),
+        ..Default::default()
+    };
     let loader = loader::network::DefaultURLLoader::new(options.clone())?;
-    OpenUrlWithDefaultLoader(url, crate::CreatePageHostEnvironment(width, height), client, options, loader)
+    let host = crate::CreatePageHostEnvironmentWithPlatform(width, height, platform);
+    OpenUrlWithDefaultLoader(url, host, client, options, loader)
 }
 
 pub(crate) fn OpenUrlWithDefaultLoader(

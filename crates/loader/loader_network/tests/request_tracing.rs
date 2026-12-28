@@ -1,3 +1,4 @@
+mod support;
 use browser_tracing::{Context, RecordedSpan, Snapshot, StartOptions};
 use loader_network::http_transport::{
     HTTPRequestData, HTTPRequestTransport, HTTPStreamEvent, HTTPTransportOptions,
@@ -73,7 +74,7 @@ fn trace_separates_network_decode_admission_and_delivery() {
     let mut transport = HTTPRequestTransport::new(HTTPTransportOptions {
         max_parallel_requests: 1,
         max_retries: 0,
-        ..Default::default()
+        ..support::options()
     })
     .unwrap();
     let recording = browser_tracing::start(StartOptions {

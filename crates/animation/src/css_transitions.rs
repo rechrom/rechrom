@@ -299,7 +299,6 @@ impl CSSTransitions {
         elements: Vec<ElementCSSTransitionUpdate>,
         now: f64,
         start_now: bool,
-        next_effect_id: &mut u64,
         script: &mut ScriptAnimations,
         timeline_time: Option<f64>,
         output: &mut AnimationOutput,
@@ -443,8 +442,7 @@ impl CSSTransitions {
                     self.generation += 1;
                     self.generation
                 });
-                let effect_id = *next_effect_id;
-                *next_effect_id = next_effect_id.wrapping_add(1).max(1u64 << 63);
+                let effect_id = super::NextCSSEffectId();
                 self.transitions.insert(
                     (node_id, property),
                     RunningTransition {

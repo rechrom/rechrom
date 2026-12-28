@@ -8,6 +8,11 @@
 //! referenced external to exist. Each stub aborts with the symbol's name, so a
 //! call that becomes reachable fails loudly instead of linking to garbage.
 //! Translating a function from Chromium means deleting its name here.
+//!
+//! Only the MSVC linker requires these fallback definitions. Other linkers
+//! can discard the unused references, and wasm-ld checks their signatures
+//! even before dead stripping.
+#![cfg(target_env = "msvc")]
 
 #[cold]
 #[inline(never)]

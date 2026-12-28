@@ -201,8 +201,18 @@ pub fn DispatchEventListeners<H: RealmEventHost>(
     let native = invocation.event;
     let mut invoke = |selected: &EventListenerRef, native: &EventRef| {
         let listener = Listener::From(selected.as_ref());
-        let mut report = |runtime: &mut dyn JavaScriptHostRuntime, error: &HostValue| {
+        let mut report = |runtime: &mut dyn JavaScriptHostRuntime, error: &HostValue, site: Option<&JavaScriptException>| {
+            if runtime.DispatchException(error, site) {
+                return;
+            }
             let diagnostic = runtime.ExceptionMessage(error);
+            if let Some(site) = site.filter(|s| !s.source_name.is_empty()) {
+                report_error(&JavaScriptException {
+                    message: String::from_utf16_lossy(&diagnostic.message),
+                    ..site.clone()
+                });
+                return;
+            }
             let location = diagnostic.location;
             report_error(&JavaScriptException {
                 message: String::from_utf16_lossy(&diagnostic.message),
@@ -217,7 +227,9 @@ pub fn DispatchEventListeners<H: RealmEventHost>(
         // JSEventHandler::InvokeInternal step 1 (js_event_handler.cc:62-65):
         // getting the current value of a content attribute handler compiles
         // it first; a handler that does not compile is null and not invoked.
-        listener.EnsureCompiled(&mut **runtime.borrow_mut(), &mut report);
+        listener.EnsureCompiled(&mut **runtime.borrow_mut(), &mut |host, error| {
+            report(host, error, None)
+        });
         let Some(callback) = listener.callback.Resolve() else {
             return;
         };

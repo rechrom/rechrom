@@ -3,7 +3,7 @@
 //! Each network context owns its cache. The committed storage key carries
 //! the initiator (including opaque nonce) and its top-level site partition.
 use crate::FetchCredentialsMode;
-use hyper::{HeaderMap, Method, Uri};
+use http::{HeaderMap, Method, Uri};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

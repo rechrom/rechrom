@@ -1,0 +1,283 @@
+//! Web-hosted external event loop. Browser policy lives in the app package.
+#![cfg(all(target_arch = "wasm32", target_os = "wasi"))]
+
+mod fetch;
+mod output;
+mod services;
+pub use fetch::Fetch;
+use input_events::*;
+use platform::{
+    display::{DisplayProvider, ScreenInfo, ScreenRect},
+    host::{drag, output::OutputSize, wheel::WheelSample, window::*, SceneClock},
+    text_input::{CaretRect, ImeCommands, TextInputProvider, TextInputState},
+    vsync::{VSyncCallback, VSyncProvider, VSyncTick},
+};
+use std::{
+    cell::{Cell, RefCell},
+    ffi::CString,
+    rc::Rc,
+    sync::{atomic::Ordering, Arc},
+    time::{Duration, Instant},
+};
+
+#[link(wasm_import_module = "rechrom")]
+extern "C" {
+    fn wake();
+    fn request_frame();
+    fn deadline(delay_ms: f64);
+    fn title(ptr: *const u8, len: usize);
+    fn close_window();
+    fn cursor(ptr: *const u8, len: usize);
+    fn text_input(active: bool);
+}
+
+pub fn services(
+    origin: &str,
+    fetch: &Fetch,
+    cores: usize,
+    navigator: &str,
+) -> std::io::Result<platform::PlatformServices> {
+    use platform::{PlatformServices, UserAgentPlatform};
+    Ok(PlatformServices {
+        http: platform::NetworkTransport::same_origin(origin, Arc::new(fetch.clone()))?,
+        available_parallelism: std::num::NonZeroUsize::new(cores),
+        user_agent: UserAgentPlatform {
+            navigator: navigator.to_owned(),
+            reduced: "WebAssembly".into(),
+            name: "Web".into(),
+            architecture: "wasm".into(),
+            bitness: usize::BITS.to_string(),
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+}
+
+pub fn notify() {
+    unsafe { wake() }
+}
+struct Monitor(Rc<Cell<OutputSize>>);
+impl DisplayProvider for Monitor {
+    fn screen_info(&self) -> Option<ScreenInfo> {
+        let s = self.0.get();
+        Some(ScreenInfo::new(
+            ScreenRect::new(
+                0,
+                0,
+                (s.width as f64 / s.scale).round() as i32,
+                (s.height as f64 / s.scale).round() as i32,
+            ),
+            s.scale,
+        ))
+    }
+}
+#[derive(Default)]
+struct TextInput(ImeCommands);
+impl TextInputProvider for TextInput {
+    fn commands(&self) -> &ImeCommands {
+        &self.0
+    }
+    fn update_state(&self, s: Option<TextInputState>) {
+        unsafe { text_input(s.is_some()) }
+    }
+    fn cancel_composition(&self) {
+        unsafe { text_input(false) }
+    }
+    fn update_geometry(&self, _: Option<CaretRect>) {}
+}
+struct FrameSource;
+impl VSyncProvider for FrameSource {
+    fn request_vsync(&self) {
+        unsafe { request_frame() }
+    }
+}
+
+pub struct CanvasWindow {
+    size: Rc<Cell<OutputSize>>,
+    controls: Rc<WindowControls>,
+    devices: Arc<services::Devices>,
+    clock: SceneClock,
+    callback: Rc<RefCell<Option<VSyncCallback>>>,
+}
+impl CanvasWindow {
+    pub fn new(width: u32, height: u32, scale: f64) -> Self {
+        Self {
+            size: Rc::new(Cell::new(OutputSize {
+                width,
+                height,
+                scale,
+            })),
+            devices: Arc::default(),
+            controls: Rc::default(),
+            clock: SceneClock::default(),
+            callback: Rc::default(),
+        }
+    }
+    pub fn binding(&self, language: CString, zone: String) -> WindowBinding {
+        let callback = self.callback.clone();
+        WindowBinding {
+            metrics: self.metrics(),
+            display: Box::new(Monitor(self.size.clone())),
+            text_input: Box::<TextInput>::default(),
+            controls: self.controls.clone(),
+            services: services::window_services(self.devices.clone(), language, zone),
+            output: Box::new(output::Canvas),
+            connect_vsync: Box::new(move |_, notify| {
+                callback.replace(Some(notify));
+                Ok(Box::new(FrameSource))
+            }),
+        }
+    }
+    pub fn tick(&self, t: f64, now: f64, interval: f64) {
+        if let Some(cb) = self.callback.borrow().as_ref() {
+            cb(VSyncTick {
+                timestamp: self.clock.at(t, now),
+                interval: Duration::from_secs_f64(interval),
+                display_time: None,
+                animation_tick: true,
+                timer_fallback: false,
+            })
+        }
+    }
+    pub fn arm_deadline(&self) {
+        unsafe {
+            deadline(self.controls.deadline().map_or(-1., |d| {
+                d.saturating_duration_since(Instant::now()).as_secs_f64() * 1000.
+            }))
+        }
+    }
+    pub fn resize(&self, width: u32, height: u32, scale: f64) -> WindowMetrics {
+        self.size.set(OutputSize {
+            width,
+            height,
+            scale,
+        });
+        self.metrics()
+    }
+    pub fn metrics(&self) -> WindowMetrics {
+        WindowMetrics {
+            pixels: self.size.get(),
+            origin_dip: Some((0, 0)),
+            content_safe_area: None,
+        }
+    }
+    fn modifiers(&self, flags: u8) -> EventModifiers {
+        self.devices.0.store(flags, Ordering::Relaxed);
+        EventModifiers {
+            shift: flags & 1 != 0,
+            control: flags & 2 != 0,
+            alt: flags & 4 != 0,
+            meta: flags & 8 != 0,
+        }
+    }
+    pub fn mouse<T>(
+        &self,
+        kind: u32,
+        x: f64,
+        y: f64,
+        button: i32,
+        buttons: u16,
+        count: i32,
+        flags: u8,
+    ) -> WindowEvent<T> {
+        let r#type = match kind {
+            1 => MouseEventType::kDown,
+            2 => MouseEventType::kUp,
+            3 => MouseEventType::kEnter,
+            4 => MouseEventType::kLeave,
+            _ => MouseEventType::kMove,
+        };
+        let button = match button {
+            0 => MouseButton::kPrimary,
+            1 => MouseButton::kMiddle,
+            2 => MouseButton::kSecondary,
+            _ => MouseButton::kNone,
+        };
+        WindowEvent::Input(InputEvent::Mouse(MouseEvent {
+            r#type,
+            button,
+            buttons,
+            click_count: count,
+            position: Offset { x, y },
+            modifiers: self.modifiers(flags),
+            target_node_id: None,
+        }))
+    }
+    pub fn wheel<T>(
+        &self,
+        x: f64,
+        y: f64,
+        dx: f64,
+        dy: f64,
+        precise: bool,
+        flags: u8,
+    ) -> WindowEvent<T> {
+        let scale = self.size.get().scale;
+        let unit = if precise { scale } else { 1. };
+        WindowEvent::Wheel(WheelSample {
+            position: Offset { x, y },
+            delta: Offset {
+                x: -dx * unit,
+                y: -dy * unit,
+            },
+            precise,
+            scale,
+            phase: WheelPhase::kNone,
+            native: None,
+            observed_at: Instant::now(),
+            modifiers: self.modifiers(flags),
+        })
+    }
+    pub fn key<T>(
+        &self,
+        down: bool,
+        key: String,
+        code: String,
+        key_code: u32,
+        location: u32,
+        flags: u8,
+        repeat: bool,
+    ) -> WindowEvent<T> {
+        let modifiers = self.modifiers(flags);
+        let character = (down && !modifiers.control && !modifiers.meta)
+            .then(|| match key.as_str() {
+                "Enter" => Some("\r".into()),
+                _ if key.chars().count() == 1 => Some(key.clone()),
+                _ => None,
+            })
+            .flatten();
+        WindowEvent::Keyboard(KeyboardInput {
+            key: KeyEvent {
+                key,
+                code,
+                key_code,
+                location,
+                modifiers,
+                repeat,
+                r#type: if down {
+                    KeyEventType::kDown
+                } else {
+                    KeyEventType::kUp
+                },
+                timestamp: Some(Instant::now()),
+                is_confirmed_physical_keyboard_input: true,
+                unmodified_text: character.clone().unwrap_or_default(),
+                ..Default::default()
+            },
+            character,
+        })
+    }
+}
+impl PlatformWindow for CanvasWindow {
+    fn exit(&self) {
+        unsafe { close_window() }
+    }
+    fn set_title(&self, s: &str) {
+        unsafe { title(s.as_ptr(), s.len()) }
+    }
+    fn set_cursor(&self, value: &Cursor) {
+        let s = format!("{value:?}");
+        unsafe { cursor(s.as_ptr(), s.len()) }
+    }
+    fn start_drag(&self, _: drag::Start) {} // No drag_support advertised.
+}

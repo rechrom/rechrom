@@ -319,7 +319,7 @@ vm_block = 1; continue;
 }
 // C line 46798
 4 => {
-vm_block = if ((((((((e) == (((((1023 as i32)).wrapping_sub((1 as i32))) as u32))) as i32)) != 0) && ((((((u).u64) != ((((13826050856027422720 as usize)) as u64))) as i32)) != 0)) as i32)) != 0 { 2 } else { 3 }; continue;
+vm_block = if ((((((((e) == (((((1023 as i32)).wrapping_sub((1 as i32))) as u32))) as i32)) != 0) && ((((((u).u64) != ((((13826050856027422720u64)) as u64))) as i32)) != 0)) as i32)) != 0 { 2 } else { 3 }; continue;
 }
 // C line 46810
 5 => {

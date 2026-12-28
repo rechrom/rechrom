@@ -60,6 +60,7 @@ pub(super) struct WindowWrapperStore {
     wrappers: WrapperStore<dyn ScriptNativeObject>,
     graph: Weak<DOMHostGraph>,
     events: WindowEventContext<Self>,
+    dispatching_error: Cell<bool>,
     window: WindowAreaState,
     fetch: WindowFetchState,
     gpu: webapi_webgpu::window_gpu::WindowGPUState,
@@ -155,6 +156,7 @@ impl WindowWrapperStore {
             self_: self_.clone(),
             wrappers: WrapperStore::new(Box::new(Hooks(self_.clone(), Rc::downgrade(graph), listeners.clone())), next_id, classes, exception),
             graph: Rc::downgrade(graph),
+            dispatching_error: Cell::new(false),
             events: WindowEventContext::new(self_.clone(), Rc::new(RefCell::new(Rc::downgrade(document))), Rc::downgrade(graph) as Weak<dyn webapi_events::event_listeners::ListenerBindingGraph>, listeners, events, current_event, event_state, clock),
             window: Default::default(),
             fetch: Default::default(),
@@ -170,6 +172,67 @@ impl WindowWrapperStore {
         });
         webapi_fetch::abort_context::AbortContextState::Install(&owner);
         owner
+    }
+
+    // ExecutionContext::DispatchErrorEvent (execution_context.cc:283-321).
+    // An exception from an error handler goes only to the diagnostic sink.
+    pub(super) fn DispatchErrorEvent(
+        &self,
+        runtime: &mut dyn JavaScriptHostRuntime,
+        target: &Rc<EventTarget>,
+        value: &HostValue,
+        diagnostic: Option<&javascript::javascript_runtime::JavaScriptException>,
+    ) -> bool {
+        use interaction::events::ErrorEvent;
+        use interaction::script::ScriptSourceLocation;
+        let Some(clock) = self.events.Clock() else { return false };
+        if self.dispatching_error.replace(true) {
+            return false;
+        }
+        struct Reset<'a>(&'a Cell<bool>);
+        impl Drop for Reset<'_> {
+            fn drop(&mut self) { self.0.set(false); }
+        }
+        let _reset = Reset(&self.dispatching_error);
+        let invocation = self.NavigationInvocation(runtime);
+        let error = self.ScriptValue(value.clone());
+        let message = invocation.ExceptionMessage(&error);
+        let empty = || ScriptSourceLocation { url: String::new(), line: 0, column: 0 };
+        let location = match diagnostic {
+            Some(d) if !d.source_name.is_empty() => ScriptSourceLocation {
+                url: d.source_name.clone(),
+                line: d.line as u32,
+                column: u32::try_from(d.column).ok().and_then(|c| c.checked_add(1)).unwrap_or(0),
+            },
+            _ => message.location.unwrap_or_else(empty),
+        };
+        // Never expose the exception object or source of a foreign script.
+        let Some(document) = self.events.Document().borrow().upgrade() else { return false };
+        let sanitize = {
+            let document = document.borrow();
+            let document = document.GetDocument();
+            let origin = document.SecurityContext().Origin();
+            !location.url.is_empty() && location.url != document.DocumentURL()
+                && !origin.IsSameOriginWith(&dom::persistent_document::SecurityOrigin::CreateForNavigation(
+                    &location.url, None, Rc::new(origin.SchemeRegistryForRequests()),
+                ))
+        };
+        let event = EventRef::new(if sanitize {
+            ErrorEvent::Create("Script error.".into(), empty(), clock.as_ref())
+        } else {
+            ErrorEvent::CreateForScript(
+                String::from_utf16_lossy(&message.message).into(), location, error,
+                invocation.WorldId(), clock.as_ref(),
+            )
+        });
+        target.DispatchWindowEventWithTarget(
+            &event,
+            target.AsEventTargetRef(),
+            target.AsEventTargetRef(),
+            Some(invocation.EventListenerInvoker()),
+        );
+        let canceled = event.borrow().BaseEvent().defaultPrevented();
+        canceled
     }
 
     // ---- the store's own operations (inherent, so facade code names no area trait) ----

@@ -3176,19 +3176,18 @@ dependencies = [
  "flate2",
  "foundation",
  "h2",
- "http-body-util",
- "hyper",
- "hyper-rustls",
+ "http",
  "hyper-util",
  "icu",
  "navigation_history",
+ "network_transport",
  "percent-encoding",
+ "platform_http",
  "record_log",
  "rustls",
  "rustls-rustcrypto",
  "tokio",
  "tokio-rustls",
- "tower-service",
  "url",
  "weborigin",
  "webpki-roots",
@@ -3337,6 +3336,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee6cda3051665f1fb8d9e08fc35c96d5a244fb1be711a03b71118828afc9a873"
 dependencies = [
  "jni-sys 0.3.1",
+]
+
+[[package]]
+name = "network_transport"
+version = "0.0.1"
+dependencies = [
+ "bytes",
+ "http",
+ "tokio",
 ]
 
 [[package]]
@@ -4145,6 +4153,7 @@ dependencies = [
  "image_resource",
  "interaction",
  "javascript",
+ "loader",
  "media",
  "paint_input_types",
  "raster",
@@ -4202,6 +4211,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "platform_http"
+version = "0.0.1"
+dependencies = [
+ "bytes",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-rustls",
+ "hyper-util",
+ "network_transport",
+ "rustls",
+ "rustls-rustcrypto",
+ "tokio",
+ "tokio-rustls",
+ "tower-service",
+ "webpki-roots",
+]
+
+[[package]]
 name = "platform_ios"
 version = "0.0.1"
 dependencies = [
@@ -4240,12 +4268,25 @@ dependencies = [
  "foundation",
  "libc",
  "platform",
+ "platform_http",
  "platform_linux",
  "platform_macos",
  "platform_windows",
  "raster",
  "style_values",
  "web_font",
+]
+
+[[package]]
+name = "platform_web"
+version = "0.0.1"
+dependencies = [
+ "fileapi",
+ "foundation",
+ "interaction",
+ "javascript",
+ "network_transport",
+ "platform",
 ]
 
 [[package]]
@@ -4641,6 +4682,15 @@ dependencies = [
  "platform",
  "platform_ios",
  "platform_system",
+]
+
+[[package]]
+name = "rechrom_web"
+version = "0.0.1"
+dependencies = [
+ "browser_app",
+ "platform",
+ "platform_web",
 ]
 
 [[package]]

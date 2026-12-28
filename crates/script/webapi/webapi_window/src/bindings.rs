@@ -400,6 +400,14 @@ impl crate::idl::WindowImpl for WindowGlobalBinding<'_, '_> {
         Ok(self.document.is_some_and(|document| document.IsSecureContext()))
     }
 
+    // LocalDOMWindow::origin (local_dom_window.cc:1913-1915).
+    fn origin(&self) -> IDLResult<DOMString> {
+        Ok(DOMString::Text(self.document.map_or_else(
+            || "null".into(),
+            |document| document.Origin(),
+        )))
+    }
+
     fn innerWidth(&self) -> IDLResult<i32> {
         Ok(self.document.and_then(|doc| doc.ViewportSize())
             .map_or(self.viewport.width as i32, |size| size.0))

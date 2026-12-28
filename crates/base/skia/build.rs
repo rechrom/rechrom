@@ -515,7 +515,7 @@ fn bind_native_features(target_os: &str) -> Bindings {
         "win"
     } else if flag("ANDROID", false) || flag("__ANDROID__", target_os == "android") {
         "android"
-    } else if flag("__EMSCRIPTEN__", target_os == "emscripten") {
+    } else if flag("__EMSCRIPTEN__", target_os == "emscripten") || target_os == "wasi" {
         "wasm"
     } else if [
         ("linux", false),

@@ -10,7 +10,7 @@ use interaction::script::{
     js_based_event_listener as source, CurrentEventScope, JSListenerInvocation, ScriptState,
 };
 use javascript::javascript_runtime::{
-    HostValue, JavaScriptCallbackContext, JavaScriptExceptionKind, JavaScriptFunction,
+    HostValue, JavaScriptCallbackContext, JavaScriptException, JavaScriptExceptionKind, JavaScriptFunction,
     JavaScriptHostRuntime,
 };
 
@@ -40,7 +40,9 @@ pub struct Invocation<'a, 'runtime> {
     /// 149-176): the return value converts to DOMString?.
     pub before_unload_handler: bool,
     pub current_event: Rc<RefCell<Option<HostValue>>>,
-    pub report_error: RefCell<&'a mut dyn FnMut(&mut dyn JavaScriptHostRuntime, &HostValue)>,
+    pub report_error: RefCell<&'a mut dyn FnMut(
+        &mut dyn JavaScriptHostRuntime, &HostValue, Option<&JavaScriptException>,
+    )>,
 }
 impl Invocation<'_, '_> {
     fn ActiveContext(&self) -> JavaScriptCallbackContext {
@@ -49,7 +51,7 @@ impl Invocation<'_, '_> {
     fn Report(&self, message: &str) {
         let mut runtime = self.runtime.borrow_mut();
         let error = runtime.NewError(JavaScriptExceptionKind::kRuntimeError, message);
-        (self.report_error.borrow_mut())(&mut **runtime, &error);
+        (self.report_error.borrow_mut())(&mut **runtime, &error, None);
     }
     pub fn Invoke(&self, event: &EventRef) {
         source::Invoke(self, event);
@@ -138,7 +140,7 @@ impl JSListenerInvocation for Invocation<'_, '_> {
             return true;
         }
         let result = if let Some(wrapper) = self.handler_wrapper.as_ref() {
-            self.runtime.borrow_mut().CallValue(
+            self.runtime.borrow_mut().InvokeCallback(
                 &HostValue::JavaScriptFunction(wrapper.clone()),
                 &self.receiver,
                 &[
@@ -149,7 +151,7 @@ impl JSListenerInvocation for Invocation<'_, '_> {
                 ],
             )
         } else {
-            self.runtime.borrow_mut().CallValue(
+            self.runtime.borrow_mut().InvokeCallback(
                 &HostValue::JavaScriptFunction(self.callback.clone()),
                 &self.receiver,
                 &[self.argument.clone()],
@@ -161,12 +163,9 @@ impl JSListenerInvocation for Invocation<'_, '_> {
         // listener of a user-input event sees its promise jobs (a framework's
         // DOM update) done before the next listener and the default action.
         self.runtime.borrow_mut().RunMicrotasksAfterOutermostCallback();
-        if let Some(error) = result.thrown {
+        if let Err((error, diagnostic)) = result {
             let mut runtime = self.runtime.borrow_mut();
-            (self.report_error.borrow_mut())(&mut **runtime, &error);
-            true
-        } else if let Some(error) = result.exception {
-            self.Report(&error.message);
+            (self.report_error.borrow_mut())(&mut **runtime, &error, Some(&diagnostic));
             true
         } else {
             false

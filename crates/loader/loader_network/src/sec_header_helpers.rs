@@ -205,7 +205,7 @@ pub(crate) fn SetScriptMetadata(
     fetch: &crate::NetworkFetchOptions,
     target: &url::Url,
     redirects: &[crate::RedirectInfo],
-    headers: &mut hyper::header::HeaderMap,
+    headers: &mut http::header::HeaderMap,
 ) {
     use weborigin::content_security_policy::CSPRequestContext;
     for name in ["sec-fetch-site", "sec-fetch-mode", "sec-fetch-dest"] {
@@ -232,7 +232,7 @@ pub(crate) fn SetScriptMetadata(
         destination,
         false,
         |name, value| {
-            headers.insert(name, hyper::header::HeaderValue::from_static(value));
+            headers.insert(name, http::header::HeaderValue::from_static(value));
         },
     );
 }

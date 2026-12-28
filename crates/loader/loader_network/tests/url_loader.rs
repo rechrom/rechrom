@@ -1,9 +1,10 @@
+mod support;
 use std::io::{self, Read, Write};
 use std::net::TcpListener;
 use std::thread;
 use std::time::Duration;
 use loader_network::{
-    DefaultURLLoader, DefaultURLLoaderOptions, RequestDestination, URLLoadOperation, URLLoader,
+    DefaultURLLoader, RequestDestination, URLLoadOperation, URLLoader,
     URLRequest,
 };
 
@@ -22,7 +23,7 @@ fn wait(operation: &mut dyn URLLoadOperation) -> io::Result<loader_network::URLR
 
 #[test]
 fn default_loader_preserves_scheme_bytes_and_response_metadata() {
-    let mut loader = DefaultURLLoader::new(DefaultURLLoaderOptions::default()).unwrap();
+    let mut loader = DefaultURLLoader::new(support::options()).unwrap();
 
     let request = URLRequest {
         url: "data:text/plain;charset=WINDOWS-1252;base64,SGVsbG8=".to_owned(),

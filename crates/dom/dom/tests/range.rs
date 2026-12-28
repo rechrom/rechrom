@@ -154,3 +154,103 @@ fn range_insertion_splits_text_and_moves_other_live_boundaries() {
     );
     assert_eq!(document.Node(next).Data(), "YZd");
 }
+
+#[test]
+fn extracting_children_moves_original_nodes_and_returns_fresh_fragments() {
+    let mut owner = DOM::new();
+    let document = owner.GetDocumentMut();
+    let source = document.CreateElementDefault(DOMNamespace::kHTML, "div".into());
+    let before = document.CreateText("before".into());
+    let button = document.CreateElementDefault(DOMNamespace::kHTML, "button".into());
+    let label = document.CreateText("open".into());
+    document.AppendChild(button, label);
+    let after = document.CreateText("after".into());
+    for child in [before, button, after] {
+        document.AppendChild(source, child);
+    }
+    let id = document.Node(source).Id();
+    let range = document.CreateRange(point(id, 1), point(id, 2)).unwrap();
+    let copy = document.CloneRangeContents(&range).unwrap();
+    let cloned_button = document.Node(copy).Children()[0];
+    assert_ne!(cloned_button, button);
+    assert_ne!(document.Node(cloned_button).Children()[0], label);
+    assert_eq!(document.Node(source).Children(), &[before, button, after]);
+    let fragment = document.ExtractRangeContents(&range).unwrap();
+    assert_eq!(document.Node(fragment).Children(), &[button]);
+    assert_eq!(document.Node(button).Children(), &[label]);
+    assert_eq!(document.Node(source).Children(), &[before, after]);
+    let current = document.Range(&range).unwrap();
+    assert!(current.Collapsed());
+    assert_eq!(current.start, point(id, 1));
+    let empty = document.ExtractRangeContents(&range).unwrap();
+    assert_ne!(fragment, empty);
+    assert!(document.Node(empty).Children().is_empty());
+}
+
+#[test]
+fn extraction_clones_partial_branches_and_moves_siblings_in_order() {
+    let mut owner = DOM::new();
+    let d = owner.GetDocumentMut();
+    let root = d.CreateElementDefault(DOMNamespace::kHTML, "div".into());
+    let left = d.CreateElementDefault(DOMNamespace::kHTML, "b".into());
+    let right = d.CreateElementDefault(DOMNamespace::kHTML, "i".into());
+    let start = d.CreateText("a😀".into());
+    let end = d.CreateText("end".into());
+    let tail = d.CreateText("tail".into());
+    let middle = d.CreateText("middle".into());
+    let first = d.CreateText("first".into());
+    let second = d.CreateText("second".into());
+    for child in [left, middle, right] {
+        d.AppendChild(root, child);
+    }
+    d.AppendChild(left, start);
+    d.AppendChild(left, tail);
+    for child in [first, second, end] {
+        d.AppendChild(right, child);
+    }
+    let range = d
+        .CreateRange(point(d.Node(start).Id(), 1), point(d.Node(end).Id(), 2))
+        .unwrap();
+    let fragment = d.ExtractRangeContents(&range).unwrap();
+    let &[a, b, c] = d.Node(fragment).Children() else {
+        panic!()
+    };
+    assert_ne!(a, left);
+    assert_ne!(c, right);
+    assert_eq!(b, middle);
+    let &[prefix, moved_tail] = d.Node(a).Children() else {
+        panic!()
+    };
+    assert_eq!(moved_tail, tail);
+    assert_eq!(d.Node(prefix).Data(), "😀");
+    assert_eq!(d.Node(c).Children()[..2], [first, second]);
+    assert_eq!(d.Node(d.Node(c).Children()[2]).Data(), "en");
+    assert_eq!(d.Node(root).Children(), &[left, right]);
+    assert_eq!(d.Node(start).Data(), "a");
+    assert_eq!(d.Node(end).Data(), "d");
+    let current = d.Range(&range).unwrap();
+    assert!(current.Collapsed());
+    assert_eq!(current.start, point(d.Node(root).Id(), 1));
+}
+
+#[test]
+fn extracting_doctype_fails_before_any_removal() {
+    let mut owner = DOM::new();
+    let d = owner.GetDocumentMut();
+    let root = d.Root();
+    let comment = d.CreateComment("before".into());
+    let doctype = d.CreateDocumentTypeDefault("html".into());
+    d.AppendChild(root, comment);
+    d.AppendChild(root, doctype);
+    let range = d
+        .CreateRange(point(d.Node(comment).Id(), 1), point(d.Node(root).Id(), 2))
+        .unwrap();
+    let before = d.Range(&range);
+    assert_eq!(
+        d.ExtractRangeContents(&range),
+        Err(DOMRangeError::HierarchyRequest)
+    );
+    assert_eq!(d.Range(&range), before);
+    assert_eq!(d.Node(comment).Data(), "before");
+    assert_eq!(d.Node(root).Children(), &[comment, doctype]);
+}

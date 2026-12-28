@@ -608,6 +608,10 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
         self.dom.borrow().ObjectTraceSource()
     }
 
+    fn ExceptionHandler(&self) -> Option<HostExceptionHandler> {
+        self.dom.try_borrow().ok()?.ExceptionHandler()
+    }
+
     fn PrepareInvocation(&mut self, call: &HostCall<'_>) -> Option<HostContinuation> {
         // SubtleCrypto's native (Blink modules/crypto): the operation runs
         // on the WebCrypto thread, which wakes the document thread with its
@@ -668,6 +672,17 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
                 Some(media) => media.Invoke(&arguments),
                 None => HostResult::default(),
             }));
+        }
+        // Error handlers can synchronously call back into this Window.
+        if call.receiver == 0
+            && call.operation == HostOperation::kCall
+            && call.symbol == HostSymbol::kNone
+            && call.binding.is_none()
+            && call.member == "reportError"
+        {
+            if let Some(error) = call.arguments.first().cloned() {
+                return Some(Box::new(move |runtime| runtime.ReportException(&error)));
+            }
         }
         // UniversalGlobalScope::structuredClone: serialization reaches the
         // realm's platform-object delegates and a failure constructs the

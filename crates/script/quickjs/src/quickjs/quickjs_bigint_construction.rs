@@ -30,23 +30,7 @@ pub(crate) unsafe fn js_bigint_new_si(ctx: *mut JSContext, a: js_slimb_t) -> *mu
     r
 }
 pub(crate) unsafe fn js_bigint_new_si64(ctx: *mut JSContext, a: i64) -> *mut JSBigInt {
-    #[cfg(target_pointer_width = "64")]
-    {
-        js_bigint_new_si(ctx, a)
-    }
-    #[cfg(target_pointer_width = "32")]
-    {
-        if a >= i32::MIN as i64 && a <= i32::MAX as i64 {
-            js_bigint_new_si(ctx, a as i32)
-        } else {
-            let r = js_bigint_new(ctx, 2);
-            if !r.is_null() {
-                *bigint_tab(r) = a as js_limb_t;
-                *bigint_tab(r).add(1) = (a >> 32) as js_limb_t;
-            }
-            r
-        }
-    }
+    js_bigint_new_si(ctx, a)
 }
 pub(crate) unsafe fn js_bigint_new_ui64(ctx: *mut JSContext, a: u64) -> *mut JSBigInt {
     if a <= i64::MAX as u64 {
@@ -57,15 +41,7 @@ pub(crate) unsafe fn js_bigint_new_ui64(ctx: *mut JSContext, a: u64) -> *mut JSB
         return r;
     }
     *bigint_tab(r) = a as js_limb_t;
-    #[cfg(target_pointer_width = "64")]
-    {
-        *bigint_tab(r).add(1) = 0;
-    }
-    #[cfg(target_pointer_width = "32")]
-    {
-        *bigint_tab(r).add(1) = (a >> 32) as js_limb_t;
-        *bigint_tab(r).add(2) = 0;
-    }
+    *bigint_tab(r).add(1) = 0;
     r
 }
 pub(crate) unsafe fn js_bigint_normalize1(
@@ -169,7 +145,6 @@ pub(crate) unsafe fn js_bigint_neg(ctx: *mut JSContext, a: *const JSBigInt) -> *
     let b = js_bigint_set_si(&mut buf, 0);
     js_bigint_add(ctx, b, a, 1)
 }
-#[cfg(target_pointer_width = "64")]
 pub(crate) static js_pow_dec: [js_limb_t; JS_LIMB_DIGITS as usize + 1] = [
     1,
     10,
@@ -192,29 +167,10 @@ pub(crate) static js_pow_dec: [js_limb_t; JS_LIMB_DIGITS as usize + 1] = [
     1000000000000000000,
     10000000000000000000,
 ];
-#[cfg(target_pointer_width = "32")]
-pub(crate) static js_pow_dec: [js_limb_t; JS_LIMB_DIGITS as usize + 1] = [
-    1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000,
-];
-#[cfg(target_pointer_width = "32")]
-pub(crate) static digits_per_limb_table: [u8; 35] = [
-    32, 20, 16, 13, 12, 11, 10, 10, 9, 9, 8, 8, 8, 8, 8, 7, 7, 7, 7, 7, 7, 7, 6, 6, 6, 6, 6, 6, 6,
-    6, 6, 6, 6, 6, 6,
-];
-#[cfg(target_pointer_width = "64")]
 pub(crate) static digits_per_limb_table: [u8; 35] = [
     64, 40, 32, 27, 24, 22, 21, 20, 19, 18, 17, 17, 16, 16, 16, 15, 15, 15, 14, 14, 14, 14, 13, 13,
     13, 13, 13, 13, 13, 12, 12, 12, 12, 12, 12,
 ];
-#[cfg(target_pointer_width = "32")]
-pub(crate) static radix_base_table: [js_limb_t; 35] = [
-    0x00000000, 0xcfd41b91, 0x00000000, 0x48c27395, 0x81bf1000, 0x75db9c97, 0x40000000, 0xcfd41b91,
-    0x3b9aca00, 0x8c8b6d2b, 0x19a10000, 0x309f1021, 0x57f6c100, 0x98c29b81, 0x00000000, 0x18754571,
-    0x247dbc80, 0x3547667b, 0x4c4b4000, 0x6b5a6e1d, 0x94ace180, 0xcaf18367, 0x0b640000, 0x0e8d4a51,
-    0x1269ae40, 0x17179149, 0x1cb91000, 0x23744899, 0x2b73a840, 0x34e63b41, 0x40000000, 0x4cfa3cc1,
-    0x5c13d840, 0x6d91b519, 0x81bf1000,
-];
-#[cfg(target_pointer_width = "64")]
 pub(crate) static radix_base_table: [js_limb_t; 35] = [
     0x0000000000000000,
     0xa8b8b452291fe821,
@@ -488,23 +444,7 @@ pub(crate) unsafe fn JS_CompactBigInt(ctx: *mut JSContext, p: *mut JSBigInt) -> 
     }
 }
 pub unsafe fn JS_NewBigInt64(ctx: *mut JSContext, v: i64) -> JSValue {
-    #[cfg(target_pointer_width = "64")]
-    {
-        __JS_NewShortBigInt(ctx, v)
-    }
-    #[cfg(target_pointer_width = "32")]
-    {
-        if v >= i32::MIN as i64 && v <= i32::MAX as i64 {
-            __JS_NewShortBigInt(ctx, v as i32)
-        } else {
-            let p = js_bigint_new_si64(ctx, v);
-            if p.is_null() {
-                JS_EXCEPTION
-            } else {
-                JS_MKPTR(JS_TAG_BIG_INT, p.cast())
-            }
-        }
-    }
+    __JS_NewShortBigInt(ctx, v)
 }
 pub unsafe fn JS_NewBigUint64(ctx: *mut JSContext, v: u64) -> JSValue {
     if v <= (js_slimb_t::MAX as u64) {

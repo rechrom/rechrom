@@ -441,7 +441,10 @@ pub fn RenderHtmlWithPlatform(
     height: u32,
     platform: &platform::PlatformServices,
 ) -> Vec<u8> {
-    let options = loader::network::DefaultURLLoaderOptions::default();
+    let options = loader::network::DefaultURLLoaderOptions {
+        backend: platform.http.clone(),
+        ..Default::default()
+    };
     let mut loader = loader::network::DefaultURLLoader::new(options.clone())
         .expect("HTML render URL loader creation failed");
     let url = "memory://render-html/document.html";
@@ -499,11 +502,22 @@ pub fn RenderFile(path: &Path, width: u32, height: u32) -> io::Result<Vec<u8>> {
 
 #[cfg(any(test, feature = "synchronous_presenter"))]
 pub fn RenderUrl(url: &str, width: u32, height: u32) -> std::io::Result<Vec<u8>> {
-    let mut page = page::OpenUrl(
+    RenderUrlWithPlatform(url, width, height, &platform::PlatformServices::default())
+}
+
+#[cfg(any(test, feature = "synchronous_presenter"))]
+pub fn RenderUrlWithPlatform(
+    url: &str,
+    width: u32,
+    height: u32,
+    platform: &platform::PlatformServices,
+) -> std::io::Result<Vec<u8>> {
+    let mut page = page::OpenUrlWithPlatform(
         url,
         width,
         height,
         std::rc::Rc::new(RefCell::new(page::NullPageClient::default())),
+        platform,
     )?;
     page.RunTask()?;
     RenderPagePng(&mut page, width, height)
@@ -592,7 +606,10 @@ mod tests {
     #[ignore = "requires access to the public webtemplate site"]
     fn live_webtemplate_redirect_relative_css_and_css_resource() {
         let loader = std::rc::Rc::new(RefCell::new(
-            loader::network::DefaultURLLoader::new(loader::network::DefaultURLLoaderOptions::default())
+            loader::network::DefaultURLLoader::new(loader::network::DefaultURLLoaderOptions {
+                backend: crate::test_thread::network_platform().http,
+                ..Default::default()
+            })
                 .unwrap(),
         ));
         let resources = loader::fetch::ResourceFetcher::new(loader, String::new());
@@ -733,7 +750,10 @@ mod tests {
                 stream.write_all(response.as_bytes()).unwrap();
             }
         });
-        let png = RenderUrl(&format!("http://127.0.0.1:{port}/start"), 400, 320).unwrap();
+        let png = RenderUrlWithPlatform(
+            &format!("http://127.0.0.1:{port}/start"), 400, 320,
+            &crate::test_thread::network_platform(),
+        ).unwrap();
         server.join().unwrap();
         assert_eq!(png, REFERENCE);
     }

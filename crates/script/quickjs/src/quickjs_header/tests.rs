@@ -6,15 +6,8 @@ fn num(out: &mut Vec<u8>, n: u64, size: usize) {
     out.extend_from_slice(&n.to_le_bytes()[..size]);
 }
 fn value(out: &mut Vec<u8>, v: JSValue) {
-    #[cfg(target_pointer_width = "64")]
-    {
-        num(out, unsafe { v.u.uint64 }, 8);
-        num(out, v.tag as u64, 8);
-    }
-    #[cfg(target_pointer_width = "32")]
-    {
-        num(out, v, 8);
-    }
+    num(out, unsafe { v.u.uint64 }, 8);
+    num(out, v.tag as u64, 8);
     for n in [
         JS_VALUE_GET_NORM_TAG(v),
         JS_VALUE_IS_NAN(v),
@@ -41,8 +34,9 @@ fn floats(out: &mut Vec<u8>, bits: u64) {
     value(out, __JS_NewFloat64(core::ptr::null_mut(), d));
     value(out, JS_NewFloat64(core::ptr::null_mut(), d));
 }
-#[test]
+// The upstream C oracle uses a different (NaN-boxed) ABI on 32-bit CPUs.
 #[cfg(target_pointer_width = "64")]
+#[test]
 fn official_c_jsvalue_layout_bits_constructors_and_refcounts_match() {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let file = std::env::temp_dir().join(format!("quickjs-value-oracle-{}", std::process::id()));

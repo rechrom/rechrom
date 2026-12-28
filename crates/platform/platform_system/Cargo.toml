@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 foundation = { path = "../../base/foundation" }
 platform = { path = "../platform" }
+platform_http = { path = "../platform_http" }
 font_engine = { path = "../../text/font_engine" }
 browser_tracing = { path = "../../base/tracing" }
 raster = { path = "../../graphics/raster" }

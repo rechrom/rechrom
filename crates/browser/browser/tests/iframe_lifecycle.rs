@@ -614,6 +614,51 @@ fn input_listener_uses_the_navigated_iframes_event_and_receiver() {
 }
 
 #[test]
+fn window_origin_follows_the_document_security_origin_for_messaging() {
+    test_thread::run(|| {
+        let (mut page, mut turns) = fixture(
+            r#"<!doctype html><body><script>
+            if (parent !== window) {
+                onmessage = e => e.source.postMessage('reply', e.origin);
+                parent.postMessage(self.origin, 'https://page.test');
+            }
+            </script>"#,
+        );
+        check(&mut page, r#"
+            if (window.origin !== 'https://page.test') throw Error('top origin: ' + window.origin);
+            const received = [];
+            onmessage = e => {
+                received.push([e.data, e.origin]);
+                if (e.data === 'https://other.test:8443') e.source.postMessage('ping', e.data);
+            };
+            const frame = document.createElement('iframe');
+            document.body.appendChild(frame);
+            if (frame.contentWindow.origin !== window.origin) throw Error('about:blank origin');
+            frame.src = 'https://other.test:8443/probe';
+        "#);
+        for _ in 0..24 {
+            turns.Run(&mut page);
+        }
+        check(&mut page, r#"
+            const other = 'https://other.test:8443';
+            if (JSON.stringify(received) !== JSON.stringify([[other,other],['reply',other]]))
+                throw Error('origin round trip: ' + JSON.stringify(received));
+            const isolated = document.createElement('iframe');
+            isolated.setAttribute('sandbox','allow-scripts');
+            isolated.src = 'https://other.test/probe';
+            document.body.appendChild(isolated);
+        "#);
+        for _ in 0..24 {
+            turns.Run(&mut page);
+        }
+        check(&mut page, r#"
+            if (JSON.stringify(received[2]) !== '["null","null"]')
+                throw Error('sandbox origin: ' + JSON.stringify(received));
+        "#);
+    });
+}
+
+#[test]
 fn saved_window_proxy_checks_the_new_origin_on_navigation() {
     test_thread::run(|| {
         let (mut page, mut turns) = loaded(DYNAMIC);

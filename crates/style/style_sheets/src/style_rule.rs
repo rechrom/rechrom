@@ -162,7 +162,7 @@ impl MixinParameterBindings {
     }
     pub fn GetHash(&self) -> u32 {
         let address = self as *const Self as usize;
-        (address as u32) ^ ((address >> 32) as u32)
+        (address as u32) ^ ((address as u64 >> 32) as u32)
     }
 }
 

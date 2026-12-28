@@ -1,5 +1,7 @@
+mod support;
 #[cfg(test)]
 mod tests {
+    use super::support;
     use loader_network::http_transport::*;
     use std::io::{Read, Write};
     use std::net::TcpListener;
@@ -70,13 +72,13 @@ mod tests {
         });
 
         let base = format!("http://127.0.0.1:{port}");
-        let response = GetResponse(&format!("{base}/start")).unwrap();
+        let response = GetResponse(&format!("{base}/start"),&support::options()).unwrap();
         assert_eq!(response.status, 200);
         assert_eq!(response.final_url, format!("{base}/final"));
         assert_eq!(response.mime_type, "text/plain");
         assert_eq!(response.body, b"hello");
 
-        let mut transport = HTTPRequestTransport::new(HTTPTransportOptions::default()).unwrap();
+        let mut transport = HTTPRequestTransport::new(support::options()).unwrap();
         let mut post = transport
             .Start(&HTTPRequestData {
                 method: "POST".to_owned(),
@@ -89,7 +91,7 @@ mod tests {
         assert_eq!(response.status, 201);
         assert_eq!(response.body, b"new");
 
-        let mut options = HTTPTransportOptions::default();
+        let mut options = support::options();
         options.max_response_bytes = 2;
         options.max_retries = 0;
         let mut limited = StartHTTPRequest(

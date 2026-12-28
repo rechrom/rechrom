@@ -316,8 +316,8 @@ impl WindowJavaScriptBindings {
                 &HostValue::Object(HostObjectRef { id: 0 }),
                 &[HostValue::Number(timestamp)],
             );
-            if let Some(error) = result.exception {
-                report_error(&error);
+            if let Some(error) = result.UncaughtException(runtime, realm) {
+                report_error(error);
             }
             runtime.PerformMicrotaskCheckpoint();
             for error in runtime.TakePendingExceptions(realm) {
@@ -587,8 +587,8 @@ impl WindowJavaScriptBindings {
                     }
                 };
                 let callback_elapsed = task_started.map(|started| started.elapsed());
-                if let Some(e) = result.exception {
-                    report_error(&e);
+                if let Some(e) = result.UncaughtException(runtime, realm) {
+                    report_error(e);
                 }
                 let checkpoint_started = task_started.map(|_| Instant::now());
                 runtime.PerformMicrotaskCheckpoint();

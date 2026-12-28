@@ -286,24 +286,7 @@ pub(crate) unsafe fn js_bigint_set_si(buf: *mut JSBigIntBuf, a: js_slimb_t) -> *
     r
 }
 pub(crate) unsafe fn js_bigint_set_si64(buf: *mut JSBigIntBuf, a: i64) -> *mut JSBigInt {
-    #[cfg(target_pointer_width = "64")]
-    {
-        js_bigint_set_si(buf, a)
-    }
-    #[cfg(target_pointer_width = "32")]
-    {
-        let r = ptr::addr_of_mut!((*buf).big_int_buf).cast::<JSBigInt>();
-        let tab = ptr::addr_of_mut!((*r).tab).cast::<js_limb_t>();
-        if a >= i32::MIN as i64 && a <= i32::MAX as i64 {
-            (*r).len = 1;
-            *tab = a as js_limb_t;
-        } else {
-            (*r).len = 2;
-            *tab = a as js_limb_t;
-            *tab.add(1) = (a >> JS_LIMB_BITS) as js_limb_t;
-        }
-        r
-    }
+    js_bigint_set_si(buf, a)
 }
 pub(crate) unsafe fn js_bigint_set_short(buf: *mut JSBigIntBuf, val: JSValueConst) -> *mut JSBigInt {
     js_bigint_set_si(buf, JS_VALUE_GET_SHORT_BIG_INT(val))
@@ -349,9 +332,6 @@ pub(crate) unsafe fn js_bigint_get_mant_exp(_ctx: *mut JSContext, pexp: *mut i32
         };
         t[j as usize] = v;
     }
-    #[cfg(target_pointer_width = "32")]
-    let (mut a1, mut a0) = (((t[2] as u64) << 32) | t[1] as u64, (t[0] as u64) << 32);
-    #[cfg(target_pointer_width = "64")]
     let (mut a1, mut a0) = (t[1], t[0]);
     a0 |= (low_bits != 0) as u64;
     let shift;

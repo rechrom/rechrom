@@ -402,6 +402,15 @@ impl Drop for DOMJavaScriptBindings {
 }
 
 impl JavaScriptHostBindings for DOMJavaScriptBindings {
+    fn ExceptionHandler(&self) -> Option<javascript::javascript_runtime::HostExceptionHandler> {
+        self.event_handler_attributes.Apply();
+        let target = self.listeners.borrow().get(&0)?.clone();
+        let store = self.window_store.clone();
+        Some(Box::new(move |runtime, value, diagnostic| {
+            store.DispatchErrorEvent(runtime, &target, value, diagnostic)
+        }))
+    }
+
     fn NativeObject(&self, id: HostObjectId) -> Option<Rc<dyn std::any::Any>> {
         self.native_store.NativeObject(id).or_else(|| {
             self.services

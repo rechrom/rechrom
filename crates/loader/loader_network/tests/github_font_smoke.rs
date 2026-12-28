@@ -1,12 +1,13 @@
+mod support;
 use std::thread;
 use std::time::{Duration, Instant};
 use loader_network::{
-    DefaultURLLoader, DefaultURLLoaderOptions, RequestDestination, URLLoader, URLRequest,
+    DefaultURLLoader, RequestDestination, URLLoader, URLRequest,
 };
 
 #[test]
 fn github_font_body_completes() {
-    let mut options = DefaultURLLoaderOptions::default();
+    let mut options = support::options();
     options.trace_requests = true;
     let mut loader = DefaultURLLoader::new(options).unwrap();
     let mut operation = loader

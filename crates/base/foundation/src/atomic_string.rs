@@ -58,7 +58,8 @@ static ATOM_TABLE: LazyLock<Mutex<HashMap<Vec<u16>, Weak<Atom>>>> =
 #[repr(transparent)]
 pub struct AtomicString(Arc<Atom>);
 
-const _: () = assert!(std::mem::size_of::<AtomicString>() == 8);
+// Blink atomic_string.cc: ASSERT_SIZE(AtomicString, String).
+const _: () = assert!(std::mem::size_of::<AtomicString>() == std::mem::size_of::<crate::BlinkString>());
 
 impl Default for AtomicString {
     fn default() -> Self {

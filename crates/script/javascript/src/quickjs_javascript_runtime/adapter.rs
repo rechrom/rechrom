@@ -594,7 +594,10 @@ unsafe fn global_get_own_property(
         }
     }
 }
+type JobExceptionHandler = Rc<dyn Fn(&mut Context, &Value) -> bool>;
+
 struct CallbackState {
+    job_exception_handler: std::cell::OnceCell<JobExceptionHandler>,
     owner: Weak<EngineOwner>,
     functions: RefCell<Vec<Weak<Holder>>>,
     native_jobs: RefCell<HashMap<u64, Rc<dyn HostCallable>>>,
@@ -1354,6 +1357,7 @@ impl Context {
             native_jobs: RefCell::new(HashMap::new()),
             next_native_job: Cell::new(1),
             function_sweep_threshold: Cell::new(64),
+            job_exception_handler: Default::default(),
             tracker: RefCell::new(None),
             tracker_generation: Cell::new(0),
             tracker_running: Cell::new(false),
@@ -2565,6 +2569,9 @@ impl Context {
             );
         }
     }
+    pub(super) fn set_job_exception_handler(&mut self, handler: JobExceptionHandler) {
+        assert!(self.data().job_exception_handler.set(handler).is_ok());
+    }
     pub fn enqueue_job(&mut self, function: Value, args: Vec<Value>) -> JsResult<()> {
         let mut raw = vec![function.checked(self)?];
         // JS_EnqueueJob duplicates the raw arguments. Keep their owning values
@@ -2655,10 +2662,19 @@ impl Context {
                     traced_jobs += 1;
                 }
                 if n < 0 {
-                    errors.push(Value::take(
-                        &Context::borrowed(ctx).owner,
-                        JS_GetException(ctx),
-                    ));
+                    // The agent drains jobs for multiple realms. Report a failed
+                    // callback in its own context before running the next job.
+                    // QuickJS returns a null context if the job was its last owner.
+                    if ctx.is_null() {
+                        JS_FreeValue(self.owner.ctx, JS_GetException(self.owner.ctx));
+                        continue;
+                    }
+                    let mut job = Context::borrowed(ctx);
+                    let thrown = Value::take(&job.owner, JS_GetException(ctx));
+                    let handler = job.data().job_exception_handler.get().cloned();
+                    if !handler.is_some_and(|report| report(&mut job, &thrown)) {
+                        errors.push(thrown);
+                    }
                 }
                 if let Some(elapsed) = elapsed {
                     jobs += 1;

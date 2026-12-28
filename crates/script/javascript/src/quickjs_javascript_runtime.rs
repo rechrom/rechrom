@@ -659,7 +659,7 @@ fn result(ctx: &mut Context, value: JsResult<Value>, source: &str) -> JavaScript
         },
         Err(thrown) => JavaScriptResult {
             exception: Some(exception(ctx, &thrown, source)),
-            ..Default::default()
+            value: JavaScriptValue::new_traced(thrown),
         },
     }
 }
@@ -1822,6 +1822,14 @@ fn create_realm(
         reflect_set,
         hooks,
         realm: context.Downgrade(),
+    }));
+    // UniversalGlobalScope::queueMicrotask calls InvokeAndReportException.
+    // Promise rejections have a separate tracker and are not failed jobs.
+    let weak_state = Rc::downgrade(&state);
+    context.set_job_exception_handler(Rc::new(move |context, thrown| {
+        let Some(state) = weak_state.upgrade() else { return false };
+        let value = HostValue::JavaScriptValue(JavaScriptValue::new_traced(thrown.clone()));
+        HostRuntime { context, state: &state }.DispatchException(&value, None)
     }));
     host_namespaces::Initialize(&state);
     let names = host.borrow().GlobalNames();
@@ -3700,6 +3708,27 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
             },
         }
     }
+    fn InvokeCallback(
+        &mut self,
+        function: &HostValue,
+        receiver: &HostValue,
+        arguments: &[HostValue],
+    ) -> Result<(), (HostValue, JavaScriptException)> {
+        // A thrown primitive has no creation site. Reading Error.stack can
+        // also consume creation metadata. The VM records the throw separately.
+        self.context.take_exception_location();
+        let result = self.CallValue(function, receiver, arguments);
+        let Some(thrown) = result.thrown else { return Ok(()) };
+        let location = self.context.take_exception_location().unwrap_or_default();
+        let diagnostic = JavaScriptException {
+            source_name: location.filename,
+            line: location.line,
+            column: location.column,
+            source_line: location.source_line,
+            ..Default::default()
+        };
+        Err((thrown, diagnostic))
+    }
     fn NewPromiseCapability(&mut self) -> Result<JavaScriptPromiseCapability, JavaScriptException> {
         let (promise, resolve, reject) = self
             .context
@@ -4155,12 +4184,31 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
         let value = to_js(self.context, self.state, value).ok()?;
         self.context.read_typed_array(&value)
     }
-    fn ReportException(&mut self, value: &HostValue) -> HostResult {
+    fn DispatchException(&mut self, value: &HostValue, diagnostic: Option<&JavaScriptException>) -> bool {
+        let host = self.state.borrow().global_host.clone();
+        let handler = host.try_borrow().ok().and_then(|host| host.ExceptionHandler());
+        handler.is_some_and(|dispatch| dispatch(self, value, diagnostic))
+    }
+    fn ReportExceptionAt(
+        &mut self,
+        value: &HostValue,
+        diagnostic: Option<&JavaScriptException>,
+    ) -> HostResult {
+        if self.DispatchException(value, diagnostic) {
+            return HostResult::default();
+        }
         let value = match to_js(self.context, self.state, value) {
             Ok(value) => value,
             Err(value) => value,
         };
-        let location = self.context.error_creation_location(&value);
+        let location = diagnostic.filter(|d| !d.source_name.is_empty())
+            .map(|d| quickjs::quickjs::JSExceptionLocation {
+                filename: d.source_name.clone(),
+                line: d.line,
+                column: d.column,
+                source_line: d.source_line.clone(),
+            })
+            .or_else(|| self.context.error_creation_location(&value));
         let reported = exception_at(self.context, &value, "", location);
         self.state
             .borrow()

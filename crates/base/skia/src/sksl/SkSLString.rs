@@ -8,7 +8,7 @@ use super::SkSLDefines::SKSL_INT;
 // Windows supplies the same primitives from the MSVC CRT (_snprintf_l,
 // _strtod_l/_strtof_l with a classic "C" _locale_t); the num_get stage-2 atoms
 // and classic space mask keep libc++'s values so SkSL float text is identical.
-#[cfg(any(target_vendor = "apple", windows, target_os = "linux", target_os = "android"))]
+#[cfg(any(target_vendor = "apple", windows, target_os = "linux", target_os = "android", target_os = "wasi"))]
 mod classic {
     use core::ffi::{c_char, c_int, c_void};
     #[cfg(target_vendor = "apple")]
@@ -34,7 +34,7 @@ mod classic {
         #[link_name = "_ZNSt3__15ctypeIcE13classic_tableEv"]
         fn classic_ctype_table() -> *const u32;
     }
-    #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
+    #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android", target_os = "wasi"))]
     unsafe extern "C" {
         fn strtod_l(input: *const c_char, end: *mut *mut c_char, locale: *mut c_void) -> f64;
         fn strtof_l(input: *const c_char, end: *mut *mut c_char, locale: *mut c_void) -> f32;
@@ -67,14 +67,14 @@ mod classic {
         fn _create_locale(category: c_int, locale: *const c_char) -> *mut c_void;
     }
     // libc++ __num_get_base::__src.
-    #[cfg(any(windows, target_os = "linux", target_os = "android"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "android", target_os = "wasi"))]
     static NUM_GET_ATOMS: [u8; 33] = *b"0123456789abcdefABCDEFxX+-pPiInN\0";
     // The classic ctype<char> space class: SP, HT, LF, VT, FF, CR.
-    #[cfg(any(windows, target_os = "linux", target_os = "android"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "android", target_os = "wasi"))]
     unsafe fn is_classic_space(c: u8) -> bool {
         matches!(c, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
     }
-    #[cfg(any(windows, target_os = "linux", target_os = "android"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "android", target_os = "wasi"))]
     fn c_locale() -> *mut c_void {
         // The shared C locale is immutable and retained for the process lifetime.
         struct Locale(*mut c_void);
@@ -84,10 +84,16 @@ mod classic {
         LOCALE
             .get_or_init(|| {
                 #[cfg(windows)]
-                let locale = unsafe { _create_locale(0 /* LC_ALL */, c"C".as_ptr()) };
-                #[cfg(any(target_os = "linux", target_os = "android"))]
-                let locale = unsafe {
-                    libc::newlocale(libc::LC_NUMERIC_MASK, c"C".as_ptr(), core::ptr::null_mut())
+                let locale: *mut c_void = unsafe { _create_locale(0 /* LC_ALL */, c"C".as_ptr()) };
+                #[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi"))]
+                let locale: *mut c_void = unsafe {
+                    #[cfg(not(target_os = "wasi"))]
+                    let mask = libc::LC_NUMERIC_MASK;
+                    // wasi-libc has no LC_NUMERIC_MASK binding. With a null
+                    // base all unselected categories default to C.
+                    #[cfg(target_os = "wasi")]
+                    let mask = 0;
+                    libc::newlocale(mask, c"C".as_ptr(), core::ptr::null_mut()).cast()
                 };
                 assert!(!locale.is_null(), "cannot create C locale");
                 Locale(locale)
@@ -201,7 +207,7 @@ mod classic {
             } else {
                 // SDK sys/errno.h:126 ERANGE=34. Preserve the converted output
                 // even when range failure is set (including subnormal/zero results).
-                if current_errno == 34 {
+                if current_errno == libc::ERANGE {
                     fail = true;
                 }
                 converted
@@ -233,7 +239,7 @@ mod classic {
         {
             libc::__errno()
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "wasi"))]
         {
             libc::__errno_location()
         }
@@ -262,10 +268,10 @@ mod classic {
                 value,
             )
         };
-        #[cfg(any(target_os = "linux", target_os = "android"))]
+        #[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi"))]
         let n = unsafe {
             // Linux has no snprintf_l. Scope the locale to this thread and call.
-            let previous = libc::uselocale(c_locale());
+            let previous = libc::uselocale(c_locale().cast());
             assert!(!previous.is_null());
             let len = libc::snprintf(
                 buf.as_mut_ptr().cast(),

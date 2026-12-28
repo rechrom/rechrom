@@ -12,6 +12,7 @@ pub(crate) fn create(
     // RestrictedCookieManager and every URLLoader of that partition use
     // (services/network/network_context.cc). A navigation's new Page reads
     // and writes the same store as the Page it replaces.
+    options.backend = platform.http.clone();
     options.cookie_store = Some(profile.cookies.clone());
     // Keep the process-wide admission window bounded. Letting every discovered
     // subresource enter one HTTP/2 connection at once can exhaust the peer's

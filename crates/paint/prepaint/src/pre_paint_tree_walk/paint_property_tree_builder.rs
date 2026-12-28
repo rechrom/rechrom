@@ -773,12 +773,24 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                 } else {
                     None
                 };
+                let (matrix, origin) = if is_css_transform_property {
+                    let style = style.expect("CSS transform requires a computed style");
+                    let reference = ResolveTransformReferenceRect(
+                        TransformReferenceBoxForStyle(style),
+                        fragment.ViewSize(),
+                        fragment.Borders(),
+                        fragment.Padding(),
+                    );
+                    TransformAndOrigin(fragment, style, *role, geometry.paint_offset, reference)
+                } else {
+                    (property_matrix, [0.0; 3])
+                };
                 let transform_node = self.UpdateTransformProperty(TransformPaintPropertyNode::new(Default::default(), id, paint_artifact::paint_property_tree::TransformPaintPropertyNodeState {
                     compositor,
                     scroll_parent_scroll_translation,
                     parent: Some(parent_transform),
-                    matrix: property_matrix,
-                    origin: [0.0; 3],
+                    matrix,
+                    origin,
                     flattens_inherited_transform: inherited.should_flatten_inherited_transform,
                     rendering_context_id,
                     backface_visibility,

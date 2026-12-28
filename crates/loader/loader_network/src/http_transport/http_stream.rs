@@ -2,11 +2,11 @@
 //! Blocking codec readers run on the executor's blocking pool, never its IO workers.
 #![allow(non_snake_case)]
 use crate::http_transport::http_request::{
-    fetch_response, network_error, protocol_error, runtime, with_stall_timeout, HTTPRequestData,
-    HTTPRequestTransport, ResponseStart, Scheduler, TransferError,
+    fetch_response, protocol_error, read_body, runtime, HTTPRequestData, PooledClient,
+    ResponseStart, Scheduler, TransferError,
 };
 use crate::http_transport::request_trace::RequestTrace;
-use http_body_util::BodyExt;
+
 use std::{
     io::{self, BufRead, Read},
     sync::{Arc, Mutex},
@@ -16,41 +16,7 @@ use tokio::sync::mpsc;
 
 const CHUNK_BYTES: usize = 16 * 1024;
 const QUEUE_CHUNKS: usize = 8;
-pub type HTTPWakeCallback = Arc<dyn Fn() + Send + Sync>;
-
-#[derive(Debug)]
-pub enum HTTPStreamEvent {
-    Response {
-        /// The redirects followed before this response (RedirectInfo).
-        redirects: Vec<crate::http_transport::RedirectInfo>,
-        /// The response's header fields (Content-Range, Accept-Ranges and
-        /// Content-Length for a ranged media load).
-        headers: Vec<(String, String)>,
-        expected_content_length: Option<u64>,
-        status: i64,
-        final_url: String,
-        content_type: String,
-        content_dpr: Option<f64>,
-        content_disposition: String,
-        content_language: String,
-        request_referrer: Option<String>,
-        referrer_policy: String,
-        content_security_policy: Vec<String>,
-        content_security_policy_report_only: Vec<String>,
-        response_address_space: crate::http_transport::IPAddressSpace,
-        permissions_policy: String,
-        feature_policy: String,
-        document_policy: String,
-        document_policy_report_only: String,
-        require_document_policy: String,
-    },
-    Data(Vec<u8>),
-    Finished,
-}
-pub trait HTTPStreamOperation {
-    fn Poll(&mut self, max_bytes: usize) -> io::Result<Option<HTTPStreamEvent>>;
-    fn SetWakeCallback(&mut self, callback: HTTPWakeCallback);
-}
+use super::transport::{HTTPStreamEvent, HTTPStreamOperation, HTTPWakeCallback};
 type Wake = Arc<Mutex<Option<HTTPWakeCallback>>>;
 type Event = Result<HTTPStreamEvent, String>;
 fn wake(wake: &Wake) {
@@ -281,56 +247,12 @@ async fn transfer(
     attempt: usize,
 ) -> Result<(), TransferError> {
     let ResponseStart {
-        redirects,
-        send_start: _,
-        expected_content_length,
-        headers,
+        response,
         mut incoming,
-        status,
-        final_url,
-        mime_type,
-        content_dpr,
-        content_disposition,
-        content_language,
-        request_referrer,
-        referrer_policy,
-        content_security_policy,
-        content_security_policy_report_only,
-        response_address_space,
-        permissions_policy,
-        feature_policy,
-        document_policy,
-        document_policy_report_only,
-        require_document_policy,
         encodings,
         head_only,
     } = fetch_response(request, scheduler, slot, trace, attempt).await?;
-    send(
-        tx,
-        Ok(HTTPStreamEvent::Response {
-            expected_content_length,
-            redirects,
-            headers,
-            status,
-            final_url,
-            content_type: mime_type,
-            content_dpr,
-            content_disposition,
-            content_language,
-            request_referrer,
-            referrer_policy,
-            content_security_policy,
-            content_security_policy_report_only,
-            response_address_space,
-            permissions_policy,
-            feature_policy,
-            document_policy,
-            document_policy_report_only,
-            require_document_policy,
-        }),
-        notify,
-    )
-    .await?;
+    send(tx, Ok(response.into_head()), notify).await?;
     *published = true;
     let (input_tx, input_rx) = mpsc::channel(QUEUE_CHUNKS);
     let output_tx = tx.clone();
@@ -360,18 +282,7 @@ async fn transfer(
             let Ok(permit) = input_tx.reserve().await else {
                 return Ok(());
             };
-            let mut permit = Some(permit);
-            let frame = with_stall_timeout(
-                async {
-                    incoming
-                        .frame()
-                        .await
-                        .transpose()
-                        .map_err(|e| network_error(&e))
-                },
-                &scheduler.options,
-            )
-            .await
+            let chunk=read_body(incoming.as_mut(),CHUNK_BYTES,&scheduler.options).await
             .map_err(|error| {
                 if error.message == "transfer made no byte progress" {
                     eprintln!("http-stream-stall url={} encoded_bytes={} input_capacity={} output_capacity={}",
@@ -379,7 +290,7 @@ async fn transfer(
                 }
                 error
             })?;
-            let Some(frame) = frame else {
+            let Some(chunk) = chunk else {
                 network_eof = true;
                 trace.event(
                     "HTTPNetworkBodyComplete",
@@ -387,25 +298,13 @@ async fn transfer(
                 );
                 break;
             };
-            if let Ok(chunk) = frame.into_data() {
-                encoded_bytes = encoded_bytes
-                    .checked_add(chunk.len())
-                    .ok_or_else(|| protocol_error("response size overflow"))?;
-                // Bytes returned by Hyper Incoming, before decoder-queue wait.
-                // This is transport consumption, not a wire-arrival timestamp.
-                trace.event("HTTPNetworkBodyChunk", &[("attempt", attempt as f64), ("encoded_bytes", encoded_bytes as f64), ("chunk_bytes", chunk.len() as f64)]);
-                if encoded_bytes > limit {
-                    return Err(protocol_error("resource exceeds configured size limit"));
-                }
-                for offset in (0..chunk.len()).step_by(CHUNK_BYTES) {
-                    let part = chunk.slice(offset..chunk.len().min(offset + CHUNK_BYTES));
-                    if let Some(permit) = permit.take() {
-                        permit.send(Ok(part));
-                    } else if input_tx.send(Ok(part)).await.is_err() {
-                        return Ok(());
-                    }
-                }
+            encoded_bytes = encoded_bytes.checked_add(chunk.len())
+                .ok_or_else(|| protocol_error("response size overflow"))?;
+            trace.event("HTTPNetworkBodyChunk", &[("attempt", attempt as f64), ("encoded_bytes", encoded_bytes as f64), ("chunk_bytes", chunk.len() as f64)]);
+            if encoded_bytes > limit {
+                return Err(protocol_error("resource exceeds configured size limit"));
             }
+            permit.send(Ok(chunk));
         }
         Ok::<_, TransferError>(())
     }
@@ -433,9 +332,9 @@ async fn transfer(
     trace.event("HTTPStreamComplete", &[("attempt", attempt as f64)]);
     send(tx, Ok(HTTPStreamEvent::Finished), notify).await
 }
-impl HTTPRequestTransport {
+impl PooledClient {
     pub fn StartStream(
-        &mut self,
+        &self,
         request: &HTTPRequestData,
     ) -> io::Result<Box<dyn HTTPStreamOperation>> {
         let executor = runtime()?;
@@ -565,11 +464,13 @@ mod tests {
             socket.write_all(&last).unwrap();
             socket.write_all(b"\r\n0\r\n\r\n").unwrap();
         });
-        let mut transport = HTTPRequestTransport::new(crate::http_transport::HTTPTransportOptions {
-            max_retries: 0,
-            ..Default::default()
-        })
-        .unwrap();
+        let mut transport =
+            super::super::HTTPRequestTransport::new(crate::http_transport::HTTPTransportOptions {
+                backend: super::super::NetworkTransport::pooled(Arc::new(platform_http::Sockets)),
+                max_retries: 0,
+                ..Default::default()
+            })
+            .unwrap();
         let mut stream = transport
             .StartStream(&HTTPRequestData {
                 method: "GET".into(),
@@ -728,12 +629,14 @@ mod cancellation_tests {
                 .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
                 .unwrap();
         });
-        let mut transport = HTTPRequestTransport::new(crate::http_transport::HTTPTransportOptions {
-            max_parallel_requests: 1,
-            max_retries: 0,
-            ..Default::default()
-        })
-        .unwrap();
+        let mut transport =
+            super::super::HTTPRequestTransport::new(crate::http_transport::HTTPTransportOptions {
+                backend: super::super::NetworkTransport::pooled(Arc::new(platform_http::Sockets)),
+                max_parallel_requests: 1,
+                max_retries: 0,
+                ..Default::default()
+            })
+            .unwrap();
         let request = HTTPRequestData {
             method: "GET".into(),
             url,
