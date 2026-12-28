@@ -52,6 +52,7 @@ pub enum PageHostInput {
     UserInteractionState(dom::InteractionStateMutation),
     /// FocusController::SetActive (the window became active or inactive).
     Active(bool),
+    SelectionHandle(interaction::mutation::SelectionEdit),
     /// The platform FileReader backend for <input type=file> and drops.
     NativeFileReader(Arc<dyn fileapi::NativeFileReader>),
     /// Editor's platform KillRing.
@@ -126,6 +127,11 @@ impl Page {
                 return self.SetUserInteractionState(mutation);
             }
             PageHostInput::Active(active) => return self.SetActive(active),
+            PageHostInput::SelectionHandle(edit) => {
+                if self.state.IsPageActive() {
+                    self.RootFrameTurn(interaction::mutation::InteractionMutation::SelectionHandle(edit))?;
+                }
+            }
             PageHostInput::NativeFileReader(reader) => self.SetNativeFileReader(reader),
             PageHostInput::KillRing(ring) => self.SetKillRing(ring),
             PageHostInput::TextPreferences(text) => {

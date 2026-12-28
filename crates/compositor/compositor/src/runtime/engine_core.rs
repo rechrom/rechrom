@@ -55,6 +55,11 @@ impl EngineCore {
         input_client: std::sync::Arc<super::input_client::QueuedInputHandlerClient>,
     ) -> Result<Self, CompositorError> {
         let mut host = services.CreateClientHost(init);
+        let observer = frame_sink.lock().expect("native frame sink").observer.clone();
+        host.BaseMutable().SetRenderFrameObserver(
+            Some(Box::new(observer)),
+            &mut HostImplContext { services: &mut services },
+        );
         host.BaseMutable().CreateInputHandler(&mut HostImplContext {
             services: &mut services,
         });

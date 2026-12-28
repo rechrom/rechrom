@@ -1506,7 +1506,7 @@ pub(crate) mod compositor_input;
 pub use compositor_input::{
     CanonicalFlingWheelInput, CompositorWheelResult, GestureCompositorInput,
     GestureCompositorInputWithDispatchId, InputWidgetScale, ScaleGestureForRenderer,
-    NewCompositorServices, PageCompositorFrame,
+    NewCompositorServices, NewWindowFrameSink, PageCompositorFrame,
     ImplInput, PresentationFeedbackDetails, WheelCompositorInput, FindScrollTargetRequest,
 };
 

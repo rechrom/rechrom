@@ -263,6 +263,18 @@ impl<'listener> Interaction<'listener> {
                 .RunPopupTask(document, task)
                 .map(done)
                 .map_err(|error| source_error(error.to_string())),
+            InteractionMutation::SelectionHandle(edit) => {
+                use crate::mutation::SelectionEdit;
+                if let Some(selection) = self.FrameSelectionOwner() {
+                    match edit {
+                        SelectionEdit::SelectBetween { base, extent } =>
+                            selection.MoveRangeSelection(base, extent),
+                        SelectionEdit::MoveExtent(point) => selection.MoveRangeSelectionExtent(point),
+                        SelectionEdit::MoveCaret(point) => selection.MoveCaretSelection(point),
+                    }
+                }
+                Ok(InteractionResult::default())
+            }
             InteractionMutation::SelectionAutoscroll(now) => self
                 .AnimateSelectionAutoscroll(document, now)
                 .map(done)

@@ -11,7 +11,7 @@
 //!
 //! The Page-facing facade of cc's impl side. Outside code names only the
 //! `CompositorEngine` doors and their construction values (this root) and
-//! the topics `mutation`, `input`, `output`, `frame` and `resources`:
+//! the topics `mutation`, `input`, `output`, `frame`, `resources` and `slim`:
 //!
 //! - `new` / `Shutdown`: ProxyImpl construction and destruction.
 //! - `RunMainThreadTask(MainToImplTask)`: the ProxyMain -> ProxyImpl tasks
@@ -37,6 +37,7 @@ pub mod input;
 pub mod mutation;
 pub mod output;
 pub mod resources;
+pub mod slim;
 
 /// The frame values are components/viz/common (`viz_common`): the software
 /// frame instance. Translated layer, tiling, scheduler and host owners remain

@@ -844,6 +844,7 @@ mod tests {
                 scale: 1.0,
             },
             browser_root: Default::default(),
+            selection_target: None,
             active_document: Some(content),
             embedded: vec![(content, viz::adapter::SurfaceId(2))],
             placements: vec![Placement {
@@ -925,6 +926,7 @@ mod tests {
                     scale: 1.0,
                 },
                 browser_root: Default::default(),
+                selection_target: None,
                 active_document: Some(next_content),
                 embedded: vec![(content, viz::adapter::SurfaceId(2))],
                 placements: vec![Placement {
@@ -976,6 +978,7 @@ mod tests {
                 scale: 1.0,
             },
             browser_root: Default::default(),
+            selection_target: None,
             active_document: Some(content),
             embedded: vec![(content, viz::adapter::SurfaceId(2))],
             placements: vec![Placement {

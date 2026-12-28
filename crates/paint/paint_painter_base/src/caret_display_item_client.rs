@@ -216,7 +216,22 @@ fn PaintCaretWithState(
     drop(paint_context);
     drop(drawing);
     if !drag {
-        context.borrow_mut().Append(
+        // frame_caret.cc:298-305, caret_display_item_client.cc:401-422.
+        // A blink changes the caret's opacity, not its selection geometry.
+        use paint_artifact::{PaintSelectionBound, PaintSelectionBoundType};
+        let mut paint = context.borrow_mut();
+        let left = rect.x.round() as i32;
+        let bound = PaintSelectionBound {
+            bound_type: if paint.selection_handles_visible {
+                PaintSelectionBoundType::Center
+            } else {
+                PaintSelectionBoundType::Hidden
+            },
+            edge_start: [left, rect.y.round() as i32],
+            edge_end: [left, (rect.y + rect.height).round() as i32],
+        };
+        paint.RecordSelectionBounds(Some(bound), Some(bound));
+        paint.Append(
             DisplayItem {
                 r#type: DisplayItemType::kRestore,
                 phase: PaintPhase::kForeground,

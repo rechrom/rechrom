@@ -62,13 +62,15 @@ impl<F> FrameOutput<F> {
 /// Submit transfers the original frame allocation into the output transport.
 /// There is no alternate frame representation or separate pixel bundle.
 pub struct OutputFrameSink {
+    observer: super::host_owners::RenderFrameMetadataObserver,
     client: Option<super::host_types::UnboundedClientIdentity>,
     local_surface_id: super::types::LocalSurfaceId,
     output: FrameOutput<crate::CompositorFrameSubmission>,
 }
 impl OutputFrameSink {
-    pub fn new(output: FrameOutput<crate::CompositorFrameSubmission>) -> Self {
+    pub fn new(output: FrameOutput<crate::CompositorFrameSubmission>, observer: super::host_owners::RenderFrameMetadataObserver) -> Self {
         Self {
+            observer,
             client: None,
             local_surface_id: Default::default(),
             output,
@@ -144,6 +146,7 @@ impl FrameSinkTransport for OutputFrameSink {
             trace.set("opacity_sum", opacity_sum);
         }
         self.output.Submit(crate::CompositorFrameSubmission {
+            render_metadata: self.observer.for_frame(frame.metadata.frame_token),
             local_surface_id: self.local_surface_id,
             frame,
         });
