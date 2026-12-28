@@ -66,6 +66,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             },
         );
     }
+    // The full-size macOS content view extends beneath the window buttons.
+    #[cfg(target_os = "macos")]
+    if let Some(strip) = options.layout.as_mut().and_then(|layout| layout.tab_strip.as_mut()) {
+        strip.leading_inset = 92;
+    }
     let events = platform_desktop::window::WindowLoop::new(create_timer)?;
     browser_app::run(options, platform, events)
 }

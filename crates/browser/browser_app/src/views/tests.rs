@@ -5,6 +5,7 @@ use crate::{engine::Viewport, page_runtime::Patch, tabs::Tabs};
 #[test]
 fn initial_document_owns_the_first_tab_subtree() {
     let html = BrowserView::new(BrowserLayout::DESKTOP, &Tabs::<()>::new()).document();
+    assert!(!html.contains(r#"id="tabsearch""#));
     assert!(html.contains(r#"<div id="tabs"><div id="tab-1""#));
     assert!(html.contains(r#"id="tab-1" class="tab active""#));
     assert!(html.contains(r#"class="title"><span id="title-1">New tab"#));

@@ -106,8 +106,8 @@ input{{flex:1;min-width:8px;width:100%;height:{input}px;padding:0 10px 0 {left}p
         }
         html.push_str(r#"</style></head><body id="chrome">"#);
         if let Some(strip) = &self.tab_strip {
-            write!(html, r#"<div id="dragstrip" data-window-drag></div><div id="tabrow"><button id="tabsearch" aria-label="Search tabs" title="Search tabs">{search}</button><div id="tabs">{tabs}</div><button id="newtab" aria-label="New tab" title="New tab (⌘T)">{add}</button><div id="dragspace" data-window-drag></div></div>"#,
-                search=include_str!("icons/chevron.svg"),tabs=strip.html(),add=include_str!("icons/add.svg")
+            write!(html, r#"<div id="dragstrip" data-window-drag></div><div id="tabrow"><div id="tabs">{tabs}</div><button id="newtab" aria-label="New tab" title="New tab (⌘T)">{add}</button><div id="dragspace" data-window-drag></div></div>"#,
+                tabs = strip.html(), add = include_str!("icons/add.svg")
             ).unwrap();
         }
         if nav.at_bottom {

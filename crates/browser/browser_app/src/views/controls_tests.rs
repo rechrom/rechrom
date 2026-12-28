@@ -137,8 +137,8 @@ fn window_caption_excludes_tabs_and_toolbar() {
                 let page = toolbar(scale);
                 let regions = input_regions(&page, scale, None).drag;
                 let caption = |x, y| regions.iter().any(|r| r.contains(x, y));
-                // Tab search, favicon, title, close, second tab and new tab.
-                for x in [106., 148., 193., 346., 410., 624.] {
+                // Favicon, title, close, second tab and new tab.
+                for x in [28., 73., 226., 290., 504.] {
                     assert!(!caption(x, 23.), "control at {x}, scale {scale}");
                 }
                 for x in [23., 59., 95., 134., 225., 877.] {
@@ -220,7 +220,7 @@ fn site_favicon_paints_the_entire_slot_after_downsampling() {
             .unwrap();
             let pixels = paint_toolbar(&mut page, 1);
             for y in 15..31 {
-                for x in 140..156 {
+                for x in 20..36 {
                     let [r, g, b, _] = pixels[y * 900 + x].to_ne_bytes();
                     assert!(r < 8 && g < 8 && b > 247, "pixel ({x}, {y}) = {r} {g} {b}");
                 }
@@ -251,7 +251,7 @@ fn updated_title_centers_cap_height_with_the_icon_and_close_button() {
                 let pixels = paint_toolbar(&mut page, scale);
                 let mut ink = (6 * scale..40 * scale).filter(|y| {
                     let row = y * 900 * scale;
-                    pixels[row + 402 * scale..row + 500 * scale]
+                    pixels[row + 282 * scale..row + 380 * scale]
                         .iter()
                         .any(|pixel| pixel.to_ne_bytes()[0] < 165)
                 });
@@ -361,7 +361,7 @@ fn tab_hits_and_address_mouse_selection_use_the_toolbar_page() {
                 })
             };
             // The globe SVG and title both target the inactive first tab.
-            for x in [148., 193.] {
+            for x in [28., 73.] {
                 assert!(matches!(
                     controls.dispatch(&mut page, &mouse(kDown, x, 23.)).unwrap(),
                     Some(Action::TabPressed(1))
@@ -369,11 +369,11 @@ fn tab_hits_and_address_mouse_selection_use_the_toolbar_page() {
                 controls.dispatch(&mut page, &mouse(kUp, x, 23.)).unwrap();
             }
             assert!(controls
-                .dispatch(&mut page, &mouse(kDown, 346., 23.))
+                .dispatch(&mut page, &mouse(kDown, 226., 23.))
                 .unwrap()
                 .is_none());
             controls
-                .dispatch(&mut page, &mouse(kUp, 346., 23.))
+                .dispatch(&mut page, &mouse(kUp, 226., 23.))
                 .unwrap();
             let range = |page: &Page| {
                 let s = page.TextControlSelection(id).unwrap();
@@ -391,12 +391,12 @@ fn tab_hits_and_address_mouse_selection_use_the_toolbar_page() {
             // into an address hit, or consume the saved text selection.
             assert!(matches!(
                 controls
-                    .dispatch(&mut page, &mouse(kDown, 148., 23.))
+                    .dispatch(&mut page, &mouse(kDown, 28., 23.))
                     .unwrap(),
                 Some(Action::TabPressed(1))
             ));
             controls
-                .dispatch(&mut page, &mouse(kUp, 148., 23.))
+                .dispatch(&mut page, &mouse(kUp, 28., 23.))
                 .unwrap();
             assert_eq!(range(&page), 0..url.len());
             let middle = |kind, x| {
@@ -411,9 +411,9 @@ fn tab_hits_and_address_mouse_selection_use_the_toolbar_page() {
                 };
                 InputEvent::Mouse(e)
             };
-            for (x, should_close) in [(386., false), (193., true), (346., true)] {
+            for (x, should_close) in [(266., false), (73., true), (226., true)] {
                 assert!(controls
-                    .dispatch(&mut page, &middle(kDown, 148.))
+                    .dispatch(&mut page, &middle(kDown, 28.))
                     .unwrap()
                     .is_none());
                 let result = controls.dispatch(&mut page, &middle(kUp, x)).unwrap();

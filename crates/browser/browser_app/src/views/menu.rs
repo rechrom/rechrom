@@ -94,10 +94,6 @@ impl BrowserView {
         let width = f64::from(self.layout.menu_width).min((window_width - 16.0).max(1.0));
         let right = (window_width - width - 8.0).max(0.0);
         let x = match kind {
-            MenuKind::Tabs => self
-                .layout
-                .tab_strip
-                .map_or(right, |strip| f64::from(strip.leading_inset).min(right)),
             MenuKind::Site => {
                 let n = nav.before_address.len() as f64;
                 let buttons =
@@ -109,7 +105,7 @@ impl BrowserView {
                 };
                 (f64::from(nav.padding) + buttons + gap).min(right)
             }
-            MenuKind::Browser => right,
+            MenuKind::Browser | MenuKind::Tabs => right,
         };
         let row_height = if nav.expandable() {
             nav.button_size

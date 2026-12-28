@@ -15,7 +15,7 @@ pub struct BrowserLayout {
 
 #[derive(Clone, Copy, Debug)]
 pub struct TabStripLayout {
-    /// Space reserved for the window controls before tab search.
+    /// Space before the first tab, including any overlaid window controls.
     pub leading_inset: u16,
     pub top_inset: u16,
     pub tab_height: u16,
@@ -79,7 +79,7 @@ impl BrowserLayout {
     /// A tab strip above the navigation row.
     pub const DESKTOP: Self = Self {
         tab_strip: Some(TabStripLayout {
-            leading_inset: 92,
+            leading_inset: 12,
             top_inset: 6,
             tab_height: 34,
             preferred_tab_width: 232,
@@ -166,7 +166,7 @@ impl BrowserLayout {
                 return Err(invalid("invalid expandable location bar geometry"));
             }
         }
-        // The strip contains its own tab picker and new-tab button. A control
+        // The strip already supports switching and opening tabs. A control
         // must have exactly one owner for focus, hit testing and updates.
         for (index, button) in self.navigation.buttons().enumerate() {
             if (self.tab_strip.is_some() && matches!(button, NewTab | TabCount))
