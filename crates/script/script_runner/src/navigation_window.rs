@@ -50,9 +50,10 @@ pub struct NavigationWindowEnvironment {
     self_: Weak<Self>,
     /// LocalDOMWindow::GetFrame (the frame's view and navigation entry).
     frame: RefCell<Weak<dyn DOMWindowFrame>>,
-    /// LocalFrame::Loader (the frame's FrameLoader: DocumentLoader, loading
-    /// state and the frame's LocalFrameClient).
-    frame_loader: RefCell<Rc<loader::FrameLoader>>,
+    /// LocalFrame owns its loader (core/frame/local_frame.h:1118,1299).
+    /// Like GetFrame(), this is a back-reference. The loader's document
+    /// and script pipeline can themselves retain the Window's navigation API.
+    frame_loader: RefCell<Weak<loader::FrameLoader>>,
     /// The Window's performance timeline (WindowPerformance's owner).
     timing: Rc<webapi::realm_global::WindowPerformanceTiming>,
     document: RefCell<Weak<DocumentEngine>>,
@@ -211,7 +212,7 @@ impl NavigationWindowEnvironment {
         let owner = Rc::new_cyclic(|self_| Self {
             self_: self_.clone(),
             frame: RefCell::new(frame),
-            frame_loader: RefCell::new(frame_loader),
+            frame_loader: RefCell::new(Rc::downgrade(&frame_loader)),
             timing,
             document: RefCell::new(Rc::downgrade(document)),
             bindings: RefCell::new(Rc::downgrade(web_api.DOMBindings())),
@@ -235,7 +236,7 @@ impl NavigationWindowEnvironment {
         });
         // The Window's frame (LocalFrame::DomWindow) holds this owner; the
         // frame's LocalFrameClient answers the joint session history.
-        owner.SetSessionHistoryState(owner.FrameLoader().Client().SessionHistoryState());
+        owner.SetSessionHistoryState(frame_loader.Client().SessionHistoryState());
         // form_controller.cc:537-542: FormController::ScheduleRestore posts to
         // document_->GetTaskRunner(TaskType::kInternalLoading). The runner
         // holds the Window's task queue itself: the post can run inside a
@@ -305,7 +306,7 @@ impl NavigationWindowEnvironment {
         // The frame's initial empty Window is reused by its next Document
         // (DocumentLoader::InitializeWindow's ClearForReuse).
         *self.frame.borrow_mut() = frame;
-        *self.frame_loader.borrow_mut() = frame_loader;
+        *self.frame_loader.borrow_mut() = Rc::downgrade(&frame_loader);
         *self.document.borrow_mut() = Rc::downgrade(document);
         *self.bindings.borrow_mut() = Rc::downgrade(web_api.DOMBindings());
         *self.interaction.borrow_mut() = Rc::downgrade(interaction);
@@ -425,9 +426,9 @@ impl NavigationWindowEnvironment {
     /// DidCommitNavigation): the frame's client reads the Window's history
     /// position (`HistoryPosition`).
     fn PublishHistory(&self, item: &Rc<HistoryItem>, load: FrameLoadType) {
-        self.FrameLoader()
-            .Client()
-            .DidCommitSameDocumentNavigation(item, load);
+        if let Some(loader) = self.FrameLoader() {
+            loader.Client().DidCommitSameDocumentNavigation(item, load);
+        }
     }
     fn RestoreHistoryEntries<'a>(
         &self,
@@ -498,11 +499,12 @@ impl NavigationWindowEnvironment {
         self.loader
             .borrow()
             .clone()
-            .unwrap_or_else(|| self.FrameLoader().GetDocumentLoader())
+            .or_else(|| self.FrameLoader().map(|loader| loader.GetDocumentLoader()))
+            .expect("live Window DocumentLoader")
     }
     /// LocalFrame::Loader.
-    fn FrameLoader(&self) -> Rc<loader::FrameLoader> {
-        self.frame_loader.borrow().clone()
+    fn FrameLoader(&self) -> Option<Rc<loader::FrameLoader>> {
+        self.frame_loader.borrow().upgrade()
     }
     /// LocalDOMWindow::GetFrame, while the frame lives.
     fn Frame(&self) -> Option<Rc<dyn DOMWindowFrame>> {
@@ -600,12 +602,15 @@ impl NavigationWindowEnvironment {
             SameDocumentCommitStage as Stage, SameDocumentNavigationFacts,
             SameDocumentNavigationParams, SameDocumentNavigationType,
         };
+        let Some(frame_loader) = self.FrameLoader() else {
+            return;
+        };
         let document = self.Document();
         let loader = self.Loader();
         // Freeze the outgoing entry before the loader changes its item
         // (LocalFrameClient::DidUpdateCurrentHistoryItem). The new entry
         // retains the same live FormController owner below.
-        self.FrameLoader().Client().DidUpdateCurrentHistoryItem();
+        frame_loader.Client().DidUpdateCurrentHistoryItem();
         let facts = {
             let owner = document.borrow();
             let doc = owner.GetDocument();
@@ -672,9 +677,7 @@ impl NavigationWindowEnvironment {
                 }
                 Stage::UpdateNavigationApi { item, load_type } => {
                     if load_type.IsTraversal() && params.is_browser_initiated {
-                        self.SetSessionHistoryState(
-                            self.FrameLoader().Client().SessionHistoryState(),
-                        );
+                        self.SetSessionHistoryState(frame_loader.Client().SessionHistoryState());
                     } else {
                         self.UpdateHistoryPosition(&item, load_type);
                     }
@@ -1295,8 +1298,8 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
         if delta == 0 {
             // History::go (history.cc:234-238): reload the current frame.
             self.ReloadFrame(invocation);
-        } else {
-            self.FrameLoader().Client().NavigateBackForward(delta);
+        } else if let Some(loader) = self.FrameLoader() {
+            loader.Client().NavigateBackForward(delta);
         }
     }
     fn URL(&self) -> String {
@@ -1447,15 +1450,19 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
     }
     // LocalFrame::SetIsLoading from the frame's ProgressTracker.
     fn ProgressStarted(&self) {
-        self.FrameLoader().SetIsLoading(true);
+        if let Some(loader) = self.FrameLoader() {
+            loader.SetIsLoading(true);
+        }
     }
     fn ProgressCompleted(&self) {
-        self.FrameLoader().SetIsLoading(false);
+        if let Some(loader) = self.FrameLoader() {
+            loader.SetIsLoading(false);
+        }
     }
     // Frame::IsLoading: the frame's progress or its DocumentLoader still
     // loading the committed Document.
     fn FrameIsLoading(&self) -> bool {
-        self.FrameLoader().IsLoading()
+        self.FrameLoader().is_some_and(|loader| loader.IsLoading())
     }
     fn DidFailAsyncSameDocumentCommit(&self) {}
     fn WillNavigateEventCommitNow(&self, interaction: Option<PerformanceTimelineEntryIdInfo>) {
@@ -1615,8 +1622,7 @@ impl FrameLoadRequestEnvironment for NavigationWindowEnvironment {
     /// history item policy.
     fn DocumentReferrerPolicy(&self) -> ReferrerPolicy {
         self.FrameLoader()
-            .GetDocumentLoader()
-            .CurrentHistoryItem()
+            .and_then(|loader| loader.GetDocumentLoader().CurrentHistoryItem())
             .map_or(ReferrerPolicy::Default, |item| item.ReferrerPolicy())
     }
     /// LocalFrame::HasTransientUserActivation.

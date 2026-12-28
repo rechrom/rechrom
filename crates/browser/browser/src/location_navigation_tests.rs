@@ -317,6 +317,12 @@ fn native_history_retains_window_state_and_restores_host_entry_owners() {
         }
         check(&mut filtered, "history.length===4 && navigation.entries().length===2 && navigation.currentEntry.index===0 && !navigation.canGoBack && navigation.canGoForward");
 
+        // Navigation and History are installed on these bindings. Neither
+        // should keep the loader's script pipeline alive after closing the Page.
+        let bindings = Rc::downgrade(filtered.MainDocument().Window().unwrap().web_api.DOMBindings());
+        drop(filtered);
+        assert!(bindings.upgrade().is_none(), "closed Page retained its DOM bindings");
+
         // Exercise the ordinary response commit on the same Page domain.
         // Retaining the native owners proves that publication replaces them,
         // rather than rewriting the outgoing Window's Document in place.

@@ -880,14 +880,20 @@ pub(crate) fn spawn(params: Params) -> io::Result<Handle> {
                 ..Default::default()
             });
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                run_document(
+                let result = run_document(
                     &params,
                     doc_receiver,
                     wake,
                     doc_source,
                     &doc_reporter,
                     doc_impl_sender,
-                )
+                );
+                // ThreadState::DetachCurrentThread (platform/heap/thread_state.cc:133-137,
+                // 193-197). Page teardown requests collection after the last queue
+                // turn. Finalize unreachable layout objects on their owner thread
+                // before its thread-local heap releases the backing pages.
+                foundation::CollectLayoutHeapIfRequested();
+                result
             }));
             // The document is no longer a frame producer, including when its
             // task failed or panicked. Host teardown remains asynchronous.
