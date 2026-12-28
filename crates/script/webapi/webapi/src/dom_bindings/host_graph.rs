@@ -37,6 +37,17 @@ pub(super) struct DOMHostGraph {
     /// and `subscribed_root == Some(key)` answers `contains_key(&key)` as
     /// true without hashing. Any other key still asks the map.
     subscribed_root: Cell<Option<dom::Node>>,
+    /// The Document (its root handle) and its
+    /// ElementInternalsAnchorGeneration whose ElementInternals anchor edges
+    /// were last published. Invariant: while the Document's generation still
+    /// equals the recorded one, every edge TakeChanges would publish is
+    /// already in the collector's graph, so HasChanges reports no anchor
+    /// change. The generation advances at every DOM writer of those edges
+    /// (see ElementInternalsAnchorGeneration); TakeChanges records it after
+    /// publishing; RetireRecords forgets it, because a Retire drops all of
+    /// the retired owner's edges, the anchor edge included. Blink traces
+    /// these edges in ElementRareData::Trace during GC, at no per-call cost.
+    published_anchors: Cell<Option<(dom::Node, u64)>>,
     pending: RefCell<Vec<C>>,
     collections: Rc<RefCell<HashMap<HostObjectId, NodeCollection>>>,
     live_ids: Rc<RefCell<LiveCollectionIds>>,
@@ -80,6 +91,7 @@ impl DOMHostGraph {
             events,
             streams: Default::default(),
             subscribed_root: Cell::new(None),
+            published_anchors: Cell::new(None),
             pending: Default::default(),
             retire: Default::default(),
             reaction_roots: Default::default(),
@@ -103,6 +115,19 @@ impl DOMHostGraph {
             self.subscribed_root.set(Some(key));
         }
         subscribed
+    }
+    /// Whether `document` has ElementInternals anchor edges that the
+    /// collector's graph does not hold exactly (see `published_anchors`).
+    fn AnchorReferencesChanged(
+        &self,
+        document: &dom::persistent_document::PersistentDocument,
+    ) -> bool {
+        document.HasElementInternalsAnchorReferences()
+            && self.published_anchors.get()
+                != Some((
+                    document.RootHandle(),
+                    document.ElementInternalsAnchorGeneration(),
+                ))
     }
     pub(super) fn SetRoot(&self, id: HostObjectId, reason: u64, rooted: bool) {
         if id != WINDOW {
@@ -304,6 +329,10 @@ impl DOMHostGraph {
             return;
         };
         for id in self.retire.borrow_mut().drain(..) {
+            // The Retire below drops every edge of `id` in the collector's
+            // graph; an ElementInternals anchor edge it owned is republished
+            // after it in this same drain (see published_anchors).
+            self.published_anchors.set(None);
             debug_assert_ne!(id, WINDOW, "the Window's listeners outlive wrapper GC");
             if let Some(abort) = self.window_store.get() {
                 abort.Retire(id);
@@ -383,7 +412,7 @@ impl HostObjectTraceSource for DOMHostGraph {
         // borrow; a borrowed Document contributes nothing to that drain.
         if let Ok(owner) = self.document.try_borrow_mut() {
             let document = owner.GetDocument();
-            if document.HasElementInternalsAnchorReferences()
+            if self.AnchorReferencesChanged(document)
                 || document.HasPendingCustomElementReferenceRoots()
                 || !self.IsSubscribed(document.RootHandle())
             {
@@ -414,7 +443,7 @@ impl HostObjectTraceSource for DOMHostGraph {
         // once per arena; its stream moves with the document while parsing.
         if let Ok(mut owner) = self.document.try_borrow_mut() {
             let document = owner.GetDocumentMut();
-            if document.HasElementInternalsAnchorReferences() {
+            if self.AnchorReferencesChanged(document) {
                 for (owner, target) in document.ElementInternalsAnchorReferences() {
                     self.pending.borrow_mut().push(C::Reference {
                         owner,
@@ -422,6 +451,10 @@ impl HostObjectTraceSource for DOMHostGraph {
                         target,
                     });
                 }
+                self.published_anchors.set(Some((
+                    document.RootHandle(),
+                    document.ElementInternalsAnchorGeneration(),
+                )));
             }
             // Both sides empty (no custom element reaction queued now or at
             // the last drain): nothing to diff, and nothing to allocate.

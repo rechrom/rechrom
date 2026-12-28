@@ -173,7 +173,25 @@ impl PersistentDocument {
         }
     }
     pub(crate) fn EnsureElementInternals(&mut self, element: usize) {
-        self.custom_elements.internals.entry(element).or_default();
+        use std::collections::hash_map::Entry;
+        let inserted = match self.custom_elements.internals.entry(element) {
+            Entry::Vacant(entry) => {
+                entry.insert(ElementInternals::default());
+                true
+            }
+            Entry::Occupied(_) => false,
+        };
+        if inserted {
+            // A new (element, anchor) pair for ElementInternalsAnchorReferences.
+            self.AdvanceElementInternalsAnchorGeneration();
+        }
+    }
+    fn AdvanceElementInternalsAnchorGeneration(&mut self) {
+        self.custom_elements.internals_anchor_generation = self
+            .custom_elements
+            .internals_anchor_generation
+            .checked_add(1)
+            .expect("ElementInternals anchor generation");
     }
     pub fn DidAttachElementInternals(&self, element: usize) -> bool {
         self.custom_elements
@@ -267,7 +285,13 @@ impl PersistentDocument {
                 .checked_add(1)
                 .expect("ElementInternals validation anchor revision");
         }
+        // ElementInternalsAnchorReferences reports the stored Option itself
+        // (None and Some(element) differ there), so compare it exactly.
+        let anchor_changed = internals.anchor != anchor;
         internals.anchor = anchor;
+        if anchor_changed {
+            self.AdvanceElementInternalsAnchorGeneration();
+        }
         self.SetControlCustomValidationMessageUTF16(element, message);
         self.SetControlNeedsValidityCheck(element);
         Ok(())
@@ -330,6 +354,20 @@ impl PersistentDocument {
     /// Whether ElementInternalsAnchorReferences would report any element.
     pub fn HasElementInternalsAnchorReferences(&self) -> bool {
         !self.custom_elements.internals.is_empty()
+    }
+    /// Changes whenever ElementInternalsAnchorReferences would report a
+    /// different list, so a reader that published the list at one generation
+    /// knows the edges it published are still exact while the generation is
+    /// unchanged. Invariant: every writer of the reported facts advances it,
+    /// and there are two: EnsureElementInternals (a new entry; entries are
+    /// never removed) and SetElementInternalsValidity (a changed anchor).
+    /// The reported node Ids are fixed for their arena indices (the arena is
+    /// append-only). Blink traces ElementRareData's ElementInternals and its
+    /// validation anchor in Trace() during GC, so it has no per-call cost;
+    /// this generation keeps the wrapper-graph publication equally free on
+    /// calls that changed nothing.
+    pub fn ElementInternalsAnchorGeneration(&self) -> u64 {
+        self.custom_elements.internals_anchor_generation
     }
     pub fn ElementInternalsAnchorReferences(&self) -> Vec<(u64, Option<u64>)> {
         self.custom_elements

@@ -142,6 +142,13 @@ pub(crate) struct CustomElementRegistry {
     // Node-index keyed: hashed with the engine identity hasher, as Blink's
     // ElementRareData holds ElementInternals without a keyed hash.
     pub(crate) internals: foundation::TrustedIdentityHashMap<usize, crate::element_internals::ElementInternals>,
+    // Advances whenever ElementInternalsAnchorReferences would report a
+    // different set: an `internals` entry inserted (EnsureElementInternals)
+    // or an entry's validation anchor changed (SetElementInternalsValidity).
+    // Entries are never removed and a node's Id never changes for its arena
+    // index, so these are the only writers. See
+    // PersistentDocument::ElementInternalsAnchorGeneration.
+    pub(crate) internals_anchor_generation: u64,
 }
 
 impl CustomElementRegistry {
