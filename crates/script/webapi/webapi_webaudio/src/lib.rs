@@ -64,6 +64,7 @@ struct State {
 
 /// The Window's Web Audio state.
 pub struct WindowWebAudio {
+    decoder: Option<Arc<dyn webaudio::decode::AudioDecoderProvider>>,
     state: RefCell<State>,
     notifications: Arc<NotificationQueue>,
     /// Posts one notification as a task on the Window's task runner (bound
@@ -75,8 +76,12 @@ pub struct WindowWebAudio {
 
 impl WindowWebAudio {
     /// `devices`: the embedder's output (None: the null device).
-    pub fn new(devices: Option<Arc<dyn AudioDeviceFactory>>) -> Rc<Self> {
+    pub fn new(
+        devices: Option<Arc<dyn AudioDeviceFactory>>,
+        decoder: Option<Arc<dyn webaudio::decode::AudioDecoderProvider>>,
+    ) -> Rc<Self> {
         Rc::new(Self {
+            decoder,
             state: RefCell::new(State {
                 devices: devices.unwrap_or_else(|| Arc::new(NullAudioDeviceFactory)),
                 contexts: HashMap::new(),
@@ -262,7 +267,7 @@ impl WindowWebAudio {
                 let request = state.next_request;
                 state.next_request += 1;
                 state.decodes.insert(request, promise);
-                webaudio::decode::DecodeAudioData(bytes, sample_rate, request, self.notifications.clone());
+                webaudio::decode::DecodeAudioData(self.decoder.clone(), bytes, sample_rate, request, self.notifications.clone());
                 Ok(undefined)
             }
             _ => {

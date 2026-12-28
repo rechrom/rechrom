@@ -52,7 +52,7 @@
 //! IsSafeToLoadURL are not translated; the official playback position's
 //! microtask is a task.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::io;
 use std::rc::{Rc, Weak};
@@ -67,7 +67,7 @@ use loader::fetch::xhr_transport::{XMLHttpRequestData, XMLHttpRequestOperation, 
 use media::mime_util;
 use media::{
     ClientCall, MediaNotificationQueue, NetworkState, PipelineNotification, Preload, Ranges, ReadyState, Wake,
-    WebAudioSourceProviderImpl, WebMediaPlayerImpl, WebMediaPlayerParams,
+    WebAudioSourceProviderImpl, WebMediaPlayer, WebMediaPlayerParams,
 };
 
 use crate::media_resource_loader::MediaResourceLoader;
@@ -111,11 +111,9 @@ pub struct MediaElementHost {
     /// threads may next post (it is bound after the Window exists).
     pub document_wake: Rc<dyn Fn() -> Option<Wake>>,
     /// Platform::CreateAudioDevice's service.
-    pub devices: Arc<dyn media::AudioDeviceFactory>,
-    /// The video decoders a video element's player selects from (the
-    /// embedder's platform decoders, then the software ones); their codecs
-    /// answer canPlayType.
-    pub video_decoders: media::VideoDecoderSelection,
+    pub devices: Option<Arc<dyn media::AudioDeviceFactory>>,
+    /// LocalFrameClient::CreateWebMediaPlayer and the matching MIME checks.
+    pub playback: media::MediaPlayerFactory,
     /// The Page's door for presented video frames and video layout changes.
     pub present_video_frame: crate::doors::PresentVideoFrame,
     /// ScriptedAnimationController::ScheduleVideoFrameCallbacksExecution:
@@ -236,10 +234,10 @@ struct MediaElement {
     node: u64,
     state: Rc<HTMLMediaElementState>,
     is_video: bool,
-    player: Option<WebMediaPlayerImpl>,
+    player: Option<Box<dyn WebMediaPlayer>>,
     player_id: u64,
     loader: Option<MediaResourceLoader>,
-    provider: Arc<WebAudioSourceProviderImpl>,
+    provider: OnceCell<Arc<WebAudioSourceProviderImpl>>,
     pending_load_action: bool,
     load_timer: Option<u64>,
     progress_timer: Option<u64>,
@@ -355,7 +353,7 @@ impl MediaElement {
             player: None,
             player_id: 0,
             loader: None,
-            provider: WebAudioSourceProviderImpl::new(),
+            provider: OnceCell::new(),
             pending_load_action: false,
             load_timer: None,
             progress_timer: None,
@@ -532,7 +530,7 @@ impl MediaElement {
     // The player's natural size into the layout facts
     // (WebMediaPlayer::NaturalSize).
     fn UpdateNaturalSize(&mut self, cx: &Cx) {
-        let Some(size) = self.player.as_ref().map(WebMediaPlayerImpl::NaturalSize) else {
+        let Some(size) = self.player.as_ref().map(|player| player.NaturalSize()) else {
             return;
         };
         let Some(layout) = self.layout.clone() else {
@@ -574,7 +572,7 @@ impl MediaElement {
         let statistics = self
             .player
             .as_ref()
-            .map(WebMediaPlayerImpl::VideoPlaybackStatistics)
+            .map(|player| player.VideoPlaybackStatistics())
             .unwrap_or_default();
         HostValue::Array(vec![
             HostValue::Number(statistics.frames_decoded as f64),
@@ -1009,8 +1007,7 @@ impl MediaElement {
         *self.state.current_src.borrow_mut() = Some(Rc::new(url.clone()));
         *self.state.current_src_after_redirects.borrow_mut() = None;
         self.StartProgressEventTimer(cx);
-        let video_codecs = cx.host().video_decoders.SupportedCodecs();
-        if mime_util::CanLoadURL(url.as_str(), &content_type, &video_codecs) {
+        if cx.host().playback.can_load(url.as_str(), &content_type) {
             let preload = self.EffectivePreloadType(cx);
             if url.scheme() != "blob" && preload == Preload::None {
                 self.DeferLoad(cx);
@@ -1033,16 +1030,17 @@ impl MediaElement {
         let _ = request_url.set_password(None);
         let id = cx.owner.next_player.get();
         cx.owner.next_player.set(id + 1);
-        cx.owner.players.borrow_mut().insert(id, self.node);
-        let mut player = WebMediaPlayerImpl::new(WebMediaPlayerParams {
+        let Some(mut player) = cx.host().playback.create_player(WebMediaPlayerParams {
             id,
             devices: cx.host().devices.clone(),
-            notifications: cx.owner.notifications.clone(),
-            audio_source_provider: self.provider.clone(),
-            // A video element renders the video stream (HTMLVideoElement's
-            // WebMediaPlayer gets a VideoFrameCompositor).
-            video_decoders: self.is_video.then(|| cx.host().video_decoders.clone()),
-        });
+            notifications: cx.owner.Notifications().clone(),
+            audio_source_provider: self.provider.get_or_init(WebAudioSourceProviderImpl::new).clone(),
+            is_video: self.is_video,
+        }) else {
+            self.MediaLoadingFailed(cx, NetworkState::FormatError, BuildElementErrorMessage("Player load failure: error creating media player"));
+            return;
+        };
+        cx.owner.players.borrow_mut().insert(id, self.node);
         self.InstallPlayerLayout();
         player.SetVolume(self.EffectiveMediaVolume(cx));
         player.SetPreload(self.EffectivePreloadType(cx));
@@ -1226,7 +1224,7 @@ impl MediaElement {
     // HTMLMediaElement::SetNetworkState(WebMediaPlayer::NetworkState)
     // (:2241-2276).
     fn NetworkStateChanged(&mut self, cx: &Cx) {
-        let Some(state) = self.player.as_ref().map(WebMediaPlayerImpl::GetNetworkState) else {
+        let Some(state) = self.player.as_ref().map(|player| player.GetNetworkState()) else {
             return;
         };
         match state {
@@ -1265,7 +1263,7 @@ impl MediaElement {
     // :2278-2293.
     fn ChangeNetworkStateFromLoadingToIdle(&mut self, cx: &Cx) {
         cx.CancelTimer(&mut self.progress_timer);
-        if self.player.as_ref().is_some_and(WebMediaPlayerImpl::DidLoadingProgress) {
+        if self.player.as_ref().is_some_and(|player| player.DidLoadingProgress()) {
             self.ScheduleNamedEvent(cx, "progress");
         }
         self.ScheduleNamedEvent(cx, "suspend");
@@ -1282,7 +1280,7 @@ impl MediaElement {
         self.state.ready.set(new_state);
 
         if old_state < MediaReadyState::HaveMetadata && new_state >= MediaReadyState::HaveMetadata {
-            if let Some(after) = self.player.as_ref().and_then(WebMediaPlayerImpl::GetSrcAfterRedirects) {
+            if let Some(after) = self.player.as_ref().and_then(|player| player.GetSrcAfterRedirects()) {
                 *self.state.current_src_after_redirects.borrow_mut() = url::Url::parse(&after).ok().map(Rc::new);
             }
             self.NetworkStateChanged(cx);
@@ -1311,7 +1309,7 @@ impl MediaElement {
         if ready >= MediaReadyState::HaveMetadata && old_state < MediaReadyState::HaveMetadata {
             let earliest = self.EarliestPossiblePosition();
             self.SetOfficialPlaybackPosition(cx, earliest);
-            let duration = self.player.as_ref().map_or(f64::NAN, WebMediaPlayerImpl::Duration);
+            let duration = self.player.as_ref().map_or(f64::NAN, |player| player.Duration());
             self.state.duration.set(duration);
             self.ScheduleNamedEvent(cx, "durationchange");
             if self.is_video {
@@ -1372,7 +1370,7 @@ impl MediaElement {
         if self.NetworkState() != MediaNetworkState::Loading {
             return;
         }
-        if self.player.as_ref().is_some_and(WebMediaPlayerImpl::DidLoadingProgress) {
+        if self.player.as_ref().is_some_and(|player| player.DidLoadingProgress()) {
             self.ScheduleNamedEvent(cx, "progress");
             self.previous_progress_time = Instant::now();
             if self.state.sent_stalled_event.get() {
@@ -1444,7 +1442,7 @@ impl MediaElement {
         if self.ReadyState() == MediaReadyState::HaveNothing {
             return 0.0;
         }
-        self.player.as_ref().map_or(0.0, WebMediaPlayerImpl::CurrentTime)
+        self.player.as_ref().map_or(0.0, |player| player.CurrentTime())
     }
 
     // :2828-2851.
@@ -1829,7 +1827,7 @@ impl MediaElement {
                     kind = mime_util::MimeTypeFromDataURL(url.as_str());
                 }
                 if !kind.is_empty()
-                    && mime_util::GetSupportsType(&kind, &cx.host().video_decoders.SupportedCodecs())
+                    && cx.host().playback.supports_type(&kind)
                         == mime_util::SupportsType::NotSupported
                 {
                     return None;
@@ -1918,7 +1916,7 @@ impl MediaElement {
             match call {
                 ClientCall::NetworkStateChanged => self.NetworkStateChanged(cx),
                 ClientCall::ReadyStateChanged => {
-                    if let Some(state) = self.player.as_ref().map(WebMediaPlayerImpl::GetReadyState) {
+                    if let Some(state) = self.player.as_ref().map(|player| player.GetReadyState()) {
                         self.SetReadyState(cx, ToWebReadyState(state));
                     }
                 }
@@ -1945,7 +1943,7 @@ impl MediaElement {
                 // HTMLMediaElement::Repaint: the new frame to the element's
                 // video layer.
                 ClientCall::Repaint => {
-                    let frame = self.player.as_mut().and_then(WebMediaPlayerImpl::TakePresentedFrame);
+                    let frame = self.player.as_mut().and_then(|player| player.TakePresentedFrame());
                     if self.is_video && frame.is_some() {
                         // The current frame drawImage reads.
                         *self.state.current_video_frame.borrow_mut() = frame.clone();
@@ -1970,7 +1968,7 @@ impl MediaElement {
 
     // HTMLMediaElement::TimeChanged (:4034-4080).
     fn TimeChanged(&mut self, cx: &Cx) {
-        let player_seeking = self.player.as_ref().is_some_and(WebMediaPlayerImpl::Seeking);
+        let player_seeking = self.player.as_ref().is_some_and(|player| player.Seeking());
         if self.Seeking() && self.ReadyState() >= MediaReadyState::HaveCurrentData && !player_seeking {
             self.FinishSeek(cx);
         }
@@ -1996,7 +1994,7 @@ impl MediaElement {
 
     // HTMLMediaElement::DurationChanged (:4082-4115).
     fn DurationChanged(&mut self, cx: &Cx) {
-        let Some(new_duration) = self.player.as_ref().map(WebMediaPlayerImpl::Duration) else {
+        let Some(new_duration) = self.player.as_ref().map(|player| player.Duration()) else {
             return;
         };
         let request_seek = self.CurrentPlaybackPosition() > new_duration;
@@ -2012,7 +2010,7 @@ impl MediaElement {
 
     // :4161-4171.
     fn BufferedInternal(&self) -> Ranges {
-        self.player.as_ref().map(WebMediaPlayerImpl::Buffered).unwrap_or_default()
+        self.player.as_ref().map(|player| player.Buffered()).unwrap_or_default()
     }
 
     // :4177-4188.
@@ -2029,7 +2027,7 @@ impl MediaElement {
 
     // :4190-4200.
     fn SeekableInternal(&self) -> Ranges {
-        self.player.as_ref().map(WebMediaPlayerImpl::Seekable).unwrap_or_default()
+        self.player.as_ref().map(|player| player.Seekable()).unwrap_or_default()
     }
 
     // :4206-4210.
@@ -2213,7 +2211,7 @@ fn RangesValue(ranges: &Ranges) -> HostValue {
 /// its media task source.
 pub struct WindowMediaElements {
     host: MediaElementHost,
-    notifications: Arc<MediaNotificationQueue>,
+    notifications: OnceCell<Arc<MediaNotificationQueue>>,
     elements: RefCell<HashMap<u64, MediaElement>>,
     players: RefCell<HashMap<u64, u64>>,
     next_player: Cell<u64>,
@@ -2223,7 +2221,7 @@ pub struct WindowMediaElements {
     turn_posted: Cell<bool>,
     weak: RefCell<Weak<WindowMediaElements>>,
     /// The loaders' transport wake (posts on the media task source).
-    network_wake: Wake,
+    network_wake: OnceCell<Wake>,
     /// The elements whose VideoFrameCallbackRequesterImpl::OnExecution is
     /// queued on the ScriptedAnimationController (vfc_execution_queue_),
     /// in scheduling order.
@@ -2232,14 +2230,9 @@ pub struct WindowMediaElements {
 
 impl WindowMediaElements {
     pub fn new(host: MediaElementHost) -> Rc<Self> {
-        let notifications = MediaNotificationQueue::new();
-        let network_wake = {
-            let notifications = notifications.clone();
-            Arc::new(move || notifications.Signal()) as Wake
-        };
         let media = Rc::new(Self {
             host,
-            notifications,
+            notifications: OnceCell::new(),
             elements: RefCell::new(HashMap::new()),
             players: RefCell::new(HashMap::new()),
             next_player: Cell::new(1),
@@ -2247,7 +2240,7 @@ impl WindowMediaElements {
             settlements: RefCell::new(Vec::new()),
             turn_posted: Cell::new(false),
             weak: RefCell::new(Weak::new()),
-            network_wake,
+            network_wake: OnceCell::new(),
             video_frame_callback_queue: RefCell::new(Vec::new()),
         });
         *media.weak.borrow_mut() = Rc::downgrade(&media);
@@ -2257,7 +2250,24 @@ impl WindowMediaElements {
     /// The document thread's wake, which the media and network threads
     /// call after posting (refreshed from the Window's current wake).
     fn RefreshWake(&self) {
-        self.notifications.SetWake((self.host.document_wake)());
+        if let Some(queue) = self.notifications.get() {
+            queue.SetWake((self.host.document_wake)());
+        }
+    }
+
+    fn Notifications(&self) -> &Arc<MediaNotificationQueue> {
+        self.notifications.get_or_init(|| {
+            let queue = MediaNotificationQueue::new();
+            queue.SetWake((self.host.document_wake)());
+            queue
+        })
+    }
+
+    fn NetworkWake(&self) -> &Wake {
+        self.network_wake.get_or_init(|| {
+            let queue = self.Notifications().clone();
+            Arc::new(move || queue.Signal())
+        })
     }
 
     fn Cx(&self) -> Cx<'_> {
@@ -2394,7 +2404,7 @@ impl WindowMediaElements {
         if self.turn_posted.get() {
             return false;
         }
-        if self.notifications.HasPosted() {
+        if self.notifications.get().is_some_and(|queue| queue.HasPosted()) {
             return true;
         }
         self.LifecyclePending()
@@ -2429,7 +2439,8 @@ impl WindowMediaElements {
                 }
             }));
         }
-        for notification in self.notifications.Take() {
+        let Some(notifications) = self.notifications.get() else { return };
+        for notification in notifications.Take() {
             let weak = weak.clone();
             (self.host.post)(Box::new(move |runtime, realm| {
                 if let Some(owner) = weak.upgrade() {
@@ -2438,7 +2449,7 @@ impl WindowMediaElements {
                 }
             }));
         }
-        if self.notifications.TakeSignal() {
+        if notifications.TakeSignal() {
             (self.host.post)(Box::new(move |runtime, realm| {
                 if let Some(owner) = weak.upgrade() {
                     owner.PollLoaders();
@@ -2474,7 +2485,7 @@ impl WindowMediaElements {
                 let Some(loader) = element.loader.as_mut() else {
                     return;
                 };
-                loader.Poll(cx.host(), &cx.owner.network_wake);
+                loader.Poll(cx.host(), cx.owner.NetworkWake());
                 // WebMediaPlayer::WouldTaintOrigin for drawImage and the
                 // LayoutVideo.
                 let taint = loader.WouldTaintOrigin();
@@ -2482,7 +2493,7 @@ impl WindowMediaElements {
                 if let Some(layout) = &element.layout {
                     layout.would_taint_origin.set(taint);
                 }
-                let calls = element.player.as_mut().map(WebMediaPlayerImpl::NotifyDownloading).unwrap_or_default();
+                let calls = element.player.as_mut().map(|player| player.NotifyDownloading()).unwrap_or_default();
                 element.RunClientCalls(cx, calls);
             });
         }
@@ -2493,7 +2504,7 @@ impl WindowMediaElements {
     /// `node` is not a media element of the Window's Document.
     pub fn AudioSourceProvider(&self, node: u64) -> Option<Arc<dyn media::MediaElementAudioSourceProvider>> {
         self.ProcessLifecycle();
-        self.With(node, |element, _| element.provider.clone() as Arc<dyn media::MediaElementAudioSourceProvider>)
+        self.With(node, |element, _| element.provider.get_or_init(WebAudioSourceProviderImpl::new).clone() as Arc<dyn media::MediaElementAudioSourceProvider>)
     }
 
     /// LocalDOMWindow destruction: every element's player stops
@@ -2595,7 +2606,7 @@ impl WindowMediaElements {
         if operation == "canPlayType" {
             let kind = Text(arguments, 2).unwrap_or_default();
             return NativeResult(
-                HostValue::String(mime_util::CanPlayType(&kind, &self.host.video_decoders.SupportedCodecs()).into()),
+                HostValue::String(self.host.playback.supports_type(&kind).as_str().into()),
                 HostValue::Null(JavaScriptNull),
             );
         }

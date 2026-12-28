@@ -166,6 +166,12 @@ impl DecodeEngine {
         }
     }
 
+    /// Whether the embedding can extract a still frame without a running
+    /// media player. Check before scheduling a separate resource load.
+    pub fn HasVideoFrameDecoder(&self) -> bool {
+        self.video_frame_decoder.is_some()
+    }
+
     pub fn SetVideoFrameDecoder(&mut self, decoder: Option<Arc<image_resource::VideoFrameDecoder>>) {
         self.video_frame_decoder = decoder;
     }

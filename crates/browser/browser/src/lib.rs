@@ -18,7 +18,8 @@ pub use javascript::quickjs_javascript_runtime::Wasm;
 pub use javascript::wasm_engine::{self, WasmEngine, WasmProvider, WasmiProvider};
 pub mod web_features;
 pub use web_features::{WebFeature, WebFeatures, WorkerThreadFactory};
-pub use webapi::{webcrypto, WebApiFeatures, WebApiFeature, WebApiRegistry};
+pub use webapi::{media, webcrypto, WebApiFeatures, WebApiFeature, WebApiRegistry};
+pub use media::{DefaultMediaProvider, MediaProvider};
 pub use webcrypto::{CryptoCompletion, CryptoError, CryptoOperation, CryptoProvider, DefaultCryptoProvider};
 pub mod web_modules {
     pub use crate::web_features::DedicatedWorker;
@@ -271,6 +272,16 @@ pub struct PageHostEnvironment {
     pub pointer_device: style::media_queries::web_preferences::PointerDeviceSettings,
 }
 
+impl PageHostEnvironment {
+    /// Bind only the selected playback backend to this Page's platform.
+    /// The independent Web Audio graph can still use its output device.
+    pub fn set_media_provider(&mut self, provider: Option<std::sync::Arc<dyn MediaProvider>>) {
+        self.web_api.media = provider.map_or_else(media::MediaPlayerFactory::default, |provider| {
+            media::MediaPlayerFactory::bind(provider, self.media.video.clone())
+        });
+    }
+}
+
 /// Portable single-pointer defaults for standalone frame fixtures.
 pub fn LoadPointerDeviceSettings() -> style::media_queries::web_preferences::PointerDeviceSettings {
     pointer_settings(Default::default())
@@ -316,10 +327,11 @@ pub fn CreatePageHostEnvironmentWithPlatform(
     height: u32,
     services: &platform::PlatformServices,
 ) -> PageHostEnvironment {
-    // Standalone Page constructors preserve the standard Web Crypto backend.
+    // Standalone Page constructors preserve the standard Web Crypto and media backends.
     // BrowserContext supplies the embedding's selection independently.
     let mut host = page_environment(width, height, services, None);
     host.web_api.crypto = Some(std::sync::Arc::new(DefaultCryptoProvider));
+    host.set_media_provider(Some(std::sync::Arc::new(DefaultMediaProvider::default())));
     host
 }
 

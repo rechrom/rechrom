@@ -43,6 +43,9 @@ pub struct Options {
     /// Web Crypto for pages and workers. None omits SubtleCrypto but retains
     /// platform entropy for getRandomValues and randomUUID.
     pub crypto: Option<std::sync::Arc<dyn browser::CryptoProvider>>,
+    /// Shared media service. None keeps HTML elements and poster layout
+    /// without playback, file decoders or software video codecs.
+    pub media: Option<std::sync::Arc<dyn browser::MediaProvider>>,
     /// None gives the entire surface to web content, including all input.
     pub layout: Option<crate::layout::BrowserLayout>,
     pub address: String,
@@ -75,11 +78,12 @@ impl Options {
         Self {
             wasm: Some(browser::Wasm::default()),
             crypto: Some(std::sync::Arc::new(browser::DefaultCryptoProvider)),
+            media: Some(std::sync::Arc::new(browser::DefaultMediaProvider::default())),
             ..Self::with_features(intl, crate::web_modules::full)
         }
     }
 
-    /// Explicit assembly starts without Wasm or Web Crypto providers so
+    /// Explicit assembly starts without Wasm, Web Crypto or media providers so
     /// unselected backends can drop at link time.
     pub fn with_features(
         intl: impl Into<Option<browser::IntlProvider>>,
@@ -89,6 +93,7 @@ impl Options {
             features,
             wasm: None,
             crypto: None,
+            media: None,
             intl: intl.into().map(std::sync::Arc::new),
             layout: None,
             address: "about:home".into(),

@@ -87,6 +87,14 @@ impl Browser {
         if crypto {
             options.crypto = Some(Arc::new(browser_app::DefaultCryptoProvider));
         }
+        // Keep each concrete service reachable only from its selected preset.
+        match option_env!("RECHROM_WEB_MEDIA") {
+            Some("audio") => options.media = Some(Arc::new(browser_app::DefaultMediaProvider::audio_only())),
+            Some("video") => options.media = Some(Arc::new(browser_app::DefaultMediaProvider::video_only())),
+            Some("none") => {}
+            None if minimal => {}
+            _ => options.media = Some(Arc::new(browser_app::DefaultMediaProvider::default())),
+        }
         let (tx, messages) = mpsc::channel();
         let mut app = Application::new(
             options,

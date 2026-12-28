@@ -37,7 +37,7 @@ pub(crate) fn CreateWindowMedia(
     tasks: WindowTaskQueue,
     xhr: Rc<RefCell<XMLHttpRequestLoader>>,
     devices: Option<Arc<dyn webaudio::platform::AudioDeviceFactory>>,
-    video_decoders: Option<Arc<dyn media::VideoDecoderService>>,
+    playback: media::MediaPlayerFactory,
     present_video_frame: Option<webapi_html::doors::PresentVideoFrame>,
     video_frame_callbacks: Rc<webapi_window::scripted_animation::VideoFrameCallbackScheduling>,
     dom: &Rc<RefCell<DOMJavaScriptBindings>>,
@@ -134,11 +134,6 @@ pub(crate) fn CreateWindowMedia(
         Rc::new(move || xhr.try_borrow().ok().and_then(|xhr| xhr.DocumentWake()))
             as Rc<dyn Fn() -> Option<Arc<dyn Fn() + Send + Sync>>>
     };
-    let devices = devices.unwrap_or_else(|| Arc::new(webaudio::platform::NullAudioDeviceFactory));
-    // The platform decoders first, then the software ones (DecoderSelector).
-    let video_decoders = media::VideoDecoderSelection::new(
-        video_decoders.unwrap_or_else(|| Arc::new(media::NullVideoDecoderService)),
-    );
     let present_video_frame = present_video_frame
         .unwrap_or_else(|| Rc::new(|_: webapi_html::doors::VideoFramePresentation| {}) as webapi_html::doors::PresentVideoFrame);
     // The element's ScheduleWindowRaf on the Window's
@@ -146,7 +141,7 @@ pub(crate) fn CreateWindowMedia(
     let schedule_video_frame_callbacks =
         Rc::new(move || video_frame_callbacks.ScheduleVideoFrameCallbacksExecution()) as Rc<dyn Fn()>;
     let media = WindowMediaElements::new(MediaElementHost {
-        video_decoders,
+        playback,
         present_video_frame,
         schedule_video_frame_callbacks,
         document,

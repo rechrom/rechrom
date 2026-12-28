@@ -3216,6 +3216,7 @@ name = "media"
 version = "0.0.1"
 dependencies = [
  "image_resource",
+ "libc",
  "rav1d",
  "symphonia",
  "webaudio",

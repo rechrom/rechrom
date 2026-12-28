@@ -45,15 +45,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The audio output Web Audio's AudioContexts open (headless keeps the
     // null device).
     if !headless {
-        if let Some(devices) = platform_desktop::audio_output() {
-            platform.media.audio = devices;
-        }
+        platform.media.audio = platform_desktop::audio_output();
     }
     // The platform video decoders a `<video>` element's player selects
     // first (Media Foundation on Windows, headless runs included).
-    if let Some(decoders) = platform_desktop::video_decoders() {
-        platform.media.video = decoders;
-    }
+    platform.media.video = platform_desktop::video_decoders();
     platform.user_agent = platform_desktop::system_info::user_agent_platform();
     let create_timer = platform.create_timer.clone();
     if headless {

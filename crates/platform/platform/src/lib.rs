@@ -17,21 +17,20 @@ pub use style_values::{MarkerStyle, RendererTheme, TextTheme};
 pub use compositor_values::compositor_config::{BrowserControlsMode, CompositorPreferences};
 use std::sync::Arc;
 
-#[derive(Clone)]
-pub struct MediaServices {
-    pub audio: Arc<dyn webaudio::platform::AudioDeviceFactory>,
-    pub video: Arc<dyn media::video_decoder::VideoDecoderService>,
-    pub first_frame: Option<Arc<image_resource::VideoFrameDecoder>>,
+/// Process metadata for diagnostics. WASI has no PID and std::process::id panics there.
+pub fn process_id() -> Option<u32> {
+    #[cfg(target_arch = "wasm32")]
+    { None }
+    #[cfg(not(target_arch = "wasm32"))]
+    { Some(std::process::id()) }
 }
 
-impl Default for MediaServices {
-    fn default() -> Self {
-        Self {
-            audio: Arc::new(webaudio::platform::NullAudioDeviceFactory),
-            video: Arc::new(media::video_decoder::NullVideoDecoderService),
-            first_frame: None,
-        }
-    }
+/// Optional native services, independent of the profile's playback policy.
+#[derive(Clone, Default)]
+pub struct MediaServices {
+    pub audio: Option<Arc<dyn webaudio::platform::AudioDeviceFactory>>,
+    pub video: Option<Arc<dyn media::video_decoder::VideoDecoderService>>,
+    pub first_frame: Option<Arc<image_resource::VideoFrameDecoder>>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

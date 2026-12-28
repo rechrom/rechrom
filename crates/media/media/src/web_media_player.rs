@@ -78,14 +78,12 @@ pub struct WebMediaPlayerParams {
     /// The player's id on the ExecutionContext's notification queue.
     pub id: u64,
     /// The embedder's audio output (Platform::CreateAudioDevice).
-    pub devices: Arc<dyn AudioDeviceFactory>,
+    pub devices: Option<Arc<dyn AudioDeviceFactory>>,
     pub notifications: Arc<MediaNotificationQueue>,
     /// The element's WebAudioSourceProviderImpl (it outlives each player).
     pub audio_source_provider: Arc<WebAudioSourceProviderImpl>,
-    /// The video decoders (the embedder's platform service, then the
-    /// software decoders) for a `<video>` element; None for an `<audio>`
-    /// element, which renders no video stream.
-    pub video_decoders: Option<VideoDecoderSelection>,
+    /// Only video elements request a video renderer.
+    pub is_video: bool,
 }
 
 struct Pipeline {
@@ -96,6 +94,7 @@ struct Pipeline {
 pub struct WebMediaPlayerImpl {
     id: u64,
     devices: Arc<dyn AudioDeviceFactory>,
+    audio_decoder: Option<Arc<dyn crate::AudioDecoderProvider>>,
     notifications: Arc<MediaNotificationQueue>,
     audio_source_provider: Arc<WebAudioSourceProviderImpl>,
     data_source: Option<Arc<MultiBufferDataSource>>,
@@ -138,14 +137,53 @@ pub struct WebMediaPlayerImpl {
     presented_frame: Option<Arc<VideoFrame>>,
 }
 
+/// The element-facing portion of blink::WebMediaPlayer
+/// (third_party/blink/public/platform/web_media_player.h).
+// Kept: blink::WebMediaPlayer, impl in media and embedder player factories.
+pub trait WebMediaPlayer {
+    fn Load(&mut self, url: String) -> (Arc<MultiBufferDataSource>, Vec<ClientCall>);
+    fn Play(&mut self);
+    fn Pause(&mut self);
+    fn Seek(&mut self, seconds: f64) -> Vec<ClientCall>;
+    fn SetRate(&mut self, rate: f64);
+    fn SetVolume(&mut self, volume: f64);
+    fn SetPreservesPitch(&mut self, preserves_pitch: bool);
+    fn SetPreload(&mut self, preload: Preload);
+    fn CurrentTime(&self) -> f64;
+    fn Duration(&self) -> f64;
+    fn MediaTimeForTimeValue(&self, time: f64) -> f64;
+    fn Paused(&self) -> bool;
+    fn Seeking(&self) -> bool;
+    fn IsEnded(&self) -> bool;
+    fn GetNetworkState(&self) -> NetworkState;
+    fn GetReadyState(&self) -> ReadyState;
+    fn GetErrorMessage(&self) -> &str;
+    fn GetSrcAfterRedirects(&self) -> Option<String>;
+    fn Buffered(&self) -> Ranges;
+    fn Seekable(&self) -> Ranges;
+    fn DidLoadingProgress(&self) -> bool;
+    fn NotifyDownloading(&mut self) -> Vec<ClientCall>;
+    fn OnPipelineNotification(&mut self, notification: PipelineNotification) -> Vec<ClientCall>;
+    fn NaturalSize(&self) -> (u32, u32);
+    fn TakePresentedFrame(&mut self) -> Option<VideoFrameResource>;
+    fn GetVideoFramePresentationMetadata(&self) -> Option<VideoFramePresentationMetadata>;
+    fn VideoPlaybackStatistics(&self) -> VideoPlaybackStatistics;
+    fn Shutdown(&mut self);
+}
+
 impl WebMediaPlayerImpl {
-    pub fn new(params: WebMediaPlayerParams) -> Self {
+    pub fn new(params: WebMediaPlayerParams, decoders: &crate::MediaDecoders) -> Self {
         Self {
             id: params.id,
-            devices: params.devices,
+            // The timer-driven null sink supplies the time source for
+            // headless playback, including a silent video-only stream.
+            devices: params
+                .devices
+                .unwrap_or_else(|| Arc::new(crate::NullAudioDeviceFactory)),
+            audio_decoder: decoders.audio.clone(),
             notifications: params.notifications,
             audio_source_provider: params.audio_source_provider,
-            video_decoders: params.video_decoders,
+            video_decoders: if params.is_video { decoders.video.clone() } else { None },
             video_renderer: None,
             natural_size: None,
             video_rendering: false,
@@ -179,14 +217,115 @@ impl WebMediaPlayerImpl {
         }
     }
 
+    fn Post(&self, command: PipelineCommand) {
+        if let Some(pipeline) = &self.pipeline {
+            pipeline.control.Post(command);
+        }
+    }
     pub fn Id(&self) -> u64 {
         self.id
     }
 
+    pub fn GetPreload(&self) -> Preload {
+        self.preload
+    }
+
+    fn PipelineMediaTime(&self) -> f64 {
+        self.renderer
+            .as_ref()
+            .map_or(0.0, |renderer| renderer.CurrentMediaTime())
+    }
+
+    /// WebMediaPlayerImpl::GetCurrentTimeInternal.
+    fn CurrentTimeInternal(&self) -> f64 {
+        if self.seeking {
+            self.seek_time
+        } else if self.paused {
+            self.paused_time
+        } else {
+            self.PipelineMediaTime()
+        }
+    }
+    pub fn HasAudio(&self) -> bool {
+        self.has_audio
+    }
+    pub fn HasVideo(&self) -> bool {
+        self.has_video
+    }
+    pub fn GetAudioSourceProvider(&self) -> Arc<WebAudioSourceProviderImpl> {
+        self.audio_source_provider.clone()
+    }
+
+    // OnBufferingStateChange(BUFFERING_HAVE_ENOUGH).
+    fn HaveEnough(&mut self, calls: &mut Vec<ClientCall>) {
+        let next = if self.CanPlayThrough() {
+            ReadyState::HaveEnoughData
+        } else {
+            ReadyState::HaveFutureData
+        };
+        self.SetReadyState(next, calls);
+        if self.should_notify_time_changed {
+            self.should_notify_time_changed = false;
+            calls.push(ClientCall::TimeChanged);
+        }
+    }
+
+    /// WebMediaPlayerImpl::HasAvailableVideoFrame.
+    pub fn HasAvailableVideoFrame(&self) -> bool {
+        self.has_available_video_frame
+    }
+
+    /// WebMediaPlayerImpl::CanPlayThrough: a fully cached resource, or a
+    /// download not streaming (DataSource::AssumeFullyBuffered and the
+    /// download-rate estimate of MultiBufferDataSource; deviation: no rate
+    /// estimate, so a running download that reached HAVE_ENOUGH plays
+    /// through).
+    fn CanPlayThrough(&self) -> bool {
+        true
+    }
+
+    // web_media_player_impl.cc:3106-3112.
+    fn SetNetworkState(&mut self, state: NetworkState, calls: &mut Vec<ClientCall>) {
+        self.network_state = state;
+        calls.push(ClientCall::NetworkStateChanged);
+    }
+
+    // web_media_player_impl.cc:3114-3128.
+    fn SetReadyState(&mut self, state: ReadyState, calls: &mut Vec<ClientCall>) {
+        if state == ReadyState::HaveEnoughData
+            && self.data_source.as_ref().is_some_and(|source| source.FullyBuffered())
+            && self.network_state == NetworkState::Loading
+        {
+            self.SetNetworkState(NetworkState::Loaded, calls);
+        }
+        self.ready_state = state;
+        self.highest_ready_state = self.highest_ready_state.max(state);
+        calls.push(ClientCall::ReadyStateChanged);
+    }
+
+    fn StopPipeline(&mut self) {
+        if let Some(source) = &self.data_source {
+            source.Abort();
+        }
+        if let Some(pipeline) = &mut self.pipeline {
+            pipeline.control.Post(PipelineCommand::Stop);
+            // The pipeline thread exits on its own; never join on the
+            // document thread (WebMediaPlayerImpl's DeleteSoon).
+            pipeline.thread.take();
+        }
+    }
+
+    /// The element's data source, while loading.
+    pub fn DataSource(&self) -> Option<Arc<MultiBufferDataSource>> {
+        self.data_source.clone()
+    }
+}
+
+impl WebMediaPlayer for WebMediaPlayerImpl {
     /// WebMediaPlayerImpl::Load -> DoLoad -> StartPipeline: the data source
     /// for `url` (which the element's loader feeds) and the pipeline. The
     /// returned client calls run synchronously (Loading, HaveNothing).
-    pub fn Load(&mut self, url: String) -> (Arc<MultiBufferDataSource>, Vec<ClientCall>) {
+    fn Load(&mut self, url: String) -> (Arc<MultiBufferDataSource>, Vec<ClientCall>) {
         let source = MultiBufferDataSource::new(url, self.notifications.clone());
         let control = PipelineControl::new();
         let wake = {
@@ -215,6 +354,7 @@ impl WebMediaPlayerImpl {
             control: control.clone(),
             notifications: self.notifications.clone(),
             devices: self.devices.clone(),
+            audio: self.audio_decoder.clone(),
             video,
         });
         self.data_source = Some(source.clone());
@@ -227,20 +367,14 @@ impl WebMediaPlayerImpl {
         (source, calls)
     }
 
-    fn Post(&self, command: PipelineCommand) {
-        if let Some(pipeline) = &self.pipeline {
-            pipeline.control.Post(command);
-        }
-    }
-
     /// WebMediaPlayerImpl::Play.
-    pub fn Play(&mut self) {
+    fn Play(&mut self) {
         self.paused = false;
         self.Post(PipelineCommand::SetPlaybackRate(self.playback_rate));
     }
 
     /// WebMediaPlayerImpl::Pause.
-    pub fn Pause(&mut self) {
+    fn Pause(&mut self) {
         self.paused = true;
         self.Post(PipelineCommand::SetPlaybackRate(0.0));
         if self.highest_ready_state > ReadyState::HaveMetadata {
@@ -251,7 +385,7 @@ impl WebMediaPlayerImpl {
     /// WebMediaPlayerImpl::Seek -> DoSeek (web_media_player_impl.cc:
     /// 1121-1220): the ready state drops to HaveMetadata and the pipeline
     /// seeks; the element hears TimeChanged once the pipeline has enough.
-    pub fn Seek(&mut self, seconds: f64) -> Vec<ClientCall> {
+    fn Seek(&mut self, seconds: f64) -> Vec<ClientCall> {
         let mut calls = Vec::new();
         let old_state = self.ready_state;
         if self.ready_state > ReadyState::HaveMetadata {
@@ -282,7 +416,7 @@ impl WebMediaPlayerImpl {
     }
 
     /// WebMediaPlayerImpl::SetRate.
-    pub fn SetRate(&mut self, rate: f64) {
+    fn SetRate(&mut self, rate: f64) {
         self.playback_rate = rate;
         if !self.paused {
             self.Post(PipelineCommand::SetPlaybackRate(rate));
@@ -290,7 +424,7 @@ impl WebMediaPlayerImpl {
     }
 
     /// WebMediaPlayerImpl::SetVolume.
-    pub fn SetVolume(&mut self, volume: f64) {
+    fn SetVolume(&mut self, volume: f64) {
         self.volume = volume;
         self.Post(PipelineCommand::SetVolume(volume as f32));
         if let Some(renderer) = &self.renderer {
@@ -299,7 +433,7 @@ impl WebMediaPlayerImpl {
     }
 
     /// WebMediaPlayerImpl::SetPreservesPitch.
-    pub fn SetPreservesPitch(&mut self, preserves_pitch: bool) {
+    fn SetPreservesPitch(&mut self, preserves_pitch: bool) {
         self.preserves_pitch = preserves_pitch;
         self.Post(PipelineCommand::SetPreservesPitch(preserves_pitch));
     }
@@ -307,31 +441,13 @@ impl WebMediaPlayerImpl {
     /// WebMediaPlayerImpl::SetPreload. Deviation: the data source loads
     /// the whole resource for every preload (MultiBufferDataSource stops
     /// preloading after the metadata for `metadata`).
-    pub fn SetPreload(&mut self, preload: Preload) {
+    fn SetPreload(&mut self, preload: Preload) {
         self.preload = preload;
-    }
-    pub fn GetPreload(&self) -> Preload {
-        self.preload
-    }
-
-    fn PipelineMediaTime(&self) -> f64 {
-        self.renderer.as_ref().map_or(0.0, |renderer| renderer.CurrentMediaTime())
-    }
-
-    /// WebMediaPlayerImpl::GetCurrentTimeInternal.
-    fn CurrentTimeInternal(&self) -> f64 {
-        if self.seeking {
-            self.seek_time
-        } else if self.paused {
-            self.paused_time
-        } else {
-            self.PipelineMediaTime()
-        }
     }
 
     /// WebMediaPlayerImpl::CurrentTime (web_media_player_impl.cc:
     /// 1452-1467): the duration once ended.
-    pub fn CurrentTime(&self) -> f64 {
+    fn CurrentTime(&self) -> f64 {
         let duration = self.Duration();
         if self.ended && duration.is_finite() {
             duration
@@ -341,7 +457,7 @@ impl WebMediaPlayerImpl {
     }
 
     /// WebMediaPlayerImpl::Duration: NaN before the metadata.
-    pub fn Duration(&self) -> f64 {
+    fn Duration(&self) -> f64 {
         if self.ready_state == ReadyState::HaveNothing {
             return f64::NAN;
         }
@@ -349,47 +465,38 @@ impl WebMediaPlayerImpl {
     }
 
     /// WebMediaPlayerImpl::MediaTimeForTimeValue.
-    pub fn MediaTimeForTimeValue(&self, time: f64) -> f64 {
+    fn MediaTimeForTimeValue(&self, time: f64) -> f64 {
         // base::Seconds(time).InSecondsF(): microsecond precision.
         (time * 1_000_000.0).round() / 1_000_000.0
     }
 
-    pub fn Paused(&self) -> bool {
+    fn Paused(&self) -> bool {
         self.paused
     }
-    pub fn Seeking(&self) -> bool {
+    fn Seeking(&self) -> bool {
         self.seeking
     }
-    pub fn IsEnded(&self) -> bool {
+    fn IsEnded(&self) -> bool {
         self.ended
     }
-    pub fn HasAudio(&self) -> bool {
-        self.has_audio
-    }
-    pub fn HasVideo(&self) -> bool {
-        self.has_video
-    }
-    pub fn GetNetworkState(&self) -> NetworkState {
+    fn GetNetworkState(&self) -> NetworkState {
         self.network_state
     }
-    pub fn GetReadyState(&self) -> ReadyState {
+    fn GetReadyState(&self) -> ReadyState {
         self.ready_state
     }
-    pub fn GetErrorMessage(&self) -> &str {
+    fn GetErrorMessage(&self) -> &str {
         &self.error_message
     }
     /// WebMediaPlayerImpl::GetSrcAfterRedirects.
-    pub fn GetSrcAfterRedirects(&self) -> Option<String> {
+    fn GetSrcAfterRedirects(&self) -> Option<String> {
         self.data_source.as_ref()?.FinalUrl()
-    }
-    pub fn GetAudioSourceProvider(&self) -> Arc<WebAudioSourceProviderImpl> {
-        self.audio_source_provider.clone()
     }
 
     /// WebMediaPlayerImpl::Buffered (web_media_player_impl.cc:1489-1501):
     /// the cached byte ranges mapped onto the duration
     /// (BufferedDataSourceHostImpl::AddBufferedTimeRanges).
-    pub fn Buffered(&self) -> Ranges {
+    fn Buffered(&self) -> Ranges {
         let mut ranges = Ranges::new();
         let duration = self.Duration();
         let Some(source) = &self.data_source else {
@@ -410,7 +517,7 @@ impl WebMediaPlayerImpl {
     }
 
     /// WebMediaPlayerImpl::Seekable (web_media_player_impl.cc:1503-1525).
-    pub fn Seekable(&self) -> Ranges {
+    fn Seekable(&self) -> Ranges {
         if self.ready_state < ReadyState::HaveMetadata {
             return Ranges::new();
         }
@@ -421,14 +528,16 @@ impl WebMediaPlayerImpl {
     }
 
     /// WebMediaPlayerImpl::DidLoadingProgress.
-    pub fn DidLoadingProgress(&self) -> bool {
-        self.data_source.as_ref().is_some_and(|source| source.DidLoadingProgress())
+    fn DidLoadingProgress(&self) -> bool {
+        self.data_source
+            .as_ref()
+            .is_some_and(|source| source.DidLoadingProgress())
     }
 
     /// The loader's state changed: BufferedDataSourceHost's downloading
     /// notification (WebMediaPlayerImpl::NotifyDownloading,
     /// web_media_player_impl.cc:2936-2945).
-    pub fn NotifyDownloading(&mut self) -> Vec<ClientCall> {
+    fn NotifyDownloading(&mut self) -> Vec<ClientCall> {
         let mut calls = Vec::new();
         let Some(source) = &self.data_source else {
             return calls;
@@ -452,7 +561,7 @@ impl WebMediaPlayerImpl {
     /// The pipeline's callbacks on the main thread (OnMetadata,
     /// OnBufferingStateChange, OnDurationChange, OnPipelineSeeked, OnEnded,
     /// OnError).
-    pub fn OnPipelineNotification(&mut self, notification: PipelineNotification) -> Vec<ClientCall> {
+    fn OnPipelineNotification(&mut self, notification: PipelineNotification) -> Vec<ClientCall> {
         let mut calls = Vec::new();
         if self.stopped {
             return calls;
@@ -543,7 +652,11 @@ impl WebMediaPlayerImpl {
                 // The renderer flushed and restarted before the pipeline
                 // posted Seeked: a first frame it already painted (whose
                 // coalesced notification ran during the seek) counts now.
-                if self.video_renderer.as_ref().is_some_and(|renderer| renderer.HasFirstFrame()) {
+                if self
+                    .video_renderer
+                    .as_ref()
+                    .is_some_and(|renderer| renderer.HasFirstFrame())
+                {
                     self.has_first_frame = true;
                 }
             }
@@ -561,13 +674,12 @@ impl WebMediaPlayerImpl {
             PipelineNotification::Error(status) => {
                 // A data source that failed to start (DataSourceInitialized
                 // (false)) reports a format error without a MediaLog message.
-                self.error_message = if status == PipelineStatus::PipelineErrorNetwork
-                    && self.ready_state == ReadyState::HaveNothing
-                {
-                    String::new()
-                } else {
-                    ErrorMessage(status).into()
-                };
+                self.error_message =
+                    if status == PipelineStatus::PipelineErrorNetwork && self.ready_state == ReadyState::HaveNothing {
+                        String::new()
+                    } else {
+                        ErrorMessage(status).into()
+                    };
                 let state = if self.ready_state == ReadyState::HaveNothing {
                     NetworkState::FormatError
                 } else {
@@ -580,96 +692,37 @@ impl WebMediaPlayerImpl {
         calls
     }
 
-    // OnBufferingStateChange(BUFFERING_HAVE_ENOUGH).
-    fn HaveEnough(&mut self, calls: &mut Vec<ClientCall>) {
-        let next = if self.CanPlayThrough() {
-            ReadyState::HaveEnoughData
-        } else {
-            ReadyState::HaveFutureData
-        };
-        self.SetReadyState(next, calls);
-        if self.should_notify_time_changed {
-            self.should_notify_time_changed = false;
-            calls.push(ClientCall::TimeChanged);
-        }
-    }
-
     /// WebMediaPlayerImpl::NaturalSize: the video's size (0x0 before the
     /// metadata or without video).
-    pub fn NaturalSize(&self) -> (u32, u32) {
+    fn NaturalSize(&self) -> (u32, u32) {
         self.natural_size.unwrap_or((0, 0))
-    }
-
-    /// WebMediaPlayerImpl::HasAvailableVideoFrame.
-    pub fn HasAvailableVideoFrame(&self) -> bool {
-        self.has_available_video_frame
     }
 
     /// The frame the last Repaint announced (VideoFrameCompositor::
     /// GetCurrentFrame), taken once for the element's video layer.
-    pub fn TakePresentedFrame(&mut self) -> Option<VideoFrameResource> {
+    fn TakePresentedFrame(&mut self) -> Option<VideoFrameResource> {
         self.presented_frame.take().map(|frame| frame.resource.clone())
     }
 
     /// WebMediaPlayerImpl::GetVideoFramePresentationMetadata
     /// (web_media_player_impl.cc): the last presented frame's facts for
     /// requestVideoFrameCallback; None without a presented frame.
-    pub fn GetVideoFramePresentationMetadata(&self) -> Option<VideoFramePresentationMetadata> {
+    fn GetVideoFramePresentationMetadata(&self) -> Option<VideoFramePresentationMetadata> {
         self.video_renderer.as_ref()?.PresentationMetadata()
     }
 
     /// WebMediaPlayerImpl::GetPipelineStatistics' video counts
     /// (HTMLVideoElement::getVideoPlaybackQuality).
-    pub fn VideoPlaybackStatistics(&self) -> VideoPlaybackStatistics {
+    fn VideoPlaybackStatistics(&self) -> VideoPlaybackStatistics {
         self.video_renderer
             .as_ref()
             .map(|renderer| renderer.Statistics())
             .unwrap_or_default()
     }
 
-    /// WebMediaPlayerImpl::CanPlayThrough: a fully cached resource, or a
-    /// download not streaming (DataSource::AssumeFullyBuffered and the
-    /// download-rate estimate of MultiBufferDataSource; deviation: no rate
-    /// estimate, so a running download that reached HAVE_ENOUGH plays
-    /// through).
-    fn CanPlayThrough(&self) -> bool {
-        true
-    }
-
-    // web_media_player_impl.cc:3106-3112.
-    fn SetNetworkState(&mut self, state: NetworkState, calls: &mut Vec<ClientCall>) {
-        self.network_state = state;
-        calls.push(ClientCall::NetworkStateChanged);
-    }
-
-    // web_media_player_impl.cc:3114-3128.
-    fn SetReadyState(&mut self, state: ReadyState, calls: &mut Vec<ClientCall>) {
-        if state == ReadyState::HaveEnoughData
-            && self.data_source.as_ref().is_some_and(|source| source.FullyBuffered())
-            && self.network_state == NetworkState::Loading
-        {
-            self.SetNetworkState(NetworkState::Loaded, calls);
-        }
-        self.ready_state = state;
-        self.highest_ready_state = self.highest_ready_state.max(state);
-        calls.push(ClientCall::ReadyStateChanged);
-    }
-
-    fn StopPipeline(&mut self) {
-        if let Some(source) = &self.data_source {
-            source.Abort();
-        }
-        if let Some(pipeline) = &mut self.pipeline {
-            pipeline.control.Post(PipelineCommand::Stop);
-            // The pipeline thread exits on its own; never join on the
-            // document thread (WebMediaPlayerImpl's DeleteSoon).
-            pipeline.thread.take();
-        }
-    }
-
     /// WebMediaPlayerImpl::~WebMediaPlayerImpl via HTMLMediaElement::
     /// ClearMediaPlayer: stop the pipeline and the loads.
-    pub fn Shutdown(&mut self) {
+    fn Shutdown(&mut self) {
         self.stopped = true;
         self.StopPipeline();
         self.audio_source_provider.Wrap(None);
@@ -679,11 +732,6 @@ impl WebMediaPlayerImpl {
         self.presented_frame = None;
         self.renderer = None;
         self.pipeline = None;
-    }
-
-    /// The element's data source, while loading.
-    pub fn DataSource(&self) -> Option<Arc<MultiBufferDataSource>> {
-        self.data_source.clone()
     }
 }
 

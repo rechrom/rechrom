@@ -86,9 +86,6 @@ pub struct WindowJavaScriptBindings {
     /// The embedder's audio output for this Window's AudioContexts
     /// (Platform::CreateAudioDevice; None: the null device).
     pub(crate) audio_devices: Option<Arc<dyn webaudio::platform::AudioDeviceFactory>>,
-    /// The embedder's platform video decoders (None: the software decoders
-    /// only) and the Page's door for video frames (None: dropped).
-    pub(crate) video_decoders: Option<Arc<dyn media::VideoDecoderService>>,
     pub(crate) present_video_frame: Option<webapi_html::doors::PresentVideoFrame>,
     features: crate::WebApiFeatures,
     natives: std::collections::HashMap<&'static str, Box<dyn crate::features::WindowNative>>,
@@ -165,12 +162,14 @@ impl WindowJavaScriptBindings {
             idle_deadline_wrapper: None,
             long_task_reporter: None,
             audio_devices: None,
-            video_decoders: None,
             present_video_frame: None,
             features,
             natives: Default::default(),
             media: None,
         }
+    }
+    pub(crate) fn AudioDecoder(&self) -> Option<Arc<dyn media::AudioDecoderProvider>> {
+        self.features.media.audio()
     }
     pub fn AudioDevices(&self) -> Option<Arc<dyn webaudio::platform::AudioDeviceFactory>> {
         self.audio_devices.clone()
@@ -190,7 +189,7 @@ impl WindowJavaScriptBindings {
             self.scope.host_tasks.clone(),
             self.xhr.clone(),
             self.audio_devices.clone(),
-            self.video_decoders.clone(),
+            self.features.media.clone(),
             self.present_video_frame.clone(),
             self.scope.animation.VideoFrameCallbackScheduling(),
             dom,

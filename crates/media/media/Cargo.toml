@@ -18,6 +18,8 @@ webaudio = { path = "../webaudio" }
 # The decoded video frame value (NV12 planes behind Arcs) the compositor's
 # VideoFrameSubmitter consumes.
 image_resource = { path = "../../base/image_resource" }
+# Use the same errno values as rav1d on every target, including WASI.
+libc = "0.2"
 # Dav1dVideoDecoder's dav1d: rav1d, the Rust translation the AVIF decoder
 # already builds (patched to vendor/rav1d).
 rav1d = { version = "=1.1.0", default-features = false, features = ["bitdepth_8", "bitdepth_16"] }

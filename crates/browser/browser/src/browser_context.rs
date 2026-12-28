@@ -20,6 +20,8 @@ pub struct BrowserContext {
     pub wasm: Option<crate::Wasm>,
     /// Shared with each Window and Worker. None keeps secure random values.
     pub crypto: Option<Arc<dyn crate::CryptoProvider>>,
+    /// Optional HTML media playback and file decoding for Web Audio.
+    pub media: Option<Arc<dyn crate::MediaProvider>>,
     pub network: loader::network::DefaultURLLoaderOptions,
     pub platform: platform::PlatformServices,
     pub threads: crate::page::PageThreads,
@@ -45,6 +47,7 @@ impl BrowserContext {
         host.layout_size = size;
         host.web_api = self.features.web_api.clone();
         host.web_api.crypto = self.crypto.clone();
+        host.set_media_provider(self.media.clone());
         host
     }
 
@@ -119,11 +122,72 @@ mod tests {
     }
 
     #[test]
+    fn media_capabilities_follow_the_selected_profile() {
+        use crate::DefaultMediaProvider as Media;
+        for (provider, audio, video) in [
+            (None, false, false),
+            (Some(Media::audio_only()), true, false),
+            (Some(Media::video_only()), false, true),
+            (Some(Media::default()), true, true),
+        ] {
+            let mut context = BrowserContext::default();
+            if let Some(provider) = provider {
+                context.media = Some(Arc::new(provider));
+            }
+            let host = context.page_environment(layout::values::Size { width: 320., height: 240. });
+            let playback = &host.web_api.media;
+            let supported = |mime| !playback.supports_type(mime).as_str().is_empty();
+            assert_eq!(supported("audio/mpeg"), audio);
+            assert_eq!(supported("audio/mp4"), audio);
+            assert_eq!(supported("video/webm"), video);
+            assert_eq!(supported(r#"video/webm; codecs="av01.0.04M.08""#), video);
+            assert_eq!(supported(r#"video/webm; codecs="av01.0.04M.08,opus""#), audio && video);
+            assert_eq!(playback.can_load("https://page.test/untyped", ""), audio || video);
+            assert_eq!(playback.audio().is_some(), audio);
+        }
+    }
+
+    #[test]
+    fn platform_first_frame_service_does_not_enable_playback() {
+        crate::test_thread::run(|| {
+            use std::sync::atomic::{AtomicBool, Ordering};
+            use std::time::Duration;
+
+            let called = Arc::new(AtomicBool::new(false));
+            let mut context = BrowserContext::default();
+            context.platform.media.first_frame = Some(Arc::new({
+                let called = called.clone();
+                move |_, _| {
+                    called.store(true, Ordering::Relaxed);
+                    Err(io::Error::other("unexpected video decode"))
+                }
+            }));
+            let mut page = Page::new(crate::PageConfig::standalone(&context, 320., 240.)).unwrap();
+            page.Navigate("data:text/html,%3Cvideo%20src='data:video/webm;base64,AA=='%3E%3C/video%3E").unwrap();
+            let limit = std::time::Instant::now() + Duration::from_secs(5);
+            while page.IsLoading() {
+                assert!(std::time::Instant::now() < limit, "media blocked the load event");
+                page.RunFor(Duration::from_millis(1)).unwrap();
+            }
+            let result = page.Evaluate(r#"
+                const video = document.querySelector('video');
+                if (!(video instanceof HTMLVideoElement) || video.canPlayType('video/webm') !== '')
+                    throw Error('unexpected playback capability');
+                if (!video.error || video.error.code !== 4 || video.networkState !== 3)
+                    throw Error('expected unsupported source');
+            "#, "fixture:no-playback").unwrap();
+            assert!(result.Succeeded(), "{:?}", result.exception);
+            assert!(!called.load(Ordering::Relaxed));
+        });
+    }
+
+    #[test]
     fn contexts_supply_separate_devices_and_per_owner_font_providers() {
         crate::test_thread::run(|| {
             use std::sync::atomic::{AtomicUsize, Ordering};
             let make = |max_touch_points: i32| {
                 let mut platform = platform::PlatformServices::default();
+                platform.media.audio = Some(Arc::new(crate::media::NullAudioDeviceFactory));
                 let count = Arc::new(AtomicUsize::new(0));
                 let calls = count.clone();
                 let create = platform.fonts.create_provider.clone();
@@ -148,6 +212,7 @@ mod tests {
                         intl: Default::default(),
                         wasm: None,
                         crypto: None,
+                        media: None,
                         network: Default::default(),
                         threads: Default::default(),
                     },
@@ -169,10 +234,10 @@ mod tests {
                     .max_touch_points,
                 5
             );
-            assert!(Arc::ptr_eq(&host.media.audio, &first.platform.media.audio));
+            assert!(Arc::ptr_eq(host.media.audio.as_ref().unwrap(), first.platform.media.audio.as_ref().unwrap()));
             assert!(!Arc::ptr_eq(
-                &host.media.audio,
-                &second.platform.media.audio
+                host.media.audio.as_ref().unwrap(),
+                second.platform.media.audio.as_ref().unwrap()
             ));
             let _page = first.create_page(host, None, None).unwrap();
             assert_eq!(first_count.load(Ordering::Relaxed), 1);

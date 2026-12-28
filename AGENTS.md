@@ -927,9 +927,13 @@ swap/present are host responsibilities.
   in `apps/rechrom_desktop` on Windows; a timer-driven null device otherwise and in
   headless runs). Names no other engine and no script crate.
 - **`media`** (`crates/media/media`): Chromium media/ playback and Blink
-  platform/media's WebMediaPlayerImpl. Input is the element's typed calls on
-  its `WebMediaPlayerImpl` (load, play / pause, seek, rate, volume, pitch) on
-  the document thread, and the response bytes the element's loader writes
+  platform/media's WebMediaPlayerImpl. The optional `MediaProvider` selects
+  audio and video decoders per Page and creates a `WebMediaPlayer` per load.
+  Without it, the bindings retain media elements and poster images, skip
+  media requests and create no playback pipeline. Web Audio shares the
+  audio decoder for decodeAudioData and can run its graph without one.
+  The element calls its `WebMediaPlayer` (load, play / pause, seek, rate,
+  volume, pitch) on the document thread. Its loader writes response bytes
   into the `MultiBufferDataSource` (HTTP range requests through the frame's
   URL loader); output is `ClientCall`s (network / ready state, time and
   duration changes) the element runs, and `PipelineNotification`s the media
@@ -937,16 +941,16 @@ swap/present are host responsibilities.
   Window runs as tasks. Each player's PipelineImpl runs on its own media
   thread: the demuxer (Symphonia, probing the content) blocks in reads of the
   data source as FFmpegDemuxer's blocking thread does, decodes with the
-  decoders `webaudio::decode` registers, and feeds `AudioRendererImpl`'s
-  `AudioRendererAlgorithm` (WSOLA for playbackRate), which the output
+  selected `webaudio::decode::AudioDecoderProvider`, and feeds
+  `AudioRendererImpl`'s `AudioRendererAlgorithm` (WSOLA for playbackRate), which the output
   device's audio thread pulls and whose AudioClock gives currentTime; a
   MediaElementAudioSourceNode pulls the same renderer through the element's
   `WebAudioSourceProviderImpl` instead of the device. A `<video>` element's
   pipeline also decodes the video stream (H.264 / HEVC converted to Annex
   B) with the decoder `video_decoder::VideoDecoderSelection` picks: the
   embedder's platform `VideoDecoderService` (Media Foundation in
-  `apps/rechrom_desktop` on Windows, headless included; a null service elsewhere),
-  then the in-process software AV1 decoder (rav1d); `VideoRendererImpl`
+  `apps/rechrom_desktop` on Windows, headless included) when supplied,
+  then the selected software decoder (rav1d for AV1 by default). `VideoRendererImpl`
   keeps the NV12 frames ahead of the AudioClock and its sink selects the
   current one (`VideoRendererAlgorithm`), which the document thread hands
   to the Page's VideoFrameSubmitter for the element (a child Surface and

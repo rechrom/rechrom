@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path
 
 
-def check(module: bytes, name: str, *, worker: bool, guest_wasm: bool, crypto: bool) -> None:
+def check(module: bytes, name: str, *, worker: bool, guest_wasm: bool, crypto: bool, media: str) -> None:
     if not module.startswith(b"\0asm\x01\0\0\0") or b"MessageChannel" not in module:
         raise AssertionError(f"Expected a Rechrom Wasm module with core messaging for {name}")
     root = Path(__file__).resolve().parents[3]
@@ -31,7 +31,11 @@ def check(module: bytes, name: str, *, worker: bool, guest_wasm: bool, crypto: b
     expect("Web Crypto AES", b"AES key data must be 128 or 256 bits", crypto)
     expect("Web Crypto RSA", b"webcrypto/src/rsa_keys.rs", crypto)
     expect("Web Crypto curve backend", b"curve25519-dalek-", crypto)
-    print(f"{name}: DedicatedWorker={worker}, guest WebAssembly={guest_wasm}, Web Crypto backend={crypto}")
+    # AVIF images also use rav1d. Only the video adapter is specific to playback.
+    expect("HTML media pipeline", b"media-pipeline", media != "none")
+    expect("Opus audio decoder", b"opus-decoder-", media in ("full", "audio"))
+    expect("AV1 video decoder", b"media/media/src/dav1d_video_decoder.rs", media in ("full", "video"))
+    print(f"{name}: DedicatedWorker={worker}, guest WebAssembly={guest_wasm}, Web Crypto backend={crypto}, media={media}")
 
 
 if __name__ == "__main__":
@@ -42,16 +46,24 @@ if __name__ == "__main__":
     parser.add_argument("--minimal-with-guest-wasm", type=Path, help="core Web APIs with a Wasm provider")
     parser.add_argument("--no-web-crypto", type=Path, help="full Web features without a crypto provider")
     parser.add_argument("--minimal-with-web-crypto", type=Path, help="core Web APIs with a crypto provider")
+    parser.add_argument("--no-media", type=Path, help="full Web features without a media provider")
+    parser.add_argument("--minimal-audio-only", type=Path, help="core Web APIs with audio playback")
+    parser.add_argument("--minimal-video-only", type=Path, help="core Web APIs with video playback")
     args = parser.parse_args()
     # The full build is a positive control for every probe. An encoding
     # change must never look like a successful removal.
-    check(args.full.read_bytes(), "full", worker=True, guest_wasm=True, crypto=True)
-    check(args.minimal.read_bytes(), "minimal", worker=False, guest_wasm=False, crypto=False)
+    check(args.full.read_bytes(), "full", worker=True, guest_wasm=True, crypto=True, media="full")
+    check(args.minimal.read_bytes(), "minimal", worker=False, guest_wasm=False, crypto=False, media="none")
     if args.no_guest_wasm:
-        check(args.no_guest_wasm.read_bytes(), "no-guest-wasm", worker=True, guest_wasm=False, crypto=True)
+        check(args.no_guest_wasm.read_bytes(), "no-guest-wasm", worker=True, guest_wasm=False, crypto=True, media="full")
     if args.minimal_with_guest_wasm:
-        check(args.minimal_with_guest_wasm.read_bytes(), "minimal-with-guest-wasm", worker=False, guest_wasm=True, crypto=False)
+        check(args.minimal_with_guest_wasm.read_bytes(), "minimal-with-guest-wasm", worker=False, guest_wasm=True, crypto=False, media="none")
     if args.no_web_crypto:
-        check(args.no_web_crypto.read_bytes(), "no-web-crypto", worker=True, guest_wasm=True, crypto=False)
+        check(args.no_web_crypto.read_bytes(), "no-web-crypto", worker=True, guest_wasm=True, crypto=False, media="full")
     if args.minimal_with_web_crypto:
-        check(args.minimal_with_web_crypto.read_bytes(), "minimal-with-web-crypto", worker=False, guest_wasm=False, crypto=True)
+        check(args.minimal_with_web_crypto.read_bytes(), "minimal-with-web-crypto", worker=False, guest_wasm=False, crypto=True, media="none")
+    if args.no_media:
+        check(args.no_media.read_bytes(), "no-media", worker=True, guest_wasm=True, crypto=True, media="none")
+    for mode, path in [("audio", args.minimal_audio_only), ("video", args.minimal_video_only)]:
+        if path:
+            check(path.read_bytes(), f"minimal-{mode}-only", worker=False, guest_wasm=False, crypto=False, media=mode)

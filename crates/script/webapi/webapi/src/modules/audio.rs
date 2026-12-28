@@ -20,7 +20,7 @@ struct Audio {
 }
 
 fn create(window: &WindowJavaScriptBindings) -> Box<dyn WindowNative> {
-    let audio = webapi_webaudio::WindowWebAudio::new(window.AudioDevices());
+    let audio = webapi_webaudio::WindowWebAudio::new(window.AudioDevices(), window.AudioDecoder());
     let tasks = window.TaskRunner();
     let has_posted = {
         let audio = Rc::downgrade(&audio);

@@ -4,6 +4,7 @@
 //!
 //! The pieces, as in Chromium:
 //!
+//! - [`MediaProvider`] supplies a Page's selected decoders and creates its players.
 //! - [`web_media_player::WebMediaPlayerImpl`] (document thread): one per
 //!   media element load; network / ready states, paused / seeking / ended,
 //!   current time, buffered and seekable ranges, and the client calls the
@@ -55,6 +56,7 @@ pub mod dav1d_video_decoder;
 pub mod mime_util;
 pub mod notification;
 pub mod pipeline;
+mod provider;
 pub mod ranges;
 pub mod video_bitstream;
 pub mod video_decoder;
@@ -65,13 +67,15 @@ pub mod web_media_player;
 pub use audio_renderer::WebAudioSourceProviderImpl;
 pub use data_source::MultiBufferDataSource;
 pub use notification::{MediaNotificationQueue, PipelineNotification, PlayerNotification, Wake};
+pub use provider::{DefaultMediaProvider, MediaDecoders, MediaPlayerFactory, MediaProvider};
+pub use webaudio::decode::AudioDecoderProvider;
 pub use ranges::Ranges;
 pub use video_decoder::{
-    NullVideoDecoderService, VideoCodec, VideoCodecSupport, VideoDecoderSelection, VideoDecoderService,
+    VideoCodec, VideoCodecSupport, VideoDecoderSelection, VideoDecoderService,
     VideoFrameResource,
 };
 pub use video_renderer::{VideoFramePresentationMetadata, VideoPlaybackStatistics};
-pub use web_media_player::{ClientCall, NetworkState, Preload, ReadyState, WebMediaPlayerImpl, WebMediaPlayerParams};
+pub use web_media_player::{ClientCall, NetworkState, Preload, ReadyState, WebMediaPlayer, WebMediaPlayerImpl, WebMediaPlayerParams};
 // The platform audio services a player is created with (the embedder's
 // output devices) and the provider interface a MediaElementAudioSourceNode
 // pulls.

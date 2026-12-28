@@ -1913,6 +1913,7 @@ impl DocumentResourceFetcher {
     pub fn QueueReferencedImages(&self) -> io::Result<bool> {
         let mut requests = Vec::new();
         let mut selections = Vec::new();
+        let mut loader_nodes = Vec::new();
         let selector = self.responsive_image_selector.borrow().clone();
         fn request(
             source: &str,
@@ -1986,6 +1987,7 @@ impl DocumentResourceFetcher {
                 ) {
                     order.insert(node, order.len());
                     if d.Node(node).IsHTMLElement("img")
+                        || d.IsVideoElement(node)
                         || d.InputType(node) == Some(dom::persistent_document::DOMInputType::kImage)
                     {
                         image_nodes.push(node);
@@ -2051,16 +2053,30 @@ impl DocumentResourceFetcher {
                         }
                     }
                 }
-                image_node(
-                    d,
-                    node,
-                    selector.as_deref(),
-                    &is_loaded,
-                    &admitted,
-                    &mut seen,
-                    &mut requests,
-                    &mut selections,
-                );
+                // HTMLVideoElement shares the image loader for its poster.
+                // Its src belongs to playback, never to image selection.
+                if d.IsVideoElement(node) {
+                    if d.ExistingHTMLImageLoader(node).is_some() || !d.VideoImageSourceURL(node).is_empty() {
+                        use dom::persistent_document::VideoPosterUpdate;
+                        if matches!(d.VideoUpdatePosterImage(node), VideoPosterUpdate::UpdateImageLoader
+                            | VideoPosterUpdate::EnqueueMicrotask)
+                        {
+                            loader_nodes.push(node);
+                        }
+                    }
+                } else {
+                    image_node(
+                        d,
+                        node,
+                        selector.as_deref(),
+                        &is_loaded,
+                        &admitted,
+                        &mut seen,
+                        &mut requests,
+                        &mut selections,
+                    );
+                    loader_nodes.push(node);
+                }
                 if style.peek().is_some_and(|(order, _)| *order == node_order) {
                     for source in style.next().unwrap().1.iter() {
                         if !source.is_empty() {
@@ -2096,7 +2112,6 @@ impl DocumentResourceFetcher {
                 cached.take();
             }
         }
-        let loader_nodes = selections.iter().map(|(node, _)| *node).collect::<Vec<_>>();
         let selection_changed = {
             let mut owner = self.document.borrow_mut();
             let document = owner.GetDocumentMut();
@@ -2122,7 +2137,12 @@ impl DocumentResourceFetcher {
             )?;
         }
         self.QueueReferencedSVGImages()?;
-        self.QueueReferencedVideos()?;
+        // This separate pass is solely for the platform still-frame decoder.
+        // Normal media loads belong to the player. Poster images have already
+        // gone through the image loader, independently of playback support.
+        if self.engine.GetDecodeEngine().HasVideoFrameDecoder() {
+            self.QueueReferencedVideos()?;
+        }
         Ok(selection_changed)
     }
     /// SVGImageLoader (core/svg/svg_image_loader.cc over ImageLoader):
@@ -2162,7 +2182,9 @@ impl DocumentResourceFetcher {
             self.QueueImageWithPolicy(&source, Some(&url), true, None)?;
         }
         Ok(())
-    }    // cpp: core/html/media/html_media_element.cc:1309-1405
+    }
+
+    // cpp: core/html/media/html_media_element.cc:1309-1405
     fn QueueReferencedVideos(&self) -> io::Result<()> {
         let requests = {
             let owner = self.document.borrow();

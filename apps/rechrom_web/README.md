@@ -37,7 +37,7 @@ without requiring Binaryen. All modes package the module as `rechrom.wasm`.
 
 `bash apps/rechrom_web/build.sh --minimal-web-api` selects the core preset
 in the Wasm entry point. It omits IndexedDB, WebGPU, WebGL, Web Audio,
-DedicatedWorker, guest WebAssembly and SubtleCrypto from pages. The core
+DedicatedWorker, guest WebAssembly, SubtleCrypto and media playback. The core
 keeps DOM, fetch, MessageChannel, BroadcastChannel, 2D canvas and secure
 random values. Rechrom itself still runs as Wasm and uses `worker.js` for
 its own threads. Select `--no-intl` independently to omit the Intl provider.
@@ -52,7 +52,7 @@ its own threads. Select `--no-intl` independently to omit the Intl provider.
 | `--minimal-web-api --web-crypto` | No | No | Yes |
 
 In Rust, `Options::with_features` takes the Intl selection and a Web feature
-factory. Both providers start disabled. For example, this enables
+factory. The Wasm, crypto and media providers start disabled. For example, this enables
 guest WebAssembly with only the core Web APIs.
 
 ```rust
@@ -77,7 +77,33 @@ share the selected backend. With `crypto: None`, `crypto.getRandomValues`
 and `crypto.randomUUID` retain their existing exposure and use system
 entropy. Internal operations such as CSP hashing are independent.
 
-To check linker removal of Worker, guest WebAssembly and the crypto backend,
+Select HTML media playback separately from the Web Audio graph.
+
+| Build flags | Audio decoding | Video decoding |
+| --- | --- | --- |
+| Default or `--media` | Yes | Yes |
+| `--minimal-web-api` or `--no-media` | No | No |
+| `--audio-only` | Yes | No |
+| `--video-only` | No | Yes |
+
+An explicit selection overrides the preset. For example,
+`--minimal-web-api --video-only` enables video playback with a silent
+clock. The equivalent Rust configuration is
+`media: Some(Arc::new(browser_app::DefaultMediaProvider::video_only()))`.
+Use `audio_only()` or `default()` to select audio or both streams.
+With `media: None`, HTML media elements and poster images remain available.
+If Web Audio is enabled, its graph still works but `decodeAudioData`
+rejects with `EncodingError` without audio decoding. AVIF images use
+the image decoder independently of AV1 playback.
+
+In an audio-only build a `<video>` element can play an audio track.
+An untyped `src` may still require a request to identify the tracks.
+Use `--no-media` to omit playback entirely. To omit it from a custom
+build, start from `Options::with_features` and leave `media` unset.
+Constructing a full provider and clearing it later can keep its code
+reachable at link time.
+
+To check linker removal of Worker, guest WebAssembly, crypto and media,
 compare two compact builds from the repository root.
 
 ```sh
@@ -90,6 +116,9 @@ python3 apps/rechrom_web/tests/web_features.py target/full.wasm target/web/rechr
 Pass additional compact builds to the same test via `--no-guest-wasm PATH`,
 `--minimal-with-guest-wasm PATH`, `--no-web-crypto PATH` and
 `--minimal-with-web-crypto PATH` to check each provider independently.
+For media, pass `--no-media PATH` for a full build without playback, or
+`--minimal-audio-only PATH` and `--minimal-video-only PATH` for the two
+single-stream builds using `--minimal-web-api`.
 
 ## Internationalization
 

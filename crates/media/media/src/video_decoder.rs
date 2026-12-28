@@ -7,8 +7,7 @@
 //! Linux) and in-process software decoders (FFmpegVideoDecoder,
 //! VpxVideoDecoder, Dav1dVideoDecoder). Here the platform decoders are the
 //! embedder's [`VideoDecoderService`] (Media Foundation in `apps/rechrom_desktop` on
-//! Windows; [`NullVideoDecoderService`] elsewhere and when none is
-//! installed), and the in-process software decoder is
+//! Windows when available), and the in-process software decoder is
 //! [`crate::dav1d_video_decoder`] for AV1 (rav1d, the Rust dav1d). The
 //! [`VideoDecoderSelection`] tries the platform service first, then the
 //! software decoders, as DecoderSelector walks its decoder list.
@@ -128,8 +127,8 @@ pub trait VideoDecoder: Send {
 
 // Kept: embedder service (Chromium's platform video decoders behind
 // media::mojom::InterfaceFactory / GpuVideoAcceleratorFactories), impl in
-// rechrom_app (Media Foundation on Windows).
-/// The embedder's platform video decoders.
+// rechrom_app (Media Foundation on Windows) and media (software AV1).
+/// A platform or software video decoder factory.
 pub trait VideoDecoderService: Send + Sync {
     /// The codecs this service decodes (for canPlayType and the decoder
     /// selection).
@@ -139,69 +138,44 @@ pub trait VideoDecoderService: Send + Sync {
     fn CreateVideoDecoder(&self, config: &VideoDecoderConfig) -> Option<Box<dyn VideoDecoder>>;
 }
 
-/// The service of a platform without a translated platform decoder (macOS
-/// and Linux for now, and every process whose embedder installed none): it
-/// decodes nothing, so only the software decoders remain.
-#[derive(Default)]
-pub struct NullVideoDecoderService;
-
-impl VideoDecoderService for NullVideoDecoderService {
-    fn SupportedCodecs(&self) -> VideoCodecSupport {
-        VideoCodecSupport::default()
-    }
-    fn CreateVideoDecoder(&self, _config: &VideoDecoderConfig) -> Option<Box<dyn VideoDecoder>> {
-        None
-    }
-}
-
-/// DecoderSelector over the embedder's platform service and the in-process
-/// software decoders (media/filters/decoder_selector.cc: the platform
-/// decoders come first in the renderer factory's list, then Dav1d).
+/// DecoderSelector tries the platform service before the optional software
+/// service. The same ordered set answers MIME queries and initializes streams.
 #[derive(Clone)]
 pub struct VideoDecoderSelection {
-    platform: Arc<dyn VideoDecoderService>,
+    platform: Option<Arc<dyn VideoDecoderService>>,
+    software: Option<Arc<dyn VideoDecoderService>>,
 }
 
 impl VideoDecoderSelection {
-    pub fn new(platform: Arc<dyn VideoDecoderService>) -> Self {
-        Self { platform }
+    pub fn new(
+        platform: Option<Arc<dyn VideoDecoderService>>,
+        software: Option<Arc<dyn VideoDecoderService>>,
+    ) -> Option<Self> {
+        (platform.is_some() || software.is_some()).then_some(Self { platform, software })
     }
 
-    /// The codecs some decoder of the list decodes.
+    fn services(&self) -> impl Iterator<Item = &dyn VideoDecoderService> {
+        self.platform.as_deref().into_iter().chain(self.software.as_deref())
+    }
+
     pub fn SupportedCodecs(&self) -> VideoCodecSupport {
-        self.platform
-            .SupportedCodecs()
-            .Union(crate::dav1d_video_decoder::SupportedCodecs())
+        self.services().fold(VideoCodecSupport::default(), |support, decoder| {
+            support.Union(decoder.SupportedCodecs())
+        })
     }
 
-    /// DecoderSelector::SelectDecoder: the first decoder that initializes.
-    /// Every candidate is tried in order; each one that cannot take the
-    /// config is reported on one stderr line (MediaLog's decoder selection
-    /// messages), and only when all fail is there no decoder.
     pub fn SelectDecoder(&self, config: &VideoDecoderConfig) -> Option<Box<dyn VideoDecoder>> {
         let codec = config.codec;
-        if self.platform.SupportedCodecs().Supports(codec) {
-            match self.platform.CreateVideoDecoder(config) {
-                Some(decoder) => return Some(decoder),
-                None => eprintln!(
-                    "rechrom-media: platform video decoder failed to initialize for {codec:?} {}x{}",
-                    config.coded_width, config.coded_height
-                ),
-            }
-        }
-        if crate::dav1d_video_decoder::SupportedCodecs().Supports(codec) {
-            match crate::dav1d_video_decoder::Create(config) {
-                Some(decoder) => return Some(decoder),
-                None => eprintln!("rechrom-media: Dav1dVideoDecoder failed to initialize for {codec:?}"),
+        for service in self.services() {
+            if service.SupportedCodecs().Supports(codec) {
+                if let Some(decoder) = service.CreateVideoDecoder(config) {
+                    return Some(decoder);
+                }
+                eprintln!("rechrom-media: decoder failed to initialize for {codec:?} {}x{}",
+                    config.coded_width, config.coded_height);
             }
         }
         eprintln!("rechrom-media: no video decoder for {codec:?}");
         None
-    }
-}
-
-impl Default for VideoDecoderSelection {
-    fn default() -> Self {
-        Self::new(Arc::new(NullVideoDecoderService))
     }
 }

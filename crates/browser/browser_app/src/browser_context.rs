@@ -27,6 +27,7 @@ pub(crate) fn create(
         intl: app.intl.clone(),
         wasm: app.wasm.clone(),
         crypto: app.crypto.clone(),
+        media: app.media.clone(),
         features: (app.features)(profile.path.as_deref()),
         network: options,
         threads: page_threads(&platform)?,

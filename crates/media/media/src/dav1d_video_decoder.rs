@@ -41,12 +41,8 @@ use crate::video_decoder::{
     VideoFrameResource,
 };
 
-/// DAV1D_ERR(EAGAIN): rav1d reports errno values negated (libc's EAGAIN:
-/// 35 on Apple platforms, 11 elsewhere, MSVC included).
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-const DAV1D_EAGAIN: i32 = -35;
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
-const DAV1D_EAGAIN: i32 = -11;
+/// rav1d reports the target's negated errno (including WASI's EAGAIN).
+const DAV1D_EAGAIN: i32 = -libc::EAGAIN;
 
 /// The most send / get rounds one call makes before it gives up (a decoder
 /// that neither accepts data nor returns pictures).
@@ -76,28 +72,32 @@ fn GetDecoderThreadCounts(coded_height: u32) -> (usize, usize) {
 /// clamped to [kMinVideoDecodeThreads, kMaxVideoDecodeThreads] (two threads
 /// at least, so decoding progresses outside each Decode call).
 fn GetRecommendedThreadCount(desired_threads: usize) -> i32 {
+    // rav1d uses parking_lot for its private pool. Its wasm32 parker
+    // panics on contention, even under WASI threads. Decode on the
+    // pipeline's existing media thread, including during flush and close.
+    if cfg!(target_arch = "wasm32") {
+        return 1;
+    }
     let processors = std::thread::available_parallelism().map_or(1, usize::from);
     desired_threads
         .min(processors)
         .clamp(MIN_VIDEO_DECODE_THREADS, MAX_VIDEO_DECODE_THREADS) as i32
 }
 
-/// The codecs this software decoder covers.
-pub fn SupportedCodecs() -> VideoCodecSupport {
-    VideoCodecSupport {
-        av1: true,
-        ..Default::default()
-    }
-}
+/// The optional software AV1 service. Image/avif uses its own container decoder.
+pub struct Dav1dDecoderService;
 
-/// Dav1dVideoDecoder::Initialize for an AV1 config; None for any other
-/// codec or when rav1d fails to open.
-pub fn Create(config: &VideoDecoderConfig) -> Option<Box<dyn VideoDecoder>> {
-    if config.codec != VideoCodec::Av1 {
-        return None;
+impl crate::VideoDecoderService for Dav1dDecoderService {
+    fn SupportedCodecs(&self) -> VideoCodecSupport {
+        VideoCodecSupport { av1: true, ..Default::default() }
     }
-    let decoder = Dav1dVideoDecoder::Open(config)?;
-    Some(Box::new(decoder))
+
+    fn CreateVideoDecoder(&self, config: &VideoDecoderConfig) -> Option<Box<dyn VideoDecoder>> {
+        if config.codec != VideoCodec::Av1 {
+            return None;
+        }
+        Some(Box::new(Dav1dVideoDecoder::Open(config)?))
+    }
 }
 
 struct PictureWrapper(Dav1dPicture);

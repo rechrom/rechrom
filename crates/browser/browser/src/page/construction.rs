@@ -40,7 +40,9 @@ impl Page {
         // their lifetime and routing.
         let client = client.unwrap_or_else(|| Rc::new(RefCell::new(NullPageClient::default())));
         let mut decode_engine = loader::fetch::decode::DecodeEngine::WithDecoders(images.clone(), document_images);
-        decode_engine.SetVideoFrameDecoder(host.media.first_frame.clone());
+        if host.web_api.media.has_video() {
+            decode_engine.SetVideoFrameDecoder(host.media.first_frame.clone());
+        }
         decode_engine.SetImageBitmapRasterizer(Rc::new(
             crate::image_bitmap_service::RasterImageBitmapService,
         ));

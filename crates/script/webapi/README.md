@@ -72,6 +72,16 @@ document wake can use the same features. Low-level callers can provide
   randomness for `getRandomValues` and `randomUUID` and omits SubtleCrypto
   and CryptoKey. Provider failures propagate to the caller. Browser-internal
   randomness and integrity checks are independent of this selection.
+- Select an optional `Arc<dyn MediaProvider>` in `Options.media` or
+  `BrowserContext.media`. The standard app and standalone Page select
+  `DefaultMediaProvider`. Explicit assembly starts with no playback.
+  `PageHostEnvironment::set_media_provider` binds the selected decoders
+  to the platform once. Each Window shares that factory and creates its
+  own players on demand. Without it, `canPlayType` returns the empty
+  string, resource selection reports the unsupported source and the
+  document skips first-frame fetching. Poster images load independently.
+  Web Audio graph registration remains a separate feature. File decoding
+  uses the same audio provider as HTML playback.
 - `DedicatedWorker(factory)` registers the Window binding and a per-Page
   thread factory. The app's `dedicated_worker()` supplies a factory using
   the host's network options, fonts, Intl environment and document wake.

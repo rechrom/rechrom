@@ -46,7 +46,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
+use symphonia::core::codecs::audio::AudioDecoder;
+use webaudio::decode::AudioDecoderProvider;
 use symphonia::core::codecs::video::well_known::extra_data::{
     VIDEO_EXTRA_DATA_ID_AV1_DECODER_CONFIG, VIDEO_EXTRA_DATA_ID_AVC_DECODER_CONFIG,
     VIDEO_EXTRA_DATA_ID_HEVC_DECODER_CONFIG, VIDEO_EXTRA_DATA_ID_VP9_DECODER_CONFIG,
@@ -175,6 +176,7 @@ pub struct PipelineParams {
     pub control: Arc<PipelineControl>,
     pub notifications: Arc<MediaNotificationQueue>,
     pub devices: Arc<dyn AudioDeviceFactory>,
+    pub audio: Option<Arc<dyn AudioDecoderProvider>>,
     /// None: the element renders no video (an `<audio>` element), so a
     /// video stream is not decoded.
     pub video: Option<VideoPipelineParams>,
@@ -431,7 +433,11 @@ impl Demuxer {
     /// probe the container by content, open its first audio stream and,
     /// when `video` is given, its first video stream with the first decoder
     /// of the selection that accepts it.
-    fn Open(source: &Arc<MultiBufferDataSource>, video: Option<&VideoDecoderSelection>) -> Result<Self, PipelineStatus> {
+    fn Open(
+        source: &Arc<MultiBufferDataSource>,
+        audio_decoder: Option<&dyn AudioDecoderProvider>,
+        video: Option<&VideoDecoderSelection>,
+    ) -> Result<Self, PipelineStatus> {
         let sample_entries = Arc::new(Mutex::new(Vec::new()));
         let scanning = Arc::new(AtomicBool::new(true));
         let reader = SampleEntryScanner {
@@ -489,13 +495,20 @@ impl Demuxer {
         if video.is_some() && video_track.is_some() && video_stream.is_none() {
             return Err(PipelineStatus::VideoDecoderErrorNotSupported);
         }
-        let audio = format.tracks().iter().find_map(|track| match &track.codec_params {
-            Some(CodecParameters::Audio(params)) => {
-                Some((track.id, params.clone(), track.time_base, track.duration, track.num_frames))
-            }
-            _ => None,
+        // An absent audio service leaves the video renderer on the existing
+        // silent clock. Never create a clock-only player for an unplayable file.
+        let audio = audio_decoder.and_then(|provider| {
+            format.tracks().iter().find_map(|track| match &track.codec_params {
+                Some(CodecParameters::Audio(params)) => {
+                    Some((provider, track.id, params.clone(), track.time_base, track.duration, track.num_frames))
+                }
+                _ => None,
+            })
         });
-        let Some((track_id, params, time_base, track_duration, num_frames)) = audio else {
+        let Some((provider, track_id, params, time_base, track_duration, num_frames)) = audio else {
+            if video_stream.is_none() {
+                return Err(PipelineStatus::DemuxerErrorNoSupportedStreams);
+            }
             // A video-only resource: its video stream's duration with a
             // silent time source.
             let Some((track_id, _, time_base, track_duration)) = video_track else {
@@ -505,6 +518,12 @@ impl Demuxer {
                 (Some(time_base), Some(duration)) => time_base.calc_duration(duration).map(|time| time.as_secs_f64()),
                 _ => None,
             };
+            // WebM stores the segment duration in the container, often
+            // without a separate track duration (FFmpegDemuxer::GetDuration).
+            let duration = duration.or_else(|| {
+                let info = format.media_info();
+                info.time_base?.calc_duration(info.duration?).map(|time| time.as_secs_f64())
+            });
             let Some(duration) = duration.filter(|duration| duration.is_finite()) else {
                 return Err(PipelineStatus::DemuxerErrorNoSupportedStreams);
             };
@@ -525,9 +544,7 @@ impl Demuxer {
                 format_ended: false,
             });
         };
-        let decoder = webaudio::decode::FileReaderCodecs()
-            .make_audio_decoder(&params, &AudioDecoderOptions::default())
-            .map_err(|_| PipelineStatus::DecoderErrorNotSupported)?;
+        let decoder = provider.create_decoder(&params).ok_or(PipelineStatus::DecoderErrorNotSupported)?;
         let sample_rate = params.sample_rate.unwrap_or(0);
         let channels = params.channels.as_ref().map_or(0, |channels| channels.count());
         // FFmpegDemuxer's duration: the stream's, else unknown (infinite
@@ -911,7 +928,7 @@ impl PipelineThread {
     // InitializeRenderer -> ReportMetadata -> StartPlayback.
     fn Run(mut self) {
         let selection = self.params.video.as_ref().map(|video| video.decoders.clone());
-        let mut demuxer = match Demuxer::Open(&self.params.source, selection.as_ref()) {
+        let mut demuxer = match Demuxer::Open(&self.params.source, self.params.audio.as_deref(), selection.as_ref()) {
             Ok(demuxer) => demuxer,
             Err(status) => {
                 self.Post(PipelineNotification::Error(status));
@@ -1062,7 +1079,7 @@ impl PipelineThread {
             // The container cannot seek: reopen it and let the renderers
             // drop what precedes the target.
             let selection = self.params.video.as_ref().map(|video| video.decoders.clone());
-            if let Ok(reopened) = Demuxer::Open(&self.params.source, selection.as_ref()) {
+            if let Ok(reopened) = Demuxer::Open(&self.params.source, self.params.audio.as_deref(), selection.as_ref()) {
                 // The reopened demuxer keeps the stream selection.
                 if reopened.video.is_some() == demuxer.video.is_some() {
                     demuxer = reopened;

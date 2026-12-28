@@ -25,7 +25,7 @@ mod opus;
 use std::io::Cursor;
 use std::sync::{Arc, OnceLock};
 
-use symphonia::core::codecs::audio::AudioDecoderOptions;
+use symphonia::core::codecs::audio::{AudioCodecParameters, AudioDecoder, AudioDecoderOptions};
 use symphonia::core::codecs::registry::CodecRegistry;
 use symphonia::core::codecs::CodecParameters;
 use symphonia::core::formats::probe::Hint;
@@ -44,15 +44,49 @@ const MAX_SAMPLE_RATE: u32 = 768_000;
 const MIN_SAMPLE_RATE: u32 = 3_000;
 const MAX_CHANNELS: usize = 32;
 
+/// Shared decoder factory for AudioDecoderStream and AudioFileReader.
+/// The demuxer hands the configured decoder packets on its media thread.
+// Kept: media::DecoderFactory / AudioFileReader, impl in webaudio and embedders.
+pub trait AudioDecoderProvider: Send + Sync {
+    fn create_decoder(&self, params: &AudioCodecParameters) -> Option<Box<dyn AudioDecoder>>;
+    fn decode_file(&self, bytes: &[u8], sample_rate: f32) -> Result<AudioBufferData, String>;
+}
+
+pub struct BuiltinAudioDecoders;
+
+impl AudioDecoderProvider for BuiltinAudioDecoders {
+    fn create_decoder(&self, params: &AudioCodecParameters) -> Option<Box<dyn AudioDecoder>> {
+        FileReaderCodecs().make_audio_decoder(params, &AudioDecoderOptions::default()).ok()
+    }
+
+    fn decode_file(&self, bytes: &[u8], sample_rate: f32) -> Result<AudioBufferData, String> {
+        DecodeAudioFile(bytes, sample_rate)
+    }
+}
+
 /// Start decoding `bytes` on a decoder thread; the result is posted as
 /// `Notification::DecodeComplete { request }`.
-pub fn DecodeAudioData(bytes: Vec<u8>, sample_rate: f32, request: u64, notifications: Arc<NotificationQueue>) {
+pub fn DecodeAudioData(
+    decoder: Option<Arc<dyn AudioDecoderProvider>>,
+    bytes: Vec<u8>,
+    sample_rate: f32,
+    request: u64,
+    notifications: Arc<NotificationQueue>,
+) {
+    let Some(decoder) = decoder else {
+        // Use the usual asynchronous EncodingError path without a decoder thread.
+        notifications.Post(Notification::DecodeComplete {
+            request,
+            result: Err(DECODE_ERROR_MESSAGE.into()),
+        });
+        return;
+    };
     let spawned = std::thread::Builder::new()
         .name("webaudio-decoder".into())
         .spawn({
             let notifications = notifications.clone();
             move || {
-                let result = DecodeAudioFile(&bytes, sample_rate);
+                let result = decoder.decode_file(&bytes, sample_rate);
                 notifications.Post(Notification::DecodeComplete { request, result });
             }
         });
@@ -115,9 +149,7 @@ fn DecodeAudioFileData(bytes: &[u8]) -> Option<AudioBufferData> {
     })?;
 
     // AudioFileReader::OpenDecoder.
-    let mut decoder = FileReaderCodecs()
-        .make_audio_decoder(&codec_params, &AudioDecoderOptions::default())
-        .ok()?;
+    let mut decoder = BuiltinAudioDecoders.create_decoder(&codec_params)?;
 
     // AudioFileReader::Read: decode every packet of the stream. The end of
     // the stream, a demuxer error, a decode error, or (OnOutput) a midstream

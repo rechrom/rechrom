@@ -22,6 +22,7 @@ pub struct WebApiFeatures {
     registry: Arc<WebApiRegistry>,
     /// A profile's backend is independent of its optional IDL registrations.
     pub crypto: Option<Arc<dyn webapi_bindings::webcrypto::CryptoProvider>>,
+    pub media: media::MediaPlayerFactory,
 }
 
 impl WebApiFeatures {

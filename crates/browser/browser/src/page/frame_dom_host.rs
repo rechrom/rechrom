@@ -147,8 +147,7 @@ pub(super) fn FrameWindowDOMHost(
         // From(page), dom_window_storage.cc:134-136), shared by its frames
         // and kept across their navigations.
         session_storage: domain.upgrade().map(|tree| tree.session_storage.borrow().clone()),
-        audio_output: Some(media.audio.clone()),
-        video_decoders: Some(media.video.clone()),
+        audio_output: media.audio.clone(),
         present_video_frame: Some(FrameVideoPresentation(&doc)),
         project_window_view: Some(agent.WindowViewProjector()),
         read_layout_zoom: Some({
