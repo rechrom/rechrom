@@ -754,32 +754,13 @@ impl<'n, 'f, 'c, 'o> BoxBorderPainter<'n, 'f, 'c, 'o> {
                         self.node,
                     );
                     let corner_clips = BorderEdgeCornerClips(edge, &outer, &inner, &outer_radii);
-                    let adjacent_renders = |adjacent: usize| {
-                        widths[adjacent] > 0.0
-                            && !matches!(
-                                style.BorderStyles()[adjacent],
-                                BorderLineStyle::kNone | BorderLineStyle::kHidden
-                            )
-                            && border_has_alpha(adjacent)
-                    };
+                    // BoxBorderPainter::PaintOneBorderSide: the join follows
+                    // the inner and outer contours even if the neighbouring
+                    // side is transparent. Only a zero width removes its wedge.
                     let first_adjacent = ADJACENT_EDGES[edge][0];
                     let second_adjacent = ADJACENT_EDGES[edge][1];
-                    let first_renders = adjacent_renders(first_adjacent);
-                    let second_renders = adjacent_renders(second_adjacent);
-                    let mut first_antialias =
-                        !first_renders || border_color(edge) != border_color(first_adjacent);
-                    let mut second_antialias =
-                        !second_renders || border_color(edge) != border_color(second_adjacent);
-
-                    // Chromium treats a missing adjacent edge as completed:
-                    // there is no visible seam to antialias or miter against.
-                    // Keep the real seam's AA mode here; CombinedBorderEdgeClip
-                    // also extends the missing seam to the inner boundary.
-                    match (first_renders, second_renders) {
-                        (false, true) => first_antialias = second_antialias,
-                        (true, false) => second_antialias = first_antialias,
-                        _ => {}
-                    }
+                    let first_antialias = border_color(edge) != border_color(first_adjacent);
+                    let second_antialias = border_color(edge) != border_color(second_adjacent);
                     if first_antialias == second_antialias {
                         self.context.borrow_mut().Append(
                             BorderEdgeClip(
@@ -790,8 +771,8 @@ impl<'n, 'f, 'c, 'o> BoxBorderPainter<'n, 'f, 'c, 'o> {
                                     &outer,
                                     &inner,
                                     &corner_clips,
-                                    first_renders,
-                                    second_renders,
+                                    widths[first_adjacent] > 0.0,
+                                    widths[second_adjacent] > 0.0,
                                 ),
                                 first_antialias,
                             ),
@@ -2080,8 +2061,8 @@ fn CombinedBorderEdgeClip(
     outer: &PaintRect,
     inner: &PaintRect,
     clips: &[[Offset; 4]; 2],
-    first_adjacent_renders: bool,
-    second_adjacent_renders: bool,
+    first_has_width: bool,
+    second_has_width: bool,
 ) -> [Offset; 4] {
     let l = outer.x;
     let t = outer.y;
@@ -2096,12 +2077,12 @@ fn CombinedBorderEdgeClip(
     match edge {
         0 => [
             point(l, t),
-            if first_adjacent_renders {
+            if first_has_width {
                 point(clips[0][1].x + E, clips[0][1].y)
             } else {
                 point(l, it)
             },
-            if second_adjacent_renders {
+            if second_has_width {
                 point(clips[1][2].x - E, clips[1][2].y)
             } else {
                 point(r, it)
@@ -2110,12 +2091,12 @@ fn CombinedBorderEdgeClip(
         ],
         1 => [
             point(r, t),
-            if first_adjacent_renders {
+            if first_has_width {
                 point(clips[0][1].x, clips[0][1].y + E)
             } else {
                 point(ir, t)
             },
-            if second_adjacent_renders {
+            if second_has_width {
                 point(clips[1][2].x, clips[1][2].y - E)
             } else {
                 point(ir, b)
@@ -2124,12 +2105,12 @@ fn CombinedBorderEdgeClip(
         ],
         2 => [
             point(r, b),
-            if first_adjacent_renders {
+            if first_has_width {
                 point(clips[0][1].x - E, clips[0][1].y)
             } else {
                 point(r, ib)
             },
-            if second_adjacent_renders {
+            if second_has_width {
                 point(clips[1][2].x + E, clips[1][2].y)
             } else {
                 point(l, ib)
@@ -2138,12 +2119,12 @@ fn CombinedBorderEdgeClip(
         ],
         _ => [
             point(l, b),
-            if first_adjacent_renders {
+            if first_has_width {
                 point(clips[0][1].x, clips[0][1].y - E)
             } else {
                 point(il, b)
             },
-            if second_adjacent_renders {
+            if second_has_width {
                 point(clips[1][2].x, clips[1][2].y + E)
             } else {
                 point(il, t)

@@ -44,7 +44,7 @@ fn main() {
                 "innerWidth", "innerHeight", "outerWidth", "outerHeight", "devicePixelRatio",
                 "scrollX", "scrollY", "pageXOffset", "pageYOffset", "requestAnimationFrame",
                 "cancelAnimationFrame", "setTimeout", "setInterval", "clearTimeout",
-                "clearInterval", "queueMicrotask", "isSecureContext",
+                "clearInterval", "queueMicrotask", "isSecureContext", "origin",
                 // UniversalGlobalScope btoa / atob (`base64`).
                 "btoa", "atob",
                 // window_idle_tasks.idl (`scripted_idle_task_controller`):

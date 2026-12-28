@@ -248,12 +248,15 @@ fn read_packed_uint<T: SkStream + ?Sized>(mut stream: Pin<&mut T>, x: &mut usize
     true
 }
 // UNVERIFIED: no compilation, tests, syntax or source checks were run.
+#[cfg(any(unix, windows))]
 use crate::src::core::SkOSFile::{self, FILE};
 use core::ffi::{c_char, c_long};
 // Source: include/core/SkStream.h:358-363
 // Source: src/core/SkStream.cpp:180-182
 // One shared native FILE handle; only the last shared owner invokes its deleter.
+#[cfg(any(unix, windows))]
 struct StreamFileOwner(*mut FILE);
+#[cfg(any(unix, windows))]
 impl Drop for StreamFileOwner {
     fn drop(&mut self) {
         unsafe {
@@ -263,6 +266,7 @@ impl Drop for StreamFileOwner {
 }
 // Source: include/core/SkStream.h:298
 // Source: include/core/SkStream.h:358-363
+#[cfg(any(unix, windows))]
 pub struct SkFILEStream {
     _pin: PhantomPinned,
     // Source: include/core/SkStream.h:363
@@ -274,6 +278,7 @@ pub struct SkFILEStream {
     // Source: include/core/SkStream.h:358
     fFILE: Option<Arc<StreamFileOwner>>,
 }
+#[cfg(any(unix, windows))]
 impl SkFILEStream {
     // Source: src/core/SkStream.cpp:166-174
     fn from_shared(
@@ -465,12 +470,14 @@ impl SkFILEStream {
     }
 }
 // Source: src/core/SkStream.cpp:198-200
+#[cfg(any(unix, windows))]
 impl Drop for SkFILEStream {
     fn drop(&mut self) {
         unsafe { Pin::new_unchecked(self) }.close();
     }
 }
 // Header inheritance projections preserve the same concrete FILE owner and cursor.
+#[cfg(any(unix, windows))]
 unsafe impl SkStream for SkFILEStream {
     unsafe fn read(self: Pin<&mut Self>, p: *mut u8, n: usize) -> usize {
         let this = unsafe { self.get_unchecked_mut() };
@@ -510,6 +517,7 @@ unsafe impl SkStream for SkFILEStream {
         Some(Self::fork(self))
     }
 }
+#[cfg(any(unix, windows))]
 unsafe impl SkStreamRewindable for SkFILEStream {
     fn rewind(self: Pin<&mut Self>) -> bool {
         let this = unsafe { self.get_unchecked_mut() };
@@ -519,6 +527,7 @@ unsafe impl SkStreamRewindable for SkFILEStream {
         Some(Self::duplicate(self))
     }
 }
+#[cfg(any(unix, windows))]
 unsafe impl SkStreamSeekable for SkFILEStream {
     fn getPosition(&self) -> usize {
         Self::getPosition(self)
@@ -538,6 +547,7 @@ unsafe impl SkStreamSeekable for SkFILEStream {
         Some(Self::fork(self))
     }
 }
+#[cfg(any(unix, windows))]
 unsafe impl SkStreamAsset for SkFILEStream {
     fn getLength(&self) -> usize {
         Self::getLength(self)
@@ -989,10 +999,12 @@ unsafe impl SkWStream for SkNullWStream {
 }
 
 // Source: include/core/SkStream.h:444-460
+#[cfg(any(unix, windows))]
 pub struct SkFILEWStream {
     fFILE: *mut FILE,
     _pin: PhantomPinned,
 }
+#[cfg(any(unix, windows))]
 impl SkFILEWStream {
     // Source: src/core/SkStream.cpp:414-417
     pub unsafe fn new(path: *const c_char) -> Self {
@@ -1046,6 +1058,7 @@ impl SkFILEWStream {
     }
 }
 // Source: src/core/SkStream.cpp:419-424
+#[cfg(any(unix, windows))]
 impl Drop for SkFILEWStream {
     fn drop(&mut self) {
         if !self.fFILE.is_null() {
@@ -1055,6 +1068,7 @@ impl Drop for SkFILEWStream {
         }
     }
 }
+#[cfg(any(unix, windows))]
 unsafe impl SkWStream for SkFILEWStream {
     unsafe fn write(self: Pin<&mut Self>, p: *const u8, n: usize) -> bool {
         let this = unsafe { self.get_unchecked_mut() };
@@ -1750,6 +1764,7 @@ impl SkDynamicMemoryWStream {
 }
 
 // Source: src/core/SkStream.cpp:913-922
+#[cfg(any(unix, windows))]
 unsafe fn mmap_filename(path: *const c_char) -> Option<Arc<SkData>> {
     let file = SkOSFile::sk_fopen(path, SkOSFile::kRead_SkFILE_Flag);
     if file.is_null() {
@@ -1762,6 +1777,7 @@ unsafe fn mmap_filename(path: *const c_char) -> Option<Arc<SkData>> {
 // Source: src/core/SkStream.cpp:924-936
 /// Safety: path is a readable nul-terminated native path; returned streams own
 /// their actual mapping or file backing, independent of this borrowed path.
+#[cfg(any(unix, windows))]
 pub unsafe fn MakeFromFile(path: *const c_char) -> Option<Pin<Box<dyn SkStreamAsset>>> {
     if let Some(data) = mmap_filename(path) {
         return Some(Box::pin(SkMemoryStream::from_data(Some(data))));
@@ -1773,6 +1789,7 @@ pub unsafe fn MakeFromFile(path: *const c_char) -> Option<Pin<Box<dyn SkStreamAs
     Some(stream)
 }
 // Source: include/core/SkStream.h:38-39
+#[cfg(any(unix, windows))]
 impl dyn SkStream {
     pub unsafe fn MakeFromFile(path: *const c_char) -> Option<Pin<Box<dyn SkStreamAsset>>> {
         MakeFromFile(path)

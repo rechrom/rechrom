@@ -354,7 +354,7 @@ fn main() {
                 "commonAncestorContainer", "setStart", "setEnd", "setStartBefore",
                 "setStartAfter", "setEndBefore", "setEndAfter", "collapse", "selectNode",
                 "selectNodeContents", "compareBoundaryPoints", "deleteContents",
-                "cloneContents", "insertNode", "detach", "isPointInRange", "comparePoint",
+                "extractContents", "cloneContents", "insertNode", "detach", "isPointInRange", "comparePoint",
                 "intersectsNode", "toString",
             ],
             // getClientRects / getBoundingClientRect: the facade runs the

@@ -335,7 +335,6 @@ pub struct AnimationEngine {
     targeted_batch_compatible: bool,
     css_timeline_origin: Option<Instant>,
     css_time: f64,
-    next_css_effect_id: u64,
     css_animations: BTreeMap<CSSAnimationKey, RetainedCSSAnimation>,
     published_property_flags: Vec<AnimationPropertyFlags>,
     /// The Web Animations API animations of the document timeline
@@ -404,7 +403,6 @@ impl Default for AnimationEngine {
             targeted_batch_compatible: true,
             css_timeline_origin: None,
             css_time: 0.0,
-            next_css_effect_id: 1u64 << 63,
             css_animations: BTreeMap::new(),
             published_property_flags: Vec::new(),
             script: ScriptAnimations::default(),
@@ -415,6 +413,15 @@ impl Default for AnimationEngine {
             css_timeline_offset: None,
         }
     }
+}
+
+// All local documents share a compositor AnimationHost. Its keyframe
+// models must not alias the first effect of another document. Keep the
+// high bit reserved for CSS effects as distinct from script animations.
+fn NextCSSEffectId() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1u64 << 63);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 impl AnimationEngine {
@@ -459,7 +466,6 @@ impl AnimationEngine {
                 transitions,
                 self.css_time,
                 self.in_rendering_update,
-                &mut self.next_css_effect_id,
                 &mut self.script,
                 timeline_time,
                 &mut transition_output,
@@ -670,8 +676,7 @@ impl AnimationEngine {
                     ]));
                 }
             }
-            let effect_id = self.next_css_effect_id;
-            self.next_css_effect_id = self.next_css_effect_id.wrapping_add(1).max(1u64 << 63);
+            let effect_id = NextCSSEffectId();
             // cpp: third_party/blink/renderer/core/animation/keyframe_effect_model.cc
             //      KeyframeEffectModelBase::SnapshotAllCompositorKeyframesIfNecessary
             // The compositor keyframe values are snapshotted once per keyframe

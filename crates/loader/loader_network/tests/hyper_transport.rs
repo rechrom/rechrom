@@ -1,3 +1,4 @@
+mod support;
 use loader_network::http_transport::*;
 use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -92,6 +93,41 @@ fn start(transport: &mut HTTPRequestTransport, url: &str) -> Box<dyn HTTPRequest
 }
 
 #[test]
+fn empty_post_and_put_have_explicit_zero_length_on_the_wire() {
+    for method in ["POST", "PUT", "GET", "HEAD"] {
+        let (listener, url) = listener();
+        let server = thread::spawn(move || {
+            let mut stream = accept(&listener);
+            let (headers, body) = request(&mut stream);
+            response(&mut stream, b"", "Connection: close\r\n");
+            (headers.to_ascii_lowercase(), body)
+        });
+        let mut operation = StartHTTPRequest(
+            &HTTPRequestData {
+                method: method.into(),
+                url,
+                ..Default::default()
+            },
+            &support::options(),
+        )
+        .unwrap();
+        wait(&mut *operation).unwrap();
+        let (headers, body) = server.join().unwrap();
+        assert!(body.is_empty());
+        assert!(!headers.contains("transfer-encoding:"));
+        let lengths: Vec<_> = headers
+            .lines()
+            .filter_map(|line| line.strip_prefix("content-length:").map(str::trim))
+            .collect();
+        if matches!(method, "POST" | "PUT") {
+            assert_eq!(lengths, ["0"], "{method}");
+        } else {
+            assert!(lengths.is_empty(), "{method}: {lengths:?}");
+        }
+    }
+}
+
+#[test]
 fn reuses_connection_and_preserves_explicit_headers() {
     let (listener, url) = listener();
     let server = thread::spawn(move || {
@@ -105,7 +141,7 @@ fn reuses_connection_and_preserves_explicit_headers() {
             response(&mut stream, b"pooled", "Content-Type: text/plain\r\n");
         }
     });
-    let mut transport = HTTPRequestTransport::new(Default::default()).unwrap();
+    let mut transport = HTTPRequestTransport::new(support::options()).unwrap();
     for _ in 0..2 {
         let mut operation = transport
             .Start(&HTTPRequestData {
@@ -140,7 +176,7 @@ fn chunked_gzip_and_trailers_are_decoded() {
         }
         stream.write_all(b"0\r\nX-End: yes\r\n\r\n").unwrap();
     });
-    assert_eq!(GetResponse(&url).unwrap().body, "天气预报".as_bytes());
+    assert_eq!(GetResponse(&url,&support::options()).unwrap().body, "天气预报".as_bytes());
     server.join().unwrap();
 }
 
@@ -171,7 +207,7 @@ fn deflate_brotli_and_decoded_size_limits() {
                 &format!("Content-Encoding: {encoding}\r\n"),
             );
         });
-        assert_eq!(GetResponse(&url).unwrap().body, text);
+        assert_eq!(GetResponse(&url,&support::options()).unwrap().body, text);
         server.join().unwrap();
     }
     let mut encoder = flate2::write::GzEncoder::new(Vec::new(), Default::default());
@@ -193,7 +229,7 @@ fn deflate_brotli_and_decoded_size_limits() {
         &HTTPTransportOptions {
             max_response_bytes: 100,
             max_retries: 0,
-            ..Default::default()
+            ..support::options()
         },
     )
     .unwrap();
@@ -232,7 +268,7 @@ fn redirects_strip_cross_origin_credentials_and_reject_other_protocols() {
             ],
             ..Default::default()
         },
-        &Default::default(),
+        &support::options(),
     )
     .unwrap();
     let result = wait(&mut *operation).unwrap();
@@ -250,7 +286,7 @@ fn redirects_strip_cross_origin_credentials_and_reject_other_protocols() {
             )
             .unwrap();
     });
-    assert!(GetResponse(&url)
+    assert!(GetResponse(&url,&support::options())
         .unwrap_err()
         .to_string()
         .contains("expected HTTP(S)"));
@@ -271,7 +307,7 @@ fn retries_get_after_truncated_response() {
         request(&mut second);
         response(&mut second, b"retry", "Connection: close\r\n");
     });
-    assert_eq!(GetResponse(&url).unwrap().body, b"retry");
+    assert_eq!(GetResponse(&url,&support::options()).unwrap().body, b"retry");
     server.join().unwrap();
 }
 
@@ -302,7 +338,7 @@ fn stall_and_total_timeout_are_distinct() {
                 stall_timeout_ms: if stall { 60 } else { 1000 },
                 timeout_ms: if stall { 1000 } else { 80 },
                 max_retries: 0,
-                ..Default::default()
+                ..support::options()
             },
         )
         .unwrap();
@@ -340,7 +376,7 @@ fn cancelling_an_active_request_releases_the_parallel_slot() {
     let mut transport = HTTPRequestTransport::new(HTTPTransportOptions {
         max_parallel_requests: 1,
         max_retries: 0,
-        ..Default::default()
+        ..support::options()
     })
     .unwrap();
     let first = start(&mut transport, &url);
@@ -352,9 +388,16 @@ fn cancelling_an_active_request_releases_the_parallel_slot() {
 }
 
 #[test]
-fn custom_method_redirects_match_curl_body_replay_rules() {
-    for method in ["POST", "PUT", "GET"] {
-        for status in [301, 302, 303, 307, 308] {
+fn redirects_follow_fetch_method_and_body_rules() {
+    // Fetch HTTP-redirect fetch, steps 11-12. These are browser loads,
+    // including the raw transport's explicit GET-with-body regression case.
+    let statuses = [301, 302, 303, 307, 308];
+    for (method, redirected_methods) in [
+        ("POST", ["GET", "GET", "GET", "POST", "POST"]),
+        ("PUT", ["PUT", "PUT", "GET", "PUT", "PUT"]),
+        ("GET", ["GET", "GET", "GET", "GET", "GET"]),
+    ] {
+        for (status, redirected) in statuses.into_iter().zip(redirected_methods) {
             let (listener, url) = listener();
             let expected = method.to_owned();
             let server = thread::spawn(move || {
@@ -369,15 +412,10 @@ fn custom_method_redirects_match_curl_body_replay_rules() {
                 drop(stream);
                 let mut stream = accept(&listener);
                 let (headers, body) = request(&mut stream);
-                assert!(headers.starts_with(&format!("{expected} /final HTTP/1.1\r\n")));
-                assert_eq!(
-                    body,
-                    if status >= 307 {
-                        b"abc".as_slice()
-                    } else {
-                        b"".as_slice()
-                    }
-                );
+                assert!(headers.starts_with(&format!("{redirected} /final HTTP/1.1\r\n")));
+                let replay = method == redirected;
+                assert_eq!(body, if replay { b"abc".as_slice() } else { b"".as_slice() });
+                assert_eq!(headers.to_ascii_lowercase().contains("content-type:"), replay);
                 response(&mut stream, b"redirected", "Connection: close\r\n");
             });
             let mut operation = StartHTTPRequest(
@@ -387,10 +425,13 @@ fn custom_method_redirects_match_curl_body_replay_rules() {
                     body: b"abc".to_vec(),
                     ..Default::default()
                 },
-                &Default::default(),
+                &support::options(),
             )
             .unwrap();
-            assert_eq!(wait(&mut *operation).unwrap().body, b"redirected");
+            let response = wait(&mut *operation).unwrap();
+            assert_eq!(response.body, b"redirected");
+            assert_eq!(response.redirects.len(), 1);
+            assert_eq!(response.redirects[0].new_method, redirected);
             server.join().unwrap();
         }
     }
@@ -416,7 +457,7 @@ fn post_failure_is_not_retried_and_http_errors_keep_their_body() {
             )
             .unwrap();
     });
-    let mut transport = HTTPRequestTransport::new(Default::default()).unwrap();
+    let mut transport = HTTPRequestTransport::new(support::options()).unwrap();
     let mut post = transport
         .Start(&HTTPRequestData {
             method: "POST".into(),
@@ -454,7 +495,7 @@ fn cancelling_a_queued_request_never_sends_it() {
     let mut transport = HTTPRequestTransport::new(HTTPTransportOptions {
         max_parallel_requests: 1,
         max_retries: 0,
-        ..Default::default()
+        ..support::options()
     })
     .unwrap();
     let mut first = start(&mut transport, &format!("{url}/first"));

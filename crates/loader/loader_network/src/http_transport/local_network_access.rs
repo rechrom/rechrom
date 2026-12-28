@@ -1,11 +1,11 @@
 //! URLLoader's OnConnected interception. Native peer metadata is read from the
 //! selected pooled connection before any HTTP request headers/body are sent.
-use crate::http_transport::NetworkFetchOptions;
 use crate::fetch_policy::{
     RawLocalNetworkAccessChecker, RawLocalNetworkAccessEffect, RawLocalNetworkCheckResult,
     RawLocalNetworkPermissionResult, RawNetworkConnection,
 };
-use hyper_util::client::legacy::connect::{Connected, ConnectionCheck};
+use crate::http_transport::NetworkFetchOptions;
+use network_transport::{Peer, PeerCheck};
 use std::{
     future::Future,
     io,
@@ -23,23 +23,15 @@ pub(crate) struct LocalNetworkAccessGate {
     pub(crate) trace: crate::http_transport::request_trace::RequestTrace,
     pub(crate) checker: Arc<Mutex<RawLocalNetworkAccessChecker>>,
 }
-impl ConnectionCheck for LocalNetworkAccessGate {
-    fn check(&self, connected: &Connected) -> Pin<Box<dyn Future<Output = io::Result<()>> + Send>> {
-        let mut extras = hyper::http::Extensions::new();
-        connected.get_extras(&mut extras);
-        let connection = extras.get::<RawNetworkConnection>().copied();
+impl PeerCheck for LocalNetworkAccessGate {
+    fn check(&self, peer: Peer) -> Pin<Box<dyn Future<Output = io::Result<()>> + Send>> {
+        let connection = RawNetworkConnection::from(peer);
         let fetch = self.fetch.clone();
         let url = self.url.clone();
         let checker = self.checker.clone();
         let pending = self.pending.clone();
         let trace = self.trace;
         Box::pin(async move {
-            let connection = connection.ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "native connection omitted actual endpoint/proxy metadata",
-                )
-            })?;
             let security = fetch.security.as_ref();
             if security.current_frame.is_some()
                 && security
@@ -66,9 +58,11 @@ impl ConnectionCheck for LocalNetworkAccessGate {
                 if fetch.context_detached.load(Ordering::Acquire) {
                     Some(RawLocalNetworkPermissionResult::MissingDocument)
                 } else {
-                    let permission =
-                        crate::fetch_policy::RequestRawLocalNetworkPermission(security, address_space)
-                            .await;
+                    let permission = crate::fetch_policy::RequestRawLocalNetworkPermission(
+                        security,
+                        address_space,
+                    )
+                    .await;
                     Some(if fetch.context_detached.load(Ordering::Acquire) {
                         RawLocalNetworkPermissionResult::MissingDocument
                     } else {

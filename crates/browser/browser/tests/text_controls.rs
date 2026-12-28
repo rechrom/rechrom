@@ -1108,3 +1108,43 @@ fn text_control_multiline_hit_test_and_trailing_newline_caret() {
         assert_eq!(trailing.x, first.x);
     });
 }
+
+#[test]
+fn range_replacement_transfers_live_controls_from_a_parsed_document() {
+    test_thread::run(|| {
+        let _heap = foundation::LayoutHeapScope::new();
+        let mut page = editing_fixture();
+        let result = page
+            .Evaluate(
+                r#"
+                const target = document.getElementById('parent');
+                const parsed = new DOMParser().parseFromString(
+                    '<div><button>next</button></div>', 'text/html');
+                const source = parsed.querySelector('div');
+                const button = source.firstChild;
+                let clicks = 0;
+                button.addEventListener('click', () => clicks++);
+                const old = document.createRange();
+                old.selectNodeContents(target);
+                old.deleteContents();
+                const incoming = source.ownerDocument.createRange();
+                incoming.selectNodeContents(source);
+                const fragment = incoming.extractContents();
+                if (fragment.ownerDocument !== parsed || !incoming.collapsed || source.firstChild)
+                    throw new Error('incorrect extraction from detached document');
+                target.appendChild(fragment);
+                if (target.firstChild !== button || button.ownerDocument !== document)
+                    throw new Error('expected the original button in the active document');
+                target.firstChild.click();
+                if (clicks !== 1) throw new Error('lost event listener');
+                "#,
+                "test:range-replacement",
+            )
+            .unwrap();
+        assert!(
+            result.Succeeded(),
+            "{}",
+            result.exception.as_ref().map(|e| e.message.as_str()).unwrap_or("")
+        );
+    });
+}

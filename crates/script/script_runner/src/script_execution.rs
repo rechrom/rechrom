@@ -234,7 +234,7 @@ impl ParserScriptTasks {
                 // Source listener exceptions are reported before an exception
                 // escaping the enclosing script evaluation.
                 self.ReportHostErrors(report_error);
-                if let Some(error) = &result.exception {
+                if let Some(error) = result.UncaughtException(runtime, realm) {
                     report_error(error);
                 }
                 // V8ScriptRunner::RunCompiledScript (v8_script_runner.cc:497)
@@ -359,7 +359,7 @@ impl ParserScriptTasks {
                 runtime.Evaluate(realm, source, source_name)
             };
             self.ReportHostErrors(report_error);
-            if let Some(error) = &result.exception {
+            if let Some(error) = result.UncaughtException(runtime, realm) {
                 report_error(error);
             }
             // The microtask checkpoint runs inside RunScript's

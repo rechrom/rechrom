@@ -1,0 +1,171 @@
+//! Bridge one prepared exchange to the outer browser. Each active response
+//! has a single reply slot and at most one outstanding body read.
+use network_transport::{HTTPTransfer, HTTPTransport, WireRequest, WireResponse};
+use std::{
+    collections::HashMap,
+    io,
+    sync::{Arc, Mutex, Weak},
+    task::{Context, Poll, Waker},
+};
+
+#[link(wasm_import_module = "rechrom")]
+extern "C" {
+    fn fetch_start(id: u32, url: *const u8, len: usize, headers: *const u8, bytes: usize);
+    fn fetch_read(id: u32, max: usize);
+    fn fetch_cancel(id: u32);
+}
+
+#[derive(Default)]
+struct Slot {
+    reply: Option<io::Result<Reply>>,
+    waker: Option<Waker>,
+    reading: bool,
+}
+enum Reply {
+    Headers(WireResponse),
+    Data(Vec<u8>),
+    End,
+}
+#[derive(Default)]
+struct Pending {
+    next: u32,
+    requests: HashMap<u32, Weak<Mutex<Slot>>>,
+}
+
+#[derive(Clone, Default)]
+pub struct Fetch(Arc<Mutex<Pending>>);
+impl std::fmt::Debug for Fetch {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("Fetch")
+    }
+}
+
+fn decode(status: u32, data: &[u8]) -> io::Result<Reply> {
+    match status {
+        0 => Err(io::Error::other(String::from_utf8_lossy(data).into_owned())),
+        1 => Ok(Reply::Data(data.to_vec())),
+        2 => Ok(Reply::End),
+        _ => {
+            let mut response = WireResponse::default();
+            *response.status_mut() = u16::try_from(status)
+                .map_err(io::Error::other)?
+                .try_into()
+                .map_err(io::Error::other)?;
+            let text = std::str::from_utf8(data).map_err(io::Error::other)?;
+            for line in text.lines() {
+                let (name, value) = line.split_once(':').ok_or(io::ErrorKind::InvalidData)?;
+                let name: network_transport::WireHeaderName =
+                    name.parse().map_err(io::Error::other)?;
+                response
+                    .headers_mut()
+                    .append(name, value.parse().map_err(io::Error::other)?);
+            }
+            Ok(Reply::Headers(response))
+        }
+    }
+}
+impl Fetch {
+    pub fn receive(&self, id: u32, kind: u32, data: &[u8]) {
+        let Some(slot) = self
+            .0
+            .lock()
+            .unwrap()
+            .requests
+            .get(&id)
+            .and_then(Weak::upgrade)
+        else {
+            return;
+        };
+        let mut s = slot.lock().unwrap();
+        s.reply = Some(if s.reply.is_some() {
+            Err(io::ErrorKind::InvalidData.into())
+        } else {
+            decode(kind, data)
+        });
+        let waker = s.waker.take();
+        drop(s);
+        if let Some(waker) = waker {
+            waker.wake()
+        }
+    }
+}
+impl HTTPTransport for Fetch {
+    fn start(&self, request: WireRequest) -> io::Result<Box<dyn HTTPTransfer>> {
+        if request.method() != "GET" || !request.body().is_empty() {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
+        let url = request.uri().to_string();
+        let mut headers = String::new();
+        for (name, value) in request.headers() {
+            headers.push_str(name.as_str());
+            headers.push(':');
+            headers.push_str(value.to_str().map_err(io::Error::other)?);
+            headers.push('\n');
+        }
+        let slot = Arc::new(Mutex::new(Slot::default()));
+        let id = {
+            let mut pending = self.0.lock().unwrap();
+            pending.next = pending
+                .next
+                .checked_add(1)
+                .ok_or(io::ErrorKind::OutOfMemory)?;
+            let id = pending.next;
+            pending.requests.insert(id, Arc::downgrade(&slot));
+            id
+        };
+        unsafe { fetch_start(id, url.as_ptr(), url.len(), headers.as_ptr(), headers.len()) }
+        Ok(Box::new(Transfer {
+            id,
+            slot,
+            fetch: self.clone(),
+        }))
+    }
+}
+struct Transfer {
+    id: u32,
+    slot: Arc<Mutex<Slot>>,
+    fetch: Fetch,
+}
+impl Drop for Transfer {
+    fn drop(&mut self) {
+        self.fetch.0.lock().unwrap().requests.remove(&self.id);
+        unsafe { fetch_cancel(self.id) }
+    }
+}
+impl HTTPTransfer for Transfer {
+    fn poll_headers(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<WireResponse>> {
+        let mut s = self.slot.lock().unwrap();
+        match s.reply.take() {
+            None => {
+                s.waker = Some(cx.waker().clone());
+                Poll::Pending
+            }
+            Some(result) => match result? {
+                Reply::Headers(head) => Poll::Ready(Ok(head)),
+                _ => Poll::Ready(Err(io::ErrorKind::InvalidData.into())),
+            },
+        }
+    }
+    fn poll_read(
+        &mut self,
+        cx: &mut Context<'_>,
+        max: usize,
+    ) -> Poll<io::Result<Option<network_transport::WireBytes>>> {
+        let mut s = self.slot.lock().unwrap();
+        if let Some(result) = s.reply.take() {
+            s.reading = false;
+            return Poll::Ready(match result? {
+                Reply::Data(bytes) => Ok(Some(bytes.into())),
+                Reply::End => Ok(None),
+                _ => Err(io::ErrorKind::InvalidData.into()),
+            });
+        }
+        s.waker = Some(cx.waker().clone());
+        if !s.reading {
+            s.reading = true;
+            drop(s);
+            unsafe { fetch_read(self.id, max) }
+        }
+        Poll::Pending
+    }
+}

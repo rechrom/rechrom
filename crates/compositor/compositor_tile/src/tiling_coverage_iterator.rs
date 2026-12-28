@@ -241,12 +241,12 @@ impl<'a, T: Tiling> TilingCoverageIterator<'a, T> {
         {
             const kReasonableOffsetForDcheck: i32 = 100_000_000;
             if !new_row
-                && self.geometry_rect_.x <= kReasonableOffsetForDcheck
-                && self.geometry_rect_.y <= kReasonableOffsetForDcheck
+                && self.geometry_rect_.x() <= kReasonableOffsetForDcheck
+                && self.geometry_rect_.y() <= kReasonableOffsetForDcheck
             {
-                debug_assert_eq!(last_geometry_rect.right(), self.geometry_rect_.x);
+                debug_assert_eq!(last_geometry_rect.right(), self.geometry_rect_.x());
                 debug_assert_eq!(last_geometry_rect.bottom(), self.geometry_rect_.bottom());
-                debug_assert_eq!(last_geometry_rect.y, self.geometry_rect_.y);
+                debug_assert_eq!(last_geometry_rect.y(), self.geometry_rect_.y());
             }
         }
     }

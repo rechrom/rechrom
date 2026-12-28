@@ -96,6 +96,9 @@ pub trait WindowDocument {
     /// ExecutionContext::IsSecureContext, including the ancestor check
     /// in SecurityContext::SetSecurityOrigin (security_context.cc:117-140).
     fn IsSecureContext(&self) -> bool;
+    /// Serialized security origin of the active document (including inherited
+    /// and opaque origins), independent of the document URL.
+    fn Origin(&self) -> String;
     /// LocalDOMWindow::GetViewportSize in CSS pixels when page scale
     /// determines the main frame's dimensions.
     fn ViewportSize(&self) -> Option<(i32, i32)>;

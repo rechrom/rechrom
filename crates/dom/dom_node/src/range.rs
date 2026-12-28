@@ -597,80 +597,16 @@ impl PersistentDocument {
         clone
     }
 
-    /// Range::cloneContents (range.cc:529-823, ProcessContents with
-    /// kCloneContents): a new DocumentFragment of this document holding
-    /// clones of the contained nodes and the partially contained nodes'
-    /// selected parts. Cloning reads the tree and builds a disconnected
-    /// fragment; the live tree is not mutated.
-    pub fn CloneRangeContents(&mut self, range: &DOMRangeHandle) -> Result<usize, DOMRangeError> {
-        let snapshot = self.Range(range).ok_or(DOMRangeError::WrongDocument)?;
-        let start = self
-            .FindNodeById(snapshot.start.node_id)
-            .ok_or(DOMRangeError::MissingNode)?;
-        let end = self
-            .FindNodeById(snapshot.end.node_id)
-            .ok_or(DOMRangeError::MissingNode)?;
-        let fragment = self.CreateDocumentFragment();
-        if !snapshot.Collapsed() {
-            self.RangeCloneContentsInto(fragment, start, snapshot.start.offset, end, snapshot.end.offset);
-        }
-        Ok(fragment)
+    /// Range::extractContents moves fully selected nodes and clones partial boundaries.
+    pub fn ExtractRangeContents(&mut self, range: &DOMRangeHandle) -> Result<usize, DOMRangeError> {
+        transaction::ProcessContents(self, range, transaction::Action::Extract)
+            .map(|fragment| fragment.expect("extraction creates a fragment"))
     }
 
-    fn RangeCloneContentsInto(
-        &mut self,
-        parent: usize,
-        start: usize,
-        start_offset: usize,
-        end: usize,
-        end_offset: usize,
-    ) {
-        if start == end && self.RangeIsCharacterData(start) {
-            let clone = self.RangeCloneCharacterData(start, start_offset, end_offset);
-            self.AppendChild(parent, clone);
-            return;
-        }
-        let mut common = start;
-        while !self.RangeContainsNode(common, end) {
-            common = self.Node(common).Parent().expect("range boundaries share a root");
-        }
-        let highest = |document: &Self, mut node: usize| {
-            while document.Node(node).Parent() != Some(common) {
-                node = document.Node(node).Parent().expect("descendant of the common ancestor");
-            }
-            node
-        };
-        let first_partial = (!self.RangeContainsNode(start, end)).then(|| highest(self, start));
-        let last_partial = (!self.RangeContainsNode(end, start)).then(|| highest(self, end));
-        let children = self.Node(common).Children().to_vec();
-        let from = first_partial.map_or(start_offset, |node| self.RangeNodeIndex(node) + 1);
-        let to = last_partial.map_or(end_offset, |node| self.RangeNodeIndex(node));
-        if let Some(partial) = first_partial {
-            if self.RangeIsCharacterData(partial) {
-                let length = self.RangeContentsLength(partial);
-                let clone = self.RangeCloneCharacterData(partial, start_offset, length);
-                self.AppendChild(parent, clone);
-            } else {
-                let clone = self.CloneNode(partial, false);
-                self.AppendChild(parent, clone);
-                let length = self.RangeContentsLength(partial);
-                self.RangeCloneContentsInto(clone, start, start_offset, partial, length);
-            }
-        }
-        for &child in children.get(from..to.max(from)).unwrap_or(&[]) {
-            let clone = self.CloneNode(child, true);
-            self.AppendChild(parent, clone);
-        }
-        if let Some(partial) = last_partial {
-            if self.RangeIsCharacterData(partial) {
-                let clone = self.RangeCloneCharacterData(partial, 0, end_offset);
-                self.AppendChild(parent, clone);
-            } else {
-                let clone = self.CloneNode(partial, false);
-                self.AppendChild(parent, clone);
-                self.RangeCloneContentsInto(clone, partial, 0, end, end_offset);
-            }
-        }
+    /// Range::cloneContents leaves the source tree and live range intact.
+    pub fn CloneRangeContents(&mut self, range: &DOMRangeHandle) -> Result<usize, DOMRangeError> {
+        transaction::ProcessContents(self, range, transaction::Action::Clone)
+            .map(|fragment| fragment.expect("cloning creates a fragment"))
     }
 
     /// Range::toString (range.cc:1027-1055): the data of the Text nodes in

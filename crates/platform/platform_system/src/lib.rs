@@ -19,6 +19,7 @@ use std::sync::Arc;
 /// is created. Embedders can replace individual factories before assembly.
 pub fn services() -> platform::PlatformServices {
     platform::PlatformServices {
+        http: platform::NetworkTransport::pooled(Arc::new(platform_http::Sockets)),
         fonts: font_services(),
         input: input_preferences(),
         theme: renderer_theme(),

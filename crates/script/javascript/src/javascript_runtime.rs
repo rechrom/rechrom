@@ -847,7 +847,16 @@ pub enum HostArgumentPolicy {
     /// (SerializedScriptValue::ExtractTransferables).
     ValuesKeepingBuffers,
 }
+/// Dispatch an uncaught exception after releasing the binding borrow. True
+/// means the host handled it and the default diagnostic should be suppressed.
+pub type HostExceptionHandler = Box<
+    dyn FnOnce(&mut dyn JavaScriptHostRuntime, &HostValue, Option<&JavaScriptException>) -> bool,
+>;
+
 pub trait JavaScriptHostBindings {
+    fn ExceptionHandler(&self) -> Option<HostExceptionHandler> {
+        None
+    }
     /// Generated wrapper conversion lends the exact native owner as opaque
     /// identity. The JavaScript engine neither interprets nor mutates it.
     fn NativeObject(&self, _id: HostObjectId) -> Option<Rc<dyn Any>> {
@@ -1183,13 +1192,20 @@ pub trait JavaScriptHostRuntime {
         message: &HostValue,
     ) -> HostResult;
     /// Preserves the original thrown value, including objects and binary data.
-    /// The metadata-only JavaScriptResult remains for legacy call consumers.
     fn CallValue(
         &mut self,
         function: &HostValue,
         receiver: &HostValue,
         arguments: &[HostValue],
     ) -> HostResult;
+    /// A void callback whose exceptions will be reported to the global.
+    /// Capture the throw site before a microtask can replace the VM diagnostic.
+    fn InvokeCallback(
+        &mut self,
+        function: &HostValue,
+        receiver: &HostValue,
+        arguments: &[HostValue],
+    ) -> Result<(), (HostValue, JavaScriptException)>;
     fn NewPromiseCapability(&mut self) -> Result<JavaScriptPromiseCapability, JavaScriptException>;
     /// ScriptPromise::FromV8Value: retain native Promise identity; otherwise
     /// adopt with a new native resolver, without a constructor-property read.
@@ -1213,9 +1229,19 @@ pub trait JavaScriptHostRuntime {
     /// host callbacks (see HostNamedPropertiesBinding). The result is the new
     /// object; its identity is owned by the caller's wrapper cache.
     fn CreateNamedPropertiesObject(&mut self, binding: &HostNamedPropertiesBinding) -> HostResult;
+    fn DispatchException(&mut self, _value: &HostValue, _diagnostic: Option<&JavaScriptException>) -> bool {
+        false
+    }
     /// Report an author exception through the realm's existing error channel,
     /// without throwing it from a host algorithm that invokes callbacks.
-    fn ReportException(&mut self, value: &HostValue) -> HostResult;
+    fn ReportException(&mut self, value: &HostValue) -> HostResult {
+        self.ReportExceptionAt(value, None)
+    }
+    fn ReportExceptionAt(
+        &mut self,
+        value: &HostValue,
+        diagnostic: Option<&JavaScriptException>,
+    ) -> HostResult;
     /// Host object classification used by Web IDL sequence conversion.
     fn IsProxy(&mut self, value: &HostValue) -> bool;
     /// ECMAScript IsConstructor(`value`) (v8::Object::IsConstructor); no
@@ -1356,11 +1382,31 @@ pub trait JavaScriptHostRuntime {
 
 #[derive(Default)]
 pub struct JavaScriptResult {
+    /// The completion value, including the original thrown value for an
+    /// abrupt script completion. Engine failures may have no value.
     pub value: JavaScriptValue,
     pub exception: Option<JavaScriptException>,
 }
 
 impl JavaScriptResult {
+    /// Only the outermost script/callback boundary reports an exception.
+    /// Evaluation for an inspector or a caller that can catch it stays silent.
+    pub fn UncaughtException(
+        &self,
+        runtime: &mut dyn JavaScriptRuntime,
+        realm: &JavaScriptRealm,
+    ) -> Option<&JavaScriptException> {
+        let diagnostic = self.exception.as_ref()?;
+        let mut canceled = false;
+        if self.value.IsValid() {
+            let value = HostValue::JavaScriptValue(self.value.clone());
+            let _ = runtime.WithHostRuntime(realm, &mut |host| {
+                canceled = host.DispatchException(&value, Some(diagnostic));
+            });
+        }
+        (!canceled).then_some(diagnostic)
+    }
+
     pub fn Succeeded(&self) -> bool {
         self.exception.is_none()
     }

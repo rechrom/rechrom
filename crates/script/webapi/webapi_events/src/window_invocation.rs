@@ -33,7 +33,7 @@ use interaction::events::{
 };
 use javascript::javascript_runtime::{
     HostContinuation, HostObjectId, HostObjectRef, HostObjectTraceChange as C, HostResult,
-    HostValue, JavaScriptExceptionKind, JavaScriptFunction, JavaScriptHostRuntime,
+    HostValue, JavaScriptException, JavaScriptExceptionKind, JavaScriptFunction, JavaScriptHostRuntime,
     JavaScriptNativeFunction, JavaScriptNull, JavaScriptRealm, WeakJavaScriptRealm,
 };
 use std::any::Any;
@@ -326,8 +326,8 @@ impl<S: InvocationStore> ScopedEventListenerInvoker for EventInvocation<'_, '_, 
         } else {
             None
         };
-        let mut report = |runtime: &mut dyn JavaScriptHostRuntime, error: &HostValue| {
-            runtime.ReportException(error);
+        let mut report = |runtime: &mut dyn JavaScriptHostRuntime, error: &HostValue, site: Option<&JavaScriptException>| {
+            runtime.ReportExceptionAt(error, site);
         };
         let event_type = event.borrow().BaseEvent().r#type().to_owned();
         let special_error_event = listener.attribute

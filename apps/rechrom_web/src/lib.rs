@@ -1,0 +1,174 @@
+//! One browser per shared WASM memory. Only the Web UI worker enters these
+//! exports. The application's rendering and document threads run separately.
+#![cfg(all(target_arch = "wasm32", target_os = "wasi"))]
+use browser_app::{layout::BrowserLayout, Application, Options, UserEvent};
+use platform::host::window::WindowEvent;
+use platform_web::{CanvasWindow, Fetch};
+use std::{
+    cell::RefCell,
+    ffi::CString,
+    io,
+    sync::{mpsc, Arc},
+};
+
+struct Browser {
+    app: Application,
+    window: CanvasWindow,
+    messages: mpsc::Receiver<UserEvent>,
+    fetch: Fetch,
+}
+
+thread_local! {
+ static BROWSER:RefCell<Option<Browser>>=const{RefCell::new(None)};
+ static INPUT:RefCell<Vec<u8>>=const{RefCell::new(Vec::new())};
+}
+
+// The JS host writes the next event into this worker-local staging buffer.
+// Host pointers never cross an event or a thread boundary.
+#[no_mangle]
+pub extern "C" fn input(len: usize) -> *mut u8 {
+    INPUT.with_borrow_mut(|v| {
+        v.resize(len, 0);
+        v.as_mut_ptr()
+    })
+}
+fn event_strings() -> Vec<String> {
+    INPUT.with_borrow(|v| {
+        v.split(|b| *b == 0)
+            .map(|s| String::from_utf8_lossy(s).into_owned())
+            .collect()
+    })
+}
+impl Browser {
+    fn new(width: u32, height: u32, scale: f64, cores: usize) -> io::Result<Self> {
+        let args = event_strings();
+        let [address, origin, language, zone, navigator] = args.as_slice() else {
+            return Err(io::ErrorKind::InvalidInput.into());
+        };
+        let fetch = Fetch::default();
+        let services = platform_web::services(origin, &fetch, cores, navigator)?;
+        let options = Options {
+            layout: Some(BrowserLayout::DESKTOP),
+            address: address.clone(),
+            width: (width as f64 / scale).round() as u32,
+            height: (height as f64 / scale).round() as u32,
+            device_scale_factor: scale,
+            ..Default::default()
+        };
+        let (tx, messages) = mpsc::channel();
+        let mut app = Application::new(
+            options,
+            services,
+            Arc::new(move |event| {
+                if tx.send(event).is_ok() {
+                    platform_web::notify()
+                }
+            }),
+        )?;
+        let window = CanvasWindow::new(width, height, scale);
+        let binding = window.binding(CString::new(language.as_str())?, zone.clone());
+        app.handle_event(&window, WindowEvent::Attached(binding));
+        window.arm_deadline();
+        Ok(Self {
+            app,
+            window,
+            messages,
+            fetch,
+        })
+    }
+    fn send(&mut self, event: WindowEvent<UserEvent>) {
+        self.app.handle_event(&self.window, event);
+        self.window.arm_deadline()
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn start(width: u32, height: u32, scale: f64, cores: usize) -> bool {
+    match Browser::new(width, height, scale, cores) {
+        Ok(b) => {
+            BROWSER.set(Some(b));
+            true
+        }
+        Err(e) => {
+            eprintln!("Rechrom startup failed: {e}");
+            false
+        }
+    }
+}
+fn dispatch(f: impl FnOnce(&mut Browser)) {
+    BROWSER.with_borrow_mut(|b| {
+        if let Some(b) = b {
+            f(b)
+        }
+    })
+}
+#[no_mangle]
+pub extern "C" fn pump() {
+    dispatch(|b| {
+        for _ in 0..64 {
+            let Ok(event) = b.messages.try_recv() else {
+                return;
+            };
+            b.send(WindowEvent::Message(event))
+        }
+        platform_web::notify()
+    })
+}
+#[no_mangle]
+pub extern "C" fn frame(t: f64, now: f64, interval: f64) {
+    dispatch(|b| b.window.tick(t, now, interval))
+}
+#[no_mangle]
+pub extern "C" fn resize(width: u32, height: u32, scale: f64) {
+    dispatch(|b| b.send(WindowEvent::Resized(b.window.resize(width, height, scale))))
+}
+#[no_mangle]
+pub extern "C" fn focus(active: bool) {
+    dispatch(|b| b.send(WindowEvent::Focused(active)))
+}
+#[no_mangle]
+pub extern "C" fn timer() {
+    dispatch(|b| b.send(WindowEvent::Deadline))
+}
+#[no_mangle]
+pub extern "C" fn mouse(
+    kind: u32,
+    x: f64,
+    y: f64,
+    button: i32,
+    buttons: u16,
+    count: i32,
+    flags: u8,
+) {
+    dispatch(|b| b.send(b.window.mouse(kind, x, y, button, buttons, count, flags)))
+}
+#[no_mangle]
+pub extern "C" fn wheel(x: f64, y: f64, dx: f64, dy: f64, precise: bool, flags: u8) {
+    dispatch(|b| b.send(b.window.wheel(x, y, dx, dy, precise, flags)))
+}
+#[no_mangle]
+pub extern "C" fn key(down: bool, key_code: u32, location: u32, flags: u8, repeat: bool) {
+    let args = event_strings();
+    if let [key, code] = args.as_slice() {
+        dispatch(|b| {
+            b.send(b.window.key(
+                down,
+                key.clone(),
+                code.clone(),
+                key_code,
+                location,
+                flags,
+                repeat,
+            ))
+        })
+    }
+}
+#[no_mangle]
+pub extern "C" fn resource(id: u32, kind: u32) {
+    dispatch(|b| INPUT.with_borrow(|data| b.fetch.receive(id, kind, data)))
+}
+#[no_mangle]
+pub extern "C" fn navigate() {
+    let address = event_strings();
+    dispatch(|b| b.send(WindowEvent::OpenUrls(address)))
+}

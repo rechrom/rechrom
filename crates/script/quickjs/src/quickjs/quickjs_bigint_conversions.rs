@@ -74,14 +74,7 @@ pub(crate) unsafe fn JS_ToBigInt64Free(ctx: *mut JSContext, pres: *mut i64, val:
         JS_VALUE_GET_SHORT_BIG_INT(val) as u64
     } else {
         let p = JS_VALUE_GET_PTR(val).cast::<JSBigInt>();
-        #[allow(unused_mut)]
-        let mut res = *bigint_tab(p) as u64;
-        #[cfg(target_pointer_width = "32")]
-        {
-            if (*p).len >= 2 {
-                res |= (*bigint_tab(p).add(1) as u64) << 32;
-            }
-        }
+        let res = *bigint_tab(p);
         JS_FreeValue(ctx, val);
         res
     };

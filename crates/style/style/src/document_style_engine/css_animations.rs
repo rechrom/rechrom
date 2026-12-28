@@ -322,8 +322,9 @@ impl DocumentStyleEngine {
             if !names_animations && !was_animated {
                 continue;
             }
-            let definitions = data.map_or_else(Vec::new, |data| {
-                CalculateAnimationUpdate(document, index, node_id, data, &keyframes)
+            let definitions = style.zip(data).map_or_else(Vec::new, |(style, data)| {
+                let base = unsafe { &*style.GetBaseComputedStyleOrThis() };
+                CalculateAnimationUpdate(document, index, node_id, data, &keyframes, base)
             });
             self.css_animations.pending.insert(node_id, definitions);
         }
@@ -430,6 +431,7 @@ fn CalculateAnimationUpdate(
     node_id: u64,
     data: &CSSAnimationData,
     keyframes: &KeyframesRules,
+    base: &ComputedStyle,
 ) -> Vec<CSSAnimationDefinition> {
     let mut definitions = Vec::new();
     for (list_index, name) in data.NameList().iter().enumerate() {
@@ -440,7 +442,7 @@ fn CalculateAnimationUpdate(
         let Some(rule) = keyframes.Find(document, index, &name) else {
             continue;
         };
-        let frames = KeyframesForRule(rule);
+        let frames = KeyframesForRule(rule, base);
         if frames.is_empty() {
             continue;
         }
@@ -462,7 +464,10 @@ fn CalculateAnimationUpdate(
 /// offset merge in rule order), sorted by offset. Timeline-range keys
 /// (`cover 10%`) belong to scroll-driven animations, which have no
 /// timeline owner yet.
-fn KeyframesForRule(rule: &crate::parsed_style_sheet::ConcreteKeyframes) -> Vec<CSSKeyframe> {
+fn KeyframesForRule(
+    rule: &crate::parsed_style_sheet::ConcreteKeyframes,
+    base: &ComputedStyle,
+) -> Vec<CSSKeyframe> {
     use crate::style_rule_keyframe::TimelineNamedRange;
     let mut by_offset = BTreeMap::<u64, Vec<cssom::CSSDeclaration>>::new();
     for keyframe in &rule.keys {
@@ -480,6 +485,46 @@ fn KeyframesForRule(rule: &crate::parsed_style_sheet::ConcreteKeyframes) -> Vec<
                 .entry(key.percent.to_bits())
                 .or_default()
                 .extend(declarations.iter().cloned());
+        }
+    }
+    // KeyframeEffectModelBase::PropertySpecificKeyframeGroup::
+    // AddSyntheticKeyframeIfRequired. Each property has its own endpoints.
+    // Snapshot the unanimated value for both document and compositor sampling.
+    let mut endpoints = BTreeMap::new();
+    for (&offset, declarations) in &by_offset {
+        for declaration in declarations.iter().filter(|d| !d.important) {
+            let pair = endpoints.entry(declaration.property.as_str()).or_insert((false, false));
+            pair.0 |= f64::from_bits(offset) == 0.0;
+            pair.1 |= f64::from_bits(offset) == 1.0;
+        }
+    }
+    let mut start = Vec::new();
+    let mut end = Vec::new();
+    for (name, (has_start, has_end)) in endpoints {
+        if has_start && has_end {
+            continue;
+        }
+        use crate::css_property_names::{FindProperty, kNotKnownExposedPropertyBit};
+        let Some(entry) = FindProperty(name.as_bytes()) else {
+            continue;
+        };
+        let id = style_model::property_metadata::UnresolvedPropertyIDFromInteger(
+            entry.id_and_exposed_bit & !kNotKnownExposedPropertyBit,
+        );
+        let Some(value) = ComputedValueText(id, base) else {
+            continue;
+        };
+        let neutral = cssom::CSSDeclaration { property: name.to_owned(), value, important: false };
+        if !has_start {
+            start.push(neutral.clone());
+        }
+        if !has_end {
+            end.push(neutral);
+        }
+    }
+    for (offset, declarations) in [(0.0_f64, start), (1.0_f64, end)] {
+        if !declarations.is_empty() {
+            by_offset.entry(offset.to_bits()).or_default().extend(declarations);
         }
     }
     let mut keyframes = by_offset

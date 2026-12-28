@@ -1,6 +1,7 @@
 // cpp: http_transport/http_transport_options.h:6-31
 #[derive(Clone, Debug)]
 pub struct HTTPTransportOptions {
+    pub backend: super::NetworkTransport,
     pub trace_requests: bool,
     pub connect_timeout_ms: i64,
     pub timeout_ms: i64,
@@ -36,6 +37,7 @@ pub const PRODUCT_MAJOR_VERSION: &str = "154";
 impl Default for HTTPTransportOptions {
     fn default() -> Self {
         Self {
+            backend: Default::default(),
             trace_requests: false,
             connect_timeout_ms: 30_000,
             timeout_ms: 0,

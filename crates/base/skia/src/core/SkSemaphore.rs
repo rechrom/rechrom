@@ -174,8 +174,42 @@ mod platform {
         }
     }
 }
+// WASI has no Rust libc sem_t binding. Use the thread runtime's blocking
+// wait/notify primitives for the contended path only. A signal may arrive
+// before its waiter, so retain permits under the same mutex as the wait.
+#[cfg(target_os = "wasi")]
+mod platform {
+    use std::sync::{Condvar, Mutex};
+
+    #[derive(Default)]
+    pub(super) struct OSSemaphore {
+        permits: Mutex<i32>,
+        ready: Condvar,
+    }
+    impl OSSemaphore {
+        pub(super) fn new_boxed() -> Box<Self> {
+            Box::default()
+        }
+        pub(super) unsafe fn signal(this: *const Self, n: i32) {
+            let semaphore = unsafe { &*this };
+            let mut permits = semaphore.permits.lock().unwrap();
+            *permits += n;
+            for _ in 0..n {
+                semaphore.ready.notify_one();
+            }
+        }
+        pub(super) unsafe fn wait(this: *const Self) {
+            let semaphore = unsafe { &*this };
+            let permits = semaphore.permits.lock().unwrap();
+            let mut permits = semaphore.ready.wait_while(permits, |n| *n == 0).unwrap();
+            *permits -= 1;
+        }
+    }
+}
+
 // Source: src/core/SkSemaphore.cpp:43-59
 #[cfg(not(any(
+    target_os = "wasi",
     sk_features_build_for_mac,
     sk_features_build_for_ios,
     sk_features_build_for_win

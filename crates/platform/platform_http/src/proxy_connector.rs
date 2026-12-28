@@ -24,7 +24,7 @@ pub(crate) struct ProxyStream {
     inner: TokioIo<Box<dyn Stream>>,
     proxied: bool,
     h2: bool,
-    transport: crate::fetch_policy::RawNetworkTransport,
+    transport: network_transport::Route,
 }
 
 impl ProxyStream {
@@ -32,7 +32,7 @@ impl ProxyStream {
         stream: impl Stream + 'static,
         proxied: bool,
         h2: bool,
-        transport: crate::fetch_policy::RawNetworkTransport,
+        transport: network_transport::Route,
     ) -> Self {
         Self {
             inner: TokioIo::new(Box::new(stream)),
@@ -49,7 +49,7 @@ impl Connection for ProxyStream {
         let mut extras = hyper::http::Extensions::new();
         connected.get_extras(&mut extras);
         if let Some(info) = extras.get::<HttpInfo>() {
-            connected = connected.extra(crate::fetch_policy::RawNetworkConnection {
+            connected = connected.extra(network_transport::Peer {
                 transport: self.transport,
                 peer: info.remote_addr(),
             });
@@ -132,7 +132,7 @@ impl EnvironmentConnector {
                 stream,
                 false,
                 false,
-                crate::fetch_policy::RawNetworkTransport::Proxied,
+                network_transport::Route::Proxied,
             ));
         }
         let host = dst
@@ -148,7 +148,7 @@ impl EnvironmentConnector {
             NativeTlsStream(stream),
             false,
             h2,
-            crate::fetch_policy::RawNetworkTransport::Proxied,
+            network_transport::Route::Proxied,
         ))
     }
 }
@@ -172,7 +172,7 @@ impl Service<Uri> for EnvironmentConnector {
                     TokioIo::new(stream),
                     false,
                     h2,
-                    crate::fetch_policy::RawNetworkTransport::Direct,
+                    network_transport::Route::Direct,
                 ));
             };
             let proxy_uri = proxy.uri().clone();
@@ -184,7 +184,7 @@ impl Service<Uri> for EnvironmentConnector {
                         TokioIo::new(stream),
                         true,
                         false,
-                        crate::fetch_policy::RawNetworkTransport::Proxied,
+                        network_transport::Route::Proxied,
                     ))
                 }
                 "http" | "https" => {

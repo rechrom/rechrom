@@ -1,18 +1,18 @@
-use crate::http_transport::http_request::{HTTPRequestData, HTTPResponseData, StartHTTPRequest};
 use crate::http_transport::http_transport_options::HTTPTransportOptions;
+use crate::http_transport::{HTTPRequestData, HTTPResponseData, StartHTTPRequest};
 use std::{io, thread, time::Duration};
 
 pub type Response = HTTPResponseData;
 
 // The static renderer's synchronous adapter waits for the package's
 // nonblocking operation. It does not alter transport admission or retries.
-pub fn GetResponse(url: &str) -> io::Result<Response> {
+pub fn GetResponse(url: &str, options: &HTTPTransportOptions) -> io::Result<Response> {
     let request = HTTPRequestData {
         method: "GET".to_owned(),
         url: url.to_owned(),
         ..HTTPRequestData::default()
     };
-    let mut operation = StartHTTPRequest(&request, &HTTPTransportOptions::default())?;
+    let mut operation = StartHTTPRequest(&request, options)?;
     loop {
         if let Some(response) = operation.Poll()? {
             return Ok(response);
@@ -21,6 +21,6 @@ pub fn GetResponse(url: &str) -> io::Result<Response> {
     }
 }
 
-pub fn Get(url: &str) -> io::Result<Vec<u8>> {
-    Ok(GetResponse(url)?.body)
+pub fn Get(url: &str, options: &HTTPTransportOptions) -> io::Result<Vec<u8>> {
+    Ok(GetResponse(url, options)?.body)
 }

@@ -507,7 +507,7 @@ impl DynamicScriptTasks {
             );
         }
         self.ReportHostErrors(client);
-        if let Some(error) = &result.exception {
+        if let Some(error) = result.UncaughtException(runtime, realm) {
             client.borrow_mut().DidReportScriptError(error);
         }
         // The microtask checkpoint runs inside RunScript's

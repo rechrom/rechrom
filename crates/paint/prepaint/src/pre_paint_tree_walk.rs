@@ -1474,6 +1474,27 @@ pub(crate) fn TransformPayloadForRole(
     }
 }
 
+// paint_property_tree_builder.cc:1310-1323,1440. The property node owns
+// its pivot separately: cc replaces only the local matrix on each sample.
+// Flat geometry consumers still need the matrix with its pivot applied.
+fn TransformAndOrigin(
+    fragment: &FragmentPaintData,
+    style: &ComputedStyle,
+    role: PaintPropertyRole,
+    paint_offset: Offset,
+    reference: paint_artifact::geometry_mapper::TransformReferenceRect,
+) -> (TransformMatrix, [f64; 3]) {
+    let matrix = TransformPayloadForRole(fragment, style, role)
+        .map(|value| ResolvePaintTransform(&value, reference.size))
+        .unwrap_or_default();
+    let origin = layout_style_paint::style_paint_values::TransformOrigin(style);
+    let x = paint_offset.x + reference.offset.x + origin.pixels.x
+        + reference.size.width * origin.percentages.x / 100.0;
+    let y = paint_offset.y + reference.offset.y + origin.pixels.y
+        + reference.size.height * origin.percentages.y / 100.0;
+    (matrix, [x, y, origin.z])
+}
+
 /// `ComputedStyle::GetTransformOrigin()` for an object with any transform
 /// role (paint_property_tree_builder.cc TransformOrigin()).
 pub(crate) fn TransformOriginForStyle(style: &ComputedStyle) -> Option<PaintTransformOrigin> {
@@ -8219,28 +8240,16 @@ impl PrePaintTreeWalk {
             fragment.Borders(),
             fragment.Padding(),
         );
-        let transform_origin = TransformOriginForStyle(style);
-        // DirectlyUpdateTransformMatrix (4844-4870): the builder bakes the
-        // transform origin around the LOCAL FragmentData::PaintOffset into
-        // the matrix (ResolveFragmentGeometry), so the direct update does too;
-        // the node's matrix is in its property parent's space.
-        let matrix = TransformPayloadForRole(fragment, style, PaintPropertyRole::Transform)
-            .as_ref()
-            .map_or_else(TransformMatrix::default, |transform| {
-                ResolveLocalTransformAroundReferenceBox(
-                    transform,
-                    FragmentPaintOffset(data),
-                    reference_rect,
-                    transform_origin.as_ref(),
-                )
-            });
+        let (matrix, origin) = TransformAndOrigin(
+            fragment, style, PaintPropertyRole::Transform, FragmentPaintOffset(data), reference_rect,
+        );
         let store = &mut self.property_node_store;
         let change = paint_artifact::property_cell::with_writer(|writer| {
             store.DirectlyUpdateTransform(
                 writer,
                 &current,
                 matrix,
-                [0.0; 3],
+                origin,
                 TransformAnimationState {
                     is_running_animation_on_compositor,
                 },
@@ -8453,7 +8462,6 @@ impl PrePaintTreeWalk {
                 fragment.Borders(),
                 fragment.Padding(),
             );
-            let transform_origin = TransformOriginForStyle(style);
             for (role, is_active) in active_transform_roles {
                 if !is_active {
                     continue;
@@ -8481,23 +8489,14 @@ impl PrePaintTreeWalk {
                     rejection = 3;
                     break;
                 }
-                // The node's matrix, in its property parent's space.
-                let matrix = TransformPayloadForRole(fragment, style, role).as_ref().map_or_else(
-                    TransformMatrix::default,
-                    |transform| {
-                        ResolveLocalTransformAroundReferenceBox(
-                            transform,
-                            local_paint_offset,
-                            reference_rect,
-                            transform_origin.as_ref(),
-                        )
-                    },
+                let (matrix, origin) = TransformAndOrigin(
+                    fragment, style, role, local_paint_offset, reference_rect,
                 );
                 let change = paint_artifact::property_cell::with_access(|access| {
                     current.DirectTransformAndOriginChange(
                         access,
                         matrix,
-                        [0.0; 3],
+                        origin,
                         TransformAnimationState {
                             is_running_animation_on_compositor: true,
                         },
@@ -8511,7 +8510,7 @@ impl PrePaintTreeWalk {
                     rejection = 4;
                     break;
                 }
-                transform_proposals.insert(key, (current.clone(), matrix, fragment.ViewNodeId()));
+                transform_proposals.insert(key, (current.clone(), matrix, origin, fragment.ViewNodeId()));
             }
             if rejection != 0 {
                 break;
@@ -8582,14 +8581,14 @@ impl PrePaintTreeWalk {
             self.PropertyValuesChangedOutsideWalk();
         }
         let mut update = DirectCompositedAnimationPropertyUpdate::default();
-        for (_, (node, matrix, node_id)) in transform_proposals {
+        for (_, (node, matrix, origin, node_id)) in transform_proposals {
             let store = &mut self.property_node_store;
             paint_artifact::property_cell::with_writer(|writer| {
                 store.DirectlyUpdateTransform(
                     writer,
                     &node,
                     matrix,
-                    [0.0; 3],
+                    origin,
                     TransformAnimationState {
                         is_running_animation_on_compositor: true,
                     },

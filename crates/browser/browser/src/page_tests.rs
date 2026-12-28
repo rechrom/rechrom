@@ -1981,3 +1981,182 @@ fn profile_qq_loading_stall() {
         };
     });
 }
+
+#[test]
+fn css_animation_missing_endpoints_use_each_property_base_value() {
+    crate::test_thread::run(|| {
+        let root = std::env::temp_dir().join(format!("rechrom-neutral-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("page.html"),
+            r#"<!doctype html><style>
+            @keyframes mixed { from {opacity: 1} to {transform:translateX(40px)} }
+            #box { width:10px;height:10px;opacity:.5;transform:translateX(20px);
+                   animation:mixed 2s linear -1s paused both }
+            </style><div id=box></div>"#,
+        )
+        .unwrap();
+        let trace = Rc::new(RefCell::new(Vec::new()));
+        let frames = Rc::new(RefCell::new(Vec::new()));
+        let mut page = create_page(&root, &trace, &frames);
+        page.OpenSynchronously("https://page.test/page.html", 16384, 4096).unwrap();
+        let result = page.Evaluate(
+            r#"const el = document.getElementById('box');
+               const opacity = getComputedStyle(el).opacity;
+               const x = el.getBoundingClientRect().left;
+               if (+opacity !== .75 || Math.abs(x - 38) > .01)
+                   throw Error('opacity=' + opacity + ', x=' + x);"#,
+            "fixture:neutral-endpoints",
+        ).unwrap();
+        assert!(result.Succeeded(), "{:?}", result.exception);
+        std::fs::remove_dir_all(root).unwrap();
+    });
+}
+
+#[test]
+fn transparent_border_sides_keep_their_rounded_corner_wedges() {
+    crate::test_thread::run(|| {
+        let root = std::env::temp_dir().join(format!("rechrom-round-join-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("page.html"),
+            r#"<!doctype html><style>
+              body { margin:0; background:white }
+              div { width:60px; height:60px; border:10px solid transparent;
+                    border-top-color:black; border-radius:50% }
+            </style><div></div>"#,
+        ).unwrap();
+        let trace = Rc::new(RefCell::new(Vec::new()));
+        let frames = Rc::new(RefCell::new(Vec::new()));
+        let mut page = create_page(&root, &trace, &frames);
+        page.OpenSynchronously("https://page.test/page.html", 16384, 4096).unwrap();
+        let pixels = crate::paint_artifact_raster::RasterizePaintArtifactTransparent(
+            &page.CurrentPaintArtifact().unwrap(), 160, 96,
+        );
+        let channel = |x: usize, y: usize| pixels[4 * (160 * y + x)];
+        assert!(channel(40, 5) < 10);
+        assert!(channel(22, 13) < 10 && channel(57, 13) < 10);
+        assert!(channel(40, 13) > 245 && channel(13, 22) > 245);
+        std::fs::remove_dir_all(root).unwrap();
+    });
+}
+
+#[test]
+fn listener_errors_use_the_throw_site_even_after_reading_stack() {
+    crate::test_thread::run(|| {
+        let root = std::env::temp_dir().join(format!("rechrom-listener-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        // Same listener code, two script origins. Neither a primitive nor
+        // an Error with a materialized stack needs creation metadata.
+        for name in ["local", "foreign"] {
+            std::fs::write(
+                root.join(format!("{name}.js")),
+                r#"addEventListener('NAME', e => {
+                    if (e.detail) throw 15;
+                    const error = new TypeError();
+                    void error.stack;
+                    throw error;
+                });"#.replace("NAME", name),
+            ).unwrap();
+        }
+        std::fs::write(
+            root.join("page.html"),
+            r#"<!doctype html><script>
+            const seen = [];
+            addEventListener('error', e => {
+                e.preventDefault();
+                seen.push([e.error === 15 || e.error instanceof TypeError,
+                           e.filename, e.lineno, e.colno > 0, e.message === 'Script error.']);
+            });
+            </script><script src="/local.js"></script>
+            <script src="https://cdn.test/foreign.js"></script>
+            <script>
+            for (const name of ['local','foreign']) {
+                for (const detail of [false,true])
+                    dispatchEvent(new CustomEvent(name, {detail}));
+            }
+            </script>"#,
+        ).unwrap();
+        let trace = Rc::new(RefCell::new(Vec::new()));
+        let frames = Rc::new(RefCell::new(Vec::new()));
+        let mut page = create_page(&root, &trace, &frames);
+        page.OpenSynchronously("https://page.test/page.html", 16384, 4096).unwrap();
+        let result = page.Evaluate(
+            r#"const expected = [
+                   [true,'https://page.test/local.js',5,true,false],
+                   [true,'https://page.test/local.js',2,true,false],
+                   [false,'',0,false,true],
+                   [false,'',0,false,true]
+               ];
+               if (JSON.stringify(seen) !== JSON.stringify(expected)) throw Error(JSON.stringify(seen));"#,
+            "fixture:listener-error",
+        ).unwrap();
+        assert!(result.Succeeded(), "{:?}", result.exception);
+        std::fs::remove_dir_all(root).unwrap();
+    });
+}
+
+#[test]
+fn window_error_reports_the_original_exception_once_at_the_script_boundary() {
+    crate::test_thread::run(|| {
+        let root = std::env::temp_dir().join(format!("rechrom-errors-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("foreign.js"), "throw new Error('private');").unwrap();
+        std::fs::write(
+            root.join("page.html"),
+            r#"<!doctype html><script>
+            const seen = [];
+            let expected, phase;
+            window.onerror = function(message, url, line, column, error) {
+                seen.push([phase, arguments.length, error === expected]);
+                return true;
+            };
+            addEventListener('error', e => {
+                seen.push([phase, e instanceof ErrorEvent, e.cancelable, e.error === expected,
+                           e.target === window, e.defaultPrevented, e.isTrusted]);
+                if (phase === 'report') throw new Error('nested');
+                if (phase === 'foreign') seen.push([e.message,e.filename,e.lineno,e.colno]);
+            });
+            phase = 'report';
+            reportError(expected = new TypeError());
+            phase = 'undefined';
+            reportError(expected = undefined);
+            phase = 'script';
+            throw expected = new TypeError('script');
+            </script><script>
+            phase = 'listener';
+            addEventListener('custom', () => { throw expected = new TypeError('listener') });
+            dispatchEvent(new Event('custom'));
+            phase = 'foreign';
+            expected = null;
+            </script><script src="https://cdn.test/foreign.js"></script><script>
+            queueMicrotask(() => { phase = 'microtask'; throw expected = new TypeError('job') });
+            queueMicrotask(() => seen.push('next'));
+            setTimeout(() => { phase = 'timer'; throw expected = new TypeError('timer') }, 0);
+            </script>"#,
+        )
+        .unwrap();
+        let trace = Rc::new(RefCell::new(Vec::new()));
+        let frames = Rc::new(RefCell::new(Vec::new()));
+        let mut page = create_page(&root, &trace, &frames);
+        page.OpenSynchronously("https://page.test/page.html", 16384, 4096).unwrap();
+        for _ in 0..3 {
+            page.RunTask().unwrap();
+        }
+        let result = page.Evaluate(
+            r#"const want = [];
+               for (const key of ['report','undefined','script','listener','foreign','microtask','timer']) {
+                   want.push([key,5,true], [key,true,true,true,true,true,true]);
+                   if (key === 'foreign') want.push(['Script error.','',0,0]);
+                   if (key === 'microtask') want.push('next');
+               }
+               if (JSON.stringify(want) !== JSON.stringify(seen)) throw Error(JSON.stringify(seen));"#,
+            "fixture:window-error",
+        ).unwrap();
+        assert!(result.Succeeded(), "{:?} {:?}", result.exception, trace.borrow());
+        let errors: Vec<_> = trace.borrow().iter()
+            .filter(|s| s.starts_with("script-error")).cloned().collect();
+        assert_eq!(errors, ["script-error\tError: nested"]);
+        std::fs::remove_dir_all(root).unwrap();
+    });
+}

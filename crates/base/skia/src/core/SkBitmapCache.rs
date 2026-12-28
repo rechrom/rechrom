@@ -15,7 +15,7 @@ impl SkBitmapCacheDesc {
     }
 }
 // Source: src/core/SkBitmapCache.h:62-62
-// Namespace-only class. Lookup exists on the verified native ARM64/64-bit budget configuration.
+// Namespace-only class.
 pub struct SkMipmapCache;
 // Source: src/core/SkBitmapCache.cpp:33-36
 pub fn SkMakeResourceCacheSharedIDForBitmap(bitmapGenID: u32) -> u64 {
@@ -58,7 +58,6 @@ pub struct SkBitmapCache;
 // The cache owns the original stable boxed Rec. Native callbacks carry its raw
 // identity, not a retained state owner. Exact contended final-unlock backend
 // lifetime remains an unsafe native precondition, recorded separately as pending.
-#[cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), target_pointer_width = "64"))]
 mod bitmap_cache {
     use super::*;
     use crate::include::private::chromium::SkDiscardableMemory::SkDiscardableMemory;
@@ -171,10 +170,7 @@ mod bitmap_cache {
         }
         // Source: src/core/SkBitmapCache.cpp:102-104
         fn bytesUsed(&self) -> usize {
-            // Original BitmapKey==48 bytes verified against original .cpp with
-            // clang++ static_assert on this native ARM64/64-bit ABI. Rust owner
-            // allocation overhead is explicitly not the native budget footprint.
-            48 + self.state.fInfo.computeByteSize(self.fRowBytes)
+            BITMAP_KEY_BYTES + self.state.fInfo.computeByteSize(self.fRowBytes)
         }
         // Source: src/core/SkBitmapCache.cpp:105-108
         fn canBePurged(&self) -> bool {
@@ -391,7 +387,6 @@ mod bitmap_cache {
         }
     }
 }
-#[cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), target_pointer_width = "64"))]
 pub use bitmap_cache::{BitmapCacheRec, BitmapRecPtr};
 
 // Source: src/core/SkBitmapCache.cpp:228-229
@@ -406,10 +401,12 @@ macro_rules! CHECK_LOCAL{
     };
 }
 
-// The adapted Key allocation has no C++ ABI identity. Native sizeof(MipMapKey)==48
-// was measured by including the original SkBitmapCache.cpp on ARM64/64-bit.
-// Keep that exact native budget; other ABI footprints are pending verification.
-#[cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), target_pointer_width = "64"))]
+// BitmapKey and MipMapKey have the same layout in SkBitmapCache.cpp.
+// SkResourceCache::Key contains four 32-bit fields and a namespace pointer.
+// SkBitmapCacheDesc adds an image ID and an SkIRect. Round the enclosing
+// class up to its pointer alignment just as for the mask cache.
+const BITMAP_KEY_BYTES: usize = (4 * 4 + std::mem::size_of::<usize>() + 5 * 4)
+    .next_multiple_of(std::mem::align_of::<usize>());
 mod mipmap_cache {
     use super::*;
     use crate::src::core::SkMipmap::SkMipmap;
@@ -475,9 +472,8 @@ mod mipmap_cache {
         fn getKey(&self) -> &Key {
             &self.fKey.key
         }
-        // Adapted/uncredited native cpp257: selected ARM64/64-bit native key footprint.
         fn bytesUsed(&self) -> usize {
-            48 + self.fMipMap.size()
+            BITMAP_KEY_BYTES + self.fMipMap.size()
         }
         // Source: src/core/SkBitmapCache.cpp:258-261
         fn getCategory(&self) -> *const c_char {

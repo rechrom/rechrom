@@ -3,7 +3,7 @@
 //! 246-278,367-470 and services/network/cors/preflight_controller.cc:87-163.
 mod preflight_cache;
 use crate::FetchCredentialsMode;
-use hyper::header::HeaderMap;
+use http::header::HeaderMap;
 pub(crate) use preflight_cache::PreflightResult;
 pub use preflight_cache::{PreflightCache, PreflightCacheMode};
 

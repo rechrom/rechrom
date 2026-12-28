@@ -1,0 +1,13 @@
+[package]
+name = "rechrom_web"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "wasi"))'.dependencies]
+platform_web = { path = "../../crates/platform/platform_web" }
+browser_app = { path = "../../crates/browser/browser_app" }
+platform = { path = "../../crates/platform/platform" }

@@ -8,13 +8,44 @@ desktop event loop.
 
 | Lifetime | Input from the host | Browser owner |
 | --- | --- | --- |
-| Browser context | `PlatformServices` supplies fonts, media, pointer devices, colors, user agent facts, available parallelism, deadline timers and thread initialization | `BrowserContext` shares these services, network options and executors across pages |
+| Browser context | `PlatformServices` supplies HTTP transport, fonts, media, pointer devices, colors, user agent facts, available parallelism, deadline timers and thread initialization | `BrowserContext` shares these services, network options and executors across pages |
 | Page and its local frames | `InputPreferences`, `RendererTheme` and `CompositorPreferences` in the page environment | The widget installs input conventions on document attachment and passes the initial compositor configuration through `ProxyImplInit` |
 | Window | `WindowServices`, `PlatformWindow` and `WindowEventLoop` supply system operations and events | The application owns tabs, controls, navigation and surface routing |
 | Window text input | `TextInputProvider` connects the native text client to one window | The focused Page owns the text, selection and composition |
 | Window on a display | `DisplayProvider::screen_info()` reads the monitor nearest this window | The UI sequence delivers the current `ScreenInfo` to all pages of the window |
 | Output surface | `OutputDevice` prepares a render target and presents buffers | The window presentation sequence owns the device until the surface is released |
 | Display timing | `VSyncProvider` delivers monotonic `VSyncTick` samples | `ExternalBeginFrameSource` owns frame sequence numbers, demand and delivery |
+
+## HTTP transport
+
+The kernel owns [the transport contracts](../base/network_transport/src/lib.rs).
+Both providers implement one exchange. The network service controls admission,
+cookie access, CORS, CSP, redirects and response limits.
+
+```text
+             browser_app
+                  |
+             loader_network
+                  |
+          network_transport
+             ^         ^
+             |         |
+      platform_http  platform_web
+       Hyper + TLS     Fetch
+```
+
+Desktop, iOS and Android inject socket pools through
+`platform_system::services()`. The pool reports the actual peer before
+sending a request, including on a reused connection. The Web host injects
+anonymous same-origin Fetch and rejects redirects that Fetch cannot expose.
+A transfer reads only when polled. Dropping it cancels the exchange.
+
+Standalone services and loader options default to offline. Local resources
+remain available. To load an HTTP URL, pass host services to
+`browser::page::OpenUrlWithPlatform` or `browser::RenderUrlWithPlatform`
+(with the synchronous presenter enabled). Direct loader callers set
+`DefaultURLLoaderOptions.backend` to `services.http.clone()`. The synchronous
+HTTP helpers also take explicit options.
 
 ## Choosing the window controls
 

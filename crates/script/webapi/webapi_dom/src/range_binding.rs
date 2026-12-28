@@ -243,6 +243,17 @@ impl RangeImpl for RangeBinding<'_> {
         self.document.DeleteRangeContents(self.range).map_err(Exception)
     }
 
+    // range.cc Range::extractContents (ProcessContents, kExtractContents).
+    fn extractContents(&mut self) -> IDLResult<HostObjectRef> {
+        let fragment = self
+            .document
+            .ExtractRangeContents(self.range)
+            .map_err(Exception)?;
+        Ok(HostObjectRef {
+            id: self.document.Node(fragment).Id(),
+        })
+    }
+
     // range.cc Range::cloneContents (ProcessContents, kCloneContents).
     fn cloneContents(&mut self) -> IDLResult<HostObjectRef> {
         let fragment = self

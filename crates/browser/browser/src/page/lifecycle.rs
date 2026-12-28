@@ -562,7 +562,7 @@ impl PageLifecycle<'_> {
     /// and animation updates), then one finish step.
     fn UpdateLifecyclePhases(
         &mut self,
-        main: &FrameDocument,
+        main: &Rc<FrameDocument>,
         trace: &mut browser_tracing::Span,
         defer_caret_for_scroll: bool,
     ) -> io::Result<()> {
@@ -671,7 +671,7 @@ impl PageLifecycle<'_> {
                 // test presenter's PaintInto must not reuse the frame it
                 // presented before the update.
                 self.state.widget.InvalidatePreparedArtifact();
-                self.StartCompositorAnimations(&update.bindings)?;
+                self.StartCompositorAnimations(main, &update.bindings)?;
                 let lifecycle = main.document.borrow().GetDocument().Lifecycle().clone();
                 CommitRetainedPaintLifecycle(&lifecycle);
                 main.document.borrow_mut().DidCommitPaint();
@@ -686,15 +686,6 @@ impl PageLifecycle<'_> {
             recorded = record(self.state);
         }
         debug_assert!(recorded.composited_animation_update.is_none());
-        let compositor_animation_nodes = main
-            .animation_engine
-            .borrow()
-            .CompositorCandidates()
-            .into_iter()
-            .map(|candidate| candidate.key.node_id)
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect::<Vec<_>>();
         let requirements = self.state.paint_engine.borrow().Artifact()
             .expect("successful paint has artifact")
             .DocumentImageContainerRequirements();
@@ -711,19 +702,28 @@ impl PageLifecycle<'_> {
             .UpdatePaintWithChildFrames(&child_paint, paint::Until::Paint)
             .output
             .expect("Until::Paint commits the held recording");
-        let bindings = if compositor_animation_nodes.is_empty() {
-            Vec::new()
-        } else {
-            let _document_lease = crate::page::LeaseLayoutDocument(&main.document);
-            let layout = main.layout.borrow();
-            let layout_output = layout
-                .GetLayoutResult()
+        // Frame-local node ids must be resolved against the same LayoutView
+        // that contributed the fragment to this shared paint artifact.
+        let mut bindings = Vec::new();
+        for doc in std::iter::once(main).chain(child_paint.iter().map(|child| &child.runtime)) {
+            let targets = doc.animation_engine.borrow().CompositorCandidates()
+                .into_iter()
+                .map(|candidate| candidate.key.node_id)
+                .collect::<BTreeSet<_>>();
+            if targets.is_empty() {
+                continue;
+            }
+            let _document_lease = crate::page::LeaseLayoutDocument(&doc.document);
+            let layout = doc.layout.borrow();
+            let layout_output = layout.GetLayoutResult()
                 .expect("a committed Paint borrows the resident LayoutView result");
-            self.state
-                .paint_engine
-                .borrow()
-                .CompositedAnimationPropertyBindings(&layout_output, &compositor_animation_nodes)
-        };
+            let nodes = targets.into_iter().collect::<Vec<_>>();
+            let properties = self.state.paint_engine.borrow()
+                .CompositedAnimationPropertyBindings(&layout_output, &nodes);
+            if !properties.is_empty() {
+                bindings.push((doc.clone(), properties));
+            }
+        }
         self.FinishRenderingUpdate(main, Some(output), child_paint, bindings)
     }
 
@@ -741,7 +741,7 @@ impl PageLifecycle<'_> {
         main: &FrameDocument,
         output: Option<paint::PaintOutput>,
         child_paint: Vec<LocalFramePaint>,
-        bindings: Vec<paint::artifact::CompositedAnimationPropertyBinding>,
+        bindings: Vec<(Rc<FrameDocument>, Vec<paint::artifact::CompositedAnimationPropertyBinding>)>,
     ) -> io::Result<()> {
         let painted = output.is_some();
         if let Some(output) = output {
@@ -777,7 +777,9 @@ impl PageLifecycle<'_> {
             self.state.view_client.borrow_mut().DidPresentFrame(&frame, &artifact);
         }
         // The artifact enters the compositor before its KeyframeModels.
-        self.StartCompositorAnimations(&bindings)?;
+        for (doc, properties) in bindings {
+            self.StartCompositorAnimations(&doc, &properties)?;
+        }
         self.state.StartLinkHighlightAnimation()?;
         self.UpdateCursor();
         Ok(())

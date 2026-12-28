@@ -30,7 +30,7 @@ const IDL_SETTER = 0, IDL_OPERATION = 1, IDL_STATIC = 2, IDL_CONSTRUCTOR = 3,
 const handlerApply = Reflect.apply, handlerString = String;
 wrap('__callEventHandler',function(callback,event,specialError,beforeUnload){
   const result=specialError
-    ?handlerApply(callback,this,[event.message,event.filename,event.lineno,event.colno,event.error===undefined?null:event.error])
+    ?handlerApply(callback,this,[event.message,event.filename,event.lineno,event.colno,event.error])
     :handlerApply(callback,this,[event]);
   if(result===undefined||result===null)return;
   if(beforeUnload){handlerString(result);return;}

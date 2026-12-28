@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Welcome to Rechrom</title>
+<link rel="icon" href="data:,">
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; background: #f7f7f1; color: #142b26; font: 17px/1.55 sans-serif; }
+main { max-width: 922px; padding: 56px 42px; margin: auto; }
+header { padding-bottom: 16px; border-bottom: 1px solid #b4c3b6; font-size: 14px; }
+mark { background: #cef76e; color: #142b26; padding: 5px 9px; margin-right: 12px; border-radius: 5px; }
+h1 { font-size: 76px; line-height: 1.03; letter-spacing: -3px; margin: 72px 0 24px; }
+p { max-width: 530px; color: #44594f; }
+button { background: #173a30; color: white; border: 0; border-radius: 24px; font: inherit; cursor: pointer; padding: 10px 23px; margin: 16px 0 56px; }
+button:hover { background: #286047; }
+section { border-top: 1px solid #b4c3b6; padding: 21px 0 35px; }
+h2 { font-size: 24px; margin: 0; }
+span { display: inline-block; color: #50816d; font-size: 15px; width: 55px; }
+@media (max-width: 620px) { main { padding: 36px 24px; } h1 { font-size: 48px; } }
+</style>
+</head>
+<body>
+<main>
+<header><mark>Rechrom</mark> WebAssembly demo</header>
+<h1>A browser inside<br>a browser.</h1>
+<p>Rechrom lays out this page, runs its scripts and paints every pixel, including the tabs and address bar above.</p>
+<button id="counter">Run JavaScript</button>
+<section><h2><span>01</span>Input</h2><p>Click the button to update this document. The click travels through the canvas to Rechrom’s own event handlers.</p></section>
+<section><h2><span>02</span>Layout</h2><p>Resize the window. The inner page responds to its viewport through a CSS media query.</p></section>
+<section><h2><span>03</span>Rendering</h2><p>Scroll back up. The compositor draws into a pixel buffer that the outer browser presents on a canvas.</p></section>
+</main>
+<script>
+const button = document.getElementById('counter');
+let count = 0;
+button.addEventListener('click', () => {
+  count += 1;
+  button.textContent = 'QuickJS clicks: ' + count;
+  button.style.backgroundColor = count % 2 ? '#51449c' : '#173a30';
+  document.title = 'QuickJS clicks: ' + count;
+});
+</script>
+</body>
+</html>

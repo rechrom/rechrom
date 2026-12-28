@@ -428,6 +428,7 @@ impl FrameTree {
     pub fn CommitPaint(&self, prepared: Vec<LocalFramePaint>) {
         for child in prepared {
             child.runtime.document.borrow_mut().DidCommitPaint();
+            child.frame.ApplyAnimationMutation(animation::AnimationMutation::CommitPaint);
             child.frame.Loader().DidBeginRendering();
             if let Some(performance) = child
                 .frame
@@ -941,28 +942,12 @@ impl LocalFrame {
         // StyleEngine::StyleEngine creates the Document's CSSFontSelector
         // over the FontCache (style_engine.cc:251-286).
         let style_engine = style::StyleEngine::WithFontEngine(&document.borrow(), font_engine);
-        let mut removals = std::collections::BTreeSet::new();
-        if let Some(previous) = self.CurrentDocument() {
-            removals = previous.pending_property_animation_removals.borrow().clone();
-            // A navigation replaces the document-owned AnimationEngine while
-            // the Page's compositor survives: the old KeyframeModels are
-            // cancelled in the replacement's first transaction.
-            removals.extend(
-                previous
-                    .animation_engine
-                    .borrow_mut()
-                    .CancelAllCompositorAnimations(),
-            );
-        }
-        Ok(Rc::new(FrameDocument {
-            pending_property_animation_removals: RefCell::new(removals),
-            ..FrameDocument::new(
-                document,
-                style_engine,
-                layout::LayoutEngine::new(&crate::CreateLayoutRegistry()),
-                view,
-            )
-        }))
+        Ok(Rc::new(FrameDocument::new(
+            document,
+            style_engine,
+            layout::LayoutEngine::new(&crate::CreateLayoutRegistry()),
+            view,
+        )))
     }
     /// DocumentLoader::CommitNavigation's new Document for this frame,
     /// built while the previous Document is still current: its StyleEngine
@@ -1018,6 +1003,13 @@ impl LocalFrame {
                 )
             })
         };
+        // A navigation replaces this frame's document timeline, while the
+        // local root's compositor survives.
+        if let Some(previous) = self.CurrentDocument() {
+            let mut removals = runtime.pending_property_animation_removals.borrow_mut();
+            removals.extend(previous.pending_property_animation_removals.borrow().iter().copied());
+            removals.extend(previous.animation_engine.borrow_mut().CancelAllCompositorAnimations());
+        }
         self.ConnectDocument(&runtime, resources);
         // A new Document's Layout has nothing laid out yet; its first
         // lifecycle runs layout regardless of this invalidation.
@@ -1321,6 +1313,14 @@ impl ContentFrameSource for LocalFrame {
         }
         let runtime = self.runtime.borrow().clone();
         if let Some(runtime) = runtime {
+            // No successor Document will collect these cancellations.
+            if !self.IsMainFrame() {
+                if let Some(root) = domain.main_frame.CurrentDocument() {
+                    let mut removals = root.pending_property_animation_removals.borrow_mut();
+                    removals.extend(runtime.pending_property_animation_removals.borrow().iter().copied());
+                    removals.extend(runtime.animation_engine.borrow_mut().CancelAllCompositorAnimations());
+                }
+            }
             runtime.Shutdown();
             runtime
                 .document

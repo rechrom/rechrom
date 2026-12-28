@@ -37,6 +37,7 @@ pub mod fetch {
 /// loaders, fetch security policy, content disposition and the cookie store
 /// (net/cookies, RestrictedCookieManager).
 pub mod network {
+    pub use loader_network::http_transport::NetworkTransport;
     pub use loader_network::{
         cookies, cors, fetch_policy, net_filename, websocket, DecodeStaticDataURL, DefaultURLLoader,
         DefaultURLLoaderOptions,

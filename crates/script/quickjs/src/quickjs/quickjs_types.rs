@@ -138,26 +138,13 @@ pub(crate) struct JSVarRef {
     pub(crate) pvalue: *mut JSValue,
     pub(crate) u: JSVarRefUnion,
 }
-#[cfg(target_pointer_width = "64")]
+// The translated arithmetic and bytecode reader/writer both use 64-bit
+// limbs. Their width is independent of the host's address space.
 pub(crate) type js_slimb_t = i64;
-#[cfg(target_pointer_width = "64")]
 pub(crate) type js_limb_t = u64;
-#[cfg(target_pointer_width = "64")]
 pub(crate) type js_sdlimb_t = i128;
-#[cfg(target_pointer_width = "64")]
 pub(crate) type js_dlimb_t = u128;
-#[cfg(target_pointer_width = "64")]
 pub(crate) const JS_LIMB_DIGITS: i32 = 19;
-#[cfg(target_pointer_width = "32")]
-pub(crate) type js_slimb_t = i32;
-#[cfg(target_pointer_width = "32")]
-pub(crate) type js_limb_t = u32;
-#[cfg(target_pointer_width = "32")]
-pub(crate) type js_sdlimb_t = i64;
-#[cfg(target_pointer_width = "32")]
-pub(crate) type js_dlimb_t = u64;
-#[cfg(target_pointer_width = "32")]
-pub(crate) const JS_LIMB_DIGITS: i32 = 9;
 #[repr(C)]
 pub(crate) struct JSBigInt {
     pub(crate) len: u32,

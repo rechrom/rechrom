@@ -84,6 +84,12 @@ impl webapi_window::doors::WindowDocument for CurrentWindowDocument {
         owner.GetDocument().SecurityContext().IsSecureContext()
     }
 
+    fn Origin(&self) -> String {
+        let bindings = self.bindings.borrow();
+        let owner = bindings.document.borrow();
+        owner.GetDocument().SecurityContext().Origin().ToString()
+    }
+
     fn ViewportSize(&self) -> Option<(i32, i32)> {
         let bindings = self.bindings.borrow();
         let read = bindings.services.host.read_viewport_size.as_ref()?;

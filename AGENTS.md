@@ -77,7 +77,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | `script/` | `javascript`, `script_runner`, `quickjs`, `quickjs_tools`, `wasm_engine`, `webapi/*` |
 | `graphics/` | `raster`, `canvas/*`, `gpu/*` |
 | `media/` | `webaudio` (Blink modules/webaudio + platform/audio), `media` (Chromium media/ playback + Blink platform/media WebMediaPlayerImpl) |
-| `platform/` | `platform` (host contracts), `platform_system` (system defaults), `platform_desktop` (shared window backend), `platform_linux`, `platform_macos`, `platform_windows`, `platform_ios`, `platform_android` (native providers) |
+| `platform/` | `platform` (host contracts), `platform_system` (system defaults), `platform_desktop` (shared window backend), `platform_linux`, `platform_macos`, `platform_windows`, `platform_ios`, `platform_android` (native providers), `platform_web` (web canvas host) |
 | `browser/` | the assembly: `browser`, `url_formatter`, `document`, `document_resources`, `document_image`, `event_loop`, `devtools` |
 
 `browser::Page` is the assembly root. It owns the document-side engines,
@@ -172,6 +172,9 @@ adapter lives in `platform_system`. The Android application in
 `apps/rechrom_android` links the same mobile application to a Kotlin Activity.
 Keep JNI, SurfaceView, Choreographer and InputConnection in `platform_android`.
 The Android font matcher lives alongside CoreText in `platform_system`.
+`apps/rechrom_web` assembles the same `browser_app` for WebAssembly. Keep
+Canvas, Fetch, Workers, WASI and animation frame requests in `platform_web`.
+`examples/browser-in-browser` consumes the packaged ES module.
 Keep standalone Page construction independent of
 `browser_app`.
 

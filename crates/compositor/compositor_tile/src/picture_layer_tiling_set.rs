@@ -734,7 +734,7 @@ impl PictureLayerTilingSet {
                 let rect = tiling.tiling_rect();
                 let expected = context.CalculateTileSizeForClient(
                     self.client_,
-                    compositor_tree::geometry::Size::new(rect.width, rect.height),
+                    compositor_tree::geometry::Size::new(rect.width(), rect.height()),
                 );
                 debug_assert_eq!(
                     tiling.tile_size(),
@@ -744,7 +744,7 @@ impl PictureLayerTilingSet {
                     rect.ToString(),
                     context.CalculateTileSizeForClient(
                         self.client_,
-                        compositor_tree::geometry::Size::new(rect.width, rect.height)
+                        compositor_tree::geometry::Size::new(rect.width(), rect.height())
                     )
                 );
             }

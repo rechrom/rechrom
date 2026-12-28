@@ -110,37 +110,39 @@ pub(super) fn CreateFrameAnimationHost(document: &Rc<FrameDocument>) -> Rc<dyn w
     })
 }
 
-/// The compositor half of the main Document's animations
+/// The compositor half of each local Document's animations
 /// (CompositorAnimations), run in the rendering update: cancellations and
 /// restarts before the lifecycle, starts after Paint commits the property
 /// nodes they bind to.
 impl super::lifecycle::PageLifecycle<'_> {
     /// Animation::CancelAnimationOnCompositor and the restarts of changed
     /// compositor animations (CSSAnimations::MaybeApplyPendingUpdate), on
-    /// the main AnimationHost in this lifecycle. A replaced main Document's
+    /// the main AnimationHost in this lifecycle. A replaced Document's
     /// KeyframeModels are cancelled with them.
     pub(super) fn ApplyPendingCompositorAnimationUpdates(&mut self) -> io::Result<()> {
         let _trace = browser_tracing::span("lifecycle", "Page.ApplyPendingPropertyAnimations");
-        let Some(main) = self.state.MainFrame().CurrentDocument() else {
-            return Ok(());
-        };
-        let (replacements, mut removals) = {
-            let mut animations = main.animation_engine.borrow_mut();
-            (
-                animations.TakeCompositorAnimationReplacements(),
-                animations.TakeCompositorAnimationRemovals(),
-            )
-        };
-        removals.extend(
-            std::mem::take(&mut *main.pending_property_animation_removals.borrow_mut())
-                .into_iter()
-                .map(|identity| layerize::commit::animation::PropertyAnimationMutation::Remove {
-                    identity,
-                }),
-        );
         let mut mutated = false;
-        for mutation in replacements.into_iter().chain(removals) {
-            mutated |= self.state.widget.ApplySourcePropertyAnimation(mutation)?;
+        for frame in self.state.FrameTree().FramesInTreeOrder() {
+            let Some(doc) = frame.CurrentDocument() else {
+                continue;
+            };
+            let (replacements, mut removals) = {
+                let mut animations = doc.animation_engine.borrow_mut();
+                (
+                    animations.TakeCompositorAnimationReplacements(),
+                    animations.TakeCompositorAnimationRemovals(),
+                )
+            };
+            removals.extend(
+                std::mem::take(&mut *doc.pending_property_animation_removals.borrow_mut())
+                    .into_iter()
+                    .map(|identity| layerize::commit::animation::PropertyAnimationMutation::Remove {
+                        identity,
+                    }),
+            );
+            for mutation in replacements.into_iter().chain(removals) {
+                mutated |= self.state.widget.ApplySourcePropertyAnimation(mutation)?;
+            }
         }
         if mutated {
             self.state.widget.DidMutateMainCompositor()?;
@@ -150,12 +152,13 @@ impl super::lifecycle::PageLifecycle<'_> {
 
     /// CompositorAnimations::CheckCanStartAnimationOnCompositor and
     /// Animation::StartAnimationOnCompositor for the composited property
-    /// bindings this Paint committed: the main Document's AnimationEngine
+    /// bindings this Paint committed: the owning Document's AnimationEngine
     /// plans the cc KeyframeModels; they reach the main AnimationHost in
     /// this lifecycle task, so the same commit carries the property values
     /// and the models (animation_host.cc:485-518).
     pub(super) fn StartCompositorAnimations(
         &mut self,
+        doc: &FrameDocument,
         bindings: &[paint::artifact::CompositedAnimationPropertyBinding],
     ) -> io::Result<()> {
         if bindings.is_empty() {
@@ -179,11 +182,8 @@ impl super::lifecycle::PageLifecycle<'_> {
                 element_id: binding.element_id.GetInternalValue(),
             })
             .collect::<Vec<_>>();
-        let Some(main) = self.state.MainFrame().CurrentDocument() else {
-            return Ok(());
-        };
         let executor = self.state.compositor_executor.clone();
-        let starts = main
+        let starts = doc
             .animation_engine
             .borrow()
             .PlanCompositorAnimationStarts(&bindings, &|time| executor.TimeTicks(time));
@@ -203,7 +203,7 @@ impl super::lifecycle::PageLifecycle<'_> {
             return Ok(());
         }
         self.state.widget.DidMutateMainCompositor()?;
-        let mut animations = main.animation_engine.borrow_mut();
+        let mut animations = doc.animation_engine.borrow_mut();
         for (key, property, installation) in started {
             animations.DidStartAnimationOnCompositor(key, property, installation);
         }
