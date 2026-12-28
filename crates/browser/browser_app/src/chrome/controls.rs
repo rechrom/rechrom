@@ -93,6 +93,7 @@ pub struct Controls {
     pressed_button: Option<u64>,
     pub omnibox: omnibox::OmniboxView,
     pub contents: Option<std::rc::Rc<super::web_contents::WebContentsElement>>,
+    pub panel_events: super::web_contents::PanelEvents,
 }
 
 impl Controls {

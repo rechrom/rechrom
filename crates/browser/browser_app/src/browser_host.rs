@@ -154,7 +154,7 @@ struct BrowserRoot {
     surfaces: BTreeMap<Document, viz::adapter::SurfaceId>,
     thumbnails: BTreeMap<Document, Thumbnail>,
     menu: Option<MenuKind>,
-    panel: Panel,
+    panel: Arc<Panel>,
     dock_bottom: Option<u32>,
     top_colors: BTreeMap<Document, u32>,
     load_progress: Option<u8>,
@@ -249,21 +249,12 @@ impl BrowserRoot {
             let color = shown.and_then(|doc| self.top_colors.get(&doc).copied());
             patches.push(BrowserView::top_inset(color));
         }
-        if self.menu.is_some() || !self.panel.html.is_empty() {
-            let next = self.menu.map_or_else(Panel::default, |kind| {
-                self.view.panel(kind, tabs, viewport, &self.thumbnails)
-            });
-            if self.panel != next {
-                // Release bindings while their DOM nodes are still attached.
-                for (id, _) in self.panel.previews.drain(..) {
-                    patches.push(Patch::Embed { id, surface: None });
-                }
-                patches.push(Patch::Html { id: "panel".into(), value: next.html.clone() });
-                for (id, surface) in &next.previews {
-                    patches.push(Patch::Embed { id: id.clone(), surface: Some(*surface) });
-                }
-                self.panel = next;
-            }
+        let next = self.menu.map_or_else(Panel::default, |kind| {
+            self.view.panel(kind, tabs, viewport, &self.thumbnails)
+        });
+        if *self.panel != next {
+            self.panel = Arc::new(next);
+            patches.push(Patch::Panel(self.panel.clone()));
         }
         self.page.patches(patches)
     }
@@ -637,7 +628,7 @@ pub(crate) fn spawn(
             surfaces: BTreeMap::new(),
             thumbnails: BTreeMap::new(),
             menu: None,
-            panel: Panel::default(),
+            panel: Arc::default(),
             dock_bottom: None,
             top_colors: BTreeMap::new(),
             load_progress: None,

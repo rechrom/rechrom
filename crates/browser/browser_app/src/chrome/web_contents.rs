@@ -1,6 +1,11 @@
 //! Private WebIDL surface of the browser Page. Only the active content
 //! element has a command target. The host supplies this capability to the controls script.
-use crate::{engine::Viewport, page_presentation::Document, page_runtime::Event};
+use crate::{
+    engine::Viewport,
+    page_presentation::Document,
+    page_runtime::{Event, Patch},
+    views::Panel,
+};
 use browser::page::Page;
 use interaction::input_events::Offset;
 use std::{cell::Cell, io, rc::Rc, sync::Arc};
@@ -31,6 +36,23 @@ pub(crate) struct Target {
 pub(crate) struct Geometry {
     pub viewport: Viewport,
     pub origin: Offset,
+}
+
+/// Private, document-scoped input to the controls script. No content
+/// Window binding or script-visible surface IDs.
+#[derive(Default)]
+pub(crate) struct PanelEvents {
+    listener: Option<Box<dyn FnMut(Arc<Panel>) -> Vec<Patch>>>,
+}
+
+impl PanelEvents {
+    fn on_change(&mut self, listener: impl FnMut(Arc<Panel>) -> Vec<Patch> + 'static) {
+        self.listener = Some(Box::new(listener));
+    }
+
+    pub fn changed(&mut self, panel: Arc<Panel>) -> Option<Vec<Patch>> {
+        Some((self.listener.as_mut()?)(panel))
+    }
 }
 
 pub(crate) struct WebContentsElement {
@@ -71,6 +93,7 @@ impl WebContentsElement {
     pub fn install(
         page: &mut Page,
         element: dom::Element,
+        panel_events: &mut PanelEvents,
         target: Target,
         events: Arc<dyn Fn(Document, Event) + Send + Sync>,
     ) -> io::Result<Rc<Self>> {
@@ -80,7 +103,9 @@ impl WebContentsElement {
             surface: Cell::new(None),
             events,
         });
-        page.RunNativeScript("controls", |window| controls::install(window, &contents))?;
+        page.RunNativeScript("controls", |window| {
+            controls::install(window, &contents, panel_events)
+        })?;
         Ok(contents)
     }
 

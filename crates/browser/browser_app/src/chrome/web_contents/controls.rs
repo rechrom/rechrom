@@ -5,7 +5,11 @@ use browser::native::{Event, Window};
 use std::{io, rc::Rc};
 use webapi_bindings::idl::{DOMString, IDLResult};
 
-pub(super) fn install(window: &Window, contents: &Rc<WebContentsElement>) -> io::Result<()> {
+pub(super) fn install(
+    window: &Window,
+    contents: &Rc<WebContentsElement>,
+    panel_events: &mut super::PanelEvents,
+) -> io::Result<()> {
     let document = window.document();
     let required = |id: &str| {
         document
@@ -15,10 +19,12 @@ pub(super) fn install(window: &Window, contents: &Rc<WebContentsElement>) -> io:
     // Panel buttons can be replaced while the browser Page stays alive.
     let navigation = required("navigation")?;
     let address = required("address")?;
-    for root in [Some(navigation), document.get_element_by_id("panel")]
-        .into_iter()
-        .flatten()
-    {
+    let panel = document.get_element_by_id("panel");
+    if panel.is_some() {
+        let mut view = crate::views::PanelView::default();
+        panel_events.on_change(move |model| view.update(model));
+    }
+    for root in [Some(navigation), panel].into_iter().flatten() {
         let contents = contents.clone();
         root.add_event_listener("click", move |event| {
             activate(event, &contents).expect("infallible browser navigation");

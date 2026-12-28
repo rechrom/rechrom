@@ -39,8 +39,10 @@ fn mobile_controls_float_over_content_and_open_the_tab_card_panel() {
     assert_eq!(frame.content.height, frame.root.height);
     assert_eq!(viewport.toolbar_top(), 1400);
     let panel = view.panel(MenuKind::Tabs, &tabs, viewport, &Default::default());
-    assert!(panel.html.contains(r#"id="cards""#));
-    assert_eq!(panel.html.matches(r#"class="choose""#).count(), 2);
+    let html = panel.html();
+    assert!(html.contains(r#"id="cards""#));
+    assert_eq!(html.matches(r#"class="choose""#).count(), 2);
+    assert_eq!(html.matches(r#"class="preview-source""#).count(), 2);
 }
 
 #[test]

@@ -12,7 +12,7 @@ mod tab_strip;
 use crate::{layout::BrowserLayout, page_runtime::Patch, tabs::Tabs};
 pub(crate) use frame::FrameLayout;
 pub(crate) use menu::{Menu, MenuKind};
-pub(crate) use panel::Panel;
+pub(crate) use panel::{Panel, PanelView};
 use navigation::NavigationBar;
 use tab_strip::TabStrip;
 

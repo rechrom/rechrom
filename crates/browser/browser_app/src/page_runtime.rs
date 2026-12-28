@@ -169,6 +169,7 @@ pub(crate) enum Event {
 }
 #[derive(Clone)]
 pub(crate) enum Patch {
+    Panel(Arc<crate::views::Panel>),
     WebContents {
         target: web_contents::Target,
         surface: Option<viz::adapter::SurfaceId>,
@@ -3267,6 +3268,19 @@ fn apply_patch(
     patch: &Patch,
 ) -> io::Result<bool> {
     let id: &str = match patch {
+        Patch::Panel(model) => {
+            // Installation belongs to the trusted WebContents patch below.
+            // Keep the script's DOM writes in this single root revision.
+            let Some(changes) = controls.panel_events.changed(model.clone()) else {
+                return Ok(false);
+            };
+            for change in changes {
+                if !apply_patch(page, controls, params, &change)? {
+                    return Err(io::Error::other("missing browser panel element"));
+                }
+            }
+            return Ok(true);
+        }
         Patch::WebContents { target, surface } => {
             if !params.controls || params.document != crate::browser_host::TOOLBAR {
                 return Err(io::Error::new(
@@ -3286,6 +3300,7 @@ fn apply_patch(
                 controls.contents = Some(web_contents::WebContentsElement::install(
                     page,
                     element,
+                    &mut controls.panel_events,
                     *target,
                     params.events.clone(),
                 )?);
@@ -3344,7 +3359,7 @@ fn apply_patch(
             name.clone(),
             value.clone().unwrap_or_default(),
         ),
-        Patch::WebContents { .. } | Patch::Embed { .. } => unreachable!(),
+        Patch::Panel(_) | Patch::WebContents { .. } | Patch::Embed { .. } => unreachable!(),
         Patch::Image { source, bitmap, .. } => {
             page.SetEmbeddedImage(source, bitmap)?;
             return Ok(true);
