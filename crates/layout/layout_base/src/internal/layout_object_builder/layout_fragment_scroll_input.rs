@@ -50,10 +50,11 @@ pub(super) fn update_scroll_offset(
     id: u64,
     offset: crate::internal::layout_input::Offset,
     scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType,
-) -> bool {
+) -> Option<bool> {
     let storage = unsafe { &mut *tree.storage_ };
     assert!(!storage.updating);
     let objects = element_records(storage, id);
+    let mut changed_any = false;
     for &object in &objects {
         // An element without its own area clears the anchor of the nearest
         // ancestor scroller it belongs to.
@@ -82,14 +83,15 @@ pub(super) fn update_scroll_offset(
                 offset.x as f32,
                 offset.y as f32,
             );
-            let changed = unsafe { &*own }.GetScrollOffset() != target;
+            let before = unsafe { &*own }.GetScrollOffset();
             unsafe { &mut *own }.UpdateScrollOffset(target, scroll_type);
-            if changed {
+            if unsafe { &*own }.GetScrollOffset() != before {
+                changed_any = true;
                 unsafe { &mut *object }.SetNeedsPaintPropertyUpdate();
             }
         }
     }
-    !objects.is_empty()
+    (!objects.is_empty()).then_some(changed_any)
 }
 
 // Source: core/page/scrolling/scrolling_coordinator.cc:88-100 and

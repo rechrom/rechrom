@@ -693,12 +693,14 @@ impl LayoutObjectTree {
 
     /// Synchronize ordinary scroll paint metadata while retaining geometry,
     /// node identity and the owning tree's source descriptor.
+    /// None means no target. A matched request still clears its scroll
+    /// anchor, but only an actual offset change requires a paint refresh.
     pub fn UpdateScrollOffset(
         &mut self,
         id: u64,
         offset: super::layout_input::Offset,
         scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType,
-    ) -> bool {
+    ) -> Option<bool> {
         layout_fragment_scroll_input::update_scroll_offset(self, id, offset, scroll_type)
     }
 

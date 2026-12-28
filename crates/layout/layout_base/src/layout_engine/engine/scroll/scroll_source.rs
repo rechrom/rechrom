@@ -496,17 +496,17 @@ impl LayoutEngine {
         };
         // ScrollableArea::DidCompositorScroll mutates the one resident
         // PaintLayerScrollableArea (scrollable_area.cc).
-        if !self.GetLayoutTreeMut()?.UpdateScrollOffset(
+        let changed = self.GetLayoutTreeMut()?.UpdateScrollOffset(
             target_node_id,
             offset,
             layout_style::style::scroll_enums::mojom::blink::ScrollType::kCompositor,
-        ) {
-            return None;
-        }
+        )?;
         // SetNeedsPaintPropertyUpdate's lifecycle mark: the next scroll
         // lifecycle refreshes this scroller's paint properties on the
         // resident result (a scroll offset never invalidates layout).
-        self.scrolled_ids_.insert(target_node_id);
+        if changed {
+            self.scrolled_ids_.insert(target_node_id);
+        }
         Some(NativeCompositorScrollUpdate {
             target_node_id,
             before,
@@ -573,15 +573,12 @@ impl LayoutEngine {
             return None;
         }
         let before = self.ScrollOffsetForNode(node_id)?;
-        if !self
+        let changed = self
             .GetLayoutTreeMut()?
-            .UpdateScrollOffset(node_id, offset, scroll_type)
-        {
-            return None;
-        }
+            .UpdateScrollOffset(node_id, offset, scroll_type)?;
         // SetNeedsPaintPropertyUpdate's lifecycle mark (see
         // DidCompositorScroll); an unchanged offset marks nothing.
-        if before != offset {
+        if changed {
             self.scrolled_ids_.insert(node_id);
         }
         Some(before)

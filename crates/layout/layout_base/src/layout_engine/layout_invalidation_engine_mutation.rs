@@ -406,11 +406,11 @@ impl LayoutEngine {
                 let applied = self
                     .tree_
                     .as_mut()
-                    .is_some_and(|tree| tree.UpdateScrollOffset(node_id, offset, scroll_type));
-                if applied {
+                    .and_then(|tree| tree.UpdateScrollOffset(node_id, offset, scroll_type));
+                if applied == Some(true) {
                     self.scrolled_ids_.insert(node_id);
                 }
-                applied
+                applied.is_some()
             }
             LayoutMutation::PasswordEchoTimerFired(token) => {
                 let _scope = self.NativeScrollPassScope();
