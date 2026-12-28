@@ -1632,6 +1632,40 @@ impl<'a> PaintFragmentCursor<'a> {
         self
     }
 
+    /// PaintLayerScrollableArea::InvalidatePaintForStickyDescendants
+    /// (core/paint/paint_layer_scrollable_area.cc:2417-2440). Layout has
+    /// resolved the consumed axes already. Expose only the occurrences this
+    /// scroller owns, including sticky boxes propagated through other boxes.
+    pub fn AllConsumedStickyDescendants(
+        self,
+        mut check: impl FnMut(PaintFragmentCursor<'a>) -> bool,
+    ) -> bool {
+        let Some(object) = self.ViewLayoutObject() else {
+            return false;
+        };
+        let layout_box = foundation::DynamicTo::<crate::internal::layout_box::LayoutBox>(object);
+        // The borrowed layout result owns the box, its physical fragments
+        // and the LayoutBoxModelObjects referenced by their propagated data.
+        let Some(layout_box) = (unsafe { layout_box.as_ref() }) else {
+            return false;
+        };
+        for fragment in layout_box.PhysicalFragments() {
+            for item in fragment.StickyDescendants() {
+                let Some(descendant) = (unsafe { item.GetIfConsumed().as_ref() }) else {
+                    continue;
+                };
+                let mut occurrences = self.FragmentsForLayoutObject(descendant);
+                let Some(first) = occurrences.next() else {
+                    return false;
+                };
+                if !check(first) || !occurrences.all(&mut check) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
     pub fn FragmentsForLayoutObject(
         self,
         object: &'a LayoutObject,

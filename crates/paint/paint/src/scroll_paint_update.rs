@@ -982,11 +982,11 @@ fn state_cache_key(state: &PropertyTreeState) -> (usize, usize, usize) {
 /// InvalidatePaintForScrollOffsetChange), so no coverage is proved and
 /// nothing is recorded.
 ///
-/// Rejected, changing nothing, when an area has no ScrollTranslation slot
-/// (the ordinary walk creates it) or when the property tree carries a
-/// StickyTranslation: Chromium's InvalidatePaintForStickyDescendants
-/// (paint_layer_scrollable_area.cc:2417-2440) marks the sticky descendants
-/// for a PrePaint visit, which the retained path performs.
+/// Check the affected sticky translations before mutating any scroll slot.
+/// Blink visits the sticky descendants consumed by this scroll container
+/// (paint_layer_scrollable_area.cc:2417-2440). A visit need not change a
+/// property. A changed offset or constraint still needs the retained path's
+/// cull and coverage checks (paint_property_tree_builder.cc:917-1037).
 pub fn DirectlyUpdateCompositorScrollTranslations(
     layout: &layout::result::LayoutPaintOutput<'_>,
     scrollers: &[u64],
@@ -995,9 +995,6 @@ pub fn DirectlyUpdateCompositorScrollTranslations(
     use ScrollPaintInvalidation::*;
     let store = &prepaint.property_node_store;
     let sticky = store.sticky_offsets();
-    if !sticky.is_empty() {
-        return Err(PropertyChanged);
-    }
     let mut offsets = store.scroll_offsets();
     let mut changed = false;
     for &scroller in scrollers {
@@ -1006,6 +1003,19 @@ pub fn DirectlyUpdateCompositorScrollTranslations(
         let Some(cursor) = layout.ScrollerPaintCursor(scroller) else {
             return Err(FragmentChanged);
         };
+        if !sticky.is_empty() && !cursor.AllConsumedStickyDescendants(|descendant| {
+            let f = descendant.PaintData();
+            let owner = PaintPropertyOwner::Fragment {
+                client: f.paint.DisplayItemClientId(),
+                fragment: f.ViewDisplayItemFragment(),
+            };
+            sticky.get(&owner).is_some_and(|(offset, constraint)| {
+                f.paint.StickyOffset() == *offset
+                    && f.paint.StickyConstraint().as_ref() == Some(constraint)
+            })
+        }) {
+            return Err(PropertyChanged);
+        }
         let f = cursor.PaintData();
         let owner = PaintPropertyOwner::Fragment {
             client: f.paint.DisplayItemClientId(),
