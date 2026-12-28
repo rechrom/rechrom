@@ -1,7 +1,7 @@
 // Local example and optional reverse-proxy backend. Serve only the built
 // example and only relay to origins explicitly chosen by its operator.
 import http from 'node:http';
-import { createReadStream, existsSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -62,12 +62,14 @@ if (!url) {
 const origins = new Set([allowed(url).origin]);
 for (const extra of values['allow-origin']) origins.add(allowed(extra, true).origin);
 const relay = createRelay({ url, origins });
+// The static server keeps the default Fetch transport at the same URL.
+const home = readFileSync(resolve(site, 'index.html'), 'utf8')
+  .replace('data-transport="fetch"', 'data-transport="proxy"');
 const files = new Map([
-  ['/', 'index.html'], ['/proxy', 'index.html'],
-  ...['main.js', 'proxy.mjs', 'style.css', 'welcome.html', 'rechrom/rechrom.wasm',
-    'rechrom/rechrom.js', 'rechrom/wasi.js', 'rechrom/worker.js', 'rechrom/intl.js',
-    'rechrom/scriptruntime.js'].map(name => ['/' + name, name]),
-]);
+  'main.js', 'proxy.mjs', 'style.css', 'welcome.html', 'rechrom/rechrom.wasm',
+  'rechrom/rechrom.js', 'rechrom/wasi.js', 'rechrom/worker.js', 'rechrom/intl.js',
+  'rechrom/scriptruntime.js',
+].map(name => ['/' + name, name]));
 const server = http.createServer({ maxHeaderSize: 65536, headersTimeout: 10000,
   requestTimeout: 60000, keepAliveTimeout: 10000 }, (req, res) => {
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
@@ -80,10 +82,13 @@ const server = http.createServer({ maxHeaderSize: 65536, headersTimeout: 10000,
         req.headers['sec-fetch-site'] !== 'same-origin')) return res.writeHead(403).end();
     return relay.handle(req, res);
   }
-  const name = files.get(req.url);
-  if (!name || !['GET', 'HEAD'].includes(req.method) || !existsSync(resolve(site, name))) {
-    return res.writeHead(404).end();
+  if (!['GET', 'HEAD'].includes(req.method)) return res.writeHead(404).end();
+  if (req.url === '/') {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    return res.end(home);
   }
+  const name = files.get(req.url);
+  if (!name || !existsSync(resolve(site, name))) return res.writeHead(404).end();
   const type = name.endsWith('.html') ? 'text/html' : name.endsWith('.css') ? 'text/css'
     : name.endsWith('.wasm') ? 'application/wasm' : 'text/javascript';
   file(res, name, type);
@@ -92,7 +97,7 @@ server.maxConnections = 1024;
 const address = await listen(server, Number(values.port));
 const origin = publicOrigin ?? address;
 const host = new URL(origin).host;
-console.log(`Rechrom Web demo listening at ${address}\nOpen ${origin}/proxy`);
+console.log(`Rechrom Web demo listening at ${address}\nOpen ${origin}/`);
 function stop() {
   server.close();
   fixture?.close();

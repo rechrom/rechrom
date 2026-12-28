@@ -9,7 +9,7 @@ function showError(error) {
 
 let transport;
 try {
-  if (location.pathname === '/proxy') {
+  if (document.body.dataset.transport === 'proxy') {
     const { ProxyHTTPTransport } = await import('./proxy.mjs');
     transport = await ProxyHTTPTransport.open(showError);
   }

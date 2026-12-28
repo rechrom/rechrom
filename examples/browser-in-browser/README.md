@@ -46,10 +46,11 @@ bash examples/browser-in-browser/build.sh --compact --minimal-web-api --no-intl
 node examples/browser-in-browser/server.mjs
 ```
 
-Open <http://127.0.0.1:8080/proxy>. The default starts a second loopback
-server on an ephemeral port for `welcome.html`. Check the inner address bar
-and click **Run JavaScript**. The outer page only contacts its own origin.
-Open <http://127.0.0.1:8080/> for the original direct Fetch example.
+Open <http://127.0.0.1:8080/>. The Node server enables the relay on the
+home page and reserves `/proxy/*` for HTTP requests and session management.
+By default it starts a second loopback server on an ephemeral port for
+`welcome.html`. Check the inner address bar and click **Run JavaScript**.
+For direct Fetch at the same URL, run the Python server instead.
 
 For a site you operate, specify its initial URL and every extra origin
 needed for subresources and redirects. Use the standard build if the site
