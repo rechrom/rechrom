@@ -272,28 +272,83 @@ pub mod loong {
     }
 }
 
+// Source: src/opts/SkBlitRow_opts.h:164-187,234-239. WebAssembly uses
+// the SSE2 rounding policy for both the vector body and scalar remainder.
+/// Safety: same pixel leases and overlap contract as blit_row_s32a_opaque_raw.
+#[cfg(target_arch = "wasm32")]
+pub unsafe fn blit_row_s32a_opaque_wasm(
+    mut dst: *mut u32,
+    mut src: *const u32,
+    mut len: i32,
+    alpha: u32,
+) {
+    crate::SkASSERT!(@source b"src/opts/SkBlitRow_opts.h\0".as_ptr(),165; @condition b"alpha == 0xFF\0".as_ptr(); alpha==255);
+    if len >= 4 && dst.addr().abs_diff(src.addr()) >= 16 {
+        // A partial overlap inside a vector requires scalar load/store order.
+        let count = len as usize & !3;
+        unsafe {
+            blit_wasm(dst, src, count);
+            src = src.add(count);
+            dst = dst.add(count);
+        }
+        len -= count as i32;
+    }
+    if len > 0 {
+        blit_row_s32a_opaque_raw(dst, src, len, alpha);
+    }
+}
+
 // Source: src/opts/SkBlitRow_opts.h:74-88. Same four-lane integer
 // SrcOver as SSE2, including the 256 - alpha scale and saturated add.
 #[cfg(target_arch = "wasm32")]
 #[target_feature(enable = "simd128")]
 unsafe fn blit_wasm(dst: *mut u32, src: *const u32, count: usize) {
     use core::arch::wasm32::*;
-    let mask = u32x4_splat(0x00ff00ff);
-    for i in (0..count).step_by(4) {
-        let s = v128_load(src.add(i).cast());
-        let out = dst.add(i).cast();
-        let a = u32x4_shr(s, 24);
-        if i32x4_all_true(i32x4_eq(a, i32x4_splat(255))) {
-            v128_store(out, s);
-        } else if v128_any_true(s) {
-            let d = v128_load(out);
-            let scale = u32x4_sub(u32x4_splat(256), a);
-            let scale = v128_or(scale, u32x4_shl(scale, 16));
-            let rb = u16x8_shr(u16x8_mul(v128_and(d, mask), scale), 8);
-            let ga = v128_andnot(u16x8_mul(u16x8_shr(d, 8), scale), mask);
-            v128_store(out, u8x16_add_sat(s, v128_or(rb, ga)));
+    // A whole block can often be copied or skipped. Do not read ahead of
+    // the scalar store order for partially overlapping rows.
+    let bulk = if dst.addr().abs_diff(src.addr()) >= 64 {
+        count & !15
+    } else {
+        0
+    };
+    for i in (0..bulk).step_by(16) {
+        let input = src.add(i).cast::<v128>();
+        let out = dst.add(i).cast::<v128>();
+        let block = [
+            v128_load(input),
+            v128_load(input.add(1)),
+            v128_load(input.add(2)),
+            v128_load(input.add(3)),
+        ];
+        let all = v128_and(v128_and(block[0], block[1]), v128_and(block[2], block[3]));
+        // Only the four alpha bytes have to be 0xff.
+        if i8x16_bitmask(i8x16_eq(all, i8x16_splat(-1))) & 0x8888 == 0x8888 {
+            for (j, pixels) in block.into_iter().enumerate() {
+                v128_store(out.add(j), pixels);
+            }
+        } else if v128_any_true(v128_or(v128_or(block[0], block[1]), v128_or(block[2], block[3]))) {
+            for (j, pixels) in block.into_iter().enumerate() {
+                blend_four(out.add(j), pixels);
+            }
         }
     }
+    for i in (bulk..count).step_by(4) {
+        blend_four(dst.add(i).cast(), v128_load(src.add(i).cast()));
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[inline]
+#[target_feature(enable = "simd128")]
+unsafe fn blend_four(out: *mut core::arch::wasm32::v128, s: core::arch::wasm32::v128) {
+    use core::arch::wasm32::*;
+    let d = v128_load(out);
+    let mask = u32x4_splat(0x00ff00ff);
+    let scale = u32x4_sub(u32x4_splat(256), u32x4_shr(s, 24));
+    let scale = v128_or(scale, u32x4_shl(scale, 16));
+    let rb = u16x8_shr(u16x8_mul(v128_and(d, mask), scale), 8);
+    let ga = v128_andnot(u16x8_mul(u16x8_shr(d, 8), scale), mask);
+    v128_store(out, u8x16_add_sat(s, v128_or(rb, ga)));
 }
 
 // Source: src/opts/SkBlitRow_opts.h:164-166
@@ -308,17 +363,6 @@ pub unsafe fn blit_row_s32a_opaque_raw(
     alpha: u32,
 ) {
     crate::SkASSERT!(@source b"src/opts/SkBlitRow_opts.h\0".as_ptr(),165; @condition b"alpha == 0xFF\0".as_ptr(); alpha==255);
-    #[cfg(target_arch = "wasm32")]
-    if len >= 4 && dst.addr().abs_diff(src.addr()) >= 16 {
-        // A partial overlap inside a vector requires scalar load/store order.
-        let count = len as usize & !3;
-        unsafe {
-            blit_wasm(dst, src, count);
-            src = src.add(count);
-            dst = dst.add(count);
-        }
-        len -= count as i32;
-    }
     while len > 0 {
         unsafe {
             dst.write(SkPMSrcOver(src.read(), dst.read()));

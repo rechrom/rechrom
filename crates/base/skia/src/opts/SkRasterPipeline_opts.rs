@@ -58,6 +58,9 @@ pub mod disabled_lowp {
     ) {
     }
 }
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod wasm_lowp;
+
 // Native scalar helpers. These scalar types/functions implement only the
 // SKRP_CPU_SCALAR branch; no vector/ISA implementation credit is inferred.
 pub mod scalar_native {

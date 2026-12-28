@@ -22,6 +22,10 @@ in `target/web/`. The default build also writes `intl.js`. Deploy the files
 from the same build together.
 To create a local npm tarball run `npm pack` from the output directory.
 
+The Web build sets Rust optimization level 3 for `skia`, `renderer_skia`
+and `renderer`. Other crates default to level 1. This keeps the pixel loops
+optimized while limiting the size of the rest of the engine.
+
 The default build strips function names, shortens relocated instructions
 and runs `wasm-opt -Oz`. It caches the optimized module beside Cargo's
 output and reuses it while the linked bytes, optimizer version and flags
@@ -464,7 +468,12 @@ memory limit remains 1 GiB.
 Skia's native N32 format, software tiles, render passes and Canvas ImageData
 use RGBA8888 on Web. The host copies full-width changes in one typed array
 operation and copies narrower changes row by row, without channel conversion.
-WebAssembly SIMD128 accelerates SrcOver and wide fills.
+SkOpts selects an eight-pixel SIMD128 low-precision pipeline for supported
+RGBA8888 programs, including nearest image sampling and source-over blending.
+If any stage is missing, Skia compiles the entire program with the scalar
+high-precision table. The separate row blitter keeps the existing Web
+integer rounding for both its SIMD blocks and scalar tail. Solid fills
+use SIMD stores or `memory.fill` for long runs of a single byte.
 For an axis-aligned linear gradient with no destination input, the compiled
 pipeline can repeat an identical span after a complete dither period.
 

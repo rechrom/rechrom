@@ -76,8 +76,14 @@ pub unsafe fn memsetT_raw<T: WideLane>(buffer: *mut T, value: T, count: usize) {
 #[cfg(target_arch = "wasm32")]
 #[target_feature(enable = "simd128")]
 unsafe fn fill_vectors(dst: *mut u8, value: *const u8, n: usize) {
-    use core::arch::wasm32::{v128_load, v128_store};
+    use core::arch::wasm32::{u8x16_splat, v128_any_true, v128_load, v128_store, v128_xor};
     let lanes = v128_load(value.cast());
+    // Solid white and transparent spans can use Wasm memory.fill. Keep
+    // short fills and nonuniform colors on the vector store path.
+    if n >= 8 && !v128_any_true(v128_xor(lanes, u8x16_splat(*value))) {
+        core::ptr::write_bytes(dst, *value, n * 16);
+        return;
+    }
     for i in 0..n {
         v128_store(dst.add(i * 16).cast(), lanes);
     }

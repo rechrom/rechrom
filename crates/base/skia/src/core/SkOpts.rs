@@ -572,10 +572,22 @@ pub(crate) fn active_dispatches() -> (Option<PipelineDispatch>, PipelineDispatch
                 pair
             };
         }
+        #[cfg(target_arch = "wasm32")]
+        {
+            use scalar::wasm_lowp;
+            let lowp = (!scalar::disabled_lowp::COMPILE_DISABLED).then_some(PipelineDispatch {
+                ops: &wasm_lowp::OPS,
+                terminal: Some(wasm_lowp::TERMINAL),
+                start: wasm_lowp::start_pipeline,
+                stride: 8,
+            });
+            (lowp, scalar_dispatch())
+        }
         #[cfg(not(any(
             target_arch = "x86",
             target_arch = "x86_64",
             target_arch = "loongarch64",
+            target_arch = "wasm32",
             all(target_arch = "aarch64", target_feature = "neon")
         )))]
         {

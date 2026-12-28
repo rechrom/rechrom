@@ -11,6 +11,10 @@ fn defaults() -> Dispatch {
         color32: k::blit_row_color32_raw,
         opaque: k::blit_row_s32a_opaque_raw,
     };
+    #[cfg(target_arch = "wasm32")]
+    {
+        d.opaque = k::blit_row_s32a_opaque_wasm;
+    }
     #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     {
         d.opaque = k::neon::blit_row_s32a_opaque;
