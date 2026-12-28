@@ -40,7 +40,8 @@ impl IDLArea {
 
 pub(crate) struct GeneratedBindingTable {
     pub(crate) registry: IDLRegistry,
-    areas: HashMap<&'static str, IDLArea>,
+    // Probed by interface name on every host call: WTF-style string hashing.
+    areas: foundation::TrustedIdentityHashMap<&'static str, IDLArea>,
 }
 
 impl GeneratedBindingTable {
@@ -54,7 +55,7 @@ pub(crate) fn GeneratedBindings() -> &'static GeneratedBindingTable {
     TABLE.get_or_init(|| {
         let mut table = GeneratedBindingTable {
             registry: IDLRegistry::default(),
-            areas: HashMap::new(),
+            areas: foundation::TrustedIdentityHashMap::default(),
         };
         for (area, entries) in [
             (IDLArea::Events, webapi_events::bindings::INTERFACES),
@@ -78,11 +79,11 @@ pub(crate) fn GeneratedBindings() -> &'static GeneratedBindingTable {
 /// `crate::DOMBootstrapSource`'s order; Blink's WrapperTypeInfo of a
 /// generated callback): the entry a member function names.
 pub(crate) fn RealmInterface(interface: &str) -> Option<&'static IDLInterfaceEntry> {
-    static TABLE: std::sync::OnceLock<HashMap<&'static str, &'static IDLInterfaceEntry>> =
+    static TABLE: std::sync::OnceLock<foundation::TrustedIdentityHashMap<&'static str, &'static IDLInterfaceEntry>> =
         std::sync::OnceLock::new();
     TABLE
         .get_or_init(|| {
-            let mut table = HashMap::new();
+            let mut table = foundation::TrustedIdentityHashMap::default();
             for entries in [
                 webapi_events::bindings::INTERFACES,
                 webapi_dom::bindings::INTERFACES,

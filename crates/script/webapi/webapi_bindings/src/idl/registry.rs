@@ -4,7 +4,10 @@
 //! `IDLInterfaceEntry` per interface; the facade registers each area's
 //! entries and looks members up along the inheritance chain.
 
-use std::collections::HashMap;
+// Consulted by name on every generated host call (Declaring, Interface):
+// WTF-style string hashing (foundation::identity_hash), as Blink's
+// AtomicString-keyed tables, not a keyed SipHash.
+use foundation::TrustedIdentityHashMap as HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum IDLConstantValue {
