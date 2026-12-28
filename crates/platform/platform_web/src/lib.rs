@@ -46,11 +46,8 @@ pub fn services(
     use platform::{PlatformServices, UserAgentPlatform};
     PlatformServices {
         http,
-        // Match the Canvas backing so software tiles can use the N32 blitter.
-        compositor: platform::CompositorPreferences {
-            bgra_output: true,
-            ..Default::default()
-        },
+        // Skia N32, software tiles and the Canvas output all use RGBA.
+        compositor: platform::CompositorPreferences::default(),
         fonts: fonts::services(),
         pointer_devices: Arc::new(move || pointers),
         available_parallelism: std::num::NonZeroUsize::new(cores),

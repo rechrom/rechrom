@@ -39,6 +39,15 @@ pub enum PixelFormat {
     Bgrx8888,
 }
 
+impl PixelFormat {
+    /// Native premultiplied render-pass storage (SkColorType.h:147-155).
+    pub const N32: Self = if crate::src::core::SkColorPriv::SK_PMCOLOR_IS_BGRA {
+        Self::Bgra8888
+    } else {
+        Self::Rgba8888
+    };
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TargetError {
     InvalidLayout,
@@ -254,7 +263,7 @@ impl<'pixels> RasterTarget<'pixels> {
     /// `SkBlitRow` implementation.
     ///
     /// This is the same terminal row operation used by Skia's sprite blitter;
-    /// it avoids rebuilding an image shader for the common 1:1 tile case. The
+    /// it avoids rebuilding an image shader for a 1:1 render-pass draw. The
     /// caller supplies device-space coordinates after applying Canvas' matrix
     /// and clip. Returning `false` means the validated N32 fast path does not
     /// apply and Canvas must perform the draw.
@@ -277,7 +286,9 @@ impl<'pixels> RasterTarget<'pixels> {
         let mut trace = browser_tracing::span("renderer", "Renderer.Skia.N32Blit");
         trace.set("mode", mode as u8 as f64);
         trace.set("pixels", width.max(0) as f64 * height.max(0) as f64);
-        if !matches!(self.format, PixelFormat::Bgra8888 | PixelFormat::Bgrx8888)
+        let matches_n32 = self.format == PixelFormat::N32
+            || (self.format == PixelFormat::Bgrx8888 && PixelFormat::N32 == PixelFormat::Bgra8888);
+        if !matches_n32
             || source_width <= 0
             || source_height <= 0
             || width <= 0

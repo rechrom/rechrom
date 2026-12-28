@@ -1422,7 +1422,7 @@ impl TranslatedSoftwareRenderer {
             bounds.width(),
             bounds.height(),
             bounds.width() as usize * 4,
-            PixelFormat::Bgra8888,
+            PixelFormat::N32,
             None,
         )
         .map_err(|error| raster_error("translated filter target creation failed", error))?;
@@ -1509,7 +1509,7 @@ impl TranslatedSoftwareRenderer {
                 output.width(),
                 output.height(),
                 output.width() as usize * 4,
-                PixelFormat::Bgra8888,
+                PixelFormat::N32,
                 None,
             )
             .map_err(|error| raster_error("translated backdrop crop allocation failed", error))?;
@@ -1545,7 +1545,7 @@ impl TranslatedSoftwareRenderer {
             output.width(),
             output.height(),
             output.width() as usize * 4,
-            PixelFormat::Bgra8888,
+            PixelFormat::N32,
             None,
         )
         .map_err(|error| raster_error("translated backdrop output allocation failed", error))?;
@@ -1656,7 +1656,7 @@ impl TranslatedSoftwareRenderer {
                 output.width(),
                 output.height(),
                 output.width() as usize * 4,
-                PixelFormat::Bgra8888,
+                PixelFormat::N32,
                 None,
             )
             .map_err(|error| raster_error("translated backdrop clip allocation failed", error))?;
@@ -1765,7 +1765,7 @@ impl TranslatedSoftwareRenderer {
         let info = image_info(
             captured.rect.width(),
             captured.rect.height(),
-            viz_common::shared_image_format::SinglePlaneFormat::BGRA_8888,
+            PassBacking::FORMAT,
         )?;
         let row_bytes = captured.rect.width() as usize * 4;
         if !target
@@ -2177,7 +2177,7 @@ impl TranslatedSoftwareRenderer {
             backing.rect.width(),
             backing.rect.height(),
             backing.rect.width() as usize * 4,
-            PixelFormat::Bgra8888,
+            PixelFormat::N32,
         );
         if result.is_ok() {
             backing.drawn_rect = self.current_rect;

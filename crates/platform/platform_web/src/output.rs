@@ -9,7 +9,7 @@ use std::{
 
 #[link(wasm_import_module = "rechrom")]
 extern "C" {
-    fn present_bgra(
+    fn present_rgba(
         ptr: *const u32,
         width: u32,
         height: u32,
@@ -18,6 +18,8 @@ extern "C" {
         id: u32,
     );
 }
+
+const _: () = assert!(skia::src::core::SkColorPriv::SK_PMCOLOR_IS_RGBA);
 
 struct Pending {
     id: u32,
@@ -76,7 +78,7 @@ impl OutputDevice for Canvas {
             let mut state = self.0.lock().unwrap();
             (state.last.take(), state.generation)
         };
-        let (buffer, repair) = SoftwareBuffer::acquire(previous, &request, PixelFormat::Bgra8888)?;
+        let (buffer, repair) = SoftwareBuffer::acquire(previous, &request, PixelFormat::Rgba8888)?;
         let canvas = self.clone();
         let size = request.size;
         let id = request.sequence as u32;
@@ -115,7 +117,7 @@ impl OutputDevice for Canvas {
                     .collect();
                 let ptr = state.pending.as_ref().unwrap().buffer.pixels().as_ptr();
                 unsafe {
-                    present_bgra(
+                    present_rgba(
                         ptr,
                         size.width,
                         size.height,

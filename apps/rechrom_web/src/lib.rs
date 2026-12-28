@@ -158,7 +158,19 @@ pub extern "C" fn start(
     primary_pointer: i32,
     primary_hover: i32,
     max_touch_points: i32,
+    initial_heap_bytes: usize,
 ) -> bool {
+    // WASI's allocator gets its arena from memory.grow, above the initial
+    // imported memory. Grow once before the rendering and document workers
+    // start. Concurrent growth during startup has caused bulk copies and
+    // fills in other workers to trap in Chromium. Do not touch the pages or
+    // retain the allocation. A smaller heap can still grow on demand.
+    if initial_heap_bytes != 0 {
+        let mut arena = Vec::<u8>::new();
+        if arena.try_reserve_exact(initial_heap_bytes).is_ok() {
+            drop(std::hint::black_box(arena));
+        }
+    }
     let pointers = PointerDevices {
         pointer_types,
         hover_types,

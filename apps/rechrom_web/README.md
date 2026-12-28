@@ -415,6 +415,14 @@ The probe counts at most one update per host animation frame and requires
 a changed region covering at least 75% of the canvas. It reports delivery
 rate and the 95th percentile interval between updates.
 
+For a long page served by the Node relay example, run
+`python3 apps/rechrom_web/tests/scroll.py http://127.0.0.1:8080/ --dpr 2`.
+The test scrolls at 280 CSS pixels per second and reports the host callback
+rate alongside large Canvas updates. Use `--trackpad` to replay the recorded
+macOS gestures with their original timing. This recording includes pauses
+and reversals. Use `--settle` to allow more time for the page to load.
+Run on the intended display to measure its refresh cadence.
+
 ### Optional HTTP transport
 
 Pass a per-browser `transport` object to `createBrowser` to handle single HTTP
@@ -444,8 +452,19 @@ owns the application event loop. A thread created by the engine runs
 `wasi_thread_start` in another worker with that memory. The outer UI thread
 does not block on Rust. The host supplies animation frames on demand.
 
-The Web output device and compositor use BGRA8888 to match Skia's native
-software tiles. WebAssembly SIMD128 accelerates SrcOver and wide fills.
+The Web host imports 64 MiB for static data and the reactor stack. Before
+spawning workers it asks the WASI allocator to reserve heap space and immediately
+returns it for reuse. This reduces concurrent shared memory growth during
+startup. Linear memory stays enlarged, but the application does not write
+the reserved pages. The default `initialHeapMiB` of 672 covers the observed
+roughly 635 MiB startup heap on a long repository page at 2× scale. Set
+`initialHeapMiB: 0` in `createBrowser` to grow entirely on demand. The shared
+memory limit remains 1 GiB.
+
+Skia's native N32 format, software tiles, render passes and Canvas ImageData
+use RGBA8888 on Web. The host copies full-width changes in one typed array
+operation and copies narrower changes row by row, without channel conversion.
+WebAssembly SIMD128 accelerates SrcOver and wide fills.
 For an axis-aligned linear gradient with no destination input, the compiled
 pipeline can repeat an identical span after a complete dither period.
 
@@ -456,6 +475,8 @@ It returns the swap ID even if a resize made the frame obsolete. Until that
 acknowledgement, Rust keeps the frame alive and read-only. Only successfully
 consumed frames can seed incremental rendering. A new or invalidated surface
 requests full damage. Canvas does not expose a physical presentation timestamp.
+The host forwards the actual animation frame timestamps and estimates the
+refresh interval from the median of up to five recent short intervals.
 
 The shared network service admits requests by priority and applies request
 policy on each hop. The default Web adapter sends one prepared request through Fetch.

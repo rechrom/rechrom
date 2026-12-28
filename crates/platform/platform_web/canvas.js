@@ -36,6 +36,7 @@ function encodeHeaders(headers) {
 }
 
 export async function createBrowser({ canvas, url = 'about:home', transport = localFetch, textInput = createTextInput, fonts = true,
+  initialHeapMiB = 672,
   wasm = new URL('./rechrom.wasm', import.meta.url), onFirstFrame, onTitle, onError = console.error }) {
   if (!crossOriginIsolated) throw new Error('Rechrom needs cross-origin isolation (COOP and COEP)');
   if (typeof transport?.start !== 'function') throw new TypeError('Expected transport.start(request)');
@@ -44,7 +45,12 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
   const response = await fetch(wasm);
   if (!response.ok) throw new Error(`Rechrom WASM download failed (${response.status})`);
   const module = await WebAssembly.compileStreaming(response);
-  const memory = new WebAssembly.Memory({ initial: 2048, maximum: 16384, shared: true });
+  // WASI sbrk starts above the imported memory. Keep room here for the
+  // reactor's static data and stack, then reserve heap via the allocator.
+  const initial = 1024, maximum = 16384;
+  if (!Number.isInteger(initialHeapMiB) || initialHeapMiB < 0 || initialHeapMiB * 16 > maximum - initial)
+    throw new RangeError('initialHeapMiB must fit in the shared WebAssembly memory');
+  const memory = new WebAssembly.Memory({ initial, maximum, shared: true });
   const counters = new Int32Array(new SharedArrayBuffer(12));
   counters[0] = 2; // WASI thread ids start after the main thread.
   const workers = new Set(), requests = new Map();
@@ -52,6 +58,21 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
   const { signal } = lifetime;
   const ready = Promise.withResolvers();
   let ui, raf, interval = 1 / 60, previous;
+  const intervals = [];
+  function frame(t) {
+    const delta = (t - previous) / 1000;
+    previous = t;
+    // Callbacks are requested on demand. A missed callback should not
+    // temporarily report a slower display to the compositor. A short
+    // median still follows a sustained change of display refresh rate.
+    if (delta > 0 && delta < 0.04) {
+      if (intervals.length === 5) intervals.shift();
+      intervals.push(delta);
+      const sorted = intervals.slice().sort((a, b) => a - b);
+      interval = sorted[(sorted.length - 1) >> 1];
+    }
+    ui.postMessage({ type: 'frame', timestamp: (performance.timeOrigin + t) / 1000, interval });
+  }
   const post = (type, args = [], strings = []) => ui.postMessage({ type, args, strings });
   let editor, sequence = 0;
   function edit(kind, text = '', start = 0, end = start) {
@@ -142,8 +163,8 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
       reply(id, 0, encoder.encode(String(error)));
     }
   }
-  // ImageData requires unshared RGBA storage. Convert only damaged pixels
-  // while reading the leased BGRA surface, reusing one image across frames.
+  // ImageData requires unshared storage. Copy full-width damage in one
+  // operation and retain the row stride for narrow updates.
   let image, words;
   function present({ ptr, damage }) {
     if (!image || image.width !== width || image.height !== height) {
@@ -155,11 +176,12 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
     const src = new Uint32Array(memory.buffer, ptr, width * height);
     for (let i = 0; i < damage.length; i += 4) {
       const x = damage[i], y = damage[i + 1], w = damage[i + 2], h = damage[i + 3];
-      for (let row = 0, offset = y * width + x; row < h; row++, offset += width) {
-        for (let j = offset, end = offset + w; j < end; j++) {
-          const p = src[j];
-          words[j] = (p & 0xff00ff00) | ((p & 255) << 16) | ((p >>> 16) & 255);
-        }
+      const start = y * width + x;
+      if (w === width) {
+        words.set(src.subarray(start, start + w * h), start);
+      } else {
+        for (let row = 0, offset = start; row < h; row++, offset += width)
+          words.set(src.subarray(offset, offset + w), offset);
       }
       context.putImageData(image, 0, 0, x, y, w, h);
     }
@@ -174,14 +196,7 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
         case 'spawn': startWorker({ tid: m.tid, arg: m.arg }); break;
         case 'finished': workers.delete(worker); break;
         case 'wake': post('wake'); break;
-        case 'frame':
-          raf = requestAnimationFrame(t => {
-            const delta = (t - previous) / 1000;
-            if (delta > 0 && delta < 0.04) interval = delta;
-            previous = t;
-            ui.postMessage({ type: 'frame', timestamp: (performance.timeOrigin + t) / 1000, interval });
-          });
-          break;
+        case 'frame': raf = requestAnimationFrame(frame); break;
         case 'present':
           if (m.width !== width || m.height !== height) {
             post('presented', [m.id, false]);
@@ -238,7 +253,7 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
     (matches(prefix + 'pointer: fine') ? 4 : 0)) || 1;
   const hover = prefix => matches(prefix + 'hover: hover') ? 2 : 1;
   const pointers = [pointerTypes('any-'), hover('any-'), pointerTypes(''), hover(''), navigator.maxTouchPoints];
-  ui = startWorker({ pointers, size: [width, height, devicePixelRatio],
+  ui = startWorker({ pointers, initialHeapBytes: initialHeapMiB * 1048576, size: [width, height, devicePixelRatio],
     settings: [url, location.origin, navigator.language, zone, navigator.platform,
       canFormat ? '1' : '0', transport === localFetch ? 'fetch' : 'http'] });
   observer.observe(canvas);

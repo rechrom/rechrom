@@ -38,7 +38,7 @@ const rechrom = {
       value: ptr ? value : '•'.repeat(length), start, end, caret: { x, y, width, height } } });
   },
   text_input_end() { send({ type: 'text', state: null }); },
-  present_bgra(ptr, width, height, rects, count, id) {
+  present_rgba(ptr, width, height, rects, count, id) {
     // Rust owns the shared frame until the UI acknowledges this swap.
     // The rectangle list alone is borrowed for the duration of the import.
     const damage = new Uint32Array(memory.buffer, rects, count * 4).slice();
@@ -91,7 +91,7 @@ self.onmessage = async ({ data: msg }) => {
         }
         api._initialize();
         input(encoder.encode(msg.settings.join('\0')));
-        if (!api.start(...msg.size, navigator.hardwareConcurrency || 0, ...msg.pointers)) {
+        if (!api.start(...msg.size, navigator.hardwareConcurrency || 0, ...msg.pointers, msg.initialHeapBytes)) {
           throw new Error('Rechrom startup failed');
         }
         send({ type: 'ready' });

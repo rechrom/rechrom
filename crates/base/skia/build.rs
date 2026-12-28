@@ -97,9 +97,12 @@ fn main() {
     }
 
     // Embedding source: chromium/skia/config/SkUserConfig.h:79-84.
-    // The Chromium Android target uses Skia's generic defaults. Every other
-    // target gets the user-config definitions, overriding earlier definitions.
-    if !native.android_defined {
+    // Android uses Skia's generic defaults. The Web embedder uses the
+    // same RGBA order as Canvas ImageData (SkTypes.h:38-53).
+    if target_os == "wasi" {
+        println!("cargo:rustc-env=SK_R32_SHIFT=0");
+        println!("cargo:rustc-env=SK_B32_SHIFT=16");
+    } else if !native.android_defined {
         println!("cargo:rustc-env=SK_R32_SHIFT=16");
         println!("cargo:rustc-env=SK_B32_SHIFT=0");
     }

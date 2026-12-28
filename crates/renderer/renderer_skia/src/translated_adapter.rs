@@ -48,6 +48,14 @@ pub(crate) struct PassBacking {
 }
 
 impl PassBacking {
+    // SoftwareRenderer allocates native 32-bit SkBitmap pass backings.
+    // Keep the SkImage metadata in sync with the canvas that populated them.
+    pub(crate) const FORMAT: SharedImageFormat = match TranslatedPixelFormat::N32 {
+        TranslatedPixelFormat::Rgba8888 => SinglePlaneFormat::RGBA_8888,
+        TranslatedPixelFormat::Bgra8888 => SinglePlaneFormat::BGRA_8888,
+        TranslatedPixelFormat::Bgrx8888 => unreachable!(),
+    };
+
     pub(crate) fn new(rect: Rect) -> io::Result<Self> {
         let length = (rect.width() as usize)
             .checked_mul(rect.height() as usize)
@@ -66,7 +74,7 @@ impl PassBacking {
             self.rect.width(),
             self.rect.height(),
             self.rect.width() as usize * 4,
-            SinglePlaneFormat::BGRA_8888,
+            Self::FORMAT,
         )
     }
 }
@@ -939,7 +947,7 @@ pub(crate) fn publish(
                     (damage.y() as usize + row) * target.row_stride + damage.x() as usize;
                 let src = &backing.pixels[source_start..source_start + row_pixels];
                 let dst = &mut target.pixels[target_start..target_start + row_pixels];
-                if target.format == PixelFormat::Bgra8888 {
+                if target_format(target.format) == TranslatedPixelFormat::N32 {
                     dst.copy_from_slice(src);
                 } else if !crate::render_target::swizzle_bgra_to_rgba(src, bytemuck::cast_slice_mut(dst)) {
                     return Err(io::Error::other("invalid RGBA output row"));
