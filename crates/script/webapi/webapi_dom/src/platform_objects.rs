@@ -875,7 +875,17 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
             .entry((element, attribute))
             .or_insert_with(|| Rc::new(DOMTokenListNative { element, attribute }))
             .clone();
-        let id = self.store.EnsureObject(Rc::new(NativeTokenList(native)));
+        // [SameObject]: Blink's generated getter returns the wrapper the
+        // element's rare data already holds. The wrapper the store bound to
+        // this native's identity (`NativeTokenList::ScriptIdentity`, the
+        // address of `native`) is the one `EnsureObject` would return
+        // without binding anything, so only a list without a live wrapper
+        // allocates its store object.
+        let identity = Rc::as_ptr(&native) as *const () as usize;
+        let id = match self.store.WrapperId(identity) {
+            Some(id) => id,
+            None => self.store.EnsureObject(Rc::new(NativeTokenList(native))),
+        };
         value(HostValue::Object(HostObjectRef { id }))
     }
 

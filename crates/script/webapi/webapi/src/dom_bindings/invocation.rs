@@ -106,6 +106,14 @@ impl DOMJavaScriptBindings {
         if let Some(prepared) = self.PrepareNodeBindingMember(call) {
             return prepared;
         }
+        // A generated member of a DOMTokenList or CSSStyleDeclaration
+        // wrapper, or a named property callback on a CSSStyleDeclaration:
+        // no branch below but the animation and IndexedDB bindings can
+        // answer it (`PrepareTokenListOrStyleMember`), so it skips the
+        // Window-store, fetch, CSS, WebGL and receiver-member probes.
+        if let Some(prepared) = self.PrepareTokenListOrStyleMember(call) {
+            return prepared;
+        }
         // The global's indexed property getter (V8Window's indexed
         // interceptor, `GLOBAL_INDEXED_GETTER`): DOMWindow::
         // AnonymousIndexedGetter (dom_window.cc:462-472), the frame's child
@@ -1105,6 +1113,149 @@ impl DOMJavaScriptBindings {
             return Some(Some(continuation));
         }
         Some(self.PrepareReceiverMember(call))
+    }
+
+    /// PrepareHostInvocation for a call on a DOMTokenList wrapper
+    /// (Element.classList, relList, ...) or a CSSStyleDeclaration wrapper
+    /// (ElementCSSInlineStyle.style, getComputedStyle, CSSStyleRule.style):
+    /// a generated member's typed call (`HostCall::binding`) declared by
+    /// that interface with the wrapper first, the generated attribute getter
+    /// `__domAttributeGetter(wrapper, interface, member)` of that interface,
+    /// or (CSSStyleDeclaration only) a named property interceptor callback
+    /// on the wrapper (`el.style.color = 'red'`: V8CSSStyleDeclaration's
+    /// NamedPropertySetterCallback, a raw `kCall` whose receiver is the
+    /// holder). `None` for any other call, which keeps the full chain;
+    /// otherwise the chain's answer.
+    ///
+    /// Blink's generated callbacks (bind_gen operation.py
+    /// `make_operation_callback_def`, attribute.py
+    /// `make_attribute_get_callback_def`, interface.py
+    /// `make_named_property_handler`) call DOMTokenList::contains or
+    /// CSSStyleDeclaration::AnonymousNamedSetter directly; they never ask
+    /// every other wrapper type first. Here the chain's other branches
+    /// answer none of these calls:
+    ///
+    /// - Wrapper identities. A DOMTokenList's id is bound by the Window
+    ///   store (`DOMArea::TokenListFor` -> `EnsureObject`, not an
+    ///   EventTarget, so `Allocate`); a declaration's id comes from the CSS
+    ///   wrapper table (`CSSWrapperIds::Id`). Both allocate from the
+    ///   bindings' one counter (`next_collection_id`, from 1 << 62,
+    ///   embedder.rs), which the collection table, the DOMException records
+    ///   and every Window-store wrapper share; the CSS table's only other
+    ///   ids are FontFaceSets' store-allocated EventTargets. The store binds
+    ///   one native per id, so a token list's id names a `NativeTokenList`
+    ///   and no other native, and a declaration's id names no store native
+    ///   at all. This holds only while the Window store is the bindings'
+    ///   own (`window_store` and `native_store` the same store, as at
+    ///   construction); a Window reused across Documents keeps the previous
+    ///   bindings' store, whose ids came from another counter, so that case
+    ///   keeps the full chain.
+    /// - So the receiver-keyed branches decline: the Window store's
+    ///   Storage, IdleDeadline, Performance, GPU, Path2D and 2D-context
+    ///   members (native downcasts or `ScriptInterfaceName` lists without
+    ///   DOMTokenList), the WebGL contexts (ids from 1 << 60, a separate
+    ///   table), FontFaceSet / CSSStyleSheet `replace` / `load` (the CSS
+    ///   table: no token list id), the fetch area (`ReceiverInterface`: no
+    ///   fetch interface named DOMTokenList, no bound Event), DataTransfer,
+    ///   CustomElementRegistry, CloseWatcher, History, MediaQueryList, the
+    ///   supplements, TreeWalker / NodeIterator and XPathEvaluator (native
+    ///   downcasts), and HTMLSelectElement / HTMLOptionsCollection
+    ///   add / remove (`PrepareTextAndOptions`: no options collection, no
+    ///   select node).
+    /// - The Window branches require receiver id 0 (or the Window-owned
+    ///   Navigator / Clipboard ids); the interface-keyed getter and setter
+    ///   branches name other interfaces (Document, Window, HTMLElement,
+    ///   SVGElement, MathMLElement, the CSSRule family, FontFace,
+    ///   FontFaceSet, Event, HTMLIFrameElement, Storage, History, ...);
+    ///   `GeneratedCall::Read` and every raw-member branch decline a raw
+    ///   call on a non-zero receiver (a named property callback).
+    /// - The receiver-member tail (`PrepareReceiverMember`) answers none
+    ///   either: the `'operations` group matches members these interfaces
+    ///   do not declare (execCommand, requestFullscreen, scrollIntoView,
+    ///   checkVisibility, elementFromPoint, caretRangeFromPoint, ...,
+    ///   `__rangeCreate`) or needs a node or live Range receiver; the raw
+    ///   members it prepares (`__abort*`, `__navigation*`, dispatchEvent,
+    ///   checkValidity, ...) are no member of theirs; an EventHandler
+    ///   accessor is excluded below (neither interface has one); and its
+    ///   node check returns `None`.
+    ///
+    /// The two branches whose bindings the chain runs for every call that
+    /// reaches them run here in the chain's order: `PrepareAnimationMember`
+    /// (binds the Document's animation host) and `PrepareIndexedDBMember`
+    /// (binds the Page's IndexedDB backend). The invocation then dispatches
+    /// the call (`call`'s token-list route, `DispatchCSS`, or
+    /// `CallNamedProperty`). A branch added to PrepareHostInvocation that
+    /// answers a call on one of these receivers must also be added here,
+    /// in the same relative order.
+    fn PrepareTokenListOrStyleMember(&self, call: &HostCall<'_>) -> Option<Option<HostContinuation>> {
+        use javascript::javascript_runtime::HostBindingKind;
+        if call.operation != HostOperation::kCall || call.symbol != HostSymbol::kNone {
+            return None;
+        }
+        if !self.OwnsWindowStore() {
+            return None;
+        }
+        // Whether wrapper `id` is one of `interface`'s wrappers here.
+        let receiver_of = |id: HostObjectId, interface: &str| match interface {
+            "DOMTokenList" => self.IsTokenList(id),
+            "CSSStyleDeclaration" => self.IsStyleDeclarationWrapper(id),
+            _ => false,
+        };
+        let accepted = if call.receiver == 0 {
+            match BindingMemberRef::Of(call) {
+                // A generated member's typed call, its receiver first as a
+                // plain object reference (a retained one keeps the chain).
+                Some(binding) => {
+                    !matches!(
+                        binding.kind,
+                        HostBindingKind::EventHandlerGetter | HostBindingKind::EventHandlerSetter
+                    ) && matches!(
+                        call.arguments,
+                        [HostValue::Object(HostObjectRef { id }), ..]
+                            if receiver_of(*id, binding.interface.name)
+                    )
+                }
+                // The generated attribute getter.
+                None => {
+                    call.member == "__domAttributeGetter"
+                        && matches!(
+                            call.arguments,
+                            [HostValue::Object(HostObjectRef { id }), HostValue::String(interface), ..]
+                                if receiver_of(*id, interface.as_str())
+                        )
+                }
+            }
+        } else {
+            // A named property interceptor callback on its holder.
+            call.binding.is_none()
+                && NamedPropertyCallback::FromMember(call.member).is_some()
+                && self.IsStyleDeclarationWrapper(call.receiver)
+        };
+        if !accepted {
+            return None;
+        }
+        let local = |value: &HostValue| self.LocalHostObject(value);
+        // The animation host binding the chain runs for every call reaching
+        // it (no Animation, KeyframeEffect or timeline is one of these
+        // wrappers, and Animatable's members are Element's / Document's).
+        if let Some(continuation) = self.PrepareAnimationMember(call, &local) {
+            return Some(Some(continuation));
+        }
+        // Binds the IndexedDB backend as the chain's does (no IndexedDB
+        // object is one of these wrappers).
+        if let Some(continuation) = self.PrepareIndexedDBMember(call, &local) {
+            return Some(Some(continuation));
+        }
+        Some(None)
+    }
+
+    /// Whether the Window store is this bindings' own (`window_store` and
+    /// `native_store` the same store, as at construction): every wrapper
+    /// id the bindings read then comes from its one counter. A Window
+    /// reused across Documents keeps the previous bindings' store
+    /// (`CopyWindowIDLBindingsForReuse`), whose ids came from another one.
+    pub(super) fn OwnsWindowStore(&self) -> bool {
+        Rc::ptr_eq(&self.native_store, &self.window_store)
     }
 
     /// HTMLElement.innerText's setter and HTMLOptionsCollection's mutators

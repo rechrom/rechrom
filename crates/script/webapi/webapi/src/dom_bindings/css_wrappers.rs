@@ -96,6 +96,22 @@ impl DOMJavaScriptBindings {
         css_area!(self).SetAdoptedStyleSheets(Doors(&mut self.services.host).1, scope, sheets)
     }
 
+    /// Whether `id` is a CSSStyleDeclaration wrapper of this realm: an
+    /// element's inline or computed declaration, or a rule's
+    /// StyleRuleCSSStyleDeclaration (`CSSWrapperTable::InterfaceName`'s
+    /// CSSStyleDeclaration keys). Their ids come from the bindings' wrapper
+    /// counter (`CSSWrapperIds::Id`).
+    pub(super) fn IsStyleDeclarationWrapper(&self, id: HostObjectId) -> bool {
+        matches!(
+            self.css_wrappers.borrow().Key(id),
+            Some(
+                CSSWrapperKey::InlineStyle(_)
+                    | CSSWrapperKey::ComputedStyle(..)
+                    | CSSWrapperKey::RuleStyle(..)
+            )
+        )
+    }
+
     pub(super) fn CSSReceiverOf(&self, id: HostObjectId) -> Option<Option<CSSReceiver>> {
         css_area!(self).ReceiverOf(id)
     }

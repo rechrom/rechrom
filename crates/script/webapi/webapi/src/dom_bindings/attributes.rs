@@ -104,6 +104,30 @@ impl DOMJavaScriptBindings {
         if interface == "DOMException" {
             return self.DOMExceptionMember(receiver, member);
         }
+        // DOMTokenList.length / value (V8DOMTokenList's generated getters
+        // call DOMTokenList::length / value directly). The brand check above
+        // accepted the receiver as a token list (`ImplementsDOMInterface`
+        // answers "DOMTokenList" with `IsTokenList` alone), so every branch
+        // below up to the generated getter's token-list dispatch declines:
+        // the interface-keyed ones name other interfaces, the CSS table, the
+        // collection table and the node arena hold no token list id (the
+        // bindings' counter allocates it once, for the store's
+        // NativeTokenList), the events area's interfaces, the bound Events
+        // (ids from 1 << 63, or from that counter while the Window store is
+        // the bindings' own) and the Range / geometry natives answer no
+        // NativeTokenList. A new branch that answers a DOMTokenList getter
+        // must be placed before this one.
+        if interface == "DOMTokenList" && self.OwnsWindowStore() {
+            let result = self
+                .DispatchGeneratedTokenList(receiver, IDLOperation::Get, member, &[])
+                .or_else(|| self.DispatchDOMObject(receiver, IDLOperation::Get, member, &[]))
+                .unwrap_or_else(|| Self::type_error("host object no longer exists"));
+            return if result.handled {
+                result
+            } else {
+                Self::type_error("Native attribute is not implemented")
+            };
+        }
         // An Attr's Node attributes (attr.idl: `Attr : Node`).
         if interface == "Node" {
             if let Some(result) = self.AttrNodeMember(receiver, IDLOperation::Get, member, &[]) {

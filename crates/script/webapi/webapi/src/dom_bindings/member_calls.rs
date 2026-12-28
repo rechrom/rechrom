@@ -63,19 +63,49 @@ impl DOMJavaScriptBindings {
         // for the rest of this call. `false` while the Document is borrowed
         // keeps the full routing.
         let node_receiver = self.IsNodeWrapper(receiver);
+        // Whether the receiver is a DOMTokenList wrapper (`token_lists`).
+        // Blink's generated DOMTokenList callbacks call DOMTokenList's own
+        // method; here its id is bound by the Window store from the
+        // bindings' wrapper counter (1 << 62 up, never 0 or a node's arena
+        // id; `DOMArea::TokenListFor`), and the store binds one native per
+        // id, so the CSS table (counter ids and FontFaceSets' EventTarget
+        // natives), the ElementInternals / CustomStateSet natives, the WebGL
+        // contexts (1 << 60 up) and the Range / geometry natives probed on
+        // the way answer no token list: it skips them and is dispatched
+        // directly below. The answer stays valid for the rest of this call
+        // (nothing here retires a store wrapper). A new branch that answers
+        // a DOMTokenList receiver must be placed before that dispatch.
+        let token_list_receiver = receiver != 0 && !node_receiver && self.IsTokenList(receiver);
+        // A generated attribute getter (`__domAttributeGetter`, a raw call
+        // on the global, id 0; Blink's generated attribute callback calls
+        // the receiver's C++ getter): the CSS table and the ElementInternals
+        // / CustomStateSet natives hold no id 0, the WebGL ids count from
+        // 1 << 60, and no IDL interface declares a member of that name, so
+        // the events area's most-derived selection (`DispatchMostDerived`)
+        // finds none. It goes straight to `AttributeGetter` below.
+        let global_attribute_getter = receiver == 0 && member == "__domAttributeGetter";
+        let skips_wrapper_tables = node_receiver || token_list_receiver || global_attribute_getter;
         // Operations of the generated CSS interfaces (`css_wrappers`): the
         // CSS area answers only a CSS wrapper (`CSSArea::ReceiverOf`).
-        if !node_receiver {
+        if !skips_wrapper_tables {
             if let Some(result) = self.DispatchCSS(receiver, IDLOperation::Call, member, arguments) {
                 return result;
             }
         }
         // Operations of the generated EventTarget and Event-family
-        // interfaces (`webapi_events::bindings`).
-        if let Some(result) =
-            self.DispatchEventsMember(receiver, IDLOperation::Call, member, arguments)
-        {
-            return result;
+        // interfaces (`webapi_events::bindings`). They run on nodes. A token
+        // list is no EventTarget (the store's native is a NativeTokenList),
+        // no DataTransfer-family native and no bound Event: the realm's
+        // Event table takes ids from 1 << 63 or from the Window store, which
+        // allocates from the same counter while it is this bindings' own
+        // (`OwnsWindowStore`), so the token list skips the probe then.
+        let skips_events = global_attribute_getter || (token_list_receiver && self.OwnsWindowStore());
+        if !skips_events {
+            if let Some(result) =
+                self.DispatchEventsMember(receiver, IDLOperation::Call, member, arguments)
+            {
+                return result;
+            }
         }
         if matches!(
             member,
@@ -130,8 +160,8 @@ impl DOMJavaScriptBindings {
         }
         // ElementInternals / CustomStateSet operations: the area answers
         // only its own native objects in the store (`InternalsArea::
-        // Dispatch`), never a node id.
-        if !node_receiver {
+        // Dispatch`), never a node id, a token list or id 0.
+        if !skips_wrapper_tables {
             if let Some(result) =
                 self.DispatchElementInternalsMember(receiver, IDLOperation::Call, member, arguments)
             {
@@ -151,8 +181,8 @@ impl DOMJavaScriptBindings {
             );
         }
         // A WebGL context's id counts from 1 << 60 (`WebGLContexts`), never
-        // a node's arena id.
-        if !node_receiver && self.webgl_contexts.Contains(receiver) {
+        // a node's arena id, a token list's (1 << 62 up) or 0.
+        if !skips_wrapper_tables && self.webgl_contexts.Contains(receiver) {
             // The generated WebGLRenderingContextBase members
             // (modules/webgl), then the host-answered ones; draw calls mark
             // the canvas dirty through the Page handler.
@@ -326,6 +356,16 @@ impl DOMJavaScriptBindings {
                 },
                 _ => Self::unhandled(),
             };
+        }
+        // Operations of the DOMTokenList wrappers, without the node lookup
+        // and the CaretPosition / Range / geometry probes the non-node tail
+        // below runs first: those answer only a node or their own natives,
+        // and the store binds a NativeTokenList at this id.
+        if token_list_receiver {
+            return self
+                .DispatchGeneratedTokenList(receiver, IDLOperation::Call, member, arguments)
+                .or_else(|| self.DispatchDOMObject(receiver, IDLOperation::Call, member, arguments))
+                .unwrap_or_else(|| Self::type_error("host object no longer exists"));
         }
         let owner = self.document.borrow();
         let document = owner.GetDocument();
