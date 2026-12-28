@@ -15,7 +15,13 @@ export function wasiImports(memory, counters, send) {
   }
   const badFd = () => 8;
   return {
-    env: { memory },
+    env: {
+      memory,
+      // POSIX tm_gmtoff is seconds east of UTC. Date reports minutes west.
+      localtime_offset(seconds) {
+        return -new Date(seconds * 1000).getTimezoneOffset() * 60;
+      },
+    },
     wasi: {
       'thread-spawn'(arg) {
         const tid = Atomics.add(counters, 0, 1);

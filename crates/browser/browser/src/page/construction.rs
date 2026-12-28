@@ -123,6 +123,8 @@ impl PageState {
             viewport: main_layout_viewport,
             fonts: platform_fonts,
             font_services,
+            word_break,
+            collation,
             input,
             compositor,
             navigator_platform,
@@ -235,6 +237,8 @@ impl PageState {
                 // Editing behavior and the UI locale are Page/embedder
                 // settings, not Document state; navigation keeps the live
                 // values.
+                word_break,
+                collation,
                 interaction_text_settings: RefCell::new(None),
                 temporal_input_locale: RefCell::new(None),
                 scroll_animator_enabled: Cell::new(true),

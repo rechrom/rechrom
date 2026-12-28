@@ -1,6 +1,7 @@
 //! Call-scoped native position queries for the source SelectionController.
 //! Every result is a position or source cursor; resident DOM/Layout are borrowed
 //! only during the query, never across selectstart or focus dispatch.
+use text_break::word_break_iterator::TextBreakLocale;
 use super::*;
 use crate::core::editing::{
     position_iterator::PositionIterator,
@@ -9,7 +10,6 @@ use crate::core::editing::{
     text_granularity::TextGranularity,
     visible_selection,
 };
-use std::ffi::CString;
 
 pub enum MouseSelectionGeometryQuery {
     Misspelled {
@@ -84,7 +84,7 @@ pub fn QueryMouseSelectionGeometry(
     document: &Document,
     layout: LayoutOutput<'_>,
     query: MouseSelectionGeometryQuery,
-    locale: &CString,
+    locale: &TextBreakLocale,
 ) -> Option<MouseSelectionGeometryResult> {
     use MouseSelectionGeometryQuery as Q;
     use MouseSelectionGeometryResult as V;
@@ -93,7 +93,7 @@ pub fn QueryMouseSelectionGeometry(
         document,
         layout: Some(layout),
         flat: true,
-        ui_locale: Some(locale.as_c_str()),
+        ui_locale: Some(locale),
         behavior: None,
     };
     let flat = |p| {
@@ -170,7 +170,7 @@ pub fn CaretSelectionForContentsHit(
     hit: Option<interaction_hit_testing::core::layout::hit_test_result::HitTestPositionData>,
     local_point: foundation::PhysicalOffset,
     options: layout::values::EditingPositionOptions,
-    locale: &std::ffi::CStr,
+    locale: &TextBreakLocale,
 ) -> Option<DOMSelection> {
     use interaction_hit_testing::core::layout::hit_test_result::{
         HitTestPositionAnchor as A, HitTestTextAffinity as F,

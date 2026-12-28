@@ -1,5 +1,6 @@
 //! Native select effects outside the DOM/default-action owner. The embedding
 //! lends one current Document's original layout and host services per call.
+use interaction_output::core::editing::editing_behavior::InteractionTextSettings;
 use foundation::Persistent;
 use layout_style::style::computed_style::ComputedStyle;
 use std::rc::Rc;
@@ -21,6 +22,7 @@ pub trait SelectControlHost {
     fn SetInnerModifiedStyleOutsideStyleRecalc(&self, inner: u64, style: Persistent<ComputedStyle>);
     /// Document::ExistingAXObjectCache() is not null.
     fn HasExistingAXObjectCache(&self) -> bool;
+    fn TextSettings(&self) -> Option<InteractionTextSettings>;
     fn MultipleOptionsSelectedText(&self, count: usize) -> Rc<[u16]>;
     /// Document::UpdateStyleAndLayoutForNode(select_, kPagePopup)
     /// (select_type.cc:828-829), through the frame's lifecycle door.

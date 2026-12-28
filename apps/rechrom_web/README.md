@@ -7,16 +7,112 @@ The outer browser supplies Fetch, Workers, timing and Canvas 2D presentation.
 
 ## Build
 
-From the repository root with the pinned Rust toolchain, run
+Install [Binaryen](https://github.com/WebAssembly/binaryen/releases) for
+the default build (tested with version 130). On macOS, run
+`brew install binaryen`. Put `wasm-opt` on `PATH` or set `WASM_OPT` to the
+executable path. From the repository root with the pinned Rust toolchain, run
 
 ```sh
 rustup target add wasm32-wasip1-threads
 bash apps/rechrom_web/build.sh
 ```
 
-The build places the ES module, worker entry point, WASI adapter and WASM
-binary together in `target/web/`. Keep these four files in the same directory.
+The build writes `rechrom.js`, `worker.js`, `wasi.js` and `rechrom.wasm`
+in `target/web/`. The default build also writes `intl.js`. Deploy the files
+from the same build together.
 To create a local npm tarball run `npm pack` from the output directory.
+
+The default build strips function names, shortens relocated instructions
+and runs `wasm-opt -Oz`. It caches the optimized module beside Cargo's
+output and reuses it while the linked bytes, optimizer version and flags
+stay the same.
+
+For faster iteration, both build scripts accept the following options
+without requiring Binaryen. All modes package the module as `rechrom.wasm`.
+
+- `--compact` keeps the compact link step and skips `wasm-opt`.
+- `--with-names` keeps function names for stack traces and skips `wasm-opt`.
+
+## Internationalization
+
+Choose one configuration when building the package or browser-in-browser example.
+
+| Build option | Guest JavaScript | WebAssembly imports from `intl` |
+| --- | --- | --- |
+| Default | Host locale services when available | 7 |
+| `--no-intl` | QuickJS built-ins only | 0 |
+| `--full-intl` | Bundled ICU4X | 0 |
+
+```sh
+bash apps/rechrom_web/build.sh --no-intl
+```
+
+The no-Intl package works without `intl.js` or a host `Intl` object. Pages,
+iframes and dedicated workers have no `globalThis.Intl`. Feature-detect it
+before using ECMA-402. QuickJS still supplies basic `toLocaleString`,
+`toLocaleDateString`, `toLocaleTimeString` and `localeCompare` methods.
+The engine keeps Unicode editing boundaries, case folding for form type-ahead,
+and local dates. The default build also selects these basic operations
+when the outer browser lacks the required formatters.
+
+QuickJS owns `Date`, including parsing, arithmetic and conversion between
+local time and UTC. Its OS time boundary uses one Web import in every mode.
+`env.localtime_offset(epochSeconds)` returns the signed number of seconds
+east of UTC. The packaged `wasi.js` obtains this value from the outer
+worker's `Date` even if the host lacks `Intl`.
+
+ECMA-402 uses UTC when the host cannot supply a time zone name. When a
+formatter is installed, the engine resolves the requested zone, instant
+and options. The date formatting provider takes these values and returns
+localized parts. No guest JavaScript object crosses the boundary.
+
+The default Web build injects `platform_web::intl()` at application creation.
+The outer worker supplies six synchronous services via its own ECMA-402
+intrinsics. The browser passes the same providers to each Page and dedicated
+worker. No call has to wait for the UI thread. Rechrom still validates page
+options, computes IANA offsets and daylight saving transitions, and owns the
+page's JavaScript and rendering.
+
+| Service | Web host |
+| --- | --- |
+| Word boundaries | `Intl.Segmenter` with a portable Unicode fallback |
+| Collation and form type-ahead | `Intl.Collator` |
+| Date and time fields | `Intl.DateTimeFormat` with Rechrom's offset |
+| Relative time | `Intl.RelativeTimeFormat` |
+| Localized names | `Intl.DisplayNames` with the requested code or undefined fallback |
+| Time zone names | `Intl.DateTimeFormat` with a GMT offset fallback |
+
+Locale data can vary across hosts. To bundle ICU4X for these operations, run
+`bash apps/rechrom_web/build.sh --full-intl`. This also works with the
+browser-in-browser script and either link mode. Native apps keep the full
+preset. No additional locale downloads are needed.
+
+Rust embedders can pass `Options::with_intl(None)` to omit all six services
+or replace individual providers. For example, this uses
+bundled dictionary word segmentation and the host for the other services.
+
+```rust
+use browser_app::{intl::IcuWordBreakProvider, IntlProvider, Options};
+use std::sync::Arc;
+
+let options = Options::with_intl(IntlProvider {
+    word_break: Arc::new(IcuWordBreakProvider),
+    ..platform_web::intl()
+});
+```
+
+For a standalone Rust host, `IntlProvider::minimal()` keeps ICU4X date,
+relative time and collation services, uses Unicode word boundaries without
+a dictionary or neural model, and omits localized display and zone names.
+Select the preset at construction. Constructing a full default and then
+overwriting it can retain otherwise unused data in the linked binary.
+
+## Deployment
+
+For deployment, enable Brotli or gzip for `application/wasm` on the server.
+Serve the compressed bytes at the original `.wasm` URL with the matching
+`Content-Encoding` and `Vary: Accept-Encoding` headers. Keep the uncompressed
+file for clients that do not accept compression.
 
 ## Embed
 

@@ -78,5 +78,6 @@ impl EditingBehaviorType {
 pub struct InteractionTextSettings {
     pub smart_insert_delete_enabled: bool,
     pub editing_behavior: EditingBehaviorType,
-    pub ui_locale: std::ffi::CString,
+    pub ui_locale: icu::intl::TextBreakLocale,
+    pub collation: Option<std::sync::Arc<dyn icu::intl::CollationProvider>>,
 }

@@ -4,6 +4,12 @@ This example loads the [Web package](../../apps/rechrom_web) in a full-window
 canvas. The outer page owns the canvas and startup status. The address bar,
 tabs and `welcome.html` document are rendered by Rechrom.
 
+The default build uses the outer worker's `Intl` services and Binaryen's
+`wasm-opt -Oz`. Pass `--no-intl` for basic Unicode and JavaScript support
+without ECMA-402, or `--full-intl` for bundled ICU4X services. Both options
+remove the host Intl imports and omit `intl.js`. Follow the
+[Web build instructions](../../apps/rechrom_web/README.md#build) to install
+Binaryen, or pass `--compact` to the build script to skip that step.
 Run these commands from the repository root.
 
 ```sh

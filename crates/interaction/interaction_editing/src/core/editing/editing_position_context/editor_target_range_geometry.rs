@@ -1,5 +1,6 @@
 //! Read-only EditorCommand target ranges over the resident selection geometry.
 //! Chromium: editor_command.cc:221-259; editing_utilities.cc:1750-1764.
+use text_break::word_break_iterator::TextBreakLocale;
 use super::*;
 use crate::core::editing::{
     commands::{
@@ -8,12 +9,11 @@ use crate::core::editing::{
     },
     text_granularity::TextGranularity,
 };
-use std::ffi::CStr;
 
 pub fn Query(
     document: &Document,
     layout: LayoutOutput<'_>,
-    locale: &CStr,
+    locale: &TextBreakLocale,
     behavior: EditingBehaviorType,
     selection: Option<DOMSelection>,
     directional: bool,

@@ -16,14 +16,17 @@ impl MarkupSanitizationHost for BrowserMarkupSanitizationHost {
     fn CreateLifecycle(&self, document: &DOM) -> Box<dyn MarkupSanitizationLifecycle> {
         // Source LocalFrameView uses 800x600 to avoid exposing host viewport
         // dimensions to unsanitized selectors and viewport-dependent CSS.
-        let host = crate::CreatePageHostEnvironment(800, 600);
+        let (width, height) = (800, 600);
+        let environment = crate::frame_environment_for_view(
+            width, height, &platform::PlatformServices::default(),
+        );
         let mut fonts = font_engine::FontEngine::new(
             font_engine::mutation::FontContextVersion::default(),
-            host.environment.font_backend_factory.clone(),
+            environment.font_backend_factory.clone(),
         );
         fonts
             .Apply(font_engine::mutation::FontMutation::SetFaces(
-                host.fonts.iter().cloned().collect(),
+                crate::CreatePlatformFontCatalog().iter().cloned().collect(),
             ))
             .expect("staging font catalog");
         let fonts = font_engine::FontEngineHandle::new(fonts);
@@ -33,7 +36,7 @@ impl MarkupSanitizationHost for BrowserMarkupSanitizationHost {
         let environment = Arc::new(FrameEnvironment {
             font_queries: None,
             font_engine: Some(fonts.clone()),
-            ..host.environment
+            ..environment
         });
         // StyleEngine::StyleEngine creates the Document's CSSFontSelector
         // over the staging FontCache.
@@ -42,8 +45,8 @@ impl MarkupSanitizationHost for BrowserMarkupSanitizationHost {
             style: RefCell::new(style),
             layout: LayoutEngine::new(&crate::CreateLayoutRegistry()),
             environment,
-            layout_size: host.layout_size,
-            viewport: host.viewport,
+            layout_size: Size { width: width.into(), height: height.into() },
+            viewport: Some(crate::CreateViewportGeometry(width, height)),
             environment_attached: false,
         })
     }

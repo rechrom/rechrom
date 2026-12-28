@@ -1,0 +1,299 @@
+//! Synchronous locale services supplied by the outer web worker. No DOM,
+//! QuickJS values, callbacks or borrowed buffers cross worker boundaries.
+use icu::intl::{parts::Parts, *};
+use std::{cmp::Ordering, sync::Arc};
+
+#[derive(Debug)]
+struct WebIntl;
+
+pub fn intl() -> IntlProvider {
+    let host = Arc::new(WebIntl);
+    IntlProvider {
+        word_break: host.clone(),
+        collation: host.clone(),
+        date_time: host.clone(),
+        relative_time: host.clone(),
+        display_names: host.clone(),
+        time_zone_names: host,
+    }
+}
+
+#[link(wasm_import_module = "intl")]
+extern "C" {
+    fn supported(tag: *const u8, n: usize) -> i32;
+    fn words(tag: *const u8, n: usize, text: *const u16, len: usize, out: *mut u32) -> usize;
+    fn compare(
+        tag: *const u8,
+        n: usize,
+        left: *const u8,
+        l: usize,
+        right: *const u8,
+        r: usize,
+        sensitivity: u8,
+        punctuation: bool,
+    ) -> i32;
+    fn date(
+        tag: *const u8,
+        n: usize,
+        ms: f64,
+        offset: i32,
+        fields: *const u8,
+        len: usize,
+        length: u8,
+        precision: u8,
+        year: u8,
+        zone: u8,
+        out: *mut u8,
+        cap: usize,
+    ) -> usize;
+    fn relative(
+        tag: *const u8,
+        n: usize,
+        value: f64,
+        unit: *const u8,
+        u: usize,
+        style: *const u8,
+        s: usize,
+        auto: bool,
+        out: *mut u8,
+        cap: usize,
+    ) -> usize;
+    fn display(
+        tag: *const u8,
+        n: usize,
+        kind: u8,
+        code: *const u8,
+        len: usize,
+        style: u8,
+        out: *mut u8,
+        cap: usize,
+    ) -> usize;
+    fn zone_name(
+        tag: *const u8,
+        n: usize,
+        zone: *const u8,
+        len: usize,
+        ms: f64,
+        style: u8,
+        out: *mut u8,
+        cap: usize,
+    ) -> usize;
+}
+
+// The host writes a complete UTF-8 result or returns the required byte count.
+// A zero count means that the requested operation is unavailable.
+fn output(call: impl Fn(*mut u8, usize) -> usize) -> Option<String> {
+    let mut buf = [0; 256];
+    let len = call(buf.as_mut_ptr(), buf.len());
+    if len == 0 {
+        return None;
+    }
+    if len <= buf.len() {
+        return std::str::from_utf8(&buf[..len]).ok().map(str::to_owned);
+    }
+    let mut buf = vec![0; len];
+    if call(buf.as_mut_ptr(), len) != len {
+        return None;
+    }
+    String::from_utf8(buf).ok()
+}
+
+// Intl emits only CLDR fields and literals here. Field names must be static
+// in Parts, just as they are for ICU4X Writeable.
+fn parts(result: String) -> Option<Parts> {
+    const FIELDS: &[&str] = &[
+        "literal",
+        "weekday",
+        "era",
+        "year",
+        "relatedYear",
+        "yearName",
+        "month",
+        "day",
+        "dayPeriod",
+        "hour",
+        "minute",
+        "second",
+        "fractionalSecond",
+        "timeZoneName",
+        "integer",
+        "fraction",
+        "group",
+        "decimal",
+        "minusSign",
+        "plusSign",
+        "unknown",
+    ];
+    let mut result = result.split('\0');
+    let mut parts = Vec::new();
+    while let Some(key) = result.next() {
+        let kind = *FIELDS.iter().find(|&&s| s == key)?;
+        parts.push((kind, result.next()?.to_owned()));
+    }
+    Some(parts)
+}
+
+impl DateTimeProvider for WebIntl {
+    fn supports_locale(&self, tag: &str) -> bool {
+        unsafe { supported(tag.as_ptr(), tag.len()) != 0 }
+    }
+    fn format(&self, r: DateTimeRequest<'_>) -> Option<Parts> {
+        let zone = match r.long_offset {
+            None => 0,
+            Some(false) => 1,
+            Some(true) => 2,
+        };
+        parts(output(|out, cap| unsafe {
+            date(
+                r.locale.as_ptr(),
+                r.locale.len(),
+                r.epoch_ms as f64,
+                r.offset_seconds,
+                r.fields.as_ptr(),
+                r.fields.len(),
+                r.length,
+                r.precision,
+                r.year_style,
+                zone,
+                out,
+                cap,
+            )
+        })?)
+    }
+}
+impl RelativeTimeProvider for WebIntl {
+    fn format(&self, r: RelativeTimeRequest<'_>) -> Option<Parts> {
+        parts(output(|out, cap| unsafe {
+            relative(
+                r.locale.as_ptr(),
+                r.locale.len(),
+                r.value,
+                r.unit.as_ptr(),
+                r.unit.len(),
+                r.style.as_ptr(),
+                r.style.len(),
+                r.auto,
+                out,
+                cap,
+            )
+        })?)
+    }
+}
+impl CollationProvider for WebIntl {
+    fn compare(&self, r: CollationRequest<'_>) -> Option<Ordering> {
+        let order = unsafe {
+            compare(
+                r.locale.as_ptr(),
+                r.locale.len(),
+                r.left.as_ptr(),
+                r.left.len(),
+                r.right.as_ptr(),
+                r.right.len(),
+                r.sensitivity,
+                r.ignore_punctuation,
+            )
+        };
+        (-1..=1).contains(&order).then(|| order.cmp(&0))
+    }
+}
+impl WordBreakProvider for WebIntl {
+    fn segments(&self, locale: &str, text: &[u16], emit: &mut dyn FnMut(usize, WordKind)) {
+        if text.is_empty() {
+            return;
+        }
+        // At most one boundary per UTF-16 unit. Two low bits encode its kind.
+        if text.len() <= u32::MAX as usize >> 2 {
+            let mut boundaries = vec![0u32; text.len()];
+            let count = unsafe {
+                words(
+                    locale.as_ptr(),
+                    locale.len(),
+                    text.as_ptr(),
+                    text.len(),
+                    boundaries.as_mut_ptr(),
+                )
+            };
+            if let Some(values) = boundaries.get(..count) {
+                if values
+                    .last()
+                    .is_some_and(|n| (n >> 2) as usize == text.len())
+                    && values[0] >> 2 > 0
+                    && values.windows(2).all(|w| w[0] >> 2 < w[1] >> 2)
+                {
+                    for &entry in values {
+                        emit(
+                            (entry >> 2) as usize,
+                            match entry & 3 {
+                                1 => WordKind::Letter,
+                                2 => WordKind::Number,
+                                _ => WordKind::None,
+                            },
+                        );
+                    }
+                    return;
+                }
+            }
+        }
+        UnicodeWordBreakProvider.segments(locale, text, emit)
+    }
+}
+
+impl DisplayNamesProvider for WebIntl {
+    fn name(
+        &self,
+        tag: &str,
+        kind: DisplayNameKind,
+        code: &str,
+        style: DisplayNameStyle,
+    ) -> Option<String> {
+        let kind = match kind {
+            DisplayNameKind::Region => 0,
+            DisplayNameKind::Script => 1,
+            DisplayNameKind::Language { dialect: true } => 2,
+            DisplayNameKind::Language { dialect: false } => 3,
+            DisplayNameKind::Currency => 4,
+            DisplayNameKind::Calendar => 5,
+            DisplayNameKind::DateTimeField => 6,
+        };
+        let style = match style {
+            DisplayNameStyle::Long => 0,
+            DisplayNameStyle::Short => 1,
+            DisplayNameStyle::Narrow => 2,
+        };
+        output(|out, cap| unsafe {
+            display(
+                tag.as_ptr(),
+                tag.len(),
+                kind,
+                code.as_ptr(),
+                code.len(),
+                style,
+                out,
+                cap,
+            )
+        })
+    }
+}
+
+impl TimeZoneNamesProvider for WebIntl {
+    fn name(&self, r: TimeZoneNameRequest<'_>) -> Option<String> {
+        let style = match r.style {
+            TimeZoneNameStyle::Short => 0,
+            TimeZoneNameStyle::Long => 1,
+            TimeZoneNameStyle::ShortGeneric => 2,
+            TimeZoneNameStyle::LongGeneric => 3,
+        };
+        output(|out, cap| unsafe {
+            zone_name(
+                r.locale.as_ptr(),
+                r.locale.len(),
+                r.zone.as_ptr(),
+                r.zone.len(),
+                r.epoch_ms as f64,
+                style,
+                out,
+                cap,
+            )
+        })
+    }
+}

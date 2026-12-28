@@ -6,6 +6,7 @@
 //! 683-698,723-775; date_time_field_elements.cc:41-74,168-397,579-624,
 //! 673-712; date_time_numeric_field_element.cc:117-174,217-284;
 //! date_time_symbolic_field_element.cc:98-126,169-193.
+use interaction_output::core::editing::editing_behavior::InteractionTextSettings;
 use super::input_type::Type;
 use super::type_ahead::{
     kCycleFirstChar, kMatchIndex, kMatchPrefix, TypeAhead, TypeAheadDataSource,
@@ -951,7 +952,12 @@ impl TemporalInputType {
         }
         true
     }
-    pub fn HandleSymbol(&mut self, code: u32, platform_time_us: i64) -> bool {
+    pub fn HandleSymbol(
+        &mut self,
+        code: u32,
+        platform_time_us: i64,
+        settings: Option<InteractionTextSettings>,
+    ) -> bool {
         let field = self.order[self.focused];
         if !matches!(field, DateTimeField::AmPm | DateTimeField::SymbolicMonth)
             || code < 32
@@ -968,10 +974,14 @@ impl TemporalInputType {
             return false;
         }
         struct Symbols<'a> {
+            settings: Option<InteractionTextSettings>,
             labels: &'a [Rc<[u16]>],
             selected: i32,
         }
         impl TypeAheadDataSource for Symbols<'_> {
+            fn TextSettings(&self) -> Option<InteractionTextSettings> {
+                self.settings.clone()
+            }
             fn IndexOfSelectedOption(&self) -> i32 {
                 self.selected
             }
@@ -991,6 +1001,7 @@ impl TemporalInputType {
             0
         };
         let source = Symbols {
+            settings,
             labels: symbols,
             selected: self
                 .fields

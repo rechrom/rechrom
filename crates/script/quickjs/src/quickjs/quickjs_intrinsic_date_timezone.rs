@@ -2,6 +2,21 @@
 // boundary. TZif v1/v2/v3/v4 transition data and POSIX tail rules are interpreted
 // directly; neither an embedded JavaScript engine nor C time functions are used.
 use super::*;
+// quickjs.c:47227-47278 calls localtime_r on the OS boundary. The Web
+// host has no zoneinfo filesystem. Use its Date clock for tm_gmtoff.
+#[cfg(target_os = "wasi")]
+mod qjs_date_timezone {
+    #[link(wasm_import_module = "env")]
+    extern "C" {
+        fn localtime_offset(epoch_seconds: f64) -> i32;
+    }
+
+    pub fn offset(t: i64) -> i32 {
+        unsafe { localtime_offset(t as f64) }
+    }
+}
+
+#[cfg(not(target_os = "wasi"))]
 mod qjs_date_timezone {
     #[derive(Clone, Copy)]
     enum Rule { Julian(i32), Day(i32), Month(i32,i32,i32) }

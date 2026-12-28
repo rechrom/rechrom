@@ -1,5 +1,6 @@
 //! Native visible-position leaves for SelectionController. A query borrows
 //! the current DOM and resident Layout result only until it returns.
+use text_break::word_break_iterator::TextBreakLocale;
 use super::*;
 use text_break::word_break_iterator::SentenceBreakIterator;
 use text_break::word_break_iterator::{kTextBreakDone, WordBreakIterator};
@@ -9,7 +10,6 @@ use crate::core::editing::{
     selection_adjuster::{WordInclusion, WordSide},
     visible_selection, visible_units_commands,
 };
-use std::ffi::CString;
 
 pub enum SelectionGeometryQuery {
     IsValid(EditingPositionWithAffinity),
@@ -92,7 +92,7 @@ impl EditingPositionContext<'_> {
 // SentenceBreakContext
 impl EditingPositionContext<'_> {
     pub fn FollowingSentenceBoundary(&self, text: &[u16], offset: usize) -> Option<usize> {
-        SentenceBreakIterator(text, self.ui_locale?, |iterator| {
+        SentenceBreakIterator(text, &self.ui_locale?.locale, |iterator| {
             Some(iterator.Following(i32::try_from(offset).ok()?))
         })
         .flatten()
@@ -100,7 +100,7 @@ impl EditingPositionContext<'_> {
         .map(|boundary| boundary as usize)
     }
     pub fn PrecedingSentenceBoundary(&self, text: &[u16], offset: usize) -> Option<usize> {
-        SentenceBreakIterator(text, self.ui_locale?, |iterator| {
+        SentenceBreakIterator(text, &self.ui_locale?.locale, |iterator| {
             Some(iterator.Preceding(i32::try_from(offset).ok()?))
         })
         .flatten()
@@ -297,14 +297,14 @@ pub fn QuerySelectionGeometry(
     document: &Document,
     layout: LayoutOutput<'_>,
     query: SelectionGeometryQuery,
-    locale: &CString,
+    locale: &TextBreakLocale,
 ) -> Option<SelectionGeometryResult> {
     let _lifecycle = document.Lifecycle().DisallowTransition();
     let ctx = EditingPositionContext {
         document,
         layout: Some(layout),
         flat: true,
-        ui_locale: Some(locale.as_c_str()),
+        ui_locale: Some(locale),
         behavior: None,
     };
     let flat = |p: EditingPositionWithAffinity| {

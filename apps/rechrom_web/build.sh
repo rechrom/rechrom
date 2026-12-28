@@ -5,6 +5,29 @@ export RUSTC_BOOTSTRAP=1
 target=wasm32-wasip1-threads
 target_dir="${CARGO_TARGET_DIR:-$PWD/target}"
 out="$target_dir/web"
+mode=
+intl=host
+features=()
+for flag in "$@"; do
+  case "$flag" in
+    --no-intl|--full-intl)
+      if [[ $intl == host ]]; then intl=$flag; continue; fi ;;
+    --compact|--with-names) if [[ -z $mode ]]; then mode=$flag; continue; fi ;;
+  esac
+  echo "Usage: bash apps/rechrom_web/build.sh [--compact | --with-names] [--no-intl | --full-intl]" >&2
+  exit 2
+done
+case "$intl" in
+  --no-intl) features=(--no-default-features) ;;
+  --full-intl) features=(--no-default-features --features full_intl) ;;
+esac
+if [[ -z $mode ]]; then
+  wasm_opt=${WASM_OPT:-wasm-opt}
+  if ! command -v "$wasm_opt" >/dev/null; then
+    echo "Install Binaryen (wasm-opt), set WASM_OPT to its path, or use --compact to skip optimization." >&2
+    exit 1
+  fi
+fi
 # Rust's cdylib target does not add the reactor startup object. Its _initialize
 # prepares the initial thread before the first std::thread::spawn.
 libdir=$(rustc --target "$target" --print target-libdir)
@@ -19,10 +42,38 @@ export RUSTFLAGS="${RUSTFLAGS:-} -Ctarget-feature=+tail-call"
 export CARGO_PROFILE_RELEASE_LTO=off
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
 export CARGO_PROFILE_RELEASE_OPT_LEVEL="${CARGO_PROFILE_RELEASE_OPT_LEVEL:-1}"
-cargo rustc --locked --release --target "$target" --target-dir "$target_dir" -p rechrom_web -- \
-  -C link-arg=-zstack-size=16777216 -C "link-arg=$reactor" -C link-arg=--export=_initialize
+link=(-C link-arg=-zstack-size=16777216 -C "link-arg=$reactor" -C link-arg=--export=_initialize)
+if [[ $mode != --with-names ]]; then
+  # Keep the feature declarations so post-link tools recognize threads and tail calls.
+  link+=(-C strip=symbols -C link-arg=--keep-section=target_features -C link-arg=--compress-relocations)
+fi
+cargo rustc --locked --release --target "$target" --target-dir "$target_dir" -p rechrom_web "${features[@]}" -- \
+  "${link[@]}"
+wasm="$target_dir/$target/release/rechrom_web.wasm"
+if [[ -z $mode ]]; then
+  # Keep the expensive post-link step separate from Cargo's original artifact.
+  optimized="${wasm%.wasm}.oz.wasm"
+  flags=(-Oz --strip-debug --strip-producers)
+  hash=(sha256sum)
+  if ! command -v sha256sum >/dev/null; then hash=(shasum -a 256); fi
+  key=$({ "$wasm_opt" --version; printf '%s\n' "${flags[@]}"; cat "$wasm"; } | "${hash[@]}")
+  if [[ ! -s $optimized || ! -f $optimized.key || $(<"$optimized.key") != "$key" ]]; then
+    echo "Optimizing rechrom.wasm with wasm-opt -Oz" >&2
+    tmp=$(mktemp "$optimized.XXXXXX")
+    trap 'rm -f "$tmp"' EXIT
+    "$wasm_opt" "$wasm" "${flags[@]}" -o "$tmp"
+    mv "$tmp" "$optimized"
+    printf '%s\n' "$key" > "$optimized.key"
+  fi
+  wasm="$optimized"
+fi
 mkdir -p "$out"
-cp "$target_dir/$target/release/rechrom_web.wasm" "$out/rechrom.wasm"
+cp "$wasm" "$out/rechrom.wasm"
 cp crates/platform/platform_web/canvas.js "$out/rechrom.js"
 cp crates/platform/platform_web/{worker,wasi}.js apps/rechrom_web/{package.json,README.md} "$out/"
+if [[ $intl == host ]]; then
+  cp crates/platform/platform_web/intl.js "$out/"
+else
+  rm -f "$out/intl.js"
+fi
 echo "$out"

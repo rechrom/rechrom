@@ -70,6 +70,17 @@ pub fn IsPunct(c: i32) -> bool {
 pub fn IsPrintableChar(c: i32) -> bool {
     unsafe { icu::ubidi_ffi::u_isprint(c) != 0 }
 }
+/// StringImpl's UTF-16 case-insensitive comparison on a prefix. The basic
+/// editing path needs Unicode case folding even without locale collation.
+pub fn StartsWithIgnoringCase(text: &[u16], prefix: &[u16]) -> bool {
+    if text.len() < prefix.len() {
+        return false;
+    }
+    let Ok(len) = i32::try_from(prefix.len()) else { return false };
+    // SAFETY: both borrowed spans contain at least len UTF-16 units.
+    unsafe { icu::ubidi_ffi::u_memcasecmp(text.as_ptr(), prefix.as_ptr(), len, 0) == 0 }
+}
+
 pub fn StartsWithIgnoringCaseAndAccents(text: &[u16], prefix: &[u16]) -> bool {
     icu::string_search::StringSearchIgnoringCaseAndAccents(prefix, text)
         .is_some_and(|(index, _)| index == 0)
@@ -180,7 +191,7 @@ pub fn NumGraphemeClusters(text: &[u16], locale: &std::ffi::CStr) -> usize {
     let iterator = CHARACTER_BREAK_ITERATORS
         .with(|pool| pool.borrow_mut().0.pop())
         .unwrap_or_else(|| unsafe {
-            icu::ubrk_ffi::ubrk_open(0, locale.as_ptr(), std::ptr::null(), 0, &mut error)
+            icu::ubrk_ffi::open_text_iterator(0, locale.as_ptr(), std::ptr::null(), 0, &mut error)
         });
     if iterator.is_null() {
         return text.len();

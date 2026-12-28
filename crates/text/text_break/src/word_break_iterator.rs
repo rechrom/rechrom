@@ -23,7 +23,8 @@
 // Source: platform/text/text_break_iterator_icu.cc:633-704,819-845.
 // The UI-language locale is supplied by its existing embedding owner, as in
 // CurrentTextBreakLocaleID; it is not inferred from the document's language.
-use icu::ubrk_ffi as icu;
+pub use ::icu::intl::TextBreakLocale;
+use ::icu::ubrk_ffi as icu;
 use std::{
     cell::RefCell,
     ffi::{CStr, CString},
@@ -88,6 +89,7 @@ fn WithIterator<R>(
     kind: i32,
     text: &[u16],
     locale: &CStr,
+    word_locale: Option<&TextBreakLocale>,
     find: impl FnOnce(&mut TextBreakIterator<'_>) -> R,
 ) -> Option<R> {
     let length = i32::try_from(text.len()).ok()?;
@@ -102,7 +104,7 @@ fn WithIterator<R>(
         if pool.is_none() {
             let mut error = 0;
             let native =
-                unsafe { icu::ubrk_open(kind, locale.as_ptr(), std::ptr::null(), 0, &mut error) };
+                unsafe { icu::open_text_iterator(kind, locale.as_ptr(), std::ptr::null(), 0, &mut error) };
             if error > 0 {
                 if !native.is_null() {
                     unsafe { icu::ubrk_close(native) };
@@ -116,7 +118,11 @@ fn WithIterator<R>(
         }
         let native = pool.as_ref()?.native;
         let mut error = 0;
-        unsafe { icu::ubrk_setText(native.as_ptr(), text.as_ptr(), length, &mut error) };
+        if let Some(locale) = word_locale {
+            icu::set_word_text(unsafe { &mut *native.as_ptr() }, text, locale);
+        } else {
+            unsafe { icu::ubrk_setText(native.as_ptr(), text.as_ptr(), length, &mut error) };
+        }
         if error > 0 {
             return None;
         }
@@ -129,15 +135,31 @@ fn WithIterator<R>(
 }
 pub fn WordBreakIterator<R>(
     text: &[u16],
-    ui_locale: &CStr,
+    ui_locale: &TextBreakLocale,
     find: impl FnOnce(&mut TextBreakIterator<'_>) -> R,
 ) -> Option<R> {
-    WithIterator(&WORD, icu::UBRK_WORD, text, ui_locale, find)
+    WithIterator(&WORD, icu::UBRK_WORD, text, &ui_locale.locale, Some(ui_locale), find)
 }
 pub fn SentenceBreakIterator<R>(
     text: &[u16],
     ui_locale: &CStr,
     find: impl FnOnce(&mut TextBreakIterator<'_>) -> R,
 ) -> Option<R> {
-    WithIterator(&SENTENCE, icu::UBRK_SENTENCE, text, ui_locale, find)
+    WithIterator(&SENTENCE, icu::UBRK_SENTENCE, text, ui_locale, None, find)
+}
+
+#[test]
+fn intl_word_pool_rebinds_the_provider_even_with_the_same_locale() {
+    use ::icu::intl::IntlProvider;
+    let text = "你好世界".encode_utf16().collect::<Vec<_>>();
+    let first = |intl: IntlProvider| {
+        let locale = TextBreakLocale {
+            locale: c"zh-CN".to_owned(),
+            word_break: intl.word_break,
+        };
+        WordBreakIterator(&text, &locale, |iterator| iterator.Following(0))
+    };
+    assert_eq!(first(IntlProvider::full()), Some(2));
+    assert_eq!(first(IntlProvider::minimal()), Some(1));
+    assert_eq!(first(IntlProvider::full()), Some(2));
 }

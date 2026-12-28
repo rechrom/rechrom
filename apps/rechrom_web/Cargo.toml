@@ -4,6 +4,11 @@ version = "0.0.1"
 edition = "2021"
 publish = false
 
+[features]
+default = ["host_intl"]
+host_intl = []
+full_intl = []
+
 [lib]
 crate-type = ["cdylib"]
 

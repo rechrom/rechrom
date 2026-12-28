@@ -3400,7 +3400,10 @@ fn run_document(
             max_stack_size: std::num::NonZeroUsize::new(8 * 1024 * 1024).unwrap(),
             workers: Some(crate::worker_threads::WorkerThreads::new(
                 params.context.network.clone(),
-                params.services.locale.clone(),
+                javascript::quickjs_javascript_runtime::IntlEnvironment {
+                    default_time_zone: params.page_services.time_zone.clone(),
+                    provider: params.context.intl.clone(),
+                },
                 params.context.platform.fonts.clone(),
                 params.context.platform.available_parallelism,
                 document_wake.clone(),

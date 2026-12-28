@@ -5,6 +5,7 @@
 // Source: core/html/forms/type_ahead.cc:39-138
 
 use super::select_type::SelectEvent;
+use interaction_output::core::editing::editing_behavior::InteractionTextSettings;
 use crate::platform::wtf::text::string_to_number::StringToIntLoose;
 use interaction_input::base::time::time::TimeTicks;
 use std::{
@@ -17,6 +18,7 @@ use std::{
 // trait object whose lifetime would outlive the Page's borrowed DOM ports.
 // Kept: Blink TypeAheadDataSource (virtual, type_ahead.h), impls in interaction_default (select, temporal fields, tests).
 pub trait TypeAheadDataSource {
+    fn TextSettings(&self) -> Option<InteractionTextSettings>;
     fn IndexOfSelectedOption(&self) -> i32;
     fn OptionCount(&self) -> i32;
     fn OptionAtIndex(&self, index: i32) -> Rc<[u16]>;
@@ -110,15 +112,20 @@ impl TypeAhead {
             }
         }
         if !prefix.is_empty() {
+            let settings = data_source.TextSettings();
+            let locale = settings.as_ref()
+                .and_then(|s| s.ui_locale.locale.to_str().ok()).unwrap_or("und");
             let selected = data_source.IndexOfSelectedOption();
             let mut index =
                 ((if selected < 0 { 0 } else { selected }) + search_start_offset) % option_count;
             for _ in 0..option_count {
                 let text = data_source.OptionAtIndex(index);
-                if foundation::unicode::StartsWithIgnoringCaseAndAccents(
-                    StripLeadingWhiteSpace(&text),
-                    &prefix,
-                ) {
+                let text = StripLeadingWhiteSpace(&text);
+                let matches = match settings.as_ref().and_then(|s| s.collation.as_ref()) {
+                    Some(collation) => collation.starts_with(locale, text, &prefix),
+                    None => foundation::unicode::StartsWithIgnoringCase(text, &prefix),
+                };
+                if matches {
                     return index;
                 }
                 index = (index + 1) % option_count;
@@ -155,6 +162,14 @@ mod tests {
         selected: Cell<i32>,
     }
     impl TypeAheadDataSource for Options {
+        fn TextSettings(&self) -> Option<InteractionTextSettings> {
+            Some(InteractionTextSettings {
+                editing_behavior: interaction_output::core::editing::editing_behavior::EditingBehaviorType::Unix,
+                smart_insert_delete_enabled: false,
+                ui_locale: Default::default(),
+                collation: Some(icu::intl::IntlProvider::full().collation),
+            })
+        }
         fn IndexOfSelectedOption(&self) -> i32 {
             self.selected.get()
         }

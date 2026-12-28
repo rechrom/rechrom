@@ -13,6 +13,7 @@ use std::path::Path;
 pub mod begin_frame_source;
 pub mod browser_context;
 pub use browser_context::BrowserContext;
+pub use icu::intl::{self, IntlProvider};
 pub mod dom_mutation;
 mod form_submission;
 mod image_bitmap_service;
@@ -236,6 +237,8 @@ pub fn UpdateWebNativeThemeScrollbarPartSizes(environment: &mut FrameEnvironment
 /// the platform face catalog each Document's FontCache starts from.
 #[derive(Clone)]
 pub struct PageHostEnvironment {
+    pub word_break: std::sync::Arc<dyn intl::WordBreakProvider>,
+    pub collation: Option<std::sync::Arc<dyn intl::CollationProvider>>,
     pub font_services: platform::font::FontServices,
     pub input: platform::InputPreferences,
     pub compositor: platform::CompositorPreferences,
@@ -302,22 +305,28 @@ pub fn CreatePageHostEnvironmentWithPlatform(
     height: u32,
     services: &platform::PlatformServices,
 ) -> PageHostEnvironment {
+    page_environment(width, height, services, None)
+}
+
+fn page_environment(
+    width: u32,
+    height: u32,
+    services: &platform::PlatformServices,
+    intl: Option<&IntlProvider>,
+) -> PageHostEnvironment {
     PageHostEnvironment {
+        word_break: intl.map_or_else(
+            || std::sync::Arc::new(intl::UnicodeWordBreakProvider) as _,
+            |p| p.word_break.clone(),
+        ),
+        collation: intl.map(|p| p.collation.clone()),
         font_services: services.fonts.clone(),
         input: services.input,
         compositor: services.compositor,
         navigator_platform: services.user_agent.navigator.clone(),
         execution_context: services.execution_context,
         media: services.media.clone(),
-        environment: FrameEnvironment {
-            // Standalone Pages have one virtual display until the embedder
-            // supplies its own. Child frames never create another screen.
-            screen_info: Some(platform::display::ScreenInfo::new(
-                platform::display::ScreenRect::new(0, 0, width as i32, height as i32),
-                1.0,
-            )),
-            ..frame_environment(services.fonts.backend.clone(), (services.system_colors)(), services.theme)
-        },
+        environment: frame_environment_for_view(width, height, services),
         layout_size: Size {
             width: f64::from(width),
             height: f64::from(height),
@@ -325,6 +334,28 @@ pub fn CreatePageHostEnvironmentWithPlatform(
         viewport: Some(CreateViewportGeometry(width, height)),
         fonts: CreatePlatformFontCatalog(),
         pointer_device: pointer_settings((services.pointer_devices)()),
+    }
+}
+
+/// A staging Document can use the same screen and style inputs without
+/// constructing a Page, its interaction services or a script agent.
+fn frame_environment_for_view(
+    width: u32,
+    height: u32,
+    services: &platform::PlatformServices,
+) -> FrameEnvironment {
+    FrameEnvironment {
+        // Standalone Pages have one virtual display until the embedder
+        // supplies its own. Child frames never create another screen.
+        screen_info: Some(platform::display::ScreenInfo::new(
+            platform::display::ScreenRect::new(0, 0, width as i32, height as i32),
+            1.0,
+        )),
+        ..frame_environment(
+            services.fonts.backend.clone(),
+            (services.system_colors)(),
+            services.theme,
+        )
     }
 }
 

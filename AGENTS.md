@@ -959,7 +959,16 @@ swap/present are host responsibilities.
 
 - The embedder supplies a shared `browser::BrowserContext` with network
   options and cookie store, injected `platform::PlatformServices` and finite
-  worker pools. The context supplies media factories and font preferences.
+  worker pools. The context supplies media factories, font preferences and
+  an optional shared `icu::intl::IntlProvider`. Bind word breaking and
+  collation to the Page's editing locale. Pass the same optional services
+  to the script agent and dedicated workers. Without a provider keep Unicode
+  boundaries, case folding and ECMA-262 built-ins. Install ECMA-402 only
+  when configured. Keep provider selection per context, including when a
+  thread reuses a text iterator. Construct directly with the supplied
+  services to keep unused tables out of hosted builds. The platform supplies
+  the host locale and default time zone independently. QuickJS Date uses
+  its localtime boundary. ECMA-402 uses bundled IANA transition rules.
   Each Page and worker creates its own system font provider on its owning
   sequence. Pass only the relevant services or values to each engine.
   Each Page binds its own loader, script runtime and wake callbacks.

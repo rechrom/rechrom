@@ -1,6 +1,7 @@
 //! PlainTextRange uses the translated TextIterator over live DOM and resident
 //! OffsetMapping, including rendered whitespace, BRs and atomic inline objects.
 //! Source: editing/plain_text_range.cc:59-205.
+use text_break::word_break_iterator::TextBreakLocale;
 use super::*;
 use dom::persistent_document::DOMShadowRootMode;
 use dom::{DOMAutofillState, DOMStaticRange};
@@ -298,7 +299,7 @@ impl EditingPositionContext<'_> {
 }
 pub enum CompositionTextQuery {
     NodeWritingMode(u64),
-    EditorSelectionGeometry {query:super::EditorSelectionGeometryQuery,behavior:EditingBehaviorType,ui_locale:std::ffi::CString},
+    EditorSelectionGeometry {query:super::EditorSelectionGeometryQuery,behavior:EditingBehaviorType,ui_locale:TextBreakLocale},
     SelectAllFacts { selection: Option<DOMSelection>, focused: Option<u64> },
     ModifySelection {
         selection: DOMSelection,
@@ -307,19 +308,19 @@ pub enum CompositionTextQuery {
         direction: crate::core::editing::commands::editor_command_input_type::SelectionModifyDirection,
         granularity: crate::core::editing::text_granularity::TextGranularity,
         behavior: crate::core::editing::editing_behavior::EditingBehaviorType,
-        ui_locale: std::ffi::CString,
+        ui_locale: TextBreakLocale,
     },
     EditorCommandTargetRange {
         selection: Option<DOMSelection>,
         directional: bool,
         extend: Option<(crate::core::editing::commands::editor_command_input_type::SelectionModifyDirection, crate::core::editing::text_granularity::TextGranularity)>,
         behavior: crate::core::editing::editing_behavior::EditingBehaviorType,
-        ui_locale: std::ffi::CString,
+        ui_locale: TextBreakLocale,
     },
     TypingDeletion {
         query: super::typing_deletion_geometry::TypingDeletionGeometryQuery,
         behavior: crate::core::editing::editing_behavior::EditingBehaviorType,
-        ui_locale: std::ffi::CString,
+        ui_locale: TextBreakLocale,
     },
     ApplyStyleGeometry(super::apply_style_geometry::ApplyStyleGeometryQuery),
     VisiblePositionIndex(EditingPosition),
@@ -366,11 +367,11 @@ pub enum CompositionTextQuery {
     NonLocatedGeometry(super::nonlocated_context_menu_geometry::NonLocatedGeometryQuery),
     MouseSelectionGeometry {
         query: super::mouse_selection_geometry::MouseSelectionGeometryQuery,
-        ui_locale: std::ffi::CString,
+        ui_locale: TextBreakLocale,
     },
     SelectionGeometry {
         query: super::selection_geometry::SelectionGeometryQuery,
-        ui_locale: std::ffi::CString,
+        ui_locale: TextBreakLocale,
     },
     CanonicalSelection(DOMSelection),
     StructuralBoolean {

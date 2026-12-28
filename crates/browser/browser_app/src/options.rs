@@ -34,6 +34,8 @@ impl Options {
 /// Application settings supplied by the host. Defaults require neither a
 /// writable working directory nor a listening socket.
 pub struct Options {
+    /// Shared by browser controls, content and dedicated workers.
+    pub intl: Option<std::sync::Arc<browser::IntlProvider>>,
     /// None gives the entire surface to web content, including all input.
     pub layout: Option<crate::layout::BrowserLayout>,
     pub address: String,
@@ -56,7 +58,15 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
+        Self::with_intl(browser::IntlProvider::default())
+    }
+}
+
+impl Options {
+    /// Pass None to construct an application without any locale services.
+    pub fn with_intl(intl: impl Into<Option<browser::IntlProvider>>) -> Self {
         Self {
+            intl: intl.into().map(std::sync::Arc::new),
             layout: None,
             address: "about:home".into(),
             width: 1280,

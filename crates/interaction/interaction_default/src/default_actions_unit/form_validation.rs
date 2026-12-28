@@ -867,8 +867,11 @@ impl PageTemporalInput<'_> {
                     .ToInternalValue()
             });
             let mut editor = owner.borrow_mut();
-            editor.HandleSymbol(event.CharCode(), timestamp)
-                || digit.is_some_and(|digit| editor.HandleDigit(digit))
+            editor.HandleSymbol(
+                event.CharCode(),
+                timestamp,
+                self.c.default_action_state.TypeAheadSettings(),
+            ) || digit.is_some_and(|digit| editor.HandleDigit(digit))
         } else {
             false
         };

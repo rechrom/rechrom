@@ -191,7 +191,11 @@ impl Page {
             Some(interaction::embedder::hit_test::InteractionTextSettings {
                 editing_behavior,
                 smart_insert_delete_enabled,
-                ui_locale: ui_locale.to_owned(),
+                collation: self.state.settings.collation.clone(),
+                ui_locale: icu::intl::TextBreakLocale {
+                    locale: ui_locale.to_owned(),
+                    word_break: self.state.settings.word_break.clone(),
+                },
             });
     }
     /// Locale's native format/symbol data. DateTimeEdit behavior and retained

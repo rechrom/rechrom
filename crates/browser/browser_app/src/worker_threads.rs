@@ -8,6 +8,7 @@
 //! HTTP transport over the same network options (and cookie store) as the
 //! Page's.
 
+use javascript::quickjs_javascript_runtime::IntlEnvironment;
 use std::io;
 use std::sync::Arc;
 
@@ -18,7 +19,7 @@ const WORKER_VM_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 pub(crate) struct WorkerThreads {
     options: loader::network::DefaultURLLoaderOptions,
-    locale: Arc<dyn platform::host::LocaleProvider>,
+    intl: IntlEnvironment,
     fonts: platform::font::FontServices,
     available_parallelism: Option<std::num::NonZeroUsize>,
     /// The Page's document thread wake (`page_runtime`'s
@@ -30,14 +31,14 @@ pub(crate) struct WorkerThreads {
 impl WorkerThreads {
     pub(crate) fn new(
         options: loader::network::DefaultURLLoaderOptions,
-        locale: Arc<dyn platform::host::LocaleProvider>,
+        intl: IntlEnvironment,
         fonts: platform::font::FontServices,
         available_parallelism: Option<std::num::NonZeroUsize>,
         document_wake: loader::network::URLWakeCallback,
     ) -> Arc<Self> {
         Arc::new(Self {
             options,
-            locale,
+            intl,
             fonts,
             available_parallelism,
             document_wake,
@@ -56,13 +57,9 @@ impl browser::page::WorkerThreadHost for WorkerThreads {
     }
     fn CreateWorkerRuntime(&self) -> Box<dyn javascript::javascript_runtime::JavaScriptRuntime> {
         Box::new(
-            javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime::with_max_stack_size(
-                WORKER_VM_STACK_BYTES,
-            )
-            .with_intl_environment(
-                javascript::quickjs_javascript_runtime::IntlEnvironment {
-                    default_time_zone: self.locale.time_zone(),
-                },
+            javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime::with_environment(
+                Some(WORKER_VM_STACK_BYTES),
+                self.intl.clone(),
             ),
         )
     }

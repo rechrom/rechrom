@@ -45,10 +45,14 @@ fn BasicFind(pattern: &[u16], text: &[u16]) -> Option<(usize, usize)> {
 
 /// The first match of `pattern` in `text`, ignoring case and accents.
 pub fn StringSearchIgnoringCaseAndAccents(pattern: &[u16], text: &[u16]) -> Option<(usize, usize)> {
+    find_in_locale(&default_locale(),pattern,text)
+}
+
+pub(crate) fn find_in_locale(locale: &str, pattern: &[u16], text: &[u16]) -> Option<(usize,usize)> {
     if pattern.is_empty() {
         return BasicFind(pattern, text);
     }
-    let mut search = CollationSearch::new(&default_locale(), UCOL_PRIMARY);
+    let mut search = CollationSearch::new(locale, UCOL_PRIMARY);
     search.set_pattern(pattern);
     search.set_text(text);
     search.next()

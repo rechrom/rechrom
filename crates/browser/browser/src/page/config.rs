@@ -23,26 +23,16 @@ impl ScriptConfig {
         services: Option<&PageServices>,
     ) -> Option<crate::browser_context::PageScripting> {
         use javascript::quickjs_javascript_runtime::{IntlEnvironment, QuickJsJavaScriptRuntime};
-        let (mut runtime, workers) = match self {
+        let (stack_budget, workers) = match self {
             Self::Disabled => return None,
             Self::Custom(scripting) => return Some(scripting),
-            Self::Enabled => (
-                QuickJsJavaScriptRuntime::new(),
-                context.threads.workers.clone(),
-            ),
-            Self::QuickJs {
-                max_stack_size,
-                workers,
-            } => (
-                QuickJsJavaScriptRuntime::with_max_stack_size(max_stack_size.get()),
-                workers,
-            ),
+            Self::Enabled => (None, context.threads.workers.clone()),
+            Self::QuickJs { max_stack_size, workers } => (Some(max_stack_size.get()), workers),
         };
-        if let Some(services) = services {
-            runtime = runtime.with_intl_environment(IntlEnvironment {
-                default_time_zone: services.time_zone.clone(),
-            });
-        }
+        let runtime = QuickJsJavaScriptRuntime::with_environment(stack_budget, IntlEnvironment {
+            default_time_zone: services.and_then(|s| s.time_zone.clone()),
+            provider: context.intl.clone(),
+        });
         Some(crate::browser_context::PageScripting {
             runtime: Box::new(runtime),
             workers,

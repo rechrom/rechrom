@@ -8,6 +8,7 @@
 //! The positions read the frame's Document, FrameSelection, focus owner and
 //! event dispatch (`EditingEventDispatch`, `DocumentFocus`) and the frame's
 //! LocalFrameView and resident hit test ([`SelectionFrameView`]).
+use text_break::word_break_iterator::TextBreakLocale;
 use crate::core::editing::editing_behavior::InteractionTextSettings;
 use crate::core::editing::editing_event_dispatch::EditingEventDispatch;
 use crate::core::editing::editing_owners::InteractionDocument;
@@ -36,7 +37,7 @@ use interaction_hit_testing::core::layout::{
 use layout::values::{DOMSelection, EditingPosition, EditingPositionAnchorType, EditingPositionWithAffinity, EditingTextAffinity};
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::{cmp::Ordering, ffi::CString};
+use std::cmp::Ordering;
 
 /// The HitTestResult the frame's SelectionController reads.
 pub type PointerHitResult = HitTestResult<'static, ()>;
@@ -71,9 +72,9 @@ pub struct FrameSelectionPosition {
     pub value: EditingPositionWithAffinity,
     pub document: InteractionDocument,
     pub frame: Rc<PageFrameSelection>,
-    pub locale: CString,
+    pub locale: TextBreakLocale,
 }
-fn GeometryQuery(frame: &PageFrameSelection, locale: &CString, query: Query) -> Option<Value> {
+fn GeometryQuery(frame: &PageFrameSelection, locale: &TextBreakLocale, query: Query) -> Option<Value> {
     match frame.CompositionText(CompositionTextQuery::SelectionGeometry {
         query,
         ui_locale: locale.clone(),
@@ -107,7 +108,7 @@ pub struct FrameFlatSelection {
     pub value: Option<DOMSelection>,
     pub document: InteractionDocument,
     pub frame: Rc<PageFrameSelection>,
-    pub locale: CString,
+    pub locale: TextBreakLocale,
 }
 impl FrameFlatSelection {
     fn Position(&self, position: EditingPosition) -> FrameSelectionPosition {
@@ -334,7 +335,7 @@ impl<'a> FrameSelectionPositions<'a> {
     pub fn TakeError(&self) -> Option<SelectionPositionsError> {
         self.error.borrow_mut().take()
     }
-    pub fn Locale(&self) -> Option<&CString> {
+    pub fn Locale(&self) -> Option<&TextBreakLocale> {
         if self.settings.is_none() {
             *self.error.borrow_mut() = Some(SelectionPositionsError::MissingTextSettings);
         }
