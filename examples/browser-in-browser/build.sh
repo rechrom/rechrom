@@ -16,5 +16,5 @@ if [[ -f $target/web/intl.js ]]; then
 else
   rm -f "$out/rechrom/intl.js"
 fi
-cp examples/browser-in-browser/{index.html,main.js,style.css,welcome.html} "$out/"
+cp examples/browser-in-browser/{index.html,main.js,proxy.mjs,style.css,welcome.html} "$out/"
 echo "$out"

@@ -42,11 +42,17 @@ fn event_strings() -> Vec<String> {
 impl Browser {
     fn new(width: u32, height: u32, scale: f64, cores: usize) -> io::Result<Self> {
         let args = event_strings();
-        let [address, origin, language, zone, navigator, host_intl] = args.as_slice() else {
+        let [address, origin, language, zone, navigator, host_intl, transport] = args.as_slice() else {
             return Err(io::ErrorKind::InvalidInput.into());
         };
         let fetch = Fetch::default();
-        let services = platform_web::services(origin, &fetch, cores, navigator)?;
+        let wire = Arc::new(fetch.clone());
+        let http = match transport.as_str() {
+            "fetch" => platform::NetworkTransport::same_origin(origin, wire)?,
+            "http" => platform::NetworkTransport::http(wire),
+            _ => return Err(io::ErrorKind::InvalidInput.into()),
+        };
+        let services = platform_web::services(http, cores, navigator);
         // Only the selected preset is reachable from the Wasm entry point.
         // The engine uses the same per-context registry in either build.
         let host_script = option_env!("RECHROM_HOST_SCRIPT").is_some();

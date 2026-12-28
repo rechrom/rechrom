@@ -344,6 +344,28 @@ const browser = await createBrowser({
 See [browser-in-browser](../../examples/browser-in-browser) for a complete
 example and local HTTP server.
 
+### Optional HTTP transport
+
+Pass a per-browser `transport` object to `createBrowser` to handle single HTTP
+exchanges. Leave it out for the anonymous same-origin GET adapter. The transport
+is trusted with Rechrom's credentials. It must keep them separate from the
+outer browser's credentials.
+
+- `start({ method, url, headers, body, signal })` returns a promise of
+  `{ status, headers, body }`. The request body is a `Uint8Array`. The response
+  body is a Fetch-compatible readable **byte** stream with a BYOB reader, or
+  null. Supply bytes after HTTP content decoding, just like Fetch.
+- Both header lists contain `[name, value]` byte-string pairs. Preserve
+  repeated fields, especially `Set-Cookie`. Return all HTTP statuses including
+  redirects. Reject the promise on a transport failure and honor the abort
+  signal. Rechrom manages cookies, redirects, request policy and preflights.
+- `close()` is optional and called on browser disposal. The embedder owns
+  cleanup if startup fails before browser construction.
+
+The Rust entry point uses `NetworkTransport::http` with the injected adapter.
+The [Node relay example](../../examples/browser-in-browser/README.md#node-relay)
+implements the JS interface without adding a server dependency to this package.
+
 ## Host boundary
 
 Each instance shares one WebAssembly memory among its own workers. One worker
@@ -354,16 +376,16 @@ the rendered RGBA buffer before releasing its lease, and reports that Canvas
 does not expose a physical presentation timestamp.
 
 The shared network service admits requests by priority and applies request
-policy on each hop. The Web adapter sends one prepared request through Fetch.
+policy on each hop. The default Web adapter sends one prepared request through Fetch.
 It exposes the response headers first, reads the decoded body only when
 requested, and aborts the transfer when the loader drops it. Fetch does not
 expose redirect targets in manual mode. This adapter rejects redirects so
 no hop can silently bypass the shared policy.
 
 This experimental host is intended for trusted examples on a dedicated
-origin. Its network provider accepts same-origin GET requests without
-credentials or redirects. No HTTP proxy is included. Raw sockets, host files,
-system clipboard access, persistent profiles and native dialogs are
+origin. Its default provider accepts same-origin GET requests without
+credentials or redirects. The Web package includes no proxy server. Raw
+sockets, host files, system clipboard access, persistent profiles and native dialogs are
 unavailable. Keyboard input currently covers direct keys without IME
 composition. A primary pointer maps to mouse input. The Web host needs a
 browser with WASM threads, tail calls, module workers and Fetch byte streams

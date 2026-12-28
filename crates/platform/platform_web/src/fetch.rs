@@ -10,7 +10,17 @@ use std::{
 
 #[link(wasm_import_module = "rechrom")]
 extern "C" {
-    fn fetch_start(id: u32, url: *const u8, len: usize, headers: *const u8, bytes: usize);
+    fn fetch_start(
+        id: u32,
+        method: *const u8,
+        method_len: usize,
+        url: *const u8,
+        url_len: usize,
+        headers: *const u8,
+        header_len: usize,
+        body: *const u8,
+        body_len: usize,
+    );
     fn fetch_read(id: u32, max: usize);
     fn fetch_cancel(id: u32);
 }
@@ -51,14 +61,17 @@ fn decode(status: u32, data: &[u8]) -> io::Result<Reply> {
                 .map_err(io::Error::other)?
                 .try_into()
                 .map_err(io::Error::other)?;
-            let text = std::str::from_utf8(data).map_err(io::Error::other)?;
-            for line in text.lines() {
-                let (name, value) = line.split_once(':').ok_or(io::ErrorKind::InvalidData)?;
-                let name: network_transport::WireHeaderName =
-                    name.parse().map_err(io::Error::other)?;
-                response
-                    .headers_mut()
-                    .append(name, value.parse().map_err(io::Error::other)?);
+            for line in data.split(|&b| b == b'\n').filter(|l| !l.is_empty()) {
+                let colon = line
+                    .iter()
+                    .position(|&b| b == b':')
+                    .ok_or(io::ErrorKind::InvalidData)?;
+                let name = network_transport::WireHeaderName::from_bytes(&line[..colon])
+                    .map_err(io::Error::other)?;
+                response.headers_mut().append(
+                    name,
+                    line[colon + 1..].try_into().map_err(io::Error::other)?,
+                );
             }
             Ok(Reply::Headers(response))
         }
@@ -91,16 +104,15 @@ impl Fetch {
 }
 impl HTTPTransport for Fetch {
     fn start(&self, request: WireRequest) -> io::Result<Box<dyn HTTPTransfer>> {
-        if request.method() != "GET" || !request.body().is_empty() {
-            return Err(io::ErrorKind::Unsupported.into());
-        }
+        let method = request.method().as_str();
+        let body = request.body();
         let url = request.uri().to_string();
-        let mut headers = String::new();
+        let mut headers = Vec::new();
         for (name, value) in request.headers() {
-            headers.push_str(name.as_str());
-            headers.push(':');
-            headers.push_str(value.to_str().map_err(io::Error::other)?);
-            headers.push('\n');
+            headers.extend_from_slice(name.as_str().as_bytes());
+            headers.push(b':');
+            headers.extend_from_slice(value.as_bytes());
+            headers.push(b'\n');
         }
         let slot = Arc::new(Mutex::new(Slot::default()));
         let id = {
@@ -113,7 +125,20 @@ impl HTTPTransport for Fetch {
             pending.requests.insert(id, Arc::downgrade(&slot));
             id
         };
-        unsafe { fetch_start(id, url.as_ptr(), url.len(), headers.as_ptr(), headers.len()) }
+        // The Worker snapshots these slices synchronously before posting.
+        unsafe {
+            fetch_start(
+                id,
+                method.as_ptr(),
+                method.len(),
+                url.as_ptr(),
+                url.len(),
+                headers.as_ptr(),
+                headers.len(),
+                body.as_ptr(),
+                body.len(),
+            )
+        }
         Ok(Box::new(Transfer {
             id,
             slot,

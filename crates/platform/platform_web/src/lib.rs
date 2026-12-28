@@ -36,14 +36,13 @@ extern "C" {
 }
 
 pub fn services(
-    origin: &str,
-    fetch: &Fetch,
+    http: platform::NetworkTransport,
     cores: usize,
     navigator: &str,
-) -> std::io::Result<platform::PlatformServices> {
+) -> platform::PlatformServices {
     use platform::{PlatformServices, UserAgentPlatform};
-    Ok(PlatformServices {
-        http: platform::NetworkTransport::same_origin(origin, Arc::new(fetch.clone()))?,
+    PlatformServices {
+        http,
         available_parallelism: std::num::NonZeroUsize::new(cores),
         user_agent: UserAgentPlatform {
             navigator: navigator.to_owned(),
@@ -54,7 +53,7 @@ pub fn services(
             ..Default::default()
         },
         ..Default::default()
-    })
+    }
 }
 
 pub fn notify() {

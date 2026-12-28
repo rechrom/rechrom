@@ -30,8 +30,11 @@ const rechrom = {
     const pixels = new Uint8ClampedArray(memory.buffer, ptr, width * height * 4).slice();
     send({ type: 'present', width, height, pixels }, [pixels.buffer]);
   },
-  fetch_start(id, ptr, len, headers, count) {
-    send({ type: 'fetch', id, url: read(ptr, len), headers: read(headers, count) });
+  fetch_start(id, method, methodLen, url, urlLen, headers, headerLen, body, bodyLen) {
+    const fields = new Uint8Array(memory.buffer, headers, headerLen).slice();
+    const bytes = new Uint8Array(memory.buffer, body, bodyLen).slice();
+    send({ type: 'fetch', id, method: read(method, methodLen), url: read(url, urlLen),
+      headers: fields, body: bytes }, [fields.buffer, bytes.buffer]);
   },
   fetch_read(id, max) { send({ type: 'read', id, max }); },
   fetch_cancel(id) { send({ type: 'cancel', id }); },

@@ -21,11 +21,21 @@ use url::{Origin, Url};
 
 #[derive(Debug)]
 struct Host {
-    origin: Origin,
+    anonymous_origin: Option<Origin>,
     wire: Arc<dyn HTTPTransport>,
 }
 
 impl NetworkTransport {
+    /// Inject a trusted single-hop HTTP implementation. The shared policy
+    /// prepares cookies, preflights and each redirect before calling it.
+    /// The host must deliver the actual status and all response headers.
+    pub fn http(wire: Arc<dyn HTTPTransport>) -> Self {
+        Self(Arc::new(Host {
+            anonymous_origin: None,
+            wire,
+        }))
+    }
+
     /// An embedding may expose only the anonymous resources of its own origin.
     /// The browser service enforces this restriction on every hop.
     pub fn same_origin(origin: &str, wire: Arc<dyn HTTPTransport>) -> io::Result<Self> {
@@ -34,7 +44,7 @@ impl NetworkTransport {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         Ok(Self(Arc::new(Host {
-            origin: url.origin(),
+            anonymous_origin: Some(url.origin()),
             wire,
         })))
     }
@@ -62,11 +72,11 @@ impl Client for Offline {
 }
 impl Factory for Host {
     fn credentials(&self) -> bool {
-        false
+        self.anonymous_origin.is_none()
     }
     fn client(&self, options: HTTPTransportOptions) -> io::Result<Arc<dyn Client>> {
         Ok(Arc::new(Session(Arc::new(Connection {
-            origin: self.origin.clone(),
+            anonymous_origin: self.anonymous_origin.clone(),
             wire: self.wire.clone(),
             admission: Admission::new(options.max_parallel_requests),
             options,
@@ -75,26 +85,28 @@ impl Factory for Host {
 }
 
 struct Connection {
-    origin: Origin,
+    anonymous_origin: Option<Origin>,
     wire: Arc<dyn HTTPTransport>,
     admission: Admission,
     options: HTTPTransportOptions,
 }
 impl Exchange for Connection {
     async fn send(&self, mut request: WireRequest) -> Result<policy::WireStart, TransferError> {
-        let target = Url::parse(&request.uri().to_string()).map_err(protocol_error)?;
-        if target.origin() != self.origin
-            || request.method() != http::Method::GET
-            || !request.body().is_empty()
-        {
-            return Err(protocol_error("transport permits only same-origin GET"));
-        }
-        // Never forward the outer browser's identity or arbitrary inner
-        // request headers through the embedder's authority.
-        let fields = std::mem::take(request.headers_mut());
-        for name in ["accept", "range", "accept-language"] {
-            for value in fields.get_all(name) {
-                request.headers_mut().append(name, value.clone());
+        if let Some(origin) = &self.anonymous_origin {
+            let target = Url::parse(&request.uri().to_string()).map_err(protocol_error)?;
+            if &target.origin() != origin
+                || request.method() != http::Method::GET
+                || !request.body().is_empty()
+            {
+                return Err(protocol_error("transport permits only same-origin GET"));
+            }
+            // Never forward the outer browser's identity or arbitrary inner
+            // request headers through the embedder's authority.
+            let fields = std::mem::take(request.headers_mut());
+            for name in ["accept", "range", "accept-language"] {
+                for value in fields.get_all(name) {
+                    request.headers_mut().append(name, value.clone());
+                }
             }
         }
         let sent = Instant::now();
@@ -116,9 +128,9 @@ impl Client for Session {
 }
 impl Session {
     fn open(&self, r: &HTTPRequestData, stream: bool) -> io::Result<Operation> {
-        if let Some(fetch) = &r.fetch {
+        if let (Some(origin), Some(fetch)) = (&self.0.anonymous_origin, &r.fetch) {
             if fetch.mode != FetchMode::Navigate
-                && fetch.requestor_origin.Serialize() != self.0.origin.ascii_serialization()
+                && fetch.requestor_origin.Serialize() != origin.ascii_serialization()
             {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }

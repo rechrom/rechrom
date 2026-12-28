@@ -178,3 +178,29 @@ fn default_transport_does_not_open_a_connection() {
         io::ErrorKind::NotConnected
     );
 }
+
+#[test]
+fn injected_http_sends_one_prepared_exchange_per_hop() {
+    let wire = Arc::new(Wire::default());
+    let mut client = HTTPRequestTransport::new(HTTPTransportOptions {
+        backend: NetworkTransport::http(wire.clone()),
+        ..Default::default()
+    })
+    .unwrap();
+    let mut request = get("redirect");
+    request.method = "POST".into();
+    request.body = vec![0, 255, 7];
+    request
+        .headers
+        .push(("Authorization".into(), "Bearer test".into()));
+    let response = client.Start(&request).unwrap().Poll().unwrap().unwrap();
+    assert_eq!(response.final_url, "https://example.test/ok");
+    assert_eq!(response.redirects.len(), 1);
+    let requests = wire.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].method(), "POST");
+    assert_eq!(requests[0].headers()["authorization"], "Bearer test");
+    assert_eq!(requests[0].body().as_ref(), &[0, 255, 7]);
+    assert_eq!(requests[1].method(), "GET");
+    assert!(requests[1].body().is_empty());
+}

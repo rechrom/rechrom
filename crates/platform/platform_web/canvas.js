@@ -1,7 +1,41 @@
-// Browser-facing ES module. The page only hosts the canvas, workers and Fetch.
-export async function createBrowser({ canvas, url = 'about:home',
+// The default transport only receives anonymous same-origin GETs. A custom
+// transport gets one prepared HTTP exchange, including duplicate fields.
+const localFetch = {
+  start({ url, headers, signal }) {
+    return fetch(url, { headers, signal, mode: 'same-origin', credentials: 'omit',
+      redirect: 'error', referrerPolicy: 'no-referrer' });
+  },
+};
+
+// HTTP field values are byte strings. Keep each occurrence separate and
+// avoid the Fetch Headers constructor on the injected path (e.g. Set-Cookie).
+function fields(bytes) {
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 8192) {
+    text += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  }
+  return text.split('\n').filter(Boolean).map(line => {
+    const i = line.indexOf(':');
+    return [line.slice(0, i), line.slice(i + 1)];
+  });
+}
+
+function encodeHeaders(headers) {
+  const lines = [];
+  for (const [name, value] of headers) {
+    if (typeof name !== 'string' || typeof value !== 'string' ||
+        /[:\r\n]/.test(name) || /[\r\n]/.test(value) || /[^\x00-\xff]/.test(name + value)) {
+      throw new TypeError('Invalid transport header');
+    }
+    lines.push(name + ':' + value);
+  }
+  return Uint8Array.from(lines.join('\n'), c => c.charCodeAt(0));
+}
+
+export async function createBrowser({ canvas, url = 'about:home', transport = localFetch,
   wasm = new URL('./rechrom.wasm', import.meta.url), onTitle, onError = console.error }) {
   if (!crossOriginIsolated) throw new Error('Rechrom needs cross-origin isolation (COOP and COEP)');
+  if (typeof transport?.start !== 'function') throw new TypeError('Expected transport.start(request)');
   const context = canvas.getContext('2d', { alpha: false });
   if (!context) throw new Error('Canvas 2D context unavailable');
   const response = await fetch(wasm);
@@ -36,6 +70,7 @@ export async function createBrowser({ canvas, url = 'about:home',
     workers.clear();
     for (const request of requests.values()) request.controller.abort();
     requests.clear();
+    transport.close?.();
     ready.reject(new Error('Rechrom closed during startup'));
   }
   function fail(error) {
@@ -49,22 +84,24 @@ export async function createBrowser({ canvas, url = 'about:home',
     if (kind === 0 || kind === 2) requests.delete(id);
     ui.postMessage({ type: 'resource', id, kind, data }, [data.buffer]);
   }
-  async function load({ id, url, headers }) {
+  async function load({ id, method, url, headers, body }) {
     const request = { controller: new AbortController() };
     requests.set(id, request);
     try {
-      const fields = new Headers();
-      for (const line of headers.split('\n')) {
-        const i = line.indexOf(':');
-        if (i > 0) fields.append(line.slice(0, i), line.slice(i + 1));
+      const res = await transport.start({
+        method, url, headers: fields(headers), body, signal: request.controller.signal,
+      });
+      if (request.controller.signal.aborted) {
+        await res.body?.cancel();
+        return;
       }
-      const res = await fetch(url, { headers: fields, signal: request.controller.signal,
-        mode: 'same-origin', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer' });
-      // A BYOB reader limits every transfer to the consumer's requested size.
-      // Do not read even the first byte until the loader asks for it.
+      if (!Number.isInteger(res.status) || res.status < 100 || res.status > 599) {
+        throw new TypeError('Invalid transport status');
+      }
+      const head = encodeHeaders(res.headers);
+      // Do not read the body until the loader asks for bytes.
       request.reader = res.body?.getReader({ mode: 'byob' });
-      const head = Array.from(res.headers, ([k, v]) => k + ':' + v);
-      reply(id, res.status, encoder.encode(head.join('\n')));
+      reply(id, res.status, head);
     } catch (error) {
       request.controller.abort();
       reply(id, 0, encoder.encode(String(error)));
@@ -128,7 +165,8 @@ export async function createBrowser({ canvas, url = 'about:home',
   const zone = host?.DateTimeFormat?.().resolvedOptions().timeZone || 'UTC';
   const canFormat = host?.DateTimeFormat && host.Collator && host.RelativeTimeFormat;
   ui = startWorker({ size: [canvas.width, canvas.height, devicePixelRatio],
-    settings: [url, location.origin, navigator.language, zone, navigator.platform, canFormat ? '1' : '0'] });
+    settings: [url, location.origin, navigator.language, zone, navigator.platform,
+      canFormat ? '1' : '0', transport === localFetch ? 'fetch' : 'http'] });
   observer.observe(canvas);
   window.addEventListener('resize', resize, { signal });
   const on = (type, fn) => canvas.addEventListener(type, fn, { signal, passive: false });

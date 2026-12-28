@@ -7,15 +7,22 @@ function showError(error) {
   console.error(error);
 }
 
+let transport;
 try {
+  if (location.pathname === '/proxy') {
+    const { ProxyHTTPTransport } = await import('./proxy.mjs');
+    transport = await ProxyHTTPTransport.open(showError);
+  }
   const browser = await createBrowser({
     canvas: document.querySelector('canvas'),
-    url: new URL('./welcome.html', location.href).href,
+    transport,
+    url: transport?.url ?? new URL('./welcome.html', location.href).href,
     onTitle(title) { document.title = title || 'Rechrom'; },
     onError: showError,
   });
   status.hidden = true;
   addEventListener('pagehide', e => { if (!e.persisted) browser.dispose(); });
 } catch (error) {
+  transport?.close();
   showError(error);
 }
