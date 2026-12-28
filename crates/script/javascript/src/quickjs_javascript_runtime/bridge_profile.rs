@@ -19,11 +19,17 @@ struct Totals {
     gc_finalize: [u64; 3],
 }
 thread_local! { static TOTALS: Cell<Totals> = Cell::new(Totals::default()); }
+// Every host call enters several of these scopes. The recording check (one
+// relaxed load) comes first, so with no recording active a scope costs that
+// load alone; the switch is a process-start environment fact read once, so
+// the conjunction's value does not depend on which side is read first.
+#[inline]
 fn enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| {
-        std::env::var_os("BROWSER_PROFILE_HOST_BOUNDARY").is_some_and(|value| value == "1")
-    }) && browser_tracing::enabled()
+    browser_tracing::enabled()
+        && *ENABLED.get_or_init(|| {
+            std::env::var_os("BROWSER_PROFILE_HOST_BOUNDARY").is_some_and(|value| value == "1")
+        })
 }
 // Aggregate host tracing work on its owner thread. Values never escape GC;
 // only scalar call/reference/capacity counts are retained for the entry report.
@@ -52,6 +58,7 @@ pub(super) struct Guard {
     started: Option<Instant>,
     _thread: PhantomData<Rc<()>>,
 }
+#[inline]
 pub(super) fn enter(phase: Phase) -> Option<Guard> {
     if !enabled() {
         return None;

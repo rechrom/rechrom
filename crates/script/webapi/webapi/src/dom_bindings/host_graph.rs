@@ -31,6 +31,12 @@ pub(super) struct DOMHostGraph {
             Rc<dom::node_references::NodeReferenceQueue>,
         >,
     >,
+    /// The last Document root found in, or inserted into, `streams`.
+    /// Invariant: `streams` only ever gains entries (TakeChanges inserts;
+    /// nothing removes), so a key recorded here stays a key of `streams`,
+    /// and `subscribed_root == Some(key)` answers `contains_key(&key)` as
+    /// true without hashing. Any other key still asks the map.
+    subscribed_root: Cell<Option<dom::Node>>,
     pending: RefCell<Vec<C>>,
     collections: Rc<RefCell<HashMap<HostObjectId, NodeCollection>>>,
     live_ids: Rc<RefCell<LiveCollectionIds>>,
@@ -73,6 +79,7 @@ impl DOMHostGraph {
             listeners,
             events,
             streams: Default::default(),
+            subscribed_root: Cell::new(None),
             pending: Default::default(),
             retire: Default::default(),
             reaction_roots: Default::default(),
@@ -83,6 +90,19 @@ impl DOMHostGraph {
             syncs_since_active_poll: Cell::new(0),
             window_store: Default::default(),
         }
+    }
+    /// `streams.contains_key(&key)`, answered from `subscribed_root` when
+    /// `key` is the root last seen subscribed (see its invariant). A hit in
+    /// the map records `key` there.
+    fn IsSubscribed(&self, key: dom::Node) -> bool {
+        if self.subscribed_root.get() == Some(key) {
+            return true;
+        }
+        let subscribed = self.streams.borrow().contains_key(&key);
+        if subscribed {
+            self.subscribed_root.set(Some(key));
+        }
+        subscribed
     }
     pub(super) fn SetRoot(&self, id: HostObjectId, reason: u64, rooted: bool) {
         if id != WINDOW {
@@ -365,7 +385,7 @@ impl HostObjectTraceSource for DOMHostGraph {
             let document = owner.GetDocument();
             if document.HasElementInternalsAnchorReferences()
                 || document.HasPendingCustomElementReferenceRoots()
-                || !self.streams.borrow().contains_key(&document.RootHandle())
+                || !self.IsSubscribed(document.RootHandle())
             {
                 return true;
             }
@@ -421,9 +441,10 @@ impl HostObjectTraceSource for DOMHostGraph {
             }
             drop(roots);
             let key = document.RootHandle();
-            if !self.streams.borrow().contains_key(&key) {
+            if !self.IsSubscribed(key) {
                 let stream = document.SubscribeNodeReferences();
                 self.streams.borrow_mut().insert(key, stream);
+                self.subscribed_root.set(Some(key));
             }
         }
         let mut changes = Vec::new();
