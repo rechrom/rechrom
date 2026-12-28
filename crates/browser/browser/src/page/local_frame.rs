@@ -1313,8 +1313,11 @@ impl ContentFrameSource for LocalFrame {
         }
         let runtime = self.runtime.borrow().clone();
         if let Some(runtime) = runtime {
-            // No successor Document will collect these cancellations.
-            if !self.IsMainFrame() {
+            // No successor Document will collect these cancellations. The
+            // compositor animations belong to the local root's AnimationHost
+            // (LayerTreeView of the local root's WebFrameWidget), so a
+            // removed subframe hands its cancellations to the local root.
+            if !self.IsLocalRoot() {
                 if let Some(root) = domain.main_frame.CurrentDocument() {
                     let mut removals = root.pending_property_animation_removals.borrow_mut();
                     removals.extend(runtime.pending_property_animation_removals.borrow().iter().copied());
