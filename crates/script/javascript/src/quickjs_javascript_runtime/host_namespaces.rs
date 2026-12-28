@@ -53,6 +53,39 @@ pub(super) fn Enter(state: &Rc<RefCell<State>>) -> NamespaceScope {
     ENTERED.with(|entered| entered.borrow_mut().push(Rc::downgrade(state)));
     NamespaceScope { registry, previous }
 }
+/// `Enter(state)`, or no scope when `state` is already both the innermost
+/// namespace entered on this thread and its registry's active namespace
+/// (the inner enter of a host function's call, `invoke_with_receiver` under
+/// `HostFunction::call`, compared by pointer).
+///
+/// Skipping is equivalent because scopes nest (every `NamespaceScope` is a
+/// lexical guard, the host's `EnterHostObjectNamespace` scopes included, so
+/// one entered inside this one is dropped before it): `Enter` would push
+/// `state` on top of `state` and replace the active `state` with itself,
+/// saving `state` as `previous`, and its drop would restore that same
+/// active namespace and pop the pushed entry. While it is held,
+/// `Entered()` and `Active()` answer `state` either way, and nothing reads
+/// `ENTERED` below its innermost entry. (`Clear`, which resets the active
+/// namespace, runs only when the runtime is dropped, never inside one of
+/// its host calls.) A `Weak` keeps its allocation alive, so an entry equal
+/// to `state`'s pointer names `state` itself.
+pub(super) fn EnterUnlessInnermost(state: &Rc<RefCell<State>>) -> Option<NamespaceScope> {
+    let innermost = ENTERED.with(|entered| {
+        entered
+            .borrow()
+            .last()
+            .is_some_and(|top| std::ptr::eq(top.as_ptr(), Rc::as_ptr(state)))
+    });
+    let active = innermost
+        && state
+            .borrow()
+            .namespaces
+            .active
+            .borrow()
+            .as_ref()
+            .is_some_and(|active| std::ptr::eq(active.as_ptr(), Rc::as_ptr(state)));
+    (!active).then(|| Enter(state))
+}
 /// The innermost namespace entered on this thread (`ENTERED`).
 pub(super) fn Entered() -> Option<Rc<RefCell<State>>> {
     ENTERED.with(|entered| entered.borrow().last().and_then(Weak::upgrade))

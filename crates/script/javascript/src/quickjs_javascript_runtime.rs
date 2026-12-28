@@ -732,7 +732,7 @@ enum Action {
     /// captured a receiver, its ExceptionContext and, when every captured
     /// data value is a constant primitive, those values already converted
     /// (see `CreateHostFunction`).
-    Callback(HostMethodRef, bool, Option<HostExceptionContext>, Option<Rc<[HostValue]>>),
+    Callback(HostMethodRef, bool, Option<HostExceptionContext>, Option<Rc<CallbackConstants>>),
     /// A generated binding member function (`__idlMember`): its call is
     /// one host call naming the member, the receiver first.
     Member(HostBindingMember),
@@ -742,14 +742,79 @@ struct HostFunction {
     action: Action,
 }
 
+/// A host function's captured data after `this`, converted once at creation
+/// when all are constant primitives (`CreateHostFunction`), and the argument
+/// vector its calls reuse.
+///
+/// A call's host arguments are `[this, values.., the call's arguments..]`.
+/// `spare` keeps the vector of the previous call with its first
+/// `1 + values.len()` elements, a placeholder receiver and `values`
+/// themselves, so a call reuses the vector and its constant strings instead
+/// of allocating the vector and cloning each string. This is equivalent to
+/// building `[this] + values.clone() + arguments` afresh:
+/// - every element of `values` is an immutable primitive
+///   (`from_js_primitive` of `is_constant_primitive`: Undefined, Null,
+///   Boolean, Number, String, String16; no interior mutability);
+/// - the host sees the arguments only as a shared slice (`HostCall`), and
+///   `invoke_with_receiver` only replaces element 0 and `Localize`s elements
+///   in place, which changes only `Retained` values (`TaggedIn`) and records
+///   or arrays holding them, so the constant prefix leaves a call unchanged;
+/// - the length never changes during the call, so truncating to the prefix
+///   drops exactly the call's own arguments;
+/// - a reentrant call of the same function while the vector is lent finds
+///   `spare` empty and builds a fresh vector by cloning, as before; a panic
+///   loses the lent vector, and the next call builds a fresh one.
+struct CallbackConstants {
+    values: Box<[HostValue]>,
+    spare: Cell<Option<Vec<HostValue>>>,
+}
+
+impl CallbackConstants {
+    fn new(values: Box<[HostValue]>) -> Self {
+        Self {
+            values,
+            spare: Cell::new(None),
+        }
+    }
+
+    /// `[this, values..]`, with room for `extra` more arguments.
+    fn Arguments(&self, this: HostValue, extra: usize) -> Vec<HostValue> {
+        match self.spare.take() {
+            Some(mut arguments) => {
+                debug_assert_eq!(arguments.len(), 1 + self.values.len());
+                arguments[0] = this;
+                arguments.reserve(extra);
+                arguments
+            }
+            None => {
+                let mut arguments = Vec::with_capacity(1 + self.values.len() + extra);
+                arguments.push(this);
+                arguments.extend(self.values.iter().cloned());
+                arguments
+            }
+        }
+    }
+
+    /// Keeps a call's `arguments` (from `Arguments`) for the next call. The
+    /// call's values drop here in the order the vector's own drop used: the
+    /// receiver first, then the call's arguments in order (the constant
+    /// prefix, whose drop has no effect, is kept).
+    fn Recycle(&self, mut arguments: Vec<HostValue>) {
+        debug_assert!(arguments.len() > self.values.len());
+        drop(std::mem::take(&mut arguments[0]));
+        arguments.truncate(1 + self.values.len());
+        self.spare.set(Some(arguments));
+    }
+}
+
 fn invoke(
     ctx: &mut Context,
     state: &Rc<RefCell<State>>,
     call: &HostCall<'_>,
-    arguments: Vec<HostValue>,
+    mut arguments: Vec<HostValue>,
     receiver_origin: Option<(Rc<RefCell<State>>, HostObjectId)>,
 ) -> HostResult {
-    invoke_with_receiver(ctx, state, call, arguments, receiver_origin, None)
+    invoke_with_receiver(ctx, state, call, &mut arguments, receiver_origin, None)
 }
 
 /// `invoke`, where `deferred_this` (a host function's call only: no
@@ -758,11 +823,19 @@ fn invoke(
 /// `HostValue::Object` of `receiver_origin`'s id in `arguments[0]`, in
 /// place of its native reference (`native_wrapper_argument`). The native
 /// reference is built here only when the call's host could observe it.
+///
+/// `arguments` is lent, not consumed, so a host function can keep its
+/// argument vector across calls (`CallbackConstants`). This function only
+/// replaces `arguments[0]` and localizes elements in place, never changing
+/// the length. Each caller drops (or recycles) the vector right after this
+/// returns, which is where the consumed vector was dropped before (a
+/// parameter is dropped after the body's locals, at return), so no drop
+/// moves relative to the call's scopes.
 fn invoke_with_receiver(
     ctx: &mut Context,
     state: &Rc<RefCell<State>>,
     call: &HostCall<'_>,
-    mut arguments: Vec<HostValue>,
+    arguments: &mut Vec<HostValue>,
     receiver_origin: Option<(Rc<RefCell<State>>, HostObjectId)>,
     deferred_this: Option<&Value>,
 ) -> HostResult {
@@ -852,7 +925,7 @@ fn invoke_with_receiver(
         }
     }
     let argument_namespace = host.borrow().ArgumentNamespace(&HostCall {
-        arguments: &arguments,
+        arguments: arguments.as_slice(),
         ..*call
     });
     let runtime_origin = argument_namespace
@@ -873,15 +946,18 @@ fn invoke_with_receiver(
         || !global_host
         || !host_namespaces::IsWindow(&origin)
     {
-        for value in &mut arguments {
+        for value in arguments.iter_mut() {
             host_namespaces::Localize(value, &runtime_origin);
         }
     }
     let local = HostCall {
-        arguments: &arguments,
+        arguments: arguments.as_slice(),
         ..*call
     };
-    let _namespace = host_namespaces::Enter(&runtime_origin);
+    // A host function's call (`HostFunction::call`) has already entered its
+    // own namespace; entering the innermost namespace again changes no
+    // observable state (`EnterUnlessInnermost`), so it is skipped.
+    let _namespace = host_namespaces::EnterUnlessInnermost(&runtime_origin);
     let continuation = host.borrow_mut().PrepareInvocation(&local);
     let mut runtime = HostRuntime {
         context: ctx,
@@ -981,9 +1057,8 @@ impl HostCallable for HostFunction {
                     .as_object()
                     .and_then(|object| host_namespaces::WrapperOrigin(state, object));
                 let data = if *capture_receiver { &data[1..] } else { data };
-                let values = {
+                let mut values = {
                     let _conversion = bridge_profile::enter(bridge_profile::Phase::Arguments);
-                    let mut values = Vec::with_capacity(1 + data.len() + args.len());
                     // `this` as from_js_argument converts it: a wrapper (its
                     // origin just resolved above; the registry is not
                     // changed in between) crosses as its native reference,
@@ -992,25 +1067,31 @@ impl HostCallable for HostFunction {
                     // plain id, and `invoke_with_receiver` builds the
                     // native reference only for a host that can observe it
                     // (its proof).
-                    values.push(match &receiver_origin {
+                    let receiver = match &receiver_origin {
                         Some((_, id)) => HostValue::Object(HostObjectRef { id: *id }),
                         None => from_js_argument(this, ctx, state, false),
-                    });
+                    };
                     // The captured data are the function's immutable
                     // JSCFunctionData: constant primitives (the generated
                     // getter's interface, member and lenient flag) were
                     // converted once at creation, as Blink's generated
-                    // callbacks are bound per attribute.
-                    match constant_data {
-                        Some(converted) => {
-                            debug_assert_eq!(converted.len(), data.len());
-                            values.extend(converted.iter().cloned());
+                    // callbacks are bound per attribute, and their calls
+                    // reuse one argument vector (`CallbackConstants`).
+                    let mut values = match constant_data {
+                        Some(constants) => {
+                            debug_assert_eq!(constants.values.len(), data.len());
+                            constants.Arguments(receiver, args.len())
                         }
-                        None => values.extend(
-                            data.iter()
-                                .map(|value| from_js_argument(value, ctx, state, false)),
-                        ),
-                    }
+                        None => {
+                            let mut values = Vec::with_capacity(1 + data.len() + args.len());
+                            values.push(receiver);
+                            values.extend(
+                                data.iter()
+                                    .map(|value| from_js_argument(value, ctx, state, false)),
+                            );
+                            values
+                        }
+                    };
                     values.extend(
                         args.iter()
                             .map(|value| from_js_argument(value, ctx, state, false)),
@@ -1029,10 +1110,16 @@ impl HostCallable for HostFunction {
                         arguments: &[],
                         binding: None,
                     },
-                    values,
+                    &mut values,
                     receiver_origin,
                     deferred_this,
                 );
+                // The call's arguments drop here, before host_result, where
+                // invoke_with_receiver dropped them when it consumed them.
+                match constant_data {
+                    Some(constants) => constants.Recycle(values),
+                    None => drop(values),
+                }
                 host_result(ctx, state, with_exception_context(answer, *context))
             }
             Action::Method(method) => {
@@ -4005,7 +4092,8 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
             let constant_data = data
                 .iter()
                 .map(|value| is_constant_primitive(value).then(|| from_js_primitive(value)))
-                .collect::<Option<Rc<[HostValue]>>>();
+                .collect::<Option<Box<[HostValue]>>>()
+                .map(|values| Rc::new(CallbackConstants::new(values)));
             let capture_receiver = binding.callback.receiver != 0;
             if capture_receiver {
                 data.insert(
