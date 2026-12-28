@@ -117,7 +117,12 @@ impl QueuedInputHandlerClient {
         }
     }
 
-    pub fn RouteUpdate(&self, input: ScrollStateData, now: TimeTicks) -> ScrollUpdateRoute {
+    pub fn RouteUpdate(
+        &self,
+        input: ScrollStateData,
+        event_timestamp: TimeTicks,
+        now_ticks: impl FnOnce() -> TimeTicks,
+    ) -> ScrollUpdateRoute {
         let mut state = self.state.lock().unwrap();
         // Source: blink InputHandlerProxy::RouteToTypeSpecificHandler. The
         // first touchpad GestureScrollUpdate is dispatched immediately even
@@ -129,7 +134,7 @@ impl QueuedInputHandlerClient {
                 state.enqueue_scroll_events = true;
                 return ScrollUpdateRoute::Dispatch(QueuedScrollUpdate {
                     data: input,
-                    event_timestamp: now,
+                    event_timestamp,
                 });
             }
         }
@@ -145,31 +150,35 @@ impl QueuedInputHandlerClient {
             // all subsequent events return to the queue for the next frame.
             state.enqueue_scroll_events = true;
             let args = &state.current_begin_frame;
-            let frame_age = now - args.frame_time;
-            let deadline = args.interval * state.deadline_ratio;
-            let after_deadline = matches!(
-                state.mode,
-                ScrollEventDispatchMode::kUseScrollPredictorForDeadline
-                    | ScrollEventDispatchMode::kDispatchScrollEventsUntilDeadline
-            ) && args.IsValid()
-                && frame_age <= args.interval
-                && frame_age > deadline;
+            // Blink input_handler_proxy.cc:238-270. Queueing can consume the
+            // remaining budget after sampling. Read the impl clock only for
+            // this decision, keeping the sample time for motion and prediction.
+            let after_deadline = args.IsValid()
+                && matches!(
+                    state.mode,
+                    ScrollEventDispatchMode::kUseScrollPredictorForDeadline
+                        | ScrollEventDispatchMode::kDispatchScrollEventsUntilDeadline
+                )
+                && {
+                    let age = now_ticks() - args.frame_time;
+                    age <= args.interval && age > args.interval * state.deadline_ratio
+                };
             if !after_deadline {
                 // Blink input_handler_proxy.cc:418-456. The first update
                 // after an empty frame can still make its deadline. Keep it
                 // on the same accumulated trajectory as frame-queued input.
                 let frame = args.IsValid().then_some(args.frame_time);
-                state.predictor.Update(&input, now);
+                state.predictor.Update(&input, event_timestamp);
                 let mut update = QueuedScrollUpdate {
                     data: input,
-                    event_timestamp: now,
+                    event_timestamp,
                 };
                 state.predictor.Resample(&mut update, frame);
                 return ScrollUpdateRoute::Dispatch(update);
             }
         }
         let queue_was_empty = state.queued.is_empty();
-        state.predictor.Update(&input, now);
+        state.predictor.Update(&input, event_timestamp);
         // Chromium's CompositorThreadEventQueue coalesces compatible gesture
         // scroll updates while they wait for DeliverInputForBeginFrame.  The
         // impl mailbox can only coalesce samples that arrived in the same
@@ -204,13 +213,13 @@ impl QueuedInputHandlerClient {
             previous.data.delta_y += input.delta_y;
             previous.data.delta_x_unconstrained += input.delta_x_unconstrained;
             previous.data.delta_y_unconstrained += input.delta_y_unconstrained;
-            previous.event_timestamp = now;
+            previous.event_timestamp = event_timestamp;
             true
         });
         if !coalesced {
             state.queued.push(QueuedScrollUpdate {
                 data: input,
-                event_timestamp: now,
+                event_timestamp,
             });
         }
         state.trace_enqueue(coalesced);
@@ -301,7 +310,7 @@ mod tests {
             data.is_direct_manipulation = true;
             data.is_in_inertial_phase = inertial;
             data.delta_y = delta;
-            client.RouteUpdate(data, TimeTicks::FromMicroseconds(time));
+            client.RouteUpdate(data, TimeTicks::FromMicroseconds(time), || unreachable!());
         };
         let frame = |time| {
             let mut args = BeginFrameArgs::default();
@@ -336,7 +345,8 @@ mod tests {
             let mut data = ScrollStateData::default();
             data.is_direct_manipulation = true;
             data.delta_y = 10.;
-            client.RouteUpdate(data, TimeTicks::FromMicroseconds(time))
+            let sample = TimeTicks::FromMicroseconds(time);
+            client.RouteUpdate(data, sample, || sample + TimeDelta::Milliseconds(1))
         };
         let frame = |time| {
             let mut args = BeginFrameArgs::default();
@@ -360,6 +370,43 @@ mod tests {
     }
 
     #[test]
+    fn late_dispatch_uses_impl_time_and_preserves_wheel_sample_time() {
+        use scroll_animation::TimeDelta;
+        let client = QueuedInputHandlerClient::default();
+        client.SetScrollEventDispatchMode(
+            ScrollEventDispatchMode::kDispatchScrollEventsUntilDeadline,
+            0.333,
+        );
+        let frame = BeginFrameArgs {
+            frame_time: TimeTicks::FromMicroseconds(100_000),
+            interval: TimeDelta::Milliseconds(10),
+            ..Default::default()
+        };
+        let sample = frame.frame_time + TimeDelta::Milliseconds(1);
+        // The same early sample may arrive before the cutoff, during the
+        // deferred window, or when the frame is over one interval stale.
+        for (age_us, defer) in [
+            (3_330, false),
+            (3_331, true),
+            (10_000, true),
+            (10_001, false),
+        ] {
+            assert!(client.DeliverInputForBeginFrame(&frame).is_empty());
+            let route = client.RouteUpdate(ScrollStateData::default(), sample, || {
+                frame.frame_time + TimeDelta::Microseconds(age_us)
+            });
+            let update = match route {
+                ScrollUpdateRoute::EnqueueAndRequestAnimation if defer => {
+                    client.TakeQueued().remove(0)
+                }
+                ScrollUpdateRoute::Dispatch(update) if !defer => update,
+                other => panic!("unexpected route at {age_us} us: {other:?}"),
+            };
+            assert_eq!(update.event_timestamp, sample);
+        }
+    }
+
+    #[test]
     fn starting_draw_closes_the_late_input_dispatch_window() {
         let client = QueuedInputHandlerClient::default();
         client.SetScrollEventDispatchMode(
@@ -376,11 +423,19 @@ mod tests {
         // The next update must wait for the following BeginFrame.
         client.ReconcileElasticOverscrollAndRootScroll();
         assert!(matches!(
-            client.RouteUpdate(ScrollStateData::default(), TimeTicks::default()),
+            client.RouteUpdate(
+                ScrollStateData::default(),
+                TimeTicks::default(),
+                TimeTicks::default
+            ),
             ScrollUpdateRoute::EnqueueAndRequestAnimation
         ));
         assert!(matches!(
-            client.RouteUpdate(ScrollStateData::default(), TimeTicks::default()),
+            client.RouteUpdate(
+                ScrollStateData::default(),
+                TimeTicks::default(),
+                TimeTicks::default
+            ),
             ScrollUpdateRoute::Enqueue
         ));
         // Compatible updates waiting for the same frame coalesce, as in
@@ -397,7 +452,11 @@ mod tests {
         );
         client.BeginGesture();
         assert!(matches!(
-            client.RouteUpdate(ScrollStateData::default(), TimeTicks::default()),
+            client.RouteUpdate(
+                ScrollStateData::default(),
+                TimeTicks::default(),
+                TimeTicks::default
+            ),
             ScrollUpdateRoute::Dispatch(_)
         ));
     }
@@ -416,11 +475,11 @@ mod tests {
         let second_time = TimeTicks::FromMicroseconds(20);
 
         assert!(matches!(
-            client.RouteUpdate(first, first_time),
+            client.RouteUpdate(first, first_time, || unreachable!()),
             ScrollUpdateRoute::EnqueueAndRequestAnimation
         ));
         assert!(matches!(
-            client.RouteUpdate(second, second_time),
+            client.RouteUpdate(second, second_time, || unreachable!()),
             ScrollUpdateRoute::Enqueue
         ));
         let queued = client.TakeQueued();
@@ -433,8 +492,8 @@ mod tests {
         finger.delta_y = 10.0;
         let mut momentum = finger.clone();
         momentum.is_in_inertial_phase = true;
-        client.RouteUpdate(finger, first_time);
-        client.RouteUpdate(momentum, second_time);
+        client.RouteUpdate(finger, first_time, || unreachable!());
+        client.RouteUpdate(momentum, second_time, || unreachable!());
         assert_eq!(client.TakeQueued().len(), 2);
     }
 }

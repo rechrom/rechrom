@@ -330,7 +330,8 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
   on('wheel', e => {
     e.preventDefault();
     const unit = e.deltaMode === 2 ? canvas.clientHeight : 1;
-    post('wheel', [e.offsetX, e.offsetY, e.deltaX * unit, e.deltaY * unit, e.deltaMode !== 1, flags(e)]);
+    post('wheel', [e.offsetX, e.offsetY, e.deltaX * unit, e.deltaY * unit, e.deltaMode !== 1,
+      flags(e), (performance.timeOrigin + e.timeStamp) / 1000]);
   });
   await ready.promise;
   return { dispose, navigate(address) { post('navigate', [], [address]); } };

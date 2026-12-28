@@ -124,10 +124,10 @@ self.onmessage = async ({ data: msg }) => {
         input(encoder.encode(msg.strings.join('\0')));
         api[msg.type](...msg.args);
         break;
-      case 'touch':
-        api.touch(...msg.args, (performance.timeOrigin + performance.now()) / 1000);
+      case 'touch': case 'wheel':
+        api[msg.type](...msg.args, (performance.timeOrigin + performance.now()) / 1000);
         break;
-      case 'presented': case 'redraw': case 'mouse': case 'wheel': case 'focus': case 'resize':
+      case 'presented': case 'redraw': case 'mouse': case 'focus': case 'resize':
         api[msg.type](...msg.args);
         break;
     }

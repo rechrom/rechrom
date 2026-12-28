@@ -2,6 +2,18 @@
 //! The regular SDK has no recording exports.
 use browser_tracing as trace;
 
+// WheelSample is backdated to the DOM event. Mark actual worker receipt
+// separately so message transit cannot look like BeginFrame overtaking input.
+pub(super) fn wheel_received(sample: std::time::Instant) {
+    if trace::enabled() {
+        let _scope = trace::scope(trace::Context {
+            input_id: trace::instant_id(sample),
+            ..Default::default()
+        });
+        trace::instant("input", "WheelReceived", &[]);
+    }
+}
+
 #[no_mangle]
 extern "C" fn scroll_trace_start() -> bool {
     trace::start(trace::StartOptions {

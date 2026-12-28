@@ -216,6 +216,8 @@ impl CanvasWindow {
         dy: f64,
         precise: bool,
         flags: u8,
+        time: f64,
+        now: f64,
     ) -> WindowEvent<T> {
         let scale = self.size.get().scale;
         let unit = if precise { scale } else { 1. };
@@ -229,7 +231,8 @@ impl CanvasWindow {
             scale,
             phase: WheelPhase::kNone,
             native: None,
-            observed_at: Instant::now(),
+            // Match touch and VSync on the same scene clock across workers.
+            observed_at: self.clock.at(time, now),
             modifiers: self.modifiers(flags),
         })
     }

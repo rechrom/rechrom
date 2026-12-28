@@ -219,7 +219,9 @@ impl EngineAssembly {
                             event_timestamp: gesture.event_timestamp,
                         })
                     } else {
-                        self.input_client.RouteUpdate(data, gesture.event_timestamp)
+                        self.input_client.RouteUpdate(data, gesture.event_timestamp, || {
+                            context.services.MonotonicTimeNow()
+                        })
                     };
                     match route {
                         ScrollUpdateRoute::Enqueue => true,

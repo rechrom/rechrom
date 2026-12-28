@@ -267,8 +267,24 @@ pub extern "C" fn touch(
     })
 }
 #[no_mangle]
-pub extern "C" fn wheel(x: f64, y: f64, dx: f64, dy: f64, precise: bool, flags: u8) {
-    dispatch(|b| b.send(b.window.wheel(x, y, dx, dy, precise, flags)))
+pub extern "C" fn wheel(
+    x: f64,
+    y: f64,
+    dx: f64,
+    dy: f64,
+    precise: bool,
+    flags: u8,
+    time: f64,
+    now: f64,
+) {
+    dispatch(|b| {
+        let event = b.window.wheel(x, y, dx, dy, precise, flags, time, now);
+        #[cfg(feature = "scroll_probe")]
+        if let WindowEvent::Wheel(sample) = &event {
+            scroll_probe::wheel_received(sample.observed_at);
+        }
+        b.send(event);
+    })
 }
 #[no_mangle]
 pub extern "C" fn key(down: bool, key_code: u32, location: u32, flags: u8, repeat: bool) {

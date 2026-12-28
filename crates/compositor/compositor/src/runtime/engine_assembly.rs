@@ -486,7 +486,9 @@ impl EngineAssembly {
                 data.is_in_inertial_phase = is_inertial;
                 data.delta_granularity = granularity;
                 data.from_user_input = true;
-                let route = self.input_client.RouteUpdate(data, event_timestamp);
+                let route = self.input_client.RouteUpdate(data, event_timestamp, || {
+                    context.services.MonotonicTimeNow()
+                });
                 if !matches!(route, super::input_client::ScrollUpdateRoute::Dispatch(_)) {
                     // Source: blink InputHandlerProxy::RouteToTypeSpecificHandler.
                     // The transition from an empty compositor event queue to a

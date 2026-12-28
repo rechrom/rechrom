@@ -45,7 +45,10 @@ def summarize(snapshot):
     moved = {(frame(e), e["fields"]["index"]) for e in content("ScrollResult")
              if e["fields"]["did_scroll"]}
     samples = Counter(e["context"]["input_id"] for e in events["WheelSample"])
-    observed = {e["context"]["input_id"]: e["start_ns"] for e in events["WheelSample"]}
+    # Older Web probes timestamped WheelSample at worker receipt. New ones
+    # preserve the original DOM time and mark worker receipt independently.
+    arrivals = events["WheelReceived"] or events["WheelSample"]
+    observed = {e["context"]["input_id"]: e["start_ns"] for e in arrivals}
     routed = {e["context"]["input_id"]: e["start_ns"] for e in content("CompositorWheel")}
     inputs = {}
     for e in content("ScrollQueued"):
@@ -89,7 +92,7 @@ def summarize(snapshot):
         # Count a cycle only if a unique wheel sample preceded the physical
         # callback, reached cc after sampling, and moved a later frame.
         delays = [routed[i] - at for i, later in inputs.items()
-                  if i in routed and observed[i] < pulse[current] <= at < routed[i]
+                  if i in routed and i in observed and observed[i] < pulse[current] <= at < routed[i]
                   and current[0] == later[0] and current[1] < later[1]]
         if delays:
             late.append(min(delays))
