@@ -2081,7 +2081,7 @@ const COMPOSITOR_DOORS: &[&str] = &[
 /// `CompositorMutation` input, the impl input values, the
 /// `CompositorOutput` / `CompositorError` results, the boundary-7 frame and
 /// BeginFrame values, and the transferable / returned resources.
-const COMPOSITOR_TOPICS: &[&str] = &["mutation", "input", "output", "frame", "resources"];
+const COMPOSITOR_TOPICS: &[&str] = &["mutation", "input", "output", "frame", "resources", "slim"];
 
 /// The only crates outside `crates/compositor` that depend on the facade:
 /// the Page assembly (its synchronous presenter and compositor input owner)

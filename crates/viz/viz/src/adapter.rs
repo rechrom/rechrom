@@ -437,6 +437,18 @@ impl VizEngine {
             returned_resources,
         })
     }
+    /// Select the display's actual root after its first successful submission.
+    /// A child (even a delegated video) can have submitted first.
+    pub fn SetRootSurface(&mut self, id: SurfaceId) {
+        let core = self.ids[&id];
+        if self.manager.GetRootSurfaceId() != Some(core) {
+            self.manager.SetRootSurfaceId(core);
+            self.damage.SetNewRootSurface(core);
+            self.damage.SetRootFrameMissing(self.manager.GetSurfaceForId(core)
+                .and_then(|surface| surface.active_frame()).is_none());
+        }
+    }
+
     pub fn Aggregate(
         &mut self,
         output: DeviceRect,
@@ -826,6 +838,12 @@ mod tests {
             .Aggregate(DeviceRect::FromXYWH(0, 0, 30, 10), &[placement])
             .unwrap();
         assert_eq!(next.OutputDamageRect(), DeviceRect::FromXYWH(5, 0, 4, 5));
+        // This parent may be an intermediate pass in the window tree.
+        // A nonempty output rect alone does not invalidate a cached backing.
+        assert!(next.Frame().RenderPasses().last().unwrap().has_damage_from_contributing_content);
+        viz.DidDraw(next);
+        let idle = viz.Aggregate(placement.destination, &[placement]).unwrap();
+        assert!(!idle.Frame().RenderPasses().last().unwrap().has_damage_from_contributing_content);
     }
 
     #[test]

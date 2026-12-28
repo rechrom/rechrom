@@ -4,6 +4,10 @@
 //! viz::BeginFrameArgs of `CompositorEngine::BeginFrame` and the cc time
 //! values they carry.
 
+pub use compositor_trees::runtime::metadata::SelectionBound;
+pub use compositor_values::layer_selection_bound::{Selection, SelectionBoundType};
+pub use compositor_trees::cc::trees::render_frame_metadata::RenderFrameMetadata;
+
 pub use crate::{
     CompositorFrame, CompositorFrameMetadata, CompositorFrameSubmission, CompositorRenderPass,
 };

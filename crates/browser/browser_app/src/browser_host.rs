@@ -268,6 +268,12 @@ impl BrowserRoot {
     }
 }
 
+enum HandleCapture {
+    Dragging(Document),
+    // Consume the remainder of a cancelled sequence even after navigation.
+    Draining,
+}
+
 struct Host {
     target_drag: Option<NativeDropRoute>,
     display: crate::engine::DisplayProperties,
@@ -285,6 +291,7 @@ struct Host {
     select_popup_generation: u64,
     in_toolbar: bool,
     input_surfaces: InputSurfaceRouting,
+    handle_capture: Option<HandleCapture>,
     active: bool,
     visible: bool,
     routes: page::FrameRoutes,
@@ -663,6 +670,7 @@ pub(crate) fn spawn(
                 select_popup_generation: 0,
                 in_toolbar: false,
                 input_surfaces: InputSurfaceRouting::default(),
+                handle_capture: None,
                 active: true,
                 visible: true,
                 routes,
@@ -937,8 +945,18 @@ impl Host {
                 Placement { document, destination: content }
             }));
         }
+        let selection_target = self.selection_target();
+        if let Some(HandleCapture::Dragging(captured)) = self.handle_capture {
+            if selection_target.map(|r| r.document) != Some(captured) {
+                if let Some(page) = self.input_surface(captured) {
+                    page.selection.cancel();
+                }
+                self.handle_capture = Some(HandleCapture::Draining);
+            }
+        }
         let _ = self.frames.send(window_runtime::Command::Display(
             crate::display::Message::Scene(Scene {
+                selection_target,
                 viewport,
                 browser_root,
                 active_document: children[0],
@@ -2637,9 +2655,78 @@ impl Host {
             self.target_drag = Some(session);
         }
     }
+    fn selection_target(&self) -> Option<SurfaceRoute> {
+        if !self.active
+            || !self.visible
+            || self.popup.is_some()
+            || self.select_popup.is_some()
+            || self.panel_open()
+        {
+            return None;
+        }
+        let document = if self.tabs.active.omnibox.focused && self.toolbar.is_some() {
+            TOOLBAR
+        } else {
+            self.interactive_content()?.document
+        };
+        self.surface_route(document)
+    }
+
+    // RenderWidgetHostViewAndroid::OnTouchEvent / ShouldRouteEvents
+    // (render_widget_host_view_android.cc:1558-1588,1728-1733). A handle
+    // sequence never enters the Page's touch / gesture recognizer.
+    fn handle_selection_touch(&mut self, event: &TouchEvent, first: Option<Offset>) -> bool {
+        if self.handle_capture.is_none() && first.is_none() {
+            return false;
+        }
+        let target = self.selection_target().and_then(|route| {
+            self.input_surface(route.document).map(|page| (route, page))
+        });
+        let scale = self.viewport.scale;
+        if let Some(capture) = &self.handle_capture {
+            if let Some((route, page)) = target.filter(|(route, _)| {
+                matches!(capture, HandleCapture::Dragging(doc) if *doc == route.document)
+            }) {
+                if let Some(edit) = page.selection.update_drag(event, route.origin, scale) {
+                    page.send(page::Command::SelectionHandle(edit));
+                }
+            }
+            let ended = event.r#type == TouchEventType::kEnd
+                && event.points.iter().all(|p| {
+                    matches!(p.state, TouchPointState::kReleased | TouchPointState::kCancelled)
+                });
+            if ended || event.r#type == TouchEventType::kCancel {
+                self.handle_capture = None;
+            }
+            return true;
+        }
+        let (Some((route, page)), Some(first)) = (target, first) else {
+            return false;
+        };
+        if route.document != TOOLBAR
+            && (first.y < self.viewport.content_top_dip()
+                || first.y >= self.viewport.content_top_dip() + self.viewport.content_height())
+        {
+            return false;
+        }
+        let Some(start) = page.selection.begin(event, route.origin, scale) else {
+            return false;
+        };
+        if let crate::touch_selection::DragStart::Range(edit) = start {
+            page.send(page::Command::SelectionHandle(edit));
+        }
+        self.handle_capture = Some(HandleCapture::Dragging(route.document));
+        true
+    }
+
     fn input(&mut self, mut input: InputEvent, queued_at: Instant, samples: usize) -> io::Result<()> {
-        let hit = self.input_surfaces.HitTestPoint(&input)
-            .and_then(|point| self.input_surface_at(point));
+        let point = self.input_surfaces.HitTestPoint(&input);
+        if let InputEvent::Touch(touch) = &input {
+            if self.handle_selection_touch(touch, point) {
+                return Ok(());
+            }
+        }
+        let hit = point.and_then(|point| self.input_surface_at(point));
         if self.panel_open() && matches!(&input, InputEvent::Key(_) | InputEvent::TextInput(_) | InputEvent::Composition(_)) {
             if matches!(&input, InputEvent::Key(e) if e.r#type == KeyEventType::kDown && e.key == "Escape") {
                 self.dismiss_popup();
@@ -2882,6 +2969,16 @@ impl Host {
                 if chrome.bindings[0].is_some_and(|(doc, _)| doc == document) {
                     chrome.page.visual_patch(BrowserView::top_inset(color));
                 }
+            }
+            return Ok(());
+        }
+        if let Event::Selection(handles) = event {
+            let page = self.input_surface(document).or_else(|| {
+                self.tabs.get(document.0)?.contents.primary_page()
+                    .filter(|page| page.document == document)
+            });
+            if let Some(page) = page {
+                page.selection.update(handles);
             }
             return Ok(());
         }

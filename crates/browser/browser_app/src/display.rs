@@ -17,33 +17,6 @@ use std::{
     time::Instant,
 };
 
-fn display_root_frame(
-    root: &crate::page_presentation::BrowserRootFrame,
-) -> viz::adapter::DisplayRootFrame {
-    let color = |[red, green, blue, alpha]: [u8; 4]| viz::adapter::Color4f {
-        red: f32::from(red) / 255.0,
-        green: f32::from(green) / 255.0,
-        blue: f32::from(blue) / 255.0,
-        alpha: f32::from(alpha) / 255.0,
-    };
-    viz::adapter::DisplayRootFrame {
-        background_color: color(root.background_color),
-        solid_color_quads: root
-            .solid_color_quads
-            .iter()
-            .map(|quad| viz::adapter::DisplayRootSolidColorQuad {
-                destination: viz::adapter::DeviceRect::FromXYWH(
-                    quad.destination.x,
-                    quad.destination.y,
-                    quad.destination.width as i32,
-                    quad.destination.height as i32,
-                ),
-                color: color(quad.color),
-            })
-            .collect(),
-    }
-}
-
 pub(crate) enum Message {
     Visibility(bool),
     Redraw,
@@ -75,6 +48,8 @@ struct PresentationParticipant {
     notify: Arc<dyn Fn(browser::page::PageFramePresentationFeedback) + Send + Sync>,
 }
 struct PageSurface {
+    selection_changed: Arc<dyn Fn(crate::touch_selection::Handles) + Send + Sync>,
+    render_metadata: Option<Arc<compositor::frame::RenderFrameMetadata>>,
     surface: viz::adapter::SurfaceId,
     /// Public child identities embedded by this Page's active parent frame.
     /// They remain Viz-owned resources, not top-level Scene placements.
@@ -108,6 +83,7 @@ pub(crate) struct Display {
     target: DisplayTarget,
     visible: bool,
     viz: viz::adapter::VizEngine,
+    window: crate::window_compositor::WindowCompositor,
     renderer: renderer::Renderer<RendererSkiaBackend>,
     pages: BTreeMap<Document, PageSurface>,
     scene: Option<Scene>,
@@ -135,6 +111,7 @@ impl Display {
             target,
             visible: true,
             viz: viz::adapter::VizEngine::New(),
+            window: crate::window_compositor::WindowCompositor::new(font_render),
             renderer: renderer::Renderer::new(
                 RendererSkiaBackend::default().WithFontRenderSettings(font_render),
             ),
@@ -166,6 +143,7 @@ impl Display {
     ) -> io::Result<Vec<Effect>> {
         let effects = match message {
             Message::Stop => {
+                self.window.release(&mut self.viz);
                 for request in self.pending_copy_outputs.drain(..) {
                     let _ = request.reply.send(Err("Display stopped".into()));
                 }
@@ -216,6 +194,7 @@ impl Display {
                 // Unsubmitted aggregates always belong to the exact old scene.
                 self.prepared = None;
                 self.UpdateCopyOutputsForScene(&scene);
+                self.window.set_background(&scene.browser_root);
                 self.scene = Some(scene);
                 self.PrunePages();
                 self.pending = Some(());
@@ -576,9 +555,13 @@ impl Display {
         for child in child_surfaces.difference(&retained_children).copied() {
             self.DestroySurface(child, &child_reclaim);
         }
+        // Only accepted producer frames can change handle geometry. Both the
+        // overlay and the UI hit test use these exact viewport bounds.
         self.pages.insert(
             document,
             PageSurface {
+                selection_changed: submitted.selection_changed,
+                render_metadata: submitted.frame.render_metadata,
                 surface,
                 child_surfaces: retained_children,
                 local_surface_id,
@@ -744,10 +727,48 @@ impl Display {
         prepare_trace.set("missing_surfaces", missing_surfaces as f64);
         let output_rect =
             viz::adapter::DeviceRect::FromXYWH(0, 0, viewport.width as i32, viewport.height as i32);
-        let display_root = display_root_frame(&scene.browser_root);
+        let handles = scene.selection_target.and_then(|route| {
+            let page = self.pages.get(&route.document)?;
+            if !presentation_routes.contains_key(&page.surface) {
+                return None;
+            }
+            let metadata = page.render_metadata.as_deref()?;
+            let handles = crate::touch_selection::Handles::from_selection(
+                &metadata.selection, page.viewport.scale, viewport.scale,
+            );
+            Some((route, handles))
+        });
+        let previous = self.window.selection;
+        let root = self.window.submit(
+            &mut self.viz,
+            &mut self.next_surface,
+            output_rect,
+            viewport,
+            handles,
+            &placements,
+            compositor::frame::BeginFrameId {
+                source_id: frame.source_id,
+                sequence_number: frame.sequence_number,
+            },
+        )?;
+        // Publish hit geometry only after the exact UI/child binding has
+        // passed the revision fence. A tab can become visible without a new
+        // producer frame, and a resize can temporarily retire its handles.
+        if previous != handles {
+            if let Some((old, _)) = previous {
+                if handles.map(|(route, _)| route.document) != Some(old.document) {
+                    if let Some(page) = self.pages.get(&old.document) {
+                        (page.selection_changed)(Default::default());
+                    }
+                }
+            }
+            if let Some((route, bounds)) = handles {
+                (self.pages[&route.document].selection_changed)(bounds);
+            }
+        }
         let mut aggregate = self
             .viz
-            .AggregateWithDisplayRoot(output_rect, &placements, &display_root)
+            .Aggregate(output_rect, &[root])
             .map_err(|error| io::Error::other(error.to_string()))?;
         browser_tracing::instant(
             "compositor",
@@ -1286,6 +1307,7 @@ mod tests {
                 background_color: [255; 4],
                 solid_color_quads: Vec::new(),
             },
+            selection_target: None,
             active_document: None,
             embedded: Vec::new(),
             placements: Vec::new(),

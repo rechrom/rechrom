@@ -25,6 +25,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 
 pub(crate) struct FrameSinkEndpoint {
+    pub(crate) observer: super::host_owners::RenderFrameMetadataObserver,
     id: HostImplFrameSinkId,
     sink: FrameSink,
     output: FrameOutput<CompositorFrameSubmission>,
@@ -35,8 +36,10 @@ impl FrameSinkEndpoint {
     pub(crate) fn new(id: HostImplFrameSinkId) -> Self {
         assert_ne!(id.0, 0, "native frame-sink identity is non-null");
         let output = FrameOutput::default();
-        let sink = FrameSink::new(Box::new(OutputFrameSink::new(output.clone())));
+        let observer = super::host_owners::RenderFrameMetadataObserver::default();
+        let sink = FrameSink::new(Box::new(OutputFrameSink::new(output.clone(), observer.clone())));
         Self {
+            observer,
             id,
             sink,
             output,

@@ -40,7 +40,9 @@ pub use compositor_values::draw_result::DrawResult;
 
 /// The value submitted through LayerTreeFrameSink: Chromium carries the
 /// LocalSurfaceId beside each CompositorFrame.
-pub struct CompositorFrameSubmission<LocalSurfaceId, Frame> {
+pub struct CompositorFrameSubmission<LocalSurfaceId, Frame, Metadata> {
+    /// Browser metadata travels beside the frame and never enters its Viz payload.
+    pub render_metadata: Option<std::sync::Arc<Metadata>>,
     pub local_surface_id: LocalSurfaceId,
     pub frame: Frame,
 }

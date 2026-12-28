@@ -612,8 +612,8 @@ impl RenderSurfaceImpl {
         let rect = self.CalculateClippedAccumulatedContentRect(c);
         #[cfg(debug_assertions)]
         if self.IsViewTransitionElementForQueries(&c.queries) {
-            debug_assert!(rect.width <= max_texture_size);
-            debug_assert!(rect.height <= max_texture_size);
+            debug_assert!(rect.width() <= max_texture_size);
+            debug_assert!(rect.height() <= max_texture_size);
         }
         let unclamped_width = rect.width();
         let unclamped_height = rect.height();
