@@ -2,7 +2,7 @@
 use interaction::embedder::{
     editing::*, event_handler::NativeKeyboardModifiers, file_chooser::FileChooserResult,
 };
-use javascript::quickjs_javascript_runtime::HostTimeZone;
+use javascript::HostTimeZone;
 use platform::host::*;
 use std::{
     ffi::CString,

@@ -105,7 +105,7 @@ impl host::LocaleProvider for DesktopLocale {
         interaction_text_settings::current()
     }
 
-    fn time_zone(&self) -> Option<javascript::quickjs_javascript_runtime::HostTimeZone> {
+    fn time_zone(&self) -> Option<javascript::HostTimeZone> {
         host_time_zone::current()
     }
 }

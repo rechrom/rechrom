@@ -1,0 +1,74 @@
+//! The browser Page's built-in script. Only the embedder supplies the
+//! HTMLWebContentsElement capability. Never expose it on a content Window.
+use super::{idl::HTMLWebContentsElementImpl, WebContentsElement};
+use browser::native::{Event, Window};
+use std::{io, rc::Rc};
+use webapi_bindings::idl::{DOMString, IDLResult};
+
+pub(super) fn install(window: &Window, contents: &Rc<WebContentsElement>) -> io::Result<()> {
+    let document = window.document();
+    let required = |id: &str| {
+        document
+            .get_element_by_id(id)
+            .ok_or_else(|| io::Error::other(format!("missing browser control #{id}")))
+    };
+    // Panel buttons can be replaced while the browser Page stays alive.
+    let navigation = required("navigation")?;
+    let address = required("address")?;
+    for root in [Some(navigation), document.get_element_by_id("panel")]
+        .into_iter()
+        .flatten()
+    {
+        let contents = contents.clone();
+        root.add_event_listener("click", move |event| {
+            activate(event, &contents).expect("infallible browser navigation");
+        })?;
+    }
+    let contents = contents.clone();
+    let input = address.clone();
+    address.add_event_listener("keydown", move |event| {
+        if !event.is_trusted() || event.default_prevented() {
+            return;
+        }
+        if !event
+            .keyboard_event()
+            .is_some_and(|key| key.key() == "Enter" && !key.isComposing() && key.keyCode() != 229)
+        {
+            return;
+        }
+        event.prevent_default();
+        if let Some(text) = input.value().filter(|text| !text.trim().is_empty()) {
+            contents
+                .as_ref()
+                .navigate(DOMString::Text(text))
+                .expect("infallible navigation");
+        }
+    })
+}
+
+fn activate(event: &Event, mut contents: &WebContentsElement) -> IDLResult<()> {
+    if !event.is_trusted()
+        || event.default_prevented()
+        || !event.mouse_event().is_some_and(|mouse| mouse.button() == 0)
+    {
+        return Ok(());
+    }
+    let button = event
+        .closest_html_element("button")
+        .and_then(|button| button.id());
+    match button.as_deref() {
+        Some("back") => contents.goBack()?,
+        Some("forward" | "panel-forward") => contents.goForward()?,
+        Some("reload" | "panel-reload") => {
+            if contents.isLoading()? {
+                contents.stop()?;
+            } else {
+                contents.reload()?;
+            }
+        }
+        Some("panel-home") => contents.navigate(DOMString::Text("about:home".into()))?,
+        _ => return Ok(()),
+    }
+    event.prevent_default();
+    Ok(())
+}

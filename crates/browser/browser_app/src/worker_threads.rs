@@ -4,11 +4,11 @@
 //! worker_backing_thread.cc), gives it its own v8::Isolate and hands the
 //! worker a WorkerFetchContext over a clone of the renderer's
 //! URLLoaderFactory (dedicated_worker.cc:597-617). Here each worker gets a
-//! named OS thread, a fresh QuickJS runtime created on that thread and an
+//! named OS thread, a fresh script runtime created on that thread and an
 //! HTTP transport over the same network options (and cookie store) as the
 //! Page's.
 
-use javascript::quickjs_javascript_runtime::QuickJsEnvironment;
+use javascript::{RuntimeOptions, ScriptRuntimeProvider};
 use std::io;
 use std::sync::Arc;
 
@@ -19,7 +19,8 @@ const WORKER_VM_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 struct WorkerThreads {
     options: loader::network::DefaultURLLoaderOptions,
-    environment: QuickJsEnvironment,
+    provider: Arc<dyn ScriptRuntimeProvider>,
+    runtime_options: RuntimeOptions,
     fonts: platform::font::FontServices,
     available_parallelism: Option<std::num::NonZeroUsize>,
     /// The Page's document thread wake (`page_runtime`'s
@@ -30,12 +31,14 @@ struct WorkerThreads {
 
 pub(crate) fn create(
     context: &browser::BrowserContext,
-    environment: QuickJsEnvironment,
+    provider: Arc<dyn ScriptRuntimeProvider>,
+    runtime_options: RuntimeOptions,
     document_wake: loader::network::URLWakeCallback,
 ) -> Arc<dyn browser::page::WorkerThreadHost> {
     Arc::new(WorkerThreads {
         options: context.network.clone(),
-        environment,
+        provider,
+        runtime_options,
         fonts: context.platform.fonts.clone(),
         available_parallelism: context.platform.available_parallelism,
         document_wake,
@@ -52,12 +55,10 @@ impl browser::page::WorkerThreadHost for WorkerThreads {
             .map(|_| ())
     }
     fn CreateWorkerRuntime(&self) -> Box<dyn javascript::javascript_runtime::JavaScriptRuntime> {
-        Box::new(
-            javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime::with_environment(
-                Some(WORKER_VM_STACK_BYTES),
-                self.environment.clone(),
-            ),
-        )
+        self.provider.create_runtime(RuntimeOptions {
+            max_stack_size: std::num::NonZeroUsize::new(WORKER_VM_STACK_BYTES),
+            ..self.runtime_options.clone()
+        })
     }
     fn CreateWorkerTransport(
         &self,

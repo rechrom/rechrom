@@ -609,7 +609,7 @@ pub(crate) fn spawn(
                 url: crate::engine::data_url(&toolbar_document),
                 ..Default::default()
             },
-            scripting: true,
+            scripting: false,
             preferences,
             screen: display.screen,
             insets: PageInsets { safe_area: display.safe_area, ..Default::default() },
@@ -875,7 +875,7 @@ impl Host {
             url,
             viewport,
             request,
-            scripting: !controls,
+            scripting: !controls && self.context.script.is_some(),
             preferences: self.preferences,
             screen: self.display.screen,
             insets: if controls { self.overlay_insets() } else { self.tab_insets(viewport) },

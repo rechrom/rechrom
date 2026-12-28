@@ -9,10 +9,8 @@ pub enum ScriptConfig {
     #[default]
     Enabled,
     Disabled,
-    QuickJs {
-        max_stack_size: std::num::NonZeroUsize,
-        workers: Option<Arc<dyn WorkerThreadHost>>,
-    },
+    /// Use the profile's provider with a budget below this thread's stack.
+    WithStackSize(std::num::NonZeroUsize),
     Custom(crate::browser_context::PageScripting),
 }
 
@@ -23,29 +21,25 @@ impl ScriptConfig {
         services: Option<&PageServices>,
         wake: Option<&URLWakeCallback>,
     ) -> Option<crate::browser_context::PageScripting> {
-        use javascript::quickjs_javascript_runtime::{
-            IntlEnvironment, QuickJsEnvironment, QuickJsJavaScriptRuntime,
-        };
-        let (stack_budget, workers) = match self {
+        let max_stack_size = match self {
             Self::Disabled => return None,
             Self::Custom(scripting) => return Some(scripting),
-            Self::Enabled => (None, context.threads.workers.clone()),
-            Self::QuickJs { max_stack_size, workers } => (Some(max_stack_size.get()), workers),
+            Self::Enabled => None,
+            Self::WithStackSize(bytes) => Some(bytes),
         };
-        let environment = QuickJsEnvironment {
-            intl: IntlEnvironment {
-                default_time_zone: services.and_then(|s| s.time_zone.clone()),
-                provider: context.intl.clone(),
-            },
+        let provider = context.script.as_ref()?;
+        let options = crate::RuntimeOptions {
+            max_stack_size,
+            intl: context.intl.clone(),
+            default_time_zone: services.and_then(|s| s.time_zone.clone()),
             wasm: context.wasm.clone(),
         };
-        let workers = workers.or_else(|| {
+        let workers = context.threads.workers.clone().or_else(|| {
             let create = context.features.worker_threads?;
-            Some(create(context, environment.clone(), wake?.clone()))
+            Some(create(context, provider.clone(), options.clone(), wake?.clone()))
         });
-        let runtime = QuickJsJavaScriptRuntime::with_environment(stack_budget, environment);
         Some(crate::browser_context::PageScripting {
-            runtime: Box::new(runtime),
+            runtime: provider.create_runtime(options),
             workers,
         })
     }

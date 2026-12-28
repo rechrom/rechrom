@@ -1,4 +1,4 @@
 fn main() {
-    // The browser Page installs these private methods in its own realm.
+    // The browser Page uses these private methods from its Rust script.
     webidl_codegen::GenerateForCrate();
 }

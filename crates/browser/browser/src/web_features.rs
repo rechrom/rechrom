@@ -1,7 +1,7 @@
 //! Browser assembly only. An engine receives its own registrations, never
 //! this set or a list of feature names. Platform services stay with the host.
 use crate::{page::WorkerThreadHost, BrowserContext, WebApiFeature, WebApiFeatures};
-use javascript::quickjs_javascript_runtime::QuickJsEnvironment;
+use javascript::{RuntimeOptions, ScriptRuntimeProvider};
 use loader::network::URLWakeCallback;
 use std::sync::Arc;
 
@@ -18,8 +18,12 @@ impl<T: WebApiFeature> WebFeature for T {
 
 /// The profile selects a factory. Only the Page knows its document wake
 /// and the time zone of the platform serving that Page.
-pub type WorkerThreadFactory =
-    fn(&BrowserContext, QuickJsEnvironment, URLWakeCallback) -> Arc<dyn WorkerThreadHost>;
+pub type WorkerThreadFactory = fn(
+    &BrowserContext,
+    Arc<dyn ScriptRuntimeProvider>,
+    RuntimeOptions,
+    URLWakeCallback,
+) -> Arc<dyn WorkerThreadHost>;
 
 #[derive(Clone, Default)]
 pub struct WebFeatures {

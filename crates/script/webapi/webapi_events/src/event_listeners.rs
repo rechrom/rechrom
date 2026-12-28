@@ -262,7 +262,7 @@ impl ExecutionContext for ListenerContext {
 
 struct ListenerTargetHost {
     context: Rc<ListenerContext>,
-    graph: Weak<dyn ListenerBindingGraph>,
+    graph: Option<Weak<dyn ListenerBindingGraph>>,
     id: HostObjectId,
     registry: std::cell::OnceCell<EventHandlerRegistryTarget>,
     signal: Option<Weak<interaction::abort::AbortSignal>>,
@@ -330,7 +330,7 @@ impl EventTargetHost for ListenerTargetHost {
     fn KeepAliveListeners(&self, listeners: &[EventListenerRef]) -> Box<dyn Any> {
         // Root the actual VM callbacks, including once/removed entries, before
         // EventTarget can revoke traced native edges and enter author script.
-        let cells = self.graph.upgrade().map(|graph| {
+        let cells = self.graph.as_ref().and_then(Weak::upgrade).map(|graph| {
             graph.KeepListenerCallbackCells(
                 listeners
                     .iter()
@@ -342,6 +342,7 @@ impl EventTargetHost for ListenerTargetHost {
             cells,
             listeners
                 .iter()
+                .filter(|listener| listener.IsJSBasedEventListener())
                 .filter_map(|listener| Listener::From(listener.as_ref()).callback.Resolve())
                 .collect::<Vec<_>>(),
         ))
@@ -363,7 +364,7 @@ impl EventTargetHost for ListenerTargetHost {
     }
     fn WillRemoveAllEventListeners(&self) {
         if self.id != 0 {
-            if let Some(graph) = self.graph.upgrade() {
+            if let Some(graph) = self.graph.as_ref().and_then(Weak::upgrade) {
                 graph.ClearListenerCallbackReferences(self.id);
             }
         }
@@ -376,7 +377,7 @@ impl EventTargetHost for ListenerTargetHost {
     }
     fn DidRemoveAllEventListeners(&self) {
         if self.id == 0 {
-            if let Some(graph) = self.graph.upgrade() {
+            if let Some(graph) = self.graph.as_ref().and_then(Weak::upgrade) {
                 graph.ClearListenerCallbackReferences(self.id);
             }
         }
@@ -407,7 +408,10 @@ impl EventTargetHost for ListenerTargetHost {
                 .expect("retained target registry")
                 .DidRemoveEventHandler(event_type, &registered.Options());
         }
-        if let (Some(graph), Some(listener)) = (self.graph.upgrade(), registered.Callback()) {
+        if let (Some(graph), Some(listener)) = (self.graph.as_ref().and_then(Weak::upgrade), registered.Callback()) {
+            if listener.IsNativeEventListener() {
+                return;
+            }
             let listener = Listener::From(listener.as_ref());
             if listener.callback.IsTraced() {
                 graph.ReleaseListenerCallbackReference(listener.target, listener.reference_slot);
@@ -419,7 +423,7 @@ impl EventTargetHost for ListenerTargetHost {
         listener: EventListenerRef,
         handle: Rc<dyn std::any::Any>,
     ) {
-        let graph = self.graph.upgrade().expect("live binding graph");
+        let graph = self.graph.as_ref().and_then(Weak::upgrade).expect("live binding graph");
         graph.RegisterListenerAbortAlgorithm(&listener, handle);
     }
     fn EnterScriptForbiddenScope(&self) -> Box<dyn ScriptForbiddenScope> {
@@ -533,7 +537,7 @@ pub fn CreateGenericTarget(
                 document: Weak::new(),
                 window: Some(document),
             }),
-            graph,
+            graph: Some(graph),
             id,
             registry: Default::default(),
             signal: None,
@@ -553,7 +557,7 @@ pub fn CreateAbortTarget(
             document: Weak::new(),
             window: Some(document),
         }),
-        graph,
+        graph: Some(graph),
         id,
         registry: Default::default(),
         signal: Some(signal),
@@ -571,7 +575,7 @@ pub fn CreateListenerTarget(
     document: &Rc<RefCell<DOM>>,
     document_node: dom::Node,
     window: Option<NativeEventContext>,
-    graph: Weak<dyn ListenerBindingGraph>,
+    graph: impl Into<Option<Weak<dyn ListenerBindingGraph>>>,
     registry: &Rc<EventHandlerRegistryTargets>,
 ) -> Rc<EventTarget> {
     let host = Rc::new(ListenerTargetHost {
@@ -579,7 +583,7 @@ pub fn CreateListenerTarget(
             document: Rc::downgrade(document),
             window,
         }),
-        graph,
+        graph: graph.into(),
         id,
         registry: std::cell::OnceCell::new(),
         signal: None,
@@ -595,6 +599,56 @@ pub fn CreateListenerTarget(
         ))
         .is_ok());
     target
+}
+
+/// core/dom/events/native_event_listener.h:15-26. No ScriptState or
+/// JavaScript callback is needed. EventTarget owns the callback and applies
+/// the same ordering, capture and cancellation rules as for JS listeners.
+pub struct NativeEventListener<F>(pub F);
+
+impl<F: Fn(&EventRef) + 'static> EventListener for NativeEventListener<F> {
+    fn Matches(&self, other: &dyn EventListener) -> bool {
+        self.Identity() == other.Identity()
+    }
+    fn IsNativeEventListener(&self) -> bool {
+        true
+    }
+    fn Invoke(&self, _: Option<&dyn ExecutionContext>, event: &EventRef) {
+        (self.0)(event);
+    }
+}
+
+/// The WebAPI EventTarget table for a Document without a script realm.
+/// Scripted Documents already have this table in their Window bindings.
+pub struct NativeEventListeners(DOMEventListenerInterest);
+
+impl NativeEventListeners {
+    pub fn Bind(
+        document: &Rc<RefCell<DOM>>,
+        registry: Rc<EventHandlerRegistryTargets>,
+        interaction: &interaction::Interaction<'_>,
+    ) -> Self {
+        let root = document.borrow().GetDocument().RootHandle();
+        let targets = ListenerTargets::default();
+        let interest = DOMEventListenerInterest::new(root, targets.clone(), registry);
+        interaction.Bind(interaction::mutation::InteractionBinding::NativeEventListeners {
+            interest: Rc::new(interest.clone()),
+            dispatch: Rc::new(move |step, _, _| {
+                let target = targets.borrow().get(&step.current_target_node_id).cloned();
+                if let Some(target) = target {
+                    target.FireEventListeners(step.event);
+                }
+                Default::default()
+            }),
+        });
+        Self(interest)
+    }
+
+    pub fn Target(&self, document: &Rc<RefCell<DOM>>, id: HostObjectId) -> Rc<EventTarget> {
+        self.0.listeners.borrow_mut().entry(id).or_insert_with(|| {
+            CreateListenerTarget(id, document, self.0.document, None, None, &self.0.registry)
+        }).clone()
+    }
 }
 
 /// Read-only access to the original Document's live listener registrations.

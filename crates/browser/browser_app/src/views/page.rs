@@ -183,6 +183,7 @@ input{{flex:1;min-width:8px;width:100%;height:{input}px;padding:0 10px 0 {left}p
         if nav.at_bottom {
             html.push_str(r#"<div id="panel"></div>"#);
         }
+        html.push_str(r#"<script type="application/x-rechrom-rust" id="controls"></script>"#);
         html.push_str("</body></html>");
         html
     }

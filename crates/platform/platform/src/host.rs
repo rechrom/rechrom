@@ -64,7 +64,7 @@ pub trait InputDeviceProvider: Send + Sync {
 // Kept: renderer locale preferences and Intl host zone, impl in platform_desktop.
 pub trait LocaleProvider: Send + Sync {
     fn text_settings(&self) -> io::Result<InteractionTextSettings>;
-    fn time_zone(&self) -> Option<javascript::quickjs_javascript_runtime::HostTimeZone>;
+    fn time_zone(&self) -> Option<javascript::HostTimeZone>;
 }
 
 // Kept: FileSystemAccess native file services, impl in platform_desktop.
@@ -131,7 +131,7 @@ pub struct WindowServices {
 pub struct PageServices {
     pub text: InteractionTextSettings,
     pub cursor_size: SystemCursorSize,
-    pub time_zone: Option<javascript::quickjs_javascript_runtime::HostTimeZone>,
+    pub time_zone: Option<javascript::HostTimeZone>,
     pub files: Arc<dyn FileAccess>,
     pub kill_ring: Arc<dyn Fn() -> Rc<dyn KillRingPlatform> + Send + Sync>,
     pub scrollbar_theme: Arc<ScrollbarTheme>,

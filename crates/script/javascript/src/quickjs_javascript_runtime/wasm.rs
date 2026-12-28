@@ -85,6 +85,11 @@ impl Wasm {
         Self { provider, install }
     }
 
+    /// Other script runtimes can supply their own JS bindings to this engine.
+    pub fn provider(&self) -> &Arc<dyn WasmProvider> {
+        &self.provider
+    }
+
     pub(super) fn install(&self, context: &mut Context) {
         (self.install)(context, self.provider.clone()).expect("WebAssembly installation");
     }

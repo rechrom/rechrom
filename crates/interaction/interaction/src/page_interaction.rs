@@ -417,6 +417,10 @@ impl<'listener> Interaction<'listener> {
             InteractionBinding::EventListenerInterest(interest) => {
                 stages.SetEventListenerInterest(interest)
             }
+            InteractionBinding::NativeEventListeners { interest, dispatch } => {
+                stages.SetEventListenerInterest(Some(interest));
+                *stages.listeners.borrow_mut() = Some(dispatch);
+            }
             InteractionBinding::WindowListeners(listeners) => stages.SetWindowListeners(listeners),
             InteractionBinding::KillRing(ring) => stages.SetKillRing(ring),
 

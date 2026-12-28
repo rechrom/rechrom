@@ -23,7 +23,8 @@ mod intl;
 mod regexp;
 mod wasm;
 pub use wasm::Wasm;
-pub mod script_regexp;
+pub use crate::javascript_runtime::HostTimeZone;
+pub use crate::script_regexp;
 
 mod bridge_profile;
 mod host_graph;
@@ -178,21 +179,24 @@ struct ScriptCloneHook {
     read: Value,
 }
 
-/// The host's default time zone as the platform names it. ICU's
-/// TimeZone::detectHostTimeZone reads it from the OS for V8's
-/// Intl::DefaultTimeZone; here the embedding samples it and the runtime maps
-/// it to a CLDR/IANA zone without touching the OS.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum HostTimeZone {
-    /// An IANA id (TZ, /etc/localtime, CFTimeZone): "America/New_York".
-    Iana(String),
-    /// A Windows registry zone key (DYNAMIC_TIME_ZONE_INFORMATION::
-    /// TimeZoneKeyName) and the user's region, mapped through CLDR's
-    /// windowsZones as ICU's uprv_detectWindowsTimeZone does.
-    Windows {
-        key_name: String,
-        region: Option<String>,
-    },
+/// Default VM for the standard browser embedding. The provider itself
+/// has no realm state and can be shared across document and worker threads.
+#[derive(Default)]
+pub struct QuickJsProvider;
+
+impl ScriptRuntimeProvider for QuickJsProvider {
+    fn create_runtime(&self, options: RuntimeOptions) -> Box<dyn JavaScriptRuntime> {
+        Box::new(QuickJsJavaScriptRuntime::with_environment(
+            options.max_stack_size.map(std::num::NonZeroUsize::get),
+            QuickJsEnvironment {
+                intl: IntlEnvironment {
+                    provider: options.intl,
+                    default_time_zone: options.default_time_zone,
+                },
+                wasm: options.wasm,
+            },
+        ))
+    }
 }
 
 /// Shared configuration for document and worker agents. Only definitions
@@ -449,35 +453,26 @@ fn native_wrapper_argument(
         namespace.Wrap(value_)
     }
 }
-/// `JavaScriptHostObjectNamespace::NativeDocumentOwner`: the namespace's
-/// object host (the bindings whose ids its wrappers name) answers.
-pub(crate) fn NamespaceNativeDocumentOwner(
-    namespace: &JavaScriptHostObjectNamespace,
-) -> Option<Rc<dyn std::any::Any>> {
-    let state = namespace.ImplementationOwner::<RefCell<State>>()?;
-    let state = state.try_borrow().ok()?;
-    state.document_owner.as_ref()?.upgrade()
-}
-/// `JavaScriptHostObjectNamespace::MoveWrapper`.
-pub(crate) fn MoveNamespaceWrapper(
-    from: &JavaScriptHostObjectNamespace,
-    id: HostObjectId,
-    to: &JavaScriptHostObjectNamespace,
-    new_id: HostObjectId,
-) -> bool {
-    let (Some(from), Some(to)) = (
-        from.ImplementationOwner::<RefCell<State>>(),
-        to.ImplementationOwner::<RefCell<State>>(),
-    ) else {
-        return false;
-    };
-    host_namespaces::MoveWrapper(&from, id, &to, new_id)
-}
-/// `WeakJavaScriptHostObjectNamespace::IsEntered`.
-pub(crate) fn IsEnteredNamespace(namespace: &WeakJavaScriptHostObjectNamespace) -> bool {
-    host_namespaces::Entered().is_some_and(|entered| {
-        namespace.Is(&JavaScriptHostObjectNamespace::new(entered).Downgrade())
-    })
+impl HostNamespace for RefCell<State> {
+    fn NativeDocumentOwner(&self) -> Option<Rc<dyn Any>> {
+        self.try_borrow().ok()?.document_owner.as_ref()?.upgrade()
+    }
+
+    fn MoveWrapper(
+        self: Rc<Self>,
+        id: HostObjectId,
+        destination: &JavaScriptHostObjectNamespace,
+        new_id: HostObjectId,
+    ) -> bool {
+        let Some(to) = destination.ImplementationOwner::<Self>() else {
+            return false;
+        };
+        host_namespaces::MoveWrapper(&self, id, &to, new_id)
+    }
+
+    fn IsEntered(&self) -> bool {
+        host_namespaces::Entered().is_some_and(|entered| std::ptr::eq(self, entered.as_ref()))
+    }
 }
 fn from_js_argument(
     value: &Value,

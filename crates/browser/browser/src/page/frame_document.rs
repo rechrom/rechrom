@@ -35,6 +35,8 @@ pub(crate) struct FrameDocument {
     /// DidAttachDocument): one `Interaction` per frame, the main frame's as
     /// an iframe's, attached to the Page's InteractionEngine.
     pub(crate) interaction: RefCell<Option<interaction::Interaction<'static>>>,
+    /// Created only for Documents with embedder-supplied Rust scripts.
+    pub(super) native_scripts: std::cell::OnceCell<Rc<webapi::native::Scripts>>,
     /// Document::GetFormController: the Document's FormController, created
     /// with the frame's Interaction (LocalFrame::DidAttachDocument).
     pub(crate) form_controller:
@@ -130,6 +132,7 @@ impl FrameDocument {
             hit_test: Default::default(),
             compositor_scroll_pending: Default::default(),
             interaction: Default::default(),
+            native_scripts: Default::default(),
             form_controller: Default::default(),
             pending_text_overflow_layout_invalidations: Default::default(),
             events: Default::default(),

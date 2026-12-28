@@ -11,8 +11,9 @@ use std::{cell::RefCell, io, rc::Rc, sync::Arc};
 
 /// Supply this once at assembly time. Window handles, frame clocks and
 /// presentation surfaces are local to each embedding.
-#[derive(Default)]
 pub struct BrowserContext {
+    /// Runtime factory for document agents and their dedicated workers.
+    pub script: Option<Arc<dyn crate::ScriptRuntimeProvider>>,
     pub features: crate::WebFeatures,
     /// None keeps the engine's Unicode and Date support without ECMA-402.
     pub intl: Option<Arc<crate::IntlProvider>>,
@@ -27,6 +28,23 @@ pub struct BrowserContext {
     pub network: loader::network::DefaultURLLoaderOptions,
     pub platform: platform::PlatformServices,
     pub threads: crate::page::PageThreads,
+}
+
+impl Default for BrowserContext {
+    fn default() -> Self {
+        Self {
+            script: Some(Arc::new(crate::QuickJsProvider)),
+            features: Default::default(),
+            intl: None,
+            wasm: None,
+            crypto: None,
+            media: None,
+            images: None,
+            network: Default::default(),
+            platform: Default::default(),
+            threads: Default::default(),
+        }
+    }
 }
 
 /// Bind these on the document sequence. Workers wake the document that
@@ -210,14 +228,8 @@ mod tests {
                 });
                 (
                     BrowserContext {
-                        features: Default::default(),
                         platform,
-                        intl: Default::default(),
-                        wasm: None,
-                        crypto: None,
-                        media: None,
-                        network: Default::default(),
-                        threads: Default::default(),
+                        ..BrowserContext::default()
                     },
                     count,
                 )

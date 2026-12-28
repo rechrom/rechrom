@@ -6,10 +6,10 @@ from pathlib import Path
 
 def check(
     module: bytes, name: str, *, worker: bool, guest_wasm: bool,
-    crypto: bool, media: str, images: bool,
+    crypto: bool, media: str, images: bool, script: bool = True,
 ) -> None:
-    if not module.startswith(b"\0asm\x01\0\0\0") or b"MessageChannel" not in module:
-        raise AssertionError(f"Expected a Rechrom Wasm module with core messaging for {name}")
+    if not module.startswith(b"\0asm\x01\0\0\0"):
+        raise AssertionError(f"Expected a Wasm module for {name}")
     root = Path(__file__).resolve().parents[3]
     workers = root / "crates/script/webapi/webapi_fetch/src/workers"
     scripts = sorted(workers.glob("*.js"))
@@ -21,10 +21,17 @@ def check(
             problem = "missing from" if enabled else "still linked into"
             raise AssertionError(f"{label} {problem} {name} build")
 
+    # libregexp serves native form validation even without a page VM.
+    # Probe the VM and its browser adapter separately from the matcher.
+    expect("form regexp", b"quickjs/src/libregexp", True)
+    expect("QuickJS interpreter", b"quickjs/src/quickjs/", script)
+    expect("QuickJS host bridge", b"quickjs_javascript_runtime/adapter", script)
+    if script:
+        expect("core messaging", b"MessageChannel", True)
     expect("Window binding", b"class Worker extends EventTarget", worker)
     expect("thread entry", b"DedicatedWorker thread", worker)
-    for script in scripts:
-        expect(script.name, script.read_bytes(), worker)
+    for source in scripts:
+        expect(source.name, source.read_bytes(), worker)
     bootstrap = root / "crates/script/javascript/src/quickjs_javascript_runtime/wasm.js"
     expect("WebAssembly bootstrap", bootstrap.read_bytes(), guest_wasm)
     expect("WebAssembly native binding", b"WebAssembly.Memory(): could not allocate memory", guest_wasm)
@@ -48,7 +55,7 @@ def check(
     expect("AVIF container", b"crabby-avif", images)
     expect("shared AV1 decoder", b"rav1d/src", images or media in ("full", "video"))
     print(
-        f"{name}: DedicatedWorker={worker}, guest WebAssembly={guest_wasm}, "
+        f"{name}: script={script}, DedicatedWorker={worker}, guest WebAssembly={guest_wasm}, "
         f"Web Crypto backend={crypto}, media={media}, images={images}"
     )
 
@@ -66,6 +73,7 @@ if __name__ == "__main__":
     parser.add_argument("--minimal-video-only", type=Path, help="core Web APIs with video playback")
     parser.add_argument("--no-images", type=Path, help="full Web features without bitmap decoders")
     parser.add_argument("--minimal-with-images", type=Path, help="core Web APIs with bitmap decoders")
+    parser.add_argument("--minimal-no-script", type=Path, help="core preset without a JS runtime")
     args = parser.parse_args()
     # The full build is a positive control for every probe. An encoding
     # change must never look like a successful removal.
@@ -90,4 +98,9 @@ if __name__ == "__main__":
         check(
             args.minimal_with_images.read_bytes(), "minimal-with-images",
             worker=False, guest_wasm=False, crypto=False, media="none", images=True,
+        )
+    if args.minimal_no_script:
+        check(
+            args.minimal_no_script.read_bytes(), "minimal-no-script",
+            worker=False, guest_wasm=False, crypto=False, media="none", images=False, script=False,
         )

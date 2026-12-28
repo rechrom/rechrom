@@ -3249,6 +3249,11 @@ fn apply_patch(
                 ));
             }
             if controls.contents.is_none() {
+                // The parser may yield after <web-contents> but before the
+                // panel and its script. Retry this patch when the entry exists.
+                if crate::page_dom::find_id(page, "controls").is_none() {
+                    return Ok(false);
+                }
                 let Some(element) = crate::page_dom::find_web_contents(page, "content") else {
                     return Ok(false);
                 };
@@ -3396,10 +3401,7 @@ fn run_document(
     let document_wake = loading_wake_callback(wake.clone());
     let scripts = if params.scripting {
         // This embedding owns a 16 MiB thread. Reserve 8 MiB for host/layout.
-        browser::ScriptConfig::QuickJs {
-            max_stack_size: std::num::NonZeroUsize::new(8 * 1024 * 1024).unwrap(),
-            workers: None,
-        }
+        browser::ScriptConfig::WithStackSize(std::num::NonZeroUsize::new(8 * 1024 * 1024).unwrap())
     } else {
         browser::ScriptConfig::Disabled
     };

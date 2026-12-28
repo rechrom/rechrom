@@ -4,7 +4,7 @@
 //! wintz.cpp uprv_detectWindowsTimeZone) reads the OS. The embedding samples
 //! the same OS facts here and hands them to the script runtime as a typed
 //! value; the runtime maps them to a CLDR zone without OS calls.
-use javascript::quickjs_javascript_runtime::HostTimeZone;
+use javascript::HostTimeZone;
 
 #[cfg(target_os = "windows")]
 pub(crate) fn current() -> Option<HostTimeZone> {

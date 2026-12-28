@@ -38,7 +38,17 @@ let options = Options::with_features(None, |profile| {
 });
 ```
 
-The first argument independently selects Intl. A browser host sets
+`Options::with_features` selects QuickJS by default. The profile's
+`ScriptRuntimeProvider` supplies the document and dedicated worker
+runtimes independently of feature registration. Without a runtime,
+parsing, layout and native form validation remain available. The
+`webapi::native` Rust bindings work in both cases. A host can bind a
+compiled function to an inert script element through
+[`Page::RunNativeScript`](../../browser/README.md). A scripted Window
+shares its EventTarget table with Rust listeners. A scriptless Document
+creates the same kind of table on demand without callback tracing or a VM.
+
+The first argument of `Options::with_features` selects Intl. A browser host sets
 `BrowserContext.features`. A standalone Page using this context and a
 document wake can use the same features. Low-level callers can provide
 `PageHostEnvironment.web_api` and `PageThreads.workers` directly.

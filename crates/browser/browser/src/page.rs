@@ -2237,10 +2237,15 @@ pub(crate) fn OpenUrlWithDefaultLoader(
         Rc::new(RefCell::new(crate::CreateSVGImageDecoderWithEnvironment(&registry, &host))),
         host,
         Some(ScriptEnvironment {
-            runtime: Box::new(
-                javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime::new(),
+            runtime: crate::ScriptRuntimeProvider::create_runtime(
+                &crate::QuickJsProvider,
+                crate::RuntimeOptions {
+                    intl: Some(Default::default()),
+                    wasm: Some(Default::default()),
+                    ..Default::default()
+                },
             ),
-            xhr: xhr,
+            xhr,
             user_agent_metadata: options.user_agent_metadata.clone().unwrap_or_default(),
             user_agent: options.user_agent,
         }),

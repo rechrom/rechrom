@@ -1,14 +1,12 @@
 //! Private WebIDL surface of the browser Page. Only the active content
-//! element has a command target. Neither surface ids nor tab ids enter JS.
+//! element has a command target. The host supplies this capability to the controls script.
 use crate::{engine::Viewport, page_presentation::Document, page_runtime::Event};
 use browser::page::Page;
 use interaction::input_events::Offset;
-use javascript::javascript_runtime::{
-    HostObjectRef, HostResult, HostValue, JavaScriptExceptionKind, JavaScriptHostRuntime,
-    JavaScriptNativeFunction,
-};
 use std::{cell::Cell, io, rc::Rc, sync::Arc};
-use webapi_bindings::idl::{DOMString, IDLOperation, IDLResult};
+use webapi_bindings::idl::{DOMString, IDLResult};
+
+mod controls;
 
 mod idl {
     include!(concat!(env!("OUT_DIR"), "/webidl.rs"));
@@ -82,24 +80,7 @@ impl WebContentsElement {
             surface: Cell::new(None),
             events,
         });
-        let methods = idl::HTMLWebContentsElement_INTERFACE
-            .members
-            .iter()
-            .map(|member| {
-                let method = Method {
-                    contents: contents.clone(),
-                    member: member.dispatch_name,
-                };
-                (
-                    member.name,
-                    Rc::new(method) as Rc<dyn JavaScriptNativeFunction>,
-                )
-            });
-        page.InstallMainWorldBindings(
-            include_str!("web_contents.js"),
-            "browser://controls",
-            methods,
-        )?;
+        page.RunNativeScript("controls", |window| controls::install(window, &contents))?;
         Ok(contents)
     }
 
@@ -147,37 +128,5 @@ impl idl::HTMLWebContentsElementImpl for &WebContentsElement {
     }
     fn isLoading(&mut self) -> IDLResult<bool> {
         Ok(self.target.get().loading)
-    }
-}
-
-struct Method {
-    contents: Rc<WebContentsElement>,
-    member: &'static str,
-}
-
-impl JavaScriptNativeFunction for Method {
-    fn Call(
-        &self,
-        runtime: &mut dyn JavaScriptHostRuntime,
-        receiver: &HostValue,
-        arguments: &[HostValue],
-    ) -> HostResult {
-        let expected = HostValue::Object(HostObjectRef {
-            id: self.contents.element.Id(),
-        });
-        if !runtime.IsSameObject(receiver, &expected) {
-            return HostResult::Failure(JavaScriptExceptionKind::kTypeError, "Illegal invocation");
-        }
-        let args: Vec<_> = arguments
-            .iter()
-            .map(|value| runtime.HostArgument(value))
-            .collect();
-        idl::DispatchHTMLWebContentsElement(
-            &mut self.contents.as_ref(),
-            IDLOperation::Call,
-            self.member,
-            &args,
-        )
-        .expect("registered web-contents operation")
     }
 }

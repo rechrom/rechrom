@@ -33,6 +33,39 @@ without requiring Binaryen. All modes package the module as `rechrom.wasm`.
 - `--compact` keeps the compact link step and skips `wasm-opt`.
 - `--with-names` keeps function names for stack traces and skips `wasm-opt`.
 
+## Script runtime
+
+Both the standard and `--minimal-web-api` presets inject QuickJS.
+For static content, omit the guest script runtime at the application entry point.
+
+```sh
+bash apps/rechrom_web/build.sh --no-script --minimal-web-api --no-intl
+```
+
+The outer JS host still starts Rechrom and presents frames. The address
+bar, navigation controls and tabs work through the built-in Rust script.
+The host can also call `browser.navigate(url)`. Guest JavaScript and
+dedicated workers are disabled. The HTML parser handles `<noscript>`,
+and the standalone regexp matcher still supports form validation.
+Image and media service selection remains independent. For instance,
+add `--images` to the command above to decode bitmap images.
+
+```rust
+use browser_app::{Options, QuickJsProvider};
+use std::sync::Arc;
+
+let static_app = Options::without_script(None);
+let scripted_app = Options {
+    script: Some(Arc::new(QuickJsProvider)),
+    ..Options::without_script(None)
+};
+```
+
+To supply another VM, implement `ScriptRuntimeProvider::create_runtime`.
+The factory is shared across threads. Each VM stays on its own thread.
+Construct a scriptless app directly to let the linker discard the VM.
+Clearing a field after constructing the default preset may retain code.
+
 ## Web features
 
 `bash apps/rechrom_web/build.sh --minimal-web-api` selects the core preset
@@ -155,7 +188,8 @@ Pass additional compact builds to the same test via `--no-guest-wasm PATH`,
 For media, pass `--no-media PATH` for a full build without playback, or
 `--minimal-audio-only PATH` and `--minimal-video-only PATH` for the two
 single-stream builds using `--minimal-web-api`. Supply `--no-images PATH`
-and `--minimal-with-images PATH` for the two bitmap overrides. The AV1
+and `--minimal-with-images PATH` for the two bitmap overrides. Pass
+`--minimal-no-script PATH` for a core build with `--no-script`. The AV1
 decoder is shared by AVIF and video and should disappear only when both
 are omitted.
 

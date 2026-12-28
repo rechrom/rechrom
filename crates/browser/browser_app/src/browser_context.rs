@@ -24,6 +24,7 @@ pub(crate) fn create(
     options.trace_requests = std::env::var_os("BROWSER_APP_TRACE_NETWORK").is_some();
     crate::user_agent_metadata::configure(&mut options, &platform.user_agent, headless);
     Ok(Arc::new(browser::BrowserContext {
+        script: app.script.clone(),
         intl: app.intl.clone(),
         wasm: app.wasm.clone(),
         crypto: app.crypto.clone(),

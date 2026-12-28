@@ -1,5 +1,6 @@
 #![allow(non_snake_case)]
 
+pub mod native;
 pub mod features;
 pub mod modules;
 pub use features::{WebApiFeature, WebApiFeatures, WebApiRegistry};

@@ -34,6 +34,8 @@ impl Options {
 /// Application settings supplied by the host. Defaults require neither a
 /// writable working directory nor a listening socket.
 pub struct Options {
+    /// Shared factory, never a shared VM. None runs pages without scripts.
+    pub script: Option<std::sync::Arc<dyn browser::ScriptRuntimeProvider>>,
     /// Called once per profile. The empty set still installs the core DOM.
     pub features: fn(Option<&std::path::Path>) -> browser::WebFeatures,
     /// Shared by browser controls, content and dedicated workers.
@@ -93,7 +95,17 @@ impl Options {
         features: fn(Option<&std::path::Path>) -> browser::WebFeatures,
     ) -> Self {
         Self {
+            script: Some(std::sync::Arc::new(browser::QuickJsProvider)),
             features,
+            ..Self::without_script(intl)
+        }
+    }
+
+    /// Construct directly without linking QuickJS or optional web modules.
+    pub fn without_script(intl: impl Into<Option<browser::IntlProvider>>) -> Self {
+        Self {
+            script: None,
+            features: crate::web_modules::minimal,
             wasm: None,
             crypto: None,
             media: None,

@@ -121,7 +121,7 @@ impl EventTargetBindingHost for DOMJavaScriptBindings {
 }
 
 impl DOMJavaScriptBindings {
-    pub(super) fn ListenerTarget(&self, id: HostObjectId) -> Rc<EventTarget> {
+    pub(crate) fn ListenerTarget(&self, id: HostObjectId) -> Rc<EventTarget> {
         // The content attribute listeners recorded before this binding call
         // are registered first (ParseAttribute ran synchronously in Blink).
         self.event_handler_attributes.Apply();

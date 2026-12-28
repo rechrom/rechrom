@@ -820,7 +820,14 @@ swap/present are host responsibilities.
   of the core registry, Page and script runner. Select a guest
   `WasmProvider` independently of the Web features and host build target.
   The JS runtime installs the bindings and connects imports for each realm.
-  Share the Page's script configuration with its worker agents.
+  Select a shared `ScriptRuntimeProvider` per profile. The document
+  agent and each dedicated worker ask it for a fresh runtime on their own
+  thread. Frame realms stay with the agent. Without a provider the Page
+  loads without a Window script agent. HTML validity checks still use
+  the standalone ECMAScript matcher. The browser Page binds its own
+  precompiled Rust controls script by element ID through
+  `Page::RunNativeScript`. Use the WebAPI EventTarget table and typed
+  WebIDL implementation. Markup alone cannot invoke native code.
   Unused installers and their separate IDL tables and bootstrap sources
   can drop at link time.
   An area borrows and mutates its upstream engines (`dom`,

@@ -650,16 +650,29 @@ impl HostResult {
 
 pub type HostContinuation = Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime) -> HostResult>;
 
+/// VM operations attached to a namespace. WebAPI can retain or transfer a
+/// wrapper without knowing which runtime created the Document's bindings.
+pub trait HostNamespace: Any {
+    fn NativeDocumentOwner(&self) -> Option<Rc<dyn Any>>;
+    fn MoveWrapper(
+        self: Rc<Self>,
+        id: HostObjectId,
+        destination: &JavaScriptHostObjectNamespace,
+        new_id: HostObjectId,
+    ) -> bool;
+    fn IsEntered(&self) -> bool;
+}
+
 /// One native host-object namespace within an existing Context. Native ids
 /// are local to their owning bindings; wrapper identity never uses an id from
 /// another Document's host. This is an engine handle, not serialized state.
 #[derive(Clone)]
 pub struct JavaScriptHostObjectNamespace {
-    storage: Rc<dyn Any>,
+    storage: Rc<dyn HostNamespace>,
 }
 #[derive(Clone, Default)]
 pub struct WeakJavaScriptHostObjectNamespace {
-    storage: Option<std::rc::Weak<dyn Any>>,
+    storage: Option<std::rc::Weak<dyn HostNamespace>>,
 }
 /// A native wrapper crossing a host-object namespace boundary. The transfer
 /// carries the original binding cell and native owner; receivers never look up
@@ -692,11 +705,12 @@ impl JavaScriptNativeObjectReference {
     }
 }
 impl JavaScriptHostObjectNamespace {
-    pub(crate) fn new<T: Any>(storage: Rc<T>) -> Self {
+    pub fn new<T: HostNamespace>(storage: Rc<T>) -> Self {
         Self { storage }
     }
-    pub(crate) fn ImplementationOwner<T: Any>(&self) -> Option<Rc<T>> {
-        self.storage.clone().downcast().ok()
+    pub fn ImplementationOwner<T: Any>(&self) -> Option<Rc<T>> {
+        let owner: Rc<dyn Any> = self.storage.clone();
+        owner.downcast().ok()
     }
     pub fn Downgrade(&self) -> WeakJavaScriptHostObjectNamespace {
         WeakJavaScriptHostObjectNamespace {
@@ -712,7 +726,7 @@ impl JavaScriptHostObjectNamespace {
     /// ScriptWrappable -> Node::GetDocument). `None` when the bindings have
     /// no Document or are borrowed by a host call in progress.
     pub fn NativeDocumentOwner(&self) -> Option<Rc<dyn Any>> {
-        crate::quickjs_javascript_runtime::NamespaceNativeDocumentOwner(self)
+        self.storage.NativeDocumentOwner()
     }
     /// Rebinds this namespace's wrapper of host object `id` to host object
     /// `new_id` of `destination`: a Node adopted into another Document's
@@ -727,7 +741,7 @@ impl JavaScriptHostObjectNamespace {
         destination: &JavaScriptHostObjectNamespace,
         new_id: HostObjectId,
     ) -> bool {
-        crate::quickjs_javascript_runtime::MoveNamespaceWrapper(self, id, destination, new_id)
+        self.storage.clone().MoveWrapper(id, destination, new_id)
     }
 }
 impl WeakJavaScriptHostObjectNamespace {
@@ -748,7 +762,7 @@ impl WeakJavaScriptHostObjectNamespace {
     /// wrapper argument still tagged with another namespace belongs to
     /// another Document's bindings.
     pub fn IsEntered(&self) -> bool {
-        crate::quickjs_javascript_runtime::IsEnteredNamespace(self)
+        self.Upgrade().is_some_and(|namespace| namespace.storage.IsEntered())
     }
 }
 /// Canonical native owner identity carried by a retained cross-document
@@ -1520,6 +1534,40 @@ pub struct JavaScriptMemoryDiagnostics {
     pub host_identities: usize,
     pub host_fallbacks: usize,
 }
+/// The host's default time zone as the platform names it. ICU's
+/// TimeZone::detectHostTimeZone reads it from the OS for V8's
+/// Intl::DefaultTimeZone; here the embedding samples it and the runtime maps
+/// it to a CLDR/IANA zone without touching the OS.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HostTimeZone {
+    /// An IANA id (TZ, /etc/localtime, CFTimeZone): "America/New_York".
+    Iana(String),
+    /// A Windows registry zone key (DYNAMIC_TIME_ZONE_INFORMATION::
+    /// TimeZoneKeyName) and the user's region, mapped through CLDR's
+    /// windowsZones as ICU's uprv_detectWindowsTimeZone does.
+    Windows {
+        key_name: String,
+        region: Option<String>,
+    },
+}
+
+/// Agent creation parameters. No JS handles or document state cross
+/// threads. A missing stack budget selects the runtime's own default.
+#[derive(Clone, Default)]
+pub struct RuntimeOptions {
+    pub max_stack_size: Option<std::num::NonZeroUsize>,
+    pub intl: Option<Arc<icu::intl::IntlProvider>>,
+    pub default_time_zone: Option<HostTimeZone>,
+    pub wasm: Option<crate::Wasm>,
+}
+
+/// Each document agent and dedicated worker creates an independent runtime
+/// on its owning thread. Frame realms are managed by that agent's runtime.
+// Kept: embedder agent creation service, impl in javascript and embedders.
+pub trait ScriptRuntimeProvider: Send + Sync {
+    fn create_runtime(&self, options: RuntimeOptions) -> Box<dyn JavaScriptRuntime>;
+}
+
 pub trait JavaScriptRuntime {
     fn SetScriptExecutionPaused(
         &mut self,

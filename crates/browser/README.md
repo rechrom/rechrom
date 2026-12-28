@@ -54,8 +54,41 @@ let mut page = browser::Page::new(config)?;
 
 `browser_app` also provides its worker host, session storage, Page client and
 event-loop wake callback.
-`ScriptConfig::Disabled` disables JavaScript. `ScriptConfig::Custom` accepts a
-runtime and optional worker host.
+`BrowserContext.script` and `browser_app::Options.script` select a shared
+`Arc<dyn ScriptRuntimeProvider>`. The default is `QuickJsProvider`. Each
+Page and dedicated worker calls `create_runtime(RuntimeOptions)` on its
+own thread. The options carry the stack budget, host time zone, optional
+Intl services and guest Wasm binding. Child frames use the Page agent.
+A custom VM can obtain the guest engine factory from `Wasm::provider()`.
+
+`script: None` omits the profile's runtime. `ScriptConfig::Disabled` opts
+out for one Page. `ScriptConfig::WithStackSize` selects a stack budget
+without choosing a backend. `ScriptConfig::Custom` supplies an already
+created runtime and optional worker host directly.
+
+A trusted embedder can also bind a compiled Rust function to an inert HTML
+data block in a document it owns. For example, include
+`<script type="application/x-rechrom-rust" id="controls"></script>` in the
+built-in page and bind it after the DOM is ready.
+
+```rust
+page.RunNativeScript("controls", |window| {
+    let button = window.document().get_element_by_id("back")
+        .ok_or_else(|| std::io::Error::other("missing back button"))?;
+    button.add_event_listener("click", move |event| {
+        if event.is_trusted() && !event.default_prevented() {
+            event.prevent_default();
+            go_back();
+        }
+    })
+})?;
+```
+
+The ID selects a script element within this Document. The host supplies
+the function and its capabilities explicitly. There is no global lookup,
+source compilation or URL import. Each element starts at most once.
+Call this API only for documents the embedder trusts. A new Document needs
+a new binding. Normal websites cannot request the toolbar's private commands.
 
 `Navigate` starts loading. `NavigateRequest` accepts a complete request.
 Both use the loader's default task budget. The host drives `RunTask` on

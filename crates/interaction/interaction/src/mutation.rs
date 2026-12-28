@@ -251,6 +251,12 @@ pub enum InteractionBinding {
     /// The EventTarget listener-map owner (EventTarget::GetEventListeners,
     /// event_target.cc) boundary dispatch re-queries after listener changes.
     EventListenerInterest(Option<EventListenerInterestRef>),
+    /// A Document with native listeners and no script realm. Both ports
+    /// refer to the same live EventTarget table for the Document's lifetime.
+    NativeEventListeners {
+        interest: EventListenerInterestRef,
+        dispatch: crate::event_dispatch_unit::event::EventListenerDispatcher<'static>,
+    },
     /// The frame Window's JS-based listeners (LocalDOMWindow's
     /// JSBasedEventListener::Invoke), bound once per Window by
     /// WindowAgent::InitializeWindow; None for a frame whose Document has

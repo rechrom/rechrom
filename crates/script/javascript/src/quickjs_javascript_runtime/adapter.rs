@@ -1242,10 +1242,6 @@ impl Context {
                 .max(8 * 1024 * 1024),
         );
     }
-    /// Native backtrack budget for the private user-agent regexp context.
-    pub(super) fn set_regexp_backtrack_limit(&mut self, limit: u32) {
-        unsafe { JS_SetRegExpBacktrackLimit(self.owner.rt, limit) }
-    }
     /// One legacy RegExp static recorded by the native matcher
     /// (`JS_GetRegExpLegacyStatic`: 0 input, 1 lastMatch, 2 lastParen,
     /// 3 leftContext, 4 rightContext, 5..=13 $1..$9).

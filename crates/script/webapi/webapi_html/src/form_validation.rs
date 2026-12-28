@@ -7,7 +7,7 @@
 //! projects them to Web IDL and supplies the UA pattern engine.
 //!
 //! The UA validation regexp service uses the existing JavaScript engine's
-//! isolated ScriptRegexp context, including UnicodeSets and backtrack budget.
+//! standalone ScriptRegexp matcher, including UnicodeSets and backtrack budget.
 use std::{cell::OnceCell, cell::RefCell, rc::Rc};
 
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
@@ -15,10 +15,10 @@ use dom::DOM;
 use interaction::forms::DefaultActionState;
 use interaction::forms::{ScriptRegexp, ScriptRegexpFactory};
 use javascript::javascript_runtime::{HostResult, HostValue};
-use javascript::script_regexp::{RegexpCaseSensitivity, RegexpUnicodeMode, ScriptRegexpContext};
+use javascript::script_regexp::{RegexpCaseSensitivity, RegexpUnicodeMode, ScriptRegexp as Pattern};
 use webapi_bindings::host_result::{type_error, value};
 
-struct Regexp(javascript::script_regexp::ScriptRegexp);
+struct Regexp(Pattern);
 impl ScriptRegexp for Regexp {
     fn IsValid(&self) -> bool {
         self.0.IsValid()
@@ -31,12 +31,11 @@ impl ScriptRegexp for Regexp {
     }
 }
 struct Engine {
-    context: Rc<ScriptRegexpContext>,
     email: OnceCell<Rc<dyn ScriptRegexp>>,
 }
 impl ScriptRegexpFactory for Engine {
     fn CreateUnicodeSetsCaseSensitive(&self, pattern: &[u16]) -> Rc<dyn ScriptRegexp> {
-        Rc::new(Regexp(self.context.Compile(
+        Rc::new(Regexp(Pattern::Compile(
             pattern,
             RegexpCaseSensitivity::Sensitive,
             false,
@@ -48,7 +47,7 @@ impl ScriptRegexpFactory for Engine {
         self.email
             .get_or_init(|| {
                 Rc::new(Regexp(
-                    self.context.Compile(
+                    Pattern::Compile(
                         &interaction::forms::kEmailPattern
                             .encode_utf16()
                             .collect::<Vec<_>>(),
@@ -63,7 +62,6 @@ impl ScriptRegexpFactory for Engine {
 }
 pub fn CreateValidationPatternEngine() -> Rc<dyn ScriptRegexpFactory> {
     Rc::new(Engine {
-        context: ScriptRegexpContext::new(),
         email: OnceCell::new(),
     })
 }

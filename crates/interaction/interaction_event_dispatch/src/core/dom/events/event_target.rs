@@ -785,7 +785,7 @@ impl EventTarget {
                             registered.Capture(),
                         );
                     }
-                    if let Some(invoker) = invoker {
+                    if let Some(invoker) = invoker.filter(|_| !listener.IsNativeEventListener()) {
                         invoker.Invoke(&listener, Some(context.as_ref()), event);
                     } else {
                         listener.Invoke(Some(context.as_ref()), event);
@@ -821,7 +821,7 @@ impl EventTarget {
                 .SetHandlingPassive(EventPassiveMode(&registered));
             // TODO: event_target.cc:1076 UserCallback probe. JS listener bindings
             // handle/report their own exceptions just as source Invoke does.
-            if let Some(invoker) = invoker {
+            if let Some(invoker) = invoker.filter(|_| !listener.IsNativeEventListener()) {
                 invoker.Invoke(&listener, Some(context.as_ref()), event);
             } else {
                 listener.Invoke(Some(context.as_ref()), event);

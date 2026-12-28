@@ -7,10 +7,11 @@ target_dir="${CARGO_TARGET_DIR:-$PWD/target}"
 out="$target_dir/web"
 mode=
 intl=host
-unset RECHROM_MINIMAL_WEB_API RECHROM_GUEST_WASM RECHROM_WEB_CRYPTO RECHROM_WEB_MEDIA RECHROM_WEB_IMAGES
+unset RECHROM_NO_SCRIPT RECHROM_MINIMAL_WEB_API RECHROM_GUEST_WASM RECHROM_WEB_CRYPTO RECHROM_WEB_MEDIA RECHROM_WEB_IMAGES
 features=()
 for flag in "$@"; do
   case "$flag" in
+    --no-script) export RECHROM_NO_SCRIPT=1; continue ;;
     --minimal-web-api) export RECHROM_MINIMAL_WEB_API=1; continue ;;
     --images|--no-images)
       if [[ -z ${RECHROM_WEB_IMAGES:-} ]]; then
@@ -41,9 +42,13 @@ for flag in "$@"; do
       if [[ $intl == host ]]; then intl=$flag; continue; fi ;;
     --compact|--with-names) if [[ -z $mode ]]; then mode=$flag; continue; fi ;;
   esac
-  echo "Usage: bash apps/rechrom_web/build.sh [--compact | --with-names] [--no-intl | --full-intl] [--minimal-web-api] [--guest-wasm | --no-guest-wasm] [--web-crypto | --no-web-crypto] [--media | --no-media | --audio-only | --video-only] [--images | --no-images]" >&2
+  echo "Usage: bash apps/rechrom_web/build.sh [--compact | --with-names] [--no-intl | --full-intl] [--minimal-web-api] [--no-script] [--guest-wasm | --no-guest-wasm] [--web-crypto | --no-web-crypto] [--media | --no-media | --audio-only | --video-only] [--images | --no-images]" >&2
   exit 2
 done
+if [[ -n ${RECHROM_NO_SCRIPT:-} && ( ${RECHROM_GUEST_WASM:-} == 1 || ${RECHROM_WEB_CRYPTO:-} == 1 ) ]]; then
+  echo "--guest-wasm and --web-crypto require a script runtime" >&2
+  exit 2
+fi
 case "$intl" in
   --no-intl) features=(--no-default-features) ;;
   --full-intl) features=(--no-default-features --features full_intl) ;;
