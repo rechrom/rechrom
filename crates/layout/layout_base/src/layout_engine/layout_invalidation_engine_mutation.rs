@@ -85,6 +85,17 @@ impl LayoutEngine {
                 self.autoscroll_controller_ = Some(controller);
                 return false;
             }
+            // Blink core/editing/layout_selection.cc:948-972. Binding the
+            // FrameSelection owner does not change fragment identities or
+            // scroll geometry. Commit still invalidates the affected selection
+            // paint separately. Keep pending paint and scroll updates intact.
+            LayoutMutation::EditingState(state) => {
+                let Some(tree) = &mut self.tree_ else {
+                    return false;
+                };
+                tree.SetEditingState(state);
+                return true;
+            }
             LayoutMutation::Selection(mutation) => {
                 return apply_selection_mutation(self, mutation);
             }
@@ -230,7 +241,6 @@ impl LayoutEngine {
             &mutation,
             LayoutMutation::TreeUpdate(_)
                 | LayoutMutation::SelectionPaint { .. }
-                | LayoutMutation::EditingState(_)
                 | LayoutMutation::ScrollOffset { .. }
         ) {
             self.pending_subtree_layout_id_ = None;
@@ -447,14 +457,6 @@ impl LayoutEngine {
                 self.RefreshSelectionPaintInputs(&objects);
                 changed
             }
-            LayoutMutation::EditingState(state) => {
-                if let Some(tree) = &mut self.tree_ {
-                    tree.SetEditingState(state);
-                    true
-                } else {
-                    false
-                }
-            }
             // Wave E command families and the environment doors (returned
             // above).
             LayoutMutation::SetLayoutSize { .. }
@@ -472,6 +474,7 @@ impl LayoutEngine {
             | LayoutMutation::InvalidateLayoutForFontUpdates
             | LayoutMutation::Scroll(_)
             | LayoutMutation::Selection(_)
+            | LayoutMutation::EditingState(_)
             | LayoutMutation::Pointer(_)
             | LayoutMutation::SVGResourceInvalidation(_)
             | LayoutMutation::CustomScrollbarStyles { .. } => {

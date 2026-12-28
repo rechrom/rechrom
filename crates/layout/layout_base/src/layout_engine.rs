@@ -585,7 +585,7 @@ pub struct LayoutEngine {
     scroll_paint_index_: Option<ScrollPaintPropertyIndex>,
     // A Paint publication defers its scroll directory until a scroll asks for
     // it from the publication's fragment cursor, valid for that result until
-    // the next publication or mutation.
+    // the next publication or invalidating mutation.
     pub(crate) scroll_paint_index_replay_pending_: bool,
     // Chromium retains FragmentData/property directories across lifecycle
     // updates. A stale directory is never queried, but its allocation storage

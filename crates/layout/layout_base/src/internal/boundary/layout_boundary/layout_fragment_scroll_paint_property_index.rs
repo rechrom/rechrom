@@ -103,7 +103,8 @@ impl ScrollPaintPropertyIndex {
         index
     }
 
-    /// The engine invalidates this index before every non-scroll input change.
+    /// Invalidate before replacing fragments or their source objects. Binding
+    /// the selection owner leaves both sets of identities intact.
     /// Its resident tree roots all borrowed source pointers for this layout.
     /// All admission checks precede updates; failure keeps the full refresh.
     #[inline(never)]
