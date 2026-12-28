@@ -76,6 +76,7 @@ pub(super) fn InitialCompositorViewport(
     width: u32,
     height: u32,
     scale: f64,
+    visible: bool,
 ) -> io::Result<CompositorViewportState> {
     if !scale.is_finite() || scale <= 0.0 || scale > f32::MAX as f64 {
         return Err(io::Error::new(
@@ -96,7 +97,7 @@ pub(super) fn InitialCompositorViewport(
         page_scale_factor: 1.0,
         min_page_scale_factor: 1.0,
         max_page_scale_factor: 1.0,
-        visible: true,
+        visible,
     })
 }
 
@@ -271,8 +272,17 @@ impl LayerTreeView {
             .is_some_and(|host| host.layerize.borrow().Query().HasResidentPaintArtifact())
     }
 
-    /// LayerTreeHost::SetViewportRectAndScale with the parent LocalSurfaceId,
-    /// page scale limits and visibility (Blink applies VisualProperties on
+    /// WidgetBase::SetHidden -> SetCompositorVisible (widget_base.cc:1557-1567,
+    /// 1129-1134) -> LayerTreeView::SetVisible (layer_tree_view.cc:185-187).
+    /// Hiding a widget need not produce another paint or viewport update.
+    fn SetVisible(&self, visible: bool) {
+        if let Some(host) = self.host.get() {
+            host.endpoint.SetVisible(visible);
+        }
+    }
+
+    /// LayerTreeHost::SetViewportRectAndScale with the parent LocalSurfaceId
+    /// and page scale limits (Blink applies VisualProperties on
     /// the main thread; layer_tree_host.cc:1477-1530).
     pub(super) fn SetViewport(&self, viewport: CompositorViewportState) -> io::Result<()> {
         let parameters = (viewport.size, viewport.device_scale_factor.to_bits());
@@ -323,9 +333,6 @@ impl LayerTreeView {
                 max_page_scale_factor: viewport.max_page_scale_factor,
             });
         }
-        // WidgetBase::WasShown / WasHidden -> LayerTreeHost::SetVisible; the
-        // Proxy request state takes it even inside ProxyMain::BeginMainFrame.
-        host.endpoint.SetVisible(viewport.visible);
         Ok(())
     }
 
@@ -367,7 +374,7 @@ impl LayerTreeView {
                 page_scale_factor: page_scale,
                 min_page_scale_factor: min,
                 max_page_scale_factor: max,
-                visible: true,
+                visible: self.Host().endpoint.IsVisible(),
             },
             layout_zoom,
         ))
@@ -1339,7 +1346,7 @@ impl WebFrameWidget {
             page_scale_factor: 1.0,
             min_page_scale_factor: 1.0,
             max_page_scale_factor: 1.0,
-            visible: true,
+            visible: page.page_visible.get(),
         };
         let to_impl = MainToImplQueue::default();
         let to_main = ImplToMainQueue::default();
@@ -1351,6 +1358,7 @@ impl WebFrameWidget {
             self.MainTaskRunner(),
         )?;
         self.layer_tree.Start(None);
+        self.layer_tree.SetVisible(viewport.visible);
         let presenter = SynchronousPresenter::new(
             page.settings.input.scroll,
             init,
@@ -1931,7 +1939,7 @@ impl Page {
         while let Some(task) = in_process.TakeTask() {
             widget.PostCompositorTask(task);
         }
-        let viewport = InitialCompositorViewport(width, height, scale)?;
+        let viewport = InitialCompositorViewport(width, height, scale, state.page_visible.get())?;
         let init = widget.layer_tree.Initialize(
             &CompositorConfigWith(
                 viewport, &state.settings, !state.should_paint_base_background_color.get(),
@@ -1940,7 +1948,9 @@ impl Page {
             widget.MainTaskRunner(),
         )?;
         widget.layer_tree.Start(Some(init));
-        widget.layer_tree.SetViewport(viewport)
+        widget.layer_tree.SetViewport(viewport)?;
+        widget.layer_tree.SetVisible(viewport.visible);
+        Ok(())
     }
 
     /// ProxyMain::SetNeedsAnimate (Blink's ChromeClient::ScheduleAnimation
@@ -2031,6 +2041,7 @@ impl Page {
         if self.state.page_visible.replace(visible) == visible {
             return;
         }
+        self.state.widget.layer_tree.SetVisible(visible);
         self.state
             .performance_visibility_changed_at
             .set(Some(changed_at));
@@ -2092,4 +2103,26 @@ fn external_widget_publishes_the_input_router_scale() {
     assert_eq!(widget.layer_tree.InputScale(), 2.0);
     widget.layer_tree.input_scale.set(1.0);
     assert_eq!(widget.layer_tree.InputScale(), 1.0);
+}
+
+#[test]
+fn widget_visibility_reaches_compositor_without_a_paint() {
+    crate::test_thread::run(|| {
+        let page = Page::ForTesting(crate::CreatePageHostEnvironment(320, 200));
+        let tree = &page.state.widget.layer_tree;
+        let notify = |visible| page.NotifyPageVisibilityChanged(visible, std::time::Instant::now());
+        notify(false);
+        page.state.widget.EnsureCompositor().unwrap();
+        let endpoint = tree.Requests().unwrap();
+        assert!(!endpoint.IsVisible());
+        notify(true);
+        assert!(endpoint.IsVisible());
+        notify(false);
+        assert!(!endpoint.IsVisible());
+        // An in-flight visual properties update cannot show a background tab.
+        tree.SetViewport(InitialCompositorViewport(640, 400, 2.0, true).unwrap()).unwrap();
+        assert!(!endpoint.IsVisible());
+        notify(true);
+        assert!(endpoint.IsVisible());
+    });
 }

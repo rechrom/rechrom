@@ -117,6 +117,14 @@ impl HostImplFServices for ActivationServices {
         visible: bool,
     ) {
         provider.0.SetVisible(visible);
+        // LayerTreeHostImpl::SetVisible (cc/trees/layer_tree_host_impl.cc:4265).
+        // Software partial raster also retains pixels outside the resource pool.
+        let raster = self.capabilities.tile_execution
+            .lock()
+            .expect("tile execution")
+            .raster_provider
+            .clone();
+        raster.SetVisible(visible);
     }
     fn ImageDecodeFactory(&self) -> &ImageDecodeFactory {
         &self.image_decode

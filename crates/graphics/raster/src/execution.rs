@@ -406,6 +406,7 @@ struct CachedContentSnapshot {
 }
 
 struct ContentSnapshotCache {
+    visible: bool,
     entries: HashMap<u64, CachedContentSnapshot>,
     insertion_order: VecDeque<(u64, u64)>,
     bytes: usize,
@@ -415,6 +416,7 @@ struct ContentSnapshotCache {
 impl ContentSnapshotCache {
     fn new(byte_limit: usize) -> Self {
         Self {
+            visible: true,
             entries: HashMap::new(),
             insertion_order: VecDeque::new(),
             bytes: 0,
@@ -425,10 +427,22 @@ impl ContentSnapshotCache {
         }
     }
 
-    fn Insert(&mut self, content_id: u64, pixels: Arc<HostMemoryResource>) {
-        if let Some(previous) = self.entries.remove(&content_id) {
-            self.bytes = self.bytes.saturating_sub(previous.pixels.pixels.len());
+    fn SetVisible(&mut self, visible: bool) {
+        self.visible = visible;
+        if !visible {
+            self.entries.clear();
+            self.insertion_order.clear();
+            self.bytes = 0;
         }
+    }
+
+    fn Insert(&mut self, content_id: u64, pixels: Arc<HostMemoryResource>) {
+        // Playback already running when the page was hidden may still finish.
+        // Publish to the allocation as usual, without refilling the cache.
+        if !self.visible {
+            return;
+        }
+        drop(self.Take(content_id));
         let sequence = self.next_sequence;
         self.next_sequence = self.next_sequence.wrapping_add(1).max(1);
         self.bytes = self.bytes.saturating_add(pixels.pixels.len());
@@ -1289,6 +1303,13 @@ impl cc_raster::raster_buffer_provider::CompositorRasterProvider for RasterEngin
         )?;
         Ok(Box::new(buffer))
     }
+    fn SetVisible(&self, visible: bool) {
+        self.0
+            .content_snapshots
+            .lock()
+            .expect("raster content snapshot index poisoned")
+            .SetVisible(visible);
+    }
     fn CanPartialRasterIntoProvidedResource(&self) -> bool {
         RasterEngine::CanPartialRasterIntoProvidedResource(self)
     }
@@ -1352,6 +1373,29 @@ mod video_tests {
         assert_eq!(cache.Take(2).unwrap().pixels, vec![2; 4]);
         assert!(cache.Take(2).is_none());
         assert_eq!(cache.Take(3).unwrap().pixels, vec![3; 4]);
+        assert_eq!(cache.bytes, 0);
+    }
+
+    #[test]
+    fn hiding_releases_snapshots_and_rejects_late_playback() {
+        let mut cache = ContentSnapshotCache::new(16);
+        let frame = snapshot(1, 1);
+        let unused = snapshot(2, 2);
+        let old = Arc::downgrade(&unused);
+        cache.Insert(1, frame.clone());
+        cache.Insert(2, unused);
+        cache.SetVisible(false);
+        assert!(old.upgrade().is_none());
+        assert_eq!(Arc::strong_count(&frame), 1);
+        cache.Insert(3, snapshot(3, 3));
+        assert_eq!(cache.bytes, 0);
+        assert!(cache.insertion_order.is_empty());
+        cache.SetVisible(true);
+        assert!(cache.Take(3).is_none());
+        cache.Insert(1, snapshot(1, 4));
+        cache.Insert(1, snapshot(1, 5));
+        assert_eq!(cache.insertion_order.len(), 1);
+        assert_eq!(cache.Take(1).unwrap().pixels, vec![5; 4]);
         assert_eq!(cache.bytes, 0);
     }
 
