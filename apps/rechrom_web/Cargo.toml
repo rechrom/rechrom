@@ -8,11 +8,14 @@ publish = false
 default = ["host_intl"]
 host_intl = []
 full_intl = []
+scroll_probe = ["dep:browser_tracing", "dep:serde_json"]
 
 [lib]
 crate-type = ["cdylib"]
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "wasi"))'.dependencies]
+browser_tracing = { path = "../../crates/base/tracing", optional = true }
+serde_json = { version = "1", optional = true }
 platform_web = { path = "../../crates/platform/platform_web" }
 browser_app = { path = "../../crates/browser/browser_app" }
 platform = { path = "../../crates/platform/platform" }

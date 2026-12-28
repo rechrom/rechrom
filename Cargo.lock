@@ -4699,8 +4699,10 @@ name = "rechrom_web"
 version = "0.0.1"
 dependencies = [
  "browser_app",
+ "browser_tracing",
  "platform",
  "platform_web",
+ "serde_json",
 ]
 
 [[package]]

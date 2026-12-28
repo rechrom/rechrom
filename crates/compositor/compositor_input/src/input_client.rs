@@ -18,6 +18,9 @@ pub enum ScrollUpdateRoute {
 
 struct QueueState {
     queued: Vec<QueuedScrollUpdate>,
+    // Both drains move the entire queue. This identifies a batch even when
+    // resampling changes timestamps or multiple inputs share one entry.
+    trace_batch: u64,
     predictor: crate::scroll_predictor::ScrollPredictor,
     mode: ScrollEventDispatchMode,
     deadline_ratio: f64,
@@ -30,6 +33,7 @@ impl Default for QueueState {
     fn default() -> Self {
         Self {
             queued: Vec::new(),
+            trace_batch: 0,
             predictor: Default::default(),
             mode: ScrollEventDispatchMode::kEnqueueScrollEvents,
             deadline_ratio: 0.333,
@@ -37,6 +41,44 @@ impl Default for QueueState {
             enqueue_scroll_events: true,
             has_seen_first_scroll_update_after_begin: true,
         }
+    }
+}
+
+impl QueueState {
+    fn trace_enqueue(&mut self, coalesced: bool) {
+        if !browser_tracing::enabled() {
+            return;
+        }
+        if self.trace_batch == 0 {
+            self.trace_batch = browser_tracing::next_id();
+        }
+        browser_tracing::instant(
+            "compositor.input",
+            "ScrollQueued",
+            &[
+                ("batch", self.trace_batch as f64),
+                ("index", (self.queued.len() - 1) as f64),
+                ("coalesced", coalesced as u8 as f64),
+            ],
+        );
+    }
+
+    fn drain_updates(&mut self, frame: Option<&BeginFrameArgs>) -> Vec<QueuedScrollUpdate> {
+        let queued = std::mem::take(&mut self.queued);
+        let batch = std::mem::take(&mut self.trace_batch);
+        if browser_tracing::enabled() && (frame.is_some() || !queued.is_empty()) {
+            browser_tracing::instant(
+                "compositor.input",
+                if frame.is_some() { "ScrollDelivery" } else { "ScrollFlush" },
+                &[
+                    ("batch", batch as f64),
+                    ("updates", queued.len() as f64),
+                    ("source_id", frame.map_or(0, |f| f.frame_id.source_id) as f64),
+                    ("id", frame.map_or(0, |f| f.frame_id.sequence_number) as f64),
+                ],
+            );
+        }
+        queued
     }
 }
 
@@ -67,6 +109,7 @@ impl QueuedInputHandlerClient {
         state.predictor = Default::default();
         let first = state.queued.is_empty();
         state.queued.push(update);
+        state.trace_enqueue(false);
         if first {
             ScrollUpdateRoute::EnqueueAndRequestAnimation
         } else {
@@ -170,6 +213,7 @@ impl QueuedInputHandlerClient {
                 event_timestamp: now,
             });
         }
+        state.trace_enqueue(coalesced);
         let route = if queue_was_empty {
             ScrollUpdateRoute::EnqueueAndRequestAnimation
         } else {
@@ -180,7 +224,7 @@ impl QueuedInputHandlerClient {
 
     pub fn TakeQueued(&self) -> Vec<QueuedScrollUpdate> {
         let mut state = self.state.lock().unwrap();
-        let mut queued = std::mem::take(&mut state.queued);
+        let mut queued = state.drain_updates(None);
         if let [update] = queued.as_mut_slice() {
             state.predictor.Resample(update, None);
         }
@@ -215,7 +259,7 @@ impl QueuedInputHandlerClient {
         let mut state = self.state.lock().unwrap();
         state.current_begin_frame = args.clone();
         state.enqueue_scroll_events = !state.queued.is_empty();
-        let mut queued = std::mem::take(&mut state.queued);
+        let mut queued = state.drain_updates(Some(args));
         match queued.as_mut_slice() {
             [] => {}
             [update] => state

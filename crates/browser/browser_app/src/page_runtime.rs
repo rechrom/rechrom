@@ -2444,6 +2444,13 @@ fn run_impl(
                     continue;
                 }
                 let has_input = std::mem::take(&mut sampled_input);
+                let _frame_scope = browser_tracing::enabled().then(|| {
+                    browser_tracing::scope(browser_tracing::Context {
+                        source_id: frame.source_id,
+                        frame_id: frame.sequence_number,
+                        ..Default::default()
+                    })
+                });
                 let _impl_trace = browser_tracing::span("compositor", "Impl.Tick");
                 *last_tick.lock().unwrap() = Some(frame);
                 let now = presentation.input_time(frame.frame_time);

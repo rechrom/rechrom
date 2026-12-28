@@ -11,6 +11,9 @@ use std::{
     sync::{mpsc, Arc},
 };
 
+#[cfg(feature = "scroll_probe")]
+mod scroll_probe;
+
 struct Browser {
     app: Application,
     window: CanvasWindow,

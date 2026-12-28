@@ -9,8 +9,10 @@ mode=
 intl=host
 unset RECHROM_HOST_SCRIPT RECHROM_NO_SCRIPT RECHROM_MINIMAL_WEB_API RECHROM_GUEST_WASM RECHROM_WEB_CRYPTO RECHROM_WEB_MEDIA RECHROM_WEB_IMAGES
 features=()
+scroll_probe=
 for flag in "$@"; do
   case "$flag" in
+    --scroll-probe) scroll_probe=1; continue ;;
     --host-script) export RECHROM_HOST_SCRIPT=1; continue ;;
     --no-script) export RECHROM_NO_SCRIPT=1; continue ;;
     --minimal-web-api) export RECHROM_MINIMAL_WEB_API=1; continue ;;
@@ -43,7 +45,7 @@ for flag in "$@"; do
       if [[ $intl == host ]]; then intl=$flag; continue; fi ;;
     --compact|--with-names) if [[ -z $mode ]]; then mode=$flag; continue; fi ;;
   esac
-  echo "Usage: bash apps/rechrom_web/build.sh [--compact | --with-names] [--no-intl | --full-intl] [--minimal-web-api] [--no-script | --host-script] [--guest-wasm | --no-guest-wasm] [--web-crypto | --no-web-crypto] [--media | --no-media | --audio-only | --video-only] [--images | --no-images]" >&2
+  echo "Usage: bash apps/rechrom_web/build.sh [--compact | --with-names] [--scroll-probe] [--no-intl | --full-intl] [--minimal-web-api] [--no-script | --host-script] [--guest-wasm | --no-guest-wasm] [--web-crypto | --no-web-crypto] [--media | --no-media | --audio-only | --video-only] [--images | --no-images]" >&2
   exit 2
 done
 if [[ -n ${RECHROM_HOST_SCRIPT:-} && -n ${RECHROM_NO_SCRIPT:-} ]]; then
@@ -58,6 +60,7 @@ case "$intl" in
   --no-intl) features=(--no-default-features) ;;
   --full-intl) features=(--no-default-features --features full_intl) ;;
 esac
+if [[ -n $scroll_probe ]]; then features+=(--features scroll_probe); fi
 if [[ -z $mode ]]; then
   wasm_opt=${WASM_OPT:-wasm-opt}
   if ! command -v "$wasm_opt" >/dev/null; then
@@ -114,6 +117,9 @@ mkdir -p "$out"
 cp "$wasm" "$out/rechrom.wasm"
 cp crates/platform/platform_web/canvas.js "$out/rechrom.js"
 cp crates/platform/platform_web/{worker,wasi,text_input,fonts}.js apps/rechrom_web/{package.json,README.md} "$out/"
+if [[ -n $scroll_probe ]]; then
+  cat apps/rechrom_web/scroll_probe.js >> "$out/worker.js"
+fi
 if [[ -n ${RECHROM_HOST_SCRIPT:-} ]]; then
   cp crates/platform/platform_web/scriptruntime.js "$out/"
 else

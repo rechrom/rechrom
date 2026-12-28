@@ -2061,13 +2061,26 @@ impl InputHandler {
                         .WillBeginImplFrame(scrollbar_host)
                 },
             );
-            for update in client.DeliverInputForBeginFrame(args) {
-                self.ScrollUpdateWithElasticOverscroll(
+            for (index, update) in client.DeliverInputForBeginFrame(args).into_iter().enumerate() {
+                let result = self.ScrollUpdateWithElasticOverscroll(
                     host,
                     ScrollState::new(update.data),
                     TimeDelta::default(),
                     update.event_timestamp,
                 );
+                if browser_tracing::enabled() {
+                    browser_tracing::instant(
+                        "compositor.input",
+                        "ScrollResult",
+                        &[
+                            ("source_id", args.frame_id.source_id as f64),
+                            ("id", args.frame_id.sequence_number as f64),
+                            ("index", index as f64),
+                            ("did_scroll", result.did_scroll as u8 as f64),
+                            ("offset_y", result.current_visual_offset.y() as f64),
+                        ],
+                    );
+                }
             }
         }
     }

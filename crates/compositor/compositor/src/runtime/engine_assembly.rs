@@ -1349,7 +1349,9 @@ impl EngineAssembly {
                     EngineTask::RasterFailure(_) => (CompositorPackage::Raster, "Compositor.Raster.Failure"),
                 };
                 let mut task_trace = Span(task_package, task_name);
-                if let EngineTask::DidNotProduceFrame { reason, .. } = &task {
+                if let EngineTask::DidNotProduceFrame { reason, ack } = &task {
+                    task_trace.set("source_id", ack.frame_id.source_id as f64);
+                    task_trace.set("id", ack.frame_id.sequence_number as f64);
                     task_trace.set("reason", *reason as u8 as f64);
                 }
                 self.Task(task)?;

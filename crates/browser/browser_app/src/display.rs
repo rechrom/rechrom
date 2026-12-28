@@ -548,10 +548,24 @@ impl Display {
             .copied()
             .filter(|child| Self::ParentReferencesChild(&submitted.frame.frame, *child))
             .collect::<BTreeSet<_>>();
+        let token = submitted.frame.frame.metadata.frame_token;
         let submission = self
             .viz
             .SubmitFrame(surface, submitted.frame.frame)
             .map_err(|error| io::Error::other(error.to_string()))?;
+        browser_tracing::instant(
+            "compositor",
+            "Window.SurfaceSubmitted",
+            &[
+                ("tab_id", document.0 as f64),
+                ("document_generation", document.1 as f64),
+                ("frame_token", token as f64),
+                // Page SurfaceIds start at 2^63. A single f64 loses the low bits.
+                ("surface_id_hi", (surface.0 >> 32) as f64),
+                ("surface_id_lo", surface.0 as u32 as f64),
+                ("submission", submission.submission as f64),
+            ],
+        );
         Self::Reclaim(&reclaim, submission.returned_resources);
         for child in child_surfaces.difference(&retained_children).copied() {
             self.DestroySurface(child, &child_reclaim);
@@ -792,6 +806,11 @@ impl Display {
                     "Window.Aggregated",
                     &[
                         ("id", frame.frame_id.sequence_number as f64),
+                        ("source_id", frame.frame_id.source_id as f64),
+                        ("frame_token", frame.frame_token as f64),
+                        ("surface_id_hi", (frame.surface_id.0 >> 32) as f64),
+                        ("surface_id_lo", frame.surface_id.0 as u32 as f64),
+                        ("submission", frame.submission as f64),
                         ("present_sequence", sequence as f64),
                     ],
                 );

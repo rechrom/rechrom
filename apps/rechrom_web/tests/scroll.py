@@ -2,6 +2,9 @@
 
 Start examples/browser-in-browser/server.mjs with --url pointing at a long
 document and pass its local URL here. The guest must be ready before replay.
+For frame diagnostics build the example with --scroll-probe and pass
+--trace scroll.json here. Inspect the same snapshot with scroll_trace.py.
+Use a regular build without tracing for throughput measurements.
 """
 import argparse
 import json
@@ -77,6 +80,7 @@ def main():
     parser.add_argument("--dpr", type=int, choices=(1, 2), default=2)
     parser.add_argument("--trackpad", action="store_true", help="replay the recorded Mac gesture")
     parser.add_argument("--settle", type=float, default=20, help="guest load time in seconds")
+    parser.add_argument("--trace", type=Path, help="save the engine snapshot from a --scroll-probe build")
     args = parser.parse_args()
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=args.chromium)
@@ -90,10 +94,27 @@ def main():
             page.wait_for_timeout(args.settle * 1000)
             assert page.locator("output").is_hidden(), page.locator("output").inner_text()
             before = page.locator("canvas").screenshot()
+            if args.trace:
+                # The SDK starts the UI worker first. Other workers enter
+                # synchronous WASI thread functions and cannot service JS.
+                ui = page.workers[0]
+                if not ui.evaluate("self.startScrollTrace?.()"):
+                    raise RuntimeError("Build the Web example with --scroll-probe to enable tracing")
             result = page.evaluate(REPLAY, {
                 "events": trackpad_events() if args.trackpad else None, "duration": 4200,
             })
             page.wait_for_timeout(300)
+            if args.trace:
+                raw = ui.evaluate("self.stopScrollTrace()")
+                args.trace.write_text(raw, encoding="utf-8")
+                snapshot = json.loads(raw)
+                if snapshot["dropped_events"]:
+                    raise RuntimeError(f"Truncated trace in {args.trace}, shorten the recording")
+                from scroll_trace import summarize
+                summary = summarize(snapshot)
+                print(json.dumps(summary))
+                if not summary["wheel_samples"] or not summary["aggregated_and_acked"]:
+                    raise RuntimeError("Missing input or acknowledged content in scroll trace")
             assert not errors, errors
             assert page.locator("output").is_hidden(), page.locator("output").inner_text()
             assert result["frames"] > 1 and page.locator("canvas").screenshot() != before, (

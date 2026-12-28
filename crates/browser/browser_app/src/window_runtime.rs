@@ -384,7 +384,10 @@ fn scheduled_draw(
     browser_tracing::instant(
         "compositor",
         "Window.Draw",
-        &[("id", frame.sequence_number as f64)],
+        &[
+            ("id", frame.sequence_number as f64),
+            ("source_id", frame.source_id as f64),
+        ],
     );
     scheduler.DidSwapBuffers();
     DisplayWork::Command(display::Message::Submit { frame })
@@ -550,7 +553,12 @@ fn run(
                 browser_tracing::instant(
                     "compositor",
                     "Window.Expected",
-                    &[("id", frame_id.sequence_number as f64)],
+                    &[
+                        ("id", frame_id.sequence_number as f64),
+                        ("source_id", frame_id.source_id as f64),
+                        ("tab_id", document.0 as f64),
+                        ("document_generation", document.1 as f64),
+                    ],
                 );
                 surfaces.surface_damage_expected(document, frame_id);
                 // DisplayDamageTracker::NotifyPendingSurfacesChanged ->
@@ -565,7 +573,12 @@ fn run(
                 browser_tracing::instant(
                     "compositor",
                     "Window.Empty",
-                    &[("id", frame_id.sequence_number as f64)],
+                    &[
+                        ("id", frame_id.sequence_number as f64),
+                        ("source_id", frame_id.source_id as f64),
+                        ("tab_id", document.0 as f64),
+                        ("document_generation", document.1 as f64),
+                    ],
                 );
                 // ProcessSurfaceDamage without display damage: a valid ack
                 // only notifies pending surfaces changed
@@ -586,7 +599,14 @@ fn run(
                         browser_tracing::instant(
                             "compositor",
                             "Window.Prepared",
-                            &[("id", frame_id.sequence_number as f64)],
+                            &[
+                                ("id", frame_id.sequence_number as f64),
+                                ("source_id", frame_id.source_id as f64),
+                                ("tab_id", submitted.provenance.document.0 as f64),
+                                ("document_generation", submitted.provenance.document.1 as f64),
+                                ("frame_token", submitted.frame.frame.metadata.frame_token as f64),
+                                ("ready", (all_surfaces_ready == Some(true)) as u8 as f64),
+                            ],
                         );
                         let frame_id = viz::BeginFrameId {
                             source_id: frame_id.source_id,
@@ -661,7 +681,10 @@ fn run(
                 browser_tracing::instant(
                     "compositor",
                     "Window.Tick",
-                    &[("id", frame.sequence_number as f64)],
+                    &[
+                        ("id", frame.sequence_number as f64),
+                        ("source_id", frame.source_id as f64),
+                    ],
                 );
                 let timing = display_timing(frame);
                 current_begin_frame = timing.frame_id;
