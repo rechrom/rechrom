@@ -217,6 +217,10 @@ pub extern "C" fn frame(t: f64, now: f64, interval: f64) {
     dispatch(|b| b.window.tick(t, now, interval))
 }
 #[no_mangle]
+pub extern "C" fn redraw() {
+    dispatch(|b| b.send(WindowEvent::Redraw))
+}
+#[no_mangle]
 pub extern "C" fn resize(width: u32, height: u32, scale: f64) {
     dispatch(|b| b.send(WindowEvent::Resized(b.window.resize(width, height, scale))))
 }

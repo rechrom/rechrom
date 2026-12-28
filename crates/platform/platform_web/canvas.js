@@ -166,7 +166,9 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
   // ImageData requires unshared storage. Copy full-width damage in one
   // operation and retain the row stride for narrow updates.
   let image, words;
+  canvas.addEventListener('contextrestored', () => post('redraw'), { signal });
   function present({ ptr, damage }) {
+    if (context.isContextLost?.()) return false;
     if (!image || image.width !== width || image.height !== height) {
       if (canvas.width !== width) canvas.width = width;
       if (canvas.height !== height) canvas.height = height;
@@ -185,6 +187,7 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
       }
       context.putImageData(image, 0, 0, x, y, w, h);
     }
+    return !context.isContextLost?.();
   }
   function startWorker(options) {
     const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
@@ -197,24 +200,26 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
         case 'finished': workers.delete(worker); break;
         case 'wake': post('wake'); break;
         case 'frame': raf = requestAnimationFrame(frame); break;
-        case 'present':
+        case 'present': {
           if (m.width !== width || m.height !== height) {
             post('presented', [m.id, false]);
             break;
           }
+          let shown;
           try {
-            present(m);
+            shown = present(m);
           } catch (error) {
             post('presented', [m.id, false]);
             fail(error);
             break;
           }
-          post('presented', [m.id, true]);
-          if (onFirstFrame) {
+          post('presented', [m.id, shown]);
+          if (shown && onFirstFrame) {
             onFirstFrame();
             onFirstFrame = undefined;
           }
           break;
+        }
         case 'fetch': load(m); break;
         case 'read': read(m); break;
         case 'cancel': requests.get(m.id)?.controller.abort(); requests.delete(m.id); break;

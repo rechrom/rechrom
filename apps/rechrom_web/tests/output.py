@@ -93,8 +93,19 @@ def benchmark(browser, url, dpr, mode, seconds):
           return { fps:times.length * 1000 / (end-start), count:times.length,
                    p95:intervals[Math.floor(intervals.length*0.95)] };
         }""", seconds * 1000)
-        assert not errors, errors
         assert result["count"] > 1, "Large updates stalled"
+        if mode == "color":
+            # A backend can accept every upload while its compositor displays
+            # a blank surface. Sample the guest after the timing loop.
+            clip = {"x": 475, "y": 315, "width": 10, "height": 10}
+            first = page.screenshot(clip=clip)
+            for _ in range(4):
+                page.wait_for_timeout(90)
+                if page.screenshot(clip=clip) != first:
+                    break
+            else:
+                raise AssertionError("Submitted colors did not reach the display")
+        assert not errors, errors
         print(f"{mode} {dpr}x  {result['fps']:.1f} FPS  p95 {result['p95']:.1f} ms", flush=True)
     finally:
         page.close()
