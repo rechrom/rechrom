@@ -11,8 +11,8 @@ const LOGICAL_FRAME_SOURCE_COUNT: usize = 3;
 
 #[derive(Default)]
 struct OrderedFrameDispatch {
-    // When the host supplies complete input batches, enqueue the pulse behind
-    // the batch on the same FIFO. Both cc and Viz must cross this boundary.
+    // Browser windows bind their command queue before registering clients.
+    // Standalone sources without a host queue dispatch directly.
     input_queue: std::sync::OnceLock<QueuedFrameNotify>,
     clients: Mutex<[Option<QueuedFrameNotify>; LOGICAL_FRAME_SOURCE_COUNT]>,
 }

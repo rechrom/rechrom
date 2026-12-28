@@ -460,10 +460,7 @@ mod tests {
     }
 
     fn scroll_view_queue() -> GestureEventQueue {
-        GestureEventQueue::ForWidget(ScrollPreferences {
-            use_scroll_view_gestures: true,
-            ..Default::default()
-        })
+        GestureEventQueue::ForWidget(ScrollPreferences::default())
     }
 
     fn touch_gesture(kind: Type, us: i64) -> WebGestureEvent {
@@ -848,7 +845,12 @@ mod tests {
         use super::super::fling_controller::GeneratedFlingEvent;
         let time = |us: i64| TimeTicks::FromInternalValue(1 + us);
         for hz in [60, 90, 120] {
-            let mut queue: GestureEventQueue = GestureEventQueue::ForWidget(Default::default());
+            // The platform curve projects from the absolute start time.
+            // ScrollView integrates each interval, including dropped frames.
+            let mut queue: GestureEventQueue = GestureEventQueue::ForWidget(ScrollPreferences {
+                use_scroll_view_gestures: false,
+                ..Default::default()
+            });
             let mut start = gesture(Type::kGestureFlingStart);
             start.data.fling_start.velocity_x = 2000.;
             start.data.fling_start.velocity_y = -1000.;
@@ -911,30 +913,38 @@ mod tests {
     #[test]
     fn fling_cancellation_and_document_replacement_keep_the_widget_rate() {
         use crate::host::input_preferences::FlingDecelerationRate;
-        let mut queue: GestureEventQueue = GestureEventQueue::ForWidget(ScrollPreferences {
-            fling_deceleration_rate: FlingDecelerationRate::new(0.99).unwrap(),
-            ..Default::default()
-        });
-        let mut start = gesture(Type::kGestureFlingStart);
-        start.data.fling_start.velocity_x = 1000.;
-        for _ in 0..2 {
-            queue.PassToFlingController(&start, start.TimeStamp(), false);
-            let tick = TimeTicks::FromInternalValue(10_001);
-            queue.ProgressFling(tick, None);
-            assert!((queue.CurrentFlingVelocity().x() - 904.382).abs() < 0.001);
-            let cancel = gesture(Type::kGestureFlingCancel);
-            assert!(
-                queue
-                    .PassToFlingController(&cancel, tick, false)
-                    .stopped_flinging
-            );
-            assert!(
-                queue
-                    .ProgressFling(TimeTicks::FromInternalValue(30_001), None)
-                    .generated
-                    .is_empty()
-            );
-            queue.DocumentDetached();
+        // Compare both curves at 10 ms, including after DocumentDetached.
+        let x = 10. * 0.99_f64.ln();
+        for (use_scroll_view_gestures, expected) in [
+            (false, 904.382),
+            (true, (1000. * (1. + x + x * x / 2.)) as f32),
+        ] {
+            let mut queue: GestureEventQueue = GestureEventQueue::ForWidget(ScrollPreferences {
+                use_scroll_view_gestures,
+                fling_deceleration_rate: FlingDecelerationRate::new(0.99).unwrap(),
+                ..Default::default()
+            });
+            let mut start = gesture(Type::kGestureFlingStart);
+            start.data.fling_start.velocity_x = 1000.;
+            for _ in 0..2 {
+                queue.PassToFlingController(&start, start.TimeStamp(), false);
+                let tick = TimeTicks::FromInternalValue(10_001);
+                queue.ProgressFling(tick, None);
+                assert!((queue.CurrentFlingVelocity().x() - expected).abs() < 0.001);
+                let cancel = gesture(Type::kGestureFlingCancel);
+                assert!(
+                    queue
+                        .PassToFlingController(&cancel, tick, false)
+                        .stopped_flinging
+                );
+                assert!(
+                    queue
+                        .ProgressFling(TimeTicks::FromInternalValue(30_001), None)
+                        .generated
+                        .is_empty()
+                );
+                queue.DocumentDetached();
+            }
         }
     }
 

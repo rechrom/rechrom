@@ -62,6 +62,32 @@ fn send(p: &mut FilteredGestureProvider, e: WebTouchEvent) -> Vec<WebGestureEven
 }
 
 #[test]
+fn default_widget_pans_without_native_delivery_timing() {
+    let config = GestureProviderConfig::ForWidget(ScrollPreferences::default());
+    let slop = f64::from(config.touch_slop);
+    let mut p = FilteredGestureProvider::new(config);
+    // Desktop and Web touch packets need no mobile delivery metadata.
+    for (id, kind, position, expected) in [
+        (1, kTouchStart, [0., 0.], None),
+        (2, kTouchMove, [slop + 4., 2.], Some([4., 0.])),
+        (3, kTouchMove, [slop + 4., 9.], Some([0., 7.])),
+    ] {
+        let mut e = touch(kind, id, position);
+        e.delivery = None;
+        let events = send(&mut p, e);
+        let delta = events
+            .iter()
+            .find(|g| g.GetType() == kGestureScrollUpdate)
+            .map(|g| {
+                let update = &g.data.scroll_update;
+                assert!(update.host_pan);
+                [update.delta_x, update.delta_y]
+            });
+        assert_eq!(delta, expected);
+    }
+}
+
+#[test]
 fn free_pan_removes_slop_only_at_recognition_even_on_immediate_reversal() {
     let mut p = provider();
     for (id, translation, expected) in [

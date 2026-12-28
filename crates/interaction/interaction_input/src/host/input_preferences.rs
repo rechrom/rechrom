@@ -78,7 +78,7 @@ pub struct TouchScrollThresholds {
     pub maximum_fling_velocity: u32,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScrollPreferences {
     /// Device-independent scroll-view thresholds and pan/fling policy for touch only.
     pub use_scroll_view_gestures: bool,
@@ -97,12 +97,30 @@ pub struct ScrollPreferences {
     pub disable_thumb_snap_back: bool,
 }
 
+impl Default for ScrollPreferences {
+    fn default() -> Self {
+        Self {
+            // A touchscreen can be attached to any host. The recognizer
+            // selects this path by pointer type, independently of wheel input.
+            use_scroll_view_gestures: true,
+            velocity_from_deliveries: false,
+            touch_thresholds: None,
+            fling_deceleration_rate: Default::default(),
+            fling_tap_suppression: None,
+            native_shift_wheel: false,
+            handle_wheel_modifiers: false,
+            page_overlap_limit: None,
+            center_on_middle_click: false,
+            disable_thumb_snap_back: false,
+        }
+    }
+}
+
 impl ScrollPreferences {
     /// Shared touch policy in DIPs and DIPs/s. UIScrollView (iOS 18.6,
     /// 22G86), gesture_configuration_ios.cc:26-31 and gesture_configuration.h:209-216.
     pub fn mobile() -> Self {
         Self {
-            use_scroll_view_gestures: true,
             touch_thresholds: Some(TouchScrollThresholds {
                 touch_slop: 10,
                 minimum_fling_velocity: 250,
