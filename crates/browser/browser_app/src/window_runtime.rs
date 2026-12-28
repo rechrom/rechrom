@@ -339,7 +339,7 @@ pub(crate) fn spawn(
     let reply = sender.clone();
     std::thread::Builder::new()
         .name("window-presentation".into())
-        .stack_size(16 * 1024 * 1024)
+        .stack_size(crate::thread_stack::RENDER)
         .spawn(move || {
             initialize_thread();
             let _scope = browser_tracing::scope(browser_tracing::Context {
@@ -473,7 +473,7 @@ fn run(
         let completion = completion.clone();
         std::thread::Builder::new()
             .name("window-display".into())
-            .stack_size(16 * 1024 * 1024)
+            .stack_size(crate::thread_stack::RENDER)
             .spawn(move || {
                 initialize_thread();
                 let mut display = Display::New(target, output.clone(), config.capture_frames, font_render);

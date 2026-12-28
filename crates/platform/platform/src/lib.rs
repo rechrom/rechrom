@@ -66,6 +66,10 @@ pub fn portable_timer_provider() -> TimerProvider {
     Arc::new(|| Ok(Arc::new(executor::PortableTimer::default())))
 }
 
+/// WASI pthread stacks occupy allocator blocks in the module's linear memory.
+/// This is a property of the execution target, independent of the window host.
+pub const THREAD_STACKS_IN_LINEAR_MEMORY: bool = cfg!(target_arch = "wasm32");
+
 pub type ThreadInitializer = Arc<dyn Fn() + Send + Sync>;
 
 /// Supplied by the embedder at context creation. No window, Page or native

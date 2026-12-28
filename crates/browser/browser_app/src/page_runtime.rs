@@ -830,7 +830,7 @@ pub(crate) fn spawn(params: Params) -> io::Result<Handle> {
     let scroll = params.context.platform.input.scroll;
     std::thread::Builder::new()
         .name(format!("page-compositor-{}-{}", document.0, document.1))
-        .stack_size(16 * 1024 * 1024)
+        .stack_size(crate::thread_stack::COMPOSITOR)
         .spawn(move || {
             initialize_impl();
             let _scope = browser_tracing::scope(browser_tracing::Context {
@@ -872,7 +872,7 @@ pub(crate) fn spawn(params: Params) -> io::Result<Handle> {
     let doc_reporter = reporter.clone();
     let doc_spawn = std::thread::Builder::new()
         .name(format!("page-document-{}-{}", document.0, document.1))
-        .stack_size(16 * 1024 * 1024)
+        .stack_size(crate::thread_stack::SCRIPT)
         .spawn(move || {
             (params.context.platform.presentation_thread)();
             let _scope = browser_tracing::scope(browser_tracing::Context {
@@ -3413,8 +3413,7 @@ fn run_document(
     // Workers and loading completions post to the same document sequence.
     let document_wake = loading_wake_callback(wake.clone());
     let scripts = if params.scripting {
-        // This embedding owns a 16 MiB thread. Reserve 8 MiB for host/layout.
-        browser::ScriptConfig::WithStackSize(std::num::NonZeroUsize::new(8 * 1024 * 1024).unwrap())
+        browser::ScriptConfig::WithStackSize(crate::thread_stack::VM)
     } else {
         browser::ScriptConfig::Disabled
     };

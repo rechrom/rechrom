@@ -34,6 +34,7 @@ mod screencast;
 mod tabs;
 mod user_agent_metadata;
 mod views;
+mod thread_stack;
 mod touch_selection;
 mod window_compositor;
 mod window_runtime;

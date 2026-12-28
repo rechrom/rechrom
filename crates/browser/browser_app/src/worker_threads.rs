@@ -12,11 +12,6 @@ use javascript::{RuntimeOptions, ScriptRuntimeProvider};
 use std::io;
 use std::sync::Arc;
 
-/// The renderer's worker thread stack: the same budget the Page's script
-/// thread uses (an 8 MiB VM stack inside a 16 MiB thread).
-const WORKER_THREAD_STACK_BYTES: usize = 16 * 1024 * 1024;
-const WORKER_VM_STACK_BYTES: usize = 8 * 1024 * 1024;
-
 struct WorkerThreads {
     options: loader::network::DefaultURLLoaderOptions,
     provider: Arc<dyn ScriptRuntimeProvider>,
@@ -50,13 +45,13 @@ impl browser::page::WorkerThreadHost for WorkerThreads {
     fn SpawnWorkerThread(&self, name: String, body: Box<dyn FnOnce() + Send>) -> io::Result<()> {
         std::thread::Builder::new()
             .name(name)
-            .stack_size(WORKER_THREAD_STACK_BYTES)
+            .stack_size(crate::thread_stack::SCRIPT)
             .spawn(body)
             .map(|_| ())
     }
     fn CreateWorkerRuntime(&self) -> Box<dyn javascript::javascript_runtime::JavaScriptRuntime> {
         self.provider.create_runtime(RuntimeOptions {
-            max_stack_size: std::num::NonZeroUsize::new(WORKER_VM_STACK_BYTES),
+            max_stack_size: Some(crate::thread_stack::VM),
             ..self.runtime_options.clone()
         })
     }

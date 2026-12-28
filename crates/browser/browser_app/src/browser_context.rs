@@ -67,16 +67,17 @@ fn page_threads(
         let parallelism = platform.available_parallelism.map_or(2, std::num::NonZeroUsize::get);
         let compile_lanes = script_compile_lanes(parallelism);
         let raster_lanes = renderer_raster_lanes(parallelism);
-        let pool = |name: &str, lanes, initialize: platform::ThreadInitializer| -> io::Result<Arc<dyn executor::Executor>> {
+        use crate::thread_stack::{COMPOSITOR, RENDER, SCRIPT};
+        let pool = |name: &str, stack_bytes, lanes, initialize: platform::ThreadInitializer| -> io::Result<Arc<dyn executor::Executor>> {
             Ok(Arc::new(executor::PoolExecutor::new_with_timer(
-                name, 16 * 1024 * 1024, lanes, initialize, (platform.create_timer)()?,
+                name, stack_bytes, lanes, initialize, (platform.create_timer)()?,
             )?))
         };
         (
-            pool("page-work", 2, Arc::new(|| {}))?,
-            pool("page-script-compile", compile_lanes, Arc::new(|| {}))?,
-            pool("page-compositor", 1, platform.presentation_thread.clone())?,
-            pool("page-raster", raster_lanes, Arc::new(|| {}))?,
+            pool("page-work", RENDER, 2, Arc::new(|| {}))?,
+            pool("page-script-compile", SCRIPT, compile_lanes, Arc::new(|| {}))?,
+            pool("page-compositor", COMPOSITOR, 1, platform.presentation_thread.clone())?,
+            pool("page-raster", RENDER, raster_lanes, Arc::new(|| {}))?,
         )
     };
     Ok(browser::page::PageThreads {
