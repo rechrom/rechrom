@@ -3583,12 +3583,16 @@ impl LayerTreeHostImpl {
         let Some(worker) = worker_context_provider else {
             self.raster_caps_.max_texture_size = self.settings_.max_render_buffer_bounds_for_sw;
             // cc/trees/layer_tree_host_impl.cc:3526-3533 uses BGRA for
-            // Chromium's software compositor. The WASI Canvas embedder
-            // instead packs Skia N32 as RGBA, including software tiles.
-            self.raster_caps_.tile_format = if cfg!(target_os = "wasi") {
-                SinglePlaneFormat::RGBA_8888
-            } else {
+            // Chromium's software compositor, which is Skia's N32 there.
+            // Software tiles are rastered in Skia's native N32 order, so the
+            // format follows Skia's own build choice (SkColorPriv
+            // SK_PMCOLOR_IS_BGRA): BGRA on native targets, RGBA where the
+            // Canvas embedder builds Skia with an RGBA N32. The compositor
+            // selects no platform itself.
+            self.raster_caps_.tile_format = if skia::src::core::SkColorPriv::SK_PMCOLOR_IS_BGRA {
                 SinglePlaneFormat::BGRA_8888
+            } else {
+                SinglePlaneFormat::RGBA_8888
             };
             // UI resource uploads have their own BGRA producer.
             self.raster_caps_.ui_rgba_format = SinglePlaneFormat::BGRA_8888;
