@@ -203,12 +203,8 @@ pub struct DOMBindingsHost {
     /// The animation area's door (`webapi_animation::doors`): the
     /// Document's AnimationEngine.
     pub animation: Option<Rc<dyn webapi_animation::doors::AnimationHost>>,
-    /// The IndexedDB area's backend (`indexed_db::IDBFactoryBackend`): the
-    /// browser side of IndexedDB the embedding owns, shared by every
-    /// Window of the process (Chromium's StoragePartition's
-    /// IndexedDBContext). None outside a Page: the Window keeps its own
-    /// in-memory backend.
-    pub indexed_db: Option<std::sync::Arc<dyn indexed_db::IDBFactoryBackend>>,
+    /// Modules selected by the embedding, shared by all frames.
+    pub web_api: crate::WebApiFeatures,
     /// Window.localStorage's areas: the profile's LocalStorageImpl, shared
     /// by every Window of the process (Blink's StorageController::
     /// GetInstance, storage_controller.cc:44-51). None outside a Page: the

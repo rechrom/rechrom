@@ -44,7 +44,8 @@ mod window_document;
 pub(crate) use window_document::WindowDocumentHandle;
 use host_graph::{DOMHostGraph, LiveCollectionIds};
 mod window_store;
-use window_store::{WindowDataTransfer, WindowFetch, WindowGPU, WindowMembers};
+pub use window_store::WindowWrapperStore;
+use window_store::{WindowDataTransfer, WindowFetch, WindowMembers};
 mod window_post_message;
 // V8ScriptValueSerializer::WriteDOMObject / ReadDOMObject over the
 // Window's platform objects (structured serialization).
@@ -263,8 +264,9 @@ pub struct DOMJavaScriptBindings {
     /// clears it.
     custom_element_backup_queued: Rc<Cell<bool>>,
     selector_service: Rc<RefCell<style::selector_document::SelectorDocumentState>>,
-    // The realm's WebGL context wrappers (webapi_webgl area).
-    webgl_contexts: webapi_webgl::context_table::WebGLContexts,
+    // As with window_store, a reused initial Window keeps its supplements.
+    supplements: Rc<[Rc<dyn crate::features::WindowSupplement>]>,
+    canvas_contexts: Vec<Box<dyn crate::features::CanvasContexts>>,
     canvas_dirty: Option<CanvasDirtyHandler>,
     /// What another Document's bindings reach of these when a node moves
     /// between the two Documents (`cross_document`); the namespace's
@@ -329,32 +331,25 @@ impl DOMJavaScriptBindings {
     pub(crate) fn BindWebSchedulingTaskRunner(&self, runner: webapi_fetch::doors::WebSchedulingTaskRunner) {
         self.window_store.BindWebSchedulingTaskRunner(runner);
     }
-    /// The Window's task runner for its dedicated workers' parent tasks
-    /// (DedicatedWorkerObjectProxy's parent ExecutionContext task runners).
-    /// The same host task runner carries the storage events other Windows'
-    /// mutations send this Window (`window_store::storage_port`).
-    pub(crate) fn BindWorkerTaskRunner(&self, runner: webapi_fetch::workers::WorkerTaskRunner) {
+    pub(crate) fn BindWindowTaskRunner(&self, runner: webapi_fetch::window_fetch::WindowTaskRunner) {
         self.window_store.BindStorageTaskRunner(runner.clone());
-        self.window_store.BindWorkerTaskRunner(runner);
+        self.window_store.BindWindowTaskRunner(runner);
     }
-    /// Whether one of the Window's dedicated workers registered an
-    /// animation frame callback (its BeginFrameProvider asked for a frame).
-    pub(crate) fn WorkersNeedBeginFrame(&self) -> bool {
-        webapi_fetch::workers::dedicated_worker::WorkersNeedBeginFrame(&*self.window_store)
+
+    pub(crate) fn SupplementsNeedBeginFrame(&self) -> bool {
+        self.supplements.iter().any(|s| s.needs_begin_frame())
     }
-    /// The frame's rendering opportunity reaches the Window's dedicated
-    /// workers that asked for a BeginFrame.
-    pub(crate) fn ForwardBeginFrameToWorkers(&self, frame_time: std::time::Instant) {
-        webapi_fetch::workers::dedicated_worker::ForwardBeginFrameToWorkers(&*self.window_store, frame_time);
+
+    pub(crate) fn BeginFrameForSupplements(&self, time: std::time::Instant) {
+        for supplement in &*self.supplements {
+            supplement.begin_frame(time);
+        }
     }
-    /// The Page's worker thread service, which the Window's Workers start
-    /// their threads through.
-    pub fn BindWorkerThreadHost(
-        &self,
-        environment: webapi_fetch::workers::dedicated_worker::WorkerEnvironment,
-    ) {
-        self.window_store.BindWorkerThreadHost(environment);
+
+    pub(crate) fn BindWorkerThreadHost(&self, environment: webapi_fetch::doors::WorkerEnvironment) {
+        let _ = self.window_store.worker_environment.set(environment);
     }
+
     pub fn EventListenerInterest(&self) -> DOMEventListenerInterest {
         DOMEventListenerInterest::new(
             self.document.borrow().GetDocument().RootHandle(),
@@ -397,7 +392,12 @@ use host_properties::{
 
 impl Drop for DOMJavaScriptBindings {
     fn drop(&mut self) {
-        self.native_store.ContextDestroyed();
+        let modules = if Rc::ptr_eq(&self.native_store, &self.window_store) {
+            &*self.supplements
+        } else {
+            &[]
+        };
+        self.native_store.ContextDestroyed(modules);
     }
 }
 
@@ -499,7 +499,7 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
         member: u32,
         kind: HostBindingKind,
     ) -> Option<HostBindingMember> {
-        let entry = generated::RealmInterface(interface)?;
+        let entry = self.services.host.web_api.interface(interface)?;
         webapi_bindings::binding_member::BindingMemberOf(entry, member, kind)
     }
     fn ObjectTraceSource(

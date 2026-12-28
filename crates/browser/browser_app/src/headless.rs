@@ -31,7 +31,7 @@ pub fn run(
         );
     }
     let profile = crate::profile::Profile::open(options.user_data_dir.as_deref());
-    let context = crate::browser_context::create(platform, options.intl.clone(), true, &profile)?;
+    let context = crate::browser_context::create(platform, &options, true, &profile)?;
     let frame_source = crate::begin_frame_source::OrderedBeginFrameSource::new(connect)?;
     if let Some(port) = options.devtools_port {
         crate::devtools_host::serve(

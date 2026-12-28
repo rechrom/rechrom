@@ -33,6 +33,58 @@ without requiring Binaryen. All modes package the module as `rechrom.wasm`.
 - `--compact` keeps the compact link step and skips `wasm-opt`.
 - `--with-names` keeps function names for stack traces and skips `wasm-opt`.
 
+## Web features
+
+`bash apps/rechrom_web/build.sh --minimal-web-api` selects the core preset
+in the Wasm entry point. It omits IndexedDB, WebGPU, WebGL, Web Audio,
+DedicatedWorker and WebAssembly from pages. This removes the guest
+interpreter and its bindings while Rechrom still runs as Wasm.
+The core keeps DOM, fetch, MessageChannel, BroadcastChannel and 2D canvas.
+The outer host still uses `worker.js` to run Rechrom's own threads.
+The default build includes all five optional Web features and the guest
+Wasm provider. Select `--no-intl` independently to omit the Intl provider.
+
+| Build flags | DedicatedWorker | Guest WebAssembly |
+| --- | --- | --- |
+| Default | Yes | Yes |
+| `--no-guest-wasm` | Yes | No |
+| `--minimal-web-api` | No | No |
+| `--minimal-web-api --guest-wasm` | No | Yes |
+
+In Rust, `Options::with_features` takes the Intl selection and a Web feature
+factory. It leaves guest execution disabled. For example, this enables
+guest WebAssembly with only the core Web APIs.
+
+```rust
+use browser_app::{web_modules, Options, Wasm};
+
+let options = Options {
+    wasm: Some(Wasm::default()),
+    ..Options::with_features(None, web_modules::minimal)
+};
+```
+
+Use `Wasm::new(Arc::new(my_provider))` to supply another `WasmProvider`.
+QuickJS supplies the JS bindings and connects imports automatically.
+A provider creates one engine per realm on demand. Workers inherit the
+same provider when the embedding selects `web_modules::dedicated_worker()`.
+To drop unused code at link time, build from an explicit configuration
+that never references the unwanted provider or full preset.
+
+To check that the linker drops the worker and guest WebAssembly bindings,
+compare two compact builds from the repository root.
+
+```sh
+bash apps/rechrom_web/build.sh --compact
+cp target/web/rechrom.wasm target/full.wasm
+bash apps/rechrom_web/build.sh --compact --minimal-web-api
+python3 apps/rechrom_web/tests/web_features.py target/full.wasm target/web/rechrom.wasm
+```
+
+For the two independent combinations, pass the corresponding compact
+artifacts to the same test via `--no-guest-wasm PATH` and
+`--minimal-with-guest-wasm PATH`.
+
 ## Internationalization
 
 Choose one configuration when building the package or browser-in-browser example.

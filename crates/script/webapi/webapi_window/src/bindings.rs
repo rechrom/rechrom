@@ -651,9 +651,6 @@ pub fn IsWindowStoreMember(member: &str) -> bool {
             | "length"
             | "opener"
             | "name"
-            // GlobalIndexedDB::indexedDB: the store's IDBFactory
-            // (webapi_indexeddb).
-            | "indexedDB"
             // ImageBitmapFactories::createImageBitmap: the canvas area's
             // factory in the store (its promise is settled with the
             // script invocation's runtime).

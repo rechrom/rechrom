@@ -7,14 +7,21 @@ target_dir="${CARGO_TARGET_DIR:-$PWD/target}"
 out="$target_dir/web"
 mode=
 intl=host
+unset RECHROM_MINIMAL_WEB_API RECHROM_GUEST_WASM
 features=()
 for flag in "$@"; do
   case "$flag" in
+    --minimal-web-api) export RECHROM_MINIMAL_WEB_API=1; continue ;;
+    --guest-wasm|--no-guest-wasm)
+      if [[ -z ${RECHROM_GUEST_WASM:-} ]]; then
+        if [[ $flag == --guest-wasm ]]; then export RECHROM_GUEST_WASM=1; else export RECHROM_GUEST_WASM=0; fi
+        continue
+      fi ;;
     --no-intl|--full-intl)
       if [[ $intl == host ]]; then intl=$flag; continue; fi ;;
     --compact|--with-names) if [[ -z $mode ]]; then mode=$flag; continue; fi ;;
   esac
-  echo "Usage: bash apps/rechrom_web/build.sh [--compact | --with-names] [--no-intl | --full-intl]" >&2
+  echo "Usage: bash apps/rechrom_web/build.sh [--compact | --with-names] [--no-intl | --full-intl] [--minimal-web-api] [--guest-wasm | --no-guest-wasm]" >&2
   exit 2
 done
 case "$intl" in

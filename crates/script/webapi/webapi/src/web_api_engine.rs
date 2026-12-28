@@ -109,6 +109,7 @@ fn LocationNavigator(
 /// Runtime execution is injected for each operation. The engine therefore has
 /// no thread, clock loop, Page reference or renderer dependency.
 pub struct WebApiEngine {
+    features: crate::WebApiFeatures,
     media_features_changed: Rc<dyn Fn(webapi_window::viewport::WindowViewport)>,
     /// The Window's media values (WindowJavaScriptBindings' shared viewport),
     /// updated here without borrowing the Window's bindings: a frame resize
@@ -125,14 +126,14 @@ pub struct WebApiEngine {
 }
 
 impl WebApiEngine {
-    pub fn BootstrapSources() -> [ScriptSource; 2] {
+    pub fn BootstrapSources(&self) -> [ScriptSource; 2] {
         [
             ScriptSource {
-                source: crate::DOMBootstrapSource().to_owned(),
+                source: self.features.dom_source().to_owned(),
                 source_name: "browser:dom-webidl".into(),
             },
             ScriptSource {
-                source: WindowJavaScriptBindings::BootstrapSource(),
+                source: self.features.window_source(),
                 source_name: "browser:window-webidl".into(),
             },
         ]
@@ -163,6 +164,7 @@ impl WebApiEngine {
         performance_timing: Rc<crate::realm_global::WindowPerformanceTiming>,
     ) -> Self {
         let dom_effects = emit_effect.clone();
+        let features = dom_host.web_api.clone();
         let audio_output = dom_host.audio_output.clone();
         let video_decoders = dom_host.video_decoders.clone();
         let present_video_frame = dom_host.present_video_frame.clone();
@@ -208,9 +210,6 @@ impl WebApiEngine {
         window.borrow_mut().long_task_reporter = Some(dom.borrow().LongTaskReporter());
         let wrapper = dom.borrow().PerformanceWrapperSource();
         window.borrow_mut().SetPerformanceWrapper(wrapper);
-        // navigator.gpu: the Window store's GPU (webapi_webgpu).
-        let gpu = dom.borrow().GPUWrapperSource();
-        window.borrow_mut().SetGPUWrapper(gpu);
         // window.getSelection: the document's Selection.
         let selection = dom.borrow().SelectionWrapperSource();
         window.borrow_mut().SetSelectionWrapper(selection);
@@ -241,6 +240,7 @@ impl WebApiEngine {
         let media_features_changed = dom.borrow().MediaFeaturesChangeNotifier();
         let viewport = window.borrow().ViewportCell();
         Self {
+            features,
             media_features_changed,
             viewport,
             dom,
@@ -257,11 +257,14 @@ impl WebApiEngine {
         previous: &Self,
         emit_effect: Rc<dyn Fn(WebApiEffect)>,
     ) -> Self {
+        let mut dom_host = dom_host;
+        dom_host.web_api = previous.features.clone();
         let effects = emit_effect.clone();
-        let dom = Rc::new(RefCell::new(DOMJavaScriptBindings::WithHost(
+        let dom = Rc::new(RefCell::new(DOMJavaScriptBindings::ForDocument(
             document,
             Box::new(move |mutation| effects(WebApiEffect::DocumentMutation(mutation.clone()))),
             dom_host,
+            Some(&previous.dom.borrow()),
         )));
         {
             let old = previous.dom.borrow();
@@ -270,6 +273,7 @@ impl WebApiEngine {
         }
         Self::ConnectAbortTaskRunner(&dom, &previous.window);
         Self {
+            features: previous.features.clone(),
             media_features_changed: previous.media_features_changed.clone(),
             viewport: previous.viewport.clone(),
             dom,
@@ -327,7 +331,7 @@ impl WebApiEngine {
         // GlobalScopeCreationParams inherit the creating Window's identity.
         // The thread factory need not know about navigator or HTTP branding.
         let window = self.window.borrow();
-        self.dom.borrow().BindWorkerThreadHost(webapi_fetch::workers::dedicated_worker::WorkerEnvironment {
+        self.dom.borrow().BindWorkerThreadHost(webapi_fetch::doors::WorkerEnvironment {
             host,
             user_agent: window.scope.user_agent.clone(),
             navigator_platform: window.scope.navigator_platform.clone(),
@@ -382,23 +386,19 @@ impl WebApiEngine {
                 None,
             );
         }));
-        // The parent tasks of the Window's dedicated workers
-        // (DedicatedWorkerObjectProxy posts each one to the parent
-        // ExecutionContext's task runner, kPostedMessage): a worker thread
-        // queues the task's data and wakes the document thread; the Window's
-        // turn takes it as a cross-thread source and posts one ordinary task
-        // per entry on its host task source.
-        let workers = Rc::downgrade(window);
-        let worker_post = task_runner.clone();
-        let worker_sources = task_runner.clone();
-        let worker_unregister = task_runner.clone();
-        dom.borrow().BindWorkerTaskRunner(webapi_fetch::workers::WorkerTaskRunner {
+        // The Window's cross-thread task sources (storage events, locks,
+        // BroadcastChannel and any installed supplements).
+        let owner = Rc::downgrade(window);
+        let window_post = task_runner.clone();
+        let window_sources = task_runner.clone();
+        let window_unregister = task_runner.clone();
+        dom.borrow().BindWindowTaskRunner(webapi_fetch::window_fetch::WindowTaskRunner {
             post: Rc::new(move |callback| {
-                if workers.strong_count() == 0 {
+                if owner.strong_count() == 0 {
                     return;
                 }
                 let mut callback = Some(callback);
-                worker_post.EnqueueTaskWithRuntime(
+                window_post.EnqueueTaskWithRuntime(
                     Box::new(move |runtime, realm| {
                         let _ = runtime.WithHostRuntime(realm, &mut |runtime| {
                             if let Some(callback) = callback.take() {
@@ -410,9 +410,9 @@ impl WebApiEngine {
                 );
             }),
             register: Rc::new(move |has_posted, take| {
-                worker_sources.RegisterCrossThreadSource(has_posted, take)
+                window_sources.RegisterCrossThreadSource(has_posted, take)
             }),
-            unregister: Rc::new(move |id| worker_unregister.UnregisterCrossThreadSource(id)),
+            unregister: Rc::new(move |id| window_unregister.UnregisterCrossThreadSource(id)),
         });
         // Performance's observer delivery task (TaskType::
         // kPerformanceTimeline): the Window's host task source.
@@ -550,7 +550,7 @@ impl WebApiEngine {
     ) -> Result<Vec<JavaScriptException>, JavaScriptException> {
         self.BindInitialHostObjectNamespace(runtime, realm)?;
         self.BindRuntime(realm);
-        Ok(Self::BootstrapSources()
+        Ok(self.BootstrapSources()
             .iter()
             .filter_map(|source| {
                 runtime
@@ -701,7 +701,7 @@ impl WebApiEngine {
             || self.dom.borrow().HasPendingAnimationEvents()
             // A dedicated worker's requestAnimationFrame: its BeginFrames
             // are the frame's (WorkerAnimationFrameProvider).
-            || self.dom.borrow().WorkersNeedBeginFrame()
+            || self.dom.borrow().SupplementsNeedBeginFrame()
     }
 
     /// PendingAnimations::Update committed pending play / pause tasks after
@@ -731,7 +731,7 @@ impl WebApiEngine {
         // frame's source); their animation frame callbacks run on their own
         // threads.
         if let Ok(dom) = self.dom.try_borrow() {
-            dom.ForwardBeginFrameToWorkers(frame_time);
+            dom.BeginFrameForSupplements(frame_time);
         }
         // DocumentAnimations::UpdateAnimationTimingForAnimationFrame's
         // promise / finish notifications and microtask checkpoint, then the

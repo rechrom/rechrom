@@ -48,23 +48,41 @@ pub fn GenerateJS(sources: &[Source<'_>], options: &Options) -> String {
 /// `$CARGO_MANIFEST_DIR/idl` is bound natively; no bootstrap JavaScript is
 /// generated (the area's interfaces stay hand-written in the bootstrap).
 pub fn GenerateForCrate() {
-    Write(None, false);
+    Write(None, false, &[]);
 }
 
 /// build.rs entry point for an area that installs its interfaces through
 /// the generated bootstrap: only `bindings` are bound (see [`Binding`]).
 pub fn GenerateBindings(bindings: &[Binding]) {
-    Write(Some(bindings.to_vec()), false);
+    GenerateBindingsWithModules(bindings, &[]);
+}
+
+/// Emit separate, linkable pairs of IDL tables and bootstrap scripts from
+/// the same IDL model. A module ("FOO", bindings) owns FOO_INTERFACES
+/// and FOO_BOOTSTRAP_SOURCE. Shared types and dictionaries are generated
+/// once. Base interfaces must be installed before extensions.
+pub fn GenerateBindingsWithModules(core: &[Binding], modules: &[(&str, &[Binding])]) {
+    let mut bindings = core.to_vec();
+    for (_, group) in modules {
+        for binding in *group {
+            assert!(
+                !bindings.iter().any(|b| b.interface == binding.interface),
+                "duplicate interface in installation groups: {}", binding.interface
+            );
+            bindings.push(*binding);
+        }
+    }
+    Write(Some(bindings), false, modules);
 }
 
 /// [`GenerateBindings`] with the [Reflect] default methods (see
 /// [`Options::reflect`]): the area implements `R::Reflection` for its
 /// element receiver.
 pub fn GenerateReflectingBindings(bindings: &[Binding]) {
-    Write(Some(bindings.to_vec()), true);
+    Write(Some(bindings.to_vec()), true, &[]);
 }
 
-fn Write(bindings: Option<Vec<Binding>>, reflect: bool) {
+fn Write(bindings: Option<Vec<Binding>>, reflect: bool, modules: &[(&str, &[Binding])]) {
     let manifest = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
     let out = std::env::var("OUT_DIR").expect("OUT_DIR");
     let directory = std::path::Path::new(&manifest).join("idl");
@@ -99,19 +117,32 @@ fn Write(bindings: Option<Vec<Binding>>, reflect: bool) {
         reflect,
         ..Options::default()
     };
-    let model = model::Lower(&sources);
-    let mut code = emit::Emit(&model, &options);
-    let js = if generate_js {
-        emit_js::EmitJS(&model, &options)
-    } else {
-        String::new()
+    let mut model = model::Lower(&sources);
+    let mut code = emit::Declarations(&model, &options);
+    let mut install = |model: &model::Model, prefix: &str| {
+        emit::Registry(&mut code, model, prefix);
+        let js = if generate_js {
+            emit_js::EmitJS(model, &options)
+        } else {
+            String::new()
+        };
+        let file = format!("{prefix}webidl.js");
+        let target = std::path::Path::new(&out).join(&file);
+        std::fs::write(&target, js)
+            .unwrap_or_else(|error| panic!("webidl_codegen: {}: {error}", target.display()));
+        code.push_str(&format!(
+            "pub static {prefix}BOOTSTRAP_SOURCE: &str = include_str!(concat!(env!(\"OUT_DIR\"), \"/{file}\"));\n"
+        ));
     };
-    let js_target = std::path::Path::new(&out).join("webidl.js");
-    std::fs::write(&js_target, js)
-        .unwrap_or_else(|error| panic!("webidl_codegen: {}: {error}", js_target.display()));
-    code.push_str(
-        "/// The generated bootstrap JavaScript of the bound interfaces (empty\n/// when the area binds none through the generated bootstrap).\npub static BOOTSTRAP_SOURCE: &str = include_str!(concat!(env!(\"OUT_DIR\"), \"/webidl.js\"));\n",
-    );
+    for (name, bindings) in modules {
+        let selected = |i: &model::Interface| bindings.iter().any(|b| b.interface == i.name);
+        let mut module = model.clone();
+        module.interfaces.retain(selected);
+        module.callback_interface_constants.clear();
+        model.interfaces.retain(|i| !selected(i));
+        install(&module, &format!("{name}_"));
+    }
+    install(&model, "");
     let target = std::path::Path::new(&out).join("webidl.rs");
     std::fs::write(&target, code)
         .unwrap_or_else(|error| panic!("webidl_codegen: {}: {error}", target.display()));

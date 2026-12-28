@@ -429,8 +429,8 @@ fn RemoveAllEventListenersRecursively(owner: &Rc<RefCell<DOM>>, listeners: &List
 }
 
 impl webapi_canvas::bindings::CanvasRenderingContextFactories for DOMJavaScriptBindings {
-    /// html_canvas_element.cc GetCanvasRenderingContext: the WebGL context
-    /// factory modules/webgl registers is the webgl area's context table.
+    /// HTMLCanvasElement::GetCanvasRenderingContext: built-in factories
+    /// first, then any additional contexts registered by the embedder.
     fn GetContext(
         &self,
         canvas: HostObjectId,
@@ -440,11 +440,12 @@ impl webapi_canvas::bindings::CanvasRenderingContextFactories for DOMJavaScriptB
     ) -> HostResult {
         // The "2d" factory modules/canvas registers
         // (CanvasRenderingContext2D::Factory): the Page's, through the
-        // `create_canvas_2d` door; the context is a Window store object.
+        // `create_canvas_2d` door. The element and its returned wrappers
+        // share the Document namespace, even when the Window is reused.
         if request.context_type == ::canvas::CanvasContextType::Canvas2D {
             let create = self.services.host.create_canvas_2d.clone();
             return webapi_canvas::canvas_rendering_context_2d::GetContext2D(
-                &*self.window_store,
+                &*self.native_store,
                 document,
                 index,
                 canvas,
@@ -463,7 +464,7 @@ impl webapi_canvas::bindings::CanvasRenderingContextFactories for DOMJavaScriptB
                 std::rc::Rc::new(move || handler(node)) as std::rc::Rc<dyn Fn()>
             });
             return webapi_canvas::image_bitmap_rendering_context::GetContextBitmapRenderer(
-                &*self.window_store,
+                &*self.native_store,
                 document,
                 index,
                 canvas,
@@ -471,13 +472,12 @@ impl webapi_canvas::bindings::CanvasRenderingContextFactories for DOMJavaScriptB
                 did_draw,
             );
         }
-        self.webgl_contexts.GetContext(
-            canvas,
-            || document.CanvasElementState(index),
-            request.context_id,
-            request.context_type,
-            request.attributes,
-        )
+        self.canvas_contexts.iter().find_map(|c| c.get_context(
+            canvas, &|| document.CanvasElementState(index), request.context_id,
+            request.context_type, request.attributes,
+        )).unwrap_or_else(|| webapi_bindings::host_result::value(
+            HostValue::Null(javascript::javascript_runtime::JavaScriptNull)
+        ))
     }
 
     /// HTMLCanvasElementModule::transferControlToOffscreen: the canvas
@@ -495,17 +495,16 @@ impl webapi_canvas::bindings::CanvasRenderingContextFactories for DOMJavaScriptB
         let owner = document.CanvasElementState(index);
         let node = document.Node(index).Id();
         let offscreen = webapi_canvas::offscreen_canvas::TransferControlToOffscreen(
-            &*self.window_store,
+            &*self.native_store,
             &owner,
             node,
         )?;
         let placeholder = owner.borrow().OffscreenCanvasPlaceholder();
         if let (Some(placeholder), Some(handler)) = (placeholder, self.canvas_dirty.clone()) {
-            webapi_fetch::workers::dedicated_worker::RegisterOffscreenCanvasPlaceholder(
-                &*self.window_store,
-                &placeholder,
-                std::rc::Rc::new(move || handler(node)),
-            );
+            let did_draw: Rc<dyn Fn()> = Rc::new(move || handler(node));
+            for supplement in &*self.supplements {
+                supplement.observe_placeholder(&placeholder, &did_draw);
+            }
         }
         Ok(offscreen)
     }

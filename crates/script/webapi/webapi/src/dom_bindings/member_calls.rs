@@ -180,29 +180,16 @@ impl DOMJavaScriptBindings {
                 arguments,
             );
         }
-        // A WebGL context's id counts from 1 << 60 (`WebGLContexts`), never
-        // a node's arena id, a token list's (1 << 62 up) or 0.
-        if !skips_wrapper_tables && self.webgl_contexts.Contains(receiver) {
-            // The generated WebGLRenderingContextBase members
-            // (modules/webgl), then the host-answered ones; draw calls mark
-            // the canvas dirty through the Page handler.
-            if let Some(result) = webapi_webgl::bindings::Dispatch(
-                &self.webgl_contexts,
-                receiver,
-                IDLOperation::Call,
-                member,
-                arguments,
-                &mut || self.NotifyCanvasDirty(receiver),
-            ) {
-                return result;
+        if !skips_wrapper_tables {
+            for contexts in &self.canvas_contexts {
+                if let Some(result) = contexts.call(receiver, member, arguments, &mut |canvas| {
+                    if let Some(dirty) = &self.canvas_dirty {
+                        dirty(canvas);
+                    }
+                }) {
+                    return result;
+                }
             }
-            return webapi_webgl::bindings::CallHostMember(
-                &self.webgl_contexts,
-                receiver,
-                member,
-                arguments,
-                &mut || self.NotifyCanvasDirty(receiver),
-            );
         }
         // Opt-in attribution of read/query work hidden inside JS callbacks.
         // Recording observes this native binding only; it never calls JS.

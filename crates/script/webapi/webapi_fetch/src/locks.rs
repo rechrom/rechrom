@@ -418,7 +418,7 @@ impl LockManagerState {
 /// serialization; `None` for an opaque origin
 /// (SecurityOrigin::CanAccessLocks).
 fn LockKey<S: WindowFetchStore>(store: &S) -> Option<String> {
-    let origin = crate::workers::dedicated_worker::WindowOrigin(&store.DocumentURL(), &store.BaseURL());
+    let origin = crate::window_fetch::WindowOrigin(&store.DocumentURL(), &store.BaseURL());
     origin.is_tuple().then(|| origin.ascii_serialization())
 }
 
@@ -500,7 +500,7 @@ fn Inbox<S: WindowFetchStore>(store: &S) -> Arc<LockInbox> {
     }
     let inbox = LockTable::Get().NewInbox(store.DocumentThreadWakeForPosts());
     *state.inbox.borrow_mut() = Some(inbox.clone());
-    if let Some(runner) = store.FetchState().workers.TaskRunner() {
+    if let Some(runner) = store.FetchState().TaskRunner() {
         let has_inbox = inbox.clone();
         let has_posted: Rc<dyn Fn() -> bool> = Rc::new(move || has_inbox.HasEvent());
         let take_inbox = inbox.clone();
@@ -856,7 +856,7 @@ impl<S: WindowFetchStore> LockManagerImpl for LocksBinding<'_, S> {
         };
         let runtime = self.Runtime()?;
         let resolver = NewResolver(runtime)?;
-        let Some(runner) = store.FetchState().workers.TaskRunner() else {
+        let Some(runner) = store.FetchState().TaskRunner() else {
             return Err(IDLException::DOM("InvalidStateError", "The document is not active."));
         };
         let owner = store.WeakSelf();
@@ -924,7 +924,7 @@ pub fn ContextDestroyed<S: WindowFetchStore>(store: &S) {
     let take = state.take.borrow_mut().take();
     drop(take);
     if let Some(source) = state.source.take() {
-        if let Some(runner) = store.FetchState().workers.TaskRunner() {
+        if let Some(runner) = store.FetchState().TaskRunner() {
             (runner.unregister)(source);
         }
     }

@@ -3,7 +3,7 @@ use std::{io, sync::Arc};
 
 pub(crate) fn create(
     platform: platform::PlatformServices,
-    intl: Option<Arc<browser::IntlProvider>>,
+    app: &crate::Options,
     headless: bool,
     profile: &crate::profile::Profile,
 ) -> io::Result<Arc<browser::BrowserContext>> {
@@ -24,7 +24,9 @@ pub(crate) fn create(
     options.trace_requests = std::env::var_os("BROWSER_APP_TRACE_NETWORK").is_some();
     crate::user_agent_metadata::configure(&mut options, &platform.user_agent, headless);
     Ok(Arc::new(browser::BrowserContext {
-        intl,
+        intl: app.intl.clone(),
+        wasm: app.wasm.clone(),
+        features: (app.features)(profile.path.as_deref()),
         network: options,
         threads: page_threads(&platform)?,
         platform,

@@ -14,6 +14,15 @@ pub mod begin_frame_source;
 pub mod browser_context;
 pub use browser_context::BrowserContext;
 pub use icu::intl::{self, IntlProvider};
+pub use javascript::quickjs_javascript_runtime::Wasm;
+pub use javascript::wasm_engine::{self, WasmEngine, WasmProvider, WasmiProvider};
+pub mod web_features;
+pub use web_features::{WebFeature, WebFeatures, WorkerThreadFactory};
+pub use webapi::{WebApiFeatures, WebApiFeature, WebApiRegistry};
+pub mod web_modules {
+    pub use crate::web_features::DedicatedWorker;
+    pub use webapi::modules::{IndexedDB, WebAudio, WebGL, WebGPU};
+}
 pub mod dom_mutation;
 mod form_submission;
 mod image_bitmap_service;
@@ -237,6 +246,7 @@ pub fn UpdateWebNativeThemeScrollbarPartSizes(environment: &mut FrameEnvironment
 /// the platform face catalog each Document's FontCache starts from.
 #[derive(Clone)]
 pub struct PageHostEnvironment {
+    pub web_api: WebApiFeatures,
     pub word_break: std::sync::Arc<dyn intl::WordBreakProvider>,
     pub collation: Option<std::sync::Arc<dyn intl::CollationProvider>>,
     pub font_services: platform::font::FontServices,
@@ -315,6 +325,7 @@ fn page_environment(
     intl: Option<&IntlProvider>,
 ) -> PageHostEnvironment {
     PageHostEnvironment {
+        web_api: WebApiFeatures::new(),
         word_break: intl.map_or_else(
             || std::sync::Arc::new(intl::UnicodeWordBreakProvider) as _,
             |p| p.word_break.clone(),

@@ -25,17 +25,13 @@ use std::sync::Arc;
 /// StoragePartitionImpl::Initialize. The host chooses the user data directory
 /// before the first Page exists. A missing directory selects memory storage.
 pub(crate) struct Profile {
+    pub path: Option<std::path::PathBuf>,
     pub cookies: Arc<CookieMonster>,
 }
 
 impl Profile {
     pub fn open(directory: Option<&Path>) -> Self {
         let profile = directory.map(|path| path.join("Default"));
-        let indexed_db = profile.as_ref().map(|profile| profile.join("IndexedDB"));
-        if let Some(directory) = &indexed_db {
-            eprintln!("rechrom-profile\tindexeddb={}", directory.display());
-        }
-        browser::page::InitializeIndexedDB(indexed_db);
         // localStorage: `<profile>/Local Storage` (content's kLocalStoragePath
         // under the partition path, the directory LocalStorageImpl opens). In
         // memory only for an ephemeral profile.
@@ -81,6 +77,7 @@ impl Profile {
             None => CookieMonster::new(),
         };
         Self {
+            path: profile,
             cookies: Arc::new(monster),
         }
     }

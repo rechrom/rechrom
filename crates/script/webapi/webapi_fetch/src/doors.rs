@@ -8,6 +8,14 @@ use javascript::javascript_runtime::JavaScriptHostRuntime;
 use std::rc::{Rc, Weak};
 use loader::fetch::xhr_transport::{XMLHttpRequestData, XMLHttpResponseData};
 
+/// Bound once per Window. Only owned strings travel to WorkerGlobalScope.
+pub struct WorkerEnvironment {
+    pub host: std::sync::Arc<dyn WorkerThreadHost>,
+    pub user_agent: String,
+    pub navigator_platform: Rc<str>,
+    pub gzip_os_code: u8,
+}
+
 /// Posts an AbortSignal.timeout() task through the Window's task runner
 /// (Blink abort_signal.cc AbortSignal::Timeout posts a delayed task on its
 /// ExecutionContext). Arguments: delay in milliseconds, whether the timer nesting level is

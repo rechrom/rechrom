@@ -63,6 +63,7 @@ use javascript::javascript_runtime::{
     JavaScriptFunction, JavaScriptHostRuntime, JavaScriptNull,
 };
 use std::any::Any;
+use url::{Origin, Url};
 use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
@@ -81,6 +82,31 @@ pub type XMLHttpRequestCompletion =
 
 /// Posts one task on the Window's posted-message task source.
 pub type PostedMessageTaskRunner = Rc<dyn Fn(Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>)>;
+
+/// Cross-thread task sources of the Window. Storage, locks, channels and
+/// optional modules share this runner even without a worker thread service.
+#[derive(Clone)]
+pub struct WindowTaskRunner {
+    /// Post one task on the Window's task runner (kPostedMessage).
+    pub post: Rc<dyn Fn(Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>)>,
+    /// Register a cross-thread task source: `has_posted` reads whether the
+    /// source queued tasks, `take` moves them onto the Window's
+    /// queue at the start of its next turn. Returns the source's id.
+    pub register: Rc<dyn Fn(Rc<dyn Fn() -> bool>, Rc<dyn Fn()>) -> u64>,
+    /// Unregister a cross-thread task source.
+    pub unregister: Rc<dyn Fn(u64)>,
+}
+
+/// The origin a Window's security origin stands for: its Document URL's,
+/// else its base URL's (an about:blank Document inherits its creator's).
+pub(crate) fn WindowOrigin(document_url: &str, base_url: &str) -> Origin {
+    [document_url, base_url]
+        .into_iter()
+        .filter_map(|url| Url::parse(url).ok())
+        .map(|url| url.origin())
+        .find(Origin::is_tuple)
+        .unwrap_or_else(|| Url::parse("data:,").expect("data URL").origin())
+}
 
 /// A fetch() in flight: its promise's resolving functions and the abort
 /// algorithm registered on its request's signal.
@@ -123,8 +149,7 @@ pub struct WindowFetchState {
     /// component expressions (`__urlPatternRegExp`,
     /// `url_pattern::script_regexp`).
     pub url_pattern_regexp: RefCell<Option<JavaScriptFunction>>,
-    /// The Window's dedicated workers (core/workers).
-    pub workers: crate::workers::WindowWorkersState,
+    task_runner: OnceCell<WindowTaskRunner>,
     /// The FileReader wrappers rooted by pending activity (core/fileapi).
     file_readers_pending: RefCell<HashSet<u64>>,
     /// The BroadcastChannel wrappers rooted by their connection
@@ -148,6 +173,10 @@ pub struct WindowFetchState {
 }
 
 impl WindowFetchState {
+    pub(crate) fn TaskRunner(&self) -> Option<WindowTaskRunner> {
+        self.task_runner.get().cloned()
+    }
+
     pub fn Settings(&self, document: &dom::Document) -> Option<loader::fetch::FetchClientSettings> {
         Some(self.xhr_loader.get()?.borrow().Settings(document))
     }
@@ -175,6 +204,10 @@ pub trait WindowEventInvocation {
 
 /// The Window's wrapper store as the fetch area's Window members borrow it.
 pub trait WindowFetchStore: FetchBindingsHost + 'static {
+    /// Fallback for embeddings without a network loader wake.
+    fn CrossThreadWake(&self) -> Option<crate::broadcast_channel::BroadcastWake> {
+        None
+    }
     /// The fetch area's state of this Window.
     fn FetchState(&self) -> &WindowFetchState;
     /// This store, weakly (tasks and completions outlive the call).
@@ -520,12 +553,6 @@ pub trait WindowFetch: WindowFetchStore + Sized {
             self.DispatchMessagingGenerated(interface, receiver, operation, member, args, runtime)
         } else if crate::body_bindings::IsBody(interface) {
             self.DispatchBodyGenerated(interface, receiver, operation, member, args, runtime)
-        } else if crate::workers::dedicated_worker::IsWorker(interface) {
-            // core/workers: the constructor starts the worker thread and
-            // postMessage serializes in the Window's realm.
-            crate::workers::dedicated_worker::DispatchWorker(
-                self, runtime, receiver, operation, member, args,
-            )
         } else if crate::streams::IsStreams(interface)
             || crate::streams::queuing_strategy::IsQueuingStrategy(interface)
         {
@@ -1016,19 +1043,8 @@ pub trait WindowFetch: WindowFetchStore + Sized {
         self.FetchState().deferred_settlements.borrow_mut().clear();
     }
 
-    // ---- dedicated workers (core/workers) ----
-
-    /// The Page's worker thread service (`doors::WorkerThreadHost`).
-    fn BindWorkerThreadHost(&self, environment: crate::workers::dedicated_worker::WorkerEnvironment) {
-        crate::workers::dedicated_worker::BindWorkerThreadHost(self, environment);
-    }
-    /// The Window's task runner for its workers' parent tasks.
-    fn BindWorkerTaskRunner(&self, runner: crate::workers::WorkerTaskRunner) {
-        crate::workers::dedicated_worker::BindWorkerTaskRunner(self, runner);
-    }
-    /// ExecutionContext teardown: every Worker of the Window terminates.
-    fn WorkersContextDestroyed(&self) {
-        crate::workers::dedicated_worker::WorkersContextDestroyed(self);
+    fn BindWindowTaskRunner(&self, runner: WindowTaskRunner) {
+        let _ = self.FetchState().task_runner.set(runner);
     }
 
     /// ExecutionContext teardown: fetches in flight are dropped.
@@ -2177,7 +2193,7 @@ pub trait WindowFetch: WindowFetchStore + Sized {
             .xhr_loader
             .get()
             .and_then(|loader| loader.borrow().DocumentWake())
-            .or_else(|| state.workers.Host().map(|host| host.DocumentThreadWake()))
+            .or_else(|| self.CrossThreadWake())
     }
 
     /// One generated BroadcastChannel member on wrapper `receiver` (0 for
@@ -2195,7 +2211,7 @@ pub trait WindowFetch: WindowFetchStore + Sized {
         use crate::broadcast_channel::{BroadcastChannel, BroadcastChannelBinding, BroadcastKey};
         // The channel's storage key: the Window's origin (an opaque origin
         // partitions per Window).
-        let origin = crate::workers::dedicated_worker::WindowOrigin(&self.DocumentURL(), &self.BaseURL());
+        let origin = crate::window_fetch::WindowOrigin(&self.DocumentURL(), &self.BaseURL());
         let key = BroadcastKey(&origin, self.FetchState() as *const WindowFetchState as usize);
         let origin = origin.ascii_serialization();
         let wake = self.DocumentThreadWakeForPosts();
@@ -2228,7 +2244,7 @@ pub trait WindowFetch: WindowFetchStore + Sized {
     /// Window's task runner: each message the provider delivered becomes
     /// one Window task (BroadcastChannel::OnMessage).
     fn RegisterBroadcastSource(&self, channel: &Rc<crate::broadcast_channel::BroadcastChannel>) {
-        let Some(runner) = self.FetchState().workers.TaskRunner() else {
+        let Some(runner) = self.FetchState().TaskRunner() else {
             return;
         };
         let Some(inbox) = channel.Inbox() else {
@@ -2305,7 +2321,7 @@ pub trait WindowFetch: WindowFetchStore + Sized {
     fn UpdateBroadcastChannelActivity(&self, channel: &Rc<crate::broadcast_channel::BroadcastChannel>) {
         if !channel.IsConnected() {
             if let Some(source) = channel.source.take() {
-                if let Some(runner) = self.FetchState().workers.TaskRunner() {
+                if let Some(runner) = self.FetchState().TaskRunner() {
                     (runner.unregister)(source);
                 }
             }

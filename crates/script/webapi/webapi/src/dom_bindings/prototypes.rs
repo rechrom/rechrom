@@ -30,7 +30,7 @@ impl DOMJavaScriptBindings {
         if let Some(name) = self.native_record_classes.borrow().get(&id) {
             return Some(Cow::Borrowed(*name));
         }
-        if let Some(name) = self.webgl_contexts.WrapperInterfaceName(id) {
+        if let Some(name) = self.canvas_contexts.iter().find_map(|c| c.interface(id)) {
             return Some(Cow::Borrowed(name));
         }
         if let Some(collection) = self.collections.borrow().get(&id) {

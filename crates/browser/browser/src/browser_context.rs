@@ -13,8 +13,11 @@ use std::{cell::RefCell, io, rc::Rc, sync::Arc};
 /// presentation surfaces are local to each embedding.
 #[derive(Default)]
 pub struct BrowserContext {
+    pub features: crate::WebFeatures,
     /// None keeps the engine's Unicode and Date support without ECMA-402.
     pub intl: Option<Arc<crate::IntlProvider>>,
+    /// Execution provider for the guest WebAssembly API, shared by all agents.
+    pub wasm: Option<crate::Wasm>,
     pub network: loader::network::DefaultURLLoaderOptions,
     pub platform: platform::PlatformServices,
     pub threads: crate::page::PageThreads,
@@ -38,6 +41,7 @@ impl BrowserContext {
             self.intl.as_deref(),
         );
         host.layout_size = size;
+        host.web_api = self.features.web_api.clone();
         host
     }
 
@@ -136,8 +140,10 @@ mod tests {
                 });
                 (
                     BrowserContext {
+                        features: Default::default(),
                         platform,
                         intl: Default::default(),
+                        wasm: None,
                         network: Default::default(),
                         threads: Default::default(),
                     },

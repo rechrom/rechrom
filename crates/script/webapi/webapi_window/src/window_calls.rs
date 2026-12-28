@@ -76,6 +76,7 @@ fn IsWindowSupplementMember(member: &str) -> bool {
 pub fn IsWindowSupplementCall(
     call: &HostCall<'_>,
     window_namespace: &WeakJavaScriptHostObjectNamespace,
+    constructors: &[&str],
 ) -> bool {
     let Some(member) = WindowMember(call) else {
         return false;
@@ -88,7 +89,7 @@ pub fn IsWindowSupplementCall(
         // CloseWatcher and PopStateEvent / ErrorEvent /
         // NavigationCurrentEntryChangeEvent were Window supplement members.
         "__idlConstruct" => {
-            matches!(GeneratedCall::Read(call), Some(GeneratedCall::Construct { interface, .. }) if matches!(interface, "EventTarget" | "AbortController" | "NavigateEvent" | "XMLHttpRequest" | "CloseWatcher" | "PopStateEvent" | "ErrorEvent" | "PromiseRejectionEvent" | "NavigationCurrentEntryChangeEvent" | "MessageChannel" | "MessageEvent" | "PerformanceMark" | "PerformanceObserver" | "Worker" | "FileReader" | "BroadcastChannel" | "WebSocket" | "EventSource" | "TaskController" | "TaskPriorityChangeEvent"))
+            matches!(GeneratedCall::Read(call), Some(GeneratedCall::Construct { interface, .. }) if constructors.contains(&interface) || matches!(interface, "EventTarget" | "AbortController" | "NavigateEvent" | "XMLHttpRequest" | "CloseWatcher" | "PopStateEvent" | "ErrorEvent" | "PromiseRejectionEvent" | "NavigationCurrentEntryChangeEvent" | "MessageChannel" | "MessageEvent" | "PerformanceMark" | "PerformanceObserver" | "FileReader" | "BroadcastChannel" | "WebSocket" | "EventSource" | "TaskController" | "TaskPriorityChangeEvent"))
         }
         "__idlStatic" => true,
         // DOMWrapperWorld::DOMDataStore (dom_wrapper_world.cc) resolves
@@ -202,20 +203,6 @@ pub fn WindowGlobalCall<'c>(call: &'c HostCall<'_>) -> Option<(IDLOperation, &'c
         }
         _ => None,
     }
-}
-
-/// NavigatorGPU's `gpu` host member (navigator_gpu.idl, a mixin of the
-/// generated Navigator) on the Window-owned NAVIGATOR object.
-pub fn IsNavigatorGPUGetter(call: &HostCall<'_>) -> bool {
-    if call.receiver != 0 || call.operation != HostOperation::kCall || call.member != "__domAttributeGetter" {
-        return false;
-    }
-    let [receiver, HostValue::String(interface), HostValue::String(member), ..] = call.arguments else {
-        return false;
-    };
-    matches!(Unretained(receiver), HostValue::Object(object) if object.id == NAVIGATOR)
-        && interface == "Navigator"
-        && member == "gpu"
 }
 
 /// The Window supplement a generated getter reads (`window_supplements`):

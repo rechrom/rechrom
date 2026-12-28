@@ -14,7 +14,7 @@
 //! and wakes the document thread (DedicatedWorkerObjectProxy's
 //! PostCrossThreadTask onto the parent ExecutionContext's task runner);
 //! the Worker is a cross-thread task source of its Window's task runner
-//! ([`WorkerTaskRunner`]), whose next turn posts one Window task per entry
+//! ([`crate::window_fetch::WindowTaskRunner`]), whose next turn posts one Window task per entry
 //! that dispatches it at the Worker (PostMessageToWorkerObject,
 //! DispatchErrorEvent, DidFailToFetchScript). Nothing polls. WorkerOptions'
 //! type and credentials select the classic script or the module tree fetch
@@ -23,7 +23,7 @@
 //! thread lives is an [ActiveScriptWrappable] root
 //! (DedicatedWorker::HasPendingActivity).
 
-use crate::doors::WorkerThreadHost;
+use crate::doors::WorkerEnvironment;
 use crate::idl::{PostMessageOptions, RequestCredentials, WorkerImpl, WorkerOptions, WorkerType};
 use crate::messaging::MessagePort;
 use crate::window_fetch::{WindowEventInvocation, WindowFetch, WindowFetchStore};
@@ -46,64 +46,21 @@ use javascript::javascript_runtime::{
     HostObjectRef, HostObjectTraceChange as C, HostResult, HostValue, JavaScriptHostRuntime,
 };
 use std::any::Any;
-use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::HashSet;
+use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
-use url::{Origin, Url};
+use url::Url;
 use webapi_bindings::idl::{IDLException, IDLOperation, IDLResult, ScriptException};
 
 /// [ActiveScriptWrappable] root reason of a Worker whose thread lives (the
 /// reason the Window store's ports and requests in flight use).
 const PENDING_ACTIVITY_ROOT: u64 = 13;
 
-/// The parent Window's task runner as its workers post to it (the parent
-/// ExecutionContext's task runners DedicatedWorkerObjectProxy posts to,
-/// GetParentExecutionContextTaskRunners), bound by the facade over the
-/// Window's host task queue.
-#[derive(Clone)]
-pub struct WorkerTaskRunner {
-    /// Post one task on the Window's task runner (kPostedMessage).
-    pub post: Rc<dyn Fn(Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>)>,
-    /// Register a cross-thread task source: `has_posted` reads whether the
-    /// worker queued parent tasks, `take` moves them onto the Window's
-    /// queue at the start of its next turn. Returns the source's id.
-    pub register: Rc<dyn Fn(Rc<dyn Fn() -> bool>, Rc<dyn Fn()>) -> u64>,
-    /// Unregister a cross-thread task source.
-    pub unregister: Rc<dyn Fn(u64)>,
-}
-
-/// Bound once per Window. Only owned strings travel to WorkerGlobalScope.
-pub struct WorkerEnvironment {
-    pub host: Arc<dyn WorkerThreadHost>,
-    pub user_agent: String,
-    pub navigator_platform: Rc<str>,
-    pub gzip_os_code: u8,
-}
-
 /// The dedicated workers of one Window (its ExecutionContext's workers).
 #[derive(Default)]
 pub struct WindowWorkersState {
-    /// The Page's worker thread service.
-    environment: OnceCell<WorkerEnvironment>,
-    /// The Window's task runner for its workers' parent tasks.
-    task_runner: OnceCell<WorkerTaskRunner>,
     /// Every Worker this Window created (ContextLifecycleObserver).
     live: RefCell<Vec<Weak<DedicatedWorker>>>,
-    /// The Worker wrappers rooted by pending activity.
-    pending: RefCell<HashSet<u64>>,
-}
-
-impl WindowWorkersState {
-    pub fn BindTaskRunner(&self, runner: WorkerTaskRunner) {
-        let _ = self.task_runner.set(runner);
-    }
-    pub(crate) fn Host(&self) -> Option<Arc<dyn WorkerThreadHost>> {
-        self.environment.get().map(|env| env.host.clone())
-    }
-    pub(crate) fn TaskRunner(&self) -> Option<WorkerTaskRunner> {
-        self.task_runner.get().cloned()
-    }
 }
 
 /// DedicatedWorker: the Worker object in its parent Window.
@@ -114,6 +71,7 @@ pub struct DedicatedWorker {
     source: Rc<Cell<Option<u64>>>,
     /// Parent tasks moved onto the Window's queue and not run yet.
     posted_tasks: Cell<usize>,
+    rooted: Cell<bool>,
 }
 
 impl DedicatedWorker {
@@ -158,23 +116,14 @@ impl ScriptNativeObject for DedicatedWorker {
 /// ([CallWith=ScriptState]).
 pub struct WorkerBinding<'a, S: WindowFetchStore> {
     pub store: &'a S,
+    pub state: &'a WindowWorkersState,
+    pub environment: Option<&'a WorkerEnvironment>,
     pub runtime: &'a mut dyn JavaScriptHostRuntime,
     pub receiver: u64,
 }
 
 fn Illegal() -> IDLException {
     IDLException::TypeError("Illegal invocation".to_owned())
-}
-
-/// The origin a Window's security origin stands for: its Document URL's,
-/// else its base URL's (an about:blank Document inherits its creator's).
-pub(crate) fn WindowOrigin(document_url: &str, base_url: &str) -> Origin {
-    [document_url, base_url]
-        .into_iter()
-        .filter_map(|url| Url::parse(url).ok())
-        .map(|url| url.origin())
-        .find(Origin::is_tuple)
-        .unwrap_or_else(|| Url::parse("data:,").expect("data URL").origin())
 }
 
 impl<S: WindowFetchStore> WorkerBinding<'_, S> {
@@ -330,8 +279,7 @@ impl<S: WindowFetchStore> WorkerImpl for WorkerBinding<'_, S> {
             RequestCredentials::Include => WorkerCredentials::Include,
             _ => WorkerCredentials::SameOrigin,
         };
-        let state = &self.store.FetchState().workers;
-        let Some(environment) = state.environment.get() else {
+        let Some(environment) = self.environment else {
             return Err(IDLException::DOM(
                 "NotSupportedError",
                 "Dedicated workers are not available in this browsing context.".to_owned(),
@@ -351,10 +299,11 @@ impl<S: WindowFetchStore> WorkerImpl for WorkerBinding<'_, S> {
             proxy,
             source: Rc::new(Cell::new(None)),
             posted_tasks: Cell::new(0),
+            rooted: Cell::new(false),
         });
         self.store.StoreAt(id, worker.clone());
         self.store.Trace(worker.clone());
-        state.live.borrow_mut().push(Rc::downgrade(&worker));
+        self.state.live.borrow_mut().push(Rc::downgrade(&worker));
         // DedicatedWorker::Start: a blob: URL resolves in the Window's
         // PublicURLManager now (ResolveAsBlobURLToken); its bytes travel
         // to the worker thread.
@@ -466,7 +415,7 @@ impl<S: WindowFetchStore> WorkerImpl for WorkerBinding<'_, S> {
 /// the thread exited and its last task was taken, the source unregisters
 /// (ThreadedMessagingProxyBase::WorkerThreadTerminated).
 fn RegisterParentTaskSource<S: WindowFetchStore>(store: &S, worker: &Rc<DedicatedWorker>) {
-    let Some(runner) = store.FetchState().workers.task_runner.get().cloned() else {
+    let Some(runner) = store.FetchState().TaskRunner() else {
         return;
     };
     let channels = worker.proxy.Channels().clone();
@@ -518,7 +467,7 @@ fn RegisterParentTaskSource<S: WindowFetchStore>(store: &S, worker: &Rc<Dedicate
 fn UnregisterParentTaskSource<S: WindowFetchStore>(store: &S, worker: &DedicatedWorker) {
     if let (Some(id), Some(runner)) = (
         worker.source.take(),
-        store.FetchState().workers.task_runner.get(),
+        store.FetchState().TaskRunner(),
     ) {
         (runner.unregister)(id);
     }
@@ -668,13 +617,7 @@ fn UpdateWorkerActivity<S: WindowFetchStore>(store: &S, worker: &Rc<DedicatedWor
         return;
     };
     let pending = worker.HasPendingActivity() && !store.IsContextDestroyed();
-    let state = &store.FetchState().workers;
-    let changed = if pending {
-        state.pending.borrow_mut().insert(id)
-    } else {
-        state.pending.borrow_mut().remove(&id)
-    };
-    if changed {
+    if worker.rooted.replace(pending) != pending {
         store.PublishChange(C::Root {
             id,
             reason: PENDING_ACTIVITY_ROOT,
@@ -683,15 +626,12 @@ fn UpdateWorkerActivity<S: WindowFetchStore>(store: &S, worker: &Rc<DedicatedWor
     }
 }
 
-/// Whether `interface` is this module's generated interface.
-pub fn IsWorker(interface: &str) -> bool {
-    interface == "Worker"
-}
-
 /// One generated Worker member on wrapper `receiver` (0 for the
 /// constructor).
 pub fn DispatchWorker<S: WindowFetchStore>(
     store: &S,
+    state: &WindowWorkersState,
+    environment: Option<&WorkerEnvironment>,
     runtime: &mut dyn JavaScriptHostRuntime,
     receiver: u64,
     operation: IDLOperation,
@@ -700,6 +640,8 @@ pub fn DispatchWorker<S: WindowFetchStore>(
 ) -> Option<HostResult> {
     let mut binding = WorkerBinding {
         store,
+        state,
+        environment,
         runtime,
         receiver,
     };
@@ -709,8 +651,7 @@ pub fn DispatchWorker<S: WindowFetchStore>(
 /// DedicatedWorker::ContextDestroyed (dedicated_worker.cc:325-329) for
 /// every Worker of the Window: their threads terminate and their queued
 /// parent tasks are dropped.
-pub fn WorkersContextDestroyed<S: WindowFetchStore>(store: &S) {
-    let state = &store.FetchState().workers;
+pub fn WorkersContextDestroyed<S: WindowFetchStore>(store: &S, state: &WindowWorkersState) {
     let live = std::mem::take(&mut *state.live.borrow_mut());
     for worker in live.iter().filter_map(Weak::upgrade) {
         worker.Terminate();
@@ -720,24 +661,11 @@ pub fn WorkersContextDestroyed<S: WindowFetchStore>(store: &S) {
     }
 }
 
-/// The Window store's binding of the Page's worker thread service.
-pub fn BindWorkerThreadHost<S: WindowFetchStore>(store: &S, environment: WorkerEnvironment) {
-    let _ = store.FetchState().workers.environment.set(environment);
-}
-
-/// The Window store's binding of its workers' parent task runner.
-pub fn BindWorkerTaskRunner<S: WindowFetchStore>(store: &S, runner: WorkerTaskRunner) {
-    store.FetchState().workers.BindTaskRunner(runner);
-}
-
 /// Whether a live worker of the Window registered an animation frame
 /// callback and waits for the parent frame's next BeginFrame
 /// (WorkerAnimationFrameProvider's BeginFrameProvider::RequestBeginFrame).
-pub fn WorkersNeedBeginFrame<S: WindowFetchStore>(store: &S) -> bool {
-    store
-        .FetchState()
-        .workers
-        .live
+pub fn WorkersNeedBeginFrame(state: &WindowWorkersState) -> bool {
+    state.live
         .borrow()
         .iter()
         .filter_map(Weak::upgrade)
@@ -747,11 +675,8 @@ pub fn WorkersNeedBeginFrame<S: WindowFetchStore>(store: &S) -> bool {
 /// The parent frame's rendering opportunity reaches the Window's workers
 /// that asked for a BeginFrame (BeginFrameProvider::OnBeginFrame on each
 /// worker's thread): each gets one BeginFrame task at `frame_time`.
-pub fn ForwardBeginFrameToWorkers<S: WindowFetchStore>(store: &S, frame_time: std::time::Instant) {
-    let workers: Vec<Rc<DedicatedWorker>> = store
-        .FetchState()
-        .workers
-        .live
+pub fn ForwardBeginFrameToWorkers(state: &WindowWorkersState, frame_time: std::time::Instant) {
+    let workers: Vec<Rc<DedicatedWorker>> = state.live
         .borrow()
         .iter()
         .filter_map(Weak::upgrade)
@@ -774,11 +699,10 @@ pub fn RegisterOffscreenCanvasPlaceholder<S: WindowFetchStore>(
     placeholder: &Arc<canvas::offscreen_canvas_placeholder::OffscreenCanvasPlaceholder>,
     did_draw: Rc<dyn Fn()>,
 ) {
-    let workers = &store.FetchState().workers;
-    let (Some(runner), Some(host)) = (workers.TaskRunner(), workers.Host()) else {
+    let (Some(runner), Some(wake)) = (store.FetchState().TaskRunner(), store.CrossThreadWake()) else {
         return;
     };
-    placeholder.SetFrameNotifier(Some(host.DocumentThreadWake()));
+    placeholder.SetFrameNotifier(Some(wake));
     let weak = Arc::downgrade(placeholder);
     let has_posted: Rc<dyn Fn() -> bool> = {
         let weak = weak.clone();

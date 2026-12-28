@@ -246,6 +246,14 @@ pub(crate) struct Emitter<'a> {
 }
 
 pub fn Emit(model: &Model, options: &Options) -> String {
+    let mut code = Declarations(model, options);
+    Registry(&mut code, model, "");
+    code
+}
+
+/// Generate shared types and native dispatch once, independent of which
+/// installation group owns an interface.
+pub(crate) fn Declarations(model: &Model, options: &Options) -> String {
     let mut emitter = Emitter {
         model,
         bindings: options.bindings.as_deref(),
@@ -267,9 +275,13 @@ pub fn Emit(model: &Model, options: &Options) -> String {
     for i in &model.interfaces {
         emitter.Interface(i);
     }
+    emitter.out
+}
+
+pub(crate) fn Registry(code: &mut String, model: &Model, prefix: &str) {
     let _ = writeln!(
-        emitter.out,
-        "/// Every interface this idl/ directory declares, for the facade's registry.\npub static INTERFACES: &[&R::IDLInterfaceEntry] = &[{}];",
+        code,
+        "pub static {prefix}INTERFACES: &[&R::IDLInterfaceEntry] = &[{}];",
         model
             .interfaces
             .iter()
@@ -277,7 +289,6 @@ pub fn Emit(model: &Model, options: &Options) -> String {
             .collect::<Vec<_>>()
             .join(", ")
     );
-    emitter.out
 }
 
 impl Emitter<'_> {
@@ -556,7 +567,7 @@ impl Emitter<'_> {
     /// Every member of dictionary `name` that takes the structured wire
     /// (TouchEventInit's touches / targetTouches / changedTouches): each
     /// present one appends its tagged form after the slots, in slot order,
-    /// and `R::WireDictionaryTails` reads them back in that order (an
+    /// and `R::DictionaryInput` reads them back in that order (an
     /// absent member, whose slot is undefined, appends nothing).
     pub(crate) fn DictionaryTails(&self, name: &str) -> Vec<String> {
         let Kind::Dictionary(d) = self.model.Lookup(name) else {
@@ -806,10 +817,11 @@ impl Emitter<'_> {
     fn Dictionary(&mut self, d: &Dictionary) {
         let members = self.DictionaryMembers(d);
         let name = &d.name;
+        let tails = self.DictionaryTails(name);
         let mut fields = String::new();
         let mut reads = String::new();
         let mut writes = String::new();
-        for member in members {
+        for (index, member) in members.into_iter().enumerate() {
             let owner = format!("{name}.{}", member.name);
             // The member's own attributes plus the type attributes hoisted
             // off it (model.rs DictionaryMembers).
@@ -818,7 +830,12 @@ impl Emitter<'_> {
             let (res, ext) = self.TypeOf(&member.ty.ty, &member_ext);
             let field = RustIdent(&member.name);
             let convert = Self::Convert(&res, &ext, 0);
-            let lookup = format!("R::DictionaryMember(value, \"{}\")", Escape(&member.name));
+            let key = Escape(&member.name);
+            let lookup = if tails.contains(&member.name) {
+                format!("input.StructuredMember({index}, \"{key}\").as_deref()")
+            } else {
+                format!("input.Member({index}, \"{key}\")")
+            };
             let (ty, read) = if member.required {
                 (
                     Self::RustType(&res),
@@ -854,11 +871,14 @@ impl Emitter<'_> {
         let check = if d.permissive {
             ""
         } else {
-            "        R::CheckDictionary(value, &ctx)?;\n"
+            "        if let R::DictionaryInput::Record(value) = &input { R::CheckDictionary(value, &ctx)?; }\n"
         };
         let _ = writeln!(
             self.out,
-            "/// IDL dictionary {name} ({}).\n{ALLOW}\n#[derive(Clone)]\npub struct {name} {{\n{fields}}}\n{ALLOW}\nimpl R::FromIDLValue for {name} {{\n    fn FromIDLValue(value: &R::HostValue, context: &R::IDLContext) -> R::IDLResult<Self> {{\n        let undefined = R::HostValue::Undefined(R::JavaScriptUndefined);\n        let ctx = R::IDLContext {{ type_name: \"{name}\", ..*context }};\n{check}        Ok(Self {{\n{reads}        }})\n    }}\n}}\n{ALLOW}\nimpl R::IntoIDLValue for {name} {{\n    fn IntoIDLValue(self) -> R::HostValue {{\n        let mut fields = Vec::new();\n{writes}        R::HostValue::Record(fields)\n    }}\n}}\n",
+            "/// IDL dictionary {name} ({}).\n{ALLOW}\n#[derive(Clone)]\npub struct {name} {{\n{fields}}}\n\
+             {ALLOW}\nimpl {name} {{\n    fn ReadDictionary(mut input: R::DictionaryInput<'_>, context: &R::IDLContext) -> R::IDLResult<Self> {{\n        let undefined = R::HostValue::Undefined(R::JavaScriptUndefined);\n        let ctx = R::IDLContext {{ type_name: \"{name}\", ..*context }};\n{check}        Ok(Self {{\n{reads}        }})\n    }}\n}}\n\
+             {ALLOW}\nimpl R::FromIDLValue for {name} {{\n    fn FromIDLValue(value: &R::HostValue, context: &R::IDLContext) -> R::IDLResult<Self> {{\n        Self::ReadDictionary(R::DictionaryInput::Record(value), context)\n    }}\n}}\n\
+             {ALLOW}\nimpl R::IntoIDLValue for {name} {{\n    fn IntoIDLValue(self) -> R::HostValue {{\n        let mut fields = Vec::new();\n{writes}        R::HostValue::Record(fields)\n    }}\n}}\n",
             d.file
         );
     }
@@ -1474,29 +1494,9 @@ fn ArgumentCode(
             );
         }
         Wire::Dictionary(dictionary, members) => {
-            // A structured member crosses after the slots (`DictionaryTail`).
-            // Several structured members cross in slot order
-            // (`DictionaryTails`).
-            let tails: Vec<String> = {
-                let tails = emitter.DictionaryTails(dictionary);
-                members.iter().filter(|m| tails.contains(m)).cloned().collect()
-            };
-            let tail = match tails.as_slice() {
-                [] => String::new(),
-                [member] => format!(
-                    " let record = R::WireDictionaryTail(record, \"{}\", arguments.get({}..).unwrap_or(&[]));",
-                    Escape(member),
-                    offset + members.len()
-                ),
-                tails => format!(
-                    " let record = R::WireDictionaryTails(record, &[{}], arguments.get({}..).unwrap_or(&[]));",
-                    names(tails),
-                    offset + members.len()
-                ),
-            };
             let read = format!(
-                "{{ let record = R::WireDictionary(arguments.get({offset}..).unwrap_or(&[]), &[{}]);{tail} <{dictionary} as R::FromIDLValue>::FromIDLValue(&record, &ctx)? }}",
-                names(members)
+                "{dictionary}::ReadDictionary(R::DictionaryInput::Slots {{ values: arguments.get({offset}..).unwrap_or(&[]), tail: {} }}, &ctx)?",
+                members.len()
             );
             return match (&argument.default, argument.optional) {
                 (None, true) => (

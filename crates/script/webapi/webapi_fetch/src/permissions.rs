@@ -306,7 +306,7 @@ impl<S: WindowFetchStore> PermissionsImpl for PermissionsBinding<'_, S> {
         let state = DefaultState(&descriptor, IsSecureContext(&store.DocumentURL()));
         let runtime = self.Runtime()?;
         let resolver = NewResolver(runtime)?;
-        let Some(runner) = store.FetchState().workers.TaskRunner() else {
+        let Some(runner) = store.FetchState().TaskRunner() else {
             return Err(IDLException::DOM("InvalidStateError", "The document is not active"));
         };
         let owner = store.WeakSelf();

@@ -21,9 +21,6 @@ pub(crate) enum IDLArea {
     Fetch,
     /// HTMLCanvasElement (`webapi_canvas`), a node area.
     Canvas,
-    /// The WebGL contexts and objects (`webapi_webgl`), wrappers of the
-    /// realm's WebGL context table; never a node area.
-    WebGL,
 }
 
 impl IDLArea {
@@ -36,7 +33,7 @@ impl IDLArea {
         match self {
             IDLArea::Dom => 1,
             IDLArea::Html | IDLArea::Canvas => 2,
-            IDLArea::Css | IDLArea::Events | IDLArea::Fetch | IDLArea::WebGL => 0,
+            IDLArea::Css | IDLArea::Events | IDLArea::Fetch => 0,
         }
     }
 }
@@ -66,7 +63,6 @@ pub(crate) fn GeneratedBindings() -> &'static GeneratedBindingTable {
             (IDLArea::Css, webapi_css::bindings::INTERFACES),
             (IDLArea::Fetch, webapi_fetch::bindings::INTERFACES),
             (IDLArea::Canvas, webapi_canvas::bindings::INTERFACES),
-            (IDLArea::WebGL, webapi_webgl::bindings::INTERFACES),
         ] {
             table.registry.Register(entries);
             for entry in entries {
@@ -93,12 +89,9 @@ pub(crate) fn RealmInterface(interface: &str) -> Option<&'static IDLInterfaceEnt
                 webapi_css::bindings::INTERFACES,
                 webapi_html::bindings::INTERFACES,
                 webapi_window::bindings::INTERFACES,
-                webapi_webgpu::bindings::INTERFACES,
                 webapi_fetch::bindings::INTERFACES,
                 webapi_canvas::bindings::INTERFACES,
-                webapi_webgl::bindings::INTERFACES,
                 webapi_animation::bindings::INTERFACES,
-                webapi_indexeddb::bindings::INTERFACES,
             ] {
                 for &entry in entries {
                     table.entry(entry.name).or_insert(entry);
@@ -122,7 +115,6 @@ pub(crate) fn NodeImplements(interface: &str, document: &dom::Document, index: u
         Some(IDLArea::Css)
         | Some(IDLArea::Events)
         | Some(IDLArea::Fetch)
-        | Some(IDLArea::WebGL)
         | None => false,
     }
 }
@@ -178,7 +170,7 @@ pub(super) fn DispatchGeneratedMember(
             selected, document, index, receiver, operation, member, arguments, bindings,
         )
         .map(GeneratedOperation::Canvas),
-        IDLArea::Css | IDLArea::Events | IDLArea::Fetch | IDLArea::WebGL => None,
+        IDLArea::Css | IDLArea::Events | IDLArea::Fetch => None,
     }
 }
 

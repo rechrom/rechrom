@@ -72,4 +72,5 @@ pub mod worker_task_queue;
 pub mod worker_thread;
 pub mod worker_url_pattern;
 
-pub use dedicated_worker::{DedicatedWorker, WindowWorkersState, WorkerTaskRunner};
+pub use dedicated_worker::{DedicatedWorker, WindowWorkersState};
+pub use crate::idl::{WORKER_BOOTSTRAP_SOURCE, WORKER_INTERFACES};

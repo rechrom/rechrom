@@ -812,7 +812,18 @@ swap/present are host responsibilities.
   vertical slices by Blink module (`webapi_dom`, `_events`, `_html`,
   `_css`, `_window`, `_fetch`, `_canvas`, `_webgl`, `_webgpu`), all over
   `webapi_bindings` (the JS ↔ IDL runtime: conversion, wrappers, bootstrap
-  IDL; no engine access). An area borrows and mutates its upstream engines (`dom`,
+  IDL; no engine access). The application selects `WebFeatures` per profile.
+  A browser `WebFeature` installs capabilities into the relevant engines at
+  assembly time. An API-only `WebApiFeature` registers IDL and factories in
+  the existing facade and composes directly. Keep engine registrations
+  independent, platform services externally supplied and module lists out
+  of the core registry, Page and script runner. Select a guest
+  `WasmProvider` independently of the Web features and host build target.
+  The JS runtime installs the bindings and connects imports for each realm.
+  Share the Page's script configuration with its worker agents.
+  Unused installers and their separate IDL tables and bootstrap sources
+  can drop at link time.
+  An area borrows and mutates its upstream engines (`dom`,
   `cssom`, `style`, `interaction`, loader transports, `canvas`, `webgl`)
   directly through their public interfaces, as Blink bindings call core
   objects; it never names another area, the facade, Paint, Skia or a Layout
@@ -824,7 +835,10 @@ swap/present are host responsibilities.
   without depending on the `webapi` facade. Dedicated workers
   (core/workers) live in `webapi_fetch::workers`: the Worker object over
   the Window store, and a worker thread with its own runtime and
-  DedicatedWorkerGlobalScope host. The Page injects the thread, runtime
+  DedicatedWorkerGlobalScope host. The DedicatedWorker feature registers
+  both its Window supplement and the host's per-Page thread factory.
+  Cross-thread Window task sources remain available without this feature.
+  The Page injects the thread, runtime
   and transport factory (`WorkerThreadHost`, `PageThreads::workers`; its
   `CreateWorkerCanvasServices` gives each worker thread its own canvas
   raster backend and FontEngine for `workers::worker_canvas`'s

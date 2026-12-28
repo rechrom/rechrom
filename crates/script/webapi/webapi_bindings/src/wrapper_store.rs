@@ -52,7 +52,7 @@ pub const CLASSED_INTERFACES: &[&str] = &[
     // core/xml XPath (webapi_dom `xpath_binding`).
     "XPathEvaluator", "XPathExpression", "XPathResult",
     "IntersectionObserverEntry", "ResizeObserver", "ResizeObserverEntry",
-    "ResizeObserverSize", "MessageChannel", "MessagePort", "MessageEvent", "Worker", "Storage",
+    "ResizeObserverSize", "MessageChannel", "MessagePort", "MessageEvent", "Storage",
     "FileReader", "BroadcastChannel",
     // modules/clipboard (webapi_fetch `clipboard_item`).
     "ClipboardItem",
@@ -69,7 +69,7 @@ pub const CLASSED_INTERFACES: &[&str] = &[
     // the Window's EventCounts (webapi_window `performance`).
     "PerformancePaintTiming", "LargestContentfulPaint", "LayoutShift", "LayoutShiftAttribution",
     "PerformanceLongTaskTiming", "TaskAttributionTiming", "PerformanceElementTiming",
-    "VisibilityStateEntry", "EventCounts", "GPU",
+    "VisibilityStateEntry", "EventCounts",
     "CustomElementRegistry", "NamedNodeMap", "Attr", "Animation", "CSSAnimation", "CSSTransition", "KeyframeEffect", "DocumentTimeline",
     "Path2D", "CanvasRenderingContext2D", "CanvasGradient", "CanvasPattern", "TextMetrics",
     "ImageData",
@@ -83,10 +83,6 @@ pub const CLASSED_INTERFACES: &[&str] = &[
     "WritableStream", "WritableStreamDefaultWriter", "WritableStreamDefaultController",
     "TransformStream", "TransformStreamDefaultController", "TextEncoderStream",
     "TextDecoderStream", "CompressionStream", "DecompressionStream",
-    // modules/indexeddb (webapi_indexeddb).
-    "IDBFactory", "IDBRequest", "IDBOpenDBRequest", "IDBDatabase", "IDBTransaction",
-    "IDBObjectStore", "IDBIndex", "IDBCursor", "IDBCursorWithValue", "IDBKeyRange",
-    "DOMStringList",
     // The Window's supplements (webapi_window `window_supplements`).
     "VisualViewport", "ScreenOrientation", "NetworkInformation", "UserActivation",
 ];
@@ -96,6 +92,7 @@ pub const CLASSED_INTERFACES: &[&str] = &[
 /// listener-target table and its trace graph (Blink ScriptWrappable::Trace
 /// and the wrapper's EventTarget).
 pub trait WrapperHooks<N: ?Sized> {
+    fn IsExtension(&self, _interface: &str) -> bool { false }
     /// The native identity of `object` (its ScriptWrappable address).
     fn Identity(&self, object: &N) -> usize;
     /// The Web IDL interface of `object`.
@@ -167,7 +164,7 @@ impl<N: ?Sized + 'static> WrapperStore<N> {
             .borrow_mut()
             .insert(self.hooks.Identity(&object), id);
         let interface = self.hooks.InterfaceName(&object);
-        if CLASSED_INTERFACES.contains(&interface) {
+        if CLASSED_INTERFACES.contains(&interface) || self.hooks.IsExtension(interface) {
             self.classes.borrow_mut().insert(id, interface);
         }
         self.hooks.DidStore(id, &object);

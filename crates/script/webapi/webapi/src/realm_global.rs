@@ -53,11 +53,11 @@ pub struct WindowJavaScriptBindings {
     /// LocalDOMWindow's own state and members (the Window area).
     pub(crate) scope: WindowGlobalScope,
     /// The current Document's bindings and their namespace.
-    dom: Rc<RefCell<dyn JavaScriptHostBindings>>,
+    dom: Rc<RefCell<crate::dom_bindings::DOMJavaScriptBindings>>,
     dom_namespace: WeakJavaScriptHostObjectNamespace,
     /// The Window's own wrapper store (the first Document's bindings, kept
     /// across Window reuse) and its namespace.
-    window_dom: Rc<RefCell<dyn JavaScriptHostBindings>>,
+    window_dom: Rc<RefCell<crate::dom_bindings::DOMJavaScriptBindings>>,
     window_namespace: WeakJavaScriptHostObjectNamespace,
     // Shared with the Window wrapper store, whose native XMLHttpRequests
     // start their loads here (`XMLHttpRequestLoaderHost`).
@@ -90,10 +90,8 @@ pub struct WindowJavaScriptBindings {
     /// only) and the Page's door for video frames (None: dropped).
     pub(crate) video_decoders: Option<Arc<dyn media::VideoDecoderService>>,
     pub(crate) present_video_frame: Option<webapi_html::doors::PresentVideoFrame>,
-    /// The Window's Web Audio state (created by the first `__webaudio`
-    /// call) and the id of its notification queue's cross-thread task
-    /// source on the Window's task runner.
-    web_audio: Option<(Rc<webapi_webaudio::WindowWebAudio>, u64)>,
+    features: crate::WebApiFeatures,
+    natives: std::collections::HashMap<&'static str, Box<dyn crate::features::WindowNative>>,
     /// The Window's media elements (HTMLMediaElement's players), the id of
     /// their media task source on the Window's task runner and the Document
     /// slot they serve.
@@ -107,7 +105,7 @@ pub struct WindowJavaScriptBindings {
 impl WindowJavaScriptBindings {
     // cpp: webapi/window_bindings.cc:35-64
     pub fn new(
-        dom: Rc<RefCell<dyn JavaScriptHostBindings>>,
+        dom: Rc<RefCell<crate::dom_bindings::DOMJavaScriptBindings>>,
         xhr_transport: Box<dyn XMLHttpRequestTransport>,
         user_agent: String,
         animation_tick: Option<Box<dyn FnMut(f64)>>,
@@ -121,13 +119,15 @@ impl WindowJavaScriptBindings {
         )
     }
     pub fn WithPerformanceTiming(
-        dom: Rc<RefCell<dyn JavaScriptHostBindings>>,
+        dom: Rc<RefCell<crate::dom_bindings::DOMJavaScriptBindings>>,
         xhr_transport: Box<dyn XMLHttpRequestTransport>,
         user_agent: String,
         animation_tick: Option<Box<dyn FnMut(f64)>>,
         performance_timing: Rc<WindowPerformanceTiming>,
     ) -> Self {
+        let features = dom.borrow().features().clone();
         let mut globals = dom.borrow().GlobalNames();
+        globals.extend(features.modules().natives.iter().map(|n| n.name.to_owned()));
         for &name in window_global::WINDOW_GLOBAL_NAMES {
             globals.push(name.into());
         }
@@ -163,70 +163,16 @@ impl WindowJavaScriptBindings {
             audio_devices: None,
             video_decoders: None,
             present_video_frame: None,
-            web_audio: None,
+            features,
+            natives: Default::default(),
             media: None,
         }
     }
-    /// The Window's Web Audio state, created on first use: its notification
-    /// queue becomes a cross-thread task source of the Window's task runner
-    /// (the render and decoder threads post, then wake the document
-    /// thread), and each notification runs as its own task calling the
-    /// bootstrap's dispatcher (PostCrossThreadTask onto kMediaElementEvent).
-    fn WebAudio(&mut self) -> Rc<webapi_webaudio::WindowWebAudio> {
-        if let Some((audio, _)) = &self.web_audio {
-            return audio.clone();
-        }
-        let audio = webapi_webaudio::WindowWebAudio::new(self.audio_devices.clone());
-        let tasks = self.scope.host_tasks.clone();
-        let has_posted = {
-            let audio = Rc::downgrade(&audio);
-            Rc::new(move || audio.upgrade().is_some_and(|audio| audio.HasPostedNotifications())) as Rc<dyn Fn() -> bool>
-        };
-        // The poster holds the task runner; the queue's source holds the
-        // audio state only weakly, so no reference cycle runs through the
-        // task queue.
-        let poster = {
-            let audio = Rc::downgrade(&audio);
-            let tasks = tasks.clone();
-            Rc::new(move |notification: webaudio::Notification| {
-                let audio = audio.clone();
-                tasks.EnqueueTaskWithRuntime(
-                    Box::new(move |runtime, realm| {
-                        let Some(audio) = audio.upgrade() else {
-                            return;
-                        };
-                        let Some((dispatcher, calls)) = audio.RunNotification(notification) else {
-                            return;
-                        };
-                        for arguments in calls {
-                            let _ = runtime.Call(realm, &dispatcher, &HostValue::default(), &arguments);
-                        }
-                    }),
-                    None,
-                );
-            }) as Rc<dyn Fn(webaudio::Notification)>
-        };
-        audio.SetPoster(poster);
-        // createMediaElementSource's element: the Window's media elements'
-        // providers (HTMLMediaElement::GetAudioSourceProvider).
-        if let Some((media, _, _)) = &self.media {
-            let media = Rc::downgrade(media);
-            audio.SetMediaElementSourceResolver(Rc::new(move |value: &HostValue| {
-                let node = webapi_html::html_media_element::ElementArgument(value)?;
-                media.upgrade()?.AudioSourceProvider(node)
-            }));
-        }
-        let take = {
-            let audio = Rc::downgrade(&audio);
-            Rc::new(move || {
-                if let Some(audio) = audio.upgrade() {
-                    audio.PostTakenNotifications();
-                }
-            }) as Rc<dyn Fn()>
-        };
-        let source = tasks.RegisterCrossThreadSource(has_posted, take);
-        self.web_audio = Some((audio.clone(), source));
-        audio
+    pub fn AudioDevices(&self) -> Option<Arc<dyn webaudio::platform::AudioDeviceFactory>> {
+        self.audio_devices.clone()
+    }
+    pub fn DocumentWake(&self) -> Option<Arc<dyn Fn() + Send + Sync>> {
+        self.xhr.borrow().DocumentWake()
     }
     /// The Window's media elements over the Document bindings `dom`: their
     /// media task source (pipeline notifications and network wakes posted
@@ -262,7 +208,7 @@ impl WindowJavaScriptBindings {
     }
     /// The Window's media elements, once bound (their video frame callbacks
     /// run in the rendering steps).
-    pub(crate) fn MediaElements(&self) -> Option<Rc<webapi_html::html_media_element::WindowMediaElements>> {
+    pub fn MediaElements(&self) -> Option<Rc<webapi_html::html_media_element::WindowMediaElements>> {
         self.media.as_ref().map(|(media, _, _)| media.clone())
     }
     /// A new Document reuses the Window: the old Document's media elements
@@ -303,7 +249,7 @@ impl WindowJavaScriptBindings {
     /// The new DOM has a separate namespace and never replaces old wrappers.
     pub fn InstallDocumentForReuse(
         &mut self,
-        dom: Rc<RefCell<dyn JavaScriptHostBindings>>,
+        dom: Rc<RefCell<crate::dom_bindings::DOMJavaScriptBindings>>,
         document: Rc<dyn WindowDocument>,
         namespace: &JavaScriptHostObjectNamespace,
         url: String,
@@ -320,9 +266,13 @@ impl WindowJavaScriptBindings {
     /// Whether a Window-global host call runs in the Window's own bindings
     /// (`webapi_window::window_calls::IsWindowSupplementCall`).
     fn IsWindowSupplementCall(&self, call: &HostCall<'_>) -> bool {
-        window_calls::IsWindowSupplementCall(call, &self.window_namespace)
+        window_calls::IsWindowSupplementCall(
+            call,
+            &self.window_namespace,
+            &self.features.modules().window_constructors,
+        )
     }
-    fn InvocationDOM(&self, call: &HostCall<'_>) -> Rc<RefCell<dyn JavaScriptHostBindings>> {
+    fn InvocationDOM(&self, call: &HostCall<'_>) -> Rc<RefCell<crate::dom_bindings::DOMJavaScriptBindings>> {
         if self.IsWindowSupplementCall(call) {
             self.window_dom.clone()
         } else {
@@ -336,11 +286,7 @@ impl WindowJavaScriptBindings {
     /// this Window's task sources. Keepalive resources live in ResourceFetcher,
     /// independently of these non-keepalive XMLHttpRequest operations.
     pub fn ResetForNewWindow(&mut self) {
-        // AudioContext::ContextDestroyed: the Window's contexts stop.
-        if let Some((audio, source)) = self.web_audio.take() {
-            self.scope.host_tasks.UnregisterCrossThreadSource(source);
-            audio.ContextDestroyed();
-        }
+        self.natives.clear();
         // HTMLMediaElement::ContextDestroyed: the Window's players stop.
         if let Some((media, source, _)) = self.media.take() {
             self.scope.host_tasks.UnregisterCrossThreadSource(source);
@@ -482,10 +428,6 @@ impl WindowJavaScriptBindings {
     pub(crate) fn SetPerformanceWrapper(&mut self, wrapper: window_global::WrapperSource) {
         self.scope.performance_wrapper = Some(wrapper);
     }
-    /// `navigator.gpu`: the Window store's GPU wrapper.
-    pub(crate) fn SetGPUWrapper(&mut self, wrapper: window_global::WrapperSource) {
-        self.scope.gpu_wrapper = Some(wrapper);
-    }
     /// `window.scheduler`, `navigator.locks`, `navigator.permissions` and
     /// `navigator.storage`: the fetch area's objects in the Window store.
     pub(crate) fn SetScriptSupplementWrapper(&mut self, wrapper: Rc<dyn Fn(&'static str) -> Option<HostValue>>) {
@@ -506,6 +448,11 @@ impl WindowJavaScriptBindings {
         self.scope.supplement_wrapper = Some(wrapper);
     }
 
+    fn IsNative(&self, call: &HostCall<'_>) -> bool {
+        call.receiver == 0 && call.symbol == HostSymbol::kNone && call.binding.is_none()
+            && self.features.modules().natives.iter().any(|n| n.name == call.member)
+    }
+
     /// A host call on the realm global: the Window's own members first
     /// (`WindowGlobalScope::Invoke`), a Window EventHandler attribute read
     /// through the realm's fixed `on*` global (the Window store's attribute
@@ -516,6 +463,9 @@ impl WindowJavaScriptBindings {
         call: &HostCall<'_>,
         mut runtime: Option<&mut dyn JavaScriptHostRuntime>,
     ) -> HostResult {
+        if call.operation == HostOperation::kGet && self.IsNative(call) {
+            return webapi_bindings::host_result::method(0, call.member);
+        }
         if let Some(result) = self.scope.Invoke(call, runtime.as_deref_mut()) {
             return result;
         }
@@ -559,7 +509,7 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
         // A generated member of a Window-owned object answers with the
         // Window's own objects (navigator.plugins): its result stays in the
         // global namespace.
-        if window_global::AnswersInGlobalNamespace(call) {
+        if window_global::AnswersInGlobalNamespace(call) || self.IsNative(call) {
             return None;
         }
         if self.IsWindowSupplementCall(call) {
@@ -643,19 +593,15 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
                 HostResult::default()
             }));
         }
-        // Web Audio's native (Blink modules/webaudio): engine operations run
-        // synchronously; render-thread results arrive as Window tasks
-        // (`WebAudio`).
-        if call.receiver == 0
-            && call.operation == HostOperation::kCall
-            && call.symbol == HostSymbol::kNone
-            && call.binding.is_none()
-            && call.member == window_global::WEB_AUDIO_NATIVE
+        if call.receiver == 0 && call.operation == HostOperation::kCall
+            && call.symbol == HostSymbol::kNone && call.binding.is_none()
         {
-            let arguments = call.arguments.to_vec();
-            let audio = self.WebAudio();
-            audio.SetWake(self.xhr.borrow().DocumentWake());
-            return Some(Box::new(move |_runtime| audio.Invoke(&arguments)));
+            if let Some(native) = self.features.modules().natives.iter().find(|n| n.name == call.member) {
+                if !self.natives.contains_key(native.name) {
+                    self.natives.insert(native.name, (native.create)(self));
+                }
+                return Some(self.natives[native.name].prepare(self, call.arguments));
+            }
         }
         // HTMLMediaElement's native (Blink core/html/media over the `media`
         // engine): the element's algorithms run synchronously; pipeline and
@@ -700,6 +646,17 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
             // has been replaced (universal_global_scope.cc:74-110).
             return self.window_dom.borrow_mut().PrepareInvocation(call);
         }
+        // Partial interfaces on Window and its own objects live in the
+        // original Window namespace across initial-document replacement.
+        if call.member == "__domAttributeGetter"
+            && !self.features.modules().supplements.is_empty()
+            && (window_calls::WindowObjectReceiver(call).is_some()
+                || window_calls::WindowGlobalCall(call).is_some())
+        {
+            if let Some(result) = self.window_dom.borrow().PrepareSupplement(call) {
+                return Some(result);
+            }
+        }
         match self.scope.Prepare(call) {
             WindowPreparation::Continuation(continuation) => Some(continuation),
             WindowPreparation::InInvoke => None,
@@ -712,7 +669,7 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
         self.globals.clone()
     }
     fn IsGlobalOperation(&self, name: &str) -> bool {
-        window_global::IsGlobalOperation(name)
+        window_global::IsGlobalOperation(name) || self.features.modules().natives.iter().any(|n| n.name == name)
     }
     fn IsGlobalSameObjectAttribute(&self, name: &str) -> bool {
         window_global::IsGlobalSameObjectAttribute(name)

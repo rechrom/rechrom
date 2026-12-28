@@ -18,7 +18,6 @@ pub use file_chooser::SetFileInputFilesOutcome;
 mod color_chooser;
 mod anchor_navigation;
 mod frame_dom_host;
-pub use frame_dom_host::InitializeIndexedDB;
 pub use frame_dom_host::InitializeLocalStorage;
 /// The tab's session storage namespace (SessionStorageNamespaceImpl).
 pub use webapi::dom_storage::SessionStorageNamespace;

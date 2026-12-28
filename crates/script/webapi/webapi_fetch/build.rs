@@ -50,7 +50,7 @@
 use webidl_codegen::Binding;
 
 fn main() {
-    webidl_codegen::GenerateBindings(&[
+    let core = &[
         Binding {
             interface: "Headers",
             native: &[
@@ -507,6 +507,8 @@ fn main() {
             native: &["constructor", "types", "getType", "supports"],
             host: &[],
         },
+    ];
+    let worker = &[
         // Routed (`workers::dedicated_worker`, core/workers): the Worker
         // object of a dedicated worker over the Window store. onmessage and
         // AbstractWorker's onerror are generated EventHandler attributes.
@@ -515,5 +517,6 @@ fn main() {
             native: &["constructor", "terminate", "postMessage"],
             host: &[],
         },
-    ]);
+    ];
+    webidl_codegen::GenerateBindingsWithModules(core, &[("WORKER", worker)]);
 }

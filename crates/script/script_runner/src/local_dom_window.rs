@@ -877,6 +877,7 @@ pub(crate) fn PopupMutationError(
 /// old Window's jobs.
 #[derive(Clone)]
 pub struct WindowScriptFactory {
+    features: webapi::WebApiFeatures,
     xhr: Rc<RefCell<Box<dyn XMLHttpRequestTransport>>>,
     user_agent: String,
     navigator_platform: Rc<str>,
@@ -903,6 +904,7 @@ impl WindowScriptFactory {
         execution_context: webapi::ExecutionContextPreferences,
     ) -> Self {
         Self {
+            features: Default::default(),
             xhr: Rc::new(RefCell::new(xhr)),
             user_agent,
             user_agent_metadata: Rc::new(user_agent_metadata),
@@ -918,6 +920,11 @@ impl WindowScriptFactory {
     /// networking task and call it.
     pub fn SetDocumentThreadWake(&self, wake: loader::network::URLWakeCallback) {
         *self.document_wake.borrow_mut() = Some(wake);
+    }
+
+    pub fn WithWebApi(mut self, features: webapi::WebApiFeatures) -> Self {
+        self.features = features;
+        self
     }
 
     /// The Page's worker thread service for the Windows this factory
@@ -941,6 +948,8 @@ impl WindowScriptFactory {
         effects: Rc<dyn Fn(WebApiEffect)>,
         timing: Rc<WindowPerformanceTiming>,
     ) -> WebApiEngine {
+        let mut host = host;
+        host.web_api = self.features.clone();
         let web_api = WebApiEngine::WithPerformanceTiming(
             document.Handle(),
             host,
@@ -1067,7 +1076,7 @@ pub(crate) fn CreateChildWindowRealmInHost(
         outcome = (|| {
             web_api.BindInitialHostObjectNamespaceInHost(host)?;
             web_api.BindRuntime(&realm);
-            for source in WebApiEngine::BootstrapSources() {
+            for source in web_api.BootstrapSources() {
                 let result = host.EvaluateClassicScript(
                     &source.source.encode_utf16().collect::<Vec<_>>(),
                     &source.source_name,
@@ -1093,10 +1102,9 @@ pub(crate) fn CreateMainScriptController(
     let mut script = ScriptEngine::new(runtime, web_api.WindowBindings().clone());
     let realm = script.Realm().clone();
     let started = browser_tracing::profile_input().then(std::time::Instant::now);
-    let bootstrap_bytes = WebApiEngine::BootstrapSources()
-        .iter()
-        .map(|source| source.source.len())
-        .sum::<usize>();
+    let bootstrap_bytes = started.map(|_| {
+        web_api.BootstrapSources().iter().map(|source| source.source.len()).sum::<usize>()
+    }).unwrap_or_default();
     let bootstrap_errors = web_api
         .InstallWindowRealm(script.RuntimeMut(), &realm)
         .unwrap_or_else(|error| std::panic::panic_any(error));

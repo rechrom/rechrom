@@ -8,7 +8,7 @@
 //! HTTP transport over the same network options (and cookie store) as the
 //! Page's.
 
-use javascript::quickjs_javascript_runtime::IntlEnvironment;
+use javascript::quickjs_javascript_runtime::QuickJsEnvironment;
 use std::io;
 use std::sync::Arc;
 
@@ -17,9 +17,9 @@ use std::sync::Arc;
 const WORKER_THREAD_STACK_BYTES: usize = 16 * 1024 * 1024;
 const WORKER_VM_STACK_BYTES: usize = 8 * 1024 * 1024;
 
-pub(crate) struct WorkerThreads {
+struct WorkerThreads {
     options: loader::network::DefaultURLLoaderOptions,
-    intl: IntlEnvironment,
+    environment: QuickJsEnvironment,
     fonts: platform::font::FontServices,
     available_parallelism: Option<std::num::NonZeroUsize>,
     /// The Page's document thread wake (`page_runtime`'s
@@ -28,22 +28,18 @@ pub(crate) struct WorkerThreads {
     document_wake: loader::network::URLWakeCallback,
 }
 
-impl WorkerThreads {
-    pub(crate) fn new(
-        options: loader::network::DefaultURLLoaderOptions,
-        intl: IntlEnvironment,
-        fonts: platform::font::FontServices,
-        available_parallelism: Option<std::num::NonZeroUsize>,
-        document_wake: loader::network::URLWakeCallback,
-    ) -> Arc<Self> {
-        Arc::new(Self {
-            options,
-            intl,
-            fonts,
-            available_parallelism,
-            document_wake,
-        })
-    }
+pub(crate) fn create(
+    context: &browser::BrowserContext,
+    environment: QuickJsEnvironment,
+    document_wake: loader::network::URLWakeCallback,
+) -> Arc<dyn browser::page::WorkerThreadHost> {
+    Arc::new(WorkerThreads {
+        options: context.network.clone(),
+        environment,
+        fonts: context.platform.fonts.clone(),
+        available_parallelism: context.platform.available_parallelism,
+        document_wake,
+    })
 }
 
 #[allow(non_snake_case)]
@@ -59,7 +55,7 @@ impl browser::page::WorkerThreadHost for WorkerThreads {
         Box::new(
             javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime::with_environment(
                 Some(WORKER_VM_STACK_BYTES),
-                self.intl.clone(),
+                self.environment.clone(),
             ),
         )
     }

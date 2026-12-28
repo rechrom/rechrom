@@ -1,13 +1,13 @@
 //! The WebAssembly JavaScript API (WebAssembly JS API spec; V8
 //! v8/src/wasm/wasm-js.cc) on QuickJS, over the realm's `wasm_engine`.
 //!
-//! V8 installs the `WebAssembly` namespace on every context
+//! When enabled, install the `WebAssembly` namespace on every context
 //! (WasmJs::Install), natively and cheaply. Here the interface objects are
 //! JavaScript (`wasm.js`, the wasm-js.cc constructors and methods with
 //! their argument checks and messages), so a realm gets only a lazy
 //! `WebAssembly` property at creation: its first read evaluates `wasm.js`
-//! and replaces the property with the namespace object, and the wasmi
-//! engine and store are created by the first operation that needs them.
+//! and replaces the property with the namespace object, and the provider
+//! creates the engine on the first operation that needs it.
 //! Realms that never touch WebAssembly pay one accessor pair.
 //!
 //! This module is the native half `wasm.js` calls: compilation,
@@ -20,11 +20,12 @@ use std::{
     cell::{OnceCell, RefCell},
     collections::HashMap,
     rc::{Rc, Weak},
+    sync::Arc,
 };
 use wasm_engine::{
     FuncHandle, GlobalHandle, InstantiateError, MemoryHandle, ModuleHandle, TableHandle,
     WasmCallError, WasmEngine, WasmExtern, WasmExternType, WasmHostAbort, WasmHostImports,
-    WasmTrap, WasmValType, WasmValue,
+    WasmProvider, WasmTrap, WasmValType, WasmValue, WasmiProvider,
 };
 
 /// wasm-js.cc / wasm-objects.cc kTypeIncompatibility wording
@@ -49,7 +50,8 @@ struct WasmRealm {
     this: Weak<WasmRealm>,
     /// Created by the first operation that compiles, instantiates or
     /// creates a WebAssembly object.
-    engine: OnceCell<WasmEngine>,
+    engine: OnceCell<Box<dyn WasmEngine>>,
+    provider: Arc<dyn WasmProvider>,
     context: WeakContext,
     intrinsics: RefCell<Vec<Value>>,
     /// Imported JavaScript callables, by `NewHostFunc` import id.
@@ -69,6 +71,31 @@ struct WasmRealm {
     pending: RefCell<Option<Value>>,
 }
 
+/// A Wasm provider paired with this runtime's JS binding. Capturing the
+/// installer here keeps even the bootstrap script unreachable in builds
+/// that never construct a provider. Embedders supply only the engine.
+#[derive(Clone)]
+pub struct Wasm {
+    provider: Arc<dyn WasmProvider>,
+    install: fn(&mut Context, Arc<dyn WasmProvider>) -> JsResult<()>,
+}
+
+impl Wasm {
+    pub fn new(provider: Arc<dyn WasmProvider>) -> Self {
+        Self { provider, install }
+    }
+
+    pub(super) fn install(&self, context: &mut Context) {
+        (self.install)(context, self.provider.clone()).expect("WebAssembly installation");
+    }
+}
+
+impl Default for Wasm {
+    fn default() -> Self {
+        Self::new(Arc::new(WasmiProvider))
+    }
+}
+
 /// Defines the lazy `WebAssembly` property on the realm's global object:
 /// an accessor pair with V8's data-property attributes otherwise
 /// (configurable, non-enumerable). Reading it materializes the namespace
@@ -79,11 +106,12 @@ struct WasmRealm {
 /// Object.getOwnPropertyDescriptor reports the accessor pair: QuickJS's
 /// own lazily initialized data properties (JS_PROP_AUTOINIT) are not
 /// open to embedders.
-pub(super) fn install(ctx: &mut Context) -> JsResult<()> {
+fn install(ctx: &mut Context, provider: Arc<dyn WasmProvider>) -> JsResult<()> {
     let state = Rc::new(RefCell::new(None::<Value>));
     let getter = ctx.new_host_function(
         Rc::new(LazyNamespace {
             state: state.clone(),
+            provider: provider.clone(),
             set: false,
         }),
         Vec::new(),
@@ -91,7 +119,7 @@ pub(super) fn install(ctx: &mut Context) -> JsResult<()> {
         0,
     );
     let setter = ctx.new_host_function(
-        Rc::new(LazyNamespace { state, set: true }),
+        Rc::new(LazyNamespace { state, provider, set: true }),
         Vec::new(),
         "set WebAssembly",
         1,
@@ -112,6 +140,7 @@ pub(super) fn install(ctx: &mut Context) -> JsResult<()> {
 
 /// The lazy `WebAssembly` accessor's getter (`set == false`) and setter.
 struct LazyNamespace {
+    provider: Arc<dyn WasmProvider>,
     state: Rc<RefCell<Option<Value>>>,
     set: bool,
 }
@@ -134,7 +163,7 @@ impl HostCallable for LazyNamespace {
         if let Some(namespace) = self.state.borrow().as_ref() {
             return Ok(namespace.clone());
         }
-        let namespace = materialize(ctx)?;
+        let namespace = materialize(ctx, self.provider.clone())?;
         *self.state.borrow_mut() = Some(namespace.clone());
         Ok(namespace)
     }
@@ -143,10 +172,11 @@ impl HostCallable for LazyNamespace {
 /// WasmJs::Install's work, done on first use: the realm's native half and
 /// `wasm.js`, which defines `WebAssembly` as a data property and returns
 /// the namespace.
-fn materialize(ctx: &mut Context) -> JsResult<Value> {
+fn materialize(ctx: &mut Context, provider: Arc<dyn WasmProvider>) -> JsResult<Value> {
     let realm = Rc::new_cyclic(|this| WasmRealm {
         this: this.clone(),
         engine: OnceCell::new(),
+        provider,
         context: ctx.Downgrade(),
         intrinsics: RefCell::new(Vec::new()),
         imports: RefCell::new(Vec::new()),
@@ -305,13 +335,14 @@ fn trap_message(trap: &WasmTrap) -> &str {
 impl WasmRealm {
     /// The realm's engine, created on first use with this realm as the host
     /// of its imported functions.
-    fn engine(&self) -> &WasmEngine {
-        self.engine.get_or_init(|| {
-            let engine = WasmEngine::new();
-            let host: Weak<WasmRealm> = self.this.clone();
-            engine.SetHost(host);
-            engine
-        })
+    fn engine(&self) -> &dyn WasmEngine {
+        self.engine
+            .get_or_init(|| {
+                let engine = self.provider.create();
+                engine.SetHost(self.this.clone());
+                engine
+            })
+            .as_ref()
     }
 
     fn intrinsic(&self, which: Intrinsic) -> Option<Value> {
@@ -964,7 +995,7 @@ fn bytes(ctx: &mut Context, value: &Value) -> JsResult<Vec<u8>> {
 /// wasm-js.cc WebAssemblyTableGetImpl / SetImpl's out-of-range message.
 fn table_range_error(
     ctx: &mut Context,
-    engine: &WasmEngine,
+    engine: &dyn WasmEngine,
     table: TableHandle,
     method: &str,
     index: u64,

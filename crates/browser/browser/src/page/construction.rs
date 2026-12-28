@@ -118,6 +118,7 @@ impl PageState {
         workers: Option<Arc<dyn WorkerThreadHost>>,
     ) -> Rc<Self> {
         let crate::PageHostEnvironment {
+            web_api,
             environment,
             layout_size: main_layout_size,
             viewport: main_layout_viewport,
@@ -189,6 +190,7 @@ impl PageState {
                     navigator_platform,
                     execution_context,
                 )
+                .WithWebApi(web_api)
                 // Dedicated workers' threads (PageThreads::workers).
                 .WithWorkerThreadHost(workers),
             )

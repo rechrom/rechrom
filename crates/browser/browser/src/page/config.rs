@@ -21,18 +21,29 @@ impl ScriptConfig {
         self,
         context: &crate::BrowserContext,
         services: Option<&PageServices>,
+        wake: Option<&URLWakeCallback>,
     ) -> Option<crate::browser_context::PageScripting> {
-        use javascript::quickjs_javascript_runtime::{IntlEnvironment, QuickJsJavaScriptRuntime};
+        use javascript::quickjs_javascript_runtime::{
+            IntlEnvironment, QuickJsEnvironment, QuickJsJavaScriptRuntime,
+        };
         let (stack_budget, workers) = match self {
             Self::Disabled => return None,
             Self::Custom(scripting) => return Some(scripting),
             Self::Enabled => (None, context.threads.workers.clone()),
             Self::QuickJs { max_stack_size, workers } => (Some(max_stack_size.get()), workers),
         };
-        let runtime = QuickJsJavaScriptRuntime::with_environment(stack_budget, IntlEnvironment {
-            default_time_zone: services.and_then(|s| s.time_zone.clone()),
-            provider: context.intl.clone(),
+        let environment = QuickJsEnvironment {
+            intl: IntlEnvironment {
+                default_time_zone: services.and_then(|s| s.time_zone.clone()),
+                provider: context.intl.clone(),
+            },
+            wasm: context.wasm.clone(),
+        };
+        let workers = workers.or_else(|| {
+            let create = context.features.worker_threads?;
+            Some(create(context, environment.clone(), wake?.clone()))
         });
+        let runtime = QuickJsJavaScriptRuntime::with_environment(stack_budget, environment);
         Some(crate::browser_context::PageScripting {
             runtime: Box::new(runtime),
             workers,
@@ -155,7 +166,7 @@ impl Page {
         }
         crate::UpdateWebNativeThemeScrollbarPartSizes(&mut host.environment);
 
-        let scripting = scripts.create(context, platform);
+        let scripting = scripts.create(context, platform, wake.as_ref());
         let mut page = context.create_page(host, client, scripting)?;
         page.state.settings.main_frame_clips_content.set(preferences.main_frame_clips_content);
         if preferences.touch_zoom {

@@ -5,8 +5,8 @@
 //!
 //! The owners are the Page's (`DOMBindingsHost::local_storage`, the
 //! process's LocalStorageImpl; `DOMBindingsHost::session_storage`, the
-//! Page's session storage namespace), bound once per Window like the
-//! IndexedDB backend. A Window outside a Page, or whose origin has no
+//! Page's session storage namespace), bound once per Window.
+//! A Window outside a Page, or whose origin has no
 //! storage key, keeps its own areas.
 //!
 //! Storage events (Chromium modules/storage at 6c1d401f). Each StorageArea
@@ -41,9 +41,9 @@ use webapi_window::storage::{StorageArea, StorageType};
 pub(super) struct WindowStorageBackends {
     local: RefCell<Option<Arc<LocalStorageImpl>>>,
     session: RefCell<Option<Arc<SessionStorageNamespace>>>,
-    /// The Window's host task runner (bound with its workers' runner): the
+    /// The Window's cross-thread task runner: the
     /// storage event inboxes are cross-thread sources of it.
-    task_runner: OnceCell<webapi_fetch::workers::WorkerTaskRunner>,
+    task_runner: OnceCell<webapi_fetch::window_fetch::WindowTaskRunner>,
     /// The realm's Storage prototype, for the Storage wrapper a storage
     /// event's storageArea needs before script read localStorage.
     prototype: RefCell<Option<JavaScriptValue>>,
@@ -78,7 +78,7 @@ impl WindowWrapperStore {
     /// Windows' mutations queue for this one.
     pub(in crate::dom_bindings) fn BindStorageTaskRunner(
         &self,
-        runner: webapi_fetch::workers::WorkerTaskRunner,
+        runner: webapi_fetch::window_fetch::WindowTaskRunner,
     ) {
         let _ = self.storage_backends.task_runner.set(runner);
     }
@@ -86,7 +86,7 @@ impl WindowWrapperStore {
     /// LocalDOMWindow::GetStorageKey (the first-party BlinkStorageKey of the
     /// Window's origin), serialized; None for an origin that serializes as
     /// "null" (an opaque origin), which shares no area.
-    fn StorageKey(&self) -> Option<String> {
+    pub(crate) fn StorageKey(&self) -> Option<String> {
         let document = self.events.Document().borrow().upgrade()?;
         let owner = document.borrow();
         let origin = owner.GetDocument().SecurityContext().Origin();
@@ -164,7 +164,7 @@ impl WindowWrapperStore {
     /// storage_area.cc:214-227).
     fn RegisterStorageEventSource(
         &self,
-        runner: &webapi_fetch::workers::WorkerTaskRunner,
+        runner: &webapi_fetch::window_fetch::WindowTaskRunner,
         area: &Rc<StorageArea>,
         inbox: Arc<StorageEventInbox>,
     ) {

@@ -21,6 +21,74 @@ every host-binding object of that window.
 The engine owns no rendering lifecycle, Layout, Paint, thread, clock loop or
 presentation.
 
+## Choosing Web features
+
+The application selects a `browser::WebFeatures` for each profile. Its default
+preset is `browser_app::web_modules::full`. An embedding that needs only
+IndexedDB and dedicated workers on top of the core can use this preset
+instead:
+
+```rust
+use browser_app::{web_modules::{dedicated_worker, IndexedDB}, Options, WebFeatures};
+
+let options = Options::with_features(None, |profile| {
+    WebFeatures::new()
+        .with(IndexedDB::new(profile))
+        .with(dedicated_worker())
+});
+```
+
+The first argument independently selects Intl. A browser host sets
+`BrowserContext.features`. A standalone Page using this context and a
+document wake can use the same features. Low-level callers can provide
+`PageHostEnvironment.web_api` and `PageThreads.workers` directly.
+
+- `WebFeatures::new()` keeps the core DOM, events, HTML, CSS, Window, fetch,
+  MessageChannel, BroadcastChannel, canvas (2D and bitmap rendering) and
+  animation. The full preset adds IndexedDB, WebGPU, WebGL, Web Audio and
+  DedicatedWorker. Registering WebGL preserves context availability checks.
+- `WebFeature::install` is a browser assembly step. The browser hands each
+  engine only its own registrations. A `WebApiFeature` works directly with
+  `.with(...)`. A feature spanning several engines can implement `WebFeature`
+  and call `features.web_api.register(...)` alongside its other registrations.
+- Select guest WebAssembly separately via `Options.wasm` or
+  `BrowserContext.wasm`. `Options::default()` uses the built-in interpreter.
+  `Options::with_features` starts with `wasm: None`, leaving the namespace
+  absent. Set `Some(browser_app::Wasm::default())` to enable it or
+  `Some(browser_app::Wasm::new(Arc::new(my_provider)))` for another backend.
+  The Page and worker agents share the provider. QuickJS automatically
+  installs the lazy namespace in each realm and connects JS imports to the
+  realm's own engine on first use. An embedding that supplies a custom
+  JS runtime controls its own built-ins.
+- `DedicatedWorker(factory)` registers the Window binding and a per-Page
+  thread factory. The app's `dedicated_worker()` supplies a factory using
+  the host's network options, fonts, Intl environment and document wake.
+  The Window supplement owns its live workers, forwards BeginFrames and
+  terminates workers on context destruction. Cross-thread task sources
+  belong to the Window independently of the worker feature.
+- `webidl_codegen::GenerateBindingsWithModules` emits a separate IDL table
+  and bootstrap string for each optional group in an area. The Worker
+  group shares Fetch's IDL types without placing its constructor in the
+  base registry. Register Window-owned constructors with `window_constructor`
+  so their results keep the Window namespace after Document replacement.
+- Implement `WebApiFeature::install` in the existing facade's `modules/`
+  directory for cross-area wiring. Register generated IDL and bootstrap
+  together. Use `readonly` for partial-interface getters, `window` for
+  per-Window supplements, `canvas` for context factories or `native` for
+  a lazy private host operation. The registry has no list of modules.
+- A configuration shares immutable registration data, its cached DOM
+  bootstrap and any explicitly supplied services (such as a profile's
+  IndexedDB backend). Realm wrappers and callback queues remain local.
+  Initial-document replacement retains the Window's supplements and
+  namespace. Each new Document receives a fresh canvas table.
+- The application must omit references to unwanted installers for linker
+  garbage collection. A runtime selection between two compiled presets
+  controls exposure but keeps both in the binary. Cargo can still compile
+  the area crates, and code shared with core features remains linked.
+
+Run `cargo test --locked --profile iteration -p webapi --test web_api_features`
+to exercise multiple configurations and Window reuse on QuickJS.
+
 ## Layout
 
 Phase R (structural, no behaviour change) moved the bindings into this
@@ -113,10 +181,11 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   interfaces do (`idlCallbackInterface`): a function is held itself, any
   other object as one function per object and operation that looks the
   operation (`handleEvent`) up each time it is called and calls it with the
-  object as `this`, so removal finds the registration. Dictionaries cross
-  as one host value per member and unions with a dictionary as
-  `[is_dictionary, value, members...]` (`WireDictionary`,
-  `WireUnionDictionary`); sequence return values cross as host Arrays (a
+  object as `this`, so removal finds the registration. The generated reader
+  takes dictionary arguments directly from ordered slots, one host value per
+  member. It also reads named records for nested values. Unions with a
+  dictionary cross as `[is_dictionary, value, members...]`
+  (`WireUnionDictionary`). Sequence return values cross as host Arrays (a
   new JavaScript Array per call); a last sequence argument is iterated and
   converted by the wrapper (`idlSequence`) and its elements cross as the
   remaining values, like a variadic argument's. Wave B2: a last argument
@@ -159,7 +228,7 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   blobParts before its options, File's fileBits), the wrapper still
   converting in argument order; a dictionary argument's structured member
   (RequestInit / ResponseInit `headers`) crosses after the dictionary's
-  slots, its slot carrying `true` (`R::WireDictionaryTail`); a union
+  slots, its slot carrying `true` (`DictionaryInput::StructuredMember`). A union
   converts a buffer-source member (`idlBufferSource`, after its interface
   members) as an argument of a buffer type does; a static and a regular
   operation sharing an identifier (Response.json / Body.json()) are
@@ -812,13 +881,12 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   binds GPU's requestAdapter and getPreferredCanvasFormat natively
   (`bindings::GPUBinding`: a promise resolved with null from the realm
   runtime; "rgba8unorm" on Android and Linux, "bgra8unorm" elsewhere,
-  gpu.cc:399-411). The generated GPU interface is installed at the DOM
-  bootstrap's `webgpu` marker. navigator_gpu.idl moved to webapi_window
-  (Navigator lives there; `WorkerNavigator includes` commented out): `gpu`
-  is a host member of the generated Navigator that the Window bindings
-  answer with the Window store's one GPU wrapper (`webapi_webgpu::window_gpu::
+  gpu.cc:399-411). The optional WebGPU module installs the generated
+  GPU interface and the readonly Navigator.gpu attribute together.
+  Its Window supplement returns the Window's GPU wrapper
+  (`webapi_webgpu::window_gpu::
   WindowGPU::GPUWrapper`, [SameObject]); `webapi_webgpu::window_gpu::PrepareGPUMember` dispatches
-  the generated operations with the realm runtime and `GPUImplements`
+  the generated operations with the realm runtime and the supplement
   answers brand checks. [SecureContext] is generator metadata (not
   enforced, as for Crypto.randomUUID); the console warnings are not
   reported. GPUAdapter / GPUDevice are not exposed until
@@ -1458,11 +1526,10 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   like Html: `NodeImplements` -> `webapi_canvas::bindings::Implements`,
   `DispatchGeneratedMember` -> `webapi_canvas::bindings::Dispatch` as
   `GeneratedOperation::Canvas`, whose `CanvasOperation::Mutate` mutation
-  `RunGenerated` emits) and `IDLArea::WebGL` (`Rank` 0, never a node
-  area). getContext is native over the canvas port (the canvas
-  request -> WebGL context table wiring). `ImplementsDOMInterface` asks
-  `webapi_webgl::bindings::Implements` for context receivers and WebGL
-  object arguments; `PrototypeFor` and `UsesOrdinaryProperties` use
+  `RunGenerated` emits). The optional WebGL module registers the
+  context factory and its wrapper table through `CanvasContexts`.
+  getContext, receiver checks and generated member calls use this
+  Document's table. `PrototypeFor` and `UsesOrdinaryProperties` use
   `WrapperInterfaceName`, so object wrappers get their generated
   prototypes; the `call` arm at a WebGL context runs
   `webapi_webgl::bindings::Dispatch` and then `CallHostMember`. The

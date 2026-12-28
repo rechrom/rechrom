@@ -235,12 +235,6 @@ impl DOMJavaScriptBindings {
                     };
                     return self.native_store.Prepare(document, "__trustedTypesFactory", &[]);
                 }
-                // GlobalIndexedDB::indexedDB
-                // (window_or_worker_global_scope_indexed_database.idl): the
-                // Window's IDBFactory (webapi_indexeddb).
-                if interface == "Window" && member == "indexedDB" {
-                    return Some(self.PrepareIndexedDBGetter());
-                }
                 if interface == "Window" && matches!(member.as_str(), "localStorage" | "sessionStorage") {
                     return Some(self.PrepareStorageGetter(member == "localStorage"));
                 }
@@ -260,20 +254,19 @@ impl DOMJavaScriptBindings {
         }
         // The generated members on the Window store's wrappers, routed to
         // their areas: Storage, IdleDeadline and the Performance family
-        // (webapi_window), the GPU (webapi_webgpu), Path2D and the 2D context's
+        // (webapi_window), optional Window supplements, Path2D and the 2D context's
         // objects (webapi_canvas).
         let local = |value: &HostValue| self.LocalHostObject(value);
         let store = &self.window_store;
         if let Some(continuation) = window_members::PrepareStorageMember(store, call, &local)
             .or_else(|| window_members::PrepareIdleDeadlineMember(store, call, &local))
             .or_else(|| window_members::PreparePerformanceMember(store, call, &local))
-            .or_else(|| webapi_webgpu::window_gpu::PrepareGPUMember(store, call, &local))
             .or_else(|| self.PrepareAnimationMember(call, &local))
-            .or_else(|| self.PrepareIndexedDBMember(call, &local))
-            .or_else(|| webapi_canvas::path_2d::PreparePath2DMember(&**store, call, &local))
+            .or_else(|| self.PrepareSupplement(call))
+            .or_else(|| webapi_canvas::path_2d::PreparePath2DMember(&*self.native_store, call, &local))
             .or_else(|| {
                 webapi_canvas::canvas_rendering_context_2d::PrepareCanvas2DMember(
-                    store,
+                    &self.native_store,
                     &self.document,
                     &self.CanvasServices(),
                     call,
@@ -398,20 +391,12 @@ impl DOMJavaScriptBindings {
                 return Some(Box::new(move |_| owner.MatchMedia(&arguments)));
             }
         }
-        // WebGLRenderingContextBase getParameter / readPixels (generated
-        // host members): typed-array results and the destination view need
-        // the realm runtime (`webapi_webgl::bindings::PrepareContextMember`).
-        if let Some(GeneratedCall::Operation {
-            receiver: value,
-            member,
-            arguments: rest,
-        }) = GeneratedCall::Read(call)
-        {
-            if let Some(id) = self.LocalHostObject(value).filter(|id| self.webgl_contexts.Contains(*id)) {
-                if let Some(continuation) =
-                    webapi_webgl::bindings::PrepareContextMember(&self.webgl_contexts, id, member, rest)
-                {
-                    return Some(continuation);
+        if !self.canvas_contexts.is_empty() {
+            if let Some(GeneratedCall::Operation { receiver, member, arguments }) = GeneratedCall::Read(call) {
+                if let Some(id) = self.LocalHostObject(receiver) {
+                    if let Some(c) = self.canvas_contexts.iter().find_map(|c| c.prepare(id, member, arguments)) {
+                        return Some(c);
+                    }
                 }
             }
         }
@@ -748,7 +733,7 @@ impl DOMJavaScriptBindings {
         }
         if call.operation == HostOperation::kCall && member == "__domCreateGetter" {
             let arguments = member_arguments;
-            return Some(Self::PrepareGetter(arguments));
+            return Some(Self::PrepareGetter(&self.services.host.web_api, arguments));
         }
         // This internal getter only reads the tree. Validate its receiver in
         // call(), without a second node lookup or preparing a mutation emitter.
@@ -965,24 +950,22 @@ impl DOMJavaScriptBindings {
     ///
     /// - The receiver-keyed branches look the receiver up in a table of
     ///   non-node wrappers (the Window store's Storage, IdleDeadline,
-    ///   Performance, GPU, Animation, IndexedDB, canvas, fetch,
+    ///   Performance, Animation, optional supplements, canvas, fetch,
     ///   DataTransfer, History, MediaQueryList and supplement objects, the
     ///   CSS wrapper table, the native record classes). A node's wrapper id
     ///   is its arena id (`FindNodeById` accepts only 1..=arena length);
     ///   those tables allocate from 1 << 62 (or down from `u64::MAX` for the
     ///   Window-owned objects), so no lookup finds a node.
     /// - The Window getters (frame facts, storage, history, navigation,
-    ///   customElements, trustedTypes, indexedDB) require receiver id 0,
+    ///   customElements, trustedTypes) require receiver id 0,
     ///   which names no node.
     /// - The rest match operations, setters, constructors or raw members,
     ///   never a getter; the `'operations` group runs with the global (id 0)
     ///   and the member `__domAttributeGetter`, which none accepts.
     ///
     /// The node branches are therefore the only ones that answer, and they
-    /// run here in the chain's order, together with the two branches whose
-    /// binding side effects the chain runs for every getter that reaches
-    /// them (`PrepareAnimationMember` binds the Document's animation host,
-    /// `PrepareIndexedDBMember` the Page's IndexedDB backend). A branch added
+    /// run here in the chain's order. PrepareAnimationMember also binds
+    /// the Document's animation host. A branch added
     /// to PrepareHostInvocation that answers a getter on a node receiver
     /// must also be added here.
     fn PrepareNodeAttributeGetter(&self, call: &HostCall<'_>) -> Option<Option<HostContinuation>> {
@@ -1020,11 +1003,6 @@ impl DOMJavaScriptBindings {
         if let Some(continuation) = self.PrepareAnimationMember(call, &local) {
             return Some(Some(continuation));
         }
-        // No IndexedDB wrapper is a node; the call binds the backend as the
-        // chain's does.
-        if let Some(continuation) = self.PrepareIndexedDBMember(call, &local) {
-            return Some(Some(continuation));
-        }
         // HTMLFrameOwnerElement::contentWindow / contentDocument.
         if interface == "HTMLIFrameElement" && matches!(member, "contentWindow" | "contentDocument") {
             return Some(Some(self.PrepareFrameOwnerContentGetter(id, member)));
@@ -1051,7 +1029,7 @@ impl DOMJavaScriptBindings {
     ///
     /// - The receiver-keyed branches look the receiver up in a table of
     ///   non-node wrappers: the Window store's Storage, IdleDeadline,
-    ///   Performance, GPU, Path2D and 2D-context objects, the WebGL
+    ///   Performance, optional supplements, Path2D and 2D-context objects, the canvas
     ///   contexts, the CSS wrapper table (FontFace.load, CSSStyleSheet.
     ///   replace, FontFaceSet.load), the fetch area's objects, DataTransfer
     ///   and setDragImage, CustomElementRegistry, CloseWatcher, History,
@@ -1067,9 +1045,8 @@ impl DOMJavaScriptBindings {
     ///
     /// The node branches run here in the chain's order: `PrepareAnimationMember`
     /// (Animatable.animate / getAnimations, and the animation host binding
-    /// the chain runs for every call reaching it), `PrepareIndexedDBMember`
-    /// (no IndexedDB wrapper is a node; the call binds the Page's backend as
-    /// the chain's does), `PrepareTextAndOptions` (HTMLElement.innerText /
+    /// the chain runs for every call reaching it), `PrepareTextAndOptions`
+    /// (HTMLElement.innerText /
     /// outerText setters, HTMLSelectElement.length and add / remove) and
     /// `PrepareXPathMember` (Document.createExpression / createNSResolver /
     /// evaluate), then the chain's receiver-member tail
@@ -1099,10 +1076,6 @@ impl DOMJavaScriptBindings {
             // Element / Document's animation members (`webapi_dom::
             // animatable`), and the animation host binding.
             if let Some(continuation) = self.PrepareAnimationMember(call, &local) {
-                return Some(Some(continuation));
-            }
-            // Binds the IndexedDB backend as the chain's does.
-            if let Some(continuation) = self.PrepareIndexedDBMember(call, &local) {
                 return Some(Some(continuation));
             }
         }
@@ -1179,10 +1152,8 @@ impl DOMJavaScriptBindings {
     ///   accessor is excluded below (neither interface has one); and its
     ///   node check returns `None`.
     ///
-    /// The two branches whose bindings the chain runs for every call that
-    /// reaches them run here in the chain's order: `PrepareAnimationMember`
-    /// (binds the Document's animation host) and `PrepareIndexedDBMember`
-    /// (binds the Page's IndexedDB backend). The invocation then dispatches
+    /// Preserve the full chain's order for the animation host and
+    /// registered Window supplements. The invocation then dispatches
     /// the call (`call`'s token-list route, `DispatchCSS`, or
     /// `CallNamedProperty`). A branch added to PrepareHostInvocation that
     /// answers a call on one of these receivers must also be added here,
@@ -1241,12 +1212,7 @@ impl DOMJavaScriptBindings {
         if let Some(continuation) = self.PrepareAnimationMember(call, &local) {
             return Some(Some(continuation));
         }
-        // Binds the IndexedDB backend as the chain's does (no IndexedDB
-        // object is one of these wrappers).
-        if let Some(continuation) = self.PrepareIndexedDBMember(call, &local) {
-            return Some(Some(continuation));
-        }
-        Some(None)
+        Some(self.PrepareSupplement(call))
     }
 
     /// Whether the Window store is this bindings' own (`window_store` and
@@ -1455,5 +1421,11 @@ impl DOMJavaScriptBindings {
             },
             HostOperation::kConstruct => Self::type_error("DOM constructors are not installed yet"),
         }
+    }
+}
+
+impl DOMJavaScriptBindings {
+    pub(crate) fn PrepareSupplement(&self, call: &HostCall<'_>) -> Option<HostContinuation> {
+        self.supplements.iter().find_map(|s| s.clone().prepare(call, &|v| self.LocalHostObject(v)))
     }
 }

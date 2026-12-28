@@ -19,7 +19,7 @@ impl DOMJavaScriptBindings {
     // IDLMemberInstaller::InstallAttribute installs an actual native accessor
     // on the ordinary prototype. The runtime owns/traces captures; the DOM
     // callback retains declaring-interface validation and property semantics.
-    pub(crate) fn PrepareGetter(arguments: &[HostValue]) -> HostContinuation {
+    pub(crate) fn PrepareGetter(features: &crate::WebApiFeatures, arguments: &[HostValue]) -> HostContinuation {
         let [HostValue::String(interface), HostValue::String(member), HostValue::Boolean(lenient), ..] =
             arguments
         else {
@@ -39,7 +39,7 @@ impl DOMJavaScriptBindings {
             ],
             // The getter's ExceptionContext (kAttributeGet on the declaring
             // interface): "Failed to read the 'm' property from 'I': ".
-            exception_context: RealmInterface(interface).and_then(|entry| {
+            exception_context: features.interface(interface).and_then(|entry| {
                 webapi_bindings::binding_member::AttributeGetterContext(entry, member)
             }),
         };
@@ -62,7 +62,7 @@ impl DOMJavaScriptBindings {
                     // ExceptionContext to the message (exception_state.cc).
                     let context = match arguments {
                         [_, HostValue::String(interface), HostValue::String(member), ..] => {
-                            RealmInterface(interface).and_then(|entry| {
+                            self.services.host.web_api.interface(interface).and_then(|entry| {
                                 webapi_bindings::binding_member::AttributeGetterContext(entry, member)
                             })
                         }
@@ -417,28 +417,23 @@ impl DOMJavaScriptBindings {
         if let Some(implements) = self.AnimationImplements(receiver, interface) {
             return implements;
         }
-        // The Window's IndexedDB objects (webapi_indexeddb).
-        if let Some(implements) = self.IndexedDBImplements(receiver, interface) {
+        if let Some(implements) = self.supplements.iter().find_map(|s| s.implements(receiver, interface)) {
             return implements;
         }
-        // The Window's Path2D objects (webapi_canvas path_2d.idl).
+        // The Document's Path2D objects (webapi_canvas path_2d.idl).
         if let Some(implements) =
-            webapi_canvas::path_2d::Implements(&*self.window_store, receiver, interface)
+            webapi_canvas::path_2d::Implements(&*self.native_store, receiver, interface)
         {
             return implements;
         }
-        // The Window's 2D contexts, gradients, patterns, TextMetrics and
+        // The Document's 2D contexts, gradients, patterns, TextMetrics and
         // ImageData (webapi_canvas canvas_rendering_context_2d.idl ...).
         if let Some(implements) = webapi_canvas::canvas_rendering_context_2d::Implements(
-            &*self.window_store,
+            &*self.native_store,
             receiver,
             interface,
         ) {
             return implements;
-        }
-        // The Window's GPU (webapi_webgpu gpu.idl).
-        if interface == "GPU" {
-            return self.GPUImplements(receiver);
         }
         // The Window's Storage areas (webapi_window storage.idl).
         if interface == "Storage" {
@@ -458,11 +453,7 @@ impl DOMJavaScriptBindings {
         if webapi_dom::bindings::IsRangeInterface(interface) {
             return self.IsNativeRange(receiver);
         }
-        // WebGL context receivers and WebGL object arguments
-        // (`webapi_webgl::bindings`).
-        if let Some(implements) =
-            webapi_webgl::bindings::Implements(&self.webgl_contexts, receiver, interface)
-        {
+        if let Some(implements) = self.canvas_contexts.iter().find_map(|c| c.implements(receiver, interface)) {
             return implements;
         }
         let owner = self.document.borrow();

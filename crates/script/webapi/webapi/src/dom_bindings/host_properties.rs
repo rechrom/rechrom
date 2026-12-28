@@ -424,7 +424,7 @@ impl DOMJavaScriptBindings {
             && !self.IsGeometryList(id)
             && !self.IsTokenList(id)
             && !self.IsNamedNodeMap(id))
-            || self.webgl_contexts.WrapperInterfaceName(id).is_some()
+            || self.canvas_contexts.iter().any(|c| c.interface(id).is_some())
             || self.UsesOrdinaryNodeProperties(id)
             || self.css_wrappers.borrow().UsesOrdinaryProperties(id)
             || self.IsTextTrackList(id)

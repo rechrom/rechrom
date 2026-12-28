@@ -1,0 +1,22 @@
+//! Application presets. Custom embedders can compose the same modules
+//! directly, without reaching the full preset in the final link.
+pub use browser::web_modules::*;
+use browser::WebFeatures;
+
+/// Standard thread service, using the embedding's transport, fonts and wake.
+pub fn dedicated_worker() -> DedicatedWorker {
+    DedicatedWorker(crate::worker_threads::create)
+}
+
+pub fn full(profile: Option<&std::path::Path>) -> WebFeatures {
+    WebFeatures::new()
+        .with(WebGPU)
+        .with(WebGL)
+        .with(IndexedDB::new(profile))
+        .with(WebAudio)
+        .with(dedicated_worker())
+}
+
+pub fn minimal(_: Option<&std::path::Path>) -> WebFeatures {
+    WebFeatures::new()
+}

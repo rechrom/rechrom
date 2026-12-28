@@ -3398,16 +3398,7 @@ fn run_document(
         // This embedding owns a 16 MiB thread. Reserve 8 MiB for host/layout.
         browser::ScriptConfig::QuickJs {
             max_stack_size: std::num::NonZeroUsize::new(8 * 1024 * 1024).unwrap(),
-            workers: Some(crate::worker_threads::WorkerThreads::new(
-                params.context.network.clone(),
-                javascript::quickjs_javascript_runtime::IntlEnvironment {
-                    default_time_zone: params.page_services.time_zone.clone(),
-                    provider: params.context.intl.clone(),
-                },
-                params.context.platform.fonts.clone(),
-                params.context.platform.available_parallelism,
-                document_wake.clone(),
-            )),
+            workers: None,
         }
     } else {
         browser::ScriptConfig::Disabled

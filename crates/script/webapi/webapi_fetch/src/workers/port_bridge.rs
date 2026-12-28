@@ -61,7 +61,7 @@ pub(crate) fn BridgeWindowChannel<S: WindowFetchStore>(
     store: &S,
     channel: MessagePortChannel,
 ) -> Option<CrossThreadPortEnd> {
-    store.FetchState().workers.TaskRunner()?;
+    store.FetchState().TaskRunner()?;
     let (local, travelling) = CrossThreadPortEnd::Pair();
     let local = Rc::new(local);
     let bridged = channel.Bridge(BridgeTo(store, &local));
@@ -92,11 +92,10 @@ fn RegisterBridgeSource<S: WindowFetchStore>(
     remote: Rc<CrossThreadPortEnd>,
     bridged: BridgedPipeEnd,
 ) {
-    let state = &store.FetchState().workers;
-    let (Some(runner), Some(host)) = (state.TaskRunner(), state.Host()) else {
+    let Some(runner) = store.FetchState().TaskRunner() else {
         return;
     };
-    remote.SetWake(Some(host.DocumentThreadWake()));
+    remote.SetWake(store.CrossThreadWake());
     let bridged = Rc::new(bridged);
     let source: Rc<Cell<Option<u64>>> = Rc::new(Cell::new(None));
     let has_posted: Rc<dyn Fn() -> bool> = {

@@ -5,6 +5,7 @@
 //! ToNumber step that may call author code; these readers apply the IDL
 //! range, nullable and container rules to the resulting primitives.
 
+use std::borrow::Cow;
 use std::rc::Rc;
 
 use javascript::javascript_runtime::{
@@ -679,24 +680,38 @@ fn DecodeStructured(slots: &[HostValue], at: &mut usize) -> HostValue {
     Decode(slots, at)
 }
 
-/// A dictionary with several structured members (TouchEventInit's three
-/// `sequence<Touch>` members) that crossed after its slots: each member of
-/// `names` (in slot order) whose slot holds `true` takes the next tagged
-/// form of `tail` ([`WireStructured`]); an absent member appended nothing.
-pub fn WireDictionaryTails(record: HostValue, names: &[&str], tail: &[HostValue]) -> HostValue {
-    match record {
-        HostValue::Record(mut fields) => {
-            let mut at = 0;
-            for name in names {
-                if let Some((_, value)) = fields.iter_mut().find(|(key, _)| key == name) {
-                    if matches!(value, HostValue::Boolean(true)) {
-                        *value = DecodeStructured(tail, &mut at);
-                    }
-                }
-            }
-            HostValue::Record(fields)
+/// The generated dictionary reader visits members in Web IDL order.
+/// Direct arguments already have that order on the wire. Nested values
+/// and native callers can supply named records in any order.
+pub enum DictionaryInput<'a> {
+    Record(&'a HostValue),
+    Slots { values: &'a [HostValue], tail: usize },
+}
+
+impl<'a> DictionaryInput<'a> {
+    pub fn Member(&self, index: usize, name: &str) -> Option<&'a HostValue> {
+        match self {
+            Self::Record(record) => DictionaryMember(record, name),
+            Self::Slots { values, .. } => values
+                .get(index)
+                .filter(|value| !matches!(value, HostValue::Undefined(_))),
         }
-        other => other,
+    }
+
+    /// Present structured members append one tagged value after the fixed
+    /// slots, in member order. A missing slot consumes nothing, including
+    /// between two sequences in TouchEventInit.
+    pub fn StructuredMember(&mut self, index: usize, name: &str) -> Option<Cow<'a, HostValue>> {
+        match self {
+            Self::Record(record) => DictionaryMember(record, name).map(Cow::Borrowed),
+            Self::Slots { values, tail } => {
+                if !matches!(values.get(index), Some(HostValue::Boolean(true))) {
+                    return None;
+                }
+                let value = DecodeStructured(values, tail);
+                (!matches!(value, HostValue::Undefined(_))).then_some(Cow::Owned(value))
+            }
+        }
     }
 }
 
@@ -712,10 +727,7 @@ pub fn DictionaryMember<'a>(value: &'a HostValue, name: &str) -> Option<&'a Host
     }
 }
 
-/// A dictionary argument as the generated bootstrap passes it: one host
-/// value per member, in `names` order (Web IDL dictionary member order),
-/// each already converted by the wrapper; `undefined` means "not present".
-/// The values form the Record the generated dictionary reader takes.
+/// Materialize the dictionary branch of a union that crosses as a HostValue.
 pub fn WireDictionary(slots: &[HostValue], names: &[&str]) -> HostValue {
     HostValue::Record(
         names
@@ -725,22 +737,6 @@ pub fn WireDictionary(slots: &[HostValue], names: &[&str]) -> HostValue {
             .map(|(name, value)| ((*name).to_owned(), value.clone()))
             .collect(),
     )
-}
-
-/// A dictionary whose structured member `name` (RequestInit's HeadersInit
-/// `headers`) crossed after its slots: its slot holds `true` when present,
-/// and `tail` holds its tagged form ([`WireStructured`]), which replaces
-/// the slot's value.
-pub fn WireDictionaryTail(record: HostValue, name: &str, tail: &[HostValue]) -> HostValue {
-    match record {
-        HostValue::Record(mut fields) => {
-            if let Some((_, value)) = fields.iter_mut().find(|(key, _)| key == name) {
-                *value = WireStructured(tail);
-            }
-            HostValue::Record(fields)
-        }
-        other => other,
-    }
 }
 
 /// A union with a dictionary member as the generated bootstrap passes it:

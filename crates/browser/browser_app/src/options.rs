@@ -34,8 +34,12 @@ impl Options {
 /// Application settings supplied by the host. Defaults require neither a
 /// writable working directory nor a listening socket.
 pub struct Options {
+    /// Called once per profile. The empty set still installs the core DOM.
+    pub features: fn(Option<&std::path::Path>) -> browser::WebFeatures,
     /// Shared by browser controls, content and dedicated workers.
     pub intl: Option<std::sync::Arc<browser::IntlProvider>>,
+    /// Optional guest WebAssembly provider. JS bindings follow this selection.
+    pub wasm: Option<browser::Wasm>,
     /// None gives the entire surface to web content, including all input.
     pub layout: Option<crate::layout::BrowserLayout>,
     pub address: String,
@@ -66,6 +70,20 @@ impl Options {
     /// Pass None to construct an application without any locale services.
     pub fn with_intl(intl: impl Into<Option<browser::IntlProvider>>) -> Self {
         Self {
+            wasm: Some(browser::Wasm::default()),
+            ..Self::with_features(intl, crate::web_modules::full)
+        }
+    }
+
+    /// Explicit assembly starts with no Wasm provider. Set `wasm` separately
+    /// so a custom profile can omit the entire interpreter at link time.
+    pub fn with_features(
+        intl: impl Into<Option<browser::IntlProvider>>,
+        features: fn(Option<&std::path::Path>) -> browser::WebFeatures,
+    ) -> Self {
+        Self {
+            features,
+            wasm: None,
             intl: intl.into().map(std::sync::Arc::new),
             layout: None,
             address: "about:home".into(),

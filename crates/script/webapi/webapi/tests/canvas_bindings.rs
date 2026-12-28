@@ -16,11 +16,15 @@ impl loader::fetch::xhr_transport::XMLHttpRequestTransport for NoNetwork {
 }
 
 fn run(script: &str) {
+    run_with(webapi::WebApiFeatures::new().with(webapi::modules::WebGL), script);
+}
+
+fn run_with(features: webapi::WebApiFeatures, script: &str) {
     let document = Rc::new(RefCell::new(html_parser::html_parser::ParseHTML(
         "<!doctype html><canvas id=canvas></canvas>",
     )));
     let changed = document.clone();
-    let dom = Rc::new(RefCell::new(DOMJavaScriptBindings::new(
+    let dom = Rc::new(RefCell::new(DOMJavaScriptBindings::WithHost(
         document,
         Box::new(move |mutation| {
             ApplyDOMMutations(
@@ -28,6 +32,7 @@ fn run(script: &str) {
                 std::slice::from_ref(mutation),
             );
         }),
+        webapi::dom_bindings::DOMBindingsHost { web_api: features.clone(), ..Default::default() },
     )));
     let window = Rc::new(RefCell::new(WindowJavaScriptBindings::new(
         dom,
@@ -38,8 +43,8 @@ fn run(script: &str) {
     let mut runtime = QuickJsJavaScriptRuntime::new();
     let realm = runtime.CreateRealm(window);
     for (source, name) in [
-        (webapi::DOMBootstrapSource().to_owned(), "dom-webidl"),
-        (webapi::WindowBootstrapSource(), "window-webidl"),
+        (features.dom_source().to_owned(), "dom-webidl"),
+        (features.window_source(), "window-webidl"),
     ] {
         let result = runtime.Evaluate(&realm, &source, name);
         assert!(result.Succeeded(), "{name}: {:?}", result.exception);

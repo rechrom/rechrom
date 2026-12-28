@@ -41,7 +41,11 @@ mod window_surface;
 mod worker_threads;
 
 pub use app::{run, Application};
-pub use browser::{intl, IntlProvider};
+pub use browser::{
+    intl, wasm_engine, IntlProvider, Wasm, WasmEngine, WasmProvider, WasmiProvider, WebFeature,
+    WebFeatures,
+};
+pub mod web_modules;
 /// Opaque work posted to the UI sequence. Deliver it through WindowEvent::Message.
 pub struct UserEvent(engine::UserEvent);
 pub use headless::run as run_headless;

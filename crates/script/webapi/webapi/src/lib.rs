@@ -1,5 +1,8 @@
 #![allow(non_snake_case)]
 
+pub mod features;
+pub mod modules;
+pub use features::{WebApiFeature, WebApiFeatures, WebApiRegistry};
 pub mod dom_bindings;
 pub mod web_api_engine;
 pub use webapi_bindings::ExecutionContextPreferences;
@@ -7,31 +10,17 @@ pub mod realm_global;
 mod media_host;
 mod window_task_turn;
 
-// The bootstrap WebIDL sources live in the bindings runtime package
-// (`webapi_bindings::bootstrap`); their public paths stay here for Page, the
-// loader and tests.
-/// The realm's Window bootstrap: the bindings runtime's (SubtleCrypto) and
-/// the Web Audio area's interfaces (`webapi_webaudio::BOOTSTRAP_SOURCE`, an
-/// installer over the realm global's `__webaudio` native, which it captures
-/// and removes).
+/// Core-only bootstrap for embedders using the standalone bindings.
 pub fn WindowBootstrapSource() -> String {
-    let mut source = webapi_bindings::bootstrap::WindowBootstrapSource();
-    source.push_str(&format!(
-        "(() => {{\n'use strict';\nconst native = globalThis.{native};\ntry {{ delete globalThis.{native}; }} catch (_) {{}}\n({installer})(globalThis, native);\n}})();\n",
-        native = webapi_webaudio::WEB_AUDIO_NATIVE,
-        installer = webapi_webaudio::BOOTSTRAP_SOURCE,
-    ));
-    // HTMLMediaElement's playback members, MediaError and TimeRanges
-    // (`webapi_html::html_media_element::BOOTSTRAP_SOURCE`, an installer over
-    // the realm global's `__media` native), after the DOM bootstrap
-    // installed HTMLMediaElement.
-    source.push_str(&format!(
-        "(() => {{\n'use strict';\nconst native = globalThis.{native};\ntry {{ delete globalThis.{native}; }} catch (_) {{}}\n({installer})(globalThis, native);\n}})();\n",
-        native = webapi_html::html_media_element::MEDIA_NATIVE,
-        installer = webapi_html::html_media_element::BOOTSTRAP_SOURCE,
-    ));
-    source
+    WebApiFeatures::new().window_source()
 }
+
+fn AppendInstaller(source: &mut String, native: &str, installer: &str) {
+    source.push_str(&format!(
+        "(() => {{\n'use strict';\nconst native = globalThis.{native};\ntry {{ delete globalThis.{native}; }} catch (_) {{}}\n({installer})(globalThis, native);\n}})();\n"
+    ));
+}
+
 // The Web Audio engine's embedder boundary (`DOMBindingsHost::audio_output`,
 // `webaudio::platform::AudioDeviceFactory`).
 pub use webaudio;
@@ -48,9 +37,6 @@ pub use webapi_fetch::doors::{WorkerCanvasServices, WorkerThreadHost};
 // The Page's document thread wake the Windows' network completions post
 // with (shared by every Window of the Page).
 pub use webapi_fetch::xml_http_request::DocumentThreadWake;
-// The IndexedDB backend boundary the Page supplies
-// (`DOMBindingsHost::indexed_db`).
-pub use indexed_db;
 // The Web Storage areas the Page supplies (`DOMBindingsHost::local_storage`,
 // `DOMBindingsHost::session_storage`).
 pub use dom_storage;
@@ -60,21 +46,22 @@ pub use dom_storage;
 /// (`webapi_bindings::bootstrap::ComposeDOMBootstrap`).
 pub fn DOMBootstrapSource() -> &'static str {
     static SOURCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    SOURCE.get_or_init(|| {
-        webapi_bindings::bootstrap::ComposeDOMBootstrap(&[
-            ("events", webapi_events::bindings::BOOTSTRAP_SOURCE),
-            ("dom",webapi_dom::bindings::BOOTSTRAP_SOURCE),
-            ("css", webapi_css::bindings::BOOTSTRAP_SOURCE),
-            ("html", webapi_html::bindings::BOOTSTRAP_SOURCE),
-            ("window", webapi_window::bindings::BOOTSTRAP_SOURCE),
-            ("webgpu", webapi_webgpu::bindings::BOOTSTRAP_SOURCE),
-            ("fetch", webapi_fetch::bindings::BOOTSTRAP_SOURCE),
-            ("canvas", webapi_canvas::bindings::BOOTSTRAP_SOURCE),
-            ("webgl", webapi_webgl::bindings::BOOTSTRAP_SOURCE),
-            ("animation", webapi_animation::bindings::BOOTSTRAP_SOURCE),
-            ("indexeddb", webapi_indexeddb::bindings::BOOTSTRAP_SOURCE),
-        ])
-    })
+    SOURCE.get_or_init(|| BuildDOMBootstrap(&[]))
+}
+
+fn BuildDOMBootstrap(extra: &[(&str, &str)]) -> String {
+    let mut sources = vec![
+        ("events", webapi_events::bindings::BOOTSTRAP_SOURCE),
+        ("dom", webapi_dom::bindings::BOOTSTRAP_SOURCE),
+        ("css", webapi_css::bindings::BOOTSTRAP_SOURCE),
+        ("html", webapi_html::bindings::BOOTSTRAP_SOURCE),
+        ("window", webapi_window::bindings::BOOTSTRAP_SOURCE),
+        ("fetch", webapi_fetch::bindings::BOOTSTRAP_SOURCE),
+        ("canvas", webapi_canvas::bindings::BOOTSTRAP_SOURCE),
+        ("animation", webapi_animation::bindings::BOOTSTRAP_SOURCE),
+    ];
+    sources.extend_from_slice(extra);
+    webapi_bindings::bootstrap::ComposeDOMBootstrap(&sources)
 }
 
 #[cfg(test)]
@@ -100,7 +87,7 @@ mod tests {
         ) -> Option<javascript::javascript_runtime::HostContinuation> {
             if call.operation == HostOperation::kCall && call.member == "__domCreateGetter" {
                 return Some(dom_bindings::DOMJavaScriptBindings::PrepareGetter(
-                    call.arguments,
+                    &crate::WebApiFeatures::default(), call.arguments,
                 ));
             }
             None

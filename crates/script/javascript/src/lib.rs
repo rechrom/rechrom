@@ -8,5 +8,6 @@ pub mod native_agent_microtasks;
 pub mod script_engine;
 
 pub mod quickjs_javascript_runtime;
+pub use wasm_engine;
 
 pub use quickjs_javascript_runtime::script_regexp;

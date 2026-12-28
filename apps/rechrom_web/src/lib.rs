@@ -47,19 +47,35 @@ impl Browser {
         };
         let fetch = Fetch::default();
         let services = platform_web::services(origin, &fetch, cores, navigator)?;
+        // Only the selected preset is reachable from the Wasm entry point.
+        // The engine uses the same per-context registry in either build.
+        let minimal = option_env!("RECHROM_MINIMAL_WEB_API").is_some();
+        let features = if minimal {
+            browser_app::web_modules::minimal
+        } else {
+            browser_app::web_modules::full
+        };
+        // Guest execution is independent of the outer WebAssembly host.
+        let wasm = match option_env!("RECHROM_GUEST_WASM") {
+            Some("1") => true,
+            Some("0") => false,
+            _ => !minimal,
+        };
+        let intl = if cfg!(feature = "full_intl") {
+            Some(browser_app::IntlProvider::full())
+        } else if cfg!(feature = "host_intl") && host_intl == "1" {
+            Some(platform_web::intl())
+        } else {
+            None
+        };
         let options = Options {
             layout: Some(BrowserLayout::DESKTOP),
             address: address.clone(),
             width: (width as f64 / scale).round() as u32,
             height: (height as f64 / scale).round() as u32,
             device_scale_factor: scale,
-            ..Options::with_intl(if cfg!(feature = "full_intl") {
-                Some(browser_app::IntlProvider::full())
-            } else if cfg!(feature = "host_intl") && host_intl == "1" {
-                Some(platform_web::intl())
-            } else {
-                None
-            })
+            wasm: wasm.then(browser_app::Wasm::default),
+            ..Options::with_features(intl, features)
         };
         let (tx, messages) = mpsc::channel();
         let mut app = Application::new(

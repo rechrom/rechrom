@@ -30,35 +30,6 @@ fn UpdateStyleAndLayoutForNode(doc: &FrameDocument, id: u64) -> bool {
     connected
 }
 
-/// The browser side of IndexedDB for the process. Chromium's
-/// StoragePartition owns one IndexedDBContextImpl
-/// (content/browser/indexed_db) that every renderer of the profile reaches
-/// over mojo; Rechrom's Pages share this one backend, keyed by storage key.
-static INDEXED_DB: std::sync::OnceLock<std::sync::Arc<dyn webapi::indexed_db::IDBFactoryBackend>> =
-    std::sync::OnceLock::new();
-
-/// The embedding selects the profile's IndexedDB storage before its first
-/// Page (StoragePartitionImpl::Initialize creating the IndexedDBContextImpl
-/// over the partition path, content/browser/storage_partition_impl.cc):
-/// `Some(directory)` keeps the databases in that directory
-/// (`<profile>/IndexedDB`), None keeps them in memory (an off-the-record
-/// or ephemeral profile). Returns false if a backend was already in use.
-pub fn InitializeIndexedDB(directory: Option<std::path::PathBuf>) -> bool {
-    let backend: std::sync::Arc<dyn webapi::indexed_db::IDBFactoryBackend> = match directory {
-        Some(directory) => std::sync::Arc::new(webapi::indexed_db::IndexedDBContext::OnDisk(directory)),
-        None => std::sync::Arc::new(webapi::indexed_db::IndexedDBContext::new()),
-    };
-    INDEXED_DB.set(backend).is_ok()
-}
-
-/// The process's backend; in memory unless the embedding chose a directory
-/// (tests and `RenderHtml` never write to disk).
-fn ProcessIndexedDB() -> std::sync::Arc<dyn webapi::indexed_db::IDBFactoryBackend> {
-    INDEXED_DB
-        .get_or_init(|| std::sync::Arc::new(webapi::indexed_db::IndexedDBContext::new()))
-        .clone()
-}
-
 /// The profile's local storage for the process (LocalStorageImpl,
 /// components/services/storage/dom_storage/local_storage_impl.cc, which the
 /// StoragePartition's DOMStorageContextWrapper owns; Blink's
@@ -169,9 +140,6 @@ pub(super) fn FrameWindowDOMHost(
         // The Document's AnimationEngine (Document::Timeline,
         // Element::animate): every frame's Window reaches its own.
         animation: Some(super::web_animations::CreateFrameAnimationHost(&doc)),
-        // Window.indexedDB's backend: every frame's Window of every Page
-        // shares the process's one (ProcessIndexedDB).
-        indexed_db: Some(ProcessIndexedDB()),
         // Window.localStorage: every frame's Window of every Page shares the
         // profile's areas (ProcessLocalStorage).
         local_storage: Some(ProcessLocalStorage()),

@@ -68,9 +68,6 @@ pub const WINDOW_GLOBAL_NAMES: &[&str] = &[
     // SubtleCrypto's native (`WEB_CRYPTO_NATIVE`): the Window bootstrap
     // captures and removes it.
     WEB_CRYPTO_NATIVE,
-    // Web Audio's native (`WEB_AUDIO_NATIVE`): the Window bootstrap
-    // captures and removes it.
-    WEB_AUDIO_NATIVE,
     // HTMLMediaElement's native (`MEDIA_NATIVE`): the Window bootstrap
     // captures and removes it.
     MEDIA_NATIVE,
@@ -85,12 +82,6 @@ pub const WINDOW_GLOBAL_NAMES: &[&str] = &[
 /// operation on the WebCrypto thread and settles it in a Window task.
 pub const WEB_CRYPTO_NATIVE: &str = "__webcrypto";
 
-/// Web Audio's native operation on the realm global (Blink modules/webaudio
-/// over the `webaudio` engine): the Window bootstrap's AudioContext and
-/// AudioNode interfaces (`webapi_webaudio`) call it; the facade's realm
-/// global host answers it with the Window's `WindowWebAudio`.
-pub const WEB_AUDIO_NATIVE: &str = "__webaudio";
-
 /// HTMLMediaElement's native operation on the realm global (Blink core/html/
 /// media over the `media` engine): the Window bootstrap's HTMLMediaElement
 /// members (`webapi_html::html_media_element`) call it; the facade's realm
@@ -98,7 +89,7 @@ pub const WEB_AUDIO_NATIVE: &str = "__webaudio";
 pub const MEDIA_NATIVE: &str = "__media";
 
 /// A wrapper of the Window's native wrapper store (the Window store's
-/// Performance, its GPU, the document's Selection), `None` until the
+/// Performance, the document's Selection), `None` until the
 /// store's namespace exists.
 pub type WrapperSource = Rc<dyn Fn() -> Option<HostValue>>;
 /// The realm's interface prototype objects by interface name (the generated
@@ -157,8 +148,6 @@ pub struct WindowGlobalScope {
     pub document_id: HostObjectId,
     /// `window.performance` (DOMWindowPerformance::performance).
     pub performance_wrapper: Option<WrapperSource>,
-    /// `navigator.gpu` (NavigatorGPU::gpu).
-    pub gpu_wrapper: Option<WrapperSource>,
     /// `window.getSelection()` (the Document's DOMSelection).
     pub selection_wrapper: Option<WrapperSource>,
     /// `window.visualViewport`, `screen.orientation`, `navigator.connection`
@@ -193,7 +182,6 @@ impl WindowGlobalScope {
             document: None,
             document_id: 0,
             performance_wrapper: None,
-            gpu_wrapper: None,
             selection_wrapper: None,
             supplement_wrapper: None,
             script_supplement_wrapper: None,
@@ -380,11 +368,6 @@ impl WindowGlobalScope {
                 ));
             }
         }
-        // NavigatorGPU::gpu (navigator_gpu.idl, a host member of the
-        // generated Navigator): the Window store's one GPU.
-        if window_calls::IsNavigatorGPUGetter(call) {
-            return Some(Self::Wrapper(self.gpu_wrapper.as_ref()));
-        }
         // DOMVisualViewport (LocalDOMWindow::visualViewport), Screen's
         // ScreenOrientation, NavigatorNetworkInformation::connection and
         // NavigatorUserActivation::userActivation: the Window store's one
@@ -471,7 +454,7 @@ impl WindowGlobalScope {
         // SubtleCrypto's and Web Audio's natives: read as the global's
         // operations (their calls are the facade's prepared continuations).
         if receiver == 0
-            && (name == WEB_CRYPTO_NATIVE || name == WEB_AUDIO_NATIVE || name == MEDIA_NATIVE)
+            && (name == WEB_CRYPTO_NATIVE || name == MEDIA_NATIVE)
             && call.operation == HostOperation::kGet
         {
             return Some(method(0, name));
@@ -604,10 +587,7 @@ impl WindowGlobalScope {
     /// Prepare a host call on the realm global
     /// (`JavaScriptHostBindings::PrepareInvocation`).
     pub fn Prepare(&self, call: &HostCall<'_>) -> WindowPreparation {
-        // Navigator.gpu and the supplements' getters run in Invoke (no
-        // script).
-        if window_calls::IsNavigatorGPUGetter(call)
-            || window_calls::SupplementGetter(call).is_some()
+        if window_calls::SupplementGetter(call).is_some()
             || window_calls::ScriptSupplementGetter(call).is_some()
         {
             return WindowPreparation::InInvoke;
@@ -999,7 +979,7 @@ pub fn DataCloneError(runtime: &mut (dyn JavaScriptHostRuntime + '_), message: &
 /// with the same function for every read (the bound Window members are
 /// installed by the generated bootstrap).
 pub fn IsGlobalOperation(name: &str) -> bool {
-    matches!(name, "reportError" | "structuredClone" | WEB_CRYPTO_NATIVE | WEB_AUDIO_NATIVE | MEDIA_NATIVE)
+    matches!(name, "reportError" | "structuredClone" | WEB_CRYPTO_NATIVE | MEDIA_NATIVE)
 }
 
 /// window.idl `[Replaceable] readonly attribute Navigator navigator`,
@@ -1021,7 +1001,8 @@ pub fn AnswersInGlobalNamespace(call: &HostCall<'_>) -> bool {
         || window_calls::WindowObjectReceiver(call).is_some()
         // getComputedStyle returns a CSSComputedStyleDeclaration for
         // the element, allocated in the Document bindings, not a Window
-        // singleton (local_dom_window.cc:1926-1934).
+        // singleton (local_dom_window.cc:1926-1934). ImageBitmap factories
+        // likewise consume canvas objects from the current Document.
         || window_calls::WindowGlobalCall(call)
-            .is_some_and(|(_, member, _)| member != "getComputedStyle")
+            .is_some_and(|(_, member, _)| !matches!(member, "getComputedStyle" | "createImageBitmap"))
 }

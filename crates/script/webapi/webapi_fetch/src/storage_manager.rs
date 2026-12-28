@@ -91,7 +91,7 @@ impl<S: WindowFetchStore> StorageManagerBinding<'_, S> {
     }
     /// SecurityOrigin::IsOpaque of the Window's origin: a TypeError.
     fn CheckOrigin(&self) -> IDLResult<()> {
-        let origin = crate::workers::dedicated_worker::WindowOrigin(&self.store.DocumentURL(), &self.store.BaseURL());
+        let origin = crate::window_fetch::WindowOrigin(&self.store.DocumentURL(), &self.store.BaseURL());
         if origin.is_tuple() {
             Ok(())
         } else {
@@ -107,7 +107,7 @@ impl<S: WindowFetchStore> StorageManagerBinding<'_, S> {
         let store = self.store;
         let runtime = self.Runtime()?;
         let resolver = NewResolver(runtime)?;
-        let Some(runner) = store.FetchState().workers.TaskRunner() else {
+        let Some(runner) = store.FetchState().TaskRunner() else {
             return Err(IDLException::TypeError("The operation was aborted due to shutdown.".into()));
         };
         let owner = store.WeakSelf();

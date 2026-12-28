@@ -4,7 +4,7 @@
 //! their logic and state (`webapi_events::window_invocation` the script
 //! invocations, `webapi_fetch::abort_context` the AbortSignal context,
 //! `webapi_fetch::window_fetch` fetch / navigation / Trusted Types,
-//! `webapi_window::window_members`, `webapi_webgpu::window_gpu`,
+//! `webapi_window::window_members`,
 //! `webapi_events::data_transfer`, `webapi_html::close_watcher`); what stays
 //! here is each area's port onto the store (the store's own facts), the
 //! members that hand one area's value to another, and the Page edges.
@@ -29,14 +29,11 @@ pub(super) use webapi_fetch::doors::AbortTaskScheduler;
 use webapi_fetch::script_value::{host, value};
 pub(super) use webapi_fetch::window_fetch::{PostedMessageTaskRunner, WindowFetch, XMLHttpRequestCompletion};
 use webapi_fetch::window_fetch::{WindowEventInvocation, WindowFetchState, WindowFetchStore};
-pub(super) use webapi_webgpu::window_gpu::WindowGPU;
 use webapi_window::window_members::{WindowAreaState, WindowAreaStore};
 pub(super) use webapi_window::window_members::{PerformanceTimelineTaskRunner, WindowMembers};
 
 // The Web Animations API's wiring (`webapi_animation`, group 9c).
 mod animation_port;
-// IndexedDB's wiring (`webapi_indexeddb`).
-mod indexeddb_port;
 // Web Storage's shared areas (`dom_storage`) under the Window area's
 // localStorage / sessionStorage.
 mod storage_port;
@@ -55,7 +52,7 @@ pub(super) struct FrameInteraction {
     pub(super) document: Rc<RefCell<DOM>>,
 }
 
-pub(super) struct WindowWrapperStore {
+pub struct WindowWrapperStore {
     self_: Weak<Self>,
     wrappers: WrapperStore<dyn ScriptNativeObject>,
     graph: Weak<DOMHostGraph>,
@@ -63,7 +60,7 @@ pub(super) struct WindowWrapperStore {
     dispatching_error: Cell<bool>,
     window: WindowAreaState,
     fetch: WindowFetchState,
-    gpu: webapi_webgpu::window_gpu::WindowGPUState,
+    pub(crate) worker_environment: std::cell::OnceCell<webapi_fetch::doors::WorkerEnvironment>,
     preferences: std::cell::Cell<crate::ExecutionContextPreferences>,
     pub(super) observers: webapi_dom::observers::WindowObservers,
     // LocalDOMWindow::GetFrame()'s Interaction, which the areas call
@@ -75,10 +72,6 @@ pub(super) struct WindowWrapperStore {
     // The Window's Animation / KeyframeEffect / DocumentTimeline objects
     // (`webapi_animation::window_animations`, `animation_port`).
     animation: webapi_animation::WindowAnimationState,
-    // The Window's IndexedDB objects and its backend (`webapi_indexeddb`,
-    // `indexeddb_port`).
-    indexeddb: webapi_indexeddb::WindowIndexedDBState,
-    indexeddb_backend: RefCell<Option<Arc<dyn indexed_db::IDBFactoryBackend>>>,
     // The Page's Web Storage owners (`storage_port`): the profile's
     // LocalStorageImpl and the Page's session storage namespace.
     storage_backends: storage_port::WindowStorageBackends,
@@ -88,8 +81,9 @@ pub(super) struct WindowWrapperStore {
 /// the realm's listener-target table, the host graph, and the trace
 /// children one area's object has in another (FormData / DataTransfer
 /// Files).
-struct Hooks(Weak<WindowWrapperStore>, Weak<DOMHostGraph>, ListenerTargets);
+struct Hooks(Weak<WindowWrapperStore>, Weak<DOMHostGraph>, ListenerTargets, crate::WebApiFeatures);
 impl WrapperHooks<dyn ScriptNativeObject> for Hooks {
+    fn IsExtension(&self, interface: &str) -> bool { self.3.modules().interfaces.contains_key(interface) }
     fn Identity(&self, object: &dyn ScriptNativeObject) -> usize {
         object.ScriptIdentity()
     }
@@ -141,6 +135,7 @@ impl WrapperHooks<dyn ScriptNativeObject> for Hooks {
 impl WindowWrapperStore {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
+        features: crate::WebApiFeatures,
         document: &Rc<RefCell<DOM>>,
         graph: &Rc<DOMHostGraph>,
         next_id: Rc<Cell<u64>>,
@@ -154,20 +149,18 @@ impl WindowWrapperStore {
     ) -> Rc<Self> {
         let owner = Rc::new_cyclic(|self_: &Weak<Self>| Self {
             self_: self_.clone(),
-            wrappers: WrapperStore::new(Box::new(Hooks(self_.clone(), Rc::downgrade(graph), listeners.clone())), next_id, classes, exception),
+            wrappers: WrapperStore::new(Box::new(Hooks(self_.clone(), Rc::downgrade(graph), listeners.clone(), features)), next_id, classes, exception),
             graph: Rc::downgrade(graph),
             dispatching_error: Cell::new(false),
             events: WindowEventContext::new(self_.clone(), Rc::new(RefCell::new(Rc::downgrade(document))), Rc::downgrade(graph) as Weak<dyn webapi_events::event_listeners::ListenerBindingGraph>, listeners, events, current_event, event_state, clock),
             window: Default::default(),
             fetch: Default::default(),
-            gpu: Default::default(),
+            worker_environment: Default::default(),
             preferences: Default::default(),
             observers: Default::default(),
             frame_interaction: Default::default(),
             custom_elements: Default::default(),
             animation: Default::default(),
-            indexeddb: Default::default(),
-            indexeddb_backend: Default::default(),
             storage_backends: Default::default(),
         });
         webapi_fetch::abort_context::AbortContextState::Install(&owner);
@@ -459,14 +452,12 @@ impl WindowWrapperStore {
 
     /// ExecutionContext teardown, in the areas' order (the order the
     /// original store ran).
-    pub(super) fn ContextDestroyed(&self) {
+    pub(super) fn ContextDestroyed(&self, modules: &[Rc<dyn crate::features::WindowSupplement>]) {
         self.TrustedTypesContextDestroyed();
         self.HistoryContextDestroyed();
         self.NavigationContextDestroyed();
         self.XMLHttpRequestContextDestroyed();
         self.FetchContextDestroyed();
-        // DedicatedWorker::ContextDestroyed: the Window's workers terminate.
-        self.WorkersContextDestroyed();
         self.MediaQueryContextDestroyed();
         // The Window's StorageAreas leave their areas' sources.
         self.StorageEventsContextDestroyed();
@@ -474,9 +465,8 @@ impl WindowWrapperStore {
             return;
         }
         self.PerformanceContextDestroyed();
-        self.GPUContextDestroyed();
+        for module in modules { module.context_destroyed(); }
         webapi_window::window_supplements::ContextDestroyed(self);
-        webapi_indexeddb::ContextDestroyed(self);
         let host = self.CloseWatcherHost();
         *self.frame_interaction.borrow_mut() = None;
         if let Some(host) = host {
@@ -532,6 +522,9 @@ impl WindowEventInvocation for FetchInvocation<'_, '_, '_> {
     fn WithRuntime(&self, callback: &mut dyn FnMut(&mut dyn JavaScriptHostRuntime)) { self.0.WithRuntime(callback) }
 }
 impl WindowFetchStore for WindowWrapperStore {
+    fn CrossThreadWake(&self) -> Option<webapi_fetch::broadcast_channel::BroadcastWake> {
+        self.worker_environment.get().map(|env| env.host.DocumentThreadWake())
+    }
     fn FetchState(&self) -> &WindowFetchState { &self.fetch }
     fn WeakSelf(&self) -> Weak<Self> { self.self_.clone() }
     fn Exception(&self, name: &str, message: &str) -> HostValue { self.wrappers.Exception(name, message) }
@@ -599,10 +592,6 @@ impl webapi_canvas::CanvasStore for WindowWrapperStore {
         let blob = webapi_fetch::blob::Blob::FromBytes(bytes, webapi_fetch::blob::Blob::NormalizeType(content_type));
         self.NativeValue(webapi_fetch::blob::Wrap(self, blob).id)
     }
-}
-impl webapi_webgpu::window_gpu::GPUStore for WindowWrapperStore {
-    fn PreferRgba8Canvas(&self) -> bool { self.preferences.get().prefer_rgba8_canvas }
-    fn GPUState(&self) -> &webapi_webgpu::window_gpu::WindowGPUState { &self.gpu }
 }
 impl WindowAreaStore for WindowWrapperStore {
     fn WindowState(&self) -> &WindowAreaState { &self.window }
@@ -723,5 +712,44 @@ impl DOMJavaScriptBindings {
         };
         attributes.Apply();
         invocation::DispatchDOMListeners(&listeners, invocation, script)
+    }
+}
+
+// Services shared by optional Window supplements. Ownership stays in this Window.
+impl WindowWrapperStore {
+    pub fn PreferRgba8Canvas(&self) -> bool { self.preferences.get().prefer_rgba8_canvas }
+    pub fn CreateEventTarget(&self, id: u64) -> Rc<EventTarget> {
+        self.events.CreateEventTarget(id)
+    }
+    pub fn EventClock(&self) -> Option<Rc<dyn EventClock>> {
+        self.events.Clock()
+    }
+    pub fn WithEventInvocation(
+        &self,
+        runtime: &mut dyn JavaScriptHostRuntime,
+        callback: &mut dyn FnMut(&dyn ScopedEventListenerInvoker),
+    ) {
+        callback(&Invocation::new(self, runtime, None));
+    }
+    /// The Window's host task queue (the Page's
+    /// timeout door).
+    pub fn ScheduleTask(&self, delay_ms: u64, task: Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>) -> bool {
+        if delay_ms == 0 {
+            self.PostWindowTask(task)
+        } else {
+            self.PostDelayedWindowTask(delay_ms, task)
+        }
+    }
+    pub fn BoundEvent(&self, id: u64) -> Option<EventRef> {
+        self.events.Events().borrow().NativeEvent(id)
+    }
+    pub fn BindConstructedEvent(&self, event: &EventRef) -> u64 {
+        self.events.Events().borrow_mut().BindConstructedNative(event, || self.Allocate())
+    }
+    pub fn ScriptValue(&self, value_: HostValue) -> Value {
+        value(value_)
+    }
+    pub fn HostValue(&self, script: &Value) -> HostValue {
+        host(script)
     }
 }

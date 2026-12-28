@@ -12,15 +12,6 @@ impl DOMJavaScriptBindings {
         self.canvas_dirty = Some(handler);
     }
 
-    pub(super) fn NotifyCanvasDirty(&self, context_id: HostObjectId) {
-        if let (Some(handler), Some(dom_node_id)) = (
-            self.canvas_dirty.as_ref(),
-            self.webgl_contexts.CanvasFor(context_id),
-        ) {
-            handler(dom_node_id);
-        }
-    }
-
     /// Publish immutable front-buffer snapshots at the Page lifecycle boundary.
     /// Cross-origin texture/image uploads will flip `origin_clean` when those
     /// WebGL entry points are added; the current vertical slice accepts only
@@ -88,14 +79,27 @@ impl DOMJavaScriptBindings {
             .collect()
     }
 
+    pub(crate) fn features(&self) -> &crate::WebApiFeatures {
+        &self.services.host.web_api
+    }
+
     // cpp: webapi/dom_bindings.cc:236-240
     pub fn new(document: Rc<RefCell<DOM>>, emit_mutation: DOMMutationEmitter) -> Self {
         Self::WithHost(document, emit_mutation, DOMBindingsHost::default())
     }
     pub fn WithHost(
         document: Rc<RefCell<DOM>>,
+        emit_mutation: DOMMutationEmitter,
+        host: DOMBindingsHost,
+    ) -> Self {
+        Self::ForDocument(document, emit_mutation, host, None)
+    }
+
+    pub(crate) fn ForDocument(
+        document: Rc<RefCell<DOM>>,
         mut emit_mutation: DOMMutationEmitter,
         mut host: DOMBindingsHost,
+        previous: Option<&Self>,
     ) -> Self {
         // This is the script binding mutation entry. Frame-owner hooks retain
         // its explicit InContext fact through released-borrow notification
@@ -152,6 +156,7 @@ impl DOMJavaScriptBindings {
         let exception_records = records.clone();
         let exception_graph = Rc::downgrade(&host_graph);
         let native_store = window_store::WindowWrapperStore::new(
+            services.host.web_api.clone(),
             &document,
             &host_graph,
             next_collection_id.clone(),
@@ -174,6 +179,12 @@ impl DOMJavaScriptBindings {
                 )
             }),
         );
+        let modules = services.host.web_api.modules();
+        let supplements = match previous {
+            Some(window) => window.supplements.clone(),
+            None => modules.supplements.iter().map(|create| create(native_store.clone())).collect(),
+        };
+        let canvas_contexts = modules.canvas.iter().map(|create| create()).collect();
         assert!(host_graph.window_store.set(native_store.clone()).is_ok());
         webapi_dom::observers::ObserverHost::ObserverState(&*native_store)
             .BindTargets(observer_targets);
@@ -275,7 +286,8 @@ impl DOMJavaScriptBindings {
             event_handler_attributes,
             custom_element_backup_queued: Default::default(),
             selector_service: Rc::new(RefCell::new(Default::default())),
-            webgl_contexts: webapi_webgl::context_table::WebGLContexts::new(),
+            supplements,
+            canvas_contexts,
             canvas_dirty: None,
             cross_document,
         }
@@ -487,10 +499,10 @@ impl DOMJavaScriptBindings {
     }
     /// The generated Window's `createImageBitmap` host member
     /// (image_bitmap_factories.idl): ImageBitmapFactories::CreateImageBitmap
-    /// in the Window's wrapper store, once the bindings borrow is released.
+    /// in the Document's wrapper store, once the bindings borrow is released.
     /// Object arguments are resolved to the store's namespace here.
     pub(crate) fn PrepareCreateImageBitmap(&self, arguments: &[HostValue]) -> HostContinuation {
-        let owner = self.window_store.clone();
+        let owner = self.native_store.clone();
         let document = self.document.clone();
         let arguments: Vec<HostValue> = arguments
             .iter()
@@ -639,12 +651,6 @@ impl DOMJavaScriptBindings {
             }
         })
     }
-    /// `navigator.gpu` (NavigatorGPU, webapi_window navigator_gpu.idl): the
-    /// Window store's GPU wrapper, read by the realm global host.
-    pub(crate) fn GPUWrapperSource(&self) -> Rc<dyn Fn() -> Option<HostValue>> {
-        let owner = Rc::downgrade(&self.window_store);
-        Rc::new(move || owner.upgrade()?.GPUWrapper())
-    }
     /// The fetch area's supplements of the Window store by interface
     /// (`webapi_fetch::window_supplements`: DOMScheduler, LockManager,
     /// Permissions, StorageManager), read by the realm global host.
@@ -714,10 +720,6 @@ impl DOMJavaScriptBindings {
     /// implementing `interface` (`None`: not a supplement interface).
     pub(super) fn SupplementImplements(&self, receiver: HostObjectId, interface: &str) -> Option<bool> {
         webapi_window::window_supplements::Implements(&*self.window_store, receiver, interface)
-    }
-    /// Whether wrapper `receiver` is the Window store's GPU.
-    pub(super) fn GPUImplements(&self, receiver: HostObjectId) -> bool {
-        self.window_store.GPUOf(receiver).is_some()
     }
     /// Whether wrapper `receiver` of the Window's store implements the
     /// Performance-family `interface`.

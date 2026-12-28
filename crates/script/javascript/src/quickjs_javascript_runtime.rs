@@ -22,6 +22,7 @@ mod console;
 mod intl;
 mod regexp;
 mod wasm;
+pub use wasm::Wasm;
 pub mod script_regexp;
 
 mod bridge_profile;
@@ -160,8 +161,8 @@ struct Hooks {
     // Host calls in progress on this Agent (a host call can run script that
     // calls the host again).
     host_call_depth: Cell<usize>,
-    // The Agent's ECMA-402 host facts; child realms share them.
-    intl: Rc<IntlEnvironment>,
+    // Child realms inherit the agent's services and installers, never its JS objects.
+    environment: Rc<QuickJsEnvironment>,
 }
 
 /// One bootstrap's WriteDOMObject / ReadDOMObject for the interfaces it
@@ -192,6 +193,22 @@ pub enum HostTimeZone {
         key_name: String,
         region: Option<String>,
     },
+}
+
+/// Shared configuration for document and worker agents. Only definitions
+/// cross threads. Each new context installs its own built-ins.
+#[derive(Clone)]
+pub struct QuickJsEnvironment {
+    pub intl: IntlEnvironment,
+    pub wasm: Option<Wasm>,
+}
+
+impl From<IntlEnvironment> for QuickJsEnvironment {
+    /// Preserve the standalone runtime's standard built-ins. Browser
+    /// assembly passes its selected providers directly.
+    fn from(intl: IntlEnvironment) -> Self {
+        Self { intl, wasm: Some(Wasm::default()) }
+    }
 }
 
 /// Platform facts the ECMA-402 implementation needs from the embedding.
@@ -302,7 +319,7 @@ pub struct QuickJsJavaScriptRuntime {
     module_compilation_wake: Option<JavaScriptModuleCompilationWake>,
     /// The Page's code cache (SetCodeCacheHost); None compiles every time.
     code_cache: Option<std::sync::Arc<dyn crate::code_cache::CodeCacheHost>>,
-    intl: Rc<IntlEnvironment>,
+    environment: Rc<QuickJsEnvironment>,
 }
 
 struct QuickJsModuleCompilationJob {
@@ -319,7 +336,7 @@ impl QuickJsJavaScriptRuntime {
     /// The platform facts ECMA-402 reads (the host default time zone);
     /// realms created afterwards see them.
     pub fn with_intl_environment(mut self, environment: IntlEnvironment) -> Self {
-        self.intl = Rc::new(environment);
+        Rc::make_mut(&mut self.environment).intl = environment;
         self
     }
     pub fn new() -> Self {
@@ -334,7 +351,10 @@ impl QuickJsJavaScriptRuntime {
     }
     /// Construct directly with the context's providers so a hosted embedding
     /// need not link the standalone ICU implementations.
-    pub fn with_environment(stack_budget: Option<usize>, environment: IntlEnvironment) -> Self {
+    pub fn with_environment(
+        stack_budget: Option<usize>,
+        environment: impl Into<QuickJsEnvironment>,
+    ) -> Self {
         let bytes = stack_budget.unwrap_or(1024 * 1024);
         assert!(
             bytes > 0,
@@ -349,7 +369,7 @@ impl QuickJsJavaScriptRuntime {
             prepared_classic_scripts: Vec::new(),
             module_compilation_wake: None,
             code_cache: None,
-            intl: Rc::new(environment),
+            environment: Rc::new(environment.into()),
         }
     }
 }
@@ -1756,7 +1776,7 @@ fn create_realm(
     host: Rc<RefCell<dyn JavaScriptHostBindings>>,
     realms: &Rc<RefCell<Vec<JavaScriptRealm>>>,
     shared_hooks: Option<Rc<Hooks>>,
-    intl: Rc<IntlEnvironment>,
+    environment: Rc<QuickJsEnvironment>,
 ) -> JavaScriptRealm {
     let profiling = browser_tracing::profile_input();
     let realm_started = profiling.then(std::time::Instant::now);
@@ -1774,7 +1794,7 @@ fn create_realm(
             task_tracker: Some(context.task_attribution_tracker()),
             // Construct with the agent's services. A default Hooks would
             // instantiate a second set of locale providers for every realm.
-            intl,
+            environment,
             wrappers: Default::default(),
             script_tool_invocation: Default::default(),
             checkpoint_running: Default::default(),
@@ -1787,16 +1807,16 @@ fn create_realm(
     context.set_rejection_tracker(Some(Box::new(Tracker(hooks.clone()))));
     // QuickJS already supplies the ECMA-262 locale methods. Only replace
     // them when the embedder has supplied the optional ECMA-402 services.
-    if let Some(provider) = &hooks.intl.provider {
-        intl::install(&mut context, hooks.intl.default_time_zone.as_ref(), provider.clone())
+    if let Some(provider) = &hooks.environment.intl.provider {
+        intl::install(&mut context, hooks.environment.intl.default_time_zone.as_ref(), provider.clone())
             .expect("Intl installation");
     }
     console::install(&mut context).expect("console installation");
     regexp::install(&mut context).expect("RegExp legacy state installation");
     array_from_async::install(&mut context).expect("Array.fromAsync installation");
-    // V8 WasmJs::Install: every context gets the WebAssembly namespace,
-    // here as a lazy property materialized on first read.
-    wasm::install(&mut context).expect("WebAssembly installation");
+    if let Some(wasm) = &hooks.environment.wasm {
+        wasm.install(&mut context);
+    }
     if let Some(start) = services_started {
         eprintln!(
             "javascript-realm-profile phase=services ms={:.3}",
@@ -2140,7 +2160,7 @@ impl JavaScriptRuntime for QuickJsJavaScriptRuntime {
             host,
             &self.realms,
             None,
-            self.intl.clone(),
+            self.environment.clone(),
         )
     }
 
@@ -3327,7 +3347,7 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
             host,
             &realms,
             Some(hooks.clone()),
-            hooks.intl.clone(),
+            hooks.environment.clone(),
         ))
     }
     fn WithRealm(
@@ -4667,6 +4687,77 @@ mod tests {
         assert_eq!(thrown.kind, JavaScriptExceptionKind::kTypeError);
         assert_eq!(thrown.message, "TypeError: boom");
         assert!(thrown.stack.contains("nested (https://test/call.js:"));
+    }
+
+    #[test]
+    fn webassembly_is_per_agent_and_installed_per_realm() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+        use wasm_engine::{WasmEngine, WasmProvider, WasmiProvider};
+
+        #[derive(Default)]
+        struct CountingProvider(AtomicUsize);
+        impl WasmProvider for CountingProvider {
+            fn create(&self) -> Box<dyn WasmEngine> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                WasmiProvider.create()
+            }
+        }
+
+        for enabled in [false, true] {
+            let provider = Arc::new(CountingProvider::default());
+            let mut runtime = QuickJsJavaScriptRuntime::with_environment(
+                None,
+                QuickJsEnvironment {
+                    intl: IntlEnvironment { provider: None, default_time_zone: None },
+                    wasm: enabled.then(|| Wasm::new(provider.clone())),
+                },
+            );
+            let parent = runtime.CreateRealm(Rc::new(RefCell::new(EmptyHost)));
+            let child = runtime.CreateChildRealm(&parent, Rc::new(RefCell::new(EmptyHost))).unwrap();
+            let source = if enabled {
+                r#"
+                    if ("Intl" in globalThis) throw Error("unexpected Intl");
+                    if (typeof Object.getOwnPropertyDescriptor(globalThis, "WebAssembly").get !== "function")
+                        throw Error("WebAssembly should be lazy");
+                    const api = WebAssembly;
+                    if (api.seen) throw Error("shared namespace");
+                    api.seen = true;
+                "#
+            } else {
+                r#"
+                    if ("WebAssembly" in globalThis) throw Error("unexpected WebAssembly");
+                    if (new Uint8Array(4).byteLength !== 4) throw Error("missing typed arrays");
+                "#
+            };
+            for (index, realm) in [&parent, &child].into_iter().enumerate() {
+                let result = runtime.Evaluate(realm, source, "wasm-namespace.js");
+                assert!(result.Succeeded(), "{:?}", result.exception);
+                assert_eq!(provider.0.load(Ordering::SeqCst), if enabled { index } else { 0 });
+                if enabled {
+                    let result = runtime.Evaluate(realm, r#"
+                        // (import "m" "f" (func $f (result i32)))
+                        // (func (export "call") (result i32) call $f)
+                        const bytes = new Uint8Array([
+                            0,97,115,109,1,0,0,0,1,5,1,96,0,1,127,2,7,1,1,109,1,102,0,0,
+                            3,2,1,0,7,8,1,4,99,97,108,108,0,1,10,6,1,4,0,16,0,11
+                        ]);
+                        const module = new api.Module(bytes);
+                        const instance = new api.Instance(module, {m: {f: () => 42}});
+                        if (instance.exports.call() !== 42) throw Error("host import");
+                        const memory = new api.Memory({initial: 1, maximum: 2});
+                        const old = memory.buffer;
+                        memory.grow(1);
+                        if (old.byteLength || memory.buffer.byteLength !== 131072)
+                            throw Error("memory buffer");
+                    "#, "wasm-provider.js");
+                    assert!(result.Succeeded(), "{:?}", result.exception);
+                    assert_eq!(provider.0.load(Ordering::SeqCst), index + 1);
+                }
+            }
+        }
     }
 
     #[test]

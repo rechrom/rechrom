@@ -75,9 +75,6 @@ fn main() {
             // MessageEvent on the target Window's posted-message task
             // source (`dom_bindings::window_post_message`) over the Page's
             // frame door for the incumbent and source Windows.
-            // indexedDB (window_or_worker_global_scope_indexed_database.idl,
-            // GlobalIndexedDB::indexedDB): the Window store's IDBFactory
-            // (webapi_indexeddb).
             // closed / length / opener (DOMWindow::closed / length /
             // openerForBindings): the facade reads the Window's frame through
             // the Page's frame door (`dom_bindings::invocation`). length is
@@ -86,7 +83,7 @@ fn main() {
             host: &[
                 "fetch", "matchMedia", "localStorage", "sessionStorage", "getSelection",
                 "getComputedStyle", "history", "navigation", "customElements", "trustedTypes",
-                "postMessage", "name", "closed", "length", "opener", "indexedDB",
+                "postMessage", "name", "closed", "length", "opener",
                 // visualViewport (window.idl): the Window store's
                 // VisualViewport (`window_supplements`).
                 "visualViewport",
@@ -122,8 +119,7 @@ fn main() {
                 // Window-owned CLIPBOARD object.
                 "clipboard",
             ],
-            // NavigatorGPU (navigator_gpu.idl): the facade answers the
-            // Window store's GPU (webapi_webgpu). NavigatorBeacon
+            // NavigatorBeacon
             // (navigator_beacon.idl): the facade runs sendBeacon over the
             // Window's loader (webapi_fetch `beacon`).
             // connection / userActivation (navigator_network_information.idl,
@@ -134,7 +130,7 @@ fn main() {
             // store's LockManager, Permissions and StorageManager
             // (webapi_fetch `locks`, `permissions`, `storage_manager`).
             host: &[
-                "gpu", "sendBeacon", "connection", "userActivation", "locks", "permissions",
+                "sendBeacon", "connection", "userActivation", "locks", "permissions",
                 "storage",
             ],
         },

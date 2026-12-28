@@ -29,8 +29,8 @@ pub struct FetchCall<'a> {
 impl FetchCall<'_> {
     /// Whether the call belongs to the Window's own store: the Navigation
     /// API's owners (and the NavigateEvent constructor's Navigation), the
-    /// XMLHttpRequests (over the Window's loader), the messaging objects
-    /// and the dedicated Workers, created with no receiver.
+    /// XMLHttpRequests (over the Window's loader) and messaging objects,
+    /// created with no receiver.
     pub fn UsesWindowStore(&self) -> bool {
         self.receiver == 0
             && (crate::bindings::IsNavigation(self.interface)
@@ -38,7 +38,6 @@ impl FetchCall<'_> {
                 || crate::messaging::IsMessaging(self.interface)
                 || crate::websocket::IsWebSocket(self.interface)
                 || self.interface == "EventSource"
-                || crate::workers::dedicated_worker::IsWorker(self.interface)
                 // FileReader's loader tasks and BroadcastChannel's message
                 // tasks run on the Window's task runners.
                 || matches!(self.interface, "FileReader" | "BroadcastChannel")
