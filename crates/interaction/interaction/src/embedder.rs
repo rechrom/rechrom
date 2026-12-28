@@ -7,8 +7,7 @@
 //! Each item is listed by name; this topic never re-exports a whole crate.
 
 pub use interaction_input::host::input_preferences::{
-    DragPreferences, FlingDecelerationRate, InputPreferences, KeyBindings, KeyboardPreferences,
-    ScrollPreferences, TouchScrollThresholds,
+    DragPreferences, InputPreferences, KeyBindings, KeyboardPreferences, ScrollPreferences,
 };
 
 /// DragController and DataTransfer values of a system drag the embedding starts or

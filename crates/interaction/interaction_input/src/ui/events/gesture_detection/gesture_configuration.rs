@@ -51,20 +51,20 @@ impl Default for GestureProviderConfig {
 }
 
 impl GestureProviderConfig {
-    // gesture_provider_config_helper.cc:30-40, gesture_configuration_android.cc:47-66.
+    // gesture_provider_config_helper.cc:30-40, gesture_configuration_ios.cc:26-31.
+    // All widgets recognize touch in DIPs, independent of display scale. Keep
+    // UIScrollView's per-axis hysteresis and fling limits (DIP/s) together.
     pub(crate) fn ForWidget(scroll: ScrollPreferences) -> Self {
-        let mut config = Self {
-            use_scroll_view_gestures: scroll.use_scroll_view_gestures,
+        const TOUCH_SLOP: f32 = 10.;
+        Self {
+            use_scroll_view_gestures: true,
             velocity_from_deliveries: scroll.velocity_from_deliveries,
+            touch_slop: TOUCH_SLOP,
+            span_slop: TOUCH_SLOP * 2.,
+            stylus_slop: TOUCH_SLOP * 1.5,
+            minimum_fling_velocity: 250.,
+            maximum_fling_velocity: 17_000.,
             ..Self::default()
-        };
-        if let Some(settings) = scroll.touch_thresholds {
-            config.touch_slop = settings.touch_slop as f32;
-            config.span_slop = config.touch_slop * 2.0;
-            config.stylus_slop = config.touch_slop * 1.5;
-            config.minimum_fling_velocity = settings.minimum_fling_velocity as f32;
-            config.maximum_fling_velocity = settings.maximum_fling_velocity as f32;
         }
-        config
     }
 }

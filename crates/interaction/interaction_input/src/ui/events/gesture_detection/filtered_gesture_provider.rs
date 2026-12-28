@@ -258,26 +258,20 @@ mod tests {
     }
 
     #[test]
-    fn fling_velocity_uses_touch_samples_and_widget_thresholds() {
-        use crate::host::input_preferences::{ScrollPreferences, TouchScrollThresholds};
-        let mut provider =
-            FilteredGestureProvider::new(GestureProviderConfig::ForWidget(ScrollPreferences {
-                touch_thresholds: Some(TouchScrollThresholds {
-                    touch_slop: 8,
-                    minimum_fling_velocity: 50,
-                    maximum_fling_velocity: 1500,
-                }),
-                ..Default::default()
-            }));
-        // A constant 2000 DIP/s drag. Its first move exceeds the widget's
-        // slop, but not the default 15 DIP. The up sample is stationary.
+    fn widget_uses_shared_touch_slop_and_caps_fling_velocity() {
+        let mut provider = FilteredGestureProvider::new(GestureProviderConfig::ForWidget(
+            Default::default(),
+        ));
+        // Cross 10 DIP on the first move. Sustain 30,000 DIP/s over all
+        // three intervals used to estimate release velocity.
         let mut events = Vec::new();
         for (kind, id, time, x) in [
             (Type::kTouchStart, 1, 1_000_000, 10.),
             (Type::kTouchMove, 2, 1_006_000, 22.),
-            (Type::kTouchMove, 3, 1_016_000, 42.),
-            (Type::kTouchMove, 4, 1_026_000, 62.),
-            (Type::kTouchEnd, 5, 1_029_000, 62.),
+            (Type::kTouchMove, 3, 1_016_000, 322.),
+            (Type::kTouchMove, 4, 1_026_000, 622.),
+            (Type::kTouchMove, 5, 1_036_000, 922.),
+            (Type::kTouchEnd, 6, 1_039_000, 922.),
         ] {
             assert!(provider.OnTouchEvent(&touch(kind, id, time, x)).succeeded);
             events.extend(provider.OnTouchEventAck(id, false, true));
@@ -289,7 +283,7 @@ mod tests {
         assert_eq!(begin.unique_touch_event_id, 2);
         let fling = events.last().unwrap();
         assert_eq!(fling.GetType(), Type::kGestureFlingStart);
-        assert_eq!(fling.data.fling_start.velocity_x, 1500.);
+        assert_eq!(fling.data.fling_start.velocity_x, 17_000.);
     }
 
     #[test]

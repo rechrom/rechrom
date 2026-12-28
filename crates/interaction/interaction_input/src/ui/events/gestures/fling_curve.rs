@@ -3,8 +3,11 @@
 // Rechrom's shared motion policy uses the projection in Apple's WWDC18
 // session 803, Designing Fluid Interfaces, in place of the desktop fit.
 // https://developer.apple.com/videos/play/wwdc2018/803/
-use crate::host::input_preferences::FlingDecelerationRate;
 use gfx::Vector2dF;
+
+// UIScrollView.DecelerationRate.normal, velocity retained per millisecond.
+// The compositor receives the same rate for the transition at an edge.
+pub(crate) const DECELERATION_RATE: f64 = 0.998;
 
 pub struct FlingCurve {
     velocity: Vector2dF,
@@ -13,8 +16,8 @@ pub struct FlingCurve {
 }
 
 impl FlingCurve {
-    pub fn new(velocity: Vector2dF, rate: FlingDecelerationRate) -> Self {
-        let r = rate.value();
+    pub fn new(velocity: Vector2dF) -> Self {
+        let r = DECELERATION_RATE;
         Self {
             velocity,
             log_rate_per_second: 1000.0 * r.ln(),
@@ -63,8 +66,8 @@ pub(crate) struct ScrollViewFlingCurve {
 impl ScrollViewFlingCurve {
     pub(crate) const STOP_SPEED: f64 = 10.; // DIP/s per axis, before gain.
 
-    pub(crate) fn new(initial: [f64; 2], rate: FlingDecelerationRate) -> Self {
-        let r = rate.value();
+    pub(crate) fn new(initial: [f64; 2]) -> Self {
+        let r = DECELERATION_RATE;
         Self {
             initial,
             retained: 1.,
@@ -115,7 +118,7 @@ mod tests {
 
     #[test]
     fn native_deceleration_matches_recorded_three_x_pixels() {
-        let mut curve = ScrollViewFlingCurve::new([0., 1010.29517], Default::default());
+        let mut curve = ScrollViewFlingCurve::new([0., 1010.29517]);
         let mut y = 220.;
         let mut samples = Vec::new();
         for n in 1..=46 {
@@ -130,7 +133,7 @@ mod tests {
 
     #[test]
     fn scroll_view_integrates_each_interval_and_stops_axes_independently() {
-        let mut curve = ScrollViewFlingCurve::new([10.1, -5000.], FlingDecelerationRate::default());
+        let mut curve = ScrollViewFlingCurve::new([10.1, -5000.]);
         let mut retained = 1.;
         for ms in [8, 17, 75, 300] {
             let x = ms as f64 * 0.998_f64.ln();

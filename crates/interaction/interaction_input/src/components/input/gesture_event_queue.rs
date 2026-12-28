@@ -8,7 +8,6 @@
 use super::fling_controller::{Config as FlingConfig, FlingController, FlingControllerOutput};
 use crate::{
     base::time::time::TimeTicks,
-    host::input_preferences::ScrollPreferences,
     public::{
         common::input::{web_gesture_event::WebGestureEvent, web_input_event::Type},
         mojom::input::input_event_result::{InputEventResultSource, InputEventResultState},
@@ -72,19 +71,16 @@ impl<Callback> Default for GestureEventQueue<Callback> {
     }
 }
 impl<Callback> GestureEventQueue<Callback> {
-    pub fn ForWidget(scroll: ScrollPreferences) -> Self {
+    pub fn ForWidget() -> Self {
         Self::new(Config {
             fling_config: FlingConfig {
-                deceleration_rate: scroll.fling_deceleration_rate,
-                use_scroll_view_gestures: scroll.use_scroll_view_gestures,
+                use_scroll_view_gestures: true,
                 // components/input/input_router_config_helper.cc:32-42.
-                touchscreen_tap_suppression: scroll.fling_tap_suppression.map_or_else(
-                    Default::default,
-                    |timeout| super::tap_suppression_controller::Config {
-                        enabled: true,
-                        max_cancel_to_down_microseconds: timeout.as_micros() as i64,
-                    },
-                ),
+                // A finger braking inertia must not also activate the page.
+                touchscreen_tap_suppression: super::tap_suppression_controller::Config {
+                    enabled: true,
+                    max_cancel_to_down_microseconds: 400_000,
+                },
                 ..Default::default()
             },
             ..Default::default()
@@ -416,10 +412,7 @@ mod tests {
     }
     #[test]
     fn catching_a_return_blocks_the_tap_without_restarting_the_curve() {
-        let mut queue = GestureEventQueue::<()>::ForWidget(ScrollPreferences {
-            fling_tap_suppression: Some(std::time::Duration::from_millis(400)),
-            ..Default::default()
-        });
+        let mut queue = GestureEventQueue::<()>::ForWidget();
         let time = TimeTicks::FromInternalValue;
         queue.TouchReturnInterrupted(time(10_000));
         for kind in [Type::kGestureTapDown, Type::kGestureTap] {
@@ -432,10 +425,7 @@ mod tests {
 
     #[test]
     fn brake_suppresses_only_the_stopping_tap_even_with_a_slow_touch_ack() {
-        let mut queue = GestureEventQueue::<()>::ForWidget(ScrollPreferences {
-            fling_tap_suppression: Some(std::time::Duration::from_millis(400)),
-            ..Default::default()
-        });
+        let mut queue = GestureEventQueue::<()>::ForWidget();
         let time = TimeTicks::FromInternalValue;
         let mut start = gesture(Type::kGestureFlingStart);
         start.data.fling_start.velocity_y = -2500.;
@@ -460,7 +450,7 @@ mod tests {
     }
 
     fn scroll_view_queue() -> GestureEventQueue {
-        GestureEventQueue::ForWidget(ScrollPreferences::default())
+        GestureEventQueue::ForWidget()
     }
 
     fn touch_gesture(kind: Type, us: i64) -> WebGestureEvent {
@@ -847,10 +837,7 @@ mod tests {
         for hz in [60, 90, 120] {
             // The platform curve projects from the absolute start time.
             // ScrollView integrates each interval, including dropped frames.
-            let mut queue: GestureEventQueue = GestureEventQueue::ForWidget(ScrollPreferences {
-                use_scroll_view_gestures: false,
-                ..Default::default()
-            });
+            let mut queue: GestureEventQueue = GestureEventQueue::default();
             let mut start = gesture(Type::kGestureFlingStart);
             start.data.fling_start.velocity_x = 2000.;
             start.data.fling_start.velocity_y = -1000.;
@@ -911,19 +898,13 @@ mod tests {
     }
 
     #[test]
-    fn fling_cancellation_and_document_replacement_keep_the_widget_rate() {
-        use crate::host::input_preferences::FlingDecelerationRate;
+    fn fling_cancellation_and_document_replacement_keep_the_engine_rate() {
         // Compare both curves at 10 ms, including after DocumentDetached.
-        let x = 10. * 0.99_f64.ln();
-        for (use_scroll_view_gestures, expected) in [
-            (false, 904.382),
-            (true, (1000. * (1. + x + x * x / 2.)) as f32),
+        let x = 10. * 0.998_f64.ln();
+        for (mut queue, expected) in [
+            (GestureEventQueue::<()>::default(), (1000. * x.exp()) as f32),
+            (GestureEventQueue::ForWidget(), (1000. * (1. + x + x * x / 2.)) as f32),
         ] {
-            let mut queue: GestureEventQueue = GestureEventQueue::ForWidget(ScrollPreferences {
-                use_scroll_view_gestures,
-                fling_deceleration_rate: FlingDecelerationRate::new(0.99).unwrap(),
-                ..Default::default()
-            });
             let mut start = gesture(Type::kGestureFlingStart);
             start.data.fling_start.velocity_x = 1000.;
             for _ in 0..2 {

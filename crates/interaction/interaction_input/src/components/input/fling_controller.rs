@@ -4,7 +4,6 @@
 use super::tap_suppression_controller::{Config as TapConfig, TapSuppressionController};
 use crate::{
     base::time::time::TimeTicks,
-    host::input_preferences::FlingDecelerationRate,
     public::{
         common::input::{
             web_gesture_event::{
@@ -19,7 +18,8 @@ use crate::{
     ui::events::{
         blink::fling_booster::FlingBooster,
         gestures::{
-            fling_curve::ScrollViewFlingCurve, scroll_view_fling_booster::ScrollViewFlingBooster,
+            fling_curve::{ScrollViewFlingCurve, DECELERATION_RATE},
+            scroll_view_fling_booster::ScrollViewFlingBooster,
             web_gesture_curve_impl::WebGestureCurveImpl,
         },
     },
@@ -30,7 +30,6 @@ use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Default)]
 pub struct Config {
-    pub deceleration_rate: FlingDecelerationRate,
     pub use_scroll_view_gestures: bool,
     pub touchpad_tap_suppression: TapConfig,
     pub touchscreen_tap_suppression: TapConfig,
@@ -383,10 +382,7 @@ impl FlingController {
         }
         self.fling_curve = Some(if scroll_view {
             ActiveCurve::ScrollView {
-                curve: ScrollViewFlingCurve::new(
-                    fling.routed_pan_velocity(),
-                    self.config.deceleration_rate,
-                ),
+                curve: ScrollViewFlingCurve::new(fling.routed_pan_velocity()),
                 clock: ScrollViewFlingClock {
                     stamp: fling.lift_time,
                     last_tick: None,
@@ -400,7 +396,6 @@ impl FlingController {
             ActiveCurve::Platform(WebGestureCurveImpl::CreateFromDefaultPlatformCurve(
                 event.SourceDevice(),
                 velocity,
-                self.config.deceleration_rate,
             ))
         });
         self.last_progress_time = TimeTicks::new();
@@ -453,7 +448,7 @@ impl FlingController {
             let step = TouchFlingStep {
                 frame_time: now,
                 duration,
-                deceleration_rate: self.config.deceleration_rate.value(),
+                deceleration_rate: DECELERATION_RATE,
                 gain,
                 release_velocity_ratio: release_velocity_ratio.take(),
             };
@@ -538,7 +533,7 @@ impl FlingController {
                     duration: Duration::from_micros(
                         now.ToInternalValue().abs_diff(start.ToInternalValue()),
                     ),
-                    deceleration_rate: self.config.deceleration_rate.value(),
+                    deceleration_rate: DECELERATION_RATE,
                     gain: [1.; 2],
                     release_velocity_ratio: None,
                 }

@@ -45,91 +45,16 @@ impl Default for DragPreferences {
     }
 }
 
-/// Velocity retained per millisecond. The common default follows
-/// UIScrollView.DecelerationRate.normal (Apple WWDC18, session 803).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct FlingDecelerationRate(f64);
-
-impl FlingDecelerationRate {
-    pub fn new(rate: f64) -> Option<Self> {
-        (rate > 0.0 && rate < 1.0).then_some(Self(rate))
-    }
-
-    pub fn value(self) -> f64 {
-        self.0
-    }
-}
-
-impl Default for FlingDecelerationRate {
-    fn default() -> Self {
-        Self(0.998)
-    }
-}
-
-// Construction excludes NaN.
-impl Eq for FlingDecelerationRate {}
-
-/// Native gesture thresholds in widget DIPs and DIPs/second. The platform
-/// supplies them together, before the widget admits its first touch.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TouchScrollThresholds {
-    pub touch_slop: u32,
-    pub minimum_fling_velocity: u32,
-    pub maximum_fling_velocity: u32,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ScrollPreferences {
-    /// Device-independent scroll-view thresholds and pan/fling policy for touch only.
-    pub use_scroll_view_gestures: bool,
     /// Use the final real contact in each delivery for scroll velocity.
     /// Coalesced history still travels with the event to the document.
     pub velocity_from_deliveries: bool,
-    pub touch_thresholds: Option<TouchScrollThresholds>,
-    pub fling_deceleration_rate: FlingDecelerationRate,
-    /// GestureConfiguration::fling_max_cancel_to_down_time_in_ms.
-    /// None leaves touchscreen tap suppression disabled.
-    pub fling_tap_suppression: Option<std::time::Duration>,
     pub native_shift_wheel: bool,
     pub handle_wheel_modifiers: bool,
     pub page_overlap_limit: Option<u32>,
     pub center_on_middle_click: bool,
     pub disable_thumb_snap_back: bool,
-}
-
-impl Default for ScrollPreferences {
-    fn default() -> Self {
-        Self {
-            // A touchscreen can be attached to any host. The recognizer
-            // selects this path by pointer type, independently of wheel input.
-            use_scroll_view_gestures: true,
-            velocity_from_deliveries: false,
-            touch_thresholds: None,
-            fling_deceleration_rate: Default::default(),
-            fling_tap_suppression: None,
-            native_shift_wheel: false,
-            handle_wheel_modifiers: false,
-            page_overlap_limit: None,
-            center_on_middle_click: false,
-            disable_thumb_snap_back: false,
-        }
-    }
-}
-
-impl ScrollPreferences {
-    /// Shared touch policy in DIPs and DIPs/s. UIScrollView (iOS 18.6,
-    /// 22G86), gesture_configuration_ios.cc:26-31 and gesture_configuration.h:209-216.
-    pub fn mobile() -> Self {
-        Self {
-            touch_thresholds: Some(TouchScrollThresholds {
-                touch_slop: 10,
-                minimum_fling_velocity: 250,
-                maximum_fling_velocity: 17_000,
-            }),
-            fling_tap_suppression: Some(std::time::Duration::from_millis(400)),
-            ..Self::default()
-        }
-    }
 }
 
 /// Platform defaults for WebPreferences and WebFrameWidgetImpl, shared

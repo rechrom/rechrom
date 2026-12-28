@@ -79,6 +79,7 @@ pub struct ScrollElasticityHelperImpl {
     // Rust identity mapping of source non-owning raw_ptr. The current call
     // supplies its live host; no Page/HostImpl reference is retained.
     host_impl_: compositor_tree::LayerTreeHostId,
+    touchscreen_scroll_: bool,
     snap_translation_to_pixels_: bool,
 }
 impl ScrollElasticityHelperImpl {
@@ -87,8 +88,12 @@ impl ScrollElasticityHelperImpl {
     pub fn new(owner: compositor_tree::LayerTreeHostId) -> Self {
         Self {
             host_impl_: owner,
+            touchscreen_scroll_: false,
             snap_translation_to_pixels_: false,
         }
+    }
+    pub(super) fn SetTouchscreenScroll(&mut self, direct: bool) {
+        self.touchscreen_scroll_ = direct;
     }
     pub(super) fn SetSnapTranslationToPixels(&mut self, enabled: bool) {
         self.snap_translation_to_pixels_ = enabled;
@@ -226,9 +231,9 @@ impl ScrollElasticityHelperImpl {
     pub fn IsUserOverscrollable<C: ElasticityQueries>(&self, host: &C, id: ElementId) -> bool {
         self.ValidateHost(host);
         if self.IsRoot(host, id) {
-            return host.enable_elastic_overscroll_on_root();
+            return self.touchscreen_scroll_ || host.enable_elastic_overscroll_on_root();
         }
-        host.enable_elastic_overscroll_for_subscroll()
+        (self.touchscreen_scroll_ || host.enable_elastic_overscroll_for_subscroll())
             && self.GetNode(host, id).is_some_and(|node| {
                 ShouldAllowOverscrollEffect(node, host.GetScrollTree(), Some(host))
             })

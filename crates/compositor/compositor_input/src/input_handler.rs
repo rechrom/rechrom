@@ -616,6 +616,17 @@ impl InputHandler {
         let leave_momentum = !enter_momentum
             && state.delta_granularity() == ScrollGranularity::kScrollByPrecisePixel;
         let status = self.ScrollBegin(host, state, input);
+        // cc/input/input_handler.cc:1063-1073. Direct touch has its own
+        // elastic return even on hosts with no native wheel rubber-banding.
+        // Allocate only on first touch and reselect the source on every
+        // begin, including synthetic wheel begins on hybrid devices.
+        let direct = input == ScrollInputType::kTouchscreen;
+        if direct && self.scroll_elasticity_helper_.is_none() {
+            self.scroll_elasticity_helper_ = Some(host.CreateScrollElasticityHelper());
+        }
+        if let Some(helper) = self.scroll_elasticity_helper_.as_mut() {
+            helper.SetTouchscreenScroll(direct);
+        }
         // Source: blink ElasticOverscrollController::
         // ObserveGestureEventAndResult. Synthetic GestureScrollBegin still
         // establishes cc's scroll latch, but does not alter elastic state.
@@ -630,7 +641,7 @@ impl InputHandler {
                 id,
                 enter_momentum,
                 leave_momentum,
-                input == ScrollInputType::kTouchscreen,
+                direct,
             );
         }
         status
@@ -781,9 +792,10 @@ impl InputHandler {
             // the latched node still follow its own per-axis CSS policy.
             let overscroll_behavior = if !root {
                 let behavior = node_read!(host, &node, |n| n.overscroll_behavior);
-                unused = if host.feature(InputFeature::OverscrollEffectOnNonRootScrollers) {
+                let direct = state.is_direct_manipulation();
+                unused = if direct || host.feature(InputFeature::OverscrollEffectOnNonRootScrollers) {
                     crate::scroll_update::LocalOverscrollDelta(
-                        behavior, unused, state.is_direct_manipulation().then_some(excess),
+                        behavior, unused, direct.then_some(excess),
                     )
                 } else {
                     Vector2dF::default()

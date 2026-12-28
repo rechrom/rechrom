@@ -32,7 +32,9 @@ pub struct CompositorPreferences {
     pub xr_hit_testing: bool,
     pub opaque_solid_color_layers_only: bool,
     pub uniform_corner_radii_only: bool,
+    /// Native support for wheel effects on nested scrollers.
     pub elastic_overscroll_supported: bool,
+    /// Native wheel elasticity. Direct touch always supports root rubber-banding.
     pub elastic_overscroll_on_root: bool,
     pub high_dpi_tile_size: Option<u16>,
     pub painted_overlay_scrollbars: bool,

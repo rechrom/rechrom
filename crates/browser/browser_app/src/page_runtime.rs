@@ -1126,7 +1126,7 @@ impl ImplPresentation {
         Self {
             cursor_control: Default::default(),
             input_document_generation: 1,
-            gestures: GestureEventQueue::ForWidget(scroll),
+            gestures: GestureEventQueue::ForWidget(),
             touch_router: None,
             gesture_touch_action: None,
             presentation_feedback,
@@ -2269,15 +2269,15 @@ fn run_impl(
                 };
                 // Stop the old curve on the input sequence. The page still
                 // decides whether the new contact may generate a tap or drag.
-                if scroll.use_scroll_view_gestures && contact == Some(true) && presentation.gestures.fling_in_progress() {
+                if contact == Some(true) && presentation.gestures.fling_in_progress() {
                     if let Some(cancel) = router.TakePendingFlingCancel(ack.document_generation, scale)
                     {
                         presentation.handle_gesture(cancel, &main)?;
                     }
                 }
                 if let Some(down) = contact.filter(|_| presentation.compositor.is_some()) {
-                    let widget_scale = scroll.use_scroll_view_gestures.then_some(scale);
-                    let stamp = if !down && widget_scale.is_some() {
+                    let widget_scale = Some(scale);
+                    let stamp = if !down {
                         lift_time(&touch, queued_at)
                     } else {
                         touch.timestamp.unwrap_or(queued_at)
@@ -2299,11 +2299,9 @@ fn run_impl(
                 }
                 sampled_input |= pending.is_some();
                 let asynchronous = touch.compositor_nonblocking;
-                _pending_input = if scroll.use_scroll_view_gestures {
-                    host_pan.admit(&touch, ack.document_generation, ack.unique_touch_event_id, pending)
-                } else {
-                    pending
-                };
+                _pending_input = host_pan.admit(
+                    &touch, ack.document_generation, ack.unique_touch_event_id, pending,
+                );
                 if browser_tracing::enabled() {
                     browser_tracing::instant(
                         "input",

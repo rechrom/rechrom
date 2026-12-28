@@ -16,7 +16,7 @@ use crate::public::common::input::web_touch_point::TouchState::*;
 use std::time::Duration;
 
 fn provider() -> FilteredGestureProvider {
-    FilteredGestureProvider::new(GestureProviderConfig::ForWidget(ScrollPreferences::mobile()))
+    FilteredGestureProvider::new(GestureProviderConfig::ForWidget(ScrollPreferences::default()))
 }
 
 fn touch(kind: Type, id: u32, translation: [f64; 2]) -> WebTouchEvent {
@@ -66,7 +66,8 @@ fn default_widget_pans_without_native_delivery_timing() {
     let config = GestureProviderConfig::ForWidget(ScrollPreferences::default());
     let slop = f64::from(config.touch_slop);
     let mut p = FilteredGestureProvider::new(config);
-    // Desktop and Web touch packets need no mobile delivery metadata.
+    assert_eq!(slop, 10.);
+    // A host without delivery metadata uses the same touch thresholds.
     for (id, kind, position, expected) in [
         (1, kTouchStart, [0., 0.], None),
         (2, kTouchMove, [slop + 4., 2.], Some([4., 0.])),
@@ -535,7 +536,7 @@ fn turning_a_corner_projects_both_actions_before_the_release_blend() {
         send(&mut p, contact(kTouchMove, 3, 20, last));
         let end = send(&mut p, contact(kTouchEnd, 4, 22, last)).pop().unwrap();
         assert_eq!(end.GetType(), kGestureFlingStart);
-        let mut queue = GestureEventQueue::<()>::ForWidget(ScrollPreferences::mobile());
+        let mut queue = GestureEventQueue::<()>::ForWidget();
         queue.TouchPanEnded(end.unique_touch_event_id, axes, false);
         queue.PassToFlingController(&end, end.TimeStamp(), false);
         let v = queue.CurrentFlingVelocity();
@@ -602,7 +603,7 @@ fn raw_sample_pan_still_expires_after_a_long_gap() {
 fn direct_pan() -> FilteredGestureProvider {
     FilteredGestureProvider::new(GestureProviderConfig::ForWidget(ScrollPreferences {
         velocity_from_deliveries: true,
-        ..ScrollPreferences::mobile()
+        ..ScrollPreferences::default()
     }))
 }
 
@@ -665,7 +666,7 @@ fn catching_a_fling_brakes_on_down_and_only_the_new_pan_can_restart_it() {
 
     for reverse in [false, true] {
         let mut p = direct_pan();
-        let mut queue = GestureEventQueue::<()>::ForWidget(ScrollPreferences::mobile());
+        let mut queue = GestureEventQueue::<()>::ForWidget();
         send(&mut p, contact(kTouchStart, 1, 0, [0.; 2]));
         send(&mut p, contact(kTouchMove, 2, 10, [0., -30.]));
         let up = send(&mut p, contact(kTouchEnd, 3, 12, [0., -30.])).pop().unwrap();
