@@ -601,7 +601,7 @@ and they name only the engine and its construction values
 `CompositorViewportState`, `ProxyImplInit`, `MainToImplTask`,
 `ImplToMainTask`, `BeginMainFrameState`, the `CompositorFrame*` /
 resource aliases) and the
-`compositor::{mutation, input, output, frame, resources}` topics; the
+`compositor::{mutation, input, output, frame, resources, slim}` topics; the
 translated cc classes (`cc`, `ui`, `runtime`, `engine`) are crate-private,
 and no crate outside `crates/compositor` depends on an impl package. The
 cc classes work on concrete types: there is no `adapter` module and no
@@ -1002,6 +1002,11 @@ swap/present are host responsibilities.
   (view/document identity, URL, stage, kind, terminal state); native and
   headless hosts both write one-line structured `rechrom-page-error` JSON to
   stderr. Window/display failures stay on the separate global Fatal boundary.
+- The window presentation sequence owns one compositor::slim::LayerTree.
+  It references the existing top-level Page Surfaces, including the browser
+  UI Page when present. Descendants stay embedded by their parent. The slim
+  FrameSink owns its UI resources and submits a separate window root frame
+  to the same Viz. A child-only update can reuse that root.
 - Browser chrome and popups use the same Page presentation contract;
   window-level Viz/Renderer consume their frames without reaching back into
   Pages.

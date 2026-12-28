@@ -1236,6 +1236,40 @@ impl PageFrameSelection {
             point,
         )
     }
+    // Source: core/editing/frame_selection.cc:1572-1625 and
+    // granularity_strategy.cc:72-88. A handle moves at character granularity.
+    // Both hits use the live viewport mapping and respect editing boundaries.
+    pub fn MoveRangeSelection(&self, base: (i32, i32), extent: (i32, i32)) {
+        if !self.frame.is_handle_visible.get() {
+            return;
+        }
+        let Some(base) = self.CaretSelectionForViewportPoint(base) else { return };
+        self.ExtendHandleSelection(base, extent);
+    }
+
+    pub fn MoveRangeSelectionExtent(&self, point: (i32, i32)) {
+        if !self.frame.is_handle_visible.get() {
+            return;
+        }
+        let Some(selection) = self.Current() else { return };
+        self.ExtendHandleSelection(selection, point);
+    }
+
+    fn ExtendHandleSelection(&self, mut selection: DOMSelection, point: (i32, i32)) {
+        let Some(extent) = self.CaretSelectionForViewportPoint(point) else { return };
+        if selection.anchor == extent.focus {
+            return;
+        }
+        selection.focus = extent.focus;
+        self.SetSelection(Some(selection), SetSelectionOptions {
+            should_close_typing: true,
+            should_clear_typing_style: true,
+            should_show_handle: true,
+            set_selection_by: SetSelectionBy::kUser,
+            ..Default::default()
+        });
+    }
+
     pub fn MoveCaretSelection(&self, point: (i32, i32)) {
         // WebLocalFrameImpl::MoveCaretSelection updates layout before mapping
         // widget viewport coordinates through the live VisualViewport owner.

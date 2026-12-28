@@ -33,7 +33,9 @@ pub type CompositorFrame = viz_common::CompositorFrame;
 /// The value submitted through LayerTreeFrameSink: the CompositorFrame with
 /// its LocalSurfaceId.
 pub type CompositorFrameSubmission =
-    compositor_draw::CompositorFrameSubmission<runtime::types::LocalSurfaceId, CompositorFrame>;
+    compositor_draw::CompositorFrameSubmission<
+        runtime::types::LocalSurfaceId, CompositorFrame, cc::trees::render_frame_metadata::RenderFrameMetadata,
+    >;
 
 /// Independent sequenced execution capability (an embedder service; cc's
 /// base::SequencedTaskRunner). The embedding may execute directly or enqueue

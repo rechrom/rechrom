@@ -261,6 +261,12 @@ pub fn NewCompositorServices(
     )
 }
 
+/// Separate UI allocator for the window producer. No Page raster state crosses
+/// the producer boundary, even if their resource ids coincide.
+pub fn NewWindowFrameSink(font_render: raster::FontRenderSettings) -> compositor::slim::FrameSink {
+    compositor::slim::FrameSink::new(Arc::new(NewPageRasterEngine(font_render)))
+}
+
 /// A Page's RasterEngine (one command-buffer identity per engine).
 pub(super) fn NewPageRasterEngine(font_render: raster::FontRenderSettings) -> RasterEngine {
     static NEXT_COMMAND_BUFFER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);

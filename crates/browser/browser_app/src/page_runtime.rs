@@ -93,6 +93,7 @@ impl FrameRoute {
 #[derive(Clone)]
 pub(crate) enum Event {
     SurfaceChanged(viz::adapter::SurfaceId),
+    Selection(crate::touch_selection::Handles),
     TopFixedColor(Option<u32>),
     Favicon(Option<image_resource::ImmutableImageBitmap>),
     LoadProgress(u8),
@@ -202,6 +203,7 @@ pub(crate) enum Patch {
     },
 }
 pub(crate) enum Command {
+    SelectionHandle(interaction::mutation::SelectionEdit),
     PrepareNavigation { token: u64 },
     CompleteAuxiliaryNavigationTarget {
         request_id: u64,
@@ -578,6 +580,7 @@ impl VisualPropertiesThrottle {
 }
 
 pub(crate) struct Handle {
+    pub selection: crate::touch_selection::TouchSelectionController,
     subscription: Arc<FrameSubscription>,
     pub document: Document,
     document_sender: mpsc::Sender<Command>,
@@ -901,6 +904,7 @@ pub(crate) fn spawn(params: Params) -> io::Result<Handle> {
     }
     source.request_begin_frame();
     Ok(Handle {
+        selection: Default::default(),
         subscription,
         document,
         document_sender: doc_sender,
@@ -1026,6 +1030,7 @@ impl From<io::Error> for RuntimeFailure {
 }
 
 struct ImplPresentation {
+    selection_changed: Arc<dyn Fn(crate::touch_selection::Handles) + Send + Sync>,
     scroll: platform::ScrollPreferences,
     input_document_generation: u64,
     cursor_control:
@@ -1125,6 +1130,10 @@ impl ImplPresentation {
             copy_output_redraw_pending: false,
             pending_resize: None,
             visual_properties_ack,
+            selection_changed: {
+                let events = events.clone();
+                Arc::new(move |handles| events(document, Event::Selection(handles)))
+            },
             surface_changed: {
                 let events = events.clone();
                 Arc::new(move |id| events(document, Event::SurfaceChanged(id)))
@@ -1828,6 +1837,7 @@ impl ImplPresentation {
                     // routed into the parent cc provider where their numeric
                     // namespace could collide with a tile resource.
                     child_reclaim: Arc::new(|_| {}),
+                    selection_changed: self.selection_changed.clone(),
                     surface_changed: self.surface_changed.clone(),
                     visual_properties_ack: self.visual_properties_ack.clone(),
                     presentation_feedback: self.presentation_feedback.clone(),
@@ -4064,6 +4074,9 @@ fn run_document(
             }
             Ok(Command::SystemCursorSize(size)) => page.Apply(size.into())?,
             Ok(Command::ResizeTask) => unreachable!("DocumentQueue resolves resize tasks"),
+            Ok(Command::SelectionHandle(edit)) => {
+                page.Apply(browser::page::PageHostInput::SelectionHandle(edit))?;
+            }
             Ok(Command::Active(active)) => {
                 page.Apply(browser::page::PageHostInput::Active(active))?;
                 // TextInputManager switches its active widget even if the new

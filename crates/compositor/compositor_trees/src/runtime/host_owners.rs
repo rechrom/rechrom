@@ -317,29 +317,50 @@ impl RasterContextLock {
         match *self {}
     }
 }
-/// cc::RenderFrameMetadataObserver (cc/trees/render_frame_metadata_observer.h).
-/// No observer is injected into this compositor, so the type has no value.
-pub enum RenderFrameMetadataObserver {}
+type ObservedMetadata = std::sync::Arc<crate::cc::trees::render_frame_metadata::RenderFrameMetadata>;
+
+/// cc/trees/render_frame_metadata_observer.h and Blink
+/// platform/widget/compositing/render_frame_metadata_observer_impl.cc:49-103,179-211.
+/// The software transport runs observer and sink on the same impl sequence.
+/// Tag the latest immutable value with the exact submission token. This also
+/// keeps a dropped frame from swallowing a selection change or clear.
+#[derive(Default, Clone)]
+pub struct RenderFrameMetadataObserver {
+    current: std::sync::Arc<std::sync::Mutex<Option<(u32, ObservedMetadata)>>>,
+}
 impl RenderFrameMetadataObserver {
     pub fn BindToCurrentSequence(&mut self) {
-        match *self {}
+        self.current.lock().unwrap().take();
     }
     pub fn DidEndScroll(&mut self) {
-        match *self {}
+        // This embedder does not subscribe to a separate scroll-end IPC.
     }
-    pub fn ReportScrollJankStats(&mut self, _total: u32, _janky: u32) {
-        match *self {}
+    pub fn ReportScrollJankStats(&mut self, total: u32, janky: u32) {
+        browser_tracing::instant("frame", "RenderFrameMetadata.ScrollJank",
+            &[("total", total as f64), ("janky", janky as f64)]);
     }
     pub fn ObserveRenderFrameSubmission(
         &mut self,
-        _metadata: &crate::cc::trees::render_frame_metadata::RenderFrameMetadata,
-        _frame: &mut super::metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>,
-        _force: bool,
+        metadata: &crate::cc::trees::render_frame_metadata::RenderFrameMetadata,
+        frame: &mut super::metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>,
+        force: bool,
     ) {
-        match *self {}
+        let mut last = self.current.lock().unwrap();
+        if let Some((token, previous)) = last.as_mut() {
+            if !force && previous.as_ref() == metadata {
+                *token = frame.frame_token;
+                return;
+            }
+        }
+        frame.send_frame_token_to_embedder = true;
+        *last = Some((frame.frame_token, std::sync::Arc::new(metadata.clone())));
+    }
+    pub fn for_frame(&self, token: u32) -> Option<ObservedMetadata> {
+        let guard = self.current.lock().unwrap();
+        let (observed, metadata) = guard.as_ref()?;
+        (*observed == token).then(|| metadata.clone())
     }
 }
-
 /// External scoped GPU visibility owner. Its native destructor restores the
 /// visibility state; the compositor neither caches that state nor emulates it.
 /// The scoped GPU context visibility (viz::ContextProvider::ScopedVisibility).

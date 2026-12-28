@@ -43,6 +43,7 @@ pub(crate) struct FrameProvenance {
 /// A Page's move-only FrameSink submission. The window display owns the sole
 /// Viz/Renderer service and returns resources to this Page's compositor.
 pub(crate) struct PageFrame {
+    pub selection_changed: Arc<dyn Fn(crate::touch_selection::Handles) + Send + Sync>,
     pub provenance: FrameProvenance,
     pub viewport: Viewport,
     /// Chromium CompositorFrameMetadata::is_handling_interaction. Viz carries
@@ -136,6 +137,8 @@ pub struct BrowserRootFrame {
 }
 #[derive(Clone, PartialEq)]
 pub(crate) struct Scene {
+    /// Focused, visible widget permitted to show and hit-test handles.
+    pub selection_target: Option<crate::input_surface_routing::SurfaceRoute>,
     pub viewport: Viewport,
     /// BrowserView-owned pixels that exist independently of renderer-owned
     /// toolbar and WebContents Surfaces. Keeping them in the root frame makes
