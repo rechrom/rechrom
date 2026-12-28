@@ -4,6 +4,8 @@
 pub mod decoder_admission;
 mod ico_image_decoder;
 pub mod image_decoder;
+pub use image_decoder::ImageProvider;
+pub use skia_image_decoder::DefaultImageProvider;
 pub mod skia_image_decoder;
 pub mod video_frame_decoder;
 

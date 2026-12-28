@@ -901,8 +901,12 @@ swap/present are host responsibilities.
   hyphenation, LayoutLocale and their Unicode tables) is a Platform root
   naming only Base roots; font_engine, Layout, DOM and editing name it
   directly. `tools/crate_ladder` (`font_engine_three_doors`) enforces it.
-- **`image_decoders`**: encoded bitmap bytes → bitmap frames shared by `Arc`. Owns no
-  DOM, Style, Layout, Paint, timeline, tile or Renderer.
+- **`image_decoders`**: encoded bitmap bytes → bitmap frames shared by `Arc`.
+  The optional profile `ImageProvider` creates local decoders for the
+  loader, embedded SVG resources and Window/worker Blob decoding. The
+  decoder supplies MIME types for source selection and HTTP negotiation.
+  A missing decoder leaves SVG document rendering and existing pixels
+  available. Owns no DOM, Style, Layout, Paint, timeline, tile or Renderer.
 - **`document_image`**: input is `DocumentImageMutation` (container state,
   BeginFrame time); output is `DocumentImageEffect` with document-paint
   frames shared by `Arc`. Owns the isolated SVG Style/Layout/Paint lifecycle and
@@ -932,6 +936,8 @@ swap/present are host responsibilities.
   Without it, the bindings retain media elements and poster images, skip
   media requests and create no playback pipeline. Web Audio shares the
   audio decoder for decodeAudioData and can run its graph without one.
+  MimeUtil parses codec names and container constraints. The selected
+  audio and video decoders declare the codecs they can play.
   The element calls its `WebMediaPlayer` (load, play / pause, seek, rate,
   volume, pitch) on the document thread. Its loader writes response bytes
   into the `MultiBufferDataSource` (HTTP range requests through the frame's

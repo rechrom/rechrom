@@ -46,6 +46,8 @@ pub struct Options {
     /// Shared media service. None keeps HTML elements and poster layout
     /// without playback, file decoders or software video codecs.
     pub media: Option<std::sync::Arc<dyn browser::MediaProvider>>,
+    /// Encoded bitmap images. SVG documents and existing pixels are independent.
+    pub images: Option<std::sync::Arc<dyn browser::ImageProvider>>,
     /// None gives the entire surface to web content, including all input.
     pub layout: Option<crate::layout::BrowserLayout>,
     pub address: String,
@@ -79,11 +81,12 @@ impl Options {
             wasm: Some(browser::Wasm::default()),
             crypto: Some(std::sync::Arc::new(browser::DefaultCryptoProvider)),
             media: Some(std::sync::Arc::new(browser::DefaultMediaProvider::default())),
+            images: Some(std::sync::Arc::new(browser::DefaultImageProvider)),
             ..Self::with_features(intl, crate::web_modules::full)
         }
     }
 
-    /// Explicit assembly starts without Wasm, Web Crypto or media providers so
+    /// Explicit assembly starts without Wasm, Web Crypto, media or bitmap providers so
     /// unselected backends can drop at link time.
     pub fn with_features(
         intl: impl Into<Option<browser::IntlProvider>>,
@@ -94,6 +97,7 @@ impl Options {
             wasm: None,
             crypto: None,
             media: None,
+            images: None,
             intl: intl.into().map(std::sync::Arc::new),
             layout: None,
             address: "about:home".into(),

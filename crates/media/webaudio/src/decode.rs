@@ -44,10 +44,31 @@ const MAX_SAMPLE_RATE: u32 = 768_000;
 const MIN_SAMPLE_RATE: u32 = 3_000;
 const MAX_CHANNELS: usize = 32;
 
+/// Codec families from media::AudioType, before the demuxer has a
+/// concrete stream configuration. xHE-AAC requires separate support.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AudioCodec {
+    Pcm,
+    Mp3,
+    Aac,
+    XheAac,
+    Vorbis,
+    Opus,
+    Flac,
+    Ac3,
+    Eac3,
+    Ac4,
+    Dts,
+    Dtse,
+    DtsXp2,
+}
+
 /// Shared decoder factory for AudioDecoderStream and AudioFileReader.
 /// The demuxer hands the configured decoder packets on its media thread.
 // Kept: media::DecoderFactory / AudioFileReader, impl in webaudio and embedders.
 pub trait AudioDecoderProvider: Send + Sync {
+    /// MediaClient::IsDecoderSupportedAudioType. Does not create a decoder.
+    fn supports_codec(&self, codec: AudioCodec) -> bool;
     fn create_decoder(&self, params: &AudioCodecParameters) -> Option<Box<dyn AudioDecoder>>;
     fn decode_file(&self, bytes: &[u8], sample_rate: f32) -> Result<AudioBufferData, String>;
 }
@@ -55,6 +76,24 @@ pub trait AudioDecoderProvider: Send + Sync {
 pub struct BuiltinAudioDecoders;
 
 impl AudioDecoderProvider for BuiltinAudioDecoders {
+    fn supports_codec(&self, codec: AudioCodec) -> bool {
+        use symphonia::core::codecs::audio::well_known::*;
+        let id = match codec {
+            // WAV codec "1" is integer PCM. Stream creation refines the bit depth.
+            AudioCodec::Pcm => CODEC_ID_PCM_S16LE,
+            AudioCodec::Mp3 => CODEC_ID_MP3,
+            AudioCodec::Aac => CODEC_ID_AAC,
+            AudioCodec::Vorbis => CODEC_ID_VORBIS,
+            AudioCodec::Opus => CODEC_ID_OPUS,
+            AudioCodec::Flac => CODEC_ID_FLAC,
+            AudioCodec::Ac3 => CODEC_ID_AC3,
+            AudioCodec::Eac3 => CODEC_ID_EAC3,
+            AudioCodec::Ac4 => CODEC_ID_AC4,
+            AudioCodec::XheAac | AudioCodec::Dts | AudioCodec::Dtse | AudioCodec::DtsXp2 => return false,
+        };
+        FileReaderCodecs().get_audio_decoder(id).is_some()
+    }
+
     fn create_decoder(&self, params: &AudioCodecParameters) -> Option<Box<dyn AudioDecoder>> {
         FileReaderCodecs().make_audio_decoder(params, &AudioDecoderOptions::default()).ok()
     }

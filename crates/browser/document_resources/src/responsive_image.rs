@@ -17,7 +17,7 @@ pub fn ResponsiveMediaMatches(
     style::media_queries::MediaQueryEvaluator::new(values).Eval(&set)
 }
 
-fn SupportedResponsiveImageType(value: Option<&str>) -> bool {
+fn SupportedResponsiveImageType(value: Option<&str>, bitmap_types: &[&str]) -> bool {
     // ContentType(type).GetType(): MIME parameters do not participate in the
     // supported-image registry lookup.
     let Some(value) = value
@@ -27,23 +27,8 @@ fn SupportedResponsiveImageType(value: Option<&str>) -> bool {
     else {
         return true;
     };
-    matches!(
-        value.to_ascii_lowercase().as_str(),
-        "image/avif"
-            | "image/bmp"
-            | "image/gif"
-            | "image/jpeg"
-            | "image/jpg"
-            | "image/pjpeg"
-            | "image/png"
-            | "image/apng"
-            | "image/svg+xml"
-            | "image/vnd.microsoft.icon"
-            | "image/webp"
-            | "image/x-icon"
-            | "image/x-png"
-            | "image/x-xbitmap"
-    )
+    value.eq_ignore_ascii_case("image/svg+xml")
+        || bitmap_types.iter().any(|mime| mime.eq_ignore_ascii_case(value))
 }
 
 // cpp: html_image_element.cc:1052-1082 SelectSourceURL / 254-257 ImageSourceURL and
@@ -55,6 +40,7 @@ pub fn SelectResponsiveImage(
     index: usize,
     values: &style::media_queries::MediaValuesCached,
     is_loaded: &dyn Fn(&str) -> bool,
+    bitmap_types: &[&str],
 ) -> Option<dom::persistent_document::ResponsiveImageSelection> {
     let image = document.Node(index);
     let attribute = |name| {
@@ -105,6 +91,7 @@ pub fn SelectResponsiveImage(
         &input,
         values,
         is_loaded,
+        bitmap_types,
     )
 }
 
@@ -115,6 +102,7 @@ pub fn SelectResponsiveImageFromAttributes(
     input: &crate::ResponsiveImageInput,
     values: &style::media_queries::MediaValuesCached,
     is_loaded: &dyn Fn(&str) -> bool,
+    bitmap_types: &[&str],
 ) -> Option<dom::persistent_document::ResponsiveImageSelection> {
     use style::media_queries::MediaValues;
 
@@ -143,7 +131,7 @@ pub fn SelectResponsiveImageFromAttributes(
     };
     for source in &input.picture_sources {
         if !ResponsiveMediaMatches(source.media.as_deref().unwrap_or(""), values)
-            || !SupportedResponsiveImageType(source.image_type.as_deref())
+            || !SupportedResponsiveImageType(source.image_type.as_deref(), bitmap_types)
         {
             continue;
         }

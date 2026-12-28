@@ -52,6 +52,7 @@ pub struct SVGImageDecoder {
     /// subresource request (IsolatedSVGDocumentHost::LocalFrameClient::
     /// GetURLLoaderFactory, isolated_svg_document_host.cc:61-72).
     static_data_fetcher_: StaticDataFetcher,
+    images: Option<Arc<dyn image_decoders::ImageProvider>>,
 }
 
 /// Decodes one data: URL into its body and MIME type
@@ -378,11 +379,13 @@ impl SVGImageDecoder {
         registry: &LayoutRegistry,
         environment: &layout::values::FrameEnvironment,
         static_data_fetcher: StaticDataFetcher,
+        images: Option<Arc<dyn image_decoders::ImageProvider>>,
     ) -> Self {
         Self {
             registry_: *registry,
             host_environment_: Arc::new(environment.clone()),
             static_data_fetcher_: static_data_fetcher,
+            images,
         }
     }
 
@@ -562,7 +565,7 @@ impl SVGImageDecoder {
             if document.GetDocument().ImageResourceFor(&source).is_some() {
                 continue;
             }
-            match LoadStaticDataImage(self.static_data_fetcher_, &source) {
+            match LoadStaticDataImage(self.static_data_fetcher_, self.images.as_deref(), &source) {
                 Ok(image) => {
                     let _ = dom::image_resource::ImageNotifyFinished(
                         &mut document,
@@ -654,6 +657,7 @@ fn SVGImageElementSources(document: &PersistentDocument) -> Vec<String> {
 /// (isolated_svg_document_host.cc:61-72), so its ImageLoader fails.
 fn LoadStaticDataImage(
     fetcher: StaticDataFetcher,
+    images: Option<&dyn image_decoders::ImageProvider>,
     source: &str,
 ) -> io::Result<layout::values::PaintImage> {
     if !source
@@ -665,9 +669,10 @@ fn LoadStaticDataImage(
             "SVG images load only data: URL subresources",
         ));
     }
+    let provider = images.ok_or_else(|| io::Error::other("bitmap decoder is not configured"))?;
     let (body, mime_type) = fetcher(source)?;
-    use image_decoders::image_decoder::{ImageDecodeInput, ImageDecoder as _};
-    let decoded = image_decoders::skia_image_decoder::SkiaImageDecoder.Decode(&ImageDecodeInput {
+    use image_decoders::image_decoder::ImageDecodeInput;
+    let decoded = provider.create_decoder().borrow_mut().Decode(&ImageDecodeInput {
         bytes: &body,
         mime_type: &mime_type,
     })?;

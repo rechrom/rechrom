@@ -411,6 +411,7 @@ pub struct FetchCompletion {
 /// GlobalScopeCreationParams: what the parent hands the worker thread.
 pub struct WorkerGlobalScopeParams {
     pub(super) crypto: Option<Arc<dyn CryptoProvider>>,
+    pub(super) images: Option<Arc<dyn image_decoders::ImageProvider>>,
     pub(super) settings: loader::fetch::FetchClientSettings,
     pub url: Url,
     pub name: String,
@@ -591,7 +592,7 @@ impl WorkerGlobalScopeState {
             tasks: WorkerTaskQueue::default(),
             locks: WorkerLockClient::default(),
             url_patterns: WorkerURLPatterns::default(),
-            canvas: WorkerCanvases::default(),
+            canvas: WorkerCanvases::new(params.images),
         })
     }
     /// The first SubtleCrypto operation whose result arrived, removed from

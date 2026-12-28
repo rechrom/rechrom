@@ -16,7 +16,7 @@ impl Page {
     ) -> Self {
         Self::CreateWithThreads(
             loader,
-            images,
+            Some(images),
             document_images,
             host,
             scripting,
@@ -27,7 +27,7 @@ impl Page {
 
     pub fn CreateWithThreads(
         loader: Rc<RefCell<dyn URLLoader>>,
-        images: Rc<RefCell<dyn ImageDecoder>>,
+        images: Option<Rc<RefCell<dyn ImageDecoder>>>,
         document_images: Rc<RefCell<dyn DocumentImageDecoder>>,
         host: crate::PageHostEnvironment,
         mut scripting: Option<ScriptEnvironment>,
@@ -39,7 +39,7 @@ impl Page {
         // communicate through their existing typed inputs; Page only owns
         // their lifetime and routing.
         let client = client.unwrap_or_else(|| Rc::new(RefCell::new(NullPageClient::default())));
-        let mut decode_engine = loader::fetch::decode::DecodeEngine::WithDecoders(images.clone(), document_images);
+        let mut decode_engine = loader::fetch::decode::DecodeEngine::WithImageDecoders(images, document_images);
         if host.web_api.media.has_video() {
             decode_engine.SetVideoFrameDecoder(host.media.first_frame.clone());
         }
@@ -47,11 +47,7 @@ impl Page {
             crate::image_bitmap_service::RasterImageBitmapService,
         ));
         if threads.decode {
-            let factory = images
-                .borrow()
-                .BackgroundFactory()
-                .expect("threaded decode requires an image decoder factory");
-            decode_engine.SetExecutor(threads.executor.clone(), factory);
+            decode_engine.SetExecutor(threads.executor.clone());
         }
         if let Some(scripting) = &mut scripting {
             // Source: third_party/blink/renderer/bindings/core/v8/

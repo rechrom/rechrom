@@ -11,6 +11,22 @@ use crate::image_decoder::{DecodedImage, DecodedImageFrame, ImageDecodeInput, Im
 #[derive(Default)]
 pub struct SkiaImageDecoder;
 
+pub struct DefaultImageProvider;
+
+impl crate::ImageProvider for DefaultImageProvider {
+    fn create_decoder(&self) -> std::rc::Rc<std::cell::RefCell<dyn ImageDecoder>> {
+        std::rc::Rc::new(std::cell::RefCell::new(SkiaImageDecoder))
+    }
+}
+
+pub const BITMAP_TYPES: &[&str] = &[
+    #[cfg(feature = "avif-backend")]
+    "image/avif",
+    "image/bmp", "image/gif", "image/jpeg", "image/jpg", "image/pjpeg",
+    "image/png", "image/apng", "image/vnd.microsoft.icon", "image/webp",
+    "image/x-icon", "image/x-png", "image/x-xbitmap",
+];
+
 // cpp: image_decoder/skia_image_decoder.cc:37-40
 fn IsJpeg(input: &ImageDecodeInput<'_>) -> bool {
     input.bytes.len() >= 2 && input.bytes[0] == 0xff && input.bytes[1] == 0xd8
@@ -284,6 +300,14 @@ fn IntoDecodedImageWithAlphaType(
 
 // cpp: image_decoder/skia_image_decoder.cc:180-229
 impl ImageDecoder for SkiaImageDecoder {
+    fn SupportedTypes(&self) -> &'static [&'static str] {
+        BITMAP_TYPES
+    }
+
+    fn CanDecode(&self, bytes: &[u8]) -> bool {
+        crate::decoder_admission::SniffImageCodec(bytes, true).is_some()
+    }
+
     fn BackgroundFactory(
         &self,
     ) -> Option<std::sync::Arc<dyn Fn() -> Box<dyn ImageDecoder> + Send + Sync>> {

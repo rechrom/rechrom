@@ -81,7 +81,7 @@ fn production_dispatch_uses_signature_and_preserves_typed_unsupported() {
 #[test]
 fn blink_configuration_and_all_orientation_combinations() {
     let d = new_decoder(&fixture("white_2x2.avif"), Limits::default()).unwrap();
-    assert_eq!(d.settings.max_threads, 2);
+    assert_eq!(d.settings.max_threads, if cfg!(target_arch = "wasm32") { 1 } else { 2 });
     assert_eq!(d.settings.codec_choice, CodecChoice::Rav1d);
     assert_eq!(d.settings.source, Source::PrimaryItem);
     assert!(d.settings.ignore_exif && d.settings.ignore_xmp);

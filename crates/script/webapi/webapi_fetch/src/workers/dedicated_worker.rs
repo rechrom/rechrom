@@ -358,6 +358,7 @@ impl<S: WindowFetchStore> WorkerImpl for WorkerBinding<'_, S> {
             let startup = WorkerStartup {
                 params: WorkerGlobalScopeParams {
                     crypto: environment.crypto.clone(),
+                    images: environment.images.clone(),
                     settings,
                     url,
                     name: options.name.ToText(),

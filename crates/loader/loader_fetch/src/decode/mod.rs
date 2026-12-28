@@ -122,7 +122,8 @@ impl ImageDecodeJob {
 
 pub struct DecodeEngine {
     video_frame_decoder: Option<Arc<image_resource::VideoFrameDecoder>>,
-    execution: Option<(Arc<dyn executor::Executor>, BitmapDecoderFactory)>,
+    execution: Option<Arc<dyn executor::Executor>>,
+    background_bitmap: Option<BitmapDecoderFactory>,
     bitmap_decoder: Option<Rc<RefCell<dyn ImageDecoder>>>,
     document_image_decoder: Option<Rc<RefCell<dyn DocumentImageDecoder>>>,
     web_font_decoder: web_font::WebFontDecoder,
@@ -142,6 +143,7 @@ impl DecodeEngine {
     pub fn new() -> Self {
         Self {
             execution: None,
+            background_bitmap: None,
             bitmap_decoder: None,
             document_image_decoder: None,
             web_font_decoder: web_font::WebFontDecoder::new(),
@@ -155,15 +157,22 @@ impl DecodeEngine {
         bitmap_decoder: Rc<RefCell<dyn ImageDecoder>>,
         document_image_decoder: Rc<RefCell<dyn DocumentImageDecoder>>,
     ) -> Self {
+        Self::WithImageDecoders(Some(bitmap_decoder), document_image_decoder)
+    }
+
+    pub fn WithImageDecoders(
+        bitmap_decoder: Option<Rc<RefCell<dyn ImageDecoder>>>,
+        document_image_decoder: Rc<RefCell<dyn DocumentImageDecoder>>,
+    ) -> Self {
         Self {
-            execution: None,
-            bitmap_decoder: Some(bitmap_decoder),
+            bitmap_decoder,
             document_image_decoder: Some(document_image_decoder),
-            web_font_decoder: web_font::WebFontDecoder::new(),
-            document_images: RefCell::new(BTreeMap::new()),
-            bitmap_rasterizer: None,
-            video_frame_decoder: None,
+            ..Self::new()
         }
+    }
+
+    pub fn BitmapTypes(&self) -> &'static [&'static str] {
+        self.bitmap_decoder.as_ref().map_or(&[], |d| d.borrow().SupportedTypes())
     }
 
     /// Whether the embedding can extract a still frame without a running
@@ -176,14 +185,11 @@ impl DecodeEngine {
         self.video_frame_decoder = decoder;
     }
 
-    /// Injection occurs before Page starts loading. The factory creates a
-    /// decoder on the execution thread; Rc-backed owner decoders never move.
-    pub fn SetExecutor(
-        &mut self,
-        executor: Arc<dyn executor::Executor>,
-        factory: BitmapDecoderFactory,
-    ) {
-        self.execution = Some((executor, factory));
+    /// Font and video work may use the executor even without bitmap support.
+    /// A local-only custom decoder stays on the document thread.
+    pub fn SetExecutor(&mut self, executor: Arc<dyn executor::Executor>) {
+        self.execution = Some(executor);
+        self.background_bitmap = self.bitmap_decoder.as_ref().and_then(|d| d.borrow().BackgroundFactory());
     }
     pub fn SetImageBitmapRasterizer(
         &mut self,
@@ -241,7 +247,7 @@ impl DecodeEngine {
         let executor: &dyn executor::Executor = self
             .execution
             .as_ref()
-            .map_or(&inline, |(executor, _)| executor.as_ref());
+            .map_or(&inline, |executor| executor.as_ref());
         DecodeJob::start(executor, wake, "FontDecode", move || {
             web_font::WebFontDecoder::new().Decode(bytes)
         })
@@ -261,14 +267,14 @@ impl DecodeEngine {
             .as_ref()
             .is_some_and(|decoder| decoder.borrow().can_decode(&bytes, mime_type));
         if !document_image {
-            if let Some((executor, factory)) = &self.execution {
+            if let (Some(executor), Some(factory)) = (&self.execution, &self.background_bitmap) {
                 // BitmapImage::SetData creates its decoder while the response
                 // data arrives (ImageDecoder::Create -> SniffMimeType,
                 // image_decoder.cc:153-246,294-382); with all data received
                 // and no decoder, ImageResourceContent::UpdateImage reports
                 // kShouldDecodeError in that same task. Only a recognized
                 // signature reaches the background pixel decode.
-                if image_decoders::decoder_admission::SniffImageCodec(&bytes, true).is_none() {
+                if !self.bitmap_decoder.as_ref().is_some_and(|decoder| decoder.borrow().CanDecode(&bytes)) {
                     return ImageDecodeJob::Ready(Some(Err(io::Error::new(
                         io::ErrorKind::InvalidData,
                         "image data has no recognized image signature",
@@ -315,7 +321,7 @@ impl DecodeEngine {
         let executor: &dyn executor::Executor = self
             .execution
             .as_ref()
-            .map_or(&inline, |(executor, _)| executor.as_ref());
+            .map_or(&inline, |executor| executor.as_ref());
         let mime_type = mime_type.to_owned();
         let decoder = self.video_frame_decoder.clone();
         let job = DecodeJob::start(executor, wake, "VideoFrameDecode", move || {

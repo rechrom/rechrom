@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# rustc exports every unmangled symbol in a cdylib, including internal C
+# APIs of optional codecs. Only the JS host and WASI entry points are roots
+# of this reactor. Let wasm-ld collect everything unreachable from them.
+set -euo pipefail
+args=()
+while (( $# )); do
+  case "$1" in
+    --export) shift ;;
+    --export=*) ;;
+    *) args+=("$1") ;;
+  esac
+  shift
+done
+for entry in _initialize wasi_thread_start input start pump frame resize focus timer mouse wheel key resource navigate; do
+  args+=("--export=$entry")
+done
+# rustc adds the selected toolchain's bin directory to PATH for the linker.
+exec rust-lld "${args[@]}"

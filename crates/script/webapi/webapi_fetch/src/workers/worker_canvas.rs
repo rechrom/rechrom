@@ -215,6 +215,7 @@ enum CanvasObject {
 /// The worker global scope's canvas objects by id.
 #[derive(Default)]
 pub struct WorkerCanvases {
+    images: Option<Arc<dyn image_decoders::ImageProvider>>,
     services: RefCell<Option<WorkerCanvasServices>>,
     host: RefCell<Option<Rc<dyn Canvas2DHost>>>,
     objects: RefCell<HashMap<u64, CanvasObject>>,
@@ -228,6 +229,10 @@ enum BitmapSource {
 }
 
 impl WorkerCanvases {
+    pub(super) fn new(images: Option<Arc<dyn image_decoders::ImageProvider>>) -> Self {
+        Self { images, ..Default::default() }
+    }
+
     /// The worker thread's canvas services (WorkerThreadHost::
     /// CreateWorkerCanvasServices), bound when the global scope starts.
     pub fn BindServices(&self, services: Option<WorkerCanvasServices>) {
@@ -716,7 +721,7 @@ impl WorkerCanvases {
             }
             // ImageBitmapFactories::CreateImageBitmapFromBlob: the
             // ImageBitmapLoader's decode (in the call on this thread).
-            "blob" => match DecodeBlob(Bytes(args, 1)) {
+            "blob" => match DecodeBlob(self.images.as_deref(), Bytes(args, 1)) {
                 Some((image, orientation)) => BitmapSource::Image(image, orientation),
                 None => return Err(source_error("The source image could not be decoded.")),
             },
@@ -1118,9 +1123,11 @@ fn PathOperation(path: &mut CanvasPath, member: &str, a: &[HostValue]) -> Result
 
 /// A Blob's bytes decoded (DecodeImageOnDecoderThread: the decoder selected
 /// by sniffing, frame 0, its orientation).
-fn DecodeBlob(bytes: Arc<[u8]>) -> Option<(Canvas2DImage, SourceOrientation)> {
-    let mut decoder = image_decoders::decoder_admission::CreateImageDecoderForData(bytes, true)?;
-    let decoded = decoder.Decode().ok()?;
+fn DecodeBlob(
+    images: Option<&dyn image_decoders::ImageProvider>,
+    bytes: Arc<[u8]>,
+) -> Option<(Canvas2DImage, SourceOrientation)> {
+    let decoded = image_decoders::decoder_admission::DecodeBlob(images?, &bytes)?;
     let alpha = match decoded.alpha_type {
         image_resource::PaintImageAlphaType::Premultiplied => Canvas2DImageAlpha::Premultiplied,
         image_resource::PaintImageAlphaType::Unpremultiplied => Canvas2DImageAlpha::Unpremultiplied,

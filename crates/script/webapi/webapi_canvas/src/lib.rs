@@ -41,6 +41,7 @@ pub mod bindings;
 pub mod canvas_rendering_context_2d;
 pub mod html_canvas_element;
 pub mod idl;
+pub use image_decoders::ImageProvider;
 pub mod image_bitmap;
 pub mod image_bitmap_rendering_context;
 pub mod offscreen_canvas;

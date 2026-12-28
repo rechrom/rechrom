@@ -22,6 +22,8 @@ pub struct BrowserContext {
     pub crypto: Option<Arc<dyn crate::CryptoProvider>>,
     /// Optional HTML media playback and file decoding for Web Audio.
     pub media: Option<Arc<dyn crate::MediaProvider>>,
+    /// One factory per profile. Each document or worker owns its local decoder.
+    pub images: Option<Arc<dyn crate::ImageProvider>>,
     pub network: loader::network::DefaultURLLoaderOptions,
     pub platform: platform::PlatformServices,
     pub threads: crate::page::PageThreads,
@@ -47,6 +49,7 @@ impl BrowserContext {
         host.layout_size = size;
         host.web_api = self.features.web_api.clone();
         host.web_api.crypto = self.crypto.clone();
+        host.web_api.images = self.images.clone();
         host.set_media_provider(self.media.clone());
         host
     }
@@ -61,7 +64,9 @@ impl BrowserContext {
         client: Option<Rc<RefCell<dyn PageClient>>>,
         scripting: Option<PageScripting>,
     ) -> io::Result<Page> {
-        let loader = loader::network::DefaultURLLoader::new(self.network.clone())?;
+        let images = host.web_api.images.as_ref().map(|p| p.create_decoder());
+        let loader = loader::network::DefaultURLLoader::new(self.network.clone())?
+            .with_image_types(images.as_ref().map_or(&[], |d| d.borrow().SupportedTypes()));
         let document_images =
             crate::CreateSVGImageDecoderWithEnvironment(&crate::CreateLayoutRegistry(), &host);
         let mut threads = self.threads.clone();
@@ -80,9 +85,7 @@ impl BrowserContext {
         };
         Ok(Page::CreateWithThreads(
             Rc::new(RefCell::new(loader)),
-            Rc::new(RefCell::new(
-                image_decoders::skia_image_decoder::SkiaImageDecoder,
-            )),
+            images,
             Rc::new(RefCell::new(document_images)),
             host,
             environment,

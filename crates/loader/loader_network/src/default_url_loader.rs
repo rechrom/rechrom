@@ -17,6 +17,7 @@ pub struct DefaultURLLoader {
     options: DefaultURLLoaderOptions,
     http: HTTPRequestTransport,
     memory_urls: MemoryURLs,
+    accept: crate::network_utils::AcceptHeaders,
 }
 
 impl DefaultURLLoader {
@@ -35,7 +36,14 @@ impl DefaultURLLoader {
             options,
             http,
             memory_urls: MemoryURLs::default(),
+            accept: crate::network_utils::AcceptHeaders::new(&["image/avif", "image/webp", "image/apng"]),
         })
+    }
+
+    /// Restrict the profile's advertised image formats to its injected decoder.
+    pub fn with_image_types(mut self, types: &[&str]) -> Self {
+        self.accept = crate::network_utils::AcceptHeaders::new(types);
+        self
     }
 
     /// Register an explicit memory: URL, independent of fetched-resource caching.
@@ -57,6 +65,7 @@ impl URLLoader for DefaultURLLoader {
             return Ok(Box::new(crate::http::HTTPURLLoad::new(
                 request,
                 &mut self.http,
+                &self.accept,
             )?));
         }
         Err(io::Error::new(
@@ -73,6 +82,7 @@ impl URLLoader for DefaultURLLoader {
             return Ok(Box::new(crate::http::HTTPURLStream::new(
                 request,
                 &mut self.http,
+                &self.accept,
             )?));
         }
         if request.url.starts_with("file://") {
@@ -105,7 +115,7 @@ impl URLLoader for DefaultURLLoader {
             )?));
         }
         if request.url.starts_with("http://") || request.url.starts_with("https://") {
-            return Ok(Box::new(HTTPURLLoad::new(request, &mut self.http)?));
+            return Ok(Box::new(HTTPURLLoad::new(request, &mut self.http, &self.accept)?));
         }
         Err(invalid(format!("unsupported URL: {}", request.url)))
     }

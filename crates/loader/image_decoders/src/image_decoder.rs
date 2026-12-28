@@ -38,8 +38,25 @@ pub struct DecodedImage {
     pub rgba8: Vec<u8>,
 }
 
+/// A profile's factory. Create a local decoder on the owning thread.
+/// Only the factory crosses Window and worker boundaries.
+// Kept: Blink ImageDecoder::Create, impl in image_decoders and embedders.
+pub trait ImageProvider: Send + Sync {
+    fn create_decoder(&self) -> std::rc::Rc<std::cell::RefCell<dyn ImageDecoder>>;
+}
+
 // cpp: image_decoder/image_decoder.h:25-29
 pub trait ImageDecoder {
+    /// Lowercase MIME types advertised to source selection and HTTP.
+    fn SupportedTypes(&self) -> &'static [&'static str] {
+        &[]
+    }
+    /// Signature check before posting a background decode or decoding a Blob.
+    /// A decoder without a separate sniffer may validate in Decode.
+    fn CanDecode(&self, _bytes: &[u8]) -> bool {
+        true
+    }
+
     fn BackgroundFactory(
         &self,
     ) -> Option<std::sync::Arc<dyn Fn() -> Box<dyn ImageDecoder> + Send + Sync>> {

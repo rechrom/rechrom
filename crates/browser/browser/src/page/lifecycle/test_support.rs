@@ -1480,6 +1480,7 @@ mod style_tests {
             index,
             &style::media_queries::MediaValuesCached::new(&media),
             is_loaded,
+            image_decoders::skia_image_decoder::BITMAP_TYPES,
         )
     }
     fn SelectResponsiveImageFromAttributes(
@@ -1494,6 +1495,7 @@ mod style_tests {
             input,
             &style::media_queries::MediaValuesCached::new(&media),
             is_loaded,
+            image_decoders::skia_image_decoder::BITMAP_TYPES,
         )
     }
     use super::*;

@@ -72,6 +72,11 @@ document wake can use the same features. Low-level callers can provide
   randomness for `getRandomValues` and `randomUUID` and omits SubtleCrypto
   and CryptoKey. Provider failures propagate to the caller. Browser-internal
   randomness and integrity checks are independent of this selection.
+- Pass an `Arc<dyn ImageProvider>` through `Options.images` or
+  `BrowserContext.images` to decode encoded bitmaps. The profile shares
+  the factory across Windows and dedicated workers. Local decoder instances
+  stay on their owning threads. Without a provider, a Blob cannot supply
+  an ImageBitmap. ImageData and Canvas sources already contain pixels.
 - Select an optional `Arc<dyn MediaProvider>` in `Options.media` or
   `BrowserContext.media`. The standard app and standalone Page select
   `DefaultMediaProvider`. Explicit assembly starts with no playback.
@@ -81,7 +86,8 @@ document wake can use the same features. Low-level callers can provide
   string, resource selection reports the unsupported source and the
   document skips first-frame fetching. Poster images load independently.
   Web Audio graph registration remains a separate feature. File decoding
-  uses the same audio provider as HTML playback.
+  uses the same audio provider as HTML playback. The provider's
+  `supports_codec` answers capability queries without opening a stream.
 - `DedicatedWorker(factory)` registers the Window binding and a per-Page
   thread factory. The app's `dedicated_worker()` supplies a factory using
   the host's network options, fonts, Intl environment and document wake.

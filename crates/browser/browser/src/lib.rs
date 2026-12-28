@@ -20,6 +20,7 @@ pub mod web_features;
 pub use web_features::{WebFeature, WebFeatures, WorkerThreadFactory};
 pub use webapi::{media, webcrypto, WebApiFeatures, WebApiFeature, WebApiRegistry};
 pub use media::{DefaultMediaProvider, MediaProvider};
+pub use image_decoders::{DefaultImageProvider, ImageProvider, image_decoder};
 pub use webcrypto::{CryptoCompletion, CryptoError, CryptoOperation, CryptoProvider, DefaultCryptoProvider};
 pub mod web_modules {
     pub use crate::web_features::DedicatedWorker;
@@ -183,7 +184,7 @@ pub fn CreateSVGImageDecoderWithEnvironment(
     fn StaticDataFetcher(url: &str) -> std::io::Result<(Vec<u8>, String)> {
         loader::network::DecodeStaticDataURL(url, 64 * 1024 * 1024)
     }
-    document_image::SVGImageDecoder::new(registry, &environment, StaticDataFetcher)
+    document_image::SVGImageDecoder::new(registry, &environment, StaticDataFetcher, host.web_api.images.clone())
 }
 
 /// Browser-process platform-font backend service. Chromium's
@@ -331,6 +332,7 @@ pub fn CreatePageHostEnvironmentWithPlatform(
     // BrowserContext supplies the embedding's selection independently.
     let mut host = page_environment(width, height, services, None);
     host.web_api.crypto = Some(std::sync::Arc::new(DefaultCryptoProvider));
+    host.web_api.images = Some(std::sync::Arc::new(DefaultImageProvider));
     host.set_media_provider(Some(std::sync::Arc::new(DefaultMediaProvider::default())));
     host
 }

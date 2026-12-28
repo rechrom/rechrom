@@ -42,6 +42,7 @@ mod worker_threads;
 
 pub use app::{run, Application};
 pub use browser::{
+    image_decoder, DefaultImageProvider, ImageProvider,
     intl, media, wasm_engine, webcrypto, CryptoCompletion, CryptoError, CryptoOperation, CryptoProvider,
     DefaultCryptoProvider, DefaultMediaProvider, MediaProvider, IntlProvider, Wasm, WasmEngine, WasmProvider, WasmiProvider, WebFeature,
     WebFeatures,

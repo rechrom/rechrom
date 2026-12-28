@@ -4,7 +4,10 @@ import argparse
 from pathlib import Path
 
 
-def check(module: bytes, name: str, *, worker: bool, guest_wasm: bool, crypto: bool, media: str) -> None:
+def check(
+    module: bytes, name: str, *, worker: bool, guest_wasm: bool,
+    crypto: bool, media: str, images: bool,
+) -> None:
     if not module.startswith(b"\0asm\x01\0\0\0") or b"MessageChannel" not in module:
         raise AssertionError(f"Expected a Rechrom Wasm module with core messaging for {name}")
     root = Path(__file__).resolve().parents[3]
@@ -35,7 +38,19 @@ def check(module: bytes, name: str, *, worker: bool, guest_wasm: bool, crypto: b
     expect("HTML media pipeline", b"media-pipeline", media != "none")
     expect("Opus audio decoder", b"opus-decoder-", media in ("full", "audio"))
     expect("AV1 video decoder", b"media/media/src/dav1d_video_decoder.rs", media in ("full", "video"))
-    print(f"{name}: DedicatedWorker={worker}, guest WebAssembly={guest_wasm}, Web Crypto backend={crypto}, media={media}")
+    # Canvas can still encode images. Probe decoder-specific paths only.
+    expect("bitmap decoder", b"image_decoders/src/skia_image_decoder.rs", images)
+    expect("ICO decoder", b"image_decoders/src/ico_image_decoder.rs", images)
+    expect("PNG decoder", b"/src/decoder/unfiltering_buffer.rs", images)
+    expect("GIF decoder", b"/src/codecs/gif.rs", images)
+    expect("WebP decoder", b"/src/codecs/webp/decoder.rs", images)
+    expect("JPEG decoder", b"zune-jpeg/src", images)
+    expect("AVIF container", b"crabby-avif", images)
+    expect("shared AV1 decoder", b"rav1d/src", images or media in ("full", "video"))
+    print(
+        f"{name}: DedicatedWorker={worker}, guest WebAssembly={guest_wasm}, "
+        f"Web Crypto backend={crypto}, media={media}, images={images}"
+    )
 
 
 if __name__ == "__main__":
@@ -49,21 +64,30 @@ if __name__ == "__main__":
     parser.add_argument("--no-media", type=Path, help="full Web features without a media provider")
     parser.add_argument("--minimal-audio-only", type=Path, help="core Web APIs with audio playback")
     parser.add_argument("--minimal-video-only", type=Path, help="core Web APIs with video playback")
+    parser.add_argument("--no-images", type=Path, help="full Web features without bitmap decoders")
+    parser.add_argument("--minimal-with-images", type=Path, help="core Web APIs with bitmap decoders")
     args = parser.parse_args()
     # The full build is a positive control for every probe. An encoding
     # change must never look like a successful removal.
-    check(args.full.read_bytes(), "full", worker=True, guest_wasm=True, crypto=True, media="full")
-    check(args.minimal.read_bytes(), "minimal", worker=False, guest_wasm=False, crypto=False, media="none")
+    check(args.full.read_bytes(), "full", worker=True, guest_wasm=True, crypto=True, media="full", images=True)
+    check(args.minimal.read_bytes(), "minimal", worker=False, guest_wasm=False, crypto=False, media="none", images=False)
     if args.no_guest_wasm:
-        check(args.no_guest_wasm.read_bytes(), "no-guest-wasm", worker=True, guest_wasm=False, crypto=True, media="full")
+        check(args.no_guest_wasm.read_bytes(), "no-guest-wasm", worker=True, guest_wasm=False, crypto=True, media="full", images=True)
     if args.minimal_with_guest_wasm:
-        check(args.minimal_with_guest_wasm.read_bytes(), "minimal-with-guest-wasm", worker=False, guest_wasm=True, crypto=False, media="none")
+        check(args.minimal_with_guest_wasm.read_bytes(), "minimal-with-guest-wasm", worker=False, guest_wasm=True, crypto=False, media="none", images=False)
     if args.no_web_crypto:
-        check(args.no_web_crypto.read_bytes(), "no-web-crypto", worker=True, guest_wasm=True, crypto=False, media="full")
+        check(args.no_web_crypto.read_bytes(), "no-web-crypto", worker=True, guest_wasm=True, crypto=False, media="full", images=True)
     if args.minimal_with_web_crypto:
-        check(args.minimal_with_web_crypto.read_bytes(), "minimal-with-web-crypto", worker=False, guest_wasm=False, crypto=True, media="none")
+        check(args.minimal_with_web_crypto.read_bytes(), "minimal-with-web-crypto", worker=False, guest_wasm=False, crypto=True, media="none", images=False)
     if args.no_media:
-        check(args.no_media.read_bytes(), "no-media", worker=True, guest_wasm=True, crypto=True, media="none")
+        check(args.no_media.read_bytes(), "no-media", worker=True, guest_wasm=True, crypto=True, media="none", images=True)
     for mode, path in [("audio", args.minimal_audio_only), ("video", args.minimal_video_only)]:
         if path:
-            check(path.read_bytes(), f"minimal-{mode}-only", worker=False, guest_wasm=False, crypto=False, media=mode)
+            check(path.read_bytes(), f"minimal-{mode}-only", worker=False, guest_wasm=False, crypto=False, media=mode, images=False)
+    if args.no_images:
+        check(args.no_images.read_bytes(), "no-images", worker=True, guest_wasm=True, crypto=True, media="full", images=False)
+    if args.minimal_with_images:
+        check(
+            args.minimal_with_images.read_bytes(), "minimal-with-images",
+            worker=False, guest_wasm=False, crypto=False, media="none", images=True,
+        )

@@ -17,7 +17,7 @@
 //! never supported, and the HLS MIME types are not registered (no HLS
 //! demuxer).
 
-use crate::{MediaDecoders, VideoCodec};
+use crate::{AudioCodec, MediaDecoders, VideoCodec};
 
 /// MIMETypeRegistry::SupportsType / media::SupportsType.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,26 +199,34 @@ fn ParseCodecStrings(mime_type_lower_case: &str, codecs: &[String]) -> Option<Ve
     Some(results)
 }
 
-// MimeUtil::IsCodecSupported (mime_util_internal.cc:904-986) over this
-// engine's audio decoders and the video decoders' support
-// (IsSupportedVideoType).
+// MimeUtilToAudioCodec and MimeUtil::IsCodecSupported
+// (mime_util_internal.cc:904-986). The container and codec spelling belong
+// to MimeUtil. Only the selected decoder services know what they can play.
 fn IsCodecSupported(codec: Codec, decoders: &MediaDecoders) -> SupportsType {
-    let video_codec = match codec {
-        Codec::Pcm | Codec::Mp3 | Codec::Mpeg2Aac | Codec::Mpeg4Aac | Codec::Vorbis | Codec::Opus | Codec::Flac => {
-            return if decoders.audio.is_some() { SupportsType::Supported } else { SupportsType::NotSupported };
-        }
-        Codec::H264 => VideoCodec::H264,
-        Codec::Hevc => VideoCodec::Hevc,
-        Codec::Vp8 => VideoCodec::Vp8,
-        Codec::Vp9 => VideoCodec::Vp9,
-        Codec::Av1 => VideoCodec::Av1,
-        _ => return SupportsType::NotSupported,
+    let audio = |codec| decoders.audio.as_ref().is_some_and(|a| a.supports_codec(codec));
+    let video = |codec| decoders.video.as_ref().is_some_and(|v| v.SupportedCodecs().Supports(codec));
+    let supported = match codec {
+        Codec::Pcm => audio(AudioCodec::Pcm),
+        Codec::Mp3 => audio(AudioCodec::Mp3),
+        Codec::Mpeg2Aac | Codec::Mpeg4Aac => audio(AudioCodec::Aac),
+        Codec::Mpeg4XheAac => audio(AudioCodec::XheAac),
+        Codec::Vorbis => audio(AudioCodec::Vorbis),
+        Codec::Opus => audio(AudioCodec::Opus),
+        Codec::Flac => audio(AudioCodec::Flac),
+        Codec::Ac3 => audio(AudioCodec::Ac3),
+        Codec::Eac3 => audio(AudioCodec::Eac3),
+        Codec::Ac4 => audio(AudioCodec::Ac4),
+        Codec::Dts => audio(AudioCodec::Dts),
+        Codec::Dtse => audio(AudioCodec::Dtse),
+        Codec::DtsXp2 => audio(AudioCodec::DtsXp2),
+        Codec::H264 => video(VideoCodec::H264),
+        Codec::Hevc => video(VideoCodec::Hevc),
+        Codec::Vp8 => video(VideoCodec::Vp8),
+        Codec::Vp9 => video(VideoCodec::Vp9),
+        Codec::Av1 => video(VideoCodec::Av1),
+        Codec::Invalid | Codec::Theora | Codec::OtherVideo => false,
     };
-    if decoders.video.as_ref().is_some_and(|video| video.SupportedCodecs().Supports(video_codec)) {
-        SupportsType::Supported
-    } else {
-        SupportsType::NotSupported
-    }
+    if supported { SupportsType::Supported } else { SupportsType::NotSupported }
 }
 
 // MimeUtil::AreSupportedCodecs (mime_util_internal.cc:220-288).
@@ -266,6 +274,15 @@ pub fn SupportsMediaMIMEType(mime_type: &str, codecs: &str, decoders: &MediaDeco
         return SupportsType::NotSupported;
     }
     if codecs.is_empty() && parsed.len() == 1 && parsed[0].0 == Codec::Invalid {
+        // An ambiguous audio container is only a candidate when the
+        // installed decoder supports at least one permitted codec.
+        if (mime_type_lower_case.starts_with("audio/") || mime_type_lower_case == "application/ogg")
+            && !ContainerCodecs(&mime_type_lower_case).is_some_and(|valid| {
+                valid.into_iter().any(|codec| IsCodecSupported(codec, decoders) != SupportsType::NotSupported)
+            })
+        {
+            return SupportsType::NotSupported;
+        }
         return SupportsType::MaybeSupported;
     }
     AreSupportedCodecs(&parsed, decoders)
@@ -360,4 +377,49 @@ pub fn CanLoadURL(url: &str, content_type: &str, decoders: &MediaDecoders) -> bo
         return SupportsMediaMIMEType(&content_mime_type, &content_type_codecs, decoders) != SupportsType::NotSupported;
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{AudioDecoderProvider, DefaultMediaProvider, MediaPlayerFactory};
+    use std::sync::Arc;
+    use symphonia::core::codecs::audio::{AudioCodecParameters, AudioDecoder};
+
+    struct PcmOnly;
+    impl AudioDecoderProvider for PcmOnly {
+        fn supports_codec(&self, codec: AudioCodec) -> bool {
+            codec == AudioCodec::Pcm
+        }
+
+        fn create_decoder(&self, _: &AudioCodecParameters) -> Option<Box<dyn AudioDecoder>> {
+            panic!("format queries must not open a decoder")
+        }
+
+        fn decode_file(&self, _: &[u8], _: f32) -> Result<webaudio::nodes::AudioBufferData, String> {
+            panic!("format queries must not decode data")
+        }
+    }
+
+    #[test]
+    fn format_queries_use_the_injected_audio_decoder() {
+        let provider = DefaultMediaProvider {
+            audio: Some(Arc::new(PcmOnly)),
+            ..DefaultMediaProvider::video_only()
+        };
+        let player = MediaPlayerFactory::bind(Arc::new(provider), None);
+        assert_eq!(player.supports_type("audio/wav"), SupportsType::MaybeSupported);
+        assert_eq!(player.supports_type("audio/wav; codecs=1"), SupportsType::Supported);
+        for mime in [
+            "audio/mpeg",
+            "audio/webm",
+            "audio/mp4; codecs=mp4a.40.2",
+            "audio/ogg; codecs=opus",
+            r#"video/webm; codecs="av01.0.04M.08,opus""#,
+        ] {
+            assert_eq!(player.supports_type(mime), SupportsType::NotSupported, "{mime}");
+            assert!(!player.can_load("https://page.test/source", mime), "{mime}");
+        }
+        assert_eq!(player.supports_type("video/webm; codecs=av01.0.04M.08"), SupportsType::Supported);
+    }
 }

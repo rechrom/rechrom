@@ -22,6 +22,7 @@ impl FrameDocument {
             .Page()
             .map(|page| page.FrameEnvironment())
             .unwrap_or_default();
+        let bitmap_types = fetcher.GetDecodeEngine().BitmapTypes();
         let resources = Rc::new(DocumentResourceFetcher::WithEngine(
             fetcher,
             document.Handle(),
@@ -39,6 +40,7 @@ impl FrameDocument {
                 node,
                 &style::media_queries::MediaValuesCached::new(&media),
                 is_loaded,
+                bitmap_types,
             )
         }));
         let media_frame = Rc::downgrade(frame);
@@ -48,6 +50,7 @@ impl FrameDocument {
                 input,
                 &style::media_queries::MediaValuesCached::new(&media),
                 is_loaded,
+                bitmap_types,
             )
         }));
         let media_frame = Rc::downgrade(frame);

@@ -97,9 +97,9 @@ fn background_module_compile_completion_wakes_the_page_owner() {
             body: Some(body),
             modules: HashMap::new(),
         })),
-        Rc::new(RefCell::new(
+        Some(Rc::new(RefCell::new(
             image_decoders::skia_image_decoder::SkiaImageDecoder,
-        )),
+        ))),
         Rc::new(RefCell::new(browser::CreateSVGImageDecoder(&registry))),
         browser::CreatePageHostEnvironment(320, 200),
         Some(scripts),
@@ -210,9 +210,9 @@ fn eight_deferred_module_roots_with_dependencies_drain_only_from_owner_wakes() {
             body: Some(body),
             modules,
         })),
-        Rc::new(RefCell::new(
+        Some(Rc::new(RefCell::new(
             image_decoders::skia_image_decoder::SkiaImageDecoder,
-        )),
+        ))),
         Rc::new(RefCell::new(browser::CreateSVGImageDecoder(&registry))),
         browser::CreatePageHostEnvironment(320, 200),
         Some(scripts),

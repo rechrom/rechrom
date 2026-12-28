@@ -10,6 +10,7 @@ use loader::fetch::xhr_transport::{XMLHttpRequestData, XMLHttpResponseData};
 
 /// Bound once per Window. Only owned data and thread-safe services cross to the worker.
 pub struct WorkerEnvironment {
+    pub images: Option<std::sync::Arc<dyn image_decoders::ImageProvider>>,
     pub crypto: Option<std::sync::Arc<dyn webapi_bindings::webcrypto::CryptoProvider>>,
     pub host: std::sync::Arc<dyn WorkerThreadHost>,
     pub user_agent: String,

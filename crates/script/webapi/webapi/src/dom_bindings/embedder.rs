@@ -511,8 +511,9 @@ impl DOMJavaScriptBindings {
                 None => value.clone(),
             })
             .collect();
+        let images = self.features().images.clone();
         Box::new(move |runtime| {
-            webapi_canvas::image_bitmap::CreateImageBitmap(&*owner, &document, &arguments, runtime)
+            webapi_canvas::image_bitmap::CreateImageBitmap(&*owner, &document, images.as_deref(), &arguments, runtime)
         })
     }
     /// Navigator.sendBeacon (navigator_beacon.idl, a host member of the

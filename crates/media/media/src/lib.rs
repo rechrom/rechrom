@@ -68,7 +68,7 @@ pub use audio_renderer::WebAudioSourceProviderImpl;
 pub use data_source::MultiBufferDataSource;
 pub use notification::{MediaNotificationQueue, PipelineNotification, PlayerNotification, Wake};
 pub use provider::{DefaultMediaProvider, MediaDecoders, MediaPlayerFactory, MediaProvider};
-pub use webaudio::decode::AudioDecoderProvider;
+pub use webaudio::decode::{AudioCodec, AudioDecoderProvider};
 pub use ranges::Ranges;
 pub use video_decoder::{
     VideoCodec, VideoCodecSupport, VideoDecoderSelection, VideoDecoderService,

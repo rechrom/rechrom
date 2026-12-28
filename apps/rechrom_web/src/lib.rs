@@ -87,6 +87,10 @@ impl Browser {
         if crypto {
             options.crypto = Some(Arc::new(browser_app::DefaultCryptoProvider));
         }
+        let images = option_env!("RECHROM_WEB_IMAGES").map_or(!minimal, |flag| flag == "1");
+        if images {
+            options.images = Some(Arc::new(browser_app::DefaultImageProvider));
+        }
         // Keep each concrete service reachable only from its selected preset.
         match option_env!("RECHROM_WEB_MEDIA") {
             Some("audio") => options.media = Some(Arc::new(browser_app::DefaultMediaProvider::audio_only())),

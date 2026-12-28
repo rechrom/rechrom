@@ -37,8 +37,8 @@ without requiring Binaryen. All modes package the module as `rechrom.wasm`.
 
 `bash apps/rechrom_web/build.sh --minimal-web-api` selects the core preset
 in the Wasm entry point. It omits IndexedDB, WebGPU, WebGL, Web Audio,
-DedicatedWorker, guest WebAssembly, SubtleCrypto and media playback. The core
-keeps DOM, fetch, MessageChannel, BroadcastChannel, 2D canvas and secure
+DedicatedWorker, guest WebAssembly, SubtleCrypto, media playback and
+bitmap decoding. The core keeps DOM, fetch, MessageChannel, BroadcastChannel, 2D canvas and secure
 random values. Rechrom itself still runs as Wasm and uses `worker.js` for
 its own threads. Select `--no-intl` independently to omit the Intl provider.
 
@@ -52,7 +52,8 @@ its own threads. Select `--no-intl` independently to omit the Intl provider.
 | `--minimal-web-api --web-crypto` | No | No | Yes |
 
 In Rust, `Options::with_features` takes the Intl selection and a Web feature
-factory. The Wasm, crypto and media providers start disabled. For example, this enables
+factory. Wasm, crypto, media and image providers start disabled.
+For example, this enables
 guest WebAssembly with only the core Web APIs.
 
 ```rust
@@ -76,6 +77,34 @@ enable SubtleCrypto in secure contexts. Windows, child frames and workers
 share the selected backend. With `crypto: None`, `crypto.getRandomValues`
 and `crypto.randomUUID` retain their existing exposure and use system
 entropy. Internal operations such as CSP hashing are independent.
+
+### Bitmap images
+
+The full app injects `DefaultImageProvider`. The core preset omits bitmap
+decoders. Use `--minimal-web-api --images` to add them back or `--no-images`
+to leave them out of the full app. These flags select implementations in
+the Wasm entry point.
+
+```rust
+use browser_app::{web_modules, DefaultImageProvider, Options};
+use std::sync::Arc;
+
+let options = Options {
+    images: Some(Arc::new(DefaultImageProvider)),
+    ..Options::with_features(None, web_modules::minimal)
+};
+```
+
+A custom `ImageProvider` creates a local `image_decoder::ImageDecoder`.
+The decoder's `SupportedTypes` drives typed picture sources, preloads and
+the browser's preferred HTTP image formats. Without a provider, encoded
+bitmap resources fail through ordinary image errors and
+`createImageBitmap(blob)` rejects with `InvalidStateError`. SVG documents
+still render, including a picture fallback to SVG. Their embedded bitmaps
+use the same provider. Drawing, ImageData and Canvas encoding remain
+available. Untyped URLs may still be fetched to identify their contents.
+
+### Media
 
 Select HTML media playback separately from the Web Audio graph.
 
@@ -103,7 +132,14 @@ build, start from `Options::with_features` and leave `media` unset.
 Constructing a full provider and clearing it later can keep its code
 reachable at link time.
 
-To check linker removal of Worker, guest WebAssembly, crypto and media,
+### Linker regression checks
+
+The reactor exports only its JS host API, WASI entry points and memory.
+Keep `link-wasm.sh` in sync with the host when adding an entry point.
+Exporting all dependency C symbols would retain the AV1 decoder even when
+neither provider uses it.
+
+To check linker removal of Worker, guest WebAssembly, crypto, media and images,
 compare two compact builds from the repository root.
 
 ```sh
@@ -118,7 +154,10 @@ Pass additional compact builds to the same test via `--no-guest-wasm PATH`,
 `--minimal-with-web-crypto PATH` to check each provider independently.
 For media, pass `--no-media PATH` for a full build without playback, or
 `--minimal-audio-only PATH` and `--minimal-video-only PATH` for the two
-single-stream builds using `--minimal-web-api`.
+single-stream builds using `--minimal-web-api`. Supply `--no-images PATH`
+and `--minimal-with-images PATH` for the two bitmap overrides. The AV1
+decoder is shared by AVIF and video and should disappear only when both
+are omitted.
 
 ## Internationalization
 

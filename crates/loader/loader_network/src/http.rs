@@ -22,7 +22,11 @@ struct PendingHTTPBody {
     state: Arc<Mutex<BodyReadState>>,
 }
 impl PendingHTTPBody {
-    fn new(request: &URLRequest, transport: &HTTPRequestTransport) -> Self {
+    fn new(
+        request: &URLRequest,
+        transport: &HTTPRequestTransport,
+        accept: &crate::network_utils::AcceptHeaders,
+    ) -> Self {
         let state = Arc::new(Mutex::new(BodyReadState {
             result: None,
             wake: None,
@@ -55,7 +59,7 @@ impl PendingHTTPBody {
                 headers: {
                     let mut headers = request.headers.clone();
                     crate::sec_header_helpers::SetFetchMetadataHeaders(request, &mut headers);
-                    crate::network_utils::SetAcceptHeader(request, &mut headers);
+                    crate::network_utils::SetAcceptHeader(request, &mut headers, accept);
                     headers
                 },
                 priority: PriorityFor(request.destination, request.defer, request.script_type),
@@ -110,10 +114,11 @@ impl HTTPURLLoad {
     pub(crate) fn new(
         request: &URLRequest,
         transport: &mut HTTPRequestTransport,
+        accept: &crate::network_utils::AcceptHeaders,
     ) -> io::Result<Self> {
         let mut load = Self {
             request: None,
-            pending_body: Some(PendingHTTPBody::new(request, transport)),
+            pending_body: Some(PendingHTTPBody::new(request, transport, accept)),
             mime: MimeTypeFor(request).to_owned(),
             destination: request.destination,
             script_type: request.script_type,
@@ -257,10 +262,11 @@ impl HTTPURLStream {
     pub(crate) fn new(
         request: &URLRequest,
         transport: &mut HTTPRequestTransport,
+        accept: &crate::network_utils::AcceptHeaders,
     ) -> io::Result<Self> {
         let mut stream = Self {
             operation: None,
-            pending_body: Some(PendingHTTPBody::new(request, transport)),
+            pending_body: Some(PendingHTTPBody::new(request, transport, accept)),
             fallback_mime: MimeTypeFor(request).to_owned(),
         };
         stream.StartReady()?;

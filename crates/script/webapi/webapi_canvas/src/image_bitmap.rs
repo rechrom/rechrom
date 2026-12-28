@@ -269,9 +269,11 @@ fn ResolveSource<S: CanvasStore + ?Sized>(
 
 /// A Blob's bytes decoded (DecodeImageOnDecoderThread: the decoder
 /// selected by sniffing, frame 0, its orientation).
-fn DecodeBlob(bytes: Arc<[u8]>) -> Option<(Canvas2DImage, SourceOrientation)> {
-    let mut decoder = image_decoders::decoder_admission::CreateImageDecoderForData(bytes, true)?;
-    let decoded = decoder.Decode().ok()?;
+fn DecodeBlob(
+    images: Option<&dyn image_decoders::ImageProvider>,
+    bytes: Arc<[u8]>,
+) -> Option<(Canvas2DImage, SourceOrientation)> {
+    let decoded = image_decoders::decoder_admission::DecodeBlob(images?, &bytes)?;
     let alpha = match decoded.alpha_type {
         image_resource::PaintImageAlphaType::Premultiplied => Canvas2DImageAlpha::Premultiplied,
         image_resource::PaintImageAlphaType::Unpremultiplied => Canvas2DImageAlpha::Unpremultiplied,
@@ -459,10 +461,11 @@ fn ConvertArguments<'a>(
 pub fn CreateImageBitmap<S: CanvasStore + ?Sized>(
     store: &S,
     document: &RefCell<DOM>,
+    images: Option<&dyn crate::ImageProvider>,
     arguments: &[HostValue],
     runtime: &mut dyn JavaScriptHostRuntime,
 ) -> HostResult {
-    let result = CreateImageBitmapPromise(store, document, arguments, runtime);
+    let result = CreateImageBitmapPromise(store, document, images, arguments, runtime);
     let result = match result {
         Ok(promise) => Ok(promise),
         Err(error) => RejectPromise(store, runtime, PREFIX, error),
@@ -476,6 +479,7 @@ pub fn CreateImageBitmap<S: CanvasStore + ?Sized>(
 fn CreateImageBitmapPromise<S: CanvasStore + ?Sized>(
     store: &S,
     document: &RefCell<DOM>,
+    images: Option<&dyn crate::ImageProvider>,
     arguments: &[HostValue],
     runtime: &mut dyn JavaScriptHostRuntime,
 ) -> IDLResult<HostValue> {
@@ -499,7 +503,7 @@ fn CreateImageBitmapPromise<S: CanvasStore + ?Sized>(
     let bitmap = match source {
         BitmapSource::Blob(bytes) => {
             // ImageBitmapLoader: decode, then ImageBitmap(image, crop, options).
-            let Some((image, orientation)) = DecodeBlob(bytes) else {
+            let Some((image, orientation)) = DecodeBlob(images, bytes) else {
                 return Err(IDLException::DOM("InvalidStateError", ERROR_UNDECODABLE_SOURCE));
             };
             ImageBitmap::Create(&image, orientation, crop_rect, &options)

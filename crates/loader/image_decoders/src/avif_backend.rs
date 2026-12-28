@@ -55,7 +55,9 @@ fn new_decoder(bytes: &[u8], limits: Limits) -> io::Result<Decoder> {
     let mut decoder = Decoder::default();
     decoder.settings = Settings {
         source: Source::PrimaryItem,
-        max_threads: 2,
+        // As in Dav1dVideoDecoder, keep rav1d on its caller's thread on
+        // wasm32. Its private pool cannot park there, even on WASI threads.
+        max_threads: if cfg!(target_arch = "wasm32") { 1 } else { 2 },
         ignore_exif: true,
         ignore_xmp: true,
         allow_progressive: false, // The bytes-to-frame boundary supplies all data.

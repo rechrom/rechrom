@@ -15,15 +15,37 @@
 
 use crate::{RequestDestination, URLRequest};
 
-// content_constants_internal.h:32-35 (ENABLE_DAV1D_DECODER: the AVIF codec
-// is built in; JXL is not). Signed exchanges are not handled, so
-// FrameAcceptHeaderValue appends no kAcceptHeaderSignedExchangeSuffix.
-const FRAME_ACCEPT_HEADER_VALUE: &str =
-    "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8";
+/// FrameAcceptHeaderValue and ImageAcceptHeader in Chromium order. The
+/// profile supplies codec MIME types once. SVG has its own document decoder.
+pub(crate) struct AcceptHeaders {
+    frame: String,
+    image: String,
+}
+
+impl AcceptHeaders {
+    pub(crate) fn new(types: &[&str]) -> Self {
+        let mut frame = String::from("text/html,application/xhtml+xml,application/xml;q=0.9,");
+        let mut image = String::new();
+        for mime in ["image/avif", "image/webp", "image/apng"] {
+            if types.contains(&mime) {
+                frame.push_str(mime);
+                frame.push(',');
+                image.push_str(mime);
+                image.push(',');
+            }
+        }
+        frame.push_str("*/*;q=0.8");
+        image.push_str("image/svg+xml,");
+        if !types.is_empty() {
+            image.push_str("image/*,");
+        }
+        image.push_str("*/*;q=0.8");
+        Self { frame, image }
+    }
+}
+
 // network_utils.cc:21.
 const STYLESHEET_ACCEPT_HEADER: &str = "text/css,*/*;q=0.1";
-// network_utils.cc:39-56 ImageAcceptHeader (ENABLE_DAV1D_DECODER).
-const IMAGE_ACCEPT_HEADER: &str = "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8";
 // services/network/public/cpp/constants.cc:26.
 const DEFAULT_ACCEPT_HEADER_VALUE: &str = "*/*";
 
@@ -39,13 +61,17 @@ fn SetHeaderIfMissing(headers: &mut Vec<(String, String)>, name: &str, value: &s
 }
 
 /// The Accept header `request` carries to the network.
-pub(crate) fn SetAcceptHeader(request: &URLRequest, headers: &mut Vec<(String, String)>) {
+pub(crate) fn SetAcceptHeader(
+    request: &URLRequest,
+    headers: &mut Vec<(String, String)>,
+    accept: &AcceptHeaders,
+) {
     // A document load is a frame navigation (browser- or renderer-initiated,
     // main frame or iframe): NavigationURLLoaderImpl::Start.
     if request.navigation.is_some()
         || (request.destination == RequestDestination::kDocument && request.fetch.is_none())
     {
-        SetHeader(headers, "Accept", FRAME_ACCEPT_HEADER_VALUE);
+        SetHeader(headers, "Accept", &accept.frame);
         return;
     }
     // network_utils.cc:58-94 SetAcceptHeader / GetAcceptHeaderForDestination:
@@ -53,7 +79,7 @@ pub(crate) fn SetAcceptHeader(request: &URLRequest, headers: &mut Vec<(String, S
     // script-supplied Accept (XHR, fetch).
     match request.destination {
         RequestDestination::kStyleSheet => SetHeader(headers, "Accept", STYLESHEET_ACCEPT_HEADER),
-        RequestDestination::kImage => SetHeaderIfMissing(headers, "Accept", IMAGE_ACCEPT_HEADER),
+        RequestDestination::kImage => SetHeaderIfMissing(headers, "Accept", &accept.image),
         _ => SetHeaderIfMissing(headers, "Accept", DEFAULT_ACCEPT_HEADER_VALUE),
     }
 }

@@ -7,11 +7,16 @@ target_dir="${CARGO_TARGET_DIR:-$PWD/target}"
 out="$target_dir/web"
 mode=
 intl=host
-unset RECHROM_MINIMAL_WEB_API RECHROM_GUEST_WASM RECHROM_WEB_CRYPTO RECHROM_WEB_MEDIA
+unset RECHROM_MINIMAL_WEB_API RECHROM_GUEST_WASM RECHROM_WEB_CRYPTO RECHROM_WEB_MEDIA RECHROM_WEB_IMAGES
 features=()
 for flag in "$@"; do
   case "$flag" in
     --minimal-web-api) export RECHROM_MINIMAL_WEB_API=1; continue ;;
+    --images|--no-images)
+      if [[ -z ${RECHROM_WEB_IMAGES:-} ]]; then
+        if [[ $flag == --images ]]; then export RECHROM_WEB_IMAGES=1; else export RECHROM_WEB_IMAGES=0; fi
+        continue
+      fi ;;
     --media|--no-media|--audio-only|--video-only)
       if [[ -z ${RECHROM_WEB_MEDIA:-} ]]; then
         case "$flag" in
@@ -36,7 +41,7 @@ for flag in "$@"; do
       if [[ $intl == host ]]; then intl=$flag; continue; fi ;;
     --compact|--with-names) if [[ -z $mode ]]; then mode=$flag; continue; fi ;;
   esac
-  echo "Usage: bash apps/rechrom_web/build.sh [--compact | --with-names] [--no-intl | --full-intl] [--minimal-web-api] [--guest-wasm | --no-guest-wasm] [--web-crypto | --no-web-crypto] [--media | --no-media | --audio-only | --video-only]" >&2
+  echo "Usage: bash apps/rechrom_web/build.sh [--compact | --with-names] [--no-intl | --full-intl] [--minimal-web-api] [--guest-wasm | --no-guest-wasm] [--web-crypto | --no-web-crypto] [--media | --no-media | --audio-only | --video-only] [--images | --no-images]" >&2
   exit 2
 done
 case "$intl" in
@@ -64,7 +69,8 @@ export RUSTFLAGS="${RUSTFLAGS:-} -Ctarget-feature=+tail-call"
 export CARGO_PROFILE_RELEASE_LTO=off
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
 export CARGO_PROFILE_RELEASE_OPT_LEVEL="${CARGO_PROFILE_RELEASE_OPT_LEVEL:-1}"
-link=(-C link-arg=-zstack-size=16777216 -C "link-arg=$reactor" -C link-arg=--export=_initialize)
+link=(-C "linker=$PWD/apps/rechrom_web/link-wasm.sh"
+      -C link-arg=-zstack-size=16777216 -C "link-arg=$reactor")
 if [[ $mode != --with-names ]]; then
   # Keep the feature declarations so post-link tools recognize threads and tail calls.
   link+=(-C strip=symbols -C link-arg=--keep-section=target_features -C link-arg=--compress-relocations)

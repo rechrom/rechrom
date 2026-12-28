@@ -2,11 +2,7 @@
 //! 6c1d401fcca5e1b0030563a90c2f2bba168e0c15, image_decoder.cc:153-246,294-382.
 //! Header recognition selects the actual enabled codec; it never decodes all
 //! pixels merely to decide whether a DataObject may carry a JS File as image.
-use crate::{
-    image_decoder::{DecodedImage, ImageDecodeInput, ImageDecoder},
-    skia_image_decoder::SkiaImageDecoder,
-};
-use std::{io, sync::Arc};
+use crate::{image_decoder::{DecodedImage, ImageDecodeInput}, ImageProvider};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImageCodec {
     Jpeg,
@@ -42,22 +38,6 @@ impl ImageCodec {
             #[cfg(feature = "avif-backend")]
             Self::Avif => "image/avif",
         }
-    }
-}
-pub struct AdmittedImageDecoder {
-    data: Arc<[u8]>,
-    codec: ImageCodec,
-    decoder: SkiaImageDecoder,
-}
-impl AdmittedImageDecoder {
-    pub fn Codec(&self) -> ImageCodec {
-        self.codec
-    }
-    pub fn Decode(&mut self) -> io::Result<DecodedImage> {
-        self.decoder.Decode(&ImageDecodeInput {
-            bytes: &self.data,
-            mime_type: self.codec.MimeType(),
-        })
     }
 }
 pub fn SniffImageCodec(data: &[u8], data_complete: bool) -> Option<ImageCodec> {
@@ -96,14 +76,14 @@ pub fn SniffImageCodec(data: &[u8], data_complete: bool) -> Option<ImageCodec> {
     // branch does not admit a codec which its decoder owner cannot construct.
     None
 }
-pub fn CreateImageDecoderForData(
-    data: Arc<[u8]>,
-    data_complete: bool,
-) -> Option<AdmittedImageDecoder> {
-    let codec = SniffImageCodec(&data, data_complete)?;
-    Some(AdmittedImageDecoder {
-        data,
-        codec,
-        decoder: SkiaImageDecoder,
-    })
+
+/// ImageBitmapFactories::DecodeImageOnDecoderThread. The Blob's MIME
+/// declaration cannot override the selected decoder's signature check.
+pub fn DecodeBlob(provider: &dyn ImageProvider, bytes: &[u8]) -> Option<DecodedImage> {
+    let decoder = provider.create_decoder();
+    let mut decoder = decoder.borrow_mut();
+    if !decoder.CanDecode(bytes) {
+        return None;
+    }
+    decoder.Decode(&ImageDecodeInput { bytes, mime_type: "" }).ok()
 }
