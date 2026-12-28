@@ -451,6 +451,51 @@ impl WindowJavaScriptBindings {
         self.scope.supplement_wrapper = Some(wrapper);
     }
 
+    /// Whether `call` is a generated getter (`__domAttributeGetter`) or a
+    /// generated member function's typed call whose receiver argument is a
+    /// host object that is neither the global (id 0) nor a Window-owned
+    /// platform object (`window_objects::ALL`, a superset of
+    /// `bindings::GENERATED_RECEIVERS`): on this host, the current
+    /// Document's own wrapper (the global host answers the current
+    /// Document's id, `ObjectHost`).
+    ///
+    /// No Window branch can answer such a call, and it runs in the current
+    /// Document's bindings (`self.dom`), as Blink's generated callback
+    /// calls the receiver's C++ method directly:
+    /// - every Window-object branch (`window_calls::SupplementGetter`,
+    ///   `ScriptSupplementGetter`, `CryptoGetRandomValues`,
+    ///   `NavigatorUADataGetHighEntropyValues`, `NavigatorSendBeacon`,
+    ///   `ClipboardCall`, `DispatchWindowObject`, `WindowObjectReceiver`)
+    ///   matches only a receiver in `window_objects::ALL` (through
+    ///   `Unretained`, as here);
+    /// - every Window-global branch (`WindowGlobalCall`, `WindowMember`,
+    ///   so `IsWindowSupplementCall`) matches only the global's id 0,
+    ///   undefined or null;
+    /// - the remaining arms match other members (`chrome` methods,
+    ///   `on*` EventHandlers, `__domHasInterface`, `__webcrypto`,
+    ///   `__media`, `reportError`, `structuredClone`, the
+    ///   `WINDOW_GLOBAL_NAMES`), another operation (kGet / kSet) or a
+    ///   nonzero `call.receiver`. Only the Window natives
+    ///   (`IsNative`, registered by name at run time) are not excluded by
+    ///   this test, so every caller keeps their check before it.
+    fn IsDocumentObjectCall(call: &HostCall<'_>) -> bool {
+        if call.receiver != 0
+            || call.operation != HostOperation::kCall
+            || call.symbol != HostSymbol::kNone
+            || !(call.binding.is_some() || call.member == "__domAttributeGetter")
+        {
+            return false;
+        }
+        let Some(mut receiver) = call.arguments.first() else {
+            return false;
+        };
+        while let HostValue::Retained(_, inner) = receiver {
+            receiver = inner;
+        }
+        matches!(receiver, HostValue::Object(object)
+            if object.id != 0 && !webapi_window::window_objects::ALL.contains(&object.id))
+    }
+
     fn IsNative(&self, call: &HostCall<'_>) -> bool {
         call.receiver == 0 && call.symbol == HostSymbol::kNone && call.binding.is_none()
             && self.features.modules().natives.iter().any(|n| n.name == call.member)
@@ -468,6 +513,18 @@ impl WindowJavaScriptBindings {
     ) -> HostResult {
         if call.operation == HostOperation::kGet && self.IsNative(call) {
             return webapi_bindings::host_result::method(0, call.member);
+        }
+        // A generated call on a Document object: `scope.Invoke` and the
+        // EventHandler access below both decline it and `InvocationDOM`
+        // selects the current Document's bindings
+        // (`IsDocumentObjectCall`); the IsNative arm above answers kGet only.
+        if Self::IsDocumentObjectCall(call) {
+            let bindings = self.dom.clone();
+            let mut bindings = bindings.borrow_mut();
+            return match runtime {
+                Some(runtime) => bindings.InvokeWithRuntime(call, runtime),
+                None => bindings.Invoke(call),
+            };
         }
         if let Some(result) = self.scope.Invoke(call, runtime.as_deref_mut()) {
             return result;
@@ -509,6 +566,13 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
         self.dom.try_borrow().ok()?.NativeDocumentOwner()
     }
     fn ArgumentNamespace(&self, call: &HostCall<'_>) -> Option<JavaScriptHostObjectNamespace> {
+        // A generated call on a Document object answers in the Document's
+        // namespace: AnswersInGlobalNamespace and IsWindowSupplementCall
+        // both decline it (`IsDocumentObjectCall`); only a Window native of
+        // the same name would answer in the global namespace.
+        if Self::IsDocumentObjectCall(call) {
+            return if self.IsNative(call) { None } else { self.dom_namespace.Upgrade() };
+        }
         // A generated member of a Window-owned object answers with the
         // Window's own objects (navigator.plugins): its result stays in the
         // global namespace.
@@ -604,6 +668,17 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
                 }
                 return Some(self.natives[native.name].prepare(self, call.arguments));
             }
+        }
+        // A generated call on a Document object (`document.body`,
+        // `document.getElementById(...)`): the media, reportError,
+        // structuredClone and supplement arms below and every arm of
+        // `scope.Prepare` decline it (`WindowPreparation::Document`), and
+        // `InvocationDOM` selects the current Document's bindings
+        // (`IsDocumentObjectCall`); the natives were checked above.
+        if Self::IsDocumentObjectCall(call) {
+            let bindings = self.dom.clone();
+            let mut bindings = bindings.borrow_mut();
+            return bindings.PrepareInvocation(call);
         }
         // HTMLMediaElement's native (Blink core/html/media over the `media`
         // engine): the element's algorithms run synchronously; pipeline and

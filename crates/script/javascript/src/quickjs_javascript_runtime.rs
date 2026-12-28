@@ -492,16 +492,37 @@ fn from_js_argument(
     }
 }
 fn from_js_identity(value: &Value, context: &Context, state: &Rc<RefCell<State>>) -> HostValue {
+    // Only an object can name a wrapper of some namespace; a primitive
+    // converts identically in every namespace of this Context. The active
+    // namespace (a pure read of the registry, with no effect) is therefore
+    // resolved for an object alone, not for every primitive argument.
+    let Value::Object(o) = value else {
+        return from_js_primitive(value);
+    };
     let state = host_namespaces::Active(state);
-    if let Value::Object(object) = value {
-        if let Some((origin, id)) = host_namespaces::WrapperOrigin(&state, object) {
-            return if Rc::ptr_eq(&origin, &state) {
-                HostValue::Object(HostObjectRef { id })
-            } else {
-                native_wrapper_argument(origin, id, value)
-            };
-        }
+    if let Some((origin, id)) = host_namespaces::WrapperOrigin(&state, o) {
+        return if Rc::ptr_eq(&origin, &state) {
+            HostValue::Object(HostObjectRef { id })
+        } else {
+            native_wrapper_argument(origin, id, value)
+        };
     }
+    let state = state.borrow();
+    if Value::strict_equals(value, &state.global) {
+        return HostValue::Object(HostObjectRef { id: 0 });
+    }
+    if let Some(&id) = state.wrapper_ids.get(&o.identity()) {
+        return HostValue::Object(HostObjectRef { id });
+    }
+    if context.is_callable(value) {
+        HostValue::JavaScriptFunction(JavaScriptFunction::new(o.clone()))
+    } else {
+        HostValue::JavaScriptValue(JavaScriptValue::new_traced(value.clone()))
+    }
+}
+/// A non-object script value as a host value: the same in every namespace
+/// and Context (no wrapper identity, no realm state).
+fn from_js_primitive(value: &Value) -> HostValue {
     match value {
         Value::Undefined => HostValue::default(),
         Value::Null => HostValue::Null(Default::default()),
@@ -512,22 +533,16 @@ fn from_js_identity(value: &Value, context: &Context, state: &Rc<RefCell<State>>
             Ok(value) => HostValue::String(value),
             Err(units) => HostValue::String16(units.into()),
         },
-        Value::Object(o) => {
-            let state = state.borrow();
-            if Value::strict_equals(value, &state.global) {
-                return HostValue::Object(HostObjectRef { id: 0 });
-            }
-            if let Some(&id) = state.wrapper_ids.get(&o.identity()) {
-                return HostValue::Object(HostObjectRef { id });
-            }
-            if context.is_callable(value) {
-                HostValue::JavaScriptFunction(JavaScriptFunction::new(o.clone()))
-            } else {
-                HostValue::JavaScriptValue(JavaScriptValue::new_traced(value.clone()))
-            }
-        }
         _ => HostValue::JavaScriptValue(JavaScriptValue::new_traced(value.clone())),
     }
+}
+/// Whether `value` converts to a host value that never changes
+/// (`from_js_primitive` of an immutable primitive: no traced handle).
+fn is_constant_primitive(value: &Value) -> bool {
+    matches!(
+        value,
+        Value::Undefined | Value::Null | Value::Bool(_) | Value::Int(_) | Value::Float(_) | Value::Str(_)
+    )
 }
 fn host_arguments(
     ctx: &Context,
@@ -714,8 +729,10 @@ enum Action {
     GlobalSet(String),
     Method(HostMethodRef),
     /// A host function (`CreateHostFunction`): its callback, whether it
-    /// captured a receiver, and its ExceptionContext.
-    Callback(HostMethodRef, bool, Option<HostExceptionContext>),
+    /// captured a receiver, its ExceptionContext and, when every captured
+    /// data value is a constant primitive, those values already converted
+    /// (see `CreateHostFunction`).
+    Callback(HostMethodRef, bool, Option<HostExceptionContext>, Option<Rc<[HostValue]>>),
     /// A generated binding member function (`__idlMember`): its call is
     /// one host call naming the member, the receiver first.
     Member(HostBindingMember),
@@ -795,9 +812,12 @@ fn invoke(
         ),
         "same Context argument namespace"
     );
-    let global = origin.borrow().global_host.clone();
+    // Whether the call's host is the realm global's, compared once before
+    // the invocation (as the handle cloned here before did) without
+    // cloning the global host's handle.
+    let global_host = Rc::ptr_eq(&host, &origin.borrow().global_host);
     if argument_namespace.is_some()
-        || !Rc::ptr_eq(&host, &global)
+        || !global_host
         || !host_namespaces::IsWindow(&origin)
     {
         for value in &mut arguments {
@@ -819,7 +839,7 @@ fn invoke(
     } else {
         host.borrow_mut().InvokeWithRuntime(&local, &mut runtime)
     };
-    if argument_namespace.is_some() || !Rc::ptr_eq(&host, &global) {
+    if argument_namespace.is_some() || !global_host {
         let namespace = JavaScriptHostObjectNamespace::new(runtime_origin);
         // A primitive converts identically in every namespace of this
         // Context; only values naming host objects carry their origin.
@@ -903,7 +923,7 @@ impl HostCallable for HostFunction {
         let state = &self.state;
         let _namespace = host_namespaces::Enter(state);
         match &self.action {
-            Action::Callback(method, capture_receiver, context) => {
+            Action::Callback(method, capture_receiver, context, constant_data) => {
                 let receiver_origin = this
                     .as_object()
                     .and_then(|object| host_namespaces::WrapperOrigin(state, object));
@@ -911,10 +931,31 @@ impl HostCallable for HostFunction {
                 let values = {
                     let _conversion = bridge_profile::enter(bridge_profile::Phase::Arguments);
                     let mut values = Vec::with_capacity(1 + data.len() + args.len());
-                    values.push(from_js_argument(this, ctx, state, false));
+                    // `this` as from_js_argument converts it: a wrapper (its
+                    // origin just resolved above; the registry is not
+                    // changed in between) crosses as its native reference,
+                    // any other value through from_js_argument.
+                    values.push(match &receiver_origin {
+                        Some((origin, id)) => native_wrapper_argument(origin.clone(), *id, this),
+                        None => from_js_argument(this, ctx, state, false),
+                    });
+                    // The captured data are the function's immutable
+                    // JSCFunctionData: constant primitives (the generated
+                    // getter's interface, member and lenient flag) were
+                    // converted once at creation, as Blink's generated
+                    // callbacks are bound per attribute.
+                    match constant_data {
+                        Some(converted) => {
+                            debug_assert_eq!(converted.len(), data.len());
+                            values.extend(converted.iter().cloned());
+                        }
+                        None => values.extend(
+                            data.iter()
+                                .map(|value| from_js_argument(value, ctx, state, false)),
+                        ),
+                    }
                     values.extend(
-                        data.iter()
-                            .chain(args)
+                        args.iter()
                             .map(|value| from_js_argument(value, ctx, state, false)),
                     );
                     values
@@ -3896,6 +3937,16 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
                     Ok(value)
                 })
                 .collect::<JsResult<Vec<_>>>()?;
+            // The data a call passes after `this` (the captured receiver,
+            // inserted below, is skipped by the call), converted once when
+            // all are constant primitives: a JSCFunctionData capture is
+            // immutable, and a primitive's host value depends on neither the
+            // namespace nor the Context (`from_js_primitive`), so each call
+            // would convert them to these same values.
+            let constant_data = data
+                .iter()
+                .map(|value| is_constant_primitive(value).then(|| from_js_primitive(value)))
+                .collect::<Option<Rc<[HostValue]>>>();
             let capture_receiver = binding.callback.receiver != 0;
             if capture_receiver {
                 data.insert(
@@ -3916,6 +3967,7 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
                         binding.callback.clone(),
                         capture_receiver,
                         binding.exception_context,
+                        constant_data,
                     ),
                 }),
                 data,

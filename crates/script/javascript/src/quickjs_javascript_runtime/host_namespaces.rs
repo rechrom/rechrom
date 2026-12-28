@@ -204,8 +204,12 @@ pub(super) fn WrapperOrigin(
     state: &Rc<RefCell<State>>,
     object: &JsObject,
 ) -> Option<(Rc<RefCell<State>>, HostObjectId)> {
-    let registry = state.borrow().namespaces.clone();
-    let entry = registry
+    // A read of the registry's wrapper map under the state's shared borrow
+    // (no handle of the registry is cloned: this runs for every object
+    // argument of every host call). Nothing here borrows a state mutably.
+    let entry = state
+        .borrow()
+        .namespaces
         .wrappers
         .borrow()
         .get(&object.identity())
