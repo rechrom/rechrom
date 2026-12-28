@@ -463,7 +463,10 @@ loops still have dedicated threads.
 
 For uncaught Worker failures, `onError` receives an Error whose message
 includes the cause, Worker ID, phase, linear memory size and Worker count.
-Use `error.stack` for the full trace. Resident memory can differ from the
+When available, the message also includes the Rust thread name and panic
+location or allocation failure, plus up to 12 Wasm function indices
+(innermost first). Match indices against the same build. Use
+`error.stack` for the full trace. Resident memory can differ from the
 addressable size shown here. A browser that terminates the
 page may never run this callback. Run
 `python3 apps/rechrom_web/tests/worker_error.py URL --engine webkit`

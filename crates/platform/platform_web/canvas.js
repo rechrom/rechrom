@@ -191,10 +191,30 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
     return !context.isContextLost?.();
   }
   function startWorker(options) {
+    // Rust writes the panic header to stderr before trapping. fd_write
+    // can split a line. Only expose the thread name and source location.
+    let fragment = '', diagnostic;
+    function recordStderr(text) {
+      const lines = fragment + text;
+      fragment = lines.slice(lines.lastIndexOf('\n') + 1).slice(-512);
+      const panic = lines.match(/^thread '([^'\n]*)'(?: \(\d+\))? panicked at (?:.*[/\\])?([\w.-]+\.rs:\d+:\d+):/m);
+      if (panic) {
+        const name = /^[\w.-]{1,64}$/.test(panic[1]) ? panic[1] + ' ' : '';
+        diagnostic = name + 'panic at ' + panic[2];
+      }
+      const allocation = lines.match(/^memory allocation of \d+ bytes failed/m);
+      if (allocation) diagnostic = allocation[0];
+    }
     function workerFailed(phase, message, stack) {
       if (signal.aborted) return;
       const size = Math.ceil(memory.buffer.byteLength / 1048576);
-      const error = new Error(`${message} [Worker ${options.tid ?? 'UI'}, ${phase}, WASM ${size} MiB, workers=${workers.size}]`);
+      const details = ['Worker ' + (options.tid ?? 'UI'), phase, 'WASM ' + size + ' MiB', 'workers=' + workers.size];
+      if (diagnostic) details.push(diagnostic);
+      // Safari's exception text often shows only the WASI entry point.
+      // Preserve the innermost Wasm frames for hosts showing just message.
+      const frames = Array.from(stack?.matchAll(/wasm-function\[(\d+)\]/g) ?? [], m => m[1]).slice(0, 12);
+      if (frames.length) details.push('wasm=' + frames.join('/'));
+      const error = new Error(message + ' [' + details.join(', ') + ']');
       if (stack) error.stack = error.message + '\n' + stack;
       fail(error);
     }
@@ -251,7 +271,10 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
           canvas.style.cursor = m.value.includes('kHand') ? 'pointer' : m.value.includes('kIBeam') ? 'text' : 'auto';
           break;
         case 'error': workerFailed(m.phase, m.message, m.stack); break;
-        case 'log': (m.fd === 1 ? console.log : console.error)(m.text); break;
+        case 'log':
+          if (m.fd === 2) recordStderr(m.text);
+          (m.fd === 1 ? console.log : console.error)(m.text);
+          break;
         case 'ready': ready.resolve(); break;
         case 'close': dispose(); break;
       }
