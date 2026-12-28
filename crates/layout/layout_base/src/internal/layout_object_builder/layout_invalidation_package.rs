@@ -494,7 +494,7 @@ mod tests {
                     String::new(),
                     NodeKind::kBox,
                     false,
-                ) as *mut LayoutObject
+                ).unwrap() as *mut LayoutObject
             };
             let parent = add(tree, root, 2);
             add(tree, parent, 3);

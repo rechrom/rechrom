@@ -237,6 +237,25 @@ impl<'a> LayoutTreeBuilder<'a> {
         kind: NodeKind,
         style_generated: bool,
     ) -> &mut LayoutObject {
+        self.TryAddBoxFromStyle(
+            parent, id, style, resources, image_resource_id, debug_name, kind, style_generated,
+        )
+        .expect("internal box requires a compatible layout parent")
+    }
+
+    /// LayoutTreeBuilderForElement::CreateLayoutObject can decline to attach
+    /// a DOM element or pseudo-element (core/dom/layout_tree_builder.cc:131-134).
+    pub fn TryAddBoxFromStyle(
+        &mut self,
+        parent: &mut LayoutObject,
+        id: u64,
+        style: &StyleComputedStyle,
+        resources: &crate::style_projection::StyleResourceBindings<'_>,
+        image_resource_id: Option<u64>,
+        debug_name: String,
+        kind: NodeKind,
+        style_generated: bool,
+    ) -> Option<&mut LayoutObject> {
         self.tree
             .AddBox(
                 parent,
@@ -248,7 +267,7 @@ impl<'a> LayoutTreeBuilder<'a> {
                 kind,
                 style_generated,
             )
-            .WithHitTestNodeOwner(self.hit_test_owner)
+            .map(|object| object.WithHitTestNodeOwner(self.hit_test_owner))
     }
 
     pub fn AddReplacedFromStyle(

@@ -365,6 +365,41 @@ fn zero_sized_nested_viewports_do_not_paint_descendants() {
 }
 
 #[test]
+fn svg_rejects_generated_boxes_and_misplaced_inline_children() {
+    test_thread::run(|| {
+        let _heap = foundation::LayoutHeapScope::new();
+        let mut page = fixture(
+            r#"<style>
+                svg.icon::before, g::after { content: "ignored" }
+                svg.icon::after { display: contents; content: "ignored" }
+            </style>
+            <svg id="root" class="icon" width="200" height="100">
+                <tspan id="invalid">Ignored</tspan>
+                <g id="group"><rect id="shape" width="20" height="10"/></g>
+                <text id="text" y="40"><tspan id="valid">Visible</tspan></text>
+            </svg>"#,
+        );
+        let registry = browser::CreateLayoutRegistry();
+        let _factories = LayoutObjectFactoryScope::new(&registry.objects);
+        let invalid = id(&page, "invalid");
+        for class in [None, Some("plain"), Some("icon")] {
+            if let Some(class) = class {
+                set_attribute(&mut page, "root", "class", class);
+            }
+            assert_eq!(id(&page, "invalid"), invalid);
+            let group = native(&page, "group");
+            let text = native(&page, "text");
+            assert!(std::ptr::eq(native(&page, "root").SlowFirstChild(), group));
+            assert!(std::ptr::eq(group.NextSibling(), text));
+            assert!(text.NextSibling().is_null());
+            assert!(native(&page, "shape").NextSibling().is_null());
+            assert!(native(&page, "valid").IsSVGTSpan());
+            assert_draw(&page, "shape", rect(0., 0., 20., 10.), true);
+        }
+    });
+}
+
+#[test]
 fn svg_inside_foreign_object_is_an_outermost_root_again() {
     test_thread::run(|| {
         let _heap = foundation::LayoutHeapScope::new();

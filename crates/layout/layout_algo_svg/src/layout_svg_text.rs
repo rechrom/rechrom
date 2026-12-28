@@ -9,6 +9,7 @@ use layout_base::internal::layout_block::LayoutBlock;
 use layout_base::internal::layout_block_flow::LayoutBlockFlow;
 use layout_base::internal::layout_box::LayoutBox;
 use layout_base::internal::layout_object::{LayoutObject, LayoutObjectClass};
+use layout_base::internal::layout_text::LayoutText;
 use layout_base::internal::svg_layout_info::{SVGLayoutInfo, SVGLayoutResult};
 use layout_geometry::geometry::logical_size::LogicalSize;
 use layout_style::style::computed_style::ComputedStyle;
@@ -79,7 +80,14 @@ impl LayoutSVGText {
 
     // cpp: layoutng_svg/svg_layout_objects.cc:111-114
     pub fn IsChildAllowed(&self, child: *mut LayoutObject, _style: &ComputedStyle) -> bool {
-        !child.is_null() && (unsafe { &*child }.IsText() || unsafe { &*child }.IsInline())
+        // core/layout/svg/layout_svg_text.cc:96-101 and
+        // svg_layout_support.cc:323-328. Admission precedes SetStyle, so
+        // use the SVG class, not CSS inline display.
+        unsafe { child.as_ref() }.is_some_and(|object| {
+            object.IsSVGInline()
+                || (object.IsSVGInlineText()
+                    && !unsafe { &*child.cast::<LayoutText>() }.HasEmptyText())
+        })
     }
 
     // cpp: layoutng_svg/svg_layout_objects.cc:116-125

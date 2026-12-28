@@ -452,7 +452,7 @@ impl LayoutObjectTree {
         debug_name: String,
         kind: NodeKind,
         style_generated: bool,
-    ) -> &mut LayoutObject {
+    ) -> Option<&mut LayoutObject> {
         if kind == NodeKind::kText || kind == NodeKind::kReplaced {
             panic!("AddBox requires a box-producing NodeKind");
         }
@@ -467,7 +467,7 @@ impl LayoutObjectTree {
             style_generated,
             None,
         );
-        unsafe { &mut *object }
+        unsafe { object.as_mut() }
     }
 
     // cpp: layoutng/internal/layout_object_builder.h:49-55

@@ -357,7 +357,6 @@ fn create_managed_object(
         }
         old.object
     } else {
-        storage.stats.created += 1;
         let layout_text = if kind == NodeKind::kText {
             let text = BlinkString::FromUtf8(input.text.as_bytes());
             if text.IsNull() {
@@ -388,6 +387,19 @@ fn create_managed_object(
             unsafe { &*layout_style },
             &storage.factories,
         );
+        // Blink core/dom/layout_tree_builder.cc:105-149. A generated box
+        // or an SVG element can be invalid under its actual layout parent.
+        // Reject it before binding the node, setting style or recording links.
+        // Text and replaced objects use separate attachment paths.
+        if !matches!(kind, NodeKind::kText | NodeKind::kReplaced | NodeKind::kFrame)
+            && unsafe { parent.as_ref() }.is_some_and(|parent| {
+                parent.IsSVG() && !parent.IsChildAllowed(created, unsafe { &*layout_style })
+            })
+        {
+            unsafe { &mut *created }.Destroy();
+            return std::ptr::null_mut();
+        }
+        storage.stats.created += 1;
         // Every builder-created object stands for a source node (generated
         // content for its PseudoElement), so it is not anonymous.
         unsafe { &mut *created }.SetIsAttachedForTreeUpdate();

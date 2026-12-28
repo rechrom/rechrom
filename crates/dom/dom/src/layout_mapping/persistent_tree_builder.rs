@@ -621,7 +621,7 @@ fn AppendListMarker(
             .Node(marker_node.expect("canonical marker owner"))
             .Id(),
         |tree| {
-            let marker = tree.AddBoxFromStyle(
+            let Some(marker) = tree.TryAddBoxFromStyle(
                 unsafe { &mut *parent },
                 document
                     .Node(marker_node.expect("generated marker retains its DOM pseudo owner"))
@@ -632,7 +632,10 @@ fn AppendListMarker(
                 name.into(),
                 NodeKind::kListMarker,
                 false,
-            ) as *mut LayoutObject;
+            ) else {
+                return;
+            };
+            let marker = marker as *mut LayoutObject;
             // MarkerPseudoElement::CreateLayoutObject: node_ is the ::marker
             // PseudoElement (marker_pseudo_element.cc).
             LayoutTreeBuilder::SetNode(
@@ -813,6 +816,15 @@ fn AppendPseudoElement(
     let Some(p) = pseudo else {
         return;
     };
+    // core/dom/layout_tree_builder.cc:105-123, 170-184. A flattened
+    // pseudo has no box to check. Its generated HTML content still cannot
+    // attach directly to an SVG parent outside foreignObject.
+    let layout_parent = unsafe { &*parent };
+    if !layout_parent.CanHaveChildren()
+        || (p.display_contents && layout_parent.IsSVG() && !layout_parent.IsSVGForeignObject())
+    {
+        return;
+    }
     let text_bit = 1u64 << if before { 49 } else { 47 };
     let name = if before { "::before" } else { "::after" };
     let Some(source) = (unsafe { p.computed_style_owner.Get().as_ref() }) else {
@@ -834,7 +846,7 @@ fn AppendPseudoElement(
         let object = if p.display_contents {
             parent
         } else {
-            let object = tree.AddBoxFromStyle(
+            let Some(object) = tree.TryAddBoxFromStyle(
                 unsafe { &mut *parent },
                 document.Node(pseudo_node).Id(),
                 source,
@@ -843,7 +855,10 @@ fn AppendPseudoElement(
                 name.into(),
                 NodeKind::kBox,
                 false,
-            ) as *mut LayoutObject;
+            ) else {
+                return;
+            };
+            let object = object as *mut LayoutObject;
             // PseudoElement::AttachLayoutTree: the ::before/::after box's
             // node_ is the PseudoElement (pseudo_element.cc).
             LayoutTreeBuilder::SetNode(unsafe { &mut *object }, document.NodeHandle(pseudo_node));
@@ -1120,6 +1135,7 @@ fn AppendSelectedChildren<'a>(
             if let Some(letter) = first
                 .as_deref_mut()
                 .filter(|f| !f.consumed && f.candidate.text_node == Some(child))
+                .filter(|_| !unsafe { &*parent }.IsSVGChild())
             {
                 AppendInitialLetter(
                     tree,
@@ -1319,7 +1335,7 @@ fn AppendSelectedChildren<'a>(
                 kind,
             )
         } else {
-            tree.AddBoxFromStyle(
+            let Some(object) = tree.TryAddBoxFromStyle(
                 unsafe { &mut *parent },
                 node.Id(),
                 attached_style,
@@ -1328,7 +1344,10 @@ fn AppendSelectedChildren<'a>(
                 node.Name().into(),
                 kind,
                 false,
-            )
+            ) else {
+                continue;
+            };
+            object
         } as *mut LayoutObject;
         // Element::CreateLayoutObject -> LayoutObject(Node*): node_ is the
         // element, set before attachment reads GetNode
@@ -1955,7 +1974,7 @@ fn AppendScrollMarkerGroup(
     let resources = layout::values::StyleResourceBindings::FromParts(&image);
     let id = document.Node(group).Id();
     let object = tree.WithGeneratedPseudoElementOwner(id, |tree| {
-        tree.AddBoxFromStyle(
+        tree.TryAddBoxFromStyle(
             unsafe { &mut *parent },
             id,
             style,
@@ -1964,8 +1983,9 @@ fn AppendScrollMarkerGroup(
             "::scroll-marker-group".into(),
             NodeKind::kBox,
             false,
-        ) as *mut LayoutObject
-    });
+        )
+        .map(|object| object as *mut LayoutObject)
+    })?;
     LayoutTreeBuilder::SetNode(unsafe { &mut *object }, document.NodeHandle(group));
     Some(object)
 }
