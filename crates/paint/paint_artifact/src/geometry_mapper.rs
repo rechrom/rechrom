@@ -99,6 +99,27 @@ fn SameClip(a: &ClipPaintPropertyNode, b: &ClipPaintPropertyNode) -> bool {
     a.lifecycle.same_node(&b.lifecycle)
 }
 
+/// TransformPaintPropertyNode::MatrixWithOriginApplied
+/// (transform_paint_property_node.h): the node's matrix about its own
+/// origin, T(origin) * matrix * T(-origin). The producer stores the origin
+/// separately (paint_property_tree_builder.cc:1310-1323, 1440), as
+/// GeometryMapperTransformCache reads it, so every composition below goes
+/// through this, never the bare matrix.
+pub fn MatrixWithOriginApplied(matrix: &TransformMatrix, origin: [f64; 3]) -> TransformMatrix {
+    if origin == [0.0; 3] {
+        return *matrix;
+    }
+    let mut to_origin = TransformMatrix::default();
+    to_origin.values[12] = origin[0];
+    to_origin.values[13] = origin[1];
+    to_origin.values[14] = origin[2];
+    let mut from_origin = TransformMatrix::default();
+    from_origin.values[12] = -origin[0];
+    from_origin.values[13] = -origin[1];
+    from_origin.values[14] = -origin[2];
+    MultiplyTransforms(&MultiplyTransforms(&to_origin, matrix), &from_origin)
+}
+
 fn TransformToRoot(node: &TransformPaintPropertyNode) -> TransformMatrix {
     crate::property_cell::with_access(|access| {
     let mut path: Vec<&TransformPaintPropertyNode> = Vec::new();
@@ -112,7 +133,8 @@ fn TransformToRoot(node: &TransformPaintPropertyNode) -> TransformMatrix {
         if value.state(access).flattens_inherited_transform {
             FlattenTransform(&mut result);
         }
-        result = MultiplyTransforms(&result, &value.state(access).matrix);
+        let state = value.state(access);
+        result = MultiplyTransforms(&result, &MatrixWithOriginApplied(&state.matrix, state.origin));
     }
     result
     })
@@ -148,7 +170,9 @@ fn TransformToAncestor(
                 if node.state(access).flattens_inherited_transform {
                     FlattenTransform(&mut result);
                 }
-                result = MultiplyTransforms(&result, &node.state(access).matrix);
+                let state = node.state(access);
+                result =
+                    MultiplyTransforms(&result, &MatrixWithOriginApplied(&state.matrix, state.origin));
             }
             return Some(result);
         }
@@ -168,7 +192,8 @@ fn IsIdentityOr2dTranslation(transform: &TransformMatrix) -> bool {
 }
 
 /// Source: `geometry_mapper.cc:49-195` for Paint's immutable property nodes.
-/// Transform origin is already folded into each producer matrix.
+/// Each node contributes its matrix with its origin applied
+/// (`MatrixWithOriginApplied`).
 pub fn SourceToDestinationProjection(
     source: &TransformPaintPropertyNode,
     destination: &TransformPaintPropertyNode,

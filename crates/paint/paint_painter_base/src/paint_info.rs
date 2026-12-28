@@ -218,8 +218,13 @@ impl<'c, 'o> PaintInfo<'c, 'o> {
     }
 
     pub fn TransformCullRect(&mut self, transform: &TransformPaintPropertyNode) {
+        // CullRect::ApplyTransform maps through GeometryMapper, which applies
+        // the node's origin (MatrixWithOriginApplied).
         paint_artifact::property_cell::with_access(|access| {
-            self.cull_rect.ApplyTransform(transform.Matrix(access))
+            self.cull_rect.ApplyTransform(&paint_artifact::geometry_mapper::MatrixWithOriginApplied(
+                transform.Matrix(access),
+                transform.Origin(access),
+            ))
         });
     }
 

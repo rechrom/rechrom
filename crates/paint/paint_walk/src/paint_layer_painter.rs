@@ -152,8 +152,13 @@ fn ConcatOwnTransformSlots(object: PaintObject<'_, '_>, transform: &mut Transfor
     paint_artifact::property_cell::with_access(|access| {
         for node in nodes {
             let node: &TransformPaintPropertyNode = node;
-            *transform =
-                crate::geometry_mapper::MultiplyTransforms(transform, node.Matrix(access));
+            // Each slot contributes its matrix about its own origin
+            // (TransformPaintPropertyNode::MatrixWithOriginApplied).
+            let local = paint_artifact::geometry_mapper::MatrixWithOriginApplied(
+                node.Matrix(access),
+                node.Origin(access),
+            );
+            *transform = crate::geometry_mapper::MultiplyTransforms(transform, &local);
         }
     });
 }
