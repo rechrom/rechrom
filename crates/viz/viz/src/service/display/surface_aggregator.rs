@@ -116,6 +116,7 @@ pub struct SurfaceAggregator {
     next_render_pass_id_: u64,
     display_root_pass_id_: Option<u64>,
     previous_output_rect_: Rect,
+    merged_surface_roots_: BTreeSet<u64>,
     resource_ids_: BTreeMap<(CoreSurfaceId, u32), ResourceId>,
     next_resource_id_: u32,
 }
@@ -225,7 +226,7 @@ impl SurfaceAggregator {
         roots: &mut Vec<RootPresentation>,
         receipt: &mut DrawReceipt,
         core_to_public: &BTreeMap<CoreSurfaceId, SurfaceId>,
-        copied_surfaces: &mut BTreeSet<CoreSurfaceId>,
+        copied_surfaces: &mut BTreeMap<CoreSurfaceId, Option<usize>>,
         copy_stack: &mut BTreeSet<CoreSurfaceId>,
     ) -> Result<(), VizError> {
         let surface = manager
@@ -394,14 +395,16 @@ impl SurfaceAggregator {
         receipt: &mut DrawReceipt,
         core_to_public: &BTreeMap<CoreSurfaceId, SurfaceId>,
         present_root: bool,
-        copied_surfaces: &mut BTreeSet<CoreSurfaceId>,
+        copied_surfaces: &mut BTreeMap<CoreSurfaceId, Option<usize>>,
         copy_stack: &mut BTreeSet<CoreSurfaceId>,
         prewalk_damage: &BTreeMap<(CoreSurfaceId, RenderPassId), Rect>,
     ) -> Result<(), VizError> {
         if !copy_stack.insert(surface_id) {
             return Ok(());
         }
-        if !copied_surfaces.insert(surface_id) {
+        // A repeated embedding needs an independently addressable backing.
+        // Revoke the first embedding's move before resolving the second.
+        if copied_surfaces.insert(surface_id, None).is_some() {
             if present_root {
                 if let Some(pass_id) = frame.frame.render_pass_list.last().and_then(|pass| {
                     self.resolved_frames_
@@ -484,6 +487,7 @@ impl SurfaceAggregator {
                 let QuadMaterial::Surface {
                     surface_range,
                     stretch_content_to_fill_bounds,
+                    allow_merge,
                     ..
                 } = &quad.material
                 else {
@@ -505,6 +509,7 @@ impl SurfaceAggregator {
                                 .map(|resolved| (child_frame, resolved))
                         });
                         if let Some((child_frame, child_resolved)) = child {
+                            let first_pass = passes.len();
                             self.CopyPassesOwned(
                                 manager,
                                 Rect::default(),
@@ -522,6 +527,15 @@ impl SurfaceAggregator {
                                 copy_stack,
                                 prewalk_damage,
                             )?;
+                            // surface_aggregator.cc:914-966. Defer moving the
+                            // root until all references and copy requests are
+                            // known. Child passes precede their consumers.
+                            if passes.len() > first_pass && quad.geometry.shared_quad_state
+                                .and_then(|id| source.TrySharedQuadState(id))
+                                .is_some_and(|state| CanPotentiallyMergePass(state.opacity, *allow_merge))
+                            {
+                                copied_surfaces.insert(child_id, Some(passes.len() - 1));
+                            }
                             if let Some(public_id) = core_to_public.get(&child_id).copied() {
                                 let pair = (public_id, child_frame.submission);
                                 if !receipt.0.contains(&pair) {
@@ -756,6 +770,119 @@ impl SurfaceAggregator {
             .retain(|(surface, _), _| !removed.contains(surface));
     }
 
+    // components/viz/service/display/surface_aggregator.cc:648-653,
+    // 914-966,1040-1059. Fold single-use surface roots into their parent
+    // in dependency order. Keep the RPDQ for transforms and masks that the
+    // integer translation path below cannot carry exactly.
+    fn MergeSurfaceQuads(
+        &mut self,
+        passes: &mut Vec<OwnedAggregatedRenderPass>,
+        candidates: &BTreeMap<u64, usize>,
+        has_copy_requests: bool,
+    ) {
+        let mut merged = BTreeSet::new();
+        if !self.prevent_merging_surfaces_to_root_pass_
+            && !has_copy_requests
+            && !candidates.is_empty()
+        {
+            for index in 1..passes.len() {
+                let (children, rest) = passes.split_at_mut(index);
+                let parent = &mut rest[0];
+                // Replacing back to front preserves the source quad indices.
+                for pos in (0..parent.quad_list.len()).rev() {
+                    let quad = &parent.quad_list[pos];
+                    let QuadMaterial::CompositorRenderPass { render_pass_id, .. } = &quad.material else {
+                        continue;
+                    };
+                    let Some(&child_index) = candidates.get(&render_pass_id.0) else {
+                        continue;
+                    };
+                    let child = &mut children[child_index];
+                    let Some(state) = quad.geometry.shared_quad_state
+                        .and_then(|id| parent.shared_quad_state_list.get(id.Index())) else {
+                        continue;
+                    };
+                    let transform = state.quad_to_target_transform.as_source();
+                    if !transform.IsIdentityOrIntegerTranslation()
+                        || !state.mask_filter_info.IsEmpty()
+                        || state.sorting_context_id != 0
+                        || state.blend_mode != viz_common::SkBlendMode::kSrcOver
+                        || !child.is_from_surface_root_pass
+                        || child.video_capture_enabled
+                        || child.content_color_usage != parent.content_color_usage
+                        || !Self::CanMoveQuads(child)
+                    {
+                        continue;
+                    }
+                    let dx = transform.rc(0, 3) as i32;
+                    let dy = transform.rc(1, 3) as i32;
+                    let mut clip = ComputeDrawableRectForQuad(quad);
+                    clip.Offset(dx, dy);
+                    if let Some(bounds) = state.clip_rect {
+                        clip.Intersect(bounds);
+                    }
+                    merged.insert(child.id);
+                    Self::MoveQuadsToPass(parent, pos..pos + 1, std::mem::take(child), dx, dy, clip);
+                }
+            }
+            passes.retain(|pass| pass.id != 0);
+        }
+        // surface_aggregator.cc:268-349. A previously merged surface has
+        // no current offscreen backing when it becomes independent again.
+        for pass in passes.iter_mut() {
+            if self.merged_surface_roots_.contains(&pass.id) {
+                pass.damage_rect = pass.output_rect;
+                pass.has_damage_from_contributing_content = true;
+            }
+        }
+        self.merged_surface_roots_ = merged;
+    }
+
+    fn CanMoveQuads(pass: &OwnedAggregatedRenderPass) -> bool {
+        pass.transform_to_root_target.as_source().IsIdentity()
+            && !pass.quad_list.is_empty()
+            && !pass.cache_render_pass
+            && !pass.generate_mipmap
+            && pass.filters.IsEmpty()
+            && pass.backdrop_filters.IsEmpty()
+            && pass.backdrop_filter_bounds.is_none()
+            && pass.quad_list.iter().all(|quad| {
+                quad.geometry.shared_quad_state
+                    .is_some_and(|state| state.Index() < pass.shared_quad_state_list.len())
+            })
+    }
+
+    // surface_aggregator.cc:186-267,1040-1059,1376-1381. Both browser
+    // placements and nested SurfaceDrawQuads use the same target-space
+    // translation, mask and clip. Resource ids have already been remapped.
+    fn MoveQuadsToPass(
+        dest: &mut OwnedAggregatedRenderPass,
+        replace: std::ops::Range<usize>,
+        mut pass: OwnedAggregatedRenderPass,
+        dx: i32,
+        dy: i32,
+        clip: Rect,
+    ) {
+        let base = dest.shared_quad_state_list.len();
+        for mut state in pass.shared_quad_state_list {
+            state.quad_to_target_transform.transform_mut().PostTranslate(dx as f32, dy as f32);
+            if !state.mask_filter_info.IsEmpty() {
+                state.mask_filter_info.rounded_corner_bounds.rect.Offset(dx as f32, dy as f32);
+            }
+            let translated = state.clip_rect.map(|mut rect| {
+                rect.Offset(dx, dy);
+                rect
+            });
+            state.clip_rect = CalculateClipRect(Some(clip), translated);
+            dest.shared_quad_state_list.push(state);
+        }
+        for quad in &mut pass.quad_list {
+            let state = quad.geometry.shared_quad_state.expect("validated surface quad state");
+            quad.geometry.shared_quad_state = Some(SharedQuadStateHandle::FromIndex(base + state.Index()));
+        }
+        dest.quad_list.splice(replace, pass.quad_list);
+    }
+
     /// Materialize the browser display root that owns embedded Surface roots.
     ///
     /// Chromium normally reaches SurfaceAggregator with a browser root
@@ -793,19 +920,7 @@ impl SurfaceAggregator {
                 let pass = &passes[index];
                 let same_size = pass.output_rect.width() == root.destination.width()
                     && pass.output_rect.height() == root.destination.height();
-                let mergeable = same_size
-                    && pass.transform_to_root_target.as_source().IsIdentity()
-                    && !pass.quad_list.is_empty()
-                    && !pass.cache_render_pass
-                    && !pass.generate_mipmap
-                    && pass.filters.IsEmpty()
-                    && pass.backdrop_filters.IsEmpty()
-                    && pass.backdrop_filter_bounds.is_none()
-                    && pass.quad_list.iter().all(|quad| {
-                        quad.geometry
-                            .shared_quad_state
-                            .is_some_and(|state| state.Index() < pass.shared_quad_state_list.len())
-                    });
+                let mergeable = same_size && Self::CanMoveQuads(pass);
                 Some((index, root.destination, mergeable))
             })
             .collect();
@@ -937,37 +1052,8 @@ impl SurfaceAggregator {
                 .expect("mergeable roots have distinct render passes");
             let dx = destination.x() - pass.output_rect.x();
             let dy = destination.y() - pass.output_rect.y();
-            let state_base = display_root.shared_quad_state_list.len();
-            for mut state in pass.shared_quad_state_list {
-                state
-                    .quad_to_target_transform
-                    .transform_mut()
-                    .PostTranslate(dx as f32, dy as f32);
-                // surface_aggregator.cc:74-83,1376-1381. The display root
-                // embeds with no mask of its own. A child's mask is already
-                // in pass space, so only the embedding translation applies.
-                // Radii and gradient direction are unchanged by translation.
-                if !state.mask_filter_info.IsEmpty() {
-                    state.mask_filter_info.rounded_corner_bounds.rect.Offset(dx as f32, dy as f32);
-                }
-                let mut clip = state.clip_rect.unwrap_or(*destination);
-                if state.clip_rect.is_some() {
-                    clip.set_x(clip.x().saturating_add(dx));
-                    clip.set_y(clip.y().saturating_add(dy));
-                    clip.Intersect(*destination);
-                }
-                state.clip_rect = Some(clip);
-                display_root.shared_quad_state_list.push(state);
-            }
-            for mut quad in pass.quad_list {
-                let state = quad
-                    .geometry
-                    .shared_quad_state
-                    .expect("mergeable root quads have shared state");
-                quad.geometry.shared_quad_state =
-                    Some(SharedQuadStateHandle::FromIndex(state_base + state.Index()));
-                display_root.quad_list.push(quad);
-            }
+            let end = display_root.quad_list.len();
+            Self::MoveQuadsToPass(&mut display_root, end..end, pass, dx, dy, *destination);
         }
 
         // BrowserView-owned backgrounds are part of the browser root frame,
@@ -1521,7 +1607,7 @@ impl SurfaceAggregator {
         let mut receipt = DrawReceipt::default();
         let core_to_public: BTreeMap<_, _> =
             ids.iter().map(|(public, core)| (*core, *public)).collect();
-        let mut copied_surfaces = BTreeSet::new();
+        let mut copied_surfaces = BTreeMap::new();
         let mut copy_stack = BTreeSet::new();
         let mut prewalk = PrewalkResult::default();
         let mut frame = AggregatedFrame::default();
@@ -1563,7 +1649,11 @@ impl SurfaceAggregator {
         // Nested producers now include the browser UI and WebContents. Visit
         // each drawn Surface exactly once, even when multiple quads embed it.
         // Undrawn metadata-only references must not contribute to this frame.
-        for core in copied_surfaces {
+        let mut merge_candidates = BTreeMap::new();
+        for (core, root_index) in copied_surfaces {
+            if let Some(index) = root_index {
+                merge_candidates.insert(passes[index].id, index);
+            }
             let Some(source) = manager.GetSurfaceForId(core)
                 .and_then(|surface| surface.active_frame()) else { continue };
             frame
@@ -1644,6 +1734,7 @@ impl SurfaceAggregator {
         );
         let solid_color_quads =
             display_root.map_or(&[][..], |root| root.solid_color_quads.as_slice());
+        self.MergeSurfaceQuads(&mut passes, &merge_candidates, frame.has_copy_requests);
         self.MaterializeDisplayRoot(
             output_rect,
             frame.has_copy_requests,
@@ -1714,17 +1805,4 @@ impl SurfaceAggregator {
     pub fn PreventMergingSurfacesToRootPass(&self) -> bool {
         self.prevent_merging_surfaces_to_root_pass_
     }
-}
-
-// Source: components/viz/service/display/surface_aggregator.cc:2441-2503
-// Delegated ink metadata and tracked-element rectangles require geometry types
-// that belong to the display/overlay adapter. The aggregation core exposes them
-// as ExternalCapability values and never reads platform or GPU state directly.
-#[allow(dead_code)]
-fn _source_equivalent_helpers_are_linked() {
-    let _ = CanPotentiallyMergePass(1.0, true);
-    let _ = CalculateClipRect(None, None);
-    let _ = ExternalCapability::DelegatedInk;
-    let _ = ComputeDrawableRectForQuad::<()>
-        as fn(&viz_common::draw_quad::DrawQuad<()>) -> Rect;
 }

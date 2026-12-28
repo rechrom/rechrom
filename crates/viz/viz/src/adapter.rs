@@ -801,6 +801,49 @@ mod tests {
     }
 
     #[test]
+    fn nested_surface_merges_with_clip_and_restores_backing_when_merge_is_disabled() {
+        let parent = SurfaceId(10);
+        let child = SurfaceId(11);
+        let output = DeviceRect::FromXYWH(0, 0, 30, 10);
+        let bounds = DeviceRect::FromXYWH(0, 0, 10, 10);
+        let placement = SurfacePlacement { surface_id: parent, destination: output };
+        let mut viz = VizEngine::New();
+        let white = Color4f { red: 1., green: 1., blue: 1., alpha: 1. };
+        let mut content = opaque_color_frame(1, bounds, white, white);
+        content.render_pass_list[0].shared_quad_state_list[0].clip_rect =
+            Some(DeviceRect::FromXYWH(2, 0, 8, 10));
+        viz.SubmitFrame(child, content).unwrap();
+        let embed = |token| {
+            let mut frame = surface_frame(token, output, child, bounds);
+            let state = &mut frame.render_pass_list[0].shared_quad_state_list[0];
+            state.quad_to_target_transform.transform_mut().PostTranslate(5., 0.);
+            state.clip_rect = Some(DeviceRect::FromXYWH(5, 0, 6, 10));
+            frame
+        };
+        viz.SubmitFrame(parent, embed(1)).unwrap();
+        let merged = viz.Aggregate(output, &[placement]).unwrap();
+        assert_eq!(merged.Frame().RenderPasses().len(), 1);
+        let root = &merged.Frame().RenderPasses()[0];
+        let quad = &root.quad_list[0];
+        assert!(matches!(quad.material, QuadMaterial::SolidColor { .. }));
+        let state = &root.shared_quad_state_list[quad.geometry.shared_quad_state.unwrap().Index()];
+        assert_eq!(state.clip_rect, Some(DeviceRect::FromXYWH(7, 0, 4, 10)));
+        assert_eq!(state.quad_to_target_transform.as_source().rc(0, 3), 5.);
+        viz.DidDraw(merged);
+
+        let mut separate = embed(2);
+        let QuadMaterial::Surface { allow_merge, .. } =
+            &mut separate.render_pass_list[0].quad_list[0].material else { unreachable!() };
+        *allow_merge = false;
+        viz.SubmitFrame(parent, separate).unwrap();
+        let restored = viz.Aggregate(output, &[placement]).unwrap();
+        assert_eq!(restored.Frame().RenderPasses().len(), 2);
+        let backing = &restored.Frame().RenderPasses()[0];
+        assert_eq!(backing.DamageRect(), bounds);
+        assert!(backing.has_damage_from_contributing_content);
+    }
+
+    #[test]
     fn nested_surface_quad_resolves_to_child_pass_and_propagates_damage() {
         let parent = SurfaceId(10);
         let child = SurfaceId(11);
