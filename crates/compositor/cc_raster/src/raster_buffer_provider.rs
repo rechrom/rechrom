@@ -64,9 +64,6 @@ pub trait CompositorRasterProvider: Send + Sync {
         resource_content_id: u64,
         previous_content_id: u64,
     ) -> io::Result<Box<TileRasterBufferValue>>;
-    /// A hidden compositor can drop optional partial-raster history.
-    /// The last submitted frame retains its own shared images.
-    fn SetVisible(&self, _visible: bool) {}
     fn CanPartialRasterIntoProvidedResource(&self) -> bool;
     fn NotifyWorkSubmitted(&self);
     fn Shutdown(&self) -> io::Result<()>;

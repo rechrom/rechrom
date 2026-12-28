@@ -48,7 +48,7 @@ use viz_common::{
     ResourceId,
 };
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::HashMap,
     io,
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -66,7 +66,7 @@ struct HostMemoryResource {
     row_bytes: usize,
     pixels: Vec<u8>,
     opaque: bool,
-    content_id: u64,
+    tile_content: bool,
 }
 impl RasterResourceLease for HostMemoryResource {
     fn resource_id(&self) -> ResourceId {
@@ -196,6 +196,25 @@ struct AllocationState {
     rasterizing: bool,
     destruction_token: RasterSyncToken,
 }
+impl AllocationState {
+    // The shared image owns the pixels. An outstanding read lease prevents
+    // either kind of writer from taking its storage.
+    fn TakePixelsForWrite(&mut self) -> io::Result<Option<HostMemoryResource>> {
+        if self.rasterizing {
+            return Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "raster allocation already has an exclusive raster/write lease",
+            ));
+        }
+        self.pixels.take().map(Arc::try_unwrap).transpose().map_err(|pixels| {
+            self.pixels = Some(pixels);
+            io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "raster allocation still has a live immutable read lease",
+            )
+        })
+    }
+}
 struct Allocation {
     resource: ResourceId,
     size: Size,
@@ -312,23 +331,8 @@ impl SharedImageBackend for Allocation {
                 .state
                 .lock()
                 .map_err(|_| io::Error::other("raster allocation lock poisoned"))?;
-            if state.rasterizing {
-                return Err(io::Error::new(
-                    io::ErrorKind::WouldBlock,
-                    "raster allocation already has an exclusive raster/write lease",
-                ));
-            }
-            let mut pixels = match state.pixels.take() {
-                Some(pixels) => match Arc::try_unwrap(pixels) {
-                    Ok(pixels) => pixels,
-                    Err(pixels) => {
-                        state.pixels = Some(pixels);
-                        return Err(io::Error::new(
-                            io::ErrorKind::WouldBlock,
-                            "raster allocation still has a live immutable read lease",
-                        ));
-                    }
-                },
+            let mut pixels = match state.TakePixelsForWrite()? {
+                Some(pixels) => pixels,
                 None => {
                     let len = pixel_len(self.size)?;
                     let mut bytes = Vec::new();
@@ -342,13 +346,13 @@ impl SharedImageBackend for Allocation {
                         row_bytes: self.size.width() as usize * 4,
                         pixels: bytes,
                         opaque: false,
-                        content_id: 0,
+                        tile_content: false,
                     }
                 }
             };
             // External writes do not correspond to a Tile's previous raster
             // content identity. A later raster cannot claim partial reuse of it.
-            pixels.content_id = 0;
+            pixels.tile_content = false;
             state.rasterizing = true;
             pixels
         };
@@ -400,93 +404,8 @@ impl SharedImageBackend for Allocation {
             .map(|pixels| Arc::clone(pixels) as Arc<dyn RasterResourceLease>)
     }
 }
-struct CachedContentSnapshot {
-    sequence: u64,
-    pixels: Arc<HostMemoryResource>,
-}
-
-struct ContentSnapshotCache {
-    visible: bool,
-    entries: HashMap<u64, CachedContentSnapshot>,
-    insertion_order: VecDeque<(u64, u64)>,
-    bytes: usize,
-    byte_limit: usize,
-    next_sequence: u64,
-}
-impl ContentSnapshotCache {
-    fn new(byte_limit: usize) -> Self {
-        Self {
-            visible: true,
-            entries: HashMap::new(),
-            insertion_order: VecDeque::new(),
-            bytes: 0,
-            // Production supplies 64 MiB. Even a zero limit retains the newest
-            // single snapshot so one invalidation can still consume it.
-            byte_limit,
-            next_sequence: 1,
-        }
-    }
-
-    fn SetVisible(&mut self, visible: bool) {
-        self.visible = visible;
-        if !visible {
-            self.entries.clear();
-            self.insertion_order.clear();
-            self.bytes = 0;
-        }
-    }
-
-    fn Insert(&mut self, content_id: u64, pixels: Arc<HostMemoryResource>) {
-        // Playback already running when the page was hidden may still finish.
-        // Publish to the allocation as usual, without refilling the cache.
-        if !self.visible {
-            return;
-        }
-        drop(self.Take(content_id));
-        let sequence = self.next_sequence;
-        self.next_sequence = self.next_sequence.wrapping_add(1).max(1);
-        self.bytes = self.bytes.saturating_add(pixels.pixels.len());
-        self.entries
-            .insert(content_id, CachedContentSnapshot { sequence, pixels });
-        self.insertion_order.push_back((content_id, sequence));
-        while self.bytes > self.byte_limit && self.entries.len() > 1 {
-            let Some((old_id, old_sequence)) = self.insertion_order.pop_front() else {
-                break;
-            };
-            if self
-                .entries
-                .get(&old_id)
-                .is_some_and(|entry| entry.sequence == old_sequence)
-            {
-                let old = self.entries.remove(&old_id).expect("entry checked");
-                self.bytes = self.bytes.saturating_sub(old.pixels.pixels.len());
-            }
-        }
-    }
-
-    fn Take(&mut self, content_id: u64) -> Option<Arc<HostMemoryResource>> {
-        let snapshot = self.entries.remove(&content_id)?;
-        self.bytes = self.bytes.saturating_sub(snapshot.pixels.pixels.len());
-        self.insertion_order.retain(|(queued_id, sequence)| {
-            *queued_id != content_id || *sequence != snapshot.sequence
-        });
-        Some(snapshot.pixels)
-    }
-
-    fn Owns(&self, content_id: u64, pixels: &Arc<HostMemoryResource>) -> bool {
-        self.entries
-            .get(&content_id)
-            .is_some_and(|snapshot| Arc::ptr_eq(&snapshot.pixels, pixels))
-    }
-}
-
 struct ProviderState {
     allocations: Mutex<HashMap<ResourceId, Weak<Allocation>>>,
-    // A content id names the immutable pixels produced for one cc Tile. A
-    // bounded FIFO keeps enough recent content for copy-on-write partial
-    // raster when Viz is still reading the old allocation. Taking a snapshot
-    // consumes it, and the byte limit prevents offscreen tile history leaks.
-    content_snapshots: Mutex<ContentSnapshotCache>,
     backend: Arc<dyn RasterBackend>,
     next_release: Arc<AtomicU64>,
     next_allocation: AtomicU64,
@@ -539,7 +458,6 @@ impl RasterEngine {
         ));
         Self(Arc::new(ProviderState {
             allocations: Mutex::new(HashMap::new()),
-            content_snapshots: Mutex::new(ContentSnapshotCache::new(image_cache_byte_limit)),
             backend,
             next_release: Arc::new(AtomicU64::new(1)),
             next_allocation: AtomicU64::new(1),
@@ -786,7 +704,6 @@ pub struct RasterBufferSession {
     allocation: Arc<Allocation>,
     previous: Option<HostMemoryResource>,
     resource_content_id: u64,
-    previous_content_id: u64,
     finished: bool,
 }
 impl Drop for RasterBufferSession {
@@ -879,28 +796,13 @@ impl RasterBuffer for RasterBufferSession {
         // Source zero-copy raster providers allocate a fixed resource size.
         // Edge tiles may cover a smaller content rect; RasterSource clips and
         // translates that rect into the full allocation below.
-        let mut previous = self.previous.take();
-        // Source: cc/raster/zero_copy_raster_buffer_provider.cc:108-123;
-        // gpu_raster_buffer_provider.cc:253-258. A newly assigned resource
-        // always receives full raster even when the tile's dirty rect is small.
-        let has_previous =
-            self.resource_content_id != 0 && self.resource_content_id == self.previous_content_id;
-        if has_previous
-            && previous
-                .as_ref()
-                .is_none_or(|pixels| pixels.content_id != self.previous_content_id)
-        {
-            self.previous = previous;
-            return Err(io::Error::other(
-                "preserved resource content identity does not match its actual pixels",
-            ));
-        }
+        // cc/raster/zero_copy_raster_buffer_provider.cc:108-123.
+        let has_previous = self.resource_content_id != 0;
         let mut playback_rect = *request.content_rect;
         if has_previous {
             playback_rect.Intersect(*request.invalid_content_rect);
         }
         if playback_rect.IsEmpty() {
-            self.previous = previous;
             return Err(io::Error::other("raster task has no dirty pixels"));
         }
         // The translated CPU backend can derive temporary saveLayer bounds
@@ -930,10 +832,17 @@ impl RasterBuffer for RasterBufferSession {
                 playback_rect
             );
         }
-        let mut storage = previous.take().map_or_else(
-            || pixel_len(self.allocation.size).map(|len| vec![0; len]),
-            |pixels| Ok(pixels.pixels),
-        )?;
+        let mut storage = match self.previous.take() {
+            Some(previous) => {
+                let mut bytes = previous.pixels;
+                if !has_previous {
+                    // Full replay must also clear padding outside edge tiles.
+                    bytes.fill(0);
+                }
+                bytes
+            }
+            None => vec![0; pixel_len(self.allocation.size)?],
+        };
         let mut selected_full_replays = Vec::new();
         if has_previous && playback_rect != *request.content_rect {
             for replay in request.source.FullReplaysForPartialRaster() {
@@ -952,7 +861,6 @@ impl RasterBuffer for RasterBufferSession {
                 playback_rect
             );
         }
-        let new_content_id = request.new_content_id;
         let pixels = if needs_full_replay {
             // A rounded opaque backing must be replayed with full-raster clip
             // context instead of blended over its previous coverage. First do
@@ -1073,6 +981,13 @@ impl RasterBuffer for RasterBufferSession {
                 Err(error) => return self.FinishFailedPlayback(error),
             }
         };
+        self.Publish(pixels);
+        Ok(())
+    }
+}
+
+impl RasterBufferSession {
+    fn Publish(&mut self, pixels: Vec<u8>) {
         let opaque = pixels_opaque(&pixels);
         let pixels = Arc::new(HostMemoryResource {
             resource: self.allocation.resource,
@@ -1082,17 +997,8 @@ impl RasterBuffer for RasterBufferSession {
             row_bytes: self.allocation.size.width() as usize * 4,
             pixels,
             opaque,
-            content_id: new_content_id,
+            tile_content: true,
         });
-        {
-            let mut snapshots = self
-                .provider
-                .0
-                .content_snapshots
-                .lock()
-                .expect("raster content snapshot index poisoned");
-            snapshots.Insert(new_content_id, Arc::clone(&pixels));
-        }
         let mut state = self
             .allocation
             .state
@@ -1103,7 +1009,6 @@ impl RasterBuffer for RasterBufferSession {
         let point = self.provider.0.next_release.fetch_add(1, Ordering::Relaxed);
         self.allocation.completed.store(point, Ordering::Release);
         self.finished = true;
-        Ok(())
     }
 }
 // The cc::RasterBufferProvider operations of the software raster engine
@@ -1125,111 +1030,26 @@ impl RasterEngine {
                 "raster metadata does not match shared image allocation",
             ));
         }
-        let published = {
+        let previous = {
             let mut state = allocation
                 .state
                 .lock()
                 .expect("raster allocation lock poisoned");
-            if state.rasterizing {
-                return Err(io::Error::new(
-                    io::ErrorKind::WouldBlock,
-                    "raster resource is already being rastered",
-                ));
-            }
+            let previous = state.TakePixelsForWrite()?;
             state.rasterizing = true;
-            state.pixels.take()
+            previous
         };
-        let mut previous = if let Some(pixels) = published {
-            let wants_published_pixels = resource_content_id != 0
-                && resource_content_id == previous_content_id
-                && pixels.content_id == resource_content_id;
-            let cache_owns_publication = self
-                .0
-                .content_snapshots
-                .lock()
-                .expect("raster content snapshot index poisoned")
-                .Owns(pixels.content_id, &pixels);
-            let owned_references = 1 + usize::from(cache_owns_publication);
-            if Arc::strong_count(&pixels) > owned_references {
-                let mut state = allocation
-                    .state
-                    .lock()
-                    .expect("raster allocation lock poisoned");
-                debug_assert!(state.rasterizing && state.pixels.is_none());
-                state.pixels = Some(pixels);
-                state.rasterizing = false;
-                return Err(io::Error::new(
-                    io::ErrorKind::WouldBlock,
-                    "raster resource still has a live immutable read lease",
-                ));
-            }
-            if wants_published_pixels {
-                // In-place partial raster consumes the matching cached
-                // publication so exclusive ownership can move into the write
-                // target. A full raster for different tile content leaves the
-                // cache entry alive and starts from a fresh zeroed allocation;
-                // that old content may still be the source of a later COW
-                // partial raster into another resource.
-                if cache_owns_publication {
-                    let mut snapshots = self
-                        .0
-                        .content_snapshots
-                        .lock()
-                        .expect("raster content snapshot index poisoned");
-                    drop(snapshots.Take(pixels.content_id));
-                }
-                Some(match Arc::try_unwrap(pixels) {
-                    Ok(pixels) => pixels,
-                    Err(_) => unreachable!("owned raster publication"),
-                })
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-        let mut effective_resource_content_id = resource_content_id;
-        if previous.is_none()
-            && resource_content_id != 0
+        // cc/raster/zero_copy_raster_buffer_provider.cc:181-187. The pool
+        // advances content IDs and accumulates damage even for busy resources.
+        // Only the selected backing can supply pixels for the unchanged area.
+        let has_previous = resource_content_id != 0
             && resource_content_id == previous_content_id
-        {
-            let snapshot = {
-                let mut snapshots = self
-                    .0
-                    .content_snapshots
-                    .lock()
-                    .expect("raster content snapshot index poisoned");
-                snapshots.Take(resource_content_id)
-            };
-            if let Some(snapshot) = snapshot.filter(|snapshot| {
-                snapshot.content_id == resource_content_id
-                    && snapshot.size == allocation.size
-                    && snapshot.format == allocation.format
-                    && snapshot.color_space == allocation.color_space
-            }) {
-                previous = Some(HostMemoryResource {
-                    resource: allocation.resource,
-                    size: snapshot.size,
-                    format: snapshot.format,
-                    color_space: snapshot.color_space.clone(),
-                    row_bytes: snapshot.row_bytes,
-                    pixels: snapshot.pixels.clone(),
-                    opaque: snapshot.opaque,
-                    content_id: snapshot.content_id,
-                });
-            } else {
-                // The pool may request copy-on-write after the bounded
-                // snapshot has already been consumed or evicted. A full
-                // replay is still correct for the fresh allocation.
-                effective_resource_content_id = 0;
-            }
-        }
+            && previous.as_ref().is_some_and(|pixels| pixels.tile_content);
         Ok(RasterBufferSession {
             provider: self.clone(),
             allocation,
             previous,
-            resource_content_id: effective_resource_content_id,
-            previous_content_id,
+            resource_content_id: if has_previous { resource_content_id } else { 0 },
             finished: false,
         })
     }
@@ -1303,13 +1123,6 @@ impl cc_raster::raster_buffer_provider::CompositorRasterProvider for RasterEngin
         )?;
         Ok(Box::new(buffer))
     }
-    fn SetVisible(&self, visible: bool) {
-        self.0
-            .content_snapshots
-            .lock()
-            .expect("raster content snapshot index poisoned")
-            .SetVisible(visible);
-    }
     fn CanPartialRasterIntoProvidedResource(&self) -> bool {
         RasterEngine::CanPartialRasterIntoProvidedResource(self)
     }
@@ -1350,57 +1163,63 @@ mod video_tests {
         }
     }
 
-    fn snapshot(content_id: u64, byte: u8) -> Arc<HostMemoryResource> {
-        Arc::new(HostMemoryResource {
-            resource: ResourceId(content_id as u32),
-            size: Size::new(1, 1),
-            format: SinglePlaneFormat::RGBA_8888,
-            color_space: RasterColorSpace::CreateSRGB(),
-            row_bytes: 4,
-            pixels: vec![byte; 4],
-            opaque: true,
-            content_id,
-        })
+    #[test]
+    fn partial_raster_reuses_only_the_selected_backing() {
+        let mut engine = RasterEngine::new(91, 0, FontRenderSettings::default());
+        let size = Size::new(2, 2);
+        let format = SinglePlaneFormat::RGBA_8888;
+        let create = |id| engine.CreateSharedImage(
+            ResourceId(id), size, &format, &RasterColorSpace::CreateSRGB(),
+        ).unwrap();
+        let first = create(1);
+        let second = create(2);
+        let mut acquire = |image: &RasterSharedImage, content, previous| {
+            engine.AcquireBufferForRaster(image.RasterAllocationId(), size, &format, content, previous)
+        };
+        let bytes = vec![7; 16];
+        let ptr = bytes.as_ptr();
+        acquire(&first, 0, 0).unwrap().Publish(bytes);
+
+        let reader = first.RasterReadLease().unwrap();
+        assert!(matches!(acquire(&first, 4, 4), Err(e) if e.kind() == io::ErrorKind::WouldBlock));
+        let fresh = acquire(&second, 0, 4).unwrap();
+        assert_eq!(fresh.resource_content_id, 0);
+        assert!(fresh.previous.is_none());
+        drop(fresh);
+        drop(reader);
+
+        let partial = acquire(&first, 4, 4).unwrap();
+        assert_eq!(partial.resource_content_id, 4);
+        assert_eq!(partial.previous.as_ref().unwrap().pixels.as_ptr(), ptr);
+        drop(partial);
+        // Abandoning a full raster must restore the prior publication too.
+        assert_eq!(acquire(&first, 0, 5).unwrap().resource_content_id, 0);
+        assert!(first.RasterReadLease().is_some());
+        drop(first.MapRasterWrite().unwrap());
+        assert_eq!(acquire(&first, 4, 4).unwrap().resource_content_id, 0);
     }
 
     #[test]
-    fn content_snapshot_cache_is_bounded_and_consuming() {
-        let mut cache = ContentSnapshotCache::new(8);
-        cache.Insert(1, snapshot(1, 1));
-        cache.Insert(2, snapshot(2, 2));
-        cache.Insert(3, snapshot(3, 3));
-        assert!(cache.Take(1).is_none());
-        assert_eq!(cache.Take(2).unwrap().pixels, vec![2; 4]);
-        assert!(cache.Take(2).is_none());
-        assert_eq!(cache.Take(3).unwrap().pixels, vec![3; 4]);
-        assert_eq!(cache.bytes, 0);
+    fn raster_pixels_live_only_as_long_as_the_image_or_its_readers() {
+        let mut engine = RasterEngine::new(92, 64 * 1024 * 1024, FontRenderSettings::default());
+        let size = Size::new(1, 1);
+        let format = SinglePlaneFormat::RGBA_8888;
+        let image = engine.CreateSharedImage(
+            ResourceId(1), size, &format, &RasterColorSpace::CreateSRGB(),
+        ).unwrap();
+        let id = image.RasterAllocationId();
+        engine.AcquireBufferForRaster(id, size, &format, 0, 0).unwrap().Publish(vec![9; 4]);
+        let reader = image.RasterReadLease().unwrap();
+        let weak = Arc::downgrade(&reader);
+        drop(image);
+        assert!(engine.allocation(id).is_err());
+        assert_eq!(weak.strong_count(), 1);
+        drop(reader);
+        assert!(weak.upgrade().is_none());
     }
 
     #[test]
-    fn hiding_releases_snapshots_and_rejects_late_playback() {
-        let mut cache = ContentSnapshotCache::new(16);
-        let frame = snapshot(1, 1);
-        let unused = snapshot(2, 2);
-        let old = Arc::downgrade(&unused);
-        cache.Insert(1, frame.clone());
-        cache.Insert(2, unused);
-        cache.SetVisible(false);
-        assert!(old.upgrade().is_none());
-        assert_eq!(Arc::strong_count(&frame), 1);
-        cache.Insert(3, snapshot(3, 3));
-        assert_eq!(cache.bytes, 0);
-        assert!(cache.insertion_order.is_empty());
-        cache.SetVisible(true);
-        assert!(cache.Take(3).is_none());
-        cache.Insert(1, snapshot(1, 4));
-        cache.Insert(1, snapshot(1, 5));
-        assert_eq!(cache.insertion_order.len(), 1);
-        assert_eq!(cache.Take(1).unwrap().pixels, vec![5; 4]);
-        assert_eq!(cache.bytes, 0);
-    }
-
-    #[test]
-    fn snapshot_partial_copy_changes_only_playback_pixels() {
+    fn partial_copy_changes_only_playback_pixels() {
         let size = Size::new(4, 3);
         let mut destination = vec![7; pixel_len(size).unwrap()];
         let source = (0..destination.len())
