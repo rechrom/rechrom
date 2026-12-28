@@ -290,6 +290,7 @@ dependencies = [
  "paint",
  "paint_skia",
  "platform",
+ "platform_http",
  "platform_system",
  "raster",
  "renderer",

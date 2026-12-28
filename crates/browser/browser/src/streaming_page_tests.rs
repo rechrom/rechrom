@@ -845,6 +845,11 @@ fn real_http() {
         socket.write_all(last.as_bytes()).unwrap();
     });
     let options = loader::network::DefaultURLLoaderOptions {
+        // The default transport is offline; a real socket exchange comes from
+        // the platform (platform_http::Sockets), as the embedder injects it.
+        backend: loader::network::NetworkTransport::pooled(std::sync::Arc::new(
+            platform_http::Sockets,
+        )),
         max_retries: 0,
         ..Default::default()
     };
@@ -942,6 +947,9 @@ fn real_http_module_dependency_wait_keeps_page_frames_and_tasks_running() {
         let mut page = Page::Create(
             Rc::new(RefCell::new(
                 loader::network::DefaultURLLoader::new(loader::network::DefaultURLLoaderOptions {
+                    backend: loader::network::NetworkTransport::pooled(std::sync::Arc::new(
+                        platform_http::Sockets,
+                    )),
                     max_retries: 0,
                     ..Default::default()
                 })

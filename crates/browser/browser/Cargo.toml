@@ -61,6 +61,8 @@ viz = { path = "../../viz/viz" }
 [dev-dependencies]
 # Native provider integration tests only.
 platform_system = { path = "../../platform/platform_system" }
+# The real socket HTTP exchange the streaming Page tests load through.
+platform_http = { path = "../../platform/platform_http" }
 loader = { path = "../../loader/loader", features = ["test_support"] }
 # The integration tests render through the in-Page presenter.
 browser = { path = ".", features = ["synchronous_presenter"] }
