@@ -22,6 +22,7 @@ pub mod native_reference;
 pub mod typed_array;
 pub mod url_record;
 pub mod web_crypto;
+pub use webcrypto;
 pub mod wrapper_store;
 
 /// Native conventions exposed by Window and worker APIs. These are

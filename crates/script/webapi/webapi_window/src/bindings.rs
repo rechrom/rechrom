@@ -79,6 +79,7 @@ pub fn Implements(interface: &str, receiver: HostObjectId) -> bool {
 
 /// The Window state the generated members read.
 pub struct WindowObjects<'a> {
+    pub crypto: Option<&'a dyn webapi_bindings::webcrypto::CryptoProvider>,
     pub location: &'a Location,
     pub user_agent: &'a str,
     pub navigator_platform: &'a str,
@@ -183,7 +184,7 @@ pub fn Dispatch(
         // getRandomValues call runs in the facade's script invocation
         // (`crypto::Crypto` with the runtime).
         CRYPTO => done(crate::crypto::DispatchCrypto(
-            &mut crate::crypto::Crypto { runtime: None },
+            &mut crate::crypto::Crypto { provider: objects.crypto, runtime: None },
             operation,
             member,
             arguments,

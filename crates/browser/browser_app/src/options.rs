@@ -40,6 +40,9 @@ pub struct Options {
     pub intl: Option<std::sync::Arc<browser::IntlProvider>>,
     /// Optional guest WebAssembly provider. JS bindings follow this selection.
     pub wasm: Option<browser::Wasm>,
+    /// Web Crypto for pages and workers. None omits SubtleCrypto but retains
+    /// platform entropy for getRandomValues and randomUUID.
+    pub crypto: Option<std::sync::Arc<dyn browser::CryptoProvider>>,
     /// None gives the entire surface to web content, including all input.
     pub layout: Option<crate::layout::BrowserLayout>,
     pub address: String,
@@ -71,12 +74,13 @@ impl Options {
     pub fn with_intl(intl: impl Into<Option<browser::IntlProvider>>) -> Self {
         Self {
             wasm: Some(browser::Wasm::default()),
+            crypto: Some(std::sync::Arc::new(browser::DefaultCryptoProvider)),
             ..Self::with_features(intl, crate::web_modules::full)
         }
     }
 
-    /// Explicit assembly starts with no Wasm provider. Set `wasm` separately
-    /// so a custom profile can omit the entire interpreter at link time.
+    /// Explicit assembly starts without Wasm or Web Crypto providers so
+    /// unselected backends can drop at link time.
     pub fn with_features(
         intl: impl Into<Option<browser::IntlProvider>>,
         features: fn(Option<&std::path::Path>) -> browser::WebFeatures,
@@ -84,6 +88,7 @@ impl Options {
         Self {
             features,
             wasm: None,
+            crypto: None,
             intl: intl.into().map(std::sync::Arc::new),
             layout: None,
             address: "about:home".into(),

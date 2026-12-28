@@ -42,7 +42,8 @@ mod worker_threads;
 
 pub use app::{run, Application};
 pub use browser::{
-    intl, wasm_engine, IntlProvider, Wasm, WasmEngine, WasmProvider, WasmiProvider, WebFeature,
+    intl, wasm_engine, webcrypto, CryptoCompletion, CryptoError, CryptoOperation, CryptoProvider,
+    DefaultCryptoProvider, IntlProvider, Wasm, WasmEngine, WasmProvider, WasmiProvider, WebFeature,
     WebFeatures,
 };
 pub mod web_modules;

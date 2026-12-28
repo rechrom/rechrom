@@ -60,6 +60,18 @@ document wake can use the same features. Low-level callers can provide
   installs the lazy namespace in each realm and connects JS imports to the
   realm's own engine on first use. An embedding that supplies a custom
   JS runtime controls its own built-ins.
+- Select Web Crypto via `Options.crypto` or `BrowserContext.crypto`.
+  `Options::default()` and standalone `CreatePageHostEnvironment` use
+  `DefaultCryptoProvider`. Explicit `Options::with_features` and
+  `BrowserContext::default()` start with `None`. A low-level Page can set
+  `PageHostEnvironment.web_api.crypto` directly. One `Arc<dyn CryptoProvider>`
+  serves the profile's Windows and workers. `fill_random` fills the entire
+  buffer synchronously. `execute` takes an owned `CryptoOperation` and
+  completes once on any thread. Bindings settle promises on the owning
+  context's task runner. Without a provider, the Web API retains system
+  randomness for `getRandomValues` and `randomUUID` and omits SubtleCrypto
+  and CryptoKey. Provider failures propagate to the caller. Browser-internal
+  randomness and integrity checks are independent of this selection.
 - `DedicatedWorker(factory)` registers the Window binding and a per-Page
   thread factory. The app's `dedicated_worker()` supplies a factory using
   the host's network options, fonts, Intl environment and document wake.

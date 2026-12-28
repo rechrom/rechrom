@@ -18,7 +18,8 @@ pub use javascript::quickjs_javascript_runtime::Wasm;
 pub use javascript::wasm_engine::{self, WasmEngine, WasmProvider, WasmiProvider};
 pub mod web_features;
 pub use web_features::{WebFeature, WebFeatures, WorkerThreadFactory};
-pub use webapi::{WebApiFeatures, WebApiFeature, WebApiRegistry};
+pub use webapi::{webcrypto, WebApiFeatures, WebApiFeature, WebApiRegistry};
+pub use webcrypto::{CryptoCompletion, CryptoError, CryptoOperation, CryptoProvider, DefaultCryptoProvider};
 pub mod web_modules {
     pub use crate::web_features::DedicatedWorker;
     pub use webapi::modules::{IndexedDB, WebAudio, WebGL, WebGPU};
@@ -315,7 +316,11 @@ pub fn CreatePageHostEnvironmentWithPlatform(
     height: u32,
     services: &platform::PlatformServices,
 ) -> PageHostEnvironment {
-    page_environment(width, height, services, None)
+    // Standalone Page constructors preserve the standard Web Crypto backend.
+    // BrowserContext supplies the embedding's selection independently.
+    let mut host = page_environment(width, height, services, None);
+    host.web_api.crypto = Some(std::sync::Arc::new(DefaultCryptoProvider));
+    host
 }
 
 fn page_environment(

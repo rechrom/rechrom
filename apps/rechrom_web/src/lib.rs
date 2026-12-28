@@ -61,6 +61,11 @@ impl Browser {
             Some("0") => false,
             _ => !minimal,
         };
+        let crypto = match option_env!("RECHROM_WEB_CRYPTO") {
+            Some("1") => true,
+            Some("0") => false,
+            _ => !minimal,
+        };
         let intl = if cfg!(feature = "full_intl") {
             Some(browser_app::IntlProvider::full())
         } else if cfg!(feature = "host_intl") && host_intl == "1" {
@@ -68,7 +73,7 @@ impl Browser {
         } else {
             None
         };
-        let options = Options {
+        let mut options = Options {
             layout: Some(BrowserLayout::DESKTOP),
             address: address.clone(),
             width: (width as f64 / scale).round() as u32,
@@ -77,6 +82,11 @@ impl Browser {
             wasm: wasm.then(browser_app::Wasm::default),
             ..Options::with_features(intl, features)
         };
+        // Construct the trait object only on the enabled path. A conditional
+        // struct field can retain the backend vtable even for a null Arc.
+        if crypto {
+            options.crypto = Some(Arc::new(browser_app::DefaultCryptoProvider));
+        }
         let (tx, messages) = mpsc::channel();
         let mut app = Application::new(
             options,

@@ -37,22 +37,22 @@ without requiring Binaryen. All modes package the module as `rechrom.wasm`.
 
 `bash apps/rechrom_web/build.sh --minimal-web-api` selects the core preset
 in the Wasm entry point. It omits IndexedDB, WebGPU, WebGL, Web Audio,
-DedicatedWorker and WebAssembly from pages. This removes the guest
-interpreter and its bindings while Rechrom still runs as Wasm.
-The core keeps DOM, fetch, MessageChannel, BroadcastChannel and 2D canvas.
-The outer host still uses `worker.js` to run Rechrom's own threads.
-The default build includes all five optional Web features and the guest
-Wasm provider. Select `--no-intl` independently to omit the Intl provider.
+DedicatedWorker, guest WebAssembly and SubtleCrypto from pages. The core
+keeps DOM, fetch, MessageChannel, BroadcastChannel, 2D canvas and secure
+random values. Rechrom itself still runs as Wasm and uses `worker.js` for
+its own threads. Select `--no-intl` independently to omit the Intl provider.
 
-| Build flags | DedicatedWorker | Guest WebAssembly |
-| --- | --- | --- |
-| Default | Yes | Yes |
-| `--no-guest-wasm` | Yes | No |
-| `--minimal-web-api` | No | No |
-| `--minimal-web-api --guest-wasm` | No | Yes |
+| Build flags | DedicatedWorker | Guest WebAssembly | SubtleCrypto |
+| --- | --- | --- | --- |
+| Default | Yes | Yes | Yes |
+| `--no-guest-wasm` | Yes | No | Yes |
+| `--no-web-crypto` | Yes | Yes | No |
+| `--minimal-web-api` | No | No | No |
+| `--minimal-web-api --guest-wasm` | No | Yes | No |
+| `--minimal-web-api --web-crypto` | No | No | Yes |
 
 In Rust, `Options::with_features` takes the Intl selection and a Web feature
-factory. It leaves guest execution disabled. For example, this enables
+factory. Both providers start disabled. For example, this enables
 guest WebAssembly with only the core Web APIs.
 
 ```rust
@@ -71,7 +71,13 @@ same provider when the embedding selects `web_modules::dedicated_worker()`.
 To drop unused code at link time, build from an explicit configuration
 that never references the unwanted provider or full preset.
 
-To check that the linker drops the worker and guest WebAssembly bindings,
+Set `crypto: Some(Arc::new(browser_app::DefaultCryptoProvider))` to
+enable SubtleCrypto in secure contexts. Windows, child frames and workers
+share the selected backend. With `crypto: None`, `crypto.getRandomValues`
+and `crypto.randomUUID` retain their existing exposure and use system
+entropy. Internal operations such as CSP hashing are independent.
+
+To check linker removal of Worker, guest WebAssembly and the crypto backend,
 compare two compact builds from the repository root.
 
 ```sh
@@ -81,9 +87,9 @@ bash apps/rechrom_web/build.sh --compact --minimal-web-api
 python3 apps/rechrom_web/tests/web_features.py target/full.wasm target/web/rechrom.wasm
 ```
 
-For the two independent combinations, pass the corresponding compact
-artifacts to the same test via `--no-guest-wasm PATH` and
-`--minimal-with-guest-wasm PATH`.
+Pass additional compact builds to the same test via `--no-guest-wasm PATH`,
+`--minimal-with-guest-wasm PATH`, `--no-web-crypto PATH` and
+`--minimal-with-web-crypto PATH` to check each provider independently.
 
 ## Internationalization
 

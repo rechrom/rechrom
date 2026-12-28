@@ -8,15 +8,17 @@
 //! fills it in place through the realm runtime (crypto.cc:50-74).
 //! `subtle` (SubtleCrypto, [SecureContext]) is installed by the Window bootstrap
 //! (`webapi_bindings::web_crypto`) over the realm global's `__webcrypto`
-//! native, which the facade runs on the WebCrypto thread.
+//! native when the profile supplies a provider.
 
 use javascript::javascript_runtime::{HostResult, HostValue, JavaScriptHostRuntime};
+use webapi_bindings::webcrypto::{self, CryptoProvider};
 use webapi_bindings::idl::{DOMString, IDLBufferView, IDLException, IDLOperation, IDLResult};
 
 /// The Window's Crypto (GlobalCrypto::crypto creates it once). It holds no
 /// state of its own; a member call lends the realm runtime when it runs in
 /// a script invocation (getRandomValues writes into the caller's view).
 pub struct Crypto<'a> {
+    pub provider: Option<&'a dyn CryptoProvider>,
     pub runtime: Option<&'a mut dyn JavaScriptHostRuntime>,
 }
 
@@ -55,18 +57,18 @@ pub fn CheckRandomValuesView(type_name: &str, byte_length: usize) -> IDLResult<(
 }
 
 /// crypto::RandBytes over the view's bytes (crypto.cc:72).
-pub fn FillRandomValues(bytes: &mut [u8]) -> IDLResult<()> {
-    getrandom::fill(bytes).map_err(|error| IDLException::DOMException {
-        name: "OperationError".into(),
-        message: error.to_string(),
+fn FillRandomValues(provider: Option<&dyn CryptoProvider>, bytes: &mut [u8]) -> IDLResult<()> {
+    webcrypto::fill_random(provider, bytes).map_err(|error| IDLException::DOMException {
+        name: error.error.Name().into(),
+        message: error.message,
     })
 }
 
 /// WTF CreateCanonicalUuidString (wtf/uuid.cc): a version 4, variant 1
 /// UUID in lowercase canonical form.
-pub fn CreateCanonicalUuidString() -> IDLResult<String> {
+fn CreateCanonicalUuidString(provider: Option<&dyn CryptoProvider>) -> IDLResult<String> {
     let mut bytes = [0u8; 16];
-    FillRandomValues(&mut bytes)?;
+    FillRandomValues(provider, &mut bytes)?;
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -95,7 +97,7 @@ impl crate::idl::CryptoImpl for Crypto<'_> {
         let (type_name, byte_length) = runtime.TypedArrayInfo(&array.0).unwrap_or(("DataView", 0));
         CheckRandomValuesView(type_name, byte_length)?;
         let mut bytes = vec![0u8; byte_length];
-        FillRandomValues(&mut bytes)?;
+        FillRandomValues(self.provider, &mut bytes)?;
         if !runtime.WriteTypedArray(&array.0, &bytes) {
             return Err(IDLException::TypeError("The ArrayBufferView is detached.".into()));
         }
@@ -103,7 +105,7 @@ impl crate::idl::CryptoImpl for Crypto<'_> {
     }
     /// crypto.cc:77-79 Crypto::randomUUID.
     fn randomUUID(&mut self) -> IDLResult<DOMString> {
-        CreateCanonicalUuidString().map(DOMString::Text)
+        CreateCanonicalUuidString(self.provider).map(DOMString::Text)
     }
 }
 

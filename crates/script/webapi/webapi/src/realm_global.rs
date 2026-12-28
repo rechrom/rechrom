@@ -140,6 +140,10 @@ impl WindowJavaScriptBindings {
             binding: None,
         });
         let mut scope = WindowGlobalScope::new(user_agent, performance_timing);
+        scope.crypto = features.crypto.clone();
+        if scope.crypto.is_some() {
+            globals.push(window_global::WEB_CRYPTO_NATIVE.into());
+        }
         scope.document_id = if let HostValue::Object(o) = document.value {
             o.id
         } else {
@@ -563,21 +567,20 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
     }
 
     fn PrepareInvocation(&mut self, call: &HostCall<'_>) -> Option<HostContinuation> {
-        // SubtleCrypto's native (Blink modules/crypto): the operation runs
-        // on the WebCrypto thread, which wakes the document thread with its
-        // result; the Window's task runner then settles the promise in a
-        // task (CryptoResultImpl's reply on the context's task runner).
+        // SubtleCrypto (Blink modules/crypto): completion wakes the document
+        // thread. The Window settles the promise in a task (CryptoResultImpl).
         if call.receiver == 0
             && call.operation == HostOperation::kCall
             && call.symbol == HostSymbol::kNone
             && call.binding.is_none()
             && call.member == window_global::WEB_CRYPTO_NATIVE
         {
+            let provider = self.scope.crypto.clone()?;
             let arguments = call.arguments.to_vec();
             let tasks = self.scope.host_tasks.clone();
             let wake = self.xhr.borrow().DocumentWake();
             return Some(Box::new(move |_runtime| {
-                let operation = match webapi_bindings::web_crypto::StartCryptoOperation(&arguments, wake) {
+                let operation = match webapi_bindings::web_crypto::StartCryptoOperation(&*provider, &arguments, wake) {
                     Ok(operation) => operation,
                     Err(failure) => return failure,
                 };
@@ -669,7 +672,9 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
         self.globals.clone()
     }
     fn IsGlobalOperation(&self, name: &str) -> bool {
-        window_global::IsGlobalOperation(name) || self.features.modules().natives.iter().any(|n| n.name == name)
+        window_global::IsGlobalOperation(name)
+            || (self.scope.crypto.is_some() && name == window_global::WEB_CRYPTO_NATIVE)
+            || self.features.modules().natives.iter().any(|n| n.name == name)
     }
     fn IsGlobalSameObjectAttribute(&self, name: &str) -> bool {
         window_global::IsGlobalSameObjectAttribute(name)

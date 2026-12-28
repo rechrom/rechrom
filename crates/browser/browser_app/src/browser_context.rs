@@ -26,6 +26,7 @@ pub(crate) fn create(
     Ok(Arc::new(browser::BrowserContext {
         intl: app.intl.clone(),
         wasm: app.wasm.clone(),
+        crypto: app.crypto.clone(),
         features: (app.features)(profile.path.as_deref()),
         network: options,
         threads: page_threads(&platform)?,

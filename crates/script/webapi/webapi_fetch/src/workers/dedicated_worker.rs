@@ -357,6 +357,7 @@ impl<S: WindowFetchStore> WorkerImpl for WorkerBinding<'_, S> {
         let started = main_script.ok_or(()).and_then(|main_script| {
             let startup = WorkerStartup {
                 params: WorkerGlobalScopeParams {
+                    crypto: environment.crypto.clone(),
                     settings,
                     url,
                     name: options.name.ToText(),

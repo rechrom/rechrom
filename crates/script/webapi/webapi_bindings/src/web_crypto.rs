@@ -5,13 +5,12 @@
 //!
 //! The bootstrap's native (`__webcrypto` on the Window, `__workerWebCrypto`
 //! in a worker) receives the completion callback and the operation's flat
-//! (name, value) pairs. [`StartCryptoOperation`] posts the operation to the
-//! WebCrypto thread (SubtleCrypto -> WebCryptoImpl, which runs the
-//! algorithm on its thread); the result lands in the operation's
+//! (name, value) pairs. [`StartCryptoOperation`] dispatches to the profile's
+//! provider (Blink SubtleCrypto -> WebCryptoImpl). The result lands in the
 //! [`CryptoResultSlot`] and the owner's wake runs. The global's task
 //! runner then settles the promise in a task, as CryptoResultImpl's
 //! reply (PostTaskAndReply back onto the context's task runner) does:
-//! [`CryptoOperation::Settlement`] is the callback and its (ok, value)
+//! [`PendingCryptoOperation::Settlement`] is the callback and its (ok, value)
 //! arguments.
 
 use std::sync::{Arc, Mutex};
@@ -29,7 +28,7 @@ pub type CryptoWake = Arc<dyn Fn() + Send + Sync>;
 
 type CryptoResult = Result<Outcome, Status>;
 
-/// Where the WebCrypto thread leaves an operation's result.
+/// Where the provider leaves an operation's result.
 #[derive(Clone, Default)]
 pub struct CryptoResultSlot(Arc<Mutex<Option<CryptoResult>>>);
 
@@ -48,12 +47,12 @@ impl CryptoResultSlot {
 }
 
 /// One SubtleCrypto operation in flight (CryptoResultImpl).
-pub struct CryptoOperation {
+pub struct PendingCryptoOperation {
     complete: JavaScriptFunction,
     slot: CryptoResultSlot,
 }
 
-impl CryptoOperation {
+impl PendingCryptoOperation {
     pub fn Slot(&self) -> CryptoResultSlot {
         self.slot.clone()
     }
@@ -63,7 +62,7 @@ impl CryptoOperation {
     /// The bindings' completion callback and its (ok, value) arguments:
     /// the result value (an ArrayBuffer, a boolean, a key record, a key
     /// pair record or a JWK's members) or [error name, message]. `None`
-    /// while the WebCrypto thread still runs the operation.
+    /// until the provider completes the operation.
     pub fn Settlement(self) -> Option<(JavaScriptFunction, Vec<HostValue>)> {
         let result = self.slot.Take()?;
         let arguments = match result {
@@ -139,12 +138,12 @@ fn OutcomeValue(outcome: Outcome) -> HostValue {
 }
 
 /// The native's call: the completion callback, then (name, value) pairs.
-/// The operation runs on the WebCrypto thread; `wake` runs there once its
-/// result is in the slot.
+/// The provider invokes `wake` after storing the result in the slot.
 pub fn StartCryptoOperation(
+    provider: &dyn webcrypto::CryptoProvider,
     arguments: &[HostValue],
     wake: Option<CryptoWake>,
-) -> Result<CryptoOperation, HostResult> {
+) -> Result<PendingCryptoOperation, HostResult> {
     let invalid = || HostResult::Failure(JavaScriptExceptionKind::kTypeError, "Illegal invocation");
     let Some(HostValue::JavaScriptFunction(complete)) = arguments.first() else {
         return Err(invalid());
@@ -161,18 +160,21 @@ pub fn StartCryptoOperation(
     }
     let slot = CryptoResultSlot::default();
     let completed = slot.clone();
-    webcrypto::Start(
-        params,
-        Box::new(move |result| {
-            if let Ok(mut stored) = completed.0.lock() {
-                *stored = Some(result);
-            }
-            if let Some(wake) = wake {
-                wake();
-            }
-        }),
-    );
-    Ok(CryptoOperation {
+    // Always use the owner's result queue, even if a provider completes
+    // synchronously or conversion rejects an unsupported operation.
+    let done: webcrypto::CryptoCompletion = Box::new(move |result| {
+        if let Ok(mut stored) = completed.0.lock() {
+            *stored = Some(result);
+        }
+        if let Some(wake) = wake {
+            wake();
+        }
+    });
+    match params.try_into() {
+        Ok(operation) => provider.execute(operation, done),
+        Err(error) => done(Err(error)),
+    }
+    Ok(PendingCryptoOperation {
         complete: complete.clone(),
         slot,
     })

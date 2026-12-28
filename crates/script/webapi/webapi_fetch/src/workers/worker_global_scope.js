@@ -999,6 +999,11 @@
   }
 
   // ---- modules/crypto (Crypto.getRandomValues, randomUUID) ----
+  const randomBytes = (length) => {
+    const bytes = N.RandomBytes(length);
+    if (Array.isArray(bytes)) throwDOMException(bytes);
+    return new Uint8Array(bytes);
+  };
   class Crypto {
     constructor() { illegalConstructor(); }
     getRandomValues(array) {
@@ -1009,11 +1014,11 @@
       if (array.byteLength > 65536) {
         throw new DOMException(`Failed to execute 'getRandomValues' on 'Crypto': The ArrayBufferView's byte length (${array.byteLength}) exceeds the number of bytes of entropy available via this API (65536).`, 'QuotaExceededError');
       }
-      new Uint8Array(array.buffer, array.byteOffset, array.byteLength).set(new Uint8Array(N.RandomBytes(array.byteLength)));
+      new Uint8Array(array.buffer, array.byteOffset, array.byteLength).set(randomBytes(array.byteLength));
       return array;
     }
     randomUUID() {
-      const bytes = new Uint8Array(N.RandomBytes(16));
+      const bytes = randomBytes(16);
       bytes[6] = (bytes[6] & 0x0f) | 0x40;
       bytes[8] = (bytes[8] & 0x3f) | 0x80;
       const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');

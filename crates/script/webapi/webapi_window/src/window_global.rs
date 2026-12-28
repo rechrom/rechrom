@@ -65,9 +65,6 @@ pub const WINDOW_GLOBAL_NAMES: &[&str] = &[
     "__performanceNow",
     "__performanceTiming",
     "__performanceNavigation",
-    // SubtleCrypto's native (`WEB_CRYPTO_NATIVE`): the Window bootstrap
-    // captures and removes it.
-    WEB_CRYPTO_NATIVE,
     // HTMLMediaElement's native (`MEDIA_NATIVE`): the Window bootstrap
     // captures and removes it.
     MEDIA_NATIVE,
@@ -79,7 +76,7 @@ pub const WINDOW_GLOBAL_NAMES: &[&str] = &[
 /// SubtleCrypto -> WebCryptoImpl): the Window bootstrap's SubtleCrypto
 /// (`webapi_bindings::web_crypto`) calls it with the completion callback and
 /// the operation's parameters; the facade's realm global host starts the
-/// operation on the WebCrypto thread and settles it in a Window task.
+/// operation through the provider and settles it in a Window task.
 pub const WEB_CRYPTO_NATIVE: &str = "__webcrypto";
 
 /// HTMLMediaElement's native operation on the realm global (Blink core/html/
@@ -128,6 +125,7 @@ pub enum WindowPreparation {
 /// its Documents (LocalDOMWindow::ClearForReuse keeps it, local_dom_window
 /// .cc:273-300) and reaches the current one only through `document`.
 pub struct WindowGlobalScope {
+    pub crypto: Option<std::sync::Arc<dyn webapi_bindings::webcrypto::CryptoProvider>>,
     pub location: Location,
     /// Location::SetLocation's FrameLoader door.
     pub location_navigator: Option<LocationNavigator>,
@@ -173,6 +171,7 @@ impl WindowGlobalScope {
     pub fn new(user_agent: String, performance_timing: Rc<WindowPerformanceTiming>) -> Self {
         Self {
             location: Location::new(),
+            crypto: None,
             location_navigator: None,
             user_agent,
             user_agent_metadata: Rc::default(),
@@ -212,6 +211,7 @@ impl WindowGlobalScope {
     /// The Window state the generated members of its platform objects read.
     fn Objects(&self) -> WindowObjects<'_> {
         WindowObjects {
+            crypto: self.crypto.as_deref(),
             location: &self.location,
             user_agent: &self.user_agent,
             navigator_platform: &self.navigator_platform,
@@ -451,10 +451,10 @@ impl WindowGlobalScope {
                 return Some(StructuredClone(&mut **runtime.as_mut().unwrap(), args));
             }
         }
-        // SubtleCrypto's and Web Audio's natives: read as the global's
+        // SubtleCrypto's and HTMLMediaElement's natives: read as the global's
         // operations (their calls are the facade's prepared continuations).
         if receiver == 0
-            && (name == WEB_CRYPTO_NATIVE || name == MEDIA_NATIVE)
+            && (name == MEDIA_NATIVE || (name == WEB_CRYPTO_NATIVE && self.crypto.is_some()))
             && call.operation == HostOperation::kGet
         {
             return Some(method(0, name));
@@ -595,10 +595,12 @@ impl WindowGlobalScope {
         // Crypto.getRandomValues (crypto.idl, [ViewReference]) fills the
         // caller's view in place through the realm runtime.
         if let Some(arguments) = window_calls::CryptoGetRandomValues(call) {
+            let provider = self.crypto.clone();
             let arguments = arguments.to_vec();
             return WindowPreparation::Continuation(Box::new(move |runtime| {
                 crate::crypto::DispatchCrypto(
                     &mut crate::crypto::Crypto {
+                        provider: provider.as_deref(),
                         runtime: Some(runtime),
                     },
                     IDLOperation::Call,
@@ -979,7 +981,7 @@ pub fn DataCloneError(runtime: &mut (dyn JavaScriptHostRuntime + '_), message: &
 /// with the same function for every read (the bound Window members are
 /// installed by the generated bootstrap).
 pub fn IsGlobalOperation(name: &str) -> bool {
-    matches!(name, "reportError" | "structuredClone" | WEB_CRYPTO_NATIVE | MEDIA_NATIVE)
+    matches!(name, "reportError" | "structuredClone" | MEDIA_NATIVE)
 }
 
 /// window.idl `[Replaceable] readonly attribute Navigator navigator`,
@@ -997,6 +999,7 @@ pub fn IsGlobalSameObjectAttribute(name: &str) -> bool {
 pub fn AnswersInGlobalNamespace(call: &HostCall<'_>) -> bool {
     call.receiver != 0
         || WINDOW_GLOBAL_NAMES.contains(&call.member)
+        || call.member == WEB_CRYPTO_NATIVE
         || crate::chrome_object::IsChromeObjectMethod(call.member)
         || window_calls::WindowObjectReceiver(call).is_some()
         // getComputedStyle returns a CSSComputedStyleDeclaration for

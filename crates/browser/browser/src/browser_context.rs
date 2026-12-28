@@ -18,6 +18,8 @@ pub struct BrowserContext {
     pub intl: Option<Arc<crate::IntlProvider>>,
     /// Execution provider for the guest WebAssembly API, shared by all agents.
     pub wasm: Option<crate::Wasm>,
+    /// Shared with each Window and Worker. None keeps secure random values.
+    pub crypto: Option<Arc<dyn crate::CryptoProvider>>,
     pub network: loader::network::DefaultURLLoaderOptions,
     pub platform: platform::PlatformServices,
     pub threads: crate::page::PageThreads,
@@ -42,6 +44,7 @@ impl BrowserContext {
         );
         host.layout_size = size;
         host.web_api = self.features.web_api.clone();
+        host.web_api.crypto = self.crypto.clone();
         host
     }
 
@@ -144,6 +147,7 @@ mod tests {
                         platform,
                         intl: Default::default(),
                         wasm: None,
+                        crypto: None,
                         network: Default::default(),
                         threads: Default::default(),
                     },

@@ -3,7 +3,7 @@
 //! below Blink modules/crypto. Chromium runs it over BoringSSL on its
 //! "WebCrypto" thread (webcrypto_impl.cc CryptoThreadPool); Rechrom runs it
 //! over the pure-Rust RustCrypto crates on one "WebCrypto" thread
-//! ([`Start`]).
+//! via [`DefaultCryptoProvider`].
 //!
 //! The bindings (Blink's SubtleCrypto, normalize_algorithm.cc and
 //! CryptoKey) normalize the algorithm, check the key's algorithm and
@@ -12,8 +12,9 @@
 //! key as `key.type` / `key.algorithm` / `key.material` / `key.hash` /
 //! `key.namedCurve`, an ECDH / X25519 peer as `public.*`, the input
 //! `data` / `signature`, the key `format` with `keyData` or the JWK's
-//! members as `jwk.<member>`. The result is an owned [`Outcome`] or a
-//! [`Status`].
+//! members as `jwk.<member>`. The adapter turns these pairs into a typed
+//! [`CryptoOperation`] before calling [`CryptoProvider::execute`]. The
+//! result is an owned [`Outcome`] or a [`Status`].
 //!
 //! Supported (as Chromium, except P-521): SHA-1/256/384/512; HMAC;
 //! AES-CBC, AES-CTR, AES-GCM, AES-KW (128 and 256 bit keys); PBKDF2; HKDF;
@@ -26,97 +27,24 @@ mod curve25519;
 mod ec;
 mod hashing;
 mod jwk;
+mod params;
+mod provider;
 mod rng;
 mod rsa_keys;
 mod sha1;
 mod status;
 
-use std::collections::HashMap;
 use std::sync::mpsc;
 use std::sync::{Mutex, OnceLock};
 
 pub use hashing::HashAlgorithm;
+pub use params::{Params, Value};
+pub use provider::*;
 pub use status::{ErrorType, Status};
 
 use curve25519::Okp;
 use ec::Curve;
 use jwk::JwkMembers;
-
-/// One parameter value as the bindings pass it.
-#[derive(Clone, Debug)]
-pub enum Value {
-    Null,
-    Boolean(bool),
-    Number(f64),
-    Text(String),
-    Bytes(Vec<u8>),
-}
-
-/// The flat parameters of one operation (see the crate documentation).
-#[derive(Clone, Debug, Default)]
-pub struct Params {
-    values: HashMap<String, Value>,
-}
-
-impl Params {
-    pub fn Insert(&mut self, name: String, value: Value) {
-        self.values.insert(name, value);
-    }
-    pub fn Text(&self, name: &str) -> Option<&str> {
-        match self.values.get(name) {
-            Some(Value::Text(text)) => Some(text.as_str()),
-            _ => None,
-        }
-    }
-    pub fn Number(&self, name: &str) -> Option<f64> {
-        match self.values.get(name) {
-            Some(Value::Number(number)) => Some(*number),
-            _ => None,
-        }
-    }
-    pub fn Bytes(&self, name: &str) -> Option<&[u8]> {
-        match self.values.get(name) {
-            Some(Value::Bytes(bytes)) => Some(bytes.as_slice()),
-            _ => None,
-        }
-    }
-    fn BytesOrEmpty(&self, name: &str) -> &[u8] {
-        self.Bytes(name).unwrap_or(&[])
-    }
-    fn Hash(&self, name: &str) -> Result<HashAlgorithm, Status> {
-        self.Text(name)
-            .and_then(HashAlgorithm::FromName)
-            .ok_or_else(Status::ErrorUnexpected)
-    }
-    /// The key named by `prefix` (`key` or `public`).
-    fn Key(&self, prefix: &str) -> Result<KeyRef<'_>, Status> {
-        let key_type = match self.Text(&format!("{prefix}.type")) {
-            Some("secret") => KeyType::Secret,
-            Some("public") => KeyType::Public,
-            Some("private") => KeyType::Private,
-            _ => return Err(Status::ErrorUnexpected()),
-        };
-        Ok(KeyRef {
-            key_type,
-            algorithm: self.Text(&format!("{prefix}.algorithm")).unwrap_or(""),
-            material: self.Bytes(&format!("{prefix}.material")).unwrap_or(&[]),
-            hash: self.Text(&format!("{prefix}.hash")).and_then(HashAlgorithm::FromName),
-            curve: self.Text(&format!("{prefix}.namedCurve")),
-        })
-    }
-    /// The JWK's members (`jwk.<member>` strings).
-    fn Jwk(&self) -> JwkMembers {
-        JwkMembers(
-            self.values
-                .iter()
-                .filter_map(|(name, value)| match (name.strip_prefix("jwk."), value) {
-                    (Some(member), Value::Text(text)) => Some((member.to_owned(), text.clone())),
-                    _ => None,
-                })
-                .collect(),
-        )
-    }
-}
 
 /// blink::WebCryptoKeyType.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,21 +64,12 @@ impl KeyType {
     }
 }
 
-/// A key the bindings hold (a CryptoKey's [[handle]]).
-struct KeyRef<'a> {
-    key_type: KeyType,
-    algorithm: &'a str,
-    material: &'a [u8],
-    hash: Option<HashAlgorithm>,
-    curve: Option<&'a str>,
-}
-
-impl KeyRef<'_> {
+impl Key {
     fn Hash(&self) -> Result<HashAlgorithm, Status> {
         self.hash.ok_or_else(Status::ErrorUnexpected)
     }
     fn Curve(&self) -> Result<Curve, Status> {
-        Curve::FromName(self.curve.unwrap_or(""))
+        Curve::FromName(self.curve.as_deref().unwrap_or(""))
     }
 }
 
@@ -186,7 +105,10 @@ pub enum Outcome {
     Bytes(Vec<u8>),
     Boolean(bool),
     Key(KeyData),
-    KeyPair { public: KeyData, private: KeyData },
+    KeyPair {
+        public: KeyData,
+        private: KeyData,
+    },
     /// An exported JWK's key members (kty, k / n, e, ... / crv, x, y, d).
     Jwk(Vec<(&'static str, String)>),
 }
@@ -203,111 +125,116 @@ fn TruncateToBitLength(mut bytes: Vec<u8>, bits: usize) -> Vec<u8> {
     bytes
 }
 
-/// algorithm_dispatch.cc: run one operation.
+/// Synchronous entry for existing users of the flat binding format.
 pub fn Run(params: &Params) -> Result<Outcome, Status> {
-    let name = params.Text("name").unwrap_or("");
-    match params.Text("op").unwrap_or("") {
-        "digest" => {
-            let hash = HashAlgorithm::FromName(name).ok_or_else(Status::ErrorUnsupported)?;
-            Ok(Outcome::Bytes(hash.Digest(params.BytesOrEmpty("data"))))
-        }
-        "encrypt" => Cipher(true, name, params).map(Outcome::Bytes),
-        "decrypt" => Cipher(false, name, params).map(Outcome::Bytes),
-        "sign" => Sign(name, params).map(Outcome::Bytes),
-        "verify" => Verify(name, params).map(Outcome::Boolean),
-        "generateKey" => GenerateKey(name, params),
-        "importKey" => ImportKey(name, params).map(Outcome::Key),
-        "exportKey" => ExportKey(params),
-        "deriveBits" => DeriveBits(name, params).map(Outcome::Bytes),
-        _ => Err(Status::ErrorUnsupported()),
-    }
+    run_operation(params.clone().try_into()?)
 }
 
-fn Cipher(encrypt: bool, name: &str, params: &Params) -> Result<Vec<u8>, Status> {
-    let key = params.Key("key")?;
-    let data = params.BytesOrEmpty("data");
-    match name {
-        "AES-CBC" => {
-            let iv = params.BytesOrEmpty("iv");
-            if encrypt {
-                aes::CbcEncrypt(key.material, iv, data)
-            } else {
-                aes::CbcDecrypt(key.material, iv, data)
-            }
-        }
-        "AES-CTR" => aes::CtrCrypt(
-            key.material,
-            params.BytesOrEmpty("counter"),
-            params.Number("length").unwrap_or(0.0),
+/// components/webcrypto/algorithm_dispatch.cc. Keep the algorithms and
+/// their input validation on the implementation side of the boundary.
+fn run_operation(operation: CryptoOperation) -> Result<Outcome, Status> {
+    use CryptoOperation::*;
+    match operation {
+        Digest { algorithm, data } => Ok(Outcome::Bytes(algorithm.Digest(&data))),
+        Encrypt(request) => Cipher(true, request).map(Outcome::Bytes),
+        Decrypt(request) => Cipher(false, request).map(Outcome::Bytes),
+        Sign(request) => crate::Sign(request).map(Outcome::Bytes),
+        Verify { request, signature } => crate::Verify(request, &signature).map(Outcome::Boolean),
+        GenerateKey(algorithm) => crate::GenerateKey(&algorithm),
+        ImportKey {
+            algorithm,
+            format,
             data,
-        ),
-        "AES-GCM" => {
-            let iv = params.BytesOrEmpty("iv");
-            let aad = params.BytesOrEmpty("additionalData");
-            let tag = params.Number("tagLength").unwrap_or(128.0);
-            if encrypt {
-                aes::GcmEncrypt(key.material, iv, aad, tag, data)
-            } else {
-                aes::GcmDecrypt(key.material, iv, aad, tag, data)
-            }
-        }
-        "AES-KW" => {
-            if encrypt {
-                aes::KeyWrap(key.material, data)
-            } else {
-                aes::KeyUnwrap(key.material, data)
-            }
-        }
-        "RSA-OAEP" => {
-            let label = params.BytesOrEmpty("label");
-            if encrypt {
-                rsa_keys::OaepEncrypt(key.material, key.Hash()?, label, data)
-            } else {
-                rsa_keys::OaepDecrypt(key.material, key.Hash()?, label, data)
-            }
-        }
-        _ => Err(Status::ErrorUnsupported()),
+            jwk,
+        } => crate::ImportKey(&algorithm, &format, &data, &JwkMembers(jwk)).map(Outcome::Key),
+        ExportKey { format, key } => crate::ExportKey(&format, &key),
+        DeriveBits(request) => crate::DeriveBits(request).map(Outcome::Bytes),
     }
 }
 
-fn Sign(name: &str, params: &Params) -> Result<Vec<u8>, Status> {
-    let key = params.Key("key")?;
-    let data = params.BytesOrEmpty("data");
-    match name {
-        "HMAC" => Ok(hashing::Hmac(key.Hash()?, key.material, &[data])),
-        "RSASSA-PKCS1-v1_5" => rsa_keys::Pkcs1Sign(key.material, key.Hash()?, data),
-        "RSA-PSS" => rsa_keys::PssSign(
-            key.material,
-            key.Hash()?,
-            params.Number("saltLength").unwrap_or(0.0),
-            data,
-        ),
-        "ECDSA" => ec::Sign(key.Curve()?, key.material, params.Hash("hash")?, data),
-        "Ed25519" => curve25519::Ed25519Sign(key.material, data),
-        _ => Err(Status::ErrorUnsupported()),
+fn Cipher(encrypt: bool, request: CipherRequest) -> Result<Vec<u8>, Status> {
+    use CipherAlgorithm::*;
+    let CipherRequest {
+        key,
+        data,
+        algorithm,
+    } = request;
+    let material = key.material.as_slice();
+    match algorithm {
+        AesCbc { iv } => {
+            if encrypt {
+                aes::CbcEncrypt(material, &iv, &data)
+            } else {
+                aes::CbcDecrypt(material, &iv, &data)
+            }
+        }
+        AesCtr { counter, length } => aes::CtrCrypt(material, &counter, length.into(), &data),
+        AesGcm {
+            iv,
+            additional_data,
+            tag_length,
+        } => {
+            if encrypt {
+                aes::GcmEncrypt(material, &iv, &additional_data, tag_length.into(), &data)
+            } else {
+                aes::GcmDecrypt(material, &iv, &additional_data, tag_length.into(), &data)
+            }
+        }
+        AesKw => {
+            if encrypt {
+                aes::KeyWrap(material, &data)
+            } else {
+                aes::KeyUnwrap(material, &data)
+            }
+        }
+        RsaOaep { label } => {
+            if encrypt {
+                rsa_keys::OaepEncrypt(material, key.Hash()?, &label, &data)
+            } else {
+                rsa_keys::OaepDecrypt(material, key.Hash()?, &label, &data)
+            }
+        }
     }
 }
 
-fn Verify(name: &str, params: &Params) -> Result<bool, Status> {
-    let key = params.Key("key")?;
-    let data = params.BytesOrEmpty("data");
-    let signature = params.BytesOrEmpty("signature");
-    match name {
-        "HMAC" => Ok(hashing::ConstantTimeEquals(
-            &hashing::Hmac(key.Hash()?, key.material, &[data]),
+fn Sign(request: SignatureRequest) -> Result<Vec<u8>, Status> {
+    use SignatureAlgorithm::*;
+    let SignatureRequest {
+        key,
+        data,
+        algorithm,
+    } = request;
+    let material = key.material.as_slice();
+    match algorithm {
+        Hmac => Ok(hashing::Hmac(key.Hash()?, material, &[&data])),
+        RsassaPkcs1V15 => rsa_keys::Pkcs1Sign(material, key.Hash()?, &data),
+        RsaPss { salt_length } => {
+            rsa_keys::PssSign(material, key.Hash()?, salt_length.into(), &data)
+        }
+        Ecdsa { hash } => ec::Sign(key.Curve()?, material, hash, &data),
+        Ed25519 => curve25519::Ed25519Sign(material, &data),
+    }
+}
+
+fn Verify(request: SignatureRequest, signature: &[u8]) -> Result<bool, Status> {
+    use SignatureAlgorithm::*;
+    let SignatureRequest {
+        key,
+        data,
+        algorithm,
+    } = request;
+    let material = key.material.as_slice();
+    match algorithm {
+        Hmac => Ok(hashing::ConstantTimeEquals(
+            &hashing::Hmac(key.Hash()?, material, &[&data]),
             signature,
         )),
-        "RSASSA-PKCS1-v1_5" => rsa_keys::Pkcs1Verify(key.material, key.Hash()?, data, signature),
-        "RSA-PSS" => rsa_keys::PssVerify(
-            key.material,
-            key.Hash()?,
-            params.Number("saltLength").unwrap_or(0.0),
-            data,
-            signature,
-        ),
-        "ECDSA" => ec::Verify(key.Curve()?, key.material, params.Hash("hash")?, data, signature),
-        "Ed25519" => curve25519::Ed25519Verify(key.material, data, signature),
-        _ => Err(Status::ErrorUnsupported()),
+        RsassaPkcs1V15 => rsa_keys::Pkcs1Verify(material, key.Hash()?, &data, signature),
+        RsaPss { salt_length } => {
+            rsa_keys::PssVerify(material, key.Hash()?, salt_length.into(), &data, signature)
+        }
+        Ecdsa { hash } => ec::Verify(key.Curve()?, material, hash, &data, signature),
+        Ed25519 => curve25519::Ed25519Verify(material, &data, signature),
     }
 }
 
@@ -327,16 +254,22 @@ fn OkpOf(name: &str) -> Option<Okp> {
     }
 }
 
-fn GenerateKey(name: &str, params: &Params) -> Result<Outcome, Status> {
+fn GenerateKey(params: &KeyAlgorithm) -> Result<Outcome, Status> {
+    let name = params.name.as_str();
     if IsAes(name) {
-        let bits = params.Number("length").unwrap_or(0.0);
+        let bits = f64::from(params.length.unwrap_or_default());
         let bytes = aes::CheckGenerateKeyLength(bits)?;
-        return Ok(Outcome::Key(KeyData::Secret(rng::RandomBytes(bytes), Some(bits as u32))));
+        return Ok(Outcome::Key(KeyData::Secret(
+            rng::RandomBytes(bytes),
+            Some(bits as u32),
+        )));
     }
     if name == "HMAC" {
         // hmac.cc GenerateKey: the hash's block size by default.
-        let hash = params.Hash("hash")?;
-        let bits = params.Number("length").map_or(hash.BlockBits() as usize, |bits| bits as usize);
+        let hash = params.hash.ok_or_else(Status::ErrorUnexpected)?;
+        let bits = params
+            .length
+            .map_or(hash.BlockBits() as usize, |bits| bits as usize);
         if bits == 0 {
             return Err(Status::ErrorGenerateHmacKeyLengthZero());
         }
@@ -345,13 +278,13 @@ fn GenerateKey(name: &str, params: &Params) -> Result<Outcome, Status> {
     }
     if IsRsa(name) {
         let (public, private) = rsa_keys::Generate(
-            params.Number("modulusLength").unwrap_or(0.0),
-            params.BytesOrEmpty("publicExponent"),
+            f64::from(params.modulus_length.unwrap_or_default()),
+            &params.public_exponent,
         )?;
         return Ok(Outcome::KeyPair { public, private });
     }
     if name == "ECDSA" || name == "ECDH" {
-        let curve = Curve::FromName(params.Text("namedCurve").unwrap_or(""))?;
+        let curve = Curve::FromName(params.named_curve.as_deref().unwrap_or(""))?;
         let (public, private) = ec::Generate(curve);
         return Ok(Outcome::KeyPair { public, private });
     }
@@ -363,20 +296,23 @@ fn GenerateKey(name: &str, params: &Params) -> Result<Outcome, Status> {
 }
 
 /// The secret key bytes of a "raw" or "jwk" import (the JWK's "k").
-fn SecretKeyData(format: &str, params: &Params, members: &JwkMembers) -> Result<Vec<u8>, Status> {
+fn SecretKeyData(format: &str, key_data: &[u8], members: &JwkMembers) -> Result<Vec<u8>, Status> {
     match format {
-        "raw" => Ok(params.BytesOrEmpty("keyData").to_vec()),
+        "raw" => Ok(key_data.to_vec()),
         "jwk" => members.Bytes("k"),
         _ => Err(Status::ErrorUnsupportedImportKeyFormat()),
     }
 }
 
-fn ImportKey(name: &str, params: &Params) -> Result<KeyData, Status> {
-    let format = params.Text("format").unwrap_or("");
-    let members = params.Jwk();
-    let key_data = params.BytesOrEmpty("keyData");
+fn ImportKey(
+    params: &KeyAlgorithm,
+    format: &str,
+    key_data: &[u8],
+    members: &JwkMembers,
+) -> Result<KeyData, Status> {
+    let name = params.name.as_str();
     if IsAes(name) {
-        let bytes = SecretKeyData(format, params, &members)?;
+        let bytes = SecretKeyData(format, key_data, members)?;
         if format == "jwk" && !matches!(bytes.len(), 16 | 24 | 32) {
             return Err(Status::ErrorJwkIncorrectKeyLength());
         }
@@ -386,12 +322,12 @@ fn ImportKey(name: &str, params: &Params) -> Result<KeyData, Status> {
     }
     if name == "HMAC" {
         // hmac.cc ImportKey: a given length must be within the last byte.
-        let bytes = SecretKeyData(format, params, &members)?;
+        let bytes = SecretKeyData(format, key_data, members)?;
         if bytes.is_empty() {
             return Err(Status::ErrorHmacImportEmptyKey());
         }
         let data_bits = bytes.len() * 8;
-        let bits = match params.Number("length") {
+        let bits = match params.length {
             Some(length) => {
                 let length = length as usize;
                 if length > data_bits || length + 8 <= data_bits {
@@ -413,95 +349,87 @@ fn ImportKey(name: &str, params: &Params) -> Result<KeyData, Status> {
         return match format {
             "spki" => rsa_keys::ImportSpki(key_data),
             "pkcs8" => rsa_keys::ImportPkcs8(key_data),
-            "jwk" => rsa_keys::ImportJwk(&members),
+            "jwk" => rsa_keys::ImportJwk(members),
             _ => Err(Status::ErrorUnsupportedImportKeyFormat()),
         };
     }
     if name == "ECDSA" || name == "ECDH" {
-        let curve = Curve::FromName(params.Text("namedCurve").unwrap_or(""))?;
-        return ec::ImportKey(curve, format, key_data, &members);
+        let curve = Curve::FromName(params.named_curve.as_deref().unwrap_or(""))?;
+        return ec::ImportKey(curve, format, key_data, members);
     }
     if let Some(okp) = OkpOf(name) {
-        return curve25519::ImportKey(okp, format, key_data, &members);
+        return curve25519::ImportKey(okp, format, key_data, members);
     }
     Err(Status::ErrorUnsupported())
 }
 
-fn ExportKey(params: &Params) -> Result<Outcome, Status> {
-    let format = params.Text("format").unwrap_or("");
-    let key = params.Key("key")?;
-    let name = key.algorithm;
+fn ExportKey(format: &str, key: &Key) -> Result<Outcome, Status> {
+    let name = key.algorithm.as_str();
     if IsAes(name) || name == "HMAC" {
         return match format {
             "raw" => Ok(Outcome::Bytes(key.material.to_vec())),
             "jwk" => Ok(Outcome::Jwk(vec![
                 ("kty", "oct".to_owned()),
-                ("k", jwk::Encode(key.material)),
+                ("k", jwk::Encode(&key.material)),
             ])),
             _ => Err(Status::ErrorUnsupportedExportKeyFormat()),
         };
     }
     if IsRsa(name) {
         return match format {
-            "spki" => rsa_keys::ExportSpki(key.key_type, key.material).map(Outcome::Bytes),
-            "pkcs8" => rsa_keys::ExportPkcs8(key.key_type, key.material).map(Outcome::Bytes),
-            "jwk" => rsa_keys::ExportJwk(key.key_type, key.material).map(Outcome::Jwk),
+            "spki" => rsa_keys::ExportSpki(key.key_type, &key.material).map(Outcome::Bytes),
+            "pkcs8" => rsa_keys::ExportPkcs8(key.key_type, &key.material).map(Outcome::Bytes),
+            "jwk" => rsa_keys::ExportJwk(key.key_type, &key.material).map(Outcome::Jwk),
             _ => Err(Status::ErrorUnsupportedExportKeyFormat()),
         };
     }
     if name == "ECDSA" || name == "ECDH" {
-        return ec::ExportKey(key.Curve()?, key.key_type, format, key.material);
+        return ec::ExportKey(key.Curve()?, key.key_type, format, &key.material);
     }
     if let Some(okp) = OkpOf(name) {
-        return curve25519::ExportKey(okp, key.key_type, format, key.material);
+        return curve25519::ExportKey(okp, key.key_type, format, &key.material);
     }
     Err(Status::ErrorUnsupportedExportKeyFormat())
 }
 
-/// The requested length in bits, `None` for null.
-fn RequestedLength(params: &Params) -> Option<usize> {
-    params.Number("length").map(|length| length as usize)
-}
-
-fn DeriveBits(name: &str, params: &Params) -> Result<Vec<u8>, Status> {
-    let key = params.Key("key")?;
-    match name {
-        "PBKDF2" => {
-            let length = RequestedLength(params).ok_or_else(Status::ErrorPbkdf2DeriveBitsLengthNotSpecified)?;
+fn DeriveBits(request: DeriveRequest) -> Result<Vec<u8>, Status> {
+    let DeriveRequest {
+        key,
+        length,
+        algorithm,
+    } = request;
+    match algorithm {
+        DeriveAlgorithm::Pbkdf2 {
+            hash,
+            salt,
+            iterations,
+        } => {
+            let length = length.ok_or_else(Status::ErrorPbkdf2DeriveBitsLengthNotSpecified)?;
             if length % 8 != 0 {
                 return Err(Status::ErrorPbkdf2InvalidLength());
             }
-            let iterations = params.Number("iterations").unwrap_or(0.0);
-            if iterations < 1.0 {
+            if iterations == 0 {
                 return Err(Status::ErrorPbkdf2Iterations0());
             }
             Ok(hashing::Pbkdf2(
-                params.Hash("hash")?,
-                key.material,
-                params.BytesOrEmpty("salt"),
-                iterations as u32,
+                hash,
+                &key.material,
+                &salt,
+                iterations,
                 length / 8,
             ))
         }
-        "HKDF" => {
-            let length = RequestedLength(params).ok_or_else(Status::ErrorHkdfDeriveBitsLengthNotSpecified)?;
+        DeriveAlgorithm::Hkdf { hash, salt, info } => {
+            let length = length.ok_or_else(Status::ErrorHkdfDeriveBitsLengthNotSpecified)?;
             if length % 8 != 0 {
                 return Err(Status::ErrorHkdfLengthNotWholeByte());
             }
-            let hash = params.Hash("hash")?;
             if length / 8 > 255 * hash.OutputLength() {
                 return Err(Status::ErrorHkdfLengthTooLong());
             }
-            Ok(hashing::Hkdf(
-                hash,
-                key.material,
-                params.BytesOrEmpty("salt"),
-                params.BytesOrEmpty("info"),
-                length / 8,
-            ))
+            Ok(hashing::Hkdf(hash, &key.material, &salt, &info, length / 8))
         }
-        "ECDH" => {
-            let public = params.Key("public")?;
+        DeriveAlgorithm::Ecdh { public } => {
             if public.key_type != KeyType::Public {
                 return Err(Status::ErrorEcdhPublicKeyWrongType());
             }
@@ -512,8 +440,8 @@ fn DeriveBits(name: &str, params: &Params) -> Result<Vec<u8>, Status> {
             if public.Curve()? != curve {
                 return Err(Status::ErrorEcdhCurveMismatch());
             }
-            let secret = ec::Derive(curve, key.material, public.material)?;
-            match RequestedLength(params) {
+            let secret = ec::Derive(curve, &key.material, &public.material)?;
+            match length {
                 None => Ok(secret),
                 Some(length) if length > curve.FieldBits() => {
                     Err(Status::ErrorEcdhLengthTooBig(curve.FieldBits()))
@@ -521,37 +449,35 @@ fn DeriveBits(name: &str, params: &Params) -> Result<Vec<u8>, Status> {
                 Some(length) => Ok(TruncateToBitLength(secret, length)),
             }
         }
-        "X25519" => {
-            let public = params.Key("public")?;
+        DeriveAlgorithm::X25519 { public } => {
             if public.key_type != KeyType::Public {
                 return Err(Status::ErrorX25519PublicKeyWrongType());
             }
             if public.algorithm != "X25519" {
                 return Err(Status::ErrorX25519PublicKeyWrongAlgorithm());
             }
-            let secret = curve25519::X25519Derive(key.material, public.material)?;
-            match RequestedLength(params) {
+            let secret = curve25519::X25519Derive(&key.material, &public.material)?;
+            match length {
                 None => Ok(secret),
                 Some(length) if length > 256 => Err(Status::ErrorX25519LengthTooBig(256)),
                 Some(length) => Ok(TruncateToBitLength(secret, length)),
             }
         }
-        _ => Err(Status::ErrorUnsupported()),
     }
 }
 
-/// The completion of an operation, called on the WebCrypto thread.
-pub type Completion = Box<dyn FnOnce(Result<Outcome, Status>) + Send>;
+pub type Completion = CryptoCompletion;
 
 struct Job {
-    params: Params,
+    operation: CryptoOperation,
     done: Completion,
 }
 
 fn RunJob(job: Job) {
-    let params = job.params;
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Run(&params)))
-        .unwrap_or_else(|_| Err(Status::ErrorUnexpected()));
+    let operation = job.operation;
+    let result =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_operation(operation)))
+            .unwrap_or_else(|_| Err(Status::ErrorUnexpected()));
     (job.done)(result);
 }
 
@@ -560,6 +486,13 @@ fn RunJob(job: Job) {
 /// caller posts it back to its context's task runner (the reply half of
 /// PostTaskAndReply).
 pub fn Start(params: Params, done: Completion) {
+    match params.try_into() {
+        Ok(operation) => post(operation, done),
+        Err(error) => done(Err(error)),
+    }
+}
+
+fn post(operation: CryptoOperation, done: Completion) {
     static WORKER: OnceLock<Mutex<Option<mpsc::Sender<Job>>>> = OnceLock::new();
     let worker = WORKER.get_or_init(|| {
         let (sender, receiver) = mpsc::channel::<Job>();
@@ -572,7 +505,7 @@ pub fn Start(params: Params, done: Completion) {
             });
         Mutex::new(spawned.ok().map(|_| sender))
     });
-    let job = Job { params, done };
+    let job = Job { operation, done };
     let unsent = match worker.lock() {
         Ok(sender) => match &*sender {
             Some(sender) => sender.send(job).err().map(|error| error.0),

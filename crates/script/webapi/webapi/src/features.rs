@@ -18,7 +18,11 @@ pub trait WebApiFeature {
 /// Immutable after assembly. Clones share compiled-in definitions, never
 /// JS objects. Adding a feature to a clone invalidates only its own cache.
 #[derive(Clone, Default)]
-pub struct WebApiFeatures(Arc<WebApiRegistry>);
+pub struct WebApiFeatures {
+    registry: Arc<WebApiRegistry>,
+    /// A profile's backend is independent of its optional IDL registrations.
+    pub crypto: Option<Arc<dyn webapi_bindings::webcrypto::CryptoProvider>>,
+}
 
 impl WebApiFeatures {
     pub fn new() -> Self {
@@ -31,22 +35,22 @@ impl WebApiFeatures {
     }
 
     pub fn register(&mut self, feature: impl WebApiFeature) {
-        let registry = Arc::make_mut(&mut self.0);
+        let registry = Arc::make_mut(&mut self.registry);
         registry.source.take();
         feature.install(registry);
     }
 
     pub fn dom_source(&self) -> &str {
-        self.0.source.get_or_init(|| {
-            let mut sources: Vec<(&str, &str)> = self.0.scripts.clone();
-            sources.push(("partial interfaces", &self.0.attributes));
+        self.registry.source.get_or_init(|| {
+            let mut sources: Vec<(&str, &str)> = self.registry.scripts.clone();
+            sources.push(("partial interfaces", &self.registry.attributes));
             crate::BuildDOMBootstrap(&sources).into()
         })
     }
 
     pub fn window_source(&self) -> String {
-        let mut source = webapi_bindings::bootstrap::WindowBootstrapSource();
-        for native in &self.0.natives {
+        let mut source = webapi_bindings::bootstrap::WindowBootstrapSource(self.crypto.is_some());
+        for native in &self.registry.natives {
             crate::AppendInstaller(&mut source, native.name, native.installer);
         }
         crate::AppendInstaller(
@@ -58,11 +62,11 @@ impl WebApiFeatures {
     }
 
     pub(crate) fn interface(&self, name: &str) -> Option<&'static IDLInterfaceEntry> {
-        crate::dom_bindings::RealmInterface(name).or_else(|| self.0.interfaces.get(name).copied())
+        crate::dom_bindings::RealmInterface(name).or_else(|| self.registry.interfaces.get(name).copied())
     }
 
     pub(crate) fn modules(&self) -> &WebApiRegistry {
-        &self.0
+        &self.registry
     }
 }
 

@@ -8,8 +8,9 @@ use javascript::javascript_runtime::JavaScriptHostRuntime;
 use std::rc::{Rc, Weak};
 use loader::fetch::xhr_transport::{XMLHttpRequestData, XMLHttpResponseData};
 
-/// Bound once per Window. Only owned strings travel to WorkerGlobalScope.
+/// Bound once per Window. Only owned data and thread-safe services cross to the worker.
 pub struct WorkerEnvironment {
+    pub crypto: Option<std::sync::Arc<dyn webapi_bindings::webcrypto::CryptoProvider>>,
     pub host: std::sync::Arc<dyn WorkerThreadHost>,
     pub user_agent: String,
     pub navigator_platform: Rc<str>,

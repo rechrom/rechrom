@@ -141,6 +141,7 @@ pub fn Run(
     let mut runtime = host.CreateWorkerRuntime();
     let transport = host.CreateWorkerTransport();
     let script_url = startup.params.url.clone();
+    let source = BootstrapSource(&startup.params);
     let state = WorkerGlobalScopeState::new(startup.params, proxy.clone(), transport);
     // The parent already resolved a blob token, so this root bypasses StartLoad.
     if matches!(startup.main_script, WorkerMainScript::Blob { .. }) {
@@ -159,7 +160,7 @@ pub fn Run(
     // WorkerThread::InitializeOnWorkerThread -> WorkerOrWorkletScript
     // Controller::Initialize: the global scope's realm and its bindings.
     let realm = runtime.CreateRealm(bindings);
-    let bootstrap = runtime.EvaluateBootstrap(&realm, BootstrapSource(),"browser:worker-webidl");
+    let bootstrap = runtime.EvaluateBootstrap(&realm, source, "browser:worker-webidl");
     if let Some(exception) = bootstrap.exception {
         eprintln!(
             "rechrom-worker-error\tbootstrap failed: {} ({}:{})",
@@ -224,7 +225,7 @@ enum Task {
     /// (`worker_network`).
     Network(u64),
     /// A SubtleCrypto operation's result (CryptoResultImpl's reply task).
-    Crypto(webapi_bindings::web_crypto::CryptoOperation),
+    Crypto(webapi_bindings::web_crypto::PendingCryptoOperation),
     /// A task the global scope posted to its own task runner.
     Posted(PostedTask),
     /// A scheduler.postTask task or scheduler.yield continuation.
@@ -243,7 +244,7 @@ struct WorkerEventLoop<'a> {
     /// Finished fetches, each settled in its own task, in order.
     completed_fetches: VecDeque<(u64, FetchCompletion)>,
     /// Arrived SubtleCrypto results, each settled in its own task.
-    completed_crypto: VecDeque<(u64, webapi_bindings::web_crypto::CryptoOperation)>,
+    completed_crypto: VecDeque<(u64, webapi_bindings::web_crypto::PendingCryptoOperation)>,
     /// The EnqueueOrder of the front task of the task sources whose
     /// producers post from another thread (MessagePort and BroadcastChannel
     /// pipes, the network channels) or whose progress the loop polls

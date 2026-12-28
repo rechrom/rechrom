@@ -39,7 +39,11 @@ pub fn ComposeDOMBootstrap(generated: &[(&str, &str)]) -> String {
 /// document's replacement uses the current document's SecurityContext.
 /// CryptoKey's structured-serialization hooks register through the realm's
 /// `__structuredCloneHooks`, which the bootstrap then removes.
-pub fn WindowBootstrapSource() -> String {
+pub fn WindowBootstrapSource(crypto: bool) -> String {
+    if !crypto {
+        // The other bootstrap parts still installed their clone hooks.
+        return "delete globalThis.__structuredCloneHooks;\n".into();
+    }
     format!(
         "(() => {{\n'use strict';\nconst native = globalThis.__webcrypto;\ntry {{ delete globalThis.__webcrypto; }} catch (_) {{}}\nconst isSecureContext = Object.getOwnPropertyDescriptor(globalThis, 'isSecureContext').get.bind(globalThis);\n({source})(globalThis, native, isSecureContext);\ntry {{ delete globalThis.__structuredCloneHooks; }} catch (_) {{}}\n}})();\n",
         source = crate::web_crypto::SUBTLE_CRYPTO_SOURCE,

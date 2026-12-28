@@ -87,8 +87,16 @@ fn fixture_with_platform(
     html: &str,
     services: &platform::PlatformServices,
 ) -> (Page, Turns) {
+    let space = browser::CreatePageHostEnvironmentWithPlatform(400, 300, services);
+    fixture_with_environment(url, html, space)
+}
+
+fn fixture_with_environment(
+    url: &str,
+    html: &str,
+    mut space: browser::PageHostEnvironment,
+) -> (Page, Turns) {
     let registry = browser::CreateLayoutRegistry();
-    let mut space = browser::CreatePageHostEnvironmentWithPlatform(400, 300, services);
     space.fonts = vec![FontFace {
         family: "IframeLifecycleFixture".into(),
         bytes: include_bytes!("../../../../assets/fonts/Roboto-Regular.ttf")
@@ -515,6 +523,75 @@ fn window_and_document_wrappers_after_replacement_of_the_initial_empty_document(
             if (initial.styleResult !== 'true,true,ltr,ltr') throw Error('wrappers: ' + initial.styleResult);
         "#,
         );
+    });
+}
+
+#[test]
+fn window_crypto_provider_is_scoped_to_the_page_and_its_children() {
+    use browser::webcrypto::{CryptoCompletion, CryptoError, CryptoOperation, CryptoProvider};
+    use browser::webcrypto::{HashAlgorithm, Outcome};
+
+    struct Probe;
+    impl CryptoProvider for Probe {
+        fn fill_random(&self, output: &mut [u8]) -> Result<(), CryptoError> {
+            if output.len() == 7 {
+                return Err(CryptoError::OperationError());
+            }
+            output.fill(0x5a);
+            Ok(())
+        }
+
+        fn execute(&self, operation: CryptoOperation, done: CryptoCompletion) {
+            match operation {
+                CryptoOperation::Digest { algorithm: HashAlgorithm::Sha256, data } => {
+                    assert_eq!(data, [1, 2, 3]);
+                    done(Ok(Outcome::Bytes(vec![42; 32])));
+                }
+                _ => panic!("unexpected Web Crypto request"),
+            }
+        }
+    }
+
+    test_thread::run(|| {
+        let url = "https://page.test/frame.html";
+        let mut space = browser::CreatePageHostEnvironment(400, 300);
+        space.web_api.crypto = Some(std::sync::Arc::new(Probe));
+        let (mut page, mut turns) = fixture_with_environment(url, DYNAMIC, space);
+        navigate_child(&mut page, &mut turns, "/child");
+        check(&mut page, r#"
+            const bytes = new Uint8Array(3);
+            if (crypto.getRandomValues(bytes) !== bytes || !bytes.every(x => x === 90))
+                throw Error('getRandomValues');
+            if (initial.crypto.randomUUID() !== '5a5a5a5a-5a5a-4a5a-9a5a-5a5a5a5a5a5a')
+                throw Error('child provider');
+            let failure;
+            try { crypto.getRandomValues(new Uint8Array(7)); } catch (e) { failure = e.name; }
+            if (failure !== 'OperationError') throw Error('provider failure: ' + failure);
+            window.finished = false;
+            crypto.subtle.digest('SHA-256', new Uint8Array([1,2,3])).then(result => {
+                window.finished = result.byteLength === 32 && new Uint8Array(result)[0] === 42;
+            });
+            if (finished) throw Error('synchronous settlement');
+        "#);
+        for _ in 0..5 {
+            turns.Run(&mut page);
+        }
+        check(&mut page, "if (!finished) throw Error('digest completion')");
+
+        let mut space = browser::CreatePageHostEnvironment(400, 300);
+        space.web_api.crypto = None;
+        let (mut page, mut turns) = fixture_with_environment(url, DYNAMIC, space);
+        navigate_child(&mut page, &mut turns, "/child");
+        check(&mut page, r#"
+            for (const scope of [window, initial]) {
+                if (!scope.isSecureContext || 'subtle' in scope.crypto || 'SubtleCrypto' in scope ||
+                    'CryptoKey' in scope || '__webcrypto' in scope)
+                    throw Error('unexpected Web Crypto exposure');
+                const array = new scope.Uint8Array(8);
+                if (scope.crypto.getRandomValues(array) !== array || scope.crypto.randomUUID().length !== 36)
+                    throw Error('missing basic random APIs');
+            }
+        "#);
     });
 }
 

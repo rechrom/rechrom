@@ -57,7 +57,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use url::{quirks, Url};
 use webapi_bindings::idl::IDLException;
-use webapi_bindings::web_crypto::CryptoOperation;
+use webapi_bindings::web_crypto::PendingCryptoOperation;
+use webapi_bindings::webcrypto::{self, CryptoProvider};
 use weborigin::security::StorageKey;
 
 /// The worker realm's bootstrap (the [Exposed=Worker] interfaces).
@@ -85,9 +86,14 @@ const BOOTSTRAP_PARTS: &str = concat!(
 /// [Exposed=(Window,Worker)], `webapi_bindings::web_crypto`) over the
 /// `__workerWebCrypto` native, and the end part. Crypto.subtle is
 /// [SecureContext]: it follows the scope's isSecureContext.
-pub fn BootstrapSource() -> &'static str {
-    static SOURCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    SOURCE.get_or_init(|| {
+pub(super) fn BootstrapSource(params: &WorkerGlobalScopeParams) -> &'static str {
+    // Only source text is cached. Capabilities belong to the creating profile.
+    static CORE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    static WITH_CRYPTO: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    if params.crypto.is_none() {
+        return CORE.get_or_init(|| [BOOTSTRAP_PARTS, include_str!("worker_parts_end.js")].concat());
+    }
+    WITH_CRYPTO.get_or_init(|| {
         format!(
             "{BOOTSTRAP_PARTS}(() => {{\n'use strict';\nconst native = globalThis.__workerWebCrypto;\ndelete globalThis.__workerWebCrypto;\nconst secure = globalThis.isSecureContext === true;\n({source})(globalThis, native, () => secure);\n}})();\n{end}",
             source = webapi_bindings::web_crypto::SUBTLE_CRYPTO_SOURCE,
@@ -135,8 +141,6 @@ const NATIVES: &[&str] = &[
     "__workerCompressionRelease",
     // WebSocket and EventSource (`worker_network`).
     "__workerNetwork",
-    // SubtleCrypto's operations (`webapi_bindings::web_crypto`).
-    "__workerWebCrypto",
     // The scheduler, Web Locks, Permissions and StorageManager
     // (`worker_platform`).
     "__workerPlatform",
@@ -406,6 +410,7 @@ pub struct FetchCompletion {
 
 /// GlobalScopeCreationParams: what the parent hands the worker thread.
 pub struct WorkerGlobalScopeParams {
+    pub(super) crypto: Option<Arc<dyn CryptoProvider>>,
     pub(super) settings: loader::fetch::FetchClientSettings,
     pub url: Url,
     pub name: String,
@@ -475,9 +480,9 @@ pub struct WorkerGlobalScopeState {
     /// The worker's WebSockets and EventSources and their networking task
     /// source (`worker_network`).
     network: WorkerNetworkChannels,
-    /// SubtleCrypto operations on the WebCrypto thread, in start order;
-    /// each wakes the worker loop when its result arrives.
-    crypto_operations: RefCell<Vec<CryptoOperation>>,
+    crypto: Option<Arc<dyn CryptoProvider>>,
+    /// Pending requests in start order. Each completion wakes the worker loop.
+    crypto_operations: RefCell<Vec<PendingCryptoOperation>>,
     /// The thread's EnqueueOrders, the tasks the global scope posts to its
     /// own task runners and its web scheduling queues (`worker_task_queue`).
     tasks: WorkerTaskQueue,
@@ -581,6 +586,7 @@ impl WorkerGlobalScopeState {
             compressors: RefCell::new(HashMap::new()),
             next_compressor_id: Cell::new(0),
             network,
+            crypto: params.crypto,
             crypto_operations: RefCell::new(Vec::new()),
             tasks: WorkerTaskQueue::default(),
             locks: WorkerLockClient::default(),
@@ -590,9 +596,9 @@ impl WorkerGlobalScopeState {
     }
     /// The first SubtleCrypto operation whose result arrived, removed from
     /// the in-flight list (its settlement is one worker task).
-    pub fn TakeCompletedCryptoOperation(&self) -> Option<CryptoOperation> {
+    pub fn TakeCompletedCryptoOperation(&self) -> Option<PendingCryptoOperation> {
         let mut operations = self.crypto_operations.borrow_mut();
-        let index = operations.iter().position(CryptoOperation::IsReady)?;
+        let index = operations.iter().position(PendingCryptoOperation::IsReady)?;
         Some(operations.remove(index))
     }
     /// WorkerGlobalScope::GetScriptType.
@@ -1224,11 +1230,13 @@ fn InvokeNative(
             let regexp = state.Callback("urlpatternregexp");
             state.url_patterns.Invoke(regexp, runtime, args)
         }
-        // SubtleCrypto (modules/crypto): the operation runs on the
-        // WebCrypto thread, which wakes the worker loop; the loop settles
-        // it in a task (`TakeCompletedCryptoOperation`).
+        // Provider completion wakes the worker loop, which settles the
+        // promise in a task (`TakeCompletedCryptoOperation`).
         "__workerWebCrypto" => {
-            match webapi_bindings::web_crypto::StartCryptoOperation(args, Some(state.port_wake.clone())) {
+            let Some(provider) = state.crypto.as_deref() else {
+                return HostResult::Failure(JavaScriptExceptionKind::kTypeError, "Illegal invocation");
+            };
+            match webapi_bindings::web_crypto::StartCryptoOperation(provider, args, Some(state.port_wake.clone())) {
                 Ok(operation) => {
                     state.crypto_operations.borrow_mut().push(operation);
                     HostResult::default()
@@ -1837,8 +1845,10 @@ fn InvokeNative(
                 0
             };
             let mut bytes = vec![0u8; count];
-            crate::window_fetch::RandomBytes(&mut bytes);
-            Value(HostValue::Bytes(Arc::from(bytes)))
+            match webcrypto::fill_random(state.crypto.as_deref(), &mut bytes) {
+                Ok(()) => Value(HostValue::Bytes(Arc::from(bytes))),
+                Err(error) => DOMFailure(error.error.Name(), error.message),
+            }
         }
         _ => HostResult::Failure(JavaScriptExceptionKind::kTypeError, "Illegal invocation"),
     }
@@ -1858,10 +1868,13 @@ impl DedicatedWorkerGlobalScope {
 
 impl JavaScriptHostBindings for DedicatedWorkerGlobalScope {
     fn GlobalNames(&self) -> Vec<String> {
-        NATIVES.iter().map(|&name| name.to_owned()).collect()
+        NATIVES.iter().copied()
+            .chain(self.state.crypto.as_ref().map(|_| "__workerWebCrypto"))
+            .map(str::to_owned)
+            .collect()
     }
     fn IsGlobalOperation(&self, name: &str) -> bool {
-        NATIVES.contains(&name)
+        NATIVES.contains(&name) || (name == "__workerWebCrypto" && self.state.crypto.is_some())
     }
     /// postMessage / structuredClone keep the transfer list's ArrayBuffers
     /// (and the message) as themselves; the byte-consuming members read
@@ -1889,7 +1902,7 @@ impl JavaScriptHostBindings for DedicatedWorkerGlobalScope {
         if call.receiver != 0
             || call.operation != HostOperation::kCall
             || call.binding.is_some()
-            || !NATIVES.contains(&call.member)
+            || !self.IsGlobalOperation(call.member)
         {
             return None;
         }
@@ -1903,7 +1916,7 @@ impl JavaScriptHostBindings for DedicatedWorkerGlobalScope {
     fn Invoke(&mut self, call: &HostCall<'_>) -> HostResult {
         if call.receiver == 0
             && call.operation == HostOperation::kGet
-            && NATIVES.contains(&call.member)
+            && self.IsGlobalOperation(call.member)
         {
             return Value(HostValue::Method(HostMethodRef {
                 receiver: 0,

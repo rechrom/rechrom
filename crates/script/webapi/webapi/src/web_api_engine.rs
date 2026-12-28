@@ -335,6 +335,7 @@ impl WebApiEngine {
             host,
             user_agent: window.scope.user_agent.clone(),
             navigator_platform: window.scope.navigator_platform.clone(),
+            crypto: self.features.crypto.clone(),
             gzip_os_code: self.dom.borrow().ExecutionContextPreferences().gzip_os_code,
         });
     }
