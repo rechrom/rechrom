@@ -1,184 +1,118 @@
-# Rechrom
+<p align="center">
+  <a href="https://rechrom.dev/"><img src="assets/readme/rechrom.svg" width="200" alt="Rechrom"></a>
+</p>
 
-**Rebuilding Chromium. In Rust.**
+<p align="center">
+  <strong>Rebuilding Chromium. In Rust.</strong><br>
+  Embed a browser in your app or use its HTML and CSS engine to lay out your UI.
+</p>
 
-Rechrom is a modular browser engine for browsers and apps. It rebuilds Chromium concepts piece by piece in Rust, with clear boundaries between DOM, layout, paint, tiling, rendering, and display.
+<p align="center">
+  <a href="apps/rechrom_desktop/Cargo.toml"><img alt="Rechrom version" src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Frechrom%2Frechrom%2Fmain%2Fapps%2Frechrom_desktop%2FCargo.toml&amp;query=%24.package.version&amp;label=version&amp;logo=github&amp;color=15919d"></a>
+  <a href="rust-toolchain.toml"><img alt="Rust toolchain" src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Frechrom%2Frechrom%2Fmain%2Frust-toolchain.toml&amp;query=%24.toolchain.channel&amp;label=Rust&amp;logo=rust&amp;color=d26432"></a>
+  <a href="https://rechrom-web.bluejackrabbit256.chatgpt.site/"><img alt="Live WebAssembly demo" src="https://img.shields.io/badge/WebAssembly-live_demo-654ff0?logo=webassembly&amp;logoColor=white"></a>
+  <a href="https://rechrom.dev/"><img alt="Website" src="https://img.shields.io/badge/website-rechrom.dev-1478c4"></a>
+</p>
 
-[Website](https://rechrom.dev) · [GitHub](https://github.com/rechrom/rechrom)
+<p align="center">
+  <a href="https://rechrom-web.bluejackrabbit256.chatgpt.site/">
+    <img src="assets/readme/rechrom-web-ios.png" width="856" alt="Rechrom Web displaying rechrom.dev with Google Search and Vite in background tabs, alongside the iOS tab switcher">
+  </a>
+</p>
 
-> Rechrom is in active development. Version `0.0.1` establishes the engine architecture and a runnable desktop browser; web-platform coverage and public APIs are still evolving.
+<p align="center">
+  <strong><a href="https://rechrom-web.bluejackrabbit256.chatgpt.site/">Try Rechrom Web</a></strong>
+  &nbsp; · &nbsp;
+  <a href="apps/rechrom_ios/README.md">iOS guide</a><br>
+  Rechrom Web renders the tabs, address bar, and page on a single canvas.
+</p>
 
-## Architecture
+## Size
 
-```text
-DOM / CSSOM
-    ↓ mutations
-StyleEngine
-    ↓ ComputedStyle
-LayoutEngine
-    ↓ layout result
-PaintEngine
-    ↓ PaintArtifact
-Compositor
-    ↓ CompositorFrame
-Viz
-    ↓ aggregate render pass
-Renderer / Display
+| Browser | Package | Size |
+| --- | --- | ---: |
+| [Rechrom Web](https://rechrom-web.bluejackrabbit256.chatgpt.site/) | Wasm download | **8.4 MB** |
+| [Rechrom native](https://rechrom.dev/#performance) | Core engine (estimate) | **~10 MB** |
+| [Google Chrome](https://dl.google.com/linux/chrome/deb/dists/stable/main/binary-amd64/Packages) | Linux x64 installer | 152 MB |
+
+## Desktop, mobile, WebAssembly, and Node.js
+
+Rechrom renders its own controls. The address bar and the site you visit
+are separate pages running on the same Rust engine. Native apps bundle
+the engine and use the [platform](crates/platform) for input and display,
+so they don’t need a system WebView.
+
+- **[Windows, macOS, Linux](apps/rechrom_desktop)** — Run in a native window or headless.
+- **[iOS](apps/rechrom_ios) and [Android](apps/rechrom_android)** — Both apps share a floating address bar and reuse tab frames for previews.
+- **[Web (Wasm)](examples/browser-in-browser)** — Rechrom runs inside another browser using Web Workers and a canvas.
+- **[Node.js](tools/browser_drivers.mjs)** — The driver launches headless Rechrom to read the DOM and capture screenshots.
+
+## What you can build
+
+- **AI agents.** [Embed Rechrom](crates/browser/README.md#embedding-an-independent-page) in your agent’s process. Read the DOM and layout results directly without controlling an external Chrome instance over CDP. Rechrom also supports [selected CDP commands](docs/running.md#headless-scraping) over HTTP.
+- **A UI layout backend.** Use CSS Grid to arrange a game inventory or an embedded dashboard. [Read the layout](crates/browser/browser/tests/border_width_layout_invalidation.rs) and draw each item with your own renderer.
+- **An embedded browser.** Add a [web page](crates/browser/README.md#embedding-an-independent-page) to a reader or build a full browser with [tabs and navigation](crates/browser/browser_app/src/views).
+- **Server-side images.** Render HTML and CSS into [PNG images](docs/running.md#headless-scraping) for social cards, product previews, or charts to embed in a PDF.
+- **Layout-aware scraping.** [Read text, links, and dimensions](docs/running.md#headless-scraping) after JavaScript runs. A Rust scraper can inspect the page’s layout in the same process.
+- **Visual regression tests.** [Replay interactions](tools/site_journey.mjs), compare screenshots with a reference browser, and trace slow frames in the [Performance panel](crates/browser/devtools).
+
+## Inside the engine
+
+**Modular by design.** Rechrom rebuilds Chromium’s Blink, cc, Viz, and Skia
+as [Rust crates](crates) with small, typed interfaces. Each stage owns its
+state, so you can use the parts of the pipeline your app needs.
+
+```mermaid
+flowchart LR
+    load(Loader) --> dom(DOM) --> css(Style) --> layout(LayoutNG)
+    layout --> paint(Paint) --> cc(Compositor) --> display(Display)
+    js(JavaScript) <--> dom
+    classDef default fill:#f6f9fc,stroke:#adbecd,color:#112f4a
+    classDef accent fill:#e5f7f6,stroke:#15919d,color:#0b5963
+    class layout,js accent
+    linkStyle default stroke:#8296aa,stroke-width:1.3px
 ```
 
-The repository is organized around importable engine crates. [`crates/browser`](crates/browser) is the main integration library. [`crates/browser/browser_app`](crates/browser/browser_app) owns the shared Rust browser views, desktop and mobile layouts, and window assembly. [`apps/rechrom_desktop`](apps/rechrom_desktop) supplies the desktop executable and native services. The [UIKit app](apps/rechrom_ios) and the [Android app](apps/rechrom_android) select the shared mobile layout. See [embedding a window or Page](crates/platform/README.md).
+**Layout is decoupled from painting.** Combine the DOM,
+[StyleEngine](crates/style/style/src/document_style_engine/doors.rs), and
+[LayoutEngine](crates/layout/layout/src/engine.rs) to get element bounds and
+line breaks. Draw the result with your own renderer or let Rechrom paint it.
 
-The current implementation includes:
+**Layout in Node.js** · *Proposed API (pseudocode)*
 
-- a persistent DOM-to-layout pipeline modeled on Chromium's LayoutNG;
-- PaintArtifact, retained layer, tile, raster, and composition stages;
-- backend-independent raster scheduling, Skia-backed rendering, and native window presentation;
-- QuickJS-based JavaScript execution and browser APIs;
-- an F12 Performance panel for input, frame scheduling, raster, composition, and presentation timing.
+```js
+import {
+  LayoutEngine
+} from "@rechrom/layout";
 
-## Build
+const engine = new LayoutEngine();
+const ui = engine.layout({
+  html: '<a>Home</a><a>Docs</a>',
+  css: `
+    body { display: flex; width: 320px }
+    a { flex: 1 }
+  `,
+});
 
-The project uses the Rust toolchain pinned in [`rust-toolchain.toml`](rust-toolchain.toml).
-The translated Skia uses nightly language features on that stable toolchain, so
-every build runs with `RUSTC_BOOTSTRAP=1` set in the environment
-(`$env:RUSTC_BOOTSTRAP = "1"` in PowerShell).
-
-```bash
-export RUSTC_BOOTSTRAP=1
-cargo build --release -p rechrom_app
-cargo run --release -p rechrom_app -- https://rechrom.dev
+const docs = ui.rect("a:last-child");
+console.log(docs.width); // 160
 ```
 
-### iOS
+**Choose what ships.** Web builds can select [CSS modules](apps/rechrom_web/README.md#css-capability-registry)
+and image decoders at compile time. QuickJS is the default JavaScript engine.
+Hosts can [supply another runtime](crates/script/javascript/src/javascript_runtime.rs)
+or disable scripting for static content.
 
-With rustup, Xcode and an iOS 16+ simulator on Apple Silicon, build and launch
-the mobile browser from the repository root with
+[Explore the full pipeline](AGENTS.md#11-pipeline) · [Follow a frame through Viz](crates/browser/README.md#frame-production-and-presentation) · [Read the engineering logs](docs/logs)
 
-```bash
-./apps/rechrom_ios/run.sh
-```
+## Project status
 
-See [Rechrom for iOS](apps/rechrom_ios/README.md) for device signing,
-simulator selection and the UI test command.
+Rechrom is in early development. Potential integrations include Rust UI
+components with Dioxus and direct Node.js bindings for layout. React and Vue
+compatibility and rendering consistency across platforms still need testing.
 
-### Android
+**Building from source.** Direct Cargo builds currently require `RUSTC_BOOTSTRAP=1`
+because [Rust Skia](crates/base/skia/lib.rs) uses unstable features on the
+[pinned stable toolchain](rust-toolchain.toml). We plan to remove this requirement.
 
-With the [Android build tools](apps/rechrom_android/README.md) installed,
-connect an Android 11+ device or start an emulator and run
-
-```bash
-./apps/rechrom_android/run.sh
-```
-
-### Linux prerequisites
-
-Install the pinned Rust toolchain through rustup and the platform development
-libraries. For Debian/Ubuntu:
-
-```bash
-sudo apt-get install build-essential pkg-config \
-  libfontconfig-dev libfreetype-dev libx11-dev libxkbcommon-dev libwayland-dev
-cargo build --locked -p rechrom_app
-cargo run --locked -p rechrom_app -- --url https://rechrom.dev
-```
-
-A visible window needs an X11 or Wayland session; use `--headless` below on
-servers without a display. Rust registry dependencies still need downloading
-on the first build.
-
-### Windows prerequisites
-
-Install Visual Studio 2022 Build Tools with the "Desktop development with C++"
-workload (MSVC and a Windows SDK) and the pinned Rust toolchain through rustup.
-No other libraries are needed.
-
-```powershell
-cargo build --locked -p rechrom_app
-cargo run --locked -p rechrom_app -- --url https://rechrom.dev
-```
-
-The translated foundation primitives are owned by `crates/layout/layoutng_foundation/base`;
-`crates/layout/layoutng_foundation` preserves the higher-level foundation interfaces. The
-Roboto fallback/test font is bundled in `assets/fonts` with its license.
-All platforms use the internal Rust Skia software renderer. Text shaping uses
-HarfRust, the HarfBuzz project's Rust port, with `read-fonts` for OpenType
-tables and metrics. The ICU4C APIs Blink calls (bidi, break iteration,
-properties, case mapping, collation search, IDNA, spoof checks and date/time
-symbols) are provided by `crates/base/icu` on ICU4X, with the Unicode UTS #39
-security data vendored in `crates/base/icu/data`. No build needs system
-HarfBuzz or ICU, a sibling source checkout or a C++ Skia library. On macOS the
-translated Rust scaler calls Apple's system CoreText/CoreGraphics APIs
-directly; that platform FFI is not a C++ Skia bridge. macOS needs Xcode
-command-line tools.
-
-Raster work has one production route: compositor-selected work enters
-`raster::RasterEngine`, whose current private backend replays it through
-`skia`.
-The browser, compositor, Viz and renderer do not select a Skia implementation
-or exchange mutable canvases and pixel buffers. The previous Rust Skia crate,
-C++ comparison bridge and their feature-selected replay paths have been
-removed from the workspace.
-
-For a displayless browser process using the same Page, Compositor, Viz and
-Renderer pipeline:
-
-```bash
-cargo run -p rechrom_app -- --headless --url https://www.baidu.com/ \
-  --width 1280 --height 713 --devtools-port 9223 --exit-after 60
-```
-
-Headless mode needs no window or display server. Width and height describe the
-page's CSS viewport at device-pixel ratio 1; toolbar pixels are excluded from
-page screenshots. The existing localhost DevTools endpoint accepts HTTP JSON
-requests at `/api`, including `Page.captureScreenshot`; it is not the full CDP
-WebSocket transport. A screenshot is available only after a completed frame,
-and may precede completion of network loading.
-
-HTTPS keeps certificate and hostname verification enabled. When the host sets
-`SSL_CERT_FILE`, its PEM certificates augment the public root set. An unreadable,
-empty or invalid configured file is reported as an error rather than ignored.
-
-On macOS, create an application bundle with:
-
-```bash
-apps/rechrom_desktop/package_macos.sh --release
-open "target/Rechrom.app"
-```
-
-To build only the reusable integration crate:
-
-```bash
-cargo build -p browser
-```
-
-## Repository layout
-
-```text
-apps/rechrom_desktop/  desktop executable (rechrom_app)
-apps/rechrom_ios/      UIKit application, Rust entry point and Xcode scheme
-apps/rechrom_android/  Android Activity, Rust entry point and APK build script
-crates/browser/browser/         public engine integration crate
-crates/browser/browser_app/     shared application, layouts, windows and tabs
-crates/browser/document/    document ownership, HTML parsing, and navigation history
-crates/dom/         DOM ownership and mutation routing
-crates/script/webapi/      script-facing APIs, observers, and File API
-crates/graphics/gpu/         WebGL and (future) WebGPU engines and GPU backends
-crates/loader/      navigation, parsing feed, resources, fetch policy, network (see crates/loader/README.md)
-crates/style/       style parsing, resolution, and ComputedStyle ownership
-crates/layout/layoutng_*/  layout algorithms and fragment output
-crates/paint/       pre-paint state and PaintArtifact generation
-crates/compositor/  retained layers, tiling, raster scheduling, and CompositorFrame output
-crates/graphics/raster/      RasterEngine, command vocabulary, and private backend
-crates/base/skia/        source-aligned Rust Skia raster implementation
-crates/viz/renderer/    composition contracts
-crates/viz/renderer_skia/ software Viz renderer implementation
-crates/browser/devtools/    local Performance protocol and UI
-vendor/             patched and pinned third-party dependencies
-```
-
-The [engineering logs](docs/logs/README.md) collect technical findings,
-supporting evidence and open questions by subsystem.
-
-## Status
-
-Rechrom `0.0.1` is an early development release. It is suitable for engine work, architecture experiments, and running the desktop application. It is not yet a general-purpose replacement for Chromium.
+[Build guide](docs/running.md) · [Embedding guide](crates/platform) · [Project vision](https://rechrom.dev/#possibilities)
