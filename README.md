@@ -38,21 +38,29 @@
 ## Desktop, mobile, WebAssembly, and Node.js
 
 Desktop, iOS, Android, and Web use `browser_app::Application::new` to create
-the same Rust browser core. Each host implements the platform interfaces
-to send input events to the core and present the frames it renders.
+the same Rust browser core. Each host implements the shared platform API.
+For example, the iOS and Web implementations of `OutputDevice` present
+frames through Core Animation and an HTML canvas, respectively.
 
 ```text
+Windows  macOS  Linux   Node.js
+   └─┬─────┴──────┘        │
+     ├──── Headless ◄──────┘
+  Desktop   iOS   Android  Web
+     └───────┴─┬─────┴──────┘
+┌──────────────┴──────────────┐
+│    platform (adapter API)   │
+├──────────────┬──────────────┤
+│ Window       │ Display      │
+│ Input events │ Text input   │
+│ Fonts        │ Clipboard    │
+│ HTTP         │ Timers       │
+│ VSync        │ Frame output │
+└──────────┬───┴───┬──────────┘
+           │       ▲
+     input │       │ frames
+           ▼       │
    browser_app (browser core)
-             ▲   │
-       input │   │ frames
-             │   ▼
-  platform (shared interfaces)
-    ┌───────┬──┴────┬──────┐
- Desktop   iOS   Android  Web
-    ├─ Windows          (Wasm)
-    ├─ macOS
-    ├─ Linux
-    └─ Headless ◄── Node.js
 ```
 
 Rechrom renders the address bar and the site you visit as separate pages
