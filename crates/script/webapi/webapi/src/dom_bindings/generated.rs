@@ -107,12 +107,24 @@ pub(crate) fn RealmInterface(interface: &str) -> Option<&'static IDLInterfaceEnt
 /// Whether node `index` implements the registered interface `interface`
 /// (the area's own receiver check).
 pub(crate) fn NodeImplements(interface: &str, document: &dom::Document, index: usize) -> bool {
-    NodeImplementsIn(GeneratedBindings().Area(interface), interface, document, index)
+    match GeneratedBindings().Area(interface) {
+        Some(IDLArea::Dom) => webapi_dom::bindings::Implements(interface, document, index),
+        Some(IDLArea::Html) => webapi_html::bindings::Implements(interface, document, index),
+        // Event-family members of a node (EventTarget) are the events
+        // area's (`DispatchEventsMember`), not a node area's.
+        Some(IDLArea::Canvas) => webapi_canvas::bindings::Implements(interface, document, index),
+        Some(IDLArea::Css)
+        | Some(IDLArea::Events)
+        | Some(IDLArea::Fetch)
+        | None => false,
+    }
 }
 
 /// `NodeImplements` with `area`, which must be
 /// `GeneratedBindings().Area(interface)`, already resolved (a generated
-/// getter's `GetterPlan` resolves it once per attribute).
+/// getter's `GetterPlan` resolves it once per attribute): the same match
+/// on the same value. Only the getter path calls it, so `NodeImplements`
+/// keeps its own body (and inlining) on every other path.
 pub(crate) fn NodeImplementsIn(
     area: Option<IDLArea>,
     interface: &str,
@@ -170,21 +182,27 @@ pub(super) fn DispatchGeneratedMember(
         }
     }
     let selected = selected?.name;
-    DispatchInArea(
-        table.Area(selected)?,
-        selected,
-        bindings,
-        document,
-        index,
-        receiver,
-        operation,
-        member,
-        arguments,
-    )
+    match table.Area(selected)? {
+        IDLArea::Dom => webapi_dom::bindings::Dispatch(
+            selected, document, index, receiver, operation, member, arguments, bindings,
+        )
+        .map(GeneratedOperation::Dom),
+        IDLArea::Html => webapi_html::bindings::Dispatch(
+            selected, document, index, receiver, operation, member, arguments,
+        )
+        .map(GeneratedOperation::Html),
+        IDLArea::Canvas => webapi_canvas::bindings::Dispatch(
+            selected, document, index, receiver, operation, member, arguments, bindings,
+        )
+        .map(GeneratedOperation::Canvas),
+        IDLArea::Css | IDLArea::Events | IDLArea::Fetch => None,
+    }
 }
 
 /// `member` of node `index` through the selected declaring interface
-/// `selected`, whose area is `area`.
+/// `selected`, whose area is `area`: `DispatchGeneratedMember`'s final
+/// match, for the getter path only (`DispatchGeneratedGetter`), so the
+/// operation path keeps its original body.
 fn DispatchInArea(
     area: IDLArea,
     selected: &str,

@@ -346,21 +346,6 @@ impl DOMJavaScriptBindings {
     }
 
     pub(super) fn ImplementsDOMInterface(&self, receiver: HostObjectId, interface: &str) -> bool {
-        self.ImplementsDOMInterfaceIn(receiver, interface, GeneratedBindings().Area(interface))
-    }
-
-    /// `ImplementsDOMInterface` with `area`, which must be
-    /// `GeneratedBindings().Area(interface)`, already resolved (a generated
-    /// getter's `GetterPlan` resolves it once per attribute). The area is a
-    /// pure lookup in the static generated table, so each use below (the
-    /// node check's `NodeImplements`, the events and fetch area tests, the
-    /// tail's `NodeImplements`) reads the value it looked up by name.
-    pub(super) fn ImplementsDOMInterfaceIn(
-        &self,
-        receiver: HostObjectId,
-        interface: &str,
-        area: Option<IDLArea>,
-    ) -> bool {
         // A node wrapper of this Document and a node interface it
         // implements: V8Node::HasInstance / V8HTMLElement::HasInstance read
         // the wrapper's own WrapperTypeInfo chain (wrapper_type_info.h
@@ -379,11 +364,45 @@ impl DOMJavaScriptBindings {
             let document = owner.GetDocument();
             if document
                 .FindNodeById(receiver)
+                .is_some_and(|index| NodeImplements(interface, document, index))
+            {
+                return true;
+            }
+        }
+        self.ImplementsDOMInterfaceTail(receiver, interface)
+    }
+
+    /// `ImplementsDOMInterface` for a generated getter, with `area`, which
+    /// must be `GeneratedBindings().Area(interface)`, already resolved
+    /// (the getter's `GetterPlan` resolves it once per attribute). The node
+    /// check is `ImplementsDOMInterface`'s with `NodeImplements(interface,
+    /// ..)` as `NodeImplementsIn(area, interface, ..)` (the same area
+    /// lookup, done once); the rest is the same tail. Only the getter
+    /// takes this path; every other caller keeps `ImplementsDOMInterface`,
+    /// whose area lookups stay where they were (lazy).
+    pub(super) fn ImplementsDOMInterfaceIn(
+        &self,
+        receiver: HostObjectId,
+        interface: &str,
+        area: Option<IDLArea>,
+    ) -> bool {
+        if let Ok(owner) = self.document.try_borrow() {
+            let document = owner.GetDocument();
+            if document
+                .FindNodeById(receiver)
                 .is_some_and(|index| NodeImplementsIn(area, interface, document, index))
             {
                 return true;
             }
         }
+        self.ImplementsDOMInterfaceTail(receiver, interface)
+    }
+
+    /// `ImplementsDOMInterface` after its node check: every case the node
+    /// check did not answer `true`. Inlined into both callers so
+    /// `ImplementsDOMInterface` compiles as the one function it was.
+    #[inline(always)]
+    fn ImplementsDOMInterfaceTail(&self, receiver: HostObjectId, interface: &str) -> bool {
         // A NavigateEvent of the Window store implements Event
         // (navigate_event.idl: `interface NavigateEvent : Event`).
         if interface == "Event"
@@ -397,12 +416,12 @@ impl DOMJavaScriptBindings {
             return self.native_record_classes.borrow().get(&receiver) == Some(&"DOMException");
         }
         // EventTarget and the Event family (`webapi_events::bindings`).
-        if area == Some(IDLArea::Events) {
+        if GeneratedBindings().Area(interface) == Some(IDLArea::Events) {
             return webapi_events::bindings::Implements(interface, self, receiver);
         }
         // AbortController / AbortSignal and Trusted Types
         // (`webapi_fetch::bindings`): the native object's interface.
-        if area == Some(IDLArea::Fetch) {
+        if GeneratedBindings().Area(interface) == Some(IDLArea::Fetch) {
             return self.FetchImplements(receiver, interface);
         }
         // DOMRectReadOnly / DOMRect / DOMRectList wrappers (`geometry_wrappers`).
@@ -516,7 +535,7 @@ impl DOMJavaScriptBindings {
             return false;
         };
         if GeneratedInterfaces().Interface(interface).is_some() {
-            return NodeImplementsIn(area, interface, document, index);
+            return NodeImplements(interface, document, index);
         }
         webapi_dom::bindings::LegacyNodeImplements(document, index, interface)
     }
