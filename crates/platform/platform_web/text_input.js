@@ -166,16 +166,35 @@ export function createTextInput({ canvas, signal, compose, commit, replace, ente
   }
   view.addEventListener('scroll', position, { capture: true, signal });
   view.addEventListener('resize', position, { signal });
-  function focusEditor() {
-    if (active && doc.activeElement === canvas) active.focus({ preventScroll: true });
+  // WebKit on iOS may receive the worker's keyboard request after the
+  // initiating gesture. A repeat tap can refocus synchronously without
+  // blurring the editor or resetting its IME. A prevented pointerdown
+  // can suppress the compatibility click, so use touchend.
+  let touch, requested;
+  if (typeof keyboard?.show !== 'function') {
+    canvas.addEventListener('touchend', e => {
+      const previous = requested;
+      requested = null;
+      touch = null;
+      if (!e.isTrusted || e.touches.length || e.changedTouches.length !== 1) return;
+      const { clientX: x, clientY: y } = e.changedTouches[0];
+      touch = { x, y };
+      if (!previous || previous.editor !== active || composition || doc.activeElement !== active) return;
+      if (Math.hypot(x - previous.x, y - previous.y) <= active.getBoundingClientRect().height)
+        active.focus({ preventScroll: true });
+    }, { signal, passive: true });
   }
   function activate() {
-    focusEditor();
-    if (active && doc.activeElement === active && active.virtualKeyboardPolicy === 'manual')
+    if (!active || active.inputMode === 'none') return;
+    // An explicit widget request does not require the canvas to own focus.
+    active.focus({ preventScroll: true });
+    if (doc.activeElement === active && active.virtualKeyboardPolicy === 'manual')
       keyboard.show();
+    else if (touch) requested = { ...touch, editor: active };
   }
   function updateState(state) {
     if (!state) {
+      requested = null;
       const old = active;
       active = null;
       composition = null;
@@ -210,7 +229,9 @@ export function createTextInput({ canvas, signal, compose, commit, replace, ente
           el.setSelectionRange(state.start, state.end);
       }
     }
-    focusEditor();
+    // Passive updates must not take focus from other controls in the host.
+    // Inside a shadow tree the document sees the host, not the canvas.
+    if (canvas.getRootNode().activeElement === canvas) el.focus({ preventScroll: true });
   }
   return { elements, updateState, activate };
 }

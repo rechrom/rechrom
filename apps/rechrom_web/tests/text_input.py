@@ -211,6 +211,15 @@ def main():
             page.wait_for_function("document.activeElement.inputMode === 'tel'")
             page.touchscreen.tap(650, 435)
             page.wait_for_function("document.activeElement.tagName === 'CANVAS'")
+            # Exercise the same address editor inside an embedded browser.
+            # Focus at the document boundary is retargeted to the shadow host.
+            page.evaluate("""() => {
+              const canvas = document.querySelector('canvas');
+              const host = document.createElement('div');
+              canvas.replaceWith(host);
+              canvas.style.cssText += ';display:block;width:100vw;height:100dvh';
+              host.attachShadow({mode: 'open'}).append(canvas);
+            }""")
             page.touchscreen.tap(340, 60)
             page.wait_for_function("""() => {
               const input = document.activeElement;
