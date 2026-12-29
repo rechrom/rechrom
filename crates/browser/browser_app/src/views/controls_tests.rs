@@ -108,18 +108,21 @@ fn native_input_regions_follow_the_bound_box_and_foreground_controls() {
             for scale in [1., 1.25, 2.] {
                 let mut page = fixture(scale, html);
                 let id = find_id(&page, "content").unwrap();
-                let surface = viz::adapter::SurfaceId(7);
-                let regions = input_regions(&page, scale, Some((id, surface)));
+                let route = crate::input_surface_routing::SurfaceRoute {
+                    document: (7, 2),
+                    origin: Offset { x: 10., y: 4. },
+                };
+                let regions = input_regions(&page, scale, Some((id, route.document)));
                 for x in [5., 15., 50., 75., 110., 135.] {
                     let point = Offset { x, y: 16. };
                     let hit = page.HitTestNode(point).unwrap();
-                    assert_eq!(regions.content_at(point), (hit == Some(id)).then_some(surface));
+                    assert_eq!(regions.content_at(point), (hit == Some(id)).then_some(route));
                 }
-                assert_eq!(regions.content_at(Offset { x: 15., y: 16. }), Some(surface));
+                assert_eq!(regions.content_at(Offset { x: 15., y: 16. }), Some(route));
                 assert_eq!(regions.content_at(Offset { x: 75., y: 16. }), None);
                 assert_eq!(regions.content_at(Offset { x: 130., y: 16. }), None);
                 let preview = find_id(&page, "preview").unwrap();
-                let unbound = input_regions(&page, scale, Some((preview, surface)));
+                let unbound = input_regions(&page, scale, Some((preview, route.document)));
                 assert_eq!(unbound.content_at(Offset { x: 15., y: 16. }), None);
             }
         })

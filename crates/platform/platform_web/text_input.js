@@ -5,6 +5,21 @@ export function createTextInput({ canvas, signal, compose, commit, replace, ente
   const view = doc.defaultView;
   const keyboard = view.navigator.virtualKeyboard;
   let active, caret, composition, value = '';
+  let selectionStart, selectionEnd;
+  function rememberSelection(editor) {
+    selectionStart = editor.selectionStart;
+    selectionEnd = editor.selectionEnd;
+  }
+  function edit(editor, start, end, text) {
+    // Key events and IME commands share the Page queue. A preceding key
+    // may have moved the selection before its state reaches this mirror.
+    // Commit normal typing at the Page selection (input_method_controller.cc:
+    // 694-717, 934-964). Keep explicit ranges for surrounding-text edits.
+    const atSelection = start === selectionStart && end === selectionEnd;
+    rememberSelection(editor);
+    if (text && atSelection) commit(text);
+    else replace(start, end, text);
+  }
 
   function makeElement(password) {
     // Only EditContext exposes the IME's text formats. Passwords always
@@ -71,6 +86,7 @@ export function createTextInput({ canvas, signal, compose, commit, replace, ente
     on('compositionend', e => {
       if (!composition) return;
       composition = null;
+      rememberSelection(context || el);
       if (!context) value = el.value;
       if (e.data) commit(e.data);
       else compose('', 0, 0);
@@ -88,7 +104,7 @@ export function createTextInput({ canvas, signal, compose, commit, replace, ente
       // list. Send one SetComposition with both, relative to the new text.
       on('textupdate', e => {
         if (!composition) {
-          replace(e.updateRangeStart, e.updateRangeEnd, e.text);
+          edit(context, e.updateRangeStart, e.updateRangeEnd, e.text);
           return;
         }
         stagePreedit({ offset: e.updateRangeStart, text: e.text,
@@ -111,7 +127,7 @@ export function createTextInput({ canvas, signal, compose, commit, replace, ente
         if (composition || !e.clipboardData) return;
         e.preventDefault();
         const text = e.clipboardData.getData('text/plain');
-        if (text) replace(context.selectionStart, context.selectionEnd, text);
+        if (text) commit(text);
       });
     } else {
       on('compositionupdate', e => {
@@ -133,7 +149,7 @@ export function createTextInput({ canvas, signal, compose, commit, replace, ente
         }
         while (start < end && start < tail && value[start] === next[start]) start++;
         if (start > 0 && /[\uD800-\uDBFF]/.test(value[start - 1])) start--;
-        if (next !== value) replace(start, end, next.slice(start, tail));
+        if (next !== value) edit(el, start, end, next.slice(start, tail));
         value = next;
       });
     }
@@ -228,6 +244,7 @@ export function createTextInput({ canvas, signal, compose, commit, replace, ente
         if (el.selectionStart !== state.start || el.selectionEnd !== state.end)
           el.setSelectionRange(state.start, state.end);
       }
+      rememberSelection(context || el);
     }
     // Passive updates must not take focus from other controls in the host.
     // Inside a shadow tree the document sees the host, not the canvas.

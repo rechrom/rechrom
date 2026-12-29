@@ -58,7 +58,8 @@ impl PanelEvents {
 pub(crate) struct WebContentsElement {
     element: dom::Element,
     target: Cell<Target>,
-    surface: Cell<Option<viz::adapter::SurfaceId>>,
+    // The displayed producer can differ from the navigation target during paint holding.
+    binding: Cell<Option<(Document, viz::adapter::SurfaceId)>>,
     events: Arc<dyn Fn(Document, Event) + Send + Sync>,
 }
 
@@ -86,8 +87,9 @@ impl WebContentsElement {
         viewport.valid().then_some(Geometry { viewport, origin })
     }
 
-    pub fn binding(&self) -> Option<(u64, viz::adapter::SurfaceId)> {
-        Some((self.element.Id(), self.surface.get()?))
+    pub fn input_binding(&self) -> Option<(u64, Document)> {
+        let (document, _) = self.binding.get()?;
+        Some((self.element.Id(), document))
     }
 
     pub fn install(
@@ -100,7 +102,7 @@ impl WebContentsElement {
         let contents = Rc::new(Self {
             element,
             target: Cell::new(target),
-            surface: Cell::new(None),
+            binding: Cell::new(None),
             events,
         });
         page.RunNativeScript("controls", |window| {
@@ -113,11 +115,11 @@ impl WebContentsElement {
         &self,
         page: &mut Page,
         target: Target,
-        surface: Option<viz::adapter::SurfaceId>,
+        binding: Option<(Document, viz::adapter::SurfaceId)>,
     ) -> io::Result<()> {
-        if self.surface.get() != surface {
-            page.SetEmbeddedSurface(self.element, surface)?;
-            self.surface.set(surface);
+        if self.binding.get() != binding {
+            page.SetEmbeddedSurface(self.element, binding.map(|(_, surface)| surface))?;
+            self.binding.set(binding);
         }
         self.target.set(target);
         Ok(())

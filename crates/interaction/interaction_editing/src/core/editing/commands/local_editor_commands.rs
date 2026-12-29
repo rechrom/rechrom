@@ -254,9 +254,6 @@ impl MovementContext<'_> {
             S(selection)
         }
     }
-    pub(crate) fn ShowSelectionContextMenu(&self) -> Result<(), &'static str> {
-        Err("SelectAll touch context menu services")
-    }
 }
 impl MovementContext<'_> {
     pub(crate) fn PrepareModification(

@@ -73,7 +73,7 @@ impl FrameSelection {
         self.effects
             .NotifyTextControlOfSelectionChange(SetSelectionBy::kUser);
         if self.is_handle_visible.get() {
-            context.ShowSelectionContextMenu()?;
+            context.Dispatch().ShowSelectionContextMenu();
         }
         Ok(())
     }

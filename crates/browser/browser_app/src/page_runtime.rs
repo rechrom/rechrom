@@ -174,7 +174,7 @@ pub(crate) enum Patch {
     Panel(Arc<crate::views::Panel>),
     WebContents {
         target: web_contents::Target,
-        surface: Option<viz::adapter::SurfaceId>,
+        binding: Option<(Document, viz::adapter::SurfaceId)>,
     },
     Embed {
         id: String,
@@ -3255,7 +3255,7 @@ fn apply_patch(
             }
             return Ok(true);
         }
-        Patch::WebContents { target, surface } => {
+        Patch::WebContents { target, binding } => {
             if !params.controls || params.document != crate::browser_window::TOOLBAR {
                 return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,
@@ -3283,7 +3283,7 @@ fn apply_patch(
                 .contents
                 .as_ref()
                 .unwrap()
-                .update(page, *target, *surface)?;
+                .update(page, *target, *binding)?;
             return Ok(true);
         }
         Patch::Embed { id, surface } => {
@@ -3819,7 +3819,7 @@ fn document_sequence(
                                     regions: crate::chrome::controls::input_regions(
                                         &page,
                                         viewport.scale,
-                                        controls.contents.as_ref().and_then(|c| c.binding()),
+                                        controls.contents.as_ref().and_then(|c| c.input_binding()),
                                     ),
                                     resize: layout_resize.take(),
                                 },

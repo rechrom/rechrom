@@ -237,7 +237,7 @@ impl BrowserRoot {
                 };
                 if self.target != Some(target) || *binding != next {
                     self.target = Some(target);
-                    patches.push(Patch::WebContents { target, surface });
+                    patches.push(Patch::WebContents { target, binding: next });
                 }
             } else if *binding != next {
                 patches.push(Patch::Embed { id: id.into(), surface });
@@ -288,6 +288,7 @@ pub(crate) struct BrowserWindow {
     in_toolbar: bool,
     input_surfaces: InputSurfaceRouting,
     handle_capture: Option<HandleCapture>,
+    text_input_owner: Option<Document>,
     active: bool,
     visible: bool,
     routes: page::FrameRoutes,
@@ -697,6 +698,7 @@ impl BrowserWindow {
                     in_toolbar: false,
                     input_surfaces: InputSurfaceRouting::default(),
                     handle_capture: None,
+                    text_input_owner: None,
                     active: true,
                     visible: true,
                     routes,
@@ -1058,7 +1060,23 @@ impl BrowserWindow {
             self.patch_toolbar(vec![toolbar.view.address_focus(&self.tabs.active)]);
         }
     }
-    fn set_active_pages(&self) {
+    fn clear_text_input(&mut self) {
+        if self.text_input_owner.take().is_some() {
+            (self.output.notify)(UserEvent::TextInputChanged { caret: None, state: None });
+        }
+    }
+    fn set_active_pages(&mut self) {
+        // TextInputManager::UpdateTextInputState / Unregister
+        // (text_input_manager.cc:275-296,480-495). Do not wait for the
+        // new widget to publish an editor: it may still be loading.
+        let focused = if self.tabs.active.omnibox.focused {
+            Some(TOOLBAR)
+        } else {
+            self.tabs.active.contents.primary_page().map(|page| page.document)
+        };
+        if self.text_input_owner != focused {
+            self.clear_text_input();
+        }
         if let Some(toolbar) = &self.toolbar {
             toolbar.page.send(page::Command::Active(self.active && self.tabs.active.omnibox.focused));
         }
@@ -2484,18 +2502,19 @@ impl BrowserWindow {
             return Some(route);
         }
         if let Some(root) = &self.toolbar {
-            let Some(id) = self.input_regions.content_at(point) else {
+            let Some(route) = self.input_regions.content_at(point) else {
                 return self.surface_route(TOOLBAR);
             };
             let page = self.interactive_content()?;
-            // Never retarget a snapshot from a retired tab to its successor.
-            if root.bindings[0] != Some((page.document, id)) {
+            // A resize can change the LocalSurfaceId and invalidate the
+            // pending layout size without replacing the input producer.
+            // Never retarget the old hit region to a different document.
+            if route.document != page.document
+                || root.bindings[0].map(|(doc, _)| doc) != Some(route.document)
+            {
                 return None;
             }
-            return Some(SurfaceRoute {
-                document: page.document,
-                origin: root.content_geometry?.origin,
-            });
+            return Some(route);
         }
         self.interactive_content().map(|page| SurfaceRoute {
             document: page.document,
@@ -3203,6 +3222,9 @@ impl BrowserWindow {
             // remains useful to automation, but cannot mutate the new Page.
             (self.output.notify)(UserEvent::PageError(error.clone()));
             if error.terminal {
+                if self.text_input_owner == Some(document) {
+                    self.clear_text_input();
+                }
                 if document == TOOLBAR {
                     self.input_regions = Default::default();
                 }
@@ -3296,6 +3318,19 @@ impl BrowserWindow {
                 let Some(tab) = self.tabs.get_mut(document.0) else { return Ok(()) };
                 let commit = tab.contents.commit_history(item, load_type);
                 self.history_committed(document.0, commit);
+                // A newer request can be waiting for the outgoing Page's
+                // UpdateState when an earlier navigation commits. Dropping
+                // that Page stops its queue, including PrepareNavigation.
+                // Save the newly committed entry instead. The document and
+                // token check rejects any late reply from its predecessor.
+                if let Some(preparation) = self.navigation_preparations.get_mut(&document.0) {
+                    if preparation.document != document {
+                        preparation.document = document;
+                        if let Some(page) = self.tabs.get(document.0).and_then(|t| t.contents.primary_page()) {
+                            page.send(page::Command::PrepareNavigation { token: preparation.token });
+                        }
+                    }
+                }
             }
             Event::ChildHistoryCommitted { item, load_type } if !toolbar && !popup => {
                 let Some(tab) = self.tabs.get_mut(document.0) else { return Ok(()) };
@@ -3617,6 +3652,7 @@ impl BrowserWindow {
                             rect.y += origin.y;
                         }
                     }
+                    self.text_input_owner = text_input.as_ref().map(|_| document);
                     (self.output.notify)(UserEvent::TextInputChanged {
                         caret,
                         state: text_input,

@@ -1011,6 +1011,31 @@ fn WithController<'scope>(
     )
 }
 
+/// FocusController::SetFocusedElement (focus_controller.cc:2397-2398) calls
+/// the old frame's InputMethodController before the selection moves.
+pub fn WillChangeFocus(
+    dispatcher: &dyn EditingEventDispatch,
+    geometry: &PageCompositionGeometry<'_>,
+) {
+    let Some(state) = dispatcher.InputMethodState() else { return };
+    let editor = dispatcher.EditingOwners();
+    // input_method_controller.cc:2051-2060. No composition to finish and
+    // no suggestion markers to remove on a frame that has never used IME.
+    if !state.has_composition.get() && editor.ime_typing.CurrentMarkerOwner().is_none() {
+        return;
+    }
+    WithController(
+        dispatcher.Document().clone(),
+        dispatcher,
+        editor,
+        dispatcher.EditingSelectionState(),
+        dispatcher.KeyboardState(),
+        dispatcher.EditorCommandMutationEmitter(),
+        state,
+        Some(dispatcher.FrameSelection().clone()),
+    ).WillChangeFocus(geometry);
+}
+
 /// Native preedit notifications enter the source SetComposition transaction.
 // Source: input_method_controller.cc:1009-1192.
 pub fn DispatchPageCompositionEvent(

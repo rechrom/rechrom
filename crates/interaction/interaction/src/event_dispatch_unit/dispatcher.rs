@@ -101,6 +101,25 @@ impl interaction_focus::core::page::focus_controller::FocusEventDispatch
             destination.DispatchWindowFocusEvent(event_type, listeners);
         }
     }
+    fn WillChangeInputMethodFocus(&self, document: u128) {
+        if self.document.borrow().GetDocument().RootHandle().Identity() != document {
+            if let Some(destination) = self.units.focus.DocumentEvents(document) {
+                let listeners = self.turn.listeners.borrow().clone();
+                let engine = destination.engine.WithOptionalScopedListeners(listeners);
+                let _emit_state = engine.ExitGuard();
+                engine
+                    .Dispatcher(&destination.document, None)
+                    .WillChangeInputMethodFocus(document);
+            }
+            return;
+        }
+        use crate::editing_unit::input_method_controller::{PageCompositionGeometry, WillChangeFocus};
+        WillChangeFocus(self, &PageCompositionGeometry(&|_| {
+            if let Some(geometry) = self.turn.editing_geometry {
+                geometry.AssertPrepared();
+            }
+        }));
+    }
     fn StopNodeAutoscroll(&self, node: u64) {
         crate::default_actions_unit::input_type::StopSelectControlAutoscroll(&self.Context(), node);
     }

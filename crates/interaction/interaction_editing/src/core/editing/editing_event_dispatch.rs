@@ -194,6 +194,8 @@ pub trait EditingEventDispatch {
     /// HTMLSelectElement::SelectAll for the focused <select>
     /// (FrameSelection::SelectAll, frame_selection.cc).
     fn SelectAllSelectControl(&self, node: u64) -> bool;
+    /// FrameSelection::SelectAll with visible handles (frame_selection.cc:1122-1126).
+    fn ShowSelectionContextMenu(&self);
     /// The EditorCommand executions that leave the Editor for frame services
     /// (EventHandler::BubblingScroll for the scroll commands, ChromeClient
     /// print, SpellChecker, FindBuffer, the image resource observer); None

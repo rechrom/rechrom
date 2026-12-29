@@ -347,9 +347,9 @@ impl FocusFrame {
         }
     }
     /// GetInputMethodController().WillChangeFocus.
-    pub fn WillChangeInputMethodFocus(&self) {
+    pub fn WillChangeInputMethodFocus(&self, scope: &FocusDispatchScope<'_>) {
         if let Some(owner) = self.FocusOwner() {
-            owner.WillChangeInputMethodFocus();
+            owner.WillChangeInputMethodFocus(scope);
         }
     }
     /// Selection().PageActivationChanged.

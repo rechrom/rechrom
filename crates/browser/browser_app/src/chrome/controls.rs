@@ -1,6 +1,7 @@
 //! Event targeting for the Page-backed toolbar and popup views.
 use super::omnibox;
 use crate::{
+    input_surface_routing::SurfaceRoute,
     page_dom::{chrome_hover_chain, control_id, set_control_highlight},
     page_presentation::Document,
 };
@@ -13,20 +14,26 @@ use std::io;
 #[derive(Clone, Default)]
 pub(crate) struct InputRegions {
     pub drag: Vec<super::DragRegion>,
-    content: Option<(gfx::RectF, viz::adapter::SurfaceId)>,
+    content: Option<(gfx::RectF, Document)>,
     overlays: Vec<gfx::RectF>,
 }
 
 impl InputRegions {
-    pub fn content_at(&self, point: Offset) -> Option<viz::adapter::SurfaceId> {
-        let (bounds, surface) = self.content?;
+    // Viz hit_test_query.cc:275-283 and render_widget_host_input_event_router.cc:583-625.
+    // Take the target and transform from one hit-test snapshot. A Document
+    // identifies the producer across successive surface sizes.
+    pub fn content_at(&self, point: Offset) -> Option<SurfaceRoute> {
+        let (bounds, document) = self.content?;
         let contains = |rect: &gfx::RectF| {
             point.x >= f64::from(rect.x())
                 && point.x < f64::from(rect.right())
                 && point.y >= f64::from(rect.y())
                 && point.y < f64::from(rect.bottom())
         };
-        (contains(&bounds) && !self.overlays.iter().any(contains)).then_some(surface)
+        (contains(&bounds) && !self.overlays.iter().any(contains)).then_some(SurfaceRoute {
+            document,
+            origin: Offset { x: bounds.x().into(), y: bounds.y().into() },
+        })
     }
 }
 
@@ -35,7 +42,7 @@ impl InputRegions {
 pub(crate) fn input_regions(
     page: &Page,
     scale: f64,
-    binding: Option<(u64, viz::adapter::SurfaceId)>,
+    binding: Option<(u64, Document)>,
 ) -> InputRegions {
     let mut regions = InputRegions::default();
     let _lease = page.LeaseLayoutDocument();
@@ -52,8 +59,8 @@ pub(crate) fn input_regions(
         pending.extend(node.Children().iter().copied());
         let drag = node.FindAttribute("data-window-drag").is_some();
         let overlay = node.FindAttribute("data-input-overlay").is_some();
-        let surface = binding.filter(|(id, _)| *id == node.Id()).map(|(_, id)| id);
-        if !drag && !overlay && surface.is_none() {
+        let producer = binding.filter(|(id, _)| *id == node.Id()).map(|(_, doc)| doc);
+        if !drag && !overlay && producer.is_none() {
             continue;
         }
         let Some(layout_node) = output.Node(node.Id()) else { continue };
@@ -69,9 +76,9 @@ pub(crate) fn input_regions(
         if layout_node.VisibleToHitTesting() {
             if overlay {
                 regions.overlays.push(bounds);
-            } else if let Some(id) = surface {
+            } else if let Some(doc) = producer {
                 if node.FindAttribute("native-input").is_some() {
-                    regions.content = Some((bounds, id));
+                    regions.content = Some((bounds, doc));
                 }
             }
         }

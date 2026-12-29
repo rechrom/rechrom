@@ -89,7 +89,6 @@ pub enum FocusNavigationFrameEffect {
     DidFocus,
     ShowVirtualKeyboardOnElementFocus,
     StopAutoscroll,
-    WillChangeInputMethodFocus,
     SelectionPageActivationChanged,
 }
 
@@ -573,9 +572,13 @@ impl PageFocusNavigationOwner {
     pub fn StopAutoscroll(&self, scope: &FocusDispatchScope<'_>) {
         self.actions.StopAutoscroll(scope);
     }
-    pub fn WillChangeInputMethodFocus(&self) {
-        self.actions
-            .FrameEffect(FocusNavigationFrameEffect::WillChangeInputMethodFocus)
+    pub fn WillChangeInputMethodFocus(&self, scope: &FocusDispatchScope<'_>) {
+        // Finishing composition can synchronously dispatch compositionend.
+        // Borrow the current turn's listeners, as for the following blur.
+        if let Some(events) = scope.focus_events {
+            let document = self.document.borrow().GetDocument().RootHandle().Identity();
+            events.WillChangeInputMethodFocus(document);
+        }
     }
     pub fn SelectionPageActivationChanged(&self) {
         self.actions

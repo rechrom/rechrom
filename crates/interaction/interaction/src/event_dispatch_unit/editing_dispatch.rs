@@ -144,6 +144,15 @@ impl EditingEventDispatch for EventDispatcher<'_, '_> {
     fn SelectAllSelectControl(&self, node: u64) -> bool {
         crate::default_actions_unit::input_type::SelectAllSelectControl(&self.Context(), node)
     }
+    fn ShowSelectionContextMenu(&self) {
+        use interaction_input::ui::base::mojom::menu_source_type::MenuSourceType;
+
+        // Blink: frame_selection.cc:1122-1126. Use the selecting frame's
+        // input turn. The menu's handled state is not the command result.
+        if let Some((handler, turn)) = self.EventHandlerForTurn() {
+            handler.ShowNonLocatedContextMenu(&*turn, None, MenuSourceType::kTouch);
+        }
+    }
     fn ExecuteFrameHostCommand(
         &self,
         action: ExecuteFunction,

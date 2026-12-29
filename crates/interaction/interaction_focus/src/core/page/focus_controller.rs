@@ -71,6 +71,10 @@ pub trait FocusEventDispatch {
         self.DispatchWindowFocusEvent(event_type);
     }
 
+    /// Notify the old LocalFrame before blurring the focused element
+    /// (focus_controller.cc:2397-2398).
+    fn WillChangeInputMethodFocus(&self, document: u128);
+
     fn StopNodeAutoscroll(&self, _node: u64) {}
 
     // The keyboard event's LocalFrame leaves FocusgroupController reads
@@ -586,7 +590,7 @@ impl FocusController {
             }
         }
         if let Some(old) = old_frame {
-            old.WillChangeInputMethodFocus();
+            old.WillChangeInputMethodFocus(scope);
         }
         let new_document = if let Some(element) = element {
             // element->GetDocument().

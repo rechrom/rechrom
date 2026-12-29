@@ -225,12 +225,10 @@ impl LocalFrameFocusClient for FrameFocusLeaves {
             FocusNavigationFrameEffect::SelectionPageActivationChanged => {
                 self.scheduler.ScheduleVisualUpdate(self.frame)
             }
-            // The FrameSelection and InputMethodController notifications ran
-            // on the frame's owners (PageFocusNavigationActions); the
-            // embedder's WebLocalFrameClient::DidFocus has no receiver.
+            // PageFocusNavigationActions already notified FrameSelection.
+            // The embedder's WebLocalFrameClient::DidFocus has no receiver.
             FocusNavigationFrameEffect::SelectionFrameIsFocused(_)
-            | FocusNavigationFrameEffect::DidFocus
-            | FocusNavigationFrameEffect::WillChangeInputMethodFocus => {}
+            | FocusNavigationFrameEffect::DidFocus => {}
         }
     }
     fn StopAutoscroll(&self, scope: &FocusDispatchScope<'_>) {

@@ -45,6 +45,63 @@ field.addEventListener('input', () => {
 </script>"""
 
 
+SECOND = """<!doctype html><body style="background:#174637">
+<textarea style="position:absolute;left:30px;top:20px;width:270px;height:80px;font:20px sans-serif">Alpha
+Beta</textarea>
+<input type="email" style="position:absolute;left:30px;top:120px;width:270px;height:50px">
+<script>
+document.addEventListener('contextmenu', event => {
+  event.preventDefault();
+  document.body.style.backgroundColor = '#214263';
+});
+const oldEditor = document.querySelector('textarea');
+let ended = false;
+oldEditor.addEventListener('compositionend', () => { ended = true; });
+oldEditor.addEventListener('blur', () => {
+  if (ended && oldEditor.value === 'replacementni')
+    document.body.style.backgroundColor = '#734135';
+});
+</script>"""
+
+
+def check_touch_select_all(page, cdp):
+    # A touch caret leaves a handle visible. Ctrl+A must dispatch the
+    # selection menu and leave the document editable even if it is canceled.
+    page.touchscreen.tap(62, 145)
+    page.wait_for_function("pageEditor?.value === 'Alpha\\nBeta' && pageEditor.start === pageEditor.end")
+    page.keyboard.press("Control+a")
+    page.wait_for_function("pageEditor.start === 0 && pageEditor.end === 10")
+    page.wait_for_function("color() === '33,66,99'")
+    page.keyboard.insert_text("replacement")
+    page.wait_for_function("pageEditor.value === 'replacement'")
+    # Do not wait for a mirror refresh between the key and text packets.
+    # Neither the old caret nor the pre-newline offset may undo the key.
+    page.keyboard.press("Control+a")
+    page.keyboard.insert_text("第一行")
+    page.keyboard.press("Enter")
+    page.keyboard.insert_text("second")
+    page.wait_for_function("pageEditor.value === '第一行\\nsecond' && editorValue() === pageEditor.value")
+    page.keyboard.press("Control+a")
+    page.keyboard.insert_text("replacement")
+    page.wait_for_function("pageEditor.value === 'replacement'")
+    # Move focus with live preedit. The old field must receive compositionend
+    # before blur, and the next commit must belong to the email field.
+    cdp.send("Input.imeSetComposition", dict(text="ni", selectionStart=2, selectionEnd=2))
+    page.wait_for_function("pageEditor.value === 'replacementni'")
+    # Restore the viewport just as the keyboard would. The first tap
+    # must still hit the page while a resized surface is being embedded.
+    for height in (420, 640):
+        page.set_viewport_size({"width": 920, "height": height})
+        page.wait_for_function(
+            "h => canvasHeight() === h * devicePixelRatio", arg=height)
+    page.touchscreen.tap(90, 230)
+    page.wait_for_function("""pageEditor?.inputType === 'email' &&
+                              document.activeElement.inputMode === 'email'""")
+    page.keyboard.insert_text("fresh")
+    page.wait_for_function("pageEditor.value === 'fresh' && editorValue() === 'fresh'")
+    page.wait_for_function("color() === '115,65,53'")
+
+
 def check_formats(page, cdp):
     # CDP imeSetComposition supplies no spans. Dispatch Blink's TextFormat
     # event on the live context and inspect the guest pixels below the Ws.
@@ -89,7 +146,7 @@ def main():
             page.route("**/welcome.html", lambda route: route.fulfill(
                 content_type="text/html;charset=utf-8", body=GUEST))
             page.route("**/second.html", lambda route: route.fulfill(
-                content_type="text/html", body="<body style='background:#174637'>Second page"))
+                content_type="text/html", body=SECOND))
             cdp = page.context.new_cdp_session(page)
             cdp.send("Emulation.setTouchEmulationEnabled", dict(enabled=True, maxTouchPoints=5))
             page.add_init_script("""{
@@ -138,6 +195,7 @@ def main():
             assert page.evaluate("window.coveredAtFirstFrame"), "Canvas exposed before first frame"
             page.evaluate("""() => {
               const context = document.querySelector('canvas').getContext('2d');
+              window.canvasHeight = () => context.canvas.height;
               window.color = (y = 250) => context.getImageData(700, y, 1, 1).data.slice(0, 3).join();
             }""")
             page.wait_for_function("color() === '255,255,204'")
@@ -252,7 +310,8 @@ def main():
                 [control, "search", "manual"],
                 [control, "search", "manual"],
             ], requests
-            print("Passed Chinese host glyphs, mouse, touch, multi-touch cancellation, composition, "
+            check_touch_select_all(page, cdp)
+            print("Passed touch select-all, Chinese host glyphs, mouse, touch, multi-touch cancellation, composition, "
                   "keyboard requests, editor changes and address navigation at 2x")
         finally:
             browser.close()
