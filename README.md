@@ -37,10 +37,37 @@
 
 ## Desktop, mobile, WebAssembly, and headless
 
-All four hosts share the same Rust browser core and platform API.
-Desktop, mobile, and Web use `browser_app::Application::new`.
-Headless has its own entry point, `browser_app::run_headless`.
-Native apps bundle the engine and need no system WebView.
+Rechrom renders its own controls. The address bar and the site you visit
+are separate pages running on the same Rust engine. Native apps bundle
+the engine, so they don’t need a system WebView.
+
+- **[Windows, macOS, Linux](apps/rechrom_desktop)** — Open multiple tabs in a native window.
+- **[iOS](apps/rechrom_ios) and [Android](apps/rechrom_android)** — Use a floating address bar and switch tabs with page previews.
+- **[Web (Wasm)](examples/browser-in-browser)** — Run Rechrom inside another browser without installing anything.
+- **[Headless](docs/running.md#headless-scraping)** — Render pages without a window or display server.
+- **[Node.js](tools/browser_drivers.mjs)** — The driver launches headless Rechrom to read the DOM and capture screenshots.
+
+## What you can build
+
+- **AI agents.** Embed Rechrom in your agent’s process. Read the DOM and layout results directly without controlling an external Chrome instance over CDP. Rechrom also supports selected CDP commands over HTTP.
+- **A UI layout backend.** Use CSS Grid to arrange a game inventory or an embedded dashboard. Read the layout and draw each item with your own renderer.
+- **An embedded browser.** Add a web page to a reader or build a full browser with tabs and navigation.
+- **Server-side images.** Render HTML and CSS into PNG images for social cards, product previews, or charts to embed in a PDF.
+- **Layout-aware scraping.** Read text, links, and dimensions after JavaScript runs. A Rust scraper can inspect the page’s layout in the same process.
+- **Visual regression tests.** Replay interactions, compare screenshots with a reference browser, and trace slow frames in the Performance panel.
+
+## Inside the engine
+
+**Modular by design.** Rechrom rebuilds Chromium’s Blink, cc, Viz, and Skia
+as Rust crates with small, typed interfaces. Each stage owns its
+state, so you can use the parts of the pipeline your app needs.
+
+### Shared platform API
+
+All four hosts share one Rust browser core. Desktop, mobile, and Web use
+`browser_app::Application::new`. The Web API wraps this entry point in
+`createBrowser({ canvas })` and runs Rechrom in Web Workers. Headless
+uses `browser_app::run_headless` for offscreen rendering.
 
 ```text
 Windows  macOS  Linux
@@ -68,26 +95,7 @@ Each host implements `OutputDevice` for its own target. iOS presents frames
 through Core Animation, Web draws to an HTML canvas, and Headless writes
 to memory.
 
-- **[Windows, macOS, Linux](apps/rechrom_desktop)** — Rechrom renders the address bar and web content as separate pages in a native window.
-- **[iOS](apps/rechrom_ios) and [Android](apps/rechrom_android)** — Both apps share a floating address bar and reuse tab frames for previews.
-- **[Web (Wasm)](examples/browser-in-browser)** — Call `createBrowser({ canvas })` to run Rechrom in Web Workers and render to a canvas.
-- **[Headless](docs/running.md#headless-scraping)** — Render pages without a window or display server.
-- **[Node.js](tools/browser_drivers.mjs)** — The driver launches headless Rechrom to read the DOM and capture screenshots.
-
-## What you can build
-
-- **AI agents.** Embed Rechrom in your agent’s process. Read the DOM and layout results directly without controlling an external Chrome instance over CDP. Rechrom also supports selected CDP commands over HTTP.
-- **A UI layout backend.** Use CSS Grid to arrange a game inventory or an embedded dashboard. Read the layout and draw each item with your own renderer.
-- **An embedded browser.** Add a web page to a reader or build a full browser with tabs and navigation.
-- **Server-side images.** Render HTML and CSS into PNG images for social cards, product previews, or charts to embed in a PDF.
-- **Layout-aware scraping.** Read text, links, and dimensions after JavaScript runs. A Rust scraper can inspect the page’s layout in the same process.
-- **Visual regression tests.** Replay interactions, compare screenshots with a reference browser, and trace slow frames in the Performance panel.
-
-## Inside the engine
-
-**Modular by design.** Rechrom rebuilds Chromium’s Blink, cc, Viz, and Skia
-as Rust crates with small, typed interfaces. Each stage owns its
-state, so you can use the parts of the pipeline your app needs.
+### Rendering pipeline
 
 ```text
       Loader
