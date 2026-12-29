@@ -61,25 +61,19 @@ const rechrom = {
   cursor(ptr, length) { send({ type: 'cursor', value: read(ptr, length) }); },
   close_window() { send({ type: 'close' }); },
   text_input(editor, sequence, ptr, length, start, end, kind, mode, action,
-             x, y, width, height, showImeIfNeeded, region) {
+             x, y, width, height, showImeIfNeeded, request) {
     // Copy the borrowed UTF-16 snapshot before returning to Rust.
     const units = new Uint16Array(memory.buffer, ptr, ptr ? length : 0);
     let value = '';
     for (let i = 0; i < units.length; i += 8192)
       value += String.fromCharCode(...units.subarray(i, i + 8192));
     send({ type: 'text', editor, showImeIfNeeded: !!showImeIfNeeded, state: {
-      sequence, region, ...keyboardTraits(kind, mode, action), value: ptr ? value : '•'.repeat(length),
+      sequence, request, ...keyboardTraits(kind, mode, action), value: ptr ? value : '•'.repeat(length),
       start, end, caret: { x, y, width, height },
     } });
   },
-  text_input_regions(ptr, count) {
-    const records = new Float64Array(memory.buffer, ptr, count * 7);
-    const regions = [];
-    for (let i = 0; i < count; i++) {
-      const [x, y, width, height, kind, mode, action] = records.subarray(i * 7, i * 7 + 7);
-      regions.push({ x, y, width, height, ...keyboardTraits(kind, mode, action) });
-    }
-    send({ type: 'textRegions', regions });
+  prepare_text_input(request, kind, mode, action, focused) {
+    send({ type: 'touchEditor', request, target: { ...keyboardTraits(kind, mode, action), focused: !!focused } });
   },
   text_input_end() { send({ type: 'text', state: null }); },
   present_rgba(ptr, width, height, rects, count, id) {
@@ -205,7 +199,8 @@ self.onmessage = async ({ data: msg }) => {
         break;
       case 'touch':
         if (msg.data) input(msg.data);
-        api.touch(...msg.args, msg.data?.byteLength ?? 0, (performance.timeOrigin + performance.now()) / 1000);
+        api.touch(...msg.args, msg.data?.byteLength ?? 0,
+          (performance.timeOrigin + performance.now()) / 1000, msg.request ?? 0);
         break;
       case 'wheel':
         api.wheel(...msg.args, (performance.timeOrigin + performance.now()) / 1000);

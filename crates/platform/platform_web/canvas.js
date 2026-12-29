@@ -315,8 +315,8 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
         case 'read': read(m); break;
         case 'cancel': requests.get(m.id)?.controller.abort(); requests.delete(m.id); break;
         case 'title': onTitle?.(m.value); break;
-        case 'textRegions':
-          client?.updateInputRegions?.(m.regions);
+        case 'touchEditor':
+          client?.prepareTouch?.(m.request, m.target);
           break;
         case 'text':
           if (editor !== m.editor) {
@@ -413,7 +413,10 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
           flags(e), (performance.timeOrigin + e.timeStamp) / 1000, delivery, 1 / interval];
         const data = kind === 0 ? touchHistory(e, x, y) : undefined;
         if (data) ui.postMessage({ type: 'touch', args, data }, [data.buffer]);
-        else post('touch', args);
+        else {
+          const request = kind === 1 && e.isTrusted && e.isPrimary ? client?.beginTouch?.() : 0;
+          ui.postMessage({ type: 'touch', args, request });
+        }
       } else {
         post('mouse', [kind, e.offsetX, e.offsetY, e.button, e.buttons, e.detail || 1, flags(e)]);
       }

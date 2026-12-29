@@ -623,13 +623,16 @@ editor update, including when the editor already has focus. State includes
 `value`, `start`, `end`, `inputType`, `inputMode`,
 `enterKeyHint`, `sequence` and a canvas-local `caret` rectangle. Passwords are
 masked. A null state discards preedit and releases the previous editor.
-An optional `updateInputRegions(regions)` receives visible, automatically
-editable controls published by the browser UI. Each entry has canvas-local
-`x`, `y`, `width`, `height` and the same keyboard hints as the focused
-state. The state's `region` is its one-based index in this snapshot, or zero
-for editors outside it. No text or selection accompanies a region. Hosts
-that require a user gesture for native focus can use the snapshot during a
-tap. Rechrom still dispatches the tap and owns the resulting selection.
+On hosts that require native focus during a trusted gesture, the optional
+`beginTouch()` callback can return a nonzero request ID for a primary press.
+The routed widget hit-tests that contact. If it lands on an editable control
+with automatic keyboard policy, `prepareTouch(request, target)` receives the
+keyboard hints and whether the editor already has focus. This reply contains
+no field value, selection or geometry. Ignore it after cancellation or a
+new contact. The first matching `updateState` carries the same ID in
+`state.request`. Only that update confirms the editing target. If the reply
+misses both release and click, the widget still requests the keyboard after
+dispatch, subject to the host's user activation policy.
 
 Only install trusted providers since they receive field data and input.
 

@@ -3,12 +3,9 @@
 use platform::text_input::{
     CaretRect, ImeCommand, ImeCommands, ImeTextSpan, ImeTextSpanThickness as Thickness,
     ImeTextSpanUnderlineStyle as Underline, TextInputAction, TextInputMode, TextInputProvider,
-    TextInputRegion, TextInputState, TextInputType,
+    TextInputState, TextInputTarget, TextInputType,
 };
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+use std::{cell::Cell, rc::Rc};
 
 #[link(wasm_import_module = "rechrom")]
 extern "C" {
@@ -27,10 +24,10 @@ extern "C" {
         width: f64,
         height: f64,
         show_ime_if_needed: bool,
-        region: usize,
+        request: u32,
     );
     fn text_input_end();
-    fn text_input_regions(ptr: *const [f64; 7], count: usize);
+    fn prepare_text_input(request: u32, kind: u8, mode: u8, action: u8, focused: bool);
 }
 
 /// Reverse Blink's TextFormat mapping (core/editing/ime/edit_context.cc:138-190).
@@ -118,7 +115,8 @@ pub(super) struct TextInput {
     commands: ImeCommands,
     editor: Rc<Cell<u32>>,
     caret: Cell<Option<CaretRect>>,
-    regions: RefCell<Vec<TextInputRegion>>,
+    focused: Cell<Option<([u64; 2], u64)>>,
+    touch: Cell<Option<(u32, TextInputTarget)>>,
 }
 
 impl TextInputProvider for TextInput {
@@ -130,35 +128,17 @@ impl TextInputProvider for TextInput {
         self.caret.set(caret);
     }
 
-    fn update_input_regions(&self, regions: &[TextInputRegion]) {
-        let mut previous = self.regions.borrow_mut();
-        if previous.as_slice() == regions {
-            return;
-        }
-        previous.clear();
-        previous.extend_from_slice(regions);
-        let records: Vec<_> = regions
-            .iter()
-            .map(|region| {
-                let r = region.bounds;
-                let t = region.traits;
-                let [kind, mode, action] = keyboard_traits(t.input_type, t.mode, t.action);
-                [
-                    r.x,
-                    r.y,
-                    r.width,
-                    r.height,
-                    kind.into(),
-                    mode.into(),
-                    action.into(),
-                ]
-            })
-            .collect();
-        unsafe { text_input_regions(records.as_ptr(), records.len()) }
+    fn prepare_touch(&self, request: u32, target: TextInputTarget) {
+        let t = target.traits;
+        let [kind, mode, action] = keyboard_traits(t.input_type, t.mode, t.action);
+        let focused = self.focused.get() == Some((target.document_token, target.node_id));
+        self.touch.set(Some((request, target)));
+        unsafe { prepare_text_input(request, kind, mode, action, focused) }
     }
 
     fn cancel_composition(&self) {
         // Ignore commands still in transit from a previously focused editor.
+        self.focused.set(None);
         self.editor.set(self.editor.get().wrapping_add(1));
         unsafe { text_input_end() }
     }
@@ -169,13 +149,17 @@ impl TextInputProvider for TextInput {
             return;
         };
         let [kind, mode, action] = keyboard_traits(s.input_type, s.mode, s.action);
-        // The host only needs a handle into its latest hit-test snapshot.
-        let region = self
-            .regions
-            .borrow()
-            .iter()
-            .position(|r| r.document_token == s.document_token && r.node_id == s.node_id)
-            .map_or(0, |index| index + 1);
+        let identity = (s.document_token, s.node_id);
+        self.focused.set(Some(identity));
+        let request = self
+            .touch
+            .get()
+            .filter(|(_, target)| (target.document_token, target.node_id) == identity)
+            .map_or(0, |(id, _)| id);
+        // A later refocus of the same node is not part of this press.
+        if request != 0 {
+            self.touch.set(None);
+        }
         let r = self.caret.get().unwrap_or_default();
         // Do not mirror password contents into the embedding document.
         let ptr = if s.input_type == TextInputType::Password {
@@ -199,7 +183,7 @@ impl TextInputProvider for TextInput {
                 r.width,
                 r.height,
                 s.show_ime_if_needed,
-                region,
+                request,
             )
         }
     }

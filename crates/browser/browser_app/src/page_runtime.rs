@@ -157,6 +157,10 @@ pub(crate) enum Event {
         source: InputEventResultSource,
         result: InputEventResultState,
     },
+    TouchTextInput {
+        request: u32,
+        target: interaction::queries::TextInputTarget,
+    },
     Feedback {
         caret: Option<browser::page::CaretRect>,
         text_input: Option<interaction::queries::TextInputState>,
@@ -4012,6 +4016,13 @@ fn document_sequence(
                 );
                 if ack.document_generation == page.InputDocumentGeneration() {
                     if page.HasPresentedFrame() {
+                        if let (Some(request), TouchEventType::kStart, [point]) =
+                            (touch.text_input_request, touch.r#type, touch.points.as_slice())
+                        {
+                            if let Some(target) = page.TextInputTargetAt(point.position) {
+                                (params.events)(params.document, Event::TouchTextInput { request, target });
+                            }
+                        }
                         page.QueueCanonicalFrameInput(InputEvent::Touch(touch), packet, queued_at, samples)?;
                     } else if !touch.compositor_nonblocking {
                         // Suppressed input must still retire its gesture packet.

@@ -13,7 +13,7 @@ use std::io;
 /// them with its layout, never by calling into the document from a hit test.
 #[derive(Clone, Default)]
 pub(crate) struct InputRegions {
-    pub window: crate::engine::ChromeInputRegions,
+    pub drag: Vec<super::DragRegion>,
     content: Option<(gfx::RectF, Document)>,
     overlays: Vec<gfx::RectF>,
 }
@@ -59,15 +59,14 @@ pub(crate) fn input_regions(
         pending.extend(node.Children().iter().copied());
         let drag = node.FindAttribute("data-window-drag").is_some();
         let overlay = node.FindAttribute("data-input-overlay").is_some();
-        let control = node.IsHTMLElement("input") || node.IsHTMLElement("textarea");
         let producer = binding.filter(|(id, _)| *id == node.Id()).map(|(_, doc)| doc);
-        if !drag && !overlay && !control && producer.is_none() {
+        if !drag && !overlay && producer.is_none() {
             continue;
         }
         let Some(layout_node) = output.Node(node.Id()) else { continue };
         let bounds = layout_node.HTMLBoundingClientRectNoLifecycleUpdate(scale as f32);
         if drag {
-            regions.window.drag.push(super::DragRegion {
+            regions.drag.push(super::DragRegion {
                 x: bounds.x().into(),
                 y: bounds.y().into(),
                 width: bounds.width().into(),
@@ -75,24 +74,6 @@ pub(crate) fn input_regions(
             });
         }
         if layout_node.VisibleToHitTesting() {
-            if control && bounds.width() > 0. && bounds.height() > 0. {
-                use platform::text_input::{TextInputMode, TextInputRegion, TextInputTraits};
-                if let Some(traits) = TextInputTraits::ForControl(document, index) {
-                    if !traits.virtual_keyboard_manual && traits.mode != TextInputMode::None {
-                        regions.window.text.push(TextInputRegion {
-                            document_token: document.Token(),
-                            node_id: node.Id(),
-                            bounds: foundation::paint_rect::PaintRect {
-                                x: bounds.x().into(),
-                                y: bounds.y().into(),
-                                width: bounds.width().into(),
-                                height: bounds.height().into(),
-                            },
-                            traits,
-                        });
-                    }
-                }
-            }
             if overlay {
                 regions.overlays.push(bounds);
             } else if let Some(doc) = producer {

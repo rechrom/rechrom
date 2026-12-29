@@ -135,37 +135,93 @@ def check_formats(page, cdp):
 
 def check_gesture_focus(browser, url):
     # Simulate the native textarea path, including a host with no
-    # VirtualKeyboard API. A worker reply cannot pass the touchend check.
-    page = browser.new_page(viewport={"width": 390, "height": 650},
+    # VirtualKeyboard API. Check focus inside the trusted release handler.
+    page = browser.new_page(viewport={"width": 393, "height": 606},
                             device_scale_factor=2, has_touch=True, is_mobile=True)
     page.route("**/welcome.html", lambda route: route.fulfill(
-        content_type="text/html", body="<body>Ready"))
+        content_type="text/html", body="""<!doctype html><style>
+          input {position:absolute;left:20px;top:50px;width:260px;height:44px;background:#ddffee}
+        </style><input type=email enterkeyhint=next>
+        <input type=text readonly style="top:150px">"""))
+    cdp = page.context.new_cdp_session(page)
     page.add_init_script("""{
       Object.defineProperty(navigator, 'virtualKeyboard', { value: undefined });
       Object.defineProperty(window, 'EditContext', { value: undefined });
+      window.hits = [];
       window.Worker = class extends Worker {
         constructor(...args) {
           super(...args);
           this.addEventListener('message', ({ data }) => {
-            if (data.type === 'textRegions') window.targets = data.regions;
-            if (data.type === 'text') window.reply = data.state;
+            if (data.type === 'touchEditor') hits.push(data);
+            if (data.type === 'text') {
+              window.reply = data.state;
+              if (reply?.request) window.confirmed = reply.request;
+            }
           });
         }
       };
+      // A pre-existing native focus (for example from autofocus) alone
+      // cannot open the keyboard. Observe the call inside touchend itself.
+      let releasing = false;
+      const focus = HTMLElement.prototype.focus;
+      HTMLElement.prototype.focus = function(...args) {
+        if (releasing) window.requestedFocus = this;
+        return focus.apply(this, args);
+      };
+      window.addEventListener('touchend', event => {
+        releasing = event.isTrusted;
+        window.requestedFocus = null;
+      }, true);
       window.addEventListener('touchend', () => {
+        releasing = false;
         const el = document.activeElement;
-        window.focusAtRelease = [el.nodeName, el.inputMode, el.enterKeyHint];
+        window.focusAtRelease = [el.nodeName, el.inputMode, el.enterKeyHint, el === requestedFocus];
       });
     }""")
     page.goto(url, wait_until="commit")
-    page.wait_for_function("window.targets?.length && document.querySelector('output')?.hidden")
-    page.touchscreen.tap(210, 260)
-    assert page.evaluate("focusAtRelease[0] !== 'TEXTAREA'")
-    page.touchscreen.tap(230, 63)
-    assert page.evaluate("focusAtRelease") == ["TEXTAREA", "search", "go"]
-    page.wait_for_function("window.reply?.inputMode === 'search' && reply.end > reply.start")
+    page.wait_for_function("""() => document.querySelector('output')?.hidden &&
+      document.querySelector('canvas').getContext('2d').getImageData(320, 310, 1, 1)
+        .data.slice(0, 3).join() === '221,255,238'""")
+    assert page.evaluate("hits.length === 0")
+
+    def press(x, y, mode, hint):
+        # Keep the press and release separate so the input task can run
+        # between them, including on a loaded software renderer.
+        page.evaluate("window.focusAtRelease = null")
+        cdp.send("Input.dispatchTouchEvent", dict(type="touchStart", touchPoints=[dict(x=x, y=y)]))
+        page.wait_for_function("hits.length > 0")
+        hit = page.evaluate("hits.shift()")
+        target = hit["target"]
+        assert target["enterKeyHint"] == hint
+        assert (target["inputMode"] or target["inputType"]) == mode
+        assert not {"value", "start", "end", "x", "y", "width", "height"}.intersection(target)
+        cdp.send("Input.dispatchTouchEvent", dict(type="touchEnd", touchPoints=[]))
+        assert page.evaluate("focusAtRelease") == ["TEXTAREA", mode, hint, True]
+        page.wait_for_function("id => window.confirmed === id", arg=hit["request"])
+
+    # Neither background nor a read-only editor may produce a hit.
+    for y in (410, 260):
+        page.touchscreen.tap(210, y)
+        assert page.evaluate("focusAtRelease[0] !== 'TEXTAREA'")
+    press(160, 155, "email", "next")
+    page.keyboard.insert_text("user@example.org")
+    page.wait_for_function("reply?.value === 'user@example.org'")
+    press(230, 63, "search", "go")
+    page.wait_for_function("window.reply?.end > reply.start")
     page.keyboard.insert_text("example.org")
     page.wait_for_function("reply?.value === 'example.org' && document.activeElement.value === reply.value")
+    page.touchscreen.tap(266, 22)
+    # Wait for the new page's icon above the search box, independently
+    # of input focus. Opening a tab can also focus the address editor.
+    page.wait_for_function("""() => {
+      const ctx = document.querySelector('canvas').getContext('2d');
+      const pixels = ctx.getImageData(200, 435, 370, 110).data;
+      for (let i = 0; i < pixels.length; i += 4)
+        if (pixels[i] < 50 && pixels[i+2] > 50) return true;
+    }""")
+    press(189, 321, "search", "search")
+    page.keyboard.insert_text("browser engine")
+    page.wait_for_function("reply?.value === 'browser engine' && document.activeElement.value === reply.value")
     page.close()
 
 

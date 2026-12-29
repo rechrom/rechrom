@@ -152,6 +152,18 @@ impl Page {
             })
         }).ok().flatten()
     }
+    /// A host may need to prepare its native text client during the same
+    /// gesture. Query the routed widget at contact, without moving focus.
+    /// WebFrameWidgetImpl::DidHandleGestureEvent still owns the show request.
+    pub fn TextInputTargetAt(
+        &mut self,
+        point: interaction::input_events::Offset,
+    ) -> Option<interaction::queries::TextInputTarget> {
+        let hit = self.HitTestNode(point).ok()??;
+        let document = self.state.MainFrame().CurrentDocument()?.document.Handle();
+        self.Interaction().Query().TextInputTarget(&document, hit)
+    }
+
     pub fn TextInputState(&self) -> Option<interaction::queries::TextInputState> {
         self.state.widget.TextInputInfo()
     }

@@ -1,5 +1,5 @@
 //! Page compositor output transported to the window-owned Viz service.
-use crate::engine::{ChromeInputRegions, Viewport};
+use crate::{chrome::DragRegion, engine::Viewport};
 use browser::page::{PageChildCompositorFrame, PageCompositorFrame, PageReturnedResource};
 use std::{sync::Arc, time::Instant};
 pub(crate) type Document = (u64, u64);
@@ -170,7 +170,7 @@ pub(crate) struct Scene {
     /// Only hidden primary WebContents can lose their delegated frame.
     pub background_documents: Vec<Document>,
     pub tab_switcher_open: bool,
-    pub metadata: ChromeInputRegions,
+    pub metadata: Vec<DragRegion>,
     /// Exact browser chrome revision belonging to this root commit.
     ///
     /// A minimum revision fence is insufficient: the toolbar Page can finish

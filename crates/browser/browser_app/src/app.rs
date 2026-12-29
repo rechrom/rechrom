@@ -68,7 +68,7 @@ pub struct Application {
     presented: u64,
     suspended: bool,
     focused: bool,
-    input_frame_sequence: u64,
+    drag_frame_sequence: u64,
     display: Option<Box<dyn platform::display::DisplayProvider>>,
     display_properties: Option<engine::DisplayProperties>,
 }
@@ -120,7 +120,7 @@ impl Application {
             presented: 0,
             suspended: false,
             focused: true,
-            input_frame_sequence: 0,
+            drag_frame_sequence: 0,
             display: None,
             display_properties: None,
         })
@@ -209,11 +209,6 @@ impl Application {
             });
         }
         if resized {
-            if self.viewport != Some(viewport) {
-                if let Some(provider) = &self.text_input {
-                    provider.update_input_regions(&[]);
-                }
-            }
             self.viewport = Some(viewport);
             if let Some(controls) = &self.controls {
                 controls.clear_caption();
@@ -361,20 +356,17 @@ impl Application {
                 window.exit();
             }
             UserEvent::FrameReady => {} // Diagnostic mailbox path only.
-            UserEvent::ChromeInputRegions {
+            UserEvent::ChromeDragRegions {
                 viewport,
                 frame_sequence,
                 regions,
             } => {
                 // Geometry is emitted after replay/present and belongs to that
                 // submitted frame, never a pending resize or layout prediction.
-                if Some(viewport) == self.viewport && frame_sequence > self.input_frame_sequence {
-                    self.input_frame_sequence = frame_sequence;
+                if Some(viewport) == self.viewport && frame_sequence > self.drag_frame_sequence {
+                    self.drag_frame_sequence = frame_sequence;
                     if let Some(controls) = &self.controls {
-                        controls.set_caption_regions(regions.drag);
-                    }
-                    if let Some(provider) = &self.text_input {
-                        provider.update_input_regions(&regions.text);
+                        controls.set_caption_regions(regions);
                     }
                 }
             }
@@ -393,6 +385,11 @@ impl Application {
                 window.set_title(&format!("Rechrom — {address}"));
             }
             UserEvent::CursorChanged(cursor) => window.set_cursor(&cursor),
+            UserEvent::TouchTextInput { request, target } => {
+                if let Some(provider) = &self.text_input {
+                    provider.prepare_touch(request, target);
+                }
+            }
             UserEvent::TextInputChanged { state, caret } => {
                 if let Some(provider) = &self.text_input {
                     let editor = state.as_ref().map(|s| (s.document_token, s.node_id));

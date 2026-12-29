@@ -287,6 +287,7 @@ pub extern "C" fn touch(
     refresh_rate: f64,
     history_bytes: usize,
     now: f64,
+    text_input_request: u32,
 ) {
     dispatch(|b| {
         let sample = TouchSample {
@@ -316,6 +317,7 @@ pub extern "C" fn touch(
             });
             b.window.touch(
                 kind, id, sample, history, flags, delivered_at, refresh_rate, now,
+                text_input_request,
             )
         });
         if let Some(event) = event {

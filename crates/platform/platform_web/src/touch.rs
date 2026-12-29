@@ -47,6 +47,7 @@ impl CanvasWindow {
         delivered_at: f64,
         refresh_rate: f64,
         now: f64,
+        text_input_request: u32,
     ) -> Option<WindowEvent<T>> {
         let modifiers = self.modifiers(flags);
         let contacts = &mut self.contacts;
@@ -95,6 +96,7 @@ impl CanvasWindow {
         }
         contacts.sequence = contacts.sequence.wrapping_add(1).max(1);
         let mut event = TouchEvent {
+            text_input_request: (text_input_request != 0).then_some(text_input_request),
             r#type: kind,
             points: live.iter().map(|(_, p)| p.clone()).collect(),
             modifiers,

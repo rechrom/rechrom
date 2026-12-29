@@ -1002,13 +1002,7 @@ impl BrowserWindow {
                 live_documents,
                 background_documents,
                 tab_switcher_open: self.toolbar.as_ref().is_some_and(|root| root.menu == Some(MenuKind::Tabs)),
-                metadata: {
-                    let mut regions = self.input_regions.window.clone();
-                    if self.toolbar.as_ref().is_some_and(|root| root.menu.is_some()) {
-                        regions.text.clear();
-                    }
-                    regions
-                },
+                metadata: self.input_regions.drag.clone(),
                 root_revision,
             }),
         ));
@@ -3643,6 +3637,9 @@ impl BrowserWindow {
             }
             Event::EventHandlerChrome(effect) => {
                 self.input_surfaces.EventHandlerChrome(document, effect)
+            }
+            Event::TouchTextInput { request, target } if toolbar || active || popup => {
+                (self.output.notify)(UserEvent::TouchTextInput { request, target });
             }
             Event::Feedback {
                 mut caret,

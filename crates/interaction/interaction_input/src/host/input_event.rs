@@ -273,6 +273,9 @@ pub struct TouchDelivery {
 
 #[derive(Clone, Debug, Default)]
 pub struct TouchEvent {
+    /// Optional native input-session request for this contact. This is a
+    /// host correlation token, never a DOM pointer id or a focus decision.
+    pub text_input_request: Option<u32>,
     pub delivery: Option<TouchDelivery>,
     pub sample_time: Option<f64>,
     pub timestamp: Option<std::time::Instant>,

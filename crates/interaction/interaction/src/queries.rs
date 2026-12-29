@@ -16,6 +16,15 @@ pub use crate::interaction_contract::InteractionState;
 pub use interaction_input::public::common::input::pointer_id::PointerId;
 pub use interaction_input::ui::events::gesture_detection::filtered_gesture_provider::TouchAction;
 
+/// An editable hit in the current document. Only the focused widget can
+/// supply text or selection through TextInputState.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextInputTarget {
+    pub document_token: [u64; 2],
+    pub node_id: u64,
+    pub traits: TextInputTraits,
+}
+
 /// Read-only queries over one frame's interaction owners, returned by
 /// `Interaction::Query`. Each read names the Blink accessor it stands for.
 #[derive(Clone, Copy)]
@@ -70,6 +79,33 @@ impl<'q, 'a> InteractionQuery<'q, 'a> {
     /// elements; Document::FocusedElement, HoverElement, ActiveElement).
     pub fn State(&self) -> InteractionState {
         self.frame.State()
+    }
+    /// EnclosingTextControl (text_control_element.cc) and the automatic
+    /// keyboard policy of that control. A hit alone never changes focus.
+    pub fn TextInputTarget(
+        &self,
+        document: &InteractionDocument,
+        hit: u64,
+    ) -> Option<TextInputTarget> {
+        crate::ownership::ReadNode(document, hit, |document, _, mut index| {
+            // A text node, placeholder or UA inner editor belongs to its
+            // TextControlElement. A disabled/read-only control ends the query.
+            loop {
+                let node = document.Node(index);
+                if node.IsHTMLElement("input") || node.IsHTMLElement("textarea") {
+                    let traits = TextInputTraits::ForControl(document, index)?;
+                    if traits.virtual_keyboard_manual || traits.mode == TextInputMode::None {
+                        return None;
+                    }
+                    return Some(TextInputTarget {
+                        document_token: document.Token(),
+                        node_id: node.Id(),
+                        traits,
+                    });
+                }
+                index = document.ParentOrShadowHostElement(index)?;
+            }
+        })?
     }
     /// WebFrameWidgetImpl::GetTextInputInfo for a focused text control
     /// (web_frame_widget_impl.cc): value, selection and composition in

@@ -232,23 +232,16 @@ impl FatalError {
         }
     }
 }
-/// Window-local hit regions belonging to one submitted browser frame.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct ChromeInputRegions {
-    pub drag: Vec<crate::chrome::DragRegion>,
-    pub text: Vec<platform::text_input::TextInputRegion>,
-}
-
 #[derive(Debug)]
 pub enum UserEvent {
     StartSystemDrag(platform::host::drag::Start),
     OpenDevTools,
     CloseWindow,
     FrameReady,
-    ChromeInputRegions {
+    ChromeDragRegions {
         viewport: Viewport,
         frame_sequence: u64,
-        regions: ChromeInputRegions,
+        regions: Vec<crate::chrome::DragRegion>,
     },
     /// Native swap completion. This acknowledges ownership transfer to the
     /// platform compositor; it is not physical display feedback.
@@ -258,6 +251,10 @@ pub enum UserEvent {
     Fatal(FatalError),
     PageError(crate::page_error::PageError),
     CursorChanged(interaction::output::Cursor),
+    TouchTextInput {
+        request: u32,
+        target: platform::text_input::TextInputTarget,
+    },
     TextInputChanged {
         caret: Option<platform::text_input::CaretRect>,
         state: Option<platform::text_input::TextInputState>,
