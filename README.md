@@ -35,19 +35,20 @@
 | [Rechrom native](https://rechrom.dev/#performance) | Core engine (estimate) | **~10 MB** |
 | [Google Chrome](https://dl.google.com/linux/chrome/deb/dists/stable/main/binary-amd64/Packages) | Linux x64 installer | 152 MB |
 
-## Desktop, mobile, WebAssembly, and Node.js
+## Desktop, mobile, WebAssembly, and headless
 
-Desktop, iOS, Android, and Web use `browser_app::Application::new` to create
-the same Rust browser core. Each host implements the shared platform API.
-For example, the iOS and Web implementations of `OutputDevice` present
-frames through Core Animation and an HTML canvas, respectively.
+All four hosts share the same Rust browser core and platform API.
+Desktop, mobile, and Web use `browser_app::Application::new`.
+Headless has its own entry point, `browser_app::run_headless`.
+Native apps bundle the engine and need no system WebView.
 
 ```text
-Windows  macOS  Linux   Node.js
-   └─┬─────┴──────┘        │
-     ├──── Headless ◄──────┘
-  Desktop   iOS   Android  Web
-     └───────┴─┬─────┴──────┘
+Windows  macOS  Linux
+   ├───────┴──────┘
+   │   iOS   Android    Node.js
+   │    └───┬───┘          ▼
+Desktop   Mobile  Web  Headless
+   └────────┴──┬───┴───────┘
 ┌──────────────┴──────────────┐
 │    platform (adapter API)   │
 ├──────────────┬──────────────┤
@@ -63,12 +64,14 @@ Windows  macOS  Linux   Node.js
    browser_app (browser core)
 ```
 
-Rechrom renders the address bar and the site you visit as separate pages
-on the same engine. Native apps bundle the engine and need no system WebView.
+Each host implements `OutputDevice` for its own target. iOS presents frames
+through Core Animation, Web draws to an HTML canvas, and Headless writes
+to memory.
 
-- **[Windows, macOS, Linux](apps/rechrom_desktop)** — Run in a native window or headless.
+- **[Windows, macOS, Linux](apps/rechrom_desktop)** — Rechrom renders the address bar and web content as separate pages in a native window.
 - **[iOS](apps/rechrom_ios) and [Android](apps/rechrom_android)** — Both apps share a floating address bar and reuse tab frames for previews.
 - **[Web (Wasm)](examples/browser-in-browser)** — Call `createBrowser({ canvas })` to run Rechrom in Web Workers and render to a canvas.
+- **[Headless](docs/running.md#headless-scraping)** — Render pages without a window or display server.
 - **[Node.js](tools/browser_drivers.mjs)** — The driver launches headless Rechrom to read the DOM and capture screenshots.
 
 ## What you can build
