@@ -319,6 +319,16 @@ impl DocumentLoader {
             ));
         }
         self.render_blocking_timing.MarkNavigationStart();
+        use browser_tracing::timeline as tl;
+        let at = self.render_blocking_timing.navigation_start.get();
+        tl::instant_at("blink.user_timing", "navigationStart", at, &|| {
+            let frame = tl::frame();
+            let main = frame.id == frame.root;
+            tl::json!({"frame":frame.id.to_string(), "data":{
+                "navigationId":tl::navigation_id(frame.id, at.unwrap()),
+                "documentLoaderURL":request.url, "isLoadingMainFrame":main, "isOutermostMainFrame":main
+            }})
+        });
         self.navigation_state.SetRequest(request);
         self.requested_url = request.url.clone();
         Ok(())
@@ -327,7 +337,12 @@ impl DocumentLoader {
         self.AdmitSuppliedDocumentRequest(request)?;
         let mut request = request.clone();
         request.destination = RequestDestination::kDocument;
-        let result = self.resources.StartStream(request.clone());
+        // StartStream synchronously enters URLLoader. Share the navigation
+        // identity with that one request, never a later subresource.
+        let result = browser_tracing::timeline::with_navigation(
+            self.render_blocking_timing.navigation_start.get(),
+            || self.resources.StartStream(request.clone()),
+        );
         let mut stream = match result {
             Ok(result) => result,
             Err(error) => return self.Fail(error),

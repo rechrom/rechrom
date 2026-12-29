@@ -1,4 +1,5 @@
 use crate::xhr_transport::xml_http_request_transport::*;
+pub use loader_network::http_transport::HTTPStreamEvent;
 use loader_network::http_transport::{
     HTTPRequestOperation, HTTPRequestTransport, HTTPTransportOptions, StartHTTPRequest,
 };
@@ -6,8 +7,28 @@ use loader_network::{cors, FetchCredentialsMode, FetchMode, FetchOrigin, FetchRe
 use std::io;
 use weborigin::content_security_policy::CSPRequestContext;
 
-// Only the response filtering inputs survive until completion.
+// Optional document-sequence observations at the raw HTTP boundary, before
+// ResponseFilter applies the script-visible CORS projection. The observer
+// borrows each chunk, and never owns a network operation.
+pub enum TransferEvent<'a> {
+    Response(&'a loader_network::http_transport::HTTPResponseData),
+    Stream(&'a loader_network::http_transport::HTTPStreamEvent),
+    Failed(&'a io::Error),
+    Canceled,
+}
+pub type TransferCallback = Box<dyn FnMut(TransferEvent<'_>)>;
+pub type TransferObserver = Box<dyn Fn(&XMLHttpRequestData) -> Option<TransferCallback>>;
+
+fn report<T>(callback: &mut Option<TransferCallback>, result: io::Result<T>) -> io::Result<T> {
+    result.inspect_err(|error| {
+        if let Some(mut callback) = callback.take() {
+            callback(TransferEvent::Failed(error));
+        }
+    })
+}
+
 struct Operation {
+    callback: Option<TransferCallback>,
     head: bool,
     filter: Option<ResponseFilter>,
     request: Box<dyn HTTPRequestOperation>,
@@ -93,44 +114,52 @@ impl ResponseFilter {
 // cpp: xhr_transport/http_xml_http_request.cc:44-51
 impl XMLHttpRequestOperation for Operation {
     fn Cancel(&mut self) {
+        if let Some(mut callback) = self.callback.take() {
+            callback(TransferEvent::Canceled);
+        }
         let _ = self.request.CancelKeepalive();
     }
 
     fn Poll(&mut self) -> io::Result<Option<XMLHttpResponseData>> {
-        Ok(self.request.Poll()?.map(|response| {
-            // FetchManager::Loader's url_list_: the request URL, then each
-            // redirect's new URL (WillFollowRedirect, fetch_manager.cc:646,
-            // 694), handed to the response (:762).
-            let url_list = match response.redirects.first() {
-                Some(first) => std::iter::once(first.url_before_redirect.clone())
-                    .chain(
-                        response
-                            .redirects
-                            .iter()
-                            .map(|redirect| redirect.new_url.clone()),
-                    )
-                    .collect(),
-                None => vec![response.final_url.clone()],
-            };
-            let mut result = XMLHttpResponseData {
-                response_type: FetchResponseType::Basic,
-                head: self.head,
-                expected_content_length: response.expected_content_length,
-                headers: response.headers,
-                status: response.status,
-                // FetchResponseData::InitFromResourceResponse (fetch_response_data.cc:
-                // 307-321) and XMLHttpRequest::statusText (xml_http_request.cc:1638-1646).
-                status_text: response.status_text,
-                final_url: response.final_url,
-                url_list,
-                mime_type: response.mime_type,
-                body: response.body,
-            };
-            if let Some(filter) = &self.filter {
-                filter.Apply(&mut result);
-            }
-            result
-        }))
+        Ok(
+            report(&mut self.callback, self.request.Poll())?.map(|response| {
+                if let Some(mut callback) = self.callback.take() {
+                    callback(TransferEvent::Response(&response));
+                }
+                // FetchManager::Loader's url_list_: the request URL, then each
+                // redirect's new URL (WillFollowRedirect, fetch_manager.cc:646,
+                // 694), handed to the response (:762).
+                let url_list = match response.redirects.first() {
+                    Some(first) => std::iter::once(first.url_before_redirect.clone())
+                        .chain(
+                            response
+                                .redirects
+                                .iter()
+                                .map(|redirect| redirect.new_url.clone()),
+                        )
+                        .collect(),
+                    None => vec![response.final_url.clone()],
+                };
+                let mut result = XMLHttpResponseData {
+                    response_type: FetchResponseType::Basic,
+                    head: self.head,
+                    expected_content_length: response.expected_content_length,
+                    headers: response.headers,
+                    status: response.status,
+                    // FetchResponseData::InitFromResourceResponse (fetch_response_data.cc:
+                    // 307-321) and XMLHttpRequest::statusText (xml_http_request.cc:1638-1646).
+                    status_text: response.status_text,
+                    final_url: response.final_url,
+                    url_list,
+                    mime_type: response.mime_type,
+                    body: response.body,
+                };
+                if let Some(filter) = &self.filter {
+                    filter.Apply(&mut result);
+                }
+                result
+            }),
+        )
     }
     /// The HTTP request's completion wake (HTTPRequestOperation::
     /// SetWakeCallback replays it when the request is already ready).
@@ -146,6 +175,7 @@ pub fn StartHTTPXMLHttpRequest(
     defaults: &HTTPTransportOptions,
 ) -> io::Result<Box<dyn XMLHttpRequestOperation>> {
     Ok(Box::new(Operation {
+        callback: None,
         head: request.method == "HEAD",
         filter: ResponseFilter::ForScript(request),
         request: StartHTTPRequest(request, defaults)?,
@@ -155,13 +185,18 @@ pub fn StartHTTPXMLHttpRequest(
 /// A streamed HTTP load (HTTPRequestTransport::StartStream) as an
 /// XMLHttpStreamOperation.
 struct StreamOperation {
+    callback: Option<TransferCallback>,
     stream: Box<dyn loader_network::http_transport::HTTPStreamOperation>,
 }
 
 impl XMLHttpStreamOperation for StreamOperation {
     fn Poll(&mut self, max_bytes: usize) -> io::Result<Option<XMLHttpStreamEvent>> {
         use loader_network::http_transport::HTTPStreamEvent;
-        Ok(self.stream.Poll(max_bytes)?.map(|event| match event {
+        let result = report(&mut self.callback, self.stream.Poll(max_bytes))?;
+        if let (Some(callback), Some(event)) = (&mut self.callback, &result) {
+            callback(TransferEvent::Stream(event));
+        }
+        Ok(result.map(|event| match event {
             HTTPStreamEvent::Response {
                 status,
                 final_url,
@@ -184,6 +219,7 @@ impl XMLHttpStreamOperation for StreamOperation {
 }
 
 struct Transport {
+    observer: Option<TransferObserver>,
     transport: HTTPRequestTransport,
     /// The network context's options (WebSocket connections share its user
     /// agent, accept language, cookie store and connect timeout).
@@ -198,10 +234,12 @@ impl XMLHttpRequestTransport for Transport {
         &mut self,
         request: &XMLHttpRequestData,
     ) -> io::Result<Box<dyn XMLHttpRequestOperation>> {
+        let mut callback = self.observer.as_ref().and_then(|observe| observe(request));
         Ok(Box::new(Operation {
+            request: report(&mut callback, self.transport.Start(request))?,
+            callback,
             head: request.method == "HEAD",
             filter: ResponseFilter::ForScript(request),
-            request: self.transport.Start(request)?,
         }))
     }
     fn RestrictedCookieManager(&self) -> Option<loader_network::cookies::RestrictedCookieManager> {
@@ -213,8 +251,10 @@ impl XMLHttpRequestTransport for Transport {
         &mut self,
         request: &XMLHttpRequestData,
     ) -> io::Result<Box<dyn XMLHttpStreamOperation>> {
+        let mut callback = self.observer.as_ref().and_then(|observe| observe(request));
         Ok(Box::new(StreamOperation {
-            stream: self.transport.StartStream(request)?,
+            stream: report(&mut callback, self.transport.StartStream(request))?,
+            callback,
         }))
     }
     fn StartWebSocket(
@@ -230,7 +270,15 @@ impl XMLHttpRequestTransport for Transport {
 pub fn CreateHTTPXMLHttpRequestTransport(
     defaults: &HTTPTransportOptions,
 ) -> io::Result<Box<dyn XMLHttpRequestTransport>> {
+    CreateObservedHTTPTransport(defaults, None)
+}
+
+pub fn CreateObservedHTTPTransport(
+    defaults: &HTTPTransportOptions,
+    observer: Option<TransferObserver>,
+) -> io::Result<Box<dyn XMLHttpRequestTransport>> {
     Ok(Box::new(Transport {
+        observer,
         transport: HTTPRequestTransport::new(defaults.clone())?,
         options: defaults.clone(),
         cookie_store: defaults.cookie_store.clone(),

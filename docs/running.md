@@ -85,9 +85,12 @@ cargo run --locked --release -p rechrom_app -- --headless --url https://rechrom.
   --width 1280 --height 720 --devtools-port 9223 --exit-after 60
 ```
 
-The endpoint accepts JSON over HTTP at `http://127.0.0.1:9223/api`. It supports
-methods such as `Runtime.evaluate` and `Page.captureScreenshot`. It does not
-implement the full Chrome DevTools Protocol WebSocket transport.
+F12 opens the local DevTools page without a listener. To enable remote CDP,
+pass `--devtools-port` with a port number or 0 for a free loopback port.
+Read the actual base URL from `devtools-url`. Discover WebSocket URLs through
+`/json/list` and `/json/version`. Each socket gets a separate connection to the
+[Rust CDP subset](../devtools). The desktop host serves no
+HTML or HTTP command endpoint. The Python probes require `websockets>=14`.
 
 <details>
 <summary>Read the DOM, measure the heading, and save a PNG with Node.js 22+</summary>

@@ -104,6 +104,9 @@ const _: () = {
 };
 
 pub struct LayerizeEngine {
+    // Immutable host identity. Reading it for a trace must not wait on a
+    // protected commit lease held by the compositor.
+    layer_tree_id: u64,
     main_frame_lifecycle: MainFrameLifecycle,
     paint: Arc<MainPaintServices>,
     pac: Option<PaintArtifactCompositor>,
@@ -178,6 +181,7 @@ impl LayerizeEngine {
         // so a BeginMainFrame before the first paint never walks a root
         // whose property-tree indices PAC::Update has not assigned.
         Self {
+            layer_tree_id: init.id,
             main_frame_lifecycle: Default::default(),
             paint,
             pac: Some(pac),
@@ -434,6 +438,11 @@ impl LayerizeEngine {
             blocking,
         );
         Some((state, lease))
+    }
+
+    /// Same cc LayerTreeHost identity that the impl side reports.
+    pub fn LayerTreeId(&self) -> u64 {
+        self.layer_tree_id
     }
 
     /// LayerTreeHost::SourceFrameNumber.

@@ -3,6 +3,9 @@ name = "style_resolve"
 version = "0.0.1"
 edition = "2021"
 
+[features]
+inspector = []
+
 [dependencies]
 style_values = { path = "../../base/style_values" }
 gfx = { path = "../../base/gfx" }

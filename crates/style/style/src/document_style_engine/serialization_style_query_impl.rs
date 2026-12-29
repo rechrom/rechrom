@@ -1,6 +1,57 @@
 use super::*;
 use crate::serialization_style_query::{SerializationRuleScope, SerializationStyleQuery};
 impl DocumentStyleEngine {
+    /// InspectorCSSAgent asks StyleResolver for the same matched rules as
+    /// editing. Only the serialized, accepted declarations leave Style.
+    #[cfg(feature = "inspector")]
+    pub fn InspectorRulesForElement(
+        &mut self,
+        document: &Document,
+        index: usize,
+    ) -> Result<Vec<(String, Vec<cssom::CSSDeclaration>, Option<(u64,[u32;4],String)>)>, DocumentStyleError> {
+        let matches = self.SerializationStyleQuery(document, index, SerializationRuleScope::Author, None)?;
+        // Key by StyleRule identity. Equal selector text does not imply the
+        // same sheet or source position. Only expose ranges we can edit.
+        let mut sources = std::collections::HashMap::new();
+        for sheet in document.StyleSheets(None) {
+            let Some(parsed)=sheet.ParsedBacking::<crate::parsed_style_sheet::ParsedStyleSheet>() else {continue};
+            for i in 0..parsed.contents.RuleCount() {
+                let rule=parsed.contents.RuleAt(i);
+                if let crate::style_rule::StyleRuleBase::Style(style)=rule.as_ref() {
+                    sources.insert(std::rc::Rc::as_ptr(style),(sheet,i));
+                }
+            }
+        }
+        Ok(matches.declarations.iter().map(|entry| {
+            let source=sources.get(&std::rc::Rc::as_ptr(&entry.rule))
+                .and_then(|(sheet,i)|Self::InspectorRuleSource(sheet,*i));
+            (entry.rule.SelectorsText().Utf8(), crate::style_sheet_projection::ProjectDeclarations(&entry.properties),source)
+        }).collect())
+    }
+
+    /// The parser and CDP both count UTF-16 code units. Nested rules need
+    /// separate ranges for the declaration and child blocks.
+    #[cfg(feature = "inspector")]
+    pub fn InspectorRuleSource(sheet:&cssom::CSSStyleSheet,i:usize)->Option<(u64,[u32;4],String)> {
+        let parsed=sheet.ParsedBacking::<crate::parsed_style_sheet::ParsedStyleSheet>()?;
+        let source=parsed.RuleExtents().get(i)?.source.as_ref()?;
+        if !source.children.is_empty() || sheet.HasLiveEdits() {return None}
+        let range=&source.range;
+        let units=parsed.source.Span16()?;
+        let start=range.body_start as usize;
+        let end=range.body_end as usize;
+        let text=String::from_utf16_lossy(units.get(start..end)?);
+        let position=|offset:usize|{
+            let prefix=&units[..offset];
+            let line=prefix.iter().filter(|c|**c==10).count() as u32;
+            let column=prefix.iter().rev().take_while(|c|**c!=10).count() as u32;
+            (line,column)
+        };
+        let (a,b)=position(start);
+        let (c,d)=position(end);
+        Some((sheet.Identity(),[a,b,c,d],text))
+    }
+
     /// The lifecycle caller lends the original Document. Matching remains in
     /// this owner and reuses its retained RuleSets, compiled selectors, scope
     /// bindings and container inputs. There is no Browser selector pass or CSS

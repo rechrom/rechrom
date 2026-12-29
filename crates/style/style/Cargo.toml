@@ -3,6 +3,9 @@ name = "style"
 version = "0.0.1"
 edition = "2021"
 
+[features]
+inspector = ["style_resolve/inspector"]
+
 [dependencies]
 style_values = { path = "../../base/style_values" }
 weborigin = { path = "../../base/weborigin" }

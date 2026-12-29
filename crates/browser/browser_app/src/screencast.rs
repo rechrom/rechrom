@@ -4,7 +4,7 @@
 //! page_handler.cc). Each completed Display frame is sampled once, after it
 //! is published, with its publication time.
 //!
-//! Rechrom's DevTools transport is request/response HTTP and carries no
+//! Rechrom's file capture extension does not emit
 //! `Page.screencastFrame` events, so frames are streamed to a file chosen by
 //! the client instead: `<path>` receives packed top-down BGR24 frames and
 //! `<path>.idx` one line per frame (`index timestamp_us present_sequence
@@ -41,14 +41,14 @@ fn session() -> &'static Mutex<Option<Session>> {
     SESSION.get_or_init(|| Mutex::new(None))
 }
 
-pub(crate) fn attach() {
-    devtools::set_screencast_handler(std::sync::Arc::new(|request| match request {
+pub(crate) fn attach(backend: &mut devtools_backend::CDPBackend) {
+    backend.screencast_handler = Some(std::sync::Arc::new(|request| match request {
         Some(options) => start(options).map(|()| serde_json::json!({})),
         None => stop(),
     }));
 }
 
-fn start(options: devtools::ScreencastOptions) -> Result<(), String> {
+fn start(options: devtools_backend::ScreencastOptions) -> Result<(), String> {
     let mut active = session().lock().unwrap();
     if active.is_some() {
         return Err("screencast already started".into());

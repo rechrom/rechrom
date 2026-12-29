@@ -3,6 +3,9 @@ name = "script_runner"
 version = "0.0.1"
 edition = "2021"
 
+[features]
+inspector = ["javascript/inspector"]
+
 # Assembly tier (tools/crate_ladder): the `loader::ScriptHost`
 # implementation. It compiles and runs scripts and parses style sheets for
 # the Loader's parser pipeline, so it names `javascript`, `webapi`, `style`

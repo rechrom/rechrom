@@ -78,7 +78,7 @@ async function main() {
   fs.mkdirSync(args.out, { recursive: true });
   const driver = new RechromDriver(path.resolve(args.exe), args.width, args.height, args.out, "rechrom", {
     // Symbolizing the first report loads rechrom.pdb, which can take a while.
-    apiTimeoutMs: 600000,
+    cdpTimeoutMs: 600000,
   });
   await driver.launch();
   try {
@@ -100,7 +100,7 @@ async function main() {
       console.log(`clicked ${args.click} at (${box.x.toFixed(0)}, ${box.y.toFixed(0)})`);
     }
     const threads = args.threads.split(",").map(s => s.trim()).filter(Boolean);
-    await driver.api("Profiler.startSampling", {
+    await driver.send("Profiler.startSampling", {
       interval_us: args.intervalUs,
       threads,
       include_idle: args.includeIdle,
@@ -114,7 +114,7 @@ async function main() {
     }
     await sleep(Math.max(0, args.duration * 1000 - (Date.now() - started)));
     const stopped = Date.now();
-    const report = await driver.api("Profiler.stopSampling", {});
+    const report = await driver.send("Profiler.stopSampling", {});
     console.log(`report in ${((Date.now() - stopped) / 1000).toFixed(1)} s (symbolize ${report.symbolize_ms?.toFixed(0)} ms)`);
     report.url = args.url;
     report.click = args.click;

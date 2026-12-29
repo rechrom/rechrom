@@ -479,6 +479,7 @@ pub(super) async fn fetch_response<E: Exchange>(
             &[("attempt", attempt as f64), ("redirect", redirects as f64)],
         );
         let (mut response, send_start) = exchange.send(outgoing).await?;
+        let headers_end = Some(std::time::Instant::now());
         // URLRequestHttpJob::SaveCookiesAndNotifyHeadersComplete
         // (url_request_http_job.cc:1001-1129): every Set-Cookie line of this
         // response, redirects included, is created against the request URL
@@ -752,6 +753,7 @@ pub(super) async fn fetch_response<E: Exchange>(
             response: HTTPResponseData {
                 redirects: redirect_chain,
                 send_start,
+                headers_end,
                 expected_content_length,
                 headers,
                 status: i64::from(status.as_u16()),

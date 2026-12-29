@@ -74,6 +74,7 @@ pub fn enabled() -> bool {
 fn phase(category: &str, name: &str) -> Option<usize> {
     Some(match name {
         "Page.ResolveStyles" => 5,
+        "FunctionCall" | "EvaluateScript" | "RunMicrotasks" => 9,
         "LayoutEngine.TreeUpdate" | "Page.SynchronizeLayoutTree" => 6,
         "Host.MemoryCensus" => 17,
         "LayoutEngine.PublishPaintData" | "LayoutEngine.RefreshTargetedPaintData" => 8,
@@ -198,7 +199,7 @@ mod tests {
             assert!(PhaseGuard::enter("test", "NotAStructuralPhase").is_none());
             assert_eq!(allocation_phase(), 5);
             let _ = std::panic::catch_unwind(|| {
-                let _js = PhaseGuard::enter("javascript", "Callback").unwrap();
+                let _js = PhaseGuard::enter("devtools.timeline", "FunctionCall").unwrap();
                 assert_eq!(allocation_phase(), 9);
                 panic!("controlled unwind");
             });

@@ -482,7 +482,8 @@ const ASSEMBLY: &[&str] = &[
     "rechrom_ios",
     "rechrom_android",
     "rechrom_web",
-    "devtools",
+    "devtools_backend",
+    "devtools_client",
     // Shared host contracts, provider selection and native implementations.
     "platform",
     "platform_system",
@@ -1068,6 +1069,7 @@ fn one_node_handle() {
     let mut files = Vec::new();
     rust_files(&root().join("crates"), &mut files);
     rust_files(&root().join("apps"), &mut files);
+    rust_files(&root().join("devtools"), &mut files);
     let mut found = Vec::new();
     for file in files {
         let text = std::fs::read_to_string(&file).expect("read Rust source");
@@ -1351,7 +1353,7 @@ fn use_statement_start(code: &str) -> Option<&str> {
 fn paint_three_doors() {
     let paint_dir = normalize(&root().join("crates/paint"));
     let mut manifests = Vec::new();
-    for top in ["crates", "apps"] {
+    for top in ["crates", "apps", "devtools"] {
         manifests_under(&root().join(top), &mut manifests);
     }
     let mut found = Vec::new();
@@ -1728,7 +1730,7 @@ fn style_three_doors() {
     // (a) Outside manifests: no internal Style package; outside source:
     // the facade only through its doors and topics.
     let mut manifests = Vec::new();
-    for top in ["crates", "apps", "tools"] {
+    for top in ["crates", "apps", "devtools", "tools"] {
         manifests_under(&root().join(top), &mut manifests);
     }
     let mut used_allowances = BTreeSet::new();
@@ -1949,7 +1951,7 @@ fn layerize_three_doors() {
     // may take the commit vocabulary root); outside source: the facade only
     // through its doors and topics.
     let mut manifests = Vec::new();
-    for top in ["crates", "apps", "tools"] {
+    for top in ["crates", "apps", "devtools", "tools"] {
         manifests_under(&root().join(top), &mut manifests);
     }
     let mut found = Vec::new();
@@ -2257,7 +2259,7 @@ fn compositor_three_doors() {
     // (a) Outside manifests: no impl package, the facade only from its
     // users; outside source: the facade only through its doors and topics.
     let mut manifests = Vec::new();
-    for top in ["crates", "apps", "tools"] {
+    for top in ["crates", "apps", "devtools", "tools"] {
         manifests_under(&root().join(top), &mut manifests);
     }
     let mut found = Vec::new();
@@ -2500,7 +2502,7 @@ fn interaction_three_doors() {
     // (a) Outside manifests: no internal package; outside source: the facade
     // only through its doors and topics.
     let mut manifests = Vec::new();
-    for top in ["crates", "apps", "tools"] {
+    for top in ["crates", "apps", "devtools", "tools"] {
         manifests_under(&root().join(top), &mut manifests);
     }
     let mut used_allowances = BTreeSet::new();
@@ -2813,7 +2815,7 @@ fn layout_three_doors() {
     // (a) Outside manifests: no production edge to an internal package;
     // outside source: the facade only through its doors and topics.
     let mut manifests = Vec::new();
-    for top in ["crates", "apps", "tools"] {
+    for top in ["crates", "apps", "devtools", "tools"] {
         manifests_under(&root().join(top), &mut manifests);
     }
     let mut found = Vec::new();
@@ -3030,7 +3032,7 @@ fn font_engine_three_doors() {
 
     // (a), (b), (c) Outside.
     let mut manifests = Vec::new();
-    for top in ["crates", "apps", "tools"] {
+    for top in ["crates", "apps", "devtools", "tools"] {
         manifests_under(&root().join(top), &mut manifests);
     }
     let mut found = Vec::new();
@@ -3131,7 +3133,7 @@ fn loader_three_doors() {
 
     const INTERNAL: &[&str] = &["loader_fetch", "loader_network"];
     let mut manifests = Vec::new();
-    for top in ["crates", "apps", "tools"] {
+    for top in ["crates", "apps", "devtools", "tools"] {
         manifests_under(&root().join(top), &mut manifests);
     }
     let mut violations = Vec::new();
@@ -3691,7 +3693,7 @@ fn browser_page_owns_no_loader_or_script() {
         }
     }
     let mut files = Vec::new();
-    for dir in ["crates", "apps"] {
+    for dir in ["crates", "apps", "devtools"] {
         rust_files(&root().join(dir), &mut files);
     }
     let loader = root().join("crates/loader");
@@ -3716,7 +3718,7 @@ fn browser_page_owns_no_loader_or_script() {
 #[test]
 fn one_local_frame_client_impl() {
     let mut files = Vec::new();
-    for dir in ["crates", "apps"] {
+    for dir in ["crates", "apps", "devtools"] {
         rust_files(&root().join(dir), &mut files);
     }
     let mut impls = Vec::new();
@@ -3749,7 +3751,7 @@ fn one_local_frame_client_impl() {
     );
 }
 
-/// Every folder under `crates/` is either a group of packages or one
+/// Every folder under `crates/` and `devtools/` is either a group or one
 /// package, never both (AGENTS.md 1.1): a package's `Cargo.toml` and `src/`
 /// never sit beside another package's folder, so the tree reads like the
 /// architecture and an engine's facade is a sibling of its internal
@@ -3781,6 +3783,7 @@ fn folders_are_groups_or_leaf_crates() {
     }
     let mut offenders = Vec::new();
     walk(&root().join("crates"), &mut offenders);
+    walk(&root().join("devtools"), &mut offenders);
     assert!(offenders.is_empty(), "folders must be groups or leaf packages: {offenders:#?}");
 }
 
@@ -3804,7 +3807,7 @@ fn constraint_space_is_layout_internal() {
     let this_file = normalize(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/ladder.rs"));
     let layout = workspace.join("crates/layout");
     let mut files = Vec::new();
-    for dir in ["crates", "apps", "tools"] {
+    for dir in ["crates", "apps", "devtools", "tools"] {
         all_rust_files(&workspace.join(dir), &mut files);
     }
     let mut violations = Vec::new();
@@ -3915,6 +3918,7 @@ fn single_impl_traits_are_cited() {
     let mut all = Vec::new();
     all_rust_files(&root().join("crates"), &mut all);
     all_rust_files(&root().join("apps"), &mut all);
+    all_rust_files(&root().join("devtools"), &mut all);
     let mut impl_counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut headers = Vec::new();
     for file in &all {

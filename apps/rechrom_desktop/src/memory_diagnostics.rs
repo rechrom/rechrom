@@ -23,7 +23,7 @@ pub(crate) fn start_sampler() {
     }
 }
 
-#[cfg(all(test, feature = "allocation_diagnostics"))]
+#[cfg(all(test, feature = "allocation_diagnostics", feature = "cdp"))]
 mod tests {
     #[test]
     #[ignore = "bounded explicit diagnostic memory experiment"]
@@ -66,7 +66,7 @@ mod tests {
         eprintln!("snapshot-stage collected");
         browser_tracing::allocation::report(2);
         super::report_allocator(2, "collected");
-        let summary = devtools::analyze_snapshot(&snapshot);
+        let summary = browser_app::analyze_snapshot(&snapshot);
         let mut value = serde_json::to_value(snapshot).unwrap();
         value["summary"] = summary;
         eprintln!("snapshot-stage json-value");

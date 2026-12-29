@@ -200,10 +200,8 @@ impl HostImplDServices for HostMetadataServices {
     }
 
     fn DidDrawDevtoolsFrame(&self, id: i32, sequence: u64) {
-        self.events.Emit(
-            "compositor.devtools",
-            format!("host={id} sequence={sequence}"),
-        )
+        use browser_tracing::timeline as tl;
+        tl::instant(tl::FRAMES, "DrawFrame", &|| tl::json!({"layerTreeId":id,"frameSeqId":sequence}));
     }
 
     fn IssueImplThreadRenderingStatsEvent(&mut self, stats: HostImplRenderingStatsId) {

@@ -456,15 +456,14 @@ impl NinePieceImagePainter {
         // cpp: core/paint/nine_piece_image_painter.cc:236-239. Keep the
         // DevTools image event at the resolved image/geometry boundary before
         // the nine source pieces are emitted.
-        let mut trace = browser_tracing::span("devtools.timeline", "PaintImage");
-        trace.set("node_id", fragment.ViewNodeId() as f64);
-        trace.set("src_x", 0.0);
-        trace.set("src_y", 0.0);
-        trace.set("src_width", source_size.width);
-        trace.set("src_height", source_size.height);
-        trace.set("dest_x", area.x);
-        trace.set("dest_y", area.y);
-        trace.set("dest_area", area.width * area.height);
+        use browser_tracing::timeline as tl;
+        let _image = tl::span(tl::DETAIL, "PaintImage", &|| {
+            let mut data = tl::json!({"frame":tl::frame().id.to_string(),"nodeId":fragment.ViewNodeId(),
+                "srcWidth":source_size.width,"srcHeight":source_size.height,"isCSS":true,
+                "x":area.x,"y":area.y,"width":area.width,"height":area.height});
+            if let Some(name) = fragment.paint.PaintNodeName() { data["nodeName"] = name.into(); }
+            tl::json!({"data":data})
+        });
         let sides_to_include = if sliced_inline_strip {
             Default::default()
         } else {

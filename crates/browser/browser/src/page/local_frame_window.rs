@@ -315,6 +315,13 @@ impl DOMWindowFrame for LocalFrame {
         // Canonical CharacterData/Element removal supplements run even when
         // a throwing compound mutation already changed part of the DOM.
         let effect = result?;
+        #[cfg(feature = "inspector")]
+        if self.IsMainFrame() {
+            let client = self.WebClient();
+            if let Ok(probe) = client.try_borrow() {
+                probe.DidChangeDOM(doc.document.borrow().GetDocument(), mutation);
+            };
+        }
         dom::attribute_lifecycle::DrainAttributeLifecycle(&doc.document.Handle());
         self.ApplyInvalidation(effect.invalidation);
         self.DrainPopupLifecycleWithoutScript();
@@ -489,7 +496,7 @@ impl DOMWindowFrame for LocalFrame {
     /// RenderFrameImpl::DidCommitNavigation's notice of a same-document
     /// commit, through the frame's web client.
     fn DidCommitSameDocumentURL(&self, url: &str) {
-        self.WebClient().borrow_mut().DidCommit(url);
+        self.WebClient().borrow_mut().DidCommitSameDocument(url);
     }
     /// LocalFrameClient's console report of an uncaught exception.
     fn ReportScriptError(&self, error: &JavaScriptException) {

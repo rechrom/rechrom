@@ -1,8 +1,11 @@
 //! V8 console formatter behavior implemented over QuickJS's host callables.
 use super::adapter::*;
+use crate::javascript_runtime::{ConsoleArgument, ConsoleSink};
 use std::rc::Rc;
 
 struct Method {
+    sink: Option<ConsoleSink>,
+    name: &'static str,
     start: Option<usize>,
     fast_assert: bool,
     context: bool,
@@ -20,7 +23,7 @@ impl HostCallable for Method {
             if let Some(name) = args.first() {
                 ctx.to_js_string(name)?;
             }
-            return new_console(ctx, true, data);
+            return new_console(ctx, true, data, self.sink.as_ref());
         }
         if self.fast_assert && args.first().is_some_and(Value::to_boolean) {
             return Ok(Value::Undefined);
@@ -28,7 +31,65 @@ impl HostCallable for Method {
         if let Some(start) = self.start {
             format(ctx, args, start, data)?;
         }
+        if let Some(sink) = &self.sink {
+            // Mirror the console delegate after formatting. Inspect primitives
+            // directly so merely opening DevTools cannot run author code.
+            if matches!(
+                self.name,
+                "debug"
+                    | "info"
+                    | "log"
+                    | "warn"
+                    | "error"
+                    | "assert"
+                    | "clear"
+                    | "dir"
+                    | "table"
+                    | "trace"
+                    | "group"
+                    | "groupCollapsed"
+                    | "groupEnd"
+            ) {
+                let args = args
+                    .iter()
+                    .skip(usize::from(self.name == "assert"))
+                    .take(32)
+                    .map(|value| {
+                        #[cfg(feature = "inspector")]
+                        if value.is_object() && !ctx.is_proxy(value) {
+                            if let Ok(keys) = ctx.clone_keys(value, false) {
+                                let mut preview = Vec::new();
+                                for key in keys.into_iter().take(6) {
+                                    let Ok(child) = ctx.read_own(value, &key, false, &mut 0) else {
+                                        break;
+                                    };
+                                    preview.push((
+                                        key.to_string_lossy().chars().take(100).collect(),
+                                        child.as_ref().map(|v| primitive(v, 100)),
+                                    ));
+                                }
+                                return ConsoleArgument::Preview(preview);
+                            }
+                        }
+                        primitive(value, 4096)
+                    })
+                    .collect();
+                sink(self.name, args);
+            }
+        }
         Ok(Value::Undefined)
+    }
+}
+
+fn primitive(value: &Value, limit: usize) -> ConsoleArgument {
+    match value {
+        Value::Undefined => ConsoleArgument::Undefined,
+        Value::Null => ConsoleArgument::Null,
+        Value::Bool(v) => ConsoleArgument::Boolean(*v),
+        Value::Int(v) => ConsoleArgument::Number(*v as f64),
+        Value::Float(v) => ConsoleArgument::Number(*v),
+        Value::Str(s) => ConsoleArgument::String(s.to_string_lossy().chars().take(limit).collect()),
+        _ => ConsoleArgument::Object,
     }
 }
 
@@ -103,7 +164,12 @@ fn format(ctx: &mut Context, args: &[Value], start: usize, intrinsics: &[Value])
     Ok(())
 }
 
-fn new_console(ctx: &mut Context, nested: bool, intrinsics: &[Value]) -> JsResult<Value> {
+fn new_console(
+    ctx: &mut Context,
+    nested: bool,
+    intrinsics: &[Value],
+    sink: Option<&ConsoleSink>,
+) -> JsResult<Value> {
     let prototype = ctx.new_object();
     let object = ctx.new_object();
     ctx.set_prototype_of(&object, Some(prototype))?;
@@ -168,6 +234,8 @@ fn new_console(ctx: &mut Context, nested: bool, intrinsics: &[Value]) -> JsResul
         };
         let function = ctx.new_host_function(
             Rc::new(Method {
+                name,
+                sink: sink.cloned(),
                 start,
                 fast_assert: !nested && name == "assert",
                 context: false,
@@ -181,6 +249,8 @@ fn new_console(ctx: &mut Context, nested: bool, intrinsics: &[Value]) -> JsResul
     if !nested {
         let function = ctx.new_host_function(
             Rc::new(Method {
+                name: "context",
+                sink: sink.cloned(),
                 start: None,
                 fast_assert: false,
                 context: true,
@@ -202,13 +272,13 @@ fn new_console(ctx: &mut Context, nested: bool, intrinsics: &[Value]) -> JsResul
     Ok(Value::Object(object))
 }
 
-pub(super) fn install(ctx: &mut Context) -> JsResult<()> {
+pub(super) fn install(ctx: &mut Context, sink: Option<&ConsoleSink>) -> JsResult<()> {
     let intrinsics = [
         ctx.global_value("parseInt"),
         ctx.global_value("parseFloat"),
         ctx.global_value("String"),
     ];
-    let console = new_console(ctx, false, &intrinsics)?;
+    let console = new_console(ctx, false, &intrinsics, sink)?;
     let global = ctx.global();
     ctx.define_value(&global, "console", console, PropFlags::C_W);
     Ok(())
@@ -220,7 +290,7 @@ mod tests {
     #[test]
     fn reference_console_preserves_formatter_effects_shape_and_intrinsics() {
         let mut context = Context::new();
-        install(&mut context).unwrap();
+        install(&mut context, None).unwrap();
         let result=context.eval(r#"
             function check(v,s){if(!v)throw Error(s)}
             var effects=[];function obj(label,result){return {toString(){effects.push(label);return result}}}

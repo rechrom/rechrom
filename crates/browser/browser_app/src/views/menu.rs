@@ -86,6 +86,7 @@ impl BrowserView {
             MenuKind::Browser => vec![
                 action("newtab", "New tab", "⌘T"),
                 action("reload", "Reload", "⌘R"),
+                #[cfg(feature = "devtools-ui")]
                 action("devtools", "Developer tools", "F12"),
                 action("home", "Home", ""),
                 action("close", "Close tab", "⌘W"),

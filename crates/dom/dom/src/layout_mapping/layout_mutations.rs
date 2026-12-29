@@ -417,8 +417,19 @@ impl DOMLayoutMutations for DOM {
             self.GetDocument(),
             LayoutMutation::CompatibilityModeChanged(LayoutCompatibilityModeOf(self.GetDocument())),
         );
+        // A style change may dirty the LayoutView while the document is
+        // already at StyleClean. That path never rewinds ScheduleLayout.
+        let mut trace_style = browser_tracing::enabled();
         self.EmitLayoutMutations(interaction, |document, mutation| {
-            !engine.Apply(document, mutation).is_empty()
+            let set_style = trace_style && matches!(mutation, LayoutMutation::SetStyle { .. });
+            let invalidation = engine.Apply(document, mutation);
+            if set_style && invalidation.layout {
+                trace_style = false;
+                dom_node::document_lifecycle::DocumentLifecycle::TraceInvalidateLayout(
+                    document.Node(document.Root()).Id(),
+                );
+            }
+            !invalidation.is_empty()
         });
         RecordLayoutDetachEffects(engine, self);
     }

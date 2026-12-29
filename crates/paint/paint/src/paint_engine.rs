@@ -1636,6 +1636,7 @@ impl PaintEngine {
         if let Some(views) = frames {
             self.SetLocalFrameViews(views);
         }
+        let _pre_paint = browser_tracing::timeline::page_span("PrePaint");
         let prepared = if execute_pending_updates {
             let (prepared, update) = self.ExecuteAllPendingUpdates(layout, lifecycle);
             result.composited_animation_update = update;

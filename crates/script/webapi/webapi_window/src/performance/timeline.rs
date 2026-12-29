@@ -113,6 +113,9 @@ pub struct ObserveOptions {
     pub duration_threshold: Option<f64>,
 }
 
+/// Native, read-only delivery. Entry handles never leave this Window's thread.
+pub type MetricObserver = Rc<dyn Fn(&PerformanceEntry)>;
+
 /// Blink's Performance entry owner for one Window (performance.h:110-511):
 /// the User Timing marks and measures (by name and in start-time order),
 /// the resource and Event Timing buffers, first-input, the dropped-entry
@@ -125,6 +128,7 @@ pub struct ObserveOptions {
 /// [`Self::DeliverObservationsTimerFired`] and invokes each returned
 /// delivery's callback.
 pub struct PerformanceTimeline {
+    metric_observer: RefCell<Option<MetricObserver>>,
     marks_map: RefCell<HashMap<String, Vec<Rc<PerformanceEntry>>>>,
     marks_buffer: RefCell<Vec<Rc<PerformanceEntry>>>,
     measures_map: RefCell<HashMap<String, Vec<Rc<PerformanceEntry>>>>,
@@ -221,6 +225,7 @@ fn Merge(
 impl PerformanceTimeline {
     pub fn new() -> Self {
         Self {
+            metric_observer: RefCell::new(None),
             marks_map: RefCell::new(HashMap::new()),
             marks_buffer: RefCell::new(Vec::new()),
             measures_map: RefCell::new(HashMap::new()),
@@ -285,6 +290,16 @@ impl PerformanceTimeline {
         self.trace_added.borrow_mut().push(entry.clone());
     }
 
+    /// Native observers receive the two existing entry buffers on attach
+    /// and subsequent entries at the same point as PerformanceObserver.
+    pub fn ObserveMetrics(&self, observer: Option<MetricObserver>) {
+        if let Some(callback) = &observer {
+            for buffer in [&self.largest_contentful_paint_buffer, &self.layout_shift_buffer] {
+                for entry in buffer.borrow().iter() { callback(entry); }
+            }
+        }
+        self.metric_observer.replace(observer);
+    }
     /// Bind the EventTarget of the Window's Performance wrapper (once).
     pub fn BindEventTarget(&self, target: Rc<EventTarget>) {
         let _ = self.event_target.set(target);
@@ -627,6 +642,7 @@ impl PerformanceTimeline {
             0.0,
             PerformanceEntryKind::LargestContentfulPaint(data),
         );
+        if let Some(observer) = self.metric_observer.borrow().as_ref() { observer(&entry); }
         if self.HasObserverFor(entry_type::kLargestContentfulPaint) {
             self.NotifyObserversOfEntry(&entry);
         }
@@ -649,6 +665,7 @@ impl PerformanceTimeline {
             0.0,
             PerformanceEntryKind::LayoutShift(data),
         );
+        if let Some(observer) = self.metric_observer.borrow().as_ref() { observer(&entry); }
         if self.HasObserverFor(entry_type::kLayoutShift) {
             self.NotifyObserversOfEntry(&entry);
         }

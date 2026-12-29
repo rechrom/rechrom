@@ -11,26 +11,17 @@ import json
 import subprocess
 import threading
 import time
-import urllib.request
 from pathlib import Path
 
 from PIL import Image, ImageStat
 
+if __package__:
+    from .rechrom_cdp import RechromCDP
+else:
+    from rechrom_cdp import RechromCDP
+
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def api(base: str, method: str, params: dict | None = None) -> dict:
-    request = urllib.request.Request(
-        base + "/api",
-        data=json.dumps({"id": 1, "method": method, "params": params or {}}).encode(),
-        headers={"Content-Type": "application/json"},
-    )
-    with urllib.request.urlopen(request, timeout=60) as response:
-        value = json.load(response)
-    if "error" in value:
-        raise RuntimeError(value["error"])
-    return value.get("result", {})
 
 
 def start_rechrom(binary: Path, width: int, height: int, dpr: float):
@@ -59,7 +50,11 @@ def start_rechrom(binary: Path, width: int, height: int, dpr: float):
     while time.monotonic() < deadline:
         line = process.stdout.readline()
         if line.startswith("devtools-url\t"):
-            return process, line.strip().split("\t", 1)[1].rstrip("/")
+            try:
+                return process, RechromCDP(line.strip().split("\t", 1)[1])
+            except Exception:
+                process.terminate()
+                raise
         if process.poll() is not None:
             break
     stderr = process.stderr.read() if process.stderr else ""
@@ -83,9 +78,9 @@ def image_metrics(image: Image.Image, png: bytes) -> dict:
     }
 
 
-def capture(base: str, target_id: int, output: Path | None = None) -> dict:
+def capture(cdp: RechromCDP, target_id: int, output: Path | None = None) -> dict:
     started = time.monotonic_ns()
-    image, png = decode_shot(api(base, "Page.captureScreenshot", {"target_id": target_id}))
+    image, png = decode_shot(cdp.send("Page.captureScreenshot", {"target_id": target_id}))
     finished = time.monotonic_ns()
     if output is not None:
         output.parent.mkdir(parents=True, exist_ok=True)
@@ -98,11 +93,11 @@ def capture(base: str, target_id: int, output: Path | None = None) -> dict:
     }
 
 
-def wait_for_size(base: str, expected: tuple[int, int], timeout: float = 10) -> dict:
+def wait_for_size(cdp: RechromCDP, expected: tuple[int, int], timeout: float = 10) -> dict:
     deadline = time.monotonic() + timeout
     last = None
     while time.monotonic() < deadline:
-        last = capture(base, 1)
+        last = capture(cdp, 1)
         if (last["width"], last["height"]) == expected:
             return last
         time.sleep(0.002)
@@ -142,44 +137,29 @@ def dimensions(args: argparse.Namespace) -> list[tuple[int, int]]:
 
 
 def run(args: argparse.Namespace) -> dict:
-    process, base = start_rechrom(args.binary, args.width, args.height, args.dpr)
+    process, cdp = start_rechrom(args.binary, args.width, args.height, args.dpr)
     samples: list[dict] = []
     requests: list[dict] = []
     stop_sampling = threading.Event()
     sampling_error: list[str] = []
     trace_id = None
     try:
-        api(base, "Page.navigate", {"url": args.url})
+        cdp.send("Page.navigate", {"url": args.url})
         time.sleep(args.settle_seconds)
-        initial = wait_for_size(base, (round(args.width * args.dpr), round(args.height * args.dpr)))
+        initial = wait_for_size(cdp, (round(args.width * args.dpr), round(args.height * args.dpr)))
         initial_toolbar = capture(
-            base,
+            cdp,
             2,
             args.screenshot_dir / "toolbar-initial.png" if args.screenshot_dir else None,
         )
         if args.screenshot_dir:
-            capture(base, 1, args.screenshot_dir / "initial.png")
-        trace_id = api(
-            base,
-            "Tracing.start",
-            {
-                "max_events": 500_000,
-                "included_categories": [
-                    "resize",
-                    "frame",
-                    "paint",
-                    "layout",
-                    "compositor.frame",
-                    "present",
-                    "devtools",
-                ],
-            },
-        )["recording_id"]
+            capture(cdp, 1, args.screenshot_dir / "initial.png")
+        trace_id = cdp.start_trace(["resize", "frame", "paint", "layout", "compositor.frame", "present", "devtools"])
 
         def sampler():
             while not stop_sampling.is_set():
                 try:
-                    samples.append(capture(base, 1))
+                    samples.append(capture(cdp, 1))
                 except Exception as error:  # Report, but preserve the trace.
                     sampling_error.append(repr(error))
                     return
@@ -191,8 +171,7 @@ def run(args: argparse.Namespace) -> dict:
         sequence = dimensions(args)
         for width, height in sequence:
             sent_ns = time.monotonic_ns()
-            api(
-                base,
+            cdp.send(
                 "Emulation.setDeviceMetricsOverride",
                 {"width": width, "height": height, "deviceScaleFactor": args.dpr},
             )
@@ -203,21 +182,21 @@ def run(args: argparse.Namespace) -> dict:
                 round(sequence[-1][0] * args.dpr),
                 round(sequence[-1][1] * args.dpr),
             )
-            wait_for_size(base, final_expected)
+            wait_for_size(cdp, final_expected)
         time.sleep(args.post_seconds)
         stop_sampling.set()
         if thread is not None:
             thread.join(timeout=20)
 
-        api(base, "Tracing.end")
-        snapshot = api(base, "Performance.snapshot", {"recording_id": trace_id})
-        summary = api(base, "Performance.summary", {"recording_id": trace_id})
+        cdp.send("Tracing.end")
+        snapshot = cdp.send("Performance.snapshot", {"recording_id": trace_id})
+        summary = cdp.send("Performance.summary", {"recording_id": trace_id})
         trace_id = None
         if args.trace_output:
             args.trace_output.parent.mkdir(parents=True, exist_ok=True)
             args.trace_output.write_text(json.dumps(snapshot))
-        page = capture(base, 1, args.screenshot_dir / "page.png" if args.screenshot_dir else None)
-        toolbar = capture(base, 2, args.screenshot_dir / "toolbar.png" if args.screenshot_dir else None)
+        page = capture(cdp, 1, args.screenshot_dir / "page.png" if args.screenshot_dir else None)
+        toolbar = capture(cdp, 2, args.screenshot_dir / "toolbar.png" if args.screenshot_dir else None)
 
         expected_sizes = {
             (round(request["width"] * args.dpr), round(request["height"] * args.dpr))
@@ -446,9 +425,10 @@ def run(args: argparse.Namespace) -> dict:
         stop_sampling.set()
         if trace_id is not None:
             try:
-                api(base, "Tracing.end")
+                cdp.send("Tracing.end")
             except Exception:
                 pass
+        cdp.close()
         if process.poll() is None:
             process.terminate()
             try:

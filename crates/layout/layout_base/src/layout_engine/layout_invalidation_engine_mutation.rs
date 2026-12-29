@@ -907,7 +907,10 @@ impl LayoutTreeUpdate<'_> {
         if applied {
             engine.pending_subtree_layout_id_ =
                 match (engine.pending_subtree_layout_id_, engine.fragments.is_some()) {
-                    (None, true) => Some(node_id),
+                    (None, true) => {
+                        dom_node::document_lifecycle::DocumentLifecycle::TraceInvalidateLayout(node_id);
+                        Some(node_id)
+                    }
                     (Some(previous), true) if previous == node_id => Some(node_id),
                     _ => {
                         engine.fragments = None;

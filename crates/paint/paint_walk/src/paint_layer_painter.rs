@@ -696,6 +696,28 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
         } else {
             None
         };
+        // PaintTimelineReporter (paint_layer_painter.cc:52-116,426).
+        // Both cull rejection and cached subsequences have returned.
+        let _timeline = browser_tracing::enabled().then(|| {
+            use browser_tracing::timeline as tl;
+            let repaint = fragment.paint.PaintLayerSelfNeedsRepaint();
+            let clip = object.cull_rect();
+            let expanded = clip.is_some_and(|c| object.self_cull_rect().is_some_and(|r| !r.contains(c)));
+            tl::paint(repaint, should_paint_content, expanded, &|| {
+                let mut data = tl::json!({"frame":tl::frame().id.to_string(),
+                    "nodeId":fragment.ViewNodeId(),"layerId":0});
+                if let Some(name) = fragment.paint.PaintNodeName() { data["nodeName"] = name.into(); }
+                if let Some(clip) = clip {
+                    let offset = object.LocalPaintOffset();
+                    let x = clip.x - offset.x.round();
+                    let y = clip.y - offset.y.round();
+                    let right = x + clip.width;
+                    let bottom = y + clip.height;
+                    data["clip"] = tl::json!([x,y,right,y,right,bottom,x,bottom]);
+                }
+                tl::json!({"data":data})
+            })
+        });
         // Source: core/paint/paint_layer_painter.cc:429-432. This marks chunks
         // as non-drawing while retaining their display items for later opacity
         // changes and invalidation comparison.

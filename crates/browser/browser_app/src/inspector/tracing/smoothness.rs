@@ -713,6 +713,8 @@ mod tests {
     ) -> RecordedSpan {
         RecordedSpan {
             text: None,
+            args: None,
+            async_phase: None,
             id,
             parent_id: 0,
             thread_id: 1,

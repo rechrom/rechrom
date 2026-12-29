@@ -6736,15 +6736,14 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         // cpp: core/paint/image_painter.cc:246-249. Keep the DevTools event at
         // the final DrawImage boundary, after source clipping and orientation
         // have resolved the exact rectangles submitted to the display list.
-        let mut trace = browser_tracing::span("devtools.timeline", "PaintImage");
-        trace.set("node_id", fragment.ViewNodeId() as f64);
-        trace.set("src_x", source.x);
-        trace.set("src_y", source.y);
-        trace.set("src_width", source.width);
-        trace.set("src_height", source.height);
-        trace.set("dest_x", destination.x);
-        trace.set("dest_y", destination.y);
-        trace.set("dest_area", destination.width * destination.height);
+        use browser_tracing::timeline as tl;
+        let _image = tl::span(tl::DETAIL, "PaintImage", &|| {
+            let mut data = tl::json!({"frame":tl::frame().id.to_string(),"nodeId":fragment.ViewNodeId(),
+                "srcWidth":source.width,"srcHeight":source.height,"isCSS":false,
+                "x":destination.x,"y":destination.y,"width":destination.width,"height":destination.height});
+            if let Some(name) = fragment.paint.PaintNodeName() { data["nodeName"] = name.into(); }
+            tl::json!({"data":data})
+        });
         let image_decoding_mode = ImageDecodingModeForPainting(fragment, image);
         let use_dark_mode_for_image = GetImageAutoDarkModeForStyle(
             computed_style,

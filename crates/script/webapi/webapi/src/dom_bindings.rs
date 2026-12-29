@@ -79,6 +79,7 @@ pub use viewport_scroll::{ViewportScrollBehavior, ViewportScrollState};
 // The Page's observer targets door and the ResizeObserver step result
 // (`webapi_dom::observers`).
 pub use webapi_dom::doors::ObserverTargets;
+pub use webapi_dom::serialization::OuterHTML;
 // The Page's scroll-into-view door request (Element.scrollIntoView /
 // scrollIntoViewIfNeeded, `webapi_dom::geometry_wrappers`).
 pub use webapi_dom::doors::ScrollIntoViewRequest;

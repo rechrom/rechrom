@@ -1188,6 +1188,7 @@ impl Display {
             let _trace = browser_tracing::span("present", "Display.FulfillCopyOutputs");
             self.FulfillCopyOutputs(viewport, provenance);
         }
+        #[cfg(feature = "cdp")]
         {
             let _trace = browser_tracing::span("present", "Display.Screencast");
             self.target.screencast(viewport, sequence);

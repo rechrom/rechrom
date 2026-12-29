@@ -1,0 +1,128 @@
+# Rechrom DevTools
+
+This directory contains two independent packages.
+
+| Package | Responsibility |
+| --- | --- |
+| [devtools_client](client/src/lib.rs) | Bundle HTML, CSS and JavaScript into a document. No dependencies. |
+| [devtools_backend](backend/README.md) | `CDPBackend` owns the CDP attachment, session and domain agents. Each connection receives its own engine operations. |
+
+[The browser host](../crates/browser/browser_app/src/devtools_host.rs) supplies the page
+queue, navigation, input, screenshots and native tracing. The desktop
+`cdp` feature enables `browser_app/cdp-diagnostics` for Rechrom performance
+reports. Embedders can use `browser_app/cdp` for standard Tracing alone.
+
+Native probes stay with the engines. URLLoader and the Fetch/XHR transport
+use the same transfer observer for Network and timeline events. With no
+recording or subscriber, they skip allocating transfer records. Network
+subscriptions share a bounded body store on their target. The last
+subscription releases it. Runtime object handles are scoped to the attaching
+session and the current document. Property previews skip accessors.
+The [four-panel guide](../docs/devtools-panels.md) maps interactions to
+engine hooks, CDP commands and events. The [trace mapping](../docs/devtools-tracing.md)
+covers Performance probes and upstream references.
+
+## Embedding
+
+Enable `browser_app/cdp` and attach after the application has a window.
+Keep the channel alive until the last event you need. Callbacks run serially
+on the session thread and should forward messages to the host event loop.
+
+```rust
+use browser_app::{Application, CdpChannel, CdpError, CdpEvent, CdpTarget};
+
+fn record(app: &Application) -> Result<CdpChannel, CdpError> {
+    let cdp = app.get_cdp(CdpTarget::ActiveTab, |event| {
+        if let CdpEvent::Message(json) = event {
+            println!("{json}");
+        }
+    })?;
+    cdp.send(r#"{"id":1,"method":"Tracing.start","params":{"transferMode":"ReportEvents"}}"#.into())?;
+    Ok(cdp)
+}
+```
+
+`send` queues a UTF-8 JSON message up to 1 MiB. The queue holds 64 messages.
+Check the response with the matching `id` before exercising the page.
+Send `{"id":2,"method":"Tracing.end"}` and collect the batches in
+`Tracing.dataCollected` until `Tracing.tracingComplete`. Dropping the channel
+requests cancellation including any recording it still owns. The collector
+currently permits one recording per process. Page selection binds the active
+tab at attachment. Switching tabs closes the old attachment. Browser targets
+support one flattened child session for that page.
+
+Hosts with blocking loops can receive a `CdpEndpoint` via `run_with_cdp` or
+`run_headless_with_cdp`. Its `get_cdp` accepts the same arguments. No port or
+UI callback is required in `Options`.
+
+## Desktop features
+
+| Feature on `rechrom_app` | Behavior |
+| --- | --- |
+| `--no-default-features` | No DevTools backend, panel, or listener |
+| `cdp` | Local channel, browser agents and diagnostic reports |
+| `devtools-ui` | Enables `cdp` and the F12 DevTools page |
+| `devtools-remote` | Enables `cdp` and the desktop discovery and WebSocket transport |
+
+The desktop CLI includes both features by default. The library defaults to
+neither. F12 mounts a local HTML/CSS/JS document rendered by Rechrom outside
+the tab strip. Hosts can open it directly and retain the DevTools handle
+for the lifetime of the panel.
+
+```rust
+let mut tools = DevTools::new(&app)?;
+tools.open()?;
+tools.close();
+```
+
+The general mounting API also works without CDP. The browser document binds
+`<web-contents id="sidebar" page="…">` to a PageId, independent of the
+inspected tab's CDP target ID. Only the trusted tools page gets a CDP bridge.
+
+```rust
+let page = app.mount(PageOptions::new(html))?;
+page.show_in("sidebar")?;
+app.set_page("sidebar", None)?; // hide and keep state
+drop(page);                    // release the document
+```
+
+## Agents and data sources
+
+Both clients use the same commands. The existing browser queue delivers a
+typed `DocumentCommand` to the owning page. No domain starts its own worker.
+The page's `Inspector` shares bounded event buffers across subscribers.
+Runtime and Log replay up to 100 recent events each. DOM, Network and Page
+deliver live events after enable. A slow reader can miss older events.
+
+| Panel | Commands and events | Scope |
+| --- | --- | --- |
+| Elements | `DOM.getDocument`, `DOM.requestChildNodes`, `DOM.getBoxModel`, `Overlay.setInspectMode`, `Overlay.highlightNode`, `CSS.getMatchedStylesForNode`, `CSS.setStyleTexts` | Inspect the main document, highlight its content boxes and edit one top-level author rule at a time |
+| Console | `Runtime.evaluate`, `Runtime.awaitPromise`, `Runtime.getProperties`, `Runtime.releaseObjectGroup`, `Runtime.consoleAPICalled`, `Runtime.exceptionThrown`, `Log.entryAdded` | Expand evaluated objects, inspect exceptions and clear messages |
+| Network | `Network.enable`, `requestWillBeSent`, `responseReceived`, `dataReceived`, `loadingFinished`, `loadingFailed`, `getResponseBody`, `getRequestPostData` | Page loads, fetch and XHR. Enable before navigating to capture the document request |
+| Performance | `PerformanceTimeline.enable`, `Performance.getMetrics`, `Tracing.start`, `Tracing.end`, `Tracing.dataCollected`, `Tracing.tracingComplete` | Buffered LCP and layout shifts, thread and resource tracks, interactions and summaries for the selected time range |
+
+Use a returned element's `nodeId` for CSS queries. Replacing the document
+invalidates old IDs. Same-document navigation preserves them. The panel
+updates loaded branches from mutation events and refreshes unknown branches
+as needed. Network and Performance use the same request IDs. Response
+bodies and POST data share a bounded cache. Per-hop connection timing,
+complete wire headers and encoded transfer sizes remain incomplete.
+
+Listening is off by default. `--devtools-port 0` requests a free loopback
+port. Read the actual base from `devtools-url`. Discover WebSocket URLs through
+`/json/list` and `/json/version`. Each WebSocket owns a separate channel.
+No remote HTML or HTTP command endpoint is served.
+
+The Performance page selects Chromium timeline categories, including the
+disabled-by-default detail and frame groups. A recording starts with a frame
+tree query on the inspected document sequence. Engine probes write to
+`browser_tracing` and share the existing per-thread buffers. Network probes
+work during recording even without `Network.enable`. CDP also carries
+thread metadata and paired EventTiming endpoints. The on-page overview
+summarizes durations, instants and marks.
+
+Support covers a CDP subset. Tracing handles JSON ReportEvents in bounded
+record-until-full mode. Buffer size is estimated in event slots. Rechrom
+categories, `Performance.snapshot`, `Performance.export`, diagnostics and
+some command responses are project-specific. Stream transfer, complete
+Chromium event payloads and full domain compatibility remain outstanding.

@@ -235,7 +235,6 @@ impl FatalError {
 #[derive(Debug)]
 pub enum UserEvent {
     StartSystemDrag(platform::host::drag::Start),
-    OpenDevTools,
     CloseWindow,
     FrameReady,
     ChromeDragRegions {
@@ -270,6 +269,11 @@ const OPEN_ENGINE_WAKE: EngineWakeToken = EngineWakeToken(1);
 
 #[derive(Clone)]
 pub enum Command {
+    #[cfg(feature = "devtools-ui")]
+    ToggleDevTools,
+    Page(crate::mount::Request),
+    #[cfg(feature = "cdp")]
+    ForTab(u64, Box<Command>),
     Navigate(String),
     Resize(ResizeRequest),
     DisplayChanged(DisplayProperties),
@@ -293,9 +297,14 @@ pub enum Command {
     SetActive(bool),
     SetVisible(bool),
     Reload,
-    Evaluate {
-        source: String,
-        reply: mpsc::Sender<Result<(), String>>,
+    #[cfg(feature = "cdp")]
+    Pick(std::sync::Weak<devtools_backend::dom::Picker>),
+    #[cfg(feature = "cdp")]
+    Highlight(Option<devtools_backend::dom::Highlight>),
+    #[cfg(feature = "cdp")]
+    Inspect {
+        command: devtools_backend::DocumentCommand,
+        reply: mpsc::Sender<Result<serde_json::Value, String>>,
     },
     /// DevTools Page.addScriptToEvaluateOnNewDocument runImmediately: run
     /// `source` in every frame of the active Page.
@@ -304,8 +313,9 @@ pub enum Command {
         reply: mpsc::Sender<Result<(), String>>,
     },
     /// DevTools DOM.setFileInputFiles on the active Page.
+    #[cfg(feature = "cdp")]
     SetFileInputFiles {
-        request: devtools::FileInputFiles,
+        request: devtools_backend::FileInputFiles,
         reply: mpsc::Sender<Result<(), String>>,
     },
     /// Viz CopyOutputRequest equivalent for the last completed display frame.
@@ -330,6 +340,11 @@ pub enum Command {
 impl Command {
     fn diagnostic_name(&self) -> &'static str {
         match self {
+            #[cfg(feature = "cdp")]
+            Self::ForTab(_, inner) => inner.diagnostic_name(),
+            #[cfg(feature = "devtools-ui")]
+            Self::ToggleDevTools => "Host.ToggleDevTools",
+            Self::Page(_) => "Host.Page",
             Self::Navigate(_) => "Host.Navigate",
             Self::Resize(_) => "Host.Resize",
             Self::ViewportInsetBottom(_) => "Host.ViewportInsetBottom",
@@ -343,8 +358,10 @@ impl Command {
             Self::SetActive(_) => "Host.SetActive",
             Self::SetVisible(_) => "Host.SetVisible",
             Self::Reload => "Host.Reload",
-            Self::Evaluate { .. } => "Host.Evaluate",
+            #[cfg(feature = "cdp")]
+            Self::Inspect { .. } | Self::Highlight(_) | Self::Pick(_) => "Host.Inspect",
             Self::EvaluateInAllFrames { .. } => "Host.EvaluateInAllFrames",
+            #[cfg(feature = "cdp")]
             Self::SetFileInputFiles { .. } => "Host.SetFileInputFiles",
             Self::CopyOutput { .. } => "Host.CopyOutput",
             Self::NewTab => "Host.NewTab",

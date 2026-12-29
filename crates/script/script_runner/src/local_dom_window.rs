@@ -139,6 +139,13 @@ pub struct LocalDOMWindow {
     pub(crate) retired: Cell<bool>,
 }
 
+/// Which consumer receives the completion of a script task.
+pub enum EvaluationMode {
+    Script,
+    #[cfg(feature = "inspector")]
+    Inspector { await_promise: bool },
+}
+
 impl LocalDOMWindow {
     /// LocalDOMWindow::GetFrame: the frame while this Window is its current
     /// Window.
@@ -370,13 +377,13 @@ impl LocalDOMWindow {
 
     /// ScriptController::ExecuteScriptInMainWorld (script_controller.cc) in
     /// this Window's realm, followed by the microtask checkpoint. The
-    /// direct exception is reported through the frame when
-    /// `report_direct_exception` (a DevTools evaluation reports its own).
+    /// frame reports direct exceptions for scripts. The inspector
+    /// receives its own completion through the protocol.
     pub fn Evaluate(
         &self,
         source: &str,
         source_name: &str,
-        report_direct_exception: bool,
+        mode: EvaluationMode,
     ) -> io::Result<JavaScriptResult> {
         self.ScheduleCustomElementBackupReactions();
         let script = self
@@ -389,10 +396,20 @@ impl LocalDOMWindow {
             let mut script = script.borrow_mut();
             let runtime = script.RuntimeMut();
             let result = runtime.Evaluate(&realm, source, source_name);
+            // Attach the inspector's rejection handler before the checkpoint
+            // reports unhandled rejections. Other promises remain untouched.
+            #[cfg(feature = "inspector")]
+            if matches!(mode, EvaluationMode::Inspector { await_promise: true })
+                && result.exception.is_none()
+            {
+                let _ = runtime.WithHostRuntime(&realm, &mut |host| {
+                    let _ = host.InspectorPromise(&result.value);
+                });
+            }
             runtime.PerformMicrotaskCheckpoint();
             (result, runtime.TakePendingExceptions(&realm))
         };
-        if report_direct_exception {
+        if matches!(mode, EvaluationMode::Script) {
             if let Some(error) = &result.exception {
                 self.ReportScriptError(error);
             }
@@ -421,7 +438,7 @@ impl LocalDOMWindow {
                 "the Window's script runtime is in use by running script",
             ));
         }
-        self.Evaluate(source, source_name, true).map(|_| ())
+        self.Evaluate(source, source_name, EvaluationMode::Script).map(|_| ())
     }
 
     /// ScriptedAnimationController::ServiceScriptedAnimations
@@ -714,6 +731,9 @@ impl LocalDOMWindow {
                 self.PerformMicrotaskCheckpoint();
             });
         if dispatched {
+            if self.IsCurrent() {
+                browser_tracing::timeline::mark("MarkLoad");
+            }
             self.FlushTasks();
         }
     }

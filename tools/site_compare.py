@@ -10,29 +10,20 @@ import json
 import os
 import subprocess
 import time
-import urllib.request
 from pathlib import Path
 
 from PIL import Image, ImageStat
+
+if __package__:
+    from .rechrom_cdp import RechromCDP
+else:
+    from rechrom_cdp import RechromCDP
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def api(base: str, method: str, params: dict) -> dict:
-    request = urllib.request.Request(
-        base + "/api",
-        data=json.dumps({"id": 1, "method": method, "params": params}).encode(),
-        headers={"Content-Type": "application/json"},
-    )
-    with urllib.request.urlopen(request, timeout=60) as response:
-        value = json.load(response)
-    if "error" in value:
-        raise RuntimeError(value["error"])
-    return value.get("result", {})
-
-
-def start_rechrom(binary: Path, width: int, height: int, dpr: float) -> tuple[subprocess.Popen, str]:
+def start_rechrom(binary: Path, width: int, height: int, dpr: float) -> tuple[subprocess.Popen, RechromCDP]:
     inherit_stderr = os.environ.get("SITE_COMPARE_INHERIT_RECHROM_STDERR") == "1"
     process = subprocess.Popen(
         [
@@ -51,7 +42,11 @@ def start_rechrom(binary: Path, width: int, height: int, dpr: float) -> tuple[su
     while time.monotonic() < deadline:
         line = process.stdout.readline()
         if line.startswith("devtools-url\t"):
-            return process, line.strip().split("\t", 1)[1].rstrip("/")
+            try:
+                return process, RechromCDP(line.strip().split("\t", 1)[1])
+            except Exception:
+                process.terminate()
+                raise
         if process.poll() is not None:
             break
     stderr = process.stderr.read() if process.stderr else ""
@@ -61,12 +56,16 @@ def start_rechrom(binary: Path, width: int, height: int, dpr: float) -> tuple[su
 def trace_timing(snapshot: dict) -> dict:
     spans = snapshot.get("spans", [])
     instants = snapshot.get("instants", [])
+    def frame_data(event: dict) -> dict:
+        return (event.get("args") or {}).get("data", {})
+
     def page_target(event: dict) -> bool:
         return event.get("context", {}).get("target_id") == 1
 
     commits = [
         event for event in instants
-        if event.get("name") == "DocumentCommitted"
+        if event.get("name") == "FrameCommittedInBrowser"
+        and frame_data(event).get("isOutermostMainFrame")
         and page_target(event)
     ]
     if not commits:
@@ -89,8 +88,8 @@ def trace_timing(snapshot: dict) -> dict:
         return {}
     origin = max(starts)
 
-    generation = None
-    generation = commit.get("fields", {}).get("document_generation")
+    frame = frame_data(commit)
+    generation = frame.get("documentGeneration")
 
     def first(
         events: list[dict],
@@ -107,6 +106,8 @@ def trace_timing(snapshot: dict) -> dict:
             if event.get("name") != name or event.get("start_ns", 0) < committed_at:
                 continue
             if not page_target(event):
+                continue
+            if name == "MarkLoad" and frame_data(event).get("frame") != frame.get("frame"):
                 continue
             if successful and event.get("fields", {}).get("succeeded") != 1.0:
                 continue
@@ -128,7 +129,7 @@ def trace_timing(snapshot: dict) -> dict:
             content=True,
         ),
         "first_present_ms": first(spans, "PresentReturn", successful=True),
-        "load_finished_ms": first(instants, "DocumentLoadFinished"),
+        "load_finished_ms": first(instants, "MarkLoad"),
         "dropped_events": snapshot.get("dropped_events", 0),
     }
 
@@ -179,7 +180,7 @@ def last_scroll_position(snapshot: dict, after: int = 0) -> dict | None:
 
 
 def wait_for_offscreen_frame(
-    base: str,
+    cdp: RechromCDP,
     recording: str,
     after: tuple[int, int],
     after_scroll_applied: int,
@@ -190,7 +191,7 @@ def wait_for_offscreen_frame(
     applied_at = None
     quiet_since = None
     while time.monotonic() < deadline:
-        snapshot = api(base, "Performance.snapshot", {"recording_id": recording})
+        snapshot = cdp.send("Performance.snapshot", {"recording_id": recording})
         current_applied = last_scroll_applied(snapshot)
         if current_applied > after_scroll_applied:
             applied_at = current_applied
@@ -209,7 +210,7 @@ def wait_for_offscreen_frame(
 
 
 def wait_for_new_offscreen_frame(
-    base: str,
+    cdp: RechromCDP,
     recording: str,
     after: tuple[int, int],
     timeout: float = 15.0,
@@ -219,7 +220,7 @@ def wait_for_new_offscreen_frame(
     latest = after[0]
     quiet_since = None
     while time.monotonic() < deadline:
-        snapshot = api(base, "Performance.snapshot", {"recording_id": recording})
+        snapshot = cdp.send("Performance.snapshot", {"recording_id": recording})
         published_at, _ = last_offscreen_frame(snapshot)
         if published_at > latest:
             latest = published_at
@@ -252,32 +253,20 @@ def screenshot_bytes_valid(data: str) -> dict:
     }
 
 
-def runtime_string(base: str, expression: str) -> str | None:
-    """Read a primitive from Rechrom's fire-and-forget Runtime.evaluate bridge."""
-    marker = "__RECHROM_VALUE__"
+def runtime_string(cdp: RechromCDP, expression: str) -> str | None:
     try:
-        api(
-            base,
-            "Runtime.evaluate",
-            {
-                "expression": (
-                    "throw new Error(" + json.dumps(marker) + "+String(" + expression + "))"
-                )
-            },
-        )
-    except RuntimeError as error:
-        message = str(error)
-        if marker in message:
-            return message.split(marker, 1)[1]
-    return None
+        result = cdp.send("Runtime.evaluate", {"expression": f"String({expression})"})
+        return result["result"].get("value")
+    except RuntimeError:
+        return None
 
 
-def wait_for_window_scroll(base: str, expected_y: int, timeout: float = 5.0) -> float | None:
+def wait_for_window_scroll(cdp: RechromCDP, expected_y: int, timeout: float = 5.0) -> float | None:
     """Wait for the root programmatic-scroll promise, ignoring nested scroll noise."""
     deadline = time.monotonic() + timeout
     actual = None
     while time.monotonic() < deadline:
-        value = runtime_string(base, "window.scrollY")
+        value = runtime_string(cdp, "window.scrollY")
         try:
             actual = float(value) if value is not None else None
         except ValueError:
@@ -288,12 +277,12 @@ def wait_for_window_scroll(base: str, expected_y: int, timeout: float = 5.0) -> 
     return actual
 
 
-def wait_for_document_fonts(base: str, timeout: float = 15.0) -> dict:
+def wait_for_document_fonts(cdp: RechromCDP, timeout: float = 15.0) -> dict:
     deadline = time.monotonic() + timeout
     status = None
     while time.monotonic() < deadline:
         status = runtime_string(
-            base,
+            cdp,
             "document.fonts ? document.fonts.status : 'unsupported'",
         )
         if status in {"loaded", "unsupported"}:
@@ -302,7 +291,7 @@ def wait_for_document_fonts(base: str, timeout: float = 15.0) -> dict:
     return {"font_status": status, "timed_out": True}
 
 
-def wait_for_visible_images(base: str, timeout: float | None = None) -> dict:
+def wait_for_visible_images(cdp: RechromCDP, timeout: float | None = None) -> dict:
     if timeout is None:
         timeout = float(os.environ.get("RECHROM_VISIBLE_IMAGE_TIMEOUT", "15"))
     expression = """(() => {
@@ -328,7 +317,7 @@ def wait_for_visible_images(base: str, timeout: float | None = None) -> dict:
     deadline = time.monotonic() + timeout
     state = None
     while time.monotonic() < deadline:
-        raw = runtime_string(base, expression)
+        raw = runtime_string(cdp, expression)
         if raw:
             try:
                 state = json.loads(raw)
@@ -344,7 +333,7 @@ def wait_for_visible_images(base: str, timeout: float | None = None) -> dict:
 
 
 def capture_stable_screenshot(
-    base: str,
+    cdp: RechromCDP,
     *,
     target_id: int = 1,
     timeout: float = 5.0,
@@ -355,7 +344,7 @@ def capture_stable_screenshot(
     latest = None
     attempts = 0
     while time.monotonic() < deadline:
-        latest = api(base, "Page.captureScreenshot", {"target_id": target_id})["data"]
+        latest = cdp.send("Page.captureScreenshot", {"target_id": target_id})["data"]
         attempts += 1
         if latest == previous:
             repeats += 1
@@ -366,7 +355,7 @@ def capture_stable_screenshot(
             repeats = 0
         time.sleep(0.25)
     if latest is None:
-        latest = api(base, "Page.captureScreenshot", {"target_id": target_id})["data"]
+        latest = cdp.send("Page.captureScreenshot", {"target_id": target_id})["data"]
         attempts += 1
     return latest, False, attempts
 
@@ -384,26 +373,21 @@ def capture_rechrom(
 ):
     out.mkdir(parents=True, exist_ok=True)
     process = None
-    base = None
+    cdp = None
     results = []
     try:
         for site in sites:
             if process is None or process.poll() is not None:
-                process, base = start_rechrom(binary, width, height, dpr)
+                if cdp is not None:
+                    cdp.close()
+                process, cdp = start_rechrom(binary, width, height, dpr)
             row = {"id": site["id"], "url": site["url"], "screenshots": {}, "error": None}
             try:
-                recording = api(base, "Tracing.start", {
-                    "max_events": 500_000,
-                    "included_categories": [
-                        "navigation",
-                        "input",
-                        "paint",
-                        "compositor.frame",
-                        "frame",
-                        "present",
-                    ],
-                })["recording_id"]
-                api(base, "Page.navigate", {"url": site["url"]})
+                recording = cdp.start_trace([
+                    "navigation", "input", "paint", "compositor.frame", "frame", "present",
+                    "devtools.timeline", "disabled-by-default-devtools.timeline",
+                ])
+                cdp.send("Page.navigate", {"url": site["url"]})
                 navigation_started = time.monotonic()
                 ready_since = None
                 first_nonblank_ms = None
@@ -411,14 +395,14 @@ def capture_rechrom(
                 navigation_limit = max(45.0, minimum_navigation_ms / 1000.0 + 5.0)
                 while time.monotonic() - navigation_started < navigation_limit:
                     time.sleep(0.5)
-                    current = api(base, "Performance.snapshot", {"recording_id": recording})
+                    current = cdp.send("Performance.snapshot", {"recording_id": recording})
                     current_timing = trace_timing(current)
                     if (
                         current_timing.get("committed_ms") is not None
                         and current_timing.get("first_artifact_ms") is not None
                     ):
                         validation = screenshot_bytes_valid(
-                            api(base, "Page.captureScreenshot", {"target_id": 1})["data"]
+                            cdp.send("Page.captureScreenshot", {"target_id": 1})["data"]
                         )
                         if validation["nonblank"]:
                             first_nonblank_ms = first_nonblank_ms or (
@@ -449,36 +433,33 @@ def capture_rechrom(
                 if first_nonblank_ms is None:
                     raise RuntimeError("committed document did not publish a nonblank frame")
                 current_timing["first_nonblank_ms"] = first_nonblank_ms
-                row["render_readiness"] = wait_for_document_fonts(base)
+                row["render_readiness"] = wait_for_document_fonts(cdp)
                 if stabilize_style:
-                    before_settle_style = api(
-                        base,
+                    before_settle_style = cdp.send(
                         "Performance.snapshot",
                         {"recording_id": recording},
                     )
                     previous_frame = last_offscreen_frame(before_settle_style)
-                    api(base, "Runtime.evaluate", {"expression": "(() => { const root=document.documentElement; if(!root)return; let s=document.getElementById('__rechrom_compare_style'); if(!s){s=document.createElement('style');s.id='__rechrom_compare_style';root.appendChild(s)} s.textContent='*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important;scroll-behavior:auto!important}' })()"})
-                    wait_for_new_offscreen_frame(base, recording, previous_frame)
+                    cdp.send("Runtime.evaluate", {"expression": "(() => { const root=document.documentElement; if(!root)return; let s=document.getElementById('__rechrom_compare_style'); if(!s){s=document.createElement('style');s.id='__rechrom_compare_style';root.appendChild(s)} s.textContent='*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important;scroll-behavior:auto!important}' })()"})
+                    wait_for_new_offscreen_frame(cdp, recording, previous_frame)
                 if after_settle_script:
-                    before_after_settle = api(
-                        base,
+                    before_after_settle = cdp.send(
                         "Performance.snapshot",
                         {"recording_id": recording},
                     )
                     previous_frame = last_offscreen_frame(before_after_settle)
-                    api(
-                        base,
+                    cdp.send(
                         "Runtime.evaluate",
                         {"expression": after_settle_script},
                     )
-                    wait_for_new_offscreen_frame(base, recording, previous_frame)
+                    wait_for_new_offscreen_frame(cdp, recording, previous_frame)
                     probe = runtime_string(
-                        base,
+                        cdp,
                         "document.documentElement.dataset.rechromCompareProbe",
                     )
                     if probe is not None:
                         row["after_settle_probe"] = probe
-                row["render_readiness"]["after_style"] = wait_for_document_fonts(base)
+                row["render_readiness"]["after_style"] = wait_for_document_fonts(cdp)
                 # Resource completion can continue publishing replacement
                 # artifacts after load. Let the initial root-scroller geometry
                 # settle before measuring fixed scroll positions; otherwise the
@@ -486,14 +467,14 @@ def capture_rechrom(
                 time.sleep(1.5)
                 row["scroll_positions"] = {}
                 for y in site["scrolls"]:
-                    before = api(base, "Performance.snapshot", {"recording_id": recording})
+                    before = cdp.send("Performance.snapshot", {"recording_id": recording})
                     previous_frame = last_offscreen_frame(before)
                     previous_scroll_applied = last_scroll_applied(before)
-                    api(base, "Runtime.evaluate", {"expression": f"window.scrollTo(0,{int(y)});"})
-                    actual_root_y = wait_for_window_scroll(base, int(y))
+                    cdp.send("Runtime.evaluate", {"expression": f"window.scrollTo(0,{int(y)});"})
+                    actual_root_y = wait_for_window_scroll(cdp, int(y))
                     if int(y) != 0:
                         wait_for_offscreen_frame(
-                            base,
+                            cdp,
                             recording,
                             previous_frame,
                             previous_scroll_applied,
@@ -504,28 +485,28 @@ def capture_rechrom(
                     # so comparing an immediate Rechrom frame with Chrome at 200ms
                     # measures two different animation instants.
                     time.sleep(0.2)
-                    settled = api(base, "Performance.snapshot", {"recording_id": recording})
+                    settled = cdp.send("Performance.snapshot", {"recording_id": recording})
                     position = last_scroll_position(settled, previous_scroll_applied)
                     row["scroll_positions"][str(y)] = {
                         "requested_y": int(y),
                         "actual_y": actual_root_y,
                         "scroll_node": position.get("scroll_node") if position else None,
                         "scroll_height": runtime_string(
-                            base, "document.documentElement.scrollHeight"
+                            cdp, "document.documentElement.scrollHeight"
                         ),
                         "client_height": runtime_string(
-                            base, "document.documentElement.clientHeight"
+                            cdp, "document.documentElement.clientHeight"
                         ),
                     }
                     row["scroll_positions"][str(y)]["visible_images"] = (
-                        wait_for_visible_images(base)
+                        wait_for_visible_images(cdp)
                     )
                     # Scrolling can make a previously unused @font-face become
                     # selected during layout. Wait on the browser's real
                     # FontFaceSet state at every capture position, not only at
                     # initial navigation readiness.
                     row["scroll_positions"][str(y)]["font_readiness"] = (
-                        wait_for_document_fonts(base)
+                        wait_for_document_fonts(cdp)
                     )
                     post_scroll_settle_ms = float(
                         os.environ.get("RECHROM_COMPARE_POST_SCROLL_SETTLE_MS", "0")
@@ -535,34 +516,30 @@ def capture_rechrom(
                     if os.environ.get(
                         "SITE_COMPARE_FORCE_FULL_REPAINT_AFTER_SCROLL"
                     ) == "1":
-                        before_hidden = api(
-                            base,
+                        before_hidden = cdp.send(
                             "Performance.snapshot",
                             {"recording_id": recording},
                         )
                         previous_frame = last_offscreen_frame(before_hidden)
-                        api(
-                            base,
+                        cdp.send(
                             "Runtime.evaluate",
                             {
                                 "expression": "(() => { const root=document.documentElement; root.dataset.rechromPreviousVisibility=root.style.visibility; root.style.visibility='hidden'; })()"
                             },
                         )
-                        wait_for_new_offscreen_frame(base, recording, previous_frame)
-                        before_visible = api(
-                            base,
+                        wait_for_new_offscreen_frame(cdp, recording, previous_frame)
+                        before_visible = cdp.send(
                             "Performance.snapshot",
                             {"recording_id": recording},
                         )
                         previous_frame = last_offscreen_frame(before_visible)
-                        api(
-                            base,
+                        cdp.send(
                             "Runtime.evaluate",
                             {
                                 "expression": "(() => { const root=document.documentElement; root.style.visibility=root.dataset.rechromPreviousVisibility || ''; delete root.dataset.rechromPreviousVisibility; })()"
                             },
                         )
-                        wait_for_new_offscreen_frame(base, recording, previous_frame)
+                        wait_for_new_offscreen_frame(cdp, recording, previous_frame)
                         repaint_settle_ms = float(
                             os.environ.get(
                                 "SITE_COMPARE_FORCE_REPAINT_SETTLE_MS", "1000"
@@ -570,11 +547,11 @@ def capture_rechrom(
                         )
                         if repaint_settle_ms > 0:
                             time.sleep(repaint_settle_ms / 1000)
-                    data, stable_frame, stability_attempts = capture_stable_screenshot(base)
+                    data, stable_frame, stability_attempts = capture_stable_screenshot(cdp)
                     row["scroll_positions"][str(y)]["stable_frame"] = stable_frame
                     row["scroll_positions"][str(y)]["stability_attempts"] = stability_attempts
                     probe = runtime_string(
-                        base,
+                        cdp,
                         "document.documentElement.dataset.rechromCompareProbe",
                     )
                     if probe is not None:
@@ -587,20 +564,22 @@ def capture_rechrom(
                     row.setdefault("validation", {})[str(y)] = validation
                     if not validation["nonblank"]:
                         raise RuntimeError(f"blank screenshot at scroll {y}")
-                api(base, "Tracing.end", {})
-                final = api(base, "Performance.snapshot", {"recording_id": recording})
+                cdp.send("Tracing.end", {})
+                final = cdp.send("Performance.snapshot", {"recording_id": recording})
                 row["timing"] = trace_timing(final)
                 row["timing"]["first_nonblank_ms"] = first_nonblank_ms
             except Exception as error:
                 row["error"] = repr(error)
                 if process.poll() is None:
                     try:
-                        api(base, "Tracing.end", {})
+                        cdp.send("Tracing.end", {})
                     except Exception:
                         pass
             results.append(row)
             (out / "results.json").write_text(json.dumps(results, indent=2))
     finally:
+        if cdp is not None:
+            cdp.close()
         if process is not None and process.poll() is None:
             process.terminate()
             try:

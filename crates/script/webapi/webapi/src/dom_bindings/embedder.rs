@@ -562,6 +562,9 @@ impl DOMJavaScriptBindings {
     ) -> HostValue {
         self.window_store.WrapNative(Rc::new(deadline))
     }
+    pub fn ObserveMetrics(&self, observer: Option<webapi_window::performance::MetricObserver>) {
+        webapi_window::window_members::WindowMembers::ObserveMetrics(&*self.window_store, observer);
+    }
     /// The Window's clock and time origin for its Performance
     /// (`webapi_window::performance`, in the Window's wrapper store).
     pub(crate) fn BindPerformance(&self, timing: Rc<webapi_window::performance::WindowPerformanceTiming>) {

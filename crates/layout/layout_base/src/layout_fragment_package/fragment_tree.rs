@@ -3764,6 +3764,17 @@ impl PaintProperties {
             .unwrap_or(false)
     }
 
+    pub fn PaintLayerSelfNeedsRepaint(&self) -> bool {
+        self.SourcePaintLayer().map(PaintLayer::SelfNeedsRepaint).unwrap_or(true)
+    }
+
+    pub fn PaintNodeName(&self) -> Option<String> {
+        let node = self.SourceObject()?.GetNode()?;
+        Some(if node.IsDocumentNode() { "#document".to_owned() }
+            else if node.IsTextNode() { "#text".to_owned() }
+            else { node.LocalName().to_ascii_uppercase() })
+    }
+
     pub fn PaintLayerSelfOrDescendantNeedsRepaint(&self) -> bool {
         self.SourcePaintLayer().map(PaintLayer::SelfOrDescendantNeedsRepaint)
             .unwrap_or(true)

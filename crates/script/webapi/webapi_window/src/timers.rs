@@ -16,6 +16,7 @@ pub const MINIMUM_NESTED_TIMER_INTERVAL_MS: f64 = 4.0;
 
 #[derive(Clone)]
 pub struct Timer {
+    pub id: u64,
     pub callback: HostValue,
     pub arguments: Vec<HostValue>,
     pub due: Instant,
@@ -66,19 +67,15 @@ impl WindowTimers {
             delay
         };
         let due = Instant::now() + milliseconds(delay);
-        browser_tracing::instant(
-            "timer",
-            "TimerInstalled",
-            &[
-                ("id", id as f64),
-                ("delay_ms", delay),
-                ("nesting", nesting_level as f64),
-                ("repeating", repeating as u8 as f64),
-            ],
-        );
+        use browser_tracing::timeline as tl;
+        tl::instant(tl::TIMELINE, "TimerInstall", &|| {
+            tl::json!({"data":{"frame":tl::frame().id.to_string(), "timerId":id,
+                "timeout":delay,"singleShot":!repeating}})
+        });
         let replaced = self.timers.insert(
             id,
             Timer {
+                id,
                 callback,
                 arguments,
                 due,
@@ -96,6 +93,10 @@ impl WindowTimers {
 
     /// DOMTimer::RemoveByID.
     pub fn Remove(&mut self, id: u64) {
+        use browser_tracing::timeline as tl;
+        tl::instant(tl::TIMELINE, "TimerRemove", &|| {
+            tl::json!({"data":{"frame":tl::frame().id.to_string(),"timerId":id}})
+        });
         if let Some(timer) = self.timers.remove(&id) {
             self.timer_deadlines.remove(&(timer.due, id));
         }

@@ -143,6 +143,10 @@ impl super::lifecycle::PageLifecycle<'_> {
         let paint_time = clock.InputTime(std::time::Instant::now());
         let window = Rc::downgrade(&window);
         let largest_reported_size = timing.largest_reported_size.clone();
+        // Keep the navigation's original clock and identity through presentation.
+        let navigation = main.document.borrow().GetDocument().DocumentLoaderLoadTiming()
+            .and_then(|timing| timing.navigation_start.get());
+        let frame = self.state.FrameTree().root;
         self.state.event_timing_widget.RegisterPresentationCallback(Box::new(
             move |details: interaction::embedder::timing::PresentationTimingDetails| {
                 let Some(window) = window.upgrade() else {
@@ -155,6 +159,18 @@ impl super::lifecycle::PageLifecycle<'_> {
                 for report in pending {
                     let report = match report {
                         PendingPaintTimingReport::Paint { first_contentful } => {
+                            use browser_tracing::timeline as tl;
+                            if browser_tracing::enabled() {
+                                let ticks = CompositorTimeTicks::FromMicroseconds(details.timestamp.ToInternalValue());
+                                if let (Some(start), Some(at)) = (navigation, clock.Instant(ticks)) {
+                                    let name = if first_contentful { "firstContentfulPaint" } else { "firstPaint" };
+                                    tl::instant_at("loading,rail,devtools.timeline", name, Some(at), &|| {
+                                        tl::json!({"frame":frame.to_string(),"data":{
+                                            "navigationId":tl::navigation_id(frame, start),
+                                            "isMainFrame":true,"isOutermostMainFrame":true}})
+                                    });
+                                }
+                            }
                             PerformanceTimelineReport::PaintTiming {
                                 first_contentful,
                                 timing: info,
@@ -174,6 +190,19 @@ impl super::lifecycle::PageLifecycle<'_> {
                                 continue;
                             }
                             largest_reported_size.set(size);
+                            use browser_tracing::timeline as tl;
+                            if browser_tracing::enabled() {
+                                let ticks = CompositorTimeTicks::FromMicroseconds(details.timestamp.ToInternalValue());
+                                if let (Some(start), Some(at)) = (navigation, clock.Instant(ticks)) {
+                                    tl::instant_at("loading,rail,devtools.timeline", "largestContentfulPaint::Candidate", Some(at), &|| {
+                                        tl::json!({"frame":frame.to_string(),"data":{
+                                            "navigationId":tl::navigation_id(frame, start),
+                                            "isMainFrame":true,"isOutermostMainFrame":true,
+                                            "type":if url.is_empty() {"text"} else {"image"},
+                                            "size":size,"nodeId":element,"imageUrl":url}})
+                                    });
+                                }
+                            }
                             PerformanceTimelineReport::LargestContentfulPaint {
                                 timing: info,
                                 size,
@@ -472,13 +501,19 @@ impl FrameDocument {
             }
         }
         // TRACE_EVENT_INSTANT("loading", "LayoutShift", PerFrameTraceData).
-        if browser_tracing::enabled() {
-            let mut trace = browser_tracing::span("loading", "LayoutShift");
-            trace.set("score", score);
-            trace.set("weighted_score_delta", weighted_score);
-            trace.set("cumulative_score", timing.layout_shift_score.get());
-            trace.set("had_recent_input", f64::from(u8::from(had_recent_input)));
-        }
+        use browser_tracing::timeline as tl;
+        tl::instant("loading", "LayoutShift", &|| {
+            let impacted: Vec<_> = sources.iter().map(|s| {
+                let a = &s.previous_rect;
+                let b = &s.current_rect;
+                tl::json!({"node_id":s.node, "old_rect":[a.x,a.y,a.width,a.height],
+                        "new_rect":[b.x,b.y,b.width,b.height]})
+            }).collect();
+            tl::json!({"frame":tl::frame().id.to_string(),"data":{
+                "score":score, "weighted_score_delta":weighted_score,
+                "cumulative_score":timing.layout_shift_score.get(),
+                "had_recent_input":had_recent_input,"impacted_nodes":impacted}})
+        });
         let Some(window) = main.Window() else {
             return;
         };

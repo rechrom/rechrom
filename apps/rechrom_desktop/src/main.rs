@@ -17,6 +17,9 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod cli;
 mod memory_diagnostics;
+#[cfg(feature = "devtools-remote")]
+mod remote;
+#[cfg(feature = "cdp")]
 mod sampling_profiler;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -31,7 +34,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     platform_desktop::interaction_text_settings::initialize()?;
     platform_desktop::scrollbar_theme_settings::initialize()?;
     memory_diagnostics::start_sampler();
-    let Some((mut options, headless)) = cli::parse()? else {
+    let Some((mut options, headless, port)) = cli::parse()? else {
         return Ok(());
     };
     if !headless && options.user_data_dir.is_none() {
@@ -39,9 +42,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if !headless {
         options.working_directory = Some(std::env::current_dir()?);
-        options.show_devtools = Some(platform_desktop::devtools_window::show);
     }
-    sampling_profiler::attach();
+    #[cfg(feature = "cdp")]
+    let ready = {
+        #[cfg(feature = "devtools-remote")]
+        let initialize = platform.presentation_thread.clone();
+        move |endpoint: browser_app::CdpEndpoint| {
+            let endpoint =
+                endpoint.with_sampling_profiler(std::sync::Arc::new(sampling_profiler::handle));
+            #[cfg(feature = "devtools-remote")]
+            if let Some(port) = port {
+                remote::serve(port, endpoint, initialize)?;
+            }
+            #[cfg(not(feature = "devtools-remote"))]
+            let _ = (endpoint, port);
+            Ok(())
+        }
+    };
+    #[cfg(not(feature = "cdp"))]
+    let _ = port;
     // The audio output Web Audio's AudioContexts open (headless keeps the
     // null device).
     if !headless {
@@ -53,7 +72,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     platform.user_agent = platform_desktop::system_info::user_agent_platform();
     let create_timer = platform.create_timer.clone();
     if headless {
-        return browser_app::run_headless(
+        #[cfg(not(feature = "cdp"))]
+        use browser_app::run_headless as run;
+        #[cfg(feature = "cdp")]
+        use browser_app::run_headless_with_cdp as run;
+        return run(
             options,
             platform,
             platform_desktop::headless_services(),
@@ -64,13 +87,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     notify,
                 )
             },
+            #[cfg(feature = "cdp")]
+            ready,
         );
     }
     // The full-size macOS content view extends beneath the window buttons.
     #[cfg(target_os = "macos")]
-    if let Some(strip) = options.layout.as_mut().and_then(|layout| layout.tab_strip.as_mut()) {
+    if let Some(strip) = options
+        .layout
+        .as_mut()
+        .and_then(|layout| layout.tab_strip.as_mut())
+    {
         strip.leading_inset = 92;
     }
     let events = platform_desktop::window::WindowLoop::new(create_timer)?;
-    browser_app::run(options, platform, events)
+    #[cfg(not(feature = "cdp"))]
+    use browser_app::run;
+    #[cfg(feature = "cdp")]
+    use browser_app::run_with_cdp as run;
+    run(
+        options,
+        platform,
+        events,
+        #[cfg(feature = "cdp")]
+        ready,
+    )
 }

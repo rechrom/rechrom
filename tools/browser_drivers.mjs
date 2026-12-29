@@ -1,6 +1,6 @@
 // Shared headless-browser drivers for the Rechrom-vs-Edge comparison tools
-// (tools/interaction_compare.mjs, tools/site_journey.mjs): the Rechrom HTTP
-// DevTools transport, Edge over CDP WebSocket, key-event synthesis, PNG
+// (tools/interaction_compare.mjs, tools/site_journey.mjs): Rechrom and Edge
+// over CDP WebSocket, key-event synthesis, PNG
 // decode/encode and the union-mask pixel diff of tools/pixel_diff.py.
 //
 // Zero dependencies: Node >= 22 (global fetch and WebSocket, zlib).
@@ -95,7 +95,7 @@ export async function evaluateRetry(driver, expression, tries = 3) {
 // ---------------------------------------------------------------- Rechrom
 
 // Input.dispatchWheel takes window CSS coordinates (toolbar included, see
-// crates/browser/devtools WheelInjection) while mouse input takes page
+// devtools/backend WheelInjection) while mouse input takes page
 // coordinates; browser_app::layout::BrowserLayout::DESKTOP.top_height() is the toolbar height.
 const RECHROM_WHEEL_Y_OFFSET = Number(process.env.IC_RECHROM_WHEEL_Y_OFFSET ?? 86);
 
@@ -133,75 +133,56 @@ export class RechromDriver {
       this.proc.once("exit", code => { clearTimeout(timer); reject(new Error(`Rechrom exited early (${code})`)); });
     });
     this.proc.stdout.resume();
-    // The HTTP endpoint comes up before the Page target is registered.
+    const targets = await (await fetch(this.base + "/json/list")).json();
+    this.cdp = new CDP(targets.find(t => t.type === "page").webSocketDebuggerUrl);
+    await this.cdp.connect();
     const deadline = Date.now() + 30000;
     for (;;) {
       try { if ((await this.evaluate("1")) === 1) break; } catch (e) {
-        if (Date.now() > deadline) throw new Error(`Rechrom target not ready: ${e.message}`);
+        if (this.crashed()) throw e;
       }
+      if (Date.now() > deadline) throw new Error("Rechrom target not ready");
       await sleep(200);
     }
   }
   crashed() { return !this.proc || this.proc.exitCode !== null || this.proc.signalCode !== null; }
   exitInfo() { return this.proc ? { exitCode: this.proc.exitCode, signal: this.proc.signalCode } : null; }
-  async api(method, params = {}, timeoutMs = this.options.apiTimeoutMs || 30000) {
+  async send(method, params = {}, timeoutMs = this.options.cdpTimeoutMs || 30000) {
     if (this.crashed()) throw new Error(`Rechrom process exited (${this.proc?.exitCode})`);
-    let response;
-    try {
-      response = await fetch(this.base + "/api", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ method, params: { ...params, target_id: 1 } }),
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-    } catch (e) {
-      if (e?.name === "TimeoutError") throw new Error(`Rechrom /api ${method} timeout`);
-      throw e;
-    }
-    const value = await response.json();
-    if (value.error !== undefined) throw new Error(String(value.error));
-    return value.result || {};
+    const value = await this.cdp.request(method, params, undefined, timeoutMs);
+    if (value.exceptionDetails) throw new Error(value.exceptionDetails.text);
+    return value;
   }
-  // Runtime.evaluate on this transport returns no value; the value rides in a
-  // thrown exception's message (as tools/site_compare.py runtime_string).
   async evaluate(expression) {
-    const marker = "__IC_VALUE__";
-    try {
-      await this.api("Runtime.evaluate", {
-        expression: `throw new Error(${JSON.stringify(marker)} + JSON.stringify((function(){ return (${expression}); })()))`,
-      });
-    } catch (error) {
-      const message = String(error.message);
-      const at = message.indexOf(marker);
-      if (at >= 0) return decodeValue(message.slice(at + marker.length));
-      throw new Error(`evaluate failed: ${message.slice(0, 500)}`);
-    }
-    throw new Error("evaluate returned without the value marker");
+    const { result } = await this.send("Runtime.evaluate", {
+      expression: `JSON.stringify((function(){ return (${expression}); })())`,
+    });
+    return decodeValue(result.value);
   }
   async run(expression) {
-    await this.api("Runtime.evaluate", { expression });
+    await this.send("Runtime.evaluate", { expression });
   }
-  async navigate(url) { await this.api("Page.navigate", { url }); }
+  async navigate(url) { await this.send("Page.navigate", { url }); }
   // Page.addScriptToEvaluateOnNewDocument: `source` runs in every new
   // Document's main world (main frame and iframes) before any page script.
   // Returns the identifier for removeInitScript.
   async addInitScript(source, { runImmediately = false } = {}) {
-    const r = await this.api("Page.addScriptToEvaluateOnNewDocument", { source, runImmediately });
+    const r = await this.send("Page.addScriptToEvaluateOnNewDocument", { source, runImmediately });
     return r.identifier;
   }
   async removeInitScript(identifier) {
-    await this.api("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+    await this.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
   }
   async mouse(type, x, y, button = "left", clickCount = 1) {
     if (type === "mousePressed") this.buttons = 1;
     const params = { type, x: Math.max(0, x), y: Math.max(0, y), clickCount };
     // Rechrom derives `buttons` of a move from its `button` (CDP-shaped).
     params.button = type === "mouseMoved" ? (this.buttons ? button : "none") : button;
-    await this.api("Input.dispatchMouseEvent", params);
+    await this.send("Input.dispatchMouseEvent", params);
     if (type === "mouseReleased") this.buttons = 0;
   }
-  async key(event) { await this.api("Input.dispatchKeyEvent", event); }
-  async insertText(text) { await this.api("Input.insertText", { text }); }
+  async key(event) { await this.send("Input.dispatchKeyEvent", event); }
+  async insertText(text) { await this.send("Input.insertText", { text }); }
   async wheel(x, y, dx, dy) {
     // Precise (pixel) wheel gesture, shaped as CDP Input.dispatchMouseEvent
     // mouseWheel builds it (devtools/protocol/input_handler.cc): one
@@ -209,8 +190,8 @@ export class RechromDriver {
     // separate zero-delta began would be dispatched by Blink as an extra DOM
     // wheel event (MouseWheelEventManager::HandleWheelEvent).
     const p = { x: Math.max(0, x), y: Math.max(0, y + RECHROM_WHEEL_Y_OFFSET), precise: true };
-    await this.api("Input.dispatchWheel", { ...p, delta_x: dx, delta_y: dy, phase: "began" });
-    await this.api("Input.dispatchWheel", { ...p, delta_x: 0, delta_y: 0, phase: "ended" });
+    await this.send("Input.dispatchWheel", { ...p, delta_x: dx, delta_y: dy, phase: "began" });
+    await this.send("Input.dispatchWheel", { ...p, delta_x: 0, delta_y: 0, phase: "ended" });
   }
   // CDP-shaped Input.dispatchTouchEvent (page coordinates, as mouse input):
   // type touchStart|touchMove|touchEnd|touchCancel; touchEnd/touchCancel take
@@ -218,13 +199,13 @@ export class RechromDriver {
   async touch(type, points = []) {
     const touchPoints = points.map((p, i) => ({ x: Math.max(0, p.x), y: Math.max(0, p.y), id: p.id ?? i,
       radiusX: p.radiusX ?? 1, radiusY: p.radiusY ?? 1, force: p.force ?? 1 }));
-    await this.api("Input.dispatchTouchEvent", { type, touchPoints });
+    await this.send("Input.dispatchTouchEvent", { type, touchPoints });
   }
   // Rechrom has no touch emulation switch; its environment (maxTouchPoints,
   // pointer media) is whatever the embedding reports and is probed instead.
   async setTouchEmulation() {}
   async screenshot() {
-    const r = await this.api("Page.captureScreenshot", {});
+    const r = await this.send("Page.captureScreenshot", {});
     return Buffer.from(r.data, "base64");
   }
   // Page errors and panics written to stderr since the last call, plus
@@ -253,6 +234,7 @@ export class RechromDriver {
     } catch { return []; }
   }
   async close() {
+    this.cdp?.ws.close();
     if (this.proc && this.proc.exitCode === null) {
       if (process.platform === "win32") {
         try { spawn("taskkill", ["/T", "/F", "/PID", String(this.proc.pid)], { stdio: "ignore" }); } catch {}
@@ -285,6 +267,10 @@ export class CDP {
       this.ws.addEventListener("open", resolve, { once: true });
       this.ws.addEventListener("error", reject, { once: true });
     });
+    this.ws.addEventListener("close", () => {
+      for (const pending of this.pending.values()) pending.reject(new Error("CDP connection closed"));
+      this.pending.clear();
+    });
     this.ws.addEventListener("message", event => {
       const message = JSON.parse(event.data);
       if (!message.id) {
@@ -302,6 +288,7 @@ export class CDP {
   }
   on(listener) { this.listeners.push(listener); }
   request(method, params = {}, sessionId, timeoutMs = 30000) {
+    if (this.ws.readyState !== WebSocket.OPEN) return Promise.reject(new Error("CDP connection closed"));
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { if (this.pending.delete(id)) reject(new Error(`${method} timeout`)); }, timeoutMs);

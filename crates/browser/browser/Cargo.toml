@@ -40,6 +40,7 @@ cssom = { path = "../../dom/cssom" }
 dom = { path = "../../dom/dom" }
 html_parser = { path = "../../loader/html_parser" }
 javascript = { path = "../../script/javascript" }
+webapi_css = { path = "../../script/webapi/webapi_css", optional = true }
 webapi = { path = "../../script/webapi/webapi" }
 image_decoders = { path = "../../loader/image_decoders" }
 document_image = { path = "../document_image" }
@@ -68,6 +69,7 @@ loader = { path = "../../loader/loader", features = ["test_support"] }
 browser = { path = ".", features = ["synchronous_presenter"] }
 
 [features]
+inspector = ["script_runner/inspector", "javascript/inspector", "style/inspector", "dep:webapi_css"]
 default = ["inline_layout"]
 inline_layout = ["layout/inline_layout"]
 webgl_vertical_slice = ["webapi/webgl_vertical_slice"]

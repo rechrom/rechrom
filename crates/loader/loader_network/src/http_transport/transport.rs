@@ -55,6 +55,7 @@ pub struct HTTPResponseData {
     /// The redirects followed before this response, in order.
     pub redirects: Vec<RedirectInfo>,
     pub send_start: Option<Instant>,
+    pub headers_end: Option<Instant>,
     pub response_end: Option<Instant>,
     pub expected_content_length: Option<u64>,
     pub headers: Vec<(String, String)>,
@@ -115,6 +116,8 @@ pub enum HTTPStreamEvent {
         /// The response's header fields (Content-Range, Accept-Ranges and
         /// Content-Length for a ranged media load).
         headers: Vec<(String, String)>,
+        send_start: Option<Instant>,
+        headers_end: Option<Instant>,
         expected_content_length: Option<u64>,
         status: i64,
         final_url: String,
@@ -146,6 +149,8 @@ impl HTTPResponseData {
         let HTTPResponseData {
             redirects,
             headers,
+            send_start,
+            headers_end,
             expected_content_length,
             status,
             final_url,
@@ -168,6 +173,8 @@ impl HTTPResponseData {
         HTTPStreamEvent::Response {
             redirects,
             headers,
+            send_start,
+            headers_end,
             expected_content_length,
             status,
             final_url,

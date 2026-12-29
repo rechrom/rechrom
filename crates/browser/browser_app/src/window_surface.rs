@@ -123,6 +123,7 @@ impl DisplayTarget {
 
     /// Sample the completed memory target's page region for an active
     /// DevTools screencast.
+    #[cfg(feature = "cdp")]
     pub(crate) fn screencast(&self, viewport: crate::engine::Viewport, sequence: u64) {
         if let Self::Offscreen(device) = self {
             let last = device.last.lock().unwrap();

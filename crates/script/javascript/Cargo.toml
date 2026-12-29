@@ -3,6 +3,9 @@ name = "javascript"
 version = "0.0.1"
 edition = "2021"
 
+[features]
+inspector = []
+
 [dependencies]
 icu = { path = "../../base/icu" }
 dom_values = { path = "../../base/dom_values" }

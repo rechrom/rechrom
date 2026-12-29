@@ -3,7 +3,6 @@
 #![allow(non_snake_case)]
 mod color_chooser;
 pub mod cursor_screen_info;
-pub mod devtools_window;
 mod file_chooser;
 pub mod high_resolution_timer;
 mod host_time_zone;

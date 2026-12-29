@@ -359,7 +359,11 @@ impl<'a> EventDispatcher<'a> {
             self.context_.local_events.IsMainSequence(),
         ));
         debug_assert!(self.event_.borrow().BaseEvent().RawTarget().is_some());
-        // TODO: cc:258-260 DevTools EventDispatch timeline instrumentation.
+        // event_dispatcher.cc:258. The borrow ends before any listener runs.
+        use browser_tracing::timeline as tl;
+        let _dispatch = tl::span(tl::TIMELINE, "EventDispatch", &|| {
+            tl::json!({"data":{"type":self.event_.borrow().BaseEvent().r#type()}})
+        });
         let mut pre_dispatch_event_handler_result = None;
         if self.DispatchEventLegacyPreActivationBehavior(
             activation_target.as_ref(),

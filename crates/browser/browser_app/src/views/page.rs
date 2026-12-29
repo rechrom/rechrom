@@ -95,6 +95,9 @@ input{{flex:1;min-width:8px;width:100%;height:{input}px;padding:0 10px 0 {left}p
             ".embedded-view{{display:block;position:absolute;left:0;right:0;top:{}px;bottom:0;overflow:hidden;pointer-events:none}}.embedded-view[native-input]{{pointer-events:auto}}",
             self.layout.top_height(),
         ).unwrap();
+        // The parent layout owns the child widgets' geometry. The main
+        // content fills all remaining space when no page is displayed.
+        html.push_str("#workspace{display:flex}#workspace>.embedded-view{position:relative;top:auto;bottom:auto;left:auto;right:auto;min-width:0}#content{flex:1 1 0}#sidebar{display:none}#sidebar[page]{display:block;flex:0 0 460px;max-width:50%;pointer-events:auto}");
         if nav.at_bottom {
             html.push_str(include_str!("bottom.css"));
             write!(
@@ -176,9 +179,15 @@ input{{flex:1;min-width:8px;width:100%;height:{input}px;padding:0 10px 0 {left}p
             write!(html, r#"<button id="cancel" aria-label="Cancel">{cancel}</button>"#).unwrap();
         }
         html.push_str("</div>");
-        for id in super::EMBEDDED_VIEWS {
-            let input = if id == "content" { " native-input" } else { "" };
-            write!(html, r#"<web-contents id="{id}" class="embedded-view"{input}></web-contents>"#).unwrap();
+        html.push_str(r#"<div id="workspace" class="embedded-view"><web-contents id="content" class="embedded-view" native-input></web-contents>"#);
+        #[cfg(feature = "cdp")]
+        html.push_str(r#"<div id="inspector-highlight" style="display:none"></div>"#);
+        for id in super::MOUNT_POINTS {
+            write!(html, r#"<web-contents id="{id}" class="embedded-view"></web-contents>"#).unwrap();
+        }
+        html.push_str("</div>");
+        for id in &super::EMBEDDED_VIEWS[1..] {
+            write!(html, r#"<web-contents id="{id}" class="embedded-view"></web-contents>"#).unwrap();
         }
         if nav.at_bottom {
             html.push_str(r#"<div id="panel"></div>"#);

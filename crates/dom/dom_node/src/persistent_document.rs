@@ -2130,9 +2130,9 @@ impl PersistentDocument {
             String::new(),
             Vec::new(),
         );
-        document
-            .document_types
-            .insert(document.arena[document.root].id, DOMDocumentType::kHTML);
+        let root_id = document.arena[document.root].id;
+        document.lifecycle.document_node_id.set(root_id);
+        document.document_types.insert(root_id, DOMDocumentType::kHTML);
         document
     }
 

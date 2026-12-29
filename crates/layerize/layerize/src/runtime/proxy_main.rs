@@ -334,7 +334,9 @@ impl ProxyMain {
         features: &dyn PropertyTreeFeatures,
         client: &mut dyn LayerTreeHostClient,
     ) -> MainFrameResult {
-        let answer = self.RunBeginMainFrame(state, layerize, features, client);
+        // Hold the trace until the answer has been handed to ProxyImpl.
+        let mut commit = None;
+        let answer = self.RunBeginMainFrame(state, layerize, features, client, &mut commit);
         let mut post_trace = browser_tracing::span("layerize", "Layerize.ProxyMain.PostToImpl");
         // PAC scroll callbacks fired by the lifecycle's PAC update reach the
         // embedder in the same task (cc::ScrollCallbacks).
@@ -387,6 +389,7 @@ impl ProxyMain {
         layerize: &RefCell<LayerizeEngine>,
         features: &dyn PropertyTreeFeatures,
         client: &mut dyn LayerTreeHostClient,
+        commit: &mut Option<browser_tracing::Span>,
     ) -> MainFrameAnswer {
         let mut state = *state;
         assert_eq!(
@@ -496,6 +499,11 @@ impl ProxyMain {
         // proxy_main.cc:355-377: Blink's BeginMainFrame (animations, rAF)
         // and its lifecycle, including Paint and PaintArtifactCompositor::
         // Update (RequestMainFrameUpdate -> UpdateLayerTreeHost).
+        use browser_tracing::timeline as tl;
+        tl::instant(tl::FRAMES, "BeginMainThreadFrame", &|| {
+            let mut main = layerize.borrow_mut();
+            tl::json!({"layerTreeId":main.LayerTreeId(),"data":{"frameId":main.SourceFrameNumber()}})
+        });
         client.BeginMainFrame(&state.begin_frame_args);
         // cc/trees/proxy_main.cc:369-377. Replay before the lifecycle can
         // replace or delete resources while updating the layer tree.
@@ -520,6 +528,11 @@ impl ProxyMain {
             );
         }
         // proxy_main.cc:434-460.
+        if browser_tracing::enabled() {
+            *commit = Some(tl::span(tl::DETAIL, "Commit", &|| {
+                tl::json!({"layerTreeId":main.LayerTreeId(), "frameSeqId":state.begin_frame_args.frame_id.sequence_number})
+            }));
+        }
         let should_update_layers = {
             let mut pipeline = self.endpoint.pipeline();
             // cc/trees/proxy_main.cc:437-442. CanDraw stays false until

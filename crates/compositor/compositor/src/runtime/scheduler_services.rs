@@ -195,7 +195,11 @@ impl SchedulerHost for EngineSchedulerHost {
     }
     // The host id names the Scheduler's LayerTreeHost; this host serves that
     // one Engine, so the consumer needs only the value.
-    fn NeedsBeginFrameChanged(&self, _layer_tree_host_id: i32, needed: bool) {
+    fn NeedsBeginFrameChanged(&self, layer_tree_host_id: i32, needed: bool) {
+        use browser_tracing::timeline as tl;
+        tl::instant(tl::FRAMES, "NeedsBeginFrameChanged", &|| {
+            tl::json!({"layerTreeId":layer_tree_host_id,"data":{"needsBeginFrame":needed}})
+        });
         self.effects
             .0
             .lock()

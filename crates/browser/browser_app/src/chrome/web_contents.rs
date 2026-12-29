@@ -28,6 +28,7 @@ pub(crate) enum Command {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Target {
+    pub page_id: crate::PageId,
     pub document: Document,
     pub loading: bool,
 }
@@ -36,6 +37,15 @@ pub(crate) struct Target {
 pub(crate) struct Geometry {
     pub viewport: Viewport,
     pub origin: Offset,
+}
+
+/// A mount point resolved by the trusted root document after layout.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct MountLayout {
+    pub element: &'static str,
+    pub page: crate::PageId,
+    pub geometry: Geometry,
+    pub accepts_input: bool,
 }
 
 /// Private, document-scoped input to the controls script. No content
@@ -68,6 +78,26 @@ impl WebContentsElement {
     /// first child Surface exists. Only the main slot sizes a tab.
     pub fn geometry(page: &Page, scale: f64) -> Option<Geometry> {
         let element = crate::page_dom::find_web_contents(page, "content")?;
+        Some(Self::box_geometry(page, scale, element)?.0)
+    }
+
+    pub fn page_id(page: &Page, element: dom::Element) -> Option<crate::PageId> {
+        let owner = page.Document();
+        let document = owner.GetDocument();
+        let node = document.Node(element.Index(document)?);
+        crate::PageId::parse(&node.FindAttribute("page")?.value)
+    }
+
+    pub fn mounts(page: &Page, scale: f64) -> Vec<MountLayout> {
+        crate::views::MOUNT_POINTS.iter().filter_map(|&name| {
+            let element = crate::page_dom::find_web_contents(page, name)?;
+            let id = Self::page_id(page, element)?;
+            let (geometry, accepts_input) = Self::box_geometry(page, scale, element)?;
+            Some(MountLayout { element: name, page: id, geometry, accepts_input })
+        }).collect()
+    }
+
+    fn box_geometry(page: &Page, scale: f64, element: dom::Element) -> Option<(Geometry, bool)> {
         let _lease = page.LeaseLayoutDocument();
         let layout = page.GetLayoutEngine();
         let node = layout.Query().Output()?.Node(element.Id())?;
@@ -84,7 +114,7 @@ impl WebContentsElement {
             toolbar_height: 0,
             toolbar_at_bottom: false,
         };
-        viewport.valid().then_some(Geometry { viewport, origin })
+        viewport.valid().then_some((Geometry { viewport, origin }, node.VisibleToHitTesting()))
     }
 
     pub fn input_binding(&self) -> Option<(u64, Document)> {

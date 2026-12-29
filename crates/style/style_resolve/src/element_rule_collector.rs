@@ -1699,6 +1699,10 @@ pub struct RuleMatchReport {
 /// StyleResolver::StyleRulesForElement (style_resolver.cc:2445-2458) like an
 /// entry of Blink's StyleRuleList.
 pub struct SerializationDeclaration {
+    // Preserve selector identity only in inspector builds. Do not serialize
+    // selectors during ordinary style resolution or editing.
+    #[cfg(feature = "inspector")]
+    pub rule: Rc<StyleRule>,
     pub origin: CascadeOrigin,
     pub properties: Rc<style_parser::css_property_value_set::CSSPropertyValueSetRuleHandle>,
 }
@@ -2070,6 +2074,8 @@ pub fn CollectRuleMatchesIntoWithPurpose<'d>(
             .map(|rule| SerializationDeclaration {
                 origin,
                 properties: rule.Properties().clone(),
+                #[cfg(feature = "inspector")]
+                rule,
             })
             .collect()
     } else {
@@ -2205,6 +2211,8 @@ pub fn CollectShadowRuleMatchesIntoWithPurpose(
             .map(|rule| SerializationDeclaration {
                 origin: CascadeOrigin::kAuthor,
                 properties: rule.Properties().clone(),
+                #[cfg(feature = "inspector")]
+                rule,
             })
             .collect()
     } else {

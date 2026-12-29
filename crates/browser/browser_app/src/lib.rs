@@ -12,7 +12,9 @@ mod browser_window;
 mod chrome;
 mod color_chooser;
 mod crash_report;
+#[cfg(feature = "cdp")]
 mod devtools_drag;
+#[cfg(feature = "cdp")]
 mod devtools_host;
 mod display;
 mod engine;
@@ -21,7 +23,10 @@ mod file_chooser;
 mod headless;
 mod input;
 mod input_surface_routing;
+#[cfg(feature = "cdp")]
+mod inspector;
 pub mod layout;
+mod mount;
 mod navigation;
 mod options;
 mod page_dom;
@@ -32,6 +37,7 @@ mod presentation_runtime;
 mod profile;
 mod renderer_runtime;
 mod scheduler;
+#[cfg(feature = "cdp")]
 mod screencast;
 mod tabs;
 mod user_agent_metadata;
@@ -57,3 +63,20 @@ pub struct UserEvent(engine::UserEvent);
 pub use headless::run as run_headless;
 pub use options::{normalize_address, MainThreadPolicy, Options};
 pub use platform::font::{FontProvider, FontServices};
+
+#[cfg(feature = "cdp")]
+pub use devtools_backend::{CdpChannel, CdpError, CdpEvent, CdpTarget, TargetInfo};
+#[cfg(feature = "cdp")]
+pub use devtools_host::CdpEndpoint;
+#[cfg(feature = "cdp-diagnostics")]
+pub use inspector::tracing::analyze_snapshot;
+#[cfg(feature = "cdp")]
+pub use app::run_with_cdp;
+#[cfg(feature = "cdp")]
+pub use headless::run_with_cdp as run_headless_with_cdp;
+
+#[cfg(feature = "devtools-ui")]
+mod tools_page;
+#[cfg(feature = "devtools-ui")]
+pub use tools_page::DevTools;
+pub use mount::{MountedPage, PageId, PageOptions};

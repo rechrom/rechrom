@@ -21,6 +21,7 @@
 //! content/browser/web_contents/web_contents_impl.cc:956-1002,7557-7569,
 //! 9061-9086; third_party/blink/public/mojom/choosers/color_chooser.mojom.
 use crate::scheduler::TaskRunner;
+#[cfg(feature = "cdp")]
 use std::sync::Arc;
 
 use browser::page::{ColorChooserCompletion, RunColorChooserRequest};
@@ -33,6 +34,7 @@ pub(crate) fn run(
     request: RunColorChooserRequest,
     services: &platform::host::WindowServices,
     reply: TaskRunner<Command>,
+    #[cfg(feature = "cdp")] inspector: &devtools_backend::Inspector,
 ) {
     let chooser_id = request.chooser_id;
     let send = move |reply_sender: &TaskRunner<Command>, color: Option<u32>, end: bool| {
@@ -51,6 +53,7 @@ pub(crate) fn run(
     };
     // IdentifiersFactory::FrameId: "1" is the main frame, the frame token
     // names a child frame (as Page.fileChooserOpened reports it).
+    #[cfg(feature = "cdp")]
     let frame_id = if request.is_main_frame {
         "1".to_owned()
     } else {
@@ -61,11 +64,13 @@ pub(crate) fn run(
         .iter()
         .map(|suggestion| (suggestion.color, suggestion.label.clone()))
         .collect();
+    #[cfg(feature = "cdp")]
     let devtools_reply = {
         let reply = reply.clone();
         Arc::new(move |color: Option<u32>, end: bool| send(&reply, color, end))
     };
-    if devtools::report_color_chooser_opened(
+    #[cfg(feature = "cdp")]
+    if inspector.report_color_chooser_opened(
         chooser_id,
         &frame_id,
         request.input,

@@ -360,7 +360,7 @@ function classifyFailure(d, e) {
   // failed (AGENTS.md 1.5 PageError); every later call reports it.
   const stopped = /Page \d+\/\d+ stopped[^\n]*/.exec(String(e.message));
   if (stopped) return new Crash(`page stopped: ${stopped[0].slice(0, 300)}`);
-  if (/\/api .* timeout|Runtime\.evaluate timeout|captureScreenshot timeout/i.test(String(e.message))) {
+  if (/CDP connection closed|Runtime\.evaluate timeout|captureScreenshot timeout/i.test(String(e.message))) {
     return new Crash(`hang: ${e.message}`);
   }
   return null;
@@ -552,7 +552,7 @@ async function runJourney(d, site, plan, label, siteDir, args) {
 
 async function runBrowser(kind, label, site, plan, siteDir, args) {
   const make = () => (kind === "rechrom"
-    ? new RechromDriver(path.resolve(args.rechrom), args.width, args.height, siteDir, label, { apiTimeoutMs: 25000 })
+    ? new RechromDriver(path.resolve(args.rechrom), args.width, args.height, siteDir, label, { cdpTimeoutMs: 25000 })
     : new EdgeDriver(args.edge, args.width, args.height, siteDir, label, { disableSmoothScrolling: true, collectErrors: true }));
   let d = make();
   const started = Date.now();

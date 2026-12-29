@@ -53,6 +53,15 @@ impl LayoutNode<'_> {
         has_frame_view: bool,
         standardized_browser_zoom: bool,
     ) -> Vec<gfx::QuadF> {
+        self.ElementQuads(has_frame_view,standardized_browser_zoom, crate::internal::layout_object::BoxQuadType::kBorder)
+    }
+    /// The same absolute, scroll- and zoom-adjusted geometry for the four CSS boxes.
+    pub fn BoxModelQuads(&self, standardized_browser_zoom:bool) -> [Vec<gfx::QuadF>;4] {
+        use crate::internal::layout_object::BoxQuadType::*;
+        [kContent,kPadding,kBorder,kMargin].map(|kind| self.ElementQuads(true,standardized_browser_zoom,kind))
+    }
+    fn ElementQuads(&self, has_frame_view:bool, standardized_browser_zoom:bool,
+        kind:crate::internal::layout_object::BoxQuadType) -> Vec<gfx::QuadF> {
         let _scope = LayoutPassScope::new(
             &self.output.engine.algorithms_,
             &self.output.engine.objects_,
@@ -61,7 +70,7 @@ impl LayoutNode<'_> {
         self.object.AbsoluteQuads(
             &mut quads,
             crate::internal::map_coordinates_flags::MapCoordinatesFlags::default(),
-            crate::internal::layout_object::BoxQuadType::kBorder,
+            kind,
         );
         AdjustQuads(
             &mut quads,

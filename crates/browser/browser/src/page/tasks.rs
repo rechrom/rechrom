@@ -4,6 +4,7 @@
 //! evaluates the embedder's scripts (ScriptController::
 //! ExecuteScriptInMainWorld).
 use super::*;
+use script_runner::local_dom_window::EvaluationMode;
 
 /// Script evaluation and task turns.
 impl Page {
@@ -34,23 +35,38 @@ impl Page {
     }
 
     pub fn Evaluate(&mut self, source: &str, source_name: &str) -> io::Result<JavaScriptResult> {
-        self.EvaluateWithDisposition(source, source_name, false)
+        self.EvaluateWithDisposition(source, source_name, EvaluationMode::Script)
     }
     /// Execute an Inspector Runtime.evaluate task. Its direct exception is the
     /// protocol result, not an uncaught page-script error; asynchronous
     /// exceptions created by its microtask checkpoint remain page errors.
+    #[cfg(feature = "inspector")]
     pub fn EvaluateForInspector(
         &mut self,
         source: &str,
         source_name: &str,
+        await_promise: bool,
     ) -> io::Result<JavaScriptResult> {
-        self.EvaluateWithDisposition(source, source_name, true)
+        self.EvaluateWithDisposition(source, source_name, EvaluationMode::Inspector { await_promise })
+    }
+    /// Convert the completion in its owning realm without coercing objects or
+    /// executing author getters. The returned handle stays on the Page thread.
+    pub fn InspectorValue(
+        &self,
+        value: javascript::javascript_runtime::JavaScriptValue,
+    ) -> io::Result<javascript::javascript_runtime::HostValue> {
+        use javascript::javascript_runtime::HostValue;
+        let window = self.MainWindow().ok_or_else(|| io::Error::other("Detached Window"))?;
+        let value = HostValue::JavaScriptValue(value);
+        let mut result = HostValue::default();
+        window.WithHostRuntime(&mut |host| result = host.HostArgument(&value))?;
+        Ok(result)
     }
     pub(super) fn EvaluateWithDisposition(
         &mut self,
         source: &str,
         source_name: &str,
-        inspector: bool,
+        mode: EvaluationMode,
     ) -> io::Result<JavaScriptResult> {
         // An evaluation is one task: its script and microtask checkpoint
         // (V8 Runtime.evaluate, ClassicScript::RunScript). Loader work
@@ -59,7 +75,7 @@ impl Page {
         // Kept for the inspector only: a DevTools-driven readiness loop can
         // see "loading" forever while a completed resource waits for an
         // unrelated wake.
-        if inspector {
+        if !matches!(mode, EvaluationMode::Script) {
             self.PumpLoading()?;
         }
         // ScriptController::ExecuteScriptInMainWorld reaches the main
@@ -81,7 +97,7 @@ impl Page {
             ));
         };
         // An inspector evaluation reports its own direct exception.
-        let result = window.Evaluate(source, source_name, !inspector)?;
+        let result = window.Evaluate(source, source_name, mode)?;
         self.Lifecycle()
             .UpdateFrameAndStartVisibleDeferredImages()?;
         Ok(result)

@@ -209,6 +209,7 @@ impl URLLoadOperation for HTTPURLLoad {
             return Ok(None);
         };
         let mut result = URLResponse {
+            headers_end: response.headers_end,
             send_start: response.send_start,
             response_end: response.response_end,
             expected_content_length: response.expected_content_length,
@@ -220,6 +221,7 @@ impl URLLoadOperation for HTTPURLLoad {
             content_disposition: response.content_disposition,
             content_language: response.content_language,
             refresh: RefreshHeader(&response.headers),
+            headers: response.headers,
             body: response.body,
             request_referrer: response.request_referrer,
             referrer_policy: crate::ReferrerPolicy::FromHeader(&response.referrer_policy),
@@ -379,7 +381,7 @@ impl crate::URLStreamOperation for HTTPURLStream {
         Ok(operation.Poll(max_bytes)?.map(|event| match event {
             HTTPStreamEvent::Response {
                 redirects,
-                headers,
+                headers, send_start, headers_end,
                 expected_content_length,
                 status,
                 final_url,
@@ -399,6 +401,7 @@ impl crate::URLStreamOperation for HTTPURLStream {
                 require_document_policy,
             } => {
                 let mut head = URLResponseHead {
+                    send_start, headers_end,
                     expected_content_length,
                     redirects,
                     final_url,
@@ -408,6 +411,7 @@ impl crate::URLStreamOperation for HTTPURLStream {
                     content_disposition,
                     content_language,
                     refresh: RefreshHeader(&headers),
+                    headers,
                     text_encoding: "utf-8".into(),
                     request_referrer,
                     referrer_policy: crate::ReferrerPolicy::FromHeader(&referrer_policy),

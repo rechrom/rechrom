@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+browser_tracing = { path = "../../base/tracing" }
 dom_values = { path = "../../base/dom_values" }
 weborigin = { path = "../../base/weborigin" }
 gfx = { path = "../../base/gfx" }

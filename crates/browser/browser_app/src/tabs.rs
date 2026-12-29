@@ -3,6 +3,9 @@
 use browser::{web_contents::PageStatus, WebContents};
 
 pub struct Tab<P> {
+    pub page_id: crate::PageId,
+    #[cfg(feature = "cdp")]
+    pub inspector: std::sync::Arc<devtools_backend::Inspector>,
     pub id: u64,
     pub contents: WebContents<P>,
     pub omnibox: crate::chrome::omnibox::OmniboxState,
@@ -20,6 +23,9 @@ impl<P> Tab<P> {
     fn new(id: u64) -> Self {
         Self {
             id,
+            page_id: crate::PageId::new(),
+            #[cfg(feature = "cdp")]
+            inspector: Default::default(),
             contents: WebContents::new(
                 None,
                 PageStatus {

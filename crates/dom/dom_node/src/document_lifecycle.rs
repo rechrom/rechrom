@@ -41,6 +41,7 @@ pub enum LifecycleState {
 }
 
 pub struct DocumentLifecycle {
+    pub(crate) document_node_id: Cell<u64>,
     state: Cell<LifecycleState>,
     no_transition_count: Cell<u32>,
     style_version: Cell<u64>,
@@ -51,6 +52,7 @@ impl DocumentLifecycle {
     /// to inactive (document.cc:1128), before attaching a LocalFrame.
     pub fn Inactive() -> Self {
         let lifecycle = Self {
+            document_node_id: Cell::new(0),
             state: Cell::new(LifecycleState::Uninitialized),
             no_transition_count: Cell::new(0),
             style_version: Cell::new(0),
@@ -124,6 +126,10 @@ impl DocumentLifecycle {
             self.EnsureStateAtMost(LifecycleState::VisualUpdatePending);
             self.style_version
                 .set(self.style_version.get().wrapping_add(1));
+            use browser_tracing::timeline as tl;
+            tl::instant(tl::DETAIL, "ScheduleStyleRecalculation", &|| {
+                tl::json!({"data":{"frame":tl::frame().id.to_string()}})
+            });
         }
     }
     /// The frame view LocalFrame::SetView attaches (the Page, for this Document).
@@ -156,8 +162,16 @@ impl DocumentLifecycle {
     pub fn StyleVersion(&self) -> u64 {
         self.style_version.get()
     }
+    // LocalFrameView::ScheduleRelayout / ScheduleRelayoutOfSubtree.
+    pub fn TraceInvalidateLayout(node_id: u64) {
+        use browser_tracing::timeline as tl;
+        tl::instant(tl::DETAIL, "InvalidateLayout", &|| {
+            tl::json!({"data":{"frame":tl::frame().id.to_string(),"nodeId":node_id}})
+        });
+    }
     pub fn ScheduleLayout(&self) {
         if self.CanRewind() {
+            Self::TraceInvalidateLayout(self.document_node_id.get());
             self.EnsureStateAtMost(LifecycleState::StyleClean);
         }
     }

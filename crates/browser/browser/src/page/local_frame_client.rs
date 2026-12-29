@@ -184,7 +184,22 @@ impl loader::LocalFrameClient for LocalFrameClientImpl {
             }
         }
         // LocalFrameClient::DispatchDidCommitLoad.
+        use browser_tracing::timeline as tl;
+        tl::instant(tl::DETAIL, "FrameCommittedInBrowser", &|| {
+            let mut data = frame.TraceFrameData(url);
+            if let Some(generation) = self.web_client.borrow().DocumentGeneration() {
+                data["documentGeneration"] = generation.into();
+            }
+            tl::json!({"data":data})
+        });
         self.web_client.borrow_mut().DidCommit(url);
+        #[cfg(feature = "inspector")]
+        if let Some(tree) = frame.Tree() {
+            tree.main_frame.Client().WebClient().borrow_mut().DidInstallFrame(
+                frame.state.Identity(), (!frame.IsMainFrame()).then_some(frame.parent),
+                url, &frame.name.borrow(), loader.MimeType(), loader.LoadTiming().navigation_start.get(),
+            );
+        }
         frame.ScheduleVisualUpdate();
     }
 
@@ -453,6 +468,14 @@ impl FrameScriptLoadClient {
     }
 }
 impl ScriptLoadClient for FrameScriptLoadClient {
+    #[cfg(feature = "inspector")]
+    fn DidDispatchLifecycleEvent(&mut self, name: &str) {
+        if name == "DOMContentLoaded" {
+            if let Some(frame) = self.0.upgrade().filter(|frame| frame.IsMainFrame()) {
+                frame.Client().WebClient().borrow_mut().DidDOMContentLoaded();
+            }
+        }
+    }
     fn DidPumpParser(&mut self) {
         let Some((frame, runtime)) = self.Owners() else {
             return;
@@ -729,6 +752,7 @@ impl FrameTree {
     pub(super) fn RunChildLoaderTaskTurns(&self, milliseconds: f64) -> io::Result<()> {
         // FramesInTreeOrder starts at the main frame.
         for frame in self.FramesInTreeOrder().into_iter().skip(1) {
+            let _frame = browser_tracing::timeline::enter(frame.state.Identity(), self.root);
             // Document::ExecuteJavaScriptUrls, the frame's kNetworking task.
             if frame.HasPendingJavaScriptUrls() {
                 frame.ExecuteJavaScriptUrls();
@@ -855,6 +879,7 @@ impl LocalFrame {
     /// the owner's request, and the frame's FrameLoader records the
     /// provisional navigation for its next task turn.
     pub(super) fn StartOwnerNavigation(&self, mut navigation: FrameOwnerNavigation) {
+        let _frame = browser_tracing::timeline::enter(self.state.Identity(), browser_tracing::timeline::frame().root);
         // FrameLoader::StartNavigation's javascript: branch
         // (frame_loader.cc:880-911): the owner's javascript: src runs in this
         // frame's Document; no provisional load or load-event delay starts.
@@ -924,14 +949,6 @@ impl LocalFrame {
         let previous = self
             .CurrentDocument()
             .ok_or_else(|| io::Error::other("a LocalFrame always has a Document"))?;
-        browser_tracing::instant(
-            "loader",
-            "FrameCommit",
-            &[
-                ("has_owner", self.state.Owner().is_some() as u8 as f64),
-                ("commit_url", commit.commit_url as u8 as f64),
-            ],
-        );
         let document = Rc::new(DocumentEngine::FromHandle(created.document.clone()));
         // NavigationPolicyContainerBuilder::ComputeInheritedPolicies
         // (navigation_policy_container_builder.cc:264-276) clones the parent

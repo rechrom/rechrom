@@ -1,5 +1,5 @@
 //! Native sampling CPU profiler behind the DevTools `Profiler.startSampling` /
-//! `Profiler.stopSampling` extension (crates/browser/devtools).
+//! `Profiler.stopSampling` extension (devtools/backend).
 //!
 //! Span traces name the lifecycle step that is slow (for example one long
 //! `PendingJob`), not the Rust functions inside it. This profiler samples the
@@ -14,7 +14,7 @@
 //! implemented (`windows`); other platforms report that sampling is
 //! unsupported.
 
-use devtools::SamplingOptions;
+use devtools_backend::SamplingOptions;
 use platform_desktop::sampling::{start_sampler, Capture, Symbolizer};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -43,11 +43,7 @@ fn session() -> &'static Mutex<Option<Session>> {
     &SESSION
 }
 
-pub(crate) fn attach() {
-    devtools::set_sampling_profiler_handler(Arc::new(handle));
-}
-
-fn handle(request: Option<SamplingOptions>) -> Result<Value, String> {
+pub(crate) fn handle(request: Option<SamplingOptions>) -> Result<Value, String> {
     let mut current = session().lock().unwrap();
     match request {
         Some(options) => {

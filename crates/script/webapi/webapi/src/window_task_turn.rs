@@ -301,15 +301,16 @@ impl WindowJavaScriptBindings {
             }
             // Release Window's borrow before script/checkpoints reenter it.
             // A reset Window empties the list; a cancelled entry is None.
-            let entry: Option<Option<JavaScriptFunction>> =
+            let entry =
                 window.borrow_mut().scope.animation.TakeCallbackToInvoke(index);
             let Some(callback) = entry else {
                 break;
             };
             index += 1;
-            let Some(callback) = callback else {
+            let Some((id, callback)) = callback else {
                 continue;
             };
+            let _fire = browser_tracing::timeline::callback("FireAnimationFrame", "id", id);
             let result = runtime.Call(
                 realm,
                 &callback,
@@ -566,6 +567,7 @@ impl WindowJavaScriptBindings {
                         result
                     }
                     Task::Timer(timer) => {
+                        let _fire = browser_tracing::timeline::callback("TimerFire", "timerId", timer.id);
                         // Timer callbacks install descendants at this timer's
                         // inherited level. Reset after the callback's required
                         // microtask checkpoint, matching DOMTimer::Fired.

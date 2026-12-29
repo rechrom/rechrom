@@ -5,6 +5,9 @@
 //! worker pools. Each Page creates its own loader, script runtime and worker
 //! wake bindings. Session storage stays with the WebContents.
 
+mod network;
+pub use network::{ResourceObserver,ResourceRequest,ResourceHead};
+
 use crate::page::{Page, PageClient, ScriptEnvironment, WorkerThreadHost};
 use javascript::javascript_runtime::JavaScriptRuntime;
 use std::{cell::RefCell, io, rc::Rc, sync::Arc};
@@ -85,6 +88,9 @@ impl BrowserContext {
         let images = host.web_api.images.as_ref().map(|p| p.create_decoder());
         let loader = loader::network::DefaultURLLoader::new(self.network.clone())?
             .with_image_types(images.as_ref().map_or(&[], |d| d.borrow().SupportedTypes()));
+        let observer = client.as_ref().and_then(|client| client.borrow().ResourceObserver());
+        let loader: Rc<RefCell<dyn loader::network::URLLoader>> =
+            Rc::new(RefCell::new(network::InstrumentedLoader {inner:loader,observer:observer.clone()}));
         let document_images =
             crate::CreateSVGImageDecoderWithEnvironment(&crate::CreateLayoutRegistry(), &host);
         let mut threads = self.threads.clone();
@@ -92,8 +98,8 @@ impl BrowserContext {
             threads.workers = scripting.workers;
             Some(ScriptEnvironment {
                 runtime: scripting.runtime,
-                xhr: loader::fetch::xhr_transport::CreateHTTPXMLHttpRequestTransport(
-                    &self.network,
+                xhr: loader::fetch::xhr_transport::CreateObservedHTTPTransport(
+                    &self.network, Some(network::script_observer(observer)),
                 )?,
                 user_agent_metadata: self.network.user_agent_metadata.clone().unwrap_or_default(),
                 user_agent: self.network.user_agent.clone(),
@@ -102,7 +108,7 @@ impl BrowserContext {
             None
         };
         Ok(Page::CreateWithThreads(
-            Rc::new(RefCell::new(loader)),
+            loader,
             images,
             Rc::new(RefCell::new(document_images)),
             host,

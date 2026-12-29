@@ -30,9 +30,16 @@ impl InputRegions {
                 && point.y >= f64::from(rect.y())
                 && point.y < f64::from(rect.bottom())
         };
-        (contains(&bounds) && !self.overlays.iter().any(contains)).then_some(SurfaceRoute {
+        (contains(&bounds) && !self.overlay_at(point)).then_some(SurfaceRoute {
             document,
             origin: Offset { x: bounds.x().into(), y: bounds.y().into() },
+        })
+    }
+
+    pub fn overlay_at(&self, point: Offset) -> bool {
+        self.overlays.iter().any(|rect| {
+            point.x >= f64::from(rect.x()) && point.x < f64::from(rect.right())
+                && point.y >= f64::from(rect.y()) && point.y < f64::from(rect.bottom())
         })
     }
 }

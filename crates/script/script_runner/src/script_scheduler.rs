@@ -1428,11 +1428,6 @@ impl ScriptScheduler {
         }
         let started = browser_tracing::profile_input()
             .then(std::time::Instant::now);
-        let mut trace = browser_tracing::span("loading", "ParserScriptExecute");
-        trace.set("script_node", script.node_id as f64);
-        trace.set("parser_blocking", parser_blocking as u8 as f64);
-        trace.set("bytes", source.len() as f64);
-        trace.set("external", (!current.src.is_empty()) as u8 as f64);
         // The realm's Modulator serves import() from classic scripts too.
         let modulator: Rc<dyn JavaScriptModuleResolver> = self.resources.borrow().modules.clone();
         runtime.EnsureModuleResolver(realm, modulator);
@@ -1962,6 +1957,9 @@ impl ScriptScheduler {
             dom::document_parser_lifecycle::DocumentParsingState::InDOMContentLoaded,
         );
         self.DispatchLifecycleEvent(LifecycleEventType::kDOMContentLoaded, runtime, realm, client);
+        if self.document.borrow().GetDocument().IsActive() {
+            browser_tracing::timeline::mark("MarkDOMContent");
+        }
         self.document
             .borrow()
             .GetDocument()

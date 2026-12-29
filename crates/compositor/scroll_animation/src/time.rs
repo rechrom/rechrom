@@ -140,6 +140,18 @@ impl Mul<u64> for TimeDelta {
 pub struct TimeTicks(i64);
 
 impl TimeTicks {
+    // Page and cc use the same monotonic epoch, including trace timestamps.
+    pub const ORIGIN_OFFSET_US: i64 = 60 * 60 * 1_000_000;
+    pub fn MonotonicOrigin() -> std::time::Instant {
+        static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        *ORIGIN.get_or_init(std::time::Instant::now)
+    }
+    pub fn ToInstant(self, origin: std::time::Instant) -> Option<std::time::Instant> {
+        let delta = self.0.checked_sub(Self::ORIGIN_OFFSET_US)?;
+        let duration = std::time::Duration::from_micros(delta.unsigned_abs());
+        if delta >= 0 { origin.checked_add(duration) } else { origin.checked_sub(duration) }
+    }
+
     pub const fn FromMicroseconds(value: i64) -> Self {
         Self(value)
     }

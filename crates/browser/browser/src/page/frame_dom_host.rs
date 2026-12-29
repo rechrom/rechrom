@@ -11,7 +11,7 @@ use super::*;
 /// frame view the Page installed on the Document's lifecycle. Detached nodes
 /// have no layout object and must not flush the document's lifecycle; returns
 /// whether `id` is connected to the active Document.
-fn UpdateStyleAndLayoutForNode(doc: &FrameDocument, id: u64) -> bool {
+pub(super) fn UpdateStyleAndLayoutForNode(doc: &FrameDocument, id: u64) -> bool {
     let (connected, lifecycle) = {
         let owner = doc.document.borrow();
         let tree = owner.GetDocument();
@@ -28,6 +28,76 @@ fn UpdateStyleAndLayoutForNode(doc: &FrameDocument, id: u64) -> bool {
         lifecycle.UpdateStyleAndLayoutForNode(id);
     }
     connected
+}
+
+pub(super) fn HitTestPoint(doc:&Rc<FrameDocument>, x:f64, y:f64, list_based:bool)->Option<Vec<u64>> {
+    let lifecycle = {
+        let owner = doc.document.borrow();
+        let tree = owner.GetDocument();
+        if !tree.IsActive() {
+            return None;
+        }
+        tree.Lifecycle().clone()
+    };
+    let frame = doc.Frame()?;
+    // The update borrows the Document mutably: no Document
+    // borrow is held.
+    lifecycle.UpdateStyleAndLayout();
+    let zoom = FrameLayoutZoomFactor(doc).max(f64::MIN_POSITIVE);
+    let (width, height) = {
+        let _document_lease = LeaseLayoutDocument(&doc.document);
+        doc.layout.borrow().Scroll().LayoutViewportVisibleContentSize()?
+    };
+    // gfx::ScaleToRoundedRect(visible, 1 / zoom).Contains(
+    // gfx::ToRoundedPoint(point)).
+    let (visible_width, visible_height) =
+        ((width as f64 / zoom).round(), (height as f64 / zoom).round());
+    let (px, py) = (x.round(), y.round());
+    if !(px >= 0.0 && py >= 0.0 && px < visible_width && py < visible_height) {
+        return None;
+    }
+    let page = frame.Page()?;
+    let binding = super::frame_view_host::FrameViewHost::Binding(&frame)?;
+    page.interaction_engine
+        .HitTesting()
+        .NodesAtPoint(&binding, layout::values::Offset { x, y }, list_based)
+        .ok()
+}
+
+/// Used-value reads shared by CSSOM and the inspector.
+pub(super) fn ReadMetric(doc: Rc<FrameDocument>) -> Box<dyn FnMut(dom::Element, &str) -> Option<f64>> {
+    Box::new(move |element: dom::Element, name: &str| {
+        let id = element.Id();
+        if !UpdateStyleAndLayoutForNode(&doc, id) {
+            return None;
+        }
+        let query = layout::result::LayoutMetric::try_from(name).ok()?;
+        let _document_lease = LeaseLayoutDocument(&doc.document);
+        let layout = doc.layout.borrow();
+        // Element::scrollLeft / scrollTop / setScrollLeft /
+        // setScrollTop / ScrollLayoutBoxTo / ScrollLayoutBoxBy
+        // (element.cc:2657, 2706, 2750, 2807, 3000, 3032) read the
+        // offset and range of GetLayoutBoxForScrolling()'s area: a
+        // text field's inner editor (html_input_element.cc:
+        // 2613-2617); no box reads 0. scrollWidth / scrollHeight /
+        // client* stay on GetLayoutBox() (element.cc:2842-2890).
+        let id = match query {
+            layout::result::LayoutMetric::ScrollOffsetLeft
+            | layout::result::LayoutMetric::ScrollOffsetTop
+            | layout::result::LayoutMetric::MinimumScrollLeft
+            | layout::result::LayoutMetric::MaximumScrollLeft
+            | layout::result::LayoutMetric::MinimumScrollTop
+            | layout::result::LayoutMetric::MaximumScrollTop => {
+                match layout.Scroll().LayoutBoxForScrollingNode(id) {
+                    Some(id) => id,
+                    None => return Some(0.0),
+                }
+            }
+            _ => id,
+        };
+        let output = layout.Query().Output()?;
+        output.Node(id).map_or(Some(0.0), |node| node.Metric(query))
+    })
 }
 
 /// The profile's local storage for the process (LocalStorageImpl,
@@ -406,41 +476,7 @@ pub(super) fn FrameWindowDOMHost(
                 })
             })
         }),
-        read_metric: Some({
-            let doc = doc.clone();
-            Box::new(move |element: dom::Element, name: &str| {
-                let id = element.Id();
-                if !UpdateStyleAndLayoutForNode(&doc, id) {
-                    return None;
-                }
-                let query = layout::result::LayoutMetric::try_from(name).ok()?;
-                let _document_lease = LeaseLayoutDocument(&doc.document);
-                let layout = doc.layout.borrow();
-                // Element::scrollLeft / scrollTop / setScrollLeft /
-                // setScrollTop / ScrollLayoutBoxTo / ScrollLayoutBoxBy
-                // (element.cc:2657, 2706, 2750, 2807, 3000, 3032) read the
-                // offset and range of GetLayoutBoxForScrolling()'s area: a
-                // text field's inner editor (html_input_element.cc:
-                // 2613-2617); no box reads 0. scrollWidth / scrollHeight /
-                // client* stay on GetLayoutBox() (element.cc:2842-2890).
-                let id = match query {
-                    layout::result::LayoutMetric::ScrollOffsetLeft
-                    | layout::result::LayoutMetric::ScrollOffsetTop
-                    | layout::result::LayoutMetric::MinimumScrollLeft
-                    | layout::result::LayoutMetric::MaximumScrollLeft
-                    | layout::result::LayoutMetric::MinimumScrollTop
-                    | layout::result::LayoutMetric::MaximumScrollTop => {
-                        match layout.Scroll().LayoutBoxForScrollingNode(id) {
-                            Some(id) => id,
-                            None => return Some(0.0),
-                        }
-                    }
-                    _ => id,
-                };
-                let output = layout.Query().Output()?;
-                output.Node(id).map_or(Some(0.0), |node| node.Metric(query))
-            })
-        }),
+        read_metric: Some(ReadMetric(doc.clone())),
         // HTMLElement::unclosedOffsetParent (html_element.cc:4378-4387):
         // UpdateStyleAndLayoutForNode, then LayoutObject::OffsetParent(this)
         // over the element's resident LayoutObject; null without one.
@@ -572,39 +608,7 @@ pub(super) fn FrameWindowDOMHost(
         // by the frame's LayoutZoomFactor.
         hit_test_point: Some({
             let doc = doc.clone();
-            Box::new(move |x: f64, y: f64, list_based: bool| {
-                let lifecycle = {
-                    let owner = doc.document.borrow();
-                    let tree = owner.GetDocument();
-                    if !tree.IsActive() {
-                        return None;
-                    }
-                    tree.Lifecycle().clone()
-                };
-                let frame = doc.Frame()?;
-                // The update borrows the Document mutably: no Document
-                // borrow is held.
-                lifecycle.UpdateStyleAndLayout();
-                let zoom = FrameLayoutZoomFactor(&doc).max(f64::MIN_POSITIVE);
-                let (width, height) = {
-                    let _document_lease = LeaseLayoutDocument(&doc.document);
-                    doc.layout.borrow().Scroll().LayoutViewportVisibleContentSize()?
-                };
-                // gfx::ScaleToRoundedRect(visible, 1 / zoom).Contains(
-                // gfx::ToRoundedPoint(point)).
-                let (visible_width, visible_height) =
-                    ((width as f64 / zoom).round(), (height as f64 / zoom).round());
-                let (px, py) = (x.round(), y.round());
-                if !(px >= 0.0 && py >= 0.0 && px < visible_width && py < visible_height) {
-                    return None;
-                }
-                let page = frame.Page()?;
-                let binding = super::frame_view_host::FrameViewHost::Binding(&frame)?;
-                page.interaction_engine
-                    .HitTesting()
-                    .NodesAtPoint(&binding, layout::values::Offset { x, y }, list_based)
-                    .ok()
-            })
+            Box::new(move |x, y, list_based| HitTestPoint(&doc,x,y,list_based))
         }),
         // Document::caretRangeFromPoint (document.cc): no LayoutView answers
         // null; HitTestInDocument checks PointInFrameContentIfVisible after

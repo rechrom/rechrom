@@ -194,6 +194,7 @@ impl ScriptRuntimeProvider for QuickJsProvider {
                     default_time_zone: options.default_time_zone,
                 },
                 wasm: options.wasm,
+                console: options.console,
             },
         ))
     }
@@ -203,6 +204,7 @@ impl ScriptRuntimeProvider for QuickJsProvider {
 /// cross threads. Each new context installs its own built-ins.
 #[derive(Clone)]
 pub struct QuickJsEnvironment {
+    pub console: Option<ConsoleSink>,
     pub intl: IntlEnvironment,
     pub wasm: Option<Wasm>,
 }
@@ -211,7 +213,7 @@ impl From<IntlEnvironment> for QuickJsEnvironment {
     /// Preserve the standalone runtime's standard built-ins. Browser
     /// assembly passes its selected providers directly.
     fn from(intl: IntlEnvironment) -> Self {
-        Self { intl, wasm: Some(Wasm::default()) }
+        Self { intl, wasm: Some(Wasm::default()), console: None }
     }
 }
 
@@ -1993,7 +1995,7 @@ fn create_realm(
         intl::install(&mut context, hooks.environment.intl.default_time_zone.as_ref(), provider.clone())
             .expect("Intl installation");
     }
-    console::install(&mut context).expect("console installation");
+    console::install(&mut context, hooks.environment.console.as_ref()).expect("console installation");
     regexp::install(&mut context).expect("RegExp legacy state installation");
     array_from_async::install(&mut context).expect("Array.fromAsync installation");
     if let Some(wasm) = &hooks.environment.wasm {
@@ -2387,7 +2389,7 @@ impl JavaScriptRuntime for QuickJsJavaScriptRuntime {
         false
     }
     fn Evaluate(&mut self, realm: &JavaScriptRealm, source: &str, name: &str) -> JavaScriptResult {
-        let mut trace = browser_tracing::span("javascript", "ScriptEvaluate");
+        let mut trace = browser_tracing::timeline::evaluate(name);
         trace.set("source_bytes", source.len() as f64);
         if !self.realms.borrow().contains(realm) {
             return JavaScriptResult::Failure(
@@ -2683,7 +2685,7 @@ impl JavaScriptRuntime for QuickJsJavaScriptRuntime {
         name: &str,
         resolver: Option<Rc<dyn JavaScriptModuleResolver>>,
     ) -> JavaScriptResult {
-        let _trace = browser_tracing::span("javascript", "CompiledModuleEvaluate");
+        let _trace = browser_tracing::timeline::evaluate(name);
         if !self.realms.borrow().contains(realm) {
             return JavaScriptResult::Failure(
                 JavaScriptExceptionKind::kRuntimeError,
@@ -2735,7 +2737,7 @@ impl JavaScriptRuntime for QuickJsJavaScriptRuntime {
         name: &str,
         loader: Option<Rc<dyn JavaScriptModuleResolver>>,
     ) -> JavaScriptResult {
-        let mut trace = browser_tracing::span("javascript", "ModuleEvaluate");
+        let mut trace = browser_tracing::timeline::evaluate(name);
         trace.set("source_bytes", source.len() as f64);
         if !self.realms.borrow().contains(realm) {
             return JavaScriptResult::Failure(
@@ -2861,7 +2863,7 @@ fn call(
 ) -> JavaScriptResult {
     // Browser task owners enclose this callback and its later checkpoint in
     // their own task span. Reentrant event/observer calls remain nested here.
-    let mut trace = browser_tracing::span("javascript", "Callback");
+    let mut trace = browser_tracing::timeline::page_span("FunctionCall");
     trace.set("argc", arguments.len() as f64);
     let boundary = bridge_profile::Measurement::start();
     let value = (|| {
@@ -2890,7 +2892,6 @@ fn call(
             &heap_args
         };
         drop(prologue);
-        let _invoke = browser_tracing::span("javascript", "Callback.Invoke");
         ctx.call(Value::Object(function.clone()), receiver, args)
     })();
     trace.set("failed", u8::from(value.is_err()) as f64);
@@ -3296,7 +3297,7 @@ fn checkpoint(ctx: &mut Context, state: &Rc<RefCell<State>>) {
     if hooks.checkpoint_running.replace(true) {
         return;
     }
-    let mut trace = browser_tracing::span("javascript", "MicrotaskCheckpoint");
+    let mut trace = browser_tracing::timeline::span("v8.execute", "RunMicrotasks", &|| browser_tracing::timeline::json!({}));
     let boundary = bridge_profile::Measurement::start();
     let started = browser_tracing::profile_input()
         .then(std::time::Instant::now);
@@ -4327,6 +4328,35 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
             },
         }
     }
+    #[cfg(feature="inspector")]
+    fn InspectorPromise(&mut self, value: &JavaScriptValue) -> InspectorPromise {
+        match value.Implementation::<Value>().and_then(|v| self.context.inspector_promise(v)) {
+            None => InspectorPromise::Other,
+            Some((_, None)) => InspectorPromise::Pending,
+            Some((rejected, Some(value))) => InspectorPromise::Settled {
+                rejected, value: JavaScriptValue::new_traced(value),
+            },
+        }
+    }
+    #[cfg(feature = "inspector")]
+    fn InspectorJSON(&mut self, value: &JavaScriptValue) -> Option<String> {
+        let value = value.Implementation::<Value>()?;
+        self.context.inspector_json(value).ok()
+    }
+    #[cfg(feature = "inspector")]
+    fn InspectorOwnProperties(&mut self, value:&JavaScriptValue,limit:usize)->Option<Vec<InspectorProperty>> {
+        let value=value.Implementation::<Value>()?;
+        if !value.is_object() || self.context.is_proxy(value) {return None}
+        let keys=self.context.clone_keys(value,false).ok()?;
+        let mut props=Vec::new();
+        for key in keys.into_iter().take(limit) {
+            let mut flags=0;
+            let v=self.context.read_own(value,&key,false,&mut flags).ok()?;
+            props.push(InspectorProperty{name:key.to_string_lossy(), value:v.map(JavaScriptValue::new_traced),
+                writable:flags & quickjs::quickjs_header::JS_PROP_WRITABLE != 0,configurable:flags & quickjs::quickjs_header::JS_PROP_CONFIGURABLE != 0});
+        }
+        Some(props)
+    }
     fn OwnEnumerablePropertyNames(&mut self, value: &HostValue) -> HostResult {
         let state = &host_namespaces::Active(self.state);
         let result: JsResult<Vec<HostValue>> = (|| {
@@ -4906,6 +4936,7 @@ mod tests {
                 None,
                 QuickJsEnvironment {
                     intl: IntlEnvironment { provider: None, default_time_zone: None },
+                    console: None,
                     wasm: enabled.then(|| Wasm::new(provider.clone())),
                 },
             );

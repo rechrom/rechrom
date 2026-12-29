@@ -232,6 +232,10 @@ impl EngineCore {
         };
         self.proxy_impl
             .PostToMain(ImplToMain::BeginMainFrame(Box::new(state)));
+        if !host.settings().is_layer_tree_for_ui {
+            use browser_tracing::timeline as tl;
+            tl::instant(tl::FRAMES, "RequestMainThreadFrame", &|| tl::json!({"layerTreeId":host.id()}));
+        }
     }
 
     /// Source: cc/trees/proxy_impl.cc:425-493.

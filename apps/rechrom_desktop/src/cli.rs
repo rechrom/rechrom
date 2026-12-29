@@ -1,12 +1,12 @@
 use browser_app::{layout::BrowserLayout, normalize_address, Options};
 use std::io;
 
-pub fn parse() -> io::Result<Option<(Options, bool)>> {
+pub fn parse() -> io::Result<Option<(Options, bool, Option<u16>)>> {
     let mut options = Options {
         layout: Some(BrowserLayout::DESKTOP),
-        devtools_port: Some(9223),
         ..Options::default()
     };
+    let mut port = None;
     let mut headless = false;
     let mut enable_smooth_scrolling = false;
     let mut disable_smooth_scrolling = false;
@@ -20,8 +20,7 @@ pub fn parse() -> io::Result<Option<(Options, bool)>> {
             }
             "--help" | "-h" => {
                 println!("rechrom [URL or file] [--url URL | --input FILE] [--width N] [--height N] [--headless]\n\
-                        Shortcuts: Ctrl/Cmd+L address, Ctrl/Cmd+R reload, Alt+Left/Right history, F12 Performance DevTools.\n\
-                        --devtools-port PORT selects the localhost Performance server (default 9223, 0 automatic).\n\
+                        Shortcuts: Ctrl/Cmd+L address, Ctrl/Cmd+R reload, Alt+Left/Right history.\n\
                         --headless renders without a display server or native window (default DPR 1).\n\
                         --force-device-scale-factor N sets headless DPR (0.25..4).\n\
                         --force-prefers-reduced-motion exposes the reduced-motion accessibility preference.\n\
@@ -29,6 +28,12 @@ pub fn parse() -> io::Result<Option<(Options, bool)>> {
                         With --headless, --width and --height are the page viewport in CSS pixels.\n\
                         --user-data-dir DIR keeps the profile (IndexedDB) in DIR; headless without it uses an ephemeral profile.\n\
                         --exit-after SECONDS stops the browser after a timed smoke run.");
+                if cfg!(feature = "devtools-ui") {
+                    println!("F12 opens the docked DevTools page.");
+                }
+                if cfg!(feature = "devtools-remote") {
+                    println!("--devtools-port PORT enables loopback CDP discovery and WebSocket (0 selects a free port). Listening is off by default.");
+                }
                 return Ok(None);
             }
             "--url" | "--input" => {
@@ -45,7 +50,12 @@ pub fn parse() -> io::Result<Option<(Options, bool)>> {
             "--enable-smooth-scrolling" => enable_smooth_scrolling = true,
             "--disable-smooth-scrolling" => disable_smooth_scrolling = true,
             "--devtools-port" => {
-                options.devtools_port = Some(parse_number(args.next(), "devtools-port")?)
+                if !cfg!(feature = "devtools-remote") {
+                    return Err(invalid(
+                        "--devtools-port requires the devtools-remote feature",
+                    ));
+                }
+                port = Some(parse_number(args.next(), "devtools-port")?)
             }
             _ if arg == "--user-data-dir" || arg.starts_with("--user-data-dir=") => {
                 // Chromium spells it `--user-data-dir=DIR`; the
@@ -89,7 +99,7 @@ pub fn parse() -> io::Result<Option<(Options, bool)>> {
     options.address = normalize_address(&options.address)?;
     // web_contents_impl.cc:3955-3958 gives the enable switch precedence.
     options.smooth_scrolling = enable_smooth_scrolling || !disable_smooth_scrolling;
-    Ok(Some((options, headless)))
+    Ok(Some((options, headless, port)))
 }
 
 fn invalid(message: impl Into<String>) -> io::Error {

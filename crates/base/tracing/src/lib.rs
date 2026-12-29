@@ -2,6 +2,7 @@
 #[cfg(feature = "allocation_diagnostics")]
 pub mod allocation;
 pub mod diagnostics;
+pub mod timeline;
 use serde::{Deserialize, Serialize};
 use std::{
     cell::RefCell,
@@ -12,6 +13,9 @@ use std::{
     },
     time::Instant,
 };
+
+/// Tasks belonging to the recording UI should not record themselves.
+pub const UNTRACED_TARGET: u64 = u64::MAX;
 
 static ACTIVE: AtomicU64 = AtomicU64::new(0);
 static IDS: AtomicU64 = AtomicU64::new(1);
@@ -119,9 +123,10 @@ impl Drop for ScopeGuard {
 pub struct StartOptions {
     pub max_events: usize,
     pub target_id: u64,
-    /// Record only these exact category names. Empty preserves full recording.
+    /// Category names or trailing-wildcard prefixes. Empty filters preserve full recording.
     /// Filtering happens on the producer, before allocating or copying events.
     pub included_categories: Vec<String>,
+    pub excluded_categories: Vec<String>,
 }
 impl Default for StartOptions {
     fn default() -> Self {
@@ -129,6 +134,7 @@ impl Default for StartOptions {
             max_events: 100_000,
             target_id: 0,
             included_categories: Vec::new(),
+            excluded_categories: Vec::new(),
         }
     }
 }
@@ -163,6 +169,7 @@ struct Recording {
     start: Instant,
     end: Mutex<Option<Instant>>,
     options: StartOptions,
+    writers: AtomicUsize,
     count: AtomicUsize,
     dropped: AtomicU64,
     buffers: Mutex<Vec<Arc<ThreadBuffer>>>,
@@ -182,6 +189,7 @@ pub fn start(mut options: StartOptions) -> Result<u64, String> {
         start: Instant::now(),
         end: Mutex::new(None),
         options,
+        writers: AtomicUsize::new(0),
         count: AtomicUsize::new(0),
         dropped: AtomicU64::new(0),
         buffers: Mutex::new(Vec::new()),
@@ -195,15 +203,34 @@ pub fn start(mut options: StartOptions) -> Result<u64, String> {
     Ok(id)
 }
 pub fn stop() -> Result<u64, String> {
+    stop_recording(active_recording_id())
+}
+
+/// Check the owner and stop in one transaction. A late detach must never
+/// stop another channel's recording. Wait only for individual sends, not
+/// for the lifetime of open spans.
+pub fn stop_recording(id: u64) -> Result<u64, String> {
     let s = service().lock().unwrap();
-    let id = ACTIVE.swap(0, Ordering::AcqRel);
-    let r = s
-        .recordings
-        .iter()
-        .find(|r| r.id == id)
-        .ok_or("No active recording")?;
-    *r.end.lock().unwrap() = Some(Instant::now());
+    let r = s.recordings.iter().find(|r| r.id == id).ok_or("No active recording")?;
+    ACTIVE.compare_exchange(id, 0, Ordering::SeqCst, Ordering::Relaxed)
+        .map_err(|_| "Recording is no longer active")?;
+    let end = Instant::now();
+    while r.writers.load(Ordering::SeqCst) != 0 {
+        std::thread::yield_now();
+    }
+    *r.end.lock().unwrap() = Some(end);
     Ok(id)
+}
+
+/// Map CDP's requested buffer to the collector's bounded fixed-size slots.
+/// Out-of-line text and the exported JSON are not part of this estimate.
+pub fn event_capacity(kb: u64) -> usize {
+    (kb.saturating_mul(1024) / std::mem::size_of::<Event>() as u64).clamp(1024,500_000) as usize
+}
+pub fn buffer_usage(id: u64) -> Option<(usize, usize)> {
+    let service = service().lock().unwrap();
+    let r = service.recordings.iter().find(|r| r.id == id)?;
+    Some((r.count.load(Ordering::Relaxed), r.options.max_events))
 }
 pub fn status() -> serde_json::Value {
     let s = service().lock().unwrap();
@@ -221,6 +248,7 @@ enum Kind {
     End,
     Instant,
     Interval(u64),
+    AsyncInterval(u64),
 }
 #[derive(Clone)]
 struct Event {
@@ -235,7 +263,9 @@ struct Event {
     len: usize,
     // Clock metadata cannot compete with the bounded caller field slots.
     thread_cpu_ns: Option<u64>,
-    text: Option<Arc<str>>,
+    // Share structured arguments between producers and the archive. Legacy
+    // single-text probes use the same slot. No extra space per event.
+    payload: Option<Arc<serde_json::Value>>,
     kind: Kind,
 }
 fn timestamp(r: &Recording, t: Instant) -> u64 {
@@ -250,6 +280,7 @@ fn attach(category: &str) -> Option<(Arc<Recording>, Arc<ThreadBuffer>, Context,
     }
     LOCAL.with(|l| {
         let mut l = l.borrow_mut();
+        if l.context.target_id == UNTRACED_TARGET { return None; }
         if l.session.as_ref().map(|r| r.id) != Some(id) {
             let r = service()
                 .lock()
@@ -275,12 +306,17 @@ fn attach(category: &str) -> Option<(Arc<Recording>, Arc<ThreadBuffer>, Context,
             l.buffer = Some(b);
         }
         let r = l.session.as_ref()?;
-        if !r.options.included_categories.is_empty()
-            && !r
-                .options
-                .included_categories
-                .iter()
-                .any(|included| included == category)
+        let include = &r.options.included_categories;
+        let exclude = &r.options.excluded_categories;
+        if category != "__metadata" && !(include.is_empty() && exclude.is_empty())
+            && !category.split(',').any(|name| {
+                let matches = |pattern: &String| pattern.strip_suffix('*')
+                    .map_or(name == pattern, |prefix| name.starts_with(prefix));
+                let explicit = include.iter().any(|p| p != "*" && matches(p));
+                explicit || (!name.starts_with("disabled-by-default-")
+                    && (include.is_empty() || include.iter().any(|p| p == "*"))
+                    && !exclude.iter().any(matches))
+            })
         {
             return None;
         }
@@ -316,6 +352,11 @@ struct ThreadBuffer {
     receiver: Mutex<mpsc::Receiver<Event>>,
 }
 fn push(r: &Recording, b: &ThreadBuffer, e: Event) {
+    r.writers.fetch_add(1, Ordering::SeqCst);
+    if ACTIVE.load(Ordering::SeqCst) != r.id {
+        r.writers.fetch_sub(1, Ordering::SeqCst);
+        return;
+    }
     if r.count
         .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
             (n < r.options.max_events).then_some(n + 1)
@@ -323,11 +364,10 @@ fn push(r: &Recording, b: &ThreadBuffer, e: Event) {
         .is_err()
     {
         r.dropped.fetch_add(1, Ordering::Relaxed);
-        return;
-    }
-    if b.sender.send(e).is_err() {
+    } else if b.sender.send(e).is_err() {
         r.dropped.fetch_add(1, Ordering::Relaxed);
     }
+    r.writers.fetch_sub(1, Ordering::SeqCst);
 }
 pub struct Span {
     diagnostic: Option<diagnostics::PhaseGuard>,
@@ -366,7 +406,7 @@ fn begin_span(mut span: Span, category: &'static str, name: &'static str) -> Spa
             fields: [Field::default(); 8],
             len: 0,
             thread_cpu_ns: None,
-            text: None,
+            payload: None,
             kind: Kind::Begin,
         };
         push(&r, &b, e.clone());
@@ -383,6 +423,12 @@ impl Span {
     #[inline]
     pub fn is_recording(&self) -> bool {
         self.record.is_some()
+    }
+    #[inline]
+    pub fn set_args(&mut self, write: &dyn Fn() -> serde_json::Value) {
+        if let Some((_, _, event)) = &mut self.record {
+            event.payload = Some(Arc::new(write()));
+        }
     }
     #[inline]
     pub fn set(&mut self, key: &'static str, value: f64) {
@@ -422,7 +468,12 @@ impl Span {
         }
         let _allocation = diagnostics::AllocationScope::trace();
         if let Some((r, b, mut e)) = self.record.take() {
-            LOCAL.with(|l| l.borrow_mut().parent = self.previous);
+            LOCAL.with(|l| {
+                let mut local = l.borrow_mut();
+                if local.session.as_ref().is_some_and(|session| session.id == r.id) {
+                    local.parent = self.previous;
+                }
+            });
             e.at = timestamp(&r, Instant::now());
             e.kind = Kind::End;
             push(&r, &b, e);
@@ -524,7 +575,7 @@ pub fn instant_with_text(
     if !enabled() {
         return;
     }
-    emit(category, name, None, None, fields, Some(text));
+    emit(category, name, None, None, fields, Some(&|| text.into()));
 }
 // `at: None` reads the clock only after the recording admitted the category
 // and target, so a filtered producer never touches the clock either.
@@ -535,7 +586,7 @@ fn emit(
     at: Option<Instant>,
     end: Option<Instant>,
     fields: &[(&'static str, f64)],
-    text: Option<&str>,
+    args: Option<&dyn Fn() -> serde_json::Value>,
 ) {
     if !enabled() {
         return;
@@ -553,9 +604,13 @@ fn emit(
             fields: [Field::default(); 8],
             len: 0,
             thread_cpu_ns: None,
-            text: text.map(Arc::from),
+            payload: args.map(|write| Arc::new(write())),
             kind: end
-                .map(|t| Kind::Interval(timestamp(&r, t)))
+                .map(|t| if args.is_some() {
+                    Kind::AsyncInterval(timestamp(&r, t))
+                } else {
+                    Kind::Interval(timestamp(&r, t))
+                })
                 .unwrap_or(Kind::Instant),
         };
         for &(key, value) in fields.iter().take(8) {
@@ -582,6 +637,10 @@ pub struct RecordedSpan {
     pub fields: BTreeMap<String, f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub args: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub async_phase: Option<char>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -604,7 +663,9 @@ fn recorded(e: &Event, start: u64, end: u64, incomplete: bool) -> RecordedSpan {
         duration_ns: end.saturating_sub(start),
         incomplete,
         context: e.context,
-        text: e.text.as_deref().map(str::to_owned),
+        text: e.payload.as_deref().and_then(|v| v.as_str()).map(str::to_owned),
+        async_phase: None,
+        args: e.payload.as_deref().filter(|v| v.is_object()).cloned(),
         fields: e.fields[..e.len]
             .iter()
             .map(|f| (f.key.into(), f.value))
@@ -652,6 +713,17 @@ pub fn snapshot(id: Option<u64>) -> Result<Snapshot, String> {
                 }
                 Kind::Instant => instants.push(recorded(e, e.at, e.at, false)),
                 Kind::Interval(t) => spans.push(recorded(e, e.at, t.min(end), false)),
+                Kind::AsyncInterval(t) => {
+                    // A completed asynchronous measurement occupies one slot.
+                    // Sort both endpoints into the trace before batching.
+                    let mut begin = recorded(e, e.at, e.at, false);
+                    begin.async_phase = Some('b');
+                    let mut finish = recorded(e, t, t, false);
+                    finish.async_phase = Some('e');
+                    finish.args = Some(serde_json::json!({}));
+                    instants.push(begin);
+                    instants.push(finish);
+                }
             }
         }
         for (id, begin) in starts {
@@ -676,18 +748,44 @@ pub fn snapshot(id: Option<u64>) -> Result<Snapshot, String> {
         instants,
     })
 }
+/// Iterate once for both file export and bounded Tracing.dataCollected batches.
+pub fn chrome_events(s: &Snapshot) -> impl Iterator<Item = serde_json::Value> + '_ {
+    // Both lists are already ordered. Merge without allocating a third list.
+    let mut spans = s.spans.iter().peekable();
+    let mut instants = s.instants.iter().peekable();
+    std::iter::from_fn(move || {
+        let instant = match (spans.peek(), instants.peek()) {
+            (Some(a), Some(b)) => (b.start_ns,b.id) < (a.start_ns,a.id),
+            (None, _) => true,
+            _ => false,
+        };
+        let e = if instant { instants.next()? } else { spans.next()? };
+        let phase = if let Some(phase) = e.async_phase { phase }
+            else if !instant { 'X' } else if e.category == "__metadata" { 'M' }
+            else if matches!(e.name.as_str(), "navigationStart" | "firstPaint" | "firstContentfulPaint") { 'R' }
+            else if e.args.is_some() { 'I' } else { 'i' };
+        let mut args = e.args.clone().unwrap_or_else(|| {
+            let mut args = serde_json::to_value(&e.fields).unwrap();
+            args["context"] = serde_json::to_value(e.context).unwrap();
+            if let Some(text) = &e.text { args["text"] = serde_json::json!(text); }
+            args
+        });
+        if e.args.is_none() || e.incomplete {
+            args["incomplete"] = serde_json::json!(e.incomplete);
+        }
+        let mut event = serde_json::json!({"name":e.name,"cat":e.category,"ph":phase,
+            "pid":std::process::id(),"tid":e.thread_id,"ts":e.start_ns as f64/1000.});
+        event["args"] = args;
+        if e.async_phase.is_some() { event["id"] = format!("0x{:x}", e.id).into(); }
+        if phase == 'i' { event["s"] = serde_json::json!("t"); }
+        if !instant { event["dur"] = serde_json::json!(e.duration_ns as f64/1000.); }
+        Some(event)
+    })
+}
+
 pub fn chrome_trace(s: &Snapshot) -> serde_json::Value {
     let _allocation = diagnostics::AllocationScope::trace();
-    let mut events = Vec::new();
-    for e in s.spans.iter().chain(s.instants.iter()) {
-        let mut args = serde_json::to_value(&e.fields).unwrap();
-        args["context"] = serde_json::to_value(e.context).unwrap();
-        if let Some(text) = &e.text {
-            args["text"] = serde_json::json!(text);
-        }
-        args["incomplete"] = serde_json::json!(e.incomplete);
-        events.push(serde_json::json!({"name":e.name,"cat":e.category,"ph":if e.duration_ns==0 {"i"}else{"X"},"s":"t","pid":e.context.target_id,"tid":e.thread_id,"ts":e.start_ns as f64/1000.,"dur":e.duration_ns as f64/1000.,"args":args}));
-    }
+    let events: Vec<_> = chrome_events(s).collect();
     serde_json::json!({"traceEvents":events,"displayTimeUnit":"ms","metadata":{"recording_id":s.recording_id,"dropped_events":s.dropped_events,"clock":"monotonic wall","presentation":"present call return, not display scanout"}})
 }
 

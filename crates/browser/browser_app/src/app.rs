@@ -23,12 +23,38 @@ pub fn run(
     platform: platform::PlatformServices,
     events: impl platform::host::window::WindowEventLoop<crate::UserEvent>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    run_inner(options, platform, events, #[cfg(feature = "cdp")] None)
+}
+
+#[cfg(feature = "cdp")]
+type OnReady = Box<dyn FnOnce(crate::CdpEndpoint) -> io::Result<()>>;
+
+#[cfg(feature = "cdp")]
+pub fn run_with_cdp(
+    options: Options,
+    platform: platform::PlatformServices,
+    events: impl platform::host::window::WindowEventLoop<crate::UserEvent>,
+    ready: impl FnOnce(crate::CdpEndpoint) -> io::Result<()> + 'static,
+) -> Result<(), Box<dyn std::error::Error>> {
+    run_inner(options, platform, events, Some(Box::new(ready)))
+}
+
+fn run_inner(
+    options: Options,
+    platform: platform::PlatformServices,
+    events: impl platform::host::window::WindowEventLoop<crate::UserEvent>,
+    #[cfg(feature = "cdp")] ready: Option<OnReady>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let window = WindowOptions {
         title: "Rechrom".into(),
         size: (options.width, options.height),
         minimum_size: (320, 200),
     };
     let mut app = Application::new(options, platform, events.notifier())?;
+    #[cfg(feature = "cdp")]
+    {
+        app.on_cdp_ready = ready;
+    }
     events.run(window, |window, event| app.handle_event(window, event))?;
     app.finish()?;
     Ok(())
@@ -54,7 +80,8 @@ pub struct Application {
     _profile: crate::profile::Profile,
     context: Arc<browser::BrowserContext>,
     renderer: RendererRuntime,
-    devtools_url: Option<String>,
+    #[cfg(feature = "cdp")]
+    on_cdp_ready: Option<OnReady>,
     options: Options,
     current_location: String,
     crash_reports: Option<Box<dyn CrashReportSink>>,
@@ -90,20 +117,12 @@ impl Application {
                 as Box<dyn CrashReportSink>
         });
         let mailbox = Arc::new(Mutex::new(None));
-        let devtools_url = if let Some(port) = options.devtools_port {
-            let url = crate::devtools_host::serve(
-                port, &current_location, options.layout.is_some(), context.platform.presentation_thread.clone(),
-            )?;
-            crate::devtools_host::attach_screenshots(mailbox.clone());
-            Some(url)
-        } else {
-            None
-        };
         Ok(Self {
             _profile: profile,
             renderer,
             context,
-            devtools_url,
+            #[cfg(feature = "cdp")]
+            on_cdp_ready: None,
             options,
             current_location,
             crash_reports,
@@ -137,14 +156,43 @@ impl Application {
         self.editor = None;
     }
 
-    fn open_devtools(&self) {
-        let (Some(show), Some(url)) = (self.options.show_devtools, &self.devtools_url) else {
-            return;
-        };
-        if let Err(error) = show(url) {
-            eprintln!("DevTools: {error}");
-        }
+    #[cfg(feature = "cdp")]
+    /// Attach to this window after it has been bound. Commands are queued
+    /// locally. The callback receives protocol messages on the session thread.
+    pub fn get_cdp(
+        &self,
+        target: crate::CdpTarget,
+        on_event: impl FnMut(crate::CdpEvent) + Send + 'static,
+    ) -> Result<crate::CdpChannel, crate::CdpError> {
+        self.window
+            .as_ref()
+            .and_then(|w| w.cdp.as_ref())
+            .ok_or(crate::CdpError::NotReady)?
+            .get_cdp(target, on_event)
     }
+
+    pub(crate) fn page_commands(&self) -> io::Result<&mpsc::Sender<Command>> {
+        self.window.as_ref().filter(|_| self.options.layout.is_some())
+            .map(WindowHandle::commands)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "browser UI is not attached"))
+    }
+
+    #[cfg(feature = "devtools-ui")]
+    fn open_devtools(&self) {
+        self.send(Command::ToggleDevTools);
+    }
+
+    #[cfg(feature = "devtools-ui")]
+    pub(crate) fn tools_endpoint(&self) -> Result<crate::CdpEndpoint, crate::CdpError> {
+        if self.options.layout.is_none() {
+            return Err(crate::CdpError::NotReady);
+        }
+        self.window
+            .as_ref()
+            .and_then(|window| window.cdp.clone())
+            .ok_or(crate::CdpError::NotReady)
+    }
+
     fn fail(
         &mut self,
         window: &dyn PlatformWindow,
@@ -322,8 +370,9 @@ impl Application {
             self.options.address.clone(),
             self.options.page_preferences()?,
         )?;
-        if self.devtools_url.is_some() {
-            crate::devtools_host::attach_commands(window.commands(), viewport);
+        #[cfg(feature = "cdp")]
+        if let Some(ready) = self.on_cdp_ready.take() {
+            ready(window.cdp.as_ref().unwrap().clone())?;
         }
         // Native callbacks are ordered by the UI loop, just like key events.
         // A callback retained beyond shutdown must not keep the host alive.
@@ -350,7 +399,6 @@ impl Application {
     fn user_event(&mut self, window: &dyn PlatformWindow, event: UserEvent) {
         match event {
             UserEvent::StartSystemDrag(start) => window.start_drag(start),
-            UserEvent::OpenDevTools => self.open_devtools(),
             UserEvent::CloseWindow => {
                 self.stop();
                 window.exit();
@@ -404,7 +452,10 @@ impl Application {
             }
             UserEvent::Message(message) => eprintln!("page: {message}"),
             UserEvent::PageError(error) => {
-                devtools::report_page_error(error.json());
+                #[cfg(feature = "cdp")]
+                if let Some(cdp) = self.window.as_ref().and_then(|w| w.cdp.as_ref()) {
+                    cdp.page_error(error.json());
+                }
                 error.emit_stderr();
             }
             UserEvent::Fatal(FatalError { source, message }) => self.fail(window, source, message),
@@ -493,6 +544,7 @@ impl Application {
     fn accelerator(&self, event: &interaction::input_events::KeyEvent) -> bool {
         let key = event.key.as_str();
         let modifiers = event.modifiers;
+        #[cfg(feature = "devtools-ui")]
         if key == "F12" {
             self.open_devtools();
             return true;

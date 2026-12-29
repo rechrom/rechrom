@@ -22,6 +22,29 @@ pub fn run(
     connect: impl FnOnce(platform::vsync::VSyncCallback)
         -> io::Result<Box<dyn platform::vsync::VSyncProvider>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    run_inner(options, platform, services, connect, #[cfg(feature = "cdp")] |_| Ok(()))
+}
+
+#[cfg(feature = "cdp")]
+pub fn run_with_cdp(
+    options: Options,
+    platform: platform::PlatformServices,
+    services: Arc<platform::host::WindowServices>,
+    connect: impl FnOnce(platform::vsync::VSyncCallback)
+        -> io::Result<Box<dyn platform::vsync::VSyncProvider>>,
+    ready: impl FnOnce(crate::CdpEndpoint) -> io::Result<()>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    run_inner(options, platform, services, connect, ready)
+}
+
+fn run_inner(
+    options: Options,
+    platform: platform::PlatformServices,
+    services: Arc<platform::host::WindowServices>,
+    connect: impl FnOnce(platform::vsync::VSyncCallback)
+        -> io::Result<Box<dyn platform::vsync::VSyncProvider>>,
+    #[cfg(feature = "cdp")] ready: impl FnOnce(crate::CdpEndpoint) -> io::Result<()>,
+) -> Result<(), Box<dyn std::error::Error>> {
     options.validate_layout()?;
     let mut viewport = Viewport::for_content(
         options.width, options.height, options.device_scale_factor, options.chrome_height(),
@@ -35,11 +58,6 @@ pub fn run(
     let profile = crate::profile::Profile::open(options.user_data_dir.as_deref());
     let context = crate::browser_context::create(platform, &options, true, &profile)?;
     let frame_source = crate::begin_frame_source::OrderedBeginFrameSource::new(connect)?;
-    if let Some(port) = options.devtools_port {
-        crate::devtools_host::serve(
-            port, &options.address, options.layout.is_some(), context.platform.presentation_thread.clone(),
-        )?;
-    }
     let mailbox: engine::FrameMailbox = Arc::new(Mutex::new(None));
     let (events, receiver) = mpsc::channel();
     let output = Output {
@@ -78,9 +96,8 @@ pub fn run(
         y_dip: 0,
         scale: viewport.scale,
     });
-    if options.devtools_port.is_some() {
-        crate::devtools_host::attach_offscreen(window.commands(), viewport);
-    }
+    #[cfg(feature = "cdp")]
+    ready(window.cdp.as_ref().unwrap().clone())?;
     pump_events(
         receiver,
         window,
@@ -140,7 +157,10 @@ fn pump_events(
             }
             UserEvent::Message(message) => eprintln!("page: {message}"),
             UserEvent::PageError(error) => {
-                devtools::report_page_error(error.json());
+                #[cfg(feature = "cdp")]
+                if let Some(cdp) = &_window.cdp {
+                    cdp.page_error(error.json());
+                }
                 error.emit_stderr();
                 if error.terminal && terminal_page_error.is_none() {
                     terminal_page_error = Some(error);
@@ -157,10 +177,8 @@ fn pump_events(
                 );
                 break Err(io::Error::other(format!("{source}: {message}")));
             }
-            // These are native UI effects. Headless never opens a DevTools
-            // window or waits for a native presentation acknowledgement.
-            UserEvent::OpenDevTools
-            | UserEvent::FrameSwapCompleted(_)
+            // Native UI effects have no displayless recipient.
+            UserEvent::FrameSwapCompleted(_)
             | UserEvent::ChromeDragRegions { .. }
             | UserEvent::CursorChanged(_)
             | UserEvent::TouchTextInput { .. }

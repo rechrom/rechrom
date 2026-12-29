@@ -3106,6 +3106,24 @@ impl<'a> HTMLDocumentParser<'a> {
             };
         }
 
+        // inspector_trace_events.cc:245. Record one tokenizer pump, including
+        // its early returns. Parser input lines are zero based in trace events.
+        let mut trace = browser_tracing::span(browser_tracing::timeline::TIMELINE, "ParseHTML");
+        let start_line = storage.input.CurrentLine().OneBasedInt() - 1;
+        let result = self.PumpTokenizer(token_budget, time_budget);
+        trace.set_args(&|| {
+            let storage = &self.storage_;
+            browser_tracing::timeline::json!({
+                "beginData":{"frame":browser_tracing::timeline::frame().id.to_string(),
+                    "url":storage.tree_builder.site_.OwnerDocument().DocumentURL(), "startLine":start_line},
+                "endData":{"endLine":storage.input.CurrentLine().OneBasedInt() - 1}
+            })
+        });
+        result
+    }
+
+    fn PumpTokenizer(&mut self, token_budget: usize, time_budget: Option<Duration>) -> HTMLParserResult {
+        let storage = &mut self.storage_;
         // cpp: HTMLDocumentParser::PumpTokenizer (html_document_parser.cc:
         // 715-756). A deferred parser starts with the default budgets; once it
         // has yielded more than kNumYieldsWithDefaultBudget times the token

@@ -18,6 +18,8 @@ pub use file_chooser::SetFileInputFilesOutcome;
 mod color_chooser;
 mod anchor_navigation;
 mod frame_dom_host;
+#[cfg(feature = "inspector")]
+pub mod inspector;
 pub use frame_dom_host::InitializeLocalStorage;
 /// The tab's session storage namespace (SessionStorageNamespaceImpl).
 pub use webapi::dom_storage::SessionStorageNamespace;
@@ -202,12 +204,8 @@ impl PageCompositorClockMapping {
     // the document/impl boundary as raw TimeTicks, so the epoch must be
     // independent of when either executor starts.
     fn Monotonic() -> Self {
-        static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-        Self { origin: *ORIGIN.get_or_init(std::time::Instant::now) }
+        Self { origin: CompositorTimeTicks::MonotonicOrigin() }
     }
-
-    // Keep samples taken before the first executor was created non-null.
-    const ORIGIN_OFFSET_US: i64 = 60 * 60 * 1_000_000;
 
     /// The input-event TimeTicks of `instant` in this compositor clock.
     pub fn InputTime(
@@ -219,28 +217,19 @@ impl PageCompositorClockMapping {
         )
     }
     pub fn Instant(self, ticks: CompositorTimeTicks) -> Option<std::time::Instant> {
-        let delta = ticks
-            .since_origin()
-            .InMicroseconds()
-            .checked_sub(Self::ORIGIN_OFFSET_US)?;
-        let duration = std::time::Duration::from_micros(delta.unsigned_abs());
-        if delta >= 0 {
-            self.origin.checked_add(duration)
-        } else {
-            self.origin.checked_sub(duration)
-        }
+        ticks.ToInstant(self.origin)
     }
 
     pub fn TimeTicks(self, instant: std::time::Instant) -> CompositorTimeTicks {
         let value = if instant >= self.origin {
-            Self::ORIGIN_OFFSET_US.saturating_add(
+            CompositorTimeTicks::ORIGIN_OFFSET_US.saturating_add(
                 instant
                     .duration_since(self.origin)
                     .as_micros()
                     .min(i64::MAX as u128) as i64,
             )
         } else {
-            Self::ORIGIN_OFFSET_US.saturating_sub(
+            CompositorTimeTicks::ORIGIN_OFFSET_US.saturating_sub(
                 self.origin
                     .duration_since(instant)
                     .as_micros()
@@ -768,6 +757,14 @@ pub trait WebLocalFrameClient {
 
     /// local_frame_client.h `LocalFrameClient::DidCommitNavigation`.
     fn DidCommit(&mut self, _url: &str) {}
+    fn DidCommitSameDocument(&mut self, url: &str) { self.DidCommit(url); }
+    #[cfg(feature = "inspector")]
+    fn DidInstallFrame(&mut self, _id: u64, _parent: Option<u64>, _url: &str, _name: &[u16], _mime: String, _navigation: Option<std::time::Instant>) {}
+    #[cfg(feature = "inspector")]
+    fn DidRemoveFrame(&mut self, _id: u64) {}
+    #[cfg(feature = "inspector")]
+    fn DidDOMContentLoaded(&mut self) {}
+    fn DocumentGeneration(&self) -> Option<u64> { None }
     /// Immutable session-history state leaves the document sequence only after
     /// its loader has installed the committed HistoryItem owner.
     /// local_frame_client.h `LocalFrameClient::DidCommitNavigation` (its
@@ -812,6 +809,12 @@ pub trait WebLocalFrameClient {
     /// (WebLocalFrameClient::DidAddMessageToConsole): a network-source error
     /// console message (frame_console.cc:102-155), not a page failure.
     fn DidFailResource(&mut self, _url: &str, _message: &str) {}
+    /// Optional document probes. The default host has no inspection state.
+    #[cfg(feature = "inspector")]
+    fn DidChangeDOM(&self, _document: &dom::Document, _mutation: &dom::dom_mutation::DOMMutation) {}
+    fn ResourceObserver(&self) -> Option<Rc<dyn crate::browser_context::ResourceObserver>> { None }
+    /// Optional console delegate installed when the document agent is created.
+    fn ConsoleSink(&self) -> Option<javascript::javascript_runtime::ConsoleSink> { None }
     /// An uncaught script error's console report, routed as DidFailResource
     /// (`ChromeClient::AddMessageToConsole` → the frame's
     /// WebLocalFrameClient::DidAddMessageToConsole).

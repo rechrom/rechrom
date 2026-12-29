@@ -1712,6 +1712,17 @@ impl Context {
         }
         unsafe { JS_IsFunction(self.owner.ctx, value.raw()) != 0 }
     }
+    #[cfg(feature = "inspector")]
+    pub(super) fn inspector_json(&mut self, value: &Value) -> JsResult<String> {
+        let raw = value.checked(self)?;
+        let undefined = Value::Undefined.raw();
+        // JS_JSONStringify borrows its arguments. accept takes ownership of
+        // the result and clears a thrown exception (including cyclic data).
+        let result = self.accept(unsafe {
+            JS_JSONStringify(self.owner.ctx, raw, undefined, undefined)
+        })?;
+        result.as_string().map(|s| s.to_string_lossy()).ok_or(Value::Undefined)
+    }
     pub fn is_proxy(&self, value: &Value) -> bool {
         value.is_object()
             && !value.owned().is_some_and(|v| v.owner.rt != self.owner.rt)
@@ -2010,6 +2021,17 @@ impl Context {
                 Ok(())
             }
         }
+    }
+    #[cfg(feature = "inspector")]
+    pub fn inspector_promise(&mut self, value: &Value) -> Option<(bool,Option<Value>)> {
+        let raw = value.checked(self).ok()?;
+        let state = unsafe { JS_PromiseState(self.owner.ctx,raw) };
+        if state < 0 { return None; }
+        self.mark_promise_handled(value).ok()?;
+        let result = (state != JS_PROMISE_PENDING).then(|| unsafe {
+            Value::take(&self.owner, JS_PromiseResult(self.owner.ctx,raw))
+        });
+        Some((state == JS_PROMISE_REJECTED, result))
     }
     pub fn mark_promise_handled(&mut self, promise: &Value) -> JsResult<()> {
         let promise = promise.checked(self)?;

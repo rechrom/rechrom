@@ -84,9 +84,6 @@ pub struct Options {
     pub device_scale_factor: f64,
     pub prefers_reduced_motion: bool,
     pub exit_after: Option<std::time::Duration>,
-    /// None leaves the local HTTP control endpoint disabled.
-    pub devtools_port: Option<u16>,
-    pub show_devtools: Option<fn(&str) -> io::Result<()>>,
     /// A host-supplied directory for crash reports. None disables file output.
     pub working_directory: Option<std::path::PathBuf>,
     /// None selects an in-memory profile.
@@ -149,8 +146,6 @@ impl Options {
             device_scale_factor: 1.0,
             prefers_reduced_motion: false,
             exit_after: None,
-            devtools_port: None,
-            show_devtools: None,
             working_directory: None,
             user_data_dir: None,
         }

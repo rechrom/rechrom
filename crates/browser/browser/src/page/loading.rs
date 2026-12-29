@@ -5,6 +5,12 @@ use super::*;
 
 /// Opening, loading state, pumping and parsing documents.
 impl Page {
+    /// Select the LocalFrame for document tasks, independent of cc frame ids.
+    pub fn TraceFrameScope(&self) -> browser_tracing::timeline::FrameScope {
+        let root = self.state.FrameTree().root;
+        browser_tracing::timeline::enter(root, root)
+    }
+
     /// Start a standard URL navigation with the loader's default task budget.
     pub fn Navigate(&mut self, url: &str) -> io::Result<()> {
         let budget = DocumentLoadBudget::default();

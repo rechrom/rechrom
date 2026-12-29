@@ -83,10 +83,11 @@ impl HostImplEServices for BeginFrameServices {
             .ReportingSetNeedsRasterPropertiesAnimated(animated);
     }
     fn DevtoolsDidBeginFrame(&mut self, id: i32, time: TimeTicks, sequence: u64) {
-        self.capabilities.events.Emit(
-            "cc",
-            format!("begin frame host={id} time={time:?} sequence={sequence}"),
-        );
+        if browser_tracing::enabled() {
+            use browser_tracing::timeline as tl;
+            tl::instant_at(tl::FRAMES, "BeginFrame", time.ToInstant(TimeTicks::MonotonicOrigin()),
+                &|| tl::json!({"layerTreeId":id,"frameSeqId":sequence}));
+        }
     }
     fn LocalSurfaceIdIsNewerThan(
         &self,

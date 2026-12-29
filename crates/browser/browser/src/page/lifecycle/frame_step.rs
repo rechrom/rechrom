@@ -94,6 +94,10 @@ impl PageState {
         if StyleClean(doc.document.borrow().GetDocument()) {
             return false;
         }
+        // Document::UpdateStyleAndLayoutTree, after the clean early return.
+        use browser_tracing::timeline as tl;
+        let mut update = browser_tracing::span("blink,devtools.timeline", "UpdateLayoutTree");
+        let before = update.is_recording().then(tl::style_count);
         let lifecycle = doc.document.borrow().GetDocument().Lifecycle().clone();
         lifecycle.EnsureStateAtMost(LifecycleState::StyleClean);
         lifecycle.AdvanceTo(LifecycleState::InStyleRecalc);
@@ -153,6 +157,10 @@ impl PageState {
             );
         }
         lifecycle.AdvanceTo(LifecycleState::StyleClean);
+        update.set_args(&|| tl::json!({
+            "beginData":{"frame":frame.state.Identity().to_string()},
+            "elementCount":tl::style_count().wrapping_sub(before.unwrap())
+        }));
         true
     }
 
@@ -669,6 +677,7 @@ impl PageState {
         doc: &FrameDocument,
         purpose: LayoutUpdateKind,
     ) -> Option<bool> {
+        let _frame = browser_tracing::timeline::enter(frame.state.Identity(), self.FrameTree().root);
         let mut trace = browser_tracing::span("layout", "Page.UpdateFrameStyleAndLayout");
         let size_changed = self.UpdateFrameViewSize(frame, doc)?;
         self.UpdateFrameStyle(frame, doc);

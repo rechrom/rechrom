@@ -9,7 +9,10 @@ name = "rechrom"
 path = "src/main.rs"
 
 [features]
-default = []
+default = ["devtools-ui", "devtools-remote"]
+cdp = ["browser_app/cdp-diagnostics", "dep:devtools_backend"]
+devtools-ui = ["cdp", "browser_app/devtools-ui"]
+devtools-remote = ["cdp", "dep:tungstenite"]
 allocation_diagnostics = ["browser_tracing/allocation_diagnostics"]
 # ChromeOS uses Rust's Linux target and Chromium's distinct editing behavior.
 chromeos = ["platform_desktop/chromeos"]
@@ -31,7 +34,8 @@ platform_desktop = { path = "../../crates/platform/platform_desktop" }
 platform = { path = "../../crates/platform/platform" }
 platform_system = { path = "../../crates/platform/platform_system" }
 browser_tracing = { path = "../../crates/base/tracing" }
-devtools = { path = "../../crates/browser/devtools" }
+devtools_backend = { path = "../../devtools/backend", optional = true }
+tungstenite = { version = "0.28", optional = true }
 serde_json = "1"
 # Rust's global allocator (and QuickJS's js_malloc through it) on a
 # size-class allocator: the Windows heap was ~8% of document-thread time.

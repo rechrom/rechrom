@@ -695,6 +695,12 @@ impl FrameTree {
         children
     }
     fn Remove(&self, frame: &LocalFrame) {
+        #[cfg(feature = "inspector")]
+        self.main_frame.Client().WebClient().borrow_mut().DidRemoveFrame(frame.state.Identity());
+        use browser_tracing::timeline as tl;
+        tl::instant(tl::DETAIL, "FrameDeletedInBrowser", &|| {
+            tl::json!({"data":{"frame":frame.state.Identity().to_string()}})
+        });
         let parent = self.Frame(frame.parent);
         let (first, last) = parent
             .as_ref()
@@ -754,6 +760,21 @@ impl FrameTree {
     }
 }
 impl LocalFrame {
+    // content/browser/devtools/protocol/tracing_handler.cc:FillFrameData.
+    pub(super) fn TraceFrameData(&self, url: &str) -> browser_tracing::timeline::Value {
+        use browser_tracing::timeline::json;
+        let mut data = json!({
+            "frame": self.state.Identity().to_string(),
+            "name": String::from_utf16_lossy(&self.name.borrow()),
+            "processId": std::process::id(),
+            "url": url.split('#').next().unwrap_or_default(),
+            "isInPrimaryMainFrame": self.IsMainFrame(),
+            "isOutermostMainFrame": self.IsMainFrame()
+        });
+        if !self.IsMainFrame() { data["parent"] = self.parent.to_string().into(); }
+        data
+    }
+
     /// FrameTree::SetName (frame_tree.cc:101-131), shared by the owner attribute and
     /// LocalDOMWindow::setName (local_dom_window.cc:1894-1900).
     pub(super) fn SetName(&self, name: Rc<[u16]>) {

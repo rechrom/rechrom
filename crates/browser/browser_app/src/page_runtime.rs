@@ -42,6 +42,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+// The trace context of ordinary WebContents, independent of a tab's PageId.
+pub(crate) const CONTENT_TRACE_TARGET: u64 = 1;
+
 pub(crate) type FrameRoutes = Arc<Mutex<BTreeMap<Document, Arc<FrameRoute>>>>;
 
 mod input_frame;
@@ -168,6 +171,7 @@ pub(crate) enum Event {
     BrowserLayout {
         viewport: Viewport,
         content: Option<web_contents::Geometry>,
+        mounts: Vec<web_contents::MountLayout>,
         regions: crate::chrome::controls::InputRegions,
         resize: Option<ResizeRequest>,
     },
@@ -175,10 +179,16 @@ pub(crate) enum Event {
 }
 #[derive(Clone)]
 pub(crate) enum Patch {
+    InstallHost(crate::mount::Action),
     Panel(Arc<crate::views::Panel>),
     WebContents {
         target: web_contents::Target,
         binding: Option<(Document, viz::adapter::SurfaceId)>,
+    },
+    MountedSurface {
+        element: &'static str,
+        page_id: crate::PageId,
+        surface: Option<viz::adapter::SurfaceId>,
     },
     Embed {
         id: String,
@@ -233,8 +243,9 @@ pub(crate) enum Command {
     /// `crate::color_chooser::run`).
     ColorChooserReplied(browser::page::ColorChooserCompletion),
     /// DevTools DOM.setFileInputFiles (InspectorDOMAgent::setFileInputFiles).
+    #[cfg(feature = "cdp")]
     SetFileInputFiles {
-        request: devtools::FileInputFiles,
+        request: devtools_backend::FileInputFiles,
         reply: mpsc::Sender<Result<(), String>>,
     },
     /// FileChooser::EnumerateChosenDirectory's reply for a webkitdirectory
@@ -314,12 +325,15 @@ pub(crate) enum Command {
     ResizeTask,
     Active(bool),
     Patch(Vec<(Option<u64>, Patch)>),
+    #[cfg(feature = "devtools-ui")]
+    HostMessage(String),
     StopLoading,
     TraverseHistory(browser::navigation_controller::HistoryEntry),
     SessionHistoryState(browser::navigation_controller::HistoryEntry),
-    Evaluate {
-        source: String,
-        reply: mpsc::Sender<Result<(), String>>,
+    #[cfg(feature = "cdp")]
+    Inspect {
+        command: devtools_backend::DocumentCommand,
+        reply: mpsc::Sender<Result<serde_json::Value, String>>,
     },
     /// Page.addScriptToEvaluateOnNewDocument's runImmediately: `source` in
     /// every frame's main world now.
@@ -477,7 +491,8 @@ impl WakingExecutor {
         let trace_context = browser_tracing::context();
         Box::new(move || {
             let _trace_context = browser_tracing::scope(trace_context);
-            let _task_trace = browser_tracing::span("compositor", trace_name);
+            use browser_tracing::timeline as tl;
+            let _run_task = tl::span(tl::DETAIL, "RunTask", &|| tl::json!({"src_func":trace_name}));
             task();
             generation.fetch_add(1, Ordering::Release);
             if !pending.swap(true, Ordering::AcqRel) && sender.send(ImplCommand::Pump).is_err() {
@@ -612,21 +627,20 @@ pub(crate) struct Handle {
 }
 impl Handle {
     pub fn send(&self, command: Command) {
+        let fail = |command: Command, error: String| match command {
+            #[cfg(feature = "cdp")]
+            Command::Inspect { reply, .. } => { let _ = reply.send(Err(error)); }
+            Command::EvaluateInAllFrames { reply, .. } => { let _ = reply.send(Err(error)); }
+            _ => {}
+        };
         if !matches!(command, Command::Stop) {
             if let Some(error) = self.failure.lock().unwrap().as_ref() {
-                if let Command::Evaluate { reply, .. } | Command::EvaluateInAllFrames { reply, .. } =
-                    command
-                {
-                    let _ = reply.send(Err(error.unavailable()));
-                }
+                fail(command, error.unavailable());
                 return;
             }
         }
-        if let Err(mpsc::SendError(
-            Command::Evaluate { reply, .. } | Command::EvaluateInAllFrames { reply, .. },
-        )) = self.document_sender.send(command)
-        {
-            let _ = reply.send(Err("Page document executor disconnected".into()));
+        if let Err(mpsc::SendError(command)) = self.document_sender.send(command) {
+            fail(command, "Page document executor disconnected".into());
         }
     }
     pub fn failed(&self) -> bool {
@@ -779,6 +793,8 @@ impl Drop for Handle {
     }
 }
 pub(crate) struct Params {
+    #[cfg(feature = "cdp")]
+    pub inspector: Arc<devtools_backend::Inspector>,
     pub document: Document,
     pub url: String,
     pub viewport: Viewport,
@@ -858,7 +874,11 @@ pub(crate) fn spawn(renderer: &RendererRuntime, params: Params) -> io::Result<Ha
     let panic_reporter = reporter.clone();
     let font_render = params.context.platform.fonts.render;
     let scroll = params.context.platform.input.scroll;
-    let target_id = if document.0 == 0 { 2 } else { 1 };
+    let target_id = match document.0 {
+        0 => 2,
+        crate::mount::MOUNTED => browser_tracing::UNTRACED_TARGET,
+        _ => CONTENT_TRACE_TARGET,
+    };
     impl_queue
         .register(
             target_id,
@@ -1956,6 +1976,9 @@ fn compositor_sequence(
     // The FrameRoute's CompositorFrameSinkSupport::client_needs_begin_frame_.
     subscription: Arc<FrameSubscription>,
 ) -> impl FnMut() -> Result<Next, RuntimeFailure> {
+    browser_tracing::timeline::instant("__metadata", "thread_name", &|| {
+        browser_tracing::timeline::json!({"name":"Compositor"})
+    });
     let pump_pending = Arc::new(AtomicBool::new(false));
     let pump_generation = Arc::new(AtomicU64::new(0));
     let compositor_executor: Arc<dyn executor::Executor> = Arc::new(WakingExecutor::new(
@@ -2540,7 +2563,6 @@ fn compositor_sequence(
             } => {
                 let _input_scope = browser_tracing::enabled().then(|| {
                     browser_tracing::scope(browser_tracing::Context {
-                        target_id: 1,
                         input_id: browser_tracing::instant_id(queued_at),
                         ..Default::default()
                     })
@@ -2732,14 +2754,6 @@ impl DocumentQueue {
                     TaskPriority::Background
                 }
                 Command::Task | Command::Wake => TaskPriority::Normal,
-                // InspectorTaskRunner::AppendTask (inspector_task_runner.cc)
-                // runs protocol commands as V8 interrupts and on the
-                // kInternalInspector task runner (kHighestPriority): a
-                // DevTools evaluate never waits behind the page's own queued
-                // loading work.
-                Command::Evaluate { .. } | Command::EvaluateInAllFrames { .. } => {
-                    TaskPriority::UserBlocking
-                }
                 _ => TaskPriority::UserBlocking,
             };
             self.post_task(command, priority, None, now);
@@ -2850,6 +2864,10 @@ impl DocumentQueue {
     }
 }
 struct Client {
+    #[cfg(feature = "cdp")]
+    agents: Rc<crate::inspector::Agents>,
+    #[cfg(feature = "cdp")]
+    inspector: Arc<devtools_backend::Inspector>,
     document_sender: TaskRunner<Command>,
     controls: bool,
     accepts_load_drops: bool,
@@ -2858,6 +2876,7 @@ struct Client {
     events: Arc<dyn Fn(Document, Event) + Send + Sync>,
     reporter: ErrorReporter,
     /// DevTools' drag interception state shared with the document loop.
+    #[cfg(feature = "cdp")]
     devtools_drag: Rc<RefCell<crate::devtools_drag::DevToolsDragShared>>,
 }
 
@@ -2932,6 +2951,7 @@ impl WebViewClient for Client {
     /// 1902-1916): while DevTools intercepts the chooser,
     /// Page.fileChooserOpened is reported and the dialog suppressed (and
     /// cancelled when asked). Browser UI Pages are not inspected.
+    #[cfg(feature = "cdp")]
     fn FileChooserOpened(
         &self,
         probe: browser::page::FileChooserOpenedProbe,
@@ -2947,7 +2967,7 @@ impl WebViewClient for Client {
             probe.frame.to_string()
         };
         let interception =
-            devtools::report_file_chooser_opened(&frame_id, probe.multiple, Some(probe.input));
+            self.inspector.report_file_chooser_opened(&frame_id, probe.multiple, Some(probe.input));
         interaction::embedder::file_chooser::FileChooserProbe {
             suppressed: interception.enabled,
             canceled: interception.cancel,
@@ -2957,6 +2977,7 @@ impl WebViewClient for Client {
     /// (inspector_page_agent.cc): the Page.addScriptToEvaluateOnNewDocument
     /// scripts, for the main frame and child frames alike. Browser UI Pages
     /// are not inspected.
+    #[cfg(feature = "cdp")]
     fn ScriptsToEvaluateOnNewDocument(
         &self,
         _frame: u64,
@@ -2965,7 +2986,7 @@ impl WebViewClient for Client {
         if self.controls {
             return Vec::new();
         }
-        devtools::scripts_to_evaluate_on_new_document()
+        self.inspector.scripts_to_evaluate_on_new_document()
             .into_iter()
             .map(|script| browser::page::ScriptToEvaluateOnNewDocument {
                 identifier: script.identifier,
@@ -2991,7 +3012,10 @@ impl WebViewClient for Client {
         if self.controls {
             return false;
         }
-        crate::color_chooser::run(request, &self.services, self.document_sender.clone());
+        crate::color_chooser::run(request, &self.services, self.document_sender.clone(),
+            #[cfg(feature = "cdp")]
+            &self.inspector,
+        );
         true
     }
     fn StartSystemDrag(
@@ -3022,6 +3046,7 @@ impl WebViewClient for Client {
         // through the DevTools protocol: InputHandler::StartDragging
         // intercepts a drag its mouse press started (input_handler.cc:
         // 1583-1590) and emulates it (crate::devtools_drag).
+        #[cfg(feature = "cdp")]
         if self.services.drag_support.is_none() && self.devtools_drag.borrow_mut().Intercept(request) {
             return SystemDragSupport::Supported;
         }
@@ -3076,12 +3101,13 @@ impl WebLocalFrameClient for Client {
     /// PermissionControllerImpl: a DevTools permission override for the
     /// origin decides; otherwise ClipboardPermissionContext grants a
     /// sanitized write made with a user gesture.
+    #[cfg(feature = "cdp")]
     fn ClipboardPermissionGranted(&self, origin: &str, write: bool, has_user_gesture: bool) -> bool {
-        let read_write = devtools::permission_override(origin, "clipboardReadWrite");
+        let read_write = self.inspector.permission_override(origin, "clipboardReadWrite");
         if !write {
             return read_write == Some(true);
         }
-        match devtools::permission_override(origin, "clipboardSanitizedWrite") {
+        match self.inspector.permission_override(origin, "clipboardSanitizedWrite") {
             Some(granted) => granted || read_write == Some(true),
             None => read_write == Some(true) || has_user_gesture,
         }
@@ -3124,17 +3150,32 @@ impl WebLocalFrameClient for Client {
         (self.events)(self.document, Event::HistoryNavigation(delta));
     }
     fn DidCommit(&mut self, url: &str) {
+        #[cfg(feature = "cdp")]
+        self.agents.document_updated(&self.inspector);
         if !url.starts_with("data:") {
             *self.reporter.url.lock().unwrap() = url.into();
         }
-        browser_tracing::instant(
-            "navigation",
-            "DocumentCommitted",
-            &[
-                ("tab_id", self.document.0 as f64),
-                ("document_generation", self.document.1 as f64),
-            ],
-        );
+    }
+    #[cfg(feature = "cdp")]
+    fn DidInstallFrame(&mut self, id: u64, parent: Option<u64>, url: &str, name: &[u16], mime: String, navigation: Option<std::time::Instant>) {
+        if self.controls || self.document.0 == crate::mount::MOUNTED { return }
+        self.inspector.frame_committed(devtools_backend::FrameInfo {
+            id, parent, url: url.into(), name: String::from_utf16_lossy(name), mime,
+            loader: navigation.map(|at| browser_tracing::timeline::navigation_id(id, at)).unwrap_or_default(),
+            origin: url::Url::parse(url).map(|u| u.origin().ascii_serialization()).unwrap_or_default(),
+        });
+    }
+    #[cfg(feature = "cdp")]
+    fn DidRemoveFrame(&mut self, id: u64) { self.inspector.frame_removed(id); }
+    #[cfg(feature = "cdp")]
+    fn DidDOMContentLoaded(&mut self) { self.inspector.dom_content_loaded(); }
+    fn DocumentGeneration(&self) -> Option<u64> { Some(self.document.1) }
+    fn DidCommitSameDocument(&mut self, url: &str) {
+        if !url.starts_with("data:") {
+            *self.reporter.url.lock().unwrap() = url.into();
+        }
+        #[cfg(feature = "cdp")]
+        self.inspector.within_document(url);
     }
     fn DidCommitHistory(
         &mut self,
@@ -3157,14 +3198,8 @@ impl WebLocalFrameClient for Client {
         );
     }
     fn DidFinishLoad(&mut self) {
-        browser_tracing::instant(
-            "navigation",
-            "DocumentLoadFinished",
-            &[
-                ("tab_id", self.document.0 as f64),
-                ("document_generation", self.document.1 as f64),
-            ],
-        );
+        #[cfg(feature = "cdp")]
+        self.inspector.load_event_fired();
     }
     fn DidFail(&mut self, message: &str) {
         self.reporter.emit(
@@ -3189,13 +3224,65 @@ impl WebLocalFrameClient for Client {
         } else {
             format!("Failed to load resource: {message}")
         };
+        #[cfg(feature = "cdp")]
+        self.inspector.report_log("network", &text, url);
         self.reporter
             .console_message("network", "error", text, Some(url.into()));
+    }
+    #[cfg(feature = "cdp")]
+    fn DidChangeDOM(&self, document: &dom::Document, mutation: &dom::dom_mutation::DOMMutation) {
+        if self.inspector.enabled(devtools_backend::Domain::Dom) {
+            self.agents.mutation(&self.inspector, document, mutation);
+        }
+    }
+    #[cfg(feature = "cdp")]
+    fn ResourceObserver(&self) -> Option<Rc<dyn browser::browser_context::ResourceObserver>> {
+        if self.controls || self.document.0 == crate::mount::MOUNTED {
+            return None;
+        }
+        Some(Rc::new(crate::inspector::network::Observer(self.inspector.clone())))
+    }
+    #[cfg(feature = "cdp")]
+    fn ConsoleSink(&self) -> Option<javascript::javascript_runtime::ConsoleSink> {
+        use devtools_backend::runtime::RemoteValue as Remote;
+        use javascript::javascript_runtime::ConsoleArgument as Arg;
+        if self.controls || self.document.0 == crate::mount::MOUNTED {
+            return None;
+        }
+        let inspector = Arc::downgrade(&self.inspector);
+        Some(Arc::new(move |method, args| {
+            let Some(inspector) = inspector.upgrade() else { return };
+            fn encode(arg: Arg) -> serde_json::Value {
+                match arg {
+                    Arg::Undefined => Remote::Undefined,
+                    Arg::Null => Remote::Null,
+                    Arg::Boolean(v) => Remote::Boolean(v),
+                    Arg::Number(n) => Remote::Number(n),
+                    Arg::String(s) => Remote::String(s),
+                    Arg::Object => Remote::Object,
+                    Arg::Preview(entries) => {
+                        let mut value = Remote::Object.encode();
+                        let overflow = entries.len() > 5;
+                        let properties: Vec<_> = entries.into_iter().take(5).map(|(name,arg)| {
+                            devtools_backend::runtime::preview_property(name,arg.map(encode))
+                        }).collect();
+                        value["preview"] = serde_json::json!({
+                            "type":"object","description":"Object","properties":properties,"overflow":overflow
+                        });
+                        return value;
+                    }
+                }.encode()
+            }
+            let args = args.into_iter().map(encode).collect();
+            inspector.report_console(method, args);
+        }))
     }
     fn DidReportScriptError(
         &mut self,
         error: &javascript::javascript_runtime::JavaScriptException,
     ) {
+        #[cfg(feature = "cdp")]
+        self.inspector.report_exception(&error.message, &error.source_name, error.line.saturating_sub(1), error.column.saturating_sub(1), &error.stack);
         let mut event = self.reporter.event(
             "script",
             "exception",
@@ -3211,10 +3298,11 @@ impl WebLocalFrameClient for Client {
 /// or, as a Rechrom extension, the `id` attribute of a main-frame element.
 /// A webkitdirectory input's directory is enumerated off this sequence and
 /// applied when the enumeration returns.
+#[cfg(feature = "cdp")]
 fn set_file_input_files(
     services: &platform::host::WindowServices,
     page: &mut Page,
-    request: devtools::FileInputFiles,
+    request: devtools_backend::FileInputFiles,
     wake: &TaskRunner<Command>,
 ) -> Result<(), String> {
     let (frame, input) = match (request.backend_node_id, &request.element_id) {
@@ -3246,6 +3334,29 @@ fn apply_patch(
     patch: &Patch,
 ) -> io::Result<bool> {
     let id: &str = match patch {
+        Patch::InstallHost(host) => {
+            // This capability comes exclusively from the mount request. A
+            // matching HTML tag in a tab or subframe cannot acquire it.
+            if params.document.0 != crate::mount::MOUNTED || !params.scripting {
+                return Err(io::Error::other("mounted host requires scripting"));
+            }
+            if find_id(page, "rechrom-host").is_none() {
+                return Ok(false);
+            }
+            let host = host.clone();
+            page.RunNativeScript("rechrom-host", |window| {
+                let port = window.document().get_element_by_id("rechrom-message")
+                    .ok_or_else(|| io::Error::other("missing mounted page message port"))?;
+                let input = port.clone();
+                port.add_event_listener("rechrom-message", move |_| {
+                    if let Some(message) = input.value() {
+                        host(&message);
+                    }
+                })
+            })?;
+            page.Evaluate("globalThis.RechromHost.ready()", "browser:host-ready")?;
+            return Ok(true);
+        }
         Patch::Panel(model) => {
             // Installation belongs to the trusted WebContents patch below.
             // Keep the script's DOM writes in this single root revision.
@@ -3288,6 +3399,18 @@ fn apply_patch(
                 .as_ref()
                 .unwrap()
                 .update(page, *target, *binding)?;
+            return Ok(true);
+        }
+        Patch::MountedSurface { element, page_id, surface } => {
+            // An old surface publication can race a rebind. Only the root
+            // document may resolve page attributes against this window.
+            if params.document == crate::browser_window::TOOLBAR && params.controls {
+                if let Some(node) = crate::page_dom::find_web_contents(page, element) {
+                    if web_contents::WebContentsElement::page_id(page, node) == Some(*page_id) {
+                        page.SetEmbeddedSurface(node, *surface)?;
+                    }
+                }
+            }
             return Ok(true);
         }
         Patch::Embed { id, surface } => {
@@ -3339,7 +3462,8 @@ fn apply_patch(
             name.clone(),
             value.clone().unwrap_or_default(),
         ),
-        Patch::Panel(_) | Patch::WebContents { .. } | Patch::Embed { .. } => unreachable!(),
+        Patch::InstallHost(_) | Patch::Panel(_) | Patch::WebContents { .. } | Patch::Embed { .. }
+        | Patch::MountedSurface { .. } => unreachable!(),
         Patch::Image { source, bitmap, .. } => {
             page.SetEmbeddedImage(source, bitmap)?;
             return Ok(true);
@@ -3443,11 +3567,15 @@ fn document_sequence(
         Box::new(move |size| cursor_wake.send(Command::SystemCursorSize(size)).is_ok()),
         params.page_services.cursor_size,
     );
+    #[cfg(feature = "cdp")]
     let devtools_drag_shared = Rc::new(RefCell::new(
         crate::devtools_drag::DevToolsDragShared::default(),
     ));
+    #[cfg(feature = "cdp")]
     let mut devtools_drag =
         crate::devtools_drag::DevToolsDragController::new(devtools_drag_shared.clone());
+    #[cfg(feature = "cdp")]
+    let agents = Rc::new(crate::inspector::Agents::default());
     let client = Rc::new(RefCell::new(Client {
         document_sender: wake.clone(),
         controls: params.controls,
@@ -3456,6 +3584,11 @@ fn document_sequence(
         document: params.document,
         events: params.events.clone(),
         reporter,
+        #[cfg(feature = "cdp")]
+        inspector: params.inspector.clone(),
+        #[cfg(feature = "cdp")]
+        agents: agents.clone(),
+        #[cfg(feature = "cdp")]
         devtools_drag: devtools_drag_shared,
     }));
     // Workers and loading completions post to the same document sequence.
@@ -3485,6 +3618,12 @@ fn document_sequence(
         wake: Some(document_wake),
     };
     let mut page = Page::new(config)?;
+    let _initial_frame = page.TraceFrameScope();
+    // A top-level navigation may allocate a new document sequence after
+    // Tracing.start enumerated the previous renderer.
+    browser_tracing::timeline::instant("__metadata", "thread_name", &|| {
+        browser_tracing::timeline::json!({"name":"CrRendererMain"})
+    });
     page.Apply(browser::page::PageHostInput::ViewportInsets(insets.viewport))?;
     if params.scripting && std::env::var("RECHROM_DIAGNOSTIC_READ_AHEAD").as_deref() == Ok("1") {
         page.EnableDiagnosticReadAhead(true);
@@ -3595,6 +3734,7 @@ fn document_sequence(
     let mut pending_resize_provenance: Option<ResizeProvenance> = None;
     let mut layout_resize = None;
     let mut reported_content_geometry = None;
+    let mut reported_mounts = Vec::new();
     let mut copy_output_fence_pending = false;
     let mut queue = DocumentQueue::new();
     Ok(move || {
@@ -3608,6 +3748,7 @@ fn document_sequence(
         // A drag DevTools intercepted during the previous turn starts once
         // that turn has returned (the StartDragging message arrives after the
         // renderer's input turn), before any later protocol input.
+        #[cfg(feature = "cdp")]
         devtools_drag.StartInterceptedDrag(&mut page)?;
         let processing_main_frame = matches!(
             &command,
@@ -3630,6 +3771,8 @@ fn document_sequence(
         };
         let _scope = browser_tracing::scope(frame_context);
         let mut committed = false;
+        let _frame = page.TraceFrameScope();
+        let _run_task = browser_tracing::timeline::task();
         match command {
             Command::Stop => return Ok(Next::Stop),
             Command::PrepareNavigation { token } => {
@@ -3658,6 +3801,7 @@ fn document_sequence(
             Command::ColorChooserReplied(completion) => {
                 page.ColorChooserReplied(completion)?;
             }
+            #[cfg(feature = "cdp")]
             Command::SetFileInputFiles { request, reply } => {
                 let _task = browser_tracing::span("owner_task", "Page.SetFileInputFiles");
                 let result = set_file_input_files(&params.services, &mut page, request, &wake);
@@ -3818,13 +3962,18 @@ fn document_sequence(
                         let content = web_contents::WebContentsElement::geometry(
                             &page, viewport.scale,
                         );
-                        if committed || content != reported_content_geometry || layout_resize.is_some() {
+                        let mounts = web_contents::WebContentsElement::mounts(&page, viewport.scale);
+                        if committed || content != reported_content_geometry || mounts != reported_mounts
+                            || layout_resize.is_some()
+                        {
                             reported_content_geometry = content;
+                            reported_mounts.clone_from(&mounts);
                             (params.events)(
                                 params.document,
                                 Event::BrowserLayout {
                                     viewport,
                                     content,
+                                    mounts,
                                     regions: crate::chrome::controls::input_regions(
                                         &page,
                                         viewport.scale,
@@ -3894,6 +4043,7 @@ fn document_sequence(
                 // to its DragController first: during an intercepted drag the
                 // moves and the release drive the drag instead of the page
                 // (input_handler.cc:912-981).
+                #[cfg(feature = "cdp")]
                 if params.services.drag_support.is_none() {
                     if let InputEvent::Mouse(event) = &input {
                         if devtools_drag.HandleMouseEvent(&mut page, event, queued_at)? {
@@ -4123,14 +4273,18 @@ fn document_sequence(
                 }
             }
             Command::Patch(batch) => patches.extend(batch),
+            #[cfg(feature = "devtools-ui")]
+            Command::HostMessage(message) => {
+                if params.document.0 == crate::mount::MOUNTED {
+                    // Pass a string literal, never evaluate protocol data as code.
+                    let encoded = serde_json::to_string(&message)?;
+                    page.Evaluate(&format!("globalThis.RechromHost.receive({encoded})"), "browser:host-message")?;
+                }
+            }
             Command::StopLoading => page.StopLoading(),
-            Command::Evaluate { source, reply } => {
-                let _task = browser_tracing::span("owner_task", "Page.Evaluate");
-                let result = page
-                    .EvaluateForInspector(&source, "devtools:Runtime.evaluate")
-                    .map_err(|e| e.to_string())
-                    .and_then(|r| r.exception.map_or(Ok(()), |e| Err(e.message)));
-                let _ = reply.send(result);
+            #[cfg(feature = "cdp")]
+            Command::Inspect { command, reply } => {
+                let _ = reply.send(agents.dispatch(&mut page, &params.inspector, command));
             }
             Command::EvaluateInAllFrames { source, reply } => {
                 let _task = browser_tracing::span("owner_task", "Page.EvaluateInAllFrames");
@@ -4138,6 +4292,13 @@ fn document_sequence(
                     .EvaluateInAllFramesForInspector(&source)
                     .map_err(|e| e.to_string());
                 let _ = reply.send(result);
+            }
+        }
+        #[cfg(feature = "cdp")]
+        {
+            agents.complete_promises(&page);
+            if !params.controls && params.document.0 != crate::mount::MOUNTED {
+                agents.update_metrics(&page, &params.inspector);
             }
         }
         let count = patches.len();

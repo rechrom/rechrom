@@ -78,7 +78,21 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | `graphics/` | `raster`, `canvas/*`, `gpu/*` |
 | `media/` | `webaudio` (Blink modules/webaudio + platform/audio), `media` (Chromium media/ playback + Blink platform/media WebMediaPlayerImpl) |
 | `platform/` | `platform` (host contracts), `platform_system` (system defaults), `platform_desktop` (shared window backend), `platform_linux`, `platform_macos`, `platform_windows`, `platform_ios`, `platform_android` (native providers), `platform_web` (web canvas host) |
-| `browser/` | the assembly: `browser`, `url_formatter`, `document`, `document_resources`, `document_image`, `event_loop`, `devtools` |
+| `browser/` | the assembly: `browser`, `browser_app`, `url_formatter`, `document`, `document_resources`, `document_image`, `event_loop` |
+
+Engine owners write probes at the source through `browser_tracing`. The
+browser URLLoader shares a request ID with its optional resource observer.
+At the workspace root, `devtools/` holds two independent crates. `devtools_backend`
+owns CDP sessions and protocol agents. `devtools_client` bundles the HTML,
+CSS and JS frontend. Neither crate depends on engines or transports.
+With `browser_app/cdp`, the window supplies per-attachment operations to
+`devtools_backend::CDPBackend` and adapts native tracing to `TraceBackend`.
+The existing page queue carries typed commands. Engine handles stay on
+their owner thread. The optional `devtools-ui` page is
+rendered by Rechrom outside the tab strip. The trusted browser UI binds
+mounted pages by PageId via the web-contents page attribute. Desktop
+`devtools-remote` owns opt-in discovery and WebSocket connections.
+Both clients use the same local `get_cdp` channel.
 
 `browser::Page` is the assembly root. It owns the document-side engines,
 routes their mutations and effects in this order, and passes each engine's
@@ -1299,10 +1313,10 @@ each new log.
   Drive it through its DevTools endpoint (navigation, input dispatch, traces,
   inspection). Do not open or automate a visible window for these checks; it
   costs resources and disturbs repeatable measurements.
-- Rechrom's DevTools HTTP transport is not full CDP merely because a method
-  has a CDP-compatible name. When reporting protocol compatibility,
-  distinguish matching method semantics from matching target discovery,
-  WebSocket JSON-RPC transport, parameters and response shape.
+- Rechrom implements a CDP subset. When reporting compatibility, identify
+  which of the local channel, WebSocket transport,
+  target discovery, session routing, event ordering and command semantics
+  were verified. Include parameter and response shape where relevant.
 - Open a visible Release window only for final user-facing verification, or
   when the behaviour specifically requires native window interaction.
 - For a visible URL check, stop stale Rechrom processes, then launch the exact

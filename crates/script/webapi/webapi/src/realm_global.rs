@@ -32,7 +32,7 @@ use loader::fetch::xhr_transport::XMLHttpRequestTransport;
 // loader and tests.
 pub use webapi_window::doors::LocationNavigation;
 pub use webapi_window::performance::{
-    PerformanceTimelineReport, ReportedLayoutShiftSource, ReportedPaintTiming, ReportedRect,
+    PerformanceEntry, MetricObserver, PerformanceTimelineReport, ReportedLayoutShiftSource, ReportedPaintTiming, ReportedRect,
     WindowNavigationTiming, WindowPerformanceTiming,
 };
 /// The Window's task runner handle (`WindowJavaScriptBindings::TaskRunner`).

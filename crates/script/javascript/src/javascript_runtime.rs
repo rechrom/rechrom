@@ -1125,7 +1125,19 @@ pub struct JavaScriptExceptionMessage {
     pub message: Vec<u16>,
     pub location: Option<JavaScriptSourceLocation>,
 }
+#[cfg(feature="inspector")]
+pub struct InspectorProperty {
+    pub name:String, pub value:Option<JavaScriptValue>,
+    pub writable:bool, pub configurable:bool,
+}
 pub trait JavaScriptHostRuntime {
+    #[cfg(feature="inspector")]
+    fn InspectorPromise(&mut self, _value: &JavaScriptValue) -> InspectorPromise { InspectorPromise::Other }
+    #[cfg(feature = "inspector")]
+    fn InspectorJSON(&mut self, _value: &JavaScriptValue) -> Option<String> { None }
+    #[cfg(feature = "inspector")]
+    fn InspectorOwnProperties(&mut self,_value:&JavaScriptValue,_limit:usize)->Option<Vec<InspectorProperty>> {None}
+
     /// A local child shares this Agent's VM and job queue, with a fresh global
     /// and ScriptState. These primitives can be used inside a host callback;
     /// they never reacquire the executing realm's RefCell.
@@ -1551,10 +1563,32 @@ pub enum HostTimeZone {
     },
 }
 
+#[cfg(feature = "inspector")]
+pub enum InspectorPromise {
+    Other,
+    Pending,
+    Settled { value: JavaScriptValue, rejected: bool },
+}
+
+/// Snapshot primitive console arguments without invoking getters or retaining
+/// JS handles. The embedder chooses whether to collect console calls.
+pub enum ConsoleArgument {
+    Undefined,
+    Null,
+    Boolean(bool),
+    Number(f64),
+    String(String),
+    Object,
+    #[cfg(feature = "inspector")]
+    Preview(Vec<(String, Option<ConsoleArgument>)>),
+}
+pub type ConsoleSink = Arc<dyn Fn(&str, Vec<ConsoleArgument>) + Send + Sync>;
+
 /// Agent creation parameters. No JS handles or document state cross
 /// threads. A missing stack budget selects the runtime's own default.
 #[derive(Clone, Default)]
 pub struct RuntimeOptions {
+    pub console: Option<ConsoleSink>,
     pub max_stack_size: Option<std::num::NonZeroUsize>,
     pub intl: Option<Arc<icu::intl::IntlProvider>>,
     pub default_time_zone: Option<HostTimeZone>,

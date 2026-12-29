@@ -17,6 +17,7 @@ def event(name, start_ns, *, generation=None, has_content=None):
         "duration_ns": 0,
         "context": {"target_id": 1},
         "fields": fields,
+        "args": {"data": {"frame": "1", "isOutermostMainFrame": True, "documentGeneration": generation}},
     }
 
 
@@ -28,9 +29,9 @@ class TraceTimingTest(unittest.TestCase):
                 event("OpenRequest", 40_000_000),
             ],
             "instants": [
-                event("DocumentCommitted", 20_000_000, generation=1),
+                event("FrameCommittedInBrowser", 20_000_000, generation=1),
                 event("OffscreenFramePublished", 30_000_000, generation=1, has_content=1),
-                event("DocumentCommitted", 45_000_000, generation=2),
+                event("FrameCommittedInBrowser", 45_000_000, generation=2),
                 event("DocumentPaintArtifact", 55_000_000, generation=2),
                 event("OffscreenFramePublished", 65_000_000, generation=2, has_content=1),
             ],
@@ -49,7 +50,7 @@ class TraceTimingTest(unittest.TestCase):
                 event("OpenRequest", 50_000_000),
             ],
             "instants": [
-                event("DocumentCommitted", 20_000_000, generation=7),
+                event("FrameCommittedInBrowser", 20_000_000, generation=7),
                 event("DocumentPaintArtifact", 25_000_000, generation=7),
                 event("OffscreenFramePublished", 30_000_000, generation=7, has_content=1),
             ],

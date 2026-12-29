@@ -20,6 +20,8 @@ use std::{
     sync::{mpsc, Arc, Mutex},
     time::{Duration, Instant},
 };
+mod mounted_pages;
+
 enum Message {
     Window(Command),
     Page(Document, Event),
@@ -195,6 +197,7 @@ impl BrowserRoot {
     fn embed(
         &mut self,
         documents: [Option<Document>; EMBEDDED_VIEWS.len()],
+        mounted: &mut BTreeMap<crate::PageId, mounted_pages::Entry>,
         tabs: &crate::tabs::Tabs<Handle>,
         viewport: Viewport,
         dock_bottom: u32,
@@ -231,7 +234,11 @@ impl BrowserRoot {
                 // Navigation targets the selected WebContents even when paint
                 // holding still shows its predecessor or it has no frame yet.
                 let tab = &tabs.active;
+                if self.target.map(|t| t.page_id) != Some(tab.page_id) {
+                    patches.push(mounted_pages::attribute("content", Some(tab.page_id)));
+                }
                 let target = crate::chrome::web_contents::Target {
+                    page_id: tab.page_id,
                     document: (tab.id, tab.contents.document_generation()),
                     loading: tab.contents.status.loading,
                 };
@@ -243,6 +250,14 @@ impl BrowserRoot {
                 patches.push(Patch::Embed { id: id.into(), surface });
             }
             *binding = next;
+        }
+        for (&page_id, entry) in mounted {
+            let Some(layout) = entry.layout else { continue };
+            let surface = self.surfaces.get(&entry.page.document).copied();
+            if surface != entry.surface {
+                entry.surface = surface;
+                patches.push(Patch::MountedSurface { element: layout.element, page_id, surface });
+            }
         }
         // Follow the surface that is actually shown, including paint holding.
         let shown = self.bindings[0].map(|(doc, _)| doc);
@@ -270,6 +285,14 @@ enum HandleCapture {
 /// Lives on the browser sequence. The UI loop owns the corresponding
 /// WindowHandle and keeps the native PlatformWindow on the UI sequence.
 pub(crate) struct BrowserWindow {
+    mounted: BTreeMap<crate::PageId, mounted_pages::Entry>,
+    mounted_focus: Option<crate::PageId>,
+    #[cfg(feature = "devtools-ui")]
+    devtools: Option<crate::MountedPage>,
+    #[cfg(feature = "cdp")]
+    cdp: crate::CdpEndpoint,
+    #[cfg(feature = "cdp")]
+    picker: std::sync::Weak<devtools_backend::dom::Picker>,
     renderer: RendererRuntime,
     target_drag: Option<NativeDropRoute>,
     display: crate::engine::DisplayProperties,
@@ -517,25 +540,33 @@ pub(crate) struct BrowserWindowParams {
 
 /// The single owner of window shutdown. DevTools can clone the command
 /// sender and IME callbacks borrow it weakly without extending this lifetime.
-pub(crate) struct WindowHandle(std::rc::Rc<mpsc::Sender<Command>>);
+pub(crate) struct WindowHandle {
+    commands: std::rc::Rc<mpsc::Sender<Command>>,
+    #[cfg(feature = "cdp")]
+    pub(crate) cdp: Option<crate::CdpEndpoint>,
+}
 
 impl WindowHandle {
     pub(crate) fn new(commands: mpsc::Sender<Command>) -> Self {
-        Self(std::rc::Rc::new(commands))
+        Self {
+            commands: std::rc::Rc::new(commands),
+            #[cfg(feature = "cdp")]
+            cdp: None,
+        }
     }
 
     pub(crate) fn commands(&self) -> &mpsc::Sender<Command> {
-        &self.0
+        &self.commands
     }
 
     pub(crate) fn weak_commands(&self) -> std::rc::Weak<mpsc::Sender<Command>> {
-        std::rc::Rc::downgrade(&self.0)
+        std::rc::Rc::downgrade(&self.commands)
     }
 }
 
 impl Drop for WindowHandle {
     fn drop(&mut self) {
-        let _ = self.0.send(Command::Stop);
+        let _ = self.commands.send(Command::Stop);
     }
 }
 
@@ -590,6 +621,9 @@ impl BrowserWindow {
             .GetFrameSource(0)?
             .SetClient(Arc::new(|_| {}))?;
         let initialize_input = context.platform.presentation_thread.clone();
+        #[cfg(feature = "cdp")]
+        let mailbox = matches!(target, crate::window_surface::DisplayTarget::Window(_))
+            .then(|| output.mailbox.clone());
         let frames = window_runtime::spawn(
             context.platform.presentation_thread.clone(),
             context.platform.fonts.render,
@@ -623,10 +657,22 @@ impl BrowserWindow {
         // tab in its initial document, so startup metadata changes update existing
         // nodes instead of replacing an empty connected subtree asynchronously.
         let tabs = crate::tabs::Tabs::new();
+        let handle = WindowHandle::new(sender);
+        #[cfg(feature = "cdp")]
+        let (handle, cdp) = {
+            let mut handle = handle;
+            let cdp = crate::CdpEndpoint::new(
+                handle.commands().clone(), viewport, mailbox, &tabs.active, &address, layout.is_some(),
+            );
+            handle.cdp = Some(cdp.clone());
+            (handle, cdp)
+        };
         let toolbar = if let Some(layout) = layout {
             let view = BrowserView::new(layout, &tabs);
             let toolbar_document = view.document();
             let page = page::spawn(&renderer, page::Params {
+                #[cfg(feature = "cdp")]
+                inspector: Default::default(),
                 document: TOOLBAR,
                 url: "browser://toolbar".into(),
                 viewport: viewport.widget(),
@@ -680,6 +726,14 @@ impl BrowserWindow {
                     ..Default::default()
                 });
                 let window = Self {
+                    mounted: BTreeMap::new(),
+                    mounted_focus: None,
+                    #[cfg(feature = "devtools-ui")]
+                    devtools: None,
+                    #[cfg(feature = "cdp")]
+                    cdp,
+                    #[cfg(feature = "cdp")]
+                    picker: Default::default(),
                     renderer,
                     target_drag: None,
                     display,
@@ -716,7 +770,7 @@ impl BrowserWindow {
                 };
                 window.run(address, inbox);
             })?;
-        Ok(WindowHandle::new(sender))
+        Ok(handle)
     }
 
     fn run(mut self, address: String, inbox: mpsc::Receiver<Message>) {
@@ -827,6 +881,11 @@ impl BrowserWindow {
                 self.send_widget_geometry(page, self.content_origin());
             }
         }
+        for entry in self.mounted.values() {
+            if let Some(layout) = entry.layout {
+                self.send_widget_geometry(&entry.page, layout.geometry.origin);
+            }
+        }
         if let Some(popup) = &self.popup {
             self.send_widget_geometry(&popup.page, self.overlay_origin());
         }
@@ -901,13 +960,15 @@ impl BrowserWindow {
             .into_iter()
             .find(|tab| tab.id == document.0);
         let page = page::spawn(&self.renderer, page::Params {
+            #[cfg(feature = "cdp")]
+            inspector: tab.map(|tab| tab.inspector.clone()).unwrap_or_default(),
             session_storage: tab.map(|tab| tab.contents.session_storage().clone()),
             load_favicon: tab.is_some(),
             document,
             url,
             viewport,
             request,
-            scripting: !controls && self.context.script.is_some(),
+            scripting: (!controls || document.0 == crate::mount::MOUNTED) && self.context.script.is_some(),
             preferences: self.preferences,
             screen: self.display.screen,
             insets: if controls { self.overlay_insets() } else { self.tab_insets(viewport) },
@@ -938,6 +999,8 @@ impl BrowserWindow {
     }
 
     fn scene(&mut self) {
+        #[cfg(feature = "cdp")]
+        self.cdp.update(&self.tabs.active);
         let viewport = self.viewport;
         let FrameLayout { root, content, background: mut browser_root } =
             FrameLayout::new(viewport, self.toolbar.as_ref().map(|surface| &surface.view));
@@ -963,6 +1026,12 @@ impl BrowserWindow {
         }
         let children = self.child_views().map(|page| page.map(|p| p.document));
         live_documents.extend(children.iter().skip(1).flatten().copied());
+        for entry in self.mounted.values() {
+            live_documents.push(entry.page.document);
+            if entry.layout.is_none() {
+                background_documents.push(entry.page.document);
+            }
+        }
         let mut placements = Vec::new();
         let mut embedded = Vec::new();
         let dock_bottom = self.dock_bottom();
@@ -974,7 +1043,11 @@ impl BrowserWindow {
             chrome.top_colors.retain(|doc, _| live_documents.contains(doc));
             chrome.surfaces.retain(|doc, _| live_documents.contains(doc));
             chrome.thumbnails.retain(|doc, _| live_documents.contains(doc));
-            root_revision = chrome.embed(children, &self.tabs, viewport, dock_bottom);
+            root_revision = chrome.embed(children, &mut self.mounted, &self.tabs, viewport, dock_bottom);
+            embedded.extend(self.mounted.values().filter_map(|entry| {
+                entry.layout?;
+                Some((entry.page.document, entry.surface?))
+            }));
             embedded.extend(chrome.bindings.iter().flatten().copied());
         } else {
             // Content-only windows have no BrowserView Page to embed into.
@@ -1008,6 +1081,9 @@ impl BrowserWindow {
         ));
         // Cross-thread frame delivery starts only after embedding metadata is
         // enqueued, so a fast new producer cannot be pruned as an orphan.
+        for entry in self.mounted.values() {
+            entry.page.visible(self.visible && entry.layout.is_some());
+        }
         if let Some(toolbar) = &self.toolbar {
             toolbar.page.visible(self.visible);
         }
@@ -1069,7 +1145,9 @@ impl BrowserWindow {
         // TextInputManager::UpdateTextInputState / Unregister
         // (text_input_manager.cc:275-296,480-495). Do not wait for the
         // new widget to publish an editor: it may still be loading.
-        let focused = if self.tabs.active.omnibox.focused {
+        let focused = if let Some(id) = self.mounted_focus {
+            self.mounted.get(&id).map(|entry| entry.page.document)
+        } else if self.tabs.active.omnibox.focused {
             Some(TOOLBAR)
         } else {
             self.tabs.active.contents.primary_page().map(|page| page.document)
@@ -1077,12 +1155,15 @@ impl BrowserWindow {
         if self.text_input_owner != focused {
             self.clear_text_input();
         }
+        for (&id, entry) in &self.mounted {
+            entry.page.send(page::Command::Active(self.active && self.mounted_focus == Some(id)));
+        }
         if let Some(toolbar) = &self.toolbar {
-            toolbar.page.send(page::Command::Active(self.active && self.tabs.active.omnibox.focused));
+            toolbar.page.send(page::Command::Active(self.active && self.mounted_focus.is_none() && self.tabs.active.omnibox.focused));
         }
         if let Some(page) = self.tabs.active.contents.primary_page() {
             page.send(page::Command::Active(
-                self.active && !self.tabs.active.omnibox.focused,
+                self.active && self.mounted_focus.is_none() && !self.tabs.active.omnibox.focused,
             ));
         }
     }
@@ -1272,6 +1353,9 @@ impl BrowserWindow {
         (self.output.notify)(UserEvent::Location(self.tabs.active.contents.status.location.clone()));
     }
     fn hide(&mut self) {
+        #[cfg(feature = "devtools-ui")]
+        { self.devtools = None; }
+        self.mounted_focus = None;
         self.dismiss_validation_message();
         if let Some(page) = self.tabs.active.contents.primary_page() {
             self.input_surfaces.SurfaceRemoved(page.document);
@@ -1515,6 +1599,7 @@ impl BrowserWindow {
         self.dismiss_validation_message();
         self.input_surfaces.ReleaseMouseCapture();
         self.dismiss_popup();
+        self.mounted_focus = None;
         self.tabs.active.omnibox.focus_all();
         self.active_pages();
         self.patch_toolbar(vec![Patch::FocusAddress]);
@@ -1765,11 +1850,11 @@ impl BrowserWindow {
                 self.close(self.tabs.active.id)?;
                 Ok(())
             }
+            #[cfg(feature = "devtools-ui")]
             "devtools" => {
                 self.dismiss_popup();
                 self.scene();
-                (self.output.notify)(UserEvent::OpenDevTools);
-                Ok(())
+                self.command(Command::ToggleDevTools)
             }
             "menu" => self.popup(MenuKind::Browser),
             "tabsearch" => self.popup(MenuKind::Tabs),
@@ -1862,6 +1947,36 @@ impl BrowserWindow {
 
     fn command(&mut self, command: Command) -> io::Result<()> {
         match command {
+            #[cfg(feature = "devtools-ui")]
+            Command::ToggleDevTools => {
+                if self.toolbar.is_some() && self.devtools.take().is_none() {
+                    match crate::tools_page::open(&self.cdp) {
+                        Ok(page) => self.devtools = Some(page),
+                        Err(error) => (self.output.notify)(UserEvent::Message(error.to_string())),
+                    }
+                }
+                Ok(())
+            }
+            Command::Page(request) => {
+                #[cfg(feature = "devtools-ui")]
+                if let crate::mount::Request::Close(id) = &request {
+                    if self.devtools.as_ref().is_some_and(|page| page.id() == *id) {
+                        self.devtools = None;
+                    }
+                }
+                if let Err(error) = self.page_request(request) {
+                    (self.output.notify)(UserEvent::Message(error.to_string()));
+                }
+                Ok(())
+            }
+            #[cfg(feature = "cdp")]
+            Command::ForTab(id, command) => {
+                if id == self.tabs.active.id {
+                    self.command(*command)
+                } else {
+                    Ok(())
+                }
+            }
             Command::Navigate(url) => self.navigate(
                 loader::network::URLRequest {
                     url,
@@ -2069,9 +2184,39 @@ impl BrowserWindow {
                 ));
                 Ok(())
             }
-            Command::Evaluate { source, reply } => {
+            #[cfg(feature = "cdp")]
+            Command::Pick(picker) => {
+                if let Some(old) = self.picker.upgrade() {
+                    old.input(devtools_backend::dom::Pick::Cancel);
+                }
+                self.picker = picker;
+                Ok(())
+            }
+            #[cfg(feature = "cdp")]
+            Command::Highlight(highlight) => {
+                if let Some(root) = &self.toolbar {
+                    // The workspace starts at the page viewport. Keep the
+                    // overlay out of content layout, hit testing and script.
+                    let style = highlight.map_or_else(|| "display:none".into(), |h| {
+                        let [x,y,x2,y2,_,_,x4,y4] = h.quad;
+                        let [r,g,b,a] = h.rgba;
+                        let width = (x2-x).hypot(y2-y).max(0.01);
+                        let height = (x4-x).hypot(y4-y).max(0.01);
+                        format!("position:absolute;pointer-events:none;z-index:1;left:{x}px;top:{y}px;width:{width}px;height:{height}px;background:rgba({r},{g},{b},{});transform-origin:0 0;transform:matrix({},{},{},{},0,0)",
+                            a as f32 / 255.,(x2-x)/width,(y2-y)/width,(x4-x)/height,(y4-y)/height)
+                    });
+                    root.page.patch(Patch::Attribute {
+                        id: "inspector-highlight".into(),
+                        name: "style".into(),
+                        value: Some(style),
+                    });
+                }
+                Ok(())
+            }
+            #[cfg(feature = "cdp")]
+            Command::Inspect { command, reply } => {
                 if let Some(page) = self.tabs.active.contents.primary_page() {
-                    page.send(page::Command::Evaluate { source, reply });
+                    page.send(page::Command::Inspect { command, reply });
                 } else {
                     let _ = reply.send(Err("No active Page".into()));
                 }
@@ -2085,6 +2230,7 @@ impl BrowserWindow {
                 }
                 Ok(())
             }
+            #[cfg(feature = "cdp")]
             Command::SetFileInputFiles { request, reply } => {
                 if let Some(page) = self.tabs.active.contents.primary_page() {
                     page.send(page::Command::SetFileInputFiles { request, reply });
@@ -2112,6 +2258,7 @@ impl BrowserWindow {
                     crate::engine::CopyOutputTarget::Root => self.toolbar.iter()
                         .map(|root| &root.page)
                         .chain(self.child_views().into_iter().flatten())
+                        .chain(self.mounted.values().filter(|m| m.layout.is_some()).map(|m| &m.page))
                         .collect(),
                 };
                 // Register the display-side minimum before asking any Page to
@@ -2444,6 +2591,10 @@ impl BrowserWindow {
     }
 
     fn surface_route(&self, document: Document) -> Option<SurfaceRoute> {
+        if let Some(id) = crate::PageId::from_document(document) {
+            let layout = self.mounted.get(&id)?.layout?;
+            return Some(SurfaceRoute { document, origin: layout.geometry.origin });
+        }
         self.input_surface(document).map(|_| SurfaceRoute {
             document,
             origin: if document == TOOLBAR {
@@ -2501,6 +2652,9 @@ impl BrowserWindow {
         if let Some(route) = self.popup_route(point) {
             return Some(route);
         }
+        if let Some(route) = self.mounted_at(point) {
+            return Some(route);
+        }
         if let Some(root) = &self.toolbar {
             let Some(route) = self.input_regions.content_at(point) else {
                 return self.surface_route(TOOLBAR);
@@ -2523,6 +2677,9 @@ impl BrowserWindow {
     }
 
     fn input_surface(&self, document: Document) -> Option<&Handle> {
+        if let Some(id) = crate::PageId::from_document(document) {
+            return self.mounted.get(&id).filter(|entry| entry.layout.is_some()).map(|entry| &entry.page);
+        }
         if document == TOOLBAR {
             return self.toolbar.as_ref().map(|toolbar| &toolbar.page);
         }
@@ -2783,6 +2940,45 @@ impl BrowserWindow {
             }
         }
         let hit = point.and_then(|point| self.input_surface_at(point));
+        #[cfg(feature = "cdp")]
+        if let Some(picker) = self.picker.upgrade() {
+            use devtools_backend::dom::Pick;
+            match &input {
+                InputEvent::Key(key) if key.key == "Escape" => {
+                    picker.input(Pick::Cancel);
+                    return Ok(());
+                }
+                InputEvent::Mouse(e) => {
+                    let content = hit.filter(|route| self.interactive_content().is_some_and(|p| p.document == route.document));
+                    if let Some(route) = content {
+                        let x = e.position.x - route.origin.x;
+                        let y = e.position.y - route.origin.y;
+                        // Take the release as well, so no part of the click reaches the page.
+                        picker.input(if e.r#type == MouseEventType::kUp { Pick::Select(x,y) } else { Pick::Hover(x,y) });
+                        return Ok(());
+                    }
+                    picker.input(Pick::Leave);
+                }
+                _ => {}
+            }
+        }
+        #[cfg(feature = "devtools-ui")]
+        if matches!(&input, InputEvent::Key(key) if key.r#type == KeyEventType::kDown && key.key == "F12") {
+            return self.command(Command::ToggleDevTools);
+        }
+        if matches!(&input, InputEvent::Mouse(e) if e.r#type == MouseEventType::kDown) {
+            let focus = hit.and_then(|route| crate::PageId::from_document(route.document));
+            if self.mounted_focus != focus {
+                self.mounted_focus = focus;
+                self.set_active_pages();
+            }
+        }
+        if matches!(&input, InputEvent::Key(_) | InputEvent::TextInput(_) | InputEvent::Composition(_)) {
+            if let Some(entry) = self.mounted_focus.and_then(|id| self.mounted.get(&id)) {
+                entry.page.input(input, queued_at, samples);
+                return Ok(());
+            }
+        }
         if self.panel_open() && matches!(&input, InputEvent::Key(_) | InputEvent::TextInput(_) | InputEvent::Composition(_)) {
             if matches!(&input, InputEvent::Key(e) if e.r#type == KeyEventType::kDown && e.key == "Escape") {
                 self.dismiss_popup();
@@ -2965,6 +3161,16 @@ impl BrowserWindow {
             self.route_typed_surface_input(input, queued_at, samples, hit);
             return Ok(());
         }
+        if let (Some(route), InputEvent::Mouse(event)) = (hit, &mut input) {
+            if route.document.0 == crate::mount::MOUNTED {
+                event.position.x -= route.origin.x;
+                event.position.y -= route.origin.y;
+                if let Some(page) = self.input_surface(route.document) {
+                    page.input(input, queued_at, samples);
+                }
+                return Ok(());
+            }
+        }
         let toolbar = match &mut input {
             InputEvent::Mouse(e) => {
                 let toolbar = if e.r#type == MouseEventType::kLeave {
@@ -3040,6 +3246,9 @@ impl BrowserWindow {
         }
         if let Event::SurfaceChanged(update) = event {
             if let SurfaceUpdate::Evicted(_) = update {
+                if let Some(entry) = crate::PageId::from_document(document).and_then(|id| self.mounted.get(&id)) {
+                    entry.page.surface_evicted();
+                }
                 if let Some(page) = self.tabs.get(document.0)
                     .and_then(|tab| tab.contents.primary_page())
                     .filter(|page| page.document == document)
@@ -3071,6 +3280,25 @@ impl BrowserWindow {
                     }
                 }
                 self.scene();
+            }
+            return Ok(());
+        }
+        if let Some(id) = crate::PageId::from_document(document) {
+            if let Some(mount) = self.mounted.get(&id) {
+                match event {
+                    Event::ControlActivated { target: Some(id) } => (mount.action)(&id),
+                    Event::Feedback { mut caret, text_input } if self.mounted_focus == Some(id) => {
+                        if let (Some(rect),Some(layout)) = (&mut caret,mount.layout) {
+                            rect.x += layout.geometry.origin.x;
+                            rect.y += layout.geometry.origin.y;
+                        }
+                        self.text_input_owner = text_input.as_ref().map(|_| document);
+                        (self.output.notify)(UserEvent::TextInputChanged { caret, state: text_input });
+                    }
+                    Event::CursorChanged(cursor) => (self.output.notify)(UserEvent::CursorChanged(cursor)),
+                    Event::Error(error) => (self.output.notify)(UserEvent::Message(error.json().to_string())),
+                    _ => {}
+                }
             }
             return Ok(());
         }
@@ -3345,7 +3573,7 @@ impl BrowserWindow {
                         .CaptureMouseEventsToWidget(route, capture && self.active);
                 }
             }
-            Event::BrowserLayout { viewport, content, regions, resize } if toolbar => {
+            Event::BrowserLayout { viewport, content, mounts, regions, resize } if toolbar => {
                 // Check every layout, including CSS-only commits that carry
                 // no resize acknowledgement, against the current root widget.
                 if viewport != self.viewport.widget() {
@@ -3354,6 +3582,7 @@ impl BrowserWindow {
                 if let Some(content) = content {
                     self.apply_content_layout(content, resize);
                 }
+                self.apply_mounted_layout(&mounts, resize);
                 self.input_regions = regions;
                 self.scene();
             }
@@ -3645,8 +3874,8 @@ impl BrowserWindow {
                 mut caret,
                 text_input,
             } => {
-                if (toolbar && self.tabs.active.omnibox.focused)
-                    || (active && !self.tabs.active.omnibox.focused)
+                if self.mounted_focus.is_none() && ((toolbar && self.tabs.active.omnibox.focused)
+                    || (active && !self.tabs.active.omnibox.focused))
                 {
                     if !toolbar {
                         if let Some(rect) = &mut caret {

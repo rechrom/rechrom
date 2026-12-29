@@ -318,13 +318,11 @@ fn LayoutImageForegroundIsKnownToBeOpaqueInRect(
     // cpp: core/layout/layout_image.cc:363-365. Keep the event before the
     // final opacity query so a geometrically eligible translucent image is
     // represented too, exactly like inspector_paint_image_event::Data.
-    if browser_tracing::enabled() {
-        browser_tracing::instant(
-            "devtools.timeline",
-            "PaintImage",
-            &[("node_id", element.Id() as f64)],
-        );
-    }
+    use browser_tracing::timeline as tl;
+    let _image = tl::span(tl::DETAIL, "PaintImage", &|| {
+        tl::json!({"data":{"frame":tl::frame().id.to_string(),"nodeId":element.Id(),
+            "nodeName":element.LocalName(),"isCSS":false}})
+    });
     image.known_to_be_opaque
 }
 

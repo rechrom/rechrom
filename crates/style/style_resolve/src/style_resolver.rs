@@ -1742,6 +1742,7 @@ impl<'d> StyleResolver<'d> {
         state: &mut StyleResolverState,
         cascade: &mut ElementCascade,
     ) {
+        browser_tracing::timeline::style_resolved();
         let _trace = browser_tracing::span("style_resolve", "StyleResolver.ResolveStyle");
         self.ApplyBaseStyle(element, context, request, state, cascade);
         self.FinishResolveStyleBuilder(element, context, request, state, cascade);

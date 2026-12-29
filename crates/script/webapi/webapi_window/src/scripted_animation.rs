@@ -71,6 +71,7 @@ impl ScriptedAnimationController {
     /// frame_callbacks_ (a reused buffer).
     pub fn RegisterFrameCallback(&mut self, id: u64, callback: JavaScriptFunction) {
         self.animation_callbacks.push((id, Some(callback)));
+        browser_tracing::timeline::animation("RequestAnimationFrame", id);
         // PageAnimator::ScheduleVisualUpdate returns while
         // servicing_animations_; ScriptedAnimationController::
         // ServiceScriptedAnimations requests the next frame once,
@@ -90,11 +91,13 @@ impl ScriptedAnimationController {
             .animation_callbacks
             .binary_search_by_key(&id, |(id, _)| *id)
         {
+            browser_tracing::timeline::animation("CancelAnimationFrame", id);
             self.animation_callbacks.remove(index);
         } else if let Ok(index) = self
             .animation_callbacks_to_invoke
             .binary_search_by_key(&id, |(id, _)| *id)
         {
+            browser_tracing::timeline::animation("CancelAnimationFrame", id);
             self.animation_callbacks_to_invoke[index].1 = None;
         }
         if !self.HasPendingAnimationFrames() {
@@ -209,10 +212,10 @@ impl ScriptedAnimationController {
     /// The callback at `index` of the running frame: `None` past the end
     /// (or after a reset emptied the list), `Some(None)` for a cancelled
     /// entry. The callback is taken out of its slot.
-    pub fn TakeCallbackToInvoke(&mut self, index: usize) -> Option<Option<JavaScriptFunction>> {
+    pub fn TakeCallbackToInvoke(&mut self, index: usize) -> Option<Option<(u64, JavaScriptFunction)>> {
         self.animation_callbacks_to_invoke
             .get_mut(index)
-            .map(|(_, callback)| callback.take())
+            .map(|(id, callback)| callback.take().map(|callback| (*id, callback)))
     }
 
     /// ExecuteFrameCallbacks, second half, then

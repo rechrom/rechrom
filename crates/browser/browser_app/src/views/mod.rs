@@ -16,8 +16,13 @@ pub(crate) use panel::{Panel, PanelView};
 use navigation::NavigationBar;
 use tab_strip::TabStrip;
 
+// Only the browser document declares mount points. A page attribute in
+// web content or an auxiliary document confers no embedding capability.
+pub(crate) const MOUNT_POINTS: &[&str] = &["sidebar"];
+
 pub(crate) const EMBEDDED_VIEWS: [&str; 4] = [
-    "content", "browser-popup", "select-popup", "validation-overlay",
+    "content",
+    "browser-popup", "select-popup", "validation-overlay",
 ];
 
 pub(crate) struct BrowserView {

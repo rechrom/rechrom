@@ -286,6 +286,8 @@ pub fn BindEventTimingEffects(timing: &WindowPerformanceTiming, deliver: Rc<dyn 
         return;
     };
     let source = Rc::downgrade(&performance);
+    let origin = timing.MonotonicOrigin();
+    let frame = browser_tracing::timeline::frame().id;
     performance.BindEffectSink(Rc::new(move |effect| {
         let WindowPerformanceEffect::EventTimingReady { entry, .. } = effect else {
             ConsumeWithoutRealm(effect);
@@ -295,6 +297,33 @@ pub fn BindEventTimingEffects(timing: &WindowPerformanceTiming, deliver: Rc<dyn 
             return;
         };
         let info = *entry.reporting_info.borrow();
+        // window_performance.cc:1341-1350. The entry is ready only once its
+        // interaction id and presentation (or real fallback) are known.
+        if browser_tracing::enabled() {
+            use browser_tracing::timeline as tl;
+            let ticks = performance.GetTimeOriginInternal().ToInternalValue();
+            let instant = |t: TimeTicks| {
+                let delta = t.ToInternalValue().checked_sub(ticks)?;
+                let d = Duration::from_micros(delta.unsigned_abs());
+                if delta < 0 { origin.checked_sub(d) } else { origin.checked_add(d) }
+            };
+            if let (Some(start), Some(end)) = (instant(entry.GetStartTime()), instant(entry.GetEndTime())) {
+                tl::async_interval("EventTiming", start, end, &|| {
+                    let stamp = |time| performance.MonotonicTimeToDOMHighResTimeStamp(time);
+                    let id = entry.GetInteractionIdInfo().expect("ready entry has an interaction id");
+                    let node = entry.Target().and_then(|target| target.ToNode().map(|node| node.Id()));
+                    tl::json!({"data":{
+                        "frame":frame.to_string(), "type":entry.name, "cancelable":entry.cancelable,
+                        "duration":end.saturating_duration_since(start).as_secs_f64()*1000.0,
+                        "timeStamp":stamp(info.creation_time),"nodeId":node.unwrap_or(0),
+                        "processingStart":stamp(info.processing_start_time),"processingEnd":stamp(info.processing_end_time),
+                        "enqueuedToMainThreadTime":stamp(info.enqueued_to_main_thread_time),
+                        "commitFinishTime":stamp(info.commit_finish_time),
+                        "interactionId":id.web_exposed_id,"interactionOffset":id.non_web_exposed_id
+                    }})
+                });
+            }
+        }
         let stamp = |time| HostValue::Number(performance.MonotonicTimeToDOMHighResTimeStamp(time));
         let record = HostValue::Record(vec![
             ("name".into(), HostValue::String(entry.name.clone())),

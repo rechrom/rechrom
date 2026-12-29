@@ -200,19 +200,14 @@ impl TileRasterDiagnostics for TileDiagnostics {
         source_frame_number: i32,
         layer_id: i32,
     ) -> TileManagerTraceScope {
-        self.events.Emit(
-            "compositor.raster",
-            format!(
-                "tile={} resolution={} frame={source_frame_number} layer={layer_id}",
-                tile.0, resolution as u8
-            ),
-        );
-        let mut trace = self.Scope("RasterTask");
-        trace.set("tile", tile.0 as f64);
-        trace.set("resolution", resolution as u8 as f64);
-        trace.set("source_frame", source_frame_number as f64);
-        trace.set("layer", layer_id as f64);
-        trace
+        use browser_tracing::timeline as tl;
+        tl::span("cc,disabled-by-default-devtools.timeline", "RasterTask", &|| {
+            tl::json!({"tileData":{
+                "tileId":{"id_ref":format!("0x{:x}",tile.0)},
+                "tileResolution":compositor_tile::tile_priority::TileResolutionToString(resolution),
+                "sourceFrameNumber":source_frame_number, "layerId":layer_id
+            }})
+        })
     }
 }
 impl TileTraceContext for TileExecution {

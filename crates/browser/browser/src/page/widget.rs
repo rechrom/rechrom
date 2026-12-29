@@ -196,6 +196,15 @@ impl LayerTreeView {
         self.page_scale.set((zoom.Scale(), settings.minimum_scale, settings.maximum_scale));
     }
 
+    pub(super) fn TraceLayerTree(&self) {
+        if let Some(host) = self.host.get() {
+            use browser_tracing::timeline as tl;
+            tl::instant(tl::DETAIL, "SetLayerTreeId", &|| {
+                tl::json!({"data":{"frame":tl::frame().id.to_string(), "layerTreeId":host.layerize.borrow().LayerTreeId()}})
+            });
+        }
+    }
+
     pub(super) fn HasHost(&self) -> bool {
         self.host.get().is_some()
     }
@@ -407,7 +416,7 @@ impl LayerTreeView {
         }
         let (viewport, layout_zoom) = self.ViewportFor(artifact, width, height, scale)?;
         self.SetViewport(viewport)?;
-        let mut trace = browser_tracing::span("compositor_layerize", "Layerize.PaintArtifact");
+        let mut trace = browser_tracing::timeline::page_span("Layerize");
         trace.set("display_items", artifact.display_items.get(&paint::artifact::artifact_access()).len() as f64);
         trace.set("chunks", artifact.chunks.get(&paint::artifact::artifact_access()).len() as f64);
         let result = self

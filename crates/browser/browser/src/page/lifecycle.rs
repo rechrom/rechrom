@@ -1152,6 +1152,9 @@ impl PageState {
         until: paint::Until,
     ) -> paint::PaintUpdateResult {
         let records = matches!(until, paint::Until::PaintRecorded);
+        if !records && browser_tracing::enabled() {
+            self.widget.layer_tree.TraceLayerTree();
+        }
         if !matches!(until, paint::Until::Paint) {
             self.visual_viewport.UpdatePaintPropertyNodesIfNeeded(self.MainFrame());
         }

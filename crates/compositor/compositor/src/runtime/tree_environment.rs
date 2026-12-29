@@ -119,13 +119,8 @@ impl HostImplTreeHostServices for TreeEnvironmentServices {
         None
     }
     fn TraceDidActivateLayerTree(&self, owner: LayerTreeHostId, frame: i32) {
-        self.capabilities.events.Emit(
-            "cc",
-            format!(
-                "DidActivateLayerTree owner={} source_frame_number={frame}",
-                owner.0
-            ),
-        )
+        use browser_tracing::timeline as tl;
+        tl::instant(tl::FRAMES, "ActivateLayerTree", &|| tl::json!({"layerTreeId":owner.0,"frameId":frame}));
     }
     fn MissingPropertyNodeForElementId(
         &self,

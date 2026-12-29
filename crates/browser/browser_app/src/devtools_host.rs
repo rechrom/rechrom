@@ -1,37 +1,183 @@
 //! Shared DevTools attachment for native and displayless application hosts.
 //!
 //! Both hosts expose the same page commands and the same completed Renderer
-//! pixels. The transport remains the existing local HTTP control endpoint.
+//! pixels through the local CDP backend. Transport belongs to the embedding.
 use crate::engine::{Command, CopyOutputTarget, FrameMailbox, ResizeRequest, Viewport};
 use std::{
-    io,
     sync::{mpsc, Arc, Mutex},
     time::{Duration, Instant},
 };
 
-pub(crate) fn serve(port: u16, address: &str, has_toolbar: bool, initialize: platform::ThreadInitializer) -> io::Result<String> {
-    browser_tracing::register_target(1, "Page", address);
-    if has_toolbar {
-        browser_tracing::register_target(2, "Browser toolbar", "browser://toolbar");
-    }
-    let thread_start = move || initialize();
-    let url = devtools::serve_with_thread_start(port, thread_start.clone()).or_else(|error| {
-        if error.kind() == io::ErrorKind::AddrInUse {
-            devtools::serve_with_thread_start(0, thread_start)
-        } else {
-            Err(error)
-        }
-    })?;
-    println!("devtools-url\t{url}");
-    Ok(url)
+use devtools_backend::{CDPBackend, CdpChannel, CdpError, CdpEvent, CdpTarget, TargetInfo};
+
+struct ActiveTarget {
+    info: Arc<TargetInfo>,
+    inspector: std::sync::Weak<devtools_backend::Inspector>,
 }
 
-pub(crate) fn attach_screenshots(mailbox: FrameMailbox) {
-    devtools::set_screenshot_handler(Arc::new(move |target_id| {
+/// A window-scoped attachment point. Does not own window shutdown or a socket.
+#[derive(Clone)]
+pub struct CdpEndpoint {
+    pub(crate) commands: mpsc::Sender<Command>,
+    target: Arc<Mutex<ActiveTarget>>,
+    viewport: Arc<Mutex<Viewport>>,
+    mailbox: Option<FrameMailbox>,
+    profiler: Option<devtools_backend::SamplingProfilerHandler>,
+}
+
+impl CdpEndpoint {
+    pub(crate) fn new<P>(
+        commands: mpsc::Sender<Command>,
+        viewport: Viewport,
+        mailbox: Option<FrameMailbox>,
+        tab: &crate::tabs::Tab<P>,
+        address: &str,
+        toolbar: bool,
+    ) -> Self {
+        browser_tracing::register_target(1, "Page", address);
+        if toolbar {
+            browser_tracing::register_target(2, "Browser toolbar", "browser://toolbar");
+        }
+        Self {
+            commands,
+            mailbox,
+            viewport: Arc::new(Mutex::new(viewport)),
+            profiler: None,
+            target: Arc::new(Mutex::new(ActiveTarget {
+                info: Arc::new(TargetInfo {
+                    id: tab.id,
+                    url: address.into(),
+                    title: tab.contents.status.title.clone(),
+                }),
+                inspector: Arc::downgrade(&tab.inspector),
+            })),
+        }
+    }
+
+    pub fn with_sampling_profiler(
+        mut self,
+        handler: devtools_backend::SamplingProfilerHandler,
+    ) -> Self {
+        self.profiler = Some(handler);
+        self
+    }
+
+    pub(crate) fn update<P>(&self, tab: &crate::tabs::Tab<P>) {
+        let mut target = self.target.lock().unwrap();
+        let status = &tab.contents.status;
+        if target.info.id != tab.id {
+            Arc::make_mut(&mut target.info).id = tab.id;
+            target.inspector = Arc::downgrade(&tab.inspector);
+        }
+        if target.info.title != status.title {
+            Arc::make_mut(&mut target.info)
+                .title
+                .clone_from(&status.title);
+        }
+        if target.info.url != status.location {
+            Arc::make_mut(&mut target.info)
+                .url
+                .clone_from(&status.location);
+        }
+    }
+
+    pub(crate) fn page_error(&self, error: serde_json::Value) {
+        if let Some(inspector) = self.target.lock().unwrap().inspector.upgrade() {
+            inspector.report_page_error(error);
+        }
+    }
+
+    pub fn active_target(&self) -> Result<TargetInfo, CdpError> {
+        let target = self.target.lock().unwrap();
+        if target.inspector.strong_count() == 0 {
+            return Err(CdpError::Closed);
+        }
+        Ok(target.info.as_ref().clone())
+    }
+
+    pub fn get_cdp(
+        &self,
+        target: CdpTarget,
+        on_event: impl FnMut(CdpEvent) + Send + 'static,
+    ) -> Result<CdpChannel, CdpError> {
+        let (page, inspector) = {
+            let active = self.target.lock().unwrap();
+            if active.inspector.strong_count() == 0 {
+                return Err(CdpError::Closed);
+            }
+            (active.info.clone(), active.inspector.clone())
+        };
+        let target = match target {
+            CdpTarget::ActiveTab => CdpTarget::Id(page.id),
+            CdpTarget::Id(id) if id != page.id => return Err(CdpError::UnknownTarget),
+            target => target,
+        };
+        let commands = TargetCommands {
+            sender: self.commands.clone(),
+            tab: page.id,
+            active: self.target.clone(),
+        };
+        let mut backend = CDPBackend {
+            // Canonicalize with the same URL implementation as the browser.
+            parse_origin: Some(|s| {
+                url::Url::parse(s)
+                    .ok()
+                    .map(|u| u.origin().ascii_serialization())
+            }),
+            sampling_profiler_handler: self.profiler.clone(),
+            ..Default::default()
+        };
+        crate::inspector::tracing::install(&mut backend, crate::page_runtime::CONTENT_TRACE_TARGET);
+        if let Some(mailbox) = &self.mailbox {
+            attach_screenshots(&mut backend, mailbox.clone(), commands.clone());
+        } else {
+            attach_offscreen_screenshots(&mut backend, &commands, self.viewport.clone());
+            crate::screencast::attach(&mut backend);
+        }
+        let initial = *self.viewport.lock().unwrap();
+        attach_commands(&mut backend, &commands, self.viewport.clone(), initial);
+        let active = self.target.clone();
+        backend.attach(
+            target,
+            inspector,
+            move || {
+                let current = active.lock().unwrap();
+                (current.info.id == page.id).then(|| current.info.clone())
+            },
+            on_event,
+        )
+    }
+}
+
+// Never redirect a packet to an unrelated tab after an activation. The
+// browser sequence checks again when dequeuing the command.
+#[derive(Clone)]
+struct TargetCommands {
+    sender: mpsc::Sender<Command>,
+    tab: u64,
+    active: Arc<Mutex<ActiveTarget>>,
+}
+impl TargetCommands {
+    fn send(&self, command: Command) -> Result<(), &'static str> {
+        if self.active.lock().unwrap().info.id != self.tab {
+            return Err("Target is not active");
+        }
+        self.sender
+            .send(Command::ForTab(self.tab, Box::new(command)))
+            .map_err(|_| "Window closed")
+    }
+}
+
+fn attach_screenshots(backend: &mut CDPBackend, mailbox: FrameMailbox, commands: TargetCommands) {
+    backend.screenshot_handler = Some(Arc::new(move |target_id| {
         // Snapshot one completed frame under the publication lock. PNG
         // compression must not block Display from publishing the next frame.
         let frame = {
             let _copy = browser_tracing::span("devtools", "Screenshot.CopyPixels");
+            let active = commands.active.lock().unwrap();
+            if active.info.id != commands.tab {
+                return Err("Target is not active".into());
+            }
             let frame = mailbox.lock().unwrap();
             let frame = frame.as_ref().ok_or("No completed frame")?;
             copy_screenshot(frame, target_id)?
@@ -44,11 +190,12 @@ pub(crate) fn attach_screenshots(mailbox: FrameMailbox) {
 /// offscreen target remains owned by Display after presentation, so screenshot
 /// readback can be deferred until DevTools actually asks for it.
 fn attach_offscreen_screenshots(
-    commands: &mpsc::Sender<Command>,
+    backend: &mut CDPBackend,
+    commands: &TargetCommands,
     expected_viewport: Arc<Mutex<Viewport>>,
 ) {
     let commands = commands.clone();
-    devtools::set_screenshot_handler(Arc::new(move |target_id| {
+    backend.screenshot_handler = Some(Arc::new(move |target_id| {
         let target = match target_id {
             1 => CopyOutputTarget::Page,
             2 => CopyOutputTarget::Toolbar,
@@ -81,13 +228,6 @@ fn attach_offscreen_screenshots(
             target_id,
         )
     }));
-}
-
-pub(crate) fn attach_offscreen(commands: &mpsc::Sender<Command>, initial_viewport: Viewport) {
-    let expected_viewport = Arc::new(Mutex::new(initial_viewport));
-    attach_offscreen_screenshots(commands, expected_viewport.clone());
-    crate::screencast::attach();
-    attach_commands_with_expected_viewport(commands, Some(expected_viewport), initial_viewport);
 }
 
 fn copy_screenshot(
@@ -179,10 +319,6 @@ fn encode_screenshot(
     Ok(encoded)
 }
 
-pub(crate) fn attach_commands(commands: &mpsc::Sender<Command>, viewport: Viewport) {
-    attach_commands_with_expected_viewport(commands, None, viewport);
-}
-
 fn target_top(viewport: Viewport, target: u64) -> f64 {
     match target {
         1 => viewport.content_top_dip(),
@@ -191,18 +327,19 @@ fn target_top(viewport: Viewport, target: u64) -> f64 {
     }
 }
 
-fn attach_commands_with_expected_viewport(
-    commands: &mpsc::Sender<Command>,
-    expected_viewport: Option<Arc<Mutex<Viewport>>>,
+fn attach_commands(
+    backend: &mut CDPBackend,
+    commands: &TargetCommands,
+    viewport_state: Arc<Mutex<Viewport>>,
     initial: Viewport,
 ) {
-    let viewport_state = expected_viewport.unwrap_or_else(|| Arc::new(Mutex::new(initial)));
     let mouse_viewport = viewport_state.clone();
     let touch_viewport = viewport_state.clone();
     let resize_commands = commands.clone();
-    devtools::set_device_metrics_handler(Arc::new(move |metrics| {
+    backend.device_metrics_handler = Some(Arc::new(move |metrics| {
         let scale = metrics.device_scale_factor;
-        let mut viewport = Viewport::for_content(metrics.width, metrics.height, scale, initial.toolbar_height);
+        let mut viewport =
+            Viewport::for_content(metrics.width, metrics.height, scale, initial.toolbar_height);
         viewport.toolbar_at_bottom = initial.toolbar_at_bottom;
         if !viewport.valid() {
             return Err("device viewport exceeds render target limits".into());
@@ -216,29 +353,37 @@ fn attach_commands_with_expected_viewport(
             .map_err(|error| error.to_string())
     }));
     let navigate_commands = commands.clone();
-    devtools::set_navigate_handler(Arc::new(move |url| {
+    backend.navigate_handler = Some(Arc::new(move |url| {
         navigate_commands
             .send(Command::Navigate(url))
             .map_err(|error| error.to_string())
     }));
     let reload_commands = commands.clone();
-    devtools::set_reload_handler(Arc::new(move || {
+    backend.reload_handler = Some(Arc::new(move || {
         reload_commands
             .send(Command::Reload)
             .map_err(|error| error.to_string())
     }));
-    let evaluate_commands = commands.clone();
-    devtools::set_evaluate_handler(Arc::new(move |source| {
+    let picker_commands = commands.clone();
+    backend.pick = Some(Arc::new(move |picker| {
+        picker_commands.send(Command::Pick(picker)).map_err(str::to_owned)
+    }));
+    let overlay_commands = commands.clone();
+    backend.highlight = Some(Arc::new(move |highlight| {
+        overlay_commands.send(Command::Highlight(highlight)).map_err(str::to_owned)
+    }));
+    let inspect_commands = commands.clone();
+    backend.inspect = Some(Arc::new(move |command| {
         let (reply, result) = mpsc::channel();
-        evaluate_commands
-            .send(Command::Evaluate { source, reply })
+        inspect_commands
+            .send(Command::Inspect { command, reply })
             .map_err(|error| error.to_string())?;
         result
             .recv_timeout(Duration::from_secs(10))
             .map_err(|error| error.to_string())?
     }));
     let all_frames_commands = commands.clone();
-    devtools::set_evaluate_in_all_frames_handler(Arc::new(move |source| {
+    backend.evaluate_in_all_frames_handler = Some(Arc::new(move |source| {
         let (reply, result) = mpsc::channel();
         all_frames_commands
             .send(Command::EvaluateInAllFrames { source, reply })
@@ -248,7 +393,7 @@ fn attach_commands_with_expected_viewport(
             .map_err(|error| error.to_string())?
     }));
     let file_input_commands = commands.clone();
-    devtools::set_file_input_files_handler(Arc::new(move |request| {
+    backend.file_input_files_handler = Some(Arc::new(move |request| {
         let (reply, result) = mpsc::channel();
         file_input_commands
             .send(Command::SetFileInputFiles { request, reply })
@@ -258,7 +403,7 @@ fn attach_commands_with_expected_viewport(
             .map_err(|error| error.to_string())?
     }));
     let wheel_commands = commands.clone();
-    devtools::set_wheel_handler(Arc::new(move |wheel| {
+    backend.wheel_handler = Some(Arc::new(move |wheel| {
         use interaction::input_events::EventModifiers;
         use interaction::input_events::Offset;
         let phase = match wheel.phase.as_str() {
@@ -291,7 +436,10 @@ fn attach_commands_with_expected_viewport(
         // Both synthetic control input and captured platform replay enter before
         // the common phase handler, rails filter and frame-aligned queue.
         let sample = platform::host::wheel::WheelSample {
-            delta: Offset { x: -wheel.delta_x * scale, y: -wheel.delta_y * scale },
+            delta: Offset {
+                x: -wheel.delta_x * scale,
+                y: -wheel.delta_y * scale,
+            },
             precise: true,
             phase,
             native: platform_metadata,
@@ -308,7 +456,7 @@ fn attach_commands_with_expected_viewport(
             .map_err(|error| error.to_string())
     }));
     let mouse_commands = commands.clone();
-    devtools::set_mouse_handler(Arc::new(move |mouse| {
+    backend.mouse_handler = Some(Arc::new(move |mouse| {
         use interaction::input_events::Offset;
         use interaction::input_events::{InputEvent, MouseButton, MouseEvent, MouseEventType};
         let button = match mouse.button.as_str() {
@@ -349,7 +497,8 @@ fn attach_commands_with_expected_viewport(
                         // native queue uses full-window CSS coordinates.
                         position: Offset {
                             x: mouse.x,
-                            y: mouse.y + target_top(*mouse_viewport.lock().unwrap(), mouse.target_id),
+                            y: mouse.y
+                                + target_top(*mouse_viewport.lock().unwrap(), mouse.target_id),
                         },
                         ..Default::default()
                     }),
@@ -361,15 +510,16 @@ fn attach_commands_with_expected_viewport(
         Ok(())
     }));
     let touch_commands = commands.clone();
-    devtools::set_touch_handler(Arc::new(move |touch| {
-        use devtools::{TouchInjectionPointState as S, TouchInjectionType as T};
+    backend.touch_handler = Some(Arc::new(move |touch| {
+        use devtools_backend::{TouchInjectionPointState as S, TouchInjectionType as T};
         use interaction::input_events::{
             InputEvent, Offset, TouchEvent, TouchEventType, TouchPoint, TouchPointState,
         };
         // ui::GetNextTouchEventId: one process-wide sequence. Native window
         // touches count from 1 in the input state; protocol touches take the
         // upper half so the two never share an id.
-        static NEXT_ID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x8000_0000);
+        static NEXT_ID: std::sync::atomic::AtomicU32 =
+            std::sync::atomic::AtomicU32::new(0x8000_0000);
         let kind = match touch.event_type {
             T::Start => TouchEventType::kStart,
             T::Move => TouchEventType::kMove,
@@ -421,7 +571,7 @@ fn attach_commands_with_expected_viewport(
             .map_err(|error| error.to_string())
     }));
     let text_commands = commands.clone();
-    devtools::set_insert_text_handler(Arc::new(move |text| {
+    backend.insert_text_handler = Some(Arc::new(move |text| {
         use interaction::input_events::{InputEvent, TextInputEvent};
         text_commands
             .send(Command::QueuedInput {
@@ -435,7 +585,7 @@ fn attach_commands_with_expected_viewport(
             .map_err(|error| error.to_string())
     }));
     let composition_commands = commands.clone();
-    devtools::set_ime_composition_handler(Arc::new(move |composition| {
+    backend.ime_composition_handler = Some(Arc::new(move |composition| {
         use interaction::input_events::{CompositionEvent, CompositionEventType, InputEvent};
 
         // CDP already uses Blink's UTF-16 composition-selection contract.
@@ -454,7 +604,7 @@ fn attach_commands_with_expected_viewport(
             .map_err(|error| error.to_string())
     }));
     let key_commands = commands.clone();
-    devtools::set_key_handler(Arc::new(move |key| {
+    backend.key_handler = Some(Arc::new(move |key| {
         use interaction::input_events::{
             DomCodeForKey, EventModifiers, InputEvent, KeyEvent, KeyEventType, LegacyKeyCode,
         };
@@ -469,32 +619,38 @@ fn attach_commands_with_expected_viewport(
         let mut input = KeyEvent {
             is_standalone_char: key.event_type == "char",
             timestamp: Some(queued_at),
-                    edit_commands: key.commands.iter().map(|command| interaction::input_events::web::EditCommand::new(command.to_string())).collect(),
-                    r#type: match key.event_type.as_str() {
-                        "keyUp" => KeyEventType::kUp,
-                        "char" => KeyEventType::kChar,
-                        _ => KeyEventType::kDown,
-                    },
-                    code: if key.code.is_empty() {
-                        DomCodeForKey(&key.key)
-                    } else {
-                        key.code
-                    },
-                    key_code: if key.windows_virtual_key_code == 0 {
-                        LegacyKeyCode(&key.key)
-                    } else {
-                        key.windows_virtual_key_code
-                    },
-                    location: key.location,
-                    key: key.key,
-                    text: key.text,
-                    unmodified_text: key.unmodified_text,
-                    native_key_code: key.native_virtual_key_code,
-                    is_system_key: key.is_system_key,
-                    modifiers,
-                    repeat: key.repeat,
-                    ..Default::default()
-                };
+            edit_commands: key
+                .commands
+                .iter()
+                .map(|command| {
+                    interaction::input_events::web::EditCommand::new(command.to_string())
+                })
+                .collect(),
+            r#type: match key.event_type.as_str() {
+                "keyUp" => KeyEventType::kUp,
+                "char" => KeyEventType::kChar,
+                _ => KeyEventType::kDown,
+            },
+            code: if key.code.is_empty() {
+                DomCodeForKey(&key.key)
+            } else {
+                key.code
+            },
+            key_code: if key.windows_virtual_key_code == 0 {
+                LegacyKeyCode(&key.key)
+            } else {
+                key.windows_virtual_key_code
+            },
+            location: key.location,
+            key: key.key,
+            text: key.text,
+            unmodified_text: key.unmodified_text,
+            native_key_code: key.native_virtual_key_code,
+            is_system_key: key.is_system_key,
+            modifiers,
+            repeat: key.repeat,
+            ..Default::default()
+        };
         if input.r#type == KeyEventType::kChar {
             input.edit_commands.clear();
         }

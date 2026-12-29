@@ -1445,10 +1445,62 @@ impl LayoutEngine {
     pub fn UpdateSettled(&mut self, purpose: LayoutUpdateKind) -> SettledLayoutUpdate {
         let laid_out = self.pending_subtree_layout_id_.is_some()
             || self.tree_.as_ref().is_some_and(|tree| tree.Root().NeedsLayout());
-        SettledLayoutUpdate {
-            laid_out,
-            ..self.UpdateSettledResult(purpose)
+        // LocalFrameView::PerformLayout. A clean result can still publish
+        // PrePaint inputs. It must not generate a Layout interval.
+        let mut trace = (laid_out && browser_tracing::enabled())
+            .then(|| browser_tracing::span(browser_tracing::timeline::TIMELINE, "Layout"))
+            .filter(|trace| trace.is_recording());
+        let subtree = self.pending_subtree_layout_id_;
+        let begin = trace.as_ref().map(|_| self.TraceLayoutBegin(subtree));
+        let result = self.UpdateSettledResult(purpose);
+        if let (Some(trace), Some(begin)) = (trace.as_mut(), begin) {
+            trace.set_args(&|| self.TraceLayoutEnd(subtree, &begin));
         }
+        SettledLayoutUpdate { laid_out, ..result }
+    }
+
+    // inspector_trace_events.cc:631-724. The tree is leased by Update.
+    fn TraceLayoutBegin(&self, subtree: Option<u64>) -> browser_tracing::timeline::Value {
+        use browser_tracing::timeline as tl;
+        let mut total = 0;
+        let mut dirty = 0;
+        if let Some(tree) = self.tree_.as_ref() {
+            let root = subtree.and_then(|id| tree.GetLayoutObjectForNode(id)).unwrap_or(tree.Root());
+            let mut current = Some(root);
+            while let Some(object) = current {
+                total += 1;
+                dirty += object.NeedsLayout() as i32;
+                // The immutable tree owns every object visited by this walk.
+                current = unsafe { object.NextInPreOrder(root).as_ref() };
+            }
+        }
+        tl::json!({"frame":tl::frame().id.to_string(),"dirtyObjects":dirty,
+            "totalObjects":total,"partialLayout":subtree.is_some()})
+    }
+
+    fn TraceLayoutEnd(&self, subtree: Option<u64>, begin: &browser_tracing::timeline::Value)
+        -> browser_tracing::timeline::Value {
+        use browser_tracing::timeline as tl;
+        let _scope = LayoutPassScope::new(&self.algorithms_, &self.objects_);
+        let mut roots = Vec::new();
+        if let Some(tree) = self.tree_.as_ref() {
+            let root = subtree.and_then(|id| tree.GetLayoutObjectForNode(id)).unwrap_or(tree.Root());
+            let mut quads = Vec::new();
+            root.AbsoluteQuads(&mut quads, crate::internal::map_coordinates_flags::MapCoordinatesFlags::default(),
+                crate::internal::layout_object::BoxQuadType::kBorder);
+            let quads: Vec<_> = quads.iter().take(10).map(|q| [
+                q.p1().x(),q.p1().y(),q.p2().x(),q.p2().y(),
+                q.p3().x(),q.p3().y(),q.p4().x(),q.p4().y()
+            ]).collect();
+            let mut data = tl::json!({"depth":root.Depth(),"quads":quads});
+            if let Some(node) = root.GetNode() {
+                data["nodeId"] = node.Id().into();
+                data["nodeName"] = if node.IsDocumentNode() { "#document".into() }
+                    else { node.LocalName().to_ascii_uppercase().into() };
+            }
+            roots.push(data);
+        }
+        tl::json!({"beginData":begin,"endData":{"layoutRoots":roots}})
     }
 
     fn UpdateSettledResult(&mut self, purpose: LayoutUpdateKind) -> SettledLayoutUpdate {

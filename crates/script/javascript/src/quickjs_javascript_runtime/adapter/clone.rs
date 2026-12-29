@@ -163,7 +163,7 @@ impl Context {
             Ok(())
         }
     }
-    fn clone_keys(&mut self, value: &Value, skip_indices: bool) -> JsResult<Vec<JsString>> {
+    pub(in crate::quickjs_javascript_runtime) fn clone_keys(&mut self, value: &Value, skip_indices: bool) -> JsResult<Vec<JsString>> {
         unsafe {
             let mut props = ptr::null_mut();
             let mut len = 0;
@@ -201,6 +201,9 @@ impl Context {
         key: &JsString,
         invoke_getter: bool,
     ) -> JsResult<Option<Value>> {
+        self.read_own(value,key,invoke_getter,&mut 0)
+    }
+    pub(in crate::quickjs_javascript_runtime) fn read_own(&mut self,value:&Value,key:&JsString,invoke_getter:bool,flags:&mut i32)->JsResult<Option<Value>>{
         unsafe {
             let atom = self.key_atom(&PropKey::Str(key.clone()))?;
             let mut desc: JSPropertyDescriptor = std::mem::zeroed();
@@ -212,6 +215,7 @@ impl Context {
             if present == 0 {
                 return Ok(None);
             }
+            *flags=desc.flags;
             let result = if desc.flags & JS_PROP_GETSET != 0 {
                 JS_FreeValue(self.owner.ctx, desc.value);
                 if !invoke_getter {

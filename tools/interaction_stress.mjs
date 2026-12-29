@@ -658,7 +658,7 @@ function classify(d, e) {
   if (d.crashed()) return new Crash(`process exited ${JSON.stringify(d.exitInfo())}`);
   const stopped = /Page \d+\/\d+ stopped[^\n]*/.exec(String(e?.message));
   if (stopped) return new Crash(`page stopped: ${stopped[0].slice(0, 300)}`);
-  if (/\/api .* timeout|Runtime\.evaluate timeout|captureScreenshot timeout|dispatch\w* timeout/i.test(String(e?.message))) {
+  if (/CDP connection closed|Runtime\.evaluate timeout|captureScreenshot timeout|dispatch\w* timeout/i.test(String(e?.message))) {
     return new Hang(`hang: ${e.message}`);
   }
   return null;
@@ -676,7 +676,7 @@ class Session {
   make() {
     const { kind, args, siteDir, label } = this;
     return kind === "rechrom"
-      ? new RechromDriver(path.resolve(args.rechrom), args.width, args.height, siteDir, label, { apiTimeoutMs: 25000 })
+      ? new RechromDriver(path.resolve(args.rechrom), args.width, args.height, siteDir, label, { cdpTimeoutMs: 25000 })
       : new EdgeDriver(args.edge, args.width, args.height, siteDir, label, { disableSmoothScrolling: true, collectErrors: false });
   }
   async launch() {

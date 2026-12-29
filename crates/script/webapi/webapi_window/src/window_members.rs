@@ -286,6 +286,9 @@ pub trait WindowMembers: WindowAreaStore + Sized {
 
     /// The Window's clock and time origin, and the task runner of its
     /// observer delivery task (bound once by the engine).
+    fn ObserveMetrics(&self, observer: Option<crate::performance::MetricObserver>) {
+        self.WindowState().performance.ObserveMetrics(observer);
+    }
     fn BindPerformance(&self, timing: Rc<WindowPerformanceTiming>) {
         let _ = self.WindowState().performance_timing.set(timing);
     }
