@@ -3894,16 +3894,22 @@ impl ComputedStyle {
         self.PseudoElementStylesInternal() != 0
     }
 
+    pub fn HasAnyOfPseudoElementStyles(&self, flags: PseudoIdFlags) -> bool {
+        self.PseudoElementStylesInternal() & flags.Bits() != 0
+    }
+
     // cpp: layoutng_style/style/computed_style.h:2251
     // cpp: layoutng_style/style/computed_style.h:2907-2911
     pub fn HasAnyHighlightPseudoElementStyles(&self) -> bool {
-        let flags = PseudoIdFlags::FromBits(self.PseudoElementStylesInternal());
-        flags.Has(PseudoId::kPseudoIdSelection)
-            || flags.Has(PseudoId::kPseudoIdSearchText)
-            || flags.Has(PseudoId::kPseudoIdTargetText)
-            || flags.Has(PseudoId::kPseudoIdSpellingError)
-            || flags.Has(PseudoId::kPseudoIdGrammarError)
-            || flags.Has(PseudoId::kPseudoIdHighlight)
+        const HIGHLIGHTS: PseudoIdFlags = PseudoIdFlags::from_list(&[
+            PseudoId::kPseudoIdSelection,
+            PseudoId::kPseudoIdSearchText,
+            PseudoId::kPseudoIdTargetText,
+            PseudoId::kPseudoIdSpellingError,
+            PseudoId::kPseudoIdGrammarError,
+            PseudoId::kPseudoIdHighlight,
+        ]);
+        self.HasAnyOfPseudoElementStyles(HIGHLIGHTS)
     }
 
     // C++ overloads the value and instance display predicates; Rust names the

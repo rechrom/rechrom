@@ -545,7 +545,11 @@ fn KeyframesForRule(
             declarations,
         })
         .collect::<Vec<_>>();
-    keyframes.sort_by(|left, right| left.offset.total_cmp(&right.offset));
+    // BTreeMap already orders finite [0, 1] offsets by their IEEE bits.
+    // Only -0.0 sorts last by bits and first by total_cmp. Keep it distinct.
+    if keyframes.last().is_some_and(|frame| frame.offset.is_sign_negative()) {
+        keyframes.rotate_right(1);
+    }
     keyframes
 }
 

@@ -74,7 +74,13 @@ fn Finalize(id: CSSPropertyID, mut items: Vec<(usize, Rc<Value>)>) -> Rc<Value> 
     }
     // East Asian and alternates are canonicalized by Chromium's finalizers.
     if matches!(id, kFontVariantEastAsian | kFontVariantAlternates) {
-        items.sort_by_key(|v| v.0);
+        // At most seven mutually exclusive groups, including historical
+        // forms (duplicates have already been folded by both consumers).
+        let mut slots = [const { None }; 7];
+        for (group, value) in items {
+            slots[group] = Some(value);
+        }
+        return values::list(slots.into_iter().flatten().collect(), values::ListSeparator::Space);
     }
     if matches!(
         id,

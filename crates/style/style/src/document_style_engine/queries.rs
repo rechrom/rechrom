@@ -180,6 +180,8 @@ impl<'a> StyleQuery<'a> {
             node_entries: self.engine.custom_properties.len(),
             ..Default::default()
         };
+        // All four sets track live allocation identities only. Keep separate
+        // domains, but share the same usize-keyed set implementation.
         let (mut records, mut maps, mut registered, mut data) = (
             HashSet::new(),
             HashSet::new(),
@@ -187,7 +189,7 @@ impl<'a> StyleQuery<'a> {
             HashSet::new(),
         );
         for custom in self.engine.custom_properties.values() {
-            if !records.insert(Rc::as_ptr(custom)) {
+            if !records.insert(Rc::as_ptr(custom) as usize) {
                 continue;
             }
             stats.custom_records += 1;
@@ -203,7 +205,7 @@ impl<'a> StyleQuery<'a> {
                     * std::mem::size_of::<(std::string::String, ComputedVariableValue)>();
                 for value in custom.values.values() {
                     if let ComputedVariableValue::Data(value) = value {
-                        if data.insert(Rc::as_ptr(value)) {
+                        if data.insert(Rc::as_ptr(value) as usize) {
                             stats.variable_data_owners += 1;
                             stats.token_inline_capacity += value.tokens.capacity()
                                 * std::mem::size_of::<crate::css_values::VariableToken>();

@@ -153,13 +153,61 @@ fn NamespaceURI(namespace: DOMNamespace) -> AtomicString {
     }
 }
 
-// Blink keeps these flags on the Element / ContainerNode itself; the side
-// tables are keyed by dom arena index, so they use WTF-style integer hashing
-// (foundation::TrustedIdentityHashMap) rather than SipHash.
-type ElementFlags = Rc<RefCell<TrustedIdentityHashMap<usize, Vec<ElementInvalidationFlag>>>>;
-type ContainerFlags = Rc<RefCell<TrustedIdentityHashMap<usize, Vec<ContainerInvalidationFlag>>>>;
-type SubjectFlags = Rc<RefCell<TrustedIdentityHashMap<usize, MatchFlags>>>;
-type SiblingHasFlags = Rc<RefCell<TrustedIdentityHashMap<usize, u8>>>;
+// Blink stores these bits on Element / ContainerNode. Keep one sparse
+// record per arena index, shared by the bound document and its owner.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct NodeFlags {
+    element: u32,
+    container: u8,
+    subject: MatchFlags,
+    sibling_has: u8,
+}
+
+const _: () = {
+    assert!((ElementInvalidationFlag::ChildrenOrSiblingsAffectedByActive as u32) < u32::BITS);
+    assert!((ContainerInvalidationFlag::ChildrenAffectedByBackwardPositionalRules as u32) < u8::BITS);
+};
+
+#[derive(Default)]
+struct InvalidationFlags {
+    nodes: RefCell<TrustedIdentityHashMap<usize, NodeFlags>>,
+}
+
+impl InvalidationFlags {
+    fn get(&self, node: usize) -> NodeFlags {
+        self.nodes.borrow().get(&node).copied().unwrap_or_default()
+    }
+
+    fn set_element(&self, node: usize, flag: ElementInvalidationFlag) {
+        self.nodes.borrow_mut().entry(node).or_default().element |= 1 << flag as u32;
+    }
+
+    fn has_element(&self, node: usize, flag: ElementInvalidationFlag) -> bool {
+        self.get(node).element & (1 << flag as u32) != 0
+    }
+
+    fn set_container(&self, node: usize, flag: ContainerInvalidationFlag) {
+        self.nodes.borrow_mut().entry(node).or_default().container |= 1 << flag as u32;
+    }
+
+    fn set_subject(&self, node: usize, flags: MatchFlags) {
+        self.nodes.borrow_mut().entry(node).or_default().subject |= flags;
+    }
+
+    fn set_sibling_has(&self, node: usize, flags: u8) {
+        self.nodes.borrow_mut().entry(node).or_default().sibling_has |= flags;
+    }
+
+    fn reset_subject(&self, node: usize) {
+        let mut all = self.nodes.borrow_mut();
+        if let Some(flags) = all.get_mut(&node) {
+            flags.subject = 0;
+            if *flags == NodeFlags::default() {
+                all.remove(&node);
+            }
+        }
+    }
+}
 
 /// One live dom Document as the selector code reaches it through
 /// `Element::GetDocument()`, bound for one lifecycle pass.
@@ -175,10 +223,7 @@ pub struct SelectorDocument<'d> {
     slot_assignment_dirty: HashSet<u64>,
     // cpp: Document::in_pseudo_has_checking_ via CheckPseudoHasCacheScope.
     has_depth: Cell<u32>,
-    element_flags: ElementFlags,
-    subject_flags: SubjectFlags,
-    sibling_has_flags: SiblingHasFlags,
-    container_flags: ContainerFlags,
+    flags: Rc<InvalidationFlags>,
     logical_pseudo_enabled: Cell<bool>,
 }
 impl<'d> SelectorDocument<'d> {
@@ -313,7 +358,7 @@ impl<'d> SelectorDocument<'d> {
         atom
     }
     pub fn RememberSubjectFlags(&self, element: usize, flags: MatchFlags) {
-        *self.subject_flags.borrow_mut().entry(element).or_default() |= flags;
+        self.flags.set_subject(element, flags);
     }
     // cpp: Element::AttributeOrClassBloomFilter (element.h:916-930).
     pub fn ElementSubjectFilter(&self, index: usize) -> u32 {
@@ -888,20 +933,12 @@ impl<'d> SelectorDocument<'d> {
     /// The Element/ElementRareData style flag setters
     /// (SetChildrenOrSiblingsAffectedByHover, SetAffectedBySubjectHas, ...).
     pub fn SetElementFlag(&self, e: &usize, flag: ElementInvalidationFlag) {
-        let mut all = self.element_flags.borrow_mut();
-        let flags = all.entry(*e).or_default();
-        if !flags.contains(&flag) {
-            flags.push(flag);
-        }
+        self.flags.set_element(*e, flag);
     }
     /// The ContainerNode style flag setters
     /// (SetChildrenAffectedByFirstChildRules, ...).
     pub fn SetContainerFlag(&self, n: &usize, flag: ContainerInvalidationFlag) {
-        let mut all = self.container_flags.borrow_mut();
-        let flags = all.entry(*n).or_default();
-        if !flags.contains(&flag) {
-            flags.push(flag);
-        }
+        self.flags.set_container(*n, flag);
     }
     /// cpp: ContainerNode::SetChildrenAffectedByDirectAdjacentRules.
     pub fn SetChildrenAffectedByDirectAdjacentRules(&self, node: &usize) {
@@ -919,14 +956,11 @@ impl<'d> SelectorDocument<'d> {
     }
     /// cpp: Element::SetSiblingsAffectedByHasFlags.
     pub fn SetSiblingsAffectedByHasFlags(&self, e: &usize, flags: u8) {
-        *self.sibling_has_flags.borrow_mut().entry(*e).or_default() |= flags;
+        self.flags.set_sibling_has(*e, flags);
     }
     /// cpp: Element::AffectedByMultipleHas.
     pub fn AffectedByMultipleHas(&self, e: &usize) -> bool {
-        self.element_flags
-            .borrow()
-            .get(e)
-            .is_some_and(|v| v.contains(&ElementInvalidationFlag::AffectedByMultipleHas))
+        self.flags.has_element(*e, ElementInvalidationFlag::AffectedByMultipleHas)
     }
     /// The RuntimeEnabledFeatures SelectorChecker consults.
     pub fn FeatureEnabled(&self, _e: &usize, feature: SelectorRuntimeFeature) -> bool {
@@ -1692,10 +1726,7 @@ impl<'d> SelectorDocument<'d> {
 
 /// The engine-owned selector state of one Document (see the module comment).
 pub struct SelectorDocumentState {
-    container_flags: ContainerFlags,
-    element_flags: ElementFlags,
-    subject_flags: SubjectFlags,
-    sibling_has_flags: SiblingHasFlags,
+    flags: Rc<InvalidationFlags>,
     filter_owner: Option<(dom::Node, u64, CompatibilityMode)>,
     element_data: Rc<RefCell<ElementDataCache>>,
     // cpp: Document::GetSelectorQueryCache.
@@ -1712,10 +1743,7 @@ pub struct SelectorDocumentState {
 impl Default for SelectorDocumentState {
     fn default() -> Self {
         Self {
-            container_flags: Default::default(),
-            element_flags: Default::default(),
-            subject_flags: Default::default(),
-            sibling_has_flags: Default::default(),
+            flags: Default::default(),
             filter_owner: None,
             element_data: Default::default(),
             cache: SelectorQueryCache::default(),
@@ -1733,19 +1761,13 @@ impl SelectorDocumentState {
     /// Discard the scoped style resolver's invalidation registrations without
     /// replacing the detached Document's query cache.
     pub fn ClearStyleInvalidationFlags(&self) {
-        self.container_flags.borrow_mut().clear();
-        self.element_flags.borrow_mut().clear();
-        self.subject_flags.borrow_mut().clear();
-        self.sibling_has_flags.borrow_mut().clear();
+        self.flags.nodes.borrow_mut().clear();
     }
     /// Binds the live `document` for one lifecycle pass.
     pub fn BindDocument<'d>(&mut self, document: &'d Document) -> Rc<SelectorDocument<'d>> {
         let owner = (document.RootHandle(), document.GetCompatibilityMode());
         if self.owner.map(|previous| previous.0) != Some(owner.0) {
-            self.container_flags = Default::default();
-            self.element_flags = Default::default();
-            self.subject_flags = Default::default();
-            self.sibling_has_flags = Default::default();
+            self.flags = Default::default();
         }
         if self.owner != Some(owner) {
             self.owner = Some(owner);
@@ -1784,10 +1806,7 @@ impl SelectorDocumentState {
             page_active: self.page_is_active,
             slot_assignment_dirty: self.slot_assignment_dirty.clone(),
             has_depth: Cell::new(0),
-            element_flags: self.element_flags.clone(),
-            subject_flags: self.subject_flags.clone(),
-            sibling_has_flags: self.sibling_has_flags.clone(),
-            container_flags: self.container_flags.clone(),
+            flags: self.flags.clone(),
             logical_pseudo_enabled: Cell::new(true),
         })
     }
@@ -1797,50 +1816,32 @@ impl SelectorDocumentState {
     /// StyleEngine::ScheduleInvalidationsForHasPseudoAffectedByInsertion,
     /// style_engine.cc:2321-2359).
     pub fn SetElementInvalidationFlag(&self, element: usize, flag: ElementInvalidationFlag) {
-        let mut all = self.element_flags.borrow_mut();
-        let flags = all.entry(element).or_default();
-        if !flags.contains(&flag) {
-            flags.push(flag);
-        }
+        self.flags.set_element(element, flag);
     }
     /// cpp: Element::SetSiblingsAffectedByHasFlags, from
     /// StyleEngine::ScheduleInvalidationsForHasPseudoAffectedByInsertion
     /// (style_engine.cc:2312-2320).
     pub fn SetSiblingsAffectedByHasFlags(&self, element: usize, flags: u8) {
-        *self.sibling_has_flags.borrow_mut().entry(element).or_default() |= flags;
+        self.flags.set_sibling_has(element, flags);
     }
     pub fn ElementHasInvalidationFlag(&self, element: usize, flag: ElementInvalidationFlag) -> bool {
-        self.element_flags
-            .borrow()
-            .get(&element)
-            .is_some_and(|flags| flags.contains(&flag))
+        self.flags.has_element(element, flag)
     }
     pub fn ContainerHasInvalidationFlag(
         &self,
         container: usize,
         flag: ContainerInvalidationFlag,
     ) -> bool {
-        self.container_flags
-            .borrow()
-            .get(&container)
-            .is_some_and(|flags| flags.contains(&flag))
+        self.flags.get(container).container & (1 << flag as u32) != 0
     }
     pub fn SiblingsAffectedByHasFlags(&self, element: usize) -> u8 {
-        self.sibling_has_flags
-            .borrow()
-            .get(&element)
-            .copied()
-            .unwrap_or_default()
+        self.flags.get(element).sibling_has
     }
     pub fn SubjectMatchFlags(&self, element: usize) -> MatchFlags {
-        self.subject_flags
-            .borrow()
-            .get(&element)
-            .copied()
-            .unwrap_or_default()
+        self.flags.get(element).subject
     }
     pub fn ResetSubjectMatchFlags(&self, element: usize) {
-        self.subject_flags.borrow_mut().remove(&element);
+        self.flags.reset_subject(element);
     }
 
     // cpp: Document::GetSelectorQueryCache().Add(selectors, document, ...).

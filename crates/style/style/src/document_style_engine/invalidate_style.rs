@@ -906,7 +906,7 @@ impl DocumentStyleEngine {
                 );
                 changed_sheets_trace.set("ua_unchanged", ua_unchanged as u8 as f64);
                 let mut old_sheets_changed = false;
-                let mut old_highlight_pseudos = HashSet::new();
+                let mut old_highlight_pseudos = PseudoIdFlags::default();
                 let changed_rules = precise_changes.as_ref().and_then(|changed| {
                     if !rule_set_invalidation_context_unchanged || !ua_unchanged {
                         return None;
@@ -938,7 +938,7 @@ impl DocumentStyleEngine {
                                 for selector in data.Selector().SimpleSelectors() {
                                     let pseudo = GetPseudoId(selector.GetPseudoType());
                                     if layout_style::style::computed_style_constants::IsHighlightPseudoElement(pseudo) {
-                                        old_highlight_pseudos.insert(pseudo);
+                                        old_highlight_pseudos.Set(pseudo);
                                     }
                                 }
                             }
@@ -1078,9 +1078,7 @@ impl DocumentStyleEngine {
                                     style.computed_style_owner.Get().as_ref()
                                 })
                                 .is_some_and(|style| {
-                                    old_highlight_pseudos
-                                        .iter()
-                                        .any(|pseudo| style.HasPseudoElementStyle(*pseudo))
+                                    style.HasAnyOfPseudoElementStyles(old_highlight_pseudos)
                                 });
                             if missing_old_match || old_highlight {
                                 missing_old_match_count += usize::from(dirty.insert(index));

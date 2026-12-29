@@ -11,6 +11,7 @@ use crate::css_value_keywords::GetCSSValueName;
 use foundation::{AddFloatToHash, AddIntToHash, Color, ColorSpace, HashInt, HashInts, HueInterpolationMethod, String};
 use style_values::{CSSPropertyID, CSSValueID};
 use foundation::{Length, LengthType};
+use std::cell::OnceCell;
 use std::rc::Rc;
 use crate::css_property_value_set::{CSSPropertyValueSet, MutableCSSPropertyValueSet};
 
@@ -1893,9 +1894,14 @@ pub fn CreatePrimitiveFromLength(length: &Length, zoom: f32) -> Rc<Value> {
 }
 // cpp: css_identifier_value.cc:15-23; css_numeric_literal_value.cc:33-80;
 // css_value_pool.h:61,105-140. Production Rc values share source cached payloads.
+// Both cache domains are dense. Allocate the slots on first use in each
+// thread, and only construct a CSSValue when its slot is first requested.
+const NUMERIC_SLOTS: usize = 256;
 thread_local! {
-    static IDENTIFIER_CACHE: std::cell::RefCell<std::collections::HashMap<CSSValueID, Rc<Value>>> = std::cell::RefCell::new(std::collections::HashMap::new());
-    static NUMERIC_CACHE: std::cell::RefCell<std::collections::HashMap<(u16, u16), Rc<Value>>> = std::cell::RefCell::new(std::collections::HashMap::new());
+    static IDENTIFIER_CACHE: Vec<OnceCell<Rc<Value>>> =
+        vec![OnceCell::new(); style_values::kNumCSSValueKeywords as usize];
+    static NUMERIC_CACHE: Vec<OnceCell<Rc<Value>>> =
+        vec![OnceCell::new(); 3 * NUMERIC_SLOTS];
 }
 // cpp: css_string_value.h:16-31.
 pub fn string(value: String) -> Rc<Value> {
@@ -1915,10 +1921,8 @@ pub fn content_list(items: Vec<Rc<Value>>) -> Rc<Value> {
 
 pub fn identifier(id: CSSValueID) -> Rc<Value> {
     IDENTIFIER_CACHE.with(|cache| {
-        cache
-            .borrow_mut()
-            .entry(id)
-            .or_insert_with(|| {
+        cache[id as usize]
+            .get_or_init(|| {
                 Rc::new(Value::new(CSSValuePayload::kIdentifierClass(
                     CSSIdentifierValue(id),
                 )))
@@ -1928,20 +1932,19 @@ pub fn identifier(id: CSSValueID) -> Rc<Value> {
 }
 pub fn numeric(number: f64, unit: UnitType) -> Rc<Value> {
     let cached_unit = match unit {
-        UnitType::kNumber | UnitType::kInteger => Some(UnitType::kInteger),
-        UnitType::kPixels | UnitType::kPercentage => Some(unit),
+        UnitType::kNumber | UnitType::kInteger => Some((0, UnitType::kInteger)),
+        UnitType::kPixels => Some((1, unit)),
+        UnitType::kPercentage => Some((2, unit)),
         _ => None,
     };
-    if let Some(unit) = cached_unit {
+    if let Some((group, unit)) = cached_unit {
         if (0.0..=255.0).contains(&number)
             && number == number.trunc()
             && !(number == 0.0 && number.is_sign_negative())
         {
             return NUMERIC_CACHE.with(|cache| {
-                cache
-                    .borrow_mut()
-                    .entry((unit as u16, number as u16))
-                    .or_insert_with(|| {
+                cache[group * NUMERIC_SLOTS + number as usize]
+                    .get_or_init(|| {
                         Rc::new(Value::new(CSSValuePayload::kNumericLiteralClass(
                             CSSNumericLiteralValue::Create(number, unit),
                         )))

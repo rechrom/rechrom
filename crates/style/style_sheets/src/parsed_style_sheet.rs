@@ -665,55 +665,41 @@ impl ParsedStyleSheet {
     }
 
     pub fn ProjectionRulesInSourceOrder(&self) -> Vec<ParsedProjectionRule<'_>> {
-        let mut rules = self
-            .rules
-            .iter()
-            .map(ParsedProjectionRule::Style)
-            .chain(
-                self.nested_declarations
-                    .iter()
-                    .map(ParsedProjectionRule::NestedDeclarations),
-            )
-            .collect::<Vec<_>>();
-        rules.sort_by_key(ParsedProjectionRule::SourceOrder);
+        // Flatten appends both lists in source order. Merge them, keeping
+        // ordinary rules first on ties as in the original stable projection.
+        let mut rules = Vec::with_capacity(self.rules.len() + self.nested_declarations.len());
+        let mut nested = self.nested_declarations.iter().peekable();
+        for rule in &self.rules {
+            while let Some(child) = nested.next_if(|child| child.source_order < rule.source_order) {
+                rules.push(ParsedProjectionRule::NestedDeclarations(child));
+            }
+            rules.push(ParsedProjectionRule::Style(rule));
+        }
+        rules.extend(nested.map(ParsedProjectionRule::NestedDeclarations));
         rules
     }
 
     fn BuildProjectedRuleDeclarations(&mut self) {
-        let projected = self
-            .ProjectionRulesInSourceOrder()
-            .into_iter()
-            .enumerate()
-            .map(|(index, rule)| {
-                let properties = rule.Properties();
-                let identity = Some(rule.Identity());
-                (
-                    identity,
-                    index,
-                    ProjectedRuleDeclaration {
-                        identity: rule.Identity(),
-                        retained: properties.clone(),
-                        properties: Rc::new(match properties.as_ref() {
-                            CSSPropertyValueSetRuleHandle::Immutable(set) => {
-                                set.Properties().to_vec()
-                            }
-                            CSSPropertyValueSetRuleHandle::Mutable(set) => {
-                                set.borrow().Properties().to_vec()
-                            }
-                        }),
-                        source_range: rule.SourceRange().clone(),
-                    },
-                )
-            })
-            .collect::<Vec<_>>();
-        self.projected_rule_indices = projected
-            .iter()
-            .filter_map(|(identity, index, _)| identity.map(|identity| (identity, *index)))
-            .collect();
-        self.projected_rule_declarations = projected
-            .into_iter()
-            .map(|(_, _, declaration)| declaration)
-            .collect();
+        let rules = self.ProjectionRulesInSourceOrder();
+        let mut indices = HashMap::with_capacity(rules.len());
+        let mut declarations = Vec::with_capacity(rules.len());
+        for rule in rules {
+            let retained = rule.Properties();
+            let identity = rule.Identity();
+            indices.insert(identity, declarations.len());
+            let properties = match retained.as_ref() {
+                CSSPropertyValueSetRuleHandle::Immutable(set) => set.Properties().to_vec(),
+                CSSPropertyValueSetRuleHandle::Mutable(set) => set.borrow().Properties().to_vec(),
+            };
+            declarations.push(ProjectedRuleDeclaration {
+                identity,
+                retained,
+                properties: Rc::new(properties),
+                source_range: rule.SourceRange().clone(),
+            });
+        }
+        self.projected_rule_indices = indices;
+        self.projected_rule_declarations = declarations;
     }
 }
 pub struct ParsedStyleRule {

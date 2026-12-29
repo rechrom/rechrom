@@ -306,14 +306,32 @@ fn Change(
     }
     // ApplyInlineStyleChange has one fixed source order regardless of whether
     // the flag came from an original equivalent tag or legacy extraction.
-    tags.sort_by_key(|tag| match tag.LocalName().Utf8().as_str() {
-        "sub" | "sup" => 0,
-        "s" | "strike" => 1,
-        "u" => 2,
-        "i" | "em" => 3,
-        "b" | "strong" => 4,
-        _ => 5,
-    });
+    // Only five tag groups can be emitted by either source. Keep ties
+    // stable without instantiating a general sort for QualifiedName.
+    let rank = |tag: &foundation::QualifiedName| {
+        let name = tag.LocalName();
+        if name.EqualsUtf8("sub") || name.EqualsUtf8("sup") {
+            0
+        } else if name.EqualsUtf8("s") || name.EqualsUtf8("strike") {
+            1
+        } else if name.EqualsUtf8("u") {
+            2
+        } else if name.EqualsUtf8("i") || name.EqualsUtf8("em") {
+            3
+        } else if name.EqualsUtf8("b") || name.EqualsUtf8("strong") {
+            4
+        } else {
+            5
+        }
+    };
+    for i in 1..tags.len() {
+        let key = rank(&tags[i]);
+        let mut j = i;
+        while j > 0 && rank(&tags[j - 1]) > key {
+            tags.swap(j - 1, j);
+            j -= 1;
+        }
+    }
     let mut font = Vec::new();
     if !css {
         if let Some(value) = properties.GetPropertyCSSValue(P::kColor) {

@@ -214,6 +214,18 @@ pub(super) fn RuleSetDifference(
     Rc::new(difference)
 }
 
+fn LayerOrderChanged(
+    old: &[(Rc<CSSStyleSheet>, CascadeOrigin)],
+    new: &[(Rc<CSSStyleSheet>, CascadeOrigin)],
+) -> bool {
+    fn layers(
+        sheets: &[(Rc<CSSStyleSheet>, CascadeOrigin)],
+    ) -> impl Iterator<Item = (&CascadeOrigin, &std::string::String)> {
+        sheets.iter().flat_map(|(s, o)| s.layer_order.iter().map(move |n| (o, n)))
+    }
+    layers(old).ne(layers(new))
+}
+
 pub(super) fn ChangedRuleSetSheetIdentities(
     old: &[(Rc<CSSStyleSheet>, CascadeOrigin)],
     new: &[(Rc<CSSStyleSheet>, CascadeOrigin)],
@@ -222,65 +234,55 @@ pub(super) fn ChangedRuleSetSheetIdentities(
 ) -> Option<HashSet<(u64, u64)>> {
     use crate::active_style_sheets::{ActiveStyleSheet, ChangedRuleSets, CompareActiveStyleSheets};
     // Layer reordering retains the existing full invalidation boundary.
-    if old
-        .iter()
-        .flat_map(|(s, o)| s.layer_order.iter().map(move |n| (o, n)))
-        .ne(new
-            .iter()
-            .flat_map(|(s, o)| s.layer_order.iter().map(move |n| (o, n))))
-    {
+    if LayerOrderChanged(old, new) {
         return None;
     }
-    let old_rules = old_rules.iter().cloned().collect::<Option<Vec<_>>>()?;
-    let new_rules = new
-        .iter()
-        .map(|(s, _)| current_rules.get(&(s.Identity(), s.Revision())).cloned())
-        .collect::<Option<Vec<_>>>()?;
-    let mut owners = HashMap::<(u64, u64, u8), (Rc<CSSStyleSheet>, Rc<SheetQueryMetadata>)>::new();
-    let mut entries = |sheets: &[(Rc<CSSStyleSheet>, CascadeOrigin)], rules: &[RetainedRuleSet]| {
-        sheets
-            .iter()
-            .zip(rules)
-            .map(|((sheet, origin), rules)| {
-                let key = (sheet.Identity(), sheet.Revision(), *origin as u8);
-                let owner = owners
-                    .get(&key)
-                    .filter(|(old, _)| old == sheet)
-                    .map(|(_, owner)| owner.clone())
-                    .unwrap_or_else(|| {
-                        let metadata = Rc::new(SheetQueryMetadata {
-                            queries: !sheet.owner_media_conditions.is_empty()
-                                || sheet.rules.iter().any(|r| !r.media_conditions.is_empty()),
-                            unit_flags: rules.Features().media_query_result_flags.unit_flags,
-                        });
-                        owners.insert(key, (sheet.clone(), metadata.clone()));
-                        metadata
+    if old_rules.len() != old.len() {
+        return None;
+    }
+    let mut owners = HashMap::<(u64, u64, u8), (&CSSStyleSheet, Rc<SheetQueryMetadata>)>::new();
+    let mut old_entries = Vec::with_capacity(old.len());
+    let mut new_entries = Vec::with_capacity(new.len());
+    // The two lists share an owner only for equal sheets at the same origin.
+    // Borrow the input sheets and retain each RuleSet just once per entry.
+    for (sheets, entries, previous) in [
+        (old, &mut old_entries, true),
+        (new, &mut new_entries, false),
+    ] {
+        for (index, (sheet, origin)) in sheets.iter().enumerate() {
+            let id = (sheet.Identity(), sheet.Revision());
+            let rules = if previous {
+                old_rules.get(index)?.as_ref()?
+            } else {
+                current_rules.get(&id)?
+            };
+            let key = (id.0, id.1, *origin as u8);
+            let owner = match owners.get(&key) {
+                Some((old, owner)) if *old == sheet.as_ref() => owner.clone(),
+                _ => {
+                    let metadata = Rc::new(SheetQueryMetadata {
+                        queries: !sheet.owner_media_conditions.is_empty()
+                            || sheet.rules.iter().any(|r| !r.media_conditions.is_empty()),
+                        unit_flags: rules.Features().media_query_result_flags.unit_flags,
                     });
-                ActiveStyleSheet::new(owner, Some(rules.clone()))
-            })
-            .collect::<Vec<_>>()
-    };
-    let old_entries = entries(old, &old_rules);
-    let new_entries = entries(new, &new_rules);
+                    owners.insert(key, (sheet, metadata.clone()));
+                    metadata
+                }
+            };
+            entries.push(ActiveStyleSheet::new(owner, Some(rules.clone())));
+        }
+    }
     let mut changed = ChangedRuleSets::default();
-    CompareActiveStyleSheets(
-        &old_entries,
-        &new_entries,
-        &mut changed,
-    );
-    Some(
-        old.iter()
-            .zip(old_rules.iter())
-            .chain(new.iter().zip(new_rules.iter()))
-            .filter(|(_, rules)| {
-                changed
-                    .Values()
-                    .iter()
-                    .any(|changed| Rc::ptr_eq(changed, rules))
-            })
-            .map(|((sheet, _), _)| (sheet.Identity(), sheet.Revision()))
-            .collect(),
-    )
+    CompareActiveStyleSheets(&old_entries, &new_entries, &mut changed);
+    let mut identities = HashSet::new();
+    for (sheets, entries) in [(old, old_entries), (new, new_entries)] {
+        for ((sheet, _), entry) in sheets.iter().zip(entries) {
+            if entry.rule_set.as_ref().is_some_and(|rules| changed.Contains(rules)) {
+                identities.insert((sheet.Identity(), sheet.Revision()));
+            }
+        }
+    }
+    Some(identities)
 }
 
 pub(super) fn InlineSheetContentsKey(source: &str) -> u64 {
@@ -297,14 +299,7 @@ pub(super) fn ChangedSheets(
     if std::ptr::eq(old, new) {
         return vec![];
     }
-    let layers_changed = old
-        .iter()
-        .flat_map(|(s, o)| s.layer_order.iter().map(move |name| (o, name)))
-        .collect::<Vec<_>>()
-        != new
-            .iter()
-            .flat_map(|(s, o)| s.layer_order.iter().map(move |name| (o, name)))
-            .collect::<Vec<_>>();
+    let layers_changed = LayerOrderChanged(old, new);
     (0..old.len().max(new.len()))
         .filter(|&i| layers_changed || old.get(i) != new.get(i))
         .collect()

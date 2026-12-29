@@ -7,7 +7,7 @@
 
 use crate::media_value_change::MediaValueChange;
 use crate::rule_set::RuleSet;
-use std::collections::HashSet;
+use foundation::TrustedIdentityHashSet;
 use std::rc::Rc;
 
 // The media-query facts of an active sheet that ActiveStyleSheets reads
@@ -85,25 +85,21 @@ pub enum ActiveSheetsChange {
     kActiveSheetsAppended,
 }
 
+#[derive(Default)]
 pub struct ChangedRuleSets {
-    identities_: HashSet<*const RuleSet>,
+    // Keep the owners alive for the entire lifetime of the identity index.
+    identities_: TrustedIdentityHashSet<usize>,
     values_: Vec<Rc<RuleSet>>,
-}
-
-impl Default for ChangedRuleSets {
-    fn default() -> Self {
-        Self {
-            identities_: HashSet::new(),
-            values_: Vec::new(),
-        }
-    }
 }
 
 impl ChangedRuleSets {
     pub fn Insert(&mut self, value: Rc<RuleSet>) {
-        if self.identities_.insert(Rc::as_ptr(&value)) {
+        if self.identities_.insert(Rc::as_ptr(&value) as usize) {
             self.values_.push(value);
         }
+    }
+    pub fn Contains(&self, value: &Rc<RuleSet>) -> bool {
+        self.identities_.contains(&(Rc::as_ptr(value) as usize))
     }
     pub fn IsEmpty(&self) -> bool {
         self.values_.is_empty()
@@ -117,7 +113,7 @@ impl ChangedRuleSets {
 fn CommonEntriesAreSubsequence<S>(
     candidate: &[ActiveStyleSheet<S>],
     sequence: &[ActiveStyleSheet<S>],
-    sequence_sorted: &[ActiveStyleSheet<S>],
+    sequence_sorted: &[&ActiveStyleSheet<S>],
 ) -> bool {
     let mut sequence_index = 0;
     for entry in candidate {
@@ -142,8 +138,8 @@ fn CommonEntriesAreSubsequence<S>(
 fn CommonEntriesMayHaveBeenReordered<S>(
     old_middle: &[ActiveStyleSheet<S>],
     new_middle: &[ActiveStyleSheet<S>],
-    old_sorted: &[ActiveStyleSheet<S>],
-    new_sorted: &[ActiveStyleSheet<S>],
+    old_sorted: &[&ActiveStyleSheet<S>],
+    new_sorted: &[&ActiveStyleSheet<S>],
     removed_duplicate_entry: bool,
     added_duplicate_entry: bool,
 ) -> bool {
@@ -245,10 +241,15 @@ pub fn CompareActiveStyleSheets(
     }
     let old_middle = &old_style_sheets[index..old_count - common_suffix_length];
     let new_middle = &new_style_sheets[index..new_count - common_suffix_length];
-    let mut old_sorted = old_middle.to_vec();
-    let mut new_sorted = new_middle.to_vec();
-    old_sorted.sort_by_key(|item| item.key());
-    new_sorted.sort_by_key(|item| item.key());
+    // Equal keys have the same sheet and RuleSet owners. Their relative
+    // order is immaterial, but their multiplicity matters for the diff.
+    fn sorted_entries<S>(entries: &[ActiveStyleSheet<S>]) -> Vec<&ActiveStyleSheet<S>> {
+        let mut sorted: Vec<_> = entries.iter().collect();
+        sorted.sort_unstable_by_key(|entry| entry.key());
+        sorted
+    }
+    let old_sorted = sorted_entries(old_middle);
+    let new_sorted = sorted_entries(new_middle);
 
     let mut removed_duplicate = false;
     let mut added_duplicate = false;
@@ -278,7 +279,7 @@ pub fn CompareActiveStyleSheets(
             new_i += 1;
         } else if old_key < new_key {
             add_changed(
-                &old_sorted[old_i],
+                old_sorted[old_i],
                 &mut removed_duplicate,
                 changed_rule_sets,
                 &mut adds_non_matching_mq,
@@ -287,7 +288,7 @@ pub fn CompareActiveStyleSheets(
             old_i += 1;
         } else {
             add_changed(
-                &new_sorted[new_i],
+                new_sorted[new_i],
                 &mut added_duplicate,
                 changed_rule_sets,
                 &mut adds_non_matching_mq,
