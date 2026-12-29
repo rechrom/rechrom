@@ -1399,11 +1399,16 @@ impl DocumentStyleEngine {
         // Element::SetNeedsAnimationStyleRecalc (element.cc:7349-7366): a
         // sampled element no other source dirtied recalcs as an animation
         // style change; the others recalc as ordinary changes.
-        let mut animation_style_changes = animation_dirty
-            .iter()
-            .copied()
-            .filter(|index| !dirty.contains(index) && !inline_dirty.contains(index))
-            .collect::<HashSet<_>>();
+        let mut animation_style_changes = if css_animations::CSSAnimations::ENABLED {
+            animation_dirty
+                .iter()
+                .copied()
+                .filter(|index| !dirty.contains(index) && !inline_dirty.contains(index))
+                .collect::<HashSet<_>>()
+        } else {
+            HashSet::new()
+        };
+        // Script samples still invalidate style without CSS transitions.
         dirty.extend(animation_dirty);
         // cpp: Node::SetNeedsStyleRecalc -> SVGElement::SetNeedsStyleRecalcForInstances.
         // Source dirtiness reaches its corresponding instances. Unrelated

@@ -14,6 +14,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 pub mod script_animation;
+
+/// Only stylesheet-driven effects need the CSS animation state and the
+/// compositor bindings it produces. Script effects share the document clock.
+pub const CSS_ANIMATIONS_ENABLED: bool = style_values::css_registry::CSS_REGISTRY
+    .Contains(style_values::css_registry::CSSModule::Animations);
+
 /// CompositorAnimations: the CSS animations' cc KeyframeModels
 /// (core/animation/compositor_animations.cc).
 pub mod compositor_animations;
@@ -333,13 +339,20 @@ pub struct AnimationEngine {
     last_frame_time: Option<Instant>,
     targeted_nodes: BTreeSet<u64>,
     targeted_batch_compatible: bool,
+    /// The Web Animations API animations of the document timeline
+    /// (`script_animation`).
+    script: ScriptAnimations,
+    // Script animations use the same document clock and paint batching even
+    // when the stylesheet supplies no animation or transition effects.
+    css: style_values::css_module_storage!(Animations, CSSAnimationState),
+}
+
+#[derive(Default)]
+struct CSSAnimationState {
     css_timeline_origin: Option<Instant>,
     css_time: f64,
     css_animations: BTreeMap<CSSAnimationKey, RetainedCSSAnimation>,
     published_property_flags: Vec<AnimationPropertyFlags>,
-    /// The Web Animations API animations of the document timeline
-    /// (`script_animation`).
-    script: ScriptAnimations,
     /// Which CSS animation properties run on the compositor
     /// (`compositor_animations`).
     compositor: compositor_animations::CompositorAnimations,
@@ -401,16 +414,8 @@ impl Default for AnimationEngine {
             last_frame_time: None,
             targeted_nodes: BTreeSet::new(),
             targeted_batch_compatible: true,
-            css_timeline_origin: None,
-            css_time: 0.0,
-            css_animations: BTreeMap::new(),
-            published_property_flags: Vec::new(),
             script: ScriptAnimations::default(),
-            compositor: Default::default(),
-            transitions: Default::default(),
-            in_rendering_update: false,
-            next_service: None,
-            css_timeline_offset: None,
+            css: Default::default(),
         }
     }
 }
@@ -437,7 +442,7 @@ impl AnimationEngine {
     /// elements of one style update's CSSAnimationUpdate: only those
     /// elements' animations are started, updated or cancelled.
     fn ApplyCSSAnimationUpdate(&mut self, update: CSSAnimationUpdate) -> AnimationOutput {
-        if update.IsEmpty() {
+        if self.css.is_empty() || update.IsEmpty() {
             return AnimationOutput::default();
         }
         let CSSAnimationUpdate {
@@ -461,17 +466,18 @@ impl AnimationEngine {
             // CSSTransitions, then their first sample on the document
             // timeline (Animation::Update(kTimingUpdateOnDemand)).
             let mut transition_output = AnimationOutput::default();
-            let timeline_time = self.CSSTimelineTime();
-            self.transitions.ApplyUpdate(
+            let css = self.css.first_mut().unwrap();
+            let timeline_time = css.CSSTimelineTime();
+            css.transitions.ApplyUpdate(
                 transitions,
-                self.css_time,
-                self.in_rendering_update,
+                css.css_time,
+                css.in_rendering_update,
                 &mut self.script,
                 timeline_time,
                 &mut transition_output,
             );
-            if self.transitions.Sample(
-                self.css_time,
+            if css.transitions.Sample(
+                css.css_time,
                 &mut self.script,
                 timeline_time,
                 &mut transition_output,
@@ -518,8 +524,11 @@ impl AnimationEngine {
         definitions: Vec<CSSAnimationDefinition>,
         affected: Option<&BTreeSet<u64>>,
     ) -> AnimationOutput {
+        let Some(css) = self.css.first_mut() else {
+            return AnimationOutput::default();
+        };
         let mut trace = browser_tracing::span("animation", "Animation.SynchronizeCSSAnimations");
-        trace.set("existing", self.css_animations.len() as f64);
+        trace.set("existing", css.css_animations.len() as f64);
         trace.set("incoming", definitions.len() as f64);
         trace.set(
             "affected_elements",
@@ -529,7 +538,7 @@ impl AnimationEngine {
             .into_iter()
             .map(|definition| (definition.key, definition))
             .collect::<BTreeMap<_, _>>();
-        let removed = self
+        let removed = css
             .css_animations
             .keys()
             .filter(|key| {
@@ -540,9 +549,9 @@ impl AnimationEngine {
             .collect::<Vec<_>>();
         trace.set("removed", removed.len() as f64);
         let mut output = AnimationOutput::default();
-        let timeline_time = self.CSSTimelineTime();
+        let timeline_time = css.CSSTimelineTime();
         for key in removed {
-            if let Some(mut effect) = self.css_animations.remove(&key) {
+            if let Some(mut effect) = css.css_animations.remove(&key) {
                 // Animation::cancel (CSSAnimations::MaybeApplyPendingUpdate's
                 // cancelled animations): the CSSAnimation's finished promise
                 // rejects and its cancel event queues.
@@ -552,7 +561,7 @@ impl AnimationEngine {
                     .Cancel(&mut self.script, effect.effect_id, pending, timeline_time);
                 // Animation::cancel -> AnimationEventDelegate::OnEventCondition
                 // with kPhaseNone: animationcancel unless it had finished.
-                let local_time = effect.LocalTime(self.css_time);
+                let local_time = effect.LocalTime(css.css_time);
                 OnAnimationEventCondition(&mut effect, Phase::None, None, local_time, &mut output.events);
                 if !effect.last_sample.is_empty() {
                     output.document.push(DocumentMutation::ApplyStyleBatch(vec![
@@ -571,8 +580,8 @@ impl AnimationEngine {
         let mut timing_change_mask = 0u32;
         let mut replaced = 0usize;
         for (key, definition) in incoming.iter_mut() {
-            let replacing = self.css_animations.contains_key(key);
-            if let Some(current) = self.css_animations.get_mut(key) {
+            let replacing = css.css_animations.contains_key(key);
+            if let Some(current) = css.css_animations.get_mut(key) {
                 if current.definition.name == definition.name
                     && current.definition.keyframes == definition.keyframes
                 {
@@ -590,7 +599,7 @@ impl AnimationEngine {
                             // Animation::pause: the hold time is the current
                             // time (the hold time itself while the play was
                             // still pending).
-                            current.hold_time = current.LocalTime(self.css_time).max(0.0);
+                            current.hold_time = current.LocalTime(css.css_time).max(0.0);
                             current.start_time = None;
                         } else {
                             // Animation::play from paused: pending again; the
@@ -598,9 +607,9 @@ impl AnimationEngine {
                             // (Animation::CommitPendingPlay), now when this
                             // style update runs in a rendering update, else at
                             // the next frame (ResolvePendingCSSAnimationStartTimes).
-                            current.start_time = self
+                            current.start_time = css
                                 .in_rendering_update
-                                .then(|| self.css_time - current.hold_time);
+                                .then(|| css.css_time - current.hold_time);
                         }
                     }
                     if !SameAnimationTiming(&current.definition.timing, &definition.timing) {
@@ -659,11 +668,11 @@ impl AnimationEngine {
             // A different animation at this list position: the old
             // CSSAnimation is cancelled (CancelAnimation in
             // CalculateAnimationUpdate) and its effect leaves the cascade.
-            if let Some(mut old) = self.css_animations.remove(key) {
+            if let Some(mut old) = css.css_animations.remove(key) {
                 let pending = old.Playback().Pending();
                 old.object
                     .Cancel(&mut self.script, old.effect_id, pending, timeline_time);
-                let local_time = old.LocalTime(self.css_time);
+                let local_time = old.LocalTime(css.css_time);
                 OnAnimationEventCondition(&mut old, Phase::None, None, local_time, &mut output.events);
                 if !old.last_sample.is_empty() {
                     output.document.push(DocumentMutation::ApplyStyleBatch(vec![
@@ -688,13 +697,13 @@ impl AnimationEngine {
                 &[
                     ("node_id", key.node_id as f64),
                     ("list_index", key.list_index as f64),
-                    ("timeline_time", self.css_time),
-                    ("start_pending", (!self.in_rendering_update) as u8 as f64),
+                    ("timeline_time", css.css_time),
+                    ("start_pending", (!css.in_rendering_update) as u8 as f64),
                     ("duration", definition.timing.duration),
                     ("delay", definition.timing.delay),
                 ],
             );
-            self.css_animations.insert(
+            css.css_animations.insert(
                 *key,
                 RetainedCSSAnimation {
                     effect_id,
@@ -709,7 +718,7 @@ impl AnimationEngine {
                     // (a style update script forced) it is the last frame's,
                     // possibly long stale, so the start waits for the next
                     // BeginFrame (ResolvePendingCSSAnimationStartTimes).
-                    start_time: self.in_rendering_update.then_some(self.css_time),
+                    start_time: css.in_rendering_update.then_some(css.css_time),
                     hold_time: 0.0,
                     last_sample: Vec::new(),
                     previous_phase: Phase::None,
@@ -734,13 +743,13 @@ impl AnimationEngine {
         trace.set("replaced", replaced as f64);
         trace.set(
             "compositor_owned",
-            self.css_animations
+            css.css_animations
                 .values()
                 .map(|effect| effect.compositor_driven.len())
                 .sum::<usize>() as f64,
         );
         let mut flags = BTreeMap::<u64, (bool, bool)>::new();
-        for effect in self.css_animations.values() {
+        for effect in css.css_animations.values() {
             for declaration in effect
                 .definition
                 .keyframes
@@ -765,8 +774,8 @@ impl AnimationEngine {
                 })
             })
             .collect::<Vec<_>>();
-        if flags != self.published_property_flags {
-            self.published_property_flags = flags.clone();
+        if flags != css.published_property_flags {
+            css.published_property_flags = flags.clone();
             output
                 .document
                 .push(DocumentMutation::SetPropertyFlags(flags));
@@ -776,7 +785,10 @@ impl AnimationEngine {
     }
 
     pub fn CompositorCandidates(&self) -> Vec<CompositorAnimationCandidate> {
-        self.css_animations
+        let Some(css) = self.css.first() else {
+            return Vec::new();
+        };
+        css.css_animations
             .values()
             .filter_map(|effect| {
                 // An idle (script-cancelled) CSSAnimation has no effect.
@@ -784,7 +796,7 @@ impl AnimationEngine {
                     return None;
                 }
                 let curves = effect.compositor_curves.clone()?;
-                let local_time = effect.LocalTime(self.css_time);
+                let local_time = effect.LocalTime(css.css_time);
                 // A running animation whose play is still pending has no
                 // start time to hand the compositor: cc resolves it at its
                 // first tick (KeyframeModel STARTING without a start time,
@@ -817,7 +829,10 @@ impl AnimationEngine {
         key: CSSAnimationKey,
         properties: impl IntoIterator<Item = String>,
     ) {
-        if let Some(effect) = self.css_animations.get_mut(&key) {
+        let Some(css) = self.css.first_mut() else {
+            return;
+        };
+        if let Some(effect) = css.css_animations.get_mut(&key) {
             effect.compositor_driven.extend(properties);
         }
     }
@@ -826,8 +841,11 @@ impl AnimationEngine {
     /// CommitPendingPlay (animation.cc): each running CSS animation whose
     /// play is pending takes the start time `css_time - hold_time`.
     fn ResolvePendingCSSAnimationStartTimes(&mut self) {
-        let now = self.css_time;
-        for effect in self.css_animations.values_mut() {
+        let Some(css) = self.css.first_mut() else {
+            return;
+        };
+        let now = css.css_time;
+        for effect in css.css_animations.values_mut() {
             if !effect.Playback().Pending() {
                 continue;
             }
@@ -850,12 +868,15 @@ impl AnimationEngine {
     }
 
     fn SampleCSSAnimations(&mut self) -> AnimationOutput {
+        let Some(css) = self.css.first_mut() else {
+            return AnimationOutput::default();
+        };
         let mut output = AnimationOutput::default();
         let mut active = false;
         let mut time_to_next_effect: Option<f64> = None;
         let mut changed_samples = Vec::new();
-        let timeline_time = self.CSSTimelineTime();
-        for effect in self.css_animations.values_mut() {
+        let timeline_time = css.CSSTimelineTime();
+        for effect in css.css_animations.values_mut() {
             if effect.object.cancelled {
                 // An idle (script-cancelled) CSSAnimation: no effect, no
                 // events (its cancel already reached the event delegate).
@@ -874,7 +895,7 @@ impl AnimationEngine {
                 }
                 continue;
             }
-            let local_time = effect.LocalTime(self.css_time);
+            let local_time = effect.LocalTime(css.css_time);
             // The timeline update's event conditions
             // (AnimationEffect::UpdateInheritedTime -> EventDelegate::
             // OnEventCondition).
@@ -883,7 +904,7 @@ impl AnimationEngine {
             // Animation::Update -> UpdateFinishedState for the
             // CSSAnimation (animation.cc:2029-2133): its finished promise
             // and finish event.
-            let finished = effect.Playback().Finished(self.css_time);
+            let finished = effect.Playback().Finished(css.css_time);
             effect.object.UpdateFinishedState(
                 &mut self.script,
                 effect.effect_id,
@@ -938,18 +959,17 @@ impl AnimationEngine {
                     .push(DocumentMutation::ApplyStyleBatch(vec![sample]));
             }
         }
-        self.RecordTargetedProperties(&changed_samples, &mut output);
         // DocumentTimeline::ScheduleNextService (document_timeline.cc:
         // 111-135): an effect change closer than kMinimumDelay services on
         // the next frame, a later one wakes the timeline kMinimumDelay
         // before it (DocumentTimelineTiming::WakeAfter).
-        self.next_service = None;
+        css.next_service = None;
         if let Some(delay) = time_to_next_effect {
             if delay < DOCUMENT_TIMELINE_MINIMUM_DELAY {
                 active = true;
             } else if let Some(frame_time) = self.last_frame_time {
                 // `css_time` is the timeline time of the last frame.
-                self.next_service = Some(
+                css.next_service = Some(
                     frame_time
                         + std::time::Duration::from_secs_f64(
                             delay - DOCUMENT_TIMELINE_MINIMUM_DELAY,
@@ -962,12 +982,13 @@ impl AnimationEngine {
                 "animation",
                 "Animation.ScheduleNextService",
                 &[
-                    ("timeline_time", self.css_time),
+                    ("timeline_time", css.css_time),
                     ("time_to_next_effect", delay),
                     ("next_frame", (delay < DOCUMENT_TIMELINE_MINIMUM_DELAY) as u8 as f64),
                 ],
             );
         }
+        self.RecordTargetedProperties(&changed_samples, &mut output);
         if active {
             output.effects.push(AnimationEffect::RequestBeginFrame);
         }
@@ -979,15 +1000,18 @@ impl AnimationEngine {
     /// The embedding wakes its event loop then and calls
     /// [`Self::TakeDueService`].
     pub fn NextServiceDeadline(&self) -> Option<Instant> {
-        self.next_service
+        self.css.first().and_then(|css| css.next_service)
     }
 
     /// DocumentTimelineTiming::TimerFired -> ScheduleServiceOnNextFrame:
     /// when the wake time is due at `now`, it is consumed and the caller
     /// schedules the next animation frame.
     pub fn TakeDueService(&mut self, now: Instant) -> bool {
-        if self.next_service.is_some_and(|deadline| deadline <= now) {
-            self.next_service = None;
+        let Some(css) = self.css.first_mut() else {
+            return false;
+        };
+        if css.next_service.is_some_and(|deadline| deadline <= now) {
+            css.next_service = None;
             return true;
         }
         false
@@ -1049,9 +1073,12 @@ impl AnimationEngine {
                 }
                 self.last_begin_frame = Some((source_id, begin_frame_sequence));
                 self.last_frame_time = Some(frame_time);
-                let origin = *self.css_timeline_origin.get_or_insert(frame_time);
-                self.css_time = frame_time.saturating_duration_since(origin).as_secs_f64();
-                self.in_rendering_update = true;
+                let Some(css) = self.css.first_mut() else {
+                    return Ok(AnimationOutput::default());
+                };
+                let origin = *css.css_timeline_origin.get_or_insert(frame_time);
+                css.css_time = frame_time.saturating_duration_since(origin).as_secs_f64();
+                css.in_rendering_update = true;
                 // PendingAnimations::Update for the CSS animations a style
                 // update between frames played: they start at this frame's
                 // timeline time, before the frame samples them.
@@ -1060,12 +1087,13 @@ impl AnimationEngine {
                 // The CSS transitions of the same document timeline update;
                 // those a style update between frames played start with
                 // this frame (pending_animations.cc).
-                self.transitions
-                    .ResolvePendingStartTimes(self.css_time, &mut self.script);
+                let css = self.css.first_mut().unwrap();
+                css.transitions
+                    .ResolvePendingStartTimes(css.css_time, &mut self.script);
                 let mut transition_output = AnimationOutput::default();
-                let timeline_time = self.CSSTimelineTime();
-                if self.transitions.Sample(
-                    self.css_time,
+                let timeline_time = css.CSSTimelineTime();
+                if css.transitions.Sample(
+                    css.css_time,
                     &mut self.script,
                     timeline_time,
                     &mut transition_output,
@@ -1110,9 +1138,9 @@ impl AnimationEngine {
                 );
                 // The CSS timeline counts from the first frame; this frame's
                 // BeginFrame set `css_time` to the same frame time.
-                if self.last_frame_time.is_some() {
-                    let css_time = self.css_time;
-                    self.css_timeline_offset
+                if let Some(css) = self.css.first_mut().filter(|css| css.css_timeline_origin.is_some()) {
+                    let css_time = css.css_time;
+                    css.css_timeline_offset
                         .get_or_insert(timeline_time - css_time * 1000.0);
                 }
                 self.script.UpdateTime(timeline_time);
@@ -1130,7 +1158,9 @@ impl AnimationEngine {
                 Ok(self.ScriptOutput())
             }
             AnimationMutation::RenderingUpdateFinished => {
-                self.in_rendering_update = false;
+                if let Some(css) = self.css.first_mut() {
+                    css.in_rendering_update = false;
+                }
                 Ok(AnimationOutput::default())
             }
         }

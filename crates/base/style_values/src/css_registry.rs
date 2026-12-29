@@ -2,8 +2,9 @@
 //! owner across parsing, cascade, computed style and CSSOM. Aliases follow the
 //! canonical ID. Syntax, selectors and custom properties remain
 //! available independently of the built-in declaration consumers.
-use crate::css_property_names::ResolveCSSPropertyAlias;
-use style_values::{kIntFirstCSSProperty, kIntLastCSSProperty, CSSPropertyID};
+use crate::css_property_id::{
+    kIntFirstCSSProperty, kIntLastCSSProperty, CSSPropertyID, ResolveCSSPropertyAlias,
+};
 
 /// A family of properties and a consumer are separate concepts. For example,
 /// border-image and mask-box-image share a consumer but can be enabled separately.
@@ -563,7 +564,7 @@ impl CSSRegistry {
     // Generated property words store the unresolved ID as an integer.
     // Resolve its owner without constructing an enum from raw bits.
     #[inline(always)]
-    pub(crate) const fn HasBuiltinIndex(self, id: i32) -> bool {
+    pub const fn HasBuiltinIndex(self, id: i32) -> bool {
         // A call to Full() in expression position can survive across
         // codegen units without LTO. Require const evaluation for this mask.
         const FULL: u64 = CSSModule::PROPERTY_MASK;

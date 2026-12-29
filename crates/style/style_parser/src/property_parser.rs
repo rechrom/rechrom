@@ -2243,11 +2243,57 @@ fn ConsumeAnimationName<T: TokenStreamTokenizer>(
     stream.ConsumeIncludingWhitespace();
     Ok(Some(values::custom_ident(&name, CSSPropertyID::kInvalid)))
 }
-// cpp: css_parsing_utils.cc:206-464,4725-4747. Function guards restore failures.
+/// A single <easing-function> before wrapping it as a CSS declaration.
+/// Keep the specified steps expression for CSSOM and its resolved count
+/// for Web Animations, which can run without the CSS animations module.
+pub enum ParsedEasingFunction {
+    Keyword(CSSValueID),
+    CubicBezier([f64; 4]),
+    Steps {
+        value: values::CSSStepsTimingFunctionValue,
+        count: f64,
+    },
+    Linear(Vec<values::LinearEasingPoint>),
+}
+
+/// AnimationInputHelpers::ParseTimingFunction consumes exactly one easing,
+/// independent of the exposure of the CSS longhand.
+pub fn ParseEasingFunction(text: &str) -> Option<ParsedEasingFunction> {
+    let source = String::FromUtf8(text.as_bytes());
+    let mut stream: Stream = Stream::new(StringView::from(&source), 0);
+    stream.ConsumeWhitespace();
+    let value = ConsumeEasingFunction(CSSPropertyID::kTransitionTimingFunction, &mut stream)
+        .ok()??;
+    (stream.Peek().GetType() == kEOFToken).then_some(value)
+}
+
 fn ConsumeAnimationTimingFunction<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
 ) -> Result<Option<Rc<Value>>, PropertyParseError> {
+    let Some(easing) = ConsumeEasingFunction(id, stream)? else {
+        return Ok(None);
+    };
+    let payload = match easing {
+        ParsedEasingFunction::Keyword(id) => return Ok(Some(values::identifier(id))),
+        ParsedEasingFunction::CubicBezier(args) => CSSValuePayload::kCubicBezierTimingFunctionClass(
+            values::CSSCubicBezierTimingFunctionValue(args).into(),
+        ),
+        ParsedEasingFunction::Steps { value, .. } => {
+            CSSValuePayload::kStepsTimingFunctionClass(value.into())
+        }
+        ParsedEasingFunction::Linear(points) => CSSValuePayload::kLinearTimingFunctionClass(
+            values::CSSLinearTimingFunctionValue(points).into(),
+        ),
+    };
+    Ok(Some(Rc::new(Value::new(payload))))
+}
+
+// cpp: css_parsing_utils.cc:206-464,4725-4747. Function guards restore failures.
+fn ConsumeEasingFunction<T: TokenStreamTokenizer>(
+    id: CSSPropertyID,
+    stream: &mut Stream<T>,
+) -> Result<Option<ParsedEasingFunction>, PropertyParseError> {
     if matches(
         stream.Peek().Id(),
         &[
@@ -2260,7 +2306,7 @@ fn ConsumeAnimationTimingFunction<T: TokenStreamTokenizer>(
             "step-end",
         ],
     ) {
-        return Ok(Some(values::identifier(
+        return Ok(Some(ParsedEasingFunction::Keyword(
             stream.ConsumeIncludingWhitespace().Id(),
         )));
     }
@@ -2294,11 +2340,7 @@ fn ConsumeAnimationTimingFunction<T: TokenStreamTokenizer>(
             if !(0.0..=1.0).contains(&args[0]) || !(0.0..=1.0).contains(&args[2]) {
                 return Ok(None);
             }
-            value = Rc::new(Value::new(
-                CSSValuePayload::kCubicBezierTimingFunctionClass(
-                    values::CSSCubicBezierTimingFunctionValue(args).into(),
-                ),
-            ));
+            value = ParsedEasingFunction::CubicBezier(args);
         } else if function == Some(CSSValueID::kSteps) {
             let steps = if IsMathFunction(&mut guard) {
                 let Some(value) = ConsumeAnimationNumericMath(
@@ -2347,9 +2389,10 @@ fn ConsumeAnimationTimingFunction<T: TokenStreamTokenizer>(
             if !guard.AtEnd() || position == CSSValueID::kJumpNone && count < 2.0 {
                 return Ok(None);
             }
-            value = Rc::new(Value::new(CSSValuePayload::kStepsTimingFunctionClass(
-                values::CSSStepsTimingFunctionValue { steps, position }.into(),
-            )));
+            value = ParsedEasingFunction::Steps {
+                value: values::CSSStepsTimingFunctionValue { steps, position },
+                count,
+            };
         } else {
             // ConsumeLinearStop permits the numeric output before or after its
             // one/two percentages, but the two percentages remain contiguous.
@@ -2422,9 +2465,7 @@ fn ConsumeAnimationTimingFunction<T: TokenStreamTokenizer>(
                             / (upper - (index - 1)) as f64;
                 }
             }
-            value = Rc::new(Value::new(CSSValuePayload::kLinearTimingFunctionClass(
-                values::CSSLinearTimingFunctionValue(points).into(),
-            )));
+            value = ParsedEasingFunction::Linear(points);
         }
         guard.Release();
     }

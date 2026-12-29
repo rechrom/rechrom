@@ -7,6 +7,7 @@ pub mod css;
 pub mod style;
 pub mod css_bitset;
 pub mod css_property_id;
+pub mod css_registry;
 pub mod css_use_counter;
 pub mod css_value_id;
 pub mod native_system_colors;

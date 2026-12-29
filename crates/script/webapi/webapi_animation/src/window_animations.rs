@@ -116,6 +116,9 @@ impl Animation {
     /// The owning element of a CSSAnimation / CSSTransition; None for a
     /// script animation.
     fn CSSOwningElement(&self) -> Option<u64> {
+        if !animation::CSS_ANIMATIONS_ENABLED {
+            return None;
+        }
         match self.class {
             AnimationClass::Script => None,
             AnimationClass::CSSAnimation { owning_element, .. }
@@ -309,6 +312,9 @@ fn CSSEngine<S: AnimationStore, R>(
     store: &S,
     operation: impl FnOnce(&mut CSSAnimationObjects<'_>) -> R,
 ) -> IDLResult<R> {
+    if !animation::CSS_ANIMATIONS_ENABLED {
+        return Err(CSSNotSupported("CSS animation"));
+    }
     let host = store.AnimationState().Host().ok_or_else(|| {
         IDLException::DOM("InvalidStateError", "The document has no animation timeline.")
     })?;
@@ -1759,29 +1765,35 @@ pub fn GetAnimations<S: AnimationStore>(
     flush: u64,
     includes: &dyn Fn(u64) -> bool,
 ) -> HostResult {
-    FlushStyles(&**store, flush);
-    let mut css = CSSEngine(&**store, |objects| objects.Objects())
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|info| info.relevant && includes(info.owning_element))
-        .collect::<Vec<_>>();
-    // The owning elements in tree order (a stable sort keeps the CSS
-    // engine's order within one element and one class).
-    let positions = css
-        .iter()
-        .map(|info| (info.owning_element, store.TreePosition(info.owning_element)))
-        .collect::<HashMap<_, _>>();
-    css.sort_by(|left, right| {
-        let class = |info: &CSSAnimationObjectInfo| match info.kind {
-            CSSAnimationObjectKind::Transition { .. } => 0,
-            CSSAnimationObjectKind::Animation { .. } => 1,
-        };
-        class(left).cmp(&class(right)).then_with(|| {
-            positions
-                .get(&left.owning_element)
-                .cmp(&positions.get(&right.owning_element))
-        })
-    });
+    let mut values = Vec::new();
+    if animation::CSS_ANIMATIONS_ENABLED {
+        FlushStyles(&**store, flush);
+        let mut css = CSSEngine(&**store, |objects| objects.Objects())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|info| info.relevant && includes(info.owning_element))
+            .collect::<Vec<_>>();
+        // The owning elements in tree order (a stable sort keeps the CSS
+        // engine's order within one element and one class).
+        let positions = css
+            .iter()
+            .map(|info| (info.owning_element, store.TreePosition(info.owning_element)))
+            .collect::<HashMap<_, _>>();
+        css.sort_by(|left, right| {
+            let class = |info: &CSSAnimationObjectInfo| match info.kind {
+                CSSAnimationObjectKind::Transition { .. } => 0,
+                CSSAnimationObjectKind::Animation { .. } => 1,
+            };
+            class(left).cmp(&class(right)).then_with(|| {
+                positions
+                    .get(&left.owning_element)
+                    .cmp(&positions.get(&right.owning_element))
+            })
+        });
+        values.extend(css.iter().map(|info| {
+            HostValue::Object(Wrapper(&**store, CSSAnimationNative(&**store, info)))
+        }));
+    }
     let animations = Engine(&**store, |script| {
         script
             .Animations()
@@ -1790,15 +1802,9 @@ pub fn GetAnimations<S: AnimationStore>(
             .collect::<Vec<_>>()
     })
     .unwrap_or_default();
-    let values = css
-        .iter()
-        .map(|info| HostValue::Object(Wrapper(&**store, CSSAnimationNative(&**store, info))))
-        .chain(
-            animations
-                .into_iter()
-                .map(|id| HostValue::Object(Wrapper(&**store, AnimationNative(&**store, id)))),
-        )
-        .collect();
+    values.extend(animations.into_iter().map(|id| {
+        HostValue::Object(Wrapper(&**store, AnimationNative(&**store, id)))
+    }));
     HostResult {
         value: HostValue::Array(values),
         ..Default::default()

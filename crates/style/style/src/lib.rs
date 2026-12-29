@@ -25,6 +25,7 @@ pub use style_model::css_origin_clean;
 pub use style_model::css_primitive_value;
 pub use style_model::css_property_name;
 pub use style_model::css_property_names;
+pub use style_parser::property_parser::{ParseEasingFunction, ParsedEasingFunction};
 pub use style_parser::css_property_value;
 pub mod css_property_value_set;
 pub use style_model::css_reflection_direction;

@@ -383,6 +383,10 @@ impl ComputedStyle {
             }
         }
 
+        use style_values::css_registry::{CSSModule, CSS_REGISTRY};
+        if !CSS_REGISTRY.Contains(CSSModule::Animations) {
+            return false;
+        }
         let animations = |style: &Self| unsafe { style.Animations().Get().as_ref() };
         CSSAnimationData::TimelineTriggerDataChanged(animations(self), animations(other))
     }

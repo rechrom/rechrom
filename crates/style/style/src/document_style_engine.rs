@@ -364,7 +364,7 @@ pub struct DocumentStyleEngine {
     font_selector: Option<Rc<crate::css_font_selector::CSSFontSelector>>,
     /// CSSAnimations' pending updates and the elements with running CSS
     /// animations (ElementAnimations), computed element by element in recalc.
-    css_animations: css_animations::CSSAnimations,
+    css_animations: style_model::css_module_storage!(Animations, css_animations::CSSAnimations),
     menu_list_native_theme_metrics:
         Option<layout_style::style::menu_list_inner_style::MenuListNativeThemeMetrics>,
     /// Document::GetColorProviderForPainting: the Page's ColorProvider the

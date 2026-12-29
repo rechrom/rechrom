@@ -539,7 +539,8 @@ enum Found<'b> {
 /// script operation by [`AnimationEngine::RunCSSAnimationObjects`]. Times
 /// are milliseconds on the document timeline.
 pub struct CSSAnimationObjects<'a> {
-    engine: &'a mut AnimationEngine,
+    engine: &'a mut CSSAnimationState,
+    script: &'a mut ScriptAnimations,
     changed: bool,
     output: AnimationOutput,
 }
@@ -755,7 +756,7 @@ impl CSSAnimationObjects<'_> {
     pub fn Pause(&mut self, id: u64) -> Result<(), ScriptAnimationError> {
         let now = self.Now();
         let engine = &mut *self.engine;
-        let script = &mut engine.script;
+        let script = &mut *self.script;
         let done = if let Some(effect) = engine
             .css_animations
             .values_mut()
@@ -789,7 +790,7 @@ impl CSSAnimationObjects<'_> {
     pub fn Finish(&mut self, id: u64) -> Result<(), ScriptAnimationError> {
         let now = self.Now();
         let engine = &mut *self.engine;
-        let script = &mut engine.script;
+        let script = &mut *self.script;
         let result = if let Some(effect) = engine
             .css_animations
             .values_mut()
@@ -815,7 +816,7 @@ impl CSSAnimationObjects<'_> {
         let now = self.Now();
         let timeline_time = self.engine.CSSTimelineTime();
         let engine = &mut *self.engine;
-        let script = &mut engine.script;
+        let script = &mut *self.script;
         if let Some(effect) = engine
             .css_animations
             .values_mut()
@@ -844,7 +845,7 @@ impl CSSAnimationObjects<'_> {
     }
 }
 
-impl AnimationEngine {
+impl CSSAnimationState {
     /// The document timeline's time of the CSS timeline's zero
     /// (milliseconds): the CSS engine counts from its first frame, the
     /// document timeline from the time origin.
@@ -855,10 +856,12 @@ impl AnimationEngine {
     /// The document timeline's current time (milliseconds) at the CSS
     /// engine's last frame, once a frame ran.
     pub(crate) fn CSSTimelineTime(&self) -> Option<f64> {
-        self.last_frame_time
+        self.css_timeline_origin
             .map(|_| self.css_time * 1000.0 + self.CSSTimelineOffset())
     }
+}
 
+impl AnimationEngine {
     /// Run one script operation on the Document's CSSAnimation /
     /// CSSTransition objects. A changed object's effect samples again; the
     /// output carries its style, events and the frame that commits a
@@ -868,8 +871,12 @@ impl AnimationEngine {
         &mut self,
         operation: &mut dyn FnMut(&mut CSSAnimationObjects<'_>),
     ) -> AnimationOutput {
+        let Some(engine) = self.css.first_mut() else {
+            return AnimationOutput::default();
+        };
         let mut objects = CSSAnimationObjects {
-            engine: &mut *self,
+            engine,
+            script: &mut self.script,
             changed: false,
             output: AnimationOutput::default(),
         };
@@ -880,10 +887,11 @@ impl AnimationEngine {
         }
         result.Merge(self.SampleCSSAnimations());
         let mut transition_output = AnimationOutput::default();
-        let timeline_time = self.CSSTimelineTime();
-        if self
+        let css = self.css.first_mut().unwrap();
+        let timeline_time = css.CSSTimelineTime();
+        if css
             .transitions
-            .Sample(self.css_time, &mut self.script, timeline_time, &mut transition_output)
+            .Sample(css.css_time, &mut self.script, timeline_time, &mut transition_output)
         {
             transition_output
                 .effects

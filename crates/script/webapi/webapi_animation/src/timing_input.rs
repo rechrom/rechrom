@@ -211,64 +211,22 @@ pub fn PlaybackDirectionEnum(direction: CSSPlaybackDirection) -> idl::PlaybackDi
     }
 }
 
-/// Whether `text` has a comma outside parentheses (a list of easings).
-fn HasTopLevelComma(text: &str) -> bool {
-    let mut depth = 0i32;
-    for character in text.chars() {
-        match character {
-            '(' => depth += 1,
-            ')' => depth -= 1,
-            ',' if depth == 0 => return true,
-            _ => {}
-        }
-    }
-    false
-}
-
 /// AnimationInputHelpers::ParseTimingFunction (animation_input_helpers.cc):
 /// `easing` parses as one <easing-function> (the transition-timing-function
 /// grammar through the translated CSS parser), then maps to the timing
 /// function as CSSToStyleMap::MapAnimationTimingFunction does
 /// (css_to_style_map.cc). Anything else throws a TypeError.
 pub fn ParseTimingFunction(easing: &str) -> IDLResult<ScriptTimingFunction> {
-    let invalid = || IDLException::TypeError(format!("'{easing}' is not a valid value for easing"));
-    let text = easing.trim();
-    let lower = text.to_ascii_lowercase();
-    if text.is_empty()
-        || HasTopLevelComma(text)
-        || text.contains(';')
-        || text.contains('{')
-        || text.contains('}')
-        || lower.contains("var(")
-        || matches!(
-            lower.as_str(),
-            "initial" | "inherit" | "unset" | "revert" | "revert-layer" | "default"
-        )
-    {
-        return Err(invalid());
-    }
-    let declarations =
-        style::ParseCSSDeclarationList(&format!("animation-timing-function: {text}"));
-    let [declaration] = declarations.as_slice() else {
-        return Err(invalid());
-    };
-    if declaration.property != "animation-timing-function" || declaration.important {
-        return Err(invalid());
-    }
-    MapTimingFunction(&declaration.value).ok_or_else(invalid)
+    style::ParseEasingFunction(easing)
+        .and_then(MapTimingFunction)
+        .ok_or_else(|| IDLException::TypeError(format!("'{easing}' is not a valid value for easing")))
 }
 
-fn Numbers(arguments: &str) -> Option<Vec<f64>> {
-    arguments
-        .split(',')
-        .map(|part| part.trim().parse::<f64>().ok().filter(|value| value.is_finite()))
-        .collect()
-}
-
-/// CSSToStyleMap::MapAnimationTimingFunction over the serialized
-/// <easing-function> the parser produced.
-fn MapTimingFunction(value: &str) -> Option<ScriptTimingFunction> {
-    let value = value.trim();
+/// CSSToStyleMap::MapAnimationTimingFunction over the same parsed easing
+/// used by stylesheets. No CSS serialization or second parsing pass.
+fn MapTimingFunction(value: style::ParsedEasingFunction) -> Option<ScriptTimingFunction> {
+    use style::css_value_keywords::CSSValueID::*;
+    use style::ParsedEasingFunction::*;
     let cubic = |x1, y1, x2, y2, preset| ScriptTimingFunction::CubicBezier {
         x1,
         y1,
@@ -276,112 +234,34 @@ fn MapTimingFunction(value: &str) -> Option<ScriptTimingFunction> {
         y2,
         preset,
     };
-    match value.to_ascii_lowercase().as_str() {
-        "linear" => return Some(ScriptTimingFunction::Linear(Vec::new())),
-        "ease" => return Some(cubic(0.25, 0.1, 0.25, 1.0, Some("ease"))),
-        "ease-in" => return Some(cubic(0.42, 0.0, 1.0, 1.0, Some("ease-in"))),
-        "ease-out" => return Some(cubic(0.0, 0.0, 0.58, 1.0, Some("ease-out"))),
-        "ease-in-out" => return Some(cubic(0.42, 0.0, 0.58, 1.0, Some("ease-in-out"))),
-        "step-start" => {
-            return Some(ScriptTimingFunction::Steps {
-                count: 1,
-                position: ScriptStepPosition::Start,
-            })
-        }
-        "step-end" => {
-            return Some(ScriptTimingFunction::Steps {
-                count: 1,
-                position: ScriptStepPosition::End,
-            })
-        }
-        _ => {}
-    }
-    let open = value.find('(')?;
-    let name = value[..open].trim().to_ascii_lowercase();
-    let arguments = value[open + 1..].strip_suffix(')')?;
-    match name.as_str() {
-        "cubic-bezier" => {
-            let numbers = Numbers(arguments)?;
-            let [x1, y1, x2, y2] = numbers.as_slice() else {
-                return None;
-            };
-            Some(cubic(*x1, *y1, *x2, *y2, None))
-        }
-        "steps" => {
-            let mut parts = arguments.split(',').map(str::trim);
-            let count = parts.next()?.parse::<f64>().ok()?;
-            let position = match parts.next().map(str::to_ascii_lowercase).as_deref() {
-                None | Some("end") | Some("jump-end") => ScriptStepPosition::End,
-                Some("start") | Some("jump-start") => ScriptStepPosition::Start,
-                Some("jump-both") => ScriptStepPosition::JumpBoth,
-                Some("jump-none") => ScriptStepPosition::JumpNone,
-                Some(_) => return None,
-            };
-            let mut count = count.max(1.0) as u32;
-            if position == ScriptStepPosition::JumpNone && count < 2 {
-                count = 2;
-            }
-            Some(ScriptTimingFunction::Steps { count, position })
-        }
-        "linear" => {
-            // linear(<number> [<percentage>{1,2}]?, ...): the points with
-            // their inputs, missing inputs spread evenly (CSS Easing 2
-            // "linear easing function").
-            let mut points: Vec<(Option<f64>, f64)> = Vec::new();
-            for stop in arguments.split(',') {
-                let mut tokens = stop.split_whitespace();
-                let output = tokens.next()?.parse::<f64>().ok()?;
-                let mut inputs = tokens
-                    .map(|token| token.strip_suffix('%')?.parse::<f64>().ok().map(|p| p / 100.0))
-                    .collect::<Option<Vec<_>>>()?;
-                if inputs.len() > 2 {
-                    return None;
-                }
-                if inputs.is_empty() {
-                    points.push((None, output));
-                } else {
-                    for input in inputs.drain(..) {
-                        points.push((Some(input), output));
-                    }
-                }
-            }
-            if points.len() < 2 {
-                return None;
-            }
-            let count = points.len();
-            if points[0].0.is_none() {
-                points[0].0 = Some(0.0);
-            }
-            if points[count - 1].0.is_none() {
-                points[count - 1].0 = Some(1.0);
-            }
-            let mut largest = f64::NEG_INFINITY;
-            for point in points.iter_mut() {
-                if let Some(input) = point.0 {
-                    let clamped = input.max(largest);
-                    point.0 = Some(clamped);
-                    largest = clamped;
-                }
-            }
-            let mut last = 0;
-            for index in 1..count {
-                if let Some(input) = points[index].0 {
-                    let start = points[last].0.unwrap_or(0.0);
-                    for between in last + 1..index {
-                        points[between].0 = Some(
-                            start + (input - start) * (between - last) as f64 / (index - last) as f64,
-                        );
-                    }
-                    last = index;
-                }
-            }
-            Some(ScriptTimingFunction::Linear(
-                points
-                    .into_iter()
-                    .map(|(input, output)| (input.unwrap_or(0.0), output))
-                    .collect(),
-            ))
-        }
-        _ => None,
-    }
+    Some(match value {
+        Keyword(kLinear) => ScriptTimingFunction::Linear(Vec::new()),
+        Keyword(kEase) => cubic(0.25, 0.1, 0.25, 1.0, Some("ease")),
+        Keyword(kEaseIn) => cubic(0.42, 0.0, 1.0, 1.0, Some("ease-in")),
+        Keyword(kEaseOut) => cubic(0.0, 0.0, 0.58, 1.0, Some("ease-out")),
+        Keyword(kEaseInOut) => cubic(0.42, 0.0, 0.58, 1.0, Some("ease-in-out")),
+        Keyword(kStepStart) => ScriptTimingFunction::Steps {
+            count: 1,
+            position: ScriptStepPosition::Start,
+        },
+        Keyword(kStepEnd) => ScriptTimingFunction::Steps {
+            count: 1,
+            position: ScriptStepPosition::End,
+        },
+        Keyword(_) => return None,
+        CubicBezier([x1, y1, x2, y2]) => cubic(x1, y1, x2, y2, None),
+        Steps { value, count } => ScriptTimingFunction::Steps {
+            count: count as u32,
+            position: match value.position {
+                kStart | kJumpStart => ScriptStepPosition::Start,
+                kEnd | kJumpEnd => ScriptStepPosition::End,
+                kJumpBoth => ScriptStepPosition::JumpBoth,
+                kJumpNone => ScriptStepPosition::JumpNone,
+                _ => return None,
+            },
+        },
+        Linear(points) => ScriptTimingFunction::Linear(
+            points.into_iter().map(|p| (p.input / 100.0, p.output)).collect(),
+        ),
+    })
 }

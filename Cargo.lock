@@ -114,6 +114,7 @@ dependencies = [
  "compositor_tree",
  "cssom",
  "scroll_animation",
+ "style_values",
 ]
 
 [[package]]

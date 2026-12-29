@@ -50,6 +50,9 @@ impl webapi::AnimationHost for FrameAnimationHost {
         &self,
         operation: &mut dyn FnMut(&mut animation::CSSAnimationObjects<'_>),
     ) {
+        if !animation::CSS_ANIMATIONS_ENABLED {
+            return;
+        }
         let Some(doc) = self.document.upgrade() else {
             return;
         };
@@ -161,7 +164,7 @@ impl super::lifecycle::PageLifecycle<'_> {
         doc: &FrameDocument,
         bindings: &[paint::artifact::CompositedAnimationPropertyBinding],
     ) -> io::Result<()> {
-        if bindings.is_empty() {
+        if !animation::CSS_ANIMATIONS_ENABLED || bindings.is_empty() {
             return Ok(());
         }
         use animation::compositor_animations::{

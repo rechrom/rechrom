@@ -73,7 +73,7 @@ use style_match::match_result::{MatchResult, MatchedPropertiesData};
 use style_match::scrollbar_style::{ScrollbarStylePart, ScrollbarStyleState};
 use style_match::selector_document::{SelectorDocument, SelectorDocumentState};
 use style_model::css_parser_mode::CSSParserMode;
-use style_model::css_registry::CSS_REGISTRY;
+use style_model::css_registry::{CSSModule, CSS_REGISTRY};
 use style_model::css_property_name::CSSPropertyName;
 use style_model::properties::css_property::CSSProperty;
 use style_parser::css_property_value::CSSPropertyValue;
@@ -1580,8 +1580,9 @@ impl<'d> StyleResolver<'d> {
 
     // cpp: style_resolver.cc:261-266
     fn HasAnimationsOrTransitions(&self, state: &StyleResolverState) -> bool {
-        !state.builder.Animations().Get().is_null()
-            || !state.builder.Transitions().Get().is_null()
+        (CSS_REGISTRY.Contains(CSSModule::Animations)
+            && (!state.builder.Animations().Get().is_null()
+                || !state.builder.Transitions().Get().is_null()))
             || self
                 .StateAnimatingElement(state)
                 .is_some_and(|element| self.ElementAnimations(element).is_some())
@@ -1590,6 +1591,9 @@ impl<'d> StyleResolver<'d> {
     // cpp: style_resolver.cc:268-282. CSSAnimations::HasTimelines: the
     // sampled-animation owner retains no CSS timelines.
     fn HasTimelines(&self, state: &StyleResolverState) -> bool {
+        if !CSS_REGISTRY.Contains(CSSModule::Animations) {
+            return false;
+        }
         let builder = &state.builder;
         !builder.ScrollTimelineName().is_empty()
             || !builder.ViewTimelineName().is_empty()

@@ -96,6 +96,11 @@ property IDs. Include `property-rules` to parse and cascade `@property`.
 Unregistered custom properties, `var()` and script registrations remain
 available independently.
 
+`animations` enables CSS animations, transitions, `@keyframes` and
+`@starting-style`. Omitting it keeps the Web Animations API, including
+`Element.animate()`, the document timeline and sampling of registered
+properties. `view-transitions` and `motion` remain separate selections.
+
 `editing-style` enables formatting commands, typing style preservation and
 CSS annotations on clipboard markup. It uses the selected properties and
 does not register any property IDs. Without it, text input, deletion and

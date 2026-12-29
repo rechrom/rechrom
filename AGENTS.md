@@ -317,8 +317,11 @@ package names only packages after it, none names the facade, and there is
 no backend or adapter layer: the kernels work on the concrete Document,
 Element, sheet, rule and resolver types, and a trait exists only for a
 Blink virtual class or an embedder service.
-`style_model::css_registry::CreateCSSRegistry` assembles the built-in CSS
-capabilities at compile time. The parser, rule sets, cascade, computed
+`style_values::css_registry::CreateCSSRegistry` assembles the built-in CSS
+capabilities at compile time. Style re-exports the registry through
+`style_model`. Animation uses the same selection for CSS effects only.
+Script animations keep their timeline, sampling and cascade.
+The parser, rule sets, cascade, computed
 values and CSSOM share that selection. Assign each canonical ID once in
 `css_modules!` and group shorthands with the longhands they expand to.
 Aliases follow their canonical ID. A capability can also own at-rules or

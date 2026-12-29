@@ -2136,10 +2136,10 @@ impl DocumentStyleEngine {
                 }
             }
             if clear_current_style {
-                if css_animations::CSSAnimations::ENABLED && ensure_target.is_none() {
+                if let Some(animations) = self.css_animations.first_mut().filter(|_| ensure_target.is_none())
+                {
                     // CSSAnimations::CalculateAnimationUpdate with no style.
-                    self.css_animations
-                        .StyleCleared(index, document_owner.Node(index).Id());
+                    animations.StyleCleared(index, document_owner.Node(index).Id());
                 }
                 document_owner.ClearResolvedStyle(index);
                 if document_owner
@@ -2152,11 +2152,15 @@ impl DocumentStyleEngine {
                 // `style_commit` / `style_diff` trace categories outlive their former crates.
                 let _commit_trace =
                     browser_tracing::span("style_commit", "StyleEngine.CommitResolvedStyle");
-                if css_animations::CSSAnimations::ENABLED && element && ensure_target.is_none() {
+                if let Some(animations) = self
+                    .css_animations
+                    .first_mut()
+                    .filter(|_| element && ensure_target.is_none())
+                {
                     // StyleResolver::ApplyAnimatedStyle ->
                     // CSSAnimations::CalculateAnimationUpdate: an element
                     // whose animation list changed gets a pending update.
-                    self.css_animations.StyleChanged(
+                    animations.StyleChanged(
                         index,
                         document_owner.ResolvedStyleFor(index),
                         &resolved,
@@ -2171,7 +2175,7 @@ impl DocumentStyleEngine {
                         && !inherited
                         && !explicit
                         && !subtree;
-                    self.css_animations.TransitionStyleChanged(
+                    animations.TransitionStyleChanged(
                         document_owner,
                         index,
                         document_owner.ResolvedStyleFor(index),

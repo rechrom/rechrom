@@ -231,6 +231,9 @@ impl AnimationEngine {
         bindings: &[CompositorAnimationBinding],
         time_ticks: &dyn Fn(Instant) -> TimeTicks,
     ) -> Vec<CompositorAnimationStart> {
+        let Some(css) = self.css.first() else {
+            return Vec::new();
+        };
         let mut trace =
             browser_tracing::span("animation", "Animation.PlanCompositorAnimationStarts");
         let candidates = self.CompositorCandidates();
@@ -265,7 +268,7 @@ impl AnimationEngine {
                 continue;
             }
             let identity = CompositorAnimationIdentity(candidate.effect_id, property);
-            if self
+            if css
                 .compositor
                 .installed
                 .get(&(candidate.key, property))
@@ -315,7 +318,9 @@ impl AnimationEngine {
         installation: CompositorAnimationInstallation,
     ) {
         self.SetCompositorDriven(key, [property.CSSPropertyName().to_owned()]);
-        self.compositor.installed.insert((key, property), installation);
+        if let Some(css) = self.css.first_mut() {
+            css.compositor.installed.insert((key, property), installation);
+        }
     }
 
     /// After a CSS animation update (CSSAnimations::MaybeApplyPendingUpdate
@@ -325,7 +330,7 @@ impl AnimationEngine {
     /// installed animation whose timing changed is queued for replacement
     /// under the same identity and element.
     pub fn UpdateCompositorAnimations(&mut self, time_ticks: &dyn Fn(Instant) -> TimeTicks) {
-        if self.compositor.installed.is_empty() {
+        if self.css.first().is_none_or(|css| css.compositor.installed.is_empty()) {
             return;
         }
         let candidates = self.CompositorCandidates();
@@ -339,7 +344,7 @@ impl AnimationEngine {
                     .or_insert(Some((candidate.effect_id, candidate.generation)));
             }
         }
-        let compositor = &mut self.compositor;
+        let compositor = &mut self.css.first_mut().unwrap().compositor;
         let removals = &mut compositor.pending_removals;
         let replacements = &mut compositor.pending_replacements;
         compositor.installed.retain(|(key, property), installed| {
@@ -383,19 +388,25 @@ impl AnimationEngine {
     /// the Page's AnimationHost survives): the cc KeyframeModel identities
     /// the main AnimationHost must remove, the queued cancels included.
     pub fn CancelAllCompositorAnimations(&mut self) -> Vec<u64> {
-        let mut identities = std::mem::take(&mut self.compositor.pending_removals);
+        let Some(css) = self.css.first_mut() else {
+            return Vec::new();
+        };
+        let mut identities = std::mem::take(&mut css.compositor.pending_removals);
         identities.extend(
-            std::mem::take(&mut self.compositor.installed)
+            std::mem::take(&mut css.compositor.installed)
                 .into_values()
                 .map(|installed| installed.identity),
         );
-        self.compositor.pending_replacements.clear();
+        css.compositor.pending_replacements.clear();
         identities.into_iter().collect()
     }
 
     /// The queued Animation::CancelAnimationOnCompositor calls, taken.
     pub fn TakeCompositorAnimationRemovals(&mut self) -> Vec<PropertyAnimationMutation> {
-        std::mem::take(&mut self.compositor.pending_removals)
+        let Some(css) = self.css.first_mut() else {
+            return Vec::new();
+        };
+        std::mem::take(&mut css.compositor.pending_removals)
             .into_iter()
             .map(|identity| PropertyAnimationMutation::Remove { identity })
             .collect()
@@ -403,7 +414,10 @@ impl AnimationEngine {
 
     /// The queued restarts of installed animations, taken.
     pub fn TakeCompositorAnimationReplacements(&mut self) -> Vec<PropertyAnimationMutation> {
-        std::mem::take(&mut self.compositor.pending_replacements)
+        let Some(css) = self.css.first_mut() else {
+            return Vec::new();
+        };
+        std::mem::take(&mut css.compositor.pending_replacements)
     }
 }
 

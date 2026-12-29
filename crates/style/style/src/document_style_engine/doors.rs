@@ -307,7 +307,10 @@ impl DocumentStyleEngine {
     /// (`animation::AnimationMutation::ApplyCSSAnimationUpdate`). Empty when no
     /// element's animation list or @keyframes rule changed.
     pub fn TakePendingAnimationUpdate(&mut self) -> animation::CSSAnimationUpdate {
-        self.css_animations.TakePendingUpdate()
+        self.css_animations
+            .first_mut()
+            .map(css_animations::CSSAnimations::TakePendingUpdate)
+            .unwrap_or_default()
     }
 
     pub fn new(owner: &DOM) -> Self {
@@ -435,7 +438,9 @@ impl DocumentStyleEngine {
         self.font_metrics = None;
         self.font_selector = None;
         // CSSAnimations::Cancel for every animated element of the Document.
-        self.css_animations.DidDetach();
+        if let Some(animations) = self.css_animations.first_mut() {
+            animations.DidDetach();
+        }
         self.cssom_document.DidDetach();
         self.diagnostics = Default::default();
         self.detached = true;

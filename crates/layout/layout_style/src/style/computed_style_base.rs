@@ -1615,8 +1615,8 @@ pub(crate) struct StyleMisc7Data {
     pub(crate) counter_set_list_: Option<Box<CounterPropertyList>>,
     pub(crate) mask_: FillLayer,
     pub(crate) box_reflect_: Member<StyleReflection>,
-    pub(crate) animations_: Member<CSSAnimationData>,
-    pub(crate) transitions_: Member<CSSTransitionData>,
+    pub(crate) animations_: style_values::css_module_storage!(Animations, Member<CSSAnimationData>),
+    pub(crate) transitions_: style_values::css_module_storage!(Animations, Member<CSSTransitionData>),
     pub(crate) mask_box_image_: NinePieceImage,
     pub(crate) page_size_: gfx::SizeF,
     pub(crate) unconditional_scrollbar_size_: gfx::Size,
@@ -1640,8 +1640,12 @@ impl StyleMisc7Data {
         TraceIfNeeded(visitor, &self.display_layout_custom_parent_name_);
         TraceIfNeeded(visitor, &self.mask_);
         visitor.Trace(&self.box_reflect_);
-        visitor.Trace(&self.animations_);
-        visitor.Trace(&self.transitions_);
+        if let Some(data) = self.animations_.first() {
+            visitor.Trace(data);
+        }
+        if let Some(data) = self.transitions_.first() {
+            visitor.Trace(data);
+        }
         TraceIfNeeded(visitor, &self.mask_box_image_);
         TraceIfNeeded(visitor, &self.page_size_);
         TraceIfNeeded(visitor, &self.unconditional_scrollbar_size_);
@@ -4644,8 +4648,12 @@ impl ComputedStyleBase {
         unsafe { &(*(*self.misc_data_.Get()).misc_1_data_.Get()).anchor_scope_ }
     }
     // cpp: layoutng_style/style/computed_style_base.h:515-517
-    pub fn Animations(&self) -> &Member<CSSAnimationData> {
+    #[inline]
+    pub fn Animations(&self) -> Member<CSSAnimationData> {
         unsafe { &(*(*self.misc_data_.Get()).misc_7_data_.Get()).animations_ }
+            .first()
+            .copied()
+            .unwrap_or_default()
     }
     // cpp: layoutng_style/style/computed_style_base.h:530-532
     pub fn AspectRatio(&self) -> &StyleAspectRatio {
@@ -4775,8 +4783,12 @@ impl ComputedStyleBuilderBase {
         unsafe { &(*(*self.misc_data_).misc_1_data_.Get()).anchor_scope_ }
     }
     // cpp: layoutng_style/style/computed_style_base.h:10684-10686
-    pub fn Animations(&self) -> &Member<CSSAnimationData> {
+    #[inline]
+    pub fn Animations(&self) -> Member<CSSAnimationData> {
         unsafe { &(*(*self.misc_data_).misc_7_data_.Get()).animations_ }
+            .first()
+            .copied()
+            .unwrap_or_default()
     }
     // cpp: layoutng_style/style/computed_style_base.h:10709-10711
     pub fn AspectRatio(&self) -> &StyleAspectRatio {
@@ -4885,12 +4897,15 @@ impl ComputedStyleBuilderBase {
     }
     // cpp: layoutng_style/style/computed_style_base.h:10690-10692
     pub fn ResetAnimations(&mut self) {
+        if self.Animations().Get().is_null() {
+            return;
+        }
         let outer = Self::AccessPtr(&mut self.misc_data_, &self.access_.misc_data_);
         let inner = Self::AccessMember(
             unsafe { &mut (*outer).misc_7_data_ },
             &self.access_.misc_7_data_,
         );
-        unsafe { &mut *inner }.animations_ = Member::default();
+        unsafe { &mut *inner }.animations_ = Default::default();
     }
     // cpp: layoutng_style/style/computed_style_base.h:10698-10701
     pub fn SetAppearance(&mut self, value: AppearanceValue) {
@@ -19267,8 +19282,12 @@ impl ComputedStyleBase {
         transform_box_from_bits(self.data_.transform_box_bits())
     }
     // cpp: layoutng_style/style/computed_style_base.h:4590-4592
-    pub fn Transitions(&self) -> &Member<CSSTransitionData> {
+    #[inline]
+    pub fn Transitions(&self) -> Member<CSSTransitionData> {
         unsafe { &(*(*self.misc_data_.Get()).misc_7_data_.Get()).transitions_ }
+            .first()
+            .copied()
+            .unwrap_or_default()
     }
     // cpp: layoutng_style/style/computed_style_base.h:4600-4602
     pub fn Translate(&self) -> *mut TranslateTransformOperation {
@@ -19305,17 +19324,24 @@ impl ComputedStyleBuilderBase {
             .set_transform_box_bits(ETransformBox::kViewBox as u32);
     }
     // cpp: layoutng_style/style/computed_style_base.h:18378-18380
-    pub fn Transitions(&self) -> &Member<CSSTransitionData> {
+    #[inline]
+    pub fn Transitions(&self) -> Member<CSSTransitionData> {
         unsafe { &(*(*self.misc_data_).misc_7_data_.Get()).transitions_ }
+            .first()
+            .copied()
+            .unwrap_or_default()
     }
     // cpp: layoutng_style/style/computed_style_base.h:18384-18386
     pub fn ResetTransitions(&mut self) {
+        if self.Transitions().Get().is_null() {
+            return;
+        }
         let outer = Self::AccessPtr(&mut self.misc_data_, &self.access_.misc_data_);
         let inner = Self::AccessMember(
             unsafe { &mut (*outer).misc_7_data_ },
             &self.access_.misc_7_data_,
         );
-        unsafe { &mut *inner }.transitions_ = Member::default();
+        unsafe { &mut *inner }.transitions_ = Default::default();
     }
     // cpp: layoutng_style/style/computed_style_base.h:18391-18393
     pub fn Translate(&self) -> *mut TranslateTransformOperation {
@@ -20422,6 +20448,8 @@ impl ComputedStyleBuilderBase {
             &self.access_.misc_7_data_,
         );
         unsafe { &mut (*inner).animations_ }
+            .first_mut()
+            .expect("CSS animations enabled")
     }
     // cpp: layoutng_style/style/computed_style_base.h:19091-19093
     pub(crate) fn MutableAspectRatioInternal(&mut self) -> &mut StyleAspectRatio {
@@ -20471,13 +20499,15 @@ impl ComputedStyleBuilderBase {
     }
     // cpp: layoutng_style/style/computed_style_base.h:19063-19066
     pub(crate) fn SetAnimationsInternal(&mut self, value: Member<CSSAnimationData>) {
-        if unsafe { &(*(*self.misc_data_).misc_7_data_.Get()).animations_ } != &value {
+        if self.Animations() != value {
             let outer = Self::AccessPtr(&mut self.misc_data_, &self.access_.misc_data_);
             let inner = Self::AccessMember(
                 unsafe { &mut (*outer).misc_7_data_ },
                 &self.access_.misc_7_data_,
             );
-            unsafe { &mut *inner }.animations_ = value;
+            if let Some(slot) = unsafe { &mut *inner }.animations_.first_mut() {
+                *slot = value;
+            }
         }
     }
     // cpp: layoutng_style/style/computed_style_base.h:19075-19077
@@ -24525,13 +24555,15 @@ impl ComputedStyleBuilderBase {
     }
     // cpp: layoutng_style/style/computed_style_base.h:23696-23699
     pub(crate) fn SetTransitionsInternal(&mut self, value: Member<CSSTransitionData>) {
-        if unsafe { &(*(*self.misc_data_).misc_7_data_.Get()).transitions_ } != &value {
+        if self.Transitions() != value {
             let outer = Self::AccessPtr(&mut self.misc_data_, &self.access_.misc_data_);
             let inner = Self::AccessMember(
                 unsafe { &mut (*outer).misc_7_data_ },
                 &self.access_.misc_7_data_,
             );
-            unsafe { &mut *inner }.transitions_ = value;
+            if let Some(slot) = unsafe { &mut *inner }.transitions_.first_mut() {
+                *slot = value;
+            }
         }
     }
     // cpp: layoutng_style/style/computed_style_base.h:23702-23704
@@ -24542,6 +24574,8 @@ impl ComputedStyleBuilderBase {
             &self.access_.misc_7_data_,
         );
         unsafe { &mut (*inner).transitions_ }
+            .first_mut()
+            .expect("CSS animations enabled")
     }
     // cpp: layoutng_style/style/computed_style_base.h:23716-23718
     pub(crate) fn MutableTriggerScopeInternal(&mut self) -> &mut StyleTriggerScope {
@@ -28696,6 +28730,7 @@ impl PartialEq for StyleTimelineData {
 }
 impl PartialEq for StyleMisc7Data {
     fn eq(&self, other: &Self) -> bool {
+        use style_values::css_registry::{CSSModule, CSS_REGISTRY};
         self.display_layout_custom_name_ == other.display_layout_custom_name_
             && self.display_layout_custom_parent_name_ == other.display_layout_custom_parent_name_
             && (&self.custom_highlight_names_ == &other.custom_highlight_names_)
@@ -28708,12 +28743,16 @@ impl PartialEq for StyleMisc7Data {
                 == other.counter_set_list_.as_ref().map(|v| &v.0))
             && self.mask_ == other.mask_
             && foundation::ValuesEquivalent(&self.box_reflect_, &other.box_reflect_)
-            && style_member_values_equivalent_by(&self.animations_, &other.animations_, |a, b| {
-                a == b
-            })
-            && style_member_values_equivalent_by(&self.transitions_, &other.transitions_, |a, b| {
-                a == b
-            })
+            // Keep the comparison itself out of reduced builds. A closure
+            // over an empty slot can still link all timing-list comparisons.
+            && (!CSS_REGISTRY.Contains(CSSModule::Animations)
+                || (foundation::ValuesEquivalent(
+                    self.animations_.first().unwrap(),
+                    other.animations_.first().unwrap(),
+                ) && foundation::ValuesEquivalent(
+                    self.transitions_.first().unwrap(),
+                    other.transitions_.first().unwrap(),
+                )))
             && self.mask_box_image_ == other.mask_box_image_
             && self.page_size_ == other.page_size_
             && self.unconditional_scrollbar_size_ == other.unconditional_scrollbar_size_

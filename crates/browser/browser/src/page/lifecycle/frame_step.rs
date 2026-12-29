@@ -46,7 +46,7 @@ impl PageState {
             // for the sampled elements (Element::SetNeedsAnimationStyleRecalc,
             // element.cc:7349-7366): it starts and cancels no transition, so
             // the update it leaves is empty and the loop ends.
-            if self.ApplyPendingCSSAnimationUpdate(frame, doc) {
+            if animation::CSS_ANIMATIONS_ENABLED && self.ApplyPendingCSSAnimationUpdate(frame, doc) {
                 continue;
             }
             // Document::RemoveFinishedTopLayerElements drops the closed

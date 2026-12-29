@@ -241,15 +241,14 @@ impl DocumentStyleEngine {
         document: &Document,
         media: &MediaValuesCachedData,
     ) {
-        if !CSSAnimations::ENABLED {
+        let Some(animations) = self.css_animations.first_mut() else {
             return;
-        }
+        };
         // Element::DetachLayoutTree -> CSSAnimations::Cancel for the
         // transitioning elements that left the document (or whose arena
         // slot now holds another node).
-        if !self.css_animations.transitioning.is_empty() {
-            let gone = self
-                .css_animations
+        if !animations.transitioning.is_empty() {
+            let gone = animations
                 .transitioning
                 .iter()
                 .filter(|&(&node_id, &index)| {
@@ -258,19 +257,18 @@ impl DocumentStyleEngine {
                 .map(|(&node_id, _)| node_id)
                 .collect::<Vec<_>>();
             for node_id in gone {
-                self.css_animations.transitioning.remove(&node_id);
-                self.css_animations.CancelTransitions(node_id);
+                animations.transitioning.remove(&node_id);
+                animations.CancelTransitions(node_id);
             }
         }
-        if self.css_animations.animated.is_empty() && self.css_animations.marked.is_empty() {
+        if animations.animated.is_empty() && animations.marked.is_empty() {
             return;
         }
         let mut trace = browser_tracing::span("style", "StyleEngine.CalculateAnimationUpdate");
         // Element::DetachLayoutTree -> CSSAnimations::Cancel for animated
         // elements that are no longer connected (or whose arena slot now
         // holds another node).
-        let gone = self
-            .css_animations
+        let gone = animations
             .animated
             .iter()
             .filter(|&(&node_id, &index)| {
@@ -279,22 +277,22 @@ impl DocumentStyleEngine {
             .map(|(&node_id, _)| node_id)
             .collect::<Vec<_>>();
         for node_id in &gone {
-            self.css_animations.animated.remove(node_id);
-            self.css_animations.pending.insert(*node_id, Vec::new());
+            animations.animated.remove(node_id);
+            animations.pending.insert(*node_id, Vec::new());
         }
         let mut keyframes = KeyframesRules::Collect(self, document, media);
+        let animations = self.css_animations.first_mut().unwrap();
         let signature = keyframes
             .rule_sets
             .iter()
             .map(|(scope, rules)| (*scope, Rc::as_ptr(rules) as usize))
             .collect::<Vec<_>>();
-        let marked = std::mem::take(&mut self.css_animations.marked);
-        let visit = if signature != self.css_animations.keyframes_rule_sets {
+        let marked = std::mem::take(&mut animations.marked);
+        let visit = if signature != animations.keyframes_rule_sets {
             // The active @keyframes rules changed: every animated element
             // recomputes against the new rules.
-            self.css_animations.keyframes_rule_sets = signature;
-            let mut visit = self
-                .css_animations
+            animations.keyframes_rule_sets = signature;
+            let mut visit = animations
                 .animated
                 .values()
                 .copied()
@@ -326,9 +324,9 @@ impl DocumentStyleEngine {
                 data.NameList().iter().any(|name| !name.Get().is_null())
             });
             let was_animated = if names_animations {
-                self.css_animations.animated.insert(node_id, index).is_some()
+                animations.animated.insert(node_id, index).is_some()
             } else {
-                self.css_animations.animated.remove(&node_id).is_some()
+                animations.animated.remove(&node_id).is_some()
             };
             if !names_animations && !was_animated {
                 continue;
@@ -337,9 +335,9 @@ impl DocumentStyleEngine {
                 let base = unsafe { &*style.GetBaseComputedStyleOrThis() };
                 CalculateAnimationUpdate(document, index, node_id, data, &keyframes, base)
             });
-            self.css_animations.pending.insert(node_id, definitions);
+            animations.pending.insert(node_id, definitions);
         }
-        trace.set("pending", self.css_animations.pending.len() as f64);
+        trace.set("pending", animations.pending.len() as f64);
     }
 }
 

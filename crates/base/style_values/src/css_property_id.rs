@@ -869,3 +869,18 @@ pub fn ConvertToCSSPropertyID(value: i32) -> CSSPropertyID {
 pub fn IsPropertyAlias(id: CSSPropertyID) -> bool {
     id as i32 >= 707
 }
+
+// cpp: out/Min/gen/third_party/blink/renderer/core/css/css_property_names.cc:5087-5210
+const ALIAS_LOOKUP_TABLE: [u16; 119] = [
+    9, 86, 299, 565, 300, 302, 303, 304, 126, 127, 128, 129, 130, 131, 110, 111, 112, 107, 108,
+    109, 290, 291, 288, 287, 355, 356, 353, 352, 254, 106, 316, 314, 311, 308, 375, 575, 576, 584,
+    585, 651, 652, 154, 544, 693, 472, 474, 40, 480, 560, 41, 65, 66, 67, 568, 74, 75, 76, 77, 78,
+    79, 80, 84, 90, 93, 96, 100, 114, 115, 589, 142, 143, 148, 149, 160, 165, 167, 595, 170, 175,
+    177, 178, 179, 601, 216, 630, 217, 218, 631, 219, 221, 222, 13, 245, 274, 329, 330, 367, 368,
+    433, 434, 435, 693, 472, 473, 474, 7, 494, 496, 497, 699, 499, 500, 501, 502, 508, 341, 167,
+    386, 635,
+];
+
+pub const fn ResolveCSSPropertyAlias(value: i32) -> i32 {
+    ALIAS_LOOKUP_TABLE[(value - kIntLastCSSProperty - 1) as usize] as i32
+}

@@ -705,23 +705,25 @@ impl PageLifecycle<'_> {
         // Frame-local node ids must be resolved against the same LayoutView
         // that contributed the fragment to this shared paint artifact.
         let mut bindings = Vec::new();
-        for doc in std::iter::once(main).chain(child_paint.iter().map(|child| &child.runtime)) {
-            let targets = doc.animation_engine.borrow().CompositorCandidates()
-                .into_iter()
-                .map(|candidate| candidate.key.node_id)
-                .collect::<BTreeSet<_>>();
-            if targets.is_empty() {
-                continue;
-            }
-            let _document_lease = crate::page::LeaseLayoutDocument(&doc.document);
-            let layout = doc.layout.borrow();
-            let layout_output = layout.GetLayoutResult()
-                .expect("a committed Paint borrows the resident LayoutView result");
-            let nodes = targets.into_iter().collect::<Vec<_>>();
-            let properties = self.state.paint_engine.borrow()
-                .CompositedAnimationPropertyBindings(&layout_output, &nodes);
-            if !properties.is_empty() {
-                bindings.push((doc.clone(), properties));
+        if animation::CSS_ANIMATIONS_ENABLED {
+            for doc in std::iter::once(main).chain(child_paint.iter().map(|child| &child.runtime)) {
+                let targets = doc.animation_engine.borrow().CompositorCandidates()
+                    .into_iter()
+                    .map(|candidate| candidate.key.node_id)
+                    .collect::<BTreeSet<_>>();
+                if targets.is_empty() {
+                    continue;
+                }
+                let _document_lease = crate::page::LeaseLayoutDocument(&doc.document);
+                let layout = doc.layout.borrow();
+                let layout_output = layout.GetLayoutResult()
+                    .expect("a committed Paint borrows the resident LayoutView result");
+                let nodes = targets.into_iter().collect::<Vec<_>>();
+                let properties = self.state.paint_engine.borrow()
+                    .CompositedAnimationPropertyBindings(&layout_output, &nodes);
+                if !properties.is_empty() {
+                    bindings.push((doc.clone(), properties));
+                }
             }
         }
         self.FinishRenderingUpdate(main, Some(output), child_paint, bindings)
@@ -1033,7 +1035,7 @@ impl PageState {
         }
         // The CSS transition / animation events: Document::
         // EnqueueAnimationFrameEvent, for the next animation frame's step 11.
-        if !output.events.is_empty() {
+        if animation::CSS_ANIMATIONS_ENABLED && !output.events.is_empty() {
             let invalidation = doc.document.EnqueueCSSAnimationEvents(output.events);
             frame.ApplyInvalidation(invalidation);
         }
