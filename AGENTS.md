@@ -324,7 +324,11 @@ values and CSSOM share that selection. Assign each canonical ID once in
 Aliases follow their canonical ID. A capability can also own at-rules or
 UA resources without owning any property IDs. Keep each consumer and its
 state in the owning layer. Use `css_module_storage!` for module-specific
-fields that should disappear from reduced builds. Custom properties,
+fields that should disappear from reduced builds. Derive shared value
+storage from the union of its property consumers in `HasValueFamily`.
+Keep parser and computed-value producers in sync with these dependencies.
+Gate presentational hints by their target properties while preserving DOM
+attributes and attribute selector matching in every build. Custom properties,
 variable substitution and script registrations remain in the base.
 The document's `PropertyRegistry` handles script registrations separately
 from the optional stylesheet declarations supplied by `property-rules`.

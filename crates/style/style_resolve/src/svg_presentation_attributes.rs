@@ -8,10 +8,9 @@
 //! ellipse,use,viewport_container}_element.cc constructors and
 //! SVGSVGElement::CollectStyleForPresentationAttribute.
 use crate::{
-    css_property_names::{kNotKnownExposedPropertyBit, FindProperty},
+    css_property_names::FindProperty,
     parser::{
         css_parser_mode::CSSParserMode,
-        property_parser_metadata::UnresolvedPropertyIDFromInteger,
         property_parser::ParseProperty,
     },
     css_values::PropertyValue,
@@ -102,9 +101,7 @@ pub(crate) fn CollectPresentationAttributes(
         let Some(property) = FindProperty(attribute.local_name.as_bytes()) else {
             continue;
         };
-        let id = UnresolvedPropertyIDFromInteger(
-            property.id_and_exposed_bit & !kNotKnownExposedPropertyBit,
-        );
+        let id = property.UnresolvedId();
         let value = if attribute.local_name == "transform" {
             NormalizeSVGTransform(&attribute.value)
         } else {

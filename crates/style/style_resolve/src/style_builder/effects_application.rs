@@ -536,7 +536,7 @@ pub(super) fn Apply(
     {
         return Err(LonghandApplicationError::Unsupported(id));
     }
-    match id {
+    style_model::match_css_property!(id, {
         CSSPropertyID::kFilter | CSSPropertyID::kBackdropFilter => {
             let operations = if inherited {
                 if id == CSSPropertyID::kFilter {
@@ -561,7 +561,7 @@ pub(super) fn Apply(
             } else {
                 b.SetBackdropFilterOwned(operations);
             }
-        }
+        },
         CSSPropertyID::kCursor => {
             if inherited {
                 b.SetCursor(parent.unwrap().Cursor());
@@ -593,7 +593,7 @@ pub(super) fn Apply(
                 }
                 b.SetCursorIsInherited(false);
             }
-        }
+        },
         CSSPropertyID::kShapeImageThreshold => {
             let value = if inherited {
                 parent.unwrap().ShapeImageThreshold()
@@ -609,7 +609,7 @@ pub(super) fn Apply(
                     }) as f32
             };
             b.SetShapeImageThreshold(value);
-        }
+        },
         CSSPropertyID::kClipPath => {
             let operation = if inherited {
                 parent.unwrap().ClipPath()
@@ -650,7 +650,7 @@ pub(super) fn Apply(
                 }
             };
             b.SetClipPath(operation);
-        }
+        },
         CSSPropertyID::kShapeOutside => {
             let value = if inherited {
                 parent.unwrap().ShapeOutside()
@@ -683,8 +683,8 @@ pub(super) fn Apply(
                 }
             };
             b.SetShapeOutside(&Member::from_ptr(value));
-        }
+        },
         _ => return Err(LonghandApplicationError::Unsupported(id)),
-    }
+    });
     Ok(())
 }

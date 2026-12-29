@@ -531,13 +531,7 @@ use style_values::{CSSPropertyID};
             .then_some(CSSPropertyID::kVariable);
     }
     let entry = crate::css_property_names::FindProperty(name.to_ascii_lowercase().as_bytes())?;
-    let raw = entry.id_and_exposed_bit & !crate::css_property_names::kNotKnownExposedPropertyBit;
-    let id = if raw <= style_values::kLastCSSProperty as i32 {
-        style_values::ConvertToCSSPropertyID(raw)
-    } else {
-        *crate::css_property_names::kCSSPropertyAliasList
-            .get((raw - style_values::kLastCSSProperty as i32 - 1) as usize)?
-    };
+    let id = entry.UnresolvedId();
     crate::properties::css_exposure::HasPropertyImplementation(id).then_some(id)
 }
 

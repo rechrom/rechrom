@@ -138,7 +138,7 @@ pub(crate) fn LayoutValue(
                     grid_area_map: areas.named_areas.clone(),
                     row_count: areas.row_count,
                     column_count: areas.column_count,
-                },
+                }.into(),
             ))),
             None => Ident(V::kNone),
         },
@@ -945,7 +945,7 @@ fn PopulateAutoRepeater(
                 V::kAutoFit
             },
             list: values::CSSValueList::new(repeated_values, values::ListSeparator::Space),
-        },
+        }.into(),
     ))));
 }
 
@@ -996,7 +996,7 @@ fn PopulateIntegerRepeater(
             // extra_clamp = std::nullopt.
             extra_clamp: u32::MAX,
             list: values::CSSValueList::new(repeated_values, values::ListSeparator::Space),
-        },
+        }.into(),
     ))));
     repeat_size * number_of_repetitions
 }

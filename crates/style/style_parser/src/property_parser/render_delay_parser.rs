@@ -30,10 +30,9 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
     s: &mut Stream<T>,
     mode: CSSParserMode,
 ) -> Result<Rc<Value>, PropertyParseError> {
-    use CSSPropertyID::*;
-    match id {
-        kDynamicRangeLimit => Limit(id, s),
-        kFlowTolerance => ConsumeLiteral(
+    style_model::match_css_property!(id, {
+        CSSPropertyID::kDynamicRangeLimit => Limit(id, s),
+        CSSPropertyID::kFlowTolerance => ConsumeLiteral(
             id,
             s,
             mode,
@@ -44,14 +43,14 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
                 keywords: &["normal", "infinite"],
             },
         ),
-        kInterestDelayStart | kInterestDelayEnd => {
+        CSSPropertyID::kInterestDelayStart | CSSPropertyID::kInterestDelayEnd => {
             if s.Peek().Id() == CSSValueID::kNormal {
                 return Ok(values::identifier(s.ConsumeIncludingWhitespace().Id()));
             }
             ConsumeTime(id, s, true)?.ok_or_else(|| invalid(id))
-        }
+        },
         _ => Err(invalid(id)),
-    }
+    })
 }
 fn Limit<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
@@ -118,7 +117,7 @@ fn Limit<T: TokenStreamTokenizer>(
             crate::css_dynamic_range_limit_mix_value::CSSDynamicRangeLimitMixValue::new(
                 limits,
                 percentages,
-            ),
+            ).into(),
         ),
     )))
 }

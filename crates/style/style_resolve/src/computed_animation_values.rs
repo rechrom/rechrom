@@ -295,7 +295,7 @@ fn ValueForAnimationTimingFunction(timing_function: &TimingFunction) -> Rc<Value
         }),
         TimingFunction::CubicBezier(points) => Rc::new(Value::new(
             CSSValuePayload::kCubicBezierTimingFunctionClass(
-                values::CSSCubicBezierTimingFunctionValue(*points),
+                values::CSSCubicBezierTimingFunctionValue(*points).into(),
             ),
         )),
         // Canonical form of a step timing function is steps(n, type) or
@@ -314,7 +314,7 @@ fn ValueForAnimationTimingFunction(timing_function: &TimingFunction) -> Rc<Value
                     StepPosition::JUMP_NONE => V::kJumpNone,
                     StepPosition::JUMP_START => V::kJumpStart,
                 },
-            },
+            }.into(),
         ))),
         // LinearTimingFunction::IsTrivial: no control points.
         TimingFunction::Linear(points) if points.is_empty() => Ident(V::kLinear),
@@ -327,7 +327,7 @@ fn ValueForAnimationTimingFunction(timing_function: &TimingFunction) -> Rc<Value
                         output: point.output,
                     })
                     .collect(),
-            )),
+            ).into()),
         )),
     }
 }

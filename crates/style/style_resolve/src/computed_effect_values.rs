@@ -984,6 +984,10 @@ fn ValueForBasicShape(style: &ComputedStyle, shape: &dyn BasicShape, _property: 
     };
     Ok(Rc::new(Value::new(match shape.GetType() {
         ShapeType::kStyleRayType => {
+            use style_model::css_registry::{CSSValueFamily, CSS_REGISTRY};
+            if !const { CSS_REGISTRY.HasValueFamily(CSSValueFamily::Ray) } {
+                return Unsupported(_property);
+            }
             let ray = unsafe { &*(pointer as *const StyleRay) };
             // basic_shape_functions.cc:75-89 RaySizeToKeyword.
             let size = Ident(match ray.Size() {
@@ -998,7 +1002,7 @@ fn ValueForBasicShape(style: &ComputedStyle, shape: &dyn BasicShape, _property: 
                 size,
                 contain: ray.Contain().then(|| Ident(V::kContain)),
                 center: ray.HasExplicitCenter().then(|| center(ray.Center())),
-            })
+            }.into())
         }
         ShapeType::kBasicShapeCircleType => {
             let circle = unsafe { &*(pointer as *const BasicShapeCircle) };
@@ -1012,7 +1016,7 @@ fn ValueForBasicShape(style: &ComputedStyle, shape: &dyn BasicShape, _property: 
                 center_x,
                 center_y,
                 radius: Some(BasicShapeRadiusToCSSValue(circle.Radius(), zoom)),
-            })
+            }.into())
         }
         ShapeType::kBasicShapeEllipseType => {
             let ellipse = unsafe { &*(pointer as *const BasicShapeEllipse) };
@@ -1027,7 +1031,7 @@ fn ValueForBasicShape(style: &ComputedStyle, shape: &dyn BasicShape, _property: 
                 center_y,
                 radius_x: Some(BasicShapeRadiusToCSSValue(ellipse.RadiusX(), zoom)),
                 radius_y: Some(BasicShapeRadiusToCSSValue(ellipse.RadiusY(), zoom)),
-            })
+            }.into())
         }
         ShapeType::kBasicShapePolygonType => {
             let polygon = unsafe { &*(pointer as *const BasicShapePolygon) };
@@ -1041,7 +1045,7 @@ fn ValueForBasicShape(style: &ComputedStyle, shape: &dyn BasicShape, _property: 
                     .iter()
                     .map(|value| values::CreatePrimitiveFromLength(value, zoom))
                     .collect(),
-            })
+            }.into())
         }
         ShapeType::kBasicShapeInsetType => {
             let inset = unsafe { &*(pointer as *const BasicShapeInset) };
@@ -1056,7 +1060,7 @@ fn ValueForBasicShape(style: &ComputedStyle, shape: &dyn BasicShape, _property: 
                 sides: [inset.Top(), inset.Right(), inset.Bottom(), inset.Left()]
                     .map(|side| values::CreatePrimitiveFromLength(side, zoom)),
                 radii: Some([tl, tr, br, bl]),
-            })
+            }.into())
         }
         // basic_shape_functions.cc:461-476.
         ShapeType::kStylePathType => {

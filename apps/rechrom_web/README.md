@@ -68,6 +68,10 @@ a viewport, leaving navigation pending. Use this build for size measurements.
 Use `--css-modules=NAME,...` to register just the listed capabilities
 on top of the base. It is mutually exclusive with `--css-core`. The same
 selection applies to the toolbar and every document in the build.
+Shared values follow their consumers. For example, `images` retains
+`inset()` for `object-view-box` even when `effects` and `motion` are absent.
+HTML, SVG and MathML attributes contribute style only for registered
+properties. Attribute selectors still match in the base.
 
 ```sh
 bash examples/browser-in-browser/build.sh --dedup --minimal-web-api --images \
@@ -94,8 +98,16 @@ available independently.
 Property modules select canonical IDs. For example, `display` owns the `display`
 property including its keyword values, while `grid` owns the grid-specific
 declarations. Layout algorithms retain their own registry. Aliases follow
-the canonical property. `descriptor-names` covers built-in property IDs
-that represent descriptors. The `fonts` module also owns stylesheet
+the canonical property. For example, `alignment` keeps `grid-gap` as an
+alias of `gap` even when `grid` is disabled.
+
+The compiler builds the property name index from this selection. Full
+builds use the generated hash table. Partial builds keep only registered
+names and aliases. The base omits the index. Reverse lookups by ID remain
+available for serialization, diagnostics and rule descriptors.
+
+`descriptor-names` covers built-in property IDs that represent descriptors.
+The `fonts` module also owns stylesheet
 `@font-face` and `@font-feature-values`. The `animations` module owns
 `@keyframes`, `@-webkit-keyframes`, `@starting-style` and keyframe edits.
 The parser skips a disabled rule as a unit and resumes at its next sibling.

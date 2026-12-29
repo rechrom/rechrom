@@ -120,13 +120,10 @@ fn WillChange(b: &mut ComputedStyleBuilder, parent: Option<&ComputedStyle>, v: &
                 {
                     // ExecutionContext controls feature exposure for names with
                     // this generated bit. Never fabricate a resolved bitset.
-                    if property.id_and_exposed_bit
-                        & crate::css_property_names::kNotKnownExposedPropertyBit
-                        != 0
-                    {
+                    if !property.IsKnownExposed() {
                         return Err(LonghandApplicationError::Unsupported(id));
                     }
-                    let resolved = ResolveCSSPropertyID(crate::parser::property_parser_metadata::UnresolvedPropertyIDFromInteger(property.id_and_exposed_bit));
+                    let resolved = ResolveCSSPropertyID(property.UnresolvedId());
                     if !matches!(resolved, kInvalid | kVariable) {
                         let longhands =
                             crate::parser::property_parser_metadata::ShorthandFor(resolved);

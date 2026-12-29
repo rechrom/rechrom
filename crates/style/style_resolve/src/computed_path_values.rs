@@ -153,7 +153,7 @@ pub(crate) fn ValueForStylePath(path: &StylePath) -> Rc<Value> {
         byte_stream: path.ByteStream().clone(),
         wind_rule: path.GetWindRule(),
         path_text: foundation::String::from(text.as_str()),
-    })))
+    }.into())))
 }
 
 // basic_shape_functions.cc:91-97 LengthPointToCSSValue.
@@ -257,5 +257,5 @@ pub(crate) fn ValueForStyleShape(shape: &StyleShape, style: &ComputedStyle) -> R
         wind_rule: shape.GetWindRule(),
         origin: LengthPointToCSSValue(shape.GetOrigin(), zoom),
         commands,
-    })))
+    }.into())))
 }

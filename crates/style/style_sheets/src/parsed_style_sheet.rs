@@ -1612,12 +1612,7 @@ impl CSSParserImpl<'_> {
                 CSSPropertyID::kVariable
             } else {
                 crate::css_property_names::FindProperty(name.to_ascii_lowercase().as_bytes())
-                    .map_or(CSSPropertyID::kInvalid, |property| {
-                        let id = property.id_and_exposed_bit
-                            & !crate::css_property_names::kNotKnownExposedPropertyBit;
-                        assert!((0..=style_values::kLastUnresolvedCSSProperty as i32).contains(&id));
-                        unsafe { std::mem::transmute::<i32, CSSPropertyID>(id) }
-                    })
+                    .map_or(CSSPropertyID::kInvalid, |property| property.UnresolvedId())
             }
         }
     }

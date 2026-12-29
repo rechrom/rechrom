@@ -203,12 +203,7 @@ fn ParseDeclarationRange(
     stream.ConsumeIncludingWhitespace();
     let property_name = name.Utf8();
     let id = FindProperty(property_name.to_ascii_lowercase().as_bytes())
-        .map(|property| {
-            super::property_parser_metadata::UnresolvedPropertyIDFromInteger(
-                property.id_and_exposed_bit
-                    & !crate::css_property_names::kNotKnownExposedPropertyBit,
-            )
-        })
+        .map(|property| property.UnresolvedId())
         .unwrap_or(CSSPropertyID::kInvalid);
     if id == CSSPropertyID::kInvalid
         && !(property_name.starts_with("--") && property_name.chars().count() >= 3)
@@ -2224,17 +2219,13 @@ fn ConsumeAnimationName<T: TokenStreamTokenizer>(
     let name = token.Value().ToString();
     if transition {
         if let Some(property) = FindProperty(name.Utf8().to_ascii_lowercase().as_bytes()) {
-            if property.id_and_exposed_bit & crate::css_property_names::kNotKnownExposedPropertyBit
-                != 0
-            {
+            if !property.IsKnownExposed() {
                 return Err(unsupported(
                     id,
                     "ConsumeTransitionProperty ExecutionContext::IsWebExposed",
                 ));
             }
-            let unresolved = super::property_parser_metadata::UnresolvedPropertyIDFromInteger(
-                property.id_and_exposed_bit,
-            );
+            let unresolved = property.UnresolvedId();
             if unresolved != CSSPropertyID::kInvalid
                 && unresolved != CSSPropertyID::kVariable
                 && crate::properties::css_property::CSSProperty::Get(ResolveCSSPropertyID(
@@ -2303,7 +2294,7 @@ fn ConsumeAnimationTimingFunction<T: TokenStreamTokenizer>(
             }
             value = Rc::new(Value::new(
                 CSSValuePayload::kCubicBezierTimingFunctionClass(
-                    values::CSSCubicBezierTimingFunctionValue(args),
+                    values::CSSCubicBezierTimingFunctionValue(args).into(),
                 ),
             ));
         } else if function == Some(CSSValueID::kSteps) {
@@ -2355,7 +2346,7 @@ fn ConsumeAnimationTimingFunction<T: TokenStreamTokenizer>(
                 return Ok(None);
             }
             value = Rc::new(Value::new(CSSValuePayload::kStepsTimingFunctionClass(
-                values::CSSStepsTimingFunctionValue { steps, position },
+                values::CSSStepsTimingFunctionValue { steps, position }.into(),
             )));
         } else {
             // ConsumeLinearStop permits the numeric output before or after its
@@ -2430,7 +2421,7 @@ fn ConsumeAnimationTimingFunction<T: TokenStreamTokenizer>(
                 }
             }
             value = Rc::new(Value::new(CSSValuePayload::kLinearTimingFunctionClass(
-                values::CSSLinearTimingFunctionValue(points),
+                values::CSSLinearTimingFunctionValue(points).into(),
             )));
         }
         guard.Release();
@@ -2678,7 +2669,7 @@ fn ConsumeAnimationItem<T: TokenStreamTokenizer>(
                 None
             };
             let mut value = Value::new(CSSValuePayload::kTriggerAttachmentClass(
-                values::CSSTriggerAttachmentValue { name, enter, exit },
+                values::CSSTriggerAttachmentValue { name, enter, exit }.into(),
             ));
             value.StateMut().SetNeedsTreeScopePopulation(true);
             // Chromium currently rejects multiple attachments for one animation.

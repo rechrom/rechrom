@@ -117,7 +117,7 @@ pub(super) fn Areas(map: NamedGridAreaMap, rows: u32, columns: u32) -> Rc<Value>
             grid_area_map: map,
             row_count: rows,
             column_count: columns,
-        },
+        }.into(),
     )))
 }
 pub(super) fn ConsumeAreas<T: TokenStreamTokenizer>(
@@ -368,7 +368,7 @@ fn ConsumeRepeat<T: TokenStreamTokenizer>(
                 values::CSSGridAutoRepeatValue {
                     kind,
                     list: values::CSSValueList::new(entries, values::ListSeparator::Space),
-                },
+                }.into(),
             )))
         } else {
             Rc::new(Value::new(CSSValuePayload::kGridIntegerRepeatClass(
@@ -377,7 +377,7 @@ fn ConsumeRepeat<T: TokenStreamTokenizer>(
                     extra_clamp: layout_style::style::grid_area::K_GRID_MAX_TRACKS as u32
                         / repeated_items,
                     list: values::CSSValueList::new(entries, values::ListSeparator::Space),
-                },
+                }.into(),
             )))
         };
     }

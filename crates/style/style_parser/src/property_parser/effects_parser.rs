@@ -261,7 +261,7 @@ pub(super) fn Polygon<T: TokenStreamTokenizer>(
                 wind_rule,
                 rounding_radius,
                 coordinates,
-            },
+            }.into(),
         ),
     )))
 }
@@ -319,7 +319,7 @@ pub(super) fn Circle<T: TokenStreamTokenizer>(
                 center_x,
                 center_y,
                 radius,
-            },
+            }.into(),
         ),
     )))
 }
@@ -357,7 +357,7 @@ pub(super) fn Ellipse<T: TokenStreamTokenizer>(
                 center_y,
                 radius_x,
                 radius_y,
-            },
+            }.into(),
         ),
     )))
 }
@@ -396,7 +396,7 @@ pub(super) fn Path<T: TokenStreamTokenizer>(
             byte_stream,
             wind_rule,
             path_text,
-        },
+        }.into(),
     ))))
 }
 
@@ -469,7 +469,7 @@ pub(super) fn Inset<T: TokenStreamTokenizer>(
         crate::css_basic_shape_values::CSSBasicShapeInsetValue {
             sides: std::array::from_fn(|index| sides[index].clone()),
             radii,
-        },
+        }.into(),
     ))))
 }
 
@@ -520,7 +520,7 @@ pub(super) fn Rect<T: TokenStreamTokenizer>(
         crate::css_basic_shape_values::CSSBasicShapeRectValue {
             sides: std::array::from_fn(|index| sides[index].clone()),
             radii,
-        },
+        }.into(),
     ))))
 }
 
@@ -571,7 +571,7 @@ pub(super) fn Xywh<T: TokenStreamTokenizer>(
             width: values[2].clone(),
             height: values[3].clone(),
             radii,
-        },
+        }.into(),
     ))))
 }
 fn BoxValue<T: TokenStreamTokenizer>(stream: &mut Stream<T>, geometry: bool) -> Option<Rc<Value>> {
@@ -747,10 +747,10 @@ pub(super) fn Consume<
     mode: CSSParserMode,
     context: &CSSParserContext,
 ) -> Result<Rc<Value>, PropertyParseError> {
-    match id {
+    style_model::match_css_property!(id, {
         CSSPropertyID::kFilter | CSSPropertyID::kBackdropFilter => {
             Filter(id, stream, mode, context)
-        }
+        },
         CSSPropertyID::kClipPath | CSSPropertyID::kShapeOutside => Shape(id, stream, mode, context),
         CSSPropertyID::kCursor => Cursor(id, stream, mode, context),
         CSSPropertyID::kShapeImageThreshold => {
@@ -765,7 +765,7 @@ pub(super) fn Consume<
                 ConsumeLiteral(id, stream, mode, Grammar::Number { nonnegative: false })?
             };
             Ok(value)
-        }
+        },
         _ => Err(unsupported(id, "visual effect consumer")),
-    }
+    })
 }

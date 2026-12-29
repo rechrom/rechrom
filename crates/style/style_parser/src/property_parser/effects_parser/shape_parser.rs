@@ -251,7 +251,7 @@ pub(crate) fn ShapeFunction<T: TokenStreamTokenizer>(
             wind_rule,
             origin,
             commands,
-        },
+        }.into(),
     ))))
 }
 

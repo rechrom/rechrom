@@ -112,6 +112,9 @@ impl<'d> StyleResolver<'d> {
         property: CSSPropertyID,
         value: CSSValueID,
     ) {
+        if !CSS_REGISTRY.HasBuiltin(property) {
+            return;
+        }
         let CSSPropertyValueSetRuleHandle::Mutable(set) = set.as_ref() else {
             self.unsupported("immutable-declaration-cache");
             return;
@@ -148,6 +151,9 @@ impl<'d> StyleResolver<'d> {
         property: CSSPropertyID,
         value: &str,
     ) {
+        if !CSS_REGISTRY.HasBuiltin(property) {
+            return;
+        }
         let Ok(parsed) = style_parser::property_parser::ParseProperty(
             property,
             &foundation::String::from(value),
@@ -799,6 +805,9 @@ impl<'d> StyleResolver<'d> {
         property: CSSPropertyID,
         value: Rc<css_values::Value>,
     ) {
+        if !CSS_REGISTRY.HasBuiltin(property) {
+            return;
+        }
         let CSSPropertyValueSetRuleHandle::Mutable(properties) = properties.as_ref() else {
             self.unsupported("base:immutable-presentation-attribute-style");
             return;
@@ -899,6 +908,7 @@ impl<'d> StyleResolver<'d> {
         &self,
         element: usize,
     ) -> Option<Rc<Rc<CSSPropertyValueSetRuleHandle>>> {
+        let cache = self.declarations.presentation_attributes.first()?;
         let node = self.document.Node(element);
         let namespace = node.Namespace();
         if namespace != DOMNamespace::kHTML && namespace != DOMNamespace::kSVG {
@@ -934,7 +944,7 @@ impl<'d> StyleResolver<'d> {
             outermost_svg,
         };
         let hash = key.Hash();
-        if let Some(entry) = self.declarations.presentation_attributes.borrow().Get(hash) {
+        if let Some(entry) = cache.borrow().Get(hash) {
             if entry.Matches(&key) {
                 return entry.value.clone();
             }
@@ -947,9 +957,7 @@ impl<'d> StyleResolver<'d> {
         // A build that recorded an unsupported operation rejects the whole
         // resolution; never replay its partial style from the cache.
         if clean_before && self.failures.borrow().is_empty() {
-            self.declarations
-                .presentation_attributes
-                .borrow_mut()
+            cache.borrow_mut()
                 .Insert(hash, key.ToEntry(style.clone()));
         }
         style
@@ -1198,6 +1206,7 @@ impl<'d> StyleResolver<'d> {
         &self,
         element: usize,
     ) -> Option<Rc<Rc<CSSPropertyValueSetRuleHandle>>> {
+        let cache = self.declarations.table_cell_padding.first()?;
         let node = self.document.Node(element);
         if node.Namespace() != DOMNamespace::kHTML || !matches!(node.Name(), "td" | "th") {
             return None;
@@ -1226,7 +1235,7 @@ impl<'d> StyleResolver<'d> {
         // (html_table_element.cc) keep one shared cell style per table
         // (shared_cell_style_), rebuilt only when cellpadding changes; it depends on the padding alone, so the document keeps one
         // owner per padding value and every cell gets the same one.
-        if let Some(shared) = self.declarations.table_cell_padding.borrow().get(&padding) {
+        if let Some(shared) = cache.borrow().get(&padding) {
             return Some(shared.clone());
         }
         let properties = self.NewMutableCSSPropertyValueSet(
@@ -1242,9 +1251,7 @@ impl<'d> StyleResolver<'d> {
         }
         let properties = (!self.PropertyValueSetIsEmpty(&properties)).then_some(properties);
         if let Some(shared) = &properties {
-            self.declarations
-                .table_cell_padding
-                .borrow_mut()
+            cache.borrow_mut()
                 .insert(padding, shared.clone());
         }
         properties

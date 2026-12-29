@@ -55,7 +55,7 @@ fn Shape<T: TokenStreamTokenizer>(
     s.ConsumeWhitespace();
     Ok(Some(Rc::new(Value::new(
         CSSValuePayload::kSuperellipseClass(
-            crate::css_superellipse_value::CSSSuperellipseValue::new(param),
+            crate::css_superellipse_value::CSSSuperellipseValue::new(param).into(),
         ),
     ))))
 }

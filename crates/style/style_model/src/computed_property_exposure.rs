@@ -4,7 +4,7 @@
 //! Source css_properties.cc.tmpl:39-66; css_properties.py:160-165.
 //! Existing mutable runtime feature owners retain precedence over metadata defaults.
 use crate::{
-    css_property_names::{kNotKnownExposedPropertyBit, FindProperty, GetPropertyName},
+    css_property_names::{FindProperty, GetPropertyName},
     properties::css_property::CSSProperty,
 };
 use style_values::CSSPropertyID as P;
@@ -103,5 +103,5 @@ pub fn IsComputablePropertyWebExposed(id: P) -> Option<bool> {
         _ => {}
     }
     let entry = FindProperty(GetPropertyName(id).as_bytes())?;
-    (entry.id_and_exposed_bit & kNotKnownExposedPropertyBit == 0).then_some(true)
+    entry.IsKnownExposed().then_some(true)
 }

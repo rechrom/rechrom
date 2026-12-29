@@ -2098,7 +2098,7 @@ pub fn grid_line_names(values: Vec<Rc<Value>>) -> Rc<Value> {
     Rc::new(Value::new(CSSValuePayload::kGridLineNamesClass(
         CSSBracketedValueList {
             list: CSSValueList::new(values, ListSeparator::Space),
-        },
+        }.into(),
     )))
 }
 

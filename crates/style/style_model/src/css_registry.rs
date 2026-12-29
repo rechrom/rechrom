@@ -2,7 +2,7 @@
 //! owner across parsing, cascade, computed style and CSSOM. Aliases follow the
 //! canonical ID. Syntax, selectors and custom properties remain
 //! available independently of the built-in declaration consumers.
-use crate::css_property_names::ResolveCSSPropertyID;
+use crate::css_property_names::ResolveCSSPropertyAlias;
 use style_values::{kIntFirstCSSProperty, kIntLastCSSProperty, CSSPropertyID};
 
 /// A family of properties and a consumer are separate concepts. For example,
@@ -35,6 +35,25 @@ pub enum CSSLonghand {
     Typography,
     ViewTransition,
     Viewport,
+}
+
+/// Shared CSS value types follow the union of their property consumers.
+/// Keep this dependency separate from module registration: object-view-box
+/// needs rectangular shapes without enabling clip-path or offset-path.
+#[derive(Clone, Copy)]
+pub enum CSSValueFamily {
+    BasicShape,
+    Inset,
+    Rect,
+    XYWH,
+    Path,
+    Ray,
+    Grid,
+    TimingFunction,
+    TriggerAttachment,
+    Superellipse,
+    DynamicRangeLimitMix,
+    Reflection,
 }
 
 #[derive(Clone, Copy)]
@@ -488,27 +507,72 @@ impl CSSRegistry {
         self.0 & (1 << module as u8) != 0
     }
 
+    pub const fn HasProperties(self) -> bool {
+        self.0 & CSSModule::PROPERTY_MASK != 0
+    }
+
+    // cpp: longhands_custom.cc (ClipPath, ShapeOutside, OffsetPath, D and
+    // ObjectViewBox, BorderShape), basic_shape_functions.cc (computed inset and path).
+    pub const fn HasValueFamily(self, family: CSSValueFamily) -> bool {
+        use CSSPropertyID::*;
+        let effects = self.HasCanonical(kClipPath) || self.HasCanonical(kShapeOutside);
+        let borders = self.HasCanonical(kBorderShape);
+        let motion = self.HasCanonical(kOffsetPath);
+        let shapes = effects || borders || motion;
+        let view_box = self.HasCanonical(kObjectViewBox);
+        match family {
+            CSSValueFamily::BasicShape => shapes,
+            CSSValueFamily::Inset => shapes || view_box,
+            CSSValueFamily::Rect => effects || borders || view_box,
+            CSSValueFamily::XYWH => borders || view_box,
+            CSSValueFamily::Path => shapes || self.HasCanonical(kD),
+            CSSValueFamily::Ray => motion,
+            CSSValueFamily::Grid => self.Contains(CSSModule::Grid),
+            CSSValueFamily::TimingFunction => {
+                self.HasCanonical(kAnimationTimingFunction) || self.HasCanonical(kTransitionTimingFunction)
+            }
+            CSSValueFamily::TriggerAttachment => self.HasCanonical(kAnimationTrigger),
+            CSSValueFamily::Superellipse => self.HasCanonical(kCornerShape),
+            CSSValueFamily::DynamicRangeLimitMix => self.HasCanonical(kDynamicRangeLimit),
+            CSSValueFamily::Reflection => self.HasCanonical(kWebkitBoxReflect),
+        }
+    }
+
     /// For compile-time dispatch over canonical IDs only. Runtime lookups
     /// enter through HasBuiltin so vendor aliases resolve before selection.
     pub const fn HasCanonical(self, id: CSSPropertyID) -> bool {
-        if id as usize >= OWNERS.len() {
+        self.HasCanonicalIndex(id as usize)
+    }
+
+    const fn HasCanonicalIndex(self, index: usize) -> bool {
+        if index >= OWNERS.len() {
             return false;
         }
-        match OWNERS[id as usize] {
+        match OWNERS[index] {
             Some(module) => self.Contains(module),
             None => false,
         }
     }
 
     #[inline(always)]
-    pub fn HasBuiltin(self, id: CSSPropertyID) -> bool {
+    pub const fn HasBuiltin(self, id: CSSPropertyID) -> bool {
+        self.HasBuiltinIndex(id as i32)
+    }
+
+    // Generated property words store the unresolved ID as an integer.
+    // Resolve its owner without constructing an enum from raw bits.
+    #[inline(always)]
+    pub(crate) const fn HasBuiltinIndex(self, id: i32) -> bool {
         // A call to Full() in expression position can survive across
         // codegen units without LTO. Require const evaluation for this mask.
         const FULL: u64 = CSSModule::PROPERTY_MASK;
         match self.0 & FULL {
             0 => false,
             FULL => true,
-            _ => self.HasCanonical(ResolveCSSPropertyID(id)),
+            _ if id > kIntLastCSSProperty => {
+                self.HasCanonicalIndex(ResolveCSSPropertyAlias(id) as usize)
+            }
+            _ => self.HasCanonicalIndex(id as usize),
         }
     }
 

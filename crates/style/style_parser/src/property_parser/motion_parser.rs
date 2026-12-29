@@ -66,7 +66,7 @@ fn Ray<T: TokenStreamTokenizer>(
             size: size.unwrap_or_else(|| values::identifier(kClosestSide)),
             contain,
             center,
-        },
+        }.into(),
     )))))
 }
 fn Path<T: TokenStreamTokenizer>(

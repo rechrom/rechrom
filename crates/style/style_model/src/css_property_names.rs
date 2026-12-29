@@ -10,8 +10,9 @@
 
 #![allow(non_upper_case_globals)]
 
-pub use style_values::css_property_id::*;
+use crate::css_registry::CSS_REGISTRY;
 use foundation::AtomicString;
+pub use style_values::css_property_id::*;
 use std::sync::OnceLock;
 
 // cpp: out/Min/gen/third_party/blink/renderer/core/css/css_property_names.h:851-971
@@ -681,9 +682,27 @@ const _: () = {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Property {
     pub name: &'static str,
-    pub id_and_exposed_bit: i32,
+    id_and_exposed_bit: i32,
 }
 pub const kNotKnownExposedPropertyBit: i32 = 0x8000;
+
+impl Property {
+    const fn RawId(&self) -> i32 {
+        self.id_and_exposed_bit & !kNotKnownExposedPropertyBit
+    }
+
+    // Preserve the spelling's ID. Alias resolution for module selection
+    // does not replace the ID used by the declaration parser.
+    #[inline]
+    pub fn UnresolvedId(&self) -> CSSPropertyID {
+        crate::property_metadata::UnresolvedPropertyIDFromInteger(self.RawId())
+    }
+
+    #[inline]
+    pub fn IsKnownExposed(&self) -> bool {
+        self.id_and_exposed_bit & kNotKnownExposedPropertyBit == 0
+    }
+}
 
 // cpp: out/Min/gen/third_party/blink/renderer/core/css/css_property_names.cc:68-234
 const ASSO_VALUES: [u16; 257] = [
@@ -4338,23 +4357,92 @@ const LOOKUP: [i16; 6641] = [
     -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 820,
 ];
 
-// cpp: out/Min/gen/third_party/blink/renderer/core/css/css_property_names.cc:1886-1895,3391-3414
-pub fn FindProperty(name: &[u8]) -> Option<&'static Property> {
-    if (1..=43).contains(&name.len()) {
-        let key = property_hash_function(name);
-        if key <= 6640 {
-            let index = LOOKUP[key];
-            if index >= 0 {
-                let entry = &PROPERTY_WORD_LIST[index as usize];
-                // The source first-byte/strncmp/NUL check requires exact bytes
-                // and length. Case folding belongs to its caller.
-                if name == entry.name.as_bytes() {
-                    return Some(entry);
+// Preserve Chromium's generated hash and exact byte comparison. For partial
+// builds pack only the selected entries in hash order. Each group of 32
+// hash slots stores an occupancy mask and the number of preceding entries.
+// No runtime registration, probing or per-lookup module check is needed.
+const WORD_COUNT: usize = {
+    let mut count = 0;
+    let mut i = 0;
+    while i < PROPERTY_WORD_LIST.len() {
+        if CSS_REGISTRY.HasBuiltinIndex(PROPERTY_WORD_LIST[i].RawId()) {
+            count += 1;
+        }
+        i += 1;
+    }
+    count
+};
+
+const GROUPS: usize = LOOKUP.len().div_ceil(32);
+
+struct PropertyIndex {
+    occupied: [u32; GROUPS],
+    first: [u16; GROUPS],
+    words: [Property; WORD_COUNT],
+}
+
+impl PropertyIndex {
+    const fn Build() -> Self {
+        let mut index = Self {
+            occupied: [0; GROUPS],
+            first: [0; GROUPS],
+            words: [PROPERTY_WORD_LIST[0]; WORD_COUNT],
+        };
+        let mut n = 0;
+        let mut key = 0;
+        while key < LOOKUP.len() {
+            if key % 32 == 0 {
+                index.first[key / 32] = n as u16;
+            }
+            let slot = LOOKUP[key];
+            if slot >= 0 {
+                let word = PROPERTY_WORD_LIST[slot as usize];
+                if CSS_REGISTRY.HasBuiltinIndex(word.RawId()) {
+                    index.occupied[key / 32] |= 1 << (key % 32);
+                    index.words[n] = word;
+                    n += 1;
                 }
             }
+            key += 1;
         }
+        assert!(n == WORD_COUNT);
+        index
     }
-    None
+
+    #[inline]
+    fn Lookup(&self, key: usize) -> Option<&Property> {
+        let group = key / 32;
+        let bit = 1u32 << (key % 32);
+        let mask = self.occupied[group];
+        if mask & bit == 0 {
+            return None;
+        }
+        let rank = (mask & (bit - 1)).count_ones() as usize;
+        self.words.get(self.first[group] as usize + rank)
+    }
+}
+
+// cpp: out/Min/gen/third_party/blink/renderer/core/css/css_property_names.cc:1886-1895,3391-3414
+pub fn FindProperty(name: &[u8]) -> Option<&'static Property> {
+    if WORD_COUNT == 0 || !(1..=43).contains(&name.len()) {
+        return None;
+    }
+    let key = property_hash_function(name);
+    if key >= LOOKUP.len() {
+        return None;
+    }
+    let entry = if WORD_COUNT == PROPERTY_WORD_LIST.len() {
+        let slot = LOOKUP[key];
+        if slot < 0 {
+            return None;
+        }
+        &PROPERTY_WORD_LIST[slot as usize]
+    } else {
+        static INDEX: PropertyIndex = PropertyIndex::Build();
+        INDEX.Lookup(key)?
+    };
+    // Case folding belongs to the caller, including for hash collisions.
+    (name == entry.name.as_bytes()).then_some(entry)
 }
 
 // cpp: out/Min/gen/third_party/blink/renderer/core/css/css_property_names.cc:5087-5210
@@ -4368,8 +4456,8 @@ const ALIAS_LOOKUP_TABLE: [u16; 119] = [
     386, 635,
 ];
 
-pub fn ResolveCSSPropertyAlias(value: i32) -> i32 {
-    ALIAS_LOOKUP_TABLE[(value - 707) as usize] as i32
+pub const fn ResolveCSSPropertyAlias(value: i32) -> i32 {
+    ALIAS_LOOKUP_TABLE[(value - kIntLastCSSProperty - 1) as usize] as i32
 }
 
 // cpp: out/Min/gen/third_party/blink/renderer/core/css/css_property_names.h:1575-1581
@@ -6078,6 +6166,8 @@ pub const JS_PROPERTY_NAMES: [Option<&str>; 826] = [
     Some("gridGap"),
 ];
 
+// Reverse lookup also serves diagnostics and at-rule descriptors whose
+// typed IDs remain valid without the corresponding declaration module.
 pub fn GetPropertyName(id: CSSPropertyID) -> &'static str {
     PROPERTY_NAMES[id as usize].expect("property has no name")
 }
@@ -7881,11 +7971,9 @@ mod tests {
     #[test]
     fn generated_names_aliases_and_alternatives_remain_distinct() {
         for entry in PROPERTY_WORD_LIST.iter() {
-            let found = FindProperty(entry.name.as_bytes()).expect(entry.name);
-            assert_eq!(found, entry);
-            let id_value = entry.id_and_exposed_bit & !kNotKnownExposedPropertyBit;
-            assert!((2..=825).contains(&id_value));
-            let id = unsafe { std::mem::transmute::<i32, CSSPropertyID>(id_value) };
+            let id = entry.UnresolvedId();
+            let expected = CSS_REGISTRY.HasCanonical(ResolveCSSPropertyID(id)).then_some(entry);
+            assert_eq!(FindProperty(entry.name.as_bytes()), expected, "{}", entry.name);
             assert_eq!(GetPropertyName(id), entry.name);
             let resolved = ResolveCSSPropertyID(id);
             assert!((2..=706).contains(&(resolved as i32)));

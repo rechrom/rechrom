@@ -515,13 +515,11 @@ fn KeyframesForRule(
         if has_start && has_end {
             continue;
         }
-        use crate::css_property_names::{FindProperty, kNotKnownExposedPropertyBit};
+        use crate::css_property_names::FindProperty;
         let Some(entry) = FindProperty(name.as_bytes()) else {
             continue;
         };
-        let id = style_model::property_metadata::UnresolvedPropertyIDFromInteger(
-            entry.id_and_exposed_bit & !kNotKnownExposedPropertyBit,
-        );
+        let id = entry.UnresolvedId();
         let Some(value) = ComputedValueText(id, base) else {
             continue;
         };

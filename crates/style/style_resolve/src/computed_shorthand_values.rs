@@ -728,7 +728,7 @@ fn ValueForTextBox(
 fn ValueForCornerShape(superellipse: &Superellipse) -> Rc<Value> {
     Rc::new(Value::new(CSSValuePayload::kSuperellipseClass(CSSSuperellipseValue::new(
         values::numeric(superellipse.Parameter(), UnitType::kNumber),
-    ))))
+    ).into())))
 }
 
 // computed_style_utils.cc:3077-3101 ValueForCornerShapeShorthand.

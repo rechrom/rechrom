@@ -46,6 +46,6 @@ pub fn reflect(direction: Rc<Value>, offset: Rc<Value>, mask: Option<Rc<Value>>)
             direction,
             offset,
             mask,
-        },
+        }.into(),
     )))
 }

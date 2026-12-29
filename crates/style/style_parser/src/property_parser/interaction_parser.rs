@@ -68,7 +68,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
                     }
                     let name = token.Value().ToString().Utf8();
                     if FindProperty(name.to_ascii_lowercase().as_bytes())
-                        .is_some_and(|p| p.id_and_exposed_bit == kWillChange as i32)
+                        .is_some_and(|p| p.IsKnownExposed() && p.UnresolvedId() == kWillChange)
                     {
                         return Err(invalid(id));
                     }

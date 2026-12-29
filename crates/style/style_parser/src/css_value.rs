@@ -186,6 +186,45 @@ pub trait CSSValueTreeScope {
     fn PopulateWithTreeScope<'a>(&'a self, scope: Option<&'a TreeScope>) -> &'a CSSValue;
 }
 
+// Like css_module_storage!, keep the concrete payload inline when any
+// consumer is registered. Zero slots remove both the payload and its drop
+// glue. All subclass operations borrow through the same typed slot, so a
+// disabled class cannot retain its CSS text, equality, hash or random walk.
+#[repr(transparent)]
+pub struct CSSValueSlot<T, const N: usize> {
+    storage: [T; N],
+}
+
+impl<T, const N: usize> From<T> for CSSValueSlot<T, N> {
+    #[inline]
+    fn from(value: T) -> Self {
+        // Only an enabled property parser or computed-value producer can
+        // construct a slot. Do not silently manufacture a disabled value.
+        assert!(N == 1, "CSS value has no registered consumer");
+        let mut source = std::iter::once(value);
+        Self { storage: std::array::from_fn(|_| source.next().unwrap()) }
+    }
+}
+
+impl<T, const N: usize> std::ops::Deref for CSSValueSlot<T, N> {
+    type Target = T;
+
+    #[inline(always)]
+    fn deref(&self) -> &T {
+        &self.storage[0]
+    }
+}
+
+macro_rules! value_slot {
+    ($family:ident, $payload:ty) => {
+        CSSValueSlot<$payload, {
+            style_model::css_registry::CSS_REGISTRY.HasValueFamily(
+                style_model::css_registry::CSSValueFamily::$family,
+            ) as usize
+        }>
+    };
+}
+
 // The enum variant and its concrete associated type are inseparable. All
 // casts in the source switch therefore require the correct typed payload.
 pub enum CSSValuePayload {
@@ -212,14 +251,14 @@ pub enum CSSValuePayload {
     kViewClass(crate::css_values::UnavailableCSSValue),
     kRatioClass(crate::css_values::CSSRatioValue),
     kRelativeColorClass(crate::css_values::UnavailableCSSValue),
-    kBasicShapeCircleClass(crate::css_basic_shape_values::CSSBasicShapeCircleValue),
-    kBasicShapeEllipseClass(crate::css_basic_shape_values::CSSBasicShapeEllipseValue),
-    kBasicShapePolygonClass(crate::css_basic_shape_values::CSSBasicShapePolygonValue),
-    kBasicShapeInsetClass(crate::css_basic_shape_values::CSSBasicShapeInsetValue),
-    kBasicShapeRectClass(crate::css_basic_shape_values::CSSBasicShapeRectValue),
-    kBasicShapeXYWHClass(crate::css_basic_shape_values::CSSBasicShapeXYWHValue),
-    kBasicShapePathClass(crate::css_basic_shape_values::CSSPathValue),
-    kBasicShapeShapeClass(crate::css_shape_value::CSSShapeValue),
+    kBasicShapeCircleClass(value_slot!(BasicShape, crate::css_basic_shape_values::CSSBasicShapeCircleValue)),
+    kBasicShapeEllipseClass(value_slot!(BasicShape, crate::css_basic_shape_values::CSSBasicShapeEllipseValue)),
+    kBasicShapePolygonClass(value_slot!(BasicShape, crate::css_basic_shape_values::CSSBasicShapePolygonValue)),
+    kBasicShapeInsetClass(value_slot!(Inset, crate::css_basic_shape_values::CSSBasicShapeInsetValue)),
+    kBasicShapeRectClass(value_slot!(Rect, crate::css_basic_shape_values::CSSBasicShapeRectValue)),
+    kBasicShapeXYWHClass(value_slot!(XYWH, crate::css_basic_shape_values::CSSBasicShapeXYWHValue)),
+    kBasicShapePathClass(value_slot!(Path, crate::css_basic_shape_values::CSSPathValue)),
+    kBasicShapeShapeClass(value_slot!(BasicShape, crate::css_shape_value::CSSShapeValue)),
     kImageClass(crate::css_values::CSSImageValue),
     kCursorImageClass(crate::css_values::CSSCursorImageValue),
     kCrossfadeClass(crate::css_values::UnavailableCSSValue),
@@ -229,12 +268,12 @@ pub enum CSSValuePayload {
     kConicGradientClass(crate::css_values::CSSConicGradientValue),
     kConstantGradientClass(crate::css_values::UnavailableCSSValue),
     kColorImageClass(crate::css_values::UnavailableCSSValue),
-    kLinearTimingFunctionClass(crate::css_values::CSSLinearTimingFunctionValue),
-    kCubicBezierTimingFunctionClass(crate::css_values::CSSCubicBezierTimingFunctionValue),
-    kStepsTimingFunctionClass(crate::css_values::CSSStepsTimingFunctionValue),
+    kLinearTimingFunctionClass(value_slot!(TimingFunction, crate::css_values::CSSLinearTimingFunctionValue)),
+    kCubicBezierTimingFunctionClass(value_slot!(TimingFunction, crate::css_values::CSSCubicBezierTimingFunctionValue)),
+    kStepsTimingFunctionClass(value_slot!(TimingFunction, crate::css_values::CSSStepsTimingFunctionValue)),
     kProgressClass(crate::css_values::UnavailableCSSValue),
     kBorderImageSliceClass(crate::css_values::CSSBorderImageSliceValue),
-    kDynamicRangeLimitMixClass(crate::css_dynamic_range_limit_mix_value::CSSDynamicRangeLimitMixValue),
+    kDynamicRangeLimitMixClass(value_slot!(DynamicRangeLimitMix, crate::css_dynamic_range_limit_mix_value::CSSDynamicRangeLimitMixValue)),
     kFontFeatureClass(crate::css_values::CSSFontFeatureValue),
     kFontFaceSrcClass(crate::css_values::CSSFontFaceSrcValue),
     kFontFamilyClass(crate::css_values::CSSFontFamilyValue),
@@ -247,12 +286,12 @@ pub enum CSSValuePayload {
     kRevertClass(crate::css_values::CSSRevertValue),
     kRevertLayerClass(crate::css_values::CSSRevertLayerValue),
     kRevertRuleClass(crate::css_values::CSSRevertRuleValue),
-    kReflectClass(crate::css_reflect_value::CSSReflectValue),
+    kReflectClass(value_slot!(Reflection, crate::css_reflect_value::CSSReflectValue)),
     kShadowClass(crate::css_values::CSSShadowValue),
     kUnicodeRangeClass(crate::css_values::CSSUnicodeRangeValue),
-    kGridTemplateAreasClass(crate::css_values::CSSGridTemplateAreasValue),
+    kGridTemplateAreasClass(value_slot!(Grid, crate::css_values::CSSGridTemplateAreasValue)),
     kPaletteMixClass(crate::css_values::UnavailableCSSValue),
-    kRayClass(crate::css_ray_value::CSSRayValue),
+    kRayClass(value_slot!(Ray, crate::css_ray_value::CSSRayValue)),
     kUnparsedDeclarationClass(crate::css_values::CSSUnparsedDeclarationValue),
     kPendingSubstitutionValueClass(crate::css_values::CSSPendingSubstitutionValue),
     kPendingSystemFontValueClass(crate::css_values::CSSPendingSystemFontValue),
@@ -266,16 +305,16 @@ pub enum CSSValuePayload {
     kImageSetOptionClass(crate::css_values::CSSImageSetOptionValue),
     kImageSetTypeClass(crate::css_values::UnavailableCSSValue),
     kRepeatStyleClass(crate::css_values::CSSRepeatStyleValue),
-    kSuperellipseClass(crate::css_superellipse_value::CSSSuperellipseValue),
+    kSuperellipseClass(value_slot!(Superellipse, crate::css_superellipse_value::CSSSuperellipseValue)),
     kSymbolsClass(crate::css_values::UnavailableCSSValue),
-    kTriggerAttachmentClass(crate::css_values::CSSTriggerAttachmentValue),
+    kTriggerAttachmentClass(value_slot!(TriggerAttachment, crate::css_values::CSSTriggerAttachmentValue)),
     kRepeatClass(crate::css_repeat_value::CSSRepeatValue),
     kValueListClass(crate::css_values::CSSValueList),
     kFunctionClass(crate::css_values::CSSFunctionValue),
     kImageSetClass(crate::css_values::CSSImageSetValue),
-    kGridLineNamesClass(crate::css_values::CSSBracketedValueList),
-    kGridAutoRepeatClass(crate::css_values::CSSGridAutoRepeatValue),
-    kGridIntegerRepeatClass(crate::css_values::CSSGridIntegerRepeatValue),
+    kGridLineNamesClass(value_slot!(Grid, crate::css_values::CSSBracketedValueList)),
+    kGridAutoRepeatClass(value_slot!(Grid, crate::css_values::CSSGridAutoRepeatValue)),
+    kGridIntegerRepeatClass(value_slot!(Grid, crate::css_values::CSSGridIntegerRepeatValue)),
     kAxisClass(crate::css_values::CSSAxisValue),
 }
 impl CSSValuePayload {

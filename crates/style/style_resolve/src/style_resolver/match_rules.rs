@@ -486,34 +486,37 @@ impl<'d> StyleResolver<'d> {
     // ---- Shared UA declarations (style_resolver.cc:571-629) ----
 
     // cpp: style_resolver.cc:571-580
-    fn LeftToRightDeclaration(&self) -> Rc<Rc<CSSPropertyValueSetRuleHandle>> {
+    fn LeftToRightDeclaration(&self) -> Option<Rc<Rc<CSSPropertyValueSetRuleHandle>>> {
         let declaration = self
             .declarations
             .left_to_right
+            .first()?
             .get_or_init(|| self.NewMutableCSSPropertyValueSet(CSSParserMode::kHTMLQuirksMode));
         if self.PropertyValueSetIsEmpty(declaration) {
             self.SetLonghandProperty(declaration, CSSPropertyID::kDirection, CSSValueID::kLtr);
         }
-        Rc::clone(declaration)
+        Some(Rc::clone(declaration))
     }
 
     // cpp: style_resolver.cc:582-591
-    fn RightToLeftDeclaration(&self) -> Rc<Rc<CSSPropertyValueSetRuleHandle>> {
+    fn RightToLeftDeclaration(&self) -> Option<Rc<Rc<CSSPropertyValueSetRuleHandle>>> {
         let declaration = self
             .declarations
             .right_to_left
+            .first()?
             .get_or_init(|| self.NewMutableCSSPropertyValueSet(CSSParserMode::kHTMLQuirksMode));
         if self.PropertyValueSetIsEmpty(declaration) {
             self.SetLonghandProperty(declaration, CSSPropertyID::kDirection, CSSValueID::kRtl);
         }
-        Rc::clone(declaration)
+        Some(Rc::clone(declaration))
     }
 
     // cpp: style_resolver.cc:607-615
-    pub(super) fn ForcedColorsUserAgentDeclarations(&self) -> Rc<Rc<CSSPropertyValueSetRuleHandle>> {
+    pub(super) fn ForcedColorsUserAgentDeclarations(&self) -> Option<Rc<Rc<CSSPropertyValueSetRuleHandle>>> {
         let declaration = self
             .declarations
             .forced_colors
+            .first()?
             .get_or_init(|| self.NewMutableCSSPropertyValueSet(CSSParserMode::kHTMLStandardMode));
         if self.PropertyValueSetIsEmpty(declaration) {
             self.SetProperty(
@@ -524,7 +527,7 @@ impl<'d> StyleResolver<'d> {
                 false,
             );
         }
-        Rc::clone(declaration)
+        Some(Rc::clone(declaration))
     }
 
     // cpp: Element::InlineStyle. CSSParserImpl::
@@ -1320,7 +1323,10 @@ impl<'d> StyleResolver<'d> {
                 true,
                 false,
             );
-            if self.IsHTMLElement(element) && self.document.HasDirectionAuto(element) {
+            if const { CSS_REGISTRY.HasCanonical(CSSPropertyID::kDirection) }
+                && self.IsHTMLElement(element)
+                && self.document.HasDirectionAuto(element)
+            {
                 let direction =
                     if self.document.CachedDirectionality(element) == TextDirection::kLtr {
                         self.LeftToRightDeclaration()
@@ -1328,7 +1334,7 @@ impl<'d> StyleResolver<'d> {
                         self.RightToLeftDeclaration()
                     };
                 collector.AddElementStyleProperties(
-                    Some((*direction).clone()),
+                    direction.as_deref().cloned(),
                     CascadeOrigin::kAuthorPresentationalHint,
                     true,
                     false,
@@ -1358,7 +1364,11 @@ impl<'d> StyleResolver<'d> {
         let candidates_before = collector.CandidatesConsidered();
         self.MatchUARules(element, request_pseudo_id, collector);
         self.MatchUserRules(collector);
-        self.MatchPresentationalHints(state, collector);
+        // Only the conversion to author hints depends on CSS properties.
+        // Attribute selectors and DOM directionality still run in the base.
+        if const { CSS_REGISTRY.HasProperties() } {
+            self.MatchPresentationalHints(state, collector);
+        }
         self.MatchAuthorRules(element, request_pseudo_id, collector);
         if self.IsStyledElement(element) && !state.pseudo {
             collector.BeginAddingAuthorRulesForTreeScope(self.TreeScopeOf(element));

@@ -73,6 +73,7 @@ use style_match::match_result::{MatchResult, MatchedPropertiesData};
 use style_match::scrollbar_style::{ScrollbarStylePart, ScrollbarStyleState};
 use style_match::selector_document::{SelectorDocument, SelectorDocumentState};
 use style_model::css_parser_mode::CSSParserMode;
+use style_model::css_registry::CSS_REGISTRY;
 use style_model::css_property_name::CSSPropertyName;
 use style_model::properties::css_property::CSSProperty;
 use style_parser::css_property_value::CSSPropertyValue;
@@ -203,15 +204,19 @@ pub type SharedMatchedPropertiesCache =
 /// the document's CSSOM execution context.
 pub struct StyleResolverDeclarationCache {
     cssom_document: Rc<DocumentCSSOMSource>,
-    left_to_right: OnceCell<Rc<Rc<CSSPropertyValueSetRuleHandle>>>,
-    right_to_left: OnceCell<Rc<Rc<CSSPropertyValueSetRuleHandle>>>,
-    forced_colors: OnceCell<Rc<Rc<CSSPropertyValueSetRuleHandle>>>,
+    left_to_right: style_model::css_module_storage!(WritingModes, OnceCell<Rc<Rc<CSSPropertyValueSetRuleHandle>>>),
+    right_to_left: style_model::css_module_storage!(WritingModes, OnceCell<Rc<Rc<CSSPropertyValueSetRuleHandle>>>),
+    forced_colors: style_model::css_module_storage!(Colors, OnceCell<Rc<Rc<CSSPropertyValueSetRuleHandle>>>),
     // cpp: presentation_attribute_style.cc PresentationAttributeCache and
     // ElementData::PresentationAttributeStyle (see
     // StyleResolver::PresentationAttributeStyle).
-    presentation_attributes: RefCell<presentation_attribute_style::PresentationAttributeCache>,
+    presentation_attributes: [RefCell<presentation_attribute_style::PresentationAttributeCache>;
+        CSS_REGISTRY.HasProperties() as usize],
     // cpp: HTMLTableElement shared_cell_style_ (cellpadding), by padding.
-    table_cell_padding: RefCell<std::collections::HashMap<u32, Rc<Rc<CSSPropertyValueSetRuleHandle>>>>,
+    table_cell_padding: style_model::css_module_storage!(
+        BoxModel,
+        RefCell<std::collections::HashMap<u32, Rc<Rc<CSSPropertyValueSetRuleHandle>>>>
+    ),
 }
 
 impl Default for StyleResolverDeclarationCache {
@@ -224,11 +229,11 @@ impl StyleResolverDeclarationCache {
     pub fn new(cssom_document: Rc<DocumentCSSOMSource>) -> Self {
         Self {
             cssom_document,
-            left_to_right: OnceCell::new(),
-            right_to_left: OnceCell::new(),
-            forced_colors: OnceCell::new(),
-            presentation_attributes: RefCell::default(),
-            table_cell_padding: RefCell::default(),
+            left_to_right: Default::default(),
+            right_to_left: Default::default(),
+            forced_colors: Default::default(),
+            presentation_attributes: Default::default(),
+            table_cell_padding: Default::default(),
         }
     }
 
@@ -1775,7 +1780,9 @@ impl<'d> StyleResolver<'d> {
                 self.base_style_metrics.borrow_mut().text_link_text_color =
                     Some(state.builder.GetCurrentColor());
             }
-            if self.document.Node(element).Namespace() == DOMNamespace::kMathML {
+            if CSS_REGISTRY.HasProperties()
+                && self.document.Node(element).Namespace() == DOMNamespace::kMathML
+            {
                 self.ApplyMathMLCustomStyleProperties(element, state);
             }
         }
@@ -2150,12 +2157,12 @@ impl<'d> StyleResolver<'d> {
         // StyleEngine::EnsureUAStyleForElement: the typed UA RuleSets were
         // supplied by the caller.
         if request.id == PseudoId::kPseudoIdNone {
-            if self.IsForcedColorsModeEnabled() {
-                self.AddCascadeMatchedProperties(
-                    cascade,
-                    &self.ForcedColorsUserAgentDeclarations(),
-                    CascadeOrigin::kUserAgent,
-                );
+            if const { CSS_REGISTRY.HasCanonical(CSSPropertyID::kColor) }
+                && self.IsForcedColorsModeEnabled()
+            {
+                if let Some(declarations) = self.ForcedColorsUserAgentDeclarations() {
+                    self.AddCascadeMatchedProperties(cascade, &declarations, CascadeOrigin::kUserAgent);
+                }
             }
             // cpp: style_resolver.cc:1767-1776. Element identity is the dom
             // node index.
