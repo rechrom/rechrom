@@ -315,6 +315,9 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
         case 'read': read(m); break;
         case 'cancel': requests.get(m.id)?.controller.abort(); requests.delete(m.id); break;
         case 'title': onTitle?.(m.value); break;
+        case 'textRegions':
+          client?.updateInputRegions?.(m.regions);
+          break;
         case 'text':
           if (editor !== m.editor) {
             editor = m.editor;

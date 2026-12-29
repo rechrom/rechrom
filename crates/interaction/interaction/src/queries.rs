@@ -10,7 +10,7 @@ use crate::interaction_contract::InteractionDocument;
 
 pub use crate::frame::{
     DOMSelectionSnapshot, TextControlSelectionSnapshot, TextInputAction, TextInputMode,
-    TextInputState, TextInputType,
+    TextInputState, TextInputTraits, TextInputType,
 };
 pub use crate::interaction_contract::InteractionState;
 pub use interaction_input::public::common::input::pointer_id::PointerId;

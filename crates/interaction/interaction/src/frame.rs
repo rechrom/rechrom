@@ -108,6 +108,69 @@ pub enum TextInputAction {
     Default, Enter, Done, Go, Next, Previous, Search, Send,
 }
 
+/// Control metadata shared by hit testing and the focused IME client.
+/// Reading this never accesses the field's text or selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextInputTraits {
+    pub input_type: TextInputType,
+    pub mode: TextInputMode,
+    pub action: TextInputAction,
+    pub virtual_keyboard_manual: bool,
+}
+
+impl TextInputTraits {
+    pub fn ForControl(document: &dom::Document, index: usize) -> Option<Self> {
+        let node = document.Node(index);
+        // InputMethodController::TextInputType, InputModeOfFocusedElement
+        // and InputActionOfFocusedElement (input_method_controller.cc).
+        use dom::DOMInputType;
+        if document.IsDisabledFormControl(index) || node.FindAttribute("readonly").is_some() {
+            return None;
+        }
+        let input_type = match document.InputType(index) {
+            Some(DOMInputType::kText) => TextInputType::Text,
+            Some(DOMInputType::kPassword) => TextInputType::Password,
+            Some(DOMInputType::kSearch) => TextInputType::Search,
+            Some(DOMInputType::kEmail) => TextInputType::Email,
+            Some(DOMInputType::kNumber) => TextInputType::Number,
+            Some(DOMInputType::kTelephone) => TextInputType::Telephone,
+            Some(DOMInputType::kURL) => TextInputType::Url,
+            None if node.IsHTMLElement("textarea") => TextInputType::TextArea,
+            _ => return None,
+        };
+        let keyword = |name| node.FindAttribute(name).map(|a| a.value.to_ascii_lowercase());
+        let mode = match keyword("inputmode").as_deref() {
+            Some("none") => TextInputMode::None,
+            Some("text") => TextInputMode::Text,
+            Some("tel") => TextInputMode::Tel,
+            Some("url") => TextInputMode::Url,
+            Some("email") => TextInputMode::Email,
+            Some("numeric") => TextInputMode::Numeric,
+            Some("decimal") => TextInputMode::Decimal,
+            Some("search") => TextInputMode::Search,
+            _ => TextInputMode::Default,
+        };
+        let action = match keyword("enterkeyhint").as_deref() {
+            Some("enter") => TextInputAction::Enter,
+            Some("done") => TextInputAction::Done,
+            Some("go") => TextInputAction::Go,
+            Some("next") => TextInputAction::Next,
+            Some("previous") => TextInputAction::Previous,
+            Some("search") => TextInputAction::Search,
+            Some("send") => TextInputAction::Send,
+            _ => TextInputAction::Default,
+        };
+        Some(Self {
+            input_type,
+            mode,
+            action,
+            // InputMethodController::VirtualKeyboardPolicyOfFocusedElement
+            // (input_method_controller.cc:1947-1959).
+            virtual_keyboard_manual: keyword("virtualkeyboardpolicy").as_deref() == Some("manual"),
+        })
+    }
+}
+
 /// Canonical editable text state exported to the platform IME host.
 /// Offsets are UTF-16 code units, matching Blink and AppKit's text ranges.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -720,46 +783,8 @@ impl<'a> Interaction<'a> {
             .selections
             .Get(document.borrow().GetDocument(), focused)?;
         let composition = self.units.editing.selections.Composition(focused);
-        ReadNode(document, focused, |document, node, index| {
-            // InputMethodController::TextInputType, InputModeOfFocusedElement
-            // and InputActionOfFocusedElement (input_method_controller.cc).
-            use dom::DOMInputType;
-            if document.IsDisabledFormControl(index) || node.FindAttribute("readonly").is_some() {
-                return None;
-            }
-            let input_type = match document.InputType(index) {
-                Some(DOMInputType::kText) => TextInputType::Text,
-                Some(DOMInputType::kPassword) => TextInputType::Password,
-                Some(DOMInputType::kSearch) => TextInputType::Search,
-                Some(DOMInputType::kEmail) => TextInputType::Email,
-                Some(DOMInputType::kNumber) => TextInputType::Number,
-                Some(DOMInputType::kTelephone) => TextInputType::Telephone,
-                Some(DOMInputType::kURL) => TextInputType::Url,
-                None if node.IsHTMLElement("textarea") => TextInputType::TextArea,
-                _ => return None,
-            };
-            let keyword = |name| node.FindAttribute(name).map(|a| a.value.to_ascii_lowercase());
-            let mode = match keyword("inputmode").as_deref() {
-                Some("none") => TextInputMode::None,
-                Some("text") => TextInputMode::Text,
-                Some("tel") => TextInputMode::Tel,
-                Some("url") => TextInputMode::Url,
-                Some("email") => TextInputMode::Email,
-                Some("numeric") => TextInputMode::Numeric,
-                Some("decimal") => TextInputMode::Decimal,
-                Some("search") => TextInputMode::Search,
-                _ => TextInputMode::Default,
-            };
-            let action = match keyword("enterkeyhint").as_deref() {
-                Some("enter") => TextInputAction::Enter,
-                Some("done") => TextInputAction::Done,
-                Some("go") => TextInputAction::Go,
-                Some("next") => TextInputAction::Next,
-                Some("previous") => TextInputAction::Previous,
-                Some("search") => TextInputAction::Search,
-                Some("send") => TextInputAction::Send,
-                _ => TextInputAction::Default,
-            };
+        ReadNode(document, focused, |document, _, index| {
+            let traits = TextInputTraits::ForControl(document, index)?;
             let text = document.TextControlInnerEditorValueUTF16(index);
             let selection = selection.Start().min(text.len())..selection.End().min(text.len());
             let composition =
@@ -768,14 +793,11 @@ impl<'a> Interaction<'a> {
                 document_token: document.Token(),
                 node_id: focused,
                 ime_sequence: self.units.editing.ime_sequence.get(),
-                input_type,
-                mode,
-                // InputMethodController::VirtualKeyboardPolicyOfFocusedElement
-                // (input_method_controller.cc:1947-1959).
-                virtual_keyboard_manual: keyword("virtualkeyboardpolicy").as_deref()
-                    == Some("manual"),
+                input_type: traits.input_type,
+                mode: traits.mode,
+                virtual_keyboard_manual: traits.virtual_keyboard_manual,
                 show_ime_if_needed: false,
-                action,
+                action: traits.action,
                 text: text.to_vec(),
                 selection,
                 composition,

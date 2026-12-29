@@ -133,6 +133,42 @@ def check_formats(page, cdp):
     page.wait_for_function("underlineRows(140) === 4 && underlineRows(272) === 0")
 
 
+def check_gesture_focus(browser, url):
+    # Simulate the native textarea path, including a host with no
+    # VirtualKeyboard API. A worker reply cannot pass the touchend check.
+    page = browser.new_page(viewport={"width": 390, "height": 650},
+                            device_scale_factor=2, has_touch=True, is_mobile=True)
+    page.route("**/welcome.html", lambda route: route.fulfill(
+        content_type="text/html", body="<body>Ready"))
+    page.add_init_script("""{
+      Object.defineProperty(navigator, 'virtualKeyboard', { value: undefined });
+      Object.defineProperty(window, 'EditContext', { value: undefined });
+      window.Worker = class extends Worker {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener('message', ({ data }) => {
+            if (data.type === 'textRegions') window.targets = data.regions;
+            if (data.type === 'text') window.reply = data.state;
+          });
+        }
+      };
+      window.addEventListener('touchend', () => {
+        const el = document.activeElement;
+        window.focusAtRelease = [el.nodeName, el.inputMode, el.enterKeyHint];
+      });
+    }""")
+    page.goto(url, wait_until="commit")
+    page.wait_for_function("window.targets?.length && document.querySelector('output')?.hidden")
+    page.touchscreen.tap(210, 260)
+    assert page.evaluate("focusAtRelease[0] !== 'TEXTAREA'")
+    page.touchscreen.tap(230, 63)
+    assert page.evaluate("focusAtRelease") == ["TEXTAREA", "search", "go"]
+    page.wait_for_function("window.reply?.inputMode === 'search' && reply.end > reply.start")
+    page.keyboard.insert_text("example.org")
+    page.wait_for_function("reply?.value === 'example.org' && document.activeElement.value === reply.value")
+    page.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("url", nargs="?", default="http://127.0.0.1:8080/")
@@ -311,7 +347,9 @@ def main():
                 [control, "search", "manual"],
             ], requests
             check_touch_select_all(page, cdp)
-            print("Passed touch select-all, Chinese host glyphs, mouse, touch, multi-touch cancellation, composition, "
+            page.close()
+            check_gesture_focus(browser, args.url)
+            print("Passed first-tap focus, touch select-all, Chinese host glyphs, mouse, touch, multi-touch cancellation, composition, "
                   "keyboard requests, editor changes and address navigation at 2x")
         finally:
             browser.close()

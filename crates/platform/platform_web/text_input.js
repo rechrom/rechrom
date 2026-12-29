@@ -6,6 +6,7 @@ export function createTextInput({ canvas, signal, compose, commit, replace, ente
   const keyboard = view.navigator.virtualKeyboard;
   let active, caret, composition, value = '';
   let selectionStart, selectionEnd;
+  let regions = [], activeRegion, pending;
   function rememberSelection(editor) {
     selectionStart = editor.selectionStart;
     selectionEnd = editor.selectionEnd;
@@ -46,7 +47,7 @@ export function createTextInput({ canvas, signal, compose, commit, replace, ente
     el.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1em;font-size:16px;' +
       'border:0;padding:0;margin:0;opacity:0;pointer-events:none;overflow:hidden;resize:none';
     const on = (type, fn, target = el) => target.addEventListener(type, event => {
-      if (el === active) fn(event);
+      if (el === active && !pending) fn(event);
     }, { signal });
     // A native commit can emit a final text update and compositionend
     // in one task (edit_context.cc:675-719). Only publish the latter in
@@ -182,26 +183,84 @@ export function createTextInput({ canvas, signal, compose, commit, replace, ente
   }
   view.addEventListener('scroll', position, { capture: true, signal });
   view.addEventListener('resize', position, { signal });
-  // WebKit on iOS may receive the worker's keyboard request after the
-  // initiating gesture. A repeat tap can refocus synchronously without
-  // blurring the editor or resetting its IME. A prevented pointerdown
-  // can suppress the compatibility click, so use touchend.
+  function prepare(state) {
+    const { inputType, inputMode, enterKeyHint } = state;
+    const el = inputType === 'password' ? password : text;
+    el.hidden = false;
+    const fallback = { number: 'decimal', password: 'text', textarea: 'text' };
+    el.inputMode = inputMode || fallback[inputType] || inputType;
+    el.enterKeyHint = enterKeyHint || (inputType === 'search' ? 'search' : inputType === 'url' ? 'go' : 'enter');
+    return el;
+  }
+
+  // WebKit checks userIsInteracting during element focus
+  // (WKContentViewInteraction.mm:7997-8035). A worker reply is a different
+  // task. Focus the native client in touchend, using only presented regions.
+  function updateInputRegions(next) {
+    regions = next;
+  }
+  function regionAt(point) {
+    if (!regions.length) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = (point.clientX - rect.left) * canvas.clientWidth / rect.width;
+    const y = (point.clientY - rect.top) * canvas.clientHeight / rect.height;
+    return regions.find(r => x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height);
+  }
+  function clear(el) {
+    if (el.editContext) el.editContext.updateText(0, el.editContext.text.length, '');
+    else el.value = '';
+  }
+  function cancelPending(next) {
+    if (!pending) return;
+    const { el } = pending;
+    pending = null;
+    if (el !== next) {
+      clear(el);
+      el.hidden = true;
+    }
+  }
   let touch, requested;
   if (typeof keyboard?.show !== 'function') {
+    let target;
+    canvas.addEventListener('touchstart', e => {
+      target = e.isTrusted && e.touches.length === 1 && regionAt(e.touches[0]);
+    }, { signal, passive: true });
+    // Slight fingertip motion is common. Once a contact leaves its field,
+    // returning to it during the same drag must not open the keyboard.
+    canvas.addEventListener('touchmove', e => {
+      if (target && (e.touches.length !== 1 || target !== regionAt(e.touches[0]))) target = null;
+    }, { signal, passive: true });
+    canvas.addEventListener('touchcancel', () => { target = null; }, { signal });
     canvas.addEventListener('touchend', e => {
-      const previous = requested;
-      requested = null;
-      touch = null;
+      const previous = requested, hit = target;
+      target = requested = touch = null;
       if (!e.isTrusted || e.touches.length || e.changedTouches.length !== 1) return;
-      const { clientX: x, clientY: y } = e.changedTouches[0];
+      const point = e.changedTouches[0];
+      const { clientX: x, clientY: y } = point;
+      if (hit && hit === regionAt(point)) {
+        const el = prepare(hit);
+        if (activeRegion !== hit && pending?.region !== hit) {
+          cancelPending(el);
+          clear(el);
+          pending = { region: hit, el };
+        }
+        el.style.left = x + 'px';
+        el.style.top = y + 'px';
+        el.focus({ preventScroll: true });
+        // A compatibility mouse press would refocus the canvas.
+        if (doc.activeElement === el && e.cancelable) e.preventDefault();
+        return;
+      }
+      cancelPending();
+      // Editors without published geometry can refocus on a repeat tap.
       touch = { x, y };
       if (!previous || previous.editor !== active || composition || doc.activeElement !== active) return;
       if (Math.hypot(x - previous.x, y - previous.y) <= active.getBoundingClientRect().height)
         active.focus({ preventScroll: true });
-    }, { signal, passive: true });
+    }, { signal, passive: false });
   }
   function activate() {
-    if (!active || active.inputMode === 'none') return;
+    if (!active || pending || active.inputMode === 'none') return;
     // An explicit widget request does not require the canvas to own focus.
     active.focus({ preventScroll: true });
     if (doc.activeElement === active && active.virtualKeyboardPolicy === 'manual')
@@ -212,25 +271,29 @@ export function createTextInput({ canvas, signal, compose, commit, replace, ente
     if (!state) {
       requested = null;
       const old = active;
+      activeRegion = null;
       active = null;
       composition = null;
       value = '';
+      // The old widget can end between a tap and the new editor state.
+      if (pending && pending.el === old) return;
       if (old && doc.activeElement === old) canvas.focus({ preventScroll: true });
       if (old) {
-        if (old.editContext) old.editContext.updateText(0, old.editContext.text.length, '');
-        else old.value = '';
+        clear(old);
         old.hidden = true;
       }
       return;
     }
-    const { inputType, inputMode, enterKeyHint } = state;
-    caret = state.caret;
-    const el = inputType === 'password' ? password : text;
+    const el = prepare(state);
+    // Compare the actual snapshot entry. A resize or replacement may
+    // reuse its slot for a different editor.
+    const region = regions[state.region - 1];
+    const early = pending?.region === region && pending?.el === el
+      ? (el.editContext?.text ?? el.value) : '';
+    cancelPending(el);
     active = el;
-    el.hidden = false;
-    const fallback = { number: 'decimal', password: 'text', textarea: 'text' };
-    el.inputMode = inputMode || fallback[inputType] || inputType;
-    el.enterKeyHint = enterKeyHint || (inputType === 'search' ? 'search' : inputType === 'url' ? 'go' : 'enter');
+    activeRegion = region;
+    caret = state.caret;
     position();
     if (!composition) {
       const context = el.editContext;
@@ -246,9 +309,12 @@ export function createTextInput({ canvas, signal, compose, commit, replace, ente
       }
       rememberSelection(context || el);
     }
+    // Normal typing belongs to the Page selection, even if the native
+    // keyboard produced text before the worker acknowledged this editor.
+    if (early) commit(early);
     // Passive updates must not take focus from other controls in the host.
     // Inside a shadow tree the document sees the host, not the canvas.
     if (canvas.getRootNode().activeElement === canvas) el.focus({ preventScroll: true });
   }
-  return { elements, updateState, activate };
+  return { elements, updateState, updateInputRegions, activate };
 }

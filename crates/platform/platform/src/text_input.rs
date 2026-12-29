@@ -8,8 +8,18 @@ pub use interaction::input_events::{ImeTextSpan, ImeTextSpanThickness, ImeTextSp
 use interaction::input_events::{
     CompositionEvent, CompositionEventType, InputEvent, TextInputEvent, TextInputRange,
 };
-pub use interaction::queries::{TextInputAction, TextInputMode, TextInputState, TextInputType};
+pub use interaction::queries::{TextInputAction, TextInputMode, TextInputState, TextInputTraits, TextInputType};
 use std::{cell::OnceCell, io, ops::Range, rc::Rc};
+
+/// A visible editable control in window DIPs. The identity relates a tap
+/// to a subsequent TextInputState without exposing unfocused field values.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextInputRegion {
+    pub document_token: [u64; 2],
+    pub node_id: u64,
+    pub bounds: foundation::paint_rect::PaintRect,
+    pub traits: TextInputTraits,
+}
 
 /// The platform owns the native text client. It may share its window or
 /// surface with other providers. All calls and callbacks stay on the UI thread.
@@ -17,6 +27,9 @@ pub trait TextInputProvider {
     fn commands(&self) -> &ImeCommands;
     fn update_state(&self, state: Option<TextInputState>);
     fn update_geometry(&self, caret: Option<CaretRect>);
+    /// Optional snapshot for hosts requiring synchronous user activation.
+    /// An empty slice invalidates the previous frame's targets.
+    fn update_input_regions(&self, _regions: &[TextInputRegion]) {}
     /// Discard native marked text on a change of editor. Never commit it
     /// into the new field. The Page owns the previous editing transaction.
     fn cancel_composition(&self);

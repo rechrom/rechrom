@@ -73,7 +73,7 @@ struct PreparedDisplayFrame {
     provenance: FrameProvenance,
     sequence: u64,
     viewport: Viewport,
-    drag_regions: Vec<crate::chrome::DragRegion>,
+    input_regions: crate::engine::ChromeInputRegions,
     is_handling_interaction: bool,
 }
 
@@ -969,7 +969,7 @@ impl Display {
             provenance,
             sequence,
             viewport,
-            drag_regions: scene.metadata.clone(),
+            input_regions: scene.metadata.clone(),
             is_handling_interaction,
         });
         if resize.is_some() {
@@ -1100,7 +1100,7 @@ impl Display {
             provenance,
             sequence,
             viewport,
-            drag_regions,
+            input_regions,
             is_handling_interaction,
         } = prepared;
         let resize = provenance.content.and_then(|content| content.resize);
@@ -1201,10 +1201,10 @@ impl Display {
             "deadline_missed",
             (Instant::now() > frame.deadline) as u8 as f64,
         );
-        (self.notify)(UserEvent::ChromeDragRegions {
+        (self.notify)(UserEvent::ChromeInputRegions {
             viewport,
             frame_sequence: sequence,
-            regions: drag_regions,
+            regions: input_regions,
         });
         browser_tracing::instant(
             "frame",
@@ -1348,7 +1348,7 @@ mod tests {
             live_documents: Vec::new(),
             background_documents: Vec::new(),
             tab_switcher_open: false,
-            metadata: Vec::new(),
+            metadata: Default::default(),
             root_revision: 0,
         }
     }

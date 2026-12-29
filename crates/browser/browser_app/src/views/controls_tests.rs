@@ -104,7 +104,13 @@ fn native_input_regions_follow_the_bound_box_and_foreground_controls() {
                 <web-contents id="content" native-input></web-contents>
                 <web-contents id="preview" style="pointer-events:none"></web-contents>
                 <div data-input-overlay></div>
-                <div data-input-overlay id="passive"></div>"#;
+                <div data-input-overlay id="passive"></div>
+                <section style="position:absolute;top:44px">
+                  <input id="field" inputmode="numeric" enterkeyhint="next">
+                  <input readonly><input disabled><input inputmode="none">
+                  <textarea virtualkeyboardpolicy="manual"></textarea>
+                  <input style="pointer-events:none">
+                </section>"#;
             for scale in [1., 1.25, 2.] {
                 let mut page = fixture(scale, html);
                 let id = find_id(&page, "content").unwrap();
@@ -113,6 +119,12 @@ fn native_input_regions_follow_the_bound_box_and_foreground_controls() {
                     origin: Offset { x: 10., y: 4. },
                 };
                 let regions = input_regions(&page, scale, Some((id, route.document)));
+                let [field] = regions.window.text.as_slice() else {
+                    panic!("only one control accepts automatic keyboard input")
+                };
+                assert_eq!(field.node_id, find_id(&page, "field").unwrap());
+                assert_eq!(field.traits.mode, platform::text_input::TextInputMode::Numeric);
+                assert_eq!(field.traits.action, platform::text_input::TextInputAction::Next);
                 for x in [5., 15., 50., 75., 110., 135.] {
                     let point = Offset { x, y: 16. };
                     let hit = page.HitTestNode(point).unwrap();
@@ -138,8 +150,12 @@ fn window_caption_excludes_tabs_and_toolbar() {
         .spawn(|| {
             for scale in [1., 1.25, 2.] {
                 let page = toolbar(scale);
-                let regions = input_regions(&page, scale, None).drag;
-                let caption = |x, y| regions.iter().any(|r| r.contains(x, y));
+                let regions = input_regions(&page, scale, None).window;
+                let [field] = regions.text.as_slice() else { panic!("one visible text control") };
+                let bounds = field.bounds;
+                assert!(bounds.x > 134. && bounds.x <= 225. && bounds.x + bounds.width < 877.);
+                assert!(bounds.y <= 63. && bounds.y + bounds.height > 63.);
+                let caption = |x, y| regions.drag.iter().any(|r| r.contains(x, y));
                 // Favicon, title, close, second tab and new tab.
                 for x in [28., 73., 226., 290., 504.] {
                     assert!(!caption(x, 23.), "control at {x}, scale {scale}");

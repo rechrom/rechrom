@@ -1002,7 +1002,13 @@ impl BrowserWindow {
                 live_documents,
                 background_documents,
                 tab_switcher_open: self.toolbar.as_ref().is_some_and(|root| root.menu == Some(MenuKind::Tabs)),
-                metadata: self.input_regions.drag.clone(),
+                metadata: {
+                    let mut regions = self.input_regions.window.clone();
+                    if self.toolbar.as_ref().is_some_and(|root| root.menu.is_some()) {
+                        regions.text.clear();
+                    }
+                    regions
+                },
                 root_revision,
             }),
         ));

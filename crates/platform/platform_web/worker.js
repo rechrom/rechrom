@@ -37,6 +37,13 @@ function imeInput(text, formats) {
   input(data);
 }
 
+function keyboardTraits(kind, mode, action) {
+  const inputType = ['text', 'textarea', 'password', 'search', 'email', 'number', 'tel', 'url'][kind];
+  const inputMode = ['', 'none', 'text', 'tel', 'url', 'email', 'numeric', 'decimal', 'search'][mode];
+  const enterKeyHint = ['', 'enter', 'done', 'go', 'next', 'previous', 'search', 'send'][action];
+  return { inputType, inputMode, enterKeyHint };
+}
+
 const rechrom = {
   wake() {
     if (!Atomics.exchange(counters, 1, 1)) send({ type: 'wake' });
@@ -54,19 +61,25 @@ const rechrom = {
   cursor(ptr, length) { send({ type: 'cursor', value: read(ptr, length) }); },
   close_window() { send({ type: 'close' }); },
   text_input(editor, sequence, ptr, length, start, end, kind, mode, action,
-             x, y, width, height, showImeIfNeeded) {
+             x, y, width, height, showImeIfNeeded, region) {
     // Copy the borrowed UTF-16 snapshot before returning to Rust.
     const units = new Uint16Array(memory.buffer, ptr, ptr ? length : 0);
     let value = '';
     for (let i = 0; i < units.length; i += 8192)
       value += String.fromCharCode(...units.subarray(i, i + 8192));
-    const inputType = ['text', 'textarea', 'password', 'search', 'email', 'number', 'tel', 'url'][kind];
-    const inputMode = ['', 'none', 'text', 'tel', 'url', 'email', 'numeric', 'decimal', 'search'][mode];
-    const enterKeyHint = ['', 'enter', 'done', 'go', 'next', 'previous', 'search', 'send'][action];
     send({ type: 'text', editor, showImeIfNeeded: !!showImeIfNeeded, state: {
-      sequence, inputType, inputMode, enterKeyHint, value: ptr ? value : '•'.repeat(length),
+      sequence, region, ...keyboardTraits(kind, mode, action), value: ptr ? value : '•'.repeat(length),
       start, end, caret: { x, y, width, height },
     } });
+  },
+  text_input_regions(ptr, count) {
+    const records = new Float64Array(memory.buffer, ptr, count * 7);
+    const regions = [];
+    for (let i = 0; i < count; i++) {
+      const [x, y, width, height, kind, mode, action] = records.subarray(i * 7, i * 7 + 7);
+      regions.push({ x, y, width, height, ...keyboardTraits(kind, mode, action) });
+    }
+    send({ type: 'textRegions', regions });
   },
   text_input_end() { send({ type: 'text', state: null }); },
   present_rgba(ptr, width, height, rects, count, id) {

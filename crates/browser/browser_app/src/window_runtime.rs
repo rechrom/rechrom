@@ -874,7 +874,7 @@ mod tests {
             live_documents: vec![toolbar, content],
             background_documents: Vec::new(),
             tab_switcher_open: false,
-            metadata: Vec::new(),
+            metadata: Default::default(),
             root_revision: 0,
         }));
 
@@ -958,7 +958,7 @@ mod tests {
                 live_documents: vec![toolbar, next_content],
                 background_documents: Vec::new(),
                 tab_switcher_open: false,
-                metadata: Vec::new(),
+                metadata: Default::default(),
                 root_revision: 1,
             })),
             Some(true),
@@ -1012,7 +1012,7 @@ mod tests {
             live_documents: vec![toolbar, content],
             background_documents: Vec::new(),
             tab_switcher_open: false,
-            metadata: Vec::new(),
+            metadata: Default::default(),
             root_revision: 0,
         };
 

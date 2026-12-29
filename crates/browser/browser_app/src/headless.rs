@@ -161,7 +161,7 @@ fn pump_events(
             // window or waits for a native presentation acknowledgement.
             UserEvent::OpenDevTools
             | UserEvent::FrameSwapCompleted(_)
-            | UserEvent::ChromeDragRegions { .. }
+            | UserEvent::ChromeInputRegions { .. }
             | UserEvent::CursorChanged(_)
             | UserEvent::TextInputChanged { .. } => {}
         }

@@ -616,6 +616,14 @@ editor update, including when the editor already has focus. State includes
 `value`, `start`, `end`, `inputType`, `inputMode`,
 `enterKeyHint`, `sequence` and a canvas-local `caret` rectangle. Passwords are
 masked. A null state discards preedit and releases the previous editor.
+An optional `updateInputRegions(regions)` receives visible, automatically
+editable controls published by the browser UI. Each entry has canvas-local
+`x`, `y`, `width`, `height` and the same keyboard hints as the focused
+state. The state's `region` is its one-based index in this snapshot, or zero
+for editors outside it. No text or selection accompanies a region. Hosts
+that require a user gesture for native focus can use the snapshot during a
+tap. Rechrom still dispatches the tap and owns the resulting selection.
+
 Only install trusted providers since they receive field data and input.
 
 Run `python3 apps/rechrom_web/tests/text_input.py` against the locally
