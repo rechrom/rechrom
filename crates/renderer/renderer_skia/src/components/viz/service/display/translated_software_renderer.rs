@@ -1223,7 +1223,7 @@ impl TranslatedSoftwareRenderer {
                 }
                 let blit_started = self.profile_input.then(std::time::Instant::now);
                 if target.blit_n32(
-                    bytemuck::cast_slice(backing.pixels.as_slice()),
+                    bytemuck::cast_slice(backing.pixels()),
                     backing.rect.width(),
                     backing.rect.height(),
                     backing.rect.width() as usize * 4,
@@ -1418,7 +1418,7 @@ impl TranslatedSoftwareRenderer {
         }
         let mut bitmap = PassBacking::new(Rect::FromXYWH(0, 0, bounds.width(), bounds.height()))?;
         let mut target = RasterTarget::new(
-            bytemuck::cast_slice_mut(bitmap.pixels.as_mut_slice()),
+            bytemuck::cast_slice_mut(bitmap.pixels_mut()),
             bounds.width(),
             bounds.height(),
             bounds.width() as usize * 4,
@@ -1505,7 +1505,7 @@ impl TranslatedSoftwareRenderer {
         let crop = if needs_mirror {
             let mut crop = PassBacking::new(Rect::FromXYWH(0, 0, output.width(), output.height()))?;
             let mut target = RasterTarget::new(
-                bytemuck::cast_slice_mut(crop.pixels.as_mut_slice()),
+                bytemuck::cast_slice_mut(crop.pixels_mut()),
                 output.width(),
                 output.height(),
                 output.width() as usize * 4,
@@ -1541,7 +1541,7 @@ impl TranslatedSoftwareRenderer {
         let alloc_started = std::time::Instant::now();
         let mut result = PassBacking::new(Rect::FromXYWH(0, 0, output.width(), output.height()))?;
         let mut target = RasterTarget::new(
-            bytemuck::cast_slice_mut(result.pixels.as_mut_slice()),
+            bytemuck::cast_slice_mut(result.pixels_mut()),
             output.width(),
             output.height(),
             output.width() as usize * 4,
@@ -1652,7 +1652,7 @@ impl TranslatedSoftwareRenderer {
         let mut clipped = PassBacking::new(Rect::FromXYWH(0, 0, output.width(), output.height()))?;
         {
             let mut clip_target = RasterTarget::new(
-                bytemuck::cast_slice_mut(clipped.pixels.as_mut_slice()),
+                bytemuck::cast_slice_mut(clipped.pixels_mut()),
                 output.width(),
                 output.height(),
                 output.width() as usize * 4,
@@ -1771,7 +1771,7 @@ impl TranslatedSoftwareRenderer {
         if !target
             .read_pixels(
                 &info,
-                bytemuck::cast_slice_mut(captured.pixels.as_mut_slice()),
+                bytemuck::cast_slice_mut(captured.pixels_mut()),
                 row_bytes,
                 left,
                 top,
@@ -1799,7 +1799,7 @@ impl TranslatedSoftwareRenderer {
                 && old.local == *filter_matrix
                 && old.bounds.as_ref() == bounds
                 && old.opacity == opacity
-                && old.source.pixels.as_slice() == captured.pixels.as_slice()
+                && old.source.pixels() == captured.pixels()
         });
         let clipped = if let Some(old) = previous {
             old.clipped
@@ -2168,15 +2168,16 @@ impl TranslatedSoftwareRenderer {
             .render_pass_bitmaps
             .remove(&id)
             .ok_or_else(|| io::Error::other("translated active pass backing disappeared"))?;
+        let rect = backing.rect;
         let result = self.DrawPendingIntoTarget(
             input,
             pass,
             draws,
             pending_clear,
-            backing.pixels.as_mut_slice(),
-            backing.rect.width(),
-            backing.rect.height(),
-            backing.rect.width() as usize * 4,
+            backing.pixels_mut(),
+            rect.width(),
+            rect.height(),
+            rect.width() as usize * 4,
             PixelFormat::N32,
         );
         if result.is_ok() {

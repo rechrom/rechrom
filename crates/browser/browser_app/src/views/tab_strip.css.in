@@ -2,8 +2,9 @@
 #tabs{{display:flex;flex:0 1 auto;min-width:0;height:{height}px;gap:6px;overflow:visible}}
 .tab{{position:relative;z-index:0;display:flex;align-items:center;flex:0 1 auto;width:{width}px;min-width:56px;height:{height}px;padding:0 8px;gap:8px;border-radius:10px;cursor:default}}
 .hoverbackdrop{{display:none;position:absolute;z-index:-1;left:0;right:0;top:0;height:28px;border-radius:10px;background:#cbd0d8}}.tab.hovered .hoverbackdrop{{display:block}}.tab.active .hoverbackdrop{{display:none}}.tab.active,.tab.active.hovered{{background:#fff;border-radius:10px 10px 0 0;z-index:2}}
-.favicon{{width:16px;height:16px;flex-shrink:0}}.favicon .site-icon{{display:block;width:100%;height:100%;background-size:contain;background-position:center;background-repeat:no-repeat}}.favicon svg{{width:16px;height:16px}}
-.throbber{{animation:throbber-rotate 1568ms linear infinite;transform-origin:0 0}}
+.favicon{{width:16px;height:16px;flex-shrink:0}}.retired-tab{{display:none}}.favicon.site-icon{{background-size:contain;background-position:center;background-repeat:no-repeat}}.favicon svg{{width:16px;height:16px}}
+.favicon .throbber,.favicon.site-icon svg,.favicon.loading svg{{display:none}}
+.favicon.loading .throbber{{display:block;animation:throbber-rotate 1568ms linear infinite;transform-origin:0 0}}
 @keyframes throbber-rotate{{
   from{{transform:translate(50%,50%) rotate(0deg) translate(-50%,-50%)}}
   to{{transform:translate(50%,50%) rotate(360deg) translate(-50%,-50%)}}

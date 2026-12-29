@@ -5,3 +5,5 @@ svg{display:block;flex-shrink:0;width:20px;height:20px}button.hovered.pressed:no
 #omnibox.hovered{background:#e8eaed}#omnibox.focused,#omnibox.focused.hovered{border-color:#1a73e8;background:white}
 #site{height:28px;width:28px;min-width:28px;border-radius:14px;margin-left:2px;margin-right:4px}#site svg{height:16px;width:16px}
 #navigation #tabsearch{font:bold 16px sans-serif}
+#reload .stop-icon,#reload[aria-label="Stop"] .reload-icon{display:none}
+#reload[aria-label="Stop"] .stop-icon{display:block}

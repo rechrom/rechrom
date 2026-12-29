@@ -156,7 +156,8 @@ fn title_change_keeps_the_loading_icon_and_address_field_mounted() {
     model.active.contents.status.loading = true;
     let changes = view.update(&model);
     assert!(changes.iter().any(
-        |p| matches!(p, Patch::Html {id, value} if id == "favicon-1" && value.contains("throbber"))
+        |p| matches!(p, Patch::Attribute {id, name, value: Some(value)}
+            if id == "favicon-1" && name == "class" && value == "favicon loading")
     ));
     model.active.contents.status.title = "Loading <title>".into();
     let changes = view.update(&model);

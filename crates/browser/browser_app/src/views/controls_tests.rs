@@ -211,13 +211,17 @@ fn site_favicon_paints_the_entire_slot_after_downsampling() {
             let source = TabIcon::source(0);
             page.SetEmbeddedImage(&source, &bitmap).unwrap();
             let target = find_id(&page, "favicon-1").unwrap();
-            page.ApplyDOMMutation(dom::dom_mutation::DOMMutation {
-                mutation_type: dom::dom_mutation::DOMMutationType::kSetInnerHTML,
-                target_node_id: target,
-                value: TabIcon::Site(bitmap).html(0),
-                ..Default::default()
-            })
-            .unwrap();
+            let icon = TabIcon::Site(bitmap);
+            for (name, value) in [("style", icon.style(0).unwrap()), ("class", icon.class().into())] {
+                page.ApplyDOMMutation(dom::dom_mutation::DOMMutation {
+                    mutation_type: dom::dom_mutation::DOMMutationType::kSetAttribute,
+                    target_node_id: target,
+                    name: name.into(),
+                    value,
+                    ..Default::default()
+                })
+                .unwrap();
+            }
             let pixels = paint_toolbar(&mut page, 1);
             for y in 15..31 {
                 for x in 20..36 {

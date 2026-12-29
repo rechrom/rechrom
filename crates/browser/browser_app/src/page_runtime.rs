@@ -189,6 +189,14 @@ pub(crate) enum Patch {
         name: String,
         value: Option<String>,
     },
+    AppendHtml {
+        id: String,
+        value: String,
+    },
+    AppendChild {
+        id: String,
+        child: String,
+    },
     Html {
         id: String,
         value: String,
@@ -3313,6 +3321,8 @@ fn apply_patch(
         }
         Patch::Image { id, .. }
         | Patch::Attribute { id, .. }
+        | Patch::AppendHtml { id, .. }
+        | Patch::AppendChild { id, .. }
         | Patch::Html { id, .. }
         | Patch::Text { id, .. }
         | Patch::Focus { id } => id,
@@ -3356,6 +3366,28 @@ fn apply_patch(
             page.SetEmbeddedImage(source, bitmap)?;
             return Ok(true);
         }
+        Patch::AppendHtml { value, .. } => {
+            page.ApplyDOMMutation(DOMMutation {
+                mutation_type: DOMMutationType::kInsertAdjacentHTML,
+                target_node_id: target,
+                source_node_id: target,
+                value: value.clone(),
+                ..Default::default()
+            })?;
+            return Ok(true);
+        }
+        Patch::AppendChild { child, .. } => {
+            let Some(child_node_id) = find_id(page, child) else {
+                return Ok(false);
+            };
+            page.ApplyDOMMutation(DOMMutation {
+                mutation_type: DOMMutationType::kAppendChild,
+                target_node_id: target,
+                child_node_id,
+                ..Default::default()
+            })?;
+            return Ok(true);
+        }
         Patch::Html { value, .. } => (DOMMutationType::kSetInnerHTML, String::new(), value.clone()),
         Patch::Text { value, .. } => (
             DOMMutationType::kSetTextContent,
@@ -3384,6 +3416,22 @@ fn apply_patch(
             }))?;
             return Ok(true);
         }
+    };
+    // A plain label can update its Text node directly. Setting textContent
+    // on the parent would detach and allocate a new child on each change.
+    let target = if matches!(patch, Patch::Text { .. }) {
+        let owner = page.Document();
+        let doc = owner.GetDocument();
+        doc.FindNodeById(target)
+            .and_then(|index| match doc.Node(index).Children() {
+                [only] if doc.Node(*only).Type() == dom::DOMNodeType::kText => {
+                    Some(doc.Node(*only).Id())
+                }
+                _ => None,
+            })
+            .unwrap_or(target)
+    } else {
+        target
     };
     page.ApplyDOMMutation(DOMMutation {
         mutation_type,

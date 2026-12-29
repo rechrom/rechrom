@@ -236,8 +236,13 @@ impl ButtonView {
         match self.content {
             Back => include_str!("icons/back.svg"),
             Forward => include_str!("icons/forward.svg"),
-            Reload => include_str!("icons/reload.svg"),
-            Stop => include_str!("icons/close.svg"),
+            Reload | Stop => concat!(
+                r#"<span class="reload-icon">"#,
+                include_str!("icons/reload.svg"),
+                r#"</span><span class="stop-icon">"#,
+                include_str!("icons/close.svg"),
+                "</span>"
+            ),
             NewTab => include_str!("icons/add.svg"),
             Menu => include_str!("icons/menu.svg"),
             TabCount(n) => return n.to_string(),
@@ -279,16 +284,26 @@ impl TabStrip {
     pub(super) fn html(&self) -> String {
         let mut html = String::new();
         for (index, tab) in self.tabs.iter().enumerate() {
-            write!(html, r##"<div id="tab-{id}" class="{class}" title="{location}"><span class="hoverbackdrop"></span><svg class="shoulder left" width="12" height="12" viewBox="0 0 12 12"><path fill="#fff" d="M0 12 A12 12 0 0 0 12 0 L12 12 Z"/></svg><svg class="shoulder right" width="12" height="12" viewBox="0 0 12 12"><path fill="#fff" d="M0 0 A12 12 0 0 0 12 12 L0 12 Z"/></svg><span id="favicon-{id}" class="favicon">{icon}</span><span class="title"><span id="title-{id}">{title}</span></span><button id="close-{id}" class="close" aria-label="Close tab">{close}</button><span class="separator"></span></div>"##,
-                id=tab.id,class=tab.class(),location=escape(&tab.location),
-                icon=tab.icon.html(index),title=escape(&tab.title),close=include_str!("icons/close.svg")
-            ).unwrap();
+            html.push_str(&tab.html(index));
         }
         html
     }
 }
 
 impl TabView {
+    fn html(&self, index: usize) -> String {
+        // ThrobberView::OnPaint (tab_icon.cc:74-89) uses an open arc
+        // inset by half the stroke width. CSS animates it only while loading.
+        format!(r##"<div id="tab-{id}" class="{class}" title="{location}"><span class="hoverbackdrop"></span><svg class="shoulder left" width="12" height="12" viewBox="0 0 12 12"><path fill="#fff" d="M0 12 A12 12 0 0 0 12 0 L12 12 Z"/></svg><svg class="shoulder right" width="12" height="12" viewBox="0 0 12 12"><path fill="#fff" d="M0 0 A12 12 0 0 0 12 12 L0 12 Z"/></svg><span id="favicon-{id}" class="{icon_class}"{style}>{page}{loading}</span><span class="title"><span id="title-{id}">{title}</span></span><button id="close-{id}" class="close" aria-label="Close tab">{close}</button><span class="separator"></span></div>"##,
+            id=self.id,class=self.class(),location=escape(&self.location),
+            icon_class=self.icon.class(),
+            style=self.icon.style(index).map_or(String::new(), |s| format!(r#" style="{s}""#)),
+            page=include_str!("icons/page.svg"),
+            loading=r##"<svg class="throbber" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1A7 7 0 1 1 1 8" fill="none" stroke="#1a73e8" stroke-width="2" stroke-linecap="round"/></svg>"##,
+            title=escape(&self.title),close=include_str!("icons/close.svg")
+        )
+    }
+
     pub(super) fn class(&self) -> &'static str {
         if self.active {
             "tab active"
@@ -305,20 +320,16 @@ impl TabIcon {
     pub fn source(slot: usize) -> String {
         format!("rechrom://tab-icons/{slot}")
     }
-    pub fn html(&self, slot: usize) -> String {
+    pub(super) fn class(&self) -> &'static str {
         match self {
-            Self::Site(_) => format!(
-                r#"<span class="site-icon" style="background-image:url({})"></span>"#,
-                Self::source(slot)
-            ),
-            Self::Default => include_str!("icons/page.svg").into(),
-            Self::Loading => {
-                // ThrobberView::OnPaint (tab_icon.cc:74-89) and PaintArc
-                // (ui/gfx/paint_throbber.cc:30-63). Inset the centerline by half
-                // the stroke width and draw an open arc in the icon's coordinates.
-                r##"<svg class="throbber" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1A7 7 0 1 1 1 8" fill="none" stroke="#1a73e8" stroke-width="2" stroke-linecap="round"/></svg>"##.into()
-            }
+            Self::Default => "favicon",
+            Self::Loading => "favicon loading",
+            Self::Site(_) => "favicon site-icon",
         }
+    }
+
+    pub(super) fn style(&self, slot: usize) -> Option<String> {
+        matches!(self, Self::Site(_)).then(|| format!("background-image:url({})", Self::source(slot)))
     }
 }
 
@@ -354,11 +365,7 @@ impl Changes {
                     value: count.to_string(),
                 });
             } else {
-                // Reload and stop share a button, including its press state.
-                self.0.push(Patch::Html {
-                    id: id.into(),
-                    value: next.icon(),
-                });
+                // CSS switches the two mounted icons with the accessible label.
                 for name in ["title", "aria-label"] {
                     self.0.push(Patch::Attribute {
                         id: id.into(),
@@ -370,11 +377,47 @@ impl Changes {
         }
     }
 
-    pub fn replace_tabs(&mut self, strip: &TabStrip) {
-        self.0.push(Patch::Html {
-            id: "tabs".into(),
-            value: strip.html(),
+    fn attribute(&mut self, id: String, name: &str, value: Option<String>) {
+        self.0.push(Patch::Attribute {
+            id,
+            name: name.into(),
+            value,
         });
+    }
+
+    pub fn retire(&mut self, tab: &TabView) {
+        let id = tab.id;
+        self.attribute(format!("tab-{id}"), "class", Some("retired-tab".into()));
+        self.attribute(format!("tab-{id}"), "title", None);
+        self.attribute(format!("favicon-{id}"), "class", Some("favicon".into()));
+        self.attribute(format!("favicon-{id}"), "style", None);
+        self.0.push(Patch::Text {
+            id: format!("title-{id}"),
+            value: String::new(),
+        });
+    }
+
+    pub fn append_tab(&mut self, slot: usize, tab: &TabView, spare: Option<u64>) {
+        let Some(old) = spare else {
+            self.publish_icon(slot, &tab.icon);
+            self.0.push(Patch::AppendHtml {
+                id: "tabs".into(),
+                value: tab.html(slot),
+            });
+            return;
+        };
+        self.0.push(Patch::AppendChild {
+            id: "tabs".into(),
+            child: format!("tab-{old}"),
+        });
+        for role in ["tab", "title", "favicon", "close"] {
+            self.attribute(format!("{role}-{old}"), "id", Some(format!("{role}-{}", tab.id)));
+        }
+        self.attribute(format!("close-{}", tab.id), "class", Some("close".into()));
+        self.location(tab);
+        self.title(tab);
+        self.icon(slot, tab);
+        self.selection(tab);
     }
 
     pub fn selection(&mut self, tab: &TabView) {
@@ -412,9 +455,8 @@ impl Changes {
 
     pub fn icon(&mut self, slot: usize, tab: &TabView) {
         self.publish_icon(slot, &tab.icon);
-        self.0.push(Patch::Html {
-            id: format!("favicon-{}", tab.id),
-            value: tab.icon.html(slot),
-        });
+        let id = format!("favicon-{}", tab.id);
+        self.attribute(id.clone(), "style", tab.icon.style(slot));
+        self.attribute(id, "class", Some(tab.icon.class().into()));
     }
 }

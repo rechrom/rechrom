@@ -5,6 +5,9 @@ use crate::tabs::{Tab, Tabs};
 
 pub(super) struct TabStrip {
     pub tabs: Vec<TabView>,
+    // Controls use a persistent HTML document. Reuse the empty tab shells
+    // up to the largest strip seen by this window.
+    spare: Vec<u64>,
 }
 
 pub(super) struct TabView {
@@ -14,6 +17,7 @@ pub(super) struct TabView {
     pub active: bool,
     pub before_active: bool,
     pub icon: TabIcon,
+    icon_slot: usize,
 }
 
 pub(super) enum TabIcon {
@@ -40,21 +44,32 @@ impl TabIcon {
     }
 }
 
+impl TabView {
+    fn new<P>(tab: &Tab<P>, slot: usize, active: bool, before_active: bool) -> Self {
+        Self {
+            id: tab.id,
+            title: tab.contents.status.title.clone(),
+            location: tab.contents.status.location.clone(),
+            active,
+            before_active,
+            icon: TabIcon::for_tab(tab),
+            icon_slot: slot,
+        }
+    }
+}
+
 impl TabStrip {
     pub fn new<P>(model: &Tabs<P>) -> Self {
         let tabs = model.ordered();
         let active = model.active.id;
         Self {
+            spare: Vec::new(),
             tabs: tabs
                 .iter()
                 .enumerate()
-                .map(|(index, tab)| TabView {
-                    id: tab.id,
-                    title: tab.contents.status.title.clone(),
-                    location: tab.contents.status.location.clone(),
-                    active: tab.id == active,
-                    before_active: tabs.get(index + 1).is_some_and(|next| next.id == active),
-                    icon: TabIcon::for_tab(tab),
+                .map(|(index, tab)| {
+                    let before = tabs.get(index + 1).is_some_and(|next| next.id == active);
+                    TabView::new(*tab, index, tab.id == active, before)
                 })
                 .collect(),
         }
@@ -62,35 +77,31 @@ impl TabStrip {
 
     pub fn update<P>(&mut self, model: &Tabs<P>, changes: &mut Changes) {
         let tabs = model.ordered();
-        if !self
-            .tabs
-            .iter()
-            .map(|view| view.id)
-            .eq(tabs.iter().map(|tab| tab.id))
-        {
-            // The resource URLs are position based. Publish any remapped
-            // slots before installing the connected tab subtree.
-            let next = Self::new(model);
-            for (index, view) in next.tabs.iter().enumerate() {
-                if !self
-                    .tabs
-                    .get(index)
-                    .is_some_and(|old| old.icon.same(&view.icon))
-                {
-                    changes.publish_icon(index, &view.icon);
-                }
+        // Tabs::ordered preserves the relative order of surviving IDs and
+        // appends new IDs. Keep each surviving TabView and its DOM subtree.
+        let mut next = 0;
+        self.tabs.retain(|old| {
+            if tabs.get(next).is_some_and(|tab| tab.id == old.id) {
+                next += 1;
+                true
+            } else {
+                changes.retire(old);
+                self.spare.push(old.id);
+                false
             }
-            changes.replace_tabs(&next);
-            *self = next;
-            return;
-        }
-        for (index, view) in self.tabs.iter_mut().enumerate() {
-            let tab = tabs[index];
+        });
+        for (index, &tab) in tabs.iter().enumerate() {
             let status = &tab.contents.status;
             let active = tab.id == model.active.id;
             let before_active = tabs
                 .get(index + 1)
                 .is_some_and(|next| next.id == model.active.id);
+            let Some(view) = self.tabs.get_mut(index) else {
+                let view = TabView::new(tab, index, active, before_active);
+                changes.append_tab(index, &view, self.spare.pop());
+                self.tabs.push(view);
+                continue;
+            };
             if (view.active, view.before_active) != (active, before_active) {
                 view.active = active;
                 view.before_active = before_active;
@@ -107,7 +118,9 @@ impl TabStrip {
             // TabIcon::SetData / UpdateThrobber (tab_icon.cc:157-181,666-705).
             // Replacing the SVG on an unrelated change would restart its clock.
             let icon = TabIcon::for_tab(tab);
-            if !view.icon.same(&icon) {
+            let moved = view.icon_slot != index;
+            view.icon_slot = index;
+            if !view.icon.same(&icon) || (moved && matches!(icon, TabIcon::Site(_))) {
                 view.icon = icon;
                 changes.icon(index, view);
             }

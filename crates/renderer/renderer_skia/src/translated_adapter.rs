@@ -4,7 +4,7 @@
 //! converts those borrowed values into the concrete translated primitives
 //! used for one synchronous draw or publication call.
 
-use crate::render_target::{PixelFormat, PixelStorage, RenderTarget};
+use crate::render_target::{PixelFormat, RenderTarget};
 use gfx::{
     color4f::Color4f,
     geometry::{RRectF, Rect, RectF},
@@ -43,7 +43,7 @@ pub(crate) type PassId = RenderPassId;
 
 pub(crate) struct PassBacking {
     pub(crate) rect: Rect,
-    pub(crate) pixels: PixelStorage,
+    pixels: Arc<Vec<u32>>,
     pub(crate) drawn_rect: Rect,
 }
 
@@ -63,19 +63,41 @@ impl PassBacking {
             .ok_or_else(|| io::Error::other("translated render-pass allocation overflow"))?;
         Ok(Self {
             rect,
-            pixels: PixelStorage::owned(vec![0; length]),
+            pixels: Arc::new(vec![0; length]),
             drawn_rect: Rect::default(),
         })
     }
 
+    pub(crate) fn pixels(&self) -> &[u32] {
+        self.pixels.as_slice()
+    }
+
+    pub(crate) fn pixels_mut(&mut self) -> &mut [u32] {
+        Arc::make_mut(&mut self.pixels).as_mut_slice()
+    }
+
     pub(crate) fn image(&self) -> io::Result<Arc<dyn SkImage>> {
-        image_from_bytes(
-            bytemuck::cast_slice(&self.pixels),
-            self.rect.width(),
-            self.rect.height(),
-            self.rect.width() as usize * 4,
-            Self::FORMAT,
-        )
+        // SkImages::RasterFromData (SkImage_RasterFactories.cpp). Keep the
+        // pass alive for immutable readers. Arc::make_mut on the next draw
+        // preserves the snapshot only if a reader still holds it.
+        unsafe extern "C" fn release(_: *const u8, context: *mut core::ffi::c_void) {
+            // Each SkData owns exactly one strong reference from into_raw.
+            unsafe { drop(Arc::from_raw(context.cast::<Vec<u32>>())) };
+        }
+        let (width, height) = (self.rect.width(), self.rect.height());
+        if width <= 0 || height <= 0 {
+            return Err(io::Error::other("translated image has empty dimensions"));
+        }
+        let info = image_info(width, height, Self::FORMAT)?;
+        let bytes = bytemuck::cast_slice::<u32, u8>(self.pixels());
+        let context = Arc::into_raw(self.pixels.clone()).cast_mut().cast();
+        // The Vec cannot move its allocation or be modified while SkData
+        // holds this reference. The release proc can run on any thread.
+        let data = unsafe {
+            SkData::MakeWithProc(bytes.as_ptr(), bytes.len(), Some(release), context)
+        };
+        unsafe { RasterFromData(&info, Some(data), width as usize * 4) }
+            .ok_or_else(|| io::Error::other("translated immutable image allocation failed"))
     }
 }
 
