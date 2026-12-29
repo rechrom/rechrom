@@ -210,7 +210,42 @@ impl DOMJavaScriptBindings {
     fn BindAnimationHost(&self) {
         self.window_store
             .animation
-            .BindHost(self.services.host.animation.clone());
+            .BindHost(&self.services.host.animation);
+    }
+
+    /// `PrepareAnimationMember` for a generated attribute getter: `call` is
+    /// a raw `__domAttributeGetter(receiver, interface, member, ..)` call
+    /// on the global (receiver id 0, `kCall`, no symbol, no
+    /// `HostCall::binding`) whose second and third arguments are the
+    /// strings `interface` and `member`.
+    ///
+    /// Equivalent to `PrepareAnimationMember(call, local)`: such a call
+    /// reads as `GeneratedCall::Getter { interface, member }`
+    /// (`GeneratedCall::Read`: no binding, so `FromWire`). The animation
+    /// area's `PrepareAnimationMember` answers a getter only in its arm
+    /// guarded by `ANIMATION_INTERFACES.contains(interface)` (its other
+    /// arms are Construct / Setter / Operation, and `_` returns `None`);
+    /// the DOM area's `PrepareAnimatableMember` answers a getter only for
+    /// the literal pair (`Document`, `timeline`) (its other arms are
+    /// operations). For any other pair both return `None` without effect,
+    /// and the only work left is the animation host binding, run here as
+    /// `PrepareAnimationMember` runs it first. Both string tests depend on
+    /// the (interface, member) pair alone; the receiver is never read
+    /// before them, so the skipped `local` lookups had no effect either.
+    pub(in crate::dom_bindings) fn PrepareAnimationGetter(
+        &self,
+        call: &HostCall<'_>,
+        interface: &str,
+        member: &str,
+        local: &dyn Fn(&HostValue) -> Option<u64>,
+    ) -> Option<HostContinuation> {
+        if (interface == "Document" && member == "timeline")
+            || animations::ANIMATION_INTERFACES.contains(&interface)
+        {
+            return self.PrepareAnimationMember(call, local);
+        }
+        self.BindAnimationHost();
+        None
     }
 
     /// The generated Animation / AnimationEffect / KeyframeEffect /

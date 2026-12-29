@@ -380,8 +380,8 @@ mod invocation;
 mod member_calls;
 mod prototypes;
 use generated::{
-    DispatchGeneratedMember, GeneratedBindings, GeneratedInterfaces, GeneratedOperation, IDLArea,
-    NodeImplements,
+    DispatchGeneratedGetter, DispatchGeneratedMember, GeneratedBindings, GeneratedInterfaces,
+    GeneratedOperation, GetterPlan, IDLArea, NodeImplements, NodeImplementsIn,
 };
 /// The realm's registration entry of an interface (the entry a generated
 /// member function names).

@@ -998,9 +998,13 @@ impl DOMJavaScriptBindings {
             return Some(Some(continuation));
         }
         // DocumentAnimation::timeline (`webapi_dom::animatable`), and the
-        // animation host binding the chain runs for every getter.
+        // animation host binding the chain runs for every getter. This call
+        // is the getter `PrepareAnimationGetter` takes (checked above: id 0,
+        // `kCall`, no symbol, no binding, `__domAttributeGetter` with the
+        // string pair), so it answers as `PrepareAnimationMember` would and
+        // skips that member's call parsing for every other pair.
         let local = |value: &HostValue| self.LocalHostObject(value);
-        if let Some(continuation) = self.PrepareAnimationMember(call, &local) {
+        if let Some(continuation) = self.PrepareAnimationGetter(call, interface, member, &local) {
             return Some(Some(continuation));
         }
         // HTMLFrameOwnerElement::contentWindow / contentDocument.

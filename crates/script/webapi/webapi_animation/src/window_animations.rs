@@ -197,10 +197,13 @@ pub struct WindowAnimationState {
 
 impl WindowAnimationState {
     /// The current Document's AnimationEngine door (a Document replaced in
-    /// the same Window binds its own).
-    pub fn BindHost(&self, host: Option<Rc<dyn AnimationHost>>) {
+    /// the same Window binds its own). `host` is borrowed: the bound door is
+    /// cloned only when it changes, so the per-call rebinding of an
+    /// already bound Document (the generated members run it on every call)
+    /// is one pointer comparison.
+    pub fn BindHost(&self, host: &Option<Rc<dyn AnimationHost>>) {
         let mut slot = self.host.borrow_mut();
-        let same = match (&*slot, &host) {
+        let same = match (&*slot, host) {
             (Some(current), Some(new)) => Rc::ptr_eq(current, new),
             (None, None) => true,
             _ => false,
@@ -208,7 +211,7 @@ impl WindowAnimationState {
         if same {
             return;
         }
-        *slot = host;
+        *slot = host.clone();
         // The previous Document's engine objects are gone.
         self.animations.borrow_mut().clear();
         self.effects.borrow_mut().clear();

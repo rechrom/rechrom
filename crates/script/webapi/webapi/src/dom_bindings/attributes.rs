@@ -94,8 +94,17 @@ impl DOMJavaScriptBindings {
         else {
             return Self::type_error("Invalid native attribute invocation");
         };
+        // What the steps below resolve by name from the (interface, member)
+        // pair alone (`GetterPlan`: the interface's area for the brand
+        // check, whether an events-area interface declares the member, the
+        // member's declaring interfaces for the generated dispatch), once
+        // per pair rather than on every call. Pure lookups in the static
+        // generated table, so computing them here first changes nothing.
+        let plan = GetterPlan::For(interface, member);
         let receiver = match receiver {
-            HostValue::Object(object) if self.ImplementsDOMInterface(object.id, interface) => {
+            HostValue::Object(object)
+                if self.ImplementsDOMInterfaceIn(object.id, interface, plan.interface_area) =>
+            {
                 object.id
             }
             _ if *lenient => return HostResult::default(),
@@ -182,9 +191,9 @@ impl DOMJavaScriptBindings {
         };
         let result = match css {
             Some(result) => result,
-            None => match self.DispatchEventsAttribute(receiver, member) {
+            None => match self.DispatchEventsAttribute(receiver, member, plan.events_declares) {
                 Some(result) => result,
-                None => self.GeneratedAttributeGetter(receiver, member),
+                None => self.GeneratedAttributeGetter(receiver, member, &plan),
             },
         };
         if result.handled {
@@ -199,8 +208,13 @@ impl DOMJavaScriptBindings {
     /// receiver: Blink's generated attribute callback calls the
     /// receiver's C++ getter (bind_gen attribute.py
     /// `make_attribute_get_callback_def`), so no member-name routing
-    /// remains here.
-    fn GeneratedAttributeGetter(&mut self, receiver: HostObjectId, member: &str) -> HostResult {
+    /// remains here. `plan` is the getter's `GetterPlan`.
+    fn GeneratedAttributeGetter(
+        &mut self,
+        receiver: HostObjectId,
+        member: &str,
+        plan: &GetterPlan,
+    ) -> HostResult {
         // A node: the most derived generated interface that declares the
         // attribute, in its area (dom, html, canvas). Asked first: a node's
         // arena id is never a bound Event's (1 << 63 up) or a live
@@ -209,7 +223,7 @@ impl DOMJavaScriptBindings {
         // try_borrow and answers `None` exactly when `IsNodeWrapper` would
         // be false (the Document borrowed, or no node with this id), so the
         // node check and the node's dispatch share one lookup.
-        if let Some(result) = self.GeneratedNodeAttributeGetter(receiver, member, true) {
+        if let Some(result) = self.GeneratedNodeAttributeGetter(receiver, member, plan, true) {
             return result;
         }
         // A bound Event whose generated getter declines (UIEvent.view
@@ -235,7 +249,7 @@ impl DOMJavaScriptBindings {
             return result.unwrap_or_else(Self::unhandled);
         }
         // A node the first check could not read (the Document was borrowed).
-        if let Some(result) = self.GeneratedNodeAttributeGetter(receiver, member, false) {
+        if let Some(result) = self.GeneratedNodeAttributeGetter(receiver, member, plan, false) {
             return result;
         }
         // The DOM area's other wrappers: live Ranges, the geometry
@@ -252,11 +266,13 @@ impl DOMJavaScriptBindings {
     /// generated interface that declares it and that the node implements,
     /// in its area (dom, html, canvas). `None` when `receiver` is no node
     /// of this Document, or, with `try_borrow`, while the Document is
-    /// borrowed (as `IsNodeWrapper` answers then).
+    /// borrowed (as `IsNodeWrapper` answers then). `plan` is the getter's
+    /// `GetterPlan` (`DispatchGeneratedGetter`).
     fn GeneratedNodeAttributeGetter(
         &mut self,
         receiver: HostObjectId,
         member: &str,
+        plan: &GetterPlan,
         try_borrow: bool,
     ) -> Option<HostResult> {
         let operation = {
@@ -267,15 +283,7 @@ impl DOMJavaScriptBindings {
             };
             let document = owner.GetDocument();
             document.FindNodeById(receiver).map(|index| {
-                DispatchGeneratedMember(
-                    &*self,
-                    document,
-                    index,
-                    receiver,
-                    IDLOperation::Get,
-                    member,
-                    &[],
-                )
+                DispatchGeneratedGetter(&*self, document, index, receiver, member, plan)
             })
         }?;
         Some(match operation {
@@ -298,8 +306,15 @@ impl DOMJavaScriptBindings {
     /// events-area interface that declares `member`; when none does, it
     /// answers no receiver, so the getter skips it without the per-entry
     /// area scan (most node attributes: nodeType, parentElement, ...).
-    fn DispatchEventsAttribute(&mut self, receiver: HostObjectId, member: &str) -> Option<HostResult> {
-        if !Self::EventsAreaDeclares(member) {
+    /// `declares` is `EventsAreaDeclares(member)`, which depends on the
+    /// member alone (the getter's `GetterPlan` resolves it once).
+    fn DispatchEventsAttribute(
+        &mut self,
+        receiver: HostObjectId,
+        member: &str,
+        declares: bool,
+    ) -> Option<HostResult> {
+        if !declares {
             return None;
         }
         self.DispatchEventsMember(receiver, IDLOperation::Get, member, &[])
@@ -331,6 +346,21 @@ impl DOMJavaScriptBindings {
     }
 
     pub(super) fn ImplementsDOMInterface(&self, receiver: HostObjectId, interface: &str) -> bool {
+        self.ImplementsDOMInterfaceIn(receiver, interface, GeneratedBindings().Area(interface))
+    }
+
+    /// `ImplementsDOMInterface` with `area`, which must be
+    /// `GeneratedBindings().Area(interface)`, already resolved (a generated
+    /// getter's `GetterPlan` resolves it once per attribute). The area is a
+    /// pure lookup in the static generated table, so each use below (the
+    /// node check's `NodeImplements`, the events and fetch area tests, the
+    /// tail's `NodeImplements`) reads the value it looked up by name.
+    pub(super) fn ImplementsDOMInterfaceIn(
+        &self,
+        receiver: HostObjectId,
+        interface: &str,
+        area: Option<IDLArea>,
+    ) -> bool {
         // A node wrapper of this Document and a node interface it
         // implements: V8Node::HasInstance / V8HTMLElement::HasInstance read
         // the wrapper's own WrapperTypeInfo chain (wrapper_type_info.h
@@ -349,7 +379,7 @@ impl DOMJavaScriptBindings {
             let document = owner.GetDocument();
             if document
                 .FindNodeById(receiver)
-                .is_some_and(|index| NodeImplements(interface, document, index))
+                .is_some_and(|index| NodeImplementsIn(area, interface, document, index))
             {
                 return true;
             }
@@ -367,12 +397,12 @@ impl DOMJavaScriptBindings {
             return self.native_record_classes.borrow().get(&receiver) == Some(&"DOMException");
         }
         // EventTarget and the Event family (`webapi_events::bindings`).
-        if GeneratedBindings().Area(interface) == Some(IDLArea::Events) {
+        if area == Some(IDLArea::Events) {
             return webapi_events::bindings::Implements(interface, self, receiver);
         }
         // AbortController / AbortSignal and Trusted Types
         // (`webapi_fetch::bindings`): the native object's interface.
-        if GeneratedBindings().Area(interface) == Some(IDLArea::Fetch) {
+        if area == Some(IDLArea::Fetch) {
             return self.FetchImplements(receiver, interface);
         }
         // DOMRectReadOnly / DOMRect / DOMRectList wrappers (`geometry_wrappers`).
@@ -486,7 +516,7 @@ impl DOMJavaScriptBindings {
             return false;
         };
         if GeneratedInterfaces().Interface(interface).is_some() {
-            return NodeImplements(interface, document, index);
+            return NodeImplementsIn(area, interface, document, index);
         }
         webapi_dom::bindings::LegacyNodeImplements(document, index, interface)
     }

@@ -107,7 +107,19 @@ pub(crate) fn RealmInterface(interface: &str) -> Option<&'static IDLInterfaceEnt
 /// Whether node `index` implements the registered interface `interface`
 /// (the area's own receiver check).
 pub(crate) fn NodeImplements(interface: &str, document: &dom::Document, index: usize) -> bool {
-    match GeneratedBindings().Area(interface) {
+    NodeImplementsIn(GeneratedBindings().Area(interface), interface, document, index)
+}
+
+/// `NodeImplements` with `area`, which must be
+/// `GeneratedBindings().Area(interface)`, already resolved (a generated
+/// getter's `GetterPlan` resolves it once per attribute).
+pub(crate) fn NodeImplementsIn(
+    area: Option<IDLArea>,
+    interface: &str,
+    document: &dom::Document,
+    index: usize,
+) -> bool {
+    match area {
         Some(IDLArea::Dom) => webapi_dom::bindings::Implements(interface, document, index),
         Some(IDLArea::Html) => webapi_html::bindings::Implements(interface, document, index),
         // Event-family members of a node (EventTarget) are the events
@@ -158,7 +170,33 @@ pub(super) fn DispatchGeneratedMember(
         }
     }
     let selected = selected?.name;
-    match table.Area(selected)? {
+    DispatchInArea(
+        table.Area(selected)?,
+        selected,
+        bindings,
+        document,
+        index,
+        receiver,
+        operation,
+        member,
+        arguments,
+    )
+}
+
+/// `member` of node `index` through the selected declaring interface
+/// `selected`, whose area is `area`.
+fn DispatchInArea(
+    area: IDLArea,
+    selected: &str,
+    bindings: &DOMJavaScriptBindings,
+    document: &dom::Document,
+    index: usize,
+    receiver: HostObjectId,
+    operation: IDLOperation,
+    member: &str,
+    arguments: &[HostValue],
+) -> Option<GeneratedOperation> {
+    match area {
         IDLArea::Dom => webapi_dom::bindings::Dispatch(
             selected, document, index, receiver, operation, member, arguments, bindings,
         )
@@ -173,6 +211,188 @@ pub(super) fn DispatchGeneratedMember(
         .map(GeneratedOperation::Canvas),
         IDLArea::Css | IDLArea::Events | IDLArea::Fetch => None,
     }
+}
+
+/// The most declaring interfaces of one member a `GetterPlan` resolves
+/// (the pairwise most-derived relation is one `u16` mask per entry).
+const GETTER_PLAN_DECLARING: usize = 16;
+
+/// What a generated attribute getter (`__domAttributeGetter(receiver,
+/// interface, member)`) needs of its (interface, member) pair alone,
+/// resolved once per pair instead of by name on every call. Blink binds
+/// one C++ callback per attribute at bootstrap (bind_gen attribute.py
+/// `make_attribute_get_callback_def`), whose WrapperTypeInfo and declaring
+/// interface are compile-time constants; no per-call name resolution has
+/// a Blink counterpart.
+///
+/// Every field is a pure function of the pair over `GeneratedBindings()`,
+/// a `OnceLock` table that is never changed once built, so a plan stays
+/// exact for its pair for the rest of the process; nothing that depends
+/// on the receiver (which node, its most-derived interface) is in it.
+#[derive(Clone, Copy)]
+pub(super) struct GetterPlan {
+    /// `GeneratedBindings().Area(interface)`.
+    pub(super) interface_area: Option<IDLArea>,
+    /// `DOMJavaScriptBindings::EventsAreaDeclares(member)`.
+    pub(super) events_declares: bool,
+    /// The declaring interfaces of `member`, when there are at most
+    /// `GETTER_PLAN_DECLARING`.
+    declaring: Option<DeclaringPlan>,
+}
+
+/// `GeneratedBindings().registry.Declaring(member)` with what
+/// `DispatchGeneratedMember`'s selection asks of each entry by name.
+#[derive(Clone, Copy)]
+struct DeclaringPlan {
+    /// The registry's slice, in its order.
+    entries: &'static [&'static IDLInterfaceEntry],
+    /// `GeneratedBindings().Area(entries[i].name)`.
+    areas: [Option<IDLArea>; GETTER_PLAN_DECLARING],
+    /// Bit `j` of `derived[i]`: `DispatchGeneratedMember`'s `derived` of
+    /// entry `i` over the current selection `j`, `registry.Inherits(
+    /// entries[i].name, entries[j].name) || rank(i) > rank(j)`.
+    derived: [u16; GETTER_PLAN_DECLARING],
+}
+
+impl GetterPlan {
+    /// The plan of the pair (`interface`, `member`), from the thread's
+    /// small cache: a direct-mapped table of pairs compared by string
+    /// equality (never by pointer), so a hit is the plan `Compute` would
+    /// build and a collision only recomputes.
+    pub(super) fn For(interface: &str, member: &str) -> GetterPlan {
+        struct Slot {
+            interface: Box<str>,
+            member: Box<str>,
+            plan: GetterPlan,
+        }
+        const SLOTS: usize = 64;
+        const EMPTY: Option<Slot> = None;
+        thread_local! {
+            static PLANS: std::cell::RefCell<[Option<Slot>; SLOTS]> =
+                const { std::cell::RefCell::new([EMPTY; SLOTS]) };
+        }
+        let slot = {
+            let byte = |bytes: &[u8], at: usize| bytes.get(at).map_or(0, |&byte| usize::from(byte));
+            let (i, m) = (interface.as_bytes(), member.as_bytes());
+            m.len()
+                .wrapping_mul(7)
+                .wrapping_add(byte(m, 0).wrapping_mul(3))
+                .wrapping_add(byte(m, m.len() / 2).wrapping_mul(5))
+                .wrapping_add(byte(m, m.len().wrapping_sub(1)))
+                .wrapping_add(i.len().wrapping_mul(11))
+                .wrapping_add(byte(i, i.len() / 2).wrapping_mul(13))
+                % SLOTS
+        };
+        PLANS
+            .try_with(|plans| {
+                // Compute reads only the static tables, so nothing below
+                // reenters this cache; a failed borrow just computes.
+                let Ok(mut plans) = plans.try_borrow_mut() else {
+                    return Self::Compute(interface, member);
+                };
+                if let Some(cached) = &plans[slot] {
+                    if &*cached.interface == interface && &*cached.member == member {
+                        return cached.plan;
+                    }
+                }
+                let plan = Self::Compute(interface, member);
+                plans[slot] = Some(Slot {
+                    interface: interface.into(),
+                    member: member.into(),
+                    plan,
+                });
+                plan
+            })
+            .unwrap_or_else(|_| Self::Compute(interface, member))
+    }
+
+    /// The plan of (`interface`, `member`), each field computed exactly as
+    /// the name-keyed code it replaces computes it.
+    fn Compute(interface: &str, member: &str) -> GetterPlan {
+        let table = GeneratedBindings();
+        let registry = &table.registry;
+        let entries = registry.Declaring(member);
+        let declaring = (entries.len() <= GETTER_PLAN_DECLARING).then(|| {
+            let mut areas = [None; GETTER_PLAN_DECLARING];
+            for (i, entry) in entries.iter().enumerate() {
+                areas[i] = table.Area(entry.name);
+            }
+            let rank = |i: usize| areas[i].map_or(0, IDLArea::Rank);
+            let mut derived = [0u16; GETTER_PLAN_DECLARING];
+            for i in 0..entries.len() {
+                for j in 0..entries.len() {
+                    if registry.Inherits(entries[i].name, entries[j].name) || rank(i) > rank(j) {
+                        derived[i] |= 1u16 << j;
+                    }
+                }
+            }
+            DeclaringPlan {
+                entries,
+                areas,
+                derived,
+            }
+        });
+        GetterPlan {
+            interface_area: table.Area(interface),
+            events_declares: DOMJavaScriptBindings::EventsAreaDeclares(member),
+            declaring,
+        }
+    }
+}
+
+/// `DispatchGeneratedMember(bindings, document, index, receiver,
+/// IDLOperation::Get, member, &[])` with `plan`, the `GetterPlan` of the
+/// getter's pair, supplying what that selection resolves by name.
+///
+/// Equivalent: `plan.declaring` holds the same registry slice in the same
+/// order; entry `i`'s `NodeImplements(entry.name, ..)` is
+/// `NodeImplementsIn(areas[i], ..)` (the same area lookup, done once);
+/// the selection's `derived(current)` for the current selection `j` is
+/// bit `j` of `derived[i]` (the same `Inherits` / rank expression, which
+/// depends only on the two entries); and the final `table.Area(selected)?`
+/// is `areas[selected]?`. Only `NodeImplementsIn` reads the receiver, per
+/// call, as before. A member with more declaring interfaces than the plan
+/// keeps takes `DispatchGeneratedMember` itself.
+pub(super) fn DispatchGeneratedGetter(
+    bindings: &DOMJavaScriptBindings,
+    document: &dom::Document,
+    index: usize,
+    receiver: HostObjectId,
+    member: &str,
+    plan: &GetterPlan,
+) -> Option<GeneratedOperation> {
+    let Some(declaring) = &plan.declaring else {
+        return DispatchGeneratedMember(
+            bindings,
+            document,
+            index,
+            receiver,
+            IDLOperation::Get,
+            member,
+            &[],
+        );
+    };
+    let mut selected: Option<usize> = None;
+    for (i, entry) in declaring.entries.iter().enumerate() {
+        if !NodeImplementsIn(declaring.areas[i], entry.name, document, index) {
+            continue;
+        }
+        if selected.map_or(true, |current| declaring.derived[i] & (1u16 << current) != 0) {
+            selected = Some(i);
+        }
+    }
+    let selected = selected?;
+    DispatchInArea(
+        declaring.areas[selected]?,
+        declaring.entries[selected].name,
+        bindings,
+        document,
+        index,
+        receiver,
+        IDLOperation::Get,
+        member,
+        &[],
+    )
 }
 
 impl DOMJavaScriptBindings {
