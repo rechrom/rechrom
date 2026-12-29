@@ -106,25 +106,36 @@ fn FrameZero(bytes: &[u8]) -> io::Result<IconDirectoryEntry> {
     Ok(best.expect("nonempty checked directory"))
 }
 
+/// A single-entry ICO header over the original payload offsets. Embedders
+/// can hand this view to a platform codec without losing the CUR hotspot.
+pub struct IconFrame {
+    pub header: [u8; DIRECTORY_SIZE + ENTRY_SIZE],
+    pub width: u32,
+    pub height: u32,
+    pub hot_spot: Option<ImageHotSpot>,
+}
+
+pub fn SelectIconFrame(bytes: &[u8]) -> io::Result<IconFrame> {
+    let entry = FrameZero(bytes)?;
+    let mut header = [0; DIRECTORY_SIZE + ENTRY_SIZE];
+    header[2..4].copy_from_slice(&ICON.to_le_bytes());
+    header[4..6].copy_from_slice(&1u16.to_le_bytes());
+    header[DIRECTORY_SIZE..].copy_from_slice(&entry.bytes);
+    // These words are backend header hints only. The original CUR hotspot
+    // is already retained above and is never reinterpreted as color depth.
+    // Pixel depth is read by the existing PNG/BMP pixel codec itself.
+    header[DIRECTORY_SIZE + 4..DIRECTORY_SIZE + 8].fill(0);
+    Ok(IconFrame {
+        header,
+        width: entry.width,
+        height: entry.height,
+        hot_spot: entry.hot_spot,
+    })
+}
+
 struct FrameZeroReader<'a> {
     bytes: Cursor<&'a [u8]>,
     header: [u8; DIRECTORY_SIZE + ENTRY_SIZE],
-}
-impl<'a> FrameZeroReader<'a> {
-    fn new(bytes: &'a [u8], entry: &IconDirectoryEntry) -> Self {
-        let mut header = [0; DIRECTORY_SIZE + ENTRY_SIZE];
-        header[2..4].copy_from_slice(&ICON.to_le_bytes());
-        header[4..6].copy_from_slice(&1u16.to_le_bytes());
-        header[DIRECTORY_SIZE..].copy_from_slice(&entry.bytes);
-        // These words are backend header hints only. The original CUR hotspot
-        // is already retained above and is never reinterpreted as color depth.
-        // Pixel depth is read by the existing PNG/BMP pixel codec itself.
-        header[DIRECTORY_SIZE + 4..DIRECTORY_SIZE + 8].fill(0);
-        Self {
-            bytes: Cursor::new(bytes),
-            header,
-        }
-    }
 }
 impl Read for FrameZeroReader<'_> {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
@@ -146,10 +157,12 @@ impl Seek for FrameZeroReader<'_> {
 }
 
 pub(crate) fn Decode(bytes: &[u8]) -> io::Result<DecodedImage> {
-    let frame = FrameZero(bytes)?;
-    let decoder =
-        image::codecs::ico::IcoDecoder::new(BufReader::new(FrameZeroReader::new(bytes, &frame)))
-            .map_err(io::Error::other)?;
+    let frame = SelectIconFrame(bytes)?;
+    let decoder = image::codecs::ico::IcoDecoder::new(BufReader::new(FrameZeroReader {
+        bytes: Cursor::new(bytes),
+        header: frame.header,
+    }))
+    .map_err(io::Error::other)?;
     let decoded = image::DynamicImage::from_decoder(decoder).map_err(io::Error::other)?;
     // ICOImageDecoder::SetSize validates the embedded PNG/BMP dimensions
     // against the chosen directory entry (cc:65-71,203-238).

@@ -6,7 +6,7 @@ from pathlib import Path
 
 def check(
     module: bytes, name: str, *, worker: bool, guest_wasm: bool,
-    crypto: bool, media: str, images: bool, runtime: str = 'quickjs', host_avif: bool = False,
+    crypto: bool, media: str, images: bool, runtime: str = 'quickjs', host_images: bool = False,
 ) -> None:
     if not module.startswith(b"\0asm\x01\0\0\0"):
         raise AssertionError(f"Expected a Wasm module for {name}")
@@ -48,16 +48,18 @@ def check(
     expect("Opus audio decoder", b"opus-decoder-", media in ("full", "audio"))
     expect("AV1 video decoder", b"media/media/src/dav1d_video_decoder.rs", media in ("full", "video"))
     # Canvas can still encode images. Probe decoder-specific paths only.
-    expect("bitmap decoder", b"image_decoders/src/skia_image_decoder.rs", images)
-    expect("ICO decoder", b"image_decoders/src/ico_image_decoder.rs", images)
-    expect("PNG decoder", b"/src/decoder/unfiltering_buffer.rs", images)
-    expect("GIF decoder", b"/src/codecs/gif.rs", images)
-    expect("WebP decoder", b"/src/codecs/webp/decoder.rs", images)
-    expect("JPEG decoder", b"zune-jpeg/src", images)
-    # The host path still uses the pinned AVIF signature parser.
-    expect("host AVIF decoder", b"\x04avif\x09copy_rgba", host_avif)
-    expect("built-in AVIF decoder", b"container and decoded alpha presence disagree", images and not host_avif)
-    expect("shared AV1 decoder", b"rav1d/src", (images and not host_avif) or media in ("full", "video"))
+    builtin = images and not host_images
+    expect("bitmap decoder", b"image_decoders/src/skia_image_decoder.rs", builtin)
+    # Both providers use the same icon directory selection and AVIF signature parser.
+    expect("ICO directory", b"ICO image overlaps directory", images)
+    expect("built-in ICO pixels", b"ICO decoded frame dimensions differ from directory", builtin)
+    expect("PNG decoder", b"/src/decoder/unfiltering_buffer.rs", builtin)
+    expect("GIF decoder", b"/src/codecs/gif.rs", builtin)
+    expect("WebP decoder", b"/src/codecs/webp/decoder.rs", builtin)
+    expect("JPEG decoder", b"zune-jpeg/src", builtin)
+    expect("host image decoder", b"\x06images\x09copy_rgba", host_images)
+    expect("built-in AVIF decoder", b"container and decoded alpha presence disagree", builtin)
+    expect("shared AV1 decoder", b"rav1d/src", builtin or media in ("full", "video"))
     expect("EXR codec", b"/exr-", False)
     expect("TIFF codec", b"/tiff-", False)
     print(
@@ -104,7 +106,7 @@ if __name__ == "__main__":
         check(args.no_images.read_bytes(), "no-images", worker=True, guest_wasm=True, crypto=True, media="full", images=False)
     if args.minimal_with_images:
         check(
-            args.minimal_with_images.read_bytes(), "minimal-with-images", host_avif=True,
+            args.minimal_with_images.read_bytes(), "minimal-with-images", host_images=True,
             worker=False, guest_wasm=False, crypto=False, media="none", images=True,
         )
     if args.minimal_builtin_avif:

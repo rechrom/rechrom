@@ -1,54 +1,134 @@
-// ImageDecoder is asynchronous. JSPI suspends only the calling Wasm Worker.
-// No callback, transferable frame or pixel buffer crosses the UI thread.
-export async function avifImports(memory) {
-  const disabled = { available: () => false, decode: () => false, copy_rgba: () => false, discard() {} };
-  if (!globalThis.ImageDecoder || !WebAssembly.Suspending || !WebAssembly.promising) return disabled;
-  const type = 'image/avif';
-  try {
-    if (!await ImageDecoder.isTypeSupported(type)) return disabled;
-  } catch { return disabled; }
+// One codec Worker per browser. WebCodecs exposes frame timing and can write
+// straight to Wasm. Canvas also accepts ICO and works without WebCodecs.
+const aliases = {
+  'image/x-png': 'image/png', 'image/apng': 'image/png',
+  'image/jpg': 'image/jpeg', 'image/pjpeg': 'image/jpeg',
+  'image/vnd.microsoft.icon': 'image/x-icon',
+};
+const backends = new Map();
+const canvas = typeof createImageBitmap === 'function' && typeof OffscreenCanvas === 'function';
 
-  let frame;
+async function backend(type) {
+  if (type === 'image/x-xbitmap') return null; // no matching loader signature
+  if (type !== 'image/x-icon') {
+    try {
+      if (await globalThis.ImageDecoder?.isTypeSupported(type)) return 'codec';
+    } catch { /* Fall through to the bitmap API. */ }
+  }
+  if (!canvas) return null;
+  if (type === 'image/avif') {
+    // createImageBitmap has no type query. Probe a 2x2 black still before
+    // advertising AVIF to HTTP and <picture> on hosts without WebCodecs.
+    const data = Uint8Array.from(atob('AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAAD5bWV0YQAAAAAAAAAvaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAFBpY3R1cmVIYW5kbGVyAAAAAA5waXRtAAAAAAABAAAAHmlsb2MAAAAARAAAAQABAAAAAQAAASEAAAAWAAAAKGlpbmYAAAAAAAEAAAAaaW5mZQIAAAAAAQAAYXYwMUNvbG9yAAAAAGppcHJwAAAAS2lwY28AAAAUaXNwZQAAAAAAAAACAAAAAgAAABBwaXhpAAAAAAMICAgAAAAMYXYxQ4EADAAAAAATY29scm5jbHgAAgACAAIAAAAAF2lwbWEAAAAAAAAAAQABBAECgwQAAAAebWRhdAoFGAA2wCAyDRgAAABQAAAAALATSyg='), c => c.charCodeAt(0));
+    try {
+      (await createImageBitmap(new Blob([data], { type }))).close();
+    } catch { return null; }
+  }
+  return 'canvas';
+}
+
+function snapshot(source, bytes) {
+  const width = source.displayWidth ?? source.width;
+  const height = source.displayHeight ?? source.height;
+  if (width * height * 4 !== bytes.length) throw new RangeError('Invalid image buffer');
+  const surface = new OffscreenCanvas(width, height);
+  const ctx = surface.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(source, 0, 0);
+  bytes.set(ctx.getImageData(0, 0, width, height).data);
+  surface.width = 0;
+}
+
+// Keep only the entry selected by Blink's directory ordering. The normalized
+// header describes an ICO even for CUR, whose hotspot is retained by Rust.
+function iconBlob(data, header) {
+  const view = new DataView(data.buffer);
+  data.set(header);
+  const offset = view.getUint32(18, true), size = view.getUint32(14, true);
+  if (!size || offset + size > data.length) throw new RangeError('Invalid icon payload');
+  const payload = data.subarray(offset, offset + size);
+  if (size >= 8 && view.getUint32(offset) === 0x89504e47 && view.getUint32(offset + 4) === 0x0d0a1a0a)
+    return new Blob([payload], { type: 'image/png' });
+  view.setUint32(18, header.length, true);
+  return new Blob([data.subarray(0, header.length), payload], { type: 'image/x-icon' });
+}
+
+// A message that cannot be deserialized has no reply slot. Surface it to
+// the owner so it can terminate the waiting threads along with this Worker.
+self.onmessageerror = () => { throw new Error('Image Worker message failed'); };
+self.onmessage = ({ data: port }) => {
+  port.onmessageerror = self.onmessageerror;
+  let decoder, frame;
   function discard() {
     frame?.close();
+    decoder?.close();
+    frame = decoder = undefined;
+  }
+
+  async function decode({ type, bytes, header, info }) {
+    // Both Blob and ImageDecoder require an unshared BufferSource.
+    const data = bytes.slice();
+    if (backends.get(type) === 'canvas') {
+      frame = await createImageBitmap(header ? iconBlob(data, header) : new Blob([data], { type }));
+      // The ImageBitmap itself is a single static, oriented snapshot.
+      // Publish its timeline even if the original container was animated.
+      info.set([frame.width, frame.height, 1, 1, 0]);
+      return;
+    }
+    decoder = new ImageDecoder({ type, data, transfer: [data.buffer] });
+    await decoder.tracks.ready;
+    const track = decoder.tracks.selectedTrack;
+    if (!track || !track.frameCount) throw new Error('No image track');
+    frame = (await decoder.decode({ frameIndex: 0 })).image;
+    // copyTo returns the unrotated visible rectangle. Preserve the EXIF
+    // transform separately, matching the engine's encoded storage order.
+    const orientation = (frame.flip ? [2, 5, 4, 7] : [1, 6, 3, 8])[(frame.rotation || 0) / 90];
+    const { width, height } = frame.visibleRect;
+    const { repetitionCount, frameCount } = track;
+    const loops = repetitionCount === Infinity ? -1 : Math.min(0x7fffffff, repetitionCount + 1);
+    info.set([width, height, orientation, frameCount, loops]);
+  }
+
+  async function copy({ index, bytes, state }) {
+    if (index) frame = (await decoder.decode({ frameIndex: index })).image;
+    if (decoder) {
+      const { width, height } = frame.visibleRect;
+      if (width * height * 4 !== bytes.length) throw new RangeError('Image frame size changed');
+      try {
+        await frame.copyTo(bytes, { format: 'RGBA', colorSpace: 'srgb' });
+      } catch (error) {
+        // Some implementations cannot convert to RGBA in copyTo. Canvas
+        // draws in display orientation, so only use it for identity frames.
+        if (!canvas || frame.rotation || frame.flip) throw error;
+        snapshot(frame, bytes);
+      }
+    } else {
+      snapshot(frame, bytes);
+    }
+    state[1] = Math.min(frame.duration ?? 0, 0xffffffff);
+    frame.close();
     frame = undefined;
   }
-  return {
-    available: () => true,
-    discard,
-    decode: new WebAssembly.Suspending(async (ptr, length, out) => {
-      let decoder;
-      try {
-        // ImageDecoder requires an unshared BufferSource.
-        const data = new Uint8Array(memory.buffer, ptr, length).slice();
-        decoder = new ImageDecoder({ type, data, preferAnimation: false, transfer: [data.buffer] });
-        await decoder.tracks.ready;
-        const track = decoder.tracks.selectedTrack;
-        if (!track || track.animated || track.frameCount !== 1) return false;
-        frame = (await decoder.decode({ frameIndex: 0 })).image;
-        // copyTo returns the unrotated visible rectangle. Carry the transform
-        // with the pixels, as for the built-in decoder (rotation, then flip).
-        const orientation = (frame.flip ? [2, 5, 4, 7] : [1, 6, 3, 8])[(frame.rotation || 0) / 90];
-        const { width, height } = frame.visibleRect;
-        new Uint32Array(memory.buffer, out, 3).set([width, height, orientation]);
-        return true;
-      } catch {
-        discard();
-        return false;
-      } finally {
-        decoder?.close();
+
+  port.onmessage = async ({ data: request }) => {
+    const { op, state } = request;
+    if (op === 'discard') return discard();
+    let ok = false;
+    try {
+      if (op === 'supports') {
+        const type = aliases[request.type] ?? request.type;
+        if (!backends.has(type)) backends.set(type, await backend(type));
+        ok = !!backends.get(type);
+      } else {
+        if (op === 'decode') await decode(request);
+        else await copy(request);
+        ok = true;
       }
-    }),
-    copy_rgba: new WebAssembly.Suspending(async (ptr, length) => {
-      try {
-        const pixels = new Uint8Array(memory.buffer, ptr, length);
-        await frame.copyTo(pixels, { format: 'RGBA', colorSpace: 'srgb' });
-        return true;
-      } catch {
-        return false;
-      } finally {
-        discard();
-      }
-    }),
+    } catch {
+      // A malformed image must not leave its caller asleep.
+      discard();
+    } finally {
+      Atomics.store(state, 0, ok ? 1 : -1);
+      Atomics.notify(state, 0, 1);
+    }
   };
-}
+};

@@ -114,7 +114,7 @@ impl Browser {
         let images = option_env!("RECHROM_WEB_IMAGES").map_or(!minimal, |flag| flag == "1");
         if images {
             if minimal && option_env!("RECHROM_BUILTIN_AVIF").is_none() {
-                options.images = Some(Arc::new(platform_web::images()));
+                options.images = Some(Arc::new(platform_web::WebImageProvider));
             } else {
                 options.images = Some(Arc::new(browser_app::DefaultImageProvider));
             }

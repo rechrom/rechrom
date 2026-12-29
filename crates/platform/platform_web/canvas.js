@@ -212,6 +212,21 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
     }
     return !context.isContextLost?.();
   }
+  // Connect each decoder once. Subsequent requests and shared pixel views
+  // travel directly between Workers, never through the presentation loop.
+  let images;
+  function connectImages(port) {
+    try {
+      if (!images) {
+        images = new Worker(new URL('./images.js', import.meta.url), { type: 'module' });
+        workers.add(images);
+        images.onerror = event => fail(new Error(event.message || 'Image Worker failed'));
+      }
+      images.postMessage(port, [port]);
+    } catch (error) {
+      fail(error);
+    }
+  }
   function startWorker(options) {
     // Rust writes the panic header to stderr before trapping. fd_write
     // can split a line. Only expose the thread name and source location.
@@ -252,6 +267,7 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
     worker.onmessage = ({ data: m }) => {
       if (signal.aborted) return;
       switch (m.type) {
+        case 'images': connectImages(m.port); break;
         case 'spawn': startWorker({ tid: m.tid, arg: m.arg }); break;
         case 'finished': workers.delete(worker); break;
         case 'wake': post('wake'); break;

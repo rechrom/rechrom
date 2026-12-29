@@ -6,7 +6,7 @@ pub use script_runtime::WebScriptRuntimeProvider;
 mod fetch;
 mod fonts;
 mod images;
-pub use images::images;
+pub use images::WebImageProvider;
 mod intl;
 pub use intl::intl;
 mod output;

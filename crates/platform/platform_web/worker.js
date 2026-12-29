@@ -61,6 +61,43 @@ const rechrom = {
   fetch_cancel(id) { send({ type: 'cancel', id }); },
 };
 
+// Keep the synchronous ImageDecoder ABI. Only the calling Wasm Worker
+// waits. The codec Worker replies directly, without a task on this loop.
+function imageImports() {
+  let port;
+  const state = new Int32Array(new SharedArrayBuffer(8));
+  function call(op, request) {
+    if (!port) {
+      const { port1, port2 } = new MessageChannel();
+      send({ type: 'images', port: port2 }, [port2]);
+      port = port1;
+    }
+    Atomics.store(state, 0, 0);
+    port.postMessage({ op, state, ...request });
+    // Never return borrowed memory to Rust while a copy could still write it.
+    let result;
+    while ((result = Atomics.load(state, 0)) === 0) Atomics.wait(state, 0, 0);
+    return result === 1;
+  }
+  return {
+    supports(ptr, length) {
+      return call('supports', { type: read(ptr, length) });
+    },
+    decode(mime, mimeLen, ptr, length, header, headerLen, out) {
+      return call('decode', {
+        type: read(mime, mimeLen), bytes: new Uint8Array(memory.buffer, ptr, length),
+        header: headerLen ? new Uint8Array(memory.buffer, header, headerLen) : null,
+        info: new Uint32Array(memory.buffer, out, 5),
+      });
+    },
+    copy_rgba(index, ptr, length) {
+      const bytes = new Uint8Array(memory.buffer, ptr, length);
+      return call('copy', { index, bytes }) ? state[1] >>> 0 : -1;
+    },
+    discard() { port.postMessage({ op: 'discard' }); },
+  };
+}
+
 // Hold startup messages until all optional imports are ready. A second
 // await between imports would let queued input run before instantiation.
 let loading;
@@ -74,14 +111,13 @@ self.onmessage = async ({ data: msg }) => {
         const imports = wasiImports(memory, counters, send);
         imports.fonts = fontImports(memory, msg.fonts);
         const modules = new Set(WebAssembly.Module.imports(msg.module).map(i => i.module));
-        if (modules.has('intl') || modules.has('scriptruntime') || modules.has('avif')) {
+        if (modules.has('images')) imports.images = imageImports();
+        if (modules.has('intl') || modules.has('scriptruntime')) {
           loading = Promise.all([
             modules.has('intl') && import('./intl.js'),
             modules.has('scriptruntime') && import('./scriptruntime.js'),
-            modules.has('avif') && import('./images.js').then(m => m.avifImports(memory)),
           ]);
-          const [intl, script, avif] = await loading;
-          if (avif) imports.avif = avif;
+          const [intl, script] = await loading;
           loading = undefined;
           if (intl) imports.intl = intl.intlImports(memory);
           if (script) imports.scriptruntime = script.scriptImports(memory, () => api);
@@ -90,9 +126,9 @@ self.onmessage = async ({ data: msg }) => {
         api = new WebAssembly.Instance(msg.module, { ...imports, rechrom }).exports;
         if (msg.tid) {
           phase = 'wasi_thread_start';
-          if (imports.scriptruntime || imports.avif?.available()) {
+          if (imports.scriptruntime) {
             // The document thread has a synchronous Rust event loop. Suspend
-            // at host microtask checkpoints and asynchronous codec calls.
+            // at host microtask checkpoints.
             await WebAssembly.promising(api.wasi_thread_start)(msg.tid, msg.arg);
           } else {
             api.wasi_thread_start(msg.tid, msg.arg);

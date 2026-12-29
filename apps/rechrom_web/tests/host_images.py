@@ -1,9 +1,10 @@
-"""Check --minimal-web-api --images in Chromium, with and without host AVIF."""
+"""Exercise the minimal WebImageProvider through Rechrom's rendered pixels."""
 
 import argparse
 import base64
 import os
 from pathlib import Path
+import struct
 
 from playwright.sync_api import sync_playwright
 
@@ -13,34 +14,59 @@ WHITE = (ROOT / "crates/loader/image_decoders/tests/fixtures/avif-source/white_2
 BLUE = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGPkijrBwMDAxMDAwMDAAAANfAEwmu8nswAAAABJRU5ErkJggg=="
 )
-GUEST = """<!doctype html><style>body {margin:0;background:#222}</style>
+ANIMATED = base64.b64decode(
+    "R0lGODlhAgACAPAAAP8AAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQAFAAAACwAAAAAAgACAAACAoRRACH5BAAUAAAALAAAAAACAAIAgAD/AAAAAAIChFEAOw=="
+)
+# A 2x2 blue BGRA bitmap with a separate padded AND mask and a (1, 1) hotspot.
+DIB = struct.pack("<IiiHH6I", 40, 2, 4, 1, 32, 0, 16, 0, 0, 0, 0) + bytes([200, 90, 10, 255]) * 4 + bytes(8)
+CURSOR = struct.pack("<HHHBBBBHHII", 0, 2, 1, 2, 2, 0, 0, 1, 1, len(DIB), 22) + DIB
+# Only entry two should reach the host. Its PNG starts after both entries.
+ICON = (struct.pack("<HHH", 0, 1, 2)
+        + struct.pack("<BBBBHHII", 1, 1, 0, 0, 1, 32, 4, 38)
+        + struct.pack("<BBBBHHII", 2, 2, 0, 0, 1, 32, len(BLUE), 42) + bytes(4) + BLUE)
+GUEST = """<!doctype html><style>body {margin:0;background:#222}img{width:100px;height:100px}</style>
 <picture><source type="image/avif" srcset="white.avif">
-<img width="100" height="100" src="blue.png"></picture>
-<img width="100" height="100" src="blue.png">"""
+<img src="blue.png"></picture><img src="blue.png"><img src="blue.ico"><img src="blue.cur"><img src="anim.gif">"""
 
 
-def check(browser, url, disable=None):
-    host = disable is None
+def check(browser, url, *, canvas=False, avif=True):
     page = browser.new_page(viewport={"width": 800, "height": 480})
     requests = []
     page.on("request", lambda req: requests.append(req.url))
     page.route("**/welcome.html", lambda r: r.fulfill(content_type="text/html", body=GUEST))
     page.route("**/blue.png", lambda r: r.fulfill(content_type="image/png", body=BLUE))
+    page.route("**/blue.ico", lambda r: r.fulfill(content_type="image/x-icon", body=ICON))
+    page.route("**/blue.cur", lambda r: r.fulfill(content_type="image/x-icon", body=CURSOR))
+    page.route("**/anim.gif", lambda r: r.fulfill(content_type="image/gif", body=ANIMATED))
     page.route("**/white.avif", lambda r: r.fulfill(content_type="image/avif", body=WHITE))
-    if disable:
-        def disable_api(route):
-            response = route.fetch()
-            route.fulfill(response=response, body=f"{disable} = undefined;\n" + response.text())
-        page.route("**/rechrom/worker.js", disable_api)
+
+    def disable_api(route):
+        response = route.fetch()
+        prefix = "WebAssembly.Suspending = WebAssembly.promising = undefined;\n"
+        if canvas:
+            prefix += "self.ImageDecoder = undefined;\n"
+        if not avif:
+            prefix += """const bitmap = self.createImageBitmap;
+            self.createImageBitmap = blob => blob.type === 'image/avif'
+                ? Promise.reject(new Error('No AVIF')) : bitmap(blob);
+            """
+        route.fulfill(response=response, body=prefix + response.text())
+
+    page.route("**/rechrom/worker.js", disable_api)
+    page.route("**/rechrom/images.js", disable_api)
     try:
         page.goto(url, wait_until="commit")
         page.wait_for_function("document.querySelector('output')?.hidden")
         page.wait_for_function("""expected => {
           const ctx = document.querySelector('canvas').getContext('2d');
           const rgb = x => ctx.getImageData(x, 130, 1, 1).data.slice(0, 3).join();
-          return rgb(40) === expected && rgb(150) === '10,90,200';
-        }""", arg="255,255,255" if host else "10,90,200")
-        assert any(path.endswith("/white.avif") for path in requests) == host
+          return rgb(40) === expected && [150,250,350].every(x => rgb(x) === '10,90,200')
+            && rgb(450) === '255,0,0';
+        }""", arg="255,255,255" if avif else "10,90,200")
+        if not canvas:
+            page.wait_for_function("""() => document.querySelector('canvas').getContext('2d')
+                .getImageData(450,130,1,1).data[1] === 255""")
+        assert any(path.endswith("/white.avif") for path in requests) == avif
     finally:
         page.close()
 
@@ -53,7 +79,7 @@ if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=args.chromium)
         check(browser, args.url)
-        check(browser, args.url, "self.ImageDecoder")
-        check(browser, args.url, "WebAssembly.Suspending")
-        print(f"Chromium {browser.version} passed AVIF, PNG and picture fallback")
+        check(browser, args.url, canvas=True)
+        check(browser, args.url, canvas=True, avif=False)
+        print(f"Chromium {browser.version} passed WebCodecs, animation, Canvas, ICO/CUR and picture fallback")
         browser.close()

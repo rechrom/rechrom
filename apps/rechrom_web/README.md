@@ -162,25 +162,33 @@ entropy. Internal operations such as CSP hashing are independent.
 The full app injects `DefaultImageProvider`. The core preset omits bitmap
 decoders. Use `--no-images` to omit them from the full app.
 
-`--minimal-web-api --images` includes JPEG, PNG, GIF, WebP, BMP and ICO/CUR.
-It keeps the AVIF signature check but delegates still AVIF decoding to
-WebCodecs `ImageDecoder` in the Wasm Worker. This requires a secure context,
-host AVIF support and WebAssembly JavaScript Promise Integration (JSPI).
-Without them the provider omits AVIF from HTTP negotiation and typed
-picture sources. A direct AVIF URL then fails like any unsupported format.
-Use `--minimal-web-api --builtin-avif` for the same built-in AVIF backend
-as the full app, independent of host support. Video playback is separate.
+`--minimal-web-api --images` injects `platform_web::WebImageProvider`.
+The loader still checks file signatures, selects the ICO/CUR entry and
+retains cursor hotspots. A shared codec Worker decodes JPEG, PNG, GIF,
+WebP, BMP and AVIF using WebCodecs `ImageDecoder`. It returns the original
+orientation, composited frames, frame durations and loop count. Only the
+calling Wasm Worker waits via `Atomics.wait`. The codec Worker writes RGBA
+pixels into shared Wasm memory and wakes the caller. No JSPI is required.
 
+ICO/CUR and formats without WebCodecs support use `createImageBitmap`
+and a 2D `OffscreenCanvas`. This path returns an oriented snapshot, so
+animated files display their first frame. When WebCodecs lacks AVIF, the
+provider tests a small AVIF bitmap before advertising it to HTTP and
+typed picture sources. A host with neither AVIF path can use PNG fallback
+sources. Direct unsupported image URLs fail through the normal loader.
+
+Use `--minimal-web-api --builtin-avif` for the same built-in bitmap codecs
+as the full app, independent of host support. Video playback is separate.
 With the `--minimal-web-api --images` example running, use
-`python3 apps/rechrom_web/tests/host_images.py` in a Chromium environment
-with AVIF and JSPI to check both the host path and PNG fallback.
+`python3 apps/rechrom_web/tests/host_images.py` in Chromium to verify
+WebCodecs, Canvas snapshots, icon selection and picture fallback.
 
 ```rust
-use browser_app::{web_modules, DefaultImageProvider, Options};
+use browser_app::{web_modules, Options};
 use std::sync::Arc;
 
 let options = Options {
-    images: Some(Arc::new(DefaultImageProvider)),
+    images: Some(Arc::new(platform_web::WebImageProvider)),
     ..Options::with_features(None, web_modules::minimal)
 };
 ```
