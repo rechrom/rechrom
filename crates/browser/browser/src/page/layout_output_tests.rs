@@ -113,6 +113,30 @@ fn held(state: &PageState) -> u64 {
     main_document(&state).view.revision.get()
 }
 #[test]
+fn closing_page_releases_initial_document_and_scroll_controllers() {
+    crate::test_thread::run(|| {
+        let mut page = Page::ForTesting(constraints());
+        let initial_dom = Rc::downgrade(&main_document(&page.state).document.Handle());
+        page.ParseDocumentSource("<!doctype html><div style='height:2000px'></div>")
+            .unwrap();
+        page.EnsureInteractionScrollOwners();
+        let interaction = &page.state.interaction_engine;
+        let inputs = Rc::downgrade(interaction.EventHandling().Page());
+        let animators = Rc::downgrade(
+            &interaction
+                .Scrolling()
+                .UserScrollAnimators(page.state.FrameTree().root)
+                .expect("the scrollable document has a layout viewport"),
+        );
+
+        drop(page);
+        assert!(initial_dom.upgrade().is_none(), "select callbacks retained the initial DOM");
+        assert!(inputs.upgrade().is_none(), "autoscroll retained the page inputs");
+        assert!(animators.upgrade().is_none(), "the root viewport retained the scroll owner");
+    });
+}
+
+#[test]
 fn empty_animation_tick_same_scroll_same_interaction_and_failed_resource_keep_layout() {
     crate::test_thread::run(|| {
         let state =

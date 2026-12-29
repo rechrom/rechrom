@@ -10,6 +10,7 @@
 //! Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15:
 //! core/html/forms/select_type.cc, core/html/forms/html_select_element.cc.
 use interaction_output::core::editing::editing_behavior::InteractionTextSettings;
+use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
@@ -24,17 +25,21 @@ use crate::frame_host::{
 };
 use crate::ownership::InteractionDocument;
 
+// The Document owns both callbacks through its input value sanitizer and
+// DefaultActionState. Neither callback may keep that Document alive.
+type WeakDocument = Weak<RefCell<dom::DOM>>;
+
 /// The select controls of one Document and the frame that shows them.
 pub(crate) struct FrameSelectControls {
     units: Weak<FrameUnits>,
-    document: InteractionDocument,
+    document: WeakDocument,
     frame: FrameHostBinding,
 }
 
 impl FrameSelectControls {
     pub(crate) fn new(
         units: Weak<FrameUnits>,
-        document: InteractionDocument,
+        document: WeakDocument,
         frame: FrameHostBinding,
     ) -> Rc<Self> {
         Rc::new(Self {
@@ -49,9 +54,9 @@ impl FrameSelectControls {
     }
     /// LocalFrame::GetDocument() is still this Document.
     fn IsActive(&self) -> bool {
-        self.document
-            .try_borrow()
-            .is_ok_and(|owner| owner.GetDocument().IsActive())
+        self.document.upgrade().is_some_and(|document| {
+            document.try_borrow().is_ok_and(|owner| owner.GetDocument().IsActive())
+        })
     }
 }
 
@@ -79,11 +84,13 @@ impl SelectControlHost for FrameSelectControls {
     /// result.
     fn ScrollOptionIntoView(&self, select: u64, option: u64) {
         let _ = self.frame.UpdateLifecycle(LifecycleTarget::StyleAndLayout);
-        if !self.IsActive() {
-            return;
-        }
         let container = {
-            let owner = self.document.borrow();
+            let Some(document) = self.document.upgrade() else {
+                return;
+            };
+            let Ok(owner) = document.try_borrow() else {
+                return;
+            };
             let document = owner.GetDocument();
             let Some(select) = document.FindNodeById(select) else {
                 return;
@@ -184,30 +191,32 @@ impl SelectControlHost for FrameSelectControls {
 /// text-style and parsing callbacks), re-entering the frame's Interaction.
 pub(crate) struct FrameSelectControlLifecycle {
     units: Weak<FrameUnits>,
-    document: InteractionDocument,
+    document: WeakDocument,
 }
 
 impl FrameSelectControlLifecycle {
-    pub(crate) fn new(units: Weak<FrameUnits>, document: InteractionDocument) -> Rc<Self> {
+    pub(crate) fn new(units: Weak<FrameUnits>, document: WeakDocument) -> Rc<Self> {
         Rc::new(Self { units, document })
     }
-    fn Frame(&self) -> Option<crate::frame::Interaction<'static>> {
+    fn FrameAndDocument(&self) -> Option<(crate::frame::Interaction<'static>, InteractionDocument)> {
         AssertNoFrameViewOpen("Interaction::Apply");
-        Some(crate::frame::Interaction::ForFrameUnits(self.units.upgrade()?))
+        let document = self.document.upgrade()?;
+        let frame = crate::frame::Interaction::ForFrameUnits(self.units.upgrade()?);
+        Some((frame, document))
     }
 }
 
 impl dom::attribute_lifecycle::SelectControlLifecycle for FrameSelectControlLifecycle {
     /// HTMLSelectElement::UpdateTextStyleAndContent.
     fn TextStyleAndContentChanged(&self, select: u64) {
-        if let Some(frame) = self.Frame() {
-            frame.RefreshSelectTextStyleAndContent(&self.document, select);
+        if let Some((frame, document)) = self.FrameAndDocument() {
+            frame.RefreshSelectTextStyleAndContent(&document, select);
         }
     }
     /// HTMLSelectElement::FinishParsingChildren.
     fn FinishedParsingChildren(&self, select: u64) {
-        if let Some(frame) = self.Frame() {
-            frame.SelectFinishedParsingChildren(&self.document, select);
+        if let Some((frame, document)) = self.FrameAndDocument() {
+            frame.SelectFinishedParsingChildren(&document, select);
         }
     }
 }
@@ -219,10 +228,13 @@ impl<'a> crate::frame::Interaction<'a> {
     pub fn BindSelectControls(&self, document: &InteractionDocument, frame: FrameHostBinding) {
         let host = FrameSelectControls::new(
             Rc::downgrade(&self.units),
-            document.clone(),
+            Rc::downgrade(document),
             frame.clone(),
         );
-        let lifecycle = FrameSelectControlLifecycle::new(Rc::downgrade(&self.units), document.clone());
+        let lifecycle = FrameSelectControlLifecycle::new(
+            Rc::downgrade(&self.units),
+            Rc::downgrade(document),
+        );
         self.units.default_actions.default_action_state.SetSelectControlHost(
             document,
             host,

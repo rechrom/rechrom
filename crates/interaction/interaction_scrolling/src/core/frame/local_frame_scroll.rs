@@ -23,7 +23,7 @@
 // Source: third_party/blink/renderer/core/input/event_handler.cc:284-289
 
 use std::{
-    cell::RefCell,
+    cell::{OnceCell, RefCell},
     collections::HashMap,
     rc::{Rc, Weak},
     sync::Arc,
@@ -207,14 +207,15 @@ pub trait LocalFrameScrollFrame {
 pub struct LocalFrameScrollOwners {
     manager: Rc<ScrollManager>,
     owner: Rc<FrameScrollOwner>,
-    layout_viewport_identity: usize,
+    root_frame_viewport: Rc<RootFrameViewport>,
 }
 
 struct FrameScrollOwner {
     doors: FrameScrollDoors,
     frame: Rc<dyn LocalFrameScrollFrame>,
     animators: Rc<UserScrollAnimatorRegistry>,
-    root_frame_viewport: RefCell<Option<ScrollableAreaRef>>,
+    // The frame owns the root viewport. Its layout area points back here.
+    root_frame_viewport: OnceCell<Weak<RootFrameViewport>>,
     areas: RefCell<HashMap<usize, Weak<FrameScrollableArea>>>,
     wheel_areas: RefCell<HashMap<usize, Rc<FrameWheelScrollableArea>>>,
 }
@@ -716,7 +717,7 @@ impl ScrollLayoutBox {
         {
             NativeLogicalScrollingArea::Area(area) => Some(self.owner.Area(area)),
             NativeLogicalScrollingArea::RootFrame => {
-                self.owner.root_frame_viewport.borrow().as_ref().cloned()
+                Some(self.owner.root_frame_viewport.get()?.upgrade()?.AsScrollableArea())
             }
         }
     }
@@ -1034,7 +1035,7 @@ impl LocalFrameScrollOwners {
             doors,
             frame,
             animators,
-            root_frame_viewport: RefCell::new(None),
+            root_frame_viewport: OnceCell::new(),
             areas: RefCell::new(HashMap::new()),
             wheel_areas: RefCell::new(HashMap::new()),
         });
@@ -1042,11 +1043,8 @@ impl LocalFrameScrollOwners {
             .Layout(|engine| engine.Query().LayoutViewportLogicalScrollArea())
             .flatten()
             .map(|area| owner.NativeArea(area))?;
-        let layout_viewport_identity = layout_viewport.area.Identity();
-        let root = RootFrameViewport::new(layout_viewport);
-        owner
-            .root_frame_viewport
-            .replace(Some(root.AsScrollableArea()));
+        let root_frame_viewport = RootFrameViewport::new(layout_viewport);
+        owner.root_frame_viewport.set(Rc::downgrade(&root_frame_viewport)).unwrap();
         let scroll_frame = Rc::new(ScrollFrame {
             owner: owner.clone(),
         });
@@ -1056,7 +1054,7 @@ impl LocalFrameScrollOwners {
         Some(Self {
             manager: Rc::new(ScrollManager::new(scroll_frame, services)),
             owner,
-            layout_viewport_identity,
+            root_frame_viewport,
         })
     }
 
@@ -1072,7 +1070,7 @@ impl LocalFrameScrollOwners {
     }
 
     pub fn LayoutViewportIdentity(&self) -> usize {
-        self.layout_viewport_identity
+        self.root_frame_viewport.LayoutViewport().area.Identity()
     }
 
     /// ScrollableArea::OnScrollFinished (scrollable_area.cc:1183-1187) for

@@ -62,7 +62,7 @@ use interaction_input::public::common::input::{
     web_gesture_event::WebGestureEvent, web_input_event::WebInputEvent,
     web_mouse_event::WebMouseEvent, web_pointer_properties::PointF,
 };
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 /// A child-frame query preserves the distinction between no embedded view and
 /// a remote view. A remote frame is not treated as a missing local frame.
@@ -351,7 +351,8 @@ impl PageEventHandlerFrameOwners {
 /// override; the ChromeClient's autoscroll calls leave as ChromeEffects.
 struct MiddleClickAutoscrollFrame {
     host: FrameHostBinding,
-    page: Rc<PageInputControllers>,
+    // PageInputControllers owns the autoscroll service and its stop host.
+    page: Weak<PageInputControllers>,
     output: Option<interaction_output::OutputEmitter>,
 }
 impl MiddleClickAutoscrollFrame {
@@ -368,12 +369,12 @@ impl MiddleClickAutoscrollFrame {
 /// AutoscrollController (`PageMouseAutoscroll`) stops through it.
 pub(crate) fn PageAutoscrollHost(
     root: FrameHostBinding,
-    page: Rc<PageInputControllers>,
+    page: &Rc<PageInputControllers>,
     output: Option<interaction_output::OutputEmitter>,
 ) -> Rc<dyn AutoscrollStopServices> {
     Rc::new(MiddleClickAutoscrollFrame {
         host: root,
-        page,
+        page: Rc::downgrade(page),
         output,
     })
 }
@@ -389,7 +390,10 @@ impl AutoscrollStopServices for MiddleClickAutoscrollFrame {
             active,
         });
         if !active {
-            let performance = self.page.Source(root).and_then(|source| {
+            let Some(page) = self.page.upgrade() else {
+                return;
+            };
+            let performance = page.Source(root).and_then(|source| {
                 source.interaction.units.event_dispatch.event_timing.borrow().clone()
             });
             if let Some(performance) = performance {
@@ -404,7 +408,9 @@ impl AutoscrollStopServices for MiddleClickAutoscrollFrame {
         });
     }
     fn SetCursorOverridden(&self, overridden: bool) {
-        self.page.SetCursorOverridden(overridden);
+        if let Some(page) = self.page.upgrade() {
+            page.SetCursorOverridden(overridden);
+        }
     }
     /// frame->LocalFrameRoot().GetEventHandler().ScheduleCursorUpdate()
     /// (autoscroll_controller.cc StopMiddleClickAutoscroll;
@@ -412,7 +418,8 @@ impl AutoscrollStopServices for MiddleClickAutoscrollFrame {
     fn UpdateCursor(&self) {
         let timers = self
             .page
-            .Frame(self.host.host.Root())
+            .upgrade()
+            .and_then(|page| page.Frame(self.host.host.Root()))
             .and_then(|handling| handling.Timers());
         if let Some(timers) = timers {
             if !timers.cursor_update.IsActive() {
@@ -463,9 +470,9 @@ impl AutoscrollFrame for MiddleClickAutoscrollFrame {
             PanningCursor::Horizontal => C::kMiddlePanningHorizontal,
             PanningCursor::Middle => C::kMiddlePanning,
         };
-        self.page
-            .hit_testing
-            .ForceCursor(crate::output::Cursor::Standard(kind));
+        if let Some(page) = self.page.upgrade() {
+            page.hit_testing.ForceCursor(crate::output::Cursor::Standard(kind));
+        }
     }
     /// ChromeClient::AutoscrollStart (chrome_client.h).
     fn SystemAutoscrollStart(&self, position: PointF) {
@@ -505,7 +512,7 @@ impl PageEventHandlerFrame {
         };
         let middle_click_frame = Rc::new(MiddleClickAutoscrollFrame {
             host: owners.host.clone(),
-            page: owners.page.clone(),
+            page: Rc::downgrade(&owners.page),
             output: owners.output.clone(),
         });
         Ok(Rc::new(Self {

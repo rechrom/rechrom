@@ -458,7 +458,7 @@ impl InteractionEngine {
         };
         let stop = crate::event_handling_unit::event_handler_frame::PageAutoscrollHost(
             root,
-            page.clone(),
+            &page,
             Some(self.output.Emitter()),
         );
         let autoscroll = crate::event_handling_unit::mouse_autoscroll::PageMouseAutoscroll::new(
