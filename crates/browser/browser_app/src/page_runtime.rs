@@ -11,7 +11,7 @@ use crate::{
         ContentFrameProvenance, Document, FrameProvenance, PageFrame, ResizeProvenance,
     },
     renderer_runtime::RendererRuntime,
-    sequence_manager::{Next, SequenceSender},
+    scheduler::{Next, TaskRunner},
     window_runtime,
 };
 use browser::page::{
@@ -48,7 +48,7 @@ mod input_frame;
 use input_frame::{lift_time, FrameSubscription, FrameWait, HostPanFrame, PendingInput};
 
 pub(crate) struct FrameRoute {
-    sender: SequenceSender<ImplCommand>,
+    sender: TaskRunner<ImplCommand>,
     visible: Arc<AtomicBool>,
     document: Document,
     /// CompositorFrameSinkSupport::client_needs_begin_frame_: the impl
@@ -420,7 +420,7 @@ pub(crate) enum ImplCommand {
 /// turn. Delivering it through another pool and its timer thread added two
 /// cross-thread wakeups between BeginFrame and draw.
 struct ImplThreadTaskRunner {
-    sender: SequenceSender<ImplCommand>,
+    sender: TaskRunner<ImplCommand>,
 }
 impl executor::Executor for ImplThreadTaskRunner {
     fn execute(&self, task: executor::Task) -> io::Result<()> {
@@ -439,7 +439,7 @@ impl executor::Executor for ImplThreadTaskRunner {
 
 struct WakingExecutor {
     inner: Arc<dyn executor::Executor>,
-    sender: SequenceSender<ImplCommand>,
+    sender: TaskRunner<ImplCommand>,
     pending: Arc<AtomicBool>,
     generation: Arc<AtomicU64>,
     trace_name: &'static str,
@@ -447,7 +447,7 @@ struct WakingExecutor {
 impl WakingExecutor {
     fn new(
         inner: Arc<dyn executor::Executor>,
-        sender: SequenceSender<ImplCommand>,
+        sender: TaskRunner<ImplCommand>,
         pending: Arc<AtomicBool>,
         generation: Arc<AtomicU64>,
         trace_name: &'static str,
@@ -528,7 +528,7 @@ impl BeginFrameSource for FrameDemand {
 /// updates are limited to one in flight; while its CompositorFrame ACK is
 /// pending only the latest requested properties are retained.
 struct VisualPropertiesThrottle {
-    document_sender: SequenceSender<Command>,
+    document_sender: TaskRunner<Command>,
     last_sent: Viewport,
     insets: PageInsets,
     ack_pending: bool,
@@ -536,7 +536,7 @@ struct VisualPropertiesThrottle {
 }
 
 impl VisualPropertiesThrottle {
-    fn new(document_sender: SequenceSender<Command>, initial: Viewport, insets: PageInsets) -> Self {
+    fn new(document_sender: TaskRunner<Command>, initial: Viewport, insets: PageInsets) -> Self {
         Self {
             document_sender,
             last_sent: initial,
@@ -595,8 +595,8 @@ pub(crate) struct Handle {
     pub selection: crate::touch_selection::TouchSelectionController,
     subscription: Arc<FrameSubscription>,
     pub document: Document,
-    document_sender: SequenceSender<Command>,
-    impl_sender: SequenceSender<ImplCommand>,
+    document_sender: TaskRunner<Command>,
+    impl_sender: TaskRunner<ImplCommand>,
     visible: Arc<AtomicBool>,
     routes: FrameRoutes,
     source: Arc<FrameDemand>,
@@ -802,8 +802,10 @@ pub(crate) struct Params {
 pub(crate) fn spawn(renderer: &RendererRuntime, params: Params) -> io::Result<Handle> {
     let document = params.document;
     let controls = params.controls;
-    let (doc_sender, doc_receiver) = renderer.main.thread_for(document.0, controls)?.channel();
-    let (impl_sender, impl_receiver) = renderer.compositor.channel();
+    let doc_queue = renderer.main.create_queue(document.0, controls)?;
+    let impl_queue = renderer.compositor.create_queue(document.0, controls)?;
+    let doc_sender = doc_queue.runner();
+    let impl_sender = impl_queue.runner();
     let visual_properties = Arc::new(Mutex::new(VisualPropertiesThrottle::new(
         doc_sender.clone(),
         params.viewport,
@@ -844,7 +846,6 @@ pub(crate) fn spawn(renderer: &RendererRuntime, params: Params) -> io::Result<Ha
         }),
     );
     let impl_reporter = reporter.clone();
-    let impl_self = impl_sender.clone();
     let impl_source = params.source.clone();
     let impl_frames = params.frames.clone();
     let impl_events = params.events.clone();
@@ -854,10 +855,10 @@ pub(crate) fn spawn(renderer: &RendererRuntime, params: Params) -> io::Result<Ha
     let font_render = params.context.platform.fonts.render;
     let scroll = params.context.platform.input.scroll;
     let target_id = if document.0 == 0 { 2 } else { 1 };
-    impl_sender
+    impl_queue
         .register(
             target_id,
-            move || {
+            move |impl_receiver, impl_self| {
                 let mut turn = compositor_sequence(
                     scroll,
                     font_render,
@@ -892,16 +893,15 @@ pub(crate) fn spawn(renderer: &RendererRuntime, params: Params) -> io::Result<Ha
             error
         })?;
     let doc_source = source.clone();
-    let wake = doc_sender.clone();
     let doc_impl_sender = impl_sender.clone();
     let doc_impl_shutdown = impl_sender.clone();
     let routes = params.routes.clone();
     let doc_reporter = reporter.clone();
     let finished = reporter.clone();
-    doc_sender
+    doc_queue
         .register(
             target_id,
-            move || {
+            move |doc_receiver, wake| {
                 document_sequence(
                     params,
                     doc_receiver,
@@ -954,8 +954,8 @@ struct ErrorReporter {
     failure: Arc<Mutex<Option<PageError>>>,
     visible: Arc<AtomicBool>,
     routes: FrameRoutes,
-    document_sender: SequenceSender<Command>,
-    impl_sender: SequenceSender<ImplCommand>,
+    document_sender: TaskRunner<Command>,
+    impl_sender: TaskRunner<ImplCommand>,
 }
 impl ErrorReporter {
     fn event(
@@ -1084,7 +1084,7 @@ struct ImplPresentation {
     input_scale: f64,
     frames: mpsc::Sender<window_runtime::Command>,
     document: Document,
-    document_sender: SequenceSender<Command>,
+    document_sender: TaskRunner<Command>,
     /// Only requests not yet bound to a cc submission live here. The
     /// document's WidgetPresentationTiming owns token matching and retries.
     pending_event_timing_requests: Vec<u64>,
@@ -1121,7 +1121,7 @@ impl ImplPresentation {
         clock: browser::page::PageCompositorClockMapping,
         frames: mpsc::Sender<window_runtime::Command>,
         document: Document,
-        document_sender: SequenceSender<Command>,
+        document_sender: TaskRunner<Command>,
         reclaim: Arc<dyn Fn(Vec<PageReturnedResource>) + Send + Sync>,
         viewport: Viewport,
         visual_properties_ack: Arc<dyn Fn() + Send + Sync>,
@@ -1481,7 +1481,7 @@ impl ImplPresentation {
     fn deliver_input_effects(
         &mut self,
         effects: Vec<FindScrollTargetRequest>,
-        main: &SequenceSender<Command>,
+        main: &TaskRunner<Command>,
     ) {
         if !effects.is_empty() {
             let _ = main.send(Command::CompositorEffects { effects });
@@ -1493,7 +1493,7 @@ impl ImplPresentation {
     fn deliver_fling_output(
         &mut self,
         output: FlingControllerOutput,
-        main: &SequenceSender<Command>,
+        main: &TaskRunner<Command>,
     ) -> Result<(), RuntimeFailure> {
         if browser_tracing::enabled() {
             use interaction::input_events::web::Type;
@@ -1613,7 +1613,7 @@ impl ImplPresentation {
     fn ack_touch(
         &mut self,
         ack: TouchDisposition,
-        main: &SequenceSender<Command>,
+        main: &TaskRunner<Command>,
     ) -> Result<(), RuntimeFailure> {
         if ack.document_generation != self.input_document_generation {
             return Ok(());
@@ -1642,7 +1642,7 @@ impl ImplPresentation {
     fn handle_gesture(
         &mut self,
         gesture: WebGestureEvent,
-        main: &SequenceSender<Command>,
+        main: &TaskRunner<Command>,
     ) -> Result<(), RuntimeFailure> {
         // The release step belongs to touch delivery, even if the page
         // acknowledged the gesture later. Keep its timestamp for edge impact.
@@ -1665,7 +1665,7 @@ impl ImplPresentation {
     fn forward_gesture(
         &mut self,
         mut dispatch: ForwardedGesture<()>,
-        main: &SequenceSender<Command>,
+        main: &TaskRunner<Command>,
     ) -> Result<(), RuntimeFailure> {
         use interaction::input_events::web::CursorControlDisposition;
         browser::page::ScaleGestureForRenderer(&mut dispatch.event);
@@ -1717,7 +1717,7 @@ impl ImplPresentation {
     fn finish_gesture_input(
         &mut self,
         result: CompositorWheelResult,
-        main: &SequenceSender<Command>,
+        main: &TaskRunner<Command>,
     ) -> Result<(), RuntimeFailure> {
         self.gesture_acks(&result.gesture_acks);
         self.deliver_input_effects(result.effects, main);
@@ -1739,7 +1739,7 @@ impl ImplPresentation {
     fn expire_gesture_debounce(
         &mut self,
         now: interaction::events::TimeTicks,
-        main: &SequenceSender<Command>,
+        main: &TaskRunner<Command>,
     ) -> Result<(), RuntimeFailure> {
         let effects = self.gestures.ExpireDebounce(now, !self.viewport.valid());
         for effect in effects {
@@ -1938,8 +1938,8 @@ fn compositor_sequence(
     scroll: platform::ScrollPreferences,
     font_render: platform::font::FontRenderSettings,
     receiver: mpsc::Receiver<ImplCommand>,
-    self_sender: SequenceSender<ImplCommand>,
-    main: SequenceSender<Command>,
+    self_sender: TaskRunner<ImplCommand>,
+    main: TaskRunner<Command>,
     document: Document,
     viewport: Viewport,
     raster_executor: Arc<dyn executor::Executor>,
@@ -2846,7 +2846,7 @@ impl DocumentQueue {
     }
 }
 struct Client {
-    document_sender: SequenceSender<Command>,
+    document_sender: TaskRunner<Command>,
     controls: bool,
     accepts_load_drops: bool,
     services: Arc<platform::host::WindowServices>,
@@ -2857,7 +2857,7 @@ struct Client {
     devtools_drag: Rc<RefCell<crate::devtools_drag::DevToolsDragShared>>,
 }
 
-fn loading_wake_callback(wake: SequenceSender<Command>) -> loader::network::URLWakeCallback {
+fn loading_wake_callback(wake: TaskRunner<Command>) -> loader::network::URLWakeCallback {
     Arc::new(move || {
         // Resource and compilation completions are distinct networking/
         // worker tasks in Chromium. Page intentionally admits one loading
@@ -3211,7 +3211,7 @@ fn set_file_input_files(
     services: &platform::host::WindowServices,
     page: &mut Page,
     request: devtools::FileInputFiles,
-    wake: &SequenceSender<Command>,
+    wake: &TaskRunner<Command>,
 ) -> Result<(), String> {
     let (frame, input) = match (request.backend_node_id, &request.element_id) {
         (Some(node), _) => (request.frame_id, node),
@@ -3422,10 +3422,10 @@ fn apply_patch(
 fn document_sequence(
     params: Params,
     receiver: mpsc::Receiver<Command>,
-    wake: SequenceSender<Command>,
+    wake: TaskRunner<Command>,
     source: Arc<FrameDemand>,
     reporter: ErrorReporter,
-    impl_sender: SequenceSender<ImplCommand>,
+    impl_sender: TaskRunner<ImplCommand>,
 ) -> io::Result<impl FnMut() -> io::Result<Next>> {
     let mut viewport = params.viewport;
     let mut insets = params.insets;
@@ -4390,7 +4390,7 @@ fn CompositorThreadTaskOf(command: ImplCommand) -> browser::page::CompositorThre
 }
 fn send_event_timing_requests(
     page: &Page,
-    sender: &SequenceSender<ImplCommand>,
+    sender: &TaskRunner<ImplCommand>,
     request_main_frame: bool,
 ) -> io::Result<()> {
     let requests = page.TakeEventTimingPresentationRequests();
@@ -4414,7 +4414,7 @@ mod queue_tests {
 
     #[test]
     fn queued_input_precedes_gc_even_behind_transport_wakes() {
-        let (sender, receiver) = crate::sequence_manager::SequenceThread::test_channel();
+        let (sender, receiver) = TaskRunner::test_channel();
         let mut queue = DocumentQueue::new();
         queue.post(Command::CollectLayoutHeap);
         sender.send(Command::Wake).unwrap();
@@ -4448,7 +4448,7 @@ mod queue_tests {
 
     #[test]
     fn each_resource_wake_retains_its_own_page_task() {
-        let (sender, receiver) = crate::sequence_manager::SequenceThread::test_channel();
+        let (sender, receiver) = TaskRunner::test_channel();
         let mut queue = DocumentQueue::new();
         sender.send(Command::Wake).unwrap();
         sender.send(Command::Wake).unwrap();
@@ -4463,7 +4463,7 @@ mod queue_tests {
 
     #[test]
     fn independent_loading_completions_survive_bootstrap_task() {
-        let (sender, receiver) = crate::sequence_manager::SequenceThread::test_channel();
+        let (sender, receiver) = TaskRunner::test_channel();
         let wake = loading_wake_callback(sender);
         let mut queue = DocumentQueue::new();
 
@@ -4480,7 +4480,7 @@ mod queue_tests {
 
     #[test]
     fn resize_tasks_coalesce_to_the_latest_viewport() {
-        let (sender, receiver) = crate::sequence_manager::SequenceThread::test_channel();
+        let (sender, receiver) = TaskRunner::test_channel();
         let mut queue = DocumentQueue::new();
         let started = Instant::now();
         for (sample, width) in [900, 901, 902].into_iter().enumerate() {
@@ -4507,7 +4507,7 @@ mod queue_tests {
 
     #[test]
     fn visual_properties_keep_local_insets_with_their_surface() {
-        let (sender, receiver) = crate::sequence_manager::SequenceThread::test_channel();
+        let (sender, receiver) = TaskRunner::test_channel();
         let initial = Viewport::for_content(402, 874, 3., 0);
         let mut throttle = VisualPropertiesThrottle::new(sender, initial, PageInsets::default());
         let mut request = ResizeRequest::new(initial, Instant::now());
@@ -4534,7 +4534,7 @@ mod queue_tests {
 
     #[test]
     fn visual_properties_wait_for_one_frame_ack_and_keep_latest() {
-        let (sender, receiver) = crate::sequence_manager::SequenceThread::test_channel();
+        let (sender, receiver) = TaskRunner::test_channel();
         let initial = Viewport {
             toolbar_height: 0,
             toolbar_at_bottom: false,
@@ -4576,7 +4576,7 @@ mod queue_tests {
 
     #[test]
     fn identical_visual_properties_do_not_create_an_ack_dependency() {
-        let (sender, receiver) = crate::sequence_manager::SequenceThread::test_channel();
+        let (sender, receiver) = TaskRunner::test_channel();
         let initial = Viewport {
             toolbar_height: 0,
             toolbar_at_bottom: false,
@@ -4596,7 +4596,7 @@ mod queue_tests {
 
     #[test]
     fn shown_sync_restores_resize_dropped_while_hidden() {
-        let (sender, receiver) = crate::sequence_manager::SequenceThread::test_channel();
+        let (sender, receiver) = TaskRunner::test_channel();
         let initial = Viewport {
             toolbar_height: 0,
             toolbar_at_bottom: false,
@@ -4634,7 +4634,7 @@ mod queue_tests {
 
     #[test]
     fn scale_only_visual_properties_are_not_ack_throttled() {
-        let (sender, receiver) = crate::sequence_manager::SequenceThread::test_channel();
+        let (sender, receiver) = TaskRunner::test_channel();
         let initial = Viewport {
             toolbar_height: 0,
             toolbar_at_bottom: false,

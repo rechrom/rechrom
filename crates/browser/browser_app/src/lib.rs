@@ -31,7 +31,7 @@ mod page_runtime;
 mod presentation_runtime;
 mod profile;
 mod renderer_runtime;
-mod sequence_manager;
+mod scheduler;
 mod screencast;
 mod tabs;
 mod user_agent_metadata;

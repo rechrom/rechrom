@@ -18,7 +18,7 @@
 //! StartNewEnumeration), ui/shell_dialogs/execute_select_file_win.cc
 //! (ExecuteSelectSingleFile, ExecuteSelectMultipleFile, ExecuteSelectFolder),
 //! content/browser/web_contents/file_chooser_impl.cc.
-use crate::sequence_manager::SequenceSender;
+use crate::scheduler::TaskRunner;
 
 use browser::page::{FileChooserCompletion, RunFileChooserRequest};
 use platform::host::{Reply, WindowServices};
@@ -29,7 +29,7 @@ use platform::host::{Reply, WindowServices};
 pub(crate) fn run(
     request: RunFileChooserRequest,
     services: &WindowServices,
-    reply: SequenceSender<crate::page_runtime::Command>,
+    reply: TaskRunner<crate::page_runtime::Command>,
 ) {
     let request_id = request.request_id;
     let completion = Reply::new(move |result| {
@@ -51,7 +51,7 @@ pub(crate) fn enumerate_for_input(
     frame: Option<u64>,
     input: u64,
     directory: String,
-    reply: SequenceSender<crate::page_runtime::Command>,
+    reply: TaskRunner<crate::page_runtime::Command>,
 ) {
     let send = move |result| {
         let _ = reply.send(crate::page_runtime::Command::FileInputDirectoryFiles {

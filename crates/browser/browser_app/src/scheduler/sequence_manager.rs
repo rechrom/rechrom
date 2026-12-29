@@ -42,13 +42,13 @@ struct Sequence {
     finished: Box<dyn FnOnce(io::Result<()>) + Send>,
 }
 
-pub(crate) struct SequenceSender<T> {
+pub(crate) struct TaskRunner<T> {
     commands: mpsc::Sender<T>,
     ready: Arc<AtomicBool>,
     thread: mpsc::Sender<Signal>,
 }
 
-impl<T> Clone for SequenceSender<T> {
+impl<T> Clone for TaskRunner<T> {
     fn clone(&self) -> Self {
         Self {
             commands: self.commands.clone(),
@@ -58,7 +58,7 @@ impl<T> Clone for SequenceSender<T> {
     }
 }
 
-impl<T> SequenceSender<T> {
+impl<T> TaskRunner<T> {
     pub(crate) fn send(&self, command: T) -> Result<(), mpsc::SendError<T>> {
         self.commands.send(command)?;
         // Publish before waking. Clearing ready before draining the mailbox
@@ -69,28 +69,48 @@ impl<T> SequenceSender<T> {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_channel() -> (Self, mpsc::Receiver<T>) {
+        let queue = SequenceManager(mpsc::channel().0).create_queue();
+        (queue.runner, queue.receiver)
+    }
+}
+
+/// Registration consumes the queue. Clones of its runner can only post
+/// commands, including before the factory starts on the owner thread.
+pub(crate) struct TaskQueue<T> {
+    runner: TaskRunner<T>,
+    receiver: mpsc::Receiver<T>,
+}
+
+impl<T: Send + 'static> TaskQueue<T> {
+    pub(crate) fn runner(&self) -> TaskRunner<T> {
+        self.runner.clone()
+    }
+
     pub(crate) fn register<F: FnMut() -> io::Result<Next> + 'static>(
-        &self,
+        self,
         target_id: u64,
-        create: impl FnOnce() -> io::Result<F> + Send + 'static,
+        create: impl FnOnce(mpsc::Receiver<T>, TaskRunner<T>) -> io::Result<F> + Send + 'static,
         finished: impl FnOnce(io::Result<()>) + Send + 'static,
     ) -> io::Result<()> {
-        self.thread
+        let Self { runner, receiver } = self;
+        let thread = runner.thread.clone();
+        thread
             .send(Signal::Register {
-                ready: self.ready.clone(),
+                ready: runner.ready.clone(),
                 target_id,
-                create: Box::new(move || Ok(Box::new(create()?))),
+                create: Box::new(move || Ok(Box::new(create(receiver, runner)?))),
                 finished: Box::new(finished),
             })
             .map_err(|_| io::Error::other("renderer thread stopped"))
     }
 }
 
-#[derive(Clone)]
-pub(crate) struct SequenceThread(mpsc::Sender<Signal>);
+pub(super) struct SequenceManager(mpsc::Sender<Signal>);
 
-impl SequenceThread {
-    pub(crate) fn start(
+impl SequenceManager {
+    pub(super) fn start(
         name: String,
         stack: usize,
         initialize: platform::ThreadInitializer,
@@ -107,19 +127,18 @@ impl SequenceThread {
         Ok(Self(thread))
     }
 
-    pub(crate) fn channel<T>(&self) -> (SequenceSender<T>, mpsc::Receiver<T>) {
+    // SequenceManagerImpl::CreateTaskQueueImpl (316-328). Every queue has
+    // its own mailbox and wake flag, even if the owner is shared.
+    pub(super) fn create_queue<T>(&self) -> TaskQueue<T> {
         let (commands, receiver) = mpsc::channel();
-        let sender = SequenceSender {
-            commands,
-            ready: Arc::new(AtomicBool::new(false)),
-            thread: self.0.clone(),
-        };
-        (sender, receiver)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn test_channel<T>() -> (SequenceSender<T>, mpsc::Receiver<T>) {
-        Self(mpsc::channel().0).channel()
+        TaskQueue {
+            runner: TaskRunner {
+                commands,
+                ready: Arc::new(AtomicBool::new(false)),
+                thread: self.0.clone(),
+            },
+            receiver,
+        }
     }
 }
 

@@ -20,7 +20,7 @@
 //! Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15:
 //! content/browser/web_contents/web_contents_impl.cc:956-1002,7557-7569,
 //! 9061-9086; third_party/blink/public/mojom/choosers/color_chooser.mojom.
-use crate::sequence_manager::SequenceSender;
+use crate::scheduler::TaskRunner;
 use std::sync::Arc;
 
 use browser::page::{ColorChooserCompletion, RunColorChooserRequest};
@@ -32,10 +32,10 @@ use crate::page_runtime::Command;
 pub(crate) fn run(
     request: RunColorChooserRequest,
     services: &platform::host::WindowServices,
-    reply: SequenceSender<Command>,
+    reply: TaskRunner<Command>,
 ) {
     let chooser_id = request.chooser_id;
-    let send = move |reply_sender: &SequenceSender<Command>, color: Option<u32>, end: bool| {
+    let send = move |reply_sender: &TaskRunner<Command>, color: Option<u32>, end: bool| {
         if let Some(color) = color {
             let _ = reply_sender.send(Command::ColorChooserReplied(ColorChooserCompletion {
                 chooser_id,
