@@ -37,10 +37,24 @@
 
 ## Desktop, mobile, WebAssembly, and Node.js
 
-Rechrom renders its own controls. The address bar and the site you visit
-are separate pages running on the same Rust engine. Native apps bundle
-the engine and use the platform for input and display,
-so they don’t need a system WebView.
+Desktop, iOS, Android, and Web share one Rust browser application.
+The platform layer routes input to the browser and presents frames
+through each host’s OutputDevice.
+
+```text
+          browser_app
+       input ▲   ▼ frames
+            platform
+    ┌───────┬──┴────┬──────┐
+ Desktop   iOS   Android  Web
+    ├─ Windows          (Wasm)
+    ├─ macOS
+    ├─ Linux
+    └─ Headless ◄── Node.js
+```
+
+Rechrom renders the address bar and the site you visit as separate pages
+on the same engine. Native apps bundle the engine and need no system WebView.
 
 - **[Windows, macOS, Linux](apps/rechrom_desktop)** — Run in a native window or headless.
 - **[iOS](apps/rechrom_ios) and [Android](apps/rechrom_android)** — Both apps share a floating address bar and reuse tab frames for previews.
@@ -63,20 +77,33 @@ as Rust crates with small, typed interfaces. Each stage owns its
 state, so you can use the parts of the pipeline your app needs.
 
 ```text
-Loader ──► DOM ◄──► JavaScript
-            ▼
-          Style
-            ▼
-         LayoutNG ──► Geometry
-            ▼
-          Paint
-            ▼
-        Compositor ──► Display
+      Loader
+         │
+    DOM / CSSOM ◄─► JavaScript
+         │
+    StyleEngine
+         │  ComputedStyle
+    LayoutEngine
+         │  LayoutResult
+      PrePaint
+         │
+    PaintEngine
+         │  PaintArtifact
+      Layerize
+         │  CommitState
+     Compositor
+         │  CompositorFrame
+         ▼
+        Viz
+         │  VizOutput
+      Renderer
+         │  OutputFrame
+    OutputDevice
 ```
 
-**Layout is decoupled from painting.** Combine the DOM, StyleEngine, and
-LayoutEngine to get element bounds and line breaks. Draw the result with
-your own renderer or let Rechrom paint it.
+**Layout is decoupled from painting.** LayoutEngine uses Chromium’s LayoutNG
+algorithms to compute element bounds and line breaks. You can read those
+results directly, draw with your own renderer, or let Rechrom paint the page.
 
 **Layout in Node.js** · *Proposed API (pseudocode)*
 
