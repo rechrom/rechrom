@@ -428,12 +428,17 @@ impl DeleteSelectionCommand {
             need_placeholder = has_placeholder && line_break_before && !line_break_end;
         }
         if need_placeholder {
+            // delete_selection_command.cc:1470-1491. A text control must
+            // exclude the caret placeholder from its serialized IME value.
+            let br = match ending.AnchorNode() {
+                Some(&node) if ctx.IsInTextControl(node) => ctx.CreateTextControlPlaceholderBreak(node)?,
+                _ => ctx.CreateElement("br")?,
+            };
             ending = Self::RemoveRedundantBlocks(ctx, &ending)?;
             if ending
                 .AnchorNode()
                 .is_some_and(|node| ctx.IsConnected(node))
             {
-                let br = ctx.CreateElement("br")?;
                 InsertNodeAt(ctx, br, &ending)?;
             }
         }
