@@ -1,7 +1,8 @@
-//! The bitmap-only port of SkTypeface and SkScalerContext (SkTypeface.h:369-440,
+//! The Web port of SkTypeface and SkScalerContext (SkTypeface.h:369-440,
 //! SkScalerContext.h:391-455). SkStrike owns the measured bounds and A8 storage.
 //! No JS object is shared between the layout and raster workers.
-use super::{Face, PlatformFont};
+use super::{DataFace, Face, PlatformFont};
+use font_engine::embedder::{FontMetric, OpenTypeVariation, OutlineVerb};
 use skia::{
     include::core::{
         SkFontArguments::{Coordinate, SkFontArguments},
@@ -19,6 +20,7 @@ use skia::{
         SkMask::Format,
         SkMaskFilter::SkMaskFilter,
         SkMatrix::SkMatrix,
+        SkPathBuilder::SkPathBuilder,
         SkPathEffect::SkPathEffect,
         SkPoint::SkPoint,
         SkRect::SkRect,
@@ -65,6 +67,7 @@ extern "C" {
         height: i32,
         stride: usize,
         out: *mut c_void,
+        color: bool,
     );
 }
 
@@ -88,9 +91,36 @@ impl SkTypefaceVirtuals for Typeface {
     unsafe fn onMakeClone(
         &self,
         owner: &SkTypefaceRef,
-        _: &SkFontArguments,
+        args: &SkFontArguments,
     ) -> Option<SkTypefaceRef> {
-        Some(owner.clone())
+        let position = args.getVariationDesignPosition();
+        let Some(data) = &self.0.data else {
+            return Some(owner.clone());
+        };
+        if position.coordinateCount <= 0 || data.canvas_id.is_some() {
+            return Some(owner.clone());
+        }
+        // SkTypeface::makeClone lends the coordinates for this call only.
+        let axes = unsafe {
+            std::slice::from_raw_parts(position.coordinates, position.coordinateCount as usize)
+        };
+        let variations: Vec<_> = axes
+            .iter()
+            .map(|axis| OpenTypeVariation {
+                tag: axis.axis,
+                value: axis.value,
+            })
+            .collect();
+        Some(typeface(Arc::new(Face {
+            selection: self.0.selection.clone(),
+            css: self.0.css.clone(),
+            data: Some(DataFace {
+                canvas_id: None,
+                color: false,
+                font: data.font.WithSizeAndVariations(1., &variations),
+            }),
+            map: Default::default(),
+        })))
     }
 
     unsafe fn onCreateScalerContext(
@@ -131,6 +161,14 @@ impl SkTypefaceVirtuals for Typeface {
     fn onFilterRec(&self, rec: &mut SkScalerContextRec) {
         rec.fMaskFormat = Format::kA8_Format;
         rec.fFlags &= !flags::GEN_A8_FROM_LCD;
+        if self
+            .0
+            .data
+            .as_ref()
+            .is_some_and(|data| data.canvas_id.is_none())
+        {
+            rec.useStrokeForFakeBold();
+        }
         rec.ignore_pre_blend();
     }
 
@@ -246,8 +284,23 @@ impl SkScalerContextVirtual for Strike {
     }
 
     unsafe fn generateMetrics(&mut self, g: &SkGlyph, _: &mut SkArenaAlloc) -> GlyphMetrics {
-        let [advance, l, t, r, b] = self.metrics(self.face.scalar(g.getGlyphID()));
         let mut result = GlyphMetrics::new(Format::kA8_Format);
+        if let Some(data) = &self.face.data {
+            if data.canvas_id.is_none() {
+                // SkCustomTypeface.cpp:274-296. The strike derives both ink
+                // bounds and its cached A8 mask from the same outline.
+                let advance = data.font.HorizontalAdvance(u32::from(g.getGlyphID()));
+                result.advance = self
+                    .matrix
+                    .mapPoint(SkPoint::make(advance as f32 * self.size, 0.));
+                result.computeFromPath = true;
+                return result;
+            }
+            if data.color && data.font.HasColorGlyph(g.getGlyphID()) {
+                result.maskFormat = Format::kARGB32_Format;
+            }
+        }
+        let [advance, l, t, r, b] = self.metrics(self.face.scalar(g.getGlyphID()));
         result.neverRequestPath = true;
         result.advance = self.matrix.mapPoint(SkPoint::make(advance, 0.));
         if r > l && b > t {
@@ -262,6 +315,16 @@ impl SkScalerContextVirtual for Strike {
     }
 
     unsafe fn generateImage(&mut self, g: &SkGlyph, out: *mut c_void) {
+        if self
+            .face
+            .data
+            .as_ref()
+            .is_some_and(|data| data.canvas_id.is_none())
+        {
+            unsafe { self.generateImageFromPath(g, out) }
+                .expect("Web outline rasterization failed");
+            return;
+        }
         let css = &self.face.css;
         let s = &self.face.selection;
         let m = &self.matrix;
@@ -270,7 +333,7 @@ impl SkScalerContextVirtual for Strike {
         // for this synchronous call. The worker writes only A8 rows.
         unsafe {
             std::ptr::write_bytes(out.cast::<u8>(), 0, g.imageSize());
-            if g.maskFormat() == Format::kA8_Format
+            if matches!(g.maskFormat(), Format::kA8_Format | Format::kARGB32_Format)
                 && g.imageSize() != 0
                 && self.face.ensure_registered()
             {
@@ -293,18 +356,44 @@ impl SkScalerContextVirtual for Strike {
                     g.height(),
                     g.rowBytes(),
                     out,
+                    g.maskFormat() == Format::kARGB32_Format,
                 );
             }
         }
     }
 
-    unsafe fn generatePath(&mut self, _: &SkGlyph) -> Option<GeneratedPath> {
-        None
+    unsafe fn generatePath(&mut self, glyph: &SkGlyph) -> Option<GeneratedPath> {
+        let data = self.face.data.as_ref()?;
+        let mut path = SkPathBuilder::new();
+        for command in data.font.GlyphOutline(glyph.getGlyphID(), self.size)? {
+            let [x, y, a, b, c, d] = command.values.map(|v| v as f32);
+            match command.verb {
+                OutlineVerb::MoveTo => path.moveToXY(x, y),
+                OutlineVerb::LineTo => path.lineToXY(x, y),
+                OutlineVerb::QuadraticTo => path.quadToXY(x, y, a, b),
+                OutlineVerb::CubicTo => path.cubicToXY(x, y, a, b, c, d),
+                OutlineVerb::Close => path.close(),
+            };
+        }
+        Some(GeneratedPath {
+            path: path.detach(None).makeTransform(&self.matrix),
+            modified: false,
+        })
     }
 
     unsafe fn generateFontMetrics(&mut self, out: &mut SkFontMetrics) {
-        let [ascent, descent, x, cap, avg] = self.metrics(0);
-        // No OS/2 or post table is accessible. Leave optional metrics invalid.
+        let [ascent, descent, x, cap, avg] = if let Some(data) = &self.face.data {
+            let metric = |key| data.font.Metric(key).unwrap_or(0.) as f32 * self.size;
+            [
+                metric(FontMetric::kHorizontalAscender),
+                -metric(FontMetric::kHorizontalDescender),
+                metric(FontMetric::kXHeight),
+                metric(FontMetric::kCapHeight),
+                0.,
+            ]
+        } else {
+            self.metrics(0)
+        };
         *out = SkFontMetrics {
             fFlags: SkFontMetrics::kBoundsInvalid_Flag,
             fAscent: -ascent,

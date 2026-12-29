@@ -355,7 +355,7 @@ pub fn CreateWorkerCanvasServicesWithFonts(fonts: &platform::font::FontServices)
     );
     let mutations = [
         font_engine::mutation::FontMutation::SetFaces(
-            crate::CreatePlatformFontCatalog().iter().cloned().collect(),
+            crate::prepared_font_catalog(fonts).iter().cloned().collect(),
         ),
         font_engine::mutation::FontMutation::SystemSettingsChanged(
             fonts.settings.clone(),

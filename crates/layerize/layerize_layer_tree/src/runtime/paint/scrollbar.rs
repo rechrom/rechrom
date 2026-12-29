@@ -5,13 +5,12 @@ use crate::{
 use compositor_values::color4f::Color4f;
 use skia::{
     include::core::{
-        SkFontArguments::SkFontArguments, SkFontTypes::SkTextEncoding,
+        SkFontTypes::SkTextEncoding,
         SkPathTypes::SkPathFillType,
     },
     raster_target::{PixelFormat, RasterTarget},
     src::core::{
         SkColor::SkColor4f,
-        SkData::SkData,
         SkFont::{Edging, SkFont},
         SkPaint::SkPaint,
         SkPathBuilder::SkPathBuilder,
@@ -294,6 +293,7 @@ fn DrawArrowTriangle(canvas: &mut RasterTarget<'_>, points: [(f32, f32); 3], col
     let _ = unsafe { canvas.draw_path(&path, &Flags(color, false)) };
 }
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "wasi")))]
 /// The SkTypeface NativeThemeFluent::GetArrowIconTypeface matched
 /// (native_theme_fluent.cc:339-345), made from the face the embedding's
 /// platform font manager matched as SkFontMgr::makeFromData makes one: the
@@ -302,6 +302,7 @@ fn DrawArrowTriangle(canvas: &mut RasterTarget<'_>, points: [(f32, f32); 3], col
 /// thread for the process-lifetime face, as NativeThemeFluent caches
 /// typeface_; `key` is the face's identity.
 fn ArrowIconTypeface(key: usize, bytes: &[u8], face_index: u32) -> Option<SkTypefaceRef> {
+    use skia::{include::core::SkFontArguments::SkFontArguments, src::core::SkData::SkData};
     thread_local! {
         static TYPEFACE: std::cell::RefCell<Option<(usize, Option<SkTypefaceRef>)>> =
             const { std::cell::RefCell::new(None) };
@@ -335,9 +336,11 @@ fn DrawArrowGlyph(
     color: Color4f,
 ) {
     let face = &glyph.typeface.face;
-    let bytes: &[u8] = &face.bytes;
-    let key = glyph.typeface as *const _ as usize;
-    let Some(typeface) = ArrowIconTypeface(key, bytes, face.face_index) else {
+    #[cfg(all(target_arch = "wasm32", target_os = "wasi"))]
+    let typeface = face.bytes.platform_typeface::<SkTypefaceRef>(face.face_index).cloned();
+    #[cfg(not(all(target_arch = "wasm32", target_os = "wasi")))]
+    let typeface = ArrowIconTypeface(glyph.typeface as *const _ as usize, &face.bytes, face.face_index);
+    let Some(typeface) = typeface else {
         return;
     };
     let mut font = SkFont::with_size(Some(typeface), glyph.size as f32);

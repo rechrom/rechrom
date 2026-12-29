@@ -20,7 +20,7 @@ use std::{
 #[link(wasm_import_module = "fonts")]
 extern "C" {
     fn available() -> bool;
-    fn register(id: u32, data: *const u8, len: usize) -> bool;
+    fn register(id: u32, data: *const u8, len: usize) -> u32;
     fn matches(name: *const u8, len: usize, scalar: u32) -> bool;
 }
 
@@ -28,27 +28,24 @@ pub struct WebFontProvider;
 
 impl platform::font::FontProvider for WebFontProvider {
     fn create_services(&self) -> FontServices {
-        services()
-    }
-}
-
-pub(super) fn services() -> FontServices {
-    let mut services = FontServices::default();
-    if unsafe { available() } {
-        let cache = Arc::new(Mutex::new(VecDeque::new()));
-        services.backend = Some(Arc::new(raster::SkiaFontBackendFactory::new(
-            services.render,
-        )));
+        let mut services = FontServices::default();
+        // Even with system lookup disabled the embedder owns every raster face.
         services.create_from_data = Some(Arc::new(create_from_data));
-        services.create_provider = Arc::new(move || {
-            Box::new(Provider {
-                cache: cache.clone(),
-                version: FontContextVersion::default(),
-                faces: HashMap::new(),
-            })
-        });
+        if unsafe { available() } {
+            let cache = Arc::new(Mutex::new(VecDeque::new()));
+            services.backend = Some(Arc::new(raster::SkiaFontBackendFactory::new(
+                services.render,
+            )));
+            services.create_provider = Arc::new(move || {
+                Box::new(Provider {
+                    cache: cache.clone(),
+                    version: FontContextVersion::default(),
+                    faces: HashMap::new(),
+                })
+            });
+        }
+        services
     }
-    services
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -207,17 +204,16 @@ struct GlyphMap {
 // A downloaded face keeps its original SFNT and HarfRust glyph IDs. Only
 // the worker-local Canvas copy uses a private character per glyph.
 struct DataFace {
-    id: u32,
-    font: OpenTypeFont,
+    canvas_id: Option<u32>,
+    color: bool,
+    font: Arc<OpenTypeFont>,
 }
 
 fn create_from_data(bytes: &SharedFontBytes) -> Option<SharedFontBytes> {
     use std::sync::atomic::{AtomicU32, Ordering};
     static NEXT: AtomicU32 = AtomicU32::new(1);
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    if !unsafe { register(id, bytes.as_ptr(), bytes.len()) } {
-        return None;
-    }
+    let kind = unsafe { register(id, bytes.as_ptr(), bytes.len()) };
     let family = format!("RechromData{id}");
     let face = Arc::new(Face {
         css: family.clone(),
@@ -229,8 +225,9 @@ fn create_from_data(bytes: &SharedFontBytes) -> Option<SharedFontBytes> {
             locale: String::new(),
         },
         data: Some(DataFace {
-            id,
-            font: OpenTypeFont::new_shared(bytes.clone(), 0, 1., &[]),
+            canvas_id: (kind != 0).then_some(id),
+            color: kind == 2,
+            font: Arc::new(OpenTypeFont::new_shared(bytes.clone(), 0, 1., &[])),
         }),
         map: Mutex::default(),
     });
@@ -250,7 +247,8 @@ impl Face {
     fn ensure_registered(&self) -> bool {
         self.data.as_ref().is_none_or(|data| {
             let bytes = data.font.SourceBytes();
-            unsafe { register(data.id, bytes.as_ptr(), bytes.len()) }
+            data.canvas_id
+                .is_some_and(|id| unsafe { register(id, bytes.as_ptr(), bytes.len()) != 0 })
         })
     }
 

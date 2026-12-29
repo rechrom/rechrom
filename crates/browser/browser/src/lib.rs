@@ -362,7 +362,7 @@ fn page_environment(
             height: f64::from(height),
         },
         viewport: Some(CreateViewportGeometry(width, height)),
-        fonts: CreatePlatformFontCatalog(),
+        fonts: prepared_font_catalog(&services.fonts),
         pointer_device: pointer_settings((services.pointer_devices)()),
     }
 }
@@ -477,6 +477,20 @@ thread_local! {
         ..Default::default()
     }]
     .into();
+}
+
+// Use the same provider as decoded @font-face data. Keep the static catalog
+// free of context-specific handles, including in non-painting staging documents.
+fn prepared_font_catalog(services: &platform::font::FontServices) -> FontFaceCatalog {
+    let mut catalog = CreatePlatformFontCatalog();
+    if let Some(create) = &services.create_from_data {
+        for face in &mut catalog {
+            if let Some(selected) = create(&face.bytes) {
+                face.bytes = selected;
+            }
+        }
+    }
+    catalog
 }
 
 /// The FontCache's platform faces before any host lookup: a small immutable

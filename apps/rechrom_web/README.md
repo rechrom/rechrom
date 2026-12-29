@@ -381,25 +381,29 @@ resulting alpha masks. There is no font enumeration, Local Font Access
 permission request or extra font download for this backend. The host needs
 fonts covering the scripts you want to display.
 
-The Rust embedding can set `browser_app::Options::fonts` to
-`Some(Arc::new(platform_web::WebFontProvider))` or supply another
-`browser_app::FontProvider`. With `None`, the platform default applies.
-The browser creates a single `FontServices` per context, with separate
-system font query sessions for pages and workers.
+Rust embedders can inject a `browser_app::FontProvider` through
+`browser_app::Options::fonts`. With `None`, the platform selects its default,
+`platform_web::WebFontProvider` or `platform_system::NativeFontProvider`.
+The browser resolves one `FontServices` per context. Page and worker
+system font queries retain separate sessions.
 
-For CSS `@font-face` and binary JS `FontFace` sources the existing loader
-and decoder supply validated OpenType bytes to `FontServices::create_from_data`.
-Returning `None` keeps the file-backed face. HarfRust shapes the original
-tables, including ligatures and contextual substitutions. For static outline
-fonts the Web provider registers a worker-local binary `FontFace` with a
-private character map so Canvas draws the selected glyph ID. The host
-receives no URL. Each worker caches registrations and can recreate them
-from the immutable bytes retained by the strike.
+For CSS `@font-face` and binary JS `FontFace` sources, the loader and
+decoder supply validated OpenType bytes to `FontServices::create_from_data`.
+The bundled emergency font uses the same factory. HarfRust shapes the
+original tables, including ligatures and contextual substitutions. For
+static fonts the Web provider registers a worker-local binary `FontFace`
+with a private character map so Canvas draws the selected glyph ID.
+The host receives no URL. Skia caches alpha masks for ordinary glyphs
+and premultiplied RGBA for supported color glyphs.
 
-Pass `createBrowser({ canvas, fonts: false })` to disable host fonts.
-The same fallback applies when worker 2D canvas is unavailable. Bundled
-fonts, variable and color web fonts, and faces the host cannot register
-synchronously retain the file-backed rasterizer.
+The WASI build omits Skia Fontations. A custom Web provider must attach
+a raster typeface to both system and file-backed faces. With
+`createBrowser({ canvas, fonts: false })` or without worker 2D canvas,
+the Web provider draws bundled and downloaded outlines through Skia.
+The same outline path handles variable fonts and fonts the host cannot
+register synchronously. It uses the selected variation coordinates
+and has no hinting or color layers. Bitmap-only fonts require host
+support. Native builds retain their platform rasterizers.
 
 System family detection compares text measurements across CSS fallback
 stacks. It can miss fonts with identical metrics and cannot verify unique

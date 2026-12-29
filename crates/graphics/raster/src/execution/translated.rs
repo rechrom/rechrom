@@ -1437,12 +1437,46 @@ fn create_raster_typeface(
         .ok_or_else(|| io::Error::other("translated Fontations typeface creation failed"))
 }
 
-/// Off Apple and Windows platforms the raster face is Skia's Fontations typeface
+/// WASI receives an immutable typeface from the embedding, including for
+/// emergency fonts. FontPlatformData selects variable instances at draw time.
+#[cfg(all(target_arch = "wasm32", target_os = "wasi"))]
+fn create_raster_typeface(
+    _item: &DrawCommand,
+    face: &command::FontFace<'_>,
+    variations: &[command::FontVariation],
+) -> io::Result<skia::src::core::SkTypeface::SkTypefaceRef> {
+    let selected = face
+        .shared_bytes()
+        .and_then(|owner| {
+            owner.platform_typeface::<skia::src::core::SkTypeface::SkTypefaceRef>(face.face_index)
+        })
+        .ok_or_else(|| io::Error::other("font provider did not supply a raster typeface"))?;
+    if variations.is_empty() {
+        return Ok(selected.clone());
+    }
+    let coordinates: Vec<_> = variations
+        .iter()
+        .map(|axis| Coordinate {
+            axis: axis.tag,
+            value: axis.value,
+        })
+        .collect();
+    let mut arguments = SkFontArguments::new();
+    arguments.setVariationDesignPosition(VariationPosition {
+        coordinates: coordinates.as_ptr(),
+        coordinateCount: coordinates.len() as i32,
+    });
+    // The coordinate array lives through the synchronous clone.
+    unsafe { selected.makeClone(&arguments) }
+        .ok_or_else(|| io::Error::other("font provider could not select variation coordinates"))
+}
+
+/// On other native platforms the raster face is Skia's Fontations typeface
 /// (src/ports/SkTypeface_fontations.cpp, SkTypeface_Make_Fontations), built
 /// from the exact face bytes with the face's collection index and the
 /// requested variation design coordinates, as Chromium's
 /// FontPlatformData::CreateSkFont configures a typeface's variations.
-#[cfg(not(any(target_vendor = "apple", windows)))]
+#[cfg(not(any(target_vendor = "apple", windows, all(target_arch = "wasm32", target_os = "wasi"))))]
 fn create_raster_typeface(
     _item: &DrawCommand,
     face: &command::FontFace<'_>,

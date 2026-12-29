@@ -20,7 +20,7 @@ use std::sync::Arc;
 pub fn services() -> platform::PlatformServices {
     platform::PlatformServices {
         http: platform::NetworkTransport::pooled(Arc::new(platform_http::Sockets)),
-        fonts: platform::font::Fonts::new(font_services),
+        fonts: platform::font::Fonts::new(NativeFontProvider),
         input: input_preferences(),
         theme: renderer_theme(),
         compositor: compositor_preferences(),
@@ -44,6 +44,16 @@ pub fn services() -> platform::PlatformServices {
         create_timer: Arc::new(|| Ok(Arc::new(platform_macos::timer_queue::TimerQueue::new()?))),
         #[cfg(not(target_os = "macos"))]
         create_timer: platform::portable_timer_provider(),
+    }
+}
+
+/// Shared native embedding. OS matching and strike selection stay with the
+/// existing target-specific implementations in system_font_provider and Skia.
+pub struct NativeFontProvider;
+
+impl platform::font::FontProvider for NativeFontProvider {
+    fn create_services(&self) -> platform::font::FontServices {
+        font_services()
     }
 }
 

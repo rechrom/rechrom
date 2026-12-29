@@ -9,8 +9,9 @@ function canvasFont(bytes) {
   for (let i = 0, n = src.getUint16(4); i < n; i++) {
     const entry = 12 + 16 * i;
     const tag = String.fromCharCode(...bytes.subarray(entry, entry + 4));
-    // Canvas A8 strikes cannot represent color or arbitrary variation axes.
-    if (['fvar', 'COLR', 'CBDT', 'sbix', 'SVG '].includes(tag)) return null;
+    // Canvas cannot select arbitrary design coordinates. Let the provider
+    // draw the exact variable outline with the engine's selected axes.
+    if (tag === 'fvar') return null;
     if (['GSUB', 'GPOS', 'GDEF', 'kern', 'morx', 'mort', 'kerx', 'trak', 'DSIG'].includes(tag)) continue;
     const offset = src.getUint32(entry + 8), length = src.getUint32(entry + 12);
     if (offset + length > bytes.length) return null;
@@ -69,7 +70,8 @@ function canvasFont(bytes) {
   }
   for (let i = 0; i < directory; i += 4) sum += view.getUint32(i);
   view.setUint32(head + 8, 0xb1b0afba - sum);
-  return out;
+  const color = tables.has('COLR') || tables.has('CBDT') || tables.has('sbix');
+  return { bytes: out, kind: color ? 2 : 1 };
 }
 
 // A worker-local scratch surface. The guest never sees this context, the
@@ -102,13 +104,13 @@ export function fontImports(memory, enabled) {
     if (cached) {
       faces.delete(id);
       faces.set(id, cached);
-      return true;
+      return cached.kind;
     }
     if (!context() || typeof FontFace !== 'function' || !self.fonts) return false;
     try {
       const data = canvasFont(new Uint8Array(memory.buffer, p, n));
       if (!data) return false;
-      const face = new FontFace('RechromData' + id, data);
+      const face = new FontFace('RechromData' + (id >>> 0), data.bytes);
       // The WASM thread cannot pump promises during a synchronous strike.
       if (face.status !== 'loaded') {
         face.loaded.catch(() => {});
@@ -121,9 +123,9 @@ export function fontImports(memory, enabled) {
         retained -= entry.size;
         faces.delete(key);
       }
-      faces.set(id, { face, size: n });
+      faces.set(id, { face, size: n, kind: data.kind });
       retained += n;
-      return true;
+      return data.kind;
     } catch { return false; }
   }
 
@@ -181,7 +183,7 @@ export function fontImports(memory, enabled) {
   }
 
   function mask(p, n, locale, len, size, weight, italic, scalar,
-    a, b, c, d, x, y, width, height, stride, out) {
+    a, b, c, d, x, y, width, height, stride, out, color) {
     const canvas = context()?.canvas;
     if (!canvas || width < 1 || height < 1 || width > 4096 || height > 4096) return;
     // Resize before setting the font since resizing resets context state.
@@ -193,9 +195,20 @@ export function fontImports(memory, enabled) {
     target.setTransform(a, b, c, d, x, y);
     target.fillText(String.fromCodePoint(scalar), 0, 0);
     const pixels = target.getImageData(0, 0, width, height).data;
-    const alpha = new Uint8Array(memory.buffer, out, height * stride);
+    const dst = new Uint8Array(memory.buffer, out, height * stride);
+    if (color) {
+      // Web Skia N32 is premultiplied RGBA. Canvas readback is straight RGBA.
+      for (let row = 0, src = 0; row < height; row++) {
+        for (let col = 0, pos = row * stride; col < width; col++, src += 4, pos += 4) {
+          const a = pixels[src + 3];
+          for (let k = 0; k < 3; k++) dst[pos + k] = (pixels[src + k] * a + 127) / 255;
+          dst[pos + 3] = a;
+        }
+      }
+      return;
+    }
     for (let row = 0, src = 3; row < height; row++) {
-      for (let col = 0; col < width; col++, src += 4) alpha[row * stride + col] = pixels[src];
+      for (let col = 0; col < width; col++, src += 4) dst[row * stride + col] = pixels[src];
     }
   }
   return { available: () => !!context(), register, matches, measure, mask };

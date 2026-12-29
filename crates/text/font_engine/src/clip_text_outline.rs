@@ -100,6 +100,30 @@ impl OutlineBuilder for Builder {
     }
 }
 
+impl OpenTypeFont {
+    /// Reuse the SVG clip-text outline reader for embedders that need a path
+    /// for an already shaped glyph. The glyph ID and axes belong to this face.
+    pub fn GlyphOutline(&self, glyph: u16, size: f32) -> Option<Vec<OutlineCommand>> {
+        let mut parsed = Face::parse(self.SourceBytes(), self.FaceIndex() & 0xffff).ok()?;
+        for axis in self.Variations() {
+            let _ = parsed.set_variation(Tag::from_bytes(&axis.tag.to_be_bytes()), axis.value);
+        }
+        let mut builder = Builder {
+            commands: Vec::new(),
+            scale: f64::from(size) / f64::from(parsed.units_per_em()),
+        };
+        parsed.outline_glyph(GlyphId(glyph), &mut builder)?;
+        Some(builder.commands)
+    }
+
+    pub fn HasColorGlyph(&self, glyph: u16) -> bool {
+        let id = GlyphId(glyph);
+        Face::parse(self.SourceBytes(), self.FaceIndex() & 0xffff).is_ok_and(|face| {
+            face.is_color_glyph(id) || face.glyph_raster_image(id, u16::MAX).is_some()
+        })
+    }
+}
+
 fn covers(face: &ClipTextFace<'_>, character: char) -> bool {
     let code = character as u32;
     (face.unicode_ranges.is_empty()

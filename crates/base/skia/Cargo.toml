@@ -27,6 +27,8 @@ sk_yuv_color_space_high_precision = []
 [dependencies]
 browser_tracing = { path = "../tracing" }
 libc = "0.2.189"
+# The WASI embedding supplies SkTypefaces through its FontProvider.
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "wasi")))'.dependencies]
 # Fontations (src/ports/fontations): skrifa as pinned by Chromium 6c1d401f
 # (third_party/rust/chromium_crates_io), whose read-fonts it re-exports.
 skrifa = "=0.46.2"

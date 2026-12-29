@@ -214,8 +214,11 @@ pub mod src {
         pub mod SkOSFile_stdio;
         #[cfg(windows)]
         pub mod SkOSFile_win;
+        #[cfg(not(all(target_arch = "wasm32", target_os = "wasi")))]
         pub mod fontations;
+        #[cfg(not(all(target_arch = "wasm32", target_os = "wasi")))]
         pub mod SkTypeface_fontations;
+        #[cfg(not(all(target_arch = "wasm32", target_os = "wasi")))]
         pub mod typeface_from_data;
         #[cfg(target_vendor = "apple")]
         pub mod SkScalerContext_mac_ct;

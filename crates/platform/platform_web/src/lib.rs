@@ -52,7 +52,7 @@ pub fn services(
         http,
         // Skia N32, software tiles and the Canvas output all use RGBA.
         compositor: platform::CompositorPreferences::default(),
-        fonts: platform::font::Fonts::new(fonts::services),
+        fonts: platform::font::Fonts::new(WebFontProvider),
         pointer_devices: Arc::new(move || pointers),
         available_parallelism: std::num::NonZeroUsize::new(cores),
         user_agent: UserAgentPlatform {

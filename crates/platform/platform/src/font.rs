@@ -24,24 +24,30 @@ pub trait FontProvider: Send + Sync {
     fn create_services(&self) -> FontServices;
 }
 
+impl<F: Fn() -> FontServices + Send + Sync> FontProvider for F {
+    fn create_services(&self) -> FontServices {
+        self()
+    }
+}
+
 /// Defer platform setup until the embedder has selected its provider.
 /// An assembled context shares the same factories with all its consumers.
 #[derive(Clone)]
 pub struct Fonts {
-    default: fn() -> FontServices,
+    provider: Arc<dyn FontProvider>,
     services: OnceLock<FontServices>,
 }
 
 impl Fonts {
-    pub fn new(default: fn() -> FontServices) -> Self {
+    pub fn new(provider: impl FontProvider + 'static) -> Self {
         Self {
-            default,
+            provider: Arc::new(provider),
             services: OnceLock::new(),
         }
     }
 
     pub fn resolve(&self) -> &FontServices {
-        self.services.get_or_init(self.default)
+        self.services.get_or_init(|| self.provider.create_services())
     }
 }
 
@@ -82,7 +88,8 @@ pub type SystemFontProviderFactory =
 #[derive(Clone)]
 pub struct FontServices {
     pub backend: Option<Arc<dyn font_engine::embedder::FontBackendFactory>>,
-    /// Optional typeface creation for validated OpenType data from the loader.
+    /// Attach a platform typeface to bundled or loader-validated OpenType data.
+    /// Ports with a native file backend can leave this unset.
     pub create_from_data: Option<Arc<font_engine::embedder::FontDataFactory>>,
     pub create_provider: Arc<SystemFontProviderFactory>,
     pub settings: font_engine::system::SystemFontSettings,
