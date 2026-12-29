@@ -218,7 +218,8 @@ pub mod src {
         pub mod fontations;
         #[cfg(not(all(target_arch = "wasm32", target_os = "wasi")))]
         pub mod SkTypeface_fontations;
-        #[cfg(not(all(target_arch = "wasm32", target_os = "wasi")))]
+        // Present on every target: the WASI Canvas build answers None (its
+        // typefaces come from the host), so consumers need no platform cfg.
         pub mod typeface_from_data;
         #[cfg(target_vendor = "apple")]
         pub mod SkScalerContext_mac_ct;

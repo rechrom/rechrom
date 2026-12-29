@@ -293,7 +293,6 @@ fn DrawArrowTriangle(canvas: &mut RasterTarget<'_>, points: [(f32, f32); 3], col
     let _ = unsafe { canvas.draw_path(&path, &Flags(color, false)) };
 }
 
-#[cfg(not(all(target_arch = "wasm32", target_os = "wasi")))]
 /// The SkTypeface NativeThemeFluent::GetArrowIconTypeface matched
 /// (native_theme_fluent.cc:339-345), made from the face the embedding's
 /// platform font manager matched as SkFontMgr::makeFromData makes one: the
@@ -336,10 +335,17 @@ fn DrawArrowGlyph(
     color: Color4f,
 ) {
     let face = &glyph.typeface.face;
-    #[cfg(all(target_arch = "wasm32", target_os = "wasi"))]
-    let typeface = face.bytes.platform_typeface::<SkTypefaceRef>(face.face_index).cloned();
-    #[cfg(not(all(target_arch = "wasm32", target_os = "wasi")))]
-    let typeface = ArrowIconTypeface(glyph.typeface as *const _ as usize, &face.bytes, face.face_index);
+    // A host that supplies its own typeface for the face (the Canvas
+    // embedder's platform font, SharedFontBytes::with_platform_typeface)
+    // wins; otherwise the typeface is made from the face bytes as
+    // SkFontMgr::makeFromData makes one. Native embedders attach no
+    // SkTypefaceRef, so they always take the second path; the WASI build's
+    // makeFromData has no backend. The layer tree selects no platform.
+    let typeface = face
+        .bytes
+        .platform_typeface::<SkTypefaceRef>(face.face_index)
+        .cloned()
+        .or_else(|| ArrowIconTypeface(glyph.typeface as *const _ as usize, &face.bytes, face.face_index));
     let Some(typeface) = typeface else {
         return;
     };
