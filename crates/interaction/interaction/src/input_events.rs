@@ -22,7 +22,9 @@ pub use interaction_input::platform::widget::input::frame_aligned_input_queue::{
     OwnedInputPacket, QueuedFrameInput, TouchDisposition, TouchInputRouter,
 };
 
-pub use interaction_input::ui::base::ime::ime_text_span::ImeTextSpan;
+pub use interaction_input::ui::base::ime::ime_text_span::{
+    ImeTextSpan, Thickness as ImeTextSpanThickness, UnderlineStyle as ImeTextSpanUnderlineStyle,
+};
 
 /// Blink's public WebInputEvent family and the ui / mojom input values the
 /// embedding converts to and from (third_party/blink/public/common/input,

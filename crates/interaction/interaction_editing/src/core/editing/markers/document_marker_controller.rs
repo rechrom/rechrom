@@ -368,18 +368,36 @@ pub struct DocumentMarkerController<N: Clone + Eq + Hash> {
     possibly_existing: Cell<u16>,
 }
 impl DocumentMarkerController<u64> {
-    /// Source MarkersFor/MarkersForNode exposes the resident per-Text lists to
-    /// Paint. Export only immutable composition offsets, without another DOM
-    /// iterator or copying the controller's marker/group ownership.
-    pub fn CompositionMarkerRanges(&self) -> Vec<(u64, usize, usize)> {
-        self.maps.borrow()[MarkerType::Composition.index()]
-            .iter()
-            .flat_map(|(node, list)| {
-                list.markers
-                    .iter()
-                    .map(|marker| (node.clone(), marker.StartOffset(), marker.EndOffset()))
-            })
-            .collect()
+    /// MarkersForNode exposes immutable offsets and style to Paint.
+    pub fn CompositionMarkersForPaint(&self) -> Rc<[layout::values::DocumentCompositionMarker]> {
+        use super::styleable_marker::{ImeTextSpanThickness as Thickness, ImeTextSpanUnderlineStyle as Line};
+        use foundation::StrokeStyle;
+        use layout::values::DocumentCompositionMarker;
+        let maps = self.maps.borrow();
+        let mut ranges = Vec::new();
+        for (&node_id, list) in &maps[MarkerType::Composition.index()] {
+            for marker in &list.markers {
+                let Some(style) = marker.Styleable() else { continue };
+                // core/paint/styleable_marker_painter.cc:123-152
+                let underline = match (style.thickness, style.underline_style) {
+                    (Thickness::None, _) | (_, Line::None) => None,
+                    (_, Line::Solid) => Some(StrokeStyle::kSolidStroke),
+                    (_, Line::Dot) => Some(StrokeStyle::kDottedStroke),
+                    (_, Line::Dash) => Some(StrokeStyle::kDashedStroke),
+                    (_, Line::Squiggle) => Some(StrokeStyle::kWavyStroke),
+                };
+                ranges.push(DocumentCompositionMarker {
+                    node_id,
+                    start: marker.StartOffset().min(u32::MAX as usize) as u32,
+                    end: marker.EndOffset().min(u32::MAX as usize) as u32,
+                    underline,
+                    thick: style.thickness == Thickness::Thick,
+                    underline_color: (!style.UseTextColor()).then_some(style.underline_color),
+                });
+            }
+        }
+        ranges.sort_unstable_by_key(|marker| (marker.node_id, marker.start, marker.end));
+        ranges.into()
     }
     /// Source document_marker_controller.cc:382-410. Walk the same DOM text
     /// iterator and remove from the original per-node marker lists.
@@ -468,39 +486,72 @@ impl DocumentMarkerController<u64> {
             let node = it.CurrentContainer();
             if a != b && ctx.IsText(&node) {
                 assert!(b <= ctx.CharacterDataLength(&node).expect("Text"));
-                let groups = Rc::downgrade(&self.groups);
-                let (style, suggestion) = payload();
-                let marker = Rc::new(DocumentMarker {
-                    style,
-                    suggestion,
-                    kind,
-                    start: Cell::new(a),
-                    end: Cell::new(b),
-                    description: description.clone(),
-                    hide_suggestion_menu: hide,
-                    release_group: Box::new(move |id| {
-                        if let Some(groups) = groups.upgrade() {
-                            groups.borrow_mut().remove(&id);
-                        }
-                    }),
-                });
-                self.maps.borrow_mut()[kind.index()]
-                    .entry(node.clone())
-                    .or_default()
-                    .Add(marker.clone());
-                self.possibly_existing
-                    .set(self.possibly_existing.get() | kind.bit());
-                group.Set(&marker, node.clone());
-                self.groups
-                    .borrow_mut()
-                    .insert(identity(&marker), (Rc::downgrade(&marker), group.clone()));
-                effects.push(MarkerEffect::InvalidatePaint(node.clone()));
-                effects.push(MarkerEffect::InvalidateVisualOverflow { node, kind });
+                self.AddMarkerToNode(
+                    &group, node, a, b, kind, description.clone(), hide, payload(), &mut effects,
+                );
             }
             it.Advance();
         }
         effects
     }
+    fn AddMarkerToNode(
+        &self,
+        group: &Rc<DocumentMarkerGroup<u64>>,
+        node: u64,
+        a: usize,
+        b: usize,
+        kind: MarkerType,
+        description: Rc<[u16]>,
+        hide: bool,
+        (style, suggestion): (Option<StyleableMarker>, Option<SuggestionMarker>),
+        effects: &mut Vec<MarkerEffect<u64>>,
+    ) {
+        let groups = Rc::downgrade(&self.groups);
+        let marker = Rc::new(DocumentMarker {
+            style,
+            suggestion,
+            kind,
+            start: Cell::new(a),
+            end: Cell::new(b),
+            description,
+            hide_suggestion_menu: hide,
+            release_group: Box::new(move |id| {
+                if let Some(groups) = groups.upgrade() {
+                    groups.borrow_mut().remove(&id);
+                }
+            }),
+        });
+        self.maps.borrow_mut()[kind.index()]
+            .entry(node)
+            .or_default()
+            .Add(marker.clone());
+        self.possibly_existing
+            .set(self.possibly_existing.get() | kind.bit());
+        group.Set(&marker, node);
+        self.groups
+            .borrow_mut()
+            .insert(identity(&marker), (Rc::downgrade(&marker), group.clone()));
+        effects.push(MarkerEffect::InvalidatePaint(node));
+        effects.push(MarkerEffect::InvalidateVisualOverflow { node, kind });
+    }
+
+    /// Generated inner-editor fragments are keyed by host, not by DOM
+    /// Text node. Their offsets address the entire control value.
+    pub fn AddTextControlCompositionMarker(
+        &self,
+        host: u64,
+        start: usize,
+        end: usize,
+        style: StyleableMarker,
+    ) -> Vec<MarkerEffect<u64>> {
+        let mut effects = Vec::new();
+        self.AddMarkerToNode(
+            &Rc::new(DocumentMarkerGroup::new()), host, start, end,
+            MarkerType::Composition, Rc::from([]), false, (Some(style), None), &mut effects,
+        );
+        effects
+    }
+
     pub fn DidUpdateCharacterData(
         &self,
         node: &u64,

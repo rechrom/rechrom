@@ -59,9 +59,9 @@ def exercise(browser, url, wasm, reports):
             }""", timeout=70000)
         page.mouse.click(80, 30 + (87 if wasm else 0))
         if wasm:
-            page.wait_for_function("document.activeElement.tagName === 'TEXTAREA'")
+            page.wait_for_function("document.activeElement.editContext || document.activeElement.tagName === 'TEXTAREA'")
         page.keyboard.insert_text("word")
-        page.wait_for_function("document.activeElement.value === 'word'")
+        page.wait_for_function("(document.activeElement.editContext?.text ?? document.activeElement.value) === 'word'")
         for step, key in enumerate(["Enter"] * 4 + ["Escape"] * 3, 1):
             page.keyboard.press(key)
             deadline = time.monotonic() + 8

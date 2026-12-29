@@ -20,6 +20,25 @@ use crate::{DisplayItem, DisplayItemType, PaintRect};
 /// one-decoration dispatch and output contract.
 pub struct DecorationLinePainter;
 
+// core/paint/styleable_marker_painter.cc:27-65,190-219. Keep the short
+// composition wave separate from the larger CSS text-decoration wave.
+pub fn PaintCompositionUnderline(style: StrokeStyle, item: DisplayItem) -> Vec<DisplayItem> {
+    let rect = item.rect;
+    let line = gfx::RectF::new(
+        gfx::PointF::new(rect.x as f32, rect.y as f32),
+        gfx::SizeF::new(rect.width as f32, rect.height as f32),
+    );
+    let scale = rect.height as f32;
+    let wave = (style == StrokeStyle::kWavyStroke).then_some(WaveDefinition {
+        wavelength: 4.0 * scale,
+        control_point_distance: 1.75 * scale,
+        phase: -2.5 * scale,
+    });
+    let mut geometry = DecorationGeometry::Make(style, &line, 0.0, 0.0, wave.as_ref());
+    geometry.antialias = true;
+    DecorationLinePainter::Paint(&geometry, rect, item)
+}
+
 impl DecorationLinePainter {
     // Source: decoration_line_painter.cc:437-475.
     pub fn Paint(

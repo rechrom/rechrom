@@ -19,4 +19,5 @@ pub fn Register(registry: &mut PainterRegistry) {
     registry.paint_line_box_fragment =
         |node, info| LineBoxFragmentPainter::new(node, info.context).Paint(info);
     registry.paint_text_decoration_lines = PaintTextDecorationLines;
+    registry.paint_composition_underline = crate::decoration_line_painter::PaintCompositionUnderline;
 }

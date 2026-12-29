@@ -4,7 +4,7 @@
 //! 812-829,865-876 and render_widget_host_view_ios_uiview.mm:457-464,1090-1158.
 
 pub use foundation::paint_rect::PaintRect as CaretRect;
-pub use interaction::input_events::ImeTextSpan;
+pub use interaction::input_events::{ImeTextSpan, ImeTextSpanThickness, ImeTextSpanUnderlineStyle};
 use interaction::input_events::{
     CompositionEvent, CompositionEventType, InputEvent, TextInputEvent, TextInputRange,
 };

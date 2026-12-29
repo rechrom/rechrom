@@ -90,19 +90,8 @@ impl CompositionMarkerOwner {
         to: u64,
     ) -> (Rc<[DocumentCompositionMarker]>, Vec<u64>) {
         let effects = self.0.MoveMarkers(&from, length, &to);
-        let mut ranges: Vec<_> = self
-            .0
-            .CompositionMarkerRanges()
-            .into_iter()
-            .map(|(node, start, end)| DocumentCompositionMarker {
-                node_id: node,
-                start: start.min(u32::MAX as usize) as u32,
-                end: end.min(u32::MAX as usize) as u32,
-            })
-            .collect();
-        ranges.sort_unstable_by_key(|marker| (marker.node_id, marker.start, marker.end));
         (
-            Rc::from(ranges),
+            self.0.CompositionMarkersForPaint(),
             effects
                 .into_iter()
                 .filter_map(|effect| match effect {
@@ -1439,18 +1428,6 @@ pub fn QueryCompositionText(
                 CompositionMarkerOperation::RemoveAutocorrect => update.owner.0.RemoveSuggestionMarkerByType(crate::core::editing::markers::styleable_marker::SuggestionType::Autocorrect),
                 CompositionMarkerOperation::AddImeSpans { root, offset, spans } => crate::core::editing::ime::input_method_controller::AddImeTextSpans(&context, &update.owner.0, &spans, &root, offset),
             };
-            let mut ranges: Vec<_> = update
-                .owner
-                .0
-                .CompositionMarkerRanges()
-                .into_iter()
-                .map(|(node, start, end)| DocumentCompositionMarker {
-                    node_id: node,
-                    start: start.min(u32::MAX as usize) as u32,
-                    end: end.min(u32::MAX as usize) as u32,
-                })
-                .collect();
-            ranges.sort_unstable_by_key(|marker| (marker.node_id, marker.start, marker.end));
             let mut invalidated: Vec<_> = effects
                 .into_iter()
                 .filter_map(|effect| match effect {
@@ -1461,7 +1438,7 @@ pub fn QueryCompositionText(
             invalidated.sort_unstable();
             invalidated.dedup();
             Some(CompositionTextResult::Markers {
-                ranges: Rc::from(ranges),
+                ranges: update.owner.0.CompositionMarkersForPaint(),
                 invalidated,
             })
         }

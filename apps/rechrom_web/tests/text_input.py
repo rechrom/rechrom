@@ -45,6 +45,37 @@ field.addEventListener('input', () => {
 </script>"""
 
 
+def check_formats(page, cdp):
+    # CDP imeSetComposition supplies no spans. Dispatch Blink's TextFormat
+    # event on the live context and inspect the guest pixels below the Ws.
+    cdp.send("Input.imeSetComposition", dict(text="WWWWWW", selectionStart=6, selectionEnd=6))
+    page.wait_for_function("pageEditor.value === 'XWWWWWW' && pageEditor.start === 7")
+    page.evaluate("""() => {
+      const ctx = document.querySelector('canvas').getContext('2d');
+      // Measure the two clause interiors, excluding the caret at the end.
+      window.underlineRows = x => {
+        const pixels = ctx.getImageData(x, 278, 50, 16).data;
+        let rows = 0;
+        for (let y = 0; y < 16; ++y) {
+          let ink = 0;
+          for (let i = 0; i < 50; ++i)
+            if (pixels[(y * 50 + i) * 4] < 145) ink++;
+          if (ink > 40) rows++;
+        }
+        return rows;
+      };
+    }""")
+    page.wait_for_function("underlineRows(140) === 2 && underlineRows(272) === 2")
+    page.evaluate("""() => {
+      const textFormats = [
+        new TextFormat({ rangeStart: 1, rangeEnd: 4, underlineStyle: 'solid', underlineThickness: 'thick' }),
+        new TextFormat({ rangeStart: 4, rangeEnd: 7, underlineStyle: 'none', underlineThickness: 'none' }),
+      ];
+      editor().dispatchEvent(new TextFormatUpdateEvent('textformatupdate', { textFormats }));
+    }""")
+    page.wait_for_function("underlineRows(140) === 4 && underlineRows(272) === 0")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("url", nargs="?", default="http://127.0.0.1:8080/")
@@ -71,6 +102,18 @@ def main():
                 const el = document.activeElement;
                 keyboardRequests.push([el.tagName, el.inputMode, el.virtualKeyboardPolicy]);
                 return show.call(this);
+              };
+              window.editor = () => document.activeElement.editContext || document.activeElement;
+              window.editorValue = () => editor().text ?? editor().value;
+              // Inspect the Page reply. A correct selection in the host
+              // alone would still pass if the bridge sent the end offset.
+              window.Worker = class extends Worker {
+                constructor(...args) {
+                  super(...args);
+                  this.addEventListener('message', ({ data }) => {
+                    if (data.type === 'text') window.pageEditor = data.state;
+                  });
+                }
               };
               // The UI worker may be ready long before the first pixels arrive.
               const proto = CanvasRenderingContext2D.prototype;
@@ -132,13 +175,30 @@ def main():
             page.wait_for_timeout(350)
             page.touchscreen.tap(145, 135)
             page.wait_for_function("keyboardRequests.length >= 2")
+            # A nonzero insertion point distinguishes absolute host positions
+            # from preedit offsets. Moving only the selection must also arrive.
+            page.keyboard.insert_text("X")
+            page.wait_for_function("pageEditor.value === 'X'")
+            cdp.send("Input.imeSetComposition", dict(text="a😊b", selectionStart=1, selectionEnd=3))
+            page.wait_for_function("""pageEditor.value === 'Xa😊b' &&
+                                      pageEditor.start === 2 && pageEditor.end === 4""")
+            cdp.send("Input.imeSetComposition", dict(text="a😊b", selectionStart=3, selectionEnd=3))
+            page.wait_for_function("pageEditor.start === 4 && pageEditor.end === 4")
+            has_context = page.evaluate("typeof EditContext === 'function' && 'editContext' in HTMLElement.prototype")
+            control = "DIV" if has_context else "TEXTAREA"
+            if has_context:
+                check_formats(page, cdp)
+            cdp.send("Input.imeSetComposition", dict(text="", selectionStart=0, selectionEnd=0))
+            page.wait_for_function("pageEditor.value === 'X' && pageEditor.start === 1")
+            page.keyboard.press("Backspace")
+            page.wait_for_function("pageEditor.value === ''")
             for text in ["zhong", "zhongwen"]:
                 cdp.send("Input.imeSetComposition", dict(
                     text=text, selectionStart=len(text), selectionEnd=len(text)))
             cdp.send("Input.insertText", {"text": "中文"})
             page.wait_for_function("color() === '1,67,37'")
             page.keyboard.press("Backspace")
-            page.wait_for_function("document.activeElement.value === '中'")
+            page.wait_for_function("editorValue() === '中'")
             page.touchscreen.tap(145, 210)
             page.wait_for_function("""document.activeElement.inputMode === 'numeric' &&
                                       document.activeElement.enterKeyHint === 'next'""")
@@ -155,7 +215,7 @@ def main():
             page.wait_for_function("""() => {
               const input = document.activeElement;
               const r = input.getBoundingClientRect();
-              return input.enterKeyHint === 'go' && input.selectionEnd > input.selectionStart &&
+              return input.enterKeyHint === 'go' && editor().selectionEnd > editor().selectionStart &&
                      r.x > 120 && r.x < 870 && r.y > 40 && r.y < 85;
             }""")
             # Tap inside the selected address. Mapping its
@@ -165,10 +225,10 @@ def main():
             page.wait_for_function("keyboardRequests.filter(r => r[1] === 'search').length >= 2")
             page.keyboard.insert_text("中文")
             page.keyboard.press("Backspace")
-            page.wait_for_function("document.activeElement.value === '中'")
+            page.wait_for_function("editorValue() === '中'")
             page.keyboard.press("Control+a")
-            page.wait_for_function("""document.activeElement.selectionStart === 0 &&
-                                      document.activeElement.selectionEnd === 1""")
+            page.wait_for_function("""editor().selectionStart === 0 &&
+                                      editor().selectionEnd === 1""")
             assert page.evaluate("window.receivedPatch"), "All edits transferred the full surface"
             address = page.evaluate("location.origin + '/second.html'")
             page.keyboard.insert_text(address)
@@ -176,12 +236,12 @@ def main():
             page.wait_for_function("color() === '23,70,55'")
             requests = page.evaluate("keyboardRequests")
             assert requests == [
-                ["TEXTAREA", "text", "manual"],
-                ["TEXTAREA", "text", "manual"],
-                ["TEXTAREA", "numeric", "manual"],
+                [control, "text", "manual"],
+                [control, "text", "manual"],
+                [control, "numeric", "manual"],
                 ["INPUT", "text", "manual"],
-                ["TEXTAREA", "search", "manual"],
-                ["TEXTAREA", "search", "manual"],
+                [control, "search", "manual"],
+                [control, "search", "manual"],
             ], requests
             print("Passed Chinese host glyphs, mouse, touch, multi-touch cancellation, composition, "
                   "keyboard requests, editor changes and address navigation at 2x")

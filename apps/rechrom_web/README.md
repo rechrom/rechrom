@@ -583,12 +583,21 @@ repeat tap that leaves the caret unchanged. The host uses the VirtualKeyboard
 API where available and native focus elsewhere. The outer browser can
 restrict keyboard display. Pass `textInput: null` for hardware key events only.
 
+Where available, the provider uses `EditContext` to receive the IME's
+selection and underline formats for each preedit clause. Password fields
+always use a native password input. Without `EditContext`, the provider
+reads the updated selection from a native textarea. Native controls do
+not expose clause formats, so Blink's default composition underline applies.
+
 To provide a different native client, pass a factory as `textInput` to
 `createBrowser`. It receives one object per canvas with these properties.
 
 - `canvas` and the lifetime `signal`. Remove native controls on abort.
-- `compose(text, start, end)`, `commit(text)` and `finish()` for IME edits.
-  The optional selection is relative to the preedit.
+- `compose(text, start, end, formats)`, `commit(text)` and `finish()` for IME edits.
+  The optional selection and format ranges are relative to the preedit.
+  `formats` is an optional array of objects with `rangeStart`, `rangeEnd`
+  (exclusive), `underlineStyle` (`none`, `solid`, `dotted`, `dashed` or
+  `wavy`) and `underlineThickness` (`none`, `thin` or `thick`).
 - `select(start, end)` and `replace(start, end, text)` use absolute offsets.
   All offsets are UTF-16 code units. `enter()` delivers a Return key.
 
@@ -605,7 +614,8 @@ Run `python3 apps/rechrom_web/tests/text_input.py` against the locally
 served example with QuickJS enabled and a Chinese font installed on the
 host. It verifies distinct Chinese glyphs and uses Playwright Chromium with
 mouse and touch input at 2× scale and checks event types, multi-touch
-cancellation and a committed edit through guest paint.
+cancellation, preedit selection, clause underlines and a committed edit
+through guest paint.
 
 After building the QuickJS browser-in-browser example, run
 `python3 apps/rechrom_web/tests/search_input.py` to compare Enter and Escape

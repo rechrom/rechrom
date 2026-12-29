@@ -16,6 +16,27 @@ function input(data) {
   new Uint8Array(memory.buffer, ptr, data.byteLength).set(data);
 }
 
+// core/editing/ime/text_format.idl:10-21. Match composition_spans in
+// platform_web. The common edit without formats needs only the UTF-8 buffer.
+const styles = ['none', 'solid', 'dotted', 'dashed', 'wavy'];
+const thicknesses = ['none', 'thin', 'thick'];
+function imeInput(text, formats) {
+  const bytes = encoder.encode(text);
+  if (!formats?.length) return input(bytes);
+  const data = new Uint8Array(formats.length * 10 + bytes.length);
+  const view = new DataView(data.buffer);
+  let offset = 0;
+  for (const f of formats) {
+    view.setUint32(offset, f.rangeStart, true);
+    view.setUint32(offset + 4, f.rangeEnd, true);
+    view.setUint8(offset + 8, styles.indexOf(f.underlineStyle));
+    view.setUint8(offset + 9, thicknesses.indexOf(f.underlineThickness));
+    offset += 10;
+  }
+  data.set(bytes, offset);
+  input(data);
+}
+
 const rechrom = {
   wake() {
     if (!Atomics.exchange(counters, 1, 1)) send({ type: 'wake' });
@@ -161,7 +182,11 @@ self.onmessage = async ({ data: msg }) => {
         input(msg.data);
         api.resource(msg.id, msg.kind);
         break;
-      case 'key': case 'navigate': case 'ime':
+      case 'ime':
+        imeInput(msg.text, msg.formats);
+        api.ime(...msg.args, msg.formats?.length ?? 0);
+        break;
+      case 'key': case 'navigate':
         input(encoder.encode(msg.strings.join('\0')));
         api[msg.type](...msg.args);
         break;

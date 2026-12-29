@@ -53,12 +53,16 @@ pub struct DOMSelection {
     pub affinity: crate::EditingTextAffinity,
 }
 
-/// Immutable per-Text Paint projection of DocumentMarkerController state.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Immutable Paint projection. Anonymous text-control fragments use the
+/// host id and control-value offsets, DOM text uses per-Text offsets.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DocumentCompositionMarker {
     pub node_id: u64,
     pub start: u32,
     pub end: u32,
+    pub underline: Option<foundation::StrokeStyle>,
+    pub thick: bool,
+    pub underline_color: Option<foundation::Color>,
 }
 
 impl DocumentSelection {

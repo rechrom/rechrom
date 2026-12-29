@@ -1,7 +1,8 @@
 //! One native text client per canvas. As with the UIKit text client,
 //! the Page owns the editing state. All offsets are UTF-16 code units.
 use platform::text_input::{
-    CaretRect, ImeCommand, ImeCommands, TextInputAction, TextInputMode, TextInputProvider,
+    CaretRect, ImeCommand, ImeCommands, ImeTextSpan, ImeTextSpanThickness as Thickness,
+    ImeTextSpanUnderlineStyle as Underline, TextInputAction, TextInputMode, TextInputProvider,
     TextInputState, TextInputType,
 };
 use std::{cell::Cell, rc::Rc};
@@ -25,6 +26,47 @@ extern "C" {
         show_ime_if_needed: bool,
     );
     fn text_input_end();
+}
+
+/// Reverse Blink's TextFormat mapping (core/editing/ime/edit_context.cc:138-190).
+/// The web API exposes the underline only. Leave other ui::ImeTextSpan
+/// attributes at their composition defaults.
+pub fn composition_spans(formats: &[u8], text: &str) -> Vec<ImeTextSpan> {
+    if formats.is_empty() {
+        return Vec::new();
+    }
+    let len = text.encode_utf16().count();
+    formats
+        .chunks_exact(10)
+        .filter_map(|record| {
+            let start_offset = u32::from_le_bytes(record[0..4].try_into().unwrap());
+            let end_offset = u32::from_le_bytes(record[4..8].try_into().unwrap());
+            if start_offset >= end_offset || end_offset as usize > len {
+                return None;
+            }
+            let underline_style = match record[8] {
+                0 => Underline::kNone,
+                1 => Underline::kSolid,
+                2 => Underline::kDot,
+                3 => Underline::kDash,
+                4 => Underline::kSquiggle,
+                _ => return None,
+            };
+            let thickness = match record[9] {
+                0 => Thickness::kNone,
+                1 => Thickness::kThin,
+                2 => Thickness::kThick,
+                _ => return None,
+            };
+            Some(ImeTextSpan {
+                start_offset,
+                end_offset,
+                underline_style,
+                thickness,
+                ..Default::default()
+            })
+        })
+        .collect()
 }
 
 #[derive(Clone, Default)]

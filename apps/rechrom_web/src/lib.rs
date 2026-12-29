@@ -361,15 +361,24 @@ pub extern "C" fn key(down: bool, key_code: u32, location: u32, flags: u8, repea
     }
 }
 #[no_mangle]
-pub extern "C" fn ime(editor: u32, sequence: u32, kind: u8, start: usize, end: usize) {
+pub extern "C" fn ime(editor: u32, sequence: u32, kind: u8, start: usize, end: usize, count: usize) {
     use platform::text_input::ImeCommand;
-    let text = INPUT.with_borrow(|bytes| String::from_utf8_lossy(bytes).into_owned());
+    // worker.js prefixes the UTF-8 string with fixed-size TextFormat records.
+    // A separate count keeps embedded NULs and arbitrary text intact.
+    let Some((text, spans)) = INPUT.with_borrow(|bytes| {
+        let (formats, text) = bytes.split_at_checked(count.checked_mul(10)?)?;
+        let text = String::from_utf8_lossy(text).into_owned();
+        let spans = platform_web::composition_spans(formats, &text);
+        Some((text, spans))
+    }) else {
+        return;
+    };
     let command = match kind {
         0 => ImeCommand::CommitText(text),
         1 => ImeCommand::SetComposition {
             text,
             selection: Some(start..end),
-            spans: Vec::new(),
+            spans,
         },
         2 => ImeCommand::FinishComposition,
         3 => ImeCommand::SetSelection(start..end),

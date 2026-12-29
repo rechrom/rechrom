@@ -214,6 +214,9 @@ pub struct PainterRegistry {
     /// by TextFragmentPainter / TextCombinePainter through
     /// `text_decoration_pass::TextDecorationPainter`.
     pub paint_text_decoration_lines: TextDecorationLinesFn,
+    /// StyleableMarkerPainter::PaintUnderline for a single composition clause.
+    pub paint_composition_underline:
+        fn(foundation::StrokeStyle, paint_artifact::DisplayItem) -> Vec<paint_artifact::DisplayItem>,
     /// MathMLPainter::Paint.
     pub paint_mathml: PaintObjectFn,
     /// HTMLCanvasPainter::PaintReplaced.
@@ -303,6 +306,7 @@ impl PainterRegistry {
         paint_inline_box_fragment: |_, _| unregistered_object("paint_inline_box_fragment"),
         paint_line_box_fragment: |_, _| unregistered_object("paint_line_box_fragment"),
         paint_text_decoration_lines: |_, _| unregistered_object("paint_text_decoration_lines"),
+        paint_composition_underline: |_, _| unregistered_object("paint_composition_underline"),
         paint_mathml: |_, _| unregistered_object("paint_mathml"),
         paint_canvas_replaced: |_, _| unregistered_object("paint_canvas_replaced"),
         paint_video_replaced: |_, _| unregistered_object("paint_video_replaced"),

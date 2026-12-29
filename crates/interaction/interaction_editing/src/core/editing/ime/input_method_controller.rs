@@ -653,17 +653,22 @@ pub fn AddImeTextSpans(
         ) else {
             continue;
         };
+        if span.kind == Type::kComposition {
+            let mut style = span.style.clone();
+            if span.interim_char_selection {
+                style.underline_style = ImeTextSpanUnderlineStyle::Solid;
+            }
+            if context.IsTextControl(root) {
+                effects.extend(markers.AddTextControlCompositionMarker(*root, start, end, style));
+            } else if let Some((start, end)) = context.ImeSpanRange(root, start, end) {
+                effects.extend(markers.AddCompositionMarker(context, &start, &end, &style));
+            }
+            continue;
+        }
         let Some((start, end)) = context.ImeSpanRange(root, start, end) else {
             continue;
         };
         match span.kind {
-            Type::kComposition => {
-                let mut style = span.style.clone();
-                if span.interim_char_selection {
-                    style.underline_style = ImeTextSpanUnderlineStyle::Solid;
-                }
-                effects.extend(markers.AddCompositionMarker(context, &start, &end, &style));
-            }
             Type::kPreviewStylusGesture => effects.extend(markers.AddPreviewStylusGestureMarker(
                 context,
                 &start,

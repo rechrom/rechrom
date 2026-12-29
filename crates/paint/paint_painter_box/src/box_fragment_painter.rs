@@ -5750,39 +5750,60 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                 false,
             );
         }
-        let composition_ranges: Vec<_> = if fragment.paint.TextControlHost().is_some() {
-            control_caret
-                .and_then(|state| state.composition)
-                .into_iter()
-                .collect()
-        } else if !text_clip {
-            self.context
-                .borrow()
-                .document_composition_markers
-                .iter()
-                .filter(|marker| marker.node_id == fragment.ViewNodeId())
-                .map(|marker| (marker.start, marker.end))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        for mut rect in composition_ranges
-            .into_iter()
-            .filter_map(|range| range_rect(range, false))
-        {
-            rect.y += rect.height - 1.0;
-            rect.height = 1.0;
-            self.context.borrow_mut().Append(
-                DisplayItem {
-                    r#type: DisplayItemType::kDrawRect,
+        if !text_clip {
+            let markers = self.context.borrow().document_composition_markers.clone();
+            let control = fragment.paint.TextControlHost();
+            let node_id = control.unwrap_or_else(|| fragment.ViewNodeId());
+            let composition = control_caret.and_then(|state| state.composition);
+            // StyleableMarkerPainter::PaintUnderline (styleable_marker_painter.cc:154-210).
+            // Leave a gap between adjacent clauses, even for identical strokes.
+            let paint_clause = |range: (u32, u32), stroke, thick: bool, color| {
+                let Some(start) = fragment.ViewTextStart() else { return };
+                let Some(end) = fragment.ViewTextEnd() else { return };
+                let range = (range.0.max(start), range.1.min(end));
+                if range.0 >= range.1 {
+                    return;
+                }
+                let Some(mut rect) = range_rect(range, false) else { return };
+                rect.x += 1.0;
+                rect.width -= 2.0;
+                if rect.width <= 0.0 {
+                    return;
+                }
+                let zoom = f64::from(style.EffectiveZoom());
+                let baseline = glyph_runs.first().map_or(0.0, |run| run.baseline.trunc());
+                let height = if thick && rect.height.trunc() - baseline >= (2.0 * zoom).trunc() {
+                    (2.0 * zoom).trunc()
+                } else {
+                    zoom.trunc()
+                }.max(1.0);
+                rect.y += rect.height.trunc() - height;
+                rect.height = height;
+                let item = DisplayItem {
                     phase,
                     node_id: fragment.ViewNodeId(),
                     rect,
-                    color: StyleVisitedColor(style, ColorLonghand::kColor),
+                    color,
                     ..Default::default()
-                },
-                self.node,
-            );
+                };
+                for op in (self.painters.paint_composition_underline)(stroke, item) {
+                    self.context.borrow_mut().Append(op, self.node);
+                }
+            };
+            let mut has_clauses = false;
+            for marker in markers.iter().filter(|m| m.node_id == node_id) {
+                has_clauses = true;
+                if let Some(stroke) = marker.underline {
+                    let color = marker.underline_color.map_or(text_fill_color, style_values::ColorValue);
+                    paint_clause((marker.start, marker.end), stroke, marker.thick, color);
+                }
+            }
+            // Text controls without IME spans carry just the marked range.
+            if !has_clauses && control.is_some() {
+                if let Some(range) = composition {
+                    paint_clause(range, foundation::StrokeStyle::kSolidStroke, false, text_fill_color);
+                }
+            }
         }
         decoration_painter.PaintOnlyLineThrough();
         // text_fragment_painter.cc:870-895. Our glyph ops retain their own

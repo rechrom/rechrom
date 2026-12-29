@@ -111,17 +111,17 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
   }
   const post = (type, args = [], strings = []) => ui.postMessage({ type, args, strings });
   let editor, sequence = 0;
-  function edit(kind, text = '', start = 0, end = start) {
+  function edit(kind, text = '', start = 0, end = start, formats) {
     if (editor === undefined || signal.aborted) return;
     sequence = (sequence + 1) >>> 0 || 1;
-    post('ime', [editor, sequence, kind, start, end], [text]);
+    ui.postMessage({ type: 'ime', args: [editor, sequence, kind, start, end], text, formats });
   }
   function key(down, keyCode, key, code, location = 0, modifiers = 0, repeat = false) {
     post('key', [down, keyCode, location, modifiers, repeat], [key, code]);
   }
   const client = textInput?.({ canvas, signal,
     commit: text => edit(0, text),
-    compose: (text, start = text.length, end = start) => edit(1, text, start, end),
+    compose: (text, start = text.length, end = start, formats) => edit(1, text, start, end, formats),
     finish: () => edit(2),
     select: (start, end) => edit(3, '', start, end),
     replace: (start, end, text) => edit(4, text, start, end),
