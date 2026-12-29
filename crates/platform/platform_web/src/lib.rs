@@ -5,6 +5,7 @@ mod script_runtime;
 pub use script_runtime::WebScriptRuntimeProvider;
 mod fetch;
 mod fonts;
+pub use fonts::WebFontProvider;
 mod images;
 pub use images::WebImageProvider;
 mod intl;
@@ -51,7 +52,7 @@ pub fn services(
         http,
         // Skia N32, software tiles and the Canvas output all use RGBA.
         compositor: platform::CompositorPreferences::default(),
-        fonts: fonts::services(),
+        fonts: platform::font::Fonts::new(fonts::services),
         pointer_devices: Arc::new(move || pointers),
         available_parallelism: std::num::NonZeroUsize::new(cores),
         user_agent: UserAgentPlatform {

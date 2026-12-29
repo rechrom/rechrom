@@ -251,6 +251,7 @@ impl PageState {
             paint_engine: RefCell::new(paint_engine),
             link_highlight: Default::default(),
             system_fonts: RefCell::new((font_services.create_provider)()),
+            font_data_factory: font_services.create_from_data,
             font_settings: font_services.settings,
             font_render: font_services.render,
             media,

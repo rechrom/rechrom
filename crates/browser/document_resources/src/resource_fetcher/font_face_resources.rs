@@ -36,6 +36,7 @@ pub(super) struct FontFetchContext {
     pub(super) security:
         RefCell<Option<Rc<dyn Fn(&Document) -> Arc<loader::network::fetch_policy::RawFetchSecurityContext>>>>,
     resources: RefCell<HashMap<u64, Rc<FontResource>>>,
+    data_factory: RefCell<Option<Arc<font_engine::embedder::FontDataFactory>>>,
     pub(super) local_resolver: RefCell<Option<Rc<dyn Fn(&str) -> io::Result<Option<FontFace>>>>>,
     pub(super) preloads: RefCell<HashMap<u64, (String, Rc<PendingLinkPreload>)>>,
 }
@@ -151,6 +152,18 @@ impl DocumentResourceFetcher {
     pub fn FontLoadingDocument(&self) -> Rc<FontLoadingDocument> {
         self.document.borrow().GetDocument().FontLoading()
     }
+    pub fn SetFontDataFactory(&self, factory: Option<Arc<font_engine::embedder::FontDataFactory>>) {
+        *self.font_loading.data_factory.borrow_mut() = factory;
+    }
+
+    fn CreateFromData(
+        &self,
+        bytes: font_engine::embedder::SharedFontBytes,
+    ) -> font_engine::embedder::SharedFontBytes {
+        let factory = self.font_loading.data_factory.borrow().clone();
+        factory.and_then(|create| create(&bytes)).unwrap_or(bytes)
+    }
+
     pub fn SetLocalFontResolver(&self, resolver: Rc<dyn Fn(&str) -> io::Result<Option<FontFace>>>) {
         *self.font_loading.local_resolver.borrow_mut() = Some(resolver);
     }
@@ -189,7 +202,7 @@ impl DocumentResourceFetcher {
                 let mut pending = self.MakePendingFontFace(face.clone(), Vec::new());
                 match result {
                     Ok(bytes) => {
-                        pending.decoded = Some(bytes.into());
+                        pending.decoded = Some(self.CreateFromData(bytes.into()));
                         face.SetLoadStatus(FontFaceLoadStatus::Loaded);
                     }
                     Err(error) => face.SetError(Some(FontFaceError {
@@ -539,6 +552,7 @@ impl DocumentResourceFetcher {
         index: usize,
         result: Result<font_engine::embedder::SharedFontBytes, String>,
     ) {
+        let result = result.map(|bytes| self.CreateFromData(bytes));
         let owner = {
             let mut pending = self.pending_fonts.borrow_mut();
             let face = &mut pending[index];

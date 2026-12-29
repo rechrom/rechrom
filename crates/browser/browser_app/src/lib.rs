@@ -55,3 +55,4 @@ pub mod web_modules;
 pub struct UserEvent(engine::UserEvent);
 pub use headless::run as run_headless;
 pub use options::{normalize_address, Options};
+pub use platform::font::{FontProvider, FontServices};

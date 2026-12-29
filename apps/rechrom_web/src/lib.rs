@@ -92,6 +92,7 @@ impl Browser {
         };
         let mut options = Options {
             layout: Some(BrowserLayout::DESKTOP),
+            fonts: Some(Arc::new(platform_web::WebFontProvider)),
             address: address.clone(),
             width: (width as f64 / scale).round() as u32,
             height: (height as f64 / scale).round() as u32,

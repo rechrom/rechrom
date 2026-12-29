@@ -1034,6 +1034,9 @@ impl LocalFrame {
             client
         });
         dom::frame_owner_loading::BindFrameOwnerLoadingClient(&runtime.document.Handle(), client);
+        if let Some(page) = self.Page() {
+            resources.SetFontDataFactory(page.font_data_factory.clone());
+        }
         runtime.ConnectResources(self, resources);
     }
     /// LocalFrame::View: the frame's LocalFrameView, created with its first

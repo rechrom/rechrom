@@ -931,6 +931,7 @@ struct PageState {
     /// (`PageState::SetFrameEnvironment`).
     frame_environment: RefCell<Arc<layout::values::FrameEnvironment>>,
     platform_fonts: font_engine::description::FontFaceCatalog,
+    font_data_factory: Option<Arc<font_engine::embedder::FontDataFactory>>,
     font_settings: font_engine::system::SystemFontSettings,
     font_render: raster::FontRenderSettings,
     media: platform::MediaServices,

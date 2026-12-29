@@ -147,10 +147,16 @@ impl SkTypefaceVirtuals for Typeface {
         }
     }
     fn onCountGlyphs(&self) -> i32 {
-        u16::MAX.into()
+        self.0
+            .data
+            .as_ref()
+            .map_or(i32::from(u16::MAX), |data| data.font.GlyphCount() as i32)
     }
     fn onGetUPEM(&self) -> i32 {
-        1000
+        self.0
+            .data
+            .as_ref()
+            .map_or(1000, |data| data.font.UnitsPerEm() as i32)
     }
     fn onGetFamilyName(&self, name: &mut String) {
         name.clone_from(&self.0.selection.family);
@@ -204,6 +210,9 @@ impl Strike {
         let css = &self.face.css;
         let s = &self.face.selection;
         let mut out = [0.; 5];
+        if !self.face.ensure_registered() {
+            return out;
+        }
         unsafe {
             measure(
                 css.as_ptr(),
@@ -261,7 +270,10 @@ impl SkScalerContextVirtual for Strike {
         // for this synchronous call. The worker writes only A8 rows.
         unsafe {
             std::ptr::write_bytes(out.cast::<u8>(), 0, g.imageSize());
-            if g.maskFormat() == Format::kA8_Format && g.imageSize() != 0 {
+            if g.maskFormat() == Format::kA8_Format
+                && g.imageSize() != 0
+                && self.face.ensure_registered()
+            {
                 mask(
                     css.as_ptr(),
                     css.len(),

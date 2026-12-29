@@ -48,6 +48,9 @@ pub struct Options {
     /// Shared media service. None keeps HTML elements and poster layout
     /// without playback, file decoders or software video codecs.
     pub media: Option<std::sync::Arc<dyn browser::MediaProvider>>,
+    /// None uses the platform default. An override supplies the full set of
+    /// services for controls, documents and worker canvases.
+    pub fonts: Option<std::sync::Arc<dyn crate::FontProvider>>,
     /// Encoded bitmap images. SVG documents and existing pixels are independent.
     pub images: Option<std::sync::Arc<dyn browser::ImageProvider>>,
     /// None gives the entire surface to web content, including all input.
@@ -113,6 +116,7 @@ impl Options {
             crypto: None,
             media: None,
             images: None,
+            fonts: None,
             intl: intl.into().map(std::sync::Arc::new),
             layout: None,
             // Shared host policy, using the upper baseline in

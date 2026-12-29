@@ -381,15 +381,31 @@ resulting alpha masks. There is no font enumeration, Local Font Access
 permission request or extra font download for this backend. The host needs
 fonts covering the scripts you want to display.
 
+The Rust embedding can set `browser_app::Options::fonts` to
+`Some(Arc::new(platform_web::WebFontProvider))` or supply another
+`browser_app::FontProvider`. With `None`, the platform default applies.
+The browser creates a single `FontServices` per context, with separate
+system font query sessions for pages and workers.
+
+For CSS `@font-face` and binary JS `FontFace` sources the existing loader
+and decoder supply validated OpenType bytes to `FontServices::create_from_data`.
+Returning `None` keeps the file-backed face. HarfRust shapes the original
+tables, including ligatures and contextual substitutions. For static outline
+fonts the Web provider registers a worker-local binary `FontFace` with a
+private character map so Canvas draws the selected glyph ID. The host
+receives no URL. Each worker caches registrations and can recreate them
+from the immutable bytes retained by the strike.
+
 Pass `createBrowser({ canvas, fonts: false })` to disable host fonts.
 The same fallback applies when worker 2D canvas is unavailable. Bundled
-fonts and downloaded `@font-face` files keep their OpenType shaping path.
+fonts, variable and color web fonts, and faces the host cannot register
+synchronously retain the file-backed rasterizer.
 
-Family detection compares text measurements across CSS fallback stacks.
-It can miss fonts with identical metrics and cannot verify unique names
-in `src: local(...)`. Canvas exposes individual rendered characters without
-the underlying font tables. Contextual shaping, ligatures, variation
-sequences and color emoji may differ from native text.
+System family detection compares text measurements across CSS fallback
+stacks. It can miss fonts with identical metrics and cannot verify unique
+names in `src: local(...)`. For system fonts Canvas exposes individual
+rendered characters without the underlying font tables. Contextual shaping,
+ligatures, variation sequences and color emoji may differ from native text.
 
 ### Pointer input
 

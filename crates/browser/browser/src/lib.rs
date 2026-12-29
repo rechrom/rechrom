@@ -350,7 +350,7 @@ fn page_environment(
             |p| p.word_break.clone(),
         ),
         collation: intl.map(|p| p.collation.clone()),
-        font_services: services.fonts.clone(),
+        font_services: services.fonts.resolve().clone(),
         input: services.input,
         compositor: services.compositor,
         navigator_platform: services.user_agent.navigator.clone(),

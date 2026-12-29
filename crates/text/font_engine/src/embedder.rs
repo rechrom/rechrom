@@ -11,6 +11,10 @@ pub use crate::fonts::font_backend::{
 /// Face bytes shared by `Arc` (or mapped). Browser's providers and Raster
 /// hold them.
 pub use crate::shared_font_bytes::{PlatformFont, SharedFontBytes};
+/// Attach a platform typeface to validated, decoded font data. Return None
+/// to keep the original face. The loader retains its unmodified resource.
+pub type FontDataFactory = dyn Fn(&SharedFontBytes) -> Option<SharedFontBytes> + Send + Sync;
+
 /// OpenType face parser and its metric values. Raster and Paint read glyph
 /// outlines and metrics; Layout's boundary reads `FontMetric`.
 pub use crate::text::implementation::opentype_font::{

@@ -20,7 +20,7 @@ use std::sync::Arc;
 pub fn services() -> platform::PlatformServices {
     platform::PlatformServices {
         http: platform::NetworkTransport::pooled(Arc::new(platform_http::Sockets)),
-        fonts: font_services(),
+        fonts: platform::font::Fonts::new(font_services),
         input: input_preferences(),
         theme: renderer_theme(),
         compositor: compositor_preferences(),
@@ -54,6 +54,7 @@ pub fn font_services() -> platform::font::FontServices {
         backend: Some(Arc::new(raster::SkiaFontBackendFactory::new(render))),
         #[cfg(not(any(target_vendor = "apple", windows)))]
         backend: None,
+        create_from_data: None,
         create_provider: Arc::new(|| {
             Box::new(system_font_provider::BrowserSystemFontProvider::default())
         }),

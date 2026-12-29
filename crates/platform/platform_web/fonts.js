@@ -1,3 +1,77 @@
+// Canvas accepts text, not glyph IDs. Give its private SFNT copy a format 12
+// cmap with one sequential group: U+F0000..U+FFFFD -> glyphs 1..65534.
+// HarfRust reads the unmodified face. Omit layout tables here so the host
+// cannot substitute or reposition a glyph that has already been shaped.
+function canvasFont(bytes) {
+  const src = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+  if (![0x00010000, 0x4f54544f].includes(src.getUint32(0))) return null;
+  const tables = new Map();
+  for (let i = 0, n = src.getUint16(4); i < n; i++) {
+    const entry = 12 + 16 * i;
+    const tag = String.fromCharCode(...bytes.subarray(entry, entry + 4));
+    // Canvas A8 strikes cannot represent color or arbitrary variation axes.
+    if (['fvar', 'COLR', 'CBDT', 'sbix', 'SVG '].includes(tag)) return null;
+    if (['GSUB', 'GPOS', 'GDEF', 'kern', 'morx', 'mort', 'kerx', 'trak', 'DSIG'].includes(tag)) continue;
+    const offset = src.getUint32(entry + 8), length = src.getUint32(entry + 12);
+    if (offset + length > bytes.length) return null;
+    tables.set(tag, { entry, offset, length });
+  }
+  if (!tables.has('cmap') || !tables.has('maxp') || !tables.has('head')) return null;
+  const count = src.getUint16(tables.get('maxp').offset + 4);
+  if (count < 2) return null;
+  const cmap = new Uint8Array(40);
+  const map = new DataView(cmap.buffer);
+  map.setUint16(2, 1); // one Windows Unicode full repertoire encoding record
+  map.setUint16(4, 3);
+  map.setUint16(6, 10);
+  map.setUint32(8, 12);
+  map.setUint16(12, 12);
+  map.setUint32(16, 28);
+  map.setUint32(24, 1);
+  map.setUint32(28, 0xf0000);
+  map.setUint32(32, 0xeffff + count - 1);
+  map.setUint32(36, 1);
+
+  // Repack the table directory, preserving four-byte alignment and SFNT
+  // checksums. The loader already validated the immutable source tables.
+  const n = tables.size, log = Math.floor(Math.log2(n)), range = 16 << log;
+  const directory = 12 + 16 * n;
+  let size = directory;
+  for (const [tag, table] of tables) {
+    if (tag === 'cmap') table.length = cmap.length;
+    size += Math.ceil(table.length / 4) * 4;
+  }
+  if (size > bytes.length + cmap.length) return null;
+  const out = new Uint8Array(size), view = new DataView(out.buffer);
+  view.setUint32(0, src.getUint32(0));
+  view.setUint16(4, n);
+  view.setUint16(6, range);
+  view.setUint16(8, log);
+  view.setUint16(10, 16 * n - range);
+  let dst = directory, record = 12, sum = 0, head;
+  for (const [tag, { entry, offset, length }] of tables) {
+    let checksum = src.getUint32(entry + 4);
+    if (tag === 'cmap') {
+      out.set(cmap, dst);
+      checksum = 0;
+      for (let i = 0; i < length; i += 4) checksum += map.getUint32(i);
+    } else {
+      out.set(bytes.subarray(offset, offset + length), dst);
+    }
+    if (tag === 'head') head = dst;
+    view.setUint32(record, src.getUint32(entry));
+    view.setUint32(record + 4, checksum);
+    view.setUint32(record + 8, dst);
+    view.setUint32(record + 12, length);
+    sum += checksum;
+    record += 16;
+    dst += Math.ceil(length / 4) * 4;
+  }
+  for (let i = 0; i < directory; i += 4) sum += view.getUint32(i);
+  view.setUint32(head + 8, 0xb1b0afba - sum);
+  return out;
+}
+
 // A worker-local scratch surface. The guest never sees this context, the
 // names of other installed fonts or pixels other than its own rendered text.
 export function fontImports(memory, enabled) {
@@ -19,6 +93,40 @@ export function fontImports(memory, enabled) {
     return ctx;
   }
 
+  // A FontFace belongs to one WorkerGlobalScope. Cache by immutable face
+  // identity, never by a CSS name or a reusable linear-memory address.
+  const faces = new Map();
+  let retained = 0;
+  function register(id, p, n) {
+    const cached = faces.get(id);
+    if (cached) {
+      faces.delete(id);
+      faces.set(id, cached);
+      return true;
+    }
+    if (!context() || typeof FontFace !== 'function' || !self.fonts) return false;
+    try {
+      const data = canvasFont(new Uint8Array(memory.buffer, p, n));
+      if (!data) return false;
+      const face = new FontFace('RechromData' + id, data);
+      // The WASM thread cannot pump promises during a synchronous strike.
+      if (face.status !== 'loaded') {
+        face.loaded.catch(() => {});
+        return false;
+      }
+      self.fonts.add(face);
+      while (faces.size && (faces.size >= 32 || retained + n > 16 * 1024 * 1024)) {
+        const [key, entry] = faces.entries().next().value;
+        self.fonts.delete(entry.face);
+        retained -= entry.size;
+        faces.delete(key);
+      }
+      faces.set(id, { face, size: n });
+      retained += n;
+      return true;
+    } catch { return false; }
+  }
+
   function select(p, n, locale, len, size, weight, italic) {
     const c = context();
     if (!c || !(size > 0) || !Number.isFinite(size)) return null;
@@ -37,7 +145,9 @@ export function fontImports(memory, enabled) {
   function matches(p, n, scalar) {
     const c = context();
     if (!c) return false;
-    const family = JSON.stringify(read(p, n));
+    const name = read(p, n);
+    if (/^RechromData[0-9]+$/i.test(name)) return false;
+    const family = JSON.stringify(name);
     const text = scalar ? String.fromCodePoint(scalar) : 'Wi1m@ 0823';
     let reference;
     for (const base of ['monospace', 'serif', 'sans-serif']) {
@@ -88,5 +198,5 @@ export function fontImports(memory, enabled) {
       for (let col = 0; col < width; col++, src += 4) alpha[row * stride + col] = pixels[src];
     }
   }
-  return { available: () => !!context(), matches, measure, mask };
+  return { available: () => !!context(), register, matches, measure, mask };
 }

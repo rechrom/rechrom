@@ -5,7 +5,7 @@ mod strike;
 
 use font_engine::{
     description::{FontFace, FontFallbackRole},
-    embedder::{PlatformFont, SharedFontBytes},
+    embedder::{OpenTypeFont, PlatformFont, SharedFontBytes},
     system::{
         FontContextVersion, SystemFontAnswer as Answer, SystemFontFace, SystemFontFaceId,
         SystemFontProvider, SystemFontQuery as Query, SystemFontRequest,
@@ -20,7 +20,16 @@ use std::{
 #[link(wasm_import_module = "fonts")]
 extern "C" {
     fn available() -> bool;
+    fn register(id: u32, data: *const u8, len: usize) -> bool;
     fn matches(name: *const u8, len: usize, scalar: u32) -> bool;
+}
+
+pub struct WebFontProvider;
+
+impl platform::font::FontProvider for WebFontProvider {
+    fn create_services(&self) -> FontServices {
+        services()
+    }
 }
 
 pub(super) fn services() -> FontServices {
@@ -30,6 +39,7 @@ pub(super) fn services() -> FontServices {
         services.backend = Some(Arc::new(raster::SkiaFontBackendFactory::new(
             services.render,
         )));
+        services.create_from_data = Some(Arc::new(create_from_data));
         services.create_provider = Arc::new(move || {
             Box::new(Provider {
                 cache: cache.clone(),
@@ -75,6 +85,7 @@ impl Selection {
         let face = Arc::new(Face {
             selection: self.clone(),
             css,
+            data: None,
             map: Mutex::default(),
         });
         let typeface = strike::typeface(face.clone());
@@ -193,14 +204,60 @@ struct GlyphMap {
     scalars: Vec<u32>,
 }
 
+// A downloaded face keeps its original SFNT and HarfRust glyph IDs. Only
+// the worker-local Canvas copy uses a private character per glyph.
+struct DataFace {
+    id: u32,
+    font: OpenTypeFont,
+}
+
+fn create_from_data(bytes: &SharedFontBytes) -> Option<SharedFontBytes> {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    if !unsafe { register(id, bytes.as_ptr(), bytes.len()) } {
+        return None;
+    }
+    let family = format!("RechromData{id}");
+    let face = Arc::new(Face {
+        css: family.clone(),
+        selection: Selection {
+            family,
+            generic: false,
+            weight: 400,
+            italic: false,
+            locale: String::new(),
+        },
+        data: Some(DataFace {
+            id,
+            font: OpenTypeFont::new_shared(bytes.clone(), 0, 1., &[]),
+        }),
+        map: Mutex::default(),
+    });
+    Some(bytes.with_platform_typeface(0, strike::typeface(face)))
+}
+
 struct Face {
     selection: Selection,
     css: String,
+    data: Option<DataFace>,
     map: Mutex<GlyphMap>,
 }
 
 impl Face {
+    // Layout and raster run in distinct WorkerGlobalScopes. Each needs its
+    // own FontFaceSet entry, including after eviction from the JS cache.
+    fn ensure_registered(&self) -> bool {
+        self.data.as_ref().is_none_or(|data| {
+            let bytes = data.font.SourceBytes();
+            unsafe { register(data.id, bytes.as_ptr(), bytes.len()) }
+        })
+    }
+
     fn scalar(&self, id: u16) -> u32 {
+        if self.data.is_some() {
+            return 0xeffff + u32::from(id);
+        }
         self.map
             .lock()
             .unwrap()
@@ -221,6 +278,9 @@ impl PlatformFont for Face {
             || matches!(scalar, 0xfe00..=0xfe0f | 0xe0100..=0xe01ef)
         {
             return 0;
+        }
+        if let Some(data) = &self.data {
+            return data.font.GlyphForCharacter(scalar).unwrap_or(0) as u16;
         }
         let mut map = self.map.lock().unwrap();
         if let Some(&id) = map.ids.get(&scalar) {

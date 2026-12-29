@@ -76,7 +76,7 @@ pub type ThreadInitializer = Arc<dyn Fn() + Send + Sync>;
 #[derive(Clone)]
 pub struct PlatformServices {
     pub http: NetworkTransport,
-    pub fonts: font::FontServices,
+    pub fonts: font::Fonts,
     pub input: InputPreferences,
     pub theme: RendererTheme,
     pub compositor: CompositorPreferences,

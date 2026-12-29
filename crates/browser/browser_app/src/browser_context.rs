@@ -2,11 +2,16 @@
 use std::{io, sync::Arc};
 
 pub(crate) fn create(
-    platform: platform::PlatformServices,
+    mut platform: platform::PlatformServices,
     app: &crate::Options,
     headless: bool,
     profile: &crate::profile::Profile,
 ) -> io::Result<Arc<browser::BrowserContext>> {
+    if let Some(provider) = &app.fonts {
+        platform.fonts = provider.create_services().into();
+    } else {
+        platform.fonts.resolve();
+    }
     let mut options = loader::network::DefaultURLLoaderOptions::default();
     // One cookie store per profile: StoragePartitionImpl's NetworkContext
     // owns the URLRequestContext whose cookie_store every renderer's

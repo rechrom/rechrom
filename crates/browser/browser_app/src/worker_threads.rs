@@ -34,7 +34,7 @@ pub(crate) fn create(
         options: context.network.clone(),
         provider,
         runtime_options,
-        fonts: context.platform.fonts.clone(),
+        fonts: context.platform.fonts.resolve().clone(),
         available_parallelism: context.platform.available_parallelism,
         document_wake,
     })
