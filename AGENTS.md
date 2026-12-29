@@ -1027,9 +1027,11 @@ swap/present are host responsibilities.
   pools (like Chromium's process worker pools), but Page state, sequencing,
   cancellation and outputs stay independent. In `browser_app`, inject the
   same `RendererRuntime` into window controllers that share a renderer.
-  Its compositor thread multiplexes independent Page impl sequences. Only
-  the outer dispatcher waits for messages or deadlines. A Page must yield
-  while waiting for document work. Window presentation stays independent.
+  Its compositor thread multiplexes independent Page impl sequences.
+  The host selects shared, dedicated or fixed-pool main threads through
+  `Options::main_thread_policy`. Construct, drive and drop each Page on its
+  assigned thread. Only the outer dispatcher waits for messages or deadlines.
+  Each document sequence yields after a task. Window presentation stays independent.
 - The browser host owns only typed handles and policy values. It never calls
   a Page synchronously or waits for its JavaScript. Page outputs (frames,
   title, errors) reach the host as values; the host does not walk a Page's

@@ -31,6 +31,19 @@ impl Options {
     }
 }
 
+/// Execution placement for content Pages within one renderer. Each Page
+/// keeps its own queues and stays on its owner thread until destruction.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum MainThreadPolicy {
+    /// One main thread for all content Pages.
+    Shared,
+    /// A separate main thread for each Page.
+    #[default]
+    Dedicated,
+    /// Assign tabs to a bounded set of owner threads, started on first use.
+    FixedPool(std::num::NonZeroUsize),
+}
+
 /// Application settings supplied by the host. Defaults require neither a
 /// writable working directory nor a listening socket.
 pub struct Options {
@@ -55,6 +68,7 @@ pub struct Options {
     pub images: Option<std::sync::Arc<dyn browser::ImageProvider>>,
     /// None gives the entire surface to web content, including all input.
     pub layout: Option<crate::layout::BrowserLayout>,
+    pub main_thread_policy: MainThreadPolicy,
     /// Per-window limit for full tab frames, including the selected tab.
     /// The selected tab always keeps its frame.
     pub max_saved_frames: usize,
@@ -122,6 +136,7 @@ impl Options {
             // Shared host policy, using the upper baseline in
             // components/viz/client/frame_eviction_manager.cc:37-50.
             max_saved_frames: 5,
+            main_thread_policy: MainThreadPolicy::default(),
             address: "about:home".into(),
             width: 1280,
             height: 800,

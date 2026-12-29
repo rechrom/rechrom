@@ -1,7 +1,7 @@
 //! One browser per shared WASM memory. Only the Web UI worker enters these
 //! exports. The application's rendering and document threads run separately.
 #![cfg(all(target_arch = "wasm32", target_os = "wasi"))]
-use browser_app::{layout::BrowserLayout, Application, Options, UserEvent};
+use browser_app::{layout::BrowserLayout, Application, MainThreadPolicy, Options, UserEvent};
 use platform::{host::window::WindowEvent, pointer_device::PointerDevices};
 use platform_web::{CanvasWindow, Fetch, TouchSample};
 use std::{
@@ -51,7 +51,7 @@ impl Browser {
         pointers: PointerDevices,
     ) -> io::Result<Self> {
         let args = event_strings();
-        let [address, origin, language, zone, navigator, host_intl, transport] = args.as_slice() else {
+        let [address, origin, language, zone, navigator, host_intl, transport, policy @ ..] = args.as_slice() else {
             return Err(io::ErrorKind::InvalidInput.into());
         };
         let fetch = Fetch::default();
@@ -90,7 +90,19 @@ impl Browser {
         } else {
             None
         };
+        // A host-script document owns its Worker and host JS microtasks.
+        let main_thread_policy = match policy {
+            [] if host_script => MainThreadPolicy::Dedicated,
+            [] => MainThreadPolicy::Shared,
+            [mode] if mode == "dedicated" => MainThreadPolicy::Dedicated,
+            [mode] if !host_script && mode == "shared" => MainThreadPolicy::Shared,
+            [count] if !host_script => MainThreadPolicy::FixedPool(
+                count.parse().map_err(|_| io::ErrorKind::InvalidInput)?,
+            ),
+            _ => return Err(io::ErrorKind::InvalidInput.into()),
+        };
         let mut options = Options {
+            main_thread_policy,
             layout: Some(BrowserLayout::DESKTOP),
             fonts: Some(Arc::new(platform_web::WebFontProvider)),
             address: address.clone(),

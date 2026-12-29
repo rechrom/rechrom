@@ -58,15 +58,21 @@ function touchHistory(event, x, y) {
 }
 
 export async function createBrowser({ canvas, url = 'about:home', transport = localFetch, textInput = createTextInput, fonts = true,
-  initialHeapMiB = 672,
+  initialHeapMiB = 672, mainThreadPolicy,
   wasm = new URL('./rechrom.wasm', import.meta.url), onFirstFrame, onTitle, onError = console.error }) {
   if (!crossOriginIsolated) throw new Error('Rechrom needs cross-origin isolation (COOP and COEP)');
   if (typeof transport?.start !== 'function') throw new TypeError('Expected transport.start(request)');
+  if (mainThreadPolicy !== undefined && mainThreadPolicy !== 'shared' && mainThreadPolicy !== 'dedicated' &&
+      !(Number.isInteger(mainThreadPolicy) && mainThreadPolicy > 0 && mainThreadPolicy <= 0xffffffff))
+    throw new TypeError("mainThreadPolicy must be 'shared', 'dedicated' or a positive thread count");
   const context = canvas.getContext('2d', { alpha: false });
   if (!context) throw new Error('Canvas 2D context unavailable');
   const response = await fetch(wasm);
   if (!response.ok) throw new Error(`Rechrom WASM download failed (${response.status})`);
   const module = await WebAssembly.compileStreaming(response);
+  if (mainThreadPolicy !== undefined && mainThreadPolicy !== 'dedicated' &&
+      WebAssembly.Module.imports(module).some(i => i.module === 'scriptruntime'))
+    throw new TypeError("The host script backend requires mainThreadPolicy 'dedicated'");
   // WASI sbrk starts above the imported memory. Keep room here for the
   // reactor's static data and stack, then reserve heap via the allocator.
   const initial = 1024, maximum = 16384;
@@ -339,7 +345,8 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
   const pointers = [pointerTypes('any-'), hover('any-'), pointerTypes(''), hover(''), navigator.maxTouchPoints];
   ui = startWorker({ pointers, initialHeapBytes: initialHeapMiB * 1048576, size: [width, height, devicePixelRatio],
     settings: [url, location.origin, navigator.language, zone, navigator.platform,
-      canFormat ? '1' : '0', transport === localFetch ? 'fetch' : 'http'] });
+      canFormat ? '1' : '0', transport === localFetch ? 'fetch' : 'http',
+      ...(mainThreadPolicy === undefined ? [] : [mainThreadPolicy])] });
   if (signal.aborted) return ready.promise;
   observer.observe(canvas);
   window.addEventListener('resize', resize, { signal });

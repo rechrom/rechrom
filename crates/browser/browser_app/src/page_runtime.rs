@@ -10,7 +10,8 @@ use crate::{
     page_presentation::{
         ContentFrameProvenance, Document, FrameProvenance, PageFrame, ResizeProvenance,
     },
-    renderer_runtime::{CompositorSender, Next, RendererRuntime},
+    renderer_runtime::RendererRuntime,
+    sequence_manager::{Next, SequenceSender},
     window_runtime,
 };
 use browser::page::{
@@ -47,7 +48,7 @@ mod input_frame;
 use input_frame::{lift_time, FrameSubscription, FrameWait, HostPanFrame, PendingInput};
 
 pub(crate) struct FrameRoute {
-    sender: CompositorSender<ImplCommand>,
+    sender: SequenceSender<ImplCommand>,
     visible: Arc<AtomicBool>,
     document: Document,
     /// CompositorFrameSinkSupport::client_needs_begin_frame_: the impl
@@ -419,7 +420,7 @@ pub(crate) enum ImplCommand {
 /// turn. Delivering it through another pool and its timer thread added two
 /// cross-thread wakeups between BeginFrame and draw.
 struct ImplThreadTaskRunner {
-    sender: CompositorSender<ImplCommand>,
+    sender: SequenceSender<ImplCommand>,
 }
 impl executor::Executor for ImplThreadTaskRunner {
     fn execute(&self, task: executor::Task) -> io::Result<()> {
@@ -438,7 +439,7 @@ impl executor::Executor for ImplThreadTaskRunner {
 
 struct WakingExecutor {
     inner: Arc<dyn executor::Executor>,
-    sender: CompositorSender<ImplCommand>,
+    sender: SequenceSender<ImplCommand>,
     pending: Arc<AtomicBool>,
     generation: Arc<AtomicU64>,
     trace_name: &'static str,
@@ -446,7 +447,7 @@ struct WakingExecutor {
 impl WakingExecutor {
     fn new(
         inner: Arc<dyn executor::Executor>,
-        sender: CompositorSender<ImplCommand>,
+        sender: SequenceSender<ImplCommand>,
         pending: Arc<AtomicBool>,
         generation: Arc<AtomicU64>,
         trace_name: &'static str,
@@ -527,7 +528,7 @@ impl BeginFrameSource for FrameDemand {
 /// updates are limited to one in flight; while its CompositorFrame ACK is
 /// pending only the latest requested properties are retained.
 struct VisualPropertiesThrottle {
-    document_sender: mpsc::Sender<Command>,
+    document_sender: SequenceSender<Command>,
     last_sent: Viewport,
     insets: PageInsets,
     ack_pending: bool,
@@ -535,7 +536,7 @@ struct VisualPropertiesThrottle {
 }
 
 impl VisualPropertiesThrottle {
-    fn new(document_sender: mpsc::Sender<Command>, initial: Viewport, insets: PageInsets) -> Self {
+    fn new(document_sender: SequenceSender<Command>, initial: Viewport, insets: PageInsets) -> Self {
         Self {
             document_sender,
             last_sent: initial,
@@ -594,8 +595,8 @@ pub(crate) struct Handle {
     pub selection: crate::touch_selection::TouchSelectionController,
     subscription: Arc<FrameSubscription>,
     pub document: Document,
-    document_sender: mpsc::Sender<Command>,
-    impl_sender: CompositorSender<ImplCommand>,
+    document_sender: SequenceSender<Command>,
+    impl_sender: SequenceSender<ImplCommand>,
     visible: Arc<AtomicBool>,
     routes: FrameRoutes,
     source: Arc<FrameDemand>,
@@ -801,8 +802,8 @@ pub(crate) struct Params {
 pub(crate) fn spawn(renderer: &RendererRuntime, params: Params) -> io::Result<Handle> {
     let document = params.document;
     let controls = params.controls;
-    let (doc_sender, doc_receiver) = mpsc::channel();
-    let (impl_sender, impl_receiver) = renderer.channel();
+    let (doc_sender, doc_receiver) = renderer.main.thread_for(document.0, controls)?.channel();
+    let (impl_sender, impl_receiver) = renderer.compositor.channel();
     let visual_properties = Arc::new(Mutex::new(VisualPropertiesThrottle::new(
         doc_sender.clone(),
         params.viewport,
@@ -872,15 +873,19 @@ pub(crate) fn spawn(renderer: &RendererRuntime, params: Params) -> io::Result<Ha
                     visual_properties_ack,
                     impl_subscription,
                 );
-                move || match turn() {
-                    Ok(next) => next,
+                Ok(move || match turn() {
+                    Ok(next) => Ok(next),
                     Err(error) => {
                         impl_reporter.terminal(error.stage, error.error);
-                        Next::Stop
+                        Ok(Next::Stop)
                     }
+                })
+            },
+            move |result| {
+                if let Err(error) = result {
+                    panic_reporter.terminal("compositor", error);
                 }
             },
-            move |error| panic_reporter.terminal("compositor", error),
         )
         .map_err(|error| {
             reporter.terminal("compositor", io::Error::other(error.to_string()));
@@ -892,44 +897,35 @@ pub(crate) fn spawn(renderer: &RendererRuntime, params: Params) -> io::Result<Ha
     let doc_impl_shutdown = impl_sender.clone();
     let routes = params.routes.clone();
     let doc_reporter = reporter.clone();
-    let doc_spawn = std::thread::Builder::new()
-        .name(format!("page-document-{}-{}", document.0, document.1))
-        .stack_size(crate::thread_stack::SCRIPT)
-        .spawn(move || {
-            (params.context.platform.presentation_thread)();
-            let _scope = browser_tracing::scope(browser_tracing::Context {
-                target_id,
-                ..Default::default()
-            });
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let result = run_document(
-                    &params,
+    let finished = reporter.clone();
+    doc_sender
+        .register(
+            target_id,
+            move || {
+                document_sequence(
+                    params,
                     doc_receiver,
                     wake,
                     doc_source,
-                    &doc_reporter,
+                    doc_reporter,
                     doc_impl_sender,
-                );
-                // ThreadState::DetachCurrentThread (platform/heap/thread_state.cc:133-137,
-                // 193-197). Page teardown requests collection after the last queue
-                // turn. Finalize unreachable layout objects on their owner thread
-                // before its thread-local heap releases the backing pages.
-                foundation::CollectLayoutHeapIfRequested();
-                result
-            }));
-            // The document is no longer a frame producer, including when its
-            // task failed or panicked. Window teardown remains asynchronous.
-            let _ = doc_impl_shutdown.send(ImplCommand::Stop);
-            match result {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => doc_reporter.terminal("document", error),
-                Err(payload) => doc_reporter.terminal("document", panic_error(payload)),
-            }
-        });
-    if let Err(error) = doc_spawn {
-        reporter.terminal("document", io::Error::other(error.to_string()));
-        return Err(error);
-    }
+                )
+            },
+            move |result| {
+                // The Page has been dropped on its owner, before stopping
+                // ProxyImpl. Other Pages can still be rooted on this heap.
+                let _ = doc_impl_shutdown.send(ImplCommand::Stop);
+                let collected = std::panic::catch_unwind(foundation::CollectLayoutHeapIfRequested)
+                    .map_err(panic_error);
+                if let Err(error) = result.and(collected) {
+                    finished.terminal("document", error);
+                }
+            },
+        )
+        .map_err(|error| {
+            reporter.terminal("document", io::Error::other(error.to_string()));
+            error
+        })?;
     source.request_begin_frame();
     Ok(Handle {
         selection: Default::default(),
@@ -958,8 +954,8 @@ struct ErrorReporter {
     failure: Arc<Mutex<Option<PageError>>>,
     visible: Arc<AtomicBool>,
     routes: FrameRoutes,
-    document_sender: mpsc::Sender<Command>,
-    impl_sender: CompositorSender<ImplCommand>,
+    document_sender: SequenceSender<Command>,
+    impl_sender: SequenceSender<ImplCommand>,
 }
 impl ErrorReporter {
     fn event(
@@ -1088,7 +1084,7 @@ struct ImplPresentation {
     input_scale: f64,
     frames: mpsc::Sender<window_runtime::Command>,
     document: Document,
-    document_sender: mpsc::Sender<Command>,
+    document_sender: SequenceSender<Command>,
     /// Only requests not yet bound to a cc submission live here. The
     /// document's WidgetPresentationTiming owns token matching and retries.
     pending_event_timing_requests: Vec<u64>,
@@ -1125,7 +1121,7 @@ impl ImplPresentation {
         clock: browser::page::PageCompositorClockMapping,
         frames: mpsc::Sender<window_runtime::Command>,
         document: Document,
-        document_sender: mpsc::Sender<Command>,
+        document_sender: SequenceSender<Command>,
         reclaim: Arc<dyn Fn(Vec<PageReturnedResource>) + Send + Sync>,
         viewport: Viewport,
         visual_properties_ack: Arc<dyn Fn() + Send + Sync>,
@@ -1485,7 +1481,7 @@ impl ImplPresentation {
     fn deliver_input_effects(
         &mut self,
         effects: Vec<FindScrollTargetRequest>,
-        main: &mpsc::Sender<Command>,
+        main: &SequenceSender<Command>,
     ) {
         if !effects.is_empty() {
             let _ = main.send(Command::CompositorEffects { effects });
@@ -1497,7 +1493,7 @@ impl ImplPresentation {
     fn deliver_fling_output(
         &mut self,
         output: FlingControllerOutput,
-        main: &mpsc::Sender<Command>,
+        main: &SequenceSender<Command>,
     ) -> Result<(), RuntimeFailure> {
         if browser_tracing::enabled() {
             use interaction::input_events::web::Type;
@@ -1617,7 +1613,7 @@ impl ImplPresentation {
     fn ack_touch(
         &mut self,
         ack: TouchDisposition,
-        main: &mpsc::Sender<Command>,
+        main: &SequenceSender<Command>,
     ) -> Result<(), RuntimeFailure> {
         if ack.document_generation != self.input_document_generation {
             return Ok(());
@@ -1646,7 +1642,7 @@ impl ImplPresentation {
     fn handle_gesture(
         &mut self,
         gesture: WebGestureEvent,
-        main: &mpsc::Sender<Command>,
+        main: &SequenceSender<Command>,
     ) -> Result<(), RuntimeFailure> {
         // The release step belongs to touch delivery, even if the page
         // acknowledged the gesture later. Keep its timestamp for edge impact.
@@ -1669,7 +1665,7 @@ impl ImplPresentation {
     fn forward_gesture(
         &mut self,
         mut dispatch: ForwardedGesture<()>,
-        main: &mpsc::Sender<Command>,
+        main: &SequenceSender<Command>,
     ) -> Result<(), RuntimeFailure> {
         use interaction::input_events::web::CursorControlDisposition;
         browser::page::ScaleGestureForRenderer(&mut dispatch.event);
@@ -1721,7 +1717,7 @@ impl ImplPresentation {
     fn finish_gesture_input(
         &mut self,
         result: CompositorWheelResult,
-        main: &mpsc::Sender<Command>,
+        main: &SequenceSender<Command>,
     ) -> Result<(), RuntimeFailure> {
         self.gesture_acks(&result.gesture_acks);
         self.deliver_input_effects(result.effects, main);
@@ -1743,7 +1739,7 @@ impl ImplPresentation {
     fn expire_gesture_debounce(
         &mut self,
         now: interaction::events::TimeTicks,
-        main: &mpsc::Sender<Command>,
+        main: &SequenceSender<Command>,
     ) -> Result<(), RuntimeFailure> {
         let effects = self.gestures.ExpireDebounce(now, !self.viewport.valid());
         for effect in effects {
@@ -1942,8 +1938,8 @@ fn compositor_sequence(
     scroll: platform::ScrollPreferences,
     font_render: platform::font::FontRenderSettings,
     receiver: mpsc::Receiver<ImplCommand>,
-    self_sender: CompositorSender<ImplCommand>,
-    main: mpsc::Sender<Command>,
+    self_sender: SequenceSender<ImplCommand>,
+    main: SequenceSender<Command>,
     document: Document,
     viewport: Viewport,
     raster_executor: Arc<dyn executor::Executor>,
@@ -2788,91 +2784,69 @@ impl DocumentQueue {
         );
         self.collection_queued = true;
     }
+    /// Select one complete task without parking the renderer thread.
+    /// Only the thread dispatcher waits, across all registered Pages.
     fn next(
         &mut self,
         receiver: &mpsc::Receiver<Command>,
         task_deadline: Option<Instant>,
-    ) -> Result<Command, mpsc::RecvTimeoutError> {
+    ) -> Result<Command, Next> {
         use event_loop::WakeRequest;
+        // Admit pending input before selecting ordinary work. A resource
+        // completion is a distinct task, even when a Task is already queued.
         loop {
-            let now = Instant::now();
-            let timeout = match self.engine.NextWakeRequest(now) {
-                WakeRequest::Now => Duration::ZERO,
-                WakeRequest::At(t) => t.saturating_duration_since(now),
-                _ => task_deadline.map_or(Duration::from_secs(3600), |t| {
-                    t.saturating_duration_since(now)
-                }),
-            };
-            match receiver.recv_timeout(timeout) {
-                Ok(Command::Stop) => return Ok(Command::Stop),
-                // A resource/worker completion is already an ordinary task,
-                // not merely a request to ensure that some ordinary task
-                // exists. Page admits one loading completion per task turn;
-                // folding this into an already queued Task can consume that
-                // turn on a different image/script response and permanently
-                // hide this completion.
-                Ok(Command::Wake) => self.post(Command::Wake),
+            match receiver.try_recv() {
+                Ok(Command::Stop) | Err(mpsc::TryRecvError::Disconnected) => return Err(Next::Stop),
                 Ok(command) => self.post(command),
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    return Err(mpsc::RecvTimeoutError::Disconnected);
-                }
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    if !matches!(
-                        self.engine.NextWakeRequest(Instant::now()),
-                        WakeRequest::Now
-                    ) {
-                        self.ordinary();
-                    }
-                }
-            }
-            // Make pending transport input visible to task selection before
-            // running ordinary/GC work. Selecting after a single FIFO message
-            // can otherwise hide user-blocking input behind a resource wake.
-            loop {
-                match receiver.try_recv() {
-                    Ok(Command::Stop) => return Ok(Command::Stop),
-                    Ok(Command::Wake) => self.post(Command::Wake),
-                    Ok(command) => self.post(command),
-                    Err(mpsc::TryRecvError::Empty) => break,
-                    Err(mpsc::TryRecvError::Disconnected) => {
-                        return Err(mpsc::RecvTimeoutError::Disconnected);
-                    }
-                }
-            }
-            let mut selected = SelectedCommand(None);
-            self.engine.OnWake(Instant::now(), &mut selected).unwrap();
-            if let Some(command) = selected.0 {
-                if matches!(command, Command::Task) {
-                    self.task_queued = false;
-                } else if matches!(command, Command::CollectLayoutHeap) {
-                    self.collection_queued = false;
-                } else if matches!(command, Command::CollectJavaScriptHeap) {
-                    self.javascript_collection_queued = false;
-                } else if matches!(command, Command::ResizeTask) {
-                    self.resize_queued = false;
-                    self.ordinary();
-                    return Ok(Command::Resize(
-                        self.pending_resize
-                            .take()
-                            .expect("queued resize owns a viewport"),
-                    ));
-                } else if matches!(command, Command::Patch(_)) {
-                    self.patches_queued = false;
-                    self.ordinary();
-                    return Ok(Command::Patch(std::mem::take(&mut self.pending_patches)));
-                } else if matches!(command, Command::Wake) {
-                    // The completion itself is Page's ordinary task. Work
-                    // left by the bounded turn can enqueue its own next wake.
-                } else {
-                    self.ordinary();
-                }
-                return Ok(command);
+                Err(mpsc::TryRecvError::Empty) => break,
             }
         }
+        let now = Instant::now();
+        if task_deadline.is_some_and(|at| at <= now) {
+            self.ordinary();
+        }
+        let mut selected = SelectedCommand(None);
+        let wake = self.engine.OnWake(now, &mut selected).unwrap();
+        let Some(command) = selected.0 else {
+            // A queued Task may be deferred until discrete input gets a
+            // frame. Its expired timer must not spin the shared thread.
+            let timer = task_deadline.filter(|_| !self.task_queued);
+            return Err(match wake {
+                WakeRequest::Now => Next::Again,
+                WakeRequest::At(at) => Next::Wait(Some(timer.map_or(at, |t| t.min(at)))),
+                WakeRequest::None => Next::Wait(timer),
+                WakeRequest::Stop => Next::Stop,
+            });
+        };
+        if matches!(command, Command::Task) {
+            self.task_queued = false;
+        } else if matches!(command, Command::CollectLayoutHeap) {
+            self.collection_queued = false;
+        } else if matches!(command, Command::CollectJavaScriptHeap) {
+            self.javascript_collection_queued = false;
+        } else if matches!(command, Command::ResizeTask) {
+            self.resize_queued = false;
+            self.ordinary();
+            return Ok(Command::Resize(
+                self.pending_resize
+                    .take()
+                    .expect("queued resize owns a viewport"),
+            ));
+        } else if matches!(command, Command::Patch(_)) {
+            self.patches_queued = false;
+            self.ordinary();
+            return Ok(Command::Patch(std::mem::take(&mut self.pending_patches)));
+        } else if matches!(command, Command::Wake) {
+            // The completion itself is Page's ordinary task. Work
+            // left by the bounded turn can enqueue its own next wake.
+        } else {
+            self.ordinary();
+        }
+        Ok(command)
     }
 }
 struct Client {
-    document_sender: mpsc::Sender<Command>,
+    document_sender: SequenceSender<Command>,
     controls: bool,
     accepts_load_drops: bool,
     services: Arc<platform::host::WindowServices>,
@@ -2883,7 +2857,7 @@ struct Client {
     devtools_drag: Rc<RefCell<crate::devtools_drag::DevToolsDragShared>>,
 }
 
-fn loading_wake_callback(wake: mpsc::Sender<Command>) -> loader::network::URLWakeCallback {
+fn loading_wake_callback(wake: SequenceSender<Command>) -> loader::network::URLWakeCallback {
     Arc::new(move || {
         // Resource and compilation completions are distinct networking/
         // worker tasks in Chromium. Page intentionally admits one loading
@@ -3237,7 +3211,7 @@ fn set_file_input_files(
     services: &platform::host::WindowServices,
     page: &mut Page,
     request: devtools::FileInputFiles,
-    wake: &mpsc::Sender<Command>,
+    wake: &SequenceSender<Command>,
 ) -> Result<(), String> {
     let (frame, input) = match (request.backend_node_id, &request.element_id) {
         (Some(node), _) => (request.frame_id, node),
@@ -3443,14 +3417,16 @@ fn apply_patch(
     Ok(true)
 }
 
-fn run_document(
-    params: &Params,
+// All thread-affine dependencies are constructed and destroyed here on
+// the selected main thread. Page::new remains independent of placement.
+fn document_sequence(
+    params: Params,
     receiver: mpsc::Receiver<Command>,
-    wake: mpsc::Sender<Command>,
+    wake: SequenceSender<Command>,
     source: Arc<FrameDemand>,
-    reporter: &ErrorReporter,
-    impl_sender: CompositorSender<ImplCommand>,
-) -> io::Result<()> {
+    reporter: ErrorReporter,
+    impl_sender: SequenceSender<ImplCommand>,
+) -> io::Result<impl FnMut() -> io::Result<Next>> {
     let mut viewport = params.viewport;
     let mut insets = params.insets;
     let layout_size = |viewport: Viewport, insets: PageInsets| layout::values::Size {
@@ -3459,7 +3435,7 @@ fn run_document(
     };
     let mut text_settings = params.page_services.text.clone();
     let cursor_wake = wake.clone();
-    let _cursor_metrics_subscription = params.services.input.subscribe_cursor(
+    let cursor_metrics_subscription = params.services.input.subscribe_cursor(
         Box::new(move |size| cursor_wake.send(Command::SystemCursorSize(size)).is_ok()),
         params.page_services.cursor_size,
     );
@@ -3475,7 +3451,7 @@ fn run_document(
         services: params.services.clone(),
         document: params.document,
         events: params.events.clone(),
-        reporter: reporter.clone(),
+        reporter,
         devtools_drag: devtools_drag_shared,
     }));
     // Workers and loading completions post to the same document sequence.
@@ -3613,18 +3589,24 @@ fn run_document(
     let mut reported_content_geometry = None;
     let mut copy_output_fence_pending = false;
     let mut queue = DocumentQueue::new();
-    loop {
-        let command = queue.next(&receiver, page.NextTaskDeadline(Instant::now()));
+    Ok(move || {
+        // Keep the input subscription until this sequence is dropped.
+        let _subscription = &cursor_metrics_subscription;
+        let params = &params;
+        let command = match queue.next(&receiver, page.NextTaskDeadline(Instant::now())) {
+            Ok(command) => command,
+            Err(next) => return Ok(next),
+        };
         // A drag DevTools intercepted during the previous turn starts once
         // that turn has returned (the StartDragging message arrives after the
         // renderer's input turn), before any later protocol input.
         devtools_drag.StartInterceptedDrag(&mut page)?;
         let processing_main_frame = matches!(
             &command,
-            Ok(Command::Main(MainThreadEvent::BeginMainFrame { .. }))
+            Command::Main(MainThreadEvent::BeginMainFrame { .. })
         );
         let frame_context = match &command {
-            Ok(Command::Main(MainThreadEvent::BeginMainFrame { frame, .. })) => {
+            Command::Main(MainThreadEvent::BeginMainFrame { frame, .. }) => {
                 browser_tracing::Context {
                     source_id: frame.source_id,
                     frame_id: frame.sequence_number,
@@ -3632,7 +3614,7 @@ fn run_document(
                     ..Default::default()
                 }
             }
-            Ok(Command::Resize(resize)) => browser_tracing::Context {
+            Command::Resize(resize) => browser_tracing::Context {
                 task_id: resize.trace_id(),
                 ..Default::default()
             },
@@ -3640,53 +3622,53 @@ fn run_document(
         };
         let _scope = browser_tracing::scope(frame_context);
         match command {
-            Ok(Command::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
-            Ok(Command::PrepareNavigation { token }) => {
+            Command::Stop => return Ok(Next::Stop),
+            Command::PrepareNavigation { token } => {
                 page.SaveHistoryState();
                 (params.events)(params.document, Event::NavigationPrepared { token });
             }
-            Ok(Command::CompleteAuxiliaryNavigationTarget {
+            Command::CompleteAuxiliaryNavigationTarget {
                 request_id,
                 accepted,
-            }) => page.CompleteAuxiliaryNavigationTarget(request_id, accepted),
-            Ok(Command::TraverseHistory(entry)) => {
+            } => page.CompleteAuxiliaryNavigationTarget(request_id, accepted),
+            Command::TraverseHistory(entry) => {
                 page.TraverseSessionHistory(entry.item, entry.state);
             }
-            Ok(Command::SessionHistoryState(entry)) => {
+            Command::SessionHistoryState(entry) => {
                 page.Apply(browser::page::PageHostInput::SessionHistoryState {
                     acknowledged: entry.item,
                     state: entry.state,
                 })?;
             }
-            Ok(Command::DirectoryFilesChosen(result)) => {
+            Command::DirectoryFilesChosen(result) => {
                 page.DirectoryFilesChosen(result)?;
             }
-            Ok(Command::FileChooserCompleted(completion)) => {
+            Command::FileChooserCompleted(completion) => {
                 page.FileChooserCompleted(completion)?;
             }
-            Ok(Command::ColorChooserReplied(completion)) => {
+            Command::ColorChooserReplied(completion) => {
                 page.ColorChooserReplied(completion)?;
             }
-            Ok(Command::SetFileInputFiles { request, reply }) => {
+            Command::SetFileInputFiles { request, reply } => {
                 let _task = browser_tracing::span("owner_task", "Page.SetFileInputFiles");
                 let result = set_file_input_files(&params.services, &mut page, request, &wake);
                 let _ = reply.send(result);
             }
-            Ok(Command::FileInputDirectoryFiles {
+            Command::FileInputDirectoryFiles {
                 frame,
                 input,
                 result,
-            }) => {
+            } => {
                 page.SetFileInputDirectoryFiles(frame, input, result)?;
             }
-            Ok(Command::PopupMenuDidClose {
+            Command::PopupMenuDidClose {
                 document,
                 select,
                 close,
-            }) => {
+            } => {
                 page.PopupMenuDidClose(document, select, close)?;
             }
-            Ok(Command::SystemDragTarget { target, action }) => {
+            Command::SystemDragTarget { target, action } => {
                 let result = page.TargetSystemDrag(
                     action,
                     target.position,
@@ -3714,7 +3696,7 @@ fn run_document(
                     }
                 }
             }
-            Ok(Command::SystemDragEnded(completion)) => {
+            Command::SystemDragEnded(completion) => {
                 if completion.document == params.document {
                     let operation = match completion.outcome {
                         platform::host::drag::Outcome::Ended(operation) => operation,
@@ -3736,27 +3718,24 @@ fn run_document(
                     )?;
                 }
             }
-            Ok(Command::Wake) => {
+            Command::Wake => {
                 page.RunTask()?;
             }
             #[cfg(test)]
-            Ok(Command::TestTask(task)) => task(),
-            Ok(Command::Task) => {
+            Command::TestTask(task) => task(),
+            Command::Task => {
                 page.RunTask()?;
             }
-            Ok(Command::CollectLayoutHeap) => {
+            Command::CollectLayoutHeap => {
                 // cppgc::Sweeper::IncrementalSweepTask uses a 5 ms foreground
                 // budget. User-blocking input/rendering is selected first;
                 // native pointers and finalizers stay on this heap's owner.
                 foundation::CollectLayoutHeapIncrementally(Duration::from_millis(5));
             }
-            Ok(Command::CollectJavaScriptHeap) => page.CollectJavaScriptGarbage(),
-            Ok(Command::CopyOutputFence) => {
+            Command::CollectJavaScriptHeap => page.CollectJavaScriptGarbage(),
+            Command::CopyOutputFence => {
                 copy_output_fence_pending = true;
                 source.request_begin_frame();
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                unreachable!("document queue resolves deadlines")
             }
             // ProxyMain::BeginMainFrame as one synchronous document task
             // (proxy_main.cc:174-580): compositor deltas, the Page lifecycle,
@@ -3764,7 +3743,7 @@ fn run_document(
             // the commit or abort is posted to ProxyImpl. The artifact is
             // painted after this main frame's ApplyCompositorChanges, so it
             // cannot roll back a newer impl scroll.
-            Ok(Command::Main(MainThreadEvent::BeginMainFrame { frame, state })) => {
+            Command::Main(MainThreadEvent::BeginMainFrame { frame, state }) => {
                 let started = Instant::now();
                 main_frame_count += 1;
                 // WebFrameWidgetImpl finishes Blink's lifecycle inside the
@@ -3897,30 +3876,30 @@ fn run_document(
                     );
                 }
             }
-            Ok(Command::BindCompositorPresentationClock(clock)) => {
+            Command::BindCompositorPresentationClock(clock) => {
                 page.BindExternalCompositorPresentationClock(clock)
             }
-            Ok(Command::EventTimingDidSwap {
+            Command::EventTimingDidSwap {
                 requests,
                 frame_token,
                 swap_time,
-            }) => page.EventTimingDidSwap(requests, frame_token, swap_time),
-            Ok(Command::EventTimingDidNotSwap {
+            } => page.EventTimingDidSwap(requests, frame_token, swap_time),
+            Command::EventTimingDidNotSwap {
                 requests,
                 swap_time,
-            }) => page.EventTimingDidNotSwap(requests, swap_time),
-            Ok(Command::EventTimingDidPresent(feedback)) => page.EventTimingDidPresent(feedback),
-            Ok(Command::RestoreEvictedSurface) => page.RestoreEvictedSurface()?,
-            Ok(Command::Visibility {
+            } => page.EventTimingDidNotSwap(requests, swap_time),
+            Command::EventTimingDidPresent(feedback) => page.EventTimingDidPresent(feedback),
+            Command::RestoreEvictedSurface => page.RestoreEvictedSurface()?,
+            Command::Visibility {
                 visible,
                 changed_at,
-            }) => {
+            } => {
                 page.NotifyPageVisibilityChanged(visible, changed_at);
             }
-            Ok(Command::ClickActivated {
+            Command::ClickActivated {
                 source_document,
                 target_node_id,
-            }) => {
+            } => {
                 if params.controls
                     && page.Document().GetDocument().RootHandle().Identity() == source_document
                 {
@@ -3932,11 +3911,11 @@ fn run_document(
                     );
                 }
             }
-            Ok(Command::Input {
+            Command::Input {
                 input,
                 queued_at,
                 samples,
-            }) => {
+            } => {
                 // InputHandler::DispatchMouseEvent hands a protocol mouse event
                 // to its DragController first: during an intercepted drag the
                 // moves and the release drive the drag instead of the page
@@ -3944,7 +3923,7 @@ fn run_document(
                 if params.services.drag_support.is_none() {
                     if let InputEvent::Mouse(event) = &input {
                         if devtools_drag.HandleMouseEvent(&mut page, event, queued_at)? {
-                            continue;
+                            return Ok(Next::Again);
                         }
                     }
                 }
@@ -3962,14 +3941,14 @@ fn run_document(
                     if matches!(&input,InputEvent::Mouse(e) if e.r#type==MouseEventType::kDown) {
                         press_discarded = true;
                     }
-                    continue;
+                    return Ok(Next::Again);
                 }
                 if press_discarded
                     && matches!(&input,InputEvent::Mouse(e) if matches!(e.r#type,MouseEventType::kUp|MouseEventType::kContextMenu))
                 {
                     // Retain the discarded sequence through any platform
                     // context-menu notification; the next down starts a new one.
-                    continue;
+                    return Ok(Next::Again);
                 }
                 if matches!(&input,InputEvent::Mouse(e) if e.r#type==MouseEventType::kDown) {
                     press_discarded = false;
@@ -4023,13 +4002,13 @@ fn run_document(
                     );
                 }
             }
-            Ok(Command::ExternalWheel {
+            Command::ExternalWheel {
                 document_generation,
                 wheel,
                 queued_at,
                 samples,
                 effects,
-            }) => {
+            } => {
                 if document_generation != page.InputDocumentGeneration() {
                     page.DiscardWheelForDetachedDocument(&wheel)?;
                 } else {
@@ -4037,13 +4016,13 @@ fn run_document(
                     page.QueueFrameInput(InputEvent::Wheel(wheel), queued_at, samples)?;
                 }
             }
-            Ok(Command::ExternalCanonicalWheel {
+            Command::ExternalCanonicalWheel {
                 document_generation,
                 event,
                 wheel,
                 queued_at,
                 effects,
-            }) => {
+            } => {
                 if document_generation != page.InputDocumentGeneration() {
                     page.DiscardWheelForDetachedDocument(&wheel)?;
                 } else {
@@ -4055,7 +4034,7 @@ fn run_document(
                     page.QueueCanonicalFrameInput(InputEvent::Wheel(wheel), packet, queued_at, 1)?;
                 }
             }
-            Ok(Command::ExternalTouch { touch, packet, mut ack, queued_at, samples }) => {
+            Command::ExternalTouch { touch, packet, mut ack, queued_at, samples } => {
                 browser_tracing::instant(
                     "input",
                     "Touch.Document",
@@ -4071,11 +4050,11 @@ fn run_document(
                     }
                 }
             }
-            Ok(Command::ExternalGesture {
+            Command::ExternalGesture {
                 document_generation,
                 dispatch_id,
                 gesture,
-            }) => {
+            } => {
                 if document_generation == page.InputDocumentGeneration() {
                     page.QueueBrowserGesture(gesture, dispatch_id, Instant::now())?;
                 } else {
@@ -4085,13 +4064,13 @@ fn run_document(
                     });
                 }
             }
-            Ok(Command::CompositorEffects { effects }) => {
+            Command::CompositorEffects { effects } => {
                 page.FindScrollTargetsOnMainThread(effects)?;
             }
             // ProxyImpl -> ProxyMain (DidCompleteCommit, view-transition
             // results, ...).
-            Ok(Command::ProxyMain(task)) => page.RunCompositorImplTask(task)?,
-            Ok(Command::Resize(resize)) => {
+            Command::ProxyMain(task) => page.RunCompositorImplTask(task)?,
+            Command::Resize(resize) => {
                 let started = Instant::now();
                 let next = resize.viewport;
                 // WebFrameWidgetImpl::ApplyVisualPropertiesSizing. Publish the
@@ -4137,24 +4116,24 @@ fn run_document(
                     resize_event_pending = true;
                 }
             }
-            Ok(Command::InteractionTextSettings(settings)) => {
+            Command::InteractionTextSettings(settings) => {
                 if settings != text_settings {
                     text_settings = settings.clone();
                     page.Apply(browser::page::PageHostInput::TextPreferences(settings))?;
                 }
             }
-            Ok(Command::ContextMenuWidgetGeometry(geometry)) => {
+            Command::ContextMenuWidgetGeometry(geometry) => {
                 page.Apply(browser::page::PageHostInput::ContextMenuWidgetGeometry(geometry))?;
             }
-            Ok(Command::ScreenInfo(screen)) => {
+            Command::ScreenInfo(screen) => {
                 page.Apply(browser::page::PageHostInput::ScreenInfo(screen))?;
             }
-            Ok(Command::SystemCursorSize(size)) => page.Apply(size.into())?,
-            Ok(Command::ResizeTask) => unreachable!("DocumentQueue resolves resize tasks"),
-            Ok(Command::SelectionHandle(edit)) => {
+            Command::SystemCursorSize(size) => page.Apply(size.into())?,
+            Command::ResizeTask => unreachable!("DocumentQueue resolves resize tasks"),
+            Command::SelectionHandle(edit) => {
                 page.Apply(browser::page::PageHostInput::SelectionHandle(edit))?;
             }
-            Ok(Command::Active(active)) => {
+            Command::Active(active) => {
                 page.Apply(browser::page::PageHostInput::Active(active))?;
                 // TextInputManager switches its active widget even if the new
                 // widget's cached state (including None) has not changed.
@@ -4162,9 +4141,9 @@ fn run_document(
                     text_input_feedback = None;
                 }
             }
-            Ok(Command::Patch(batch)) => patches.extend(batch),
-            Ok(Command::StopLoading) => page.StopLoading(),
-            Ok(Command::Evaluate { source, reply }) => {
+            Command::Patch(batch) => patches.extend(batch),
+            Command::StopLoading => page.StopLoading(),
+            Command::Evaluate { source, reply } => {
                 let _task = browser_tracing::span("owner_task", "Page.Evaluate");
                 let result = page
                     .EvaluateForInspector(&source, "devtools:Runtime.evaluate")
@@ -4172,7 +4151,7 @@ fn run_document(
                     .and_then(|r| r.exception.map_or(Ok(()), |e| Err(e.message)));
                 let _ = reply.send(result);
             }
-            Ok(Command::EvaluateInAllFrames { source, reply }) => {
+            Command::EvaluateInAllFrames { source, reply } => {
                 let _task = browser_tracing::span("owner_task", "Page.EvaluateInAllFrames");
                 let result = page
                     .EvaluateInAllFramesForInspector(&source)
@@ -4347,8 +4326,8 @@ fn run_document(
                 page.MemoryDiagnostics()
             );
         }
-    }
-    Ok(())
+        Ok(Next::Again)
+    })
 }
 /// A document-thread post to the compositor thread as this runner's command.
 #[allow(non_snake_case)]
@@ -4411,7 +4390,7 @@ fn CompositorThreadTaskOf(command: ImplCommand) -> browser::page::CompositorThre
 }
 fn send_event_timing_requests(
     page: &Page,
-    sender: &CompositorSender<ImplCommand>,
+    sender: &SequenceSender<ImplCommand>,
     request_main_frame: bool,
 ) -> io::Result<()> {
     let requests = page.TakeEventTimingPresentationRequests();
@@ -4435,7 +4414,7 @@ mod queue_tests {
 
     #[test]
     fn queued_input_precedes_gc_even_behind_transport_wakes() {
-        let (sender, receiver) = mpsc::channel();
+        let (sender, receiver) = crate::sequence_manager::SequenceThread::test_channel();
         let mut queue = DocumentQueue::new();
         queue.post(Command::CollectLayoutHeap);
         sender.send(Command::Wake).unwrap();
@@ -4469,7 +4448,7 @@ mod queue_tests {
 
     #[test]
     fn each_resource_wake_retains_its_own_page_task() {
-        let (sender, receiver) = mpsc::channel();
+        let (sender, receiver) = crate::sequence_manager::SequenceThread::test_channel();
         let mut queue = DocumentQueue::new();
         sender.send(Command::Wake).unwrap();
         sender.send(Command::Wake).unwrap();
@@ -4484,7 +4463,7 @@ mod queue_tests {
 
     #[test]
     fn independent_loading_completions_survive_bootstrap_task() {
-        let (sender, receiver) = mpsc::channel();
+        let (sender, receiver) = crate::sequence_manager::SequenceThread::test_channel();
         let wake = loading_wake_callback(sender);
         let mut queue = DocumentQueue::new();
 
@@ -4501,7 +4480,7 @@ mod queue_tests {
 
     #[test]
     fn resize_tasks_coalesce_to_the_latest_viewport() {
-        let (sender, receiver) = mpsc::channel();
+        let (sender, receiver) = crate::sequence_manager::SequenceThread::test_channel();
         let mut queue = DocumentQueue::new();
         let started = Instant::now();
         for (sample, width) in [900, 901, 902].into_iter().enumerate() {
@@ -4528,7 +4507,7 @@ mod queue_tests {
 
     #[test]
     fn visual_properties_keep_local_insets_with_their_surface() {
-        let (sender, receiver) = mpsc::channel();
+        let (sender, receiver) = crate::sequence_manager::SequenceThread::test_channel();
         let initial = Viewport::for_content(402, 874, 3., 0);
         let mut throttle = VisualPropertiesThrottle::new(sender, initial, PageInsets::default());
         let mut request = ResizeRequest::new(initial, Instant::now());
@@ -4555,7 +4534,7 @@ mod queue_tests {
 
     #[test]
     fn visual_properties_wait_for_one_frame_ack_and_keep_latest() {
-        let (sender, receiver) = mpsc::channel();
+        let (sender, receiver) = crate::sequence_manager::SequenceThread::test_channel();
         let initial = Viewport {
             toolbar_height: 0,
             toolbar_at_bottom: false,
@@ -4597,7 +4576,7 @@ mod queue_tests {
 
     #[test]
     fn identical_visual_properties_do_not_create_an_ack_dependency() {
-        let (sender, receiver) = mpsc::channel();
+        let (sender, receiver) = crate::sequence_manager::SequenceThread::test_channel();
         let initial = Viewport {
             toolbar_height: 0,
             toolbar_at_bottom: false,
@@ -4617,7 +4596,7 @@ mod queue_tests {
 
     #[test]
     fn shown_sync_restores_resize_dropped_while_hidden() {
-        let (sender, receiver) = mpsc::channel();
+        let (sender, receiver) = crate::sequence_manager::SequenceThread::test_channel();
         let initial = Viewport {
             toolbar_height: 0,
             toolbar_at_bottom: false,
@@ -4655,7 +4634,7 @@ mod queue_tests {
 
     #[test]
     fn scale_only_visual_properties_are_not_ack_throttled() {
-        let (sender, receiver) = mpsc::channel();
+        let (sender, receiver) = crate::sequence_manager::SequenceThread::test_channel();
         let initial = Viewport {
             toolbar_height: 0,
             toolbar_at_bottom: false,

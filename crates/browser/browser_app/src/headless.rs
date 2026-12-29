@@ -58,7 +58,7 @@ pub fn run(
         frame_source,
         config: crate::app::presentation_config(true, options.max_saved_frames),
     };
-    let renderer = RendererRuntime::new(&context)?;
+    let renderer = RendererRuntime::new(&context, options.main_thread_policy)?;
     let window = BrowserWindow::spawn(
         context,
         renderer,

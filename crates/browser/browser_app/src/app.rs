@@ -83,7 +83,7 @@ impl Application {
         options.validate_layout()?;
         let profile = crate::profile::Profile::open(options.user_data_dir.as_deref());
         let context = crate::browser_context::create(services, &options, false, &profile)?;
-        let renderer = RendererRuntime::new(&context)?;
+        let renderer = RendererRuntime::new(&context, options.main_thread_policy)?;
         let current_location = options.address.clone();
         let crash_reports = options.working_directory.as_ref().map(|path| {
             Box::new(JsonCrashReportSink::new(path.join("rechrom-crash-reports")))

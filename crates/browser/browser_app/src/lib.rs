@@ -31,6 +31,7 @@ mod page_runtime;
 mod presentation_runtime;
 mod profile;
 mod renderer_runtime;
+mod sequence_manager;
 mod screencast;
 mod tabs;
 mod user_agent_metadata;
@@ -54,5 +55,5 @@ pub mod web_modules;
 /// Opaque work posted to the UI sequence. Deliver it through WindowEvent::Message.
 pub struct UserEvent(engine::UserEvent);
 pub use headless::run as run_headless;
-pub use options::{normalize_address, Options};
+pub use options::{normalize_address, MainThreadPolicy, Options};
 pub use platform::font::{FontProvider, FontServices};
