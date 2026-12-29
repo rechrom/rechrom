@@ -44,9 +44,9 @@ for flag in "$@"; do
       fi ;;
     --no-intl|--full-intl)
       if [[ $intl == host ]]; then intl=$flag; continue; fi ;;
-    --compact|--with-names) if [[ -z $mode ]]; then mode=$flag; continue; fi ;;
+    --compact|--dedup|--with-names) if [[ -z $mode ]]; then mode=$flag; continue; fi ;;
   esac
-  echo "Usage: bash apps/rechrom_web/build.sh [--compact | --with-names] [--scroll-probe] [--no-intl | --full-intl] [--minimal-web-api] [--no-script | --host-script] [--guest-wasm | --no-guest-wasm] [--web-crypto | --no-web-crypto] [--media | --no-media | --audio-only | --video-only] [--images | --no-images] [--builtin-avif]" >&2
+  echo "Usage: bash apps/rechrom_web/build.sh [--compact | --dedup | --with-names] [--scroll-probe] [--no-intl | --full-intl] [--minimal-web-api] [--no-script | --host-script] [--guest-wasm | --no-guest-wasm] [--web-crypto | --no-web-crypto] [--media | --no-media | --audio-only | --video-only] [--images | --no-images] [--builtin-avif]" >&2
   exit 2
 done
 if [[ -n ${RECHROM_BUILTIN_AVIF:-} ]]; then
@@ -69,7 +69,7 @@ case "$intl" in
   --full-intl) features=(--no-default-features --features full_intl) ;;
 esac
 if [[ -n $scroll_probe ]]; then features+=(--features scroll_probe); fi
-if [[ -z $mode ]]; then
+if [[ -z $mode || $mode == --dedup ]]; then
   wasm_opt=${WASM_OPT:-wasm-opt}
   if ! command -v "$wasm_opt" >/dev/null; then
     echo "Install Binaryen (wasm-opt), set WASM_OPT to its path, or use --compact to skip optimization." >&2
@@ -104,15 +104,21 @@ cargo rustc --config profile.release.package.skia.opt-level=3 \
   --locked --release --target "$target" --target-dir "$target_dir" -p rechrom_web "${features[@]}" -- \
   "${link[@]}"
 wasm="$target_dir/$target/release/rechrom_web.wasm"
-if [[ -z $mode ]]; then
-  # Keep the expensive post-link step separate from Cargo's original artifact.
-  optimized="${wasm%.wasm}.oz.wasm"
-  flags=(-Oz --strip-debug --strip-producers)
+if [[ -z $mode || $mode == --dedup ]]; then
+  # Cache the two post-link modes independently of Cargo and of each other.
+  if [[ $mode == --dedup ]]; then
+    optimized="${wasm%.wasm}.dedup.wasm"
+    flags=(--duplicate-function-elimination)
+  else
+    optimized="${wasm%.wasm}.oz.wasm"
+    flags=(-Oz)
+  fi
+  flags+=(--strip-debug --strip-producers)
   hash=(sha256sum)
   if ! command -v sha256sum >/dev/null; then hash=(shasum -a 256); fi
   key=$({ "$wasm_opt" --version; printf '%s\n' "${flags[@]}"; cat "$wasm"; } | "${hash[@]}")
   if [[ ! -s $optimized || ! -f $optimized.key || $(<"$optimized.key") != "$key" ]]; then
-    echo "Optimizing rechrom.wasm with wasm-opt -Oz" >&2
+    echo "Optimizing rechrom.wasm with wasm-opt ${flags[0]}" >&2
     tmp=$(mktemp "$optimized.XXXXXX")
     trap 'rm -f "$tmp"' EXIT
     "$wasm_opt" "$wasm" "${flags[@]}" -o "$tmp"

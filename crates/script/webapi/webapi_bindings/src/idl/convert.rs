@@ -329,17 +329,21 @@ impl IntoIDLValue for f32 {
 
 // ---------------------------------------------------------------- boolean
 
+// ECMAScript ToBoolean of a primitive is infallible.
+fn ToBoolean(value: &HostValue) -> bool {
+    match value {
+        HostValue::Boolean(b) => *b,
+        HostValue::Undefined(_) | HostValue::Null(_) => false,
+        HostValue::Number(n) => !(n.is_nan() || *n == 0.0),
+        HostValue::String(text) => !text.is_empty(),
+        HostValue::String16(units) => !units.is_empty(),
+        _ => true,
+    }
+}
+
 impl FromIDLValue for bool {
-    // ECMAScript ToBoolean of a primitive.
     fn FromIDLValue(value: &HostValue, _: &IDLContext) -> IDLResult<Self> {
-        Ok(match value {
-            HostValue::Boolean(b) => *b,
-            HostValue::Undefined(_) | HostValue::Null(_) => false,
-            HostValue::Number(n) => !(n.is_nan() || *n == 0.0),
-            HostValue::String(text) => !text.is_empty(),
-            HostValue::String16(units) => !units.is_empty(),
-            _ => true,
-        })
+        Ok(ToBoolean(value))
     }
 }
 
@@ -696,6 +700,11 @@ impl<'a> DictionaryInput<'a> {
                 .get(index)
                 .filter(|value| !matches!(value, HostValue::Undefined(_))),
         }
+    }
+
+    #[inline(never)]
+    pub fn BooleanMember(&self, index: usize, name: &str, default: bool) -> bool {
+        self.Member(index, name).map_or(default, ToBoolean)
     }
 
     /// Present structured members append one tagged value after the fixed

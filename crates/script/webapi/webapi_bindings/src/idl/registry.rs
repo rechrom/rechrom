@@ -94,6 +94,18 @@ pub struct IDLInterfaceEntry {
 }
 
 impl IDLInterfaceEntry {
+    /// Resolve a named facade call to the same local member index used by
+    /// __idlMember. Only native members participate. The sorted permutation
+    /// leaves declaration order, overload grouping and JS indices intact.
+    #[inline(never)]
+    pub fn DispatchIndex(&self, name: &str, indices: &[u16]) -> Option<u16> {
+        let position = indices.binary_search_by(|&index| {
+            let key = self.members[usize::from(index)].dispatch_name;
+            key.len().cmp(&name.len()).then_with(|| key.cmp(name))
+        }).ok()?;
+        Some(indices[position])
+    }
+
     pub fn Member(&self, name: &str) -> Option<&'static IDLMemberEntry> {
         self.members.iter().find(|member| member.name == name)
     }

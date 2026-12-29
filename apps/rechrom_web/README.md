@@ -31,6 +31,16 @@ and runs `wasm-opt -Oz`. It caches the optimized module beside Cargo's
 output and reuses it while the linked bytes, optimizer version and flags
 stay the same.
 
+For Brotli delivery, both build scripts also support `--dedup`. This runs
+only Binaryen's duplicate function elimination and metadata stripping after
+the compact link. It can produce a smaller download even when the raw module
+is larger than with `-Oz`. Compare compressed sizes for the features you ship.
+The two modes have separate caches.
+
+```sh
+bash examples/browser-in-browser/build.sh --dedup --minimal-web-api --images
+```
+
 For faster iteration, both build scripts accept the following options
 without requiring Binaryen. All modes package the module as `rechrom.wasm`.
 

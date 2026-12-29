@@ -36,39 +36,8 @@ fn HostIsIPAddress(host: &str) -> bool {
 
 /// net/base/registry_controlled_domains `GetDomainAndRegistry(host,
 /// INCLUDE_PRIVATE_REGISTRIES)`.
-///
-/// Rechrom has no public-suffix list. This keeps the function's contract (an
-/// IP address, a single label or a public suffix itself yields "") with an
-/// approximation of the list: the registry is the last label, or the last
-/// two labels for a two-letter country TLD under one of the generic
-/// second-level labels (co.uk, com.au, ac.jp, ...). Private registries
-/// (github.io, ...) are not known.
 pub(crate) fn GetDomainAndRegistry(host: &str) -> String {
-    const kGenericSecondLevel: &[&str] = &[
-        "ac", "co", "com", "edu", "gob", "go", "gov", "gv", "ltd", "ne", "net", "or", "org",
-        "plc", "sch",
-    ];
-    let host = host.trim_start_matches('.').trim_end_matches('.');
-    if host.is_empty() || HostIsIPAddress(host) {
-        return String::new();
-    }
-    let labels: Vec<&str> = host.split('.').collect();
-    if labels.iter().any(|label| label.is_empty()) {
-        return String::new();
-    }
-    let tld = labels[labels.len() - 1];
-    let registry_labels = if labels.len() >= 2
-        && tld.len() == 2
-        && kGenericSecondLevel.contains(&labels[labels.len() - 2])
-    {
-        2
-    } else {
-        1
-    };
-    if labels.len() <= registry_labels {
-        return String::new();
-    }
-    labels[labels.len() - registry_labels - 1..].join(".")
+    weborigin::security::DomainAndRegistry(host).unwrap_or_default().to_owned()
 }
 
 /// cookie_util.cc:368-377.
@@ -480,6 +449,19 @@ mod tests {
             FromUTCExploded(2017, 4, 15, 21, 1, 22)
         );
         assert_eq!(ParseCookieExpirationTime("garbage"), None);
+    }
+
+    #[test]
+    fn private_registries_separate_cookie_sites() {
+        let url = Url::parse("https://alice.github.io/").unwrap();
+        assert_eq!(GetCookieDomainWithString(&url, "github.io"), None);
+        assert_eq!(
+            ComputeSameSiteContext(url.as_str(), Some(("https", "bob.github.io"))),
+            SameSiteCookieContext::CrossSite
+        );
+        assert_eq!(GetDomainAndRegistry("shop.example.co.uk"), "example.co.uk");
+        assert_eq!(GetDomainAndRegistry("a.b.ck"), "a.b.ck");
+        assert_eq!(GetDomainAndRegistry("shop.www.ck."), "www.ck.");
     }
 
     #[test]

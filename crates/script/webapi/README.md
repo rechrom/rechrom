@@ -197,6 +197,11 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   entry; per dictionary a struct with reader and writer; per enum a Rust
   enum. The runtime half is `webapi_bindings::idl` (IDL value conversion,
   `IDLException`, `IDLRegistry`, the wire helpers).
+  For named facade calls, `IDLInterfaceEntry::DispatchIndex` searches a
+  sorted slice of native member indices. The generated getter, setter and
+  operation arms use the same declaration indices as `__idlMember`.
+  An unknown name returns `None` so the caller can try the parent interface.
+  Constructors, iterator steps and stringifiers keep their protocol keys.
   Wave B1: an area that installs its interfaces through generated
   bindings calls `webidl_codegen::GenerateBindings(&[Binding { interface,
   native, host }])` instead: only the named members are bound (`native`:

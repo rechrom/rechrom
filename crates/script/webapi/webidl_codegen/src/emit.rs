@@ -844,6 +844,9 @@ impl Emitter<'_> {
                         Escape(&member.name)
                     ),
                 )
+            } else if let (Res::Bool, Some(Literal::Boolean(default))) = (&res, &member.default) {
+                // Shared by the inherited fields of the EventInit dictionaries.
+                ("bool".into(), format!("input.BooleanMember({index}, \"{key}\", {default})"))
             } else if let Some(default) = &member.default {
                 (
                     Self::RustType(&res),
@@ -945,6 +948,8 @@ impl Emitter<'_> {
         let mut method_names: Vec<String> = Vec::new();
         let mut helpers = String::new();
         let mut arms = String::new();
+        let mut indexed = String::new();
+        let mut native_indices = Vec::new();
         let mut entries = String::new();
         // A reflected attribute got default methods over `R::Reflection`.
         let mut reflection = false;
@@ -1031,7 +1036,9 @@ impl Emitter<'_> {
                             helpers,
                             "{ALLOW}\nfn {helper}(imp: &mut dyn {name}Impl) -> R::IDLResult<R::HostResult> {{\n    Ok(R::Finish(imp.{getter}(), {raises_get}))\n}}"
                         );
-                        let _ = writeln!(arms, "        (R::IDLOperation::Get, \"{}\") => {helper}(imp),", attribute.name);
+                        let index = Self::MemberIndex(interface, MemberTarget::Attribute(&attribute.name));
+                        native_indices.push((attribute.name.clone(), index));
+                        let _ = writeln!(indexed, "            (R::IDLOperation::Get, {index}) => {helper}(imp),");
                         if attribute.stringifier && native(self, "toString") {
                             let _ = writeln!(arms, "        (R::IDLOperation::Call, \"toString\") => {helper}(imp),");
                         }
@@ -1074,7 +1081,7 @@ impl Emitter<'_> {
                                     Self::Convert(&res, &ext, 0)
                                 );
                             }
-                            let _ = writeln!(arms, "        (R::IDLOperation::Set, \"{}\") => {helper}(imp, arguments),", attribute.name);
+                            let _ = writeln!(indexed, "            (R::IDLOperation::Set, {index}) => {helper}(imp, arguments),");
                         }
                     }
                     let _ = writeln!(
@@ -1122,7 +1129,9 @@ impl Emitter<'_> {
                     op_name.replace('-', "_")
                 );
                 self.Overloads(&name, op_name, &base, &installed, &helper, false, &mut trait_methods, &mut helpers, &mut claim);
-                let _ = writeln!(arms, "        (R::IDLOperation::Call, \"{key}\") => {helper}(imp, arguments),");
+                let index = Self::MemberIndex(interface, MemberTarget::Operation(op_name, group[0].is_static));
+                native_indices.push((key, index));
+                let _ = writeln!(indexed, "            (R::IDLOperation::Call, {index}) => {helper}(imp, arguments),");
             }
             let first = group[0];
             let special = first.special.map(|special| {
@@ -1197,6 +1206,17 @@ impl Emitter<'_> {
                 .collect::<Vec<_>>()
                 .join(", ")
         };
+        // Constructors, iterators and stringifiers have protocol keys
+        // outside the normal member table. Handle those before lookup.
+        if !native_indices.is_empty() {
+            native_indices.sort_unstable_by(|(a, _), (b, _)| a.len().cmp(&b.len()).then(a.cmp(b)));
+            let indices: Vec<_> = native_indices.iter().map(|(_, i)| *i).collect();
+            let _ = writeln!(arms,
+                "        _ => match (operation, {name}_INTERFACE.DispatchIndex(member, &{indices:?})?) {{\n{indexed}            _ => return None,\n        }},"
+            );
+        } else if !arms.is_empty() {
+            arms.push_str("        _ => return None,\n");
+        }
         let out = &mut self.out;
         if bound && arms.is_empty() {
             // An interface bound only for its interface object.
@@ -1215,7 +1235,7 @@ impl Emitter<'_> {
             let _ = writeln!(out, "{helpers}");
             let _ = writeln!(
                 out,
-                "/// Dispatch one host-protocol access of a {name} member to `imp`.\n/// `None` when {name} binds no such member natively (the caller continues\n/// with the inherited interface or its own fallback).\n{ALLOW}\npub fn Dispatch{name}(imp: &mut dyn {name}Impl, operation: R::IDLOperation, member: &str, arguments: &[R::HostValue]) -> Option<R::HostResult> {{\n    let result = match (operation, member) {{\n{arms}        _ => return None,\n    }};\n    Some(result.unwrap_or_else(R::IDLException::IntoHostResult))\n}}\n"
+                "/// Dispatch one host-protocol access of a {name} member to `imp`.\n/// `None` when {name} binds no such member natively (the caller continues\n/// with the inherited interface or its own fallback).\n{ALLOW}\npub fn Dispatch{name}(imp: &mut dyn {name}Impl, operation: R::IDLOperation, member: &str, arguments: &[R::HostValue]) -> Option<R::HostResult> {{\n    let result = match (operation, member) {{\n{arms}    }};\n    Some(result.unwrap_or_else(R::IDLException::IntoHostResult))\n}}\n"
             );
         }
         let _ = writeln!(

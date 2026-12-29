@@ -5,7 +5,8 @@ canvas. The outer page owns the canvas and startup status. The address bar,
 tabs and `welcome.html` document are rendered by Rechrom.
 
 The default build uses the outer worker's `Intl` services and Binaryen's
-`wasm-opt -Oz`. Pass `--no-intl` for basic Unicode and JavaScript support
+`wasm-opt -Oz`. Use `--dedup` for the lighter Binaryen pass that merges
+duplicate functions when optimizing for Brotli delivery. Pass `--no-intl` for basic Unicode and JavaScript support
 without ECMA-402, or `--full-intl` for bundled ICU4X services. Both options
 remove the host Intl imports and omit `intl.js`. Follow the
 [Web build instructions](../../apps/rechrom_web/README.md#build) to install

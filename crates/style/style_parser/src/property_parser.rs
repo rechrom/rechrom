@@ -328,19 +328,19 @@ pub fn ParsePropertyWithContext(
                 .collect()
         });
     }
-    let mut stream: Stream = Stream::new(StringView::from(text), 0);
-    ParsePropertyStream(unresolved, important, context, true, &mut stream)
+    // ConsumeDeclarationValue already tokenized this value and removed the
+    // top-level !important annotation. Keep the same token boundaries as
+    // substituted declarations and run the property consumers only once.
+    ParsePropertyStream(unresolved, important || parsed_important, context, &data)
 }
 
-fn ParsePropertyStream<
-    T: TokenStreamTokenizer,
->(
+fn ParsePropertyStream(
     unresolved: CSSPropertyID,
     important: bool,
     context: &CSSParserContext,
-    allow_important: bool,
-    stream: &mut Stream<T>,
+    data: &values::CSSVariableData,
 ) -> Result<Vec<PropertyValue>, PropertyParseError> {
+    let stream = &mut CSSParserTokenStream::FromTokenizer(VariableTokenReplay::new(data));
     let mode = context.Mode();
     let id = ResolveCSSPropertyID(unresolved);
     if let Some(error) = ExposureError(id, mode) {
@@ -365,30 +365,7 @@ fn ParsePropertyStream<
         let value = ConsumeLonghandWithAlias(id, stream, context, unresolved != id)?;
         parsed.push(make_property(id, value, false));
     }
-    // cpp: css_parsing_utils.cc:10372-10397 MaybeConsumeImportant. CSS whitespace/comments
-    // are handled by the source token stream, including escaped IMPORTANT.
-    let mut important = important;
-    if !allow_important
-        && stream.Peek().GetType() == kDelimiterToken
-        && stream.Peek().Delimiter() == b'!' as u16
-    {
-        return Err(invalid(id));
-    }
-    if stream.Peek().GetType() == kDelimiterToken && stream.Peek().Delimiter() == b'!' as u16 {
-        stream.ConsumeIncludingWhitespace();
-        if stream.Peek().GetType() != kIdentToken
-            || !stream
-                .Peek()
-                .Value()
-                .ToString()
-                .Utf8()
-                .eq_ignore_ascii_case("important")
-        {
-            return Err(invalid(id));
-        }
-        stream.ConsumeIncludingWhitespace();
-        important = true;
-    }
+    // A substitution cannot introduce an !important annotation.
     if !stream.AtEnd() {
         return Err(invalid(id));
     }
@@ -911,7 +888,8 @@ fn ParseVariableDataWithArgumentGrammar(
         .iter()
         .rposition(|item| !IsTrivia(&item.token))
         .map_or(first, |i| i + 1);
-    let tokens = tokens[first..last].to_vec();
+    tokens.truncate(last);
+    tokens.drain(..first);
     if !ValidateVariableTokensWithArgumentGrammar(&tokens, restricted, true, argument_grammar) {
         return Err(invalid(CSSPropertyID::kVariable));
     }
@@ -968,11 +946,11 @@ pub fn ParsePropertyTokensWithContext(
     data: &values::CSSVariableData,
     context: &CSSParserContext,
 ) -> Result<Vec<PropertyValue>, PropertyParseError> {
-    let mut stream = CSSParserTokenStream::FromTokenizer(VariableTokenReplay::new(data));
-    ParsePropertyStream(unresolved, false, context, false, &mut stream)
+    ParsePropertyStream(unresolved, false, context, data)
 }
-pub struct VariableTokenReplay {
-    records: Vec<(super::css_parser_token::CSSParserToken, u32)>,
+
+pub struct VariableTokenReplay<'a> {
+    records: &'a [values::VariableToken],
     text: StringView,
     index: usize,
     offset: u32,
@@ -980,20 +958,15 @@ pub struct VariableTokenReplay {
     count: u32,
     unicode: bool,
 }
-impl VariableTokenReplay {
-    pub fn new(data: &values::CSSVariableData) -> Self {
-        let mut offset = 0;
-        let records = data
-            .tokens
-            .iter()
-            .map(|item| {
-                offset += item.text.length();
-                (item.token.clone(), offset)
-            })
-            .collect();
+impl<'a> VariableTokenReplay<'a> {
+    pub fn new(data: &'a values::CSSVariableData) -> Self {
+        Self::from_tokens(&data.tokens, StringView::from(&data.original_text))
+    }
+
+    fn from_tokens(records: &'a [values::VariableToken], text: StringView) -> Self {
         Self {
             records,
-            text: StringView::from(&data.original_text),
+            text,
             index: 0,
             offset: 0,
             previous: 0,
@@ -1004,26 +977,22 @@ impl VariableTokenReplay {
     fn emit(&mut self) -> super::css_parser_token::CSSParserToken {
         self.previous = self.offset;
         self.count += 1;
-        if let Some((token, end)) = self.records.get(self.index) {
-            self.offset = *end;
+        if let Some(item) = self.records.get(self.index) {
+            self.offset += item.text.length();
             self.index += 1;
-            token.clone()
+            item.token.clone()
         } else {
             super::css_parser_token::CSSParserToken::new(kEOFToken, BlockType::kNotBlock)
         }
     }
 }
-impl TokenStreamTokenizer for VariableTokenReplay {
+impl TokenStreamTokenizer for VariableTokenReplay<'_> {
     fn new(text: StringView, offset: u32) -> Self {
         assert!(
             text.IsEmpty() && offset == 0,
             "replay requires existing tokenizer output"
         );
-        Self::new(&values::CSSVariableData::FromTokens(
-            Vec::new(),
-            false,
-            false,
-        ))
+        Self::from_tokens(&[], text)
     }
     fn TokenizeSingle(&mut self) -> super::css_parser_token::CSSParserToken {
         loop {
@@ -1049,7 +1018,7 @@ impl TokenStreamTokenizer for VariableTokenReplay {
         self.text.Substring(start, self.text.length() - start)
     }
     fn SkipToEndOfBlock(&mut self, offset: u32) {
-        while self.offset < offset {
+        while self.offset < offset && self.index < self.records.len() {
             self.emit();
         }
     }
@@ -1058,16 +1027,17 @@ impl TokenStreamTokenizer for VariableTokenReplay {
         _: &super::css_parser_token::CSSParserToken,
         offset: u32,
     ) -> super::css_parser_token::CSSParserToken {
-        self.index = (0..=self.records.len())
-            .find(|&i| {
-                if i == 0 {
-                    offset == 0
-                } else {
-                    self.records[i - 1].1 == offset
-                }
-            })
-            .expect("token boundary restore");
-        self.offset = offset;
+        // Move only across the tokens consumed since the savepoint. Offsets
+        // are UTF-16 source boundaries, including skipped comments.
+        while self.offset > offset {
+            self.index -= 1;
+            self.offset -= self.records[self.index].text.length();
+        }
+        while self.offset < offset {
+            self.offset += self.records[self.index].text.length();
+            self.index += 1;
+        }
+        assert_eq!(self.offset, offset, "token boundary restore");
         self.TokenizeSingle()
     }
     fn TokenCount(&self) -> u32 {

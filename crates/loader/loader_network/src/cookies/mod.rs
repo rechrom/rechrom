@@ -13,9 +13,7 @@
 //! Translated from Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15. Not
 //! translated: persisting session cookies (SetPersistSessionCookies),
 //! CHIPS partition keys (partitioned cookies are
-//! stored unpartitioned), cookie access delegates and First-Party Sets, and
-//! the public-suffix list (`cookie_util::GetDomainAndRegistry` is a
-//! documented approximation of registry_controlled_domains).
+//! stored unpartitioned), cookie access delegates and First-Party Sets.
 
 // Chromium identifiers keep their source spelling.
 #![allow(non_snake_case, non_upper_case_globals)]

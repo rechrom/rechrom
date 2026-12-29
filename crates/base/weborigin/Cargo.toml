@@ -11,3 +11,7 @@ publish = false
 [dependencies]
 foundation = { path = "../foundation" }
 url = "2"
+
+[build-dependencies]
+# Normalize the pinned PSL with the same host parser as the runtime.
+url = "2"
