@@ -484,6 +484,42 @@ fn first_frame() {
 }
 
 #[test]
+fn hidden_page_finishes_deferred_scripts_and_load_without_a_first_frame() {
+    crate::test_thread::run(|| {
+        struct NoFrames;
+        impl foundation::begin_frame::BeginFrameSource for NoFrames {
+            fn request_begin_frame(&self) {}
+        }
+
+        let (mut page, body, resources, finished) = create(true);
+        page.SetBeginFrameSource(Some(std::sync::Arc::new(NoFrames)));
+        body.borrow_mut().extend([
+            response(),
+            URLLoadEvent::Data(br#"<body><script>
+                globalThis.order = [];
+                document.addEventListener('DOMContentLoaded', () => order.push('dom'));
+                window.addEventListener('load', () => order.push('load'));
+            </script><script defer src="slow.js"></script></body>"#.to_vec()),
+            URLLoadEvent::Finished,
+        ]);
+        page.Open("https://stream.test/", 4096, 4096).unwrap();
+        for _ in 0..16 {
+            page.RunTask().unwrap();
+        }
+        assert!(resources.borrow().contains_key("https://stream.test/slow.js"));
+        assert!(page.IsLoading());
+        assert_eq!(finished.get(), 0);
+
+        page.NotifyPageVisibilityChanged(false, std::time::Instant::now());
+        script_response(&resources, "https://stream.test/slow.js", "order.push('defer')");
+        finish(&mut page);
+        assert_eq!(finished.get(), 1);
+        assert!(page.CurrentFrame().is_none());
+        assert_script(&mut page, "if (order.join() !== 'defer,dom,load') throw Error(order)");
+    });
+}
+
+#[test]
 fn streamed_dom_batches_request_and_publish_distinct_begin_frames() {
     crate::test_thread::run(|| {
         use foundation::begin_frame::{BeginFrameArgs, BeginFrameSource};

@@ -3573,8 +3573,12 @@ fn document_sequence(
     // ProxyMain::BeginMainFrame count, the main-frame identity of
     // ContentFrameProvenance (Display waits for a fresh main frame).
     let mut main_frame_count = 0u64;
-    let mut status: Option<(String, String, bool)> = None;
-    let mut reported_progress = 10u8;
+    // WebContents::begin_navigation already published the initial load.
+    let mut status = browser::web_contents::PageStatus {
+        loading: true,
+        load_progress: 10,
+        ..Default::default()
+    };
     // (Document identity, DOM tree version) of the last reported title.
     let mut status_title_key: Option<(u128, u64)> = None;
     let mut favicon = params.load_favicon.then(crate::favicon::FaviconHandler::default);
@@ -3621,6 +3625,7 @@ fn document_sequence(
             _ => Default::default(),
         };
         let _scope = browser_tracing::scope(frame_context);
+        let mut committed = false;
         match command {
             Command::Stop => return Ok(Next::Stop),
             Command::PrepareNavigation { token } => {
@@ -3768,7 +3773,7 @@ fn document_sequence(
                         }
                     },
                 )?;
-                let committed = matches!(
+                committed = matches!(
                     result,
                     browser::page::MainFrameResult::ReadyToCommit { .. }
                 );
@@ -3824,41 +3829,6 @@ fn document_sequence(
                                     resize: layout_resize.take(),
                                 },
                             );
-                        }
-                    }
-                    if committed {
-                        // Blink reports the title from Document::UpdateTitle
-                        // (document.cc:2140-2185 -> DispatchDidReceiveTitle)
-                        // only when it changes. The title is a function of
-                        // the Document's tree and text, so a frame whose
-                        // Document identity and DOM tree version are
-                        // unchanged since the last report reuses it instead
-                        // of walking the tree for <title> again.
-                        let loading = page.IsLoading();
-                        let title_key = {
-                            let owner = page.Document();
-                            let document = owner.GetDocument();
-                            (document.RootHandle().Identity(), document.DomTreeVersion())
-                        };
-                        let status_current = !loading
-                            && status_title_key == Some(title_key)
-                            && status.as_ref().is_some_and(|(url, _, was_loading)| {
-                                !*was_loading && url.as_str() == page.URL()
-                            });
-                        let next = (!status_current).then(|| {
-                            status_title_key = Some(title_key);
-                            (page.URL().to_string(), title(&page), loading)
-                        });
-                        if let Some(next) = next.filter(|next| status.as_ref() != Some(next)) {
-                            (params.events)(
-                                params.document,
-                                Event::Status {
-                                    url: next.0.clone(),
-                                    title: next.1.clone(),
-                                    loading: next.2,
-                                },
-                            );
-                            status = Some(next);
                         }
                     }
                 }
@@ -4258,27 +4228,45 @@ fn document_sequence(
         // A request from an ordinary task asks for its own main frame
         // (ProxyMain::SetNeedsAnimate); a rendering turn already answered one.
         send_event_timing_requests(&page, &impl_sender, !processing_main_frame)?;
-        // Progress is independent of rendering: the loader can receive
-        // bytes while the first paint is still blocked.
-        if !params.controls && reported_progress < 90 && page.IsLoading() {
+        // ProgressTracker::ProgressCompleted (progress_tracker.cc:100-108)
+        // reports the stop on the loading turn, even if the widget has never
+        // committed a frame. Include the current title and URL on that edge.
+        let loading = page.IsLoading();
+        if !params.controls && status.load_progress < 90 && loading {
             let progress = page.EstimatedLoadProgress();
-            if progress >= reported_progress + 2 || progress == 90 {
-                reported_progress = progress;
+            if progress >= status.load_progress + 2 || progress == 90 {
+                status.load_progress = progress;
                 (params.events)(params.document, Event::LoadProgress(progress));
             }
         }
-        if status.as_ref().is_some_and(|s| s.2 != page.IsLoading()) {
-            if let Some((url, title, _)) = status.take() {
-                let loading = page.IsLoading();
+        let loading_changed = loading != status.loading;
+        if committed || loading_changed {
+            let url = page.URL();
+            let title_key = {
+                let owner = page.Document();
+                let document = owner.GetDocument();
+                (document.RootHandle().Identity(), document.DomTreeVersion())
+            };
+            // Document::UpdateTitle (document.cc:2140-2200). Avoid a title
+            // walk on unchanged frames and only publish changed metadata.
+            let mut changed = loading_changed || url != status.location;
+            if loading || changed || status_title_key != Some(title_key) {
+                status_title_key = Some(title_key);
+                let title = title(&page);
+                changed |= title != status.title;
+                status.title = title;
+            }
+            if changed {
+                status.location = url;
+                status.loading = loading;
                 (params.events)(
                     params.document,
                     Event::Status {
-                        url: url.clone(),
-                        title: title.clone(),
+                        url: status.location.clone(),
+                        title: status.title.clone(),
                         loading,
                     },
                 );
-                status = Some((url, title, loading));
             }
         }
         if let Some(icon) = favicon.as_mut().and_then(|driver| driver.update(&page, viewport)) {

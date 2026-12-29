@@ -214,9 +214,7 @@ impl loader::LocalFrameClient for LocalFrameClientImpl {
         let completed = runtime.LoadResources(allowance, false, drain_render_blocking)?;
         if completed != 0 {
             // A finished sheet, image or font changes the Document's style or
-            // paint (Document::ScheduleVisualUpdate); that paint is also the
-            // frame's first rendering opportunity, which releases its
-            // DOMContentLoaded and load.
+            // paint (Document::ScheduleVisualUpdate).
             if let Some(frame) = self.Frame() {
                 frame.ScheduleVisualUpdate();
             }
@@ -701,8 +699,7 @@ impl FrameTree {
     /// LocalFrame. A painted frame's loader takes it at its paint commit
     /// (FrameTree::CommitPaint); a frame this update does not paint (not yet
     /// laid out, throttled, or committed after the Page's last paint) takes
-    /// it here, so its DOMContentLoaded and load never wait on a rendering
-    /// gate that would not open.
+    /// it here for subsequent stylesheet render-blocking decisions.
     pub(super) fn DidBeginRenderingForUnpaintedFrames(&self) {
         let frames: Vec<_> = self.frames.borrow().values().cloned().collect();
         for frame in frames {

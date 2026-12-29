@@ -29,6 +29,15 @@ window.shows = index => {
         canvas.width / 2, canvas.height / 2, 1, 1).data;
     return r === 40 + index * 20 && g === 88 && b === 121;
 };
+// Read the blue arc in the first tab without sending input or asking
+// Rechrom to redraw. A stationary spinner keeps the same pixel mask.
+window.firstTabArc = () => {
+    const {data} = canvas.getContext('2d').getImageData(16, 10, 24, 25);
+    const pixels = [];
+    for (let i = 0; i < data.length; i += 4)
+        if (data[i + 2] > data[i] + 55) pixels.push(i);
+    return pixels.join();
+};
 window.shortcut = key => {
     const code = key === 'Tab' ? key : 'Key' + key.toUpperCase();
     for (const type of ['keydown', 'keyup'])
@@ -45,6 +54,9 @@ def main():
     parser.add_argument("sdk", type=Path, nargs="?", default=Path("target/web"))
     parser.add_argument("--chromium", default=os.environ.get("CHROMIUM"))
     args = parser.parse_args()
+    requested = threading.Event()
+    release = threading.Event()
+
     class Handler(SimpleHTTPRequestHandler):
         def __init__(self, *params):
             super().__init__(*params, directory=args.sdk)
@@ -61,7 +73,11 @@ def main():
             if self.path == "/":
                 html = HOST
             elif self.path.startswith("/tab/"):
-                index = int(self.path[5:])
+                if self.path == "/tab/0?slow":
+                    requested.set()
+                    if not release.wait(60):
+                        return
+                index = int(self.path[5:].split("?")[0])
                 html = f"""<!doctype html><title>Tab {index}</title>
                     <div style="height:200vh;background:rgb({40 + index * 20},88,121)"></div>"""
             else:
@@ -85,11 +101,22 @@ def main():
                 raise AssertionError(error)
 
         wait("window.shows?.(i)", 0)
+        # Switch away before the main resource commits. The toolbar's own
+        # CSS animation must keep advancing with a static foreground page.
+        page.evaluate("app.navigate(location.origin + '/tab/0?slow')")
+        assert requested.wait(20)
         for index in range(1, 6):
             page.evaluate("shortcut('t')")
             wait("window.locationTitle?.includes('about:home')", index)
             page.evaluate("i => app.navigate(location.origin + '/tab/' + i)", index)
             wait("shows(i)", index)
+            if index == 1:
+                wait("firstTabArc()", index)
+                page.wait_for_timeout(1000)
+                page.evaluate("window.arcs = new Set()")
+                wait("firstTabArc() && arcs.add(firstTabArc()).size >= 4", index)
+                release.set()
+                wait("!firstTabArc() && shows(i)", index)
         for turn in range(36):
             page.evaluate("shortcut('Tab')")
             wait("shows(i)", turn % 6)

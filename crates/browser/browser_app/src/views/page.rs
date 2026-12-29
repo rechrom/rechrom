@@ -259,9 +259,9 @@ fn strip_style(html: &mut String, strip: TabStripLayout, row: u32) {
     // Give each tab its own standard width in DIP. The flex layout can then
     // shrink them together as space runs out, at any device scale.
     // TabIcon::UpdateThrobber (chrome/browser/ui/views/tabs/tab/tab_icon.cc:
-    // 640-708) pairs an InterpolatedRotation with a transform about the
-    // layer's midpoint. Express that pivot in the two transform lists so
-    // it tracks the icon bounds and the full turn is interpolated.
+    // 640-708) rotates a static arc about its layer's midpoint. Keep the
+    // pivot on the icon box so the compositor receives a pure rotation
+    // curve, independent of toolbar and content repaints.
     // TabTitle uses the default 12 DIP system label (tab_title.cc:10-23,
     // label.cc:73-84, chrome_typography_provider.cc:61-77). RenderText
     // centers the cap box with integer division (render_text.cc:2076-2095).

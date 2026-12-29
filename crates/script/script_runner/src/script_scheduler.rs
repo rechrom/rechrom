@@ -1851,16 +1851,10 @@ impl ScriptScheduler {
             self.resources.borrow().resources.RequestWake();
             return Ok(false);
         }
-        if self.remaining_script_tasks.is_some() && !self.resources.borrow().rendering_has_begun {
-            // The native host may have another ordinary loading task ready
-            // before the next VSync arrives. Keep deferred script execution
-            // behind the first rendering opportunity so a long script cannot
-            // overtake the styled first frame that the preceding resource task
-            // just made possible. Waiting is not a script task: leave this
-            // turn's budget available to the independent Window task sources.
-            return Ok(false);
-        }
-        // Preserve document order. Only already-ready deferred scripts execute.
+        // HTMLParserScriptRunner::ExecuteScriptsWaitingForParsing
+        // (html_parser_script_runner.cc:425-515) waits for blocking sheets
+        // and each deferred script in order. Parsing can finish before the
+        // first paint, including when a hidden Page receives no BeginFrames.
         let mut remaining = 16;
         let mut ran_deferred = false;
         while !self.deferred_scripts.is_empty() && remaining > 0 && self.HasTaskBudget() {
@@ -1906,8 +1900,8 @@ impl ScriptScheduler {
         Ok(self.async_scripts.is_empty() && !self.HasPendingStyleSheets())
     }
     /// DocumentLoader.cc3519-3523 / HTMLParserScriptRunner.cc456-526.
-    /// A synchronous parser does not yield for the embedding's script budget,
-    /// first-paint gate or an unrelated ready async script. Deferred/module
+    /// A synchronous parser does not yield for the embedding's script budget
+    /// or an unrelated ready async script. Deferred/module
     /// scripts retain their own source one-script-per-task feature branch.
     fn PollSynchronousParsingCompletion(
         &mut self,
