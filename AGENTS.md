@@ -338,6 +338,10 @@ from the optional stylesheet declarations supplied by `property-rules`.
 The `css-functions` and `mixins` capabilities independently select custom
 function rules and mixin expansion. Both use local bindings in the cascade.
 Ordinary variable substitution must work when both are absent.
+`cssom-editing` owns individual stylesheet rule edits, their source extents,
+pending changes and WebIDL writers. Keep rule reads, inline declarations,
+computed style and whole constructed sheet replacement in the base. Use
+the parser's import policy for constructed sheets, even without editing.
 `StyleEngine` has two doors: `Apply(&mut DOM, StyleMutation) ->
 LifecycleInvalidation` (every outside input; the Page sends media values,
 font metrics, theme and interaction or page-focus changes through it, and

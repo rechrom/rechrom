@@ -951,11 +951,11 @@ fn ExtentAt(
     path: &[u32],
 ) -> Option<(Vec<CSSOMRule>, SourceRuleExtent)> {
     let contents = &owner.contents;
-    if owner.rule_extents.len() != contents.RuleCount() {
+    if owner.RuleExtents().len() != contents.RuleCount() {
         return None;
     }
     let chain = RuleChain(contents, path)?;
-    let mut extent = owner.rule_extents.get(path[0] as usize)?.clone();
+    let mut extent = owner.RuleExtents().get(path[0] as usize)?.clone();
     for (depth, index) in path.iter().enumerate().skip(1) {
         let parent = &chain[depth - 1];
         extent = ChildExtent(parent, &extent, *index as usize)?;
@@ -1282,10 +1282,10 @@ fn SpliceInsertRule(
     let units = SourceUnits(&owner);
     let rule_units = ClosedRuleText(rule_text);
     let (offset, text) = if parent.is_empty() {
-        if owner.rule_extents.len() != count {
+        if owner.RuleExtents().len() != count {
             return Err(NotSupported);
         }
-        match owner.rule_extents.get(index) {
+        match owner.RuleExtents().get(index) {
             Some(extent) => {
                 let mut text = rule_units;
                 text.push(b'\n' as u16);
@@ -1295,7 +1295,7 @@ fn SpliceInsertRule(
                 // Appending: close what the last rule left open first.
                 let (mut text, statement_closed) = OpenConstructClosers(&units);
                 let last_is_statement = owner
-                    .rule_extents
+                    .RuleExtents()
                     .last()
                     .is_some_and(|extent| extent.end as usize == units.len())
                     && count > 0
@@ -1390,21 +1390,16 @@ fn SpliceDeleteRule(
 /// and Blink reports "@import rules are not allowed here"). The second
 /// value is whether an @import rule was dropped.
 pub fn ParseConstructedStyleSheet(text: &str) -> (CSSStyleSheet, bool) {
-    let mut sheet = crate::style_sheet_projection::ParseCSS(text);
-    let mut dropped = false;
-    loop {
-        let Some(owner) = Owner(&sheet) else { break };
-        if owner.contents.ImportRules().is_empty() {
-            break;
-        }
-        let index = owner.contents.PreImportLayerStatementRules().len();
-        match SpliceDeleteRule(&sheet, &[], index) {
-            Ok(next) => {
-                sheet = next;
-                dropped = true;
-            }
-            Err(_) => break,
-        }
+    use crate::parsed_style_sheet::{InlineStyleSheetParserContext, ParseWithImportPolicy};
+    use crate::parser::css_parser_impl::ParseSheetResult;
+    let source = foundation::String::FromUtf8(text.as_bytes());
+    let (parsed, result) = ParseWithImportPolicy(&source, InlineStyleSheetParserContext(), false);
+    let dropped = result == ParseSheetResult::kHasUnallowedImportRule;
+    let mut sheet = crate::style_sheet_projection::ProjectStyleSheet(&parsed);
+    if dropped {
+        sheet.AttachParsedBacking(&parsed.source.Utf8(), Rc::new(parsed));
+    } else {
+        sheet.AttachParsedBacking(text, Rc::new(parsed));
     }
     (sheet, dropped)
 }
@@ -1804,6 +1799,9 @@ impl CSSOMRuleEdit {
 /// committed contents may be shared by other sheets and StyleEngine's
 /// caches, so they are never edited themselves).
 fn Live(sheet: &mut CSSStyleSheet) -> Result<Rc<LiveStyleSheet>, CSSOMRuleMutationError> {
+    if !CSS_REGISTRY.Contains(CSSModule::CSSOMEditing) {
+        return Err(CSSOMRuleMutationError::NotSupported);
+    }
     if let Some(live) = sheet.LiveEdits::<LiveStyleSheet>() {
         return Ok(live);
     }
@@ -1813,12 +1811,12 @@ fn Live(sheet: &mut CSSStyleSheet) -> Result<Rc<LiveStyleSheet>, CSSOMRuleMutati
         .ParsedBacking::<ParsedStyleSheet>()
         .ok_or(CSSOMRuleMutationError::NotSupported)?;
     drop(copy);
-    if parsed.rule_extents.len() != parsed.contents.RuleCount() {
+    if parsed.RuleExtents().len() != parsed.contents.RuleCount() {
         return Err(CSSOMRuleMutationError::NotSupported);
     }
     let units = parsed.source.Span16().unwrap_or_default();
     let rule_texts = parsed
-        .rule_extents
+        .RuleExtents()
         .iter()
         .map(|extent| units[extent.start as usize..(extent.end as usize).min(units.len())].to_vec())
         .collect();
@@ -1914,10 +1912,10 @@ fn EditTopLevelRule(
         return Ok(CSSOMRuleEdit::Unchanged());
     };
     let parsed = Owner(&edited).ok_or(NotSupported)?;
-    if parsed.contents.RuleCount() != prefix + 1 || parsed.rule_extents.len() != prefix + 1 {
+    if parsed.contents.RuleCount() != prefix + 1 || parsed.RuleExtents().len() != prefix + 1 {
         return Err(NotSupported);
     }
-    let extent = &parsed.rule_extents[prefix];
+    let extent = &parsed.RuleExtents()[prefix];
     let units = parsed.source.Span16().unwrap_or_default();
     let text = units[extent.start as usize..(extent.end as usize).min(units.len())].to_vec();
     let needs_resources = TouchesResources(&text) || TouchesResources(&live.rule_texts.borrow()[top]);

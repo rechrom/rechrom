@@ -359,6 +359,7 @@ impl CSSArea<'_> {
         declaration: u64,
         member: &str,
         arguments: &[HostValue],
+        exception: &dyn Fn(&str, &str) -> HostValue,
     ) -> HostResult {
         let Some(CSSWrapperKey::RuleStyle(sheet, rule)) = self.wrappers.borrow().Key(declaration) else {
             return type_error("Illegal invocation");
@@ -371,7 +372,7 @@ impl CSSArea<'_> {
             wrappers: &wrappers,
             doors: RefCell::new(doors),
         };
-        crate::style_sheet::RuleStyleNamedProperty(&services, sheet, rule, member, arguments)
+        crate::style_sheet::RuleStyleNamedProperty(&services, sheet, rule, member, arguments, exception)
     }
 
     /// The area receiver of CSS wrapper `id`: `None` when `id` is no CSS

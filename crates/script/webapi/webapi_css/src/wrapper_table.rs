@@ -199,6 +199,7 @@ impl CSSWrapperTable {
     /// deleteRule's child_rule_cssom_wrappers_ update: the wrappers of the
     /// rules after `index` in the list at `parent` (and everything below
     /// them) move with their rules; a deleted rule's wrappers leave.
+    #[cfg(cssom_editing)]
     pub fn RulesMoved(&mut self, sheet: StyleSheetRef, parent: RulePath, index: usize, inserted: bool) {
         let depth = parent.Len();
         self.RemapRulePaths(sheet, |path| {
@@ -312,6 +313,7 @@ impl CSSWrappers for CSSWrapperIds<'_> {
             id: self.Id(CSSWrapperKey::MediaList(sheet, rule)),
         }
     }
+    #[cfg(cssom_editing)]
     fn RulesMoved(&self, sheet: StyleSheetRef, parent: RulePath, index: usize, inserted: bool) {
         self.table.borrow_mut().RulesMoved(sheet, parent, index, inserted);
     }

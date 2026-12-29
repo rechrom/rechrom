@@ -145,6 +145,7 @@ css_modules! {
         EditingStyle b"editing-style",
         Functions b"css-functions",
         Mixins b"mixins",
+        CSSOMEditing b"cssom-editing",
     }
     Display b"display" {
         General: [

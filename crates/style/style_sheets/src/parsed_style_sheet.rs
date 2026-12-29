@@ -248,38 +248,63 @@ pub struct SourceRuleNode {
     pub range: SourceRange,
     pub children: Vec<SourceRuleExtent>,
 }
+// Inspector ranges are also used by projection. Only rule editing needs
+// the additional tree of exact splice boundaries in CSSOM order.
+#[derive(Default)]
+struct RuleExtentList {
+    children: Vec<SourceRuleExtent>,
+    ended_child: Option<Rc<SourceRuleNode>>,
+}
+
 struct SourceFrame {
     range: SourceRange,
     body: bool,
     properties: Vec<(u32, u32)>,
     children: Vec<SourceRange>,
-    child_extents: Vec<SourceRuleExtent>,
-    ended_child: Option<Rc<SourceRuleNode>>,
+    extents: style_model::css_module_storage!(CSSOMEditing, RuleExtentList),
 }
 #[derive(Default)]
 pub struct SourceObserver {
+    filtered_source: Option<Vec<u16>>,
     stack: Vec<SourceFrame>,
     source: String,
     ranges: Vec<SourceRange>,
     pub diagnostics: Vec<Diagnostic>,
     selector_ranges: Vec<std::ops::Range<u32>>,
-    root_extents: Vec<SourceRuleExtent>,
-    root_ended_child: Option<Rc<SourceRuleNode>>,
+    extents: style_model::css_module_storage!(CSSOMEditing, RuleExtentList),
 }
 impl SourceObserver {
+    // A constructed sheet can be reparsed for a new parser mode or on
+    // first edit. Omit forbidden imports from the retained source while
+    // preserving every UTF-16 offset. Allocate only on the first rejection.
+    pub(crate) fn DiscardImport(&mut self, start: u32, end: u32) {
+        let units = self.filtered_source.get_or_insert_with(|| {
+            self.source.Span16().unwrap_or_default().to_vec()
+        });
+        let end = (end as usize).min(units.len());
+        units[start as usize..end].fill(b' ' as u16);
+    }
+
     /// A rule list accepted one child rule spanning `start..end`
     /// (CSSParserImpl::ConsumeRuleList's callback, ConsumeBlockContents'
     /// child rules). It belongs to the innermost open rule body, or to the
     /// sheet; the rule's own observed range, ended just before, goes with it.
     pub fn ObserveRuleExtent(&mut self, start: u32, end: u32) {
-        let (extents, ended) = match self.stack.iter_mut().rev().find(|frame| frame.body) {
-            Some(frame) => (&mut frame.child_extents, &mut frame.ended_child),
-            None => (&mut self.root_extents, &mut self.root_ended_child),
-        };
-        let source = ended
+        let Some(extents) = self.OpenRuleList() else { return };
+        let source = extents.ended_child
             .take()
             .filter(|node| node.range.header_start >= start && node.range.header_start <= end);
-        extents.push(SourceRuleExtent { start, end, source });
+        extents.children.push(SourceRuleExtent { start, end, source });
+    }
+
+    fn OpenRuleList(&mut self) -> Option<&mut RuleExtentList> {
+        if !CSS_REGISTRY.Contains(CSSModule::CSSOMEditing) {
+            return None;
+        }
+        match self.stack.iter_mut().rev().find(|frame| frame.body) {
+            Some(frame) => frame.extents.first_mut(),
+            None => self.extents.first_mut(),
+        }
     }
 }
 impl SourceObserver {
@@ -342,8 +367,7 @@ impl SourceObserver {
             body: false,
             properties: Vec::new(),
             children: Vec::new(),
-            child_extents: Vec::new(),
-            ended_child: None,
+            extents: Default::default(),
         });
     }
     pub fn EndRuleHeader(&mut self, offset: u32) {
@@ -387,16 +411,14 @@ impl SourceObserver {
             } else {
                 offset
             };
-        let node = Rc::new(SourceRuleNode {
-            range: frame.range.clone(),
-            children: std::mem::take(&mut frame.child_extents),
-        });
+        if let (Some(list), Some(child)) = (self.OpenRuleList(), frame.extents.first_mut()) {
+            list.ended_child = Some(Rc::new(SourceRuleNode {
+                range: frame.range.clone(),
+                children: std::mem::take(&mut child.children),
+            }));
+        }
         if let Some(parent) = self.stack.last_mut() {
             parent.children.push(frame.range.clone());
-        }
-        match self.stack.iter_mut().rev().find(|parent| parent.body) {
-            Some(parent) => parent.ended_child = Some(node),
-            None => self.root_ended_child = Some(node),
         }
         self.ranges.push(frame.range);
     }
@@ -501,7 +523,7 @@ pub struct ParsedStyleSheet {
     /// The source extent of each top-level rule, in StyleSheetContents
     /// RuleAt order (charset rules are not kept), with each rule's own
     /// children below it: what CSSOM rule mutation splices (`cssom_rules`).
-    pub rule_extents: Vec<SourceRuleExtent>,
+    rule_extents: style_model::css_module_storage!(CSSOMEditing, Vec<SourceRuleExtent>),
     projected_rule_declarations: Vec<ProjectedRuleDeclaration>,
     projected_rule_indices: HashMap<usize, usize>,
 }
@@ -559,6 +581,10 @@ impl ParsedProjectionRule<'_> {
 }
 
 impl ParsedStyleSheet {
+    pub fn RuleExtents(&self) -> &[SourceRuleExtent] {
+        self.rule_extents.first().map(Vec::as_slice).unwrap_or_default()
+    }
+
     pub fn Functions(&self) -> &[ParsedFunctionRule] {
         self.functions.first().map_or(&[], Vec::as_slice)
     }
@@ -989,13 +1015,21 @@ pub fn ParseStyleSheetWithContext(
     context: Rc<CSSParserContext>,
     vtt: bool,
 ) -> ParsedStyleSheet {
+    ParseWithImportPolicy(text, context, !vtt).0
+}
+
+pub(crate) fn ParseWithImportPolicy(
+    text: &String,
+    context: Rc<CSSParserContext>,
+    allow_import_rules: bool,
+) -> (ParsedStyleSheet, ParseSheetResult) {
     let _edges = MediaEdges::new();
     let mut contents = StyleSheetContents::new(context.clone(), String::default(), None);
     let mut observer = SourceObserver {
         source: text.clone(),
         ..SourceObserver::default()
     };
-    if vtt {
+    let result = if !allow_import_rules {
         CSSParserImpl::ParseStyleSheetWithObserver(
             text,
             &context,
@@ -1003,7 +1037,7 @@ pub fn ParseStyleSheetWithContext(
             CSSDeferPropertyParsing::kNo,
             false,
             Some(&mut observer),
-        );
+        )
     } else {
         CSSParserImpl::ParseStyleSheetForInspector(
             text,
@@ -1011,14 +1045,21 @@ pub fn ParseStyleSheetWithContext(
             &mut contents,
             &mut observer,
         );
-    }
+        ParseSheetResult::kSucceeded
+    };
     observer
         .diagnostics
         .extend(VALUE_DIAGNOSTICS.with(|values| std::mem::take(&mut *values.borrow_mut())));
     observer.ranges.sort_by_key(|range| range.header_start);
+    let mut rule_extents: style_model::css_module_storage!(CSSOMEditing, Vec<SourceRuleExtent>) =
+        Default::default();
+    if let (Some(dest), Some(list)) = (rule_extents.first_mut(), observer.extents.first_mut()) {
+        *dest = std::mem::take(&mut list.children);
+    }
     let mut output = ParsedStyleSheet {
         contents: contents.clone(),
-        source: text.clone(),
+        source: observer.filtered_source.as_deref().map(String::from_utf16)
+            .unwrap_or_else(|| text.clone()),
         rules: Vec::new(),
         layer_statements: Vec::new(),
         font_faces: Vec::new(),
@@ -1034,7 +1075,7 @@ pub fn ParseStyleSheetWithContext(
         mixins: Default::default(),
         selector_ranges: observer.selector_ranges,
         diagnostics: observer.diagnostics,
-        rule_extents: observer.root_extents,
+        rule_extents,
         projected_rule_declarations: Vec::new(),
         projected_rule_indices: HashMap::new(),
     };
@@ -1056,7 +1097,7 @@ pub fn ParseStyleSheetWithContext(
         );
     }
     output.BuildProjectedRuleDeclarations();
-    output
+    (output, result)
 }
 fn TakeRange(ranges: &mut Vec<SourceRange>, rule_type: RuleType) -> Option<SourceRange> {
     ranges

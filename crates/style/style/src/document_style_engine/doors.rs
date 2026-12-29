@@ -775,6 +775,10 @@ impl DocumentStyleEngine {
 /// are committed once, here, before the active sheets and their RuleSets are
 /// read, however many edits script made since the last update.
 fn CommitCSSOMEdits(document: &mut DOM) {
+    use style_values::css_registry::{CSSModule, CSS_REGISTRY};
+    if !CSS_REGISTRY.Contains(CSSModule::CSSOMEditing) {
+        return;
+    }
     let document = document.GetDocumentMut();
     if document.HasPendingCSSOMEdits() {
         let mut trace = browser_tracing::span("style_rules", "StyleEngine.CommitCSSOMEdits");

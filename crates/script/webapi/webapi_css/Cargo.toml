@@ -28,4 +28,5 @@ browser_tracing = { path = "../../../base/tracing" }
 # at 6c1d401f); build.rs generates their Impl traits, dispatch functions and
 # registration entries into OUT_DIR.
 [build-dependencies]
+style_values = { path = "../../../base/style_values" }
 webidl_codegen = { path = "../webidl_codegen" }

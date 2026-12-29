@@ -478,7 +478,11 @@ impl<'a> CSSParserImpl<'a> {
             allow_cdo_cdc_tokens,
             nesting_type,
             parent_rule_for_nesting,
-            |_, rule, offset| callback(rule, offset),
+            |_, rule, offset, _| {
+                let kept = !rule.IsCharsetRule();
+                callback(rule, offset);
+                kept
+            },
         )
     }
 
@@ -489,7 +493,7 @@ impl<'a> CSSParserImpl<'a> {
         allow_cdo_cdc_tokens: bool,
         nesting_type: CSSNestingType,
         parent_rule_for_nesting: Option<Rc<StyleRule>>,
-        mut callback: impl FnMut(&mut Self, Rc<StyleRuleBase>, u32),
+        mut callback: impl FnMut(&mut Self, Rc<StyleRuleBase>, u32, u32) -> bool,
     ) -> bool {
         let mut seen_rule = false;
         let mut seen_import_or_namespace_rule = false;
@@ -531,11 +535,10 @@ impl<'a> CSSParserImpl<'a> {
                 );
                 // Rechrom: the accepted rule's source extent, for CSSOM rule
                 // mutation over the immutable sheet owner (SourceRuleExtent).
-                // StyleSheetContents keeps no @charset rule.
-                let keeps_rule = !rule.IsCharsetRule();
-                callback(self, rule, offset);
-                if keeps_rule {
-                    let end = stream.Offset();
+                // A rejected @import or @charset has no CSSOM index.
+                let end = stream.Offset();
+                let kept = callback(self, rule, offset, end);
+                if kept && CSS_REGISTRY.Contains(CSSModule::CSSOMEditing) {
                     if let Some(observer) = &mut self.observer_ {
                         observer.ObserveRuleExtent(offset, end);
                     }
@@ -1124,10 +1127,12 @@ impl CSSParserImpl<'_> {
             true,
             CSSNestingType::kNone,
             None,
-            |parser, rule, _| {
-                if !rule.IsCharsetRule() {
-                    CSSParserImpl::ParserAppendRule(parser.style_sheet_.as_deref_mut().unwrap(), rule);
+            |parser, rule, _, _| {
+                if rule.IsCharsetRule() {
+                    return false;
                 }
+                CSSParserImpl::ParserAppendRule(parser.style_sheet_.as_deref_mut().unwrap(), rule);
+                true
             },
         );
         CSSParserImpl::SetHasSyntacticallyValidCSSHeader(parser.style_sheet_.as_deref_mut().unwrap(), valid);
@@ -1179,14 +1184,17 @@ impl CSSParserImpl<'_> {
             true,
             CSSNestingType::kNone,
             None,
-            |parser, rule, offset| {
+            |parser, rule, offset, end| {
                 if rule.IsCharsetRule() {
-                    return;
+                    return false;
                 }
                 if rule.IsImportRule() {
                     if !allow_import_rules || context.IsForMarkupSanitization() {
+                        if let Some(observer) = &mut parser.observer_ {
+                            observer.DiscardImport(offset, end);
+                        }
                         result = ParseSheetResult::kHasUnallowedImportRule;
-                        return;
+                        return false;
                     }
                     if let Some(document) =
                         CSSParserImpl::AnyOwnerDocument(parser.style_sheet_.as_deref().unwrap())
@@ -1197,6 +1205,7 @@ impl CSSParserImpl<'_> {
                     }
                 }
                 CSSParserImpl::ParserAppendRule(parser.style_sheet_.as_deref_mut().unwrap(), rule);
+                true
             },
         );
         CSSParserImpl::SetHasSyntacticallyValidCSSHeader(

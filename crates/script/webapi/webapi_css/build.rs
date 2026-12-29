@@ -14,9 +14,17 @@
 // faces finish loading (`font_face`). Members in neither
 // list are not exposed yet (StyleSheet href, media and disabled, whose
 // CSSOM state is not projected).
-use webidl_codegen::Binding;
+use style_values::css_registry::{CSSModule, CSS_REGISTRY};
+use webidl_codegen::{model::Member, Binding};
 
 fn main() {
+    println!("cargo:rerun-if-env-changed=RECHROM_CSS_CORE");
+    println!("cargo:rerun-if-env-changed=RECHROM_CSS_MODULES");
+    println!("cargo:rustc-check-cfg=cfg(cssom_editing)");
+    let editing = CSS_REGISTRY.Contains(CSSModule::CSSOMEditing);
+    if editing {
+        println!("cargo:rustc-cfg=cssom_editing");
+    }
     let bound = [
         // DocumentOrShadowRoot::styleSheets (style_sheet_list.cc).
         Binding {
@@ -39,10 +47,14 @@ fn main() {
         },
         Binding {
             interface: "CSSStyleSheet",
-            native: &[
-                "constructor", "ownerRule", "cssRules", "insertRule", "deleteRule",
-                "replace", "replaceSync", "rules", "addRule", "removeRule",
-            ],
+            native: if editing {
+                &[
+                    "constructor", "ownerRule", "cssRules", "insertRule", "deleteRule",
+                    "replace", "replaceSync", "rules", "addRule", "removeRule",
+                ]
+            } else {
+                &["constructor", "ownerRule", "cssRules", "replace", "replaceSync", "rules"]
+            },
             host: &[],
         },
         Binding {
@@ -61,12 +73,20 @@ fn main() {
         // StyleRuleCSSStyleDeclaration with its named-property interceptor.
         Binding {
             interface: "CSSStyleRule",
-            native: &["selectorText", "cssRules", "insertRule", "deleteRule"],
+            native: if editing {
+                &["selectorText", "cssRules", "insertRule", "deleteRule"]
+            } else {
+                &["selectorText", "cssRules"]
+            },
             host: &["style"],
         },
         Binding {
             interface: "CSSGroupingRule",
-            native: &["cssRules", "insertRule", "deleteRule"],
+            native: if editing {
+                &["cssRules", "insertRule", "deleteRule"]
+            } else {
+                &["cssRules"]
+            },
             host: &[],
         },
         Binding {
@@ -96,7 +116,11 @@ fn main() {
         },
         Binding {
             interface: "CSSKeyframesRule",
-            native: &["name", "cssRules", "length", "appendRule", "deleteRule", "findRule"],
+            native: if editing {
+                &["name", "cssRules", "length", "appendRule", "deleteRule", "findRule"]
+            } else {
+                &["name", "cssRules", "length", "findRule"]
+            },
             host: &[],
         },
         Binding {
@@ -147,7 +171,11 @@ fn main() {
         // MediaList of a CSSMediaRule / CSSImportRule (media_list.cc).
         Binding {
             interface: "MediaList",
-            native: &["mediaText", "toString", "length", "item", "appendMedium", "deleteMedium"],
+            native: if editing {
+                &["mediaText", "toString", "length", "item", "appendMedium", "deleteMedium"]
+            } else {
+                &["mediaText", "toString", "length", "item"]
+            },
             host: &[],
         },
         // FontFaceSet's setlike members and check are native over the
@@ -199,5 +227,33 @@ fn main() {
         native: &[],
         host: &[],
     }));
-    webidl_codegen::GenerateBindings(&bindings);
+    webidl_codegen::GenerateBindingsWithSelection(&bindings, |model| {
+        if editing {
+            return;
+        }
+        // Rule attributes include [PutForwards] writes through .style and
+        // .media. CSSStyleDeclaration itself is shared with element.style.
+        for interface in &mut model.interfaces {
+            let name = interface.name.as_str();
+            if !matches!(name, "CSSStyleSheet" | "CSSNestedDeclarations" | "MediaList")
+                && !(name.starts_with("CSS") && name.ends_with("Rule"))
+            {
+                continue;
+            }
+            let Some(binding) = bindings.iter().find(|b| b.interface == name) else { continue };
+            interface.members.retain_mut(|member| match member {
+                Member::Attribute(attr) => {
+                    attr.readonly = true;
+                    attr.ext.retain(|ext| ext.name != "PutForwards");
+                    true
+                }
+                Member::Operation(op) => {
+                    op.special.is_some()
+                        || binding.native.contains(&op.name.as_str())
+                        || binding.host.contains(&op.name.as_str())
+                }
+                _ => true,
+            });
+        }
+    });
 }

@@ -21,8 +21,10 @@ use std::rc::Rc;
 use dom::persistent_document::DOMNodeType;
 use dom::DOM;
 use javascript::javascript_runtime::{
-    HostObjectRef, HostResult, HostValue, JavaScriptExceptionKind,
+    HostObjectRef, HostResult, HostValue,
 };
+#[cfg(cssom_editing)]
+use javascript::javascript_runtime::JavaScriptExceptionKind;
 use style::cssom_rules::{self as rules, CSSOMRule, CSSOMRuleKind, CSSOMRuleMutationError};
 use webapi_bindings::host_result::{type_error, unhandled, value as host_value};
 use webapi_bindings::named_properties::{NAMED_QUERY, NAMED_SETTER};
@@ -209,7 +211,9 @@ pub fn IsStyleSheetMember(member: &str) -> bool {
             | "stylesheetRuleText"
             | "constructedStylesheetRuleCount"
             | "constructedStylesheetRuleText"
-            | "stylesheetInsertRule"
+    ) || cfg!(cssom_editing) && matches!(
+        member,
+        "stylesheetInsertRule"
             | "stylesheetDeleteRule"
             | "constructedStylesheetInsertRule"
             | "constructedStylesheetDeleteRule"
@@ -224,7 +228,7 @@ pub fn Call(
     member: &str,
     arguments: &[HostValue],
     invalidate_style: Option<&mut InvalidateStyle>,
-    emit_style_sheet: Option<&mut EmitStyleSheet>,
+    _emit_style_sheet: Option<&mut EmitStyleSheet>,
 ) -> HostResult {
     let owner = document_owner.borrow();
     let document = owner.GetDocument();
@@ -377,6 +381,7 @@ pub fn Call(
             ))
         }
         // cpp: webapi/dom_bindings.cc:847-869
+        #[cfg(cssom_editing)]
         "stylesheetInsertRule"
         | "stylesheetDeleteRule"
         | "constructedStylesheetInsertRule"
@@ -448,7 +453,7 @@ pub fn Call(
                         invalidate();
                     }
                 }
-            } else if let Some(emit) = emit_style_sheet {
+            } else if let Some(emit) = _emit_style_sheet {
                 emit(sheet);
             }
             host_value(HostValue::Number(index as f64))
@@ -515,6 +520,7 @@ fn RuleMutationException(error: CSSOMRuleMutationError, text: &str) -> IDLExcept
 /// refuses it; then the mutated sheet replaces the owner (constructed: the
 /// Document's registry, then Style invalidation; document-owned: the Page's
 /// style owner).
+#[cfg(cssom_editing)]
 pub fn InsertRule(
     document_owner: &RefCell<DOM>,
     sheet: StyleSheetRef,
@@ -540,6 +546,7 @@ pub fn InsertRule(
 }
 
 /// CSSStyleSheet::deleteRule: IndexSizeError at or past the end.
+#[cfg(cssom_editing)]
 pub fn DeleteRule(
     document_owner: &RefCell<DOM>,
     sheet: StyleSheetRef,
@@ -599,6 +606,11 @@ fn ApplyRuleEdit(
     text: &str,
     change: impl FnOnce(&mut cssom::CSSStyleSheet) -> Result<rules::CSSOMRuleEdit, CSSOMRuleMutationError>,
 ) -> IDLResult<bool> {
+    // Rule declarations share their prototype with writable inline style.
+    // Reject every write, including named properties, before borrowing DOM.
+    if !cfg!(cssom_editing) {
+        return Err(IDLException::DOM("NoModificationAllowedError", "The rule is read-only."));
+    }
     if sheet.IsImported() {
         return Err(RuleMutationException(CSSOMRuleMutationError::NotSupported, text));
     }
@@ -753,6 +765,7 @@ fn MutateSheet(
 
 /// CSSGroupingRule::insertRule / CSSStyleRule::insertRule
 /// (css_grouping_rule.cc ParseRuleForInsert) on the rule at `parent`.
+#[cfg(cssom_editing)]
 fn InsertChildRule(
     services: &CSSBindingServices<'_>,
     sheet: StyleSheetRef,
@@ -768,6 +781,7 @@ fn InsertChildRule(
 }
 
 /// CSSGroupingRule::deleteRule / CSSStyleRule::deleteRule.
+#[cfg(cssom_editing)]
 fn DeleteChildRule(
     services: &CSSBindingServices<'_>,
     sheet: StyleSheetRef,
@@ -805,6 +819,7 @@ impl CSSStyleSheetBinding<'_, '_> {
         }
     }
     /// CSSStyleSheet::length (StyleSheetContents::RuleCount).
+    #[cfg(cssom_editing)]
     fn RuleCount(&self) -> IDLResult<u32> {
         let sheet = self.Sheet()?;
         let owner = self.services.document_owner.borrow();
@@ -899,6 +914,7 @@ impl CSSStyleSheetImpl for CSSStyleSheetBinding<'_, '_> {
     fn cssRules(&self) -> IDLResult<HostObjectRef> {
         Ok(self.services.wrappers.RuleList(self.Sheet()?, RulePath::ROOT))
     }
+    #[cfg(cssom_editing)]
     fn insertRule(&mut self, rule: DOMString, index: u32) -> IDLResult<u32> {
         let sheet = self.Sheet()?;
         let inserted = {
@@ -915,6 +931,7 @@ impl CSSStyleSheetImpl for CSSStyleSheetBinding<'_, '_> {
         self.services.wrappers.RulesMoved(sheet, RulePath::ROOT, inserted as usize, true);
         Ok(inserted)
     }
+    #[cfg(cssom_editing)]
     fn deleteRule(&mut self, index: u32) -> IDLResult<()> {
         let sheet = self.Sheet()?;
         {
@@ -961,6 +978,7 @@ impl CSSStyleSheetImpl for CSSStyleSheetBinding<'_, '_> {
     }
     // cpp: css_style_sheet.cc CSSStyleSheet::addRule: "selector { style }"
     // through insertRule at `index` (default: the end); always -1.
+    #[cfg(cssom_editing)]
     fn addRule(
         &mut self,
         selector: DOMString,
@@ -983,6 +1001,7 @@ impl CSSStyleSheetImpl for CSSStyleSheetBinding<'_, '_> {
         Ok(-1)
     }
     // CSSStyleSheet::removeRule is deleteRule.
+    #[cfg(cssom_editing)]
     fn removeRule(&mut self, index: u32) -> IDLResult<()> {
         self.deleteRule(index)
     }
@@ -1107,6 +1126,7 @@ impl CSSRuleBinding<'_, '_> {
 
     /// A mutation on this rule that Blink applies without an exception: a
     /// change that does not apply leaves the sheet as it is.
+    #[cfg(cssom_editing)]
     fn QuietMutate(
         &self,
         change: impl FnOnce(&mut cssom::CSSStyleSheet, &[u32]) -> Result<rules::CSSOMRuleEdit, CSSOMRuleMutationError>,
@@ -1122,6 +1142,7 @@ impl CSSRuleBinding<'_, '_> {
         self.services.wrappers.RuleList(self.sheet, self.path)
     }
 
+    #[cfg(cssom_editing)]
     fn InsertChild(&self, rule: DOMString, index: u32) -> IDLResult<u32> {
         if self.Rule().is_none() {
             return Err(SheetGone());
@@ -1129,6 +1150,7 @@ impl CSSRuleBinding<'_, '_> {
         InsertChildRule(self.services, self.sheet, self.path, &rule.ToText(), index)
     }
 
+    #[cfg(cssom_editing)]
     fn DeleteChild(&self, index: u32) -> IDLResult<()> {
         let count = self.Rule().and_then(|rule| rule.ChildCount()).ok_or_else(SheetGone)?;
         if index as usize >= count {
@@ -1144,6 +1166,7 @@ impl CSSRuleBinding<'_, '_> {
         self.services.wrappers.MediaList(self.sheet, self.path)
     }
 
+    #[cfg(cssom_editing)]
     fn SetSelector(&self, value: DOMString) {
         let text = value.ToText();
         self.QuietMutate(|current, path| rules::SetSelectorText(current, path, &text));
@@ -1160,6 +1183,7 @@ impl CSSRuleImpl for CSSRuleBinding<'_, '_> {
         self.ReadText(|rule| Some(rule.CssText()))
     }
     // CSSRule::setCSSText does nothing (CSSOM: "on setting, do nothing").
+    #[cfg(cssom_editing)]
     fn setCssText(&mut self, _value: DOMString) -> IDLResult<()> {
         Ok(())
     }
@@ -1187,10 +1211,12 @@ impl CSSGroupingRuleImpl for CSSRuleBinding<'_, '_> {
         Ok(self.ChildRules())
     }
     // css_grouping_rule.cc CSSGroupingRule::insertRule.
+    #[cfg(cssom_editing)]
     fn insertRule(&mut self, rule: DOMString, index: u32) -> IDLResult<u32> {
         self.InsertChild(rule, index)
     }
     // css_grouping_rule.cc CSSGroupingRule::deleteRule.
+    #[cfg(cssom_editing)]
     fn deleteRule(&mut self, index: u32) -> IDLResult<()> {
         self.DeleteChild(index)
     }
@@ -1226,6 +1252,7 @@ impl CSSStyleRuleImpl for CSSRuleBinding<'_, '_> {
     }
     // CSSStyleRule::setSelectorText: a selector list that does not parse
     // leaves the rule unchanged.
+    #[cfg(cssom_editing)]
     fn setSelectorText(&mut self, value: DOMString) -> IDLResult<()> {
         self.SetSelector(value);
         Ok(())
@@ -1236,9 +1263,11 @@ impl CSSStyleRuleImpl for CSSRuleBinding<'_, '_> {
     }
     // CSSStyleRule::insertRule: ParseRuleForInsert in the rule's nesting
     // context.
+    #[cfg(cssom_editing)]
     fn insertRule(&mut self, rule: DOMString, index: u32) -> IDLResult<u32> {
         self.InsertChild(rule, index)
     }
+    #[cfg(cssom_editing)]
     fn deleteRule(&mut self, index: u32) -> IDLResult<()> {
         self.DeleteChild(index)
     }
@@ -1275,6 +1304,7 @@ impl CSSKeyframesRuleImpl for CSSRuleBinding<'_, '_> {
         self.ReadText(|rule| rule.Name())
     }
     // CSSKeyframesRule::setName.
+    #[cfg(cssom_editing)]
     fn setName(&mut self, value: DOMString) -> IDLResult<()> {
         let name = value.ToText();
         self.QuietMutate(|current, path| rules::SetKeyframesName(current, path, &name));
@@ -1288,6 +1318,7 @@ impl CSSKeyframesRuleImpl for CSSRuleBinding<'_, '_> {
     }
     // CSSKeyframesRule::appendRule: a keyframe that does not parse is
     // ignored.
+    #[cfg(cssom_editing)]
     fn appendRule(&mut self, rule: DOMString) -> IDLResult<()> {
         let text = rule.ToText();
         self.QuietMutate(|current, path| rules::AppendKeyframe(current, path, &text));
@@ -1295,6 +1326,7 @@ impl CSSKeyframesRuleImpl for CSSRuleBinding<'_, '_> {
     }
     // CSSKeyframesRule::deleteRule(select): the keyframe FindKeyframeIndex
     // selects; its wrapper leaves the list.
+    #[cfg(cssom_editing)]
     fn deleteRule(&mut self, select: DOMString) -> IDLResult<()> {
         let key = select.ToText();
         let Some(index) = self.KeyframeIndex(&key) else {
@@ -1338,6 +1370,7 @@ impl CSSKeyframeRuleImpl for CSSRuleBinding<'_, '_> {
     }
     // CSSKeyframeRule::setKeyText: SyntaxError for a key list that does not
     // parse.
+    #[cfg(cssom_editing)]
     fn setKeyText(&mut self, value: DOMString) -> IDLResult<()> {
         let text = value.ToText();
         if self.Rule().is_none() {
@@ -1372,6 +1405,7 @@ impl CSSPageRuleImpl for CSSRuleBinding<'_, '_> {
         self.ReadText(|rule| rule.SelectorText())
     }
     // CSSPageRule::setSelectorText: an invalid page selector is ignored.
+    #[cfg(cssom_editing)]
     fn setSelectorText(&mut self, value: DOMString) -> IDLResult<()> {
         self.SetSelector(value);
         Ok(())
@@ -1448,6 +1482,7 @@ impl MediaListImpl for MediaListBinding<'_, '_> {
         Ok(DOMString::Text(self.Queries().join(", ")))
     }
     // MediaList::setMediaText: the parsed set replaces the rule's.
+    #[cfg(cssom_editing)]
     fn setMediaText(&mut self, value: DOMString) -> IDLResult<()> {
         let text = value.ToText();
         let rule = self.rule;
@@ -1468,6 +1503,7 @@ impl MediaListImpl for MediaListBinding<'_, '_> {
             .map(DOMString::Text))
     }
     // MediaList::appendMedium (MediaQuerySet::CopyAndAdd).
+    #[cfg(cssom_editing)]
     fn appendMedium(&mut self, medium: DOMString) -> IDLResult<()> {
         let text = medium.ToText();
         let rule = self.rule;
@@ -1477,6 +1513,7 @@ impl MediaListImpl for MediaListBinding<'_, '_> {
         Ok(())
     }
     // MediaList::deleteMedium: NotFoundError when no query matches.
+    #[cfg(cssom_editing)]
     fn deleteMedium(&mut self, medium: DOMString) -> IDLResult<()> {
         let text = medium.ToText();
         let rule = self.rule;
@@ -1599,6 +1636,7 @@ pub fn RuleStyleNamedProperty(
     rule: RulePath,
     member: &str,
     arguments: &[HostValue],
+    exception: &dyn Fn(&str, &str) -> HostValue,
 ) -> HostResult {
     let mut declaration = RuleStyleDeclarationBinding {
         services,
@@ -1647,6 +1685,10 @@ pub fn RuleStyleNamedProperty(
             };
             match declaration.Write(&property.name, value, "") {
                 Ok(()) => HostResult::default(),
+                Err(IDLException::DOMException { name, message }) => HostResult {
+                    thrown: Some(exception(&name, &message)),
+                    ..HostResult::default()
+                },
                 Err(error) => error.IntoHostResult(),
             }
         }

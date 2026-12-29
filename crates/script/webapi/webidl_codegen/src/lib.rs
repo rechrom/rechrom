@@ -48,7 +48,7 @@ pub fn GenerateJS(sources: &[Source<'_>], options: &Options) -> String {
 /// `$CARGO_MANIFEST_DIR/idl` is bound natively; no bootstrap JavaScript is
 /// generated (the area's interfaces stay hand-written in the bootstrap).
 pub fn GenerateForCrate() {
-    Write(None, false, &[]);
+    Write(None, false, &[], |_| {});
 }
 
 /// build.rs entry point for an area that installs its interfaces through
@@ -72,17 +72,28 @@ pub fn GenerateBindingsWithModules(core: &[Binding], modules: &[(&str, &[Binding
             bindings.push(*binding);
         }
     }
-    Write(Some(bindings), false, modules);
+    Write(Some(bindings), false, modules, |_| {});
 }
 
 /// [`GenerateBindings`] with the [Reflect] default methods (see
 /// [`Options::reflect`]): the area implements `R::Reflection` for its
 /// element receiver.
 pub fn GenerateReflectingBindings(bindings: &[Binding]) {
-    Write(Some(bindings.to_vec()), true, &[]);
+    Write(Some(bindings.to_vec()), true, &[], |_| {});
 }
 
-fn Write(bindings: Option<Vec<Binding>>, reflect: bool, modules: &[(&str, &[Binding])]) {
+/// Select the surface of an area's interfaces before computing member
+/// indices. Dispatch, registration and bootstrap must use the same model.
+pub fn GenerateBindingsWithSelection(bindings: &[Binding], select: impl FnOnce(&mut model::Model)) {
+    Write(Some(bindings.to_vec()), false, &[], select);
+}
+
+fn Write(
+    bindings: Option<Vec<Binding>>,
+    reflect: bool,
+    modules: &[(&str, &[Binding])],
+    select: impl FnOnce(&mut model::Model),
+) {
     let manifest = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
     let out = std::env::var("OUT_DIR").expect("OUT_DIR");
     let directory = std::path::Path::new(&manifest).join("idl");
@@ -118,6 +129,7 @@ fn Write(bindings: Option<Vec<Binding>>, reflect: bool, modules: &[(&str, &[Bind
         ..Options::default()
     };
     let mut model = model::Lower(&sources);
+    select(&mut model);
     let mut code = emit::Declarations(&model, &options);
     let mut install = |model: &model::Model, prefix: &str| {
         emit::Registry(&mut code, model, prefix);

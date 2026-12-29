@@ -91,6 +91,7 @@ pub trait CSSWrappers {
     /// list at `parent`: the wrappers after it move with their rules, the
     /// deleted rule's wrappers leave the sheet
     /// (child_rule_cssom_wrappers_.insert / EraseAt).
+    #[cfg(cssom_editing)]
     fn RulesMoved(&self, sheet: StyleSheetRef, parent: RulePath, index: usize, inserted: bool);
     /// The sheet's rules were replaced (CSSStyleSheet::SetText): every rule
     /// wrapper leaves the sheet.

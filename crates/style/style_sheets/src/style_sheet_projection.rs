@@ -119,6 +119,7 @@ pub fn ParseCSSWithBase(text: &str, base_url: &str) -> CSSStyleSheet {
 /// the projected `CSSStyleSheet::rules` vector and leaving a stale RuleSet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CSSStyleSheetRuleMutationError {
+    NotSupported,
     IndexSize,
     Syntax,
     MissingTypedBacking,
@@ -182,6 +183,9 @@ pub fn InsertCSSStyleSheetRule(
     index: usize,
     rule_text: &str,
 ) -> Result<CSSStyleSheet, CSSStyleSheetRuleMutationError> {
+    if !CSS_REGISTRY.Contains(CSSModule::CSSOMEditing) {
+        return Err(CSSStyleSheetRuleMutationError::NotSupported);
+    }
     let owner = sheet
         .ParsedBacking::<ParsedStyleSheet>()
         .ok_or(CSSStyleSheetRuleMutationError::MissingTypedBacking)?;
@@ -254,6 +258,9 @@ pub fn DeleteCSSStyleSheetRule(
     sheet: &CSSStyleSheet,
     index: usize,
 ) -> Result<CSSStyleSheet, CSSStyleSheetRuleMutationError> {
+    if !CSS_REGISTRY.Contains(CSSModule::CSSOMEditing) {
+        return Err(CSSStyleSheetRuleMutationError::NotSupported);
+    }
     let owner = sheet
         .ParsedBacking::<ParsedStyleSheet>()
         .ok_or(CSSStyleSheetRuleMutationError::MissingTypedBacking)?;

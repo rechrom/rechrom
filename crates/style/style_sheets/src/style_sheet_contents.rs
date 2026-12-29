@@ -255,7 +255,7 @@ pub struct StyleSheetContents {
     referenced_from_resource: RefCell<Option<Weak<Resource>>>,
     has_syntactically_valid_css_header: Cell<bool>,
     did_load_error_occur: Cell<bool>,
-    is_mutable: Cell<bool>,
+    is_mutable: style_model::css_module_storage!(CSSOMEditing, Cell<bool>),
     has_font_face_rule: Cell<bool>,
     has_media_queries: Cell<bool>,
     has_single_owner_document: Cell<bool>,
@@ -266,7 +266,7 @@ pub struct StyleSheetContents {
     completed_clients: RefCell<WeakClientSet<CSSStyleSheet>>,
     mixin_cache: style_model::css_module_storage!(Mixins, MixinCache),
     rule_set: RefCell<Option<RuleSetHandle>>,
-    rule_set_diff: RefCell<Option<RuleSetDiff>>,
+    rule_set_diff: style_model::css_module_storage!(CSSOMEditing, RefCell<Option<RuleSetDiff>>),
     source_map_url: RefCell<String>,
     render_blocking_behavior: Cell<RenderBlockingBehavior>,
 }
@@ -288,7 +288,7 @@ impl StyleSheetContents {
             referenced_from_resource: RefCell::new(None),
             has_syntactically_valid_css_header: Cell::new(true),
             did_load_error_occur: Cell::new(false),
-            is_mutable: Cell::new(false),
+            is_mutable: Default::default(),
             has_font_face_rule: Cell::new(false),
             has_media_queries: Cell::new(false),
             has_single_owner_document: Cell::new(true),
@@ -299,7 +299,7 @@ impl StyleSheetContents {
             completed_clients: RefCell::new(WeakClientSet::new()),
             mixin_cache: Default::default(),
             rule_set: RefCell::new(None),
-            rule_set_diff: RefCell::new(None),
+            rule_set_diff: Default::default(),
             source_map_url: RefCell::new(String::default()),
             render_blocking_behavior: Cell::new(RenderBlockingBehavior::kUnset),
         })
@@ -346,7 +346,7 @@ impl StyleSheetContents {
         self.has_single_owner_document.get()
     }
     pub fn IsMutable(&self) -> bool {
-        self.is_mutable.get()
+        self.is_mutable.first().is_some_and(Cell::get)
     }
     pub fn IsUsedFromTextCache(&self) -> bool {
         self.is_used_from_text_cache.get()
@@ -489,6 +489,9 @@ impl StyleSheetContents {
         new: Rc<StyleRuleBase>,
         hint: usize,
     ) -> usize {
+        if self.is_mutable.is_empty() {
+            return usize::MAX;
+        }
         ReplaceStyleRuleInVector(old, new, hint, &mut self.child_rules.borrow_mut())
     }
     // cc:278-372
@@ -497,6 +500,9 @@ impl StyleSheetContents {
         rule: Rc<StyleRuleBase>,
         mut index: usize,
     ) -> bool {
+        if self.is_mutable.is_empty() {
+            return false;
+        }
         debug_assert!(self.IsMutable());
         assert!(index <= self.RuleCount());
         self.NotifyRuleChanged(rule.clone());
@@ -565,6 +571,9 @@ impl StyleSheetContents {
     }
     // cc:374-417
     pub fn WrapperDeleteRule(self: &Rc<Self>, mut index: usize) -> bool {
+        if self.is_mutable.is_empty() {
+            return false;
+        }
         debug_assert!(self.IsMutable());
         assert!(index < self.RuleCount());
         let pre_count = self.pre_import_layer_statement_rules.borrow().len();
@@ -879,7 +888,8 @@ impl StyleSheetContents {
     }
     // h:150-164; cc:926-961
     fn with_diff(&self, operation: impl FnOnce(&mut RuleSetDiff)) {
-        if let Some(diff) = self.rule_set_diff.borrow_mut().as_mut() {
+        let Some(slot) = self.rule_set_diff.first() else { return };
+        if let Some(diff) = slot.borrow_mut().as_mut() {
             operation(diff);
         }
     }
@@ -892,16 +902,19 @@ impl StyleSheetContents {
             cache.valid.set(false);
         }
     }
-    pub fn GetRuleSetDiff(&self) -> Ref<'_, Option<RuleSetDiff>> {
-        self.rule_set_diff.borrow()
+    pub fn GetRuleSetDiff(&self) -> Option<Ref<'_, RuleSetDiff>> {
+        Ref::filter_map(self.rule_set_diff.first()?.borrow(), Option::as_ref).ok()
     }
     pub fn ClearRuleSetDiff(&self) {
-        self.rule_set_diff.borrow_mut().take();
+        if let Some(slot) = self.rule_set_diff.first() {
+            slot.borrow_mut().take();
+        }
     }
     pub fn StartMutation(&self) {
-        self.is_mutable.set(true);
-        if let Some(set) = self.rule_set.borrow().clone() {
-            *self.rule_set_diff.borrow_mut() = Some(RuleSetDiff::new(set));
+        let Some(mutable) = self.is_mutable.first() else { return };
+        mutable.set(true);
+        if let (Some(slot), Some(set)) = (self.rule_set_diff.first(), self.rule_set.borrow().clone()) {
+            *slot.borrow_mut() = Some(RuleSetDiff::new(set));
         }
     }
     pub fn ClearRuleSet(self: &Rc<Self>) {

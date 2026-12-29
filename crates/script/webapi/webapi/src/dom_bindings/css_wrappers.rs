@@ -188,19 +188,6 @@ impl DOMJavaScriptBindings {
         })
     }
 
-    /// CSSComputedStyleDeclaration's named property callbacks
-    /// (`webapi_css::computed_style::ComputedStyleNamedProperty`), whose
-    /// DOMExceptions are this realm's records.
-    pub(super) fn CallComputedStyleNamedProperty(&mut self, element_id: HostObjectId, pseudo: webapi_css::computed_style::ComputedStylePseudo, member: &str, arguments: &[HostValue]) -> HostResult {
-        let element = self.node(element_id);
-        let (next_id, classes, records, graph) = (&self.next_collection_id, &self.native_record_classes, &self.records, &self.host_graph);
-        let exception = |name: &str, message: &str| Self::CreateDOMExceptionRecord(next_id, classes, records, graph, HostValue::String(name.into()), HostValue::String(message.into()));
-        let host = &mut self.services.host;
-        webapi_css::computed_style::ComputedStyleNamedProperty(&self.document, element, pseudo, member, arguments, &exception, host.update_style.as_mut(), host.read_metric.as_mut())
-    }
-}
-
-impl DOMJavaScriptBindings {
     /// V8CSSStyleDeclaration's named/indexed property callbacks. The CSS area
     /// (`webapi_css::css_style_declaration`) resolves the call; the setter
     /// and getter re-enter this dispatch as Blink's interceptors call
@@ -213,16 +200,29 @@ impl DOMJavaScriptBindings {
     ) -> HostResult {
         // The interceptor's holder is the declaration wrapper; its element
         // is the inline declaration's owner (`css_wrappers`).
+        // Named setters bypass the generated idlRaise wrapper. Both
+        // computed and rule declarations must throw this realm's DOMException.
+        let exception = |name: &str, message: &str| Self::CreateDOMExceptionRecord(
+            &self.next_collection_id, &self.native_record_classes, &self.records,
+            &self.host_graph, HostValue::String(name.into()), HostValue::String(message.into()),
+        );
         let key = self.css_wrappers.borrow().Key(declaration);
         let receiver = match key {
             Some(CSSWrapperKey::InlineStyle(element)) => element,
             Some(CSSWrapperKey::ComputedStyle(element, pseudo)) => {
-                return self.CallComputedStyleNamedProperty(element, pseudo, member, arguments);
+                let element = self.node(element);
+                let host = &mut self.services.host;
+                return webapi_css::computed_style::ComputedStyleNamedProperty(
+                    &self.document, element, pseudo, member, arguments, &exception,
+                    host.update_style.as_mut(), host.read_metric.as_mut(),
+                );
             }
             // A rule's StyleRuleCSSStyleDeclaration (`rule.style.color`).
             Some(CSSWrapperKey::RuleStyle(..)) => {
                 let (cssom, doors) = Doors(&mut self.services.host);
-                return css_area!(self).RuleStyleNamedProperty(cssom, doors, declaration, member, arguments);
+                return css_area!(self).RuleStyleNamedProperty(
+                    cssom, doors, declaration, member, arguments, &exception,
+                );
             }
             _ => return Self::type_error("Illegal invocation"),
         };

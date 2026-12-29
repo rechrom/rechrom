@@ -60,7 +60,7 @@ bash examples/browser-in-browser/build.sh --dedup --minimal-web-api --images --c
 
 `--css-core` selects an empty registry at compile time. It keeps CSS
 syntax, selectors, cascade, custom properties, script registrations,
-CSSOM and the computed style data model. It omits the built-in properties,
+CSSOM reads and the computed style data model. It omits the built-in properties,
 their optional rules, stylesheet `@property` and UA resources. The browser UI
 uses the same registry. Without CSS layout the toolbar can fail to reserve
 a viewport, leaving navigation pending. Use this build for size measurements.
@@ -87,6 +87,7 @@ bash examples/browser-in-browser/build.sh --dedup --minimal-web-api --images \
 | Other properties | `interaction`, `descriptor-names` |
 | Stylesheet registrations | `property-rules` |
 | Custom functions and mixins | `css-functions`, `mixins` |
+| Stylesheet rule editing | `cssom-editing` |
 | Rich-text editing | `editing-style` |
 | User-agent resources | `ua-styles`, `ua-media-controls` |
 
@@ -96,6 +97,13 @@ These resources use the selected properties and do not enable any additional
 property IDs. Include `property-rules` to parse and cascade `@property`.
 Unregistered custom properties, `var()` and script registrations remain
 available independently.
+
+`cssom-editing` enables insertion and removal of individual rules, plus
+changes to selectors, rule declarations, media lists and keyframes.
+Without it, stylesheet rules are readable and their declarations reject
+writes with `NoModificationAllowedError`. The base retains `element.style`,
+`getComputedStyle()`, constructed sheets, `replace()` and `replaceSync()`.
+Property support still follows the selected modules.
 
 `css-functions` enables `@function` and calls to user-defined CSS functions.
 `mixins` enables `@mixin`, `@apply`, `@contents` and `@result`. Both are enabled

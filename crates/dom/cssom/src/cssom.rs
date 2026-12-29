@@ -45,7 +45,7 @@ pub struct CSSOM<Owner: Eq + Hash = ()> {
     generation: u64,
     /// A sheet carries CSSOM rule edits not committed yet
     /// (CSSStyleSheet::DidMutate -> StyleEngine::SetNeedsActiveStyleUpdate).
-    pending_edits: bool,
+    pending_edits: style_values::css_module_storage!(CSSOMEditing, bool),
 }
 
 impl<Owner: Eq + Hash> Default for CSSOM<Owner> {
@@ -58,7 +58,7 @@ impl<Owner: Eq + Hash> Default for CSSOM<Owner> {
             constructed_style_sheets: HashMap::new(),
             adopted_style_sheet_ids: HashMap::new(),
             generation: 0,
-            pending_edits: false,
+            pending_edits: Default::default(),
         }
     }
 }
@@ -152,11 +152,13 @@ impl<Owner: Eq + Hash> CSSOM<Owner> {
     /// CSSStyleSheet::DidMutate: a sheet carries rule edits for the next
     /// style update to commit.
     pub fn MarkEditsPending(&mut self) {
-        self.pending_edits = true;
+        if let Some(pending) = self.pending_edits.first_mut() {
+            *pending = true;
+        }
     }
 
     pub fn HasPendingEdits(&self) -> bool {
-        self.pending_edits
+        self.pending_edits.first().copied().unwrap_or(false)
     }
 
     /// StyleEngine::UpdateActiveStyle after CSSOM rule edits: every sheet
@@ -167,7 +169,7 @@ impl<Owner: Eq + Hash> CSSOM<Owner> {
         &mut self,
         mut materialize: impl FnMut(&CSSStyleSheet) -> Option<CSSStyleSheet>,
     ) -> bool {
-        if !std::mem::take(&mut self.pending_edits) {
+        if !self.pending_edits.first_mut().is_some_and(std::mem::take) {
             return false;
         }
         let mut commit = |sheet: &mut CSSStyleSheet| -> bool {
