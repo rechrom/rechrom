@@ -264,10 +264,10 @@ impl Display {
                 // waiting for unrelated future damage can leave an otherwise
                 // idle page blocked until the protocol timeout.
                 //
-                // DevTools input, evaluation and CopyOutput share BrowserHost's
+                // DevTools input, evaluation and CopyOutput share BrowserWindow's
                 // ordered ingress, but Page production is asynchronous. A
                 // same-size previous frame is therefore not proof that the
-                // preceding mutation has reached Viz. BrowserHost posts a
+                // preceding mutation has reached Viz. BrowserWindow posts a
                 // normal main-frame transaction to each document below and
                 // this request waits for its provenance instead of redrawing
                 // or reading Page state from the display sequence.

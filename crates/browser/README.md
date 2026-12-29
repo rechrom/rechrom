@@ -6,6 +6,108 @@ coordinates rendering and observer delivery. `FramePresentation` tracks
 the current Document's first paint and the Page's frame sequence. A standalone
 Page can run independently of the history controller and `browser_app`.
 
+## Browser, window and page lifetimes
+
+The desktop Chromium [Browser](https://chromium.googlesource.com/chromium/src/+/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/chrome/browser/ui/browser.h#99)
+represents one browser window. Its [BrowserWindow](https://chromium.googlesource.com/chromium/src/+/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/chrome/browser/ui/browser_window.h#102)
+is a view interface implemented by BrowserView. In Rechrom the closest
+counterpart to that window's controller is [`browser_window::BrowserWindow`](browser_app/src/browser_window.rs).
+`BrowserWindow::spawn` consumes `BrowserWindowParams` and returns a single
+`WindowHandle`. Dropping it posts Stop even if DevTools retains a sender.
+The UI event loop supplies a borrowed `PlatformWindow`.
+
+### Window and tab state
+
+This map shows the running app, including its handles to other sequences.
+[`Application`](browser_app/src/app.rs) manages one bound window today.
+
+```text
+Application
+├─ Profile and Arc<BrowserContext>      network, services, worker pools
+├─ RendererRuntime                      compositor thread and raster pool access
+└─ WindowHandle → BrowserWindow         window policy, input, placement
+   ├─ Tabs → Tab                        selection, address bar, favicon
+   │  └─ WebContents<Handle>            stable across Page replacements
+   │     ├─ NavigationController and session storage namespace
+   │     ├─ primary Page handle         optional before the first commit
+   │     └─ pending Page handle         optional during navigation
+   ├─ BrowserRoot (when enabled)        BrowserView and the HTML toolbar Page
+   ├─ popup and overlay Page handles    as needed
+   └─ frame channel → window_runtime    presentation for this output target
+```
+
+[`BrowserContext`](browser/src/browser_context.rs) supplies profile-scoped
+services. A [Tab](browser_app/src/tabs.rs) owns its
+[`WebContents`](browser/src/web_contents.rs), which can also be embedded
+without a tab strip. The toolbar's HTML
+[`<web-contents>`](browser_app/src/chrome/web_contents.rs) binds a Surface
+into a layout box. Creating another box for a thumbnail does not create a
+second browsing context.
+
+### Inside one Page
+
+The host holds a [runtime handle](browser_app/src/page_runtime.rs). The
+document sequence owns [`browser::Page`](browser/src/page.rs), which plays
+the role of a Blink Page. Its [frame tree](browser/src/page/local_frame.rs)
+describes nested browsing contexts in that Page.
+
+```text
+Page / PageState
+├─ FrameTree
+│  └─ main LocalFrame
+│     ├─ current FrameDocument → DOM, style, layout, LocalDOMWindow
+│     └─ child LocalFrame per local iframe, recursively
+│        └─ current FrameDocument → its own document and script window
+└─ WebFrameWidget → LayerTreeView → cc main side
+```
+
+The DOM `window` belongs to a frame's script environment. A child frame
+can navigate independently inside the same Page. The local root's
+[`WebFrameWidget`](browser/src/page/widget.rs) connects input and rendering
+for the local frame tree. Adding a local iframe does not spawn a Page worker.
+
+Chromium also has a browser-side [`content::Page`](https://chromium.googlesource.com/chromium/src/+/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/content/public/browser/page.h#26)
+whose lifetime follows the main document. One such Page can span several
+renderer processes. Each browser-side [`FrameTreeNode`](https://chromium.googlesource.com/chromium/src/+/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/content/browser/renderer_host/frame_tree_node.h#53)
+tracks a frame position and its current `RenderFrameHost`. Rechrom's local
+frame tree lives on the document sequence.
+
+| Operation in Rechrom | What survives | What changes |
+| --- | --- | --- |
+| Switch tabs | The tabs, their WebContents and live Pages | Selection, visibility, input and embedded Surface |
+| Same-document navigation | Page, frame and document | URL and history state |
+| Commit a new document in an existing LocalFrame | Page, frame and root widget | That frame's FrameDocument and its descendants |
+| Commit a pending Page in WebContents | Tab, WebContents, history controller and session storage namespace | The matching pending handle becomes primary. The host receives the previous handle |
+| Suspend and resume the window | BrowserWindow and WebContents | Visibility, activation and display metrics |
+
+### Frame production and presentation
+
+```text
+Page widget → cc main → cc impl → CompositorFrame → Viz Surface ─┐
+WindowCompositor → slim root frame referencing Surfaces ─────────┴→ Viz aggregation → Renderer → OutputDevice
+```
+
+`BeginFrame` is a scheduling signal. A `CompositorFrame` is one submitted
+rendering result. The [presentation module's `Document`](browser_app/src/page_presentation.rs)
+is a routing key, typically (tab ID, navigation generation). Many frames
+can use the same key.
+
+Chromium's
+[`RenderThreadImpl`](https://chromium.googlesource.com/chromium/src/+/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/content/renderer/render_thread_impl.cc#802)
+initializes the threaded compositor at renderer scope. Rechrom's
+[`RendererRuntime`](browser_app/src/renderer_runtime.rs) runs one compositor
+thread. Each [Page producer](browser_app/src/page_runtime.rs) has its own
+document thread, impl mailbox, scheduler, input state and delayed tasks.
+The renderer runs one command per ready producer per round and sleeps until
+a post or the earliest deadline. A slow command can delay the next turn,
+so a producer waiting for input acknowledgement yields to the renderer.
+Stopping a producer retires only its own sequence.
+
+[`window_runtime`](browser_app/src/window_runtime.rs) schedules presentation.
+Its [Display](browser_app/src/display.rs) owns the window's
+[`WindowCompositor`](browser_app/src/window_compositor.rs) and VizEngine.
+The window can reuse its root frame when only a child Surface changes.
+
 ## Embedding an independent Page
 
 Use `Page::new` on the document sequence. A shared `BrowserContext` supplies
@@ -177,7 +279,7 @@ namespace to the replacement. Keep the primary Page visible while the new
 one loads. Use the generation from `begin_navigation` to attach the pending
 handle and commit or discard it. Report main and child commits through
 `commit_history` and `commit_child_history` and send the returned entry to
-the primary Page. See `browser_app/src/browser_host.rs` for the asynchronous
+the primary Page. See `browser_app/src/browser_window.rs` for the asynchronous
 host and `browser/tests/web_contents.rs` for a standalone host.
 
 ## Driving animation
@@ -209,7 +311,7 @@ retains the document and chooser identities.
 
 | Boundary | Platform supplies | Common code owns |
 | --- | --- | --- |
-| `WindowBinding` | Initial metrics, display clock connection, output device, text input provider and window services | Starting the browser host, resizing the viewport and stopping it on suspension |
+| `WindowBinding` | Initial metrics, display clock connection, output device, text input provider and window services | Starting the browser host, resizing the viewport and preserving it across suspension |
 | `WindowEvent` | Focus, resize, pointer, keyboard, touch, wheel, drag and lifecycle events | Target selection, editing, scrolling and navigation |
 | `TextInputProvider` | Native IME commands, preedit and candidate selection | The focused Page edits text and reports selection, composition and caret geometry |
 | `WindowServices` | Clipboard, input preferences and cursor observer, dialogs, file reader factory, clock zone and theme metrics | Page bindings and dispatch of asynchronous results to the originating document |

@@ -10,6 +10,7 @@ use crate::{
     page_presentation::{
         ContentFrameProvenance, Document, FrameProvenance, PageFrame, ResizeProvenance,
     },
+    renderer_runtime::{CompositorSender, Next, RendererRuntime},
     window_runtime,
 };
 use browser::page::{
@@ -46,7 +47,7 @@ mod input_frame;
 use input_frame::{lift_time, FrameSubscription, FrameWait, HostPanFrame, PendingInput};
 
 pub(crate) struct FrameRoute {
-    sender: mpsc::Sender<ImplCommand>,
+    sender: CompositorSender<ImplCommand>,
     visible: Arc<AtomicBool>,
     document: Document,
     /// CompositorFrameSinkSupport::client_needs_begin_frame_: the impl
@@ -410,7 +411,7 @@ pub(crate) enum ImplCommand {
 /// turn. Delivering it through another pool and its timer thread added two
 /// cross-thread wakeups between BeginFrame and draw.
 struct ImplThreadTaskRunner {
-    sender: mpsc::Sender<ImplCommand>,
+    sender: CompositorSender<ImplCommand>,
 }
 impl executor::Executor for ImplThreadTaskRunner {
     fn execute(&self, task: executor::Task) -> io::Result<()> {
@@ -429,7 +430,7 @@ impl executor::Executor for ImplThreadTaskRunner {
 
 struct WakingExecutor {
     inner: Arc<dyn executor::Executor>,
-    sender: mpsc::Sender<ImplCommand>,
+    sender: CompositorSender<ImplCommand>,
     pending: Arc<AtomicBool>,
     generation: Arc<AtomicU64>,
     trace_name: &'static str,
@@ -437,7 +438,7 @@ struct WakingExecutor {
 impl WakingExecutor {
     fn new(
         inner: Arc<dyn executor::Executor>,
-        sender: mpsc::Sender<ImplCommand>,
+        sender: CompositorSender<ImplCommand>,
         pending: Arc<AtomicBool>,
         generation: Arc<AtomicU64>,
         trace_name: &'static str,
@@ -586,7 +587,7 @@ pub(crate) struct Handle {
     subscription: Arc<FrameSubscription>,
     pub document: Document,
     document_sender: mpsc::Sender<Command>,
-    impl_sender: mpsc::Sender<ImplCommand>,
+    impl_sender: CompositorSender<ImplCommand>,
     visible: Arc<AtomicBool>,
     routes: FrameRoutes,
     source: Arc<FrameDemand>,
@@ -789,11 +790,11 @@ pub(crate) struct Params {
     pub frames: mpsc::Sender<window_runtime::Command>,
     pub events: Arc<dyn Fn(Document, Event) + Send + Sync>,
 }
-pub(crate) fn spawn(params: Params) -> io::Result<Handle> {
+pub(crate) fn spawn(renderer: &RendererRuntime, params: Params) -> io::Result<Handle> {
     let document = params.document;
     let controls = params.controls;
     let (doc_sender, doc_receiver) = mpsc::channel();
-    let (impl_sender, impl_receiver) = mpsc::channel();
+    let (impl_sender, impl_receiver) = renderer.channel();
     let visual_properties = Arc::new(Mutex::new(VisualPropertiesThrottle::new(
         doc_sender.clone(),
         params.viewport,
@@ -838,22 +839,17 @@ pub(crate) fn spawn(params: Params) -> io::Result<Handle> {
     let impl_source = params.source.clone();
     let impl_frames = params.frames.clone();
     let impl_events = params.events.clone();
-    let impl_raster_executor = params.context.threads.raster_executor.clone();
+    let impl_raster_executor = renderer.raster.clone();
     let impl_viewport = params.viewport;
-    let initialize_impl = params.context.platform.presentation_thread.clone();
+    let panic_reporter = reporter.clone();
     let font_render = params.context.platform.fonts.render;
     let scroll = params.context.platform.input.scroll;
-    std::thread::Builder::new()
-        .name(format!("page-compositor-{}-{}", document.0, document.1))
-        .stack_size(crate::thread_stack::COMPOSITOR)
-        .spawn(move || {
-            initialize_impl();
-            let _scope = browser_tracing::scope(browser_tracing::Context {
-                target_id: if document.0 == 0 { 2 } else { 1 },
-                ..Default::default()
-            });
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                run_impl(
+    let target_id = if document.0 == 0 { 2 } else { 1 };
+    impl_sender
+        .register(
+            target_id,
+            move || {
+                let mut turn = compositor_sequence(
                     scroll,
                     font_render,
                     impl_receiver,
@@ -867,14 +863,17 @@ pub(crate) fn spawn(params: Params) -> io::Result<Handle> {
                     impl_events,
                     visual_properties_ack,
                     impl_subscription,
-                )
-            }));
-            match result {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => impl_reporter.terminal(error.stage, error.error),
-                Err(payload) => impl_reporter.terminal("compositor", panic_error(payload)),
-            }
-        })
+                );
+                move || match turn() {
+                    Ok(next) => next,
+                    Err(error) => {
+                        impl_reporter.terminal(error.stage, error.error);
+                        Next::Stop
+                    }
+                }
+            },
+            move |error| panic_reporter.terminal("compositor", error),
+        )
         .map_err(|error| {
             reporter.terminal("compositor", io::Error::other(error.to_string()));
             error
@@ -891,7 +890,7 @@ pub(crate) fn spawn(params: Params) -> io::Result<Handle> {
         .spawn(move || {
             (params.context.platform.presentation_thread)();
             let _scope = browser_tracing::scope(browser_tracing::Context {
-                target_id: if document.0 == 0 { 2 } else { 1 },
+                target_id,
                 ..Default::default()
             });
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -911,7 +910,7 @@ pub(crate) fn spawn(params: Params) -> io::Result<Handle> {
                 result
             }));
             // The document is no longer a frame producer, including when its
-            // task failed or panicked. Host teardown remains asynchronous.
+            // task failed or panicked. Window teardown remains asynchronous.
             let _ = doc_impl_shutdown.send(ImplCommand::Stop);
             match result {
                 Ok(Ok(())) => {}
@@ -952,7 +951,7 @@ struct ErrorReporter {
     visible: Arc<AtomicBool>,
     routes: FrameRoutes,
     document_sender: mpsc::Sender<Command>,
-    impl_sender: mpsc::Sender<ImplCommand>,
+    impl_sender: CompositorSender<ImplCommand>,
 }
 impl ErrorReporter {
     fn event(
@@ -1093,6 +1092,9 @@ struct ImplPresentation {
     /// The provenance of the latest main frame (ProxyMain::BeginMainFrame on
     /// the document thread), attached to the frames this producer submits.
     content: Option<ContentFrameProvenance>,
+    /// ProxyMain posts NotifyReadyToCommit before the document can send
+    /// MainFrameFinished. Both messages use this producer's FIFO.
+    awaiting_commit_metadata: bool,
     viewport: Viewport,
     copy_output_redraw_pending: bool,
     pending_resize: Option<ResizeProvenance>,
@@ -1148,6 +1150,7 @@ impl ImplPresentation {
             reclaim,
             pending_child_frames: VecDeque::new(),
             content: None,
+            awaiting_commit_metadata: false,
             viewport,
             copy_output_redraw_pending: false,
             pending_resize: None,
@@ -1217,6 +1220,18 @@ impl ImplPresentation {
             let Some(frame) = output.frame else {
                 continue;
             };
+            // A synchronous draw in NotifyReadyToCommit can beat the
+            // document's MainFrameFinished. Hold that submission in the
+            // existing frame queue until its provenance arrives. Otherwise
+            // Viz may receive the new toolbar pixels with the old revision
+            // and wait forever for a second draw. Old active-tree draws
+            // remain eligible while the new tree is pending.
+            if self.awaiting_commit_metadata
+                && !output.main_commit_pending
+                && output.frame_matches_latest_commit
+            {
+                self.content = None;
+            }
             submitted = true;
             self.outbound_frames.push_back(frame);
             let compositor = self.compositor.as_mut().expect("initialized compositor");
@@ -1278,6 +1293,9 @@ impl ImplPresentation {
             // completion guards release the main thread when dropped.
             return Ok(CompositorWheelResult::default());
         };
+        if matches!(task, compositor::MainToImplTask::NotifyReadyToCommit { .. }) {
+            self.awaiting_commit_metadata = true;
+        }
         let output = compositor
             .RunMainThreadTask(task)
             .map_err(|error| io::Error::other(error.to_string()))?;
@@ -1748,6 +1766,7 @@ impl ImplPresentation {
         }
         merge_resize(&mut self.pending_resize, content.resize.take());
         content.resize = self.pending_resize.take();
+        self.awaiting_commit_metadata = false;
         self.content = Some(content);
         // Chromium attaches CopyOutputRequest to a compositor render pass and
         // schedules a draw even when the main-thread PaintArtifact is
@@ -1911,11 +1930,11 @@ fn merge_resize(target: &mut Option<ResizeProvenance>, incoming: Option<ResizePr
 // them is cc's commit over the Proxy tasks. Its
 // move-only frame output crosses the Page FrameSink queue to the
 // window-owned Viz sequence.
-fn run_impl(
+fn compositor_sequence(
     scroll: platform::ScrollPreferences,
     font_render: platform::font::FontRenderSettings,
     receiver: mpsc::Receiver<ImplCommand>,
-    self_sender: mpsc::Sender<ImplCommand>,
+    self_sender: CompositorSender<ImplCommand>,
     main: mpsc::Sender<Command>,
     document: Document,
     viewport: Viewport,
@@ -1928,7 +1947,7 @@ fn run_impl(
     visual_properties_ack: Arc<dyn Fn() + Send + Sync>,
     // The FrameRoute's CompositorFrameSinkSupport::client_needs_begin_frame_.
     subscription: Arc<FrameSubscription>,
-) -> Result<(), RuntimeFailure> {
+) -> impl FnMut() -> Result<Next, RuntimeFailure> {
     let pump_pending = Arc::new(AtomicBool::new(false));
     let pump_generation = Arc::new(AtomicU64::new(0));
     let compositor_executor: Arc<dyn executor::Executor> = Arc::new(WakingExecutor::new(
@@ -2020,7 +2039,8 @@ fn run_impl(
     // Delayed tasks of this thread's task runner, held until due (the
     // sequence manager's delayed incoming queue for the compositor thread).
     let mut delayed_tasks: Vec<(Instant, executor::Task)> = Vec::new();
-    'commands: loop {
+    // One nonblocking turn. Only the renderer waits for mail or a timer.
+    move || {
         let now = Instant::now();
         let pan_deadline = match host_pan.poll(now) {
             FrameWait::Idle => None,
@@ -2030,44 +2050,7 @@ fn run_impl(
                 None
             }
         };
-        if queued_commands.is_empty() && input_blocking_commands.is_empty() {
-            let debounce_wait = presentation.gestures.NextDebounceDeadline().map(|deadline| {
-                let now = presentation.input_time(now);
-                Duration::from_micros(
-                    deadline
-                        .ToInternalValue()
-                        .saturating_sub(now.ToInternalValue())
-                        .max(0) as u64,
-                )
-            });
-            let delayed_wait = delayed_tasks
-                .iter()
-                .map(|(due, _)| *due)
-                .min()
-                .map(|due| due.saturating_duration_since(now));
-            let pan_wait = pan_deadline.map(|deadline| deadline.saturating_duration_since(now));
-            let wait = [debounce_wait, delayed_wait, pan_wait].into_iter().flatten().min();
-            match wait {
-                Some(wait) => match receiver.recv_timeout(wait) {
-                    Ok(command) => queued_commands.push_back(command),
-                    Err(mpsc::RecvTimeoutError::Timeout) => {
-                        if debounce_wait.is_some_and(|debounce| debounce <= wait) {
-                            queued_commands.push_back(ImplCommand::DebounceExpired);
-                        }
-                    }
-                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                },
-                None => {
-                    let Ok(command) = receiver.recv() else {
-                        break;
-                    };
-                    queued_commands.push_back(command);
-                }
-            }
-        }
-        while let Ok(command) = receiver.try_recv() {
-            queued_commands.push_back(command);
-        }
+        queued_commands.extend(receiver.try_iter());
         // Delayed posts wait in this runner's delayed queue; due ones join
         // the work queue in due order.
         let ready_at = Instant::now();
@@ -2092,7 +2075,17 @@ fn run_impl(
             );
         }
         if queued_commands.is_empty() && input_blocking_commands.is_empty() {
-            continue;
+            let debounce = presentation.gestures.NextDebounceDeadline().map(|deadline| {
+                let time = presentation.input_time(ready_at);
+                let micros = deadline.ToInternalValue().saturating_sub(time.ToInternalValue());
+                ready_at + Duration::from_micros(micros.max(0) as u64)
+            });
+            if debounce.is_some_and(|at| at <= ready_at) {
+                queued_commands.push_back(ImplCommand::DebounceExpired);
+            } else {
+                let delayed = delayed_tasks.iter().map(|(at, _)| *at).min();
+                return Ok(Next::Wait([pan_deadline, delayed, debounce].into_iter().flatten().min()));
+            }
         }
         let now = presentation.input_time(Instant::now());
         presentation.expire_gesture_debounce(now, &main)?;
@@ -2253,7 +2246,7 @@ fn run_impl(
                 }
             }
             ImplCommand::Touch { mut touch, queued_at, samples, pending } => {
-                let Some(router) = &mut presentation.touch_router else { continue };
+                let Some(router) = &mut presentation.touch_router else { return Ok(Next::Again) };
                 let scale = browser::page::InputWidgetScale(presentation.input_scale);
                 router.HitTestTouchEvent(&mut touch, |x, y| {
                     presentation.viewport.valid()
@@ -2261,7 +2254,7 @@ fn run_impl(
                 });
                 let Some((packet, ack)) = router.Admit(
                     &mut touch, queued_at, scale, presentation.input_document_generation,
-                ) else { continue };
+                ) else { return Ok(Next::Again) };
                 let contact = match touch.r#type {
                     TouchEventType::kStart if touch.points.len() == 1 => Some(true),
                     TouchEventType::kEnd if touch.points.len() == 1 => Some(false),
@@ -2369,7 +2362,8 @@ fn run_impl(
                 }
                 presentation.event_timing_did_not_swap();
                 presentation.stop_impl();
-                break 'commands;
+                subscription.subscribe(false);
+                return Ok(Next::Stop);
             }
             ImplCommand::EventTimingRequests { requests } => {
                 // Frames already produced before this request belong to the
@@ -2461,7 +2455,7 @@ fn run_impl(
                         "Touch.Defer",
                         &[("id", frame.sequence_number as f64)],
                     );
-                    continue;
+                    return Ok(Next::Again);
                 }
                 let has_input = std::mem::take(&mut sampled_input);
                 let _frame_scope = browser_tracing::enabled().then(|| {
@@ -2619,10 +2613,8 @@ fn run_impl(
         if wants_begin_frame {
             source.request_begin_frame();
         }
+        Ok(Next::Again)
     }
-    subscription.subscribe(false);
-    presentation.stop_impl();
-    Ok(())
 }
 // Each Page has its own instance of the existing task-selection engine.
 // Rendering opportunities keep priority over ordinary resource/parser tasks;
@@ -3282,7 +3274,7 @@ fn apply_patch(
             return Ok(true);
         }
         Patch::WebContents { target, surface } => {
-            if !params.controls || params.document != crate::browser_host::TOOLBAR {
+            if !params.controls || params.document != crate::browser_window::TOOLBAR {
                 return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,
                     "not the browser Page",
@@ -3409,7 +3401,7 @@ fn run_document(
     wake: mpsc::Sender<Command>,
     source: Arc<FrameDemand>,
     reporter: &ErrorReporter,
-    impl_sender: mpsc::Sender<ImplCommand>,
+    impl_sender: CompositorSender<ImplCommand>,
 ) -> io::Result<()> {
     let mut viewport = params.viewport;
     let mut insets = params.insets;
@@ -3503,7 +3495,7 @@ fn run_document(
                 })
         }))
     };
-    // The document thread's posts to this Page's compositor thread: the
+    // The document thread posts to this Page's compositor sequence. The
     // input-queue tasks enter the same ordered queue as ProxyMain's, at the
     // point Blink posts them (WidgetInputHandlerManager posting to the
     // compositor thread's default task runner, which LayerTreeHost was
@@ -3786,7 +3778,7 @@ fn run_document(
                     // Layout can produce the first usable embedding box even
                     // when cc has no new layers to commit. Do not gate child
                     // creation or resizing on ReadyToCommit.
-                    if params.document == crate::browser_host::TOOLBAR {
+                    if params.document == crate::browser_window::TOOLBAR {
                         let content = web_contents::WebContentsElement::geometry(
                             &page, viewport.scale,
                         );
@@ -4371,7 +4363,7 @@ fn CompositorThreadTaskOf(command: ImplCommand) -> browser::page::CompositorThre
 }
 fn send_event_timing_requests(
     page: &Page,
-    sender: &mpsc::Sender<ImplCommand>,
+    sender: &CompositorSender<ImplCommand>,
     request_main_frame: bool,
 ) -> io::Result<()> {
     let requests = page.TakeEventTimingPresentationRequests();

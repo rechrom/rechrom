@@ -1,5 +1,5 @@
 //! Desktop ContentFaviconDriver / FaviconHandler. The per-document endpoint
-//! uses only the Page's candidate and image download ports. BrowserHost routes
+//! uses only the Page's candidate and image download ports. BrowserWindow routes
 //! the resulting bitmap with the same (tab, generation) envelope as the title.
 use crate::engine::Viewport;
 use browser::page::{IconURL, ImageDownload, Page};

@@ -3,6 +3,8 @@
 //! The application owns only an event mailbox and an offscreen render target;
 //! no winit event loop, native display connection, or hidden window is created.
 use crate::{
+    browser_window::{BrowserWindow, BrowserWindowParams, WindowHandle},
+    renderer_runtime::RendererRuntime,
     engine::{self, Command, FatalError, Output, UserEvent, Viewport},
     options::Options,
     window_surface::DisplayTarget,
@@ -46,7 +48,7 @@ pub fn run(
             let _ = events.send(event);
         }),
     };
-    let window = crate::browser_host::BrowserWindow {
+    let params = BrowserWindowParams {
         layout: options.layout,
         display: viewport.virtual_display(),
         services,
@@ -56,9 +58,11 @@ pub fn run(
         frame_source,
         config: crate::app::presentation_config(true, options.max_saved_frames),
     };
-    let commands = crate::browser_host::spawn(
+    let renderer = RendererRuntime::new(&context)?;
+    let window = BrowserWindow::spawn(
         context,
-        window,
+        renderer,
+        params,
         options.address.clone(),
         options.page_preferences()?,
     )?;
@@ -69,17 +73,17 @@ pub fn run(
     // forced device scale. The native host publishes the real window origin
     // instead; without one, screen-placed UI (ShowNonLocatedContextMenu,
     // selection context menus from touch) has no widget geometry.
-    let _ = commands.send(Command::WidgetScreenOrigin {
+    let _ = window.commands().send(Command::WidgetScreenOrigin {
         x_dip: 0,
         y_dip: 0,
         scale: viewport.scale,
     });
     if options.devtools_port.is_some() {
-        crate::devtools_host::attach_offscreen(&commands, viewport);
+        crate::devtools_host::attach_offscreen(window.commands(), viewport);
     }
     pump_events(
         receiver,
-        commands,
+        window,
         viewport,
         options.address,
         options.exit_after,
@@ -87,24 +91,13 @@ pub fn run(
     Ok(())
 }
 
-struct StopEngine(mpsc::Sender<Command>);
-
-impl Drop for StopEngine {
-    fn drop(&mut self) {
-        // Use the existing host dispatch lifecycle on every exit, including a
-        // timeout, a fatal engine event, and an event-channel disconnection.
-        let _ = self.0.send(Command::Stop);
-    }
-}
-
 fn pump_events(
     receiver: mpsc::Receiver<UserEvent>,
-    commands: mpsc::Sender<Command>,
+    _window: WindowHandle,
     viewport: Viewport,
     mut current_location: String,
     exit_after: Option<Duration>,
 ) -> io::Result<()> {
-    let _stop = StopEngine(commands);
     let deadline = exit_after.map(|duration| Instant::now() + duration);
     let mut frame_ready = false;
     let mut terminal_page_error = None;
@@ -223,7 +216,7 @@ mod tests {
         events.send(UserEvent::CloseWindow).unwrap();
         let error = pump_events(
             receiver,
-            commands,
+            WindowHandle::new(commands),
             Viewport::for_content(1280, 800, 1.0, 86),
             "about:blank".into(),
             None,
@@ -243,7 +236,7 @@ mod tests {
         events.send(UserEvent::FrameReady).unwrap();
         pump_events(
             receiver,
-            commands,
+            WindowHandle::new(commands),
             Viewport::for_content(1280, 800, 1.0, 86),
             "about:blank".into(),
             Some(Duration::ZERO),
@@ -261,7 +254,7 @@ mod tests {
             .unwrap();
         let error = pump_events(
             receiver,
-            commands,
+            WindowHandle::new(commands),
             Viewport::for_content(1280, 800, 1.0, 86),
             "about:blank".into(),
             None,
@@ -278,7 +271,7 @@ mod tests {
         drop(events);
         pump_events(
             receiver,
-            commands,
+            WindowHandle::new(commands),
             Viewport::for_content(1280, 800, 1.0, 86),
             "about:blank".into(),
             None,

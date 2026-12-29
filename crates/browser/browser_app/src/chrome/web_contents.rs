@@ -125,7 +125,7 @@ impl WebContentsElement {
 
     fn send(&self, command: Command) -> IDLResult<()> {
         (self.events)(
-            crate::browser_host::TOOLBAR,
+            crate::browser_window::TOOLBAR,
             Event::WebContents(self.target.get().document, command),
         );
         Ok(())

@@ -1,4 +1,4 @@
-//! Browser policy and wiring. This host owns window handles, tabs, focus and
+//! One window controller owns its tabs, focus, input routing and
 //! Surface bindings; it never calls DOM, JS, lifecycle, paint or raster.
 use crate::{
     begin_frame_source,
@@ -8,6 +8,7 @@ use crate::{
     page_presentation::{Document, Placement, Scene, SurfaceUpdate, Thumbnail},
     page_runtime::{self as page, Event, Handle, Patch},
     views::{BrowserView, FrameLayout, Menu, MenuKind, Panel, EMBEDDED_VIEWS},
+    renderer_runtime::RendererRuntime,
     window_runtime,
 };
 use interaction::input_events::*;
@@ -20,12 +21,12 @@ use std::{
     time::{Duration, Instant},
 };
 enum Message {
-    Host(Command),
+    Window(Command),
     Page(Document, Event),
 }
 
-/// Collapse only the resize samples that are already adjacent in the Browser
-/// Host inbox.  Chromium treats a stream of visual-properties updates as a
+/// Collapse only the resize samples that are already adjacent in the window
+/// inbox.  Chromium treats a stream of visual-properties updates as a
 /// latest-value transaction, but never moves one across input or renderer
 /// messages.  Keeping the first non-resize message aside preserves that same
 /// ordering boundary while avoiding toolbar/page/Scene work for intermediate
@@ -35,12 +36,12 @@ fn coalesce_pending_resizes(
     inbox: &mpsc::Receiver<Message>,
     pending: &mut Option<Message>,
 ) -> Message {
-    let Message::Host(Command::Resize(mut resize)) = first else {
+    let Message::Window(Command::Resize(mut resize)) = first else {
         return first;
     };
     loop {
         match inbox.try_recv() {
-            Ok(Message::Host(Command::Resize(next)))
+            Ok(Message::Window(Command::Resize(next)))
                 if !resize.viewport.valid() || next.viewport.valid() =>
             {
                 resize.merge(next)
@@ -52,7 +53,7 @@ fn coalesce_pending_resizes(
             Err(mpsc::TryRecvError::Empty | mpsc::TryRecvError::Disconnected) => break,
         }
     }
-    Message::Host(Command::Resize(resize))
+    Message::Window(Command::Resize(resize))
 }
 
 #[inline]
@@ -266,7 +267,10 @@ enum HandleCapture {
     Draining,
 }
 
-struct Host {
+/// Lives on the browser sequence. The UI loop owns the corresponding
+/// WindowHandle and keeps the native PlatformWindow on the UI sequence.
+pub(crate) struct BrowserWindow {
+    renderer: RendererRuntime,
     target_drag: Option<NativeDropRoute>,
     display: crate::engine::DisplayProperties,
     widget_screen_origin: Option<(i32, i32, f64)>,
@@ -388,23 +392,23 @@ mod tests {
             )
         };
         sender
-            .send(Message::Host(Command::Resize(request(901, 1))))
+            .send(Message::Window(Command::Resize(request(901, 1))))
             .unwrap();
         sender
-            .send(Message::Host(Command::Resize(request(902, 2))))
+            .send(Message::Window(Command::Resize(request(902, 2))))
             .unwrap();
-        sender.send(Message::Host(Command::Redraw)).unwrap();
+        sender.send(Message::Window(Command::Redraw)).unwrap();
         sender
-            .send(Message::Host(Command::Resize(request(903, 3))))
+            .send(Message::Window(Command::Resize(request(903, 3))))
             .unwrap();
 
         let mut pending = None;
         let merged = coalesce_pending_resizes(
-            Message::Host(Command::Resize(request(900, 0))),
+            Message::Window(Command::Resize(request(900, 0))),
             &inbox,
             &mut pending,
         );
-        let Message::Host(Command::Resize(merged)) = merged else {
+        let Message::Window(Command::Resize(merged)) = merged else {
             panic!("resize must remain a resize");
         };
         assert_eq!(merged.viewport.width, 902);
@@ -413,12 +417,12 @@ mod tests {
         assert_eq!(merged.samples, 3);
         assert!(matches!(
             pending.take(),
-            Some(Message::Host(Command::Redraw))
+            Some(Message::Window(Command::Redraw))
         ));
 
         // The resize after Redraw remains queued.  Coalescing cannot move a
         // visual-properties update across an observable host message.
-        let Message::Host(Command::Resize(next)) = inbox.recv().unwrap() else {
+        let Message::Window(Command::Resize(next)) = inbox.recv().unwrap() else {
             panic!("resize after ordering boundary must remain queued");
         };
         assert_eq!(next.viewport.width, 903);
@@ -470,28 +474,28 @@ mod tests {
         };
         let request = ResizeRequest::new(viewport, Instant::now());
         sender
-            .send(Message::Host(Command::DisplayChanged(
+            .send(Message::Window(Command::DisplayChanged(
                 viewport.virtual_display(),
             )))
             .unwrap();
         sender
-            .send(Message::Host(Command::Resize(request)))
+            .send(Message::Window(Command::Resize(request)))
             .unwrap();
 
         let mut pending = None;
         let resize = coalesce_pending_resizes(
-            Message::Host(Command::Resize(request)),
+            Message::Window(Command::Resize(request)),
             &inbox,
             &mut pending,
         );
-        assert!(matches!(resize, Message::Host(Command::Resize(_))));
+        assert!(matches!(resize, Message::Window(Command::Resize(_))));
         assert!(matches!(
             pending,
-            Some(Message::Host(Command::DisplayChanged(_)))
+            Some(Message::Window(Command::DisplayChanged(_)))
         ));
         assert!(matches!(
             inbox.recv().unwrap(),
-            Message::Host(Command::Resize(_))
+            Message::Window(Command::Resize(_))
         ));
     }
 }
@@ -499,7 +503,7 @@ mod tests {
 /// Window-scoped dependencies supplied by the native or offscreen host.
 /// The timing source and target are selected independently. Neither belongs
 /// to a Page or to the profile shared across windows.
-pub(crate) struct BrowserWindow {
+pub(crate) struct BrowserWindowParams {
     pub services: Arc<platform::host::WindowServices>,
     pub layout: Option<crate::layout::BrowserLayout>,
     pub viewport: Viewport,
@@ -510,254 +514,285 @@ pub(crate) struct BrowserWindow {
     pub config: crate::presentation_runtime::Config,
 }
 
-pub(crate) fn spawn(
-    context: Arc<browser::BrowserContext>,
-    window: BrowserWindow,
-    address: String,
-    preferences: browser::PagePreferences,
-) -> io::Result<mpsc::Sender<Command>> {
-    let BrowserWindow {
-        services,
-        layout,
-        viewport,
-        output,
-        target,
-        frame_source,
-        display,
-        config,
-    } = window;
-    if !viewport.valid() {
-        return Err(io::Error::other("invalid window viewport"));
-    }
-    // A pulse must not overtake input already sent to this window. Post it
-    // through the same FIFO before dispatching either cc or Viz, regardless
-    // of the platform's gesture recognizer. Never wait on the clock thread.
-    let (sender, receiver) = mpsc::channel();
-    let queue = sender.clone();
-    frame_source.order_after_input(Arc::new(move |frame| {
-        let _ = queue.send(Command::BeginFrame(frame));
-    }))?;
+/// The single owner of window shutdown. DevTools can clone the command
+/// sender and IME callbacks borrow it weakly without extending this lifetime.
+pub(crate) struct WindowHandle(std::rc::Rc<mpsc::Sender<Command>>);
 
-    let routes: page::FrameRoutes = Arc::new(Mutex::new(Default::default()));
-    let ticks = routes.clone();
-    let compositor_source = frame_source.GetFrameSource(1)?;
-    compositor_source.SetClient(Arc::new(move |frame| {
-        let targets: Vec<_> = ticks
-            .lock()
-            .unwrap()
-            .values()
-            .filter(|route| route.visible())
-            .cloned()
-            .collect();
-        for route in targets {
-            route.begin_frame(frame);
+impl WindowHandle {
+    pub(crate) fn new(commands: mpsc::Sender<Command>) -> Self {
+        Self(std::rc::Rc::new(commands))
+    }
+
+    pub(crate) fn commands(&self) -> &mpsc::Sender<Command> {
+        &self.0
+    }
+
+    pub(crate) fn weak_commands(&self) -> std::rc::Weak<mpsc::Sender<Command>> {
+        std::rc::Rc::downgrade(&self.0)
+    }
+}
+
+impl Drop for WindowHandle {
+    fn drop(&mut self) {
+        let _ = self.0.send(Command::Stop);
+    }
+}
+
+impl BrowserWindow {
+    pub(crate) fn spawn(
+        context: Arc<browser::BrowserContext>,
+        renderer: RendererRuntime,
+        params: BrowserWindowParams,
+        address: String,
+        preferences: browser::PagePreferences,
+    ) -> io::Result<WindowHandle> {
+        let BrowserWindowParams {
+            services,
+            layout,
+            viewport,
+            output,
+            target,
+            frame_source,
+            display,
+            config,
+        } = params;
+        if !viewport.valid() {
+            return Err(io::Error::other("invalid window viewport"));
         }
-    }))?;
-    // Input is routed on receipt; compositor pulses and window draw deadlines
-    // are separate phases of the common physical clock.
-    frame_source
-        .GetFrameSource(0)?
-        .SetClient(Arc::new(|_| {}))?;
-    let initialize_input = context.platform.presentation_thread.clone();
-    let frames = window_runtime::spawn(
-        context.platform.presentation_thread.clone(),
-        context.platform.fonts.render,
-        config,
-        target,
-        output.clone(),
-        frame_source.GetFrameSource(2)?,
-    )?;
-    let (messages, inbox) = mpsc::channel();
-    let events_sender = messages.clone();
-    let events: Arc<dyn Fn(Document, Event) + Send + Sync> = Arc::new(move |document, event| {
-        let _ = events_sender.send(Message::Page(document, event));
-    });
-    std::thread::Builder::new()
-        .name("browser-host-input".into())
-        .spawn(move || {
-            // Browser IO-thread role: Chromium starts it as kPresentation
-            // because its IPCs gate display work
-            // (content/browser/scheduler/browser_task_executor.cc:300-303).
-            initialize_input();
-            while let Ok(command) = receiver.recv() {
-                let stop = matches!(command, Command::Stop);
-                if messages.send(Message::Host(command)).is_err() || stop {
-                    break;
-                }
+        // A pulse must not overtake input already sent to this window. Post it
+        // through the same FIFO before dispatching either cc or Viz, regardless
+        // of the platform's gesture recognizer. Never wait on the clock thread.
+        let (sender, receiver) = mpsc::channel();
+        let queue = sender.clone();
+        frame_source.order_after_input(Arc::new(move |frame| {
+            let _ = queue.send(Command::BeginFrame(frame));
+        }))?;
+
+        let routes: page::FrameRoutes = Arc::new(Mutex::new(Default::default()));
+        let ticks = routes.clone();
+        let compositor_source = frame_source.GetFrameSource(1)?;
+        compositor_source.SetClient(Arc::new(move |frame| {
+            let targets: Vec<_> = ticks
+                .lock()
+                .unwrap()
+                .values()
+                .filter(|route| route.visible())
+                .cloned()
+                .collect();
+            for route in targets {
+                route.begin_frame(frame);
             }
-        })?;
-    let source = compositor_source;
-    // BrowserView constructs the initial TabView before its first layout. Keep
-    // the same ownership boundary here: the toolbar parser receives the first
-    // tab in its initial document, so startup metadata changes update existing
-    // nodes instead of replacing an empty connected subtree asynchronously.
-    let tabs = crate::tabs::Tabs::new();
-    let toolbar = if let Some(layout) = layout {
-        let view = BrowserView::new(layout, &tabs);
-        let toolbar_document = view.document();
-        let page = page::spawn(page::Params {
-            document: TOOLBAR,
-            url: "browser://toolbar".into(),
-            viewport: viewport.widget(),
-            request: loader::network::URLRequest {
-                url: crate::engine::data_url(&toolbar_document),
-                ..Default::default()
-            },
-            scripting: false,
-            preferences,
-            screen: display.screen,
-            insets: PageInsets { safe_area: display.safe_area, ..Default::default() },
-            page_services: services.page_services()?,
-            context: context.clone(),
-            services: services.clone(),
-            session_storage: None,
-            load_favicon: false,
-            // BrowserView owns the tab-strip/navigation backdrops in the root Viz
-            // frame. The BrowserView Page draws controls and embeds remote
-            // views above those quads, so its own background must preserve alpha.
-            transparent: true,
-            controls: true,
-            source: source.clone(),
-            routes: routes.clone(),
-            frames: frames.clone(),
-            events: events.clone(),
-        })?;
-        Some(BrowserRoot {
-            page,
-            view,
-            surfaces: BTreeMap::new(),
-            thumbnails: BTreeMap::new(),
-            menu: None,
-            panel: Arc::default(),
-            dock_bottom: None,
-            top_colors: BTreeMap::new(),
-            load_progress: None,
-            paint_holding: None,
-            content_geometry: None,
-            target: None,
-            bindings: Default::default(),
-        })
-    } else {
-        None
-    };
-    std::thread::Builder::new()
-        .name("browser-host".into())
-        .spawn(move || {
-            (context.platform.presentation_thread)();
-            let _trace_scope = browser_tracing::scope(browser_tracing::Context {
-                target_id: 1,
-                ..Default::default()
-            });
-            let mut host = Host {
-                target_drag: None,
-                display,
-                widget_screen_origin: None,
-                viewport,
-                viewport_inset_bottom: 0,
-                output,
-                toolbar,
-                tabs,
-                validation_overlay: None,
-                validation_generation: 0,
-                popup: None,
-                popup_generation: 0,
-                select_popup: None,
-                select_popup_generation: 0,
-                in_toolbar: false,
-                input_surfaces: InputSurfaceRouting::default(),
-                handle_capture: None,
-                active: true,
-                visible: true,
-                routes,
-                source,
-                frames,
-                events,
-                context,
-                preferences,
-                services,
-                input_regions: Default::default(),
-                wheel_input: browser::mouse_wheel_phase_handler::MouseWheelPhaseHandler::default(),
-                next_navigation_preparation: 0,
-                navigation_preparations: BTreeMap::new(),
-                auxiliary_navigation_targets: BTreeMap::new(),
-            };
-            // WebContentsImpl::DidStartNavigation (web_contents_impl.cc:7874-7888):
-            // only a browser-initiated startup blank page or our NTP gets
-            // initial address focus. Renderer-opened blank tabs stay in content.
-            let focus_address = matches!(address.as_str(), "about:home" | "about:blank");
-            if let Err(error) = host.navigate(
-                loader::network::URLRequest {
-                    url: address,
+        }))?;
+        // Input is routed on receipt; compositor pulses and window draw deadlines
+        // are separate phases of the common physical clock.
+        frame_source
+            .GetFrameSource(0)?
+            .SetClient(Arc::new(|_| {}))?;
+        let initialize_input = context.platform.presentation_thread.clone();
+        let frames = window_runtime::spawn(
+            context.platform.presentation_thread.clone(),
+            context.platform.fonts.render,
+            config,
+            target,
+            output.clone(),
+            frame_source.GetFrameSource(2)?,
+        )?;
+        let (messages, inbox) = mpsc::channel();
+        let events_sender = messages.clone();
+        let events: Arc<dyn Fn(Document, Event) + Send + Sync> = Arc::new(move |document, event| {
+            let _ = events_sender.send(Message::Page(document, event));
+        });
+        std::thread::Builder::new()
+            .name("browser-host-input".into())
+            .spawn(move || {
+                // Browser IO-thread role: Chromium starts it as kPresentation
+                // because its IPCs gate display work
+                // (content/browser/scheduler/browser_task_executor.cc:300-303).
+                initialize_input();
+                while let Ok(command) = receiver.recv() {
+                    let stop = matches!(command, Command::Stop);
+                    if messages.send(Message::Window(command)).is_err() || stop {
+                        break;
+                    }
+                }
+            })?;
+        let source = compositor_source;
+        // BrowserView constructs the initial TabView before its first layout. Keep
+        // the same ownership boundary here: the toolbar parser receives the first
+        // tab in its initial document, so startup metadata changes update existing
+        // nodes instead of replacing an empty connected subtree asynchronously.
+        let tabs = crate::tabs::Tabs::new();
+        let toolbar = if let Some(layout) = layout {
+            let view = BrowserView::new(layout, &tabs);
+            let toolbar_document = view.document();
+            let page = page::spawn(&renderer, page::Params {
+                document: TOOLBAR,
+                url: "browser://toolbar".into(),
+                viewport: viewport.widget(),
+                request: loader::network::URLRequest {
+                    url: crate::engine::data_url(&toolbar_document),
                     ..Default::default()
                 },
-                true,
-                focus_address,
-            ) {
-                (host.output.notify)(UserEvent::Message(error.to_string()));
+                scripting: false,
+                preferences,
+                screen: display.screen,
+                insets: PageInsets { safe_area: display.safe_area, ..Default::default() },
+                page_services: services.page_services()?,
+                context: context.clone(),
+                services: services.clone(),
+                session_storage: None,
+                load_favicon: false,
+                // BrowserView owns the tab-strip/navigation backdrops in the root Viz
+                // frame. The BrowserView Page draws controls and embeds remote
+                // views above those quads, so its own background must preserve alpha.
+                transparent: true,
+                controls: true,
+                source: source.clone(),
+                routes: routes.clone(),
+                frames: frames.clone(),
+                events: events.clone(),
+            })?;
+            Some(BrowserRoot {
+                page,
+                view,
+                surfaces: BTreeMap::new(),
+                thumbnails: BTreeMap::new(),
+                menu: None,
+                panel: Arc::default(),
+                dock_bottom: None,
+                top_colors: BTreeMap::new(),
+                load_progress: None,
+                paint_holding: None,
+                content_geometry: None,
+                target: None,
+                bindings: Default::default(),
+            })
+        } else {
+            None
+        };
+        std::thread::Builder::new()
+            .name("browser-host".into())
+            .spawn(move || {
+                (context.platform.presentation_thread)();
+                let _trace_scope = browser_tracing::scope(browser_tracing::Context {
+                    target_id: 1,
+                    ..Default::default()
+                });
+                let window = Self {
+                    renderer,
+                    target_drag: None,
+                    display,
+                    widget_screen_origin: None,
+                    viewport,
+                    viewport_inset_bottom: 0,
+                    output,
+                    toolbar,
+                    tabs,
+                    validation_overlay: None,
+                    validation_generation: 0,
+                    popup: None,
+                    popup_generation: 0,
+                    select_popup: None,
+                    select_popup_generation: 0,
+                    in_toolbar: false,
+                    input_surfaces: InputSurfaceRouting::default(),
+                    handle_capture: None,
+                    active: true,
+                    visible: true,
+                    routes,
+                    source,
+                    frames,
+                    events,
+                    context,
+                    preferences,
+                    services,
+                    input_regions: Default::default(),
+                    wheel_input: browser::mouse_wheel_phase_handler::MouseWheelPhaseHandler::default(),
+                    next_navigation_preparation: 0,
+                    navigation_preparations: BTreeMap::new(),
+                    auxiliary_navigation_targets: BTreeMap::new(),
+                };
+                window.run(address, inbox);
+            })?;
+        Ok(WindowHandle::new(sender))
+    }
+
+    fn run(mut self, address: String, inbox: mpsc::Receiver<Message>) {
+        // WebContentsImpl::DidStartNavigation (web_contents_impl.cc:7874-7888):
+        // only a browser-initiated startup blank page or our NTP gets
+        // initial address focus. Renderer-opened blank tabs stay in content.
+        let focus_address = matches!(address.as_str(), "about:home" | "about:blank");
+        if let Err(error) = self.navigate(
+            loader::network::URLRequest {
+                url: address,
+                ..Default::default()
+            },
+            true,
+            focus_address,
+        ) {
+            (self.output.notify)(UserEvent::Message(error.to_string()));
+        }
+        let mut pending_message = None;
+        loop {
+            let now = Instant::now();
+            self.expire_validation_message(now);
+            let paint_deadline = self.toolbar.as_ref()
+                .and_then(|root| root.paint_holding.map(|(_, deadline)| deadline));
+            if paint_deadline.is_some_and(|deadline| now >= deadline) {
+                self.scene();
+                continue;
             }
-            let mut pending_message = None;
-            loop {
-                let now = Instant::now();
-                host.expire_validation_message(now);
-                let paint_deadline = host.toolbar.as_ref()
-                    .and_then(|root| root.paint_holding.map(|(_, deadline)| deadline));
-                if paint_deadline.is_some_and(|deadline| now >= deadline) {
-                    host.scene();
-                    continue;
-                }
-                let message = if let Some(message) = pending_message.take() {
-                    message
-                } else if let Some(deadline) = host
-                    .wheel_input
-                    .pending_wheel_end_deadline()
-                    .into_iter()
-                    .chain(paint_deadline)
-                    .chain(
-                        host.validation_overlay
-                            .as_ref()
-                            .and_then(|overlay| overlay.hiding_deadline),
-                    )
-                    .min()
-                {
-                    match inbox.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-                        Ok(message) => message,
-                        Err(mpsc::RecvTimeoutError::Timeout) => {
-                            if let Some(command) =
-                                host.wheel_input.take_due_wheel_end(Instant::now())
-                            {
-                                if let Err(error) = host.command(Command::Input(command)) {
-                                    (host.output.notify)(UserEvent::Message(error.to_string()));
-                                }
+            let message = if let Some(message) = pending_message.take() {
+                message
+            } else if let Some(deadline) = self
+                .wheel_input
+                .pending_wheel_end_deadline()
+                .into_iter()
+                .chain(paint_deadline)
+                .chain(
+                    self.validation_overlay
+                        .as_ref()
+                        .and_then(|overlay| overlay.hiding_deadline),
+                )
+                .min()
+            {
+                match inbox.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                    Ok(message) => message,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        if let Some(command) =
+                            self.wheel_input.take_due_wheel_end(Instant::now())
+                        {
+                            if let Err(error) = self.command(Command::Input(command)) {
+                                (self.output.notify)(UserEvent::Message(error.to_string()));
                             }
-                            continue;
                         }
-                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        continue;
                     }
-                } else {
-                    match inbox.recv() {
-                        Ok(message) => message,
-                        Err(_) => break,
-                    }
-                };
-                let message = coalesce_pending_resizes(message, &inbox, &mut pending_message);
-                if matches!(&message, Message::Host(Command::Stop)) {
-                    break;
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }
-                let result = match message {
-                    Message::Host(command) => host.command(command),
-                    Message::Page(document, event) => host.event(document, event),
-                };
-                if let Err(error) = result {
-                    (host.output.notify)(UserEvent::Message(error.to_string()));
+            } else {
+                match inbox.recv() {
+                    Ok(message) => message,
+                    Err(_) => break,
                 }
+            };
+            let message = coalesce_pending_resizes(message, &inbox, &mut pending_message);
+            if matches!(&message, Message::Window(Command::Stop)) {
+                break;
             }
-            let _ = host.frames.send(window_runtime::Command::Display(
-                crate::display::Message::Stop,
-            ));
-        })?;
-    Ok(sender)
-}
-impl Host {
+            let result = match message {
+                Message::Window(command) => self.command(command),
+                Message::Page(document, event) => self.event(document, event),
+            };
+            if let Err(error) = result {
+                (self.output.notify)(UserEvent::Message(error.to_string()));
+            }
+        }
+        let _ = self.frames.send(window_runtime::Command::Display(
+            crate::display::Message::Stop,
+        ));
+    }
+
     fn send_widget_geometry(&self, page: &Handle, origin: Offset) {
         let Some((x, y, scale)) = self.widget_screen_origin else {
             return;
@@ -863,7 +898,7 @@ impl Host {
             .ordered()
             .into_iter()
             .find(|tab| tab.id == document.0);
-        let page = page::spawn(page::Params {
+        let page = page::spawn(&self.renderer, page::Params {
             session_storage: tab.map(|tab| tab.contents.session_storage().clone()),
             load_favicon: tab.is_some(),
             document,

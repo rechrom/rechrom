@@ -1,5 +1,7 @@
 use crate::window_surface::DisplayTarget;
 use crate::{
+    browser_window::{BrowserWindow, BrowserWindowParams, WindowHandle},
+    renderer_runtime::RendererRuntime,
     crash_report::{CrashReport, CrashReportSink, JsonCrashReportSink},
     engine::{self, Command, FatalError, Output, UserEvent, Viewport},
     options::Options,
@@ -51,13 +53,14 @@ pub(crate) fn presentation_config(capture_frames: bool, max_saved_frames: usize)
 pub struct Application {
     _profile: crate::profile::Profile,
     context: Arc<browser::BrowserContext>,
+    renderer: RendererRuntime,
     devtools_url: Option<String>,
     options: Options,
     current_location: String,
     crash_reports: Option<Box<dyn CrashReportSink>>,
     output: Output,
     viewport: Option<Viewport>,
-    commands: Option<Rc<mpsc::Sender<Command>>>,
+    window: Option<WindowHandle>,
     text_input: Option<Box<dyn TextInputProvider>>,
     editor: Option<([u64; 2], u64)>,
     controls: Option<Rc<WindowControls>>,
@@ -80,6 +83,7 @@ impl Application {
         options.validate_layout()?;
         let profile = crate::profile::Profile::open(options.user_data_dir.as_deref());
         let context = crate::browser_context::create(services, &options, false, &profile)?;
+        let renderer = RendererRuntime::new(&context)?;
         let current_location = options.address.clone();
         let crash_reports = options.working_directory.as_ref().map(|path| {
             Box::new(JsonCrashReportSink::new(path.join("rechrom-crash-reports")))
@@ -97,6 +101,7 @@ impl Application {
         };
         Ok(Self {
             _profile: profile,
+            renderer,
             context,
             devtools_url,
             options,
@@ -107,7 +112,7 @@ impl Application {
                 notify: Arc::new(move |event| notify(crate::UserEvent(event))),
             },
             viewport: None,
-            commands: None,
+            window: None,
             text_input: None,
             editor: None,
             controls: None,
@@ -127,9 +132,7 @@ impl Application {
     }
 
     fn stop(&mut self) {
-        if let Some(commands) = self.commands.take() {
-            let _ = commands.send(Command::Stop);
-        }
+        self.window = None;
         self.text_input = None;
         self.editor = None;
     }
@@ -241,8 +244,8 @@ impl Application {
                 controls.clear_caption();
             }
         }
-        if let Some(sender) = &self.commands {
-            Self::enqueue(sender, command);
+        if let Some(window) = &self.window {
+            Self::enqueue(window.commands(), command);
         }
     }
 
@@ -282,7 +285,7 @@ impl Application {
     }
 
     fn attach(&mut self, binding: WindowBinding) -> io::Result<()> {
-        if self.commands.is_some() {
+        if self.window.is_some() {
             return Err(io::Error::new(io::ErrorKind::AlreadyExists, "window already attached"));
         }
         let metrics = binding.metrics;
@@ -297,7 +300,7 @@ impl Application {
         let screen = binding.display.screen_info().filter(|info| info.valid())
             .unwrap_or_else(|| viewport.virtual_display().screen);
         let display = engine::DisplayProperties { screen, safe_area: metrics.content_safe_area };
-        let window = crate::browser_host::BrowserWindow {
+        let params = BrowserWindowParams {
             layout: self.options.layout,
             services: binding.services,
             display,
@@ -312,25 +315,25 @@ impl Application {
                 self.options.max_saved_frames,
             ),
         };
-        let commands = crate::browser_host::spawn(
+        let window = BrowserWindow::spawn(
             self.context.clone(),
-            window,
+            self.renderer.clone(),
+            params,
             self.options.address.clone(),
             self.options.page_preferences()?,
         )?;
         if self.devtools_url.is_some() {
-            crate::devtools_host::attach_commands(&commands, viewport);
+            crate::devtools_host::attach_commands(window.commands(), viewport);
         }
         // Native callbacks are ordered by the UI loop, just like key events.
         // A callback retained beyond shutdown must not keep the host alive.
-        let commands = Rc::new(commands);
-        let target = Rc::downgrade(&commands);
-        self.commands = Some(commands);
+        let target = window.weak_commands();
         binding.text_input.commands().connect(move |command, sequence| {
             if let Some(sender) = target.upgrade() {
                 Self::enqueue(&sender, Command::Input(command.into_input(sequence)));
             }
         })?;
+        self.window = Some(window);
         self.text_input = Some(binding.text_input);
         self.controls = Some(binding.controls.clone());
         self.display = Some(binding.display);
@@ -417,7 +420,7 @@ impl Application {
                 }
             }
             WindowEvent::Suspended => {
-                if !self.suspended && self.commands.is_some() {
+                if !self.suspended && self.window.is_some() {
                     self.suspended = true;
                     self.send(Command::SetVisible(false));
                     self.send(Command::SetActive(false));

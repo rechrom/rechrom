@@ -19,7 +19,7 @@ along with the foreground controls marked `data-input-overlay`. These
 regions describe the browser UI's axis-aligned rectangles. Mark any new
 interactive overlay that covers the content. Passive previews have no route.
 
-BrowserHost selects the target on first contact using the published regions.
+BrowserWindow selects the target on first contact using the published regions.
 Touch and arbitration never wait for a browser Document task or JavaScript.
 The sequence stays with its original widget, even across a control. With
 a zero origin the packet passes through unchanged. Otherwise only widget

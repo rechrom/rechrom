@@ -64,7 +64,7 @@ impl WindowCompositor {
         let mut layers = Vec::new();
         if let Some((route, handles)) = self.selection {
             let scale = viewport.scale;
-            if route.document != crate::browser_host::TOOLBAR {
+            if route.document != crate::browser_window::TOOLBAR {
                 clip = DeviceRect::FromXYWH(
                     0,
                     viewport.content_top() as i32,

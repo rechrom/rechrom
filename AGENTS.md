@@ -152,10 +152,11 @@ branch, keeps loader, script and frame-client owners off the Page and
 keeps one `loader::LocalFrameClient` implementation.
 `crates/browser/browser_app` is the shared application library.
 `browser_app::Application` manages one browser window on the UI sequence.
-It assembles WebContents, Page runtimes, input and presentation. BrowserView
+`BrowserWindow` assembles WebContents, Page runtimes, input and presentation.
+The UI loop holds a `WindowHandle` until shutdown. BrowserView
 owns the shared Rust components, control updates, menus and frame layout.
 In a window with browser chrome its full-window Page embeds the active
-WebContents and popup Surfaces in layout boxes. BrowserHost binds Surface
+WebContents and popup Surfaces in layout boxes. BrowserWindow binds Surface
 identities through typed patches. Viz aggregates from this one Page root
 and can reuse its frame when a child alone updates. Content-only windows
 place their own roots directly.
@@ -1024,7 +1025,11 @@ swap/present are host responsibilities.
   document task scheduler and executor (DOM/JS/Style/Layout/Paint), compositor
   sequence and raster state. The embedding may inject shared finite worker
   pools (like Chromium's process worker pools), but Page state, sequencing,
-  cancellation and outputs stay independent.
+  cancellation and outputs stay independent. In `browser_app`, inject the
+  same `RendererRuntime` into window controllers that share a renderer.
+  Its compositor thread multiplexes independent Page impl sequences. Only
+  the outer dispatcher waits for messages or deadlines. A Page must yield
+  while waiting for document work. Window presentation stays independent.
 - The browser host owns only typed handles and policy values. It never calls
   a Page synchronously or waits for its JavaScript. Page outputs (frames,
   title, errors) reach the host as values; the host does not walk a Page's

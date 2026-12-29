@@ -8,7 +8,7 @@
 mod app;
 mod begin_frame_source;
 mod browser_context;
-mod browser_host;
+mod browser_window;
 mod chrome;
 mod color_chooser;
 mod crash_report;
@@ -30,6 +30,7 @@ mod page_presentation;
 mod page_runtime;
 mod presentation_runtime;
 mod profile;
+mod renderer_runtime;
 mod screencast;
 mod tabs;
 mod user_agent_metadata;
