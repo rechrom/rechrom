@@ -73,6 +73,9 @@ pub struct Options {
     /// The selected tab always keeps its frame.
     pub max_saved_frames: usize,
     pub address: String,
+    /// Full User-Agent override for this context. None uses Rechrom's
+    /// platform-aware UA and Client Hints. Custom strings omit the hints.
+    pub user_agent: Option<String>,
     pub width: u32,
     pub height: u32,
     pub smooth_scrolling: bool,
@@ -138,6 +141,7 @@ impl Options {
             max_saved_frames: 5,
             main_thread_policy: MainThreadPolicy::default(),
             address: "about:home".into(),
+            user_agent: None,
             width: 1280,
             height: 800,
             smooth_scrolling: true,

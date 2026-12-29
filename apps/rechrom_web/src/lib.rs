@@ -51,7 +51,7 @@ impl Browser {
         pointers: PointerDevices,
     ) -> io::Result<Self> {
         let args = event_strings();
-        let [address, origin, language, zone, navigator, host_intl, transport, policy @ ..] = args.as_slice() else {
+        let [address, origin, language, zone, navigator, host_intl, transport, optional @ ..] = args.as_slice() else {
             return Err(io::ErrorKind::InvalidInput.into());
         };
         let fetch = Fetch::default();
@@ -90,13 +90,20 @@ impl Browser {
         } else {
             None
         };
+        // Older hosts omit one or both optional fields.
+        let (mode, user_agent) = match optional {
+            [] => ("", None),
+            [mode] => (mode.as_str(), None),
+            [mode, agent] => (mode.as_str(), (!agent.is_empty()).then(|| agent.clone())),
+            _ => return Err(io::ErrorKind::InvalidInput.into()),
+        };
         // A host-script document owns its Worker and host JS microtasks.
-        let main_thread_policy = match policy {
-            [] if host_script => MainThreadPolicy::Dedicated,
-            [] => MainThreadPolicy::Shared,
-            [mode] if mode == "dedicated" => MainThreadPolicy::Dedicated,
-            [mode] if !host_script && mode == "shared" => MainThreadPolicy::Shared,
-            [count] if !host_script => MainThreadPolicy::FixedPool(
+        let main_thread_policy = match mode {
+            "" if host_script => MainThreadPolicy::Dedicated,
+            "" => MainThreadPolicy::Shared,
+            "dedicated" => MainThreadPolicy::Dedicated,
+            "shared" if !host_script => MainThreadPolicy::Shared,
+            count if !host_script => MainThreadPolicy::FixedPool(
                 count.parse().map_err(|_| io::ErrorKind::InvalidInput)?,
             ),
             _ => return Err(io::ErrorKind::InvalidInput.into()),
@@ -106,6 +113,7 @@ impl Browser {
             layout: Some(BrowserLayout::DESKTOP),
             fonts: Some(Arc::new(platform_web::WebFontProvider)),
             address: address.clone(),
+            user_agent,
             width: (width as f64 / scale).round() as u32,
             height: (height as f64 / scale).round() as u32,
             device_scale_factor: scale,

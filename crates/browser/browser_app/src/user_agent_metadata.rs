@@ -22,7 +22,25 @@ pub(crate) fn configure(
     options: &mut loader::network::DefaultURLLoaderOptions,
     platform: &platform::UserAgentPlatform,
     headless: bool,
-) {
+    user_agent: Option<&str>,
+) -> std::io::Result<()> {
+    // A custom User-Agent has no matching product metadata. As in
+    // content/browser/client_hints/client_hints.cc:683-709, omit UA hints.
+    if let Some(value) = user_agent {
+        if value.is_empty()
+            || value.trim() != value
+            || !value.bytes().all(|b| (32..=126).contains(&b))
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "user_agent must be non-empty printable ASCII without surrounding whitespace",
+            ));
+        }
+        options.user_agent = value.to_owned();
+        options.user_agent_metadata = None;
+        return Ok(());
+    }
+
     let product = if headless { "HeadlessChrome" } else { "Chrome" };
     let form = match platform.form_factor {
         platform::FormFactor::Desktop => DESKTOP_FORM_FACTOR,
@@ -49,6 +67,7 @@ pub(crate) fn configure(
         wow64: platform.wow64,
         platform_version: platform.version.clone(),
     });
+    Ok(())
 }
 
 /// GetUserAgentBrandList (user_agent_utils.cc:157-178): the GREASE brand,
@@ -186,7 +205,7 @@ mod tests {
                     form_factor,
                     ..Default::default()
                 };
-                configure(&mut options, &platform, headless);
+                configure(&mut options, &platform, headless, None).unwrap();
                 let ua = &options.user_agent;
                 assert!(ua.ends_with(&format!(" Safari/537.36 Rechrom/{PRODUCT_VERSION}")));
                 assert_eq!(ua.matches(" Rechrom/").count(), 1);
@@ -207,6 +226,22 @@ mod tests {
     }
 
     #[test]
+    fn custom_identity_is_local_and_disables_default_client_hints() {
+        let platform = platform::UserAgentPlatform::default();
+        let mut custom = loader::network::DefaultURLLoaderOptions::default();
+        configure(&mut custom, &platform, false, None).unwrap();
+        let original = custom.clone();
+        configure(&mut custom, &platform, false, Some("Reader/1")).unwrap();
+        assert_eq!(custom.user_agent, "Reader/1");
+        assert!(custom.user_agent_metadata.is_none());
+        assert!(original.user_agent.contains(" Rechrom/"));
+        assert!(original.user_agent_metadata.is_some());
+        for bad in ["", " ", " Foo", "Foo ", "A\r\nB", "A\0B", "A\tB", "雪"] {
+            assert!(configure(&mut custom, &platform, false, Some(bad)).is_err());
+        }
+    }
+
+    #[test]
     fn contexts_keep_their_own_user_agent_and_hints() {
         let make = |name: &str, headless| {
             let mut options = loader::network::DefaultURLLoaderOptions::default();
@@ -218,7 +253,9 @@ mod tests {
                     ..Default::default()
                 },
                 headless,
-            );
+                None,
+            )
+            .unwrap();
             options
         };
         let first = make("A", true);

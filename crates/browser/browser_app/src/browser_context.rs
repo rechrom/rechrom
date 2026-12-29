@@ -27,7 +27,12 @@ pub(crate) fn create(
     // fonts and render-blocking CSS still bypass ordinary scripts and media.
     options.max_parallel_requests = 32;
     options.trace_requests = std::env::var_os("BROWSER_APP_TRACE_NETWORK").is_some();
-    crate::user_agent_metadata::configure(&mut options, &platform.user_agent, headless);
+    crate::user_agent_metadata::configure(
+        &mut options,
+        &platform.user_agent,
+        headless,
+        app.user_agent.as_deref(),
+    )?;
     Ok(Arc::new(browser::BrowserContext {
         script: app.script.clone(),
         intl: app.intl.clone(),

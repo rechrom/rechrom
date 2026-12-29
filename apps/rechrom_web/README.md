@@ -476,6 +476,36 @@ Use `onError` to report startup or rendering failures.
 See [browser-in-browser](../../examples/browser-in-browser) for a complete
 example and local HTTP server.
 
+### Per-browser User-Agent
+
+By default the guest identifies itself with a `Rechrom/<version>` product
+token and a matching Rechrom brand in User-Agent Client Hints. The default
+keeps the Chromium compatibility tokens and uses the engine's reduced version.
+
+To replace the entire User-Agent for one browser, pass `userAgent` at startup.
+
+```js
+const reader = await createBrowser({
+  canvas: document.querySelector('canvas'),
+  url: new URL('./welcome.html', location.href).href,
+  userAgent: 'ExampleReader/1.0',
+});
+```
+
+The override applies to the guest's `navigator.userAgent` and the requests
+Rechrom prepares for the transport. It suppresses the default UA Client Hints.
+Use nonempty printable ASCII without leading or trailing spaces. Rust hosts
+can set `browser_app::Options::user_agent` to `Some(String)` for the same result.
+
+The outer browser still controls the HTTP headers sent by its own Fetch
+implementation. Use the guest's navigator for in-page presentation. A custom
+transport receives the prepared headers before the outer browser handles
+them. Never use a UA string as proof of identity.
+
+To check guest values and transport headers in a local Web build, run
+`python apps/rechrom_web/tests/user_agent.py target/web` with Python Playwright
+and Chromium installed.
+
 ### Host fonts
 
 By default, Rechrom uses the host browser's fonts for page content and

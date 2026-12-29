@@ -58,10 +58,13 @@ function touchHistory(event, x, y) {
 }
 
 export async function createBrowser({ canvas, url = 'about:home', transport = localFetch, textInput = createTextInput, fonts = true,
-  initialHeapMiB = 672, mainThreadPolicy,
+  initialHeapMiB = 672, mainThreadPolicy, userAgent,
   wasm = new URL('./rechrom.wasm', import.meta.url), onFirstFrame, onTitle, onError = console.error }) {
   if (!crossOriginIsolated) throw new Error('Rechrom needs cross-origin isolation (COOP and COEP)');
   if (typeof transport?.start !== 'function') throw new TypeError('Expected transport.start(request)');
+  if (userAgent !== undefined && (typeof userAgent !== 'string' || !userAgent ||
+      userAgent.trim() !== userAgent || /[^\x20-\x7e]/.test(userAgent)))
+    throw new TypeError('userAgent must be non-empty printable ASCII without surrounding whitespace');
   if (mainThreadPolicy !== undefined && mainThreadPolicy !== 'shared' && mainThreadPolicy !== 'dedicated' &&
       !(Number.isInteger(mainThreadPolicy) && mainThreadPolicy > 0 && mainThreadPolicy <= 0xffffffff))
     throw new TypeError("mainThreadPolicy must be 'shared', 'dedicated' or a positive thread count");
@@ -348,10 +351,12 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
     (matches(prefix + 'pointer: fine') ? 4 : 0)) || 1;
   const hover = prefix => matches(prefix + 'hover: hover') ? 2 : 1;
   const pointers = [pointerTypes('any-'), hover('any-'), pointerTypes(''), hover(''), navigator.maxTouchPoints];
-  ui = startWorker({ pointers, initialHeapBytes: initialHeapMiB * 1048576, size: [width, height, devicePixelRatio],
-    settings: [url, location.origin, navigator.language, zone, navigator.platform,
-      canFormat ? '1' : '0', transport === localFetch ? 'fetch' : 'http',
-      ...(mainThreadPolicy === undefined ? [] : [mainThreadPolicy])] });
+  const settings = [url, location.origin, navigator.language, zone, navigator.platform,
+    canFormat ? '1' : '0', transport === localFetch ? 'fetch' : 'http'];
+  if (mainThreadPolicy !== undefined || userAgent !== undefined) settings.push(mainThreadPolicy ?? '');
+  if (userAgent !== undefined) settings.push(userAgent);
+  ui = startWorker({ pointers, initialHeapBytes: initialHeapMiB * 1048576,
+    size: [width, height, devicePixelRatio], settings });
   if (signal.aborted) return ready.promise;
   observer.observe(canvas);
   window.addEventListener('resize', resize, { signal });

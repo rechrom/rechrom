@@ -49,14 +49,15 @@ impl NavigatorImpl for NavigatorBinding<'_> {
     fn appName(&self) -> IDLResult<DOMString> {
         text("Netscape")
     }
-    // NavigatorID::appVersion: the user agent after its "Mozilla/" prefix.
+    // NavigatorID::appVersion takes the substring at offset eight. A short
+    // embedder-supplied User-Agent has no characters beyond that offset.
     fn appVersion(&self) -> IDLResult<DOMString> {
         Ok(DOMString::Text(
             String::from_utf8_lossy(
                 self.user_agent
                     .as_bytes()
                     .get(8..)
-                    .expect("user agent shorter than source substr offset"),
+                    .unwrap_or_default(),
             )
             .into_owned(),
         ))
