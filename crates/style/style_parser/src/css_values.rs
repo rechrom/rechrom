@@ -9,6 +9,7 @@ use crate::css_primitive_value::UnitType;
 use crate::css_value::*;
 use crate::css_value_keywords::GetCSSValueName;
 use foundation::{AddFloatToHash, AddIntToHash, Color, ColorSpace, HashInt, HashInts, HueInterpolationMethod, String};
+use style_model::css_registry::{CSSModule, CSS_REGISTRY};
 use style_values::{CSSPropertyID, CSSValueID};
 use foundation::{Length, LengthType};
 use std::cell::OnceCell;
@@ -1637,7 +1638,10 @@ impl CSSVariableData {
             };
         }
         if token.GetType() == kFunctionToken {
-            if token.Value().ToString().Utf8().starts_with("--") {
+            // Only @function consumers need dashed calls marked for substitution.
+            if CSS_REGISTRY.Contains(CSSModule::Functions)
+                && token.Value().Span16().starts_with(&[b'-' as u16; 2])
+            {
                 features |= Self::HAS_DASHED_FUNCTIONS;
             }
             if token.FunctionId() == Some(CSSValueID::kRandom) {

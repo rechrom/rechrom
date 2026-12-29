@@ -928,7 +928,7 @@ impl DocumentStyleEngine {
                                         .get(&(sheet.Identity(), sheet.Revision()))
                                         .cloned()
                                 })?;
-                            if !typed.functions.is_empty() || !typed.mixins.is_empty() { return None; }
+                            if typed.HasFunctionsOrMixins() { return None; }
                             let old = old_rule_sets.as_ref()?.get(position)?.as_ref()?;
                             old_sheets_changed = true;
                             // Highlights contribute originating-style metadata,
@@ -981,7 +981,7 @@ impl DocumentStyleEngine {
                                 .flatten()
                                 .unwrap_or_else(|| document.Root());
                             let typed = self.typed_sheets.get(&key)?;
-                            if !typed.functions.is_empty() || !typed.mixins.is_empty() { return None; }
+                            if typed.HasFunctionsOrMixins() { return None; }
                             let ruleset = self.translated_rule_sets.get(&key)?;
                             if !rules.iter().any(|(old_scope, old)| {
                                 *old_scope == scope && Rc::ptr_eq(old, ruleset)

@@ -45,17 +45,16 @@ use std::rc::{Rc, Weak};
 // cpp: matched_properties_cache.h:52-57
 pub struct CachedMatchedPropertiesKey {
     properties: Weak<dyn MatchedPropertySet>,
-    mixin_parameter_bindings: Option<Weak<MixinParameterBindings>>,
+    mixin_parameter_bindings: style_model::css_module_storage!(Mixins, Option<Weak<MixinParameterBindings>>),
     data: MatchedPropertiesData,
 }
 impl CachedMatchedPropertiesKey {
     fn new(property: &MatchedProperties) -> Self {
         Self {
             properties: Rc::downgrade(&property.properties),
-            mixin_parameter_bindings: property
-                .mixin_parameter_bindings
-                .as_ref()
-                .map(Rc::downgrade),
+            mixin_parameter_bindings: std::array::from_fn(|_| {
+                property.MixinBindings().map(Rc::downgrade)
+            }),
             data: property.data_,
         }
     }
@@ -113,8 +112,8 @@ impl<E, D> CachedMatchedProperties<E, D> {
                 return false;
             }
             match (
-                &lookup.mixin_parameter_bindings,
-                &cached.mixin_parameter_bindings,
+                lookup.MixinBindings(),
+                cached.mixin_parameter_bindings.first().and_then(Option::as_ref),
             ) {
                 (None, None) => (),
                 (Some(lookup), Some(cached)) => {
@@ -134,8 +133,9 @@ impl<E, D> CachedMatchedProperties<E, D> {
     pub fn RefreshKey(&mut self, lookup: &[MatchedProperties]) {
         for (lookup, cached) in lookup.iter().zip(&mut self.matched_properties) {
             cached.properties = Rc::downgrade(&lookup.properties);
-            cached.mixin_parameter_bindings =
-                lookup.mixin_parameter_bindings.as_ref().map(Rc::downgrade);
+            if let Some(slot) = cached.mixin_parameter_bindings.first_mut() {
+                *slot = lookup.MixinBindings().map(Rc::downgrade);
+            }
         }
     }
     // cpp: matched_properties_cache.cc:418-429
@@ -146,7 +146,8 @@ impl<E, D> CachedMatchedProperties<E, D> {
                 .is_none_or(|properties| properties.ModifiedSinceHashing())
                 || key
                     .mixin_parameter_bindings
-                    .as_ref()
+                    .first()
+                    .and_then(Option::as_ref)
                     .is_some_and(|bindings| bindings.upgrade().is_none())
         })
     }

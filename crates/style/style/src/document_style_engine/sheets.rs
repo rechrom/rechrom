@@ -5,13 +5,17 @@
 #![allow(non_snake_case)]
 use super::*;
 
+pub(super) type FunctionRegistryOwner = style_model::css_module_storage!(
+    Functions, Rc<crate::parsed_style_sheet::ScopedFunctionRuleMap>
+);
+
 /// Inputs of the active-sheet global rule registries, and the @function
 /// registry built from them.
 pub(super) struct GlobalStyleInputs {
     pub(super) sheets: Arc<Vec<(Rc<CSSStyleSheet>, CascadeOrigin)>>,
     pub(super) scopes: Arc<Vec<Option<usize>>>,
     pub(super) media: MediaValuesCachedData,
-    pub(super) function_registry: Rc<crate::parsed_style_sheet::ScopedFunctionRuleMap>,
+    pub(super) function_registry: FunctionRegistryOwner,
     /// Whether any active rule carries @scope conditions.
     pub(super) has_scope_rules: bool,
     /// Whether a <scope-start> or <scope-end> selector of an active @scope

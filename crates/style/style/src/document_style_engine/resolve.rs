@@ -1971,7 +1971,7 @@ impl DocumentStyleEngine {
             };
             collaborators.image_resolver = Some(&images);
             collaborators.property_registry = Some(&self.property_registry);
-            collaborators.function_registry = Some(&*function_registry);
+            collaborators.function_registry = function_registry.first().map(Rc::as_ref);
             collaborators.font_metrics = self.font_metrics.as_deref();
             collaborators.matched_properties_cache = Some(self.matched_properties_cache.clone());
             collaborators.selectors = Some(self.selectors.clone());

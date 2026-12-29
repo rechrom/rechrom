@@ -494,8 +494,8 @@ pub struct ParsedStyleSheet {
     pub property_registration_effects:
         Vec<crate::property_registration::PropertyRegistrationEffect>,
     pub keyframes: Vec<ParsedKeyframesRule>,
-    pub functions: Vec<ParsedFunctionRule>,
-    pub mixins: Vec<ParsedMixinRule>,
+    functions: style_model::css_module_storage!(Functions, Vec<ParsedFunctionRule>),
+    mixins: style_model::css_module_storage!(Mixins, Vec<ParsedMixinRule>),
     pub selector_ranges: Vec<std::ops::Range<u32>>,
     pub diagnostics: Vec<Diagnostic>,
     /// The source extent of each top-level rule, in StyleSheetContents
@@ -559,19 +559,31 @@ impl ParsedProjectionRule<'_> {
 }
 
 impl ParsedStyleSheet {
+    pub fn Functions(&self) -> &[ParsedFunctionRule] {
+        self.functions.first().map_or(&[], Vec::as_slice)
+    }
+
+    pub fn Mixins(&self) -> &[ParsedMixinRule] {
+        self.mixins.first().map_or(&[], Vec::as_slice)
+    }
+
+    pub fn HasFunctionsOrMixins(&self) -> bool {
+        !self.Functions().is_empty() || !self.Mixins().is_empty()
+    }
+
     /// Builds the translated RuleSet directly from the retained typed sheet.
     /// Callers do not need to walk projected CSSOM rules or reconstruct media,
     /// layer, container, or scope context.
     pub fn BuildRuleSet(&self, medium: &CachedMediaQueryEvaluator) -> RuleSet {
         let mixins = self.contents.ExtractMixins(medium);
-        self.contents.CreateUnconnectedRuleSet(medium, &mixins)
+        self.contents.CreateUnconnectedRuleSet(medium, mixins.as_deref())
     }
 
     /// Returns the sheet-owned cached RuleSet, rebuilding it when media or
     /// mixin dependencies have changed.
     pub fn EnsureRuleSet(&self, medium: &CachedMediaQueryEvaluator) -> RuleSetHandle {
         let mixins = self.contents.ExtractMixins(medium);
-        self.contents.EnsureRuleSet(medium, &mixins)
+        self.contents.EnsureRuleSet(medium, mixins.as_deref())
     }
 
     /// Returns the stylesheet-owned mixin selected by Chromium's cached
@@ -583,7 +595,7 @@ impl ParsedStyleSheet {
         name: &AtomicString,
     ) -> Option<Rc<StyleRuleBase>> {
         self.contents
-            .ExtractMixins(medium)
+            .ExtractMixins(medium)?
             .mixins
             .get(name)
             .cloned()
@@ -1018,8 +1030,8 @@ pub fn ParseStyleSheetWithContext(
         scopes: Vec::new(),
         property_registration_effects: Vec::new(),
         keyframes: Vec::new(),
-        functions: Vec::new(),
-        mixins: Vec::new(),
+        functions: Default::default(),
+        mixins: Default::default(),
         selector_ranges: observer.selector_ranges,
         diagnostics: observer.diagnostics,
         rule_extents: observer.root_extents,
@@ -1427,8 +1439,8 @@ fn Flatten(
         }
         StyleRuleBase::Function(_) => {
             if let Some(range) = TakeRange(ranges, RuleType::kFunction) {
-                if active {
-                    output.functions.push(ParsedFunctionRule {
+                if let Some(rules) = output.functions.first_mut().filter(|_| active) {
+                    rules.push(ParsedFunctionRule {
                         rule: rule.clone(),
                         media: media.to_vec(),
                         layers: layers.to_vec(),
@@ -1440,8 +1452,8 @@ fn Flatten(
         }
         StyleRuleBase::Mixin(_) => {
             if let Some(range) = TakeRange(ranges, RuleType::kMixin) {
-                if active {
-                    output.mixins.push(ParsedMixinRule {
+                if let Some(rules) = output.mixins.first_mut().filter(|_| active) {
+                    rules.push(ParsedMixinRule {
                         rule: rule.clone(),
                         media: media.to_vec(),
                         source_order: position,
@@ -1474,8 +1486,8 @@ fn Flatten(
 impl CSSParserImpl<'_> {
     pub fn AtRuleFeatures() -> AtRuleRuntimeFeatures {
         AtRuleRuntimeFeatures {
-            css_mixins: true,
-            css_functions: true,
+            css_mixins: CSS_REGISTRY.Contains(CSSModule::Mixins),
+            css_functions: CSS_REGISTRY.Contains(CSSModule::Functions),
             ..AtRuleRuntimeFeatures::default()
         }
     }
@@ -3641,8 +3653,8 @@ mod tests {
              }",
         );
         assert!(sheet.diagnostics.is_empty(), "{:?}", sheet.diagnostics);
-        assert_eq!(sheet.functions.len(), 1);
-        let base = sheet.functions[0].rule.clone();
+        assert_eq!(sheet.Functions().len(), 1);
+        let base = sheet.Functions()[0].rule.clone();
         let StyleRuleBase::Function(function) = base.as_ref() else {
             panic!("retained rule must be @function")
         };
@@ -3687,7 +3699,7 @@ mod tests {
              } }",
         );
         assert!(sheet.diagnostics.is_empty(), "{:?}", sheet.diagnostics);
-        assert_eq!(sheet.mixins.len(), 1);
+        assert_eq!(sheet.Mixins().len(), 1);
         let name = AtomicString::from_str("--card");
         assert!(sheet
             .MixinForName(&CachedMediaQueryEvaluator::Screen(500.0, 600.0), &name)
@@ -3695,7 +3707,7 @@ mod tests {
         let active = sheet
             .MixinForName(&CachedMediaQueryEvaluator::Screen(800.0, 600.0), &name)
             .expect("active mixin");
-        assert!(Rc::ptr_eq(&active, &sheet.mixins[0].rule));
+        assert!(Rc::ptr_eq(&active, &sheet.Mixins()[0].rule));
         let StyleRuleBase::Mixin(mixin) = active.as_ref() else {
             panic!("retained rule must be @mixin")
         };
@@ -3730,7 +3742,7 @@ mod tests {
             .expect("document function");
         assert!(Rc::ptr_eq(
             selected.Base(),
-            &later_unlayered.functions[0].rule
+            &later_unlayered.Functions()[0].rule
         ));
     }
 

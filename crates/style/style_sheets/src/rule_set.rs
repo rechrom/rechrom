@@ -66,6 +66,7 @@ type StyleRuleCounterStyle = Unavailable;
 type StyleRulePositionTry = Unavailable;
 type StyleRuleFontPaletteValues = Unavailable;
 use crate::style_sheet_contents::{MixinMap, StyleSheetContents};
+use style_model::css_registry::{CSSModule, CSS_REGISTRY};
 use foundation::{AtomicString, String, TrustedIdentityHashMap};
 use layout_style::style::computed_style_constants::PseudoId;
 use std::collections::HashMap;
@@ -1150,7 +1151,9 @@ pub struct RuleSet {
     ),
     counter_style_rules: Vec<CascadeLayered<Rc<StyleRuleCounterStyle>>>,
     position_try_rules: Vec<CascadeLayered<Rc<StyleRulePositionTry>>>,
-    function_rules: Vec<CascadeLayered<TypedRuleRef<FunctionRuleKind>>>,
+    function_rules: style_model::css_module_storage!(
+        Functions, Vec<CascadeLayered<TypedRuleRef<FunctionRuleKind>>>
+    ),
     font_palette_values_rules: Vec<Rc<StyleRuleFontPaletteValues>>,
     media_query_set_results: Vec<MediaQuerySetResult>,
     navigation_state: Option<Rc<NavigationState>>,
@@ -1163,8 +1166,8 @@ pub struct RuleSet {
     container_query_intervals: Vec<Interval<Rc<ContainerQuerySet>>>,
     scope_intervals: Vec<Interval<Rc<StyleScope>>>,
     bloom_hash_backing: Vec<u16>,
-    depends_on_mixins: bool,
-    based_on_mixin_map_identifier: Option<u64>,
+    // An applied mixin can depend on a map with no assigned identifier.
+    mixin_dependency: style_model::css_module_storage!(Mixins, Option<Option<u64>>),
 }
 impl RuleSet {
     // cpp: rule_set.cc:235; rule_set.h:792-833
@@ -1197,7 +1200,7 @@ impl RuleSet {
             property_rules: Default::default(),
             counter_style_rules: Vec::new(),
             position_try_rules: Vec::new(),
-            function_rules: Vec::new(),
+            function_rules: Default::default(),
             font_palette_values_rules: Vec::new(),
             media_query_set_results: Vec::new(),
             layer_intervals: Vec::new(),
@@ -1211,8 +1214,7 @@ impl RuleSet {
             rule_count: 0,
             need_compaction: false,
             implicit_outer_layer: None,
-            depends_on_mixins: false,
-            based_on_mixin_map_identifier: None,
+            mixin_dependency: Default::default(),
         }
     }
     // cpp: rule_set.h:681-689; rule_set.cc:587-890
@@ -1742,7 +1744,7 @@ impl RuleSet {
             .push(CascadeLayered::new(rule, layer));
     }
     pub fn FunctionRules(&self) -> &[CascadeLayered<TypedRuleRef<FunctionRuleKind>>] {
-        &self.function_rules
+        self.function_rules.first().map_or(&[], Vec::as_slice)
     }
     // cpp: rule_set.cc:922-982 category insertion
     pub fn AddFunctionRule(
@@ -1750,8 +1752,10 @@ impl RuleSet {
         rule: TypedRuleRef<FunctionRuleKind>,
         layer: Option<CascadeLayer>,
     ) {
-        self.need_compaction = true;
-        self.function_rules.push(CascadeLayered::new(rule, layer));
+        if let Some(rules) = self.function_rules.first_mut() {
+            self.need_compaction = true;
+            rules.push(CascadeLayered::new(rule, layer));
+        }
     }
     pub fn FontPaletteValuesRules(&self) -> &[Rc<StyleRuleFontPaletteValues>] {
         &self.font_palette_values_rules
@@ -1809,10 +1813,11 @@ impl RuleSet {
         }
     }
     pub fn DependingOnMixins(&self) -> bool {
-        self.depends_on_mixins
+        self.mixin_dependency.first().is_some_and(Option::is_some)
     }
     pub fn DependingOnOutdatedMixins(&self, current_identifier: Option<u64>) -> bool {
-        self.depends_on_mixins && self.based_on_mixin_map_identifier != current_identifier
+        self.mixin_dependency.first().copied().flatten()
+            .is_some_and(|identifier| identifier != current_identifier)
     }
     pub fn LayerIntervals(&self) -> &[Interval<CascadeLayer>] {
         &self.layer_intervals
@@ -2223,7 +2228,7 @@ impl RuleSet {
         parent_rule: Option<Rc<StyleRule>>,
         rules: &[Rc<StyleRuleBase>],
         medium: &MediaQueryEvaluator,
-        mixins: &MixinMap,
+        mixins: Option<&MixinMap>,
         flags: AddRuleFlags,
         container_queries: Option<Rc<ContainerQuerySet>>,
         layer: Option<CascadeLayer>,
@@ -2277,7 +2282,9 @@ impl RuleSet {
                 CounterStyle(rule) => self.AddCounterStyleRule(rule.clone(), layer.clone()),
                 ViewTransition(rule) => self.AddViewTransitionRule(rule.clone(), layer.clone()),
                 PositionTry(rule) => self.AddPositionTryRule(rule.clone(), layer.clone()),
-                Function(_) => self.AddFunctionRule(TypedRuleRef::new(base.clone()), layer.clone()),
+                Function(_) if CSS_REGISTRY.Contains(CSSModule::Functions) => {
+                    self.AddFunctionRule(TypedRuleRef::new(base.clone()), layer.clone());
+                }
                 Supports(rule) => {
                     if rule.ConditionIsSupported() {
                         self.AddChildRules(
@@ -2359,7 +2366,7 @@ impl RuleSet {
                     scope.clone(),
                     stack,
                 ),
-                ApplyMixin(_) => self.ApplyMixin(
+                ApplyMixin(_) if CSS_REGISTRY.Contains(CSSModule::Mixins) => self.ApplyMixin(
                     parent_rule.clone(),
                     base.clone(),
                     medium,
@@ -2370,7 +2377,7 @@ impl RuleSet {
                     scope.clone(),
                     stack,
                 ),
-                Contents(rule) => {
+                Contents(rule) if CSS_REGISTRY.Contains(CSSModule::Mixins) => {
                     let applying = stack.last().expect("@contents is inside a mixin");
                     let ApplyMixin(apply) = applying.invoking_apply_rule.as_ref() else {
                         unreachable!()
@@ -2417,7 +2424,7 @@ impl RuleSet {
                     layer.clone(),
                     scope.clone(),
                 ),
-                Result(_) => {
+                Result(_) if CSS_REGISTRY.Contains(CSSModule::Mixins) => {
                     let applying = stack.last().expect("@result is inside a mixin");
                     let cloned = CloneRule(
                         base,
@@ -2517,23 +2524,22 @@ impl RuleSet {
         parent_rule: Option<Rc<StyleRule>>,
         apply_base: Rc<StyleRuleBase>,
         medium: &MediaQueryEvaluator,
-        mixins: &MixinMap,
+        mixins: Option<&MixinMap>,
         flags: AddRuleFlags,
         container_queries: Option<Rc<ContainerQuerySet>>,
         layer: Option<CascadeLayer>,
         scope: Option<Rc<StyleScope>>,
         stack: &mut ApplyMixinsStack,
     ) {
-        if self.depends_on_mixins {
-            assert_eq!(
-                self.based_on_mixin_map_identifier,
-                mixins.MapIdentifier(),
-                "one RuleSet uses one mixin map"
-            );
-        } else {
-            self.depends_on_mixins = true;
-            self.based_on_mixin_map_identifier = mixins.MapIdentifier();
-        }
+        let (Some(mixins), Some(dependency)) = (mixins, self.mixin_dependency.first_mut()) else {
+            return;
+        };
+        let identifier = mixins.MapIdentifier();
+        assert_eq!(
+            *dependency.get_or_insert(identifier),
+            identifier,
+            "one RuleSet uses one mixin map"
+        );
         let StyleRuleBase::ApplyMixin(apply) = apply_base.as_ref() else {
             panic!("ApplyMixin requires @apply")
         };
@@ -2593,7 +2599,7 @@ impl RuleSet {
             parent_rule,
             mixin.ChildRules(),
             medium,
-            mixins,
+            Some(mixins),
             flags,
             container_queries,
             layer,
@@ -2610,7 +2616,7 @@ impl RuleSet {
         &mut self,
         sheet: &StyleSheetContents,
         medium: &MediaQueryEvaluator,
-        mixins: &MixinMap,
+        mixins: Option<&MixinMap>,
         layer: Option<CascadeLayer>,
         scope: Option<Rc<StyleScope>>,
     ) {
@@ -2672,7 +2678,7 @@ impl RuleSet {
         style_rule: Rc<StyleRule>,
         _parent_rule: Option<Rc<StyleRule>>,
         medium: &MediaQueryEvaluator,
-        mixins: &MixinMap,
+        mixins: Option<&MixinMap>,
         flags: AddRuleFlags,
         stack: &mut ApplyMixinsStack,
         container_queries: Option<Rc<ContainerQuerySet>>,

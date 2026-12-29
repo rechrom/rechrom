@@ -152,18 +152,18 @@ impl DocumentStyleEngine {
                 environment: environment_variables,
                 registered: Some(&self.property_registry),
             };
-        let function_rules = self
-            .active_sheets
-            .iter()
-            .filter_map(|(sheet, _)| {
-                self.translated_rule_sets
-                    .get(&(sheet.Identity(), sheet.Revision()))
-                    .cloned()
-            })
-            .collect::<Vec<_>>();
-        let functions = crate::parsed_style_sheet::ScopedFunctionRuleMap::FromRuleSets(
-            &function_rules,
-        );
+        let functions = style_model::css_registry::CSS_REGISTRY
+            .Contains(style_model::css_registry::CSSModule::Functions)
+            .then(|| {
+                let rule_sets = self.active_sheets.iter()
+                    .filter_map(|(sheet, _)| {
+                        self.translated_rule_sets
+                            .get(&(sheet.Identity(), sheet.Revision()))
+                            .cloned()
+                    })
+                    .collect::<Vec<_>>();
+                crate::parsed_style_sheet::ScopedFunctionRuleMap::FromRuleSets(&rule_sets)
+            });
         ComputeSerializationValue(StyleCascadeInputs {
             document:Some(document),media:media.clone(),base,parent,root_style,match_result:MatchResult::default(),
             root_font_size,color_scheme_settings:self.color_scheme_settings,
@@ -176,7 +176,7 @@ impl DocumentStyleEngine {
             custom_properties:self.custom_properties.get(&index).map(Rc::as_ref),
             parent_custom_properties:parent_index.and_then(|parent| self.custom_properties.get(&parent)).map(Rc::as_ref),
             substitution_context:SubstitutionContext { environment:Some(&environment),attributes:Some(&attributes) },
-            image_resolver:Some(&images),property_registry:Some(&self.property_registry),function_registry:Some(&functions),
+            image_resolver:Some(&images),property_registry:Some(&self.property_registry),function_registry:functions.as_ref(),
             animations:None,transitions:None,font_metrics:self.font_metrics.as_deref(),
         },name,value)
     }

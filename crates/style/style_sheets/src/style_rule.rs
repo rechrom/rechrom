@@ -479,7 +479,7 @@ pub struct StyleRule {
     properties_: RefCell<Option<Rc<CSSPropertyValueSet>>>,
     lazy_state_: RefCell<Option<Rc<CSSLazyParsingState>>>,
     child_rules_: RefCell<Option<Vec<Rc<StyleRuleBase>>>>,
-    mixin_parameter_bindings_: Option<Rc<MixinParameterBindings>>,
+    mixin_parameter_bindings_: style_model::css_module_storage!(Mixins, Option<Rc<MixinParameterBindings>>),
     lazy_offset_: usize,
 }
 
@@ -488,14 +488,14 @@ impl StyleRule {
     pub fn Create(
         selectors: CSSSelectorList,
         properties: Rc<CSSPropertyValueSet>,
-        mixin_parameter_bindings: Option<Rc<MixinParameterBindings>>,
+        mut mixin_parameter_bindings: Option<Rc<MixinParameterBindings>>,
     ) -> Self {
         Self {
             selectors_: Rc::new(selectors),
             properties_: RefCell::new(Some(properties)),
             lazy_state_: RefCell::new(None),
             child_rules_: RefCell::new(None),
-            mixin_parameter_bindings_: mixin_parameter_bindings,
+            mixin_parameter_bindings_: std::array::from_fn(|_| mixin_parameter_bindings.take()),
             lazy_offset_: 0,
         }
     }
@@ -509,7 +509,7 @@ impl StyleRule {
             properties_: RefCell::new(None),
             lazy_state_: RefCell::new(Some(lazy_state)),
             child_rules_: RefCell::new(None),
-            mixin_parameter_bindings_: None,
+            mixin_parameter_bindings_: Default::default(),
             lazy_offset_: lazy_offset,
         }
     }
@@ -520,7 +520,7 @@ impl StyleRule {
             properties_: RefCell::new(None),
             lazy_state_: RefCell::new(None),
             child_rules_: RefCell::new(None),
-            mixin_parameter_bindings_: None,
+            mixin_parameter_bindings_: Default::default(),
             lazy_offset_: 0,
         }
     }
@@ -531,7 +531,7 @@ impl StyleRule {
             properties_: other.properties_,
             lazy_state_: other.lazy_state_,
             child_rules_: other.child_rules_,
-            mixin_parameter_bindings_: None,
+            mixin_parameter_bindings_: Default::default(),
             lazy_offset_: other.lazy_offset_,
         }
     }
@@ -625,7 +625,7 @@ impl StyleRule {
         RefMut::filter_map(self.child_rules_.borrow_mut(), |children| children.as_mut()).ok()
     }
     pub fn GetMixinParameterBindings(&self) -> Option<&Rc<MixinParameterBindings>> {
-        self.mixin_parameter_bindings_.as_ref()
+        self.mixin_parameter_bindings_.first()?.as_ref()
     }
     pub fn EnsureChildRules(&mut self) {
         if self.child_rules_.get_mut().is_none() {

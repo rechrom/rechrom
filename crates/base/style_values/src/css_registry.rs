@@ -143,6 +143,8 @@ css_modules! {
         UserAgent b"ua-styles",
         MediaControls b"ua-media-controls",
         EditingStyle b"editing-style",
+        Functions b"css-functions",
+        Mixins b"mixins",
     }
     Display b"display" {
         General: [

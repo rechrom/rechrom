@@ -86,6 +86,7 @@ bash examples/browser-in-browser/build.sh --dedup --minimal-web-api --images \
 | Typography and content | `fonts`, `writing-modes`, `text`, `text-decoration`, `lists`, `math` |
 | Other properties | `interaction`, `descriptor-names` |
 | Stylesheet registrations | `property-rules` |
+| Custom functions and mixins | `css-functions`, `mixins` |
 | Rich-text editing | `editing-style` |
 | User-agent resources | `ua-styles`, `ua-media-controls` |
 
@@ -95,6 +96,12 @@ These resources use the selected properties and do not enable any additional
 property IDs. Include `property-rules` to parse and cascade `@property`.
 Unregistered custom properties, `var()` and script registrations remain
 available independently.
+
+`css-functions` enables `@function` and calls to user-defined CSS functions.
+`mixins` enables `@mixin`, `@apply`, `@contents` and `@result`. Both are enabled
+by default. With an explicit module list, select either independently or
+include both for a mixin that calls a custom function. Neither is required
+for ordinary `var()` references or fallbacks.
 
 `animations` enables CSS animations, transitions, `@keyframes` and
 `@starting-style`. Omitting it keeps the Web Animations API, including

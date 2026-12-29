@@ -55,7 +55,7 @@ pub use apply::{
 };
 pub use cascade_resolver::CascadeResolver;
 
-use style_model::css_registry::CSS_REGISTRY;
+use style_model::css_registry::{CSSModule, CSS_REGISTRY};
 use super::cascade_filter::CascadeFilter;
 use super::cascade_map::CascadeMap;
 use super::cascade_origin::CascadeOrigin;
@@ -96,6 +96,11 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use CSSParserTokenType::*;
+
+// Both @function calls and @apply expansion introduce local variables.
+// Ordinary var() lookup and fallback do not need a local scope.
+const HAS_LOCAL_SCOPES: bool =
+    CSS_REGISTRY.Contains(CSSModule::Functions) || CSS_REGISTRY.Contains(CSSModule::Mixins);
 type ParserContext = CSSParserContext;
 type TokenStream<'a> = CSSParserTokenStream<'a, CSSTokenizer>;
 pub(crate) type Variable = Rc<CSSVariableData>;
@@ -1118,8 +1123,8 @@ impl<'a, 's> StyleCascade<'a, 's> {
     ) -> Option<Rc<MixinParameterBindings>> {
         if priority.GetOrigin() == CascadeOrigin::kAuthor {
             self.match_result_.GetMatchedProperties()[priority.GetRuleIndex()]
-                .mixin_parameter_bindings
-                .clone()
+                .MixinBindings()
+                .cloned()
         } else {
             None
         }
@@ -1350,17 +1355,15 @@ impl<'a, 's> StyleCascade<'a, 's> {
         mut mixin: Option<Rc<MixinParameterBindings>>,
         resolver: &mut CascadeResolver,
     ) -> Option<Rc<ResolverValue>> {
-        if mixin.is_some() {
-            if value.IsUnparsedDeclaration() {
-                if !self
-                    .state_
-                    .VariableNeedsResolution(&self.state_.UnparsedData(&value))
-                {
-                    mixin = None;
-                }
-            } else if !value.IsPendingSubstitutionValue() {
-                mixin = None;
+        if !CSS_REGISTRY.Contains(CSSModule::Mixins) || mixin.is_none() {
+            return self.ResolveSubstitutionsInScope(property, name, value, scope, None, resolver);
+        }
+        if value.IsUnparsedDeclaration() {
+            if !self.state_.VariableNeedsResolution(&self.state_.UnparsedData(&value)) {
+                return self.ResolveSubstitutionsInScope(property, name, value, scope, None, resolver);
             }
+        } else if !value.IsPendingSubstitutionValue() {
+            return Some(value);
         }
         let mut chain = Vec::new();
         while let Some(binding) = mixin {
@@ -1372,6 +1375,30 @@ impl<'a, 's> StyleCascade<'a, 's> {
             property, name, value, scope, &chain, 0, None, resolver,
         )
     }
+    // The terminal substitution step is shared with declarations that have
+    // no mixin bindings (style_cascade.cc:1213-1320).
+    fn ResolveSubstitutionsInScope(
+        &mut self,
+        property: &CSSProperty,
+        name: &CSSPropertyName,
+        value: Rc<ResolverValue>,
+        scope: Option<Rc<dyn TreeScope>>,
+        frame: Option<Frame>,
+        resolver: &mut CascadeResolver,
+    ) -> Option<Rc<ResolverValue>> {
+        if value.IsUnparsedDeclaration() {
+            return if name.IsCustomProperty() {
+                Some(self.ResolveCustomProperty(property, name, value, scope, frame, resolver))
+            } else {
+                Some(self.ResolveVariableReference(property, name, value, scope, frame, resolver))
+            };
+        }
+        if value.IsPendingSubstitutionValue() {
+            return Some(self.ResolvePendingSubstitution(property, name, value, scope, frame, resolver));
+        }
+        Some(value)
+    }
+
     // cpp: style_cascade.cc:1213-1320.
     fn MakeFunctionContextFromMixinAndResolveSubstitutions(
         &mut self,
@@ -1385,23 +1412,7 @@ impl<'a, 's> StyleCascade<'a, 's> {
         resolver: &mut CascadeResolver,
     ) -> Option<Rc<ResolverValue>> {
         if index == chain.len() {
-            if value.IsUnparsedDeclaration() {
-                return if name.IsCustomProperty() {
-                    Some(self.ResolveCustomProperty(property, name, value, scope, frame, resolver))
-                } else {
-                    Some(
-                        self.ResolveVariableReference(
-                            property, name, value, scope, frame, resolver,
-                        ),
-                    )
-                };
-            }
-            if value.IsPendingSubstitutionValue() {
-                return Some(
-                    self.ResolvePendingSubstitution(property, name, value, scope, frame, resolver),
-                );
-            }
-            return Some(value);
+            return self.ResolveSubstitutionsInScope(property, name, value, scope, frame, resolver);
         }
         let unparsed = if value.IsUnparsedDeclaration() {
             value.clone()
@@ -1743,7 +1754,8 @@ impl<'a, 's> StyleCascade<'a, 's> {
                         out,
                     );
                 }
-                _ if token.GetType() == kFunctionToken
+                _ if CSS_REGISTRY.Contains(CSSModule::Functions)
+                    && token.GetType() == kFunctionToken
                     && self.state_.IsValidVariableName(token.Value())
                     && self.state_.CSSFunctionsEnabled() =>
                 {
@@ -1792,7 +1804,7 @@ impl<'a, 's> StyleCascade<'a, 's> {
         out: &mut TokenSequence,
     ) -> bool {
         let name = self.ConsumeAndComputeVariableName(stream, context);
-        let mut current = frame.clone();
+        let mut current = if HAS_LOCAL_SCOPES { frame.clone() } else { None };
         while let Some(local) = current {
             self.LookupAndApplyLocalVariable(&name, resolver, context, local.clone());
             let data = local.borrow().locals.get(&name).cloned();
@@ -1838,7 +1850,7 @@ impl<'a, 's> StyleCascade<'a, 's> {
         frame: Option<Frame>,
         out: &mut TokenSequence,
     ) -> bool {
-        if let Some(frame) = frame {
+        if let Some(frame) = frame.filter(|_| HAS_LOCAL_SCOPES) {
             let parent = frame.borrow().parent.clone();
             return self.ResolveVarInto(stream, scope, resolver, context, parent, out);
         }
@@ -2089,7 +2101,7 @@ impl<'a, 's> StyleCascade<'a, 's> {
         let Some(name) = name else {
             return CSSParserLocalContext::CreateWithoutPropertyForAtRules();
         };
-        if let Some(frame) = frame {
+        if let Some(frame) = frame.filter(|_| CSS_REGISTRY.Contains(CSSModule::Functions)) {
             let frame = frame.borrow();
             if let Some(function) = &frame.function {
                 return CSSParserLocalContext::WithCustomFunction(
@@ -2143,7 +2155,7 @@ impl<'a, 's> StyleCascade<'a, 's> {
         name: &AtomicString,
         mut frame: Option<Frame>,
     ) -> Option<Rc<CSSSyntaxDefinition>> {
-        while let Some(current) = frame {
+        while let Some(current) = frame.filter(|_| HAS_LOCAL_SCOPES) {
             if let Some(syntax) = current.borrow().local_types.get(name) {
                 return Some(syntax.clone());
             }

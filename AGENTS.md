@@ -335,6 +335,9 @@ attributes and attribute selector matching in every build. Custom properties,
 variable substitution and script registrations remain in the base.
 The document's `PropertyRegistry` handles script registrations separately
 from the optional stylesheet declarations supplied by `property-rules`.
+The `css-functions` and `mixins` capabilities independently select custom
+function rules and mixin expansion. Both use local bindings in the cascade.
+Ordinary variable substitution must work when both are absent.
 `StyleEngine` has two doors: `Apply(&mut DOM, StyleMutation) ->
 LifecycleInvalidation` (every outside input; the Page sends media values,
 font metrics, theme and interaction or page-focus changes through it, and

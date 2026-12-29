@@ -183,21 +183,29 @@ pub struct MatchedPropertiesHash {
 #[derive(Clone)]
 pub struct MatchedProperties {
     pub properties: Rc<dyn MatchedPropertySet>,
-    pub mixin_parameter_bindings: Option<Rc<MixinParameterBindings>>,
+    mixin_parameter_bindings: style_model::css_module_storage!(Mixins, Option<Rc<MixinParameterBindings>>),
     pub data_: MatchedPropertiesData,
 }
 
 impl MatchedProperties {
     pub fn new(
         properties: Rc<dyn MatchedPropertySet>,
-        mixin_parameter_bindings: Option<Rc<MixinParameterBindings>>,
+        mut mixin_parameter_bindings: Option<Rc<MixinParameterBindings>>,
         data: MatchedPropertiesData,
     ) -> Self {
         Self {
             properties,
-            mixin_parameter_bindings,
+            mixin_parameter_bindings: std::array::from_fn(|_| mixin_parameter_bindings.take()),
             data_: data,
         }
+    }
+
+    fn Hash(&self) -> u32 {
+        self.properties.GetHash() ^ self.MixinBindings().map_or(0, |bindings| bindings.GetHash())
+    }
+
+    pub fn MixinBindings(&self) -> Option<&Rc<MixinParameterBindings>> {
+        self.mixin_parameter_bindings.first()?.as_ref()
     }
 }
 
@@ -290,15 +298,13 @@ impl MatchResult {
         mixin_parameter_bindings: Option<Rc<MixinParameterBindings>>,
         mut data: MatchedPropertiesData,
     ) {
-        let mixin_hash = mixin_parameter_bindings
-            .as_ref()
-            .map_or(0, |bindings| bindings.GetHash());
         data.tree_order = self.current_tree_order_;
+        let matched = MatchedProperties::new(properties, mixin_parameter_bindings, data);
         self.matched_properties_hashes_.push(MatchedPropertiesHash {
-            hash: properties.GetHash() ^ mixin_hash,
+            hash: matched.Hash(),
             data,
         });
-        if properties.ModifiedSinceHashing() {
+        if matched.properties.ModifiedSinceHashing() {
             self.is_cacheable_ = false;
         }
         #[cfg(debug_assertions)]
@@ -310,11 +316,7 @@ impl MatchResult {
             }
             self.last_origin_ = data.origin;
         }
-        self.matched_properties_.push(MatchedProperties::new(
-            properties,
-            mixin_parameter_bindings,
-            data,
-        ));
+        self.matched_properties_.push(matched);
     }
 
     /// Inserts a source-defined declaration block before every collected
@@ -327,24 +329,19 @@ impl MatchResult {
         mixin_parameter_bindings: Option<Rc<MixinParameterBindings>>,
         mut data: MatchedPropertiesData,
     ) {
-        let mixin_hash = mixin_parameter_bindings
-            .as_ref()
-            .map_or(0, |bindings| bindings.GetHash());
         data.tree_order = 0;
+        let matched = MatchedProperties::new(properties, mixin_parameter_bindings, data);
         self.matched_properties_hashes_.insert(
             0,
             MatchedPropertiesHash {
-                hash: properties.GetHash() ^ mixin_hash,
+                hash: matched.Hash(),
                 data,
             },
         );
-        if properties.ModifiedSinceHashing() {
+        if matched.properties.ModifiedSinceHashing() {
             self.is_cacheable_ = false;
         }
-        self.matched_properties_.insert(
-            0,
-            MatchedProperties::new(properties, mixin_parameter_bindings, data),
-        );
+        self.matched_properties_.insert(0, matched);
     }
 
     pub fn HasMatchedProperties(&self) -> bool {

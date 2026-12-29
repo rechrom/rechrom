@@ -236,6 +236,12 @@ impl<C> WeakClientSet<C> {
     }
 }
 
+#[derive(Default)]
+struct MixinCache {
+    map: RefCell<MixinMap>,
+    valid: Cell<bool>,
+}
+
 // style_sheet_contents.h:290-339
 pub struct StyleSheetContents {
     owner_rule: RefCell<Option<Rc<StyleRuleImport>>>,
@@ -258,8 +264,7 @@ pub struct StyleSheetContents {
     parser_context: Rc<CSSParserContext>,
     loading_clients: RefCell<WeakClientSet<CSSStyleSheet>>,
     completed_clients: RefCell<WeakClientSet<CSSStyleSheet>>,
-    mixins: RefCell<MixinMap>,
-    has_cached_mixins: Cell<bool>,
+    mixin_cache: style_model::css_module_storage!(Mixins, MixinCache),
     rule_set: RefCell<Option<RuleSetHandle>>,
     rule_set_diff: RefCell<Option<RuleSetDiff>>,
     source_map_url: RefCell<String>,
@@ -292,8 +297,7 @@ impl StyleSheetContents {
             parser_context: context,
             loading_clients: RefCell::new(WeakClientSet::new()),
             completed_clients: RefCell::new(WeakClientSet::new()),
-            mixins: RefCell::new(MixinMap::new()),
-            has_cached_mixins: Cell::new(false),
+            mixin_cache: Default::default(),
             rule_set: RefCell::new(None),
             rule_set_diff: RefCell::new(None),
             source_map_url: RefCell::new(String::default()),
@@ -807,17 +811,17 @@ impl StyleSheetContents {
         self.referenced_from_resource.borrow_mut().take();
     }
     // cc:781-876
-    pub fn ExtractMixins(&self, medium: &MediaQueryEvaluator) -> Ref<'_, MixinMap> {
-        if self.has_cached_mixins.get()
-            && !medium.DidResultsChange(&self.mixins.borrow().media_query_set_results)
+    pub fn ExtractMixins(&self, medium: &MediaQueryEvaluator) -> Option<Ref<'_, MixinMap>> {
+        let cache = self.mixin_cache.first()?;
+        if !cache.valid.get()
+            || medium.DidResultsChange(&cache.map.borrow().media_query_set_results)
         {
-            return self.mixins.borrow();
+            let mut mixins = MixinMap::new();
+            ExtractMixinsFromSheet(self, medium, &mut mixins);
+            *cache.map.borrow_mut() = mixins;
+            cache.valid.set(true);
         }
-        let mut mixins = MixinMap::new();
-        ExtractMixinsFromSheet(self, medium, &mut mixins);
-        *self.mixins.borrow_mut() = mixins;
-        self.has_cached_mixins.set(true);
-        self.mixins.borrow()
+        Some(cache.map.borrow())
     }
     // cc:878-912
     pub fn GetRuleSet(&self) -> RuleSetHandle {
@@ -833,12 +837,11 @@ impl StyleSheetContents {
     pub fn EnsureRuleSet(
         &self,
         medium: &MediaQueryEvaluator,
-        mixins: &MixinMap,
+        mixins: Option<&MixinMap>,
     ) -> RuleSetHandle {
         let previous = self.rule_set.borrow().clone();
         if previous.as_ref().is_some_and(|set| {
-            set.borrow()
-                .DependingOnOutdatedMixins(mixins.map_identifier)
+            mixins.is_some_and(|map| set.borrow().DependingOnOutdatedMixins(map.map_identifier))
         }) {
             self.rule_set.borrow_mut().take();
             self.with_diff(RuleSetDiff::MarkUnrepresentable);
@@ -867,7 +870,7 @@ impl StyleSheetContents {
     pub fn CreateUnconnectedRuleSet(
         &self,
         medium: &MediaQueryEvaluator,
-        mixins: &MixinMap,
+        mixins: Option<&MixinMap>,
     ) -> RuleSet {
         let mut rules = RuleSet::new();
         rules.AddRulesFromSheet(self, medium, mixins, None, None);
@@ -885,7 +888,9 @@ impl StyleSheetContents {
     }
     pub fn NotifyDiffUnrepresentable(&self) {
         self.with_diff(RuleSetDiff::MarkUnrepresentable);
-        self.has_cached_mixins.set(false);
+        if let Some(cache) = self.mixin_cache.first() {
+            cache.valid.set(false);
+        }
     }
     pub fn GetRuleSetDiff(&self) -> Ref<'_, Option<RuleSetDiff>> {
         self.rule_set_diff.borrow()
@@ -900,7 +905,9 @@ impl StyleSheetContents {
         }
     }
     pub fn ClearRuleSet(self: &Rc<Self>) {
-        self.has_cached_mixins.set(false);
+        if let Some(cache) = self.mixin_cache.first() {
+            cache.valid.set(false);
+        }
         if let Some(parent) = self.ParentStyleSheet() {
             parent.ClearRuleSet();
         }

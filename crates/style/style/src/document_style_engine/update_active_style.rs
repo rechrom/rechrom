@@ -19,7 +19,7 @@ pub(super) struct ActiveStyleUpdate {
     pub(super) resource_changed: bool,
     pub(super) viewport_only_environment_change: bool,
     pub(super) old_rule_sets: Option<Vec<Option<Rc<crate::rule_set::RuleSet>>>>,
-    pub(super) function_registry_owner: Rc<crate::parsed_style_sheet::ScopedFunctionRuleMap>,
+    pub(super) function_registry_owner: FunctionRegistryOwner,
     pub(super) font_features_changed: bool,
     pub(super) registry_changed: bool,
     pub(super) conservative_scope_invalidation: bool,
@@ -186,7 +186,7 @@ impl DocumentStyleEngine {
                     &active_sheets,
                     active_sheet_scopes.as_slice(),
                 );
-                let function_registry = Rc::new({
+                let function_registry: FunctionRegistryOwner = std::array::from_fn(|_| {
                     let rule_sets = active_sheets
                         .iter()
                         .filter_map(|(sheet, _)| {
@@ -195,9 +195,9 @@ impl DocumentStyleEngine {
                                 .cloned()
                         })
                         .collect::<Vec<_>>();
-                    crate::parsed_style_sheet::ScopedFunctionRuleMap::FromRuleSets(
+                    Rc::new(crate::parsed_style_sheet::ScopedFunctionRuleMap::FromRuleSets(
                         &rule_sets,
-                    )
+                    ))
                 });
                 let registry_changed = self.property_registry.UpdateDeclaredProperties(
                     &active_sheets,
@@ -350,7 +350,7 @@ impl DocumentStyleEngine {
                         !sheet.layer_order.is_empty() || !sheet.font_faces.is_empty()
                             || !sheet.property_rules.is_empty()
                             || sheet.ParsedBacking::<crate::parsed_style_sheet::ParsedStyleSheet>()
-                                .is_none_or(|typed| !typed.functions.is_empty() || !typed.mixins.is_empty())
+                                .is_none_or(|typed| typed.HasFunctionsOrMixins())
                     }))
             })
             || environment_variables.is_some()

@@ -248,7 +248,7 @@ impl DocumentStyleEngine {
             rule_sets_built,
             ..
         } = active;
-        let function_registry = &**function_registry_owner;
+        let function_registry = function_registry_owner.first().map(Rc::as_ref);
         let document = &*document_owner;
         let production_resolver_rule_sets = self
             .ActiveResolverRuleSets(
@@ -780,7 +780,7 @@ impl DocumentStyleEngine {
                         collaborators.substitution_context = resolver_substitution;
                         collaborators.image_resolver = Some(&resolver_images);
                         collaborators.property_registry = Some(&self.property_registry);
-                        collaborators.function_registry = Some(function_registry);
+                        collaborators.function_registry = function_registry;
                         collaborators.font_metrics = self.font_metrics.as_deref();
                         let animation_samples = document.AnimationStyles(document.Node(index).Id());
                         let animation_interpolations = if animation_samples.is_empty() {
@@ -1343,7 +1343,7 @@ impl DocumentStyleEngine {
                                         collaborators.image_resolver = Some(&resolver_images);
                                         collaborators.property_registry =
                                             Some(&self.property_registry);
-                                        collaborators.function_registry = Some(function_registry);
+                                        collaborators.function_registry = function_registry;
                                         collaborators.font_metrics = self.font_metrics.as_deref();
                                         collaborators.matched_properties_cache =
                                             Some(self.matched_properties_cache.clone());
@@ -1726,7 +1726,7 @@ impl DocumentStyleEngine {
                                     media,
                                     environment_variables,
                                     &rules,
-                                    Some(function_registry),
+                                    function_registry,
                                     !none,
                                     match kind {
                                         PseudoStyleKind::Before => before_has_marker,
@@ -1830,7 +1830,7 @@ impl DocumentStyleEngine {
                                     media,
                                     environment_variables,
                                     rules,
-                                    Some(function_registry),
+                                    function_registry,
                                     !none,
                                     &production_resolver_rule_sets,
                                     &rule_collections,

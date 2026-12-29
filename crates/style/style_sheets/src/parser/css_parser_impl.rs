@@ -2710,6 +2710,10 @@ impl CSSParserImpl<'_> {
         &mut self,
         stream: &mut CSSParserTokenStream<'_, T>,
     ) -> Option<Rc<StyleRuleBase>> {
+        if !CSS_REGISTRY.Contains(CSSModule::Functions) {
+            self.ConsumeErroneousAtRule(stream, CSSAtRuleID::kCSSAtRuleFunction);
+            return None;
+        }
         let start = stream.LookAheadOffset();
         if stream.Peek().GetType() != kFunctionToken {
             self.ConsumeErroneousAtRule(stream, CSSAtRuleID::kCSSAtRuleFunction);
@@ -2769,6 +2773,10 @@ impl CSSParserImpl<'_> {
         &mut self,
         stream: &mut CSSParserTokenStream<'_, T>,
     ) -> Option<Rc<StyleRuleBase>> {
+        if !CSS_REGISTRY.Contains(CSSModule::Mixins) {
+            self.ConsumeErroneousAtRule(stream, CSSAtRuleID::kCSSAtRuleMixin);
+            return None;
+        }
         let start = stream.LookAheadOffset();
         if self.in_nested_style_rule_ {
             return None;
@@ -2829,6 +2837,10 @@ impl CSSParserImpl<'_> {
         &mut self,
         stream: &mut CSSParserTokenStream<'_, T>,
     ) -> Option<Rc<StyleRuleBase>> {
+        if !CSS_REGISTRY.Contains(CSSModule::Mixins) {
+            self.ConsumeErroneousAtRule(stream, CSSAtRuleID::kCSSAtRuleResult);
+            return None;
+        }
         let start = stream.LookAheadOffset();
         if !self.ConsumeEndOfPreludeForAtRuleWithBlock(stream, CSSAtRuleID::kCSSAtRuleResult) {
             return None;
@@ -2963,6 +2975,10 @@ impl CSSParserImpl<'_> {
         &mut self,
         stream: &mut CSSParserTokenStream<'_, T>,
     ) -> Option<Rc<StyleRuleBase>> {
+        if !CSS_REGISTRY.Contains(CSSModule::Mixins) {
+            self.ConsumeErroneousAtRule(stream, CSSAtRuleID::kCSSAtRuleApplyMixin);
+            return None;
+        }
         let start = stream.LookAheadOffset();
         if (stream.Peek().GetType() != kIdentToken && stream.Peek().GetType() != kFunctionToken)
             || !StartsWithAscii(&stream.Peek().Value(), b"--")
@@ -3011,6 +3027,10 @@ impl CSSParserImpl<'_> {
         &mut self,
         stream: &mut CSSParserTokenStream<'_, T>,
     ) -> Option<Rc<StyleRuleBase>> {
+        if !CSS_REGISTRY.Contains(CSSModule::Mixins) {
+            self.ConsumeErroneousAtRule(stream, CSSAtRuleID::kCSSAtRuleContents);
+            return None;
+        }
         let start = stream.LookAheadOffset();
         stream.ConsumeWhitespace();
         if stream.AtEnd() || stream.Peek().GetType() == kSemicolonToken {
