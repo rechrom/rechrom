@@ -38,22 +38,30 @@ PROBE = """{
   const context = CanvasRenderingContext2D.prototype;
   const draw = context.putImageData;
   const samples = window.largeFrames = [];
+  window.maxImageRows = 0;
   const colors = window.warmupColors = new Set();
-  let changed = false;
+  let changed = false, area = 0, center;
   context.putImageData = function(...args) {
     const result = draw.apply(this, args);
-    const [w,h] = args.length === 7 ? [args[5],args[6]] : [args[0].width,args[0].height];
-    if (this.canvas === document.querySelector('canvas') &&
-        w*h >= this.canvas.width*this.canvas.height*0.75) {
-      changed = true;
+    if (this.canvas === document.querySelector('canvas')) {
+      // All strips of one presentation are written in the same worker-message task.
+      if (!area) queueMicrotask(() => {
+        if (area >= this.canvas.width * this.canvas.height * 0.75) {
+          changed = true;
+          if (center !== undefined) colors.add(center);
+        }
+        area = 0;
+        center = undefined;
+      });
+      const [image, dx, dy, left = 0, top = 0, w = image.width, h = image.height] = args;
+      window.maxImageRows = Math.max(window.maxImageRows, image.height);
+      area += w * h;
+      // Read the center before the next strip reuses this ImageData.
       if (colors.size < 4) {
-        // Check the supplied image, avoiding a GPU readback. A static loading
-        // screen or a stalled guest cannot pass the warmup on its own.
-        const [image,dx,dy] = args;
-        const x = Math.floor(this.canvas.width/2) - dx;
-        const y = Math.floor(this.canvas.height/2) - dy;
-        const i = (y * image.width + x) * 4;
-        colors.add(image.data[i]);
+        const x = Math.floor(this.canvas.width / 2) - dx;
+        const y = Math.floor(this.canvas.height / 2) - dy;
+        if (x >= left && x < left + w && y >= top && y < top + h)
+          center = image.data[(y * image.width + x) * 4];
       }
     }
     return result;
@@ -83,6 +91,7 @@ def benchmark(browser, url, dpr, mode, seconds):
         except PlaywrightTimeoutError as exc:
             state = page.evaluate("({frames:largeFrames.length, colors:[...warmupColors]})")
             raise RuntimeError(f"{mode} {dpr}x failed to warm up: {state}, {errors}") from exc
+        assert page.evaluate("0 < maxImageRows && maxImageRows <= 512"), "Unbounded ImageData staging"
         page.wait_for_timeout(1000)
         result = page.evaluate("""async ms => {
           const start = performance.now();

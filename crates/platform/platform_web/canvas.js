@@ -192,29 +192,34 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
       reply(id, 0, encoder.encode(String(error)));
     }
   }
-  // ImageData requires unshared storage. Copy full-width damage in one
-  // operation and retain the row stride for narrow updates.
+  // ImageData requires unshared storage. Reuse one strip of physical rows
+  // for all damage, keeping the shared frame leased until the last write.
+  const maxStripRows = 512;
   let image, words;
   canvas.addEventListener('contextrestored', () => post('redraw'), { signal });
   function present({ ptr, damage }) {
     if (context.isContextLost?.()) return false;
-    if (!image || image.width !== width || image.height !== height) {
-      if (canvas.width !== width) canvas.width = width;
-      if (canvas.height !== height) canvas.height = height;
-      image = context.createImageData(width, height);
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+    const rows = Math.min(height, maxStripRows);
+    if (!image || image.width !== width || image.height !== rows) {
+      image = context.createImageData(width, rows);
       words = new Uint32Array(image.data.buffer);
     }
     const src = new Uint32Array(memory.buffer, ptr, width * height);
     for (let i = 0; i < damage.length; i += 4) {
       const x = damage[i], y = damage[i + 1], w = damage[i + 2], h = damage[i + 3];
-      const start = y * width + x;
-      if (w === width) {
-        words.set(src.subarray(start, start + w * h), start);
-      } else {
-        for (let row = 0, offset = start; row < h; row++, offset += width)
-          words.set(src.subarray(offset, offset + w), offset);
+      for (let top = y; top < y + h; top += rows) {
+        const count = Math.min(rows, y + h - top);
+        const start = top * width + x;
+        if (w === width) {
+          words.set(src.subarray(start, start + w * count));
+        } else {
+          for (let row = 0, offset = start; row < count; row++, offset += width)
+            words.set(src.subarray(offset, offset + w), row * width + x);
+        }
+        context.putImageData(image, 0, top, x, 0, w, count);
       }
-      context.putImageData(image, 0, 0, x, y, w, h);
     }
     return !context.isContextLost?.();
   }

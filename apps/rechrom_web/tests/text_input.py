@@ -63,12 +63,17 @@ def main():
             page.add_init_script("""{
               const proto = CanvasRenderingContext2D.prototype;
               const put = proto.putImageData;
+              let area = 0;
               proto.putImageData = function(...args) {
                 const result = put.apply(this, args);
                 if (this.canvas === document.querySelector('canvas')) {
                   window.coveredAtFirstFrame ??= !document.querySelector('output').hidden;
-                  if (args.length === 7 && args[5] * args[6] < this.canvas.width * this.canvas.height)
-                    window.receivedPatch = true;
+                  // A full frame may arrive as several synchronous strips.
+                  if (!area) queueMicrotask(() => {
+                    if (area < this.canvas.width * this.canvas.height) window.receivedPatch = true;
+                    area = 0;
+                  });
+                  area += args.length === 7 ? args[5] * args[6] : args[0].width * args[0].height;
                 }
                 return result;
               };
