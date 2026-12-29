@@ -39,7 +39,7 @@
 
 Rechrom renders its own controls. The address bar and the site you visit
 are separate pages running on the same Rust engine. Native apps bundle
-the engine and use the [platform](crates/platform) for input and display,
+the engine and use the platform for input and display,
 so they don’t need a system WebView.
 
 - **[Windows, macOS, Linux](apps/rechrom_desktop)** — Run in a native window or headless.
@@ -49,34 +49,34 @@ so they don’t need a system WebView.
 
 ## What you can build
 
-- **AI agents.** [Embed Rechrom](crates/browser/README.md#embedding-an-independent-page) in your agent’s process. Read the DOM and layout results directly without controlling an external Chrome instance over CDP. Rechrom also supports [selected CDP commands](docs/running.md#headless-scraping) over HTTP.
-- **A UI layout backend.** Use CSS Grid to arrange a game inventory or an embedded dashboard. [Read the layout](crates/browser/browser/tests/border_width_layout_invalidation.rs) and draw each item with your own renderer.
-- **An embedded browser.** Add a [web page](crates/browser/README.md#embedding-an-independent-page) to a reader or build a full browser with [tabs and navigation](crates/browser/browser_app/src/views).
-- **Server-side images.** Render HTML and CSS into [PNG images](docs/running.md#headless-scraping) for social cards, product previews, or charts to embed in a PDF.
-- **Layout-aware scraping.** [Read text, links, and dimensions](docs/running.md#headless-scraping) after JavaScript runs. A Rust scraper can inspect the page’s layout in the same process.
-- **Visual regression tests.** [Replay interactions](tools/site_journey.mjs), compare screenshots with a reference browser, and trace slow frames in the [Performance panel](crates/browser/devtools).
+- **AI agents.** Embed Rechrom in your agent’s process. Read the DOM and layout results directly without controlling an external Chrome instance over CDP. Rechrom also supports selected CDP commands over HTTP.
+- **A UI layout backend.** Use CSS Grid to arrange a game inventory or an embedded dashboard. Read the layout and draw each item with your own renderer.
+- **An embedded browser.** Add a web page to a reader or build a full browser with tabs and navigation.
+- **Server-side images.** Render HTML and CSS into PNG images for social cards, product previews, or charts to embed in a PDF.
+- **Layout-aware scraping.** Read text, links, and dimensions after JavaScript runs. A Rust scraper can inspect the page’s layout in the same process.
+- **Visual regression tests.** Replay interactions, compare screenshots with a reference browser, and trace slow frames in the Performance panel.
 
 ## Inside the engine
 
 **Modular by design.** Rechrom rebuilds Chromium’s Blink, cc, Viz, and Skia
-as [Rust crates](crates) with small, typed interfaces. Each stage owns its
+as Rust crates with small, typed interfaces. Each stage owns its
 state, so you can use the parts of the pipeline your app needs.
 
-```mermaid
-flowchart LR
-    load(Loader) --> dom(DOM) --> css(Style) --> layout(LayoutNG)
-    layout --> paint(Paint) --> cc(Compositor) --> display(Display)
-    js(JavaScript) <--> dom
-    classDef default fill:#f6f9fc,stroke:#adbecd,color:#112f4a
-    classDef accent fill:#e5f7f6,stroke:#15919d,color:#0b5963
-    class layout,js accent
-    linkStyle default stroke:#8296aa,stroke-width:1.3px
+```text
+Loader ──► DOM ◄──► JavaScript
+            ▼
+          Style
+            ▼
+         LayoutNG ──► Geometry
+            ▼
+          Paint
+            ▼
+        Compositor ──► Display
 ```
 
-**Layout is decoupled from painting.** Combine the DOM,
-[StyleEngine](crates/style/style/src/document_style_engine/doors.rs), and
-[LayoutEngine](crates/layout/layout/src/engine.rs) to get element bounds and
-line breaks. Draw the result with your own renderer or let Rechrom paint it.
+**Layout is decoupled from painting.** Combine the DOM, StyleEngine, and
+LayoutEngine to get element bounds and line breaks. Draw the result with
+your own renderer or let Rechrom paint it.
 
 **Layout in Node.js** · *Proposed API (pseudocode)*
 
@@ -98,12 +98,9 @@ const docs = ui.rect("a:last-child");
 console.log(docs.width); // 160
 ```
 
-**Choose what ships.** Web builds can select [CSS modules](apps/rechrom_web/README.md#css-capability-registry)
-and image decoders at compile time. QuickJS is the default JavaScript engine.
-Hosts can [supply another runtime](crates/script/javascript/src/javascript_runtime.rs)
-or disable scripting for static content.
-
-[Explore the full pipeline](AGENTS.md#11-pipeline) · [Follow a frame through Viz](crates/browser/README.md#frame-production-and-presentation) · [Read the engineering logs](docs/logs)
+**Choose what ships.** Web builds can select CSS modules and image decoders
+at compile time. QuickJS is the default JavaScript engine. Hosts can supply
+another runtime or disable scripting for static content.
 
 ## Project status
 
@@ -112,7 +109,7 @@ components with Dioxus and direct Node.js bindings for layout. React and Vue
 compatibility and rendering consistency across platforms still need testing.
 
 **Building from source.** Direct Cargo builds currently require `RUSTC_BOOTSTRAP=1`
-because [Rust Skia](crates/base/skia/lib.rs) uses unstable features on the
-[pinned stable toolchain](rust-toolchain.toml). We plan to remove this requirement.
+because Rust Skia uses unstable features on the pinned stable toolchain.
+We plan to remove this requirement.
 
-[Build guide](docs/running.md) · [Embedding guide](crates/platform) · [Project vision](https://rechrom.dev/#possibilities)
+[Build guide](docs/running.md) · [Embedding guide](crates/platform) · [Scraping](docs/running.md#headless-scraping) · [Architecture](AGENTS.md#11-pipeline) · [Engineering logs](docs/logs) · [Project vision](https://rechrom.dev/#possibilities)
