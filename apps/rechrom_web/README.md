@@ -17,7 +17,7 @@ rustup target add wasm32-wasip1-threads
 bash apps/rechrom_web/build.sh
 ```
 
-The build writes `rechrom.js`, `fonts.js`, `text_input.js`, `worker.js`, `wasi.js` and `rechrom.wasm`
+The build writes `rechrom.js`, `fonts.js`, `images.js`, `text_input.js`, `worker.js`, `wasi.js` and `rechrom.wasm`
 in `target/web/`. The default build also writes `intl.js`. Deploy the files
 from the same build together.
 To create a local npm tarball run `npm pack` from the output directory.
@@ -160,9 +160,20 @@ entropy. Internal operations such as CSP hashing are independent.
 ### Bitmap images
 
 The full app injects `DefaultImageProvider`. The core preset omits bitmap
-decoders. Use `--minimal-web-api --images` to add them back or `--no-images`
-to leave them out of the full app. These flags select implementations in
-the Wasm entry point.
+decoders. Use `--no-images` to omit them from the full app.
+
+`--minimal-web-api --images` includes JPEG, PNG, GIF, WebP, BMP and ICO/CUR.
+It keeps the AVIF signature check but delegates still AVIF decoding to
+WebCodecs `ImageDecoder` in the Wasm Worker. This requires a secure context,
+host AVIF support and WebAssembly JavaScript Promise Integration (JSPI).
+Without them the provider omits AVIF from HTTP negotiation and typed
+picture sources. A direct AVIF URL then fails like any unsupported format.
+Use `--minimal-web-api --builtin-avif` for the same built-in AVIF backend
+as the full app, independent of host support. Video playback is separate.
+
+With the `--minimal-web-api --images` example running, use
+`python3 apps/rechrom_web/tests/host_images.py` in a Chromium environment
+with AVIF and JSPI to check both the host path and PNG fallback.
 
 ```rust
 use browser_app::{web_modules, DefaultImageProvider, Options};

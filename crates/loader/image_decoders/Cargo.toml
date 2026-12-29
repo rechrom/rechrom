@@ -7,7 +7,7 @@ edition = "2021"
 gfx = { path = "../../base/gfx" }
 image_resource = { path = "../../base/image_resource" }
 zune-jpeg = { version = "0.5.15", features = ["source_compat"] }
-image = { version = "0.25.10", default-features = false, features = ["bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp"] }
+image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "webp"] }
 
 # The production bitmap decoder admits the documented, source-aligned SDR slice.
 browser_tracing = { path = "../../base/tracing" }

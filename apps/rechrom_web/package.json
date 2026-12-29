@@ -4,5 +4,5 @@
   "private": true,
   "type": "module",
   "exports": "./rechrom.js",
-  "files": ["rechrom.js", "worker.js", "text_input.js", "fonts.js", "wasi.js", "intl.js", "scriptruntime.js", "rechrom.wasm"]
+  "files": ["rechrom.js", "worker.js", "text_input.js", "fonts.js", "images.js", "wasi.js", "intl.js", "scriptruntime.js", "rechrom.wasm"]
 }

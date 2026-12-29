@@ -7,7 +7,7 @@ target_dir="${CARGO_TARGET_DIR:-$PWD/target}"
 out="$target_dir/web"
 mode=
 intl=host
-unset RECHROM_HOST_SCRIPT RECHROM_NO_SCRIPT RECHROM_MINIMAL_WEB_API RECHROM_GUEST_WASM RECHROM_WEB_CRYPTO RECHROM_WEB_MEDIA RECHROM_WEB_IMAGES
+unset RECHROM_HOST_SCRIPT RECHROM_NO_SCRIPT RECHROM_MINIMAL_WEB_API RECHROM_GUEST_WASM RECHROM_WEB_CRYPTO RECHROM_WEB_MEDIA RECHROM_WEB_IMAGES RECHROM_BUILTIN_AVIF
 features=()
 scroll_probe=
 for flag in "$@"; do
@@ -16,6 +16,7 @@ for flag in "$@"; do
     --host-script) export RECHROM_HOST_SCRIPT=1; continue ;;
     --no-script) export RECHROM_NO_SCRIPT=1; continue ;;
     --minimal-web-api) export RECHROM_MINIMAL_WEB_API=1; continue ;;
+    --builtin-avif) export RECHROM_BUILTIN_AVIF=1; continue ;;
     --images|--no-images)
       if [[ -z ${RECHROM_WEB_IMAGES:-} ]]; then
         if [[ $flag == --images ]]; then export RECHROM_WEB_IMAGES=1; else export RECHROM_WEB_IMAGES=0; fi
@@ -45,9 +46,16 @@ for flag in "$@"; do
       if [[ $intl == host ]]; then intl=$flag; continue; fi ;;
     --compact|--with-names) if [[ -z $mode ]]; then mode=$flag; continue; fi ;;
   esac
-  echo "Usage: bash apps/rechrom_web/build.sh [--compact | --with-names] [--scroll-probe] [--no-intl | --full-intl] [--minimal-web-api] [--no-script | --host-script] [--guest-wasm | --no-guest-wasm] [--web-crypto | --no-web-crypto] [--media | --no-media | --audio-only | --video-only] [--images | --no-images]" >&2
+  echo "Usage: bash apps/rechrom_web/build.sh [--compact | --with-names] [--scroll-probe] [--no-intl | --full-intl] [--minimal-web-api] [--no-script | --host-script] [--guest-wasm | --no-guest-wasm] [--web-crypto | --no-web-crypto] [--media | --no-media | --audio-only | --video-only] [--images | --no-images] [--builtin-avif]" >&2
   exit 2
 done
+if [[ -n ${RECHROM_BUILTIN_AVIF:-} ]]; then
+  if [[ ${RECHROM_WEB_IMAGES:-} == 0 ]]; then
+    echo "--builtin-avif requires images" >&2
+    exit 2
+  fi
+  export RECHROM_WEB_IMAGES=1
+fi
 if [[ -n ${RECHROM_HOST_SCRIPT:-} && -n ${RECHROM_NO_SCRIPT:-} ]]; then
   echo "--host-script and --no-script are mutually exclusive" >&2
   exit 2
@@ -116,7 +124,7 @@ fi
 mkdir -p "$out"
 cp "$wasm" "$out/rechrom.wasm"
 cp crates/platform/platform_web/canvas.js "$out/rechrom.js"
-cp crates/platform/platform_web/{worker,wasi,text_input,fonts}.js apps/rechrom_web/{package.json,README.md} "$out/"
+cp crates/platform/platform_web/{worker,wasi,text_input,fonts,images}.js apps/rechrom_web/{package.json,README.md} "$out/"
 if [[ -n $scroll_probe ]]; then
   cat apps/rechrom_web/scroll_probe.js >> "$out/worker.js"
 fi

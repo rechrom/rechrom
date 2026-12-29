@@ -6,7 +6,7 @@ from pathlib import Path
 
 def check(
     module: bytes, name: str, *, worker: bool, guest_wasm: bool,
-    crypto: bool, media: str, images: bool, runtime: str = 'quickjs',
+    crypto: bool, media: str, images: bool, runtime: str = 'quickjs', host_avif: bool = False,
 ) -> None:
     if not module.startswith(b"\0asm\x01\0\0\0"):
         raise AssertionError(f"Expected a Wasm module for {name}")
@@ -54,8 +54,12 @@ def check(
     expect("GIF decoder", b"/src/codecs/gif.rs", images)
     expect("WebP decoder", b"/src/codecs/webp/decoder.rs", images)
     expect("JPEG decoder", b"zune-jpeg/src", images)
-    expect("AVIF container", b"crabby-avif", images)
-    expect("shared AV1 decoder", b"rav1d/src", images or media in ("full", "video"))
+    # The host path still uses the pinned AVIF signature parser.
+    expect("host AVIF decoder", b"\x04avif\x09copy_rgba", host_avif)
+    expect("built-in AVIF decoder", b"container and decoded alpha presence disagree", images and not host_avif)
+    expect("shared AV1 decoder", b"rav1d/src", (images and not host_avif) or media in ("full", "video"))
+    expect("EXR codec", b"/exr-", False)
+    expect("TIFF codec", b"/tiff-", False)
     print(
         f"{name}: runtime={runtime}, DedicatedWorker={worker}, guest WebAssembly={guest_wasm}, "
         f"Web Crypto backend={crypto}, media={media}, images={images}"
@@ -75,6 +79,7 @@ if __name__ == "__main__":
     parser.add_argument("--minimal-video-only", type=Path, help="core Web APIs with video playback")
     parser.add_argument("--no-images", type=Path, help="full Web features without bitmap decoders")
     parser.add_argument("--minimal-with-images", type=Path, help="core Web APIs with bitmap decoders")
+    parser.add_argument("--minimal-builtin-avif", type=Path, help="core Web APIs with built-in AVIF")
     parser.add_argument("--minimal-no-script", type=Path, help="core preset without a JS runtime")
     parser.add_argument("--minimal-host-script", type=Path, help="core preset using the browser VM")
     args = parser.parse_args()
@@ -99,7 +104,12 @@ if __name__ == "__main__":
         check(args.no_images.read_bytes(), "no-images", worker=True, guest_wasm=True, crypto=True, media="full", images=False)
     if args.minimal_with_images:
         check(
-            args.minimal_with_images.read_bytes(), "minimal-with-images",
+            args.minimal_with_images.read_bytes(), "minimal-with-images", host_avif=True,
+            worker=False, guest_wasm=False, crypto=False, media="none", images=True,
+        )
+    if args.minimal_builtin_avif:
+        check(
+            args.minimal_builtin_avif.read_bytes(), "minimal-builtin-avif",
             worker=False, guest_wasm=False, crypto=False, media="none", images=True,
         )
     if args.minimal_no_script:

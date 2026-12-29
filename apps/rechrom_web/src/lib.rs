@@ -113,7 +113,11 @@ impl Browser {
         }
         let images = option_env!("RECHROM_WEB_IMAGES").map_or(!minimal, |flag| flag == "1");
         if images {
-            options.images = Some(Arc::new(browser_app::DefaultImageProvider));
+            if minimal && option_env!("RECHROM_BUILTIN_AVIF").is_none() {
+                options.images = Some(Arc::new(platform_web::images()));
+            } else {
+                options.images = Some(Arc::new(browser_app::DefaultImageProvider));
+            }
         }
         // Keep each concrete service reachable only from its selected preset.
         match option_env!("RECHROM_WEB_MEDIA") {

@@ -19,6 +19,29 @@ impl crate::ImageProvider for DefaultImageProvider {
     }
 }
 
+// The embedding selects the AVIF implementation at assembly time. The
+// lightweight signature parser is shared with the built-in decoder.
+type AvifDecode = fn(&[u8]) -> io::Result<DecodedImage>;
+
+#[derive(Clone, Copy)]
+struct BitmapDecoder {
+    avif: Option<AvifDecode>,
+}
+
+impl DefaultImageProvider {
+    /// Keep the common codecs and optionally supply a host AVIF decoder.
+    #[cfg(feature = "avif-backend")]
+    pub fn with_avif(avif: Option<AvifDecode>) -> impl crate::ImageProvider {
+        BitmapDecoder { avif }
+    }
+}
+
+impl crate::ImageProvider for BitmapDecoder {
+    fn create_decoder(&self) -> std::rc::Rc<std::cell::RefCell<dyn ImageDecoder>> {
+        std::rc::Rc::new(std::cell::RefCell::new(*self))
+    }
+}
+
 pub const BITMAP_TYPES: &[&str] = &[
     #[cfg(feature = "avif-backend")]
     "image/avif",
@@ -314,6 +337,40 @@ impl ImageDecoder for SkiaImageDecoder {
         Some(std::sync::Arc::new(|| Box::new(SkiaImageDecoder)))
     }
     fn Decode(&mut self, input: &ImageDecodeInput<'_>) -> io::Result<DecodedImage> {
+        BitmapDecoder {
+            #[cfg(feature = "avif-backend")]
+            avif: Some(crate::avif_backend::decode),
+            #[cfg(not(feature = "avif-backend"))]
+            avif: None,
+        }.Decode(input)
+    }
+}
+
+impl ImageDecoder for BitmapDecoder {
+    fn SupportedTypes(&self) -> &'static [&'static str] {
+        #[cfg(feature = "avif-backend")]
+        if self.avif.is_none() {
+            return &BITMAP_TYPES[1..];
+        }
+        BITMAP_TYPES
+    }
+
+    fn CanDecode(&self, bytes: &[u8]) -> bool {
+        match crate::decoder_admission::SniffImageCodec(bytes, true) {
+            #[cfg(feature = "avif-backend")]
+            Some(crate::decoder_admission::ImageCodec::Avif) => self.avif.is_some(),
+            codec => codec.is_some(),
+        }
+    }
+
+    fn BackgroundFactory(
+        &self,
+    ) -> Option<std::sync::Arc<dyn Fn() -> Box<dyn ImageDecoder> + Send + Sync>> {
+        let decoder = *self;
+        Some(std::sync::Arc::new(move || Box::new(decoder)))
+    }
+
+    fn Decode(&mut self, input: &ImageDecodeInput<'_>) -> io::Result<DecodedImage> {
         if input.bytes.is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -326,7 +383,8 @@ impl ImageDecoder for SkiaImageDecoder {
         if crabby_avif::decoder::Decoder::peek_compatible_file_type(
             &input.bytes[..input.bytes.len().min(144)],
         ) {
-            return crate::avif_backend::decode(input.bytes);
+            let decode = self.avif.ok_or_else(|| io::Error::from(io::ErrorKind::Unsupported))?;
+            return decode(input.bytes);
         }
         if IsJpeg(input) {
             return DecodeImage(input, Some(image::ImageFormat::Jpeg));

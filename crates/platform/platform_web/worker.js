@@ -74,12 +74,14 @@ self.onmessage = async ({ data: msg }) => {
         const imports = wasiImports(memory, counters, send);
         imports.fonts = fontImports(memory, msg.fonts);
         const modules = new Set(WebAssembly.Module.imports(msg.module).map(i => i.module));
-        if (modules.has('intl') || modules.has('scriptruntime')) {
+        if (modules.has('intl') || modules.has('scriptruntime') || modules.has('avif')) {
           loading = Promise.all([
             modules.has('intl') && import('./intl.js'),
             modules.has('scriptruntime') && import('./scriptruntime.js'),
+            modules.has('avif') && import('./images.js').then(m => m.avifImports(memory)),
           ]);
-          const [intl, script] = await loading;
+          const [intl, script, avif] = await loading;
+          if (avif) imports.avif = avif;
           loading = undefined;
           if (intl) imports.intl = intl.intlImports(memory);
           if (script) imports.scriptruntime = script.scriptImports(memory, () => api);
@@ -88,9 +90,9 @@ self.onmessage = async ({ data: msg }) => {
         api = new WebAssembly.Instance(msg.module, { ...imports, rechrom }).exports;
         if (msg.tid) {
           phase = 'wasi_thread_start';
-          if (imports.scriptruntime) {
-            // The document thread has a synchronous Rust event loop. Allow
-            // the host VM to run its jobs at Rechrom microtask checkpoints.
+          if (imports.scriptruntime || imports.avif?.available()) {
+            // The document thread has a synchronous Rust event loop. Suspend
+            // at host microtask checkpoints and asynchronous codec calls.
             await WebAssembly.promising(api.wasi_thread_start)(msg.tid, msg.arg);
           } else {
             api.wasi_thread_start(msg.tid, msg.arg);
