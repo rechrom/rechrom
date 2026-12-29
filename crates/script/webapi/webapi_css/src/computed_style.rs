@@ -267,16 +267,18 @@ pub fn GetPropertyValue(
                 object.position_offsets = ["insetTop", "insetRight", "insetBottom", "insetLeft"]
                     .map(|name| read(name));
             }
-            // LayoutGrid::TrackSizesForComputedStyle, one track per read.
-            let mut tracks = |axis: &str| -> Option<Vec<f64>> {
-                let count = read(format!("{axis}Count").as_str())? as usize;
-                (0..count).map(|index| read(format!("{axis}:{index}").as_str())).collect()
-            };
-            if facts.grid_columns {
-                object.grid_column_tracks = tracks("gridColumnTrack");
-            }
-            if facts.grid_rows {
-                object.grid_row_tracks = tracks("gridRowTrack");
+            if let Some(grid) = object.grid_tracks.first_mut() {
+                // LayoutGrid::TrackSizesForComputedStyle, one track per read.
+                let mut tracks = |axis: &str| -> Option<Vec<f64>> {
+                    let count = read(format!("{axis}Count").as_str())? as usize;
+                    (0..count).map(|index| read(format!("{axis}:{index}").as_str())).collect()
+                };
+                if facts.grid_columns {
+                    grid.columns = tracks("gridColumnTrack");
+                }
+                if facts.grid_rows {
+                    grid.rows = tracks("gridRowTrack");
+                }
             }
             layout_object = Some(object);
         }

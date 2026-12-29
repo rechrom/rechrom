@@ -147,13 +147,7 @@ pub(crate) fn LayoutValue(
         // container (its used track sizes) stays with the box-model dispatch.
         P::kGridTemplateColumns | P::kGridTemplateRows => {
             let columns = property == P::kGridTemplateColumns;
-            let container = layout_object.is_some_and(|object| {
-                if columns {
-                    object.grid_column_tracks.is_some()
-                } else {
-                    object.grid_row_tracks.is_some()
-                }
-            });
+            let container = layout_object.is_some_and(|object| object.GridTrackSizes(columns).is_some());
             if container {
                 return None;
             }
@@ -1101,13 +1095,7 @@ pub(crate) fn GridTrackListForGridTemplate(
     } else {
         style.GridTemplateRows()
     };
-    let container_tracks = layout_object.and_then(|object| {
-        if columns {
-            object.grid_column_tracks.as_ref()
-        } else {
-            object.grid_row_tracks.as_ref()
-        }
-    });
+    let container_tracks = layout_object.and_then(|object| object.GridTrackSizes(columns));
     let Some(tracks) = container_tracks else {
         return Ok(ValueForGridTrackListWithoutContainer(computed, style));
     };

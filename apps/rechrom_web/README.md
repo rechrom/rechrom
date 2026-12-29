@@ -103,8 +103,16 @@ alias of `gap` even when `grid` is disabled.
 
 The compiler builds the property name index from this selection. Full
 builds use the generated hash table. Partial builds keep only registered
-names and aliases. The base omits the index. Reverse lookups by ID remain
-available for serialization, diagnostics and rule descriptors.
+names and aliases. The base omits the index. The cascade and CSSOM use
+compact property records, reverse names and a filtered list of computable
+IDs. Rule descriptors retain their records even when the corresponding
+declaration is disabled. The generated Blink IDs stay stable.
+
+For example, removing `grid` also removes the Grid shorthand parser,
+track values and CSSOM storage for used track sizes. The `gap-decorations`
+module can still parse its own shorthands. Built-in stylesheets may still
+contain Grid declarations, which follow the same registration rules as
+author declarations.
 
 `descriptor-names` covers built-in property IDs that represent descriptors.
 The `fonts` module also owns stylesheet

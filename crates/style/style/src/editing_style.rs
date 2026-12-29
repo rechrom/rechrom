@@ -175,6 +175,7 @@ fn Capture(
     let properties: Vec<_> = EDITING_PROPERTIES
         .iter()
         .copied()
+        .filter(|property| style_model::css_registry::CSS_REGISTRY.HasCanonical(*property))
         .filter(|property| all || CSSProperty::Get(*property).IsInherited())
         .collect();
     let mut result = declaration

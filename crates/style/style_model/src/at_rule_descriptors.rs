@@ -388,7 +388,7 @@ pub fn AtRuleDescriptorIDAsCSSPropertyID(id: AtRuleDescriptorID) -> CSSPropertyI
 }
 
 // cpp: out/Min/gen/third_party/blink/renderer/core/css/parser/at_rule_descriptors.cc:504-591
-pub fn CSSPropertyIDAsAtRuleDescriptor(id: CSSPropertyID) -> AtRuleDescriptorID {
+pub const fn CSSPropertyIDAsAtRuleDescriptor(id: CSSPropertyID) -> AtRuleDescriptorID {
     match id {
         CSSPropertyID::kVariable => AtRuleDescriptorID::Variable,
         CSSPropertyID::kAdditiveSymbols => AtRuleDescriptorID::AdditiveSymbols,

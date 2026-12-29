@@ -149,14 +149,14 @@ impl CSSParserLocalContext {
         }
         if self.current_shorthand_ != CSSPropertyID::kInvalid {
             return CSSPropertyName::new(self.current_shorthand_)
-                .ToAtomicString()
+                .RegisteredName()
                 .clone();
         }
         if unresolved.IsCustomProperty() {
-            return unresolved.ToAtomicString().clone();
+            return unresolved.RegisteredName().clone();
         }
         CSSPropertyName::new(ResolveCSSPropertyID(unresolved.Id()))
-            .ToAtomicString()
+            .RegisteredName()
             .clone()
     }
 

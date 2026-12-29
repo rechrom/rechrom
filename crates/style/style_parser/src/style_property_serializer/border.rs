@@ -47,8 +47,16 @@ pub(super) fn InitialSpecified(id: Id) -> Rc<Value> {
                 // longhands_custom.cc:4218-4220,4350-4352,4950-4952,5039-5041,5149-5151.
                 Id::kFlexDirection | Id::kGridAutoFlow => values::identifier(CSSValueID::kRow),
                 Id::kFlexWrap => values::identifier(CSSValueID::kNowrap),
-                Id::kGridAutoColumns | Id::kGridAutoRows => values::identifier(CSSValueID::kAuto),
-                Id::kGridTemplateAreas => values::identifier(CSSValueID::kNone),
+                Id::kGridAutoColumns | Id::kGridAutoRows
+                    if style_model::css_registry::CSS_REGISTRY.HasCanonical(Id::kGridAutoColumns) =>
+                {
+                    values::identifier(CSSValueID::kAuto)
+                }
+                Id::kGridTemplateAreas
+                    if style_model::css_registry::CSS_REGISTRY.HasCanonical(Id::kGridTemplateAreas) =>
+                {
+                    values::identifier(CSSValueID::kNone)
+                }
                 _ => unreachable!(
                     "serializer InitialValue call requires its owning longhand constructor: {id:?}"
                 ),

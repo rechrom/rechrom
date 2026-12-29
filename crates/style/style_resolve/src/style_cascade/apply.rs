@@ -205,6 +205,9 @@ pub fn ApplyInlineProperties(
     let mut apply_trace = browser_tracing::span("style_resolve", "StyleCascade.InlineApplyLoop");
     apply_trace.set("properties", properties.len() as f64);
     for (name, value) in properties {
+        if !style_model::css_registry::CSS_REGISTRY.HasCanonical(name.Id()) {
+            continue;
+        }
         let logical = CSSProperty::Get(name.Id());
         let property = if logical.IsSurrogate() {
             state.SurrogateFor(logical, state.StyleBuilder().GetWritingDirection())

@@ -934,6 +934,9 @@ pub fn SetInlineCSSPropertyValue(
     value: Rc<crate::css_value::CSSValue>,
     standard_mode: bool,
 ) -> CSSInlineDeclarationMutation {
+    if !CSS_REGISTRY.HasCanonical(id) {
+        return CSSInlineDeclarationMutation::Unchanged;
+    }
     let mode = InlineParserMode(standard_mode);
     let parsed = ResolveInlineStyle(style, mode);
     let mut properties = parsed.properties.MutableCopy();
@@ -964,6 +967,9 @@ pub fn RemoveInlineCSSPropertyValue(
     id: style_values::CSSPropertyID,
     standard_mode: bool,
 ) -> CSSInlineDeclarationMutation {
+    if !CSS_REGISTRY.HasCanonical(id) {
+        return CSSInlineDeclarationMutation::Unchanged;
+    }
     let mode = InlineParserMode(standard_mode);
     let parsed = ResolveInlineStyle(style, mode);
     let mut properties = parsed.properties.MutableCopy();
@@ -1198,7 +1204,7 @@ fn ProjectPropertySet(
         .Properties()
         .iter()
         .map(|property| CSSDeclaration {
-            property: property.Name().ToAtomicString().Utf8(),
+            property: property.Name().RegisteredName().Utf8(),
             value: property.Value().CssText().Utf8(),
             important: property.IsImportant(),
         })
@@ -1234,7 +1240,7 @@ pub fn ProjectKeyframeDeclarations(
                     property: style_parser::css_property_name::CSSPropertyName::new(
                         pending.shorthand,
                     )
-                    .ToAtomicString()
+                    .RegisteredName()
                     .Utf8(),
                     value: pending.value.CssText().Utf8(),
                     important: property.IsImportant(),
@@ -1242,7 +1248,7 @@ pub fn ProjectKeyframeDeclarations(
                 continue;
             }
             declarations.push(CSSDeclaration {
-                property: property.Name().ToAtomicString().Utf8(),
+                property: property.Name().RegisteredName().Utf8(),
                 value: property.Value().CssText().Utf8(),
                 important: property.IsImportant(),
             });

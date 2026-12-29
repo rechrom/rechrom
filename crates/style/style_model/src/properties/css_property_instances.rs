@@ -34,9 +34,9 @@ impl CSSPropertyUnion {
 }
 
 // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/css_property_instances.cc:4985-5812
-// Keep the stable Blink ID space even in partial builds. These records are
-// immutable and have no runtime dependencies, so emit the table as data.
-pub static kCssProperties: [CSSPropertyUnion; 826] = {
+// Source table for the complete Blink ID space. The registry projects this
+// constant into live records without changing IDs or alias destinations.
+pub const kCssProperties: [CSSPropertyUnion; 826] = {
     [
         CSSPropertyUnion::Invalid,
         // cpp: third_party/blink/renderer/core/css/properties/longhands/variable.h:22,35-41
@@ -10228,6 +10228,78 @@ pub static kCssProperties: [CSSPropertyUnion; 826] = {
     ]
 };
 
+// Keep descriptor metadata even when its corresponding declaration is
+// unavailable. For example @font-face uses font-family independently of
+// ordinary property lookup. Slot zero is reserved for absent IDs.
+struct PropertySlots {
+    by_id: [u16; kCssProperties.len()],
+    resolved_end: usize,
+    len: usize,
+}
+
+const SLOTS: PropertySlots = {
+    use crate::at_rule_descriptors::{AtRuleDescriptorID, CSSPropertyIDAsAtRuleDescriptor};
+    use crate::css_registry::CSS_REGISTRY;
+    let mut slots = PropertySlots {
+        by_id: [0; kCssProperties.len()],
+        resolved_end: 1,
+        len: 1,
+    };
+    let mut i = 1;
+    while i < kCssProperties.len() {
+        let required = match kCssProperties[i] {
+            CSSPropertyUnion::Resolved(property) => {
+                let id = property.PropertyID();
+                CSS_REGISTRY.HasCanonical(id)
+                    || !matches!(CSSPropertyIDAsAtRuleDescriptor(id), AtRuleDescriptorID::Invalid)
+            }
+            CSSPropertyUnion::Alias(id) => CSS_REGISTRY.HasBuiltin(id),
+            CSSPropertyUnion::Invalid => false,
+        };
+        if required {
+            slots.by_id[i] = slots.len as u16;
+            slots.len += 1;
+            if i <= style_values::kIntLastCSSProperty as usize {
+                slots.resolved_end = slots.len;
+            }
+        }
+        i += 1;
+    }
+    slots
+};
+
+pub(crate) const SLOT_COUNT: usize = SLOTS.len;
+
+#[inline]
+pub(crate) const fn PropertySlot(index: usize) -> usize {
+    if SLOT_COUNT == kCssProperties.len() {
+        index
+    } else {
+        SLOTS.by_id[index] as usize
+    }
+}
+
+// Only resolved objects are read by the cascade. Alias resolution happens
+// before this lookup, so neither the union tag nor alias objects are needed.
+pub(super) fn RegisteredProperty(id: CSSPropertyID) -> Option<&'static CSSProperty> {
+    static PROPERTIES: [CSSProperty; SLOTS.resolved_end - 1] = {
+        let CSSPropertyUnion::Resolved(variable) = kCssProperties[1] else { panic!() };
+        let mut properties = [variable; SLOTS.resolved_end - 1];
+        let mut i = 1;
+        while i <= style_values::kIntLastCSSProperty as usize {
+            let slot = PropertySlot(i);
+            if slot != 0 {
+                let CSSPropertyUnion::Resolved(property) = kCssProperties[i] else { panic!() };
+                properties[slot - 1] = property;
+            }
+            i += 1;
+        }
+        properties
+    };
+    let slot = PropertySlot(id as usize);
+    PROPERTIES.get(slot.checked_sub(1)?)
+}
+
 // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/css_property_instances.h:859-863
 pub fn GetPropertyInternal(id: CSSPropertyID) -> &'static CSSPropertyUnion {
     &kCssProperties[id as usize]
@@ -11963,6 +12035,13 @@ mod tests {
                     resolved_count += 1;
                     assert_eq!(property.PropertyID() as usize, index);
                     assert!(index <= 706);
+                    let id = property.PropertyID();
+                    let descriptor = !matches!(
+                        crate::at_rule_descriptors::CSSPropertyIDAsAtRuleDescriptor(id),
+                        crate::at_rule_descriptors::AtRuleDescriptorID::Invalid
+                    );
+                    let registered = crate::css_registry::CSS_REGISTRY.HasCanonical(id);
+                    assert_eq!(RegisteredProperty(id), (registered || descriptor).then_some(property));
                 }
                 CSSPropertyUnion::Alias(id) => {
                     alias_count += 1;

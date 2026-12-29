@@ -73,7 +73,7 @@ impl CSSPropertyValue {
     ) -> Self {
         Self {
             custom_name_: if name.IsCustomProperty() {
-                name.ToAtomicString().clone()
+                name.RegisteredName().clone()
             } else {
                 AtomicString::default()
             },

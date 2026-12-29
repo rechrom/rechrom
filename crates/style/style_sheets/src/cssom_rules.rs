@@ -399,7 +399,7 @@ impl CSSOMRule {
         self.WithProperties(|set| {
             set.Properties()
                 .iter()
-                .map(|property| AtomText(&property.Name().ToAtomicString()))
+                .map(|property| AtomText(&property.Name().RegisteredName()))
                 .collect()
         })
         .unwrap_or_default()
@@ -938,7 +938,7 @@ fn PropertyValueIn(set: &CSSPropertyValueSet, name: &str) -> String {
     set.Properties()
         .iter()
         .rev()
-        .find(|property| property.Name().ToAtomicString().EqualsUtf8(name))
+        .find(|property| property.Name().RegisteredName().EqualsUtf8(name))
         .map_or_else(String::new, |property| Text(property.Value().CssText()))
 }
 
@@ -1689,7 +1689,7 @@ fn DeclarationsWithout(rule: &CSSOMRule, name: &str) -> Option<(String, bool)> {
             let index = copy
                 .Properties()
                 .iter()
-                .position(|property| property.Name().ToAtomicString().EqualsUtf8(name));
+                .position(|property| property.Name().RegisteredName().EqualsUtf8(name));
             index.is_some_and(|index| copy.RemovePropertyAtIndex(index as i32, None))
         };
         (Text(copy.AsText()), removed)

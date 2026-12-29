@@ -8,7 +8,7 @@
 use crate::css_property_name::CSSPropertyName;
 use crate::css_property_names::{GetJSPropertyName, GetPropertyName, GetPropertyNameAtomicString};
 use crate::properties::css_property_instances::{
-    kPropertyUnvisitedIDs, kPropertyVisitedIDs, GetPropertyInternal,
+    kPropertyUnvisitedIDs, kPropertyVisitedIDs, RegisteredProperty,
 };
 use foundation::{AtomicString};
 use style_values::{kLastCSSProperty, CSSPropertyID, ConvertToCSSPropertyID};
@@ -32,11 +32,11 @@ pub struct CSSProperty {
 
 impl CSSProperty {
     // cpp: css_property.h:49-64
+    /// A resolved ID admitted by the registry, or a typed rule descriptor.
+    /// Use GetPropertyInternal for inspection of arbitrary generated IDs.
     pub fn Get(id: CSSPropertyID) -> &'static CSSProperty {
         assert!(id > CSSPropertyID::kInvalid && id <= kLastCSSProperty);
-        GetPropertyInternal(id)
-            .AsResolvedProperty()
-            .expect("resolved CSSPropertyID must address a resolved property")
+        RegisteredProperty(id).expect("CSSProperty::Get requires a registered property or descriptor")
     }
 
     // cpp: css_property.h:216-302
@@ -97,7 +97,7 @@ impl CSSProperty {
     }
 
     // cpp: css_property.h:74-130
-    pub fn PropertyID(&self) -> CSSPropertyID {
+    pub const fn PropertyID(&self) -> CSSPropertyID {
         // SAFETY: the only constructor accepts a CSSPropertyID and stores its
         // generated, contiguous repr value losslessly in Chromium's 16 bits.
         unsafe { std::mem::transmute::<i32, CSSPropertyID>(self.property_id_ as i32) }

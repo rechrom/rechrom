@@ -117,7 +117,7 @@ fn error(
         name: if id == CSSPropertyID::kInvalid {
             std::string::String::new()
         } else {
-            crate::css_property_names::GetPropertyName(id).to_owned()
+            crate::css_property_names::RegisteredPropertyName(id).unwrap_or_default().to_owned()
         },
         offset: 0,
         kind,
@@ -260,7 +260,9 @@ pub(crate) fn ExposureError(id: CSSPropertyID, mode: CSSParserMode) -> Option<Pr
         "CSSProperty::Exposure / CSSLineClamp runtime flags"
     } else if !crate::typography_features::IsExposed(id) {
         "CSSProperty::Exposure / typography runtime flags"
-    } else if !crate::render_delay_features::IsExposed(id) {
+    } else if CSS_REGISTRY.Contains(CSSModule::Grid)
+        && !crate::render_delay_features::IsExposed(id)
+    {
         "CSSProperty::Exposure / CSSGridLanesLayout"
     } else if !crate::text_box_features::IsExposed(id) {
         "CSSProperty::Exposure / text box runtime flags"
@@ -5586,10 +5588,7 @@ fn ParseShorthand<
     out: &mut Vec<PropertyValue>,
 ) -> Result<(), PropertyParseError> {
     let mode = context.Mode();
-    if (CSS_REGISTRY.Contains(CSSModule::Grid)
-        || CSS_REGISTRY.Contains(CSSModule::GapDecorations))
-        && grid_lanes_parser::IsShorthand(id)
-    {
+    if CSS_REGISTRY.Contains(CSSModule::Grid) && id == CSSPropertyID::kGridLanes {
         return grid_lanes_parser::Expand(id, stream, mode, out);
     }
     if CSS_REGISTRY.Contains(CSSModule::Borders) && corner_parser::IsShorthand(id) {

@@ -3,12 +3,6 @@
 #![allow(non_snake_case)]
 use super::*;
 use layout_style::style::grid_area::NamedGridAreaMap;
-pub(super) fn IsShorthand(id: CSSPropertyID) -> bool {
-    matches!(
-        id,
-        CSSPropertyID::kGridLanes | CSSPropertyID::kRuleBreak | CSSPropertyID::kRuleVisibilityItems
-    )
-}
 pub(super) fn Direction<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,
@@ -85,24 +79,7 @@ pub(super) fn Expand<T: TokenStreamTokenizer>(
     out: &mut Vec<PropertyValue>,
 ) -> Result<(), PropertyParseError> {
     use CSSPropertyID::*;
-    if id != kGridLanes {
-        let (fields, words): ([CSSPropertyID; 2], &[&str]) = if id == kRuleBreak {
-            (
-                [kColumnRuleBreak, kRowRuleBreak],
-                &["none", "intersection", "normal"],
-            )
-        } else {
-            (
-                [kColumnRuleVisibilityItems, kRowRuleVisibilityItems],
-                &["normal", "all", "around", "between"],
-            )
-        };
-        let v = ConsumeLiteral(id, s, mode, Grammar::Keywords(words))?;
-        for f in fields {
-            out.push(make_expanded(f, id, v.clone(), false));
-        }
-        return Ok(());
-    }
+    debug_assert_eq!(id, kGridLanes);
     let mut area_text = String::from("");
     let mut direction = None;
     let mut tracks = None;

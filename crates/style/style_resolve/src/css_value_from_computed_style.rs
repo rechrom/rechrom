@@ -55,6 +55,21 @@ fn List(items: Vec<Rc<Value>>) -> Rc<Value> {
     values::list(items, values::ListSeparator::Space)
 }
 
+/// Used track sizes are supplied only when a registered grid property
+/// requests the corresponding axis. An absent axis has no layout result.
+#[derive(Clone, Debug, Default)]
+pub struct GridTracks {
+    pub columns: Option<Vec<f64>>,
+    pub rows: Option<Vec<f64>>,
+}
+
+impl ComputedStyleLayoutObject {
+    pub(crate) fn GridTrackSizes(&self, columns: bool) -> Option<&[f64]> {
+        let tracks = self.grid_tracks.first()?;
+        if columns { tracks.columns.as_deref() } else { tracks.rows.as_deref() }
+    }
+}
+
 /// The LayoutObject facts the layout-dependent properties read: Blink's
 /// CSSProperty::CSSValueFromComputedStyle takes the element's
 /// `layout_object` (css_computed_style_declaration.cc:340-390); this value
@@ -65,8 +80,7 @@ fn List(items: Vec<Rc<Value>>) -> Rc<Value> {
 pub struct ComputedStyleLayoutObject {
     /// LayoutGrid::TrackSizesForComputedStyle of a laid-out grid
     /// container: columns, rows.
-    pub grid_column_tracks: Option<Vec<f64>>,
-    pub grid_row_tracks: Option<Vec<f64>>,
+    pub grid_tracks: style_model::css_module_storage!(Grid, GridTracks),
     /// ComputedStyleUtils::UsedBoxSize, computed_style_utils.cc:2360-2391:
     /// width, height.
     pub used_size: Option<[f64; 2]>,
@@ -923,13 +937,7 @@ fn BoxModelValue(
             } else {
                 style.GridTemplateRows()
             };
-            let container_tracks = layout_object.and_then(|object| {
-                if columns {
-                    object.grid_column_tracks.as_ref()
-                } else {
-                    object.grid_row_tracks.as_ref()
-                }
-            });
+            let container_tracks = layout_object.and_then(|object| object.GridTrackSizes(columns));
             let track_list = computed.GetTrackList();
             if computed.IsSubgriddedAxis() {
                 return Err(ComputedStyleValueError::UnsupportedProperty(property));

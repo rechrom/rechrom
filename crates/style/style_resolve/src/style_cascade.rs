@@ -55,6 +55,7 @@ pub use apply::{
 };
 pub use cascade_resolver::CascadeResolver;
 
+use style_model::css_registry::CSS_REGISTRY;
 use super::cascade_filter::CascadeFilter;
 use super::cascade_map::CascadeMap;
 use super::cascade_origin::CascadeOrigin;
@@ -466,6 +467,9 @@ impl<'a, 's> StyleCascade<'a, 's> {
         origin: CascadeOrigin,
         resolver: &mut CascadeResolver,
     ) -> Option<Rc<ResolverValue>> {
+        if !name.IsCustomProperty() && !CSS_REGISTRY.HasCanonical(name.Id()) {
+            return None;
+        }
         let property = self.PropertyMetadata(name);
         let property = self.ResolveSurrogate(property);
         let mut origin = origin;
@@ -553,7 +557,7 @@ impl<'a, 's> StyleCascade<'a, 's> {
                 index,
                 &mut |priority, name| {
                     if name.IsCustomProperty() {
-                        map.AddCustom(name.ToAtomicString().clone(), priority);
+                        map.AddCustom(name.RegisteredName().clone(), priority);
                     } else {
                         let mut property = *CSSProperty::Get(name.Id());
                         if property.IsSurrogate() {
@@ -574,6 +578,9 @@ impl<'a, 's> StyleCascade<'a, 's> {
             let origin = entry.origin;
             let entries = self.state_.InterpolationEntries(entry.map);
             for (name, _) in entries {
+                if !name.IsCustomProperty() && !CSS_REGISTRY.HasCanonical(name.Id()) {
+                    continue;
+                }
                 let priority = CascadePriority::FromParts(
                     origin,
                     false,
@@ -586,7 +593,7 @@ impl<'a, 's> StyleCascade<'a, 's> {
                     index as u16,
                 );
                 if name.IsCustomProperty() {
-                    self.map_.AddCustom(name.ToAtomicString().clone(), priority);
+                    self.map_.AddCustom(name.RegisteredName().clone(), priority);
                 } else {
                     let property = self.ResolveSurrogate(*CSSProperty::Get(name.Id()));
                     self.map_.Add(property.PropertyID(), priority);
@@ -611,8 +618,9 @@ impl<'a, 's> StyleCascade<'a, 's> {
             CSSPropertyID::kColumnRuleWidth,
             CSSPropertyID::kRowRuleWidth,
         ] {
-            self.map_
-                .Add(id, CascadePriority::FromOrigin(CascadeOrigin::kNone));
+            if CSS_REGISTRY.HasCanonical(id) {
+                self.map_.Add(id, CascadePriority::FromOrigin(CascadeOrigin::kNone));
+            }
         }
         if self
             .state_
@@ -631,8 +639,9 @@ impl<'a, 's> StyleCascade<'a, 's> {
                 CSSPropertyID::kWebkitBorderVerticalSpacing,
                 CSSPropertyID::kWordSpacing,
             ] {
-                self.map_
-                    .Add(id, CascadePriority::FromOrigin(CascadeOrigin::kNone));
+                if CSS_REGISTRY.HasCanonical(id) {
+                    self.map_.Add(id, CascadePriority::FromOrigin(CascadeOrigin::kNone));
+                }
             }
         }
     }
@@ -767,6 +776,9 @@ impl<'a, 's> StyleCascade<'a, 's> {
         narrow: &[CSSPropertyID],
         resolver: &mut CascadeResolver,
     ) {
+        if !CSS_REGISTRY.HasCanonical(wide) {
+            return;
+        }
         let property = CSSProperty::Get(wide);
         if !resolver.Filter().Accepts(property) {
             return;
@@ -850,6 +862,9 @@ impl<'a, 's> StyleCascade<'a, 's> {
         resolver: &mut CascadeResolver,
     ) {
         for (name, interpolations) in self.state_.InterpolationEntries(map) {
+            if !name.IsCustomProperty() && !CSS_REGISTRY.HasCanonical(name.Id()) {
+                continue;
+            }
             let priority = CascadePriority::WithAlreadyApplied(
                 CascadePriority::FromParts(
                     origin,
@@ -1048,7 +1063,7 @@ impl<'a, 's> StyleCascade<'a, 's> {
     fn PropertyMetadata(&self, name: &CSSPropertyName) -> CSSProperty {
         if name.IsCustomProperty() {
             self.state_
-                .CustomPropertyMetadata(name.ToAtomicString())
+                .CustomPropertyMetadata(name.RegisteredName())
         } else {
             *CSSProperty::Get(name.Id())
         }
@@ -1061,7 +1076,7 @@ impl<'a, 's> StyleCascade<'a, 's> {
     ) -> CSSPropertyName {
         let id = ConvertToCSSPropertyID(priority.GetRuleIndex() as i32);
         if id == CSSPropertyID::kVariable {
-            self.state_.CustomPropertyHandle(name.ToAtomicString())
+            self.state_.CustomPropertyHandle(name.RegisteredName())
         } else {
             self.state_.CSSPropertyHandle(CSSProperty::Get(id))
         }
@@ -1483,7 +1498,7 @@ impl<'a, 's> StyleCascade<'a, 's> {
                 );
             }
             let registered =
-                b.PropertyRegistrationSyntax(&name.ToAtomicString());
+                b.PropertyRegistrationSyntax(&name.RegisteredName());
             if let (Some(syntax), Some(data)) = (&registered, &data) {
                 let features = b.VariableFeatures(data);
                 if !b.SyntaxIsUniversal(syntax)
@@ -2219,7 +2234,7 @@ impl<'a, 's> StyleCascade<'a, 's> {
                 FunctionRuleKind::Declarations => {
                     for (name, data) in b.FunctionRuleDeclarations(&child) {
                         if name.IsCustomProperty() {
-                            locals.insert(name.ToAtomicString().clone(), Some(data));
+                            locals.insert(name.RegisteredName().clone(), Some(data));
                         } else if name.Id() == CSSPropertyID::kResult {
                             *result = Some(data);
                         }

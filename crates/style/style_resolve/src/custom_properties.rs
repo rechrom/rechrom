@@ -1122,7 +1122,7 @@ pub fn ResolvePropertyValueWithContext(
         Err(VariableResolutionError::Unsupported(operation)) => {
             return Err(PropertyParseError {
                 property: id,
-                name: crate::css_property_names::GetPropertyName(id).to_owned(),
+                name: crate::css_property_names::RegisteredPropertyName(id).unwrap_or_default().to_owned(),
                 offset: 0,
                 kind: PropertyParseErrorKind::Unsupported,
                 operation,

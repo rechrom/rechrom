@@ -141,7 +141,10 @@ impl<'a> CSSPropertyValueSetForSerializer<'a> {
             };
         }
         let id = style_values::ConvertToCSSPropertyID(index as i32 + kIntFirstCSSProperty);
-        if CSSProperty::Get(id).IsShorthand() || id == Id::kAll || !crate::css_property_value::IsAffectedByAll(id) {
+        if id == Id::kAll
+            || !crate::css_property_value::IsAffectedByAll(id)
+            || CSSProperty::Get(id).IsShorthand()
+        {
             return false;
         }
         !self.after_all[id as usize]
@@ -223,7 +226,7 @@ impl<'a> StylePropertySerializer<'a> {
                     &String::from_utf16(
                         property
                             .name
-                            .ToAtomicString()
+                            .RegisteredName()
                             .utf16_units()
                             .unwrap_or_default(),
                     ),
@@ -309,7 +312,7 @@ impl<'a> StylePropertySerializer<'a> {
         if not_first {
             result.push(u16::from(b' '));
         }
-        result.extend_from_slice(name.ToAtomicString().utf16_units().unwrap_or_default());
+        result.extend_from_slice(name.RegisteredName().utf16_units().unwrap_or_default());
         result.extend(": ".encode_utf16());
         result.extend_from_slice(value.Span16().unwrap_or_default());
         if important {

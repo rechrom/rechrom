@@ -647,7 +647,7 @@ fn PropertiesForTransitionAll(with_discrete: bool) -> &'static [CSSPropertyID] {
     static NORMAL: OnceLock<Vec<CSSPropertyID>> = OnceLock::new();
     static DISCRETE: OnceLock<Vec<CSSPropertyID>> = OnceLock::new();
     let compute = |with_discrete: bool| {
-        crate::css_property_names::kCSSComputableProperties
+        crate::css_property_names::RegisteredComputableProperties
             .iter()
             .copied()
             .filter(|&id| {
@@ -759,7 +759,7 @@ fn CalculateTransitionUpdate(
     after: &ComputedStyle,
     transition_data: Option<&CSSTransitionData>,
 ) -> ElementCSSTransitionUpdate {
-    use crate::css_property_names::{GetPropertyName, ResolveCSSPropertyID};
+    use crate::css_property_names::{RegisteredPropertyName, ResolveCSSPropertyID};
     use crate::properties::longhand_dispatch::ResolvePhysical;
     let writing_direction = after.GetWritingDirection();
     let animated = document.AnimationStyles(node_id);
@@ -773,7 +773,7 @@ fn CalculateTransitionUpdate(
             return;
         }
         let physical = ResolvePhysical(longhand, writing_direction);
-        let name = GetPropertyName(physical);
+        let Some(name) = RegisteredPropertyName(physical) else { return };
         if let Some(listed) = listed {
             listed.push(name.to_owned());
         }

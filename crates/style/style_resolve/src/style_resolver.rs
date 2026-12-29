@@ -2164,9 +2164,11 @@ impl<'d> StyleResolver<'d> {
                     self.AddCascadeMatchedProperties(cascade, &declarations, CascadeOrigin::kUserAgent);
                 }
             }
-            // cpp: style_resolver.cc:1767-1776. Element identity is the dom
-            // node index.
-            if self.document.DocumentElement() == Some(element) {
+            // cpp: style_resolver.cc:1767-1776. The root UA declaration
+            // synthesizes color directly, bypassing property name lookup.
+            if const { CSS_REGISTRY.HasCanonical(CSSPropertyID::kColor) }
+                && self.document.DocumentElement() == Some(element)
+            {
                 self.AddCascadeMatchedProperties(
                     cascade,
                     &crate::style_cascade::apply::DocumentElementUserAgentDeclarations(),

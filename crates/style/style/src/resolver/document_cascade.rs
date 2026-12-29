@@ -135,7 +135,7 @@ pub(crate) fn ComputeSerializationValue(
     }
     if name.IsCustomProperty() {
         let custom = state.take_custom_properties();
-        let name = name.ToAtomicString().Utf8();
+        let name = name.RegisteredName().Utf8();
         if let Some(value) = custom.registered_values.get(&name) {
             return Ok(Some(value.clone()));
         }

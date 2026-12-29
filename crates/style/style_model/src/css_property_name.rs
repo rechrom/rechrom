@@ -60,6 +60,13 @@ impl CSSPropertyName {
         }
     }
 
+    /// Names carried by live declarations, including descriptors and aliases.
+    /// Avoid retaining the raw generated lookup for arbitrary unregistered IDs.
+    pub fn RegisteredName(&self) -> &AtomicString {
+        self.CustomPropertyName()
+            .unwrap_or_else(|| crate::css_property_names::RegisteredPropertyAtom(self.Id()))
+    }
+
     // This is the custom-property arm of ToAtomicString(). Canonical property
     // names remain tied to the generated CSSProperty table and are translated
     // together with that table.

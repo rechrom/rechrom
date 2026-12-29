@@ -236,7 +236,7 @@ impl CascadeMap {
         if name.IsCustomProperty() {
             return self
                 .custom_properties_
-                .get(name.ToAtomicString())
+                .get(name.RegisteredName())
                 .map(|list| list.Top(&self.backing_vector_));
         }
         let index = name.Id() as usize;
@@ -250,7 +250,7 @@ impl CascadeMap {
     pub fn FindMut(&mut self, name: &CSSPropertyName) -> Option<&mut CascadePriority> {
         let head = if name.IsCustomProperty() {
             self.custom_properties_
-                .get(name.ToAtomicString())?
+                .get(name.RegisteredName())?
                 .head_index_
         } else {
             let index = name.Id() as usize;
@@ -445,7 +445,7 @@ impl CascadeMap {
 
     fn ListForName(&self, name: &CSSPropertyName) -> Option<&CascadePriorityList> {
         if name.IsCustomProperty() {
-            self.custom_properties_.get(name.ToAtomicString())
+            self.custom_properties_.get(name.RegisteredName())
         } else {
             self.properties_[name.Id() as usize].as_ref()
         }

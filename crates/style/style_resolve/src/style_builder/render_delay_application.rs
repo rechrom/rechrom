@@ -65,8 +65,8 @@ pub(super) fn ApplyInternal(
         b.SetHasExplicitInheritance();
         parent.unwrap().SetChildHasExplicitInheritance();
     }
-    match id {
-        kDynamicRangeLimit => {
+    style_model::match_css_property!(id, {
+        CSSPropertyID::kDynamicRangeLimit => {
             let limit = if initial {
                 ComputedStyleInitialValues::InitialDynamicRangeLimit()
             } else if inherit {
@@ -76,8 +76,8 @@ pub(super) fn ApplyInternal(
             };
             b.SetDynamicRangeLimit(&limit);
             Ok(())
-        }
-        kFlowTolerance => {
+        },
+        CSSPropertyID::kFlowTolerance => {
             let flow = if initial {
                 ComputedStyleInitialValues::InitialFlowTolerance()
             } else if inherit {
@@ -99,8 +99,8 @@ pub(super) fn ApplyInternal(
             };
             b.SetFlowTolerance(&flow);
             Ok(())
-        }
-        kInterestDelayStart | kInterestDelayEnd => {
+        },
+        CSSPropertyID::kInterestDelayStart | CSSPropertyID::kInterestDelayEnd => {
             let delay = if initial {
                 StyleInterestDelay::default()
             } else if inherit {
@@ -122,9 +122,9 @@ pub(super) fn ApplyInternal(
                 b.SetInterestDelayEnd(&delay)
             }
             Ok(())
-        }
+        },
         _ => Err(LonghandApplicationError::Unsupported(id)),
-    }
+    })
 }
 
 #[cfg(test)]

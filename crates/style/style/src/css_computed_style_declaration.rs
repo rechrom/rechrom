@@ -35,7 +35,7 @@ impl<'a> CSSComputedStyleDeclaration<'a> {
             Result<Vec<CSSPropertyID>, ComputedStyleValueError>,
         > = std::sync::OnceLock::new();
         match PROPERTIES.get_or_init(|| {
-            style_model::css_property_names::kCSSComputableProperties
+            style_model::css_property_names::RegisteredComputableProperties
                 .iter()
                 .copied()
                 .filter_map(|property| {
@@ -125,6 +125,9 @@ impl<'a> CSSComputedStyleDeclaration<'a> {
     /// longhands): which facts the caller must supply.
     pub fn LayoutObjectFactsFor(property: CSSPropertyID) -> LayoutObjectFacts {
         use CSSPropertyID as P;
+        if !style_model::css_registry::CSS_REGISTRY.HasBuiltin(property) {
+            return LayoutObjectFacts::default();
+        }
         let longhands: &[CSSPropertyID] = match property {
             P::kMargin | P::kPadding | P::kInset => {
                 style_model::property_metadata::ShorthandFor(property)
@@ -133,7 +136,7 @@ impl<'a> CSSComputedStyleDeclaration<'a> {
         };
         let mut facts = LayoutObjectFacts::default();
         for &id in longhands {
-            match id {
+            style_model::match_css_property!(id, {
                 P::kWidth | P::kHeight | P::kInlineSize | P::kBlockSize => facts.used_size = true,
                 P::kMarginTop
                 | P::kMarginRight
@@ -163,8 +166,8 @@ impl<'a> CSSComputedStyleDeclaration<'a> {
                 // Overlay reads the layout object's element top-layer state
                 // (longhands_custom.cc:12279-12294).
                 P::kOverlay => facts.top_layer = true,
-                _ => {}
-            }
+                _ => {},
+            });
         }
         if matches!(property, P::kMarginBlock | P::kMarginInline) {
             facts.margin = true;
@@ -179,7 +182,9 @@ impl<'a> CSSComputedStyleDeclaration<'a> {
         }
         // Grid / GridTemplate read grid-template-rows/-columns (and, for
         // grid-template, whether the element is a grid container).
-        if matches!(property, P::kGrid | P::kGridTemplate) {
+        if style_model::css_registry::CSS_REGISTRY.HasCanonical(P::kGrid)
+            && matches!(property, P::kGrid | P::kGridTemplate)
+        {
             facts.grid_columns = true;
             facts.grid_rows = true;
         }
@@ -249,11 +254,12 @@ impl CSSComputedStyleDeclaration<'_> {
 pub fn IsEditingPropertyWebExposed(
     property: CSSPropertyID,
 ) -> Result<bool, ComputedStyleValueError> {
-    use style_model::css_property_names::{FindProperty, GetPropertyName};
+    use style_model::css_property_names::{FindProperty, RegisteredPropertyName};
     if !style_model::css_registry::CSS_REGISTRY.HasBuiltin(property) {
         return Ok(false);
     }
-    let entry = FindProperty(GetPropertyName(property).as_bytes())
+    let entry = RegisteredPropertyName(property)
+        .and_then(|name| FindProperty(name.as_bytes()))
         .ok_or(ComputedStyleValueError::ContextDependentExposure(property))?;
     if !entry.IsKnownExposed() {
         return Err(ComputedStyleValueError::ContextDependentExposure(property));

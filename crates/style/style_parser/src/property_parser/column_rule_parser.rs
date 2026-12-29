@@ -8,6 +8,8 @@ pub(super) fn IsShorthand(id: CSSPropertyID) -> bool {
         CSSPropertyID::kColumnRule
             | CSSPropertyID::kRowRule
             | CSSPropertyID::kRule
+            | CSSPropertyID::kRuleBreak
+            | CSSPropertyID::kRuleVisibilityItems
             | CSSPropertyID::kRuleColor
             | CSSPropertyID::kRuleStyle
             | CSSPropertyID::kRuleWidth
@@ -98,6 +100,26 @@ pub(super) fn ParseShorthand<T: TokenStreamTokenizer>(
 ) -> Result<(), PropertyParseError> {
     use CSSPropertyID::*;
     use CSSValueID::*;
+    if CSS_REGISTRY.Contains(CSSModule::GapDecorations)
+        && matches!(id, kRuleBreak | kRuleVisibilityItems)
+    {
+        let (fields, words): ([CSSPropertyID; 2], &[&str]) = if id == kRuleBreak {
+            (
+                [kColumnRuleBreak, kRowRuleBreak],
+                &["none", "intersection", "normal"],
+            )
+        } else {
+            (
+                [kColumnRuleVisibilityItems, kRowRuleVisibilityItems],
+                &["normal", "all", "around", "between"],
+            )
+        };
+        let v = ConsumeLiteral(id, s, mode, Grammar::Keywords(words))?;
+        for f in fields {
+            out.push(make_expanded(f, id, v.clone(), false));
+        }
+        return Ok(());
+    }
     // shorthands_custom.cc:6105-6129,6141-6165,6177-6201: consume
     // one list and retain its identity in both physical gap directions.
     if matches!(id, kRuleColor | kRuleStyle | kRuleWidth) {

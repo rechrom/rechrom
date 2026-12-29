@@ -431,7 +431,7 @@ impl CSSPropertyValueSet {
         }
     }
     pub fn GetPropertyCSSValueWithHint(&self, name: &AtomicString, index: usize) -> &CSSValue {
-        debug_assert_eq!(name, self.PropertyAt(index).Name().ToAtomicString());
+        debug_assert_eq!(name, self.PropertyAt(index).Name().RegisteredName());
         self.PropertyAt(index).Value()
     }
     // cpp: css_property_value_set.cc:231-276
@@ -488,7 +488,7 @@ impl CSSPropertyValueSet {
         }
     }
     pub fn PropertyIsImportantWithHint(&self, name: &AtomicString, index: usize) -> bool {
-        debug_assert_eq!(name, self.PropertyAt(index).Name().ToAtomicString());
+        debug_assert_eq!(name, self.PropertyAt(index).Name().RegisteredName());
         self.PropertyAt(index).IsImportant()
     }
     pub fn ShorthandIsImportant<'a>(&self, key: impl Into<PropertyKey<'a>>) -> bool {
@@ -519,7 +519,7 @@ impl CSSPropertyValueSet {
             AddIntToHash(
                 &mut hash,
                 if p.PropertyID() == CSSPropertyID::kVariable {
-                    p.Name().ToAtomicString().Hash()
+                    p.Name().RegisteredName().Hash()
                 } else {
                     p.PropertyID() as u32
                 },
@@ -707,7 +707,7 @@ impl MutableCSSPropertyValueSet {
         name: &CSSPropertyName,
     ) -> Option<&mut CSSPropertyValue> {
         let index = if name.IsCustomProperty() {
-            self.FindPropertyIndex(name.ToAtomicString())
+            self.FindPropertyIndex(name.RegisteredName())
         } else {
             self.FindPropertyIndex(name.Id())
         };

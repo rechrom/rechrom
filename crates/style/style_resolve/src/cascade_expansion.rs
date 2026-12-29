@@ -97,6 +97,9 @@ pub fn CreateExpansionFilter(matched: &MatchedProperties) -> CascadeFilter {
 }
 // cpp: cascade_expansion.cc:63-73.
 pub fn IsInAllExpansion(id: CSSPropertyID) -> bool {
+    if !style_model::css_registry::CSS_REGISTRY.HasCanonical(id) {
+        return false;
+    }
     let property = CSSProperty::Get(id);
     !property.IsShorthand()
         && (IsAffectedByAll(property.PropertyID())

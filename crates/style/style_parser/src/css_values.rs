@@ -499,7 +499,8 @@ pub struct CSSCustomIdentValue {
 impl CSSValueSubclass for CSSCustomIdentValue {
     fn CustomCSSText(&self) -> String {
         if self.property != CSSPropertyID::kInvalid {
-            String::from(crate::css_property_names::GetPropertyName(self.property))
+            String::from(crate::css_property_names::RegisteredPropertyName(self.property)
+                .expect("custom ident must reference an enabled property"))
         } else {
             crate::css_markup::SerializeIdentifier(
                 &String::from_utf16(self.name.utf16_units().unwrap_or_default()),

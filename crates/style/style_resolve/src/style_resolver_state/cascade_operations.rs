@@ -497,7 +497,7 @@ impl<'a> StyleResolverState<'a> {
         state: &StyleResolverState<'_>,
         value: &ResolverValue,
     ) {
-        let name = name.ToAtomicString().Utf8();
+        let name = name.RegisteredName().Utf8();
         state.StyleBuilderMut().SetHasVariableDeclaration();
         let font_size = state.StyleBuilder().GetFontDescription().ComputedSize();
         if value.IsInitialValue() {
@@ -644,7 +644,7 @@ impl<'a> StyleResolverState<'a> {
             return;
         };
         if name.IsCustomProperty() {
-            let property = self.CustomPropertyMetadata(name.ToAtomicString());
+            let property = self.CustomPropertyMetadata(name.RegisteredName());
             self.ApplyCustomProperty(name, &property, state, &value);
             return;
         }
@@ -814,7 +814,7 @@ impl<'a> StyleResolverState<'a> {
                 if value.property == CSSPropertyID::kInvalid {
                     Some(value.name.Utf8())
                 } else {
-                    Some(crate::css_property_names::GetPropertyName(value.property).to_owned())
+                    crate::css_property_names::RegisteredPropertyName(value.property).map(str::to_owned)
                 }
             }
             CSSValuePayload::kStringClass(value) => Some(value.0.Utf8()),

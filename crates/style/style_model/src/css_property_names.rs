@@ -11,6 +11,7 @@
 #![allow(non_upper_case_globals)]
 
 use crate::css_registry::CSS_REGISTRY;
+use crate::properties::css_property_instances::{PropertySlot, SLOT_COUNT};
 use foundation::AtomicString;
 pub use style_values::css_property_id::*;
 use std::sync::OnceLock;
@@ -137,6 +138,34 @@ pub const kCSSPropertyAliasList: [CSSPropertyID; 119] = [
     CSSPropertyID::kAliasGridRowGap,
     CSSPropertyID::kAliasGridGap,
 ];
+
+// Preserve Blink's enumeration order. Exposure is still evaluated at
+// first use, but disabled longhands cannot enter CSSOM or transition: all.
+const COMPUTABLE_COUNT: usize = {
+    let mut count = 0;
+    let mut i = 0;
+    while i < kCSSComputableProperties.len() {
+        if CSS_REGISTRY.HasCanonical(kCSSComputableProperties[i]) {
+            count += 1;
+        }
+        i += 1;
+    }
+    count
+};
+pub static RegisteredComputableProperties: [CSSPropertyID; COMPUTABLE_COUNT] = {
+    let mut result = [CSSPropertyID::kInvalid; COMPUTABLE_COUNT];
+    let mut i = 0;
+    let mut n = 0;
+    while i < kCSSComputableProperties.len() {
+        let id = kCSSComputableProperties[i];
+        if CSS_REGISTRY.HasCanonical(id) {
+            result[n] = id;
+            n += 1;
+        }
+        i += 1;
+    }
+    result
+};
 
 // cpp: out/Min/gen/third_party/blink/renderer/core/css/css_property_names.h:973-1468
 pub const kCSSComputableProperties: [CSSPropertyID; 494] = [
@@ -6166,8 +6195,24 @@ pub const JS_PROPERTY_NAMES: [Option<&str>; 826] = [
     Some("gridGap"),
 ];
 
-// Reverse lookup also serves diagnostics and at-rule descriptors whose
-// typed IDs remain valid without the corresponding declaration module.
+// The raw generated getter remains available to tools inspecting arbitrary
+// Blink IDs. Runtime consumers use the compact declaration/descriptor slots.
+pub fn RegisteredPropertyName(id: CSSPropertyID) -> Option<&'static str> {
+    static NAMES: [Option<&str>; SLOT_COUNT] = {
+        let mut names = [None; SLOT_COUNT];
+        let mut i = 1;
+        while i < PROPERTY_NAMES.len() {
+            let slot = PropertySlot(i);
+            if slot != 0 {
+                names[slot] = PROPERTY_NAMES[i];
+            }
+            i += 1;
+        }
+        names
+    };
+    NAMES[PropertySlot(id as usize)]
+}
+
 pub fn GetPropertyName(id: CSSPropertyID) -> &'static str {
     PROPERTY_NAMES[id as usize].expect("property has no name")
 }
@@ -6178,10 +6223,24 @@ pub fn GetJSPropertyName(id: CSSPropertyID) -> &'static str {
 
 // Each generated getter has its own DEFINE_STATIC_LOCAL. Preserve per-property
 // lazy initialization, so asking for one name does not intern the whole table.
-static PROPERTY_ATOMIC_NAMES: [OnceLock<AtomicString>; 826] = [const { OnceLock::new() }; 826];
+static PROPERTY_ATOMIC_NAMES: [OnceLock<AtomicString>; SLOT_COUNT] =
+    [const { OnceLock::new() }; SLOT_COUNT];
 
+pub(crate) fn RegisteredPropertyAtom(id: CSSPropertyID) -> &'static AtomicString {
+    PROPERTY_ATOMIC_NAMES[PropertySlot(id as usize)].get_or_init(|| {
+        AtomicString::from_str(RegisteredPropertyName(id).expect("unregistered CSS property name"))
+    })
+}
+
+// Low-level inspection of a generated ID also works in reduced builds.
+// Only callers that inspect unavailable IDs need the complete spelling table.
 pub fn GetPropertyNameAtomicString(id: CSSPropertyID) -> &'static AtomicString {
-    PROPERTY_ATOMIC_NAMES[id as usize].get_or_init(|| AtomicString::from_str(GetPropertyName(id)))
+    if PropertySlot(id as usize) != 0 {
+        return RegisteredPropertyAtom(id);
+    }
+    static OTHER_NAMES: [OnceLock<AtomicString>; PROPERTY_NAMES.len()] =
+        [const { OnceLock::new() }; PROPERTY_NAMES.len()];
+    OTHER_NAMES[id as usize].get_or_init(|| AtomicString::from_str(GetPropertyName(id)))
 }
 
 // cpp: out/Min/gen/third_party/blink/public/mojom/use_counter/metrics/css_property_id.mojom-data-view.h:43-1764
@@ -7975,6 +8034,11 @@ mod tests {
             let expected = CSS_REGISTRY.HasCanonical(ResolveCSSPropertyID(id)).then_some(entry);
             assert_eq!(FindProperty(entry.name.as_bytes()), expected, "{}", entry.name);
             assert_eq!(GetPropertyName(id), entry.name);
+            let descriptor = !matches!(
+                crate::at_rule_descriptors::CSSPropertyIDAsAtRuleDescriptor(id),
+                crate::at_rule_descriptors::AtRuleDescriptorID::Invalid
+            );
+            assert_eq!(RegisteredPropertyName(id), (expected.is_some() || descriptor).then_some(entry.name));
             let resolved = ResolveCSSPropertyID(id);
             assert!((2..=706).contains(&(resolved as i32)));
         }
