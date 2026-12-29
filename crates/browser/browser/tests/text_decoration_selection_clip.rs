@@ -882,6 +882,39 @@ fn selection_uses_space_width_for_a_selected_hard_line_break() {
 }
 
 #[test]
+fn selected_text_does_not_paint_the_originating_fill_under_translucent_colors() {
+    test_thread::run(|| {
+        let _heap = foundation::LayoutHeapScope::new();
+        for color in ["transparent", "rgba(255,255,255,.5)"] {
+            let html = format!(
+                r#"<!doctype html><style>::selection{{color:{color};background:#f60091}}</style><body style="margin:0;font:32px/48px SelectionDecorationFixture">HHHHHH</body>"#
+            );
+            let (page, node_id) = load_and_select_range(html.as_bytes(), 0.0, 1.0, false);
+            let artifact = page.CurrentPaintArtifact().unwrap();
+            let access = paint::artifact::artifact_access();
+            let ops = artifact.DisplayItemOps(&access).filter(|op| op.node_id == node_id);
+            let mut background = false;
+            let mut has_fill = false;
+            for op in ops {
+                if op.r#type == DisplayItemType::kDrawRect {
+                    background = true;
+                }
+                if op.r#type == DisplayItemType::kDrawGlyphRun && !op.is_shadow {
+                    assert!(op.color.alpha < 1.0, "original text under {color}");
+                    if op.color.alpha > 0.0 {
+                        assert_eq!((op.color.red, op.color.green, op.color.blue), (1.0, 1.0, 1.0));
+                        assert!((op.color.alpha - 0.5).abs() <= 1.0 / 255.0);
+                    }
+                    has_fill |= op.color.alpha > 0.0;
+                }
+            }
+            assert!(background);
+            assert_eq!(has_fill, color != "transparent");
+        }
+    });
+}
+
+#[test]
 fn transparent_selection_background_does_not_record_draw_rect() {
     test_thread::run(|| {
         let _heap = foundation::LayoutHeapScope::new();

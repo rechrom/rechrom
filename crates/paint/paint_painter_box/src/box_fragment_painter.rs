@@ -4618,11 +4618,12 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                 })
         };
         let control_selection = control_selection_state.and_then(|state| {
-            let range = (state.start, state.end);
-            let selects_soft_line_break = fragment
-                .text_end
-                .is_some_and(|fragment_end| range.1 > fragment_end);
-            range_rect(range, selects_soft_line_break).map(|rect| (range, rect))
+            let end = fragment.ViewTextEnd()?;
+            let range = (state.start.max(fragment.ViewTextStart()?), state.end.min(end));
+            if range.0 >= range.1 {
+                return None;
+            }
+            range_rect(range, state.end > end).map(|rect| (range, rect))
         });
         // The document selection is usually absent: test it before reading
         // the item's control host and user-select from the live source.
@@ -5060,12 +5061,22 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         // text_fragment_painter.cc:69-103 reads the containing line box
         // through the InlineCursor once per text fragment.
         let text_line_geometry = fragment.ViewTextLineGeometry();
+        // Blink: highlight_painter.cc:382-411,989-999. Resolve the two
+        // selection edges across the whole fragment, including fallback runs.
+        let glyph_selection = selection_range.map(|range| {
+            SelectionGlyphRange::new(
+                glyph_runs.iter().flat_map(|run| run.glyphs.iter()),
+                range,
+                fragment.ViewTextEnd().unwrap_or(range.1),
+            )
+        });
         let mut glyph_foregrounds = Vec::new();
         let mut block_caret_glyphs = Vec::new();
         let mut selection_glyph_shadows = Vec::new();
         let mut selection_glyph_foregrounds = Vec::new();
         for input_run in glyph_runs.iter() {
-            let make_item = |color: Color,
+            let make_item = |glyphs: &Arc<Vec<PaintGlyph>>,
+                             color: Color,
                              shadow_offset: Offset,
                              blur_radius: f64,
                              is_shadow: bool,
@@ -5127,7 +5138,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                     synthetic_italic: input_run.synthetic_italic,
                     font_smoothing: input_run.font_smoothing,
                     writing_mode: input_run.writing_mode,
-                    glyphs: Arc::clone(&input_run.glyphs),
+                    glyphs: Arc::clone(glyphs),
                     ..Default::default()
                 };
                 if { static ENV_SWITCH: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *ENV_SWITCH.get_or_init(|| std::env::var_os("RECHROM_TRACE_FONT_BINDING").is_some()) }
@@ -5198,6 +5209,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                 for component in SvgPaintOrder(computed_style) {
                     if component == SvgPaintComponent::kFill {
                         block_caret_glyphs.push(make_item(
+                            &input_run.glyphs,
                             color,
                             Offset::default(),
                             0.0,
@@ -5208,6 +5220,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                         && f64::from(computed_style.TextStrokeWidth()) > 0.0
                     {
                         block_caret_glyphs.push(make_item(
+                            &input_run.glyphs,
                             color,
                             Offset::default(),
                             0.0,
@@ -5230,8 +5243,14 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                 {
                     panic!("text shadow geometry is invalid");
                 }
-                let shadow_item =
-                    make_item(shadow.color, shadow.offset, shadow.blur_radius, true, false);
+                let shadow_item = make_item(
+                    &input_run.glyphs,
+                    shadow.color,
+                    shadow.offset,
+                    shadow.blur_radius,
+                    true,
+                    false,
+                );
                 let mut bounds = shadow_item.rect;
                 let blur_outset = 1.5 * shadow.blur_radius;
                 bounds.x -= blur_outset;
@@ -5260,12 +5279,19 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
             } else {
                 rect
             };
-            if self.IsVisible(&cull_bounds) {
+            // Shadows above use the complete run. Text proper uses only
+            // unselected glyphs, even when ::selection is transparent.
+            let originating = match &glyph_selection {
+                Some(range) => range.Originating(&input_run.glyphs),
+                None => Some(Arc::clone(&input_run.glyphs)),
+            };
+            if let Some(glyphs) = originating.filter(|_| self.IsVisible(&cull_bounds)) {
                 if text_clip {
                     // text_painter.cc:683-694: kTextClip forces every paint
                     // color opaque black, drops shadows and resets paint-order
                     // to normal while retaining the used stroke width.
                     glyph_foregrounds.push(make_item(
+                        &glyphs,
                         mask_color,
                         Offset::default(),
                         0.0,
@@ -5279,6 +5305,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                     };
                     if stroke_width > 0.0 {
                         glyph_foregrounds.push(make_item(
+                            &glyphs,
                             mask_color,
                             Offset::default(),
                             0.0,
@@ -5302,6 +5329,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                     for component in SvgPaintOrder(computed_style) {
                         if component == SvgPaintComponent::kFill {
                             glyph_foregrounds.push(make_item(
+                                &glyphs,
                                 text_fill_color,
                                 Offset::default(),
                                 0.0,
@@ -5312,6 +5340,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                             && f64::from(computed_style.TextStrokeWidth()) > 0.0
                         {
                             glyph_foregrounds.push(make_item(
+                                &glyphs,
                                 text_stroke_color,
                                 Offset::default(),
                                 0.0,
@@ -5328,6 +5357,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                             }) || svg_fill.is_some_and(|fill| fill.alpha > 0.0))
                         {
                             let mut item = make_item(
+                                &glyphs,
                                 svg_fill.unwrap_or_default(),
                                 Offset::default(),
                                 0.0,
@@ -5375,6 +5405,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                             && style_values::SvgStrokeWidth(style) > 0.0
                         {
                             let mut item = make_item(
+                                &glyphs,
                                 svg_stroke.unwrap_or_default(),
                                 Offset::default(),
                                 0.0,
@@ -5419,15 +5450,10 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                     }
                 }
             }
-            if let Some(selection_range) = selection_range {
-                let selected_glyphs = SliceGlyphsForSelection(
-                    &input_run.glyphs,
-                    selection_range,
-                    fragment.ViewTextEnd().unwrap_or(selection_range.1),
-                );
-                if selected_glyphs.is_empty() {
-                    continue;
-                }
+            if let Some(selected_glyphs) = glyph_selection
+                .as_ref()
+                .and_then(|range| range.Selected(&input_run.glyphs))
+            {
                 for index in (0..selection_style.text_shadow_count()).rev() {
                     let shadow = selection_style.text_shadow(index);
                     if shadow.color.alpha <= 0.0 {
@@ -5442,29 +5468,33 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                     {
                         panic!("selection text shadow geometry is invalid");
                     }
-                    let mut item =
-                        make_item(shadow.color, shadow.offset, shadow.blur_radius, true, false);
-                    item.glyphs = Arc::clone(&selected_glyphs);
-                    selection_glyph_shadows.push(item);
+                    selection_glyph_shadows.push(make_item(
+                        &selected_glyphs,
+                        shadow.color,
+                        shadow.offset,
+                        shadow.blur_radius,
+                        true,
+                        false,
+                    ));
                 }
                 for component in selection_style.svg_paint_order() {
                     if component == SvgPaintComponent::kFill
                         && selection_style.text_fill_color().alpha > 0.0
                     {
-                        let mut item = make_item(
+                        selection_glyph_foregrounds.push(make_item(
+                            &selected_glyphs,
                             selection_style.text_fill_color(),
                             Offset::default(),
                             0.0,
                             false,
                             false,
-                        );
-                        item.glyphs = Arc::clone(&selected_glyphs);
-                        selection_glyph_foregrounds.push(item);
+                        ));
                     } else if component == SvgPaintComponent::kStroke
                         && selection_style.text_stroke_width() > 0.0
                         && selection_style.text_stroke_color().alpha > 0.0
                     {
                         let mut item = make_item(
+                            &selected_glyphs,
                             selection_style.text_stroke_color(),
                             Offset::default(),
                             0.0,
@@ -5472,7 +5502,6 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                             true,
                         );
                         item.stroke_width = selection_style.text_stroke_width();
-                        item.glyphs = Arc::clone(&selected_glyphs);
                         selection_glyph_foregrounds.push(item);
                     }
                 }
@@ -5573,9 +5602,35 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                 true,
             );
         }
-        for item in &glyph_foregrounds {
-            self.context.borrow_mut().Append(item.clone(), self.node);
-        }
+        let paint_glyphs = |items: Vec<DisplayItem>, clip: Option<(DisplayItemType, PaintRect)>| {
+            let mut context = self.context.borrow_mut();
+            let op = |r#type, rect| DisplayItem {
+                r#type,
+                phase,
+                node_id: fragment.ViewNodeId(),
+                rect,
+                ..Default::default()
+            };
+            if let Some((kind, rect)) = clip {
+                context.Append(op(DisplayItemType::kSave, PaintRect::default()), self.node);
+                context.Append(op(kind, rect), self.node);
+            }
+            for item in items {
+                context.Append(item, self.node);
+            }
+            if clip.is_some() {
+                context.Append(op(DisplayItemType::kRestore, PaintRect::default()), self.node);
+            }
+        };
+        // text_painter.cc:468-506. A cluster crossing an edge appears in
+        // both passes. Keep only its unselected portion in the original color.
+        let clip_out = selection_rect.filter(|_| {
+            svg.is_none() && glyph_selection.as_ref().is_some_and(|range| range.partial)
+        });
+        paint_glyphs(
+            glyph_foregrounds,
+            clip_out.map(|rect| (DisplayItemType::kClipOutRect, rect)),
+        );
         if fragment.ViewTextPaintTimingNonWhitespace() {
             self.context.borrow_mut().SetTextPainted();
         }
@@ -5589,8 +5644,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                 .NotifyTextPaint(FragmentVisualRect(self.node, self.fragment_data));
         }
 
-        // Repaint selected glyphs under the selection clip, preserving ligatures
-        // and fallback runs rather than splitting glyph ids at character offsets.
+        // Paint the selected part with its own fill, stroke and decorations.
         if let Some(rect) = selection_rect {
             if apply_text_fit {
                 AppendTextFitTransform(
@@ -5626,9 +5680,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                 // highlight_painter.cc:961-972 accepts possible partial-
                 // ligature overpaint for SVG because text transforms and
                 // textPath geometry can invalidate a canvas-space clip.
-                for item in selection_glyph_foregrounds {
-                    self.context.borrow_mut().Append(item, self.node);
-                }
+                paint_glyphs(selection_glyph_foregrounds, None);
             } else {
                 // highlight_painter.cc:973-986 inflates the text-proper clip by
                 // ceil(stroke_width / 2). Decoration and background clips keep
@@ -5661,39 +5713,9 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                     physical_box_offset,
                     fragment.ViewSize(),
                 );
-                {
-                    let mut context = self.context.borrow_mut();
-                    context.Append(
-                        DisplayItem {
-                            r#type: DisplayItemType::kSave,
-                            phase,
-                            node_id: fragment.ViewNodeId(),
-                            ..Default::default()
-                        },
-                        self.node,
-                    );
-                    context.Append(
-                        DisplayItem {
-                            r#type: DisplayItemType::kClipRect,
-                            phase,
-                            node_id: fragment.ViewNodeId(),
-                            rect: glyph_clip_rect,
-                            ..Default::default()
-                        },
-                        self.node,
-                    );
-                }
-                for item in selection_glyph_foregrounds {
-                    self.context.borrow_mut().Append(item, self.node);
-                }
-                self.context.borrow_mut().Append(
-                    DisplayItem {
-                        r#type: DisplayItemType::kRestore,
-                        phase,
-                        node_id: fragment.ViewNodeId(),
-                        ..Default::default()
-                    },
-                    self.node,
+                paint_glyphs(
+                    selection_glyph_foregrounds,
+                    Some((DisplayItemType::kClipRect, glyph_clip_rect)),
                 );
             }
             if apply_text_fit {
@@ -8772,38 +8794,64 @@ fn AppendTextFitTransform(
     );
 }
 
-// Source: text_painter.cc:463-487,989-999. ShapeResult::Slice retains every
-// glyph in a cluster that intersects the selected character range. The clip
-// then splits a partially selected ligature geometrically.
-fn SliceGlyphsForSelection(
-    glyphs: &Arc<Vec<PaintGlyph>>,
+// Blink: highlight_painter.cc:382-411,989-999 and text_painter.cc:468-506.
+// Each glyph owns the characters up to the next logical cluster start.
+// Snap the start of each paint range down to its containing cluster, keeping
+// the original glyph positions and visual order (including RTL).
+struct SelectionGlyphRange {
     selection: (u32, u32),
-    text_end: u32,
-) -> Arc<Vec<PaintGlyph>> {
-    if glyphs.is_empty() {
-        return Arc::clone(glyphs);
+    selected_start: u32,
+    trailing_start: u32,
+    partial: bool,
+}
+
+impl SelectionGlyphRange {
+    fn new<'a>(
+        glyphs: impl Iterator<Item = &'a PaintGlyph>,
+        selection: (u32, u32),
+        text_end: u32,
+    ) -> Self {
+        let (start, end) = selection;
+        let mut selected_start = 0;
+        let mut trailing_start = if end == text_end { text_end } else { 0 };
+        for glyph in glyphs {
+            let index = glyph.character_index;
+            if index <= start {
+                selected_start = selected_start.max(index);
+            }
+            if index <= end {
+                trailing_start = trailing_start.max(index);
+            }
+        }
+        Self {
+            selection,
+            selected_start,
+            trailing_start,
+            partial: selected_start < start || trailing_start < end,
+        }
     }
-    let selection = (selection.0.min(selection.1), selection.0.max(selection.1));
-    let mut cluster_starts: Vec<u32> = glyphs.iter().map(|glyph| glyph.character_index).collect();
-    cluster_starts.sort_unstable();
-    cluster_starts.dedup();
-    let selected: Vec<PaintGlyph> = glyphs
-        .iter()
-        .filter(|glyph| {
-            let cluster_start = glyph.character_index;
-            let next = cluster_starts.partition_point(|start| *start <= cluster_start);
-            let cluster_end = cluster_starts
-                .get(next)
-                .copied()
-                .unwrap_or_else(|| text_end.max(cluster_start.saturating_add(1)));
-            cluster_start < selection.1 && cluster_end > selection.0
-        })
-        .cloned()
-        .collect();
-    if selected.len() == glyphs.len() {
-        Arc::clone(glyphs)
-    } else {
-        Arc::new(selected)
+
+    fn Selected(&self, glyphs: &Arc<Vec<PaintGlyph>>) -> Option<Arc<Vec<PaintGlyph>>> {
+        Self::Slice(glyphs, |index| index >= self.selected_start && index < self.selection.1)
+    }
+
+    fn Originating(&self, glyphs: &Arc<Vec<PaintGlyph>>) -> Option<Arc<Vec<PaintGlyph>>> {
+        Self::Slice(glyphs, |index| index < self.selection.0 || index >= self.trailing_start)
+    }
+
+    fn Slice(
+        glyphs: &Arc<Vec<PaintGlyph>>,
+        include: impl Fn(u32) -> bool,
+    ) -> Option<Arc<Vec<PaintGlyph>>> {
+        if glyphs.iter().all(|glyph| include(glyph.character_index)) {
+            return Some(Arc::clone(glyphs));
+        }
+        let kept: Vec<_> = glyphs
+            .iter()
+            .filter(|glyph| include(glyph.character_index))
+            .cloned()
+            .collect();
+        (!kept.is_empty()).then(|| Arc::new(kept))
     }
 }
 
@@ -9059,7 +9107,7 @@ mod background_attachment_tests {
         PixelSnappedBorderBoxRect, ResolveBackgroundDestinationRects,
         ScrollingBackgroundVisualRect, ShouldForceWhiteBackgroundForPrintEconomy,
         ShouldRecordHitTestData, ShouldRecordScrollHitTestDataForPaint,
-        ShouldSkipPaintUnderInvalidationChecking, SliceGlyphsForSelection, SvgSpriteVisualRect,
+        ShouldSkipPaintUnderInvalidationChecking, SelectionGlyphRange, SvgSpriteVisualRect,
         TextColorForWhiteBackground, UpdateImagePaintedRect, UseCachedImageDrawingIfPossible,
         UsedBackgroundGeometryBox,
     };
@@ -10093,12 +10141,18 @@ mod background_attachment_tests {
                 ..Default::default()
             },
         ]);
-        let selected = SliceGlyphsForSelection(&glyphs, (2, 3), 4);
+        let range = SelectionGlyphRange::new(glyphs.iter(), (2, 3), 4);
+        assert!(range.partial);
+        assert!(Arc::ptr_eq(&range.Originating(&glyphs).unwrap(), &glyphs));
+        let selected = range.Selected(&glyphs).unwrap();
         assert_eq!(
             selected.iter().map(|glyph| glyph.id).collect::<Vec<_>>(),
             vec![11, 12]
         );
-        let selected = SliceGlyphsForSelection(&glyphs, (3, 4), 4);
+        let range = SelectionGlyphRange::new(glyphs.iter(), (3, 4), 4);
+        assert!(!range.partial);
+        assert_eq!(range.Originating(&glyphs).unwrap().len(), 3);
+        let selected = range.Selected(&glyphs).unwrap();
         assert_eq!(
             selected.iter().map(|glyph| glyph.id).collect::<Vec<_>>(),
             vec![13]
