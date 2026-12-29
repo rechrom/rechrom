@@ -661,6 +661,9 @@ pub(super) struct WebFrameWidget {
     // (WebFrameWidgetImpl::SetFocus -> WebViewImpl::SetPageFocus); until
     // then the Page counts as active and focused.
     focus_published: Cell<bool>,
+    // The UI receives text state at the end of the document task. Never
+    // carry a request across a change of document or focused control.
+    show_ime_for: Cell<Option<([u64; 2], u64)>>,
     // WebFrameWidgetImpl::doing_drag_and_drop_ (web_frame_widget_impl.h):
     // set by StartDragging once the host runs a drag session, cleared by
     // DragSourceSystemDragEnded; while set, HandleInputEvent ignores input
@@ -692,8 +695,60 @@ impl WebFrameWidget {
             wheel_scroll_active: Cell::new(false),
             scroll_finished_hover_dirty: Cell::new(false),
             focus_published: Cell::new(false),
+            show_ime_for: Cell::new(None),
             doing_drag_and_drop: Cell::new(false),
         }
+    }
+
+    pub(super) fn TextInputInfo(&self) -> Option<interaction::queries::TextInputState> {
+        let doc = self.LocalRoot()?.CurrentDocument()?;
+        doc.Interaction()?.Query().TextInputState(&doc.document.Handle())
+    }
+
+    // WebFrameWidgetImpl::DidHandleGestureEvent (web_frame_widget_impl.cc:4484-4496).
+    // A long press in an empty field only updates state.
+    pub(super) fn DidHandleGestureEvent(&self, event: &interaction::input_events::WebGestureEvent) {
+        use interaction::input_events::web::Type;
+        match event.GetType() {
+            Type::kGestureTap => self.ShowVirtualKeyboard(),
+            Type::kGestureLongPress if self.TextInputInfo().is_some_and(|s| !s.text.is_empty()) => {
+                self.ShowVirtualKeyboard();
+            }
+            _ => {}
+        }
+    }
+
+    // WidgetBase::ShowVirtualKeyboard / UpdateTextInputStateInternal
+    // (widget_base.cc:1233-1236,1300-1310,1353-1355).
+    pub(super) fn ShowVirtualKeyboard(&self) {
+        let target = self.LocalRoot().and_then(|root| {
+            let doc = root.CurrentDocument()?;
+            let node = doc.Interaction()?.Query().State().focused_element?;
+            let token = doc.document.borrow().GetDocument().Token();
+            Some((token, node.Id()))
+        });
+        self.show_ime_for.set(target);
+    }
+
+    pub(super) fn TakeTextInputState(&self) -> Option<interaction::queries::TextInputState> {
+        let target = self.show_ime_for.take();
+        let mut state = self.TextInputInfo()?;
+        // ImeAdapterImpl.java:832-852,529-531. Apply the focused control's
+        // policy before handing an automatic show request to any host.
+        state.show_ime_if_needed = target == Some((state.document_token, state.node_id))
+            && state.mode != interaction::queries::TextInputMode::None
+            && !state.virtual_keyboard_manual;
+        // A tap can focus a control before its widget becomes the active
+        // IME client. The host republishes its state on activation.
+        if state.show_ime_if_needed && !self.Page()?.IsPageActive() {
+            self.show_ime_for.set(target);
+            state.show_ime_if_needed = false;
+        }
+        Some(state)
+    }
+
+    pub(super) fn CancelVirtualKeyboardRequest(&self) {
+        self.show_ime_for.set(None);
     }
 
     /// WebFrameWidgetImpl::doing_drag_and_drop_.

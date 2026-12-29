@@ -22,6 +22,7 @@ extern "C" {
         y: f64,
         width: f64,
         height: f64,
+        show_ime_if_needed: bool,
     );
     fn text_input_end();
 }
@@ -106,6 +107,7 @@ impl TextInputProvider for TextInput {
                 r.y,
                 r.width,
                 r.height,
+                s.show_ime_if_needed,
             )
         }
     }

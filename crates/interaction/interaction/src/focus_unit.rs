@@ -212,6 +212,13 @@ impl FrameFocusLeaves {
 impl LocalFrameFocusClient for FrameFocusLeaves {
     fn FrameEffect(&self, effect: FocusNavigationFrameEffect) {
         match effect {
+            FocusNavigationFrameEffect::ShowVirtualKeyboardOnElementFocus => {
+                if let Some(units) = self.units.upgrade() {
+                    (units.emit)(InteractionOutput::Effect(
+                        InteractionEffect::ShowVirtualKeyboardOnElementFocus,
+                    ));
+                }
+            }
             FocusNavigationFrameEffect::StopAutoscroll => self.StopPageAutoscroll(&|_| {}),
             // FrameSelection::PageActivationChanged repaints the selection
             // and caret of the frame.

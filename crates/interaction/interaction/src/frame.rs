@@ -117,6 +117,9 @@ pub struct TextInputState {
     pub ime_sequence: u64,
     pub input_type: TextInputType,
     pub mode: TextInputMode,
+    pub virtual_keyboard_manual: bool,
+    /// WidgetBase sets this for one outgoing IME update, never on a DOM query.
+    pub show_ime_if_needed: bool,
     pub action: TextInputAction,
     pub text: Vec<u16>,
     pub selection: Range<usize>,
@@ -767,6 +770,11 @@ impl<'a> Interaction<'a> {
                 ime_sequence: self.units.editing.ime_sequence.get(),
                 input_type,
                 mode,
+                // InputMethodController::VirtualKeyboardPolicyOfFocusedElement
+                // (input_method_controller.cc:1947-1959).
+                virtual_keyboard_manual: keyword("virtualkeyboardpolicy").as_deref()
+                    == Some("manual"),
+                show_ime_if_needed: false,
                 action,
                 text: text.to_vec(),
                 selection,

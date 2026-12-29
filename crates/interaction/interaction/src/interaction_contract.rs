@@ -76,6 +76,8 @@ pub enum InteractionEffect {
     ScheduleSelectionchange {
         target: u64,
     },
+    /// Element::Focus → ChromeClient::ShowVirtualKeyboardOnElementFocus.
+    ShowVirtualKeyboardOnElementFocus,
     /// ChromeClient::FocusedElementChanged (focus_controller.cc via
     /// Document::SetFocusedElement → ChromeClientImpl →
     /// WebLocalFrameClient::FocusedElementChanged).

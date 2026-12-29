@@ -306,6 +306,15 @@ impl LocalFrame {
             O::Effect(E::ScheduleSelectionchange { target }) => {
                 doc.QueueSelectionchangeEvent(target);
             }
+            // Element::Focus (element.cc:8524-8533) and WidgetBase::
+            // ShowVirtualKeyboardOnElementFocus (widget_base.cc:1400-1412).
+            O::Effect(E::ShowVirtualKeyboardOnElementFocus) => {
+                if local.IsLocalRoot()
+                    && doc.Interaction().is_some_and(|i| i.Query().HasStickyUserActivation())
+                {
+                    page.widget.ShowVirtualKeyboard();
+                }
+            }
             // ChromeClientImpl::FocusedElementChanged → the local root's
             // WebLocalFrameClient (chrome_client_impl.cc; the host hears the
             // local root's focus only).

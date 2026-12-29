@@ -4287,7 +4287,7 @@ fn document_sequence(
         // Page's document executor can run many resource and BeginFrame tasks
         // between native input events. Enqueue caret feedback only when its
         // value changes. Cursor updates arrive through PageClient::SetCursor.
-        let next_text_input = page.TextInputState();
+        let mut next_text_input = page.TakeTextInputState();
         // Blink widget pixels to window DIPs, before adding the content origin.
         let next_caret = next_text_input.as_ref().and_then(|state| {
             let mut rect = page.TextInputBounds(state)?;
@@ -4297,7 +4297,10 @@ fn document_sequence(
             rect.height /= viewport.scale;
             Some(rect)
         });
-        if caret_feedback.as_ref() != Some(&next_caret)
+        // WidgetBase::UpdateTextInputStateInternal (widget_base.cc:1300).
+        // A repeat tap must reach the IME even when the caret didn't move.
+        if next_text_input.as_ref().is_some_and(|s| s.show_ime_if_needed)
+            || caret_feedback.as_ref() != Some(&next_caret)
             || text_input_feedback.as_ref() != Some(&next_text_input)
         {
             (params.events)(
@@ -4308,6 +4311,9 @@ fn document_sequence(
                 },
             );
             caret_feedback = Some(next_caret);
+            if let Some(state) = &mut next_text_input {
+                state.show_ime_if_needed = false;
+            }
             text_input_feedback = Some(next_text_input);
         }
         queue.collection();

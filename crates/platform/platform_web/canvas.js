@@ -323,6 +323,8 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
           // A Page echo must not overwrite a more recent local IME edit.
           if (!sequence || (m.state?.sequence >>> 0) === sequence)
             client?.updateState(m.state);
+          // A widget request is independent of the editor's text revision.
+          if (m.showImeIfNeeded) client?.activate?.();
           break;
         case 'cursor':
           canvas.style.cursor = m.value.includes('kHand') ? 'pointer' : m.value.includes('kIBeam') ? 'text' : 'auto';
@@ -402,7 +404,6 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
         }
         canvas.setPointerCapture(e.pointerId);
       }
-      if (kind === 2 && e.isPrimary) client?.activate?.();
       if (touch) {
         const x = e.offsetX, y = e.offsetY;
         const args = [kind, e.pointerId, x, y, e.width / 2, e.height / 2, e.pressure,

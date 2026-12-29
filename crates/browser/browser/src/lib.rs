@@ -393,6 +393,10 @@ fn frame_environment_for_view(
 /// (VisualViewport / LocalFrameView geometry with transform overscroll).
 pub fn CreateViewportGeometry(width: u32, height: u32) -> ViewportGeometry {
     ViewportGeometry {
+        // Blink: the widget supplies the main frame's viewport, which has
+        // no LocalOwner (layout_view.cc:445-498). Embedded frames get their
+        // own geometry from UpdateFrameViewSize.
+        is_main_frame: true,
         size: IntSize {
             width: width.try_into().expect("viewport width exceeds i32"),
             height: height.try_into().expect("viewport height exceeds i32"),

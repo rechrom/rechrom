@@ -32,6 +32,7 @@ use super::{
 };
 use crate::core::frame::local_frame_focus::LocalFrameFocus;
 use crate::core::page::focus_controller::{FocusDispatchScope, FocusEventDispatch};
+use crate::core::page::focus_navigation_owner::FocusNavigationFrameEffect;
 use crate::public::mojom::input::focus_type::FocusType;
 
 /// The Editor, FrameSelection and form-control leaves of the Document focus
@@ -308,15 +309,23 @@ impl DocumentFocus {
         else {
             return false;
         };
-        if let Some((controller, frame, target)) = self.lifecycle.PageFocusTarget(id) {
-            return controller.SetFocusedElementWithParamsAndScope(
+        // Element::Focus (element.cc:8450-8452,8517-8533). Focus listeners
+        // may redirect focus before SetFocusedElement returns.
+        let was_focused = self.IsFocusedElementInDocument(id);
+        let accepted = if let Some((controller, frame, target)) = self.lifecycle.PageFocusTarget(id) {
+            controller.SetFocusedElementWithParamsAndScope(
                 Some(target),
                 Some(frame),
                 params,
                 scope,
-            );
+            )
+        } else {
+            SetFocusedElementWithScope(self, Some(element), params, scope)
+        };
+        if accepted && !was_focused && self.IsFocusedElementInDocument(id) {
+            self.lifecycle.FrameEffect(FocusNavigationFrameEffect::ShowVirtualKeyboardOnElementFocus);
         }
-        SetFocusedElementWithScope(self, Some(element), params, scope)
+        accepted
     }
     pub fn SetFocusedElementWithScope(
         &self,

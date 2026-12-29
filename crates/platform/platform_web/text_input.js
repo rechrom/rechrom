@@ -2,13 +2,19 @@
 // lets the host position the IME candidate window and present a soft keyboard.
 export function createTextInput({ canvas, signal, compose, commit, replace, enter }) {
   const doc = canvas.ownerDocument;
-  let active, caret, composing = false, value = '', touchDown = false;
+  const view = doc.defaultView;
+  const keyboard = view.navigator.virtualKeyboard;
+  let active, caret, composing = false, value = '';
   function makeElement(password) {
     const el = doc.createElement(password ? 'input' : 'textarea');
     if (password) el.type = 'password';
     else el.wrap = 'off';
     el.tabIndex = -1;
     el.hidden = true;
+    // Keep native IME focus separate from a widget request to show the
+    // keyboard (Blink input_method_controller.cc:1961-1969).
+    if (typeof keyboard?.show === 'function' && 'virtualKeyboardPolicy' in el)
+      el.virtualKeyboardPolicy = 'manual';
     el.autocomplete = 'off';
     el.autocapitalize = 'off';
     el.spellcheck = false;
@@ -71,23 +77,16 @@ export function createTextInput({ canvas, signal, compose, commit, replace, ente
     active.style.top = rect.top + y + 'px';
     active.style.height = active.style.lineHeight = height + 'px';
   }
-  const view = doc.defaultView;
   view.addEventListener('scroll', position, { capture: true, signal });
   view.addEventListener('resize', position, { signal });
-  function activate() {
-    if (!active || doc.activeElement !== canvas) return;
-    position();
-    active.focus({ preventScroll: true });
+  function focusEditor() {
+    if (active && doc.activeElement === canvas) active.focus({ preventScroll: true });
   }
-  // When the worker answers between touch down and up, focus from the
-  // user gesture itself. Never focus an editor just because a page loaded.
-  canvas.addEventListener('pointerdown', e => {
-    if (e.isPrimary) touchDown = e.pointerType === 'touch';
-  }, { signal });
-  for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, e => {
-    if (e.isPrimary) touchDown = false;
-  }, { signal });
-  canvas.addEventListener('click', activate, { signal });
+  function activate() {
+    focusEditor();
+    if (active && doc.activeElement === active && active.virtualKeyboardPolicy === 'manual')
+      keyboard.show();
+  }
   function updateState(state) {
     if (!state) {
       const old = active;
@@ -113,7 +112,7 @@ export function createTextInput({ canvas, signal, compose, commit, replace, ente
       if (el.selectionStart !== state.start || el.selectionEnd !== state.end)
         el.setSelectionRange(state.start, state.end);
     }
-    if (!touchDown) activate();
+    focusEditor();
   }
   return { elements, updateState, activate };
 }

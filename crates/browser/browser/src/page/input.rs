@@ -79,6 +79,7 @@ impl Page {
             .document
             .Handle();
         if !active {
+            self.state.widget.CancelVirtualKeyboardRequest();
             self.Interaction()
                 .Apply(
                     interaction::mutation::InteractionMutation::CaptureMouseEventsToWidget(false),
@@ -152,9 +153,11 @@ impl Page {
         }).ok().flatten()
     }
     pub fn TextInputState(&self) -> Option<interaction::queries::TextInputState> {
-        // WebFrameWidgetImpl::TextInputInfo of the local root's Document.
-        let document = self.state.MainFrame().CurrentDocument()?.document.Handle();
-        self.Interaction().Query().TextInputState(&document)
+        self.state.widget.TextInputInfo()
+    }
+    /// Only the host publishing IME feedback consumes the widget's request.
+    pub fn TakeTextInputState(&self) -> Option<interaction::queries::TextInputState> {
+        self.state.widget.TakeTextInputState()
     }
     /// TextControlElement's selectionStart/End/Direction for a Page-backed
     /// text field. Keep direction and UTF-16 offsets when a view is reused.
@@ -482,6 +485,33 @@ impl WidgetInputHandler<'_, '_> {
         Ok(())
     }
 
+    // WidgetBaseInputHandler::HandleInputEvent (widget_base_input_handler.cc:
+    // 325-328,460-478). Only events that reached dispatch arrive here.
+    fn DidHandleInputEvent(
+        &self,
+        input: &interaction::input_events::InputEvent,
+        processed: Option<interaction::output::WebInputEventResult>,
+    ) {
+        use interaction::input_events::{InputEvent, MouseButton, MouseEventType, TouchEventType};
+        use interaction::output::WebInputEventResult;
+        let widget = &self.lifecycle.state.widget;
+        match input {
+            InputEvent::Gesture(event) => widget.DidHandleGestureEvent(event),
+            InputEvent::Mouse(event)
+                if event.r#type == MouseEventType::kUp && event.button == MouseButton::kPrimary =>
+            {
+                widget.ShowVirtualKeyboard();
+            }
+            InputEvent::Touch(event)
+                if event.r#type == TouchEventType::kEnd
+                    && processed.is_some_and(|r| r != WebInputEventResult::kNotHandled) =>
+            {
+                widget.ShowVirtualKeyboard();
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn HandleInputEvent(
         &mut self,
         input: &::interaction::input_events::InputEvent,
@@ -654,6 +684,7 @@ impl WidgetInputHandler<'_, '_> {
             }
         }
         self.CompleteInputEffects();
+        self.DidHandleInputEvent(input, result.input_result);
         if packet.is_none() {
             self.queue.DidDispatchImmediateInput(input);
         }

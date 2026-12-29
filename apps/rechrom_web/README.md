@@ -578,8 +578,10 @@ queries and the maximum touch count come from the host browser at startup.
 The default `createTextInput` provider attaches a transparent native editor
 at the focused control's caret. The Page owns the text, selection and
 composition. This works for the address bar and guest text fields. The
-host browser decides whether to show a soft keyboard and may require a
-direct tap. Pass `textInput: null` for hardware key events only.
+widget requests a soft keyboard after input dispatch, including on a
+repeat tap that leaves the caret unchanged. The host uses the VirtualKeyboard
+API where available and native focus elsewhere. The outer browser can
+restrict keyboard display. Pass `textInput: null` for hardware key events only.
 
 To provide a different native client, pass a factory as `textInput` to
 `createBrowser`. It receives one object per canvas with these properties.
@@ -591,8 +593,10 @@ To provide a different native client, pass a factory as `textInput` to
   All offsets are UTF-16 code units. `enter()` delivers a Return key.
 
 Return an object with `updateState(state)`, optional `elements` that share
-canvas focus and keyboard dispatch, and optional `activate()` for a primary
-pointer release. State includes `value`, `start`, `end`, `inputType`, `inputMode`,
+canvas focus and keyboard dispatch, and optional `activate()` to honor a
+keyboard request from the widget. The SDK calls it after applying the
+editor update, including when the editor already has focus. State includes
+`value`, `start`, `end`, `inputType`, `inputMode`,
 `enterKeyHint`, `sequence` and a canvas-local `caret` rectangle. Passwords are
 masked. A null state discards preedit and releases the previous editor.
 Only install trusted providers since they receive field data and input.

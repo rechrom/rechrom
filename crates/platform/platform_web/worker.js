@@ -32,7 +32,8 @@ const rechrom = {
   title(ptr, length) { send({ type: 'title', value: read(ptr, length) }); },
   cursor(ptr, length) { send({ type: 'cursor', value: read(ptr, length) }); },
   close_window() { send({ type: 'close' }); },
-  text_input(editor, sequence, ptr, length, start, end, kind, mode, action, x, y, width, height) {
+  text_input(editor, sequence, ptr, length, start, end, kind, mode, action,
+             x, y, width, height, showImeIfNeeded) {
     // Copy the borrowed UTF-16 snapshot before returning to Rust.
     const units = new Uint16Array(memory.buffer, ptr, ptr ? length : 0);
     let value = '';
@@ -41,8 +42,10 @@ const rechrom = {
     const inputType = ['text', 'textarea', 'password', 'search', 'email', 'number', 'tel', 'url'][kind];
     const inputMode = ['', 'none', 'text', 'tel', 'url', 'email', 'numeric', 'decimal', 'search'][mode];
     const enterKeyHint = ['', 'enter', 'done', 'go', 'next', 'previous', 'search', 'send'][action];
-    send({ type: 'text', editor, state: { sequence, inputType, inputMode, enterKeyHint,
-      value: ptr ? value : '•'.repeat(length), start, end, caret: { x, y, width, height } } });
+    send({ type: 'text', editor, showImeIfNeeded: !!showImeIfNeeded, state: {
+      sequence, inputType, inputMode, enterKeyHint, value: ptr ? value : '•'.repeat(length),
+      start, end, caret: { x, y, width, height },
+    } });
   },
   text_input_end() { send({ type: 'text', state: null }); },
   present_rgba(ptr, width, height, rects, count, id) {

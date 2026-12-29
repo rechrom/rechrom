@@ -87,6 +87,7 @@ pub struct FocusNavigationFrameState {
 pub enum FocusNavigationFrameEffect {
     SelectionFrameIsFocused(bool),
     DidFocus,
+    ShowVirtualKeyboardOnElementFocus,
     StopAutoscroll,
     WillChangeInputMethodFocus,
     SelectionPageActivationChanged,

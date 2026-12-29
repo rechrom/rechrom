@@ -19,6 +19,8 @@ input { display:block; box-sizing:border-box; padding:5px; font-size:24px;
 <div id="glyphs"><span>中</span><span>文</span><span>中</span></div>
 <input id="field"><input inputmode="numeric" enterkeyhint="next">
 <input type="password" value="secret">
+<input inputmode="none" style="position:absolute;left:510px;top:75px;width:200px">
+<input virtualkeyboardpolicy="manual" inputmode="tel" style="position:absolute;left:510px;top:150px;width:200px">
 <div id="pad"></div>
 <script>
 const pad = document.getElementById('pad');
@@ -59,8 +61,18 @@ def main():
                 content_type="text/html", body="<body style='background:#174637'>Second page"))
             cdp = page.context.new_cdp_session(page)
             cdp.send("Emulation.setTouchEmulationEnabled", dict(enabled=True, maxTouchPoints=5))
-            # The UI worker may be ready long before the first pixels arrive.
             page.add_init_script("""{
+              // Desktop touch emulation has no Android IME. Check requests
+              // at the native API boundary, including the policy Blink sees.
+              const keyboard = navigator.virtualKeyboard;
+              const show = keyboard.show;
+              window.keyboardRequests = [];
+              keyboard.show = function() {
+                const el = document.activeElement;
+                keyboardRequests.push([el.tagName, el.inputMode, el.virtualKeyboardPolicy]);
+                return show.call(this);
+              };
+              // The UI worker may be ready long before the first pixels arrive.
               const proto = CanvasRenderingContext2D.prototype;
               const put = proto.putImageData;
               let area = 0;
@@ -115,6 +127,11 @@ def main():
               const r = input.getBoundingClientRect();
               return input.inputMode === 'text' && r.x > 29 && r.x < 60 && r.y > 100 && r.y < 150;
             }""")
+            # A second tap outside the double-tap interval must reach the IME
+            # even with identical editor, text, selection and caret geometry.
+            page.wait_for_timeout(350)
+            page.touchscreen.tap(145, 135)
+            page.wait_for_function("keyboardRequests.length >= 2")
             for text in ["zhong", "zhongwen"]:
                 cdp.send("Input.imeSetComposition", dict(
                     text=text, selectionStart=len(text), selectionEnd=len(text)))
@@ -128,6 +145,10 @@ def main():
             page.touchscreen.tap(145, 285)
             page.wait_for_function("""document.activeElement.type === 'password' &&
                                       document.activeElement.value === '••••••'""")
+            page.touchscreen.tap(625, 210)
+            page.wait_for_function("document.activeElement.inputMode === 'none'")
+            page.touchscreen.tap(625, 285)
+            page.wait_for_function("document.activeElement.inputMode === 'tel'")
             page.touchscreen.tap(650, 435)
             page.wait_for_function("document.activeElement.tagName === 'CANVAS'")
             page.touchscreen.tap(340, 60)
@@ -137,6 +158,11 @@ def main():
               return input.enterKeyHint === 'go' && input.selectionEnd > input.selectionStart &&
                      r.x > 120 && r.x < 870 && r.y > 40 && r.y < 85;
             }""")
+            # Tap inside the selected address. Mapping its
+            # selection rect must stop at the toolbar Page's own viewport.
+            page.wait_for_timeout(350)
+            page.touchscreen.tap(340, 60)
+            page.wait_for_function("keyboardRequests.filter(r => r[1] === 'search').length >= 2")
             page.keyboard.insert_text("中文")
             page.keyboard.press("Backspace")
             page.wait_for_function("document.activeElement.value === '中'")
@@ -148,7 +174,17 @@ def main():
             page.keyboard.insert_text(address)
             page.keyboard.press("Enter")
             page.wait_for_function("color() === '23,70,55'")
-            print("Passed Chinese host glyphs, mouse, touch, multi-touch cancellation, composition, editor changes and address navigation at 2x")
+            requests = page.evaluate("keyboardRequests")
+            assert requests == [
+                ["TEXTAREA", "text", "manual"],
+                ["TEXTAREA", "text", "manual"],
+                ["TEXTAREA", "numeric", "manual"],
+                ["INPUT", "text", "manual"],
+                ["TEXTAREA", "search", "manual"],
+                ["TEXTAREA", "search", "manual"],
+            ], requests
+            print("Passed Chinese host glyphs, mouse, touch, multi-touch cancellation, composition, "
+                  "keyboard requests, editor changes and address navigation at 2x")
         finally:
             browser.close()
 
