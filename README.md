@@ -37,14 +37,16 @@
 
 ## Desktop, mobile, WebAssembly, and Node.js
 
-Desktop, iOS, Android, and Web share one Rust browser application.
-The platform layer routes input to the browser and presents frames
-through each host’s OutputDevice.
+Desktop, iOS, Android, and Web use `browser_app::Application::new` to create
+the same Rust browser core. Each host implements the platform interfaces
+to send input events to the core and present the frames it renders.
 
 ```text
-          browser_app
-       input ▲   ▼ frames
-            platform
+   browser_app (browser core)
+             ▲   │
+       input │   │ frames
+             │   ▼
+  platform (shared interfaces)
     ┌───────┬──┴────┬──────┐
  Desktop   iOS   Android  Web
     ├─ Windows          (Wasm)
@@ -58,7 +60,7 @@ on the same engine. Native apps bundle the engine and need no system WebView.
 
 - **[Windows, macOS, Linux](apps/rechrom_desktop)** — Run in a native window or headless.
 - **[iOS](apps/rechrom_ios) and [Android](apps/rechrom_android)** — Both apps share a floating address bar and reuse tab frames for previews.
-- **[Web (Wasm)](examples/browser-in-browser)** — Rechrom runs inside another browser using Web Workers and a canvas.
+- **[Web (Wasm)](examples/browser-in-browser)** — Call `createBrowser({ canvas })` to run Rechrom in Web Workers and render to a canvas.
 - **[Node.js](tools/browser_drivers.mjs)** — The driver launches headless Rechrom to read the DOM and capture screenshots.
 
 ## What you can build
