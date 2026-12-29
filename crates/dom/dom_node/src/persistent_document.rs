@@ -2485,6 +2485,7 @@ impl PersistentDocument {
             })
     }
 
+    #[inline]
     pub fn RootHandle(&self) -> crate::Node {
         crate::Node {
             arena_id: self.arena_id,
@@ -12967,6 +12968,7 @@ impl DOM {
             document: PersistentDocument::new(),
         }
     }
+    #[inline]
     pub fn GetDocument(&self) -> &PersistentDocument {
         &self.document
     }

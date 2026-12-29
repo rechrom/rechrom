@@ -34,6 +34,7 @@ impl NodeReferenceQueue {
     pub fn TakeChanges(&self) -> Vec<NodeReferenceChange> {
         std::mem::take(&mut *self.pending.borrow_mut())
     }
+    #[inline]
     pub fn HasChanges(&self) -> bool {
         !self.pending.borrow().is_empty()
     }

@@ -86,6 +86,7 @@ pub fn PendingActivityMayHaveChanged() {
     PENDING_ACTIVITY_EPOCH.with(|epoch| epoch.set(epoch.get().wrapping_add(1)));
 }
 /// The current [`PendingActivityMayHaveChanged`] epoch of this thread.
+#[inline]
 pub fn PendingActivityEpoch() -> u64 {
     PENDING_ACTIVITY_EPOCH.with(std::cell::Cell::get)
 }

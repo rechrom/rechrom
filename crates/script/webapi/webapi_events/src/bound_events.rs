@@ -369,12 +369,17 @@ impl BoundEvents {
     /// root drops). An event still being dispatched (the whole script turn
     /// of a click or popstate handler) changes nothing until it finishes, so
     /// it does not make every synchronization of that turn a full drain.
+    /// Probed after every host call: with no active event (the common case
+    /// outside a dispatch) it answers without building a set iterator, the
+    /// same answer `any` gives over no ids.
+    #[inline]
     pub fn HasChanges(&self) -> bool {
         !self.pending.is_empty()
-            || self
-                .active
-                .iter()
-                .any(|id| self.records.get(id).is_none_or(|bound| bound.Finished()))
+            || !self.active.is_empty()
+                && self
+                    .active
+                    .iter()
+                    .any(|id| self.records.get(id).is_none_or(|bound| bound.Finished()))
     }
     pub fn TakeChanges(&mut self) -> Vec<C> {
         let records = &self.records;

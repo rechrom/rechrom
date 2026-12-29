@@ -416,13 +416,29 @@ pub(super) fn StateAt(registry: &NamespaceRegistry, index: usize) -> Option<Rc<R
 /// Whether `probe` holds for some state of the registry (the Context root
 /// first), visiting them in place: neither the registry nor a state handle
 /// is cloned, so the per-call clean-graph check allocates nothing.
+///
+/// `caller` is a live state the caller already holds (the namespace of the
+/// host call). When the root `Weak` points at that same allocation the root
+/// is probed through `caller` without an upgrade: `caller` keeps the
+/// allocation's strong count above zero, so `upgrade()` would return that
+/// very `Rc` and the probe would see the same `RefCell`. Any other root
+/// (another state, or a dangling `Weak::new()`, whose pointer never equals a
+/// live `Rc`'s) is upgraded exactly as before.
 pub(super) fn AnyState(
     registry: &NamespaceRegistry,
+    caller: &Rc<RefCell<State>>,
     mut probe: impl FnMut(&RefCell<State>) -> bool,
 ) -> bool {
-    if let Some(root) = registry.root.borrow().upgrade() {
-        if probe(&*root) {
-            return true;
+    {
+        let root = registry.root.borrow();
+        if std::ptr::eq(root.as_ptr(), Rc::as_ptr(caller)) {
+            if probe(&**caller) {
+                return true;
+            }
+        } else if let Some(root) = root.upgrade() {
+            if probe(&*root) {
+                return true;
+            }
         }
     }
     registry.states.borrow().iter().any(|state| probe(&**state))

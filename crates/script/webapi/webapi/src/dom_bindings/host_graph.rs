@@ -31,6 +31,14 @@ pub(super) struct DOMHostGraph {
             Rc<dom::node_references::NodeReferenceQueue>,
         >,
     >,
+    /// The values of `streams`, for HasChanges' `any` probe only (whose
+    /// answer does not depend on visiting order; TakeChanges still drains in
+    /// the map's order). Invariant: the same set of queues as
+    /// `streams.values()`, because the map's one writer (TakeChanges' insert
+    /// of a key IsSubscribed just reported absent, so never a replacement)
+    /// pushes the same `Rc` here, and nothing removes from either. Probing a
+    /// Vec avoids a hash-table iterator at every synchronization.
+    stream_queues: RefCell<Vec<Rc<dom::node_references::NodeReferenceQueue>>>,
     /// The last Document root found in, or inserted into, `streams`.
     /// Invariant: `streams` only ever gains entries (TakeChanges inserts;
     /// nothing removes), so a key recorded here stays a key of `streams`,
@@ -90,6 +98,7 @@ impl DOMHostGraph {
             listeners,
             events,
             streams: Default::default(),
+            stream_queues: Default::default(),
             subscribed_root: Cell::new(None),
             published_anchors: Cell::new(None),
             pending: Default::default(),
@@ -419,10 +428,12 @@ impl HostObjectTraceSource for DOMHostGraph {
                 return true;
             }
         }
+        // `stream_queues` holds exactly the queues of `streams` (see its
+        // invariant), and NodeReferenceQueue::HasChanges is a pure read.
         if self
-            .streams
+            .stream_queues
             .borrow()
-            .values()
+            .iter()
             .any(|stream| stream.HasChanges())
         {
             return true;
@@ -476,6 +487,7 @@ impl HostObjectTraceSource for DOMHostGraph {
             let key = document.RootHandle();
             if !self.IsSubscribed(key) {
                 let stream = document.SubscribeNodeReferences();
+                self.stream_queues.borrow_mut().push(stream.clone());
                 self.streams.borrow_mut().insert(key, stream);
                 self.subscribed_root.set(Some(key));
             }

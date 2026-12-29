@@ -352,6 +352,7 @@ impl PersistentDocument {
         }
     }
     /// Whether ElementInternalsAnchorReferences would report any element.
+    #[inline]
     pub fn HasElementInternalsAnchorReferences(&self) -> bool {
         !self.custom_elements.internals.is_empty()
     }
@@ -366,6 +367,7 @@ impl PersistentDocument {
     /// validation anchor in Trace() during GC, so it has no per-call cost;
     /// this generation keeps the wrapper-graph publication equally free on
     /// calls that changed nothing.
+    #[inline]
     pub fn ElementInternalsAnchorGeneration(&self) -> u64 {
         self.custom_elements.internals_anchor_generation
     }

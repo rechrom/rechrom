@@ -530,7 +530,7 @@ pub(super) fn SynchronizeReleased(
 ) -> JsResult<Vec<JsObject>> {
     // The common case (no collection since the last call) neither clones
     // the registry nor a namespace handle.
-    if !host_namespaces::AnyState(&state.borrow().namespaces, NamespaceReleased) {
+    if !host_namespaces::AnyState(&state.borrow().namespaces, state, NamespaceReleased) {
         return Ok(Vec::new());
     }
     let registry = state.borrow().namespaces.clone();
@@ -552,7 +552,7 @@ pub(super) fn SynchronizeHostGraph(
     ctx: &mut Context,
     state: &Rc<RefCell<State>>,
 ) -> JsResult<Vec<JsObject>> {
-    if !host_namespaces::AnyState(&state.borrow().namespaces, NamespaceHasChanges) {
+    if !host_namespaces::AnyState(&state.borrow().namespaces, state, NamespaceHasChanges) {
         SKIPPED_SYNCS.with(|skipped| skipped.set(skipped.get() + 1));
         return Ok(Vec::new());
     }

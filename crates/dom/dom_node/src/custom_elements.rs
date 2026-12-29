@@ -384,11 +384,13 @@ impl PersistentDocument {
     }
 
     /// Whether PendingCustomElementReferenceRoots would name any node.
+    /// Probed by the wrapper graph after every host call: an empty map (the
+    /// common case) answers without building a table iterator, the same
+    /// answer `any` gives over no values.
+    #[inline]
     pub fn HasPendingCustomElementReferenceRoots(&self) -> bool {
-        self.custom_elements
-            .reactions
-            .values()
-            .any(|queue| !queue.is_empty())
+        let reactions = &self.custom_elements.reactions;
+        !reactions.is_empty() && reactions.values().any(|queue| !queue.is_empty())
     }
 
     /// Nodes retained by the source custom-element reaction queues.
