@@ -51,6 +51,7 @@ use dom::{
 };
 use foundation::{AtomicString, DisplayAdjustmentContext, Persistent, TrustedIdentityHashMap};
 use crate::container_query_evaluator::{NodeComputedStyleMap, NodeCustomPropertiesMap};
+use style_values::css_registry::{CSSModule, CSS_REGISTRY};
 use style_values::{CSSPropertyID, EDisplay, EOverflow, EOverflowWrap, EScrollbarWidth, EUserModify, EUserSelect};
 use layout_style::css::white_space::EWhiteSpace;
 use layout_style::style::{
@@ -209,6 +210,18 @@ impl<'a> UserAgentStyleSheetInput<'a> {
     }
 }
 
+// @container owns condition matching. A size container can also
+// supply cqw/cqh without a single conditional rule in the document.
+const TRACK_CONTAINERS: bool = CSS_REGISTRY.Contains(CSSModule::ContainerQueries)
+    || CSS_REGISTRY.Contains(CSSModule::Containment);
+
+#[derive(Default)]
+struct ContainerDependencies {
+    elements: HashSet<usize>,
+    layout_nodes: HashSet<usize>,
+    invalidated: HashSet<usize>,
+}
+
 // cpp: document.h:729,2856; document.cc:1103; style_engine.cc:251-286 StyleEngine,
 // 673-734 UpdateActiveStyleSheets / 4195-4238 UpdateStyleAndLayoutTree;
 // style_resolver.cc:1378-1505 ResolveStyle.
@@ -305,7 +318,6 @@ pub struct DocumentStyleEngine {
     // result set alongside the resolved styles so the Rust boundary does not
     // rescan every connected element on each computed style resize sample.
     viewport_dependent_elements: HashSet<usize>,
-    container_dependent_elements: HashSet<usize>,
     // SVGResources retains the live clients of paint servers. Keep the same
     // sparse resident set so an ordinary style update does not rediscover SVG
     // clients by scanning every resolved HTML style in the document.
@@ -353,8 +365,7 @@ pub struct DocumentStyleEngine {
         >,
     >,
     container_states: HashMap<usize, ContainerState>,
-    layout_container_nodes: HashSet<usize>,
-    invalidated_container_nodes: HashSet<usize>,
+    container_dependencies: [ContainerDependencies; TRACK_CONTAINERS as usize],
     property_registry: crate::property_registry::PropertyRegistry,
     color_scheme_settings: style_builder::ColorSchemeSettings,
     font_metrics: Option<Rc<dyn style_builder::FontMetricsResolver>>,

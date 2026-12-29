@@ -188,6 +188,7 @@ fn DispatchRule(
         "CSSConditionRule" => idl::DispatchCSSConditionRule(binding, operation, member, arguments),
         "CSSStyleRule" => idl::DispatchCSSStyleRule(binding, operation, member, arguments),
         "CSSMediaRule" => idl::DispatchCSSMediaRule(binding, operation, member, arguments),
+        #[cfg(css_container_queries)]
         "CSSContainerRule" => idl::DispatchCSSContainerRule(binding, operation, member, arguments),
         "CSSImportRule" => idl::DispatchCSSImportRule(binding, operation, member, arguments),
         "CSSKeyframesRule" => idl::DispatchCSSKeyframesRule(binding, operation, member, arguments),

@@ -7,6 +7,7 @@
 //! the translated `media_query_container::EvalContainerNode` path.
 #![allow(non_snake_case, dead_code)]
 
+use style_model::css_registry::{CSSModule, CSS_REGISTRY};
 use crate::{
     custom_properties::{
         AttributeResolutionState, AttributeResolver, CustomProperties,
@@ -330,6 +331,11 @@ impl ContainerQueryEvaluator<'_> {
         subject: usize,
         pseudo: PseudoId,
     ) -> Option<usize> {
+        // The query fast path walks ancestors eagerly. Unit conversion
+        // independently uses FindContainer with a physical-axis selector.
+        if !CSS_REGISTRY.Contains(CSSModule::ContainerQueries) {
+            return None;
+        }
         let mut candidate = if pseudo == PseudoId::kPseudoIdNone {
             self.FlatTreeParentElement(subject)
         } else {
@@ -439,6 +445,9 @@ impl ContainerQueryEvaluator<'_> {
         container: usize,
         query: &ContainerQuery,
     ) -> Result<ContainerQueryResult, &'static str> {
+        if !CSS_REGISTRY.Contains(CSSModule::ContainerQueries) {
+            return Err("container-queries-disabled");
+        }
         let Some(condition) = query.Query() else {
             return Ok(ContainerQueryResult {
                 value: KleeneValue::kTrue,

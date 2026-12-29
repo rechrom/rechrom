@@ -85,6 +85,7 @@ bash examples/browser-in-browser/build.sh --dedup --minimal-web-api --images \
 | Motion | `transforms`, `motion`, `animations`, `view-transitions` |
 | Typography and content | `fonts`, `writing-modes`, `text`, `text-decoration`, `lists`, `math` |
 | Other properties | `interaction`, `descriptor-names` |
+| Container queries | `container-queries` |
 | Stylesheet registrations | `property-rules` |
 | Custom functions and mixins | `css-functions`, `mixins` |
 | Stylesheet rule editing | `cssom-editing` |
@@ -97,6 +98,12 @@ These resources use the selected properties and do not enable any additional
 property IDs. Include `property-rules` to parse and cascade `@property`.
 Unregistered custom properties, `var()` and script registrations remain
 available independently.
+
+`container-queries` enables `@container` rules and `CSSContainerRule`.
+Include `containment` as well to define named or size containers with
+`container-name` and `container-type`. Container units such as `cqw` and
+`cqh`, media queries and CSS `if(style(...))` work independently of
+`container-queries`.
 
 `cssom-editing` enables insertion and removal of individual rules, plus
 changes to selectors, rule declarations, media lists and keyframes.

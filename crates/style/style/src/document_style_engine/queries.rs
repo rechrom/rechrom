@@ -123,12 +123,22 @@ impl<'a> StyleQuery<'a> {
     /// RuleFeatureSet container-query metadata StyleEngine consults before
     /// UpdateStyleAndLayoutTreeForContainer).
     pub fn HasContainerQueries(self) -> bool {
+        if !CSS_REGISTRY.Contains(CSSModule::ContainerQueries) {
+            return false;
+        }
         self.engine.active_sheets.iter().any(|(sheet, _)| {
             sheet
                 .rules
                 .iter()
                 .any(|rule| !rule.container_conditions.is_empty())
         })
+    }
+
+    /// Layout also publishes sizes for container-relative units when
+    /// styles use them outside @container rules.
+    pub fn NeedsContainerSizes(self) -> bool {
+        self.HasContainerQueries()
+            || self.engine.container_dependencies.first().is_some_and(|deps| !deps.elements.is_empty())
     }
 
     /// Source style_engine.cc:4659-4671. The Page supplies its live preferred

@@ -745,7 +745,7 @@ pub struct ParsedStyleRule {
     pub selector_source: String,
     pub declaration_source: String,
     pub scope_conditions: Vec<Rc<crate::style_scope::StyleScope>>,
-    pub container_conditions: Vec<Rc<ContainerSet>>,
+    pub container_conditions: cssom::ContainerConditions<Rc<ContainerSet>>,
     pub media: Vec<Rc<QuerySet>>,
     pub layers: Vec<LayerSegment>,
     pub source_order: u32,
@@ -854,7 +854,7 @@ pub struct ParsedNestedDeclarationsRule {
     pub rule: Rc<crate::style_rule_nested_declarations::StyleRuleNestedDeclarations>,
     pub declaration_source: String,
     pub scope_conditions: Vec<Rc<crate::style_scope::StyleScope>>,
-    pub container_conditions: Vec<Rc<ContainerSet>>,
+    pub container_conditions: cssom::ContainerConditions<Rc<ContainerSet>>,
     pub media: Vec<Rc<QuerySet>>,
     pub layers: Vec<LayerSegment>,
     pub source_order: u32,
@@ -1135,7 +1135,7 @@ fn Flatten(
                     .Substring(range.body_start, range.declaration_end - range.body_start)
                     .ToString(),
                 scope_conditions: scopes.to_vec(),
-                container_conditions: containers.to_vec(),
+                container_conditions: containers.iter().cloned().collect(),
                 media: media.to_vec(),
                 layers: layers.to_vec(),
                 source_order: position,
@@ -1315,7 +1315,7 @@ fn Flatten(
                 }
             }
         }
-        StyleRuleBase::Container(container) => {
+        StyleRuleBase::Container(container) if CSS_REGISTRY.Contains(CSSModule::ContainerQueries) => {
             TakeRange(ranges, RuleType::kContainer);
             let mut chain = containers.to_vec();
             chain.push(Rc::new(container.GetContainerQuerySet().clone()));
@@ -1407,7 +1407,7 @@ fn Flatten(
                                 range.body_end,
                             ),
                             scope_conditions: scopes.to_vec(),
-                            container_conditions: containers.to_vec(),
+                            container_conditions: containers.iter().cloned().collect(),
                             media: media.to_vec(),
                             layers: layers.to_vec(),
                             source_order: position,

@@ -1368,6 +1368,7 @@ impl<'a> StyleResolverState<'a> {
         bindings
             .ConditionalLocals()
             .iter()
+            .flatten()
             .map(|(name, candidates)| {
                 (
                     AtomicString::from_utf16(name.Span16().unwrap_or_default()),

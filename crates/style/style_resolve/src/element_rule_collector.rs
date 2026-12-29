@@ -42,6 +42,7 @@
 // requests kCollectingCSSRules or passes a usage tracker.
 #![allow(non_snake_case, non_camel_case_types)]
 
+use style_model::css_registry::{CSSModule, CSS_REGISTRY};
 use crate::container_query_evaluator::{
     ApplyContainerUnitDependencies, ContainerQueryEvaluator, ContainerSelector,
 };
@@ -787,7 +788,7 @@ pub struct ElementRuleCollector<'a, 'd> {
     current_rule_tree_scope_: Option<usize>,
     matched_rules_: Vec<MatchedRule>,
     candidates_considered_: usize,
-    container_selector_cache_: ContainerSelectorCache,
+    container_selector_cache_: style_model::css_module_storage!(ContainerQueries, ContainerSelectorCache),
     style_rule_list_: Option<StyleRuleList>,
     // cpp: StyleRecalcContext::style_scope_frame (style_recalc_context.h):
     // Blink creates one StyleScopeFrame for the element being styled and
@@ -836,7 +837,7 @@ impl<'a, 'd> ElementRuleCollector<'a, 'd> {
             current_rule_tree_scope_: None,
             matched_rules_: Vec::new(),
             candidates_considered_: 0,
-            container_selector_cache_: ContainerSelectorCache::default(),
+            container_selector_cache_: Default::default(),
             style_rule_list_: None,
             style_scope_frame_: std::cell::OnceCell::new(),
             result_: result,
@@ -965,9 +966,10 @@ impl<'a, 'd> ElementRuleCollector<'a, 'd> {
         }
         selector.SetDependencyFlags(self.result_);
         let key = (start, query as *const ContainerQuery as usize);
-        let container = *self
-            .container_selector_cache_
-            .selected
+        let Some(cache) = self.container_selector_cache_.first_mut() else {
+            return false;
+        };
+        let container = *cache.selected
             .entry(key)
             .or_insert_with(|| runtime.FindContainer(start, &selector));
         let Some(container) = container else {
@@ -1172,13 +1174,12 @@ impl<'a, 'd> ElementRuleCollector<'a, 'd> {
             if STOP {
                 return true;
             }
-            let queries = SeekInterval(
-                set.ContainerQueryIntervals(),
-                &mut query_cursor,
-                data.GetPosition(),
-            )
-            .cloned();
-            if let Some(ref queries) = queries {
+            let queries = if CSS_REGISTRY.Contains(CSSModule::ContainerQueries) {
+                SeekInterval(set.ContainerQueryIntervals(), &mut query_cursor, data.GetPosition())
+            } else {
+                None
+            };
+            if let Some(queries) = queries {
                 if self.GetPseudoId() != PseudoId::kPseudoIdNone
                     || result.dynamic_pseudo == PseudoId::kPseudoIdNone
                 {

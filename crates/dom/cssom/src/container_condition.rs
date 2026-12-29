@@ -3,7 +3,39 @@
 //! No condition text parser or document-owned registry lives in CSSOM.
 #![allow(non_camel_case_types)]
 use foundation::{AtomicString};
-use style_values::{CSSValueID};
+use style_values::CSSValueID;
+
+type ConditionStorage<T> = style_values::css_module_storage!(ContainerQueries, Vec<T>);
+
+/// The ancestor conditions of a parsed or projected style rule. Both
+/// representations expose a slice and omit the vector in reduced builds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContainerConditions<T>(ConditionStorage<T>);
+
+impl<T> Default for ContainerConditions<T> {
+    fn default() -> Self {
+        Self(Default::default())
+    }
+}
+
+impl<T> FromIterator<T> for ContainerConditions<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
+        let mut conditions = Self::default();
+        if let Some(chain) = conditions.0.first_mut() {
+            *chain = iter.into_iter().collect();
+        }
+        conditions
+    }
+}
+
+impl<T> std::ops::Deref for ContainerConditions<T> {
+    type Target = [T];
+
+    fn deref(&self) -> &[T] {
+        self.0.first().map(Vec::as_slice).unwrap_or_default()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CSSContainerNumber(u64);
 impl CSSContainerNumber {

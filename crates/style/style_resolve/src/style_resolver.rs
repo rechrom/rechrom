@@ -2274,9 +2274,11 @@ impl<'d> StyleResolver<'d> {
             match_result.HasNonUniversalHighlightPseudoStyles(),
         );
         builder.SetHasNonUaHighlightPseudoStyles(match_result.HasNonUaHighlightPseudoStyles());
-        builder.SetHighlightsDependOnSizeContainerQueries(
-            match_result.HighlightsDependOnSizeContainerQueries(),
-        );
+        if CSS_REGISTRY.Contains(CSSModule::ContainerQueries) {
+            builder.SetHighlightsDependOnSizeContainerQueries(
+                match_result.HighlightsDependOnSizeContainerQueries(),
+            );
+        }
         if match_result.HasFlag(MatchFlag::kAffectedByDrag) {
             builder.SetAffectedByDrag();
         }
@@ -2292,20 +2294,22 @@ impl<'d> StyleResolver<'d> {
         if match_result.HasFlag(MatchFlag::kAffectedByStartingStyle) {
             builder.SetIsStartingStyle();
         }
-        if match_result.DependsOnSizeContainerQueries() {
-            builder.SetDependsOnSizeContainerQueries(true);
-        }
-        if match_result.DependsOnStyleContainerQueries() {
-            builder.SetDependsOnStyleContainerQueries(true);
-        }
-        if match_result.DependsOnScrollStateContainerQueries() {
-            builder.SetDependsOnScrollStateContainerQueries(true);
-        }
-        if match_result.DependsOnAnchoredContainerQueries() {
-            builder.SetDependsOnAnchoredContainerQueries(true);
-        }
-        if match_result.FirstLineDependsOnSizeContainerQueries() {
-            builder.SetFirstLineDependsOnSizeContainerQueries(true);
+        if CSS_REGISTRY.Contains(CSSModule::ContainerQueries) {
+            if match_result.DependsOnSizeContainerQueries() {
+                builder.SetDependsOnSizeContainerQueries(true);
+            }
+            if match_result.DependsOnStyleContainerQueries() {
+                builder.SetDependsOnStyleContainerQueries(true);
+            }
+            if match_result.DependsOnScrollStateContainerQueries() {
+                builder.SetDependsOnScrollStateContainerQueries(true);
+            }
+            if match_result.DependsOnAnchoredContainerQueries() {
+                builder.SetDependsOnAnchoredContainerQueries(true);
+            }
+            if match_result.FirstLineDependsOnSizeContainerQueries() {
+                builder.SetFirstLineDependsOnSizeContainerQueries(true);
+            }
         }
         if match_result.DependsOnStaticViewportUnits() {
             builder.SetHasStaticViewportUnits();
@@ -2313,7 +2317,7 @@ impl<'d> StyleResolver<'d> {
         if match_result.DependsOnDynamicViewportUnits() {
             builder.SetHasDynamicViewportUnits();
         }
-        if match_result.DependsOnRootUnitContainerQueries() {
+        if CSS_REGISTRY.Contains(CSSModule::ContainerQueries) && match_result.DependsOnRootUnitContainerQueries() {
             builder.SetHasRootRelativeUnits();
         }
         if match_result.ConditionallyAffectsAnimations() {

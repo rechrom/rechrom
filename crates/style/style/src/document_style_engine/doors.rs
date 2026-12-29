@@ -353,7 +353,6 @@ impl DocumentStyleEngine {
             collect_rules_origin_inputs: Default::default(),
             empty_user_agent_rules: Rc::new(crate::rule_set::RuleSet::new()),
             viewport_dependent_elements: HashSet::new(),
-            container_dependent_elements: HashSet::new(),
             svg_style_elements: HashSet::new(),
             translated_rule_shadow_stats: Default::default(),
             sheet_revision: None,
@@ -368,8 +367,7 @@ impl DocumentStyleEngine {
             rule_candidate_index: None,
             media_query_cache: HashMap::new(),
             container_states: HashMap::new(),
-            layout_container_nodes: HashSet::new(),
-            invalidated_container_nodes: HashSet::new(),
+            container_dependencies: Default::default(),
             property_registry: Default::default(),
             color_scheme_settings: Default::default(),
             font_metrics: None,
@@ -422,11 +420,9 @@ impl DocumentStyleEngine {
         self.interaction_changed_subtrees = Default::default();
         self.interaction_invalidation_roots = Default::default();
         self.viewport_dependent_elements = Default::default();
-        self.container_dependent_elements = Default::default();
         self.svg_style_elements = Default::default();
         self.container_states = Default::default();
-        self.layout_container_nodes = Default::default();
-        self.invalidated_container_nodes = Default::default();
+        self.container_dependencies = Default::default();
         self.text_link_colors = Default::default();
         // viewport_resolver_/media_query_evaluator_ and their cached results.
         self.environment = None;
@@ -473,6 +469,9 @@ impl DocumentStyleEngine {
         if owner.GetDocument().RootHandle() != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }
+        let Some(dependencies) = self.container_dependencies.first_mut() else {
+            return Ok(false);
+        };
         let changed = self.container_states.get(&node) != state.as_ref();
         if changed {
             if let Some(state) = state {
@@ -480,7 +479,7 @@ impl DocumentStyleEngine {
             } else {
                 self.container_states.remove(&node);
             }
-            self.invalidated_container_nodes.insert(node);
+            dependencies.invalidated.insert(node);
         }
         Ok(changed)
     }
@@ -496,6 +495,9 @@ impl DocumentStyleEngine {
         self.EnsureAttached()?;
         if owner.GetDocument().RootHandle() != self.document {
             return Err(DocumentStyleError::WrongDocument);
+        }
+        if !TRACK_CONTAINERS {
+            return Ok(false);
         }
         let mut seen = HashSet::new();
         let mut changed = false;
@@ -519,11 +521,11 @@ impl DocumentStyleEngine {
             state.height = Some(height);
             changed |= self.SetContainerState(owner, node, Some(state))?;
         }
-        let removed = self
-            .layout_container_nodes
-            .difference(&seen)
-            .copied()
-            .collect::<Vec<_>>();
+        let Some(dependencies) = self.container_dependencies.first_mut() else {
+            return Ok(false);
+        };
+        let previous = std::mem::replace(&mut dependencies.layout_nodes, seen);
+        let removed = previous.difference(&dependencies.layout_nodes).copied().collect::<Vec<_>>();
         for node in removed {
             let state = self
                 .container_states
@@ -539,7 +541,6 @@ impl DocumentStyleEngine {
                 });
             changed |= self.SetContainerState(owner, node, state)?;
         }
-        self.layout_container_nodes = seen;
         Ok(changed)
     }
 
@@ -775,7 +776,6 @@ impl DocumentStyleEngine {
 /// are committed once, here, before the active sheets and their RuleSets are
 /// read, however many edits script made since the last update.
 fn CommitCSSOMEdits(document: &mut DOM) {
-    use style_values::css_registry::{CSSModule, CSS_REGISTRY};
     if !CSS_REGISTRY.Contains(CSSModule::CSSOMEditing) {
         return;
     }

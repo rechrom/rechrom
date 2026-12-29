@@ -7,6 +7,7 @@
 // (media_query_exp.cc:491-530) and the style-range grammar
 // (media_query_parser.cc:223-255,341-395) are the style FeatureSet's.
 #![allow(non_snake_case)]
+use style_model::css_registry::{CSSModule, CSS_REGISTRY};
 use crate::{
     container_query::{ContainerQuery, ContainerQuerySet},
     css_numeric_literal_value::CSSNumericLiteralValue,
@@ -415,6 +416,10 @@ impl<'a> ContainerQueryParser<'a> {
         &mut self,
         stream: &mut CSSParserTokenStream<'_, T>,
     ) -> Option<Rc<ContainerSet>> {
+        // CSS if(style(...)) still consumes style features independently.
+        if !CSS_REGISTRY.Contains(CSSModule::ContainerQueries) {
+            return None;
+        }
         stream.ConsumeWhitespace();
         let mut queries = Vec::new();
         loop {

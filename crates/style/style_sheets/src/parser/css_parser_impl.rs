@@ -2604,6 +2604,10 @@ impl CSSParserImpl<'_> {
         nesting: CSSNestingType,
         parent: Option<Rc<StyleRule>>,
     ) -> Option<Rc<StyleRuleBase>> {
+        if !CSS_REGISTRY.Contains(CSSModule::ContainerQueries) {
+            self.ConsumeErroneousAtRule(stream, CSSAtRuleID::kCSSAtRuleContainer);
+            return None;
+        }
         let start = stream.LookAheadOffset();
         let queries = match CSSParserImpl::ParseContainerQuerySet(stream, self.context_.unwrap()) {
             Some(queries) => queries,

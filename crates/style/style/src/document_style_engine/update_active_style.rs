@@ -323,7 +323,8 @@ impl DocumentStyleEngine {
             }
         }
         let conservative_scope_invalidation = has_scope_rules
-            && (!self.invalidated_container_nodes.is_empty() || scope_activation_may_change);
+            && (scope_activation_may_change
+                || self.container_dependencies.first().is_some_and(|deps| !deps.invalidated.is_empty()));
         if conservative_scope_invalidation {
             scope_subtree_roots.clear();
         }

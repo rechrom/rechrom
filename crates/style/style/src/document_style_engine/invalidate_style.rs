@@ -1363,36 +1363,38 @@ impl DocumentStyleEngine {
         // selection or computed query values. Other elements are not dirtied
         // merely because a sheet contains @container. A size/state publication
         // starts at its owning container and reaches flat-tree descendants.
-        let container_invalidation = browser_tracing::span(
-            "style_invalidation",
-            "StyleEngine.InvalidateContainerDependents",
-        );
         let mut container_dependents = 0;
-        let container_selection_changed = !document.StyleState().changes.is_empty();
-        self.container_dependent_elements
-            .retain(|&index| ConnectedElement(document, index));
-        if !all_dirty
-            && (container_selection_changed || !self.invalidated_container_nodes.is_empty())
-        {
-            for &index in &self.container_dependent_elements {
-                if !ConnectedElement(document, index) {
-                    continue;
-                }
-                let in_changed_container = container_selection_changed || {
-                    let mut ancestor = Some(index);
-                    let mut affected = false;
-                    while let Some(node) = ancestor {
-                        if self.invalidated_container_nodes.contains(&node) {
-                            affected = true;
-                            break;
-                        }
-                        ancestor = FlatTreeStyleParentElement(document, node);
+        if let Some(dependencies) = self.container_dependencies.first_mut() {
+            let _container_invalidation = browser_tracing::span(
+                "style_invalidation",
+                "StyleEngine.InvalidateContainerDependents",
+            );
+            let container_selection_changed = !document.StyleState().changes.is_empty();
+            dependencies.elements
+                .retain(|&index| ConnectedElement(document, index));
+            if !all_dirty
+                && (container_selection_changed || !dependencies.invalidated.is_empty())
+            {
+                for &index in &dependencies.elements {
+                    if !ConnectedElement(document, index) {
+                        continue;
                     }
-                    affected
-                };
-                if in_changed_container {
-                    dirty.insert(index);
-                    container_dependents += 1;
+                    let in_changed_container = container_selection_changed || {
+                        let mut ancestor = Some(index);
+                        let mut affected = false;
+                        while let Some(node) = ancestor {
+                            if dependencies.invalidated.contains(&node) {
+                                affected = true;
+                                break;
+                            }
+                            ancestor = FlatTreeStyleParentElement(document, node);
+                        }
+                        affected
+                    };
+                    if in_changed_container {
+                        dirty.insert(index);
+                        container_dependents += 1;
+                    }
                 }
             }
         }
@@ -1436,7 +1438,6 @@ impl DocumentStyleEngine {
             .collect::<HashSet<_>>();
         dirty.extend(inline_dirty);
         dirty.retain(|&index| ConnectedElement(document, index));
-        drop(container_invalidation);
         if browser_tracing::enabled() {
             let state = document.StyleState();
             browser_tracing::instant(

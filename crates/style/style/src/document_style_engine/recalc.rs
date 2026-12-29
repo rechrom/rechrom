@@ -23,6 +23,24 @@ pub(super) fn ContainerQueryDependent(style: &ComputedStyle) -> bool {
         })
 }
 
+fn SameContainerDependencies(old: &ComputedStyle, new: &ComputedStyle) -> bool {
+    if !TRACK_CONTAINERS {
+        return true;
+    }
+    if old.DependsOnSizeContainerQueries() != new.DependsOnSizeContainerQueries()
+        || old.HighlightPseudoElementStylesDependOnContainerUnits()
+            != new.HighlightPseudoElementStylesDependOnContainerUnits()
+    {
+        return false;
+    }
+    !CSS_REGISTRY.Contains(CSSModule::ContainerQueries)
+        || (old.FirstLineDependsOnSizeContainerQueries() == new.FirstLineDependsOnSizeContainerQueries()
+            && old.HighlightsDependOnSizeContainerQueries() == new.HighlightsDependOnSizeContainerQueries()
+            && old.DependsOnStyleContainerQueries() == new.DependsOnStyleContainerQueries()
+            && old.DependsOnScrollStateContainerQueries() == new.DependsOnScrollStateContainerQueries()
+            && old.DependsOnAnchoredContainerQueries() == new.DependsOnAnchoredContainerQueries())
+}
+
 /// cpp: style_engine.cc:290-316. The retained equivalent of one
 /// StyleSheetCollection / ScopedStyleResolver per active TreeScope: UA sheets
 /// are document-wide, author sheets stay in their owner scope. One pass over
@@ -160,7 +178,9 @@ impl DocumentStyleEngine {
             &scoped_sheets,
         );
         if invalidation.visit.is_empty() {
-            self.invalidated_container_nodes.clear();
+            if let Some(dependencies) = self.container_dependencies.first_mut() {
+                dependencies.invalidated.clear();
+            }
             self.interaction_changed_nodes.clear();
             self.interaction_changed_subtrees.clear();
             self.interaction_invalidation_roots.clear();
@@ -1902,13 +1922,7 @@ impl DocumentStyleEngine {
                                 && old.DarkColorScheme() == final_style.DarkColorScheme()
                                 && old.ColorSchemeForced() == final_style.ColorSchemeForced()
                                 && old.ColorSchemeFlagsIsNormal() == final_style.ColorSchemeFlagsIsNormal()
-                                && old.DependsOnSizeContainerQueries() == final_style.DependsOnSizeContainerQueries()
-                                && old.FirstLineDependsOnSizeContainerQueries() == final_style.FirstLineDependsOnSizeContainerQueries()
-                                && old.HighlightsDependOnSizeContainerQueries() == final_style.HighlightsDependOnSizeContainerQueries()
-                                && old.DependsOnStyleContainerQueries() == final_style.DependsOnStyleContainerQueries()
-                                && old.DependsOnScrollStateContainerQueries() == final_style.DependsOnScrollStateContainerQueries()
-                                && old.DependsOnAnchoredContainerQueries() == final_style.DependsOnAnchoredContainerQueries()
-                                && old.HighlightPseudoElementStylesDependOnContainerUnits() == final_style.HighlightPseudoElementStylesDependOnContainerUnits()
+                                && SameContainerDependencies(old, final_style)
                         })
                         // ::placeholder uses an internal PseudoId and is not
                         // covered by ComputedStyle's public-pseudo flag loop.
@@ -1971,12 +1985,14 @@ impl DocumentStyleEngine {
                             // Equality above already retained the committed owner.
                             // Retain the computed style dependency facts for the next targeted
                             // container recalc; no arena-wide style/flag scan is needed.
-                            pending_container_dependencies.push((
-                                index,
-                                ContainerQueryDependent(unsafe {
-                                    &*resolved.computed_style_owner.Get()
-                                }),
-                            ));
+                            if TRACK_CONTAINERS {
+                                pending_container_dependencies.push((
+                                    index,
+                                    ContainerQueryDependent(unsafe {
+                                        &*resolved.computed_style_owner.Get()
+                                    }),
+                                ));
+                            }
                             computed_style.insert(index, resolved.computed_style_owner.clone());
                             // `equal` already proved full projection equality. Avoid
                             // traversing the same large boundary payload a second time.
@@ -2279,15 +2295,17 @@ impl DocumentStyleEngine {
         }
         self.matches.extend(pending_matches);
         self.custom_properties.extend(pending_custom_properties);
-        self.invalidated_container_nodes.clear();
         self.interaction_changed_nodes.clear();
         self.interaction_changed_subtrees.clear();
         self.interaction_invalidation_roots.clear();
-        for (index, dependent) in pending_container_dependencies {
-            if dependent {
-                self.container_dependent_elements.insert(index);
-            } else {
-                self.container_dependent_elements.remove(&index);
+        if let Some(dependencies) = self.container_dependencies.first_mut() {
+            dependencies.invalidated.clear();
+            for (index, dependent) in pending_container_dependencies {
+                if dependent {
+                    dependencies.elements.insert(index);
+                } else {
+                    dependencies.elements.remove(&index);
+                }
             }
         }
         for index in cleared {
@@ -2296,7 +2314,9 @@ impl DocumentStyleEngine {
                 self.custom_properties.remove(&index);
             }
             self.viewport_dependent_elements.remove(&index);
-            self.container_dependent_elements.remove(&index);
+            if let Some(dependencies) = self.container_dependencies.first_mut() {
+                dependencies.elements.remove(&index);
+            }
         }
         document_owner
             .StyleStateMut()

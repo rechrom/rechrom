@@ -1453,12 +1453,14 @@ impl<'a, 's> StyleCascade<'a, 's> {
             return None;
         }
         let mut locals = b.MixinBaseLocals(bindings.as_ref());
-        for (name, candidates) in b.MixinConditionalLocals(bindings.as_ref()) {
-            self.state_.StyleBuilderMut().SetHasContainerRelativeValue();
-            for (queries, data) in candidates.into_iter().rev() {
-                if self.EvaluateContainerQueries(&queries, scope.as_deref()) {
-                    locals.insert(name.clone(), Some(data));
-                    break;
+        if CSS_REGISTRY.Contains(CSSModule::ContainerQueries) {
+            for (name, candidates) in b.MixinConditionalLocals(bindings.as_ref()) {
+                self.state_.StyleBuilderMut().SetHasContainerRelativeValue();
+                for (queries, data) in candidates.into_iter().rev() {
+                    if self.EvaluateContainerQueries(&queries, scope.as_deref()) {
+                        locals.insert(name.clone(), Some(data));
+                        break;
+                    }
                 }
             }
         }
@@ -2258,7 +2260,7 @@ impl<'a, 's> StyleCascade<'a, 's> {
                     self.state_.StyleBuilderMut().SetAffectedByFunctionalMedia();
                     b.EvaluateFunctionalMediaRule(&child)
                 }
-                FunctionRuleKind::Container => {
+                FunctionRuleKind::Container if CSS_REGISTRY.Contains(CSSModule::ContainerQueries) => {
                     self.state_.StyleBuilderMut().SetHasContainerRelativeValue();
                     self.EvaluateContainerQueries(
                         &b.ContainerRuleQueries(&child),
@@ -2271,7 +2273,7 @@ impl<'a, 's> StyleCascade<'a, 's> {
                         .SetAffectedByFunctionalNavigation();
                     b.EvaluateNavigationRule(&child)
                 }
-                FunctionRuleKind::Other => false,
+                FunctionRuleKind::Container | FunctionRuleKind::Other => false,
             };
             if recurse {
                 self.FlattenFunctionBody(&b.FunctionRuleGroup(&child), scope, result, locals);

@@ -509,7 +509,7 @@ impl PageState {
                 }
             }
             self.EnqueueFrameLayoutScrollEvents(doc);
-            if !doc.style.borrow().Query().HasContainerQueries() {
+            if !doc.style.borrow().Query().NeedsContainerSizes() {
                 return (updated, laid_out);
             }
             let sizes = {

@@ -1334,7 +1334,7 @@ fn AppendLayerOrder(
                 AppendLayerOrder(child, parent, source_order, layers);
             }
         }
-        StyleRuleBase::Container(rule) => {
+        StyleRuleBase::Container(rule) if CSS_REGISTRY.Contains(CSSModule::ContainerQueries) => {
             for child in rule.ChildRules() {
                 AppendLayerOrder(child, parent, source_order, layers);
             }

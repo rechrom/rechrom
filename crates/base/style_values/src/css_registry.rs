@@ -146,6 +146,7 @@ css_modules! {
         Functions b"css-functions",
         Mixins b"mixins",
         CSSOMEditing b"cssom-editing",
+        ContainerQueries b"container-queries",
     }
     Display b"display" {
         General: [

@@ -34,7 +34,7 @@ pub struct CSSStyleRule {
     pub media_conditions: Vec<String>,
     pub layer_name: String,
     pub scope_conditions: Vec<crate::CSSStyleScope>,
-    pub container_conditions: Vec<crate::container_condition::CSSContainerQuerySet>,
+    pub container_conditions: crate::ContainerConditions<crate::CSSContainerQuerySet>,
 }
 
 /// One parsed @font-face descriptor owner. Like CSSStyleSheet's parsed backing,

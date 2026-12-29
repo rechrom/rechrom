@@ -22,6 +22,11 @@ fn main() {
     println!("cargo:rerun-if-env-changed=RECHROM_CSS_MODULES");
     println!("cargo:rustc-check-cfg=cfg(cssom_editing)");
     let editing = CSS_REGISTRY.Contains(CSSModule::CSSOMEditing);
+    let container_queries = CSS_REGISTRY.Contains(CSSModule::ContainerQueries);
+    println!("cargo:rustc-check-cfg=cfg(css_container_queries)");
+    if container_queries {
+        println!("cargo:rustc-cfg=css_container_queries");
+    }
     if editing {
         println!("cargo:rustc-cfg=cssom_editing");
     }
@@ -227,7 +232,13 @@ fn main() {
         native: &[],
         host: &[],
     }));
+    if !container_queries {
+        bindings.retain(|binding| binding.interface != "CSSContainerRule");
+    }
     webidl_codegen::GenerateBindingsWithSelection(&bindings, |model| {
+        if !container_queries {
+            model.interfaces.retain(|interface| interface.name != "CSSContainerRule");
+        }
         if editing {
             return;
         }

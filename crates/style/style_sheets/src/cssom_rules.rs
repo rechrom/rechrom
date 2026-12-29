@@ -273,7 +273,7 @@ impl CSSOMRule {
             StyleRuleBase::Keyframe(_) => CSSOMRuleKind::Keyframe,
             StyleRuleBase::Namespace(_) => CSSOMRuleKind::Namespace,
             StyleRuleBase::Supports(_) => CSSOMRuleKind::Supports,
-            StyleRuleBase::Container(_) => CSSOMRuleKind::Container,
+            StyleRuleBase::Container(_) if CSS_REGISTRY.Contains(CSSModule::ContainerQueries) => CSSOMRuleKind::Container,
             StyleRuleBase::LayerBlock(_) => CSSOMRuleKind::LayerBlock,
             StyleRuleBase::LayerStatement(_) => CSSOMRuleKind::LayerStatement,
             StyleRuleBase::Property(_) => CSSOMRuleKind::Property,
@@ -462,7 +462,7 @@ impl CSSOMRule {
         match self.Base()? {
             StyleRuleBase::Media(_) => self.MediaText(),
             StyleRuleBase::Supports(supports) => Some(Text(supports.ConditionText())),
-            StyleRuleBase::Container(container) => {
+            StyleRuleBase::Container(container) if CSS_REGISTRY.Contains(CSSModule::ContainerQueries) => {
                 Some(Text(container.GetContainerQuerySet().ToString()))
             }
             _ => None,
@@ -472,6 +472,9 @@ impl CSSOMRule {
     /// CSSContainerRule::containerName: the single query's serialized
     /// name, "" otherwise.
     pub fn ContainerName(&self) -> Option<String> {
+        if !CSS_REGISTRY.Contains(CSSModule::ContainerQueries) {
+            return None;
+        }
         let StyleRuleBase::Container(container) = self.Base()? else {
             return None;
         };
@@ -488,6 +491,9 @@ impl CSSOMRule {
 
     /// CSSContainerRule::containerQuery.
     pub fn ContainerQuery(&self) -> Option<String> {
+        if !CSS_REGISTRY.Contains(CSSModule::ContainerQueries) {
+            return None;
+        }
         let StyleRuleBase::Container(container) = self.Base()? else {
             return None;
         };
@@ -707,7 +713,7 @@ impl CSSOMRule {
                 self.AppendCSSTextForItems(&mut result);
             }
             // css_container_rule.cc CSSContainerRule::cssText.
-            StyleRuleBase::Container(container) => {
+            StyleRuleBase::Container(container) if CSS_REGISTRY.Contains(CSSModule::ContainerQueries) => {
                 result.push_str("@container ");
                 result.push_str(&Text(container.GetContainerQuerySet().ToString()));
                 self.AppendCSSTextForItems(&mut result);

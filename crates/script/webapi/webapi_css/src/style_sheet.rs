@@ -34,7 +34,7 @@ use webapi_bindings::idl::{DOMString, IDLException, IDLResult};
 use crate::bindings::{CSSBindingServices, CSSDoors};
 use crate::doors::{EmitStyleSheet, InvalidateStyle};
 use crate::idl::{
-    CSSConditionRuleImpl, CSSContainerRuleImpl, CSSGroupingRuleImpl, CSSImportRuleImpl,
+    CSSConditionRuleImpl, CSSGroupingRuleImpl, CSSImportRuleImpl,
     CSSKeyframeRuleImpl, CSSKeyframesRuleImpl, CSSLayerBlockRuleImpl, CSSLayerStatementRuleImpl,
     CSSMarginRuleImpl, CSSMediaRuleImpl, CSSNamespaceRuleImpl, CSSPageRuleImpl,
     CSSPropertyRuleImpl, CSSRuleImpl, CSSRuleListImpl, CSSScopeRuleImpl,
@@ -1236,7 +1236,8 @@ impl CSSMediaRuleImpl for CSSRuleBinding<'_, '_> {
     }
 }
 
-impl CSSContainerRuleImpl for CSSRuleBinding<'_, '_> {
+#[cfg(css_container_queries)]
+impl crate::idl::CSSContainerRuleImpl for CSSRuleBinding<'_, '_> {
     fn containerName(&self) -> IDLResult<DOMString> {
         self.ReadText(|rule| rule.ContainerName())
     }

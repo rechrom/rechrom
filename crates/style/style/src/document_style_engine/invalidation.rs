@@ -1783,7 +1783,7 @@ impl DocumentStyleEngine {
                 continue;
             }
             let rule = &sheet.rules[rule_index];
-            if !ContainerConditionsMatch(
+            if CSS_REGISTRY.Contains(CSSModule::ContainerQueries) && !ContainerConditionsMatch(
                 document,
                 index,
                 media,

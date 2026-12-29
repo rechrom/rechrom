@@ -259,7 +259,9 @@ pub struct RuleSetCQDependentValue {
     pub container_queries: Rc<ContainerQuerySet>,
 }
 pub type RuleSetMixinLocals = HashMap<String, Rc<CSSVariableData>>;
-pub type RuleSetConditionalLocals = HashMap<String, Vec<RuleSetCQDependentValue>>;
+pub type RuleSetConditionalLocals = style_model::css_module_storage!(
+    ContainerQueries, HashMap<String, Vec<RuleSetCQDependentValue>>
+);
 
 // cpp: rule_set.h:360-367,373-374. Rc identity is the cycle key, not mixin content.
 pub struct ApplyingMixin {
@@ -350,9 +352,11 @@ fn CloneRule(
             StyleRuleBase::Supports(group) => Rc::new(StyleRuleBase::Supports(
                 StyleRuleSupports::CopyWithRules(group, clone_children(group.ChildRules())),
             )),
-            StyleRuleBase::Container(group) => Rc::new(StyleRuleBase::Container(
-                StyleRuleContainer::CopyWithRules(group, clone_children(group.ChildRules())),
-            )),
+            StyleRuleBase::Container(group) if CSS_REGISTRY.Contains(CSSModule::ContainerQueries) => {
+                Rc::new(StyleRuleBase::Container(StyleRuleContainer::CopyWithRules(
+                    group, clone_children(group.ChildRules()),
+                )))
+            }
             _ => panic!("unsupported rule inside @mixin expansion"),
         }
     }
@@ -1163,7 +1167,9 @@ pub struct RuleSet {
     need_compaction: bool,
     implicit_outer_layer: Option<CascadeLayer>,
     layer_intervals: Vec<Interval<CascadeLayer>>,
-    container_query_intervals: Vec<Interval<Rc<ContainerQuerySet>>>,
+    container_query_intervals: style_model::css_module_storage!(
+        ContainerQueries, Vec<Interval<Rc<ContainerQuerySet>>>
+    ),
     scope_intervals: Vec<Interval<Rc<StyleScope>>>,
     bloom_hash_backing: Vec<u16>,
     // An applied mixin can depend on a map with no assigned identifier.
@@ -1204,7 +1210,7 @@ impl RuleSet {
             font_palette_values_rules: Vec::new(),
             media_query_set_results: Vec::new(),
             layer_intervals: Vec::new(),
-            container_query_intervals: Vec::new(),
+            container_query_intervals: Default::default(),
             scope_intervals: Vec::new(),
             bloom_hash_backing: Vec::new(),
             features: RuleFeatureSet::default(),
@@ -1527,12 +1533,9 @@ impl RuleSet {
             );
         }
         self.AddRuleToLayerIntervals(layer, data.GetPosition());
-        add_interval(
-            container_queries,
-            data.GetPosition(),
-            &mut self.container_query_intervals,
-            same_rc,
-        );
+        if let Some(intervals) = self.container_query_intervals.first_mut() {
+            add_interval(container_queries, data.GetPosition(), intervals, same_rc);
+        }
         add_interval(
             scope,
             data.GetPosition(),
@@ -1823,7 +1826,7 @@ impl RuleSet {
         &self.layer_intervals
     }
     pub fn ContainerQueryIntervals(&self) -> &[Interval<Rc<ContainerQuerySet>>] {
-        &self.container_query_intervals
+        self.container_query_intervals.first().map(Vec::as_slice).unwrap_or_default()
     }
     pub fn ScopeIntervals(&self) -> &[Interval<Rc<StyleScope>>] {
         &self.scope_intervals
@@ -2022,7 +2025,7 @@ impl RuleSet {
         )
     }
     pub fn ContainerQueriesForRule(&self, rule: &RuleData) -> Option<Rc<ContainerQuerySet>> {
-        value_at_position(&self.container_query_intervals, rule.GetPosition())
+        value_at_position(self.container_query_intervals.first()?, rule.GetPosition())
     }
     pub fn ScopeForRule(&self, rule: &RuleData) -> Option<Rc<StyleScope>> {
         value_at_position(&self.scope_intervals, rule.GetPosition())
@@ -2300,7 +2303,7 @@ impl RuleSet {
                         );
                     }
                 }
-                Container(rule) => {
+                Container(rule) if CSS_REGISTRY.Contains(CSSModule::ContainerQueries) => {
                     let own = Rc::new(rule.GetContainerQuerySet().clone());
                     let inner = container_queries.as_ref().map_or_else(
                         || own.clone(),
@@ -2485,7 +2488,7 @@ impl RuleSet {
                         );
                     }
                 }
-                StyleRuleBase::Container(rule) => {
+                StyleRuleBase::Container(rule) if CSS_REGISTRY.Contains(CSSModule::ContainerQueries) => {
                     let own = Rc::new(rule.GetContainerQuerySet().clone());
                     let inner = container_queries.as_ref().map_or_else(
                         || own.clone(),
@@ -2501,8 +2504,10 @@ impl RuleSet {
                 }
                 StyleRuleBase::FunctionDeclarations(rule) => {
                     for (name, data) in FunctionDeclarationValues(rule) {
-                        if let Some(queries) = container_queries.as_ref() {
-                            let values = conditional_locals.entry(name).or_default();
+                        if let (Some(queries), Some(conditions)) =
+                            (container_queries.as_ref(), conditional_locals.first_mut())
+                        {
+                            let values = conditions.entry(name).or_default();
                             values.retain(|value| !Rc::ptr_eq(&value.container_queries, queries));
                             values.push(RuleSetCQDependentValue {
                                 data,
@@ -2510,7 +2515,9 @@ impl RuleSet {
                             });
                         } else {
                             locals.insert(name.clone(), data);
-                            conditional_locals.remove(&name);
+                            if let Some(conditions) = conditional_locals.first_mut() {
+                                conditions.remove(&name);
+                            }
                         }
                     }
                 }
@@ -2574,7 +2581,7 @@ impl RuleSet {
             );
         }
         let mut locals = HashMap::new();
-        let mut conditional_locals = HashMap::new();
+        let mut conditional_locals = RuleSetConditionalLocals::default();
         self.FlattenMixinLocals(
             mixin.ChildRules(),
             medium,
