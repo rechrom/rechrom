@@ -80,6 +80,12 @@ pub enum FrameTask {
     /// one-shot clear_focused_element_timer_ Document::
     /// ClearFocusedElementIfNeeded started (document.cc:3207-3214).
     ClearFocusedElementTimer,
+    /// HTMLInputElement::OnSearch (html_input_element.cc:1662-1669).
+    /// A node id only identifies the original input in its own document.
+    Search {
+        document: std::rc::Weak<std::cell::RefCell<dom::DOM>>,
+        target: u64,
+    },
 
     /// A task run as posted (select restore, delayed anchor navigation).
     Closure(Box<dyn FnOnce()>),

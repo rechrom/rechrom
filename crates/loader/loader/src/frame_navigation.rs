@@ -123,7 +123,7 @@ pub fn ChildFrameNavigation(
             body: request.body,
             encoded_body: request.encoded_body,
             navigation: request.navigation,
-            referrer_policy: HistoryReferrerPolicy(referrer_policy),
+            referrer_policy: HistoryReferrerPolicy(request.referrer_policy.unwrap_or(referrer_policy)),
             trust_token: None,
             bypass_cache: false,
             skip_service_worker: false,

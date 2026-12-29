@@ -2773,27 +2773,38 @@
     }
   }
 
-  // ---- Blob.stream (blob.cc): a byte stream over the Blob's bytes ----
+  // Blob.stream and BodyStreamBuffer share the worker's byte stream source.
+  // Enqueue copies of the slices: the byte controller transfers each chunk.
+  const streamFromBytes = (bytes) => {
+    let offset = 0;
+    const stream = createReadableByteStream(() => undefined, () => {
+      const controller = stream.controller;
+      const end = Math.min(offset + 65536, bytes.byteLength);
+      byteControllerEnqueue(controller, bytes.slice(offset, end));
+      offset = end;
+      if (offset === bytes.byteLength) {
+        byteControllerClose(controller);
+        if (controller.pendingPullIntos.length > 0) byteControllerRespond(controller, 0);
+      }
+      return resolvedWith(undefined);
+    }, () => resolvedWith(undefined));
+    if (bytes.byteLength === 0) byteControllerClose(stream.controller);
+    return stream;
+  };
+  Object.assign(I.bodyStreams, {
+    fromBytes: streamFromBytes,
+    isLocked,
+    // BodyStreamBuffer::CloseAndLockAndDisturb (body_stream_buffer.cc:428-439).
+    lockAndDisturb(stream) {
+      byteControllerClose(stream.controller);
+      acquireDefaultReader(stream);
+      stream.disturbed = true;
+    },
+  });
+
   if (I.Blob && typeof I.Blob.prototype.stream !== 'function') {
     defineValue(I.Blob.prototype, 'stream', function stream() {
-      const bytes = I.blobOf(this).bytes;
-      let offset = 0;
-      const chunkSize = 65536;
-      const object = Object.create(ReadableStream.prototype);
-      const record = initializeReadableStream(object);
-      const controller = newByteControllerRecord();
-      setUpByteController(record, controller, () => undefined, () => {
-        if (offset >= bytes.byteLength) {
-          byteControllerClose(controller);
-          if (controller.pendingPullIntos.length > 0) byteControllerRespond(controller, 0);
-          return resolvedWith(undefined);
-        }
-        const end = Math.min(offset + chunkSize, bytes.byteLength);
-        byteControllerEnqueue(controller, bytes.slice(offset, end));
-        offset = end;
-        return resolvedWith(undefined);
-      }, () => resolvedWith(undefined), 0, undefined);
-      return object;
+      return streamFromBytes(I.blobOf(this).bytes).object;
     }, false);
   }
 

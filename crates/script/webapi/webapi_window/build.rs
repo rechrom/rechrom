@@ -83,7 +83,7 @@ fn main() {
             host: &[
                 "fetch", "matchMedia", "localStorage", "sessionStorage", "getSelection",
                 "getComputedStyle", "history", "navigation", "customElements", "trustedTypes",
-                "postMessage", "name", "closed", "length", "opener",
+                "postMessage", "stop", "name", "closed", "length", "opener",
                 // visualViewport (window.idl): the Window store's
                 // VisualViewport (`window_supplements`).
                 "visualViewport",

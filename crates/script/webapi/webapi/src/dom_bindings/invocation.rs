@@ -304,6 +304,17 @@ impl DOMJavaScriptBindings {
             arguments,
         }) = GeneratedCall::Read(call)
         {
+            // Window.stop (window.idl:78, local_dom_window.cc:1512-1517).
+            // Release the binding borrow before readystatechange can run.
+            if member == "stop" {
+                let store = self.native_store.clone();
+                return Some(Box::new(move |runtime| {
+                    store.WithFrameInteraction(runtime, None, |engine, document| {
+                        engine.StopLoading(document);
+                    });
+                    HostResult::default()
+                }));
+            }
             if member == "fetch" {
                 return Some(self.PrepareWindowFetch(arguments));
             }

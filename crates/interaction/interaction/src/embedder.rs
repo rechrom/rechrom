@@ -252,7 +252,7 @@ pub mod navigation {
         NavigationInitiator, TriggeringEventInfo,
     };
     pub use interaction_default::core::loader::frame_navigation_lifecycle::{
-        FrameNavigationLifecycle, ShouldPerformFragmentNavigation,
+        FrameNavigationDisabler, FrameNavigationLifecycle, ShouldPerformFragmentNavigation,
     };
     /// The source frame's dispatcher a form navigation's preparation
     /// dispatches readystatechange through (FrameLoader::CancelParsing).
@@ -261,7 +261,7 @@ pub mod navigation {
         CurrentInputNavigationModifiers, NavigationEventModifiers, NavigationPolicy,
     };
     pub use interaction_default::core::loader::resource_request::{
-        ReferrerPolicy, RequestContext, RequestorOrigin, ResourceRequest,
+        FetchCacheMode, ReferrerPolicy, RequestContext, RequestorOrigin, ResourceRequest,
     };
     pub use interaction_default::core::navigation_api::{navigate_event_dispatch_params, navigation_api};
     pub use interaction_default::core::navigation_api::navigate_event::{

@@ -178,6 +178,7 @@ impl SandboxFlags {
     pub const SCRIPTS: Self = Self(16);
     pub const TOP_NAVIGATION: Self = Self(32);
     pub const POPUPS: Self = Self(64);
+    pub const AUTOMATIC_FEATURES: Self = Self(128);
     pub const PROPAGATES_TO_AUXILIARY: Self = Self(2048);
     pub const TOP_NAVIGATION_BY_USER_ACTIVATION: Self = Self(16384);
     pub const DOWNLOADS: Self = Self(32768);

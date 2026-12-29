@@ -1252,9 +1252,12 @@ impl<'a> Interaction<'a> {
                 PrepareFormEntryListResult::Ready(pending) => pending.Token(),
                 PrepareFormEntryListResult::NeedsLifecycle(token) => token,
             };
-            let Some(mut parameters) =
-                FormSubmissionParametersFor(&submit_document, token.Form(), token.Submitter())
-            else {
+            let Some(mut parameters) = FormSubmissionParametersFor(
+                &submit_document,
+                token.Form(),
+                token.Submitter(),
+                submit_engine.HasTransientUserActivation(),
+            ) else {
                 return;
             };
             parameters.scheduling = token.Scheduling();
@@ -1844,6 +1847,18 @@ impl<'a> Interaction<'a> {
             crate::default_actions_unit::form_validation::CheckControlValidity(&context, node, report)
         }
     }
+    /// LocalDOMWindow::stop enters the current frame (local_dom_window.cc:1512-1517).
+    pub fn StopLoading(&self, document: &InteractionDocument) {
+        if let Some(client) = self.LocalFrameClient() {
+            client.StopAllLoaders(&self.Dispatcher(document, None));
+        }
+    }
+    /// Document::CancelParsing can change the ready state in a descendant
+    /// without a current script call on that frame (document.cc:4028-4058).
+    pub fn DispatchReadyStateChanged(&self, document: &InteractionDocument) {
+        use interaction_default::default_actions_unit::DefaultActionsHost;
+        self.Dispatcher(document, None).DispatchReadyStateChanged();
+    }
     pub fn SubmitForm(
         &self,
         document: &InteractionDocument,
@@ -2219,6 +2234,7 @@ fn FormSubmissionParametersFor(
     owner: &InteractionDocument,
     form: u64,
     submitter: Option<u64>,
+    has_activation: bool,
 ) -> Option<crate::interaction_contract::FormSubmissionParameters> {
     use interaction_default::core::loader::form_submission::FormSubmissionAttributes;
     let owner = owner.borrow();
@@ -2237,12 +2253,12 @@ fn FormSubmissionParametersFor(
             .or_else(|| attribute(form_index, name))
             .unwrap_or_default()
     };
-    let base = (0..document.NodeCount()).find(|&index| document.Node(index).IsHTMLElement("base"));
+    // Chromium 6c1d401fcca5 core/loader/form_submission.cc:272-275,400-414.
+    // Use the Document's effective base (including base-uri policy), and
+    // freeze the history decision before a delayed submission crosses load.
     let mut target = value("target", "formtarget");
     if target.is_empty() {
-        target = base
-            .and_then(|index| attribute(index, "target"))
-            .unwrap_or_default();
+        target = document.HTMLDocumentBaseTarget();
     }
     Some(crate::interaction_contract::FormSubmissionParameters {
         scheduling: None,
@@ -2251,7 +2267,8 @@ fn FormSubmissionParametersFor(
         action: value("action", "formaction")
             .trim_matches(|c| matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0c'))
             .into(),
-        base_href: base.and_then(|index| attribute(index, "href")),
+        base_href: Some(document.BaseURL().AsStr().to_owned()),
+        replace_history_if_self: !document.LoadEventFinished() && !has_activation,
         target,
         method: FormSubmissionAttributes::ParseMethod(&value("method", "formmethod")),
         enctype: FormSubmissionAttributes::ParseEncodingType(&value("enctype", "formenctype"))

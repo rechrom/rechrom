@@ -16,6 +16,8 @@ pub struct URLResponseHead {
     pub content_dpr: Option<f64>,
     pub content_disposition: String,
     pub content_language: String,
+    /// ResourceResponse::HttpHeaderField(Refresh), consumed at document commit.
+    pub refresh: String,
     pub text_encoding: String,
     pub request_referrer: Option<String>,
     pub referrer_policy: Option<crate::ReferrerPolicy>,
@@ -51,6 +53,7 @@ impl URLResponse {
             content_dpr: self.content_dpr,
             content_disposition: self.content_disposition.clone(),
             content_language: self.content_language.clone(),
+            refresh: self.refresh.clone(),
             text_encoding: self.text_encoding.clone(),
             request_referrer: self.request_referrer.clone(),
             referrer_policy: self.referrer_policy,

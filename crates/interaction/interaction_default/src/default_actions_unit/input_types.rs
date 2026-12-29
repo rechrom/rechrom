@@ -2035,12 +2035,12 @@ pub enum FormDataAdmission {
     StaleSubmission { form: u64 },
     NeedsValidation(super::form_validation::ValidationRequired),
 }
-/// Immutable submission admission lease and original DOM identities. Browser
-/// checks them when the scheduled task runs before it creates a new context.
+/// The frame task retains the submission version and the source Document.
+/// Form attachment is checked synchronously by FinishEntryList, including
+/// after formdata dispatch (html_form_element.cc:892-899,942-952).
 #[derive(Clone, Debug)]
 pub struct FormSubmissionScheduling {
     pub task: crate::core::html::forms::html_form_element::FormSubmissionTaskToken,
-    pub form_owner: dom::Node,
     pub document_token: [u64; 2],
 }
 /// A source form submission's stable identity across lifecycle preparation.
@@ -2071,7 +2071,6 @@ impl FormSubmissionToken {
     pub fn Scheduling(&self) -> Option<FormSubmissionScheduling> {
         Some(FormSubmissionScheduling {
             task: self.task_token.clone()?,
-            form_owner: self.identity,
             document_token: self.document_token,
         })
     }

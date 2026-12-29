@@ -1,3 +1,14 @@
+// A Challenge Page on the outer Fetch cannot be displayed by the guest.
+// Check only the relay headers. The encapsulated response belongs to Rechrom.
+// https://developers.cloudflare.com/cloudflare-challenges/challenge-types/challenge-pages/detect-response/
+function relayChallenge(response, route) {
+  if (response.headers.get('cf-mitigated') !== 'challenge') return;
+  const ray = response.headers.get('cf-ray');
+  return new Error(`Cloudflare challenged /proxy/${route} (HTTP ${response.status}${ray ? ', Ray ID ' + ray : ''}). ` +
+    'Complete verification on the host site in your browser, then reload. ' +
+    'If this repeats, contact the relay operator.');
+}
+
 // Only the example knows about the relay. Each browser owns one short-lived
 // session, independent of its tabs, website cookies and the server's sockets.
 export class ProxyHTTPTransport {
@@ -5,6 +16,8 @@ export class ProxyHTTPTransport {
     const response = await fetch('/proxy/session', {
       method: 'POST', mode: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(10000),
     });
+    const challenge = relayChallenge(response, 'session');
+    if (challenge) throw challenge;
     if (!response.ok) throw new Error(`Could not open proxy session (HTTP ${response.status})`);
     return new ProxyHTTPTransport(await response.json(), onError);
   }
@@ -23,7 +36,7 @@ export class ProxyHTTPTransport {
       if (!response.ok) throw new Error(`Heartbeat failed (HTTP ${response.status})`);
     } catch {
       // Retry transient failures at the next interval.
-      // A definitive 410 is reported by send() and never creates a new session.
+      // send() stops the timer on expiry or a relay challenge.
     }
   }
 
@@ -33,10 +46,12 @@ export class ProxyHTTPTransport {
       ...options, method: 'POST', mode: 'same-origin', redirect: 'error',
       headers: { ...headers, 'X-Rechrom-Session': this.token },
     });
-    if (result.status === 410 && this.token) {
+    const challenge = relayChallenge(result, route);
+    if ((challenge || result.status === 410) && this.token) {
       this.stop();
-      this.onError(new Error('Proxy session expired. Reload the example to reconnect.'));
+      this.onError(challenge ?? new Error('Proxy session expired. Reload the example to reconnect.'));
     }
+    if (challenge) throw challenge;
     return result;
   }
 
@@ -48,9 +63,15 @@ export class ProxyHTTPTransport {
       headers: { 'X-Rechrom-Exchange': btoa(JSON.stringify({ method, url, headers })) },
       signal, body,
     });
+    if (response.status === 403 && response.headers.get('X-Rechrom-Error') === 'origin-denied') {
+      throw new Error(`Proxy origin not allowed (HTTP 403): ${new URL(url).origin}. Check --allow-origin.`);
+    }
+    if (response.status === 502 && response.headers.get('X-Rechrom-Error') === 'proxy-tunnel') {
+      throw new Error('Outbound proxy tunnel failed (HTTP 502). Check the relay network settings.');
+    }
     if (!response.ok) throw new Error(`Proxy exchange failed (HTTP ${response.status})`);
     const head = JSON.parse(atob(response.headers.get('X-Rechrom-Exchange')));
-    return { status: head.status, headers: head.headers, body: response.body };
+    return { status: head.status, statusText: head.statusText, headers: head.headers, body: response.body };
   }
 
   stop() {

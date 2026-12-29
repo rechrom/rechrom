@@ -596,6 +596,12 @@ host. It verifies distinct Chinese glyphs and uses Playwright Chromium with
 mouse and touch input at 2× scale and checks event types, multi-touch
 cancellation and a committed edit through guest paint.
 
+After building the QuickJS browser-in-browser example, run
+`python3 apps/rechrom_web/tests/search_input.py` to compare Enter and Escape
+on a search input with Chromium. The test starts its own loopback page and
+Node relay. It requires Python Playwright and uses the Chromium executable
+from `CHROMIUM` if set. Pass `--results observations.json` to save both traces.
+
 With `--scroll-probe`, run `python3 apps/rechrom_web/tests/touch_timing.py URL`
 against the example to check the number and timing of samples admitted by
 the engine during a two-finger gesture.
@@ -622,7 +628,9 @@ is trusted with Rechrom's credentials. It must keep them separate from the
 outer browser's credentials.
 
 - `start({ method, url, headers, body, signal })` returns a promise of
-  `{ status, headers, body }`. The request body is a `Uint8Array`. The response
+  `{ status, statusText, headers, body }`. The optional `statusText` is the
+  HTTP reason phrase as a byte string, empty when absent. The request body
+  is a `Uint8Array`. The response
   body is a Fetch-compatible readable **byte** stream with a BYOB reader, or
   null. Supply bytes after HTTP content decoding, just like Fetch.
 - Both header lists contain `[name, value]` byte-string pairs. Preserve

@@ -118,7 +118,9 @@ impl XMLHttpRequestOperation for Operation {
                 expected_content_length: response.expected_content_length,
                 headers: response.headers,
                 status: response.status,
-                status_text: String::new(),
+                // FetchResponseData::InitFromResourceResponse (fetch_response_data.cc:
+                // 307-321) and XMLHttpRequest::statusText (xml_http_request.cc:1638-1646).
+                status_text: response.status_text,
                 final_url: response.final_url,
                 url_list,
                 mime_type: response.mime_type,

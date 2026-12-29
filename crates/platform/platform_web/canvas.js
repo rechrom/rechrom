@@ -23,10 +23,15 @@ function fields(bytes) {
   });
 }
 
-function encodeHeaders(headers) {
-  const lines = [];
+function encodeHeaders(headers, statusText = '') {
+  // The optional leading colon marks the reason phrase, never an HTTP
+  // field. A field name cannot be empty. Keep byte strings intact.
+  if (typeof statusText !== 'string' || /[^\t\x20-\x7e\x80-\xff]/.test(statusText)) {
+    throw new TypeError('Invalid transport status text');
+  }
+  const lines = statusText ? [':' + statusText] : [];
   for (const [name, value] of headers) {
-    if (typeof name !== 'string' || typeof value !== 'string' ||
+    if (typeof name !== 'string' || !name || typeof value !== 'string' ||
         /[:\r\n]/.test(name) || /[\r\n]/.test(value) || /[^\x00-\xff]/.test(name + value)) {
       throw new TypeError('Invalid transport header');
     }
@@ -174,7 +179,7 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
       if (!Number.isInteger(res.status) || res.status < 100 || res.status > 599) {
         throw new TypeError('Invalid transport status');
       }
-      const head = encodeHeaders(res.headers);
+      const head = encodeHeaders(res.headers, res.statusText);
       // Do not read the body until the loader asks for bytes.
       request.reader = res.body?.getReader({ mode: 'byob' });
       reply(id, res.status, head);

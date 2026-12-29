@@ -245,6 +245,20 @@ impl WindowTaskQueue {
     /// Cancellable native task on the same Window task source. EventHandler
     /// timers are task-runner timers, so DOMTimer's nesting clamp does not apply.
     pub fn EnqueueDelayedNativeTask(&self, delay: Duration, task: Box<dyn FnOnce()>) -> u64 {
+        self.PostDelayedHostTask(delay, HostTaskCallback::Plain(task))
+    }
+
+    /// The same cancellable task, with the Window realm available for a
+    /// navigation event at dispatch time.
+    pub fn EnqueueDelayedTaskWithRuntime(&self, delay: Duration, task: RuntimeTask) -> u64 {
+        self.PostDelayedHostTask(delay, HostTaskCallback::WithRuntime(task))
+    }
+
+    pub fn IsNativeTaskActive(&self, identity: u64) -> bool {
+        self.0.borrow().host_tasks.iter().any(|t| t.identity == Some(identity))
+    }
+
+    fn PostDelayedHostTask(&self, delay: Duration, callback: HostTaskCallback) -> u64 {
         let mut state = self.0.borrow_mut();
         let identity = state.next_host_task;
         state.next_host_task = identity
@@ -257,7 +271,7 @@ impl WindowTaskQueue {
             known_ready: false,
             gate_checked: false,
             enqueue_order: None,
-            run: Some(HostTaskCallback::Plain(task)),
+            run: Some(callback),
             ready: None,
         });
         identity

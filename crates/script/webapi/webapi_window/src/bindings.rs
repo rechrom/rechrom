@@ -648,6 +648,7 @@ pub fn IsWindowStoreMember(member: &str) -> bool {
             | "customElements"
             | "trustedTypes"
             | "postMessage"
+            | "stop"
             | "closed"
             | "length"
             | "opener"

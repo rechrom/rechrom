@@ -22,6 +22,7 @@
 
 
 use crate::core::html::forms::text_control_element::TextFieldEventBehavior;
+use crate::public::web::web_autofill_state::WebAutofillState;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use interaction_event_dispatch::core::dom::events::event::EventRef;
 
@@ -141,6 +142,45 @@ impl<'a> HTMLInputElement<'a> {
     // types (TextFieldInputType) and false in InputType.
     pub fn CanTriggerImplicitSubmission(&self) -> bool {
         self.IsTextField()
+    }
+    // HTMLInputElement::SetValueForUser (html_input_element.cc:1325-1328).
+    // Search cancel and Escape share TextFieldInputType::SetValue's
+    // kDispatchChangeEvent behavior (text_field_input_type.cc:173-238).
+    pub(crate) fn SetValueForUser(&self, value: &[u16]) {
+        let value = String::from_utf16_lossy(value);
+        let changed = self.Value() != value;
+        (self.context.emit_mutation)(&DOMMutation {
+            mutation_type: DOMMutationType::kSetControlValue,
+            target_node_id: self.node,
+            value,
+            ..Default::default()
+        });
+        if changed {
+            if self.IsFocused() {
+                self.context.DispatchInputEvent(self.node);
+            } else {
+                self.context.DispatchChangeEvent(self.node);
+            }
+        }
+    }
+    pub(crate) fn SetAutofillState(&self, state: WebAutofillState) {
+        (self.context.emit_mutation)(&DOMMutation {
+            mutation_type: DOMMutationType::kSetControlAutofillState,
+            target_node_id: self.node,
+            autofill_state: match state {
+                WebAutofillState::kNotFilled => dom::DOMAutofillState::kNotFilled,
+                WebAutofillState::kPreviewed => dom::DOMAutofillState::kPreviewed,
+                WebAutofillState::kAutofilled => dom::DOMAutofillState::kAutofilled,
+            },
+            ..Default::default()
+        });
+    }
+    // HTMLInputElement::OnSearch (html_input_element.cc:1885-1887).
+    // Listeners can change the input type before the posted task runs.
+    pub fn OnSearch(&self) {
+        if self.FormControlType() == Some(Type::kSearch) {
+            super::search_input_type::SearchInputType::DispatchSearchEvent(self);
+        }
     }
     // ListedElement::Form(): the form owner.
     pub fn Form(&self) -> Option<u64> {
@@ -419,7 +459,11 @@ impl<'a> HTMLInputElement<'a> {
         }
 
         if view.ShouldSubmitImplicitly(event) {
-            // TODO(C6b): the search type's OnSearch task (kUserInteraction).
+            // html_input_element.cc:1662-1669. Post before change or submit
+            // listeners run, even if there is no form or submission is canceled.
+            if self.FormControlType() == Some(Type::kSearch) {
+                self.context.host.PostSearchTask(self.node);
+            }
             // html_input_element.cc:1669-1672: form submission finishes
             // editing, just as loss of focus does; a change is sent now.
             self.context.DispatchFormControlChangeEvent(self.node);

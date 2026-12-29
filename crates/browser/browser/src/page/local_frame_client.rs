@@ -538,18 +538,7 @@ fn PrepareFormNavigation(
     }
     if let Some(document) = domain.Document(target) {
         if target == source {
-            let mut cancellation = document.borrow().GetDocument().BeginCancelParsing(true);
-            loop {
-                use dom::document_parser_lifecycle::CancelParsingStage;
-                match cancellation.Next() {
-                    CancelParsingStage::RegisterParserAbortedStickyFeature => {
-                        lifecycle.RegisterParserAbortedStickyFeature()
-                    }
-                    CancelParsingStage::ReadyStateChanged => events.DispatchReadyStateChanged(),
-                    CancelParsingStage::CancelledHttpRefresh => {}
-                    CancelParsingStage::Done => break,
-                }
-            }
+            frame.CancelDocumentParsing(Some(events));
         }
         document
             .borrow()
@@ -609,10 +598,16 @@ impl FrameTree {
         source: u64,
         mut request: NavigationRequest,
         scheduling: Option<interaction::output::FormSubmissionScheduling>,
+        replace_history_if_self: bool,
     ) {
         let target = self.ResolveNavigationTarget(source, &request.target);
         let external = target.is_none();
         let target = target.unwrap_or(source);
+        // Chromium 6c1d401fcca5 core/frame/local_frame.cc:646-692.
+        // A form targeting another frame must not replace its history.
+        if !external && target == source && replace_history_if_self {
+            request.replace_history = true;
+        }
         let Some(target_frame) = self.FrameOrMain(target) else {
             return;
         };
@@ -642,15 +637,12 @@ impl FrameTree {
                 let valid = {
                     let owner = document.borrow();
                     let document = owner.GetDocument();
+                    // html_form_element.cc:942-952 checks attachment just after
+                    // formdata. The posted Frame task owns the prepared request
+                    // (frame.cc:639-653), even after script removes the form.
                     scheduling.task.IsCurrent()
                         && document.Token() == scheduling.document_token
                         && document.IsActive()
-                        && document
-                            .FindNodeById(scheduling.form_owner.Id())
-                            .is_some_and(|index| {
-                                document.NodeHandle(index) == scheduling.form_owner
-                                    && document.IsConnectedToDocument(index)
-                            })
                 };
                 if !valid {
                     return;
@@ -944,6 +936,18 @@ impl LocalFrame {
             ],
         );
         let document = Rc::new(DocumentEngine::FromHandle(created.document.clone()));
+        // NavigationPolicyContainerBuilder::ComputeInheritedPolicies
+        // (navigation_policy_container_builder.cc:264-276) clones the parent
+        // policies for srcdoc, including the referrer policy
+        // (policy_container_host.cc:215-220). Install that value before parsing.
+        // The iframe attribute governs its navigation, not the new document.
+        if commit.url == "about:srcdoc" && !self.IsMainFrame() {
+            let parent = self
+                .Tree()
+                .and_then(|tree| tree.Resources(self.parent))
+                .ok_or_else(|| io::Error::other("detached srcdoc parent"))?;
+            commit.resources.SetReferrerPolicy(parent.ReferrerPolicy());
+        }
         let resources = FrameDocument::CreateFetcher(self, &document, commit.resources.clone());
         let runtime = self
             .PrepareDocument(document, resources, created.credentialless)
@@ -1059,6 +1063,66 @@ impl FrameDocument {
 
 #[allow(non_snake_case)]
 impl LocalFrame {
+    // Chromium 6c1d401fcca5, core/dom/document.cc:4028-4058. The parser
+    // and Document borrows must end before readystatechange re-enters JS.
+    fn CancelDocumentParsing(
+        &self,
+        events: Option<&dyn interaction::embedder::navigation::DefaultActionsHost>,
+    ) {
+        use dom::document_parser_lifecycle::CancelParsingStage;
+        let Some(doc) = self.CurrentDocument() else { return };
+        let mut cancellation = doc.document.borrow().GetDocument().BeginCancelParsing(true);
+        loop {
+            match cancellation.Next() {
+                CancelParsingStage::RegisterParserAbortedStickyFeature => {
+                    self.navigation_lifecycle.RegisterParserAbortedStickyFeature()
+                }
+                CancelParsingStage::ReadyStateChanged => {
+                    if let Some(events) = events {
+                        events.DispatchReadyStateChanged();
+                    } else if let Some(engine) = doc.Interaction() {
+                        engine.DispatchReadyStateChanged(&doc.document.Handle());
+                    }
+                }
+                CancelParsingStage::CancelledHttpRefresh => {}
+                CancelParsingStage::Done => break,
+            }
+        }
+    }
+
+    /// LocalDOMWindow::stop, FrameLoader::StopAllLoaders (frame_loader.cc:
+    /// 1384-1424), Frame::CancelFormSubmission (frame.cc:656-658).
+    pub(super) fn StopAllLoaders(
+        &self,
+        events: Option<&dyn interaction::embedder::navigation::DefaultActionsHost>,
+    ) {
+        use dom::document_parser_lifecycle::PageDismissalType;
+        use interaction::embedder::navigation::FrameNavigationDisabler;
+        let lifecycle = &self.navigation_lifecycle;
+        if !lifecycle.IsNavigationAllowed()
+            || self.CurrentDocument().is_some_and(|doc| {
+                doc.document.borrow().GetDocument().PageDismissalEventBeingDispatched()
+                    != PageDismissalType::NoDismissal
+            })
+        {
+            return;
+        }
+        let _disabler = FrameNavigationDisabler::new(lifecycle.clone());
+        if let Some(tree) = self.Tree() {
+            for child in tree.Children(self.state.Identity()) {
+                child.StopAllLoaders(None);
+            }
+        }
+        self.CancelDocumentParsing(events);
+        self.Loader().StopAllLoaders();
+        lifecycle.ClearClientNavigation();
+        if let Some(task) = lifecycle.TakeFormSubmissionTask() {
+            if let Some(engine) = self.CurrentDocument().and_then(|doc| doc.Interaction()) {
+                engine.CancelTask(task);
+            }
+        }
+    }
+
     /// FrameLoader's form-submission preconditions for a submission this
     /// frame's form targets (frame_loader.cc ScheduleFormSubmission).
     pub(crate) fn PrepareFormNavigation(

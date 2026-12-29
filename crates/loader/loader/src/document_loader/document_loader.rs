@@ -521,6 +521,12 @@ impl DocumentLoader {
         };
         if self.document_policy.WasBlocked() {
             parser.FinishInput();
+        } else if let Some(head) = &self.response {
+            // DocumentLoader.cc:3557-3559. The new parser owns the loading
+            // document before any markup can schedule another refresh.
+            if !head.refresh.is_empty() {
+                document.MaybeHandleHttpRefresh(&head.refresh, true);
+            }
         }
         if let Some(head) = &self.response {
             if let Err(error) = parser.SetTextEncoding(&head.text_encoding) {

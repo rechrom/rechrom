@@ -1200,8 +1200,20 @@ pub trait WindowFetch: WindowFetchStore + Sized {
         let Some(buffer) = body.Buffer() else {
             return Ok(None);
         };
-        let bytes = buffer.ReadSync().map_err(|error| error.IntoHostResult())?;
-        let stream = self.StreamOverBytes(&bytes, runtime)?;
+        // BodyStreamBuffer::CloseAndLockAndDisturb (body_stream_buffer.cc:
+        // 428-439). If a consumer took the bytes before the first getter,
+        // materialize the already consumed stream without reading them again.
+        let stream = if body.IsBodyUsed() {
+            let stream = self.StreamOverBytes(&[], runtime)?;
+            self.WithScriptInvocation(runtime, &mut |i| {
+                crate::streams::LockAndDisturb(i, &stream);
+                i.TraceNativeObject(stream.clone());
+            });
+            stream
+        } else {
+            let bytes = buffer.ReadSync().map_err(|error| error.IntoHostResult())?;
+            self.StreamOverBytes(&bytes, runtime)?
+        };
         body.SetStream(stream.clone());
         Ok(Some(stream))
     }
@@ -1224,17 +1236,30 @@ pub trait WindowFetch: WindowFetchStore + Sized {
             }
             Some(crate::script_value::value(created.value))
         };
+        let operations = self.FetchState().streams_array_buffers.borrow().clone()
+            .ok_or_else(|| HostResult::Failure(
+                JavaScriptExceptionKind::kTypeError,
+                "The realm's ArrayBuffer operations are unavailable",
+            ))?;
+        let buffers = crate::streams::array_buffer::ArrayBuffers::new(
+            value(HostValue::JavaScriptFunction(operations)),
+        );
         let mut created = None;
         self.WithScriptInvocation(runtime, &mut |i| {
-            let stream = crate::streams::CreateBodyStream(i, chunk.clone());
-            i.TraceNativeObject(stream.clone());
-            created = Some(stream);
+            let result = crate::streams::CreateBodyStream(i, buffers.clone(), chunk.clone());
+            if let Ok(stream) = &result {
+                i.TraceNativeObject(stream.clone());
+            }
+            created = Some(result);
         });
         created.ok_or_else(|| {
             HostResult::Failure(
                 JavaScriptExceptionKind::kRuntimeError,
                 "the Window's script state is unavailable",
             )
+        })?.map_err(|error| HostResult {
+            thrown: Some(host(&error)),
+            ..Default::default()
         })
     }
 

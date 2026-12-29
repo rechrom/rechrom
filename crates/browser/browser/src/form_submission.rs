@@ -83,6 +83,7 @@ mod tests {
             submitter: Some(2),
             action: "new?old=2#r".into(),
             base_href: Some("https://cdn.test/base/".into()),
+            replace_history_if_self: false,
             target: "_blank".into(),
             method: SubmitMethod::Get,
             enctype: "application/x-www-form-urlencoded".into(),

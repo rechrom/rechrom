@@ -478,7 +478,7 @@ pub(super) async fn fetch_response<E: Exchange>(
             "HTTPRequestStart",
             &[("attempt", attempt as f64), ("redirect", redirects as f64)],
         );
-        let (response, send_start) = exchange.send(outgoing).await?;
+        let (mut response, send_start) = exchange.send(outgoing).await?;
         // URLRequestHttpJob::SaveCookiesAndNotifyHeadersComplete
         // (url_request_http_job.cc:1001-1129): every Set-Cookie line of this
         // response, redirects included, is created against the request URL
@@ -585,12 +585,24 @@ pub(super) async fn fetch_response<E: Exchange>(
                 if redirects == MAX_REDIRECTS {
                     return Err(protocol_error("HTTP redirect limit exceeded"));
                 }
-                let next = url
+                let mut next = url
                     // HttpResponseHeaders::IsRedirect hands the raw Location
                     // bytes to GURL, which reads them as UTF-8 (an invalid
                     // sequence is canonicalized, never a failed redirect).
                     .join(&String::from_utf8_lossy(location.as_bytes()))
                     .map_err(protocol_error)?;
+                // Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
+                // net/url_request/redirect_info.cc:88-99 and
+                // net/url_request/url_request_http_job.cc:1571-1576.
+                // Ordinary HTTP redirects inherit the current fragment only
+                // when Location omits it. An explicit trailing '#' clears it.
+                // For an empty old fragment GURL::ComponentStringView returns
+                // a null view, so SetRefStr makes no replacement (url/gurl.h:
+                // 472-476, url/url_canon.h:1065-1080). The wire target above
+                // still excludes fragments.
+                if next.fragment().is_none() {
+                    next.set_fragment(url.fragment().filter(|value| !value.is_empty()));
+                }
                 http_url(next.as_str())?;
                 if let Some(fetch) = &request.fetch {
                     if fetch.mode == crate::http_transport::FetchMode::Cors
@@ -662,12 +674,7 @@ pub(super) async fn fetch_response<E: Exchange>(
             .and_then(|v| v.to_str().ok())
             .unwrap_or_default()
             .to_owned();
-        let encodings = response
-            .headers()
-            .get(header::CONTENT_ENCODING)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or_default()
-            .to_owned();
+        let encodings = response_header_values(response.headers(), "content-encoding").join(",");
         let referrer_policy =
             response_header_values(response.headers(), "referrer-policy").join(",");
         let content_security_policy =
@@ -705,11 +712,26 @@ pub(super) async fn fetch_response<E: Exchange>(
             .get(header::CONTENT_DISPOSITION)
             .map(|value| value.as_bytes().iter().copied().map(char::from).collect())
             .unwrap_or_default();
-        let expected_content_length = response
-            .headers()
-            .get(header::CONTENT_LENGTH)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.parse::<u64>().ok());
+        // Chromium 6c1d401fcca5 net/filter/filter_source_stream.cc:90-135
+        // and net/url_request/url_request_job.cc:510-531. Only a fully
+        // recognized coding chain installs a decoder. Content-Length still
+        // describes the wire bytes, but cannot predict the decoded length.
+        let decodes_content = !encodings.is_empty()
+            && encodings.split(',').all(|coding| {
+                matches!(
+                    coding.trim().to_ascii_lowercase().as_str(),
+                    "br" | "deflate" | "gzip" | "x-gzip" | "zstd"
+                )
+            });
+        let expected_content_length = if decodes_content {
+            None
+        } else {
+            response
+                .headers()
+                .get(header::CONTENT_LENGTH)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.parse::<u64>().ok())
+        };
         let headers = response
             .headers()
             .iter()
@@ -720,6 +742,11 @@ pub(super) async fn fetch_response<E: Exchange>(
                 )
             })
             .collect();
+        let status_text = response
+            .extensions_mut()
+            .remove::<network_transport::WireStatusText>()
+            .map(|text| text.0)
+            .unwrap_or_default();
         return Ok(ResponseStart {
             incoming: response.into_body(),
             response: HTTPResponseData {
@@ -728,6 +755,7 @@ pub(super) async fn fetch_response<E: Exchange>(
                 expected_content_length,
                 headers,
                 status: i64::from(status.as_u16()),
+                status_text,
                 final_url: url.to_string(),
                 mime_type,
                 content_dpr,

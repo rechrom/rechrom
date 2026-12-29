@@ -34,8 +34,25 @@ pub struct XMLHttpResponseData {
 }
 
 impl XMLHttpResponseData {
+    /// FetchManager::Loader::DidReceiveResponse (fetch_manager.cc:739-785)
+    /// allocates a stream even for an empty HTTP response. The basic and CORS
+    /// filters retain it, the opaque filters discard it (fetch_response_data.cc:
+    /// 62-139). This is distinct from constructing a Response with a null body.
     pub fn HasNullBody(&self) -> bool {
-        self.head || matches!(self.status, 0 | 101 | 204 | 205 | 304)
+        self.status == 0 || matches!(
+            self.response_type,
+            FetchResponseType::Opaque | FetchResponseType::OpaqueRedirect
+        )
+    }
+
+    pub fn TakeFetchBody(&mut self) -> Option<Vec<u8>> {
+        if self.HasNullBody() {
+            None
+        } else if self.head || matches!(self.status, 101 | 204 | 205 | 304) {
+            Some(Vec::new())
+        } else {
+            Some(std::mem::take(&mut self.body))
+        }
     }
 }
 

@@ -10,14 +10,14 @@
 // The search cancel button's default action over the live host input. The
 // inner-editor and password-reveal elements are not connected yet.
 
-use crate::default_actions_unit::default_event_handler::SearchCancelHost;
+use super::html_input_element::HTMLInputElement;
 use crate::public::web::web_autofill_state::WebAutofillState;
 
 pub struct SearchFieldCancelButtonElement;
 impl SearchFieldCancelButtonElement {
     // Source: text_control_inner_elements.cc:231-247.
     pub(crate) fn HandleDefaultEventWithInput(
-        input: &SearchCancelHost<'_, '_>,
+        input: &HTMLInputElement<'_>,
         click: bool,
         button: Option<i16>,
     ) -> bool {

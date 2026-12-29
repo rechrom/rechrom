@@ -848,7 +848,66 @@ impl NavigationWindowEnvironment {
         }
     }
 }
+// Chromium 6c1d401fcca5 core/loader/http_refresh_scheduler.cc:94-145.
+// The same Window navigation path as Location, including navigate events
+// and fragment commits, with the scheduler's load type and reason.
+impl NavigationWindowEnvironment {
+    fn NavigateHttpRefresh(&self, invocation: &dyn ScriptInvocation) {
+        use interaction::embedder::navigation::{ClientNavigationReason, FetchCacheMode};
+        let Some(refresh) = self.Document().borrow().GetDocument().TakeHttpRefresh() else {
+            return;
+        };
+        let request = NavigationApiEnvironment::CreateFrameLoadRequest(self, invocation, &refresh.url);
+        request.SetFrameType(self.IsRoot());
+        request.SetInputStartTime(TimeTicks::FromInternalValue(refresh.input_timestamp_micros as i64));
+        request.client_navigation_reason.set(if refresh.from_header {
+            ClientNavigationReason::HttpHeaderRefresh
+        } else {
+            ClientNavigationReason::MetaTagRefresh
+        });
+        let mut load = FrameLoadType::Standard;
+        if EqualIgnoringFragment(&refresh.url, &self.URL()) && self.loaded.get() {
+            request.resource.Mutate(|r| r.cache_mode = FetchCacheMode::ValidateCache);
+            if !refresh.url.contains('#') {
+                load = FrameLoadType::Reload;
+            }
+        } else if refresh.delay <= Duration::from_secs(1) {
+            load = FrameLoadType::ReplaceCurrentItem;
+        }
+        NavigationApiEnvironment::Navigate(self, invocation, request, load);
+    }
+}
+
 impl dom::persistent_document::WindowNavigationApiOwner for NavigationWindowEnvironment {
+    fn HttpRefreshInputTimeMicros(&self) -> u64 {
+        self.CurrentInputStartTime().unwrap_or_default().ToInternalValue() as u64
+    }
+
+    fn PostHttpRefreshTask(
+        &self,
+        delay: Duration,
+    ) -> Rc<dyn dom::document_parser_lifecycle::DocumentCancellableTask> {
+        let weak = self.self_.clone();
+        let document = self.document.borrow().clone();
+        let identity = self.task_runner.EnqueueDelayedTaskWithRuntime(
+            delay,
+            Box::new(move |runtime, realm| {
+                let Some(owner) = weak.upgrade() else { return };
+                if !Weak::ptr_eq(&document, &owner.document.borrow()) || !owner.Live() {
+                    return;
+                }
+                let Some(bindings) = owner.bindings.borrow().upgrade() else { return };
+                let _ = runtime.WithHostRuntime(realm, &mut |host| {
+                    DOMJavaScriptBindings::RunNavigationInvocation(&bindings, host, &mut |invocation| {
+                        owner.NavigateHttpRefresh(invocation);
+                    });
+                });
+            }),
+        );
+        Rc::new(NavigationLoadTask { task_runner: self.task_runner.clone(), identity })
+    }
+
+
     fn FocusedElementChanged(&self) {
         let observers = self
             .focused_observers
@@ -935,7 +994,17 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
             interaction::embedder::navigation::NavigateDispatchResult::Intercept => {},
             interaction::embedder::navigation::NavigateDispatchResult::Continue => {
                 if same_document { self.CommitSameDocument(invocation, &params, load, false, true); NavigationApiEnvironment::ProcessScrollForSameDocumentNavigation(self, invocation, &params, load, false); }
-                else { self.RequestCrossDocument(request, load, load.IsReload().then(|| NavigationApiEnvironment::CurrentHistoryItem(self))); }
+                else {
+                    // A declarative refresh starts a new GET even when it
+                    // reloads this URL. Only explicit reload restores a
+                    // history item's request body (local_frame.cc:1127-1145).
+                    use interaction::embedder::navigation::ClientNavigationReason;
+                    let restore = load.IsReload() && !matches!(
+                        request.client_navigation_reason.get(),
+                        ClientNavigationReason::HttpHeaderRefresh | ClientNavigationReason::MetaTagRefresh
+                    );
+                    self.RequestCrossDocument(request, load, restore.then(|| NavigationApiEnvironment::CurrentHistoryItem(self)));
+                }
             }
         }
     }
@@ -1529,6 +1598,14 @@ fn EqualIgnoringFragment(url: &str, current: &str) -> bool {
 struct NavigationLoadTask {
     task_runner: webapi::realm_global::WindowTaskQueue,
     identity: u64,
+}
+impl dom::document_parser_lifecycle::DocumentCancellableTask for NavigationLoadTask {
+    fn IsActive(&self) -> bool {
+        self.task_runner.IsNativeTaskActive(self.identity)
+    }
+    fn Cancel(&self) {
+        self.task_runner.CancelNativeTask(self.identity);
+    }
 }
 impl NavigateEventTask for NavigationLoadTask {
     fn Cancel(&self) {

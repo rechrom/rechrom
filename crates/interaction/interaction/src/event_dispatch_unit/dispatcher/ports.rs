@@ -599,6 +599,24 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
     fn DispatchScopedEvent(&self, target: u64, event: EventRef) {
         DispatchScoped(self, event, target);
     }
+    fn PostSearchTask(&self, target: u64) {
+        use crate::frame_host::{FrameTask, FrameTaskType};
+        let Some(frame) = self.units.frame_host.borrow().as_ref().map(|host| host.frame) else {
+            return;
+        };
+        let Some(clients) = self.units.frame_clients.borrow().clone() else {
+            return;
+        };
+        let _ = clients.scheduler.PostTask(
+            frame,
+            FrameTaskType::UserInteraction,
+            FrameTask::Search {
+                document: std::rc::Rc::downgrade(&self.document),
+                target,
+            },
+            std::time::Duration::ZERO,
+        );
+    }
     fn DispatchSimulatedClick(&self, target: u64, underlying: &EventRef) {
         // Control defaults carry their triggering timestamp and do not
         // require accessibility geometry.

@@ -59,6 +59,8 @@ pub struct HTTPResponseData {
     pub expected_content_length: Option<u64>,
     pub headers: Vec<(String, String)>,
     pub status: i64,
+    /// ResourceResponse::HttpStatusText (resource_response.cc:219-224).
+    pub status_text: String,
     pub final_url: String,
     pub mime_type: String,
     pub content_dpr: Option<f64>,

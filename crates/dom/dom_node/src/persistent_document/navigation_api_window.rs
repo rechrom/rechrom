@@ -4,6 +4,11 @@
 use super::*;
 pub trait WindowNavigationApiOwner {
     fn WindowIdentity(&self) -> u64;
+    fn HttpRefreshInputTimeMicros(&self) -> u64;
+    fn PostHttpRefreshTask(
+        &self,
+        delay: std::time::Duration,
+    ) -> Rc<dyn crate::document_parser_lifecycle::DocumentCancellableTask>;
     fn FocusedElementChanged(&self) {}
 }
 impl PersistentDocument {
@@ -22,6 +27,7 @@ impl PersistentDocument {
     pub fn ClearDocumentWindowNavigationApiAlias(
         &self,
     ) -> Option<Rc<dyn WindowNavigationApiOwner>> {
+        self.CancelHttpRefresh();
         self.window_navigation_api.borrow_mut().take()
     }
 }

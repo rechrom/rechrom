@@ -219,6 +219,7 @@ impl URLLoadOperation for HTTPURLLoad {
             content_dpr: response.content_dpr,
             content_disposition: response.content_disposition,
             content_language: response.content_language,
+            refresh: RefreshHeader(&response.headers),
             body: response.body,
             request_referrer: response.request_referrer,
             referrer_policy: crate::ReferrerPolicy::FromHeader(&response.referrer_policy),
@@ -250,6 +251,17 @@ impl URLLoadOperation for HTTPURLLoad {
             pending.SetWakeCallback(callback);
         }
     }
+}
+
+// Chromium 6c1d401fcca5 core/loader/document_loader.cc:3557-3559.
+// Preserve the final response field on both buffered and streaming loads.
+fn RefreshHeader(headers: &[(String, String)]) -> String {
+    headers
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case("refresh"))
+        .map(|(_, value)| value.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Main-document HTTP streams preserve headers-before-body delivery.
@@ -367,7 +379,7 @@ impl crate::URLStreamOperation for HTTPURLStream {
         Ok(operation.Poll(max_bytes)?.map(|event| match event {
             HTTPStreamEvent::Response {
                 redirects,
-                headers: _,
+                headers,
                 expected_content_length,
                 status,
                 final_url,
@@ -395,6 +407,7 @@ impl crate::URLStreamOperation for HTTPURLStream {
                     content_dpr,
                     content_disposition,
                     content_language,
+                    refresh: RefreshHeader(&headers),
                     text_encoding: "utf-8".into(),
                     request_referrer,
                     referrer_policy: crate::ReferrerPolicy::FromHeader(&referrer_policy),

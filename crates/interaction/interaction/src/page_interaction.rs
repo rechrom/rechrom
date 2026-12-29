@@ -396,6 +396,14 @@ impl<'listener> Interaction<'listener> {
                         self.ClearFocusedElementTimerFired(document);
                         Ok(InteractionResult::default())
                     }
+                    crate::frame_host::FrameTask::Search { document: owner, target } => {
+                        use interaction_default::core::html::forms::html_input_element::HTMLInputElement;
+                        if owner.ptr_eq(&Rc::downgrade(document)) {
+                            let dispatcher = self.stages.Dispatcher(document, None);
+                            HTMLInputElement::new(dispatcher.Context(), target).OnSearch();
+                        }
+                        Ok(InteractionResult::default())
+                    }
                     crate::frame_host::FrameTask::Closure(task) => {
                         task();
                         Ok(InteractionResult::default())

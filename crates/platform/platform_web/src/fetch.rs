@@ -61,7 +61,16 @@ fn decode(status: u32, data: &[u8]) -> io::Result<Reply> {
                 .map_err(io::Error::other)?
                 .try_into()
                 .map_err(io::Error::other)?;
-            for line in data.split(|&b| b == b'\n').filter(|l| !l.is_empty()) {
+            // canvas.js puts an optional reason phrase before the fields.
+            // It is not a header and must not enter the response header map.
+            let mut lines = data.split(|&b| b == b'\n');
+            if data.starts_with(b":") {
+                let phrase = &lines.next().unwrap()[1..];
+                response.extensions_mut().insert(network_transport::WireStatusText(
+                    phrase.iter().copied().map(char::from).collect(),
+                ));
+            }
+            for line in lines.filter(|l| !l.is_empty()) {
                 let colon = line
                     .iter()
                     .position(|&b| b == b':')

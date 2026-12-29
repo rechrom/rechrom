@@ -72,6 +72,8 @@ pub trait LocalFrameClient {
     /// NavigationApi::InformAboutCanceledNavigation for a dropped download
     /// navigation.
     fn InformAboutCanceledNavigationDropped(&self, invocation: &dyn ScriptInvocation);
+    /// LocalDOMWindow::stop (local_dom_window.cc:1512-1517).
+    fn StopAllLoaders(&self, events: &dyn DefaultActionsHost);
     /// FrameLoader's form-submission preconditions (frame_loader.cc
     /// ScheduleFormSubmission: the target frame may navigate, the source
     /// Document's parsing is cancelled with readystatechange through

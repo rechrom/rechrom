@@ -9966,6 +9966,9 @@ impl PersistentDocument {
                 self.attribute_lifecycle
                     .RecordAnchorInserted(self.arena[node].id);
             }
+            if self.arena[node].IsHTMLElement("meta") {
+                self.ProcessMetaRefresh(node);
+            }
             if self.IsViewportMetaElement(node) && self.IsConnectedToDocument(node) {
                 self.InvalidateViewportMeta();
             }

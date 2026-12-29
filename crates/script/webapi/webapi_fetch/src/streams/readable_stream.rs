@@ -295,37 +295,32 @@ pub(super) fn CreateWithAlgorithms(
     Ok(stream)
 }
 
-/// The stream of a body whose bytes are all received (Blink's
-/// BodyStreamBuffer over a BytesConsumer, body_stream_buffer.cc:128-167,
-/// whose underlying source delivers the consumer's bytes and then closes
-/// the stream): ReadableStream::Create(start, pull, cancel, 1, default
-/// size) (readable_stream.cc:349-387) with trivial algorithms, the bytes
-/// enqueued as one Uint8Array chunk (`chunk`, none for an empty body) and
-/// the controller closed. Blink's stream is a byte stream (CreateByteStream,
-/// body_stream_buffer.cc:146); this one has a default controller, so it
-/// has no BYOB reader.
-pub fn CreateBodyStream(i: &dyn ScriptInvocation, chunk: Option<Value>) -> Rc<ReadableStream> {
+/// BodyStreamBuffer::Init and ProcessData (body_stream_buffer.cc:143-166,
+/// 592-619). The completed body's bytes are available before the first
+/// reader, so enqueue once and request close. The byte controller handles
+/// both default and BYOB reads, including views smaller than the body.
+pub fn CreateBodyStream(
+    i: &dyn ScriptInvocation,
+    array_buffers: ArrayBuffers,
+    chunk: Option<Value>,
+) -> Result<Rc<ReadableStream>, Value> {
     let stream = ReadableStream::new();
-    let controller = ReadableStreamDefaultController::new();
-    // The trivial start algorithm cannot throw.
-    let _ = ReadableStreamDefaultController::SetUp(
+    let controller = ReadableByteStreamController::new(array_buffers);
+    ReadableByteStreamController::SetUp(
         i,
         &stream,
         &controller,
         StreamStartAlgorithm::Trivial,
         StreamAlgorithm::Trivial,
         StreamAlgorithm::Trivial,
-        1.0,
-        super::miscellaneous_operations::StrategySizeAlgorithm::Default,
-    );
+        0.0,
+        0,
+    )?;
     if let Some(chunk) = chunk {
-        // The default size algorithm cannot throw.
-        let _ = ReadableStreamDefaultController::Enqueue(i, &controller, chunk);
+        ReadableByteStreamController::enqueue(i, &controller, &chunk)?;
     }
-    if ReadableStreamDefaultController::CanCloseOrEnqueue(&controller) {
-        ReadableStreamDefaultController::Close(i, &controller);
-    }
-    stream
+    ReadableByteStreamController::Close(i, &controller)?;
+    Ok(stream)
 }
 
 /// ReadableStream::AcquireDefaultReader (readable_stream.cc:796-813).

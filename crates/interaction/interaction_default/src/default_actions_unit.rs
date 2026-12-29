@@ -121,6 +121,8 @@ pub trait DefaultActionsHost {
     fn DispatchEvent(&self, target: u64, event: EventRef) -> DispatchEventResult;
     /// EventDispatcher::DispatchScopedEvent of an already created Blink Event.
     fn DispatchScopedEvent(&self, target: u64, event: EventRef);
+    /// HTMLInputElement::OnSearch on the document's user interaction queue.
+    fn PostSearchTask(&self, target: u64);
     /// HTMLElement::DispatchSimulatedClick(underlying) from a control default.
     fn DispatchSimulatedClick(&self, target: u64, underlying: &EventRef);
     /// Element::DispatchSimulatedClick(nullptr): a simulated click the user

@@ -128,12 +128,10 @@ impl<'a> InputType<'a> {
             Type::kHidden => Box::new(super::input_type_view::BaseInputTypeView::new(element)),
             // NumberInputType : TextFieldInputType, with the spin-button half.
             Type::kNumber => Box::new(super::number_input_type::NumberInputType::new(element)),
-            Type::kEmail
-            | Type::kPassword
-            | Type::kSearch
-            | Type::kTelephone
-            | Type::kURL
-            | Type::kText => Box::new(TextFieldInputTypeView::new(input_type, element)),
+            Type::kSearch => Box::new(super::search_input_type::SearchInputType::new(element)),
+            Type::kEmail | Type::kPassword | Type::kTelephone | Type::kURL | Type::kText => {
+                Box::new(TextFieldInputTypeView::new(input_type, element))
+            }
         }
     }
     // Source: input_type.h:111,139-143.

@@ -952,9 +952,11 @@ impl FetchCompletion {
 }
 
 /// The response record the bootstrap's Response / XMLHttpRequest read:
-/// [status, statusText, url, header pairs, body, type, redirected, null body].
-fn ResponseRecord(response: XMLHttpResponseData, requested_url: String) -> HostValue {
-    let null_body = response.HasNullBody();
+/// [status, statusText, url, header pairs, body, type, redirected, null body,
+/// expected content length (zero if unknown)].
+fn ResponseRecord(mut response: XMLHttpResponseData, requested_url: String) -> HostValue {
+    let body = response.TakeFetchBody();
+    let null_body = body.is_none();
     let mut headers = Vec::with_capacity(response.headers.len() * 2 + 2);
     let mut has_content_type = false;
     for (name, value) in response.headers {
@@ -979,10 +981,11 @@ fn ResponseRecord(response: XMLHttpResponseData, requested_url: String) -> HostV
         HostValue::String(response.status_text),
         HostValue::String(url),
         HostValue::Array(headers),
-        HostValue::Bytes(Arc::from(response.body)),
+        HostValue::Bytes(Arc::from(body.unwrap_or_default())),
         HostValue::String(kind.into()),
         HostValue::Boolean(response.url_list.len() > 1),
         HostValue::Boolean(null_body),
+        HostValue::Number(response.expected_content_length.unwrap_or(0) as f64),
     ])
 }
 

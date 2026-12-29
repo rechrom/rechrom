@@ -60,6 +60,10 @@ function serve(req, res) {
     res.writeHead(303, { Location: "/after" });
     return res.end();
   }
+  if (url === "/no-content") {
+    res.writeHead(204);
+    return res.end();
+  }
   if (url === "/bounce") {
     res.writeHead(307, { Location: origin + "/return", "Access-Control-Allow-Origin": origin });
     return res.end();
@@ -143,6 +147,38 @@ async function inPage(fn, args) {
   return waitFor("globalThis.outcome");
 }
 
+// Blink exposes a closed byte stream for an empty network response, but
+// opaque responses and a Response constructed with null have no stream.
+async function emptyBodies([base, other]) {
+  const results = [];
+  for (const response of [
+    await fetch(other + "/head", { method: "HEAD" }),
+    await fetch(base + "/no-content"),
+    await fetch(other + "/hidden", { mode: "no-cors" }),
+    new Response(null, { status: 204 }),
+  ]) {
+    const clone = response.clone();
+    const done = clone.body === null ? null : (await clone.body.getReader().read()).done;
+    if (done !== null) {
+      const byob = response.clone().body.getReader({ mode: "byob" });
+      const result = await byob.read(new Uint8Array(2));
+      if (!result.done || result.value.byteLength) throw Error("Expected an empty byte stream");
+    }
+    const text = await response.text();
+    results.push([response.status, done, clone.bodyUsed, text, response.bodyUsed, response.body?.locked ?? null]);
+  }
+  // Split one buffered body across two views and observe the closed stream.
+  const reader = new Response("abc").body.getReader({ mode: "byob" });
+  const pieces = [];
+  for (;;) {
+    const { done, value } = await reader.read(new Uint8Array(2));
+    if (done) break;
+    pieces.push([...value]);
+  }
+  results.push(pieces);
+  return results;
+}
+
 async function exercise(other) {
   const results = {};
   const post = { method: "POST", body: "test" };
@@ -213,6 +249,12 @@ try {
   await browser.launch();
   await browser.navigate(origin + "/");
   await waitFor("document.title === 'Fetch'");
+  const empty = [[200, true, true, "", true, true], [204, true, true, "", true, true],
+    [0, null, false, "", false, null], [204, null, false, "", false, null], [[97, 98], [99]]];
+  const sources = [origin, cross];
+  assert.deepEqual(await inPage(emptyBodies, sources), empty);
+  const bodyWorker = `(${emptyBodies})(${JSON.stringify(sources)}).then(r => postMessage(r))`;
+  assert.deepEqual(await inPage(workerChecks, [[bodyWorker, "classic", true]]), [empty]);
   const result = await inPage(exercise, cross);
   assert.deepEqual(result, {
     same: origin, get: "absent", cross: origin, crossGet: origin, after: "absent",

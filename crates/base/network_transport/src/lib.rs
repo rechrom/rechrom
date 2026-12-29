@@ -15,6 +15,12 @@ pub type WireBytes = bytes::Bytes;
 pub type WireHeaderName = http::header::HeaderName;
 pub type WireRequest = http::Request<bytes::Bytes>;
 pub type WireResponse = http::Response<()>;
+
+/// Optional WireResponse extension for the status line's reason phrase,
+/// decoded as a byte string. Protocols without a phrase leave it absent.
+#[derive(Clone, Debug)]
+pub struct WireStatusText(pub String);
+
 pub trait HTTPTransport: std::fmt::Debug + Send + Sync {
     fn start(&self, request: WireRequest) -> io::Result<Box<dyn HTTPTransfer>>;
 }

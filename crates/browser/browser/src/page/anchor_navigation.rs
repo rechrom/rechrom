@@ -409,6 +409,11 @@ impl interaction::embedder::frame::doors::LocalFrameClient for FrameNavigationCl
             .Api()
             .InformAboutCanceledNavigationDropped(invocation);
     }
+    fn StopAllLoaders(&self, events: &dyn interaction::embedder::navigation::DefaultActionsHost) {
+        if let Some(frame) = self.Frame() {
+            frame.StopAllLoaders(Some(events));
+        }
+    }
     /// FrameLoader's form-submission preconditions (frame_loader.cc
     /// ScheduleFormSubmission) for the target frame.
     fn PrepareFormNavigation(

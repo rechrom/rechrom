@@ -1083,6 +1083,14 @@
     [Symbol.iterator]() { return this.entries(); }
   }
   const bodyState = new WeakMap();
+  // The streams bootstrap installs the body buffer operations before any
+  // worker script runs. Body::body / IsBodyUsed (body.cc:377-392,435-443).
+  const bodyStreams = {};
+  const bodyUsed = (state) => state.used || !!state.stream?.disturbed;
+  const bodyLocked = (state) => !!state.stream && bodyStreams.isLocked(state.stream);
+  const requireUnusedBody = (state) => {
+    if (bodyLocked(state) || bodyUsed(state)) throw new TypeError('Body has already been consumed.');
+  };
   const extractBody = (body, headers) => {
     if (body === undefined || body === null) return null;
     if (body instanceof ArrayBuffer) return body.slice(0);
@@ -1102,12 +1110,24 @@
   const consume = (object) => {
     const state = bodyState.get(object);
     if (!state) return Promise.reject(new TypeError('Illegal invocation'));
-    if (state.used) return Promise.reject(new TypeError('body stream already read'));
+    if (state.body === null) return Promise.resolve(new ArrayBuffer(0));
+    if (bodyLocked(state)) return Promise.reject(new TypeError('body stream is locked'));
+    if (bodyUsed(state)) return Promise.reject(new TypeError('body stream already read'));
     state.used = true;
-    return Promise.resolve(state.body === null ? new ArrayBuffer(0) : state.body.slice(0));
+    if (state.stream) bodyStreams.lockAndDisturb(state.stream);
+    return Promise.resolve(state.body.slice(0));
   };
   const Body = {
-    get bodyUsed() { return bodyState.get(this).used; },
+    get body() {
+      const state = bodyState.get(this);
+      if (state.body === null) return null;
+      if (!state.stream) {
+        state.stream = bodyStreams.fromBytes(new Uint8Array(state.body));
+        if (state.used) bodyStreams.lockAndDisturb(state.stream);
+      }
+      return state.stream.object;
+    },
+    get bodyUsed() { return bodyUsed(bodyState.get(this)); },
     arrayBuffer() { return consume(this); },
     text() { return consume(this).then((buffer) => N.DecodeUTF8(buffer, false, false)); },
     // A promise-returning operation rejects rather than throws (Web IDL
@@ -1144,11 +1164,14 @@
       }
       if (options.method !== undefined) method = String(options.method).toUpperCase();
       if (options.headers !== undefined) headers = new Headers(options.headers);
-      if (options.body !== undefined) {
+      const initBody = options.body;
+      if (initBody !== undefined && initBody !== null) {
         if (method === 'GET' || method === 'HEAD') {
           throw new TypeError("Failed to construct 'Request': Request with GET/HEAD method cannot have body.");
         }
-        body = extractBody(options.body, headers);
+        body = extractBody(initBody, headers);
+      } else if (body !== null) {
+        requireUnusedBody(bodyState.get(input));
       }
       // Request's signal follows the init's or the input request's
       // (request.cc: the new signal is a dependent of that signal).
@@ -1196,8 +1219,11 @@
     get type() { return bodyState.get(this).type; }
     clone() {
       const state = bodyState.get(this);
+      // Response::clone (response.cc:516-523). Each copy reads its own
+      // stream over the buffered bytes, even if body was already accessed.
+      requireUnusedBody(state);
       const copy = Object.create(Response.prototype);
-      bodyState.set(copy, { ...state, headers: new Headers(state.headers), body: state.body === null ? null : state.body.slice(0) });
+      bodyState.set(copy, { ...state, stream: undefined, headers: new Headers(state.headers), body: state.body === null ? null : state.body.slice(0) });
       return copy;
     }
     static error() {
@@ -1415,6 +1441,14 @@
     st(event).trusted = true;
     dispatch(target, event);
   };
+  // XMLHttpRequest::DispatchProgressEventFromSnapshot (xml_http_request.cc:
+  // 1270-1295). The expected length can differ from the decoded body size.
+  const xhrProgress = (record) => {
+    const loaded = record[4].byteLength;
+    const expected = record[8];
+    const lengthComputable = expected > 0 && loaded <= expected;
+    return { lengthComputable, loaded, total: lengthComputable ? expected : 0 };
+  };
   class XMLHttpRequest extends XMLHttpRequestEventTarget {
     constructor() {
       constructingXHR = true;
@@ -1534,9 +1568,9 @@
         }
         finish(record);
         fireXHR(this, 'readystatechange');
-        const length = record[4].byteLength;
-        fireXHR(this, 'load', { lengthComputable: true, loaded: length, total: length });
-        fireXHR(this, 'loadend', { lengthComputable: true, loaded: length, total: length });
+        const progress = xhrProgress(record);
+        fireXHR(this, 'load', progress);
+        fireXHR(this, 'loadend', progress);
         return;
       }
       state.send = true;
@@ -1567,13 +1601,16 @@
         state.readyState = 2;
         fireXHR(this, 'readystatechange');
         if (!current()) return;
-        state.readyState = 3;
-        fireXHR(this, 'readystatechange');
-        if (!current()) return;
-        const length = record[4].byteLength;
-        const progress = { lengthComputable: true, loaded: length, total: length };
-        fireXHR(this, 'progress', progress);
-        if (!current()) return;
+        // DidReceiveData skips TrackProgress on empty input. DidFinishLoading
+        // still reaches DONE (xml_http_request.cc:1874-1929, 1680-1726).
+        const progress = xhrProgress(record);
+        if (progress.loaded > 0) {
+          state.readyState = 3;
+          fireXHR(this, 'readystatechange');
+          if (!current()) return;
+          fireXHR(this, 'progress', progress);
+          if (!current()) return;
+        }
         state.send = false;
         state.readyState = 4;
         fireXHR(this, 'readystatechange');
@@ -1938,7 +1975,7 @@
     defineEventHandler, reportException, blobState, blobOf, createBlob, File, Blob,
     TextEncoder, TextDecoder, N, info, AbortSignal, AbortController, signalState,
     createDependentSignal, WorkerGlobalScope, WorkerNavigator, DedicatedWorkerGlobalScope,
-    platformTransferables,
+    platformTransferables, bodyStreams,
   }));
   // The [Global] interfaces and their members.
   for (const [name, value] of Object.entries({

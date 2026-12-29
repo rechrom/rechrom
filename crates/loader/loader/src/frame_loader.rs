@@ -991,6 +991,7 @@ pub fn ChildFrameDocumentRequest(navigation: &FrameOwnerNavigation) -> URLReques
         url: navigation.request.url.AsStr().to_owned(),
         method: navigation.request.method.clone(),
         referrer: navigation.request.referrer.clone(),
+        referrer_policy: Some(crate::LoaderReferrerPolicy(navigation.request.referrer_policy)),
         headers: navigation.request.headers.clone(),
         body: navigation.request.body.clone(),
         encoded_body: navigation.request.encoded_body.clone(),

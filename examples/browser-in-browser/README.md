@@ -71,6 +71,107 @@ request is a same-origin POST. The base64 JSON `X-Rechrom-Exchange` header
 carries request or response metadata, preserving duplicate fields and
 redirects. The outer Fetch decodes the body. Treat these headers as sensitive.
 
+### Troubleshoot a verification loop
+
+In the outer browser's Network panel, preserve the log and check the response
+headers of the failing `/proxy/` request. Cloudflare marks a
+[Challenge Page](https://developers.cloudflare.com/cloudflare-challenges/challenge-types/challenge-pages/detect-response/)
+with `cf-mitigated: challenge`. A 403 with `X-Rechrom-Error: origin-denied`
+comes from the relay. Check the origin of each redirect and required resource
+against the server configuration. Do not share the session or exchange headers.
+
+If Fetch receives a Challenge Page for a relay endpoint, the example stops sending
+heartbeats and reports the route and Ray ID when available. A background
+Fetch cannot show an interactive page. For deployments behind Cloudflare,
+see [Turnstile pre-clearance](https://developers.cloudflare.com/cloudflare-challenges/challenge-types/challenge-pages/#compatibility-limitations)
+on the host page. A challenge inside the exchange is rendered by Rechrom.
+
+To check the guest browser, run this separate local diagnostic session
+with the standard QuickJS build and open `http://127.0.0.1:8090/`.
+
+```sh
+node examples/browser-in-browser/server.mjs --port 8090 \
+  --url https://debug.challenges.cloudflare.com/ \
+  --allow-origin https://challenges.cloudflare.com \
+  --allow-origin https://fonts.googleapis.com --allow-origin https://fonts.gstatic.com \
+  --allow-origin https://www.cloudflare.com
+```
+
+Opening the [same tool](https://debug.challenges.cloudflare.com/) directly
+tests the outer browser. Compare the two results using Cloudflare's
+[troubleshooting guide](https://developers.cloudflare.com/cloudflare-challenges/troubleshooting/challenge-solve-issues/).
+
+For a temporary loopback port and redacted diagnostics, run
+`node examples/browser-in-browser/cf-check.mjs`. The separate
+`node examples/browser-in-browser/google-check.mjs` launcher opens
+`https://www.google.com/` and allows the static origins `www.gstatic.com`,
+`fonts.gstatic.com` and `ssl.gstatic.com` over HTTPS. The Google launcher
+also allows `https://recaptcha.google.com` for the human verification
+frame listed in [Google's CSP guidance](https://developers.google.com/recaptcha/docs/faq).
+The Google check also allows the two HTTPS origins `play.google.com` and
+`ogads-pa.clients6.google.com` observed during a home page load. These
+permissions cover all paths on each origin. The launcher does not submit
+searches or interact with verification widgets.
+
+Each launcher starts its own loopback relay. It does not inherit the settings
+of another running relay. Both accept `--port` and repeated `--allow-origin`
+arguments, for example `--allow-origin https://static.example.org`. Supply
+only trusted origins. The initial URL and diagnostics stay fixed. Unknown
+options are errors. The standalone server's defaults are unchanged.
+
+After building the example with QuickJS, run
+`python3 apps/rechrom_web/tests/redirect_fragment.py` to check redirect
+fragment handling. The test uses Python Playwright, Chromium and two
+loopback origins. It compares the document URL, referrer and HTTP request
+targets, including a Location ending in an explicit empty fragment.
+
+Both launchers enable the server's optional `--diagnostics` flag.
+The `rechrom.relay.rejection` channel reports the relay's own refusals
+before forwarding, using only `outcome: rejected`, `relayStatus` and a
+fixed reason. The server does not log rejected destinations. A local
+`relayStatus` of 429 means the session hit its concurrent request limit.
+An upstream `status` of 429 appears in the exchange log instead. Requests
+rejected by the HTTP server before reaching the relay, or by a reverse
+proxy in front of it, must be checked at that layer.
+
+The `rechrom.relay.exchange` channel is separate. Each admitted
+exchange reports one terminal outcome. The `status` field describes the
+upstream response headers when available. A `forwarded` outcome means
+the relay finished writing the response, including error responses.
+It says nothing about the verification result.
+
+- `finishedMs` is the elapsed time since server diagnostics started.
+  Subtract `durationMs` to estimate when the relay began forwarding.
+  Overlapping requests can finish out of order.
+- `navigation` is true for a reported navigation (including frames), false
+  for a known non-navigation mode, and null for missing or unrecognized
+  metadata. It does not identify the initiator or prove user interaction.
+- For navigations with an HTTP(S) referrer, `referrerMatch` compares that
+  referrer to this request. `same-path-and-query` and `same-path` require
+  matching origins and paths. The latter means the query strings differ.
+  Otherwise the result is `different`. A referrer can be shortened by policy
+  or carried across a redirect. The comparison uses the referrer of this
+  request only. Neither the URL nor the referrer is recorded.
+- `contentEncodingPresent` reports the presence of the response field. It
+  does not indicate whether a body was received or decoded.
+
+For incomplete exchanges, check `outcome`.
+
+- `client-closed` means the connection to the relay closed first.
+- `proxy-tunnel` indicates failure to establish an outbound proxy tunnel.
+  The proxy's status, if available, appears separately as `proxyStatus`.
+- `upstream-error` and `upstream-incomplete` distinguish request errors
+  from a response cut short after headers. Timeouts and session closure
+  have their own outcomes.
+
+If a failure occurs before the relay sends headers, check the outer
+`X-Rechrom-Error` field. Once streaming starts, the status and headers
+cannot change. Check the terminal outcome even if you see HTTP 200.
+
+On networks that require an outbound proxy, use Node's
+[environment proxy support](https://nodejs.org/api/http.html#built-in-proxy-support)
+with `NODE_USE_ENV_PROXY=1` and include loopback in `NO_PROXY` for local tests.
+
 ### Session and capacity
 
 Each example browser opens one proxy session shared across its tabs. The

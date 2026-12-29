@@ -455,6 +455,10 @@ impl PersistentDocument {
     }
     pub fn SetLoadEventProgress(&self, progress: DocumentLoadEventProgress) {
         self.navigation_lifecycle.load.set(progress);
+        // Document::CheckCompletedInternal, document.cc:4451-4454.
+        if progress == DocumentLoadEventProgress::Completed {
+            self.MaybeStartHttpRefreshTimer();
+        }
     }
     pub fn CancelPendingJavaScriptUrls(&self) {
         cancel_task(&self.navigation_lifecycle.javascript_task);
@@ -538,6 +542,7 @@ impl PersistentDocument {
         }
         self.CancelHttpRefresh();
         *self.navigation_lifecycle.http_refresh.borrow_mut() = Some(refresh);
+        self.MaybeStartHttpRefreshTimer();
         true
     }
     pub fn PendingHttpRefresh(&self) -> Option<ScheduledHttpRefresh> {
@@ -712,6 +717,7 @@ impl PersistentDocument {
         );
         self.Lifecycle()
             .AdvanceTo(crate::document_lifecycle::LifecycleState::Stopping);
+        self.CancelHttpRefresh(); // Document::Shutdown, document.cc:3390.
         true
     }
     /// Document.cc3425-3428,3474-3478, after actual Layout/Style/selection and

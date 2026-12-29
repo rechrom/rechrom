@@ -361,7 +361,16 @@ impl HTTPTransfer for Transfer {
         let opening = self.opening.as_mut().ok_or(io::ErrorKind::InvalidInput)?;
         let response = std::task::ready!(opening.as_mut().poll(cx));
         self.opening = None;
-        let (head, body) = response?.into_parts();
+        let (mut head, body) = response?.into_parts();
+        // Hyper retains an HTTP/1 reason in ReasonPhrase only when it
+        // differs from the canonical text. HTTP/2 has no reason phrase.
+        if matches!(head.version, http::Version::HTTP_10 | http::Version::HTTP_11) {
+            let reason = match head.extensions.get::<hyper::ext::ReasonPhrase>() {
+                Some(text) => text.as_bytes().iter().copied().map(char::from).collect(),
+                None => head.status.canonical_reason().unwrap_or_default().to_owned(),
+            };
+            head.extensions.insert(WireStatusText(reason));
+        }
         self.body = Some(body);
         Poll::Ready(Ok(http::Response::from_parts(head, ())))
     }

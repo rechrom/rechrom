@@ -134,7 +134,7 @@ pub(crate) fn ResponseKind(kind: FetchResponseType) -> ResponseType {
 /// Response::Create over the loader's filtered response. The MIME type
 /// the transport resolved is the Content-Type when the header list has
 /// none.
-pub fn NetworkResponse(response: XMLHttpResponseData) -> Rc<Response> {
+pub fn NetworkResponse(mut response: XMLHttpResponseData) -> Rc<Response> {
     let mut headers = FetchHeaderList::default();
     for (name, value) in &response.headers {
         headers.Append(name, value);
@@ -146,7 +146,7 @@ pub fn NetworkResponse(response: XMLHttpResponseData) -> Rc<Response> {
     // request was redirected through, so Response.redirected and
     // Response.url read the chain (response.cc:477-493).
     let response_type = ResponseKind(response.response_type);
-    let null_body = response.HasNullBody();
+    let body = response.TakeFetchBody();
     let url_list = if response.url_list.is_empty() && !response.final_url.is_empty() {
         vec![response.final_url]
     } else {
@@ -157,7 +157,7 @@ pub fn NetworkResponse(response: XMLHttpResponseData) -> Rc<Response> {
         response.status_text,
         url_list,
         &headers,
-        (!null_body).then(|| Arc::from(response.body)),
+        body.map(Arc::from),
         response_type,
     )
 }

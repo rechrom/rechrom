@@ -5,7 +5,7 @@ use super::*;
 use dom::{
     content_frames::{ContentFrameSource, ContentFrameState},
     frame_lifecycle::FrameLifecycleState,
-    frame_owner_loading::{FrameOwnerLoadError, FrameOwnerPolicy},
+    frame_owner_loading::{FrameOwnerLoadError, FrameOwnerPolicy, FrameOwnerResourceRequest},
     };
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -547,7 +547,12 @@ impl FrameTree {
                 if target.state.Owner() != Some(navigation.owner) {
                     return Err(FrameOwnerLoadError::WrongOwnerDocument);
                 }
-                target.StartOwnerNavigation(navigation.clone());
+                // Resolve the owner's request before a history restore can
+                // replace it. A navigation initiated inside the child has
+                // its own referrer and does not pass through this branch.
+                let mut navigation = navigation.clone();
+                self.SetFrameOwnerReferrer(target.parent, &mut navigation.request)?;
+                target.StartOwnerNavigation(navigation);
                 Ok(())
             }
             // A changed srcdoc reaches the frame as its Navigate effect
@@ -557,6 +562,42 @@ impl FrameTree {
             Effect::SrcDocChanged { .. } => Ok(()),
             _ => Err(FrameOwnerLoadError::HostEffect),
         }
+    }
+    /// HTMLFrameOwnerElement::LoadOrRedirectSubframe (html_frame_owner_element.cc:
+    /// 762-775,834-842) constructs a FrameLoadRequest with the owner's Window.
+    /// SetReferrerForRequest (frame_load_request.cc:34-55) resolves the element
+    /// policy against that Window, before the child has a fetch context.
+    fn SetFrameOwnerReferrer(
+        &self,
+        parent: u64,
+        request: &mut FrameOwnerResourceRequest,
+    ) -> Result<(), FrameOwnerLoadError> {
+        let missing = FrameOwnerLoadError::ParentFrameFacts;
+        if request.referrer_policy == navigation_history::ReferrerPolicy::Default {
+            let resources = self.Resources(parent).ok_or(missing)?;
+            request.referrer_policy = loader::HistoryReferrerPolicy(resources.ReferrerPolicy());
+        }
+        // LocalDOMWindow::OutgoingReferrerUrl (local_dom_window.cc:581-606).
+        // An opaque initiator has no outgoing referrer. A srcdoc document
+        // uses its containing document's URL, never the HTML base URL.
+        let policy = loader::LoaderReferrerPolicy(request.referrer_policy);
+        let mut frame = self.FrameOrMain(parent).ok_or(missing)?;
+        loop {
+            let current = frame.CurrentDocument().ok_or(missing)?;
+            let owner = current.document.borrow();
+            let document = owner.GetDocument();
+            if document.SecurityContext().Origin().IsOpaque() {
+                request.referrer.clear();
+                break;
+            }
+            if document.DocumentURL() != "about:srcdoc" {
+                request.referrer =
+                    policy.GenerateReferrer(document.DocumentURL(), request.url.AsStr());
+                break;
+            }
+            frame = frame.Parent().ok_or(missing)?;
+        }
+        Ok(())
     }
     /// The Document and per-document engines of frame `token`, the main
     /// frame included.

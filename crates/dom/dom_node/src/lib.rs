@@ -24,6 +24,7 @@ pub mod attribute_lifecycle;
 pub mod content_security_policy;
 pub mod custom_elements;
 pub mod document_base_url;
+mod http_refresh;
 pub mod document_lifecycle;
 pub mod document_metadata;
 pub mod document_mutation;

@@ -124,7 +124,7 @@ impl Page {
     /// FrameLoader::StopAllLoaders for the main frame (WebLocalFrame::
     /// StopLoading).
     pub fn StopLoading(&mut self) {
-        self.state.MainFrameLoader().StopAllLoaders();
+        self.state.MainFrame().StopAllLoaders(None);
     }
     /// The main frame's loader step of a Page task turn: its DocumentLoader
     /// advances (body bytes, parser, resources, load completion) and routes

@@ -1,6 +1,7 @@
 // Local example and optional reverse-proxy backend. Serve only the built
 // example and only relay to origins explicitly chosen by its operator.
 import http from 'node:http';
+import { subscribe } from 'node:diagnostics_channel';
 import { createReadStream, existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +13,7 @@ const { values } = parseArgs({ options: {
   port: { type: 'string', default: '8080' },
   url: { type: 'string' },
   'allow-origin': { type: 'string', multiple: true, default: [] },
+  diagnostics: { type: 'boolean', default: false },
   'public-origin': { type: 'string' },
 } });
 const publicOrigin = values['public-origin'];
@@ -61,6 +63,18 @@ if (!url) {
 }
 const origins = new Set([allowed(url).origin]);
 for (const extra of values['allow-origin']) origins.add(allowed(extra, true).origin);
+if (values.diagnostics) {
+  const started = performance.now();
+  const report = entry => {
+    const elapsed = performance.now() - started;
+    const seconds = Math.round(elapsed / 1000);
+    const finishedMs = entry.outcome === 'rejected' ? undefined : Math.round(elapsed);
+    console.log(JSON.stringify({ seconds, finishedMs, ...entry }));
+  };
+  // Only admitted exchanges contain a hostname, selected from the origins above.
+  subscribe('rechrom.relay.exchange', report);
+  subscribe('rechrom.relay.rejection', report);
+}
 const relay = createRelay({ url, origins });
 // The static server keeps the default Fetch transport at the same URL.
 const home = readFileSync(resolve(site, 'index.html'), 'utf8')
@@ -68,7 +82,7 @@ const home = readFileSync(resolve(site, 'index.html'), 'utf8')
 const files = new Map([
   'main.js', 'proxy.mjs', 'style.css', 'welcome.html', 'rechrom/rechrom.wasm',
   'rechrom/rechrom.js', 'rechrom/wasi.js', 'rechrom/worker.js', 'rechrom/intl.js',
-  'rechrom/fonts.js', 'rechrom/text_input.js', 'rechrom/scriptruntime.js',
+  'rechrom/fonts.js', 'rechrom/images.js', 'rechrom/text_input.js', 'rechrom/scriptruntime.js',
 ].map(name => ['/' + name, name]));
 const server = http.createServer({ maxHeaderSize: 65536, headersTimeout: 10000,
   requestTimeout: 60000, keepAliveTimeout: 10000 }, (req, res) => {

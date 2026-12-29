@@ -109,6 +109,8 @@ pub struct URLResponse {
     pub content_dpr: Option<f64>,
     pub content_disposition: String,
     pub content_language: String,
+    /// ResourceResponse::HttpHeaderField(Refresh), consumed at document commit.
+    pub refresh: String,
     pub text_encoding: String,
     /// Actual final request metadata; None means the loader did not expose it.
     pub request_referrer: Option<String>,
@@ -138,6 +140,7 @@ impl Default for URLResponse {
             content_dpr: None,
             content_disposition: String::new(),
             content_language: String::new(),
+            refresh: String::new(),
             text_encoding: "utf-8".to_owned(),
             request_referrer: None,
             referrer_policy: None,

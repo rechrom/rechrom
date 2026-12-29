@@ -109,6 +109,9 @@ impl PersistentDocument {
         {
             return;
         }
+        if matches!(change.name.as_str(), "http-equiv" | "content") {
+            self.ProcessMetaRefresh(node);
+        }
         if !matches!(change.name.as_str(), "name" | "content") {
             return;
         }

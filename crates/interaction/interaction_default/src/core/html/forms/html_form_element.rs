@@ -41,7 +41,7 @@ use crate::default_actions_unit::input_types::{
     PageImplicitSubmission, PageRequestSubmit,
 };
 use std::cell::Cell;
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
 
 /// Source html_form_element.h:364 and cc:1045-1074. Retained by the form;
 /// the DOM and the entry data stay in their original owners.
@@ -80,13 +80,13 @@ impl Drop for OwnedFormSubmissionScope {
 #[derive(Clone, Debug)]
 pub struct FormSubmissionTaskToken {
     version: u64,
-    owner: Weak<Cell<u64>>,
+    // frame.cc:639-653 retains FormSubmission until the posted task runs.
+    // Keep its version alive even if the originating form leaves the tree.
+    owner: Rc<Cell<u64>>,
 }
 impl FormSubmissionTaskToken {
     pub fn IsCurrent(&self) -> bool {
-        self.owner
-            .upgrade()
-            .is_some_and(|owner| owner.get() == self.version)
+        self.owner.get() == self.version
     }
 }
 impl FormSubmissionState {
@@ -99,7 +99,7 @@ impl FormSubmissionState {
         self.scheduled_submission.set(version);
         FormSubmissionTaskToken {
             version,
-            owner: Rc::downgrade(&self.scheduled_submission),
+            owner: self.scheduled_submission.clone(),
         }
     }
     pub fn EntryList(&self) -> &FormEntryListState {

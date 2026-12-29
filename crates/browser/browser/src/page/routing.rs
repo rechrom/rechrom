@@ -332,16 +332,22 @@ impl LocalFrame {
                 parameters,
                 entries,
             }) => {
-                let base = doc
+                // FormSubmission::Create, form_submission.cc:272-275. Only
+                // non-empty actions resolve against the saved base URL.
+                let document_url = doc
                     .document
                     .borrow()
                     .GetDocument()
-                    .BaseURL()
-                    .AsStr()
+                    .DocumentURL()
                     .to_owned();
-                match crate::form_submission::BuildRequest(&base, &parameters, &entries) {
+                match crate::form_submission::BuildRequest(&document_url, &parameters, &entries) {
                     Ok(Some(request)) => {
-                        tree.RouteTargetNavigation(frame, request, parameters.scheduling.clone())
+                        tree.RouteTargetNavigation(
+                            frame,
+                            request,
+                            parameters.scheduling.clone(),
+                            parameters.replace_history_if_self,
+                        )
                     }
                     Err(error) => local.WebClient().borrow_mut().DidFail(&error.to_string()),
                     Ok(None) => {}

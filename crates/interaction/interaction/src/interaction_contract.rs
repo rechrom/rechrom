@@ -34,6 +34,8 @@ pub struct FormSubmissionParameters {
     pub submitter: Option<u64>,
     pub action: String,
     pub base_href: Option<String>,
+    /// Load and activation at submission time, before the target task runs.
+    pub replace_history_if_self: bool,
     pub target: String,
     pub method: interaction_default::core::html::forms::html_form_element::SubmitMethod,
     pub enctype: String,

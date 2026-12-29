@@ -29,73 +29,7 @@ use crate::{
     core::html::html_element_class::HTMLElementClass,
     core::html::html_summary_element::HTMLSummaryElement,
     public::mojom::input::focus_type::FocusType,
-    public::web::web_autofill_state::WebAutofillState,
 };
-
-/// The search field's host input, borrowed for the cancel button's default
-/// action (text_control_inner_elements.cc:231-247).
-pub(crate) struct SearchCancelHost<'a, 'b> {
-    context: &'a InputTypeContext<'b>,
-    host: u64,
-}
-impl SearchCancelHost<'_, '_> {
-    pub(crate) fn IsDisabledOrReadOnly(&self) -> bool {
-        IsDisabledFormControl(&self.context.document, self.host)
-            || super::HasAttribute(&self.context.document, self.host, "readonly")
-    }
-    pub(crate) fn SetValueForUser(&self, value: &[u16]) {
-        let value = String::from_utf16_lossy(value);
-        let changed = ReadNode(&self.context.document, self.host, |document, _, index| {
-            document.ControlValue(index) != value
-        })
-        .unwrap_or(false);
-        (self.context.emit_mutation)(&DOMMutation {
-            mutation_type: DOMMutationType::kSetControlValue,
-            target_node_id: self.host,
-            value,
-            ..Default::default()
-        });
-        if changed {
-            // HTMLInputElement::SetValueForUser sets the value with
-            // TextFieldEventBehavior::kDispatchChangeEvent, which
-            // TextFieldInputType::SetValue (text_field_input_type.cc) turns
-            // into an input event while the user is still editing the
-            // focused field (the change event follows when editing ends),
-            // and a change event otherwise.
-            let focused = self
-                .context
-                .interaction_state
-                .borrow()
-                .focused_element
-                .map(dom::Element::Id)
-                == Some(self.host);
-            if focused {
-                self.context.DispatchInputEvent(self.host);
-            } else {
-                self.context.DispatchChangeEvent(self.host);
-            }
-        }
-    }
-    pub(crate) fn SetAutofillState(&self, state: WebAutofillState) {
-        (self.context.emit_mutation)(&DOMMutation {
-            mutation_type: DOMMutationType::kSetControlAutofillState,
-            target_node_id: self.host,
-            autofill_state: match state {
-                WebAutofillState::kNotFilled => dom::DOMAutofillState::kNotFilled,
-                WebAutofillState::kPreviewed => dom::DOMAutofillState::kPreviewed,
-                WebAutofillState::kAutofilled => dom::DOMAutofillState::kAutofilled,
-            },
-            ..Default::default()
-        });
-    }
-    pub(crate) fn OnSearch(&self) {
-        // Source search_input_type.cc DispatchSearchEvent:
-        // GetElement().DispatchEvent(*Event::CreateBubble(event_type_names::kSearch)).
-        use interaction_event_dispatch::core::dom::events::event::{Event, EventRef};
-        let search = Event::CreateBubble("search", self.context.clock.as_ref());
-        self.context.DispatchEvent(self.host, EventRef::new(search));
-    }
-}
 
 /// HTMLFormControlElement::DefaultEventHandler's popover-invoker tail
 /// (html_form_control_element.cc:437-490): a DOMActivate not yet handled on
@@ -466,17 +400,14 @@ impl<'a> DefaultEventHandler<'a> {
                     && event.Button() == Some(0)
                 {
                     if let Some(host) = self.SearchCancelButtonHost(node) {
-                        let input = SearchCancelHost {
-                            context: &self.context,
-                            host,
-                        };
+                        let input = HTMLInputElement::new(self.context.clone(), host);
                         if SearchFieldCancelButtonElement::HandleDefaultEventWithInput(
                             &input,
                             true,
                             Some(0),
                         ) {
-            event.SetDefaultHandled();
-        };
+                            event.SetDefaultHandled();
+                        }
                         return;
                     }
                 }
