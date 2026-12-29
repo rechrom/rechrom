@@ -47,6 +47,73 @@ without requiring Binaryen. All modes package the module as `rechrom.wasm`.
 - `--compact` keeps the compact link step and skips `wasm-opt`.
 - `--with-names` keeps function names for stack traces and skips `wasm-opt`.
 
+## CSS capability registry
+
+Both Web presets include all CSS capabilities by default. To measure the
+base with the same Web APIs and post-link settings, compare these builds.
+Save the first `rechrom.wasm` before running the second command.
+
+```sh
+bash examples/browser-in-browser/build.sh --dedup --minimal-web-api --images
+bash examples/browser-in-browser/build.sh --dedup --minimal-web-api --images --css-core
+```
+
+`--css-core` selects an empty registry at compile time. It keeps CSS
+syntax, selectors, cascade, custom properties, script registrations,
+CSSOM and the computed style data model. It omits the built-in properties,
+their optional rules, stylesheet `@property` and UA resources. The browser UI
+uses the same registry. Without CSS layout the toolbar can fail to reserve
+a viewport, leaving navigation pending. Use this build for size measurements.
+
+Use `--css-modules=NAME,...` to register just the listed capabilities
+on top of the base. It is mutually exclusive with `--css-core`. The same
+selection applies to the toolbar and every document in the build.
+
+```sh
+bash examples/browser-in-browser/build.sh --dedup --minimal-web-api --images \
+  --css-modules=ua-styles,display,box-model,positioning,alignment,flex,containment,scrolling,colors,backgrounds,borders,images,fonts,writing-modes,text,interaction,svg
+```
+
+| Area | Available module names |
+| --- | --- |
+| Layout | `display`, `box-model`, `positioning`, `alignment`, `flex`, `grid`, `containment`, `tables`, `columns`, `gap-decorations`, `fragmentation`, `scrolling`, `anchor-positioning` |
+| Painting | `colors`, `backgrounds`, `borders`, `masks`, `images`, `effects`, `svg` |
+| Motion | `transforms`, `motion`, `animations`, `view-transitions` |
+| Typography and content | `fonts`, `writing-modes`, `text`, `text-decoration`, `lists`, `math` |
+| Other properties | `interaction`, `descriptor-names` |
+| Stylesheet registrations | `property-rules` |
+| User-agent resources | `ua-styles`, `ua-media-controls` |
+
+For an explicit module list, include `ua-styles` to load the normal Blink
+default sheets and `ua-media-controls` to load the media sheets on demand.
+These resources use the selected properties and do not enable any additional
+property IDs. Include `property-rules` to parse and cascade `@property`.
+Unregistered custom properties, `var()` and script registrations remain
+available independently.
+
+Property modules select canonical IDs. For example, `display` owns the `display`
+property including its keyword values, while `grid` owns the grid-specific
+declarations. Layout algorithms retain their own registry. Aliases follow
+the canonical property. `descriptor-names` covers built-in property IDs
+that represent descriptors. The `fonts` module also owns stylesheet
+`@font-face` and `@font-feature-values`. The `animations` module owns
+`@keyframes`, `@-webkit-keyframes`, `@starting-style` and keyframe edits.
+The parser skips a disabled rule as a unit and resumes at its next sibling.
+
+The build uses the registry at parser and style dispatch sites, including
+initial values, inheritance and computed style serialization. A shared
+handler stays linked while any enabled module uses it. For example,
+`borders` keeps the border image handler even when `masks` is off, but
+`-webkit-mask-box-image` remains unavailable. Module size savings therefore
+depend on which other modules are enabled.
+
+`all` and `transition: all` expand only to registered properties. Disabling
+`animations` also omits CSS animation and transition updates during style
+recalculation. Script-driven animations keep their own sampling path.
+To check `all` expansion in the running example, use
+`python3 apps/rechrom_web/tests/css_modules.py URL` for the default build
+or append `--reduced` for the example with 16 property modules and `ua-styles` above.
+
 ## Script runtime
 
 Both the standard and `--minimal-web-api` presets inject QuickJS.

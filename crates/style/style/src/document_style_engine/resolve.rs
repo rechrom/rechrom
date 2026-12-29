@@ -743,6 +743,9 @@ impl DocumentStyleEngine {
     // expresses that semantic boundary without exposing Style's registry or
     // live callbacks to FontEngine. The symbolic alternates remain canonical.
     pub(super) fn ResolveFontFeatureValues(&self, builder: &mut ComputedStyleBuilder) {
+        let Some(registry) = self.font_feature_values.first() else {
+            return;
+        };
         // cpp: StyleBuilderConverter::ConvertFontVariantAlternates. There is
         // no family-dependent work when the computed value has no symbolic
         // alternates. Avoid cloning and restaging FontDescription for every
@@ -758,9 +761,7 @@ impl DocumentStyleEngine {
         let mut resolved = Vec::new();
         let mut family = Some(description.Family());
         while let Some(current) = family {
-            let storage = self
-                .font_feature_values
-                .FontFeatureValuesForFamily(current.FamilyName());
+            let storage = registry.FontFeatureValuesForFamily(current.FamilyName());
             let alternate = alternates.Resolve(
                 |name| storage.map_or_else(Vec::new, |s| s.ResolveStylistic(name)),
                 |name| storage.map_or_else(Vec::new, |s| s.ResolveStyleset(name)),

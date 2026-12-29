@@ -11,20 +11,6 @@ use font_engine::description::{
 use CSSPropertyID::*;
 use CSSValueID::*;
 
-pub(super) fn IsFontProperty(id: CSSPropertyID) -> bool {
-    matches!(
-        id,
-        kFontVariantCaps
-            | kFontVariantLigatures
-            | kFontVariantNumeric
-            | kFontVariantEastAsian
-            | kFontVariantAlternates
-            | kFontVariantPosition
-            | kFontVariantEmoji
-            | kFontLanguageOverride
-            | kFontSizeAdjust
-    )
-}
 fn Identifier(
     id: CSSPropertyID,
     value: &Value,

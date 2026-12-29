@@ -8,21 +8,6 @@ use layout_style::style::{
     style_border_shape::StyleBorderShape, superellipse::Superellipse,
 };
 
-pub(super) fn IsProperty(id: CSSPropertyID) -> bool {
-    use CSSPropertyID::*;
-    matches!(
-        id,
-        kCornerTopLeftShape
-            | kCornerTopRightShape
-            | kCornerBottomLeftShape
-            | kCornerBottomRightShape
-            | kCornerStartStartShape
-            | kCornerStartEndShape
-            | kCornerEndStartShape
-            | kCornerEndEndShape
-            | kBorderShape
-    )
-}
 // converter.cc:2005-2045. Literal and known math values intentionally retain
 // infinity/NaN; ComputeNumber's finite clamp is only used for unknown values.
 fn Shape(

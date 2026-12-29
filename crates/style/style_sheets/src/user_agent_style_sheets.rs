@@ -4,6 +4,7 @@
 //! modules MediaControlsResourceLoader UA sheet.
 #![allow(non_snake_case)]
 
+use style_model::css_registry::{CSSModule, CSS_REGISTRY};
 use crate::{ParseUserAgentCSS, ParseUserAgentCSSWithRole};
 use cssom::{CSSStyleSheet, CSSUserAgentStyleSheetRole};
 use std::{cell::OnceCell, rc::Rc};
@@ -99,8 +100,8 @@ impl MediaControlsResourceLoader {
 
 // cpp: browser/user_agent_styles.h:14-25
 pub struct UserAgentStyleSheets {
-    sheets_: Rc<Vec<Rc<CSSStyleSheet>>>,
-    media_sheets_: [OnceCell<Rc<Vec<Rc<CSSStyleSheet>>>>; 2],
+    sheets_: style_model::css_module_storage!(UserAgent, Rc<Vec<Rc<CSSStyleSheet>>>),
+    media_sheets_: style_model::css_module_storage!(MediaControls, [OnceCell<Rc<Vec<Rc<CSSStyleSheet>>>>; 2]),
 }
 
 thread_local! {
@@ -149,26 +150,32 @@ impl UserAgentStyleSheets {
         // caption container and ::cue defaults (mediaControls.css:1322-1419).
         // Admit the product's loader capability here; parsing remains lazy at
         // the first real media element, below.
-        Self::InjectMediaControlsUAStyleSheet();
+        if CSS_REGISTRY.Contains(CSSModule::MediaControls) {
+            Self::InjectMediaControlsUAStyleSheet();
+        }
         Self {
-            sheets_: SHEETS.with(Clone::clone),
+            sheets_: std::array::from_fn(|_| SHEETS.with(Clone::clone)),
             media_sheets_: Default::default(),
         }
     }
 
     // cpp: browser/user_agent_styles.cc:49-52
     pub fn ForDocument(&self, document: &dom::Document, mobile_controls: bool) -> &[Rc<CSSStyleSheet>] {
+        let defaults = self.sheets_.first().map_or(&[][..], |sheets| sheets.as_slice());
+        let Some(media) = self.media_sheets_.first() else {
+            return defaults;
+        };
         if !document.HasMediaElementsForStyle() {
-            return self.sheets_.as_slice();
+            return defaults;
         }
         let mobile = mobile_controls || foundation::RuntimeEnabledFeatures::MobileLayoutThemeEnabled();
         let index = usize::from(mobile);
-        self.media_sheets_[index]
+        media[index]
             .get_or_init(|| {
                 MEDIA_SHEETS.with(|owner| {
                     owner[index]
                         .get_or_init(|| {
-                            let mut sheets = self.sheets_.as_ref().clone();
+                            let mut sheets = defaults.to_vec();
                             sheets.push(Rc::new(MEDIA_LOADER.with(|loader| {
                                 loader
                                     .get()

@@ -2,21 +2,6 @@
 //! Typography consumers translated from Chromium's longhands and parsing utils.
 #![allow(non_snake_case)]
 use super::*;
-pub(super) fn IsTypographyProperty(id: CSSPropertyID) -> bool {
-    use CSSPropertyID::*;
-    matches!(
-        id,
-        kTextEmphasisStyle
-            | kTextEmphasisPosition
-            | kHyphenateCharacter
-            | kHyphenateLimitChars
-            | kRubyPosition
-            | kRubyOverhang
-            | kTextSizeAdjust
-            | kTextDecorationSkipSpaces
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

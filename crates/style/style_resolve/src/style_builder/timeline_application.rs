@@ -9,19 +9,6 @@ use layout_style::style::{
     timeline_inset::TimelineInset,
 };
 
-pub(super) fn IsProperty(id: CSSPropertyID) -> bool {
-    use CSSPropertyID::*;
-    matches!(
-        id,
-        kScrollTimelineName
-            | kScrollTimelineAxis
-            | kViewTimelineName
-            | kViewTimelineAxis
-            | kViewTimelineInset
-            | kTimelineScope
-    )
-}
-
 // ConvertViewTimelineName and ConvertTimelineScope deliberately convert
 // unscoped AtomicString; ScopedCSSName belongs to timeline consumption.
 fn Name(

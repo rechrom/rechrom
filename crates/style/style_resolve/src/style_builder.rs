@@ -10,6 +10,7 @@ use crate::{
     properties::{css_property::CSSProperty, longhand_dispatch::*},
 };
 use foundation::{Color, IsHorizontalWritingMode};
+use style_model::css_registry::{CSSLonghand, CSSModule, CSS_REGISTRY};
 use style_values::{CSSPropertyID, CSSValueID};
 use foundation::{Length, LengthType};
 use layout_style::{
@@ -127,6 +128,7 @@ pub fn ApplyWithColorSchemeSettings(
     media: &MediaValuesCachedData,
     settings: ColorSchemeSettings,
 ) -> Result {
+    RequireBuiltin(id)?;
     if color_ui_application::IsColorUIProperty(id) {
         return color_ui_application::Apply(id, b, parent, v, media, settings);
     }
@@ -146,6 +148,7 @@ pub fn ApplyWithColorSchemeSettingsAndRootStyle(
     font_metrics: Option<&dyn FontMetricsResolver>,
     default_font_sizes: Option<(f32, f32)>,
 ) -> Result {
+    RequireBuiltin(id)?;
     if color_ui_application::IsColorUIProperty(id) {
         return color_ui_application::Apply(id, b, parent, v, media, settings);
     }
@@ -168,6 +171,16 @@ pub fn ApplyWithColorSchemeSettingsAndRootStyle(
 }
 
 type Result = std::result::Result<(), LonghandApplicationError>;
+
+// Each public entry may apply a special case before the general dispatch.
+#[inline(always)]
+fn RequireBuiltin(id: CSSPropertyID) -> Result {
+    if CSS_REGISTRY.HasBuiltin(id) {
+        Ok(())
+    } else {
+        Err(LonghandApplicationError::Unsupported(id))
+    }
+}
 
 /// A fetched image keeps the resource owner's existing identity and its real
 /// computed style StyleImage. Only the resource owner may supply this binding.
@@ -233,10 +246,11 @@ pub fn ApplyWithImageResolver(
     media: &MediaValuesCachedData,
     images: &ElementStyleResources<'_>,
 ) -> Result {
-    if id == CSSPropertyID::kWebkitBoxReflect {
+    RequireBuiltin(id)?;
+    if CSS_REGISTRY.Contains(CSSModule::Effects) && id == CSSPropertyID::kWebkitBoxReflect {
         return reflection_application::Apply(b, parent, v, root, media, Some(images));
     }
-    if border_image_application::IsBorderImageProperty(id) {
+    if CSS_REGISTRY.Longhand(id) == CSSLonghand::BorderImage {
         return border_image_application::Apply(id, b, parent, v, root, media, Some(images));
     }
     if matches!(
@@ -245,13 +259,15 @@ pub fn ApplyWithImageResolver(
     ) {
         return ApplyLayerImages(id, b, parent, v, root, media, Some(images));
     }
-    if id == CSSPropertyID::kListStyleImage {
+    if CSS_REGISTRY.Contains(CSSModule::Lists) && id == CSSPropertyID::kListStyleImage {
         return list_counter_application::Apply(id, b, parent, v, root, media, Some(images));
     }
-    if id == CSSPropertyID::kContent {
+    if CSS_REGISTRY.Contains(CSSModule::Lists) && id == CSSPropertyID::kContent {
         return content_application::Apply(b, parent, v, root, media, Some(images));
     }
-    if matches!(id, CSSPropertyID::kShapeOutside | CSSPropertyID::kClipPath) {
+    if CSS_REGISTRY.Contains(CSSModule::Effects)
+        && matches!(id, CSSPropertyID::kShapeOutside | CSSPropertyID::kClipPath)
+    {
         return effects_application::Apply(id, b, parent, v, root, media, Some(images));
     }
     Apply(id, b, parent, v, root, media)
@@ -268,6 +284,7 @@ pub fn ApplyWithImageResolverAndColorSchemeSettings(
     settings: ColorSchemeSettings,
     font_metrics: Option<&dyn FontMetricsResolver>,
 ) -> Result {
+    RequireBuiltin(id)?;
     if color_ui_application::IsColorUIProperty(id) {
         return color_ui_application::Apply(id, b, parent, v, media, settings);
     }
@@ -280,7 +297,7 @@ pub fn ApplyWithImageResolverAndColorSchemeSettings(
             | CSSPropertyID::kContent
             | CSSPropertyID::kShapeOutside
             | CSSPropertyID::kClipPath
-    ) || border_image_application::IsBorderImageProperty(id)
+    ) || CSS_REGISTRY.Longhand(id) == CSSLonghand::BorderImage
     {
         return ApplyWithImageResolver(id, b, parent, v, root, media, images);
     }
@@ -312,6 +329,7 @@ pub fn ApplyWithImageResolverColorSchemeAndRootStyle(
     font_metrics: Option<&dyn FontMetricsResolver>,
     default_font_sizes: Option<(f32, f32)>,
 ) -> Result {
+    RequireBuiltin(id)?;
     if color_ui_application::IsColorUIProperty(id) {
         return color_ui_application::Apply(id, b, parent, v, media, settings);
     }
@@ -336,7 +354,7 @@ pub fn ApplyWithImageResolverColorSchemeAndRootStyle(
             | CSSPropertyID::kContent
             | CSSPropertyID::kShapeOutside
             | CSSPropertyID::kClipPath
-    ) || border_image_application::IsBorderImageProperty(id)
+    ) || CSS_REGISTRY.Longhand(id) == CSSLonghand::BorderImage
     {
         let uses_lh = UsesLineHeightUnit(v, UnitType::kLhs);
         let uses_rlh = UsesLineHeightUnit(v, UnitType::kRlhs);
@@ -1855,6 +1873,7 @@ fn ApplyWithPropertyContext(
     media: &MediaValuesCachedData,
     length_context: PropertyConversionContext<'_>,
 ) -> Result {
+    RequireBuiltin(id)?;
     let uses_lh = UsesLineHeightUnit(v, UnitType::kLhs);
     let uses_rlh = UsesLineHeightUnit(v, UnitType::kRlhs);
     let uses_glyph_units = [
@@ -1979,33 +1998,33 @@ fn ApplyResolved(
     if super::position_repeat_application::IsPositionRepeatProperty(id) {
         return super::position_repeat_application::Apply(id, b, parent, v, root, media);
     }
-    if corner_application::IsProperty(id) {
-        return corner_application::Apply(id, b, parent, v, root, media);
-    }
-    if initial_scope_application::IsProperty(id) {
-        return initial_scope_application::Apply(id, b, parent, v);
-    }
-    if id == CSSPropertyID::kGridLanesDirection {
-        return grid_lanes_application::ApplyInternal(b, parent, v);
-    }
-    if render_delay_application::IsProperty(id) {
-        return render_delay_application::ApplyInternal(id, b, parent, v, root, media);
-    }
-    if timeline_trigger_application::IsProperty(id) {
-        return timeline_trigger_application::Apply(id, b, parent, v, root, media);
-    }
-    if view_transition_application::IsProperty(id) {
-        return view_transition_application::Apply(id, b, parent, v);
-    }
-    if motion_application::IsProperty(id) {
-        return motion_application::Apply(id, b, parent, v, root, media);
-    }
-    if border_image_application::IsBorderImageProperty(id) {
-        return border_image_application::Apply(id, b, parent, v, root, media, None);
-    }
-    if interaction_application::IsInteractionProperty(id) {
-        return interaction_application::Apply(id, b, parent, v);
-    }
+    let longhand = CSS_REGISTRY.Longhand(id);
+    style_model::dispatch_css_longhand!(longhand, {
+        CSSLonghand::TimelineTrigger => timeline_trigger_application::Apply(id, b, parent, v, root, media),
+        CSSLonghand::ViewTransition => view_transition_application::Apply(id, b, parent, v),
+        CSSLonghand::Motion => motion_application::Apply(id, b, parent, v, root, media),
+        CSSLonghand::Anchor => anchor_application::Apply(id, b, parent, v),
+        CSSLonghand::Effects => effects_application::Apply(id, b, parent, v, root, media, None),
+        CSSLonghand::Corner => corner_application::Apply(id, b, parent, v, root, media),
+        CSSLonghand::InitialScope => initial_scope_application::Apply(id, b, parent, v),
+        CSSLonghand::RenderDelay => render_delay_application::ApplyInternal(id, b, parent, v, root, media),
+        CSSLonghand::BorderImage => border_image_application::Apply(id, b, parent, v, root, media, None),
+        CSSLonghand::Interaction => interaction_application::Apply(id, b, parent, v),
+        CSSLonghand::PaletteInternal => palette_internal_application::Apply(id, b, parent, v),
+        CSSLonghand::ColumnRule => column_rule_application::Apply(id, b, parent, v, root, media),
+        CSSLonghand::RuleInset => rule_inset_application::Apply(id, b, parent, v, root, media),
+        CSSLonghand::TextBox => text_box_application::Apply(id, b, parent, v, root, media),
+        CSSLonghand::Typography => typography_application::Apply(id, b, parent, v, root, media),
+        CSSLonghand::Line => line_application::Apply(id, b, parent, v, root, media),
+        CSSLonghand::Scroll => scroll_application::Apply(id, b, parent, v, root, media),
+        CSSLonghand::ListCounter => list_counter_application::Apply(id, b, parent, v, root, media, None),
+        CSSLonghand::Timeline => timeline_application::Apply(id, b, parent, v, root, media),
+        CSSLonghand::Viewport => viewport_application::Apply(id, b, parent, v, root, media),
+        CSSLonghand::SVGPresentation => svg_presentation_application::Apply(id, b, parent, v, root, media),
+        CSSLonghand::GridLanes => grid_lanes_application::ApplyInternal(b, parent, v),
+        CSSLonghand::Reflection => reflection_application::Apply(b, parent, v, root, media, None),
+        // Font variants need the inherit and initial flags computed below.
+    }, CSSLonghand::FontVariant | CSSLonghand::General);
     if color_application::IsProperty(id) {
         return color_application::Apply(id, b, parent, v, length_context.document_text_color);
     }
@@ -2019,52 +2038,16 @@ fn ApplyResolved(
             ColorSchemeSettings::default(),
         );
     }
-    if effects_application::IsEffectsProperty(id) {
-        return effects_application::Apply(id, b, parent, v, root, media, None);
-    }
-    if matches!(
-        id,
-        CSSPropertyID::kFontPalette
-            | CSSPropertyID::kInternalAlignContentBlock
-            | CSSPropertyID::kInternalEmptyLineHeight
-    ) {
-        return palette_internal_application::Apply(id, b, parent, v);
-    }
-    if id == CSSPropertyID::kWebkitBoxReflect {
-        return reflection_application::Apply(b, parent, v, root, media, None);
-    }
     if stable_misc_application::IsProperty(id) {
         return stable_misc_application::Apply(id, b, parent, v, root, media);
     }
-    if column_rule_application::IsProperty(id) {
-        return column_rule_application::Apply(id, b, parent, v, root, media);
-    }
-    if rule_inset_application::IsProperty(id) {
-        return rule_inset_application::Apply(id, b, parent, v, root, media);
-    }
-    if text_box_application::IsProperty(id) {
-        return text_box_application::Apply(id, b, parent, v, root, media);
-    }
-    if typography_application::IsTypographyProperty(id)
-        || id == CSSPropertyID::kTextEmphasisColor
-            && (v.IsInitialValue() || v.IsInheritedValue() || v.IsUnsetValue())
+    if id == CSSPropertyID::kTextEmphasisColor
+        && (v.IsInitialValue() || v.IsInheritedValue() || v.IsUnsetValue())
     {
         return typography_application::Apply(id, b, parent, v, root, media);
     }
-    if line_application::IsLineProperty(id) {
-        return line_application::Apply(id, b, parent, v, root, media);
-    }
-    if anchor_application::IsAnchorProperty(id) {
-        return anchor_application::Apply(id, b, parent, v);
-    }
     if id == CSSPropertyID::kLineHeight {
         return font_variant_application::ApplyLineHeight(b, parent, v, root, media);
-    }
-    if scroll_application::IsScrollProperty(id) {
-        return scroll_application::Apply(id, b, parent, v, root, media);
-    }
-    if list_counter_application::IsListCounterProperty(id) {
-        return list_counter_application::Apply(id, b, parent, v, root, media, None);
     }
     if layout_misc_application::IsLayoutProperty(id) {
         return layout_misc_application::Apply(id, b, parent, v, root, media);
@@ -2078,19 +2061,12 @@ fn ApplyResolved(
     if text_application::IsTextProperty(id) {
         return text_application::Apply(id, b, parent, v, root, media);
     }
-    if transform_application::IsTransformProperty(id) {
+    if CSS_REGISTRY.Contains(CSSModule::Transforms)
+        && transform_application::IsTransformProperty(id)
+    {
         return transform_application::Apply(id, b, parent, v, root, media);
     }
-    if timeline_application::IsProperty(id) {
-        return timeline_application::Apply(id, b, parent, v, root, media);
-    }
-    if viewport_application::IsProperty(id) {
-        return viewport_application::Apply(id, b, parent, v, root, media);
-    }
-    if svg_presentation_application::IsProperty(id) {
-        return svg_presentation_application::Apply(id, b, parent, v, root, media);
-    }
-    if svg_application::IsSVGProperty(id) {
+    if CSS_REGISTRY.Contains(CSSModule::SVG) && svg_application::IsSVGProperty(id) {
         return svg_application::Apply(id, b, parent, v, root, media);
     }
     if border_application::IsBorderProperty(id) {
@@ -2250,7 +2226,7 @@ fn ApplyResolved(
             media,
         );
     }
-    if IsTimingStorageProperty(id) {
+    if CSS_REGISTRY.Contains(CSSModule::Animations) && IsTimingStorageProperty(id) {
         if let Some(value) = ResolveNumericMathList(id, v)? {
             return Apply(id, b, parent, &value, root, media);
         }
@@ -2259,13 +2235,15 @@ fn ApplyResolved(
     let initial = v.IsInitialValue()
         || v.IsUnsetValue() && !CSSProperty::Get(id).IsInherited()
         || inherit && parent.is_none();
-    if grid_application::IsGridProperty(id) {
+    if CSS_REGISTRY.Contains(CSSModule::Grid) && grid_application::IsGridProperty(id) {
         return grid_application::Apply(id, b, parent, v, root, media, inherit, initial);
     }
-    if animation_application::IsAnimationProperty(id) {
+    if CSS_REGISTRY.Contains(CSSModule::Animations)
+        && animation_application::IsAnimationProperty(id)
+    {
         return animation_application::Apply(id, b, parent, v, inherit, initial);
     }
-    if font_variant_application::IsFontProperty(id) {
+    if CSS_REGISTRY.Contains(CSSModule::Fonts) && longhand == CSSLonghand::FontVariant {
         if inherit && !initial && v.IsInheritedValue() {
             b.SetHasExplicitInheritance();
             parent.unwrap().SetChildHasExplicitInheritance();
@@ -2294,10 +2272,10 @@ fn ApplyResolved(
     if IsOverflowOutlineProperty(id) {
         return ApplyOverflowOutline(id, b, parent, v, root, media, inherit, initial);
     }
-    if id == CSSPropertyID::kContent {
+    if CSS_REGISTRY.Contains(CSSModule::Lists) && id == CSSPropertyID::kContent {
         return content_application::Apply(b, parent, v, root, media, None);
     }
-    if IsTimingStorageProperty(id) {
+    if CSS_REGISTRY.Contains(CSSModule::Animations) && IsTimingStorageProperty(id) {
         if inherit && !initial && v.IsInheritedValue() {
             b.SetHasExplicitInheritance();
             parent.unwrap().SetChildHasExplicitInheritance();

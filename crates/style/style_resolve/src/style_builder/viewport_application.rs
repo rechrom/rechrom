@@ -6,13 +6,6 @@ use foundation::{AtomicString, Member};
 use foundation::{LengthBox};
 use layout_style::style::page_size_type::PageSizeType;
 
-pub(super) fn IsProperty(id: CSSPropertyID) -> bool {
-    use CSSPropertyID::*;
-    matches!(
-        id,
-        kZoom | kClip | kSize | kPage | kWebkitLocale | kObjectViewBox
-    )
-}
 pub(super) fn Apply(
     id: CSSPropertyID,
     b: &mut ComputedStyleBuilder,

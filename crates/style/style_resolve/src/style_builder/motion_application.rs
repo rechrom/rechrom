@@ -15,12 +15,6 @@ use layout_style::style::{
     style_offset_rotation::StyleOffsetRotation,
     style_ray::{RaySize, StyleRay},
 };
-pub(super) fn IsProperty(id: CSSPropertyID) -> bool {
-    matches!(
-        id,
-        CSSPropertyID::kOffsetPath | CSSPropertyID::kOffsetRotate | CSSPropertyID::kOffsetDistance
-    )
-}
 fn Angle(
     id: CSSPropertyID,
     b: &ComputedStyleBuilder,

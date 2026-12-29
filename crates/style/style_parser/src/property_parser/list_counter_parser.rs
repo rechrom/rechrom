@@ -3,19 +3,6 @@
 #![allow(non_snake_case)]
 use super::*;
 
-pub(super) fn IsListCounterProperty(id: CSSPropertyID) -> bool {
-    use CSSPropertyID::*;
-    matches!(
-        id,
-        kCounterIncrement
-            | kCounterReset
-            | kCounterSet
-            | kQuotes
-            | kListStyleType
-            | kListStyleImage
-            | kListStylePosition
-    )
-}
 fn CustomIdent<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,

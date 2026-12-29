@@ -3,34 +3,6 @@
 #![allow(non_snake_case)]
 use super::*;
 
-pub(super) fn IsScrollProperty(id: CSSPropertyID) -> bool {
-    use CSSPropertyID::*;
-    matches!(
-        id,
-        kScrollbarColor
-            | kScrollbarGutter
-            | kOverscrollBehaviorX
-            | kOverscrollBehaviorY
-            | kScrollSnapAlign
-            | kScrollSnapType
-            | kScrollMarginTop
-            | kScrollMarginRight
-            | kScrollMarginBottom
-            | kScrollMarginLeft
-            | kScrollMarginBlockStart
-            | kScrollMarginBlockEnd
-            | kScrollMarginInlineStart
-            | kScrollMarginInlineEnd
-            | kScrollPaddingTop
-            | kScrollPaddingRight
-            | kScrollPaddingBottom
-            | kScrollPaddingLeft
-            | kScrollPaddingBlockStart
-            | kScrollPaddingBlockEnd
-            | kScrollPaddingInlineStart
-            | kScrollPaddingInlineEnd
-    )
-}
 pub(super) fn IsScrollShorthand(id: CSSPropertyID) -> bool {
     use CSSPropertyID::*;
     matches!(
@@ -163,7 +135,7 @@ pub(super) fn Consume<T: TokenStreamTokenizer>(
         // longhands_custom.cc:8946-9041; css_parsing_utils.cc:8972-8982.
         // ScrollPadding overrides to standard mode; ScrollMargin preserves the
         // source context, whose SVG mode accepts unitless user units.
-        _ if IsScrollProperty(id) => {
+        _ if CSS_REGISTRY.Longhand(id) == CSSLonghand::Scroll => {
             if !IsPadding(id) && mode == CSSParserMode::kSVGAttributeMode && IsMathFunction(stream)
             {
                 use crate::css_math_expression_node::CalculationResultCategory as C;

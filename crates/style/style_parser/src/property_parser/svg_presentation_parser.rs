@@ -44,22 +44,6 @@
 #![allow(non_snake_case)]
 use super::*;
 
-pub(super) fn IsProperty(id: CSSPropertyID) -> bool {
-    use CSSPropertyID::*;
-    matches!(
-        id,
-        kD | kMarkerStart
-            | kMarkerMid
-            | kMarkerEnd
-            | kBaselineShift
-            | kStrokeLinecap
-            | kStrokeLinejoin
-            | kStrokeMiterlimit
-            | kWebkitTextStrokeWidth
-            | kWebkitTextStrokeColor
-    )
-}
-
 pub(super) fn Consume<
     T: TokenStreamTokenizer,
 >(

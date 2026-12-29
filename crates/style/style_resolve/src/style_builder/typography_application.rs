@@ -9,21 +9,6 @@ use layout_style::style::{
     computed_style_constants::TextEmphasisPosition,
     style_hyphenate_limit_chars::StyleHyphenateLimitChars, text_size_adjust::TextSizeAdjust,
 };
-pub(super) fn IsTypographyProperty(id: CSSPropertyID) -> bool {
-    use CSSPropertyID::*;
-    matches!(
-        id,
-        kTextEmphasisStyle
-            | kTextEmphasisPosition
-            | kHyphenateCharacter
-            | kHyphenateLimitChars
-            | kRubyPosition
-            | kRubyOverhang
-            | kTextSizeAdjust
-            | kTextDecorationSkipSpaces
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

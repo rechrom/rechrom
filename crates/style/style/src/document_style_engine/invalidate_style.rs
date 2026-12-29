@@ -27,10 +27,8 @@ impl DocumentStyleEngine {
     // parent itself, its descendants or following siblings need recalc.
     fn ScheduleEmptyStateChange(&mut self, parent: usize) {
         let pseudo = PseudoType::kPseudoEmpty;
-        self.interaction_changed_pseudos.insert(pseudo);
         self.interaction_invalidation_roots
-            .entry(pseudo)
-            .or_default()
+            .get_or_insert_with(pseudo, HashSet::new)
             .insert(parent);
     }
 
@@ -207,22 +205,16 @@ impl DocumentStyleEngine {
                         dirty.insert(index);
                         self.interaction_changed_nodes
                             .insert(document.Node(index).Id());
-                        self.interaction_changed_pseudos
-                            .insert(PseudoType::kPseudoDir);
                         self.interaction_invalidation_roots
-                            .entry(PseudoType::kPseudoDir)
-                            .or_default()
+                            .get_or_insert_with(PseudoType::kPseudoDir, HashSet::new)
                             .insert(index);
                     }
                     StyleChange::Defined(index) => {
                         dirty.insert(index);
                         self.interaction_changed_nodes
                             .insert(document.Node(index).Id());
-                        self.interaction_changed_pseudos
-                            .insert(PseudoType::kPseudoDefined);
                         self.interaction_invalidation_roots
-                            .entry(PseudoType::kPseudoDefined)
-                            .or_default()
+                            .get_or_insert_with(PseudoType::kPseudoDefined, HashSet::new)
                             .insert(index);
                     }
                     StyleChange::Dragged(index, has_layout) => {
@@ -307,21 +299,16 @@ impl DocumentStyleEngine {
                         dirty.insert(index);
                         self.interaction_changed_nodes
                             .insert(document.Node(index).Id());
-                        self.interaction_changed_pseudos.insert(pseudo);
                         self.interaction_invalidation_roots
-                            .entry(pseudo)
-                            .or_default()
+                            .get_or_insert_with(pseudo, HashSet::new)
                             .insert(index);
                     }
                     StyleChange::PlaceholderShown(index) => {
                         dirty.insert(index);
                         self.interaction_changed_nodes
                             .insert(document.Node(index).Id());
-                        self.interaction_changed_pseudos
-                            .insert(PseudoType::kPseudoPlaceholderShown);
                         self.interaction_invalidation_roots
-                            .entry(PseudoType::kPseudoPlaceholderShown)
-                            .or_default()
+                            .get_or_insert_with(PseudoType::kPseudoPlaceholderShown, HashSet::new)
                             .insert(index);
                     }
                     StyleChange::EmptyState(parent) => {
@@ -405,10 +392,8 @@ impl DocumentStyleEngine {
                                 PseudoType::kPseudoLink,
                                 PseudoType::kPseudoVisited,
                             ] {
-                                self.interaction_changed_pseudos.insert(pseudo);
                                 self.interaction_invalidation_roots
-                                    .entry(pseudo)
-                                    .or_default()
+                                    .get_or_insert_with(pseudo, HashSet::new)
                                     .insert(index);
                             }
                         }
@@ -712,10 +697,8 @@ impl DocumentStyleEngine {
                             let id = document.Node(element).Id();
                             self.interaction_changed_nodes.insert(id);
                             for pseudo in [pseudo, PseudoType::kPseudoOnlyChild] {
-                                self.interaction_changed_pseudos.insert(pseudo);
                                 self.interaction_invalidation_roots
-                                    .entry(pseudo)
-                                    .or_default()
+                                    .get_or_insert_with(pseudo, HashSet::new)
                                     .insert(element);
                             }
                         }
@@ -1161,7 +1144,7 @@ impl DocumentStyleEngine {
             // A relational pseudo can invalidate only siblings, with no
             // local style change on the element whose state changed.
             if !self.interaction_changed_nodes.is_empty()
-                || !self.interaction_invalidation_roots.is_empty()
+                || !self.interaction_invalidation_roots.entries().is_empty()
             {
                 // RuleSet's compiled features select relational subjects.
                 // Local user-action state was compared through the production
@@ -1180,7 +1163,7 @@ impl DocumentStyleEngine {
                         whole_scope = true;
                         continue;
                     };
-                    for pseudo in &self.interaction_changed_pseudos {
+                    for (pseudo, roots) in self.interaction_invalidation_roots.entries() {
                         let Some(set) = rules.Features().pseudo_state_invalidation.get(pseudo)
                         else {
                             continue;
@@ -1214,10 +1197,8 @@ impl DocumentStyleEngine {
                                     .into_iter()
                                     .collect(),
                             };
-                            if let Some(roots) = self.interaction_invalidation_roots.get(pseudo) {
-                                for &root in roots {
-                                    pending.ScheduleInvalidationSetsForNode(&lists, root, document);
-                                }
+                            for &root in roots {
+                                pending.ScheduleInvalidationSetsForNode(&lists, root, document);
                             }
                             continue;
                         }
@@ -1227,9 +1208,7 @@ impl DocumentStyleEngine {
                         // another rule uses locally. The scan's buckets do
                         // not represent InvalidatesSelf (pending_invalidations.cc).
                         if set.InvalidatesSelf() {
-                            if let Some(roots) = self.interaction_invalidation_roots.get(pseudo) {
-                                candidates.extend(roots.iter().copied());
-                            }
+                            candidates.extend(roots.iter().copied());
                         }
                         whole_scope |= set.WholeSubtreeInvalid();
                         buckets.extend(set.Ids().into_iter().map(|s| SelectorBucket::Id(s.Utf8())));
@@ -1302,7 +1281,7 @@ impl DocumentStyleEngine {
                     // Attribute only this pass's own candidates: the running
                     // total also holds the DOM, sheet and :has candidates.
                     let mut pseudos = String::new();
-                    for pseudo in &self.interaction_changed_pseudos {
+                    for (pseudo, _) in self.interaction_invalidation_roots.entries() {
                         if !pseudos.is_empty() {
                             pseudos.push(',');
                         }
@@ -1492,7 +1471,7 @@ impl DocumentStyleEngine {
                     ),
                     (
                         "interaction_pseudos",
-                        self.interaction_changed_pseudos.len() as f64,
+                        self.interaction_invalidation_roots.entries().len() as f64,
                     ),
                     ("changes", state.changes.len() as f64),
                     (

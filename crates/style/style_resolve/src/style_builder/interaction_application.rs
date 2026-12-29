@@ -13,18 +13,6 @@ use layout_style::style::{
     style_will_change_data::StyleWillChangeData,
 };
 
-pub(super) fn IsInteractionProperty(id: CSSPropertyID) -> bool {
-    use CSSPropertyID::*;
-    matches!(
-        id,
-        kTouchAction
-            | kWillChange
-            | kAppearance
-            | kImageOrientation
-            | kHangingPunctuation
-            | kMarginTrim
-    )
-}
 fn Flags(
     id: CSSPropertyID,
     v: &Value,

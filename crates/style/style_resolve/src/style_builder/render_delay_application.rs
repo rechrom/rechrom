@@ -6,15 +6,6 @@ use foundation::{DynamicRangeLimit, DynamicRangeLimitKind};
 use layout_style::style::{
     flow_tolerance::FlowTolerance, style_interest_delay::StyleInterestDelay,
 };
-pub(super) fn IsProperty(id: CSSPropertyID) -> bool {
-    matches!(
-        id,
-        CSSPropertyID::kDynamicRangeLimit
-            | CSSPropertyID::kFlowTolerance
-            | CSSPropertyID::kInterestDelayStart
-            | CSSPropertyID::kInterestDelayEnd
-    )
-}
 fn Limit(
     id: CSSPropertyID,
     v: &Value,

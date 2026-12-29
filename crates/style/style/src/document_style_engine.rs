@@ -5,7 +5,7 @@
 use crate::{
     css_property_name::CSSPropertyName,
     css_property_value_set::CSSPropertyValueSetRuleHandle,
-    css_selector::{CSSSelector, GetPseudoId, MatchType, PseudoType, RelationType},
+    css_selector::{CSSSelector, GetPseudoId, MatchType, PseudoType, PseudoTypeMap, RelationType},
     css_selector_list::CSSSelectorList,
     css_value::CSSValuePayload,
     media_queries::{
@@ -64,7 +64,7 @@ use layout_style::style::{
 
 use std::{
     cell::{Cell, RefCell},
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     rc::Rc,
     sync::Arc,
 };
@@ -222,8 +222,7 @@ pub struct DocumentStyleEngine {
     selectors: Rc<RefCell<SelectorDocumentState>>,
     interaction_changed_nodes: HashSet<u64>,
     interaction_changed_subtrees: HashSet<u64>,
-    interaction_changed_pseudos: BTreeSet<PseudoType>,
-    interaction_invalidation_roots: std::collections::BTreeMap<PseudoType, HashSet<usize>>,
+    interaction_invalidation_roots: PseudoTypeMap<HashSet<usize>>,
     diagnostics: Vec<DocumentStyleError>,
     active_sheets: Arc<Vec<(Rc<CSSStyleSheet>, CascadeOrigin)>>,
     /// TreeScope owner aligned with `active_sheets`; UA entries have no
@@ -262,7 +261,9 @@ pub struct DocumentStyleEngine {
     text_link_colors: TextLinkColors,
     // Immutable per-family font inputs are derived from this Style-owned
     // document-author registry, never from Layout or a Page-side CSS scan.
-    font_feature_values: crate::font_feature_values_registry::FontFeatureValuesRegistry,
+    font_feature_values: style_model::css_module_storage!(
+        Fonts, crate::font_feature_values_registry::FontFeatureValuesRegistry
+    ),
     translated_rule_set_environment: Option<MediaValuesCachedData>,
     // cpp: StyleEngine::UpdateActiveStyle (style_engine.cc:829-836) returns before
     // UpdateActiveStyleSheets when no TreeScope collection is dirty, and

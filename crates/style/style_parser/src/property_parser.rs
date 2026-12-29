@@ -23,6 +23,7 @@ use crate::css_value::CSSValuePayload;
 use crate::css_value_keywords::{GetCSSValueName, IsValueAllowedInMode};
 use crate::css_values::{self as values, PropertyValue, Value};
 use foundation::{Color, ColorSpace, HueInterpolationMethod, String, StringView};
+use style_model::css_registry::{CSSLonghand, CSSModule, CSS_REGISTRY};
 use style_values::{CSSPropertyID, CSSValueID};
 use std::rc::Rc;
 
@@ -290,6 +291,9 @@ pub fn ParsePropertyWithContext(
             "CSSVariableParser::ParseDeclarationIncludingCSSWide",
         ));
     }
+    if !CSS_REGISTRY.HasBuiltin(id) {
+        return Err(invalid(id));
+    }
     if let Some(error) = ExposureError(id, mode) {
         return Err(error);
     }
@@ -340,12 +344,15 @@ fn ParsePropertyStream(
     context: &CSSParserContext,
     data: &values::CSSVariableData,
 ) -> Result<Vec<PropertyValue>, PropertyParseError> {
-    let stream = &mut CSSParserTokenStream::FromTokenizer(VariableTokenReplay::new(data));
     let mode = context.Mode();
     let id = ResolveCSSPropertyID(unresolved);
+    if !CSS_REGISTRY.HasBuiltin(id) {
+        return Err(invalid(id));
+    }
     if let Some(error) = ExposureError(id, mode) {
         return Err(error);
     }
+    let stream = &mut CSSParserTokenStream::FromTokenizer(VariableTokenReplay::new(data));
     stream.ConsumeWhitespace();
     let mut parsed = Vec::new();
     let first = stream.Peek().Id();
@@ -1137,74 +1144,37 @@ fn ConsumeLonghandWithAlias<
     alias: bool,
 ) -> Result<Rc<Value>, PropertyParseError> {
     let mode = context.Mode();
-    if corner_parser::IsProperty(id) {
-        return corner_parser::Consume(id, stream, mode);
-    }
-    if initial_scope_parser::IsProperty(id) {
-        return initial_scope_parser::Consume(id, stream, mode);
-    }
-    if id == CSSPropertyID::kGridLanesDirection {
-        return grid_lanes_parser::ConsumeDirection(id, stream);
-    }
-    if render_delay_parser::IsProperty(id) {
-        return render_delay_parser::Consume(id, stream, mode);
-    }
-    if timeline_trigger_parser::IsProperty(id) {
-        return timeline_trigger_parser::Consume(id, stream, mode);
-    }
-    if view_transition_parser::IsProperty(id) {
-        return view_transition_parser::Consume(id, stream);
-    }
-    if motion_parser::IsProperty(id) {
-        return motion_parser::Consume(id, stream, mode);
-    }
-    if border_image_parser::IsBorderImageProperty(id) {
-        return border_image_parser::Consume(id, stream, mode, context);
-    }
-    if interaction_parser::IsInteractionProperty(id) {
-        return interaction_parser::Consume(id, stream, mode);
-    }
-    if palette_internal_parser::IsProperty(id) {
-        return palette_internal_parser::Consume(id, stream, mode);
-    }
-    if id == CSSPropertyID::kWebkitBoxReflect {
-        return reflect_parser::Consume(stream, mode, context);
-    }
+    style_model::dispatch_css_longhand!(CSS_REGISTRY.Longhand(id), {
+        CSSLonghand::TimelineTrigger => timeline_trigger_parser::Consume(id, stream, mode),
+        CSSLonghand::ViewTransition => view_transition_parser::Consume(id, stream),
+        CSSLonghand::Motion => motion_parser::Consume(id, stream, mode),
+        CSSLonghand::Anchor => anchor_parser::Consume(id, stream, mode),
+        CSSLonghand::Effects => effects_parser::Consume(id, stream, mode, context),
+        CSSLonghand::Corner => corner_parser::Consume(id, stream, mode),
+        CSSLonghand::InitialScope => initial_scope_parser::Consume(id, stream, mode),
+        CSSLonghand::RenderDelay => render_delay_parser::Consume(id, stream, mode),
+        CSSLonghand::BorderImage => border_image_parser::Consume(id, stream, mode, context),
+        CSSLonghand::Interaction => interaction_parser::Consume(id, stream, mode),
+        CSSLonghand::PaletteInternal => palette_internal_parser::Consume(id, stream, mode),
+        CSSLonghand::ColumnRule => column_rule_parser::Consume(id, stream, mode),
+        CSSLonghand::RuleInset => rule_inset_parser::Consume(id, stream, mode),
+        CSSLonghand::TextBox => text_box_parser::Consume(id, stream, mode),
+        CSSLonghand::Typography => typography_parser::Consume(id, stream, mode),
+        CSSLonghand::Line => line_parser::Consume(id, stream, mode),
+        CSSLonghand::Scroll => scroll_parser::Consume(id, stream, mode),
+        CSSLonghand::ListCounter => list_counter_parser::Consume(id, stream, mode, context),
+        CSSLonghand::Timeline => timeline_parser::Consume(id, stream, mode),
+        CSSLonghand::Viewport => viewport_parser::Consume(id, stream, mode),
+        CSSLonghand::SVGPresentation => svg_presentation_parser::Consume(id, stream, mode, context),
+        CSSLonghand::GridLanes => grid_lanes_parser::ConsumeDirection(id, stream),
+        CSSLonghand::Reflection => reflect_parser::Consume(stream, mode, context),
+        CSSLonghand::FontVariant => font_parser::Consume(id, stream, mode),
+    }, CSSLonghand::General);
     if stable_misc_parser::IsProperty(id) {
         return stable_misc_parser::Consume(id, stream, mode);
     }
-    if column_rule_parser::IsProperty(id) {
-        return column_rule_parser::Consume(id, stream, mode);
-    }
-    if rule_inset_parser::IsProperty(id) {
-        return rule_inset_parser::Consume(id, stream, mode);
-    }
-    if text_box_parser::IsProperty(id) {
-        return text_box_parser::Consume(id, stream, mode);
-    }
-    if typography_parser::IsTypographyProperty(id) {
-        return typography_parser::Consume(id, stream, mode);
-    }
-    if line_parser::IsLineProperty(id) {
-        return line_parser::Consume(id, stream, mode);
-    }
-    if anchor_parser::IsAnchorProperty(id) {
-        return anchor_parser::Consume(id, stream, mode);
-    }
-    if scroll_parser::IsScrollProperty(id) {
-        return scroll_parser::Consume(id, stream, mode);
-    }
-    if list_counter_parser::IsListCounterProperty(id) {
-        return list_counter_parser::Consume(id, stream, mode, context);
-    }
     if color_ui_parser::IsColorUIProperty(id) {
         return color_ui_parser::Consume(id, stream, mode);
-    }
-    if effects_parser::IsEffectsProperty(id) {
-        return effects_parser::Consume(id, stream, mode, context);
-    }
-    if font_parser::IsFontProperty(id) {
-        return font_parser::Consume(id, stream, mode);
     }
     if layout_misc_parser::IsLayoutProperty(id) {
         return layout_misc_parser::Consume(id, stream, mode);
@@ -1212,19 +1182,10 @@ fn ConsumeLonghandWithAlias<
     if text_parser::IsTextProperty(id) {
         return text_parser::Consume(id, stream, mode);
     }
-    if transform_parser::IsTransformProperty(id) {
+    if CSS_REGISTRY.Contains(CSSModule::Transforms) && transform_parser::IsTransformProperty(id) {
         return transform_parser::Consume(id, stream, mode, alias);
     }
-    if timeline_parser::IsProperty(id) {
-        return timeline_parser::Consume(id, stream, mode);
-    }
-    if viewport_parser::IsProperty(id) {
-        return viewport_parser::Consume(id, stream, mode);
-    }
-    if svg_presentation_parser::IsProperty(id) {
-        return svg_presentation_parser::Consume(id, stream, mode, context);
-    }
-    if svg_parser::IsSVGProperty(id) {
+    if CSS_REGISTRY.Contains(CSSModule::SVG) && svg_parser::IsSVGProperty(id) {
         return svg_parser::Consume(id, stream, mode, context);
     }
     if matches!(
@@ -1329,7 +1290,7 @@ fn ConsumeLonghandWithAlias<
         let (x, y) = ConsumePosition(id, stream, mode, false, false)?;
         return Ok(Pair(x, y, false));
     }
-    if id == CSSPropertyID::kTransformOrigin {
+    if CSS_REGISTRY.Contains(CSSModule::Transforms) && id == CSSPropertyID::kTransformOrigin {
         return ConsumeTransformOrigin(id, stream, mode);
     }
     if matches!(
@@ -1346,7 +1307,7 @@ fn ConsumeLonghandWithAlias<
         }
         return Ok(values::list(items, values::ListSeparator::Comma));
     }
-    if IsAnimationListConsumer(id) {
+    if CSS_REGISTRY.Contains(CSSModule::Animations) && IsAnimationListConsumer(id) {
         let mut items = Vec::new();
         loop {
             items.push(ConsumeAnimationItem(id, stream, mode)?.ok_or_else(|| invalid(id))?);
@@ -1381,17 +1342,19 @@ fn ConsumeLonghandWithAlias<
     ) {
         return ConsumePositionAxis(id, stream, mode, false);
     }
-    if matches!(
-        id,
-        CSSPropertyID::kGridColumnStart
-            | CSSPropertyID::kGridColumnEnd
-            | CSSPropertyID::kGridRowStart
-            | CSSPropertyID::kGridRowEnd
-    ) {
+    if CSS_REGISTRY.Contains(CSSModule::Grid)
+        && matches!(
+            id,
+            CSSPropertyID::kGridColumnStart
+                | CSSPropertyID::kGridColumnEnd
+                | CSSPropertyID::kGridRowStart
+                | CSSPropertyID::kGridRowEnd
+        )
+    {
         return ConsumeGridLine(id, stream, mode);
     }
     // cpp: longhands_custom.cc:4954-4988 GridAutoFlow::ParseSingleValue.
-    if id == CSSPropertyID::kGridAutoFlow {
+    if CSS_REGISTRY.Contains(CSSModule::Grid) && id == CSSPropertyID::kGridAutoFlow {
         let mut axis = None;
         if matches(stream.Peek().Id(), &["row", "column"]) {
             axis = Some(stream.ConsumeIncludingWhitespace().Id());
@@ -1649,16 +1612,18 @@ fn ConsumeLonghandWithAlias<
         }
         return Ok(values::identifier(keyword));
     }
-    if id == CSSPropertyID::kGridTemplateAreas {
+    if CSS_REGISTRY.Contains(CSSModule::Grid) && id == CSSPropertyID::kGridTemplateAreas {
         return grid_parser::ConsumeAreas(id, stream);
     }
-    if matches!(
-        id,
-        CSSPropertyID::kGridTemplateColumns
-            | CSSPropertyID::kGridTemplateRows
-            | CSSPropertyID::kGridAutoColumns
-            | CSSPropertyID::kGridAutoRows
-    ) {
+    if CSS_REGISTRY.Contains(CSSModule::Grid)
+        && matches!(
+            id,
+            CSSPropertyID::kGridTemplateColumns
+                | CSSPropertyID::kGridTemplateRows
+                | CSSPropertyID::kGridAutoColumns
+                | CSSPropertyID::kGridAutoRows
+        )
+    {
         return grid_parser::ConsumeTracks(
             id,
             stream,
@@ -5630,26 +5595,31 @@ fn ParseShorthand<
     out: &mut Vec<PropertyValue>,
 ) -> Result<(), PropertyParseError> {
     let mode = context.Mode();
-    if grid_lanes_parser::IsShorthand(id) {
+    if (CSS_REGISTRY.Contains(CSSModule::Grid)
+        || CSS_REGISTRY.Contains(CSSModule::GapDecorations))
+        && grid_lanes_parser::IsShorthand(id)
+    {
         return grid_lanes_parser::Expand(id, stream, mode, out);
     }
-    if corner_parser::IsShorthand(id) {
+    if CSS_REGISTRY.Contains(CSSModule::Borders) && corner_parser::IsShorthand(id) {
         return corner_parser::ParseShorthand(id, stream, mode, out);
     }
-    if timeline_trigger_parser::IsShorthand(id) {
+    if CSS_REGISTRY.Contains(CSSModule::Animations) && timeline_trigger_parser::IsShorthand(id) {
         return timeline_trigger_parser::Expand(id, stream, mode, out);
     }
-    if id == CSSPropertyID::kMarker {
+    if CSS_REGISTRY.Contains(CSSModule::SVG) && id == CSSPropertyID::kMarker {
         return svg_presentation_parser::ParseMarker(stream, mode, context, out);
     }
-    if logical_border_parser::IsShorthand(id) {
+    if CSS_REGISTRY.Contains(CSSModule::Borders) && logical_border_parser::IsShorthand(id) {
         return logical_border_parser::ParseShorthand(id, stream, mode, out);
     }
     // shorthands_custom.cc:6458-6466, shared greedy longhand consumer.
-    if matches!(
-        id,
-        CSSPropertyID::kWebkitTextStroke | CSSPropertyID::kTextEmphasis
-    ) {
+    if CSS_REGISTRY.Contains(CSSModule::TextDecoration)
+        && matches!(
+            id,
+            CSSPropertyID::kWebkitTextStroke | CSSPropertyID::kTextEmphasis
+        )
+    {
         return ConsumeShorthandGreedilyViaLonghandsWithContext(id, stream, context, out);
     }
     if matches!(
@@ -5658,46 +5628,55 @@ fn ParseShorthand<
     ) {
         return border_image_parser::ParseShorthand(id, stream, mode, context, out);
     }
-    if matches!(
-        id,
-        CSSPropertyID::kScrollTimeline | CSSPropertyID::kViewTimeline
-    ) {
+    if CSS_REGISTRY.Contains(CSSModule::Animations)
+        && matches!(
+            id,
+            CSSPropertyID::kScrollTimeline | CSSPropertyID::kViewTimeline
+        )
+    {
         return timeline_parser::ParseShorthand(id, stream, mode, out);
     }
-    if id == CSSPropertyID::kOffset {
+    if CSS_REGISTRY.Contains(CSSModule::Motion) && id == CSSPropertyID::kOffset {
         return motion_parser::ParseShorthand(stream, mode, out);
     }
-    if id == CSSPropertyID::kMask {
+    if CSS_REGISTRY.Contains(CSSModule::Masks) && id == CSSPropertyID::kMask {
         return mask_parser::ParseShorthand(id, unresolved, stream, mode, context, out);
     }
     if matches!(id, CSSPropertyID::kTextBox | CSSPropertyID::kTextSpacing) {
         return text_box_parser::ParseShorthand(id, stream, mode, out);
     }
-    if id == CSSPropertyID::kFontSynthesis {
+    if CSS_REGISTRY.Contains(CSSModule::Fonts) && id == CSSPropertyID::kFontSynthesis {
         return stable_misc_parser::FontSynthesis(stream, out);
     }
-    if column_rule_parser::IsShorthand(id) {
+    if (CSS_REGISTRY.Contains(CSSModule::GapDecorations)
+        || CSS_REGISTRY.Contains(CSSModule::Fragmentation))
+        && column_rule_parser::IsShorthand(id)
+    {
         return column_rule_parser::ParseShorthand(id, stream, mode, out);
     }
-    if rule_inset_parser::IsShorthand(id) {
+    if CSS_REGISTRY.Contains(CSSModule::GapDecorations) && rule_inset_parser::IsShorthand(id) {
         return rule_inset_parser::Expand(id, stream, mode, out);
     }
     if line_parser::IsLineShorthand(id) {
         return line_parser::ParseShorthand(id, stream, mode, out);
     }
-    if id == CSSPropertyID::kPositionTry {
+    if CSS_REGISTRY.Contains(CSSModule::AnchorPositioning) && id == CSSPropertyID::kPositionTry {
         return anchor_parser::ParseShorthand(id, stream, mode, out);
     }
-    if matches!(id, CSSPropertyID::kGrid | CSSPropertyID::kGridTemplate) {
+    if CSS_REGISTRY.Contains(CSSModule::Grid)
+        && matches!(id, CSSPropertyID::kGrid | CSSPropertyID::kGridTemplate)
+    {
         return grid_parser::ParseShorthand(id, stream, mode, out);
     }
-    if matches!(id, CSSPropertyID::kFont | CSSPropertyID::kFontVariant) {
+    if CSS_REGISTRY.Contains(CSSModule::Fonts)
+        && matches!(id, CSSPropertyID::kFont | CSSPropertyID::kFontVariant)
+    {
         return font_parser::ParseShorthand(id, stream, mode, out);
     }
-    if scroll_parser::IsScrollShorthand(id) {
+    if CSS_REGISTRY.Contains(CSSModule::Scrolling) && scroll_parser::IsScrollShorthand(id) {
         return scroll_parser::ParseShorthand(id, stream, mode, out);
     }
-    if id == CSSPropertyID::kListStyle {
+    if CSS_REGISTRY.Contains(CSSModule::Lists) && id == CSSPropertyID::kListStyle {
         return list_counter_parser::ParseShorthand(id, stream, mode, context, out);
     }
     if matches!(
@@ -5741,11 +5720,13 @@ fn ParseShorthand<
         out.push(make_expanded(longhands[1], id, single_or_list(ys), false));
         return Ok(());
     }
-    if matches!(id, CSSPropertyID::kAnimation | CSSPropertyID::kTransition) {
+    if CSS_REGISTRY.Contains(CSSModule::Animations)
+        && matches!(id, CSSPropertyID::kAnimation | CSSPropertyID::kTransition)
+    {
         return ParseAnimationShorthand(id, stream, mode, out);
     }
     // cpp: shorthands_custom.cc:307-348,444-496; css_parsing_utils.cc:1048-1061.
-    if id == CSSPropertyID::kAnimationRange {
+    if CSS_REGISTRY.Contains(CSSModule::Animations) && id == CSSPropertyID::kAnimationRange {
         let mut starts = Vec::new();
         let mut ends = Vec::new();
         loop {
@@ -5808,10 +5789,12 @@ fn ParseShorthand<
     }
     // cpp: shorthands_custom.cc:3613-3680 GridArea; css_parsing_utils.cc:7578-7608
     // ConsumeGridItemPositionShorthand (GridColumn:3695, GridRow:3992).
-    if matches!(
-        id,
-        CSSPropertyID::kGridArea | CSSPropertyID::kGridColumn | CSSPropertyID::kGridRow
-    ) {
+    if CSS_REGISTRY.Contains(CSSModule::Grid)
+        && matches!(
+            id,
+            CSSPropertyID::kGridArea | CSSPropertyID::kGridColumn | CSSPropertyID::kGridRow
+        )
+    {
         let longhands = ShorthandFor(id);
         let mut items = vec![ConsumeGridLine(id, stream, mode)?];
         while items.len() < longhands.len()

@@ -1014,7 +1014,9 @@ pub fn MaybeParseValue(
     }
     // The full parser rejects a property hidden by its exposure gate before
     // any consumer runs; the fast path must not accept it either.
-    if crate::property_parser::ExposureError(property_id, mode).is_some() {
+    if !style_model::css_registry::CSS_REGISTRY.HasBuiltin(property_id)
+        || crate::property_parser::ExposureError(property_id, mode).is_some()
+    {
         return None;
     }
     if let Some(length) = ParseSimpleLengthValue(property_id, chars, mode) {

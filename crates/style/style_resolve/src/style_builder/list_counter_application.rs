@@ -9,19 +9,6 @@ use layout_style::style::{
     list_style_type_data::ListStyleTypeData,
 };
 
-pub(super) fn IsListCounterProperty(id: CSSPropertyID) -> bool {
-    use CSSPropertyID::*;
-    matches!(
-        id,
-        kCounterIncrement
-            | kCounterReset
-            | kCounterSet
-            | kQuotes
-            | kListStyleType
-            | kListStyleImage
-            | kListStylePosition
-    )
-}
 fn SetList(
     id: CSSPropertyID,
     b: &mut ComputedStyleBuilder,

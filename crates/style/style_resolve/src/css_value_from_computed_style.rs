@@ -111,6 +111,9 @@ pub fn CSSValueFromComputedStyleWithLayoutObject(
     layout_object: Option<&ComputedStyleLayoutObject>,
     options: ComputedStyleValueOptions,
 ) -> Result<Rc<Value>, ComputedStyleValueError> {
+    if !style_model::css_registry::CSS_REGISTRY.HasBuiltin(property) {
+        return Err(ComputedStyleValueError::UnsupportedProperty(property));
+    }
     // CSSProperty::CSSValueFromComputedStyle cc60-67 resolves logical and
     // surrogate properties against this exact style's writing direction.
     let property = crate::longhand_dispatch::ResolvePhysical(property, style.GetWritingDirection());
@@ -145,7 +148,7 @@ pub fn CSSValueFromComputedStyleWithLayoutObject(
     {
         return value;
     }
-    Ok(match property {
+    Ok(style_model::match_css_property!(property, {
         P::kBackfaceVisibility => Ident(
             if style.BackfaceVisibility() == style_values::EBackfaceVisibility::kHidden {
                 V::kHidden
@@ -174,7 +177,7 @@ pub fn CSSValueFromComputedStyleWithLayoutObject(
             } else {
                 values::numeric(style.ColumnCount() as f64, UnitType::kNumber)
             }
-        }
+        },
         // longhands_custom.cc:6566-6578; computed_style_utils.cc:989-1014.
         P::kLineHeight => {
             let length = style.LineHeight();
@@ -191,7 +194,7 @@ pub fn CSSValueFromComputedStyleWithLayoutObject(
                     style,
                 )
             }
-        }
+        },
         P::kBorderTopColor
         | P::kBorderRightColor
         | P::kBorderBottomColor
@@ -222,7 +225,7 @@ pub fn CSSValueFromComputedStyleWithLayoutObject(
             } else {
                 utils::CurrentColorOrValidColor(style, color)
             }
-        }
+        },
         // longhands_custom.cc:1425-1436,1664-1675,1751-1762,1838-1849.
         P::kBorderTopWidth | P::kBorderRightWidth | P::kBorderBottomWidth | P::kBorderLeftWidth => {
             let width = match (property, Resolved(options)) {
@@ -237,7 +240,7 @@ pub fn CSSValueFromComputedStyleWithLayoutObject(
                 _ => unreachable!(),
             };
             utils::ZoomAdjustedPixelValue(width as f64, style)
-        }
+        },
         P::kBorderTopLeftRadius
         | P::kBorderTopRightRadius
         | P::kBorderBottomLeftRadius
@@ -256,7 +259,7 @@ pub fn CSSValueFromComputedStyleWithLayoutObject(
                     drop_identical: true,
                 },
             )))
-        }
+        },
         // longhands_custom.cc:164-220,337-362,7475-7497; identical
         // helpers serve the justify family (cc:6126-6168).
         P::kPosition => Ident(match style.PositionForComputedValue() {
@@ -278,20 +281,20 @@ pub fn CSSValueFromComputedStyleWithLayoutObject(
                 S::kSmooth => V::kSmooth,
                 _ => unreachable!("canonical ScrollBehavior"),
             })
-        }
+        },
         P::kAccentColor => {
             if style.AccentColor().IsAutoColor() {
                 Ident(V::kAuto)
             } else {
                 utils::ValueForStyleAutoColor(style, style.AccentColor())
             }
-        }
+        },
         P::kAlignContent => {
             crate::computed_alignment_values::ContentAlignment(style.AlignContent())
-        }
+        },
         P::kJustifyContent => {
             crate::computed_alignment_values::ContentAlignment(style.JustifyContent())
-        }
+        },
         P::kAlignItems => crate::computed_alignment_values::SelfAlignment(style.AlignItems()),
         P::kAlignSelf => crate::computed_alignment_values::SelfAlignment(style.AlignSelf()),
         P::kJustifyItems => crate::computed_alignment_values::SelfAlignment(style.JustifyItems()),
@@ -352,12 +355,12 @@ pub fn CSSValueFromComputedStyleWithLayoutObject(
                     }
                 }
             }
-        }
+        },
         // longhands_custom.cc:4409-4416,4489-4512,4553-4560,4622-4629,4779-4786.
         P::kFontFamily => utils::ValueForFontFamily(style),
         P::kFontSize => {
             utils::ZoomAdjustedPixelValue(style.GetFontDescription().ComputedSize(), style)
-        }
+        },
         P::kFontStyle => utils::ValueForFontStyle(style),
         P::kFontVariantCaps => utils::ValueForFontVariantCaps(style),
         P::kFontVariantLigatures => utils::ValueForFontVariantLigatures(style),
@@ -395,7 +398,7 @@ pub fn CSSValueFromComputedStyleWithLayoutObject(
                     utils::ZoomAdjustedPixelValue(spacing, style)
                 }
             }
-        }
+        },
         // longhands_custom.cc:7455-7462,12395-12402.
         P::kOrphans => values::numeric(style.Orphans() as f64, UnitType::kNumber),
         P::kWidows => values::numeric(style.Widows() as f64, UnitType::kNumber),
@@ -415,10 +418,10 @@ pub fn CSSValueFromComputedStyleWithLayoutObject(
         // longhands_custom.cc:9876-9884,11861-11869.
         P::kTextDecorationLine => {
             utils::RenderTextDecorationFlagsToCSSValue(style.GetTextDecorationLine())
-        }
+        },
         P::kWebkitTextDecorationsInEffect => {
             utils::RenderTextDecorationFlagsToCSSValue(style.TextDecorationsInEffect())
-        }
+        },
         // longhands_custom.cc:10051-10073.
         P::kTextIndent => {
             let length = utils::ZoomAdjustedPixelValueForLength(style.TextIndent(), style);
@@ -434,7 +437,7 @@ pub fn CSSValueFromComputedStyleWithLayoutObject(
                 }
                 List(list)
             }
-        }
+        },
         // longhands_custom.cc:10240-10273.
         P::kTextTransform => {
             let flags = style.TextTransform();
@@ -460,12 +463,12 @@ pub fn CSSValueFromComputedStyleWithLayoutObject(
                 }
                 List(list)
             }
-        }
+        },
         // longhands_custom.cc:12138-12146,12179-12187,12203-12210.
         P::kWebkitTextFillColor => utils::CurrentColorOrValidColor(style, style.TextFillColor()),
         P::kWebkitTextStrokeColor => {
             utils::CurrentColorOrValidColor(style, style.TextStrokeColor())
-        }
+        },
         P::kWebkitTextStrokeWidth => utils::ZoomAdjustedPixelValue(style.TextStrokeWidth(), style),
         // longhands_custom.cc:12371-12385.
         P::kWhiteSpaceCollapse => Ident(match style.GetWhiteSpaceCollapse() {
@@ -496,7 +499,7 @@ pub fn CSSValueFromComputedStyleWithLayoutObject(
         // longhands_custom.cc:9845-9853,9954-9962,9976-9993.
         P::kTextDecorationColor => {
             utils::CurrentColorOrValidColor(style, style.TextDecorationColor())
-        }
+        },
         P::kTextDecorationStyle => Ident(match style.TextDecorationStyle() {
             ETextDecorationStyle::kSolid => V::kSolid,
             ETextDecorationStyle::kDouble => V::kDouble,
@@ -513,7 +516,7 @@ pub fn CSSValueFromComputedStyleWithLayoutObject(
             } else {
                 utils::ZoomAdjustedPixelValueForLength(thickness.Thickness(), style)
             }
-        }
+        },
         // shorthands_custom.cc:5245-5300. Keep generated longhand order and
         // actual typed values, including nested CSSValueList identity.
         P::kTextDecoration => {
@@ -540,7 +543,7 @@ pub fn CSSValueFromComputedStyleWithLayoutObject(
                 list.push(Ident(V::kNone));
             }
             List(list)
-        }
+        },
         // longhands_custom.cc:4354-4364,10790-10818.
         P::kFloat => Ident(if style.HasOutOfFlowPosition() {
             V::kNone
@@ -585,7 +588,7 @@ pub fn CSSValueFromComputedStyleWithLayoutObject(
             Some(value) => value,
             None => return Err(ComputedStyleValueError::UnsupportedProperty(property)),
         },
-    })
+    }))
 }
 
 // computed_style_utils.cc:3381-3391 ComputedTransformList with no layout
@@ -813,7 +816,7 @@ fn BoxModelValue(
         P::kMarginBottom | P::kPaddingBottom | P::kBottom => 2,
         _ => 3,
     };
-    Ok(Some(match property {
+    Ok(Some(style_model::match_css_property!(property, {
         // longhands_custom.cc:12417-12430 (Width), 5232-5245 (Height):
         // the resolved value is the layout object's UsedBoxSize.
         P::kWidth | P::kHeight => {
@@ -825,7 +828,7 @@ fn BoxModelValue(
                     style,
                 ),
             }
-        }
+        },
         // longhands_custom.cc:7189-7234 (MinHeight, MinWidth);
         // computed_style_utils.cc:750-756 MinWidthOrMinHeightAuto.
         P::kMinWidth | P::kMinHeight => {
@@ -845,7 +848,7 @@ fn BoxModelValue(
             } else {
                 utils::ZoomAdjustedPixelValueForLength(length, style)
             }
-        }
+        },
         // longhands_custom.cc:7140-7170 (MaxHeight, MaxWidth).
         P::kMaxWidth | P::kMaxHeight => {
             let length: &Length = if property == P::kMaxWidth {
@@ -858,7 +861,7 @@ fn BoxModelValue(
             } else {
                 utils::ZoomAdjustedPixelValueForLength(length, style)
             }
-        }
+        },
         // longhands_custom.cc:6796-6866 (MarginLeft..MarginTop): a box's
         // non-fixed margin resolves to LayoutBox::MarginOutsets.
         P::kMarginTop | P::kMarginRight | P::kMarginBottom | P::kMarginLeft => {
@@ -872,7 +875,7 @@ fn BoxModelValue(
                 Some(outsets) if !length.IsFixed() => UnzoomedPixels(outsets[side(property)]),
                 _ => utils::ZoomAdjustedPixelValueForLength(length, style),
             }
-        }
+        },
         // longhands_custom.cc:7964-8038 (PaddingLeft..PaddingTop): a box's
         // non-fixed padding resolves to LayoutBox::ComputedPaddingOutsets.
         P::kPaddingTop | P::kPaddingRight | P::kPaddingBottom | P::kPaddingLeft => {
@@ -886,7 +889,7 @@ fn BoxModelValue(
                 Some(outsets) if !length.IsFixed() => UnzoomedPixels(outsets[side(property)]),
                 _ => utils::ZoomAdjustedPixelValueForLength(length, style),
             }
-        }
+        },
         // longhands_custom.cc:10387-10394 (Top, and Left/Right/Bottom);
         // computed_style_utils.cc:758-893 ValueForPositionOffset: the
         // computed value without a (positioned) layout object, for the
@@ -907,7 +910,7 @@ fn BoxModelValue(
                 Some(inset) => UnzoomedPixels(inset),
                 None => utils::ZoomAdjustedPixelValueForLength(length, style),
             }
-        }
+        },
         // GridTemplateColumns/Rows::CSSValueFromComputedStyleInternal;
         // computed_style_utils.cc:2121-2246 ValueForGridTrackList. A grid
         // container's resolved value is its used track sizes in px. The
@@ -946,7 +949,7 @@ fn BoxModelValue(
                     _ => return Err(ComputedStyleValueError::UnsupportedProperty(property)),
                 }
             }
-        }
+        },
         // longhands_custom.cc:12710-12720.
         P::kZIndex => {
             if style.HasAutoZIndex() {
@@ -954,7 +957,7 @@ fn BoxModelValue(
             } else {
                 values::numeric(style.ZIndex() as f64, UnitType::kInteger)
             }
-        }
+        },
         // longhands_custom.cc:11025-11031; css_identifier_value_mappings.h
         // CSSIdentifierValue(AppearanceValue).
         P::kAppearance => {
@@ -980,7 +983,7 @@ fn BoxModelValue(
                 // Internal part appearances have no CSS keyword (NOTREACHED).
                 _ => return Err(ComputedStyleValueError::UnsupportedProperty(property)),
             })
-        }
+        },
         // longhands_custom.cc:4276-4300.
         P::kFlexWrap => {
             use layout_style::style::computed_style_constants::FlexWrapMode as W;
@@ -992,7 +995,7 @@ fn BoxModelValue(
                 (true, W::kWrapReverse) => List(vec![Ident(V::kWrapReverse), Ident(V::kBalance)]),
                 (true, _) => Ident(V::kBalance),
             }
-        }
+        },
         // longhands_custom.cc:8626-8632 (RowGap), 2605-2611 (ColumnGap);
         // computed_style_utils.cc:4951-4958 ValueForGapLength.
         P::kRowGap | P::kColumnGap => {
@@ -1005,7 +1008,7 @@ fn BoxModelValue(
                 None => Ident(V::kNormal),
                 Some(length) => utils::ZoomAdjustedPixelValueForLength(length, style),
             }
-        }
+        },
         // shorthands_custom.cc:4318 (Margin), 4591 (Padding), 4115 (Inset),
         // 1137 (BorderWidth), 1097 (BorderStyle), 706 (BorderColor), 4973
         // (ScrollMargin), 5033 (ScrollPadding):
@@ -1043,7 +1046,7 @@ fn BoxModelValue(
                 list.push(left.clone());
             }
             List(list)
-        }
+        },
         // shorthands_custom.cc:3043-3050 (Flex):
         // computed_style_utils.cc:4091-4105 ValuesForShorthandProperty.
         P::kFlex => {
@@ -1057,7 +1060,7 @@ fn BoxModelValue(
                 )?);
             }
             List(list)
-        }
+        },
         // shorthands_custom.cc:3604-3611 (Gap):
         // computed_style_utils.cc:4356-4370 ValuesForGapShorthand.
         P::kGap => {
@@ -1077,7 +1080,7 @@ fn BoxModelValue(
                 )?,
                 drop_identical: true,
             })))
-        }
+        },
         // shorthands_custom.cc:4515-4527 (Overflow).
         P::kOverflow => {
             let x = CSSValueFromComputedStyleWithLayoutObject(
@@ -1097,7 +1100,7 @@ fn BoxModelValue(
                 list.push(y);
             }
             List(list)
-        }
+        },
         _ => return Ok(None),
-    }))
+    })))
 }

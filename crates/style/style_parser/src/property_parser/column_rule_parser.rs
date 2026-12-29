@@ -2,17 +2,6 @@
 //! Chromium gap-rule consumers used by standard column-rule properties.
 #![allow(non_snake_case)]
 use super::*;
-pub(super) fn IsProperty(id: CSSPropertyID) -> bool {
-    matches!(
-        id,
-        CSSPropertyID::kColumnRuleColor
-            | CSSPropertyID::kColumnRuleStyle
-            | CSSPropertyID::kColumnRuleWidth
-            | CSSPropertyID::kRowRuleColor
-            | CSSPropertyID::kRowRuleStyle
-            | CSSPropertyID::kRowRuleWidth
-    )
-}
 pub(super) fn IsShorthand(id: CSSPropertyID) -> bool {
     matches!(
         id,

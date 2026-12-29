@@ -10,7 +10,7 @@ use layout_style::style::computed_style::ComputedStyle;
 use std::rc::Rc;
 use style_model::css_primitive_value::UnitType;
 pub fn ScalarValue(property: P, style: &ComputedStyle) -> Option<Rc<Value>> {
-    Some(match property {
+    Some(style_model::match_css_property!(property, {
         // longhands_custom.cc:3536-3542.
         P::kCx => utils::ZoomAdjustedPixelValueForLength(style.Cx(), style),
         // longhands_custom.cc:3552-3558.
@@ -50,21 +50,21 @@ pub fn ScalarValue(property: P, style: &ComputedStyle) -> Option<Rc<Value>> {
         // longhands_custom.cc:8973-8979.
         P::kScrollMarginBottom => {
             utils::ZoomAdjustedPixelValue(style.ScrollMarginBottom() as f64, style)
-        }
+        },
         // longhands_custom.cc:9008-9014.
         P::kScrollMarginLeft => {
             utils::ZoomAdjustedPixelValue(style.ScrollMarginLeft() as f64, style)
-        }
+        },
         // longhands_custom.cc:9025-9031.
         P::kScrollMarginRight => {
             utils::ZoomAdjustedPixelValue(style.ScrollMarginRight() as f64, style)
-        }
+        },
         // longhands_custom.cc:9042-9048.
         P::kScrollMarginTop => utils::ZoomAdjustedPixelValue(style.ScrollMarginTop() as f64, style),
         // longhands_custom.cc:9240-9247.
         P::kShapeImageThreshold => {
             values::numeric(style.ShapeImageThreshold() as f64, UnitType::kNumber)
-        }
+        },
         // longhands_custom.cc:9522-9529.
         P::kStopOpacity => values::numeric(style.StopOpacity() as f64, UnitType::kNumber),
         // longhands_custom.cc:9649-9656.
@@ -74,17 +74,17 @@ pub fn ScalarValue(property: P, style: &ComputedStyle) -> Option<Rc<Value>> {
         // longhands_custom.cc:11078-11084.
         P::kWebkitBorderVerticalSpacing => {
             utils::ZoomAdjustedPixelValue(style.VerticalBorderSpacing() as f64, style)
-        }
+        },
         // longhands_custom.cc:11119-11126.
         P::kWebkitBoxFlex => values::numeric(style.BoxFlex() as f64, UnitType::kNumber),
         // longhands_custom.cc:11128-11135.
         P::kWebkitBoxOrdinalGroup => {
             values::numeric(style.BoxOrdinalGroup() as f64, UnitType::kNumber)
-        }
+        },
         // longhands_custom.cc:12203-12209.
         P::kWebkitTextStrokeWidth => {
             utils::ZoomAdjustedPixelValue(style.TextStrokeWidth() as f64, style)
-        }
+        },
         // longhands_custom.cc:12395-12402.
         P::kWidows => values::numeric(style.Widows() as f64, UnitType::kNumber),
         // longhands_custom.cc:12673-12679.
@@ -94,5 +94,5 @@ pub fn ScalarValue(property: P, style: &ComputedStyle) -> Option<Rc<Value>> {
         // longhands_custom.cc:12752-12759.
         P::kZoom => values::numeric(style.Zoom() as f64, UnitType::kNumber),
         _ => return None,
-    })
+    }))
 }

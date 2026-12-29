@@ -404,17 +404,20 @@ pub(super) enum GapDirection {
 
 impl StylePropertySerializer<'_> {
     pub fn SerializeShorthand(&self, id: Id) -> String {
+        if !style_model::css_registry::CSS_REGISTRY.HasBuiltin(id) {
+            return String::new();
+        }
         let shorthand = Shorthand::For(id);
         if let Some(result) = self.CommonShorthandChecks(shorthand) {
             return result;
         }
-        match id {
+        style_model::match_css_property!(id, {
             Id::kAnimation => self.GetLayeredShorthandValue(Shorthand::For(Id::kAnimation)),
             Id::kAnimationRange => self.AnimationRangeShorthandValue(),
             Id::kBorderSpacing => self.Get2Values(Shorthand::For(Id::kBorderSpacing)),
             Id::kBackgroundPosition => {
                 self.GetLayeredShorthandValue(Shorthand::For(Id::kBackgroundPosition))
-            }
+            },
             Id::kBackground => self.GetLayeredShorthandValue(Shorthand::For(Id::kBackground)),
             Id::kBorder => self.BorderPropertyValue(
                 Shorthand::For(Id::kBorderWidth),
@@ -446,7 +449,7 @@ impl StylePropertySerializer<'_> {
             Id::kBorderInlineWidth => self.Get2Values(Shorthand::For(Id::kBorderInlineWidth)),
             Id::kBorderInlineStart => {
                 self.GetShorthandValue(Shorthand::For(Id::kBorderInlineStart))
-            }
+            },
             Id::kBorderInlineEnd => self.GetShorthandValue(Shorthand::For(Id::kBorderInlineEnd)),
             Id::kContainer => self.ContainerValue(),
             Id::kOutline => self.GetShorthandValue(Shorthand::For(Id::kOutline)),
@@ -508,7 +511,7 @@ impl StylePropertySerializer<'_> {
             Id::kFlex => self.GetShorthandValue(Shorthand::For(Id::kFlex)),
             Id::kFlexFlow => {
                 self.GetShorthandValueForDoubleBarCombinator(Shorthand::For(Id::kFlexFlow))
-            }
+            },
             Id::kGap => self.Get2Values(Shorthand::For(Id::kGap)),
             Id::kGrid => self.GetShorthandValueForGrid(Shorthand::For(Id::kGrid)),
             Id::kGridArea => self.GetShorthandValueForGridArea(Shorthand::For(Id::kGridArea)),
@@ -517,7 +520,7 @@ impl StylePropertySerializer<'_> {
             Id::kGridRow => self.GetShorthandValueForGridLine(Shorthand::For(Id::kGridRow)),
             Id::kGridTemplate => {
                 self.GetShorthandValueForGridTemplate(Shorthand::For(Id::kGridTemplate))
-            }
+            },
             Id::kInset => self.Get4Values(Shorthand::For(Id::kInset)),
             Id::kInterestDelay => self.Get2Values(Shorthand::For(Id::kInterestDelay)),
             Id::kInsetBlock => self.Get2Values(Shorthand::For(Id::kInsetBlock)),
@@ -550,10 +553,10 @@ impl StylePropertySerializer<'_> {
             ),
             Id::kRuleBreak => {
                 self.GetShorthandValueForBidirectionalGapRules(Shorthand::For(Id::kRuleBreak))
-            }
+            },
             Id::kRuleColor => {
                 self.GetShorthandValueForBidirectionalGapRules(Shorthand::For(Id::kRuleColor))
-            }
+            },
             Id::kRuleInsetCap => self.GetShorthandValueForBidirectionalGapRuleInsetCapJunction(
                 Shorthand::For(Id::kRuleInsetCap),
             ),
@@ -563,7 +566,7 @@ impl StylePropertySerializer<'_> {
                 )),
             Id::kRuleInset => {
                 self.GetShorthandValueForBidirectionalGapRuleInset(Shorthand::For(Id::kRuleInset))
-            }
+            },
             Id::kRuleInsetEnd => self.GetShorthandValueForBidirectionalGapRuleInsetStartEnd(
                 Shorthand::For(Id::kRuleInsetEnd),
             ),
@@ -572,22 +575,22 @@ impl StylePropertySerializer<'_> {
             ),
             Id::kRuleStyle => {
                 self.GetShorthandValueForBidirectionalGapRules(Shorthand::For(Id::kRuleStyle))
-            }
+            },
             Id::kRuleVisibilityItems => self.GetShorthandValueForBidirectionalGapRules(
                 Shorthand::For(Id::kRuleVisibilityItems),
             ),
             Id::kRuleWidth => {
                 self.GetShorthandValueForBidirectionalGapRules(Shorthand::For(Id::kRuleWidth))
-            }
+            },
             Id::kTextBox => self.TextBoxValue(),
             Id::kTextEmphasis => self.GetShorthandValue(Shorthand::For(Id::kTextEmphasis)),
             Id::kTextSpacing => self.TextSpacingValue(),
             Id::kTimelineTrigger => {
                 self.GetLayeredShorthandValue(Shorthand::For(Id::kTimelineTrigger))
-            }
+            },
             Id::kTimelineTriggerActivationRange => {
                 self.TimelineTriggerActivationRangeShorthandValue()
-            }
+            },
             Id::kTimelineTriggerActiveRange => self.TimelineTriggerExitRangeShorthandValue(),
             Id::kWebkitTextStroke => self.GetShorthandValue(Shorthand::For(Id::kWebkitTextStroke)),
             Id::kTextWrap => self.TextWrapValue(),
@@ -602,30 +605,30 @@ impl StylePropertySerializer<'_> {
                     }
                 }
                 String::new()
-            }
+            },
             Id::kBorderRadius => self.BorderRadiusValue(),
             Id::kCorner => self.CornersValue(),
             Id::kCornerTopLeft => {
                 self.SingleCornerShorthandValue(Shorthand::For(Id::kCornerTopLeft))
-            }
+            },
             Id::kCornerTopRight => {
                 self.SingleCornerShorthandValue(Shorthand::For(Id::kCornerTopRight))
-            }
+            },
             Id::kCornerBottomLeft => {
                 self.SingleCornerShorthandValue(Shorthand::For(Id::kCornerBottomLeft))
-            }
+            },
             Id::kCornerBottomRight => {
                 self.SingleCornerShorthandValue(Shorthand::For(Id::kCornerBottomRight))
-            }
+            },
             Id::kCornerStartStart => {
                 self.SingleCornerShorthandValue(Shorthand::For(Id::kCornerStartStart))
-            }
+            },
             Id::kCornerStartEnd => {
                 self.SingleCornerShorthandValue(Shorthand::For(Id::kCornerStartEnd))
-            }
+            },
             Id::kCornerEndStart => {
                 self.SingleCornerShorthandValue(Shorthand::For(Id::kCornerEndStart))
-            }
+            },
             Id::kCornerEndEnd => self.SingleCornerShorthandValue(Shorthand::For(Id::kCornerEndEnd)),
             Id::kCornerTop => self.CornerPairShorthandValue(Shorthand::For(Id::kCornerTop)),
             Id::kCornerRight => self.CornerPairShorthandValue(Shorthand::For(Id::kCornerRight)),
@@ -633,16 +636,16 @@ impl StylePropertySerializer<'_> {
             Id::kCornerLeft => self.CornerPairShorthandValue(Shorthand::For(Id::kCornerLeft)),
             Id::kCornerBlockStart => {
                 self.CornerPairShorthandValue(Shorthand::For(Id::kCornerBlockStart))
-            }
+            },
             Id::kCornerBlockEnd => {
                 self.CornerPairShorthandValue(Shorthand::For(Id::kCornerBlockEnd))
-            }
+            },
             Id::kCornerInlineStart => {
                 self.CornerPairShorthandValue(Shorthand::For(Id::kCornerInlineStart))
-            }
+            },
             Id::kCornerInlineEnd => {
                 self.CornerPairShorthandValue(Shorthand::For(Id::kCornerInlineEnd))
-            }
+            },
             Id::kCornerShape => self.CornerShapeValue(),
             Id::kCornerTopShape => self.Get2Values(Shorthand::For(Id::kCornerTopShape)),
             Id::kCornerRightShape => self.Get2Values(Shorthand::For(Id::kCornerRightShape)),
@@ -650,11 +653,11 @@ impl StylePropertySerializer<'_> {
             Id::kCornerLeftShape => self.Get2Values(Shorthand::For(Id::kCornerLeftShape)),
             Id::kCornerBlockStartShape => {
                 self.Get2Values(Shorthand::For(Id::kCornerBlockStartShape))
-            }
+            },
             Id::kCornerBlockEndShape => self.Get2Values(Shorthand::For(Id::kCornerBlockEndShape)),
             Id::kCornerInlineStartShape => {
                 self.Get2Values(Shorthand::For(Id::kCornerInlineStartShape))
-            }
+            },
             Id::kCornerInlineEndShape => self.Get2Values(Shorthand::For(Id::kCornerInlineEndShape)),
             Id::kScrollPadding => self.Get4Values(Shorthand::For(Id::kScrollPadding)),
             Id::kScrollPaddingBlock => self.Get2Values(Shorthand::For(Id::kScrollPaddingBlock)),
@@ -666,10 +669,10 @@ impl StylePropertySerializer<'_> {
             Id::kPageBreakAfter => self.PageBreakPropertyValue(Shorthand::For(Id::kPageBreakAfter)),
             Id::kPageBreakBefore => {
                 self.PageBreakPropertyValue(Shorthand::For(Id::kPageBreakBefore))
-            }
+            },
             Id::kPageBreakInside => {
                 self.PageBreakPropertyValue(Shorthand::For(Id::kPageBreakInside))
-            }
+            },
             Id::kViewTimeline => self.ViewTimelineValue(),
             Id::kWhiteSpace => self.WhiteSpaceValue(),
             Id::kWebkitColumnBreakAfter
@@ -679,8 +682,8 @@ impl StylePropertySerializer<'_> {
             Id::kPositionTry => self.PositionTryValue(Shorthand::For(Id::kPositionTry)),
             _ => {
                 unreachable!("source StylePropertySerializer missing a supported shorthand: {id:?}")
-            }
-        }
+            },
+        })
     }
 }
 

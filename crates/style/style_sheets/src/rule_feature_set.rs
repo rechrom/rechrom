@@ -5,12 +5,12 @@
 //! RuleInvalidationDataVisitor builds from them.
 #![allow(non_snake_case)]
 use crate::{
-    css_selector::{CSSSelectorComplex, MatchType, PseudoType},
+    css_selector::{CSSSelectorComplex, MatchType, PseudoType, PseudoTypeMap, PseudoTypeSet},
     invalidation::selector_pre_match::SelectorPreMatch,
     media_query_result::MediaQueryResultFlags,
 };
 use foundation::AtomicString;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum AttributeInvalidationKey {
@@ -62,12 +62,12 @@ pub struct RuleFeatureSet {
     /// AffectedByPseudoInHas invalidation of an insertion or removal whose
     /// elements match no other :has() argument feature
     /// (style_engine.cc:2368-2373, 2416-2422).
-    pub has_argument_pseudos: BTreeSet<PseudoType>,
-    pub scope_pseudo_states: BTreeSet<PseudoType>,
-    pub non_descendant_pseudo_states: BTreeSet<PseudoType>,
+    pub has_argument_pseudos: PseudoTypeSet,
+    pub scope_pseudo_states: PseudoTypeSet,
+    pub non_descendant_pseudo_states: PseudoTypeSet,
     pub media_query_result_flags: MediaQueryResultFlags,
     pub pseudo_state_invalidation:
-        BTreeMap<PseudoType, crate::invalidation::invalidation_set::InvalidationSetRef>,
+        PseudoTypeMap<crate::invalidation::invalidation_set::InvalidationSetRef>,
     /// The sibling half of RuleInvalidationData::pseudo_invalidation_sets_
     /// for every pseudo-class but :has() (which keeps
     /// `has_sibling_invalidation`): a compound holding the pseudo-class
@@ -78,7 +78,7 @@ pub struct RuleFeatureSet {
     /// StyleEngine::PseudoStateChangedForElement schedules on the changed
     /// element with the descendant set (style_engine.cc:1982-2021).
     pub pseudo_sibling_invalidation:
-        BTreeMap<PseudoType, crate::invalidation::invalidation_set::InvalidationSetRef>,
+        PseudoTypeMap<crate::invalidation::invalidation_set::InvalidationSetRef>,
 }
 
 impl RuleFeatureSet {
@@ -104,8 +104,7 @@ impl RuleFeatureSet {
         if metadata.empty_subject {
             use crate::invalidation::invalidation_set::DescendantInvalidationSet;
             self.pseudo_state_invalidation
-                .entry(PseudoType::kPseudoEmpty)
-                .or_insert_with(DescendantInvalidationSet::Create)
+                .get_or_insert_with(PseudoType::kPseudoEmpty, DescendantInvalidationSet::Create)
                 .borrow_mut()
                 .SetInvalidatesSelf();
         }
@@ -216,7 +215,7 @@ fn add_value_of_simple_selector_in_has_argument(
 // features that are present.
 #[derive(Default)]
 struct FeatureMetadata {
-    pseudos: BTreeSet<PseudoType>,
+    pseudos: PseudoTypeSet,
     window_inactive: bool,
     empty_subject: bool,
     has: bool,
@@ -343,7 +342,7 @@ fn is_user_action_pseudo(kind: MatchType, pseudo: PseudoType) -> bool {
         )
 }
 
-fn all_pseudo_states(selector: CSSSelectorComplex<'_>) -> BTreeSet<PseudoType> {
+fn all_pseudo_states(selector: CSSSelectorComplex<'_>) -> PseudoTypeSet {
     let mut metadata = FeatureMetadata::default();
     metadata.collect(selector, false, true);
     metadata.pseudos
@@ -496,8 +495,8 @@ fn collect_pseudo_sibling_features(
                         );
                     }
                 }
-                match slot.clone() {
-                    Some(existing) => InvalidationSet::CombineSets(&existing, &set),
+                match slot.as_ref() {
+                    Some(existing) => InvalidationSet::CombineSets(existing, &set),
                     None => *slot = Some(set),
                 }
             }
@@ -734,45 +733,43 @@ fn collect_user_action_features(
         // under nth or a shadow part/slot) is never sent to the
         // document-wide subject scan: it has no set here, as before these
         // pseudo-classes had sets at all.
-        pseudos.retain(|pseudo| !element_state_pseudo(*pseudo));
-        features
-            .non_descendant_pseudo_states
-            .extend(pseudos.iter().copied());
+        pseudos.retain(|pseudo| !element_state_pseudo(pseudo));
+        features.non_descendant_pseudo_states.union_with(pseudos);
     } else if metadata.outer_siblings {
         // RuleInvalidationDataVisitor: a pseudo-class left of `+` / `~`
         // invalidates through its sibling set, scheduled with the descendant
         // set on the changed element; only a compound the sets cannot reach
         // keeps the conservative non-descendant route.
-        let mut unreachable = Vec::new();
-        for &pseudo in &pseudos {
-            let mut slot = features.pseudo_sibling_invalidation.remove(&pseudo);
+        for pseudo in pseudos.iter() {
+            // Combine into an existing Rc in place. Only insert for a new key.
+            let siblings = &mut features.pseudo_sibling_invalidation;
+            let mut slot = siblings.get(&pseudo).cloned();
+            let vacant = slot.is_none();
             if !collect_pseudo_sibling_features(&mut slot, selector, pseudo) {
-                unreachable.push(pseudo);
+                if element_state_pseudo(pseudo) {
+                    pseudos.remove(&pseudo);
+                } else {
+                    features.non_descendant_pseudo_states.insert(pseudo);
+                }
             }
-            if let Some(set) = slot {
-                features.pseudo_sibling_invalidation.insert(pseudo, set);
-            }
-        }
-        for pseudo in unreachable {
-            if element_state_pseudo(pseudo) {
-                pseudos.remove(&pseudo);
-            } else {
-                features.non_descendant_pseudo_states.insert(pseudo);
+            if vacant {
+                if let Some(set) = slot {
+                    siblings.get_or_insert_with(pseudo, || set);
+                }
             }
         }
     }
-    let mut scoped = BTreeSet::new();
+    let mut scoped = PseudoTypeSet::default();
     if let Some(scope) = scope {
         collect_scope_pseudo_states(scope, &mut scoped);
-        scoped.retain(|pseudo| !element_state_pseudo(*pseudo));
+        scoped.retain(|pseudo| !element_state_pseudo(pseudo));
     }
-    features.scope_pseudo_states.extend(scoped.iter().copied());
-    pseudos.extend(scoped.iter().copied());
-    for pseudo in pseudos {
+    features.scope_pseudo_states.union_with(scoped);
+    pseudos.union_with(scoped);
+    for pseudo in pseudos.iter() {
         let mut set = features
             .pseudo_state_invalidation
-            .entry(pseudo)
-            .or_insert_with(DescendantInvalidationSet::Create)
+            .get_or_insert_with(pseudo, DescendantInvalidationSet::Create)
             .borrow_mut();
         // Scope activation can depend on a user-action selector outside this rule.
         if scoped.contains(&pseudo) {
@@ -846,11 +843,11 @@ fn collect_user_action_subject(
 
 fn collect_scope_pseudo_states(
     scope: &crate::style_scope::StyleScope,
-    pseudos: &mut BTreeSet<PseudoType>,
+    pseudos: &mut PseudoTypeSet,
 ) {
     for list in scope.From().into_iter().chain(scope.To()) {
         for selector in list.ComplexSelectors() {
-            pseudos.extend(all_pseudo_states(selector));
+            pseudos.union_with(all_pseudo_states(selector));
         }
     }
     if let Some(parent) = scope.Parent() {

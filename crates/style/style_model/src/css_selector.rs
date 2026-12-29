@@ -24,6 +24,9 @@
 //! Complex-selector traversal uses checked cursors into flat selector storage.
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
 
+mod pseudo_collections;
+pub use pseudo_collections::{PseudoTypeMap, PseudoTypeSet};
+
 use foundation::{AtomicString, String};
 use layout_style::style::computed_style_constants::PseudoId;
 use std::sync::{

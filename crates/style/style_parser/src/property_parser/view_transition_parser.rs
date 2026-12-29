@@ -4,14 +4,6 @@
 //! is disabled at stable defaults. ident() remains a typed collaborator.
 #![allow(non_snake_case)]
 use super::*;
-pub(super) fn IsProperty(id: CSSPropertyID) -> bool {
-    matches!(
-        id,
-        CSSPropertyID::kViewTransitionName
-            | CSSPropertyID::kViewTransitionClass
-            | CSSPropertyID::kViewTransitionGroup
-    )
-}
 pub(super) fn Consume<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,

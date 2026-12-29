@@ -30,6 +30,11 @@ use std::rc::Rc;
 // cpp: css_property.h:120-122 CSSProperty::IsAffectedByAll; the direction and
 // unicode-bidi overrides are the generated ExcludedFromAll set.
 pub fn IsAffectedByAll(id: CSSPropertyID) -> bool {
+    // Both cascade expansion and CSSOM serialization synthesize longhands
+    // for `all` without looking them up through the declaration parser.
+    if !style_model::css_registry::CSS_REGISTRY.HasBuiltin(id) {
+        return false;
+    }
     let property = crate::properties::css_property::CSSProperty::Get(id);
     !property.IsInternal()
         && property.IsProperty()

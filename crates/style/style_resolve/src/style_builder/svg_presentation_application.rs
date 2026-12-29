@@ -5,22 +5,6 @@ use super::*;
 use foundation::{LineCap, LineJoin, Member};
 use layout_style::style::computed_style_constants::EBaselineShiftType;
 
-pub(super) fn IsProperty(id: CSSPropertyID) -> bool {
-    use CSSPropertyID::*;
-    matches!(
-        id,
-        kD | kMarkerStart
-            | kMarkerMid
-            | kMarkerEnd
-            | kBaselineShift
-            | kStrokeLinecap
-            | kStrokeLinejoin
-            | kStrokeMiterlimit
-            | kWebkitTextStrokeWidth
-            | kWebkitTextStrokeColor
-    )
-}
-
 pub(super) fn Apply(
     id: CSSPropertyID,
     b: &mut ComputedStyleBuilder,

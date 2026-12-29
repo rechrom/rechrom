@@ -10,14 +10,6 @@ use layout_style::style::{
     style_view_transition_group::StyleViewTransitionGroup,
     style_view_transition_name::StyleViewTransitionName,
 };
-pub(super) fn IsProperty(id: CSSPropertyID) -> bool {
-    matches!(
-        id,
-        CSSPropertyID::kViewTransitionName
-            | CSSPropertyID::kViewTransitionClass
-            | CSSPropertyID::kViewTransitionGroup
-    )
-}
 fn Name(
     id: CSSPropertyID,
     v: &Value,

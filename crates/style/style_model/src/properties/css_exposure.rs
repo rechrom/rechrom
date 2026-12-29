@@ -23,7 +23,8 @@ pub enum CSSExposure {
 /// Keep the parser and computed representation available to the style engine.
 pub fn HasPropertyImplementation(id: style_values::CSSPropertyID) -> bool {
     use style_values::CSSPropertyID::*;
-    !matches!(id, kPositionTry | kPositionTryFallbacks | kPositionTryOrder)
+    (id == kVariable || crate::css_registry::CSS_REGISTRY.HasBuiltin(id))
+        && !matches!(id, kPositionTry | kPositionTryFallbacks | kPositionTryOrder)
 }
 
 pub fn IsUAExposed(exposure: CSSExposure) -> bool {

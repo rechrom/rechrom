@@ -9,20 +9,6 @@ use layout_style::style::{
     text_decoration_inset::TextDecorationInset,
     text_fit::{TextFit, TextFitTarget, TextFitType},
 };
-pub(super) fn IsProperty(id: CSSPropertyID) -> bool {
-    use CSSPropertyID::*;
-    matches!(
-        id,
-        kTextBoxEdge
-            | kTextBoxTrim
-            | kTextFit
-            | kTextAutospace
-            | kTextSpacingTrim
-            | kTextDecorationInset
-            | kWebkitTextDecorationsInEffect
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

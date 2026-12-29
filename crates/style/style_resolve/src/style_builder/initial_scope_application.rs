@@ -8,15 +8,6 @@ use layout_style::style::scroll_marker_group::{
     ScrollMarkerGroup, ScrollMarkerMode, ScrollMarkerPosition,
 };
 
-pub(super) fn IsProperty(id: CSSPropertyID) -> bool {
-    matches!(
-        id,
-        CSSPropertyID::kInitialLetter
-            | CSSPropertyID::kScrollMarkerGroup
-            | CSSPropertyID::kTriggerScope
-    )
-}
-
 // CSSPrimitiveValue::ComputeNumber:377-384; CSSMathFunctionValue:99-114.
 // Size narrows double to float in converter.cc:2408-2409; do not introduce
 // ClampTo<float>, which this source conversion does not use.

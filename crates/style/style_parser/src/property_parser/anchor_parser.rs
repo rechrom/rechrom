@@ -3,19 +3,6 @@
 #![allow(non_snake_case)]
 use super::*;
 use crate::position_area_keywords::{self as area, Kind};
-pub(super) fn IsAnchorProperty(id: CSSPropertyID) -> bool {
-    use CSSPropertyID::*;
-    matches!(
-        id,
-        kAnchorName
-            | kAnchorScope
-            | kPositionAnchor
-            | kPositionArea
-            | kPositionVisibility
-            | kPositionTryFallbacks
-            | kPositionTryOrder
-    )
-}
 // css_parsing_utils.cc:1757-1786. The source requires a double-dash prefix;
 // tokenizer tokens own escaping and CSS-wide validation.
 pub(super) fn DashedIdent<T: TokenStreamTokenizer>(

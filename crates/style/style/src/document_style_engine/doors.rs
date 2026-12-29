@@ -325,8 +325,7 @@ impl DocumentStyleEngine {
             selectors: Default::default(),
             interaction_changed_nodes: HashSet::new(),
             interaction_changed_subtrees: HashSet::new(),
-            interaction_changed_pseudos: BTreeSet::new(),
-            interaction_invalidation_roots: std::collections::BTreeMap::new(),
+            interaction_invalidation_roots: Default::default(),
             diagnostics: vec![],
             active_sheets: Default::default(),
             active_sheet_scopes: Default::default(),
@@ -418,7 +417,6 @@ impl DocumentStyleEngine {
         // No pending invalidation/recalc/rebuild root survives detach.
         self.interaction_changed_nodes = Default::default();
         self.interaction_changed_subtrees = Default::default();
-        self.interaction_changed_pseudos = Default::default();
         self.interaction_invalidation_roots = Default::default();
         self.viewport_dependent_elements = Default::default();
         self.container_dependent_elements = Default::default();

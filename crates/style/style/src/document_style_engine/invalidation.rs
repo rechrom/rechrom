@@ -802,10 +802,8 @@ impl DocumentStyleEngine {
             return;
         };
         self.interaction_changed_nodes.insert(id);
-        self.interaction_changed_pseudos.insert(pseudo);
         self.interaction_invalidation_roots
-            .entry(pseudo)
-            .or_default()
+            .get_or_insert_with(pseudo, HashSet::new)
             .insert(index);
     }
 
@@ -895,10 +893,8 @@ impl DocumentStyleEngine {
             .values()
             .any(|rules| rules.Features().scope_pseudo_states.contains(&pseudo));
         if relational || scoped {
-            self.interaction_changed_pseudos.insert(pseudo);
             self.interaction_invalidation_roots
-                .entry(pseudo)
-                .or_default()
+                .get_or_insert_with(pseudo, HashSet::new)
                 .insert(index);
         }
         if browser_tracing::enabled() {

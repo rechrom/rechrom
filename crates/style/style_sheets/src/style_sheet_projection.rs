@@ -9,6 +9,7 @@
 //! property stores; no projection rediscovers syntax from the author source.
 #![allow(non_snake_case)]
 
+use style_model::css_registry::{CSSModule, CSS_REGISTRY};
 use crate::{
     css_property_value_set::{CSSPropertyValueSet, CSSPropertyValueSetRuleHandle},
     parsed_style_sheet::{
@@ -1029,23 +1030,29 @@ pub fn ProjectStyleSheet(sheet: &ParsedStyleSheet) -> CSSStyleSheet {
             }
         })
         .collect();
-    output.font_faces = sheet.font_faces.iter().map(ProjectFontFaceRule).collect();
-    output.keyframes = sheet.keyframes.iter().map(ProjectKeyframesRule).collect();
+    if CSS_REGISTRY.Contains(CSSModule::Fonts) {
+        output.font_faces = sheet.font_faces.iter().map(ProjectFontFaceRule).collect();
+    }
+    if CSS_REGISTRY.Contains(CSSModule::Animations) {
+        output.keyframes = sheet.keyframes.iter().map(ProjectKeyframesRule).collect();
+    }
     output.scopes = sheet
         .scopes
         .iter()
         .map(crate::rule_effect_projection::ProjectScopeRule)
         .collect();
-    output.property_rules = sheet
-        .property_registration_effects
-        .iter()
-        .filter_map(|effect| {
-            crate::rule_effect_projection::ProjectPropertyRegistrationEffect(
-                effect,
-                &sheet.source,
-            )
-        })
-        .collect();
+    if CSS_REGISTRY.Contains(CSSModule::PropertyRules) {
+        output.property_rules = sheet
+            .property_registration_effects
+            .iter()
+            .filter_map(|effect| {
+                crate::rule_effect_projection::ProjectPropertyRegistrationEffect(
+                    effect,
+                    &sheet.source,
+                )
+            })
+            .collect();
+    }
     let mut source_order = 0;
     for index in 0..sheet.contents.RuleCount() {
         AppendLayerOrder(

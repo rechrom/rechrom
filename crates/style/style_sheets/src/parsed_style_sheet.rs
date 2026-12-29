@@ -5,6 +5,7 @@
 //! does not exist at this revision).
 //! Source ranges come from the parser's SourceObserver calls, never a brace walker.
 #![allow(non_snake_case, unused_variables)]
+use style_model::css_registry::{CSSModule, CSS_REGISTRY};
 use crate::{
     active_style_sheets::ActiveStyleSheet, cascade_layer_map::CascadeLayerMap,
     cascade_layered::CascadeLayered, invalidation::selector_pre_match::SelectorPreMatch,
@@ -1123,7 +1124,7 @@ fn Flatten(
                 }
             }
         }
-        StyleRuleBase::FontFace(rule) => {
+        StyleRuleBase::FontFace(rule) if CSS_REGISTRY.Contains(CSSModule::Fonts) => {
             let Some(range) = TakeRange(ranges, RuleType::kFontFace) else {
                 return;
             };
@@ -1154,7 +1155,7 @@ fn Flatten(
                 }
             }
         }
-        StyleRuleBase::Keyframes(rule) => {
+        StyleRuleBase::Keyframes(rule) if CSS_REGISTRY.Contains(CSSModule::Animations) => {
             let Some(range) = TakeRange(ranges, RuleType::kKeyframes) else {
                 return;
             };
@@ -1229,7 +1230,7 @@ fn Flatten(
                 );
             }
         }
-        StyleRuleBase::Property(property) => {
+        StyleRuleBase::Property(property) if CSS_REGISTRY.Contains(CSSModule::PropertyRules) => {
             let Some(range) = TakeRange(ranges, RuleType::kProperty) else {
                 return;
             };
@@ -1319,7 +1320,7 @@ fn Flatten(
                 );
             }
         }
-        StyleRuleBase::StartingStyle(starting_style_rule) => {
+        StyleRuleBase::StartingStyle(starting_style_rule) if CSS_REGISTRY.Contains(CSSModule::Animations) => {
             TakeRange(ranges, RuleType::kStartingStyle);
             for child in starting_style_rule.ChildRules() {
                 Flatten(
@@ -1685,6 +1686,10 @@ impl CSSParserImpl<'_> {
             return;
         }
         if rule == RuleType::kProperty {
+            if !CSS_REGISTRY.Contains(CSSModule::PropertyRules) {
+                stream.SkipUntilPeekedTypeIs(&[]);
+                return;
+            }
             if let Some(value) =
                 crate::property_registration::ParseAtPropertyDescriptor(id, stream, context)
             {
@@ -1706,6 +1711,10 @@ impl CSSParserImpl<'_> {
                     459,
                 );
             }
+            return;
+        }
+        if !CSS_REGISTRY.Contains(CSSModule::Fonts) {
+            stream.SkipUntilPeekedTypeIs(&[]);
             return;
         }
         let text = ConsumeOriginalComponentValue(stream);

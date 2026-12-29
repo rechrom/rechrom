@@ -45,14 +45,6 @@
 #![allow(non_snake_case)]
 use super::*;
 
-pub(super) fn IsProperty(id: CSSPropertyID) -> bool {
-    use CSSPropertyID::*;
-    matches!(
-        id,
-        kZoom | kClip | kSize | kPage | kWebkitLocale | kObjectViewBox
-    )
-}
-
 fn Length<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,

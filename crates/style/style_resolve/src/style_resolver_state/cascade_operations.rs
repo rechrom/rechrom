@@ -2185,6 +2185,9 @@ impl<'a> StyleResolverState<'a> {
                 self.ApplyCustomProperty(name, property, state, value);
                 return;
             }
+            if !style_model::css_registry::CSS_REGISTRY.HasBuiltin(property.PropertyID()) {
+                return;
+            }
             // StyleBuilder::ApplyProperty reads state.ParentStyle() as a
             // borrowed pointer; do not root a new handle per declaration.
             let parent = state.ParentStyleRef();

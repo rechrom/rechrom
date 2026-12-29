@@ -17,23 +17,6 @@ use layout_style::style::{
     nine_piece_image::{ENinePieceImageRule, NinePieceImage},
 };
 
-pub(super) fn IsBorderImageProperty(id: CSSPropertyID) -> bool {
-    use CSSPropertyID::*;
-    matches!(
-        id,
-        kBorderImageSource
-            | kBorderImageSlice
-            | kBorderImageWidth
-            | kBorderImageOutset
-            | kBorderImageRepeat
-            | kWebkitBorderImage
-            | kWebkitMaskBoxImageSource
-            | kWebkitMaskBoxImageSlice
-            | kWebkitMaskBoxImageWidth
-            | kWebkitMaskBoxImageOutset
-            | kWebkitMaskBoxImageRepeat
-    )
-}
 fn Number(
     id: CSSPropertyID,
     b: &ComputedStyleBuilder,

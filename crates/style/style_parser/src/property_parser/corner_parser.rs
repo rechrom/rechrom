@@ -2,21 +2,6 @@
 //! Chromium corner shape consumers and stable/internal shorthand expansion.
 #![allow(non_snake_case)]
 use super::*;
-pub(super) fn IsProperty(id: CSSPropertyID) -> bool {
-    use CSSPropertyID::*;
-    matches!(
-        id,
-        kCornerTopLeftShape
-            | kCornerTopRightShape
-            | kCornerBottomLeftShape
-            | kCornerBottomRightShape
-            | kCornerStartStartShape
-            | kCornerStartEndShape
-            | kCornerEndStartShape
-            | kCornerEndEndShape
-            | kBorderShape
-    )
-}
 pub(super) fn IsShorthand(id: CSSPropertyID) -> bool {
     use CSSPropertyID::*;
     matches!(

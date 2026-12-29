@@ -2,20 +2,6 @@
 //! Chromium text box, fitting and spacing token consumers.
 #![allow(non_snake_case)]
 use super::*;
-pub(super) fn IsProperty(id: CSSPropertyID) -> bool {
-    use CSSPropertyID::*;
-    matches!(
-        id,
-        kTextBoxEdge
-            | kTextBoxTrim
-            | kTextFit
-            | kTextAutospace
-            | kTextSpacingTrim
-            | kTextDecorationInset
-            | kWebkitTextDecorationsInEffect
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

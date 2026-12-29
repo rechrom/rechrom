@@ -8,23 +8,6 @@ use layout_style::style::{
     computed_style_constants::EVerticalAlign, max_lines_data::MaxLinesData,
 };
 
-pub(super) fn IsLineProperty(id: CSSPropertyID) -> bool {
-    use CSSPropertyID::*;
-    matches!(
-        id,
-        kVerticalAlign
-            | kTabSize
-            | kWebkitLineClamp
-            | kLineClamp
-            | kMaxLines
-            | kAlternativeWebkitLineClampLonghand
-            | kContinue
-            | kBlockEllipsis
-            | kBreakBefore
-            | kBreakAfter
-            | kBreakInside
-    )
-}
 fn Number(
     id: CSSPropertyID,
     b: &ComputedStyleBuilder,

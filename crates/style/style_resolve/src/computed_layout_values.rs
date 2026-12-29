@@ -105,7 +105,7 @@ pub(crate) fn LayoutValue(
     layout_object: Option<&ComputedStyleLayoutObject>,
     options: ComputedStyleValueOptions,
 ) -> Option<Result<Rc<Value>, ComputedStyleValueError>> {
-    Some(Ok(match property {
+    Some(Ok(style_model::match_css_property!(property, {
         // ---- Grid ----
         // longhands_custom.cc:4941-4948,5030-5037.
         P::kGridAutoColumns => ValueForGridAutoTrackList(style.GridAutoColumns(), style),
@@ -125,7 +125,7 @@ pub(crate) fn LayoutValue(
                 list.push(Ident(V::kDense));
             }
             SpaceList(list)
-        }
+        },
         // longhands_custom.cc:5043-5057,5091-5105.
         P::kGridColumnStart => ValueForGridPosition(style.GridColumnStart()),
         P::kGridColumnEnd => ValueForGridPosition(style.GridColumnEnd()),
@@ -165,7 +165,7 @@ pub(crate) fn LayoutValue(
                 },
                 style,
             )
-        }
+        },
 
         // ---- SVG paint ----
         // longhands_custom.cc:4112-4118,9531-9537.
@@ -187,7 +187,7 @@ pub(crate) fn LayoutValue(
         // longhands_custom.cc:9615-9622.
         P::kStrokeDashoffset => {
             utils::ZoomAdjustedPixelValueForLength(style.StrokeDashOffset(), style)
-        }
+        },
         // computed_style_utils.cc:3739-3746 ValueForSVGResource.
         P::kMarkerStart | P::kMarkerMid | P::kMarkerEnd => {
             let resource = match property {
@@ -199,7 +199,7 @@ pub(crate) fn LayoutValue(
                 Some(resource) => Uri(resource.Url()),
                 None => Ident(V::kNone),
             }
-        }
+        },
         // longhands_custom.cc:8228-8246; paint_order_array.h.
         P::kPaintOrder => {
             let paint_order = style.PaintOrder();
@@ -221,7 +221,7 @@ pub(crate) fn LayoutValue(
                         .collect(),
                 )
             }
-        }
+        },
         // longhands_custom.cc:3591-3600; style_path.cc:44-47.
         P::kD => match unsafe { style.D().as_ref() } {
             Some(path) => crate::computed_path_values::ValueForStylePath(path),
@@ -238,7 +238,7 @@ pub(crate) fn LayoutValue(
                 PositionAnchorType::kName => values::scoped_custom_ident(anchor.GetName()),
                 PositionAnchorType::kNormal => Ident(V::kNormal),
             }
-        }
+        },
         // longhands_custom.cc:5403-5409.
         P::kPositionArea => ValueForPositionArea(style.GetPositionArea()),
         // longhands_custom.cc:8345-8355;
@@ -267,7 +267,7 @@ pub(crate) fn LayoutValue(
                     CommaList(list)
                 }
             }
-        }
+        },
         // longhands_custom.cc:303-323.
         P::kPositionVisibility => {
             let visibility = style.GetPositionVisibility();
@@ -286,7 +286,7 @@ pub(crate) fn LayoutValue(
                 }
                 SpaceList(list)
             }
-        }
+        },
         // longhands_custom.cc:12279-12294 (OverlayGlobalRuleRemoval is
         // stable): only an element in the top layer reports its overlay.
         P::kOverlay => {
@@ -298,7 +298,7 @@ pub(crate) fn LayoutValue(
             } else {
                 Ident(V::kNone)
             }
-        }
+        },
 
         // ---- Scroll / view timelines and triggers ----
         // longhands_custom.cc:9187-9207,10858-10878.
@@ -313,7 +313,7 @@ pub(crate) fn LayoutValue(
             } else {
                 CommaList(axes.iter().map(|&axis| Ident(TimelineAxisID(axis))).collect())
             }
-        }
+        },
         // longhands_custom.cc:9219-9238,10922-10941.
         P::kScrollTimelineName | P::kViewTimelineName => {
             let names = if property == P::kScrollTimelineName {
@@ -326,7 +326,7 @@ pub(crate) fn LayoutValue(
             } else {
                 CommaList(names.iter().map(ValueForCustomIdentOrNone).collect())
             }
-        }
+        },
         // longhands_custom.cc:10890-10910.
         P::kViewTimelineInset => {
             let insets = style.ViewTimelineInset();
@@ -335,7 +335,7 @@ pub(crate) fn LayoutValue(
             } else {
                 CommaList(insets.iter().map(|inset| ValueForTimelineInset(inset, style)).collect())
             }
-        }
+        },
         // longhands_custom.cc:12229-12245.
         P::kTimelineScope => {
             let scope = style.TimelineScope();
@@ -346,7 +346,7 @@ pub(crate) fn LayoutValue(
             } else {
                 CommaList(scope.Names().iter().map(CustomIdent).collect())
             }
-        }
+        },
         // longhands_custom.cc:12247-12253 (ValueForNameScope).
         P::kTriggerScope => crate::computed_alignment_values::NameScope(style.TriggerScope()),
         // longhands_custom.cc:724-746.
@@ -382,7 +382,7 @@ pub(crate) fn LayoutValue(
             ValueForGapDecorationPropertyDataList(colors, |color| {
                 utils::CurrentColorOrValidColor(style, color)
             })
-        }
+        },
         // longhands_custom.cc:2706-2729: ValueForGapDecorationStyleDataList.
         P::kColumnRuleStyle | P::kRowRuleStyle => ValueForGapDecorationPropertyDataList(
             if property == P::kColumnRuleStyle {
@@ -467,11 +467,11 @@ pub(crate) fn LayoutValue(
                 }
                 SpaceList(list)
             }
-        }
+        },
         // longhands_custom.cc:10363-10370.
         P::kTextUnderlineOffset => {
             utils::ZoomAdjustedPixelValueForLength(style.TextUnderlineOffset(), style)
-        }
+        },
         // longhands_custom.cc:10208-10219.
         P::kTextSizeAdjust => {
             let adjust = style.GetTextSizeAdjust();
@@ -480,7 +480,7 @@ pub(crate) fn LayoutValue(
             } else {
                 values::numeric(adjust.Multiplier() as f64 * 100.0, UnitType::kPercentage)
             }
-        }
+        },
         // longhands_custom.cc:10221-10228; css_value_id_mappings.h
         // (TextSpacingTrim).
         P::kTextSpacingTrim => {
@@ -491,7 +491,7 @@ pub(crate) fn LayoutValue(
                 T::kSpaceFirst => V::kSpaceFirst,
                 T::kTrimStart => V::kTrimStart,
             })
-        }
+        },
         // longhands_custom.cc:11234-11243.
         P::kHyphenateCharacter => {
             let hyphenation = style.HyphenationString();
@@ -500,7 +500,7 @@ pub(crate) fn LayoutValue(
             } else {
                 StringValue(hyphenation)
             }
-        }
+        },
         // longhands_custom.cc:6477-6511.
         P::kLineClamp => {
             if style.Continue() == EContinue::kNormal {
@@ -529,7 +529,7 @@ pub(crate) fn LayoutValue(
                 }
                 SpaceList(list)
             }
-        }
+        },
         // longhands_custom.cc:11266-11275.
         P::kWebkitLineClamp => {
             if style.WebkitLineClamp() == 0 {
@@ -537,7 +537,7 @@ pub(crate) fn LayoutValue(
             } else {
                 Number(style.WebkitLineClamp() as f64)
             }
-        }
+        },
 
         // ---- View transitions ----
         // longhands_custom.cc:8079-8098.
@@ -559,7 +559,7 @@ pub(crate) fn LayoutValue(
                 ),
                 _ => Ident(V::kNone),
             }
-        }
+        },
 
         // ---- Layout-box resolved origins ----
         // longhands_custom.cc:10515-10542 with a layout object: the origin
@@ -585,7 +585,7 @@ pub(crate) fn LayoutValue(
                 list.push(utils::ZoomAdjustedPixelValue(origin.Z() as f64, style));
             }
             SpaceList(list)
-        }
+        },
         // longhands_custom.cc:8300-8327 with a layout object:
         // LayoutBox::PhysicalBorderBoxRect, an empty rect for a non-box.
         P::kPerspectiveOrigin => {
@@ -600,9 +600,9 @@ pub(crate) fn LayoutValue(
                 )
             };
             Pair(resolve(origin.X(), width), resolve(origin.Y(), height), false)
-        }
+        },
         _ => return None,
-    }))
+    })))
 }
 
 /// The layout object's border box in zoomed pixels (the facts carry it

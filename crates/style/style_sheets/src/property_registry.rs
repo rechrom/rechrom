@@ -113,11 +113,18 @@ impl PropertyRegistration {
 pub enum PropertyRegistryError {
     AlreadyRegistered(AtomicString),
 }
+// @property has a stylesheet lifetime. Script registrations are independent
+// and still take precedence over the winning declaration of the same name.
+#[derive(Default)]
+struct DeclaredProperties {
+    properties: HashMap<std::string::String, PropertyRegistration>,
+    rules: HashMap<std::string::String, CSSPropertyRule>,
+}
+
 #[derive(Default)]
 pub struct PropertyRegistry {
     registered_properties: HashMap<std::string::String, PropertyRegistration>,
-    declared_properties: HashMap<std::string::String, PropertyRegistration>,
-    declared_rules: HashMap<std::string::String, CSSPropertyRule>,
+    declared: style_model::css_module_storage!(PropertyRules, DeclaredProperties),
     version: u64,
 }
 impl PropertyRegistry {
@@ -125,7 +132,8 @@ impl PropertyRegistry {
         self.version
     }
     pub fn IsEmpty(&self) -> bool {
-        self.registered_properties.is_empty() && self.declared_properties.is_empty()
+        self.registered_properties.is_empty()
+            && self.declared.first().is_none_or(|d| d.properties.is_empty())
     }
     pub fn IsInRegisteredPropertySet(&self, name: &str) -> bool {
         self.registered_properties.contains_key(name)
@@ -141,14 +149,15 @@ impl PropertyRegistry {
     pub fn Registration(&self, name: &str) -> Option<&PropertyRegistration> {
         self.registered_properties
             .get(name)
-            .or_else(|| self.declared_properties.get(name))
+            .or_else(|| self.declared.first()?.properties.get(name))
     }
     pub fn Registrations(&self) -> impl Iterator<Item = (&str, &PropertyRegistration)> {
         self.registered_properties
             .iter()
             .chain(
-                self.declared_properties
+                self.declared
                     .iter()
+                    .flat_map(|d| d.properties.iter())
                     .filter(|(n, _)| !self.registered_properties.contains_key(*n)),
             )
             .map(|(n, r)| (n.as_str(), r))
@@ -175,6 +184,9 @@ impl PropertyRegistry {
         sheets: &[(S, CascadeOrigin)],
         values: &DocumentMediaValues<'_>,
     ) -> bool {
+        let Some(declared) = self.declared.first_mut() else {
+            return false;
+        };
         let evaluator = crate::media_queries::MediaQueryEvaluator::new(values);
         let mut layers = HashMap::new();
         for (sheet, origin) in sheets {
@@ -220,14 +232,14 @@ impl PropertyRegistry {
             .into_iter()
             .map(|(name, (_, rule))| (name, rule))
             .collect::<HashMap<_, _>>();
-        if self.declared_rules == rules {
+        if declared.rules == rules {
             return false;
         }
-        self.declared_properties = rules
+        declared.properties = rules
             .iter()
             .map(|(name, rule)| (name.clone(), PropertyRegistration::FromRule(rule)))
             .collect();
-        self.declared_rules = rules;
+        declared.rules = rules;
         self.version = self.version.wrapping_add(1);
         true
     }

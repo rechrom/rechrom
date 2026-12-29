@@ -5,17 +5,6 @@ use super::*;
 use layout_style::style::css_timing_data::{
     CSSAnimationData, StyleTimeline, TimelineNamedRange, TimelineOffset, TimelineOffsetOrAuto,
 };
-pub(super) fn IsProperty(id: CSSPropertyID) -> bool {
-    matches!(
-        id,
-        CSSPropertyID::kTimelineTriggerName
-            | CSSPropertyID::kTimelineTriggerSource
-            | CSSPropertyID::kTimelineTriggerActivationRangeStart
-            | CSSPropertyID::kTimelineTriggerActivationRangeEnd
-            | CSSPropertyID::kTimelineTriggerActiveRangeStart
-            | CSSPropertyID::kTimelineTriggerActiveRangeEnd
-    )
-}
 // cpp: css_to_style_map.cc:403-429. Shared animation range typed/computed style bridge.
 pub(super) fn Range(
     id: CSSPropertyID,

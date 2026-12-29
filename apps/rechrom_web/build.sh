@@ -7,7 +7,7 @@ target_dir="${CARGO_TARGET_DIR:-$PWD/target}"
 out="$target_dir/web"
 mode=
 intl=host
-unset RECHROM_HOST_SCRIPT RECHROM_NO_SCRIPT RECHROM_MINIMAL_WEB_API RECHROM_GUEST_WASM RECHROM_WEB_CRYPTO RECHROM_WEB_MEDIA RECHROM_WEB_IMAGES RECHROM_BUILTIN_AVIF
+unset RECHROM_HOST_SCRIPT RECHROM_NO_SCRIPT RECHROM_MINIMAL_WEB_API RECHROM_GUEST_WASM RECHROM_WEB_CRYPTO RECHROM_WEB_MEDIA RECHROM_WEB_IMAGES RECHROM_BUILTIN_AVIF RECHROM_CSS_CORE RECHROM_CSS_MODULES
 features=()
 scroll_probe=
 for flag in "$@"; do
@@ -16,6 +16,15 @@ for flag in "$@"; do
     --host-script) export RECHROM_HOST_SCRIPT=1; continue ;;
     --no-script) export RECHROM_NO_SCRIPT=1; continue ;;
     --minimal-web-api) export RECHROM_MINIMAL_WEB_API=1; continue ;;
+    --css-core|--css-modules=?*)
+      if [[ -z ${RECHROM_CSS_CORE:-}${RECHROM_CSS_MODULES:-} ]]; then
+        if [[ $flag == --css-core ]]; then
+          export RECHROM_CSS_CORE=1
+        else
+          export RECHROM_CSS_MODULES="${flag#*=}"
+        fi
+        continue
+      fi ;;
     --builtin-avif) export RECHROM_BUILTIN_AVIF=1; continue ;;
     --images|--no-images)
       if [[ -z ${RECHROM_WEB_IMAGES:-} ]]; then
@@ -46,7 +55,7 @@ for flag in "$@"; do
       if [[ $intl == host ]]; then intl=$flag; continue; fi ;;
     --compact|--dedup|--with-names) if [[ -z $mode ]]; then mode=$flag; continue; fi ;;
   esac
-  echo "Usage: bash apps/rechrom_web/build.sh [--compact | --dedup | --with-names] [--scroll-probe] [--no-intl | --full-intl] [--minimal-web-api] [--no-script | --host-script] [--guest-wasm | --no-guest-wasm] [--web-crypto | --no-web-crypto] [--media | --no-media | --audio-only | --video-only] [--images | --no-images] [--builtin-avif]" >&2
+  echo "Usage: bash apps/rechrom_web/build.sh [--compact | --dedup | --with-names] [--scroll-probe] [--no-intl | --full-intl] [--minimal-web-api] [--no-script | --host-script] [--guest-wasm | --no-guest-wasm] [--web-crypto | --no-web-crypto] [--media | --no-media | --audio-only | --video-only] [--images | --no-images] [--builtin-avif] [--css-core | --css-modules=NAME,...]" >&2
   exit 2
 done
 if [[ -n ${RECHROM_BUILTIN_AVIF:-} ]]; then

@@ -7,17 +7,6 @@ use layout_style::style::{
     gap_data::{GapData, GapValue},
     gap_data_list::GapDataList,
 };
-pub(super) fn IsProperty(id: CSSPropertyID) -> bool {
-    matches!(
-        id,
-        CSSPropertyID::kColumnRuleColor
-            | CSSPropertyID::kColumnRuleStyle
-            | CSSPropertyID::kColumnRuleWidth
-            | CSSPropertyID::kRowRuleColor
-            | CSSPropertyID::kRowRuleStyle
-            | CSSPropertyID::kRowRuleWidth
-    )
-}
 fn Entries<'a>(
     id: CSSPropertyID,
     v: &'a Value,

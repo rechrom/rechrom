@@ -67,18 +67,18 @@ pub(crate) fn MiscValue(
     options: ComputedStyleValueOptions,
 ) -> Option<Result<Rc<Value>, ComputedStyleValueError>> {
     let resolved = options.value_phase == CSSValuePhase::kResolvedValue;
-    Some(Ok(match property {
+    Some(Ok(style_model::match_css_property!(property, {
         // longhands_custom.cc:9050-9084.
         P::kScrollPaddingTop => utils::ZoomAdjustedPixelValueForLength(style.ScrollPaddingTop(), style),
         P::kScrollPaddingRight => {
             utils::ZoomAdjustedPixelValueForLength(style.ScrollPaddingRight(), style)
-        }
+        },
         P::kScrollPaddingBottom => {
             utils::ZoomAdjustedPixelValueForLength(style.ScrollPaddingBottom(), style)
-        }
+        },
         P::kScrollPaddingLeft => {
             utils::ZoomAdjustedPixelValueForLength(style.ScrollPaddingLeft(), style)
-        }
+        },
         // computed_style_utils.cc:3999-4012 ValueForScrollSnapType.
         P::kScrollSnapType => {
             let snap_type = style.GetScrollSnapType();
@@ -98,7 +98,7 @@ pub(crate) fn MiscValue(
                     SnapStrictness::kMandatory => Pair(axis, Ident(V::kMandatory), true),
                 }
             }
-        }
+        },
         // computed_style_utils.cc:4014-4021 ValueForScrollSnapAlign.
         P::kScrollSnapAlign => {
             let align = style.GetScrollSnapAlign();
@@ -111,7 +111,7 @@ pub(crate) fn MiscValue(
                 })
             };
             Pair(ident(align.alignment_block), ident(align.alignment_inline), true)
-        }
+        },
         // longhands_custom.cc:7554-7563.
         P::kOutlineStyle => {
             if style.OutlineStyleIsAuto() {
@@ -119,7 +119,7 @@ pub(crate) fn MiscValue(
             } else {
                 Ident(BorderStyleID(style.OutlineStyle()))
             }
-        }
+        },
         // computed_style_utils.cc:2479-2490 ValueForTextOverflow.
         P::kTextOverflow => {
             let overflow = style.TextOverflow();
@@ -128,7 +128,7 @@ pub(crate) fn MiscValue(
                 TextOverflowType::kEllipsis => Ident(V::kEllipsis),
                 TextOverflowType::kString => values::string(overflow.StringValue().clone()),
             }
-        }
+        },
         // longhands_custom.cc:10163-10169; css_value_id_mappings.h
         // (TextRenderingMode).
         P::kTextRendering => {
@@ -139,7 +139,7 @@ pub(crate) fn MiscValue(
                 M::kOptimizeLegibility => V::kOptimizelegibility,
                 M::kGeometricPrecision => V::kGeometricprecision,
             })
-        }
+        },
         // longhands_custom.cc:11216-11222; css_value_id_mappings.h
         // (FontSmoothingMode).
         P::kWebkitFontSmoothing => {
@@ -150,7 +150,7 @@ pub(crate) fn MiscValue(
                 M::kAntialiased => V::kAntialiased,
                 M::kSubpixelAntialiased => V::kSubpixelAntialiased,
             })
-        }
+        },
         // longhands_custom.cc:10544-10553.
         P::kTransformStyle => Ident(if style.TransformStyle3D() == ETransformStyle3D::kPreserve3d {
             V::kPreserve3d
@@ -164,7 +164,7 @@ pub(crate) fn MiscValue(
             } else {
                 utils::ZoomAdjustedPixelValue(style.Perspective(), style)
             }
-        }
+        },
         // longhands_custom.cc:8300-8327. With a layout object the resolved
         // value is in px against its border box, which this dispatch does
         // not carry: only fixed origins (identical in both forms) or the
@@ -179,7 +179,7 @@ pub(crate) fn MiscValue(
                 utils::ZoomAdjustedPixelValueForLength(origin.Y(), style),
                 false,
             )
-        }
+        },
         // longhands_custom.cc:10515-10542; the resolved value needs
         // ComputedStyleUtils::ReferenceBoxForTransform, as above.
         P::kTransformOrigin => {
@@ -195,7 +195,7 @@ pub(crate) fn MiscValue(
                 list.push(utils::ZoomAdjustedPixelValue(origin.Z(), style));
             }
             SpaceList(list)
-        }
+        },
         // longhands_custom.cc:2801-2809.
         P::kColumnSpan => Ident(if style.GetColumnSpan() == EColumnSpan::kNone {
             V::kNone
@@ -209,7 +209,7 @@ pub(crate) fn MiscValue(
             } else {
                 utils::ZoomAdjustedPixelValue(style.ColumnWidth(), style)
             }
-        }
+        },
         // longhands_custom.cc:2822-2831.
         P::kColumnHeight => {
             if style.HasAutoColumnHeight() {
@@ -217,7 +217,7 @@ pub(crate) fn MiscValue(
             } else {
                 utils::ZoomAdjustedPixelValue(style.ColumnHeight(), style)
             }
-        }
+        },
         // longhands_custom.cc:1998-2007.
         P::kBoxDecorationBreak => Ident(if style.BoxDecorationBreak() == EBoxDecorationBreak::kSlice {
             V::kSlice
@@ -280,7 +280,7 @@ pub(crate) fn MiscValue(
                 }
                 _ => keyword,
             }
-        }
+        },
         // computed_style_utils.cc:2492-2524 TouchActionFlagsToCSSValue.
         P::kTouchAction => {
             let touch_action = style.GetTouchAction();
@@ -313,7 +313,7 @@ pub(crate) fn MiscValue(
                 }
             }
             SpaceList(list)
-        }
+        },
         // computed_style_utils.cc:2526-2546 ValueForWillChange.
         P::kWillChange => {
             let mut list = Vec::new();
@@ -332,7 +332,7 @@ pub(crate) fn MiscValue(
                 list.push(Ident(V::kAuto));
             }
             CommaList(list)
-        }
+        },
         // longhands_custom.cc:978-989.
         P::kBackgroundBlendMode => {
             let mut list = Vec::new();
@@ -342,7 +342,7 @@ pub(crate) fn MiscValue(
                 current = layer.Next();
             }
             CommaList(list)
-        }
+        },
         // longhands_custom.cc:957-968 (BackgroundAttachment), 1004-1022
         // (BackgroundClip), 1156-1168 (BackgroundOrigin), 1210-1217
         // (BackgroundSize: BackgroundSizeOrMaskSize, computed_style_utils.cc
@@ -381,7 +381,7 @@ pub(crate) fn MiscValue(
                 current = layer.Next();
             }
             CommaList(list)
-        }
+        },
         // longhands_custom.cc:4380-4387 (FloodColor), 6312-6319
         // (LightingColor), 9509-9516 (StopColor), 11829-11836
         // (WebkitTapHighlightColor): CurrentColorOrValidColor.
@@ -390,12 +390,12 @@ pub(crate) fn MiscValue(
         P::kStopColor => utils::CurrentColorOrValidColor(style, style.StopColor()),
         P::kWebkitTapHighlightColor => {
             utils::CurrentColorOrValidColor(style, style.TapHighlightColor())
-        }
+        },
         // WebkitBorderHorizontalSpacing (longhands_custom.cc beside
         // WebkitBorderVerticalSpacing 11078-11084).
         P::kWebkitBorderHorizontalSpacing => {
             utils::ZoomAdjustedPixelValue(style.HorizontalBorderSpacing() as f64, style)
-        }
+        },
         // longhands_custom.cc:2967-2992.
         P::kContainerType => {
             let container_type = style.ContainerType() as i32;
@@ -419,7 +419,7 @@ pub(crate) fn MiscValue(
                 }
                 SpaceList(list)
             }
-        }
+        },
         // longhands_custom.cc:2943-2959; ValueForCustomIdentOrNone.
         P::kContainerName => match style.ContainerName().GetNonNull() {
             None => Ident(V::kNone),
@@ -462,7 +462,7 @@ pub(crate) fn MiscValue(
                 }
                 SpaceList(list)
             }
-        }
+        },
         // longhands_custom.cc:891-915.
         P::kAspectRatio => {
             let ratio = style.AspectRatio();
@@ -482,7 +482,7 @@ pub(crate) fn MiscValue(
                     SpaceList(list)
                 }
             }
-        }
+        },
         // longhands_custom.cc:9711-9722: TabSize::GetPixelSize(1.0) is the
         // stored number of spaces, or the stored length.
         P::kTabSize => {
@@ -495,9 +495,9 @@ pub(crate) fn MiscValue(
                     UnitType::kPixels,
                 )
             }
-        }
+        },
         _ => return None,
-    }))
+    })))
 }
 
 // css_identifier_value_mappings.h CSSIdentifierValue(EBorderStyle).

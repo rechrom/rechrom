@@ -8,7 +8,7 @@ use style_values::{CSSPropertyID as P, CSSValueID as V};
 use layout_style::style::computed_style::ComputedStyle;
 use std::rc::Rc;
 pub fn KeywordValue(property: P, style: &ComputedStyle) -> Option<Rc<Value>> {
-    let id = match property {
+    let id = style_model::match_css_property!(property, {
         // longhands_custom.cc:212-218.
         P::kAlignmentBaseline => match style.AlignmentBaseline() {
             style_values::EAlignmentBaseline::kBaseline => V::kBaseline,
@@ -767,6 +767,6 @@ pub fn KeywordValue(property: P, style: &ComputedStyle) -> Option<Rc<Value>> {
             foundation::WritingMode::kSidewaysLr => V::kSidewaysLr,
         },
         _ => return None,
-    };
+    });
     Some(values::identifier(id))
 }

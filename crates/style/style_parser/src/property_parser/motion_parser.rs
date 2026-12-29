@@ -5,9 +5,6 @@
 use super::*;
 use CSSPropertyID as P;
 use CSSValueID::*;
-pub(super) fn IsProperty(id: CSSPropertyID) -> bool {
-    matches!(id, P::kOffsetPath | P::kOffsetRotate | P::kOffsetDistance)
-}
 fn CoordBox<T: TokenStreamTokenizer>(s: &mut Stream<T>) -> Option<Rc<Value>> {
     if matches!(
         s.Peek().Id(),

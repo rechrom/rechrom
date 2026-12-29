@@ -163,7 +163,6 @@ impl DocumentStyleEngine {
             self.invalidated_container_nodes.clear();
             self.interaction_changed_nodes.clear();
             self.interaction_changed_subtrees.clear();
-            self.interaction_changed_pseudos.clear();
             self.interaction_invalidation_roots.clear();
             self.sheet_revision = Some(active.revision);
             self.active_sheets = active.active_sheets;
@@ -2137,7 +2136,7 @@ impl DocumentStyleEngine {
                 }
             }
             if clear_current_style {
-                if ensure_target.is_none() {
+                if css_animations::CSSAnimations::ENABLED && ensure_target.is_none() {
                     // CSSAnimations::CalculateAnimationUpdate with no style.
                     self.css_animations
                         .StyleCleared(index, document_owner.Node(index).Id());
@@ -2153,7 +2152,7 @@ impl DocumentStyleEngine {
                 // `style_commit` / `style_diff` trace categories outlive their former crates.
                 let _commit_trace =
                     browser_tracing::span("style_commit", "StyleEngine.CommitResolvedStyle");
-                if element && ensure_target.is_none() {
+                if css_animations::CSSAnimations::ENABLED && element && ensure_target.is_none() {
                     // StyleResolver::ApplyAnimatedStyle ->
                     // CSSAnimations::CalculateAnimationUpdate: an element
                     // whose animation list changed gets a pending update.
@@ -2279,7 +2278,6 @@ impl DocumentStyleEngine {
         self.invalidated_container_nodes.clear();
         self.interaction_changed_nodes.clear();
         self.interaction_changed_subtrees.clear();
-        self.interaction_changed_pseudos.clear();
         self.interaction_invalidation_roots.clear();
         for (index, dependent) in pending_container_dependencies {
             if dependent {

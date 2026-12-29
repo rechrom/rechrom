@@ -131,7 +131,7 @@ pub fn UnresolvedPropertyIDFromInteger(value: i32) -> CSSPropertyID {
 }
 
 pub fn ShorthandFor(id: CSSPropertyID) -> &'static [CSSPropertyID] {
-    match id {
+    crate::match_css_property!(id, {
         // cpp: out/Min/gen/third_party/blink/renderer/core/style_property_shorthand.cc:40
         CSSPropertyID::kAlternativeLineClampShorthand => {
             if foundation::RuntimeEnabledFeatures::CSSLineClampAsShorthandEnabled() {
@@ -143,7 +143,7 @@ pub fn ShorthandFor(id: CSSPropertyID) -> &'static [CSSPropertyID] {
             } else {
                 &[]
             }
-        }
+        },
         // cpp: out/Min/gen/third_party/blink/renderer/core/style_property_shorthand.cc:65
         CSSPropertyID::kAlternativeWebkitLineClampShorthand => {
             if foundation::RuntimeEnabledFeatures::CSSLineClampAsShorthandEnabled() {
@@ -155,7 +155,7 @@ pub fn ShorthandFor(id: CSSPropertyID) -> &'static [CSSPropertyID] {
             } else {
                 &[]
             }
-        }
+        },
         // cpp: out/Min/gen/third_party/blink/renderer/core/style_property_shorthand.cc:90
         CSSPropertyID::kAnimation => &[
             CSSPropertyID::kAnimationDuration,
@@ -397,7 +397,7 @@ pub fn ShorthandFor(id: CSSPropertyID) -> &'static [CSSPropertyID] {
         // cpp: out/Min/gen/third_party/blink/renderer/core/style_property_shorthand.cc:538
         CSSPropertyID::kContainer => {
             &[CSSPropertyID::kContainerName, CSSPropertyID::kContainerType]
-        }
+        },
         // cpp: out/Min/gen/third_party/blink/renderer/core/style_property_shorthand.cc:549
         CSSPropertyID::kCorner => &[
             CSSPropertyID::kBorderTopLeftRadius,
@@ -728,7 +728,7 @@ pub fn ShorthandFor(id: CSSPropertyID) -> &'static [CSSPropertyID] {
         // cpp: out/Min/gen/third_party/blink/renderer/core/style_property_shorthand.cc:1396
         CSSPropertyID::kPlaceContent => {
             &[CSSPropertyID::kAlignContent, CSSPropertyID::kJustifyContent]
-        }
+        },
         // cpp: out/Min/gen/third_party/blink/renderer/core/style_property_shorthand.cc:1407
         CSSPropertyID::kPlaceItems => &[CSSPropertyID::kAlignItems, CSSPropertyID::kJustifyItems],
         // cpp: out/Min/gen/third_party/blink/renderer/core/style_property_shorthand.cc:1418
@@ -984,11 +984,11 @@ pub fn ShorthandFor(id: CSSPropertyID) -> &'static [CSSPropertyID] {
             CSSPropertyID::kFontLanguageOverride,
         ],
         _ => &[],
-    }
+    })
 }
 
 pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
-    match id {
+    crate::match_css_property!(id, {
         CSSPropertyID::kMaxLines => vec![
             CSSPropertyID::kAlternativeLineClampShorthand,
             CSSPropertyID::kAlternativeWebkitLineClampShorthand,
@@ -1021,10 +1021,10 @@ pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
         CSSPropertyID::kAnimationTimeline => vec![CSSPropertyID::kAnimation],
         CSSPropertyID::kAnimationRangeStart => {
             vec![CSSPropertyID::kAnimation, CSSPropertyID::kAnimationRange]
-        }
+        },
         CSSPropertyID::kAnimationRangeEnd => {
             vec![CSSPropertyID::kAnimation, CSSPropertyID::kAnimationRange]
-        }
+        },
         CSSPropertyID::kBackgroundImage => vec![CSSPropertyID::kBackground],
         CSSPropertyID::kBackgroundPositionX => vec![
             CSSPropertyID::kBackground,
@@ -1102,19 +1102,19 @@ pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
         ],
         CSSPropertyID::kBorderImageSource => {
             vec![CSSPropertyID::kBorder, CSSPropertyID::kBorderImage]
-        }
+        },
         CSSPropertyID::kBorderImageSlice => {
             vec![CSSPropertyID::kBorder, CSSPropertyID::kBorderImage]
-        }
+        },
         CSSPropertyID::kBorderImageWidth => {
             vec![CSSPropertyID::kBorder, CSSPropertyID::kBorderImage]
-        }
+        },
         CSSPropertyID::kBorderImageOutset => {
             vec![CSSPropertyID::kBorder, CSSPropertyID::kBorderImage]
-        }
+        },
         CSSPropertyID::kBorderImageRepeat => {
             vec![CSSPropertyID::kBorder, CSSPropertyID::kBorderImage]
-        }
+        },
         CSSPropertyID::kBorderBlockStartColor => vec![
             CSSPropertyID::kBorderBlock,
             CSSPropertyID::kBorderBlockStart,
@@ -1400,20 +1400,20 @@ pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
         CSSPropertyID::kFontStyle => vec![CSSPropertyID::kFont],
         CSSPropertyID::kFontVariantLigatures => {
             vec![CSSPropertyID::kFont, CSSPropertyID::kFontVariant]
-        }
+        },
         CSSPropertyID::kFontVariantCaps => vec![CSSPropertyID::kFont, CSSPropertyID::kFontVariant],
         CSSPropertyID::kFontVariantNumeric => {
             vec![CSSPropertyID::kFont, CSSPropertyID::kFontVariant]
-        }
+        },
         CSSPropertyID::kFontVariantEastAsian => {
             vec![CSSPropertyID::kFont, CSSPropertyID::kFontVariant]
-        }
+        },
         CSSPropertyID::kFontVariantAlternates => {
             vec![CSSPropertyID::kFont, CSSPropertyID::kFontVariant]
-        }
+        },
         CSSPropertyID::kFontVariantPosition => {
             vec![CSSPropertyID::kFont, CSSPropertyID::kFontVariant]
-        }
+        },
         CSSPropertyID::kFontVariantEmoji => vec![CSSPropertyID::kFont, CSSPropertyID::kFontVariant],
         CSSPropertyID::kFontWeight => vec![CSSPropertyID::kFont],
         CSSPropertyID::kFontStretch => vec![CSSPropertyID::kFont],
@@ -1452,7 +1452,7 @@ pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
         CSSPropertyID::kGridRowStart => vec![CSSPropertyID::kGridArea, CSSPropertyID::kGridRow],
         CSSPropertyID::kGridColumnStart => {
             vec![CSSPropertyID::kGridArea, CSSPropertyID::kGridColumn]
-        }
+        },
         CSSPropertyID::kGridRowEnd => vec![CSSPropertyID::kGridArea, CSSPropertyID::kGridRow],
         CSSPropertyID::kGridColumnEnd => vec![CSSPropertyID::kGridArea, CSSPropertyID::kGridColumn],
         CSSPropertyID::kGridLanesDirection => vec![CSSPropertyID::kGridLanes],
@@ -1483,10 +1483,10 @@ pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
         CSSPropertyID::kMaskImage => vec![CSSPropertyID::kMask],
         CSSPropertyID::kWebkitMaskPositionX => {
             vec![CSSPropertyID::kMask, CSSPropertyID::kMaskPosition]
-        }
+        },
         CSSPropertyID::kWebkitMaskPositionY => {
             vec![CSSPropertyID::kMask, CSSPropertyID::kMaskPosition]
-        }
+        },
         CSSPropertyID::kMaskSize => vec![CSSPropertyID::kMask],
         CSSPropertyID::kMaskRepeat => vec![CSSPropertyID::kMask],
         CSSPropertyID::kMaskOrigin => vec![CSSPropertyID::kMask],
@@ -1649,7 +1649,7 @@ pub fn MatchingShorthands(id: CSSPropertyID) -> Vec<CSSPropertyID> {
         CSSPropertyID::kWebkitTextStrokeColor => vec![CSSPropertyID::kWebkitTextStroke],
         CSSPropertyID::kWhiteSpaceCollapse => vec![CSSPropertyID::kWhiteSpace],
         _ => Vec::new(),
-    }
+    })
 }
 
 pub fn NamedColor(name: &str) -> Option<foundation::Color> {

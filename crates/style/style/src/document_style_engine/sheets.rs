@@ -602,6 +602,9 @@ impl DocumentStyleEngine {
         sheets: &[(Rc<CSSStyleSheet>, CascadeOrigin)],
         sheet_scopes: &[Option<usize>],
     ) -> bool {
+        let Some(registry) = self.font_feature_values.first_mut() else {
+            return false;
+        };
         let values = DocumentMediaValues::new(document, media);
         let evaluator = crate::media_queries::MediaQueryEvaluator::new(&values);
         let mut active = Vec::new();
@@ -642,8 +645,8 @@ impl DocumentStyleEngine {
                 Some(&layers),
             );
         }
-        let changed = self.font_feature_values != next;
-        self.font_feature_values = next;
+        let changed = *registry != next;
+        *registry = next;
         changed
     }
 

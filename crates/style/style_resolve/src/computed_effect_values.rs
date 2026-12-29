@@ -154,19 +154,19 @@ pub(crate) fn EffectValue(
     options: ComputedStyleValueOptions,
 ) -> Option<Computed> {
     let zoom = style.EffectiveZoom();
-    Some(match property {
+    Some(style_model::match_css_property!(property, {
         // longhands_custom.cc:2018-2025, 10180-10187.
         P::kBoxShadow => Ok(ValueForShadowList(unsafe { style.BoxShadow().as_ref() }, style, true)),
         P::kTextShadow => {
             Ok(ValueForShadowList(unsafe { style.TextShadow().as_ref() }, style, false))
-        }
+        },
         // longhands_custom.cc:4162-4168, 917-923.
         P::kFilter => ValueForFilter(style, style.Filter(), property),
         P::kBackdropFilter => ValueForFilter(style, style.BackdropFilter(), property),
         // longhands_custom.cc:1133-1141, 11524-11532.
         P::kBackgroundImage => {
             BackgroundImageOrMaskImage(style, options, style.BackgroundLayers(), property)
-        }
+        },
         P::kMaskImage => BackgroundImageOrMaskImage(style, options, style.MaskLayers(), property),
         // longhands_custom.cc:1180-1208, 11599-11632.
         P::kBackgroundPositionX => Ok(PositionXOrY(style, style.BackgroundLayers(), true)),
@@ -184,7 +184,7 @@ pub(crate) fn EffectValue(
             Ok(CommaList(
                 Layers(layers).map(|layer| CreatePositionListForLayer(layer, style)).collect(),
             ))
-        }
+        },
         // longhands_custom.cc:11465-11477, 11571-11583.
         P::kMaskClip | P::kMaskOrigin => {
             let mut list = Vec::new();
@@ -200,7 +200,7 @@ pub(crate) fn EffectValue(
                 }
             }
             Ok(CommaList(list))
-        }
+        },
         // longhands_custom.cc:11495-11507.
         P::kMaskComposite => Ok(CommaList(
             Layers(style.MaskLayers())
@@ -236,27 +236,27 @@ pub(crate) fn EffectValue(
         P::kBorderImageSource => ComputedImage(style.BorderImageSource(), style, options, property),
         P::kBorderImageWidth => {
             Ok(ValueForNinePieceImageQuad(style.BorderImage().BorderSlices(), style))
-        }
+        },
         // longhands_custom.cc:11051-11058; shorthands_custom.cc:819-826.
         P::kWebkitBorderImage | P::kBorderImage => {
             ValueForNinePieceImage(style.BorderImage(), style, options, property)
-        }
+        },
         // longhands_custom.cc:11377-11450.
         P::kWebkitMaskBoxImageOutset => {
             Ok(ValueForNinePieceImageQuad(style.MaskBoxImage().Outset(), style))
-        }
+        },
         P::kWebkitMaskBoxImageRepeat => Ok(ValueForNinePieceImageRepeat(style.MaskBoxImage())),
         P::kWebkitMaskBoxImageSlice => Ok(ValueForNinePieceImageSlice(style.MaskBoxImage(), zoom)),
         P::kWebkitMaskBoxImageSource => {
             ComputedImage(style.MaskBoxImageSource(), style, options, property)
-        }
+        },
         P::kWebkitMaskBoxImageWidth => {
             Ok(ValueForNinePieceImageQuad(style.MaskBoxImage().BorderSlices(), style))
-        }
+        },
         // shorthands_custom.cc:6007-6014.
         P::kWebkitMaskBoxImage => {
             ValueForNinePieceImage(style.MaskBoxImage(), style, options, property)
-        }
+        },
         // longhands_custom.cc:11192-11199; computed_style_utils.cc:732-748.
         P::kWebkitBoxReflect => match unsafe { style.BoxReflect().as_ref() } {
             None => Ok(Ident(V::kNone)),
@@ -298,7 +298,7 @@ pub(crate) fn EffectValue(
                     serialization_type: TypeForSerialization::kSerializeAsRect,
                 }))))
             }
-        }
+        },
         // longhands_custom.cc:2313-2341.
         P::kClipPath => ValueForClipPath(style, property),
         // longhands_custom.cc:10724-10750.
@@ -381,7 +381,7 @@ pub(crate) fn EffectValue(
             }
             list.push(Degrees(rotation.angle as f64));
             Ok(SpaceList(list))
-        }
+        },
         // shorthands_custom.cc:4476-4483; computed_style_utils.cc:159-194.
         P::kOffset => ValueForOffset(style, layout_object, options),
         // longhands_custom.cc:3149-3156; computed_style_utils.cc:3509-3555.
@@ -455,7 +455,7 @@ pub(crate) fn EffectValue(
         P::kContainIntrinsicWidth => Ok(ValueForIntrinsicLength(style, style.ContainIntrinsicWidth())),
         P::kContainIntrinsicHeight => {
             Ok(ValueForIntrinsicLength(style, style.ContainIntrinsicHeight()))
-        }
+        },
         // shorthands_custom.cc:2054-2068.
         P::kContainIntrinsicSize => {
             let width = ValueForIntrinsicLength(style, style.ContainIntrinsicWidth());
@@ -467,9 +467,9 @@ pub(crate) fn EffectValue(
             } else {
                 Ok(width)
             }
-        }
+        },
         _ => return None,
-    })
+    }))
 }
 
 /// The FillLayer chain from its first layer (`for (; curr_layer; curr_layer =

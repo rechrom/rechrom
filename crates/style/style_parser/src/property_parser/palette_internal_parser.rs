@@ -2,14 +2,6 @@
 //! ConsumeFontPalette and UA-only internal keyword consumers.
 #![allow(non_snake_case)]
 use super::*;
-pub(super) fn IsProperty(id: CSSPropertyID) -> bool {
-    matches!(
-        id,
-        CSSPropertyID::kFontPalette
-            | CSSPropertyID::kInternalAlignContentBlock
-            | CSSPropertyID::kInternalEmptyLineHeight
-    )
-}
 pub(super) fn IsUAOnly(id: CSSPropertyID) -> bool {
     matches!(
         id,

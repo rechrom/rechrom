@@ -2,19 +2,6 @@
 //! style_builder_converter.cc:2069-2077; generated inset Apply* in longhands.cc.
 #![allow(non_snake_case)]
 use super::*;
-pub(super) fn IsProperty(id: CSSPropertyID) -> bool {
-    matches!(
-        id,
-        CSSPropertyID::kColumnRuleInsetCapStart
-            | CSSPropertyID::kColumnRuleInsetCapEnd
-            | CSSPropertyID::kColumnRuleInsetJunctionStart
-            | CSSPropertyID::kColumnRuleInsetJunctionEnd
-            | CSSPropertyID::kRowRuleInsetCapStart
-            | CSSPropertyID::kRowRuleInsetCapEnd
-            | CSSPropertyID::kRowRuleInsetJunctionStart
-            | CSSPropertyID::kRowRuleInsetJunctionEnd
-    )
-}
 fn Convert(
     id: CSSPropertyID,
     b: &ComputedStyleBuilder,

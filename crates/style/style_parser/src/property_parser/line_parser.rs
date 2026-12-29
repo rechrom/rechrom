@@ -3,23 +3,6 @@
 #![allow(non_snake_case)]
 use super::*;
 
-pub(super) fn IsLineProperty(id: CSSPropertyID) -> bool {
-    use CSSPropertyID::*;
-    matches!(
-        id,
-        kVerticalAlign
-            | kTabSize
-            | kWebkitLineClamp
-            | kLineClamp
-            | kMaxLines
-            | kAlternativeWebkitLineClampLonghand
-            | kContinue
-            | kBlockEllipsis
-            | kBreakBefore
-            | kBreakAfter
-            | kBreakInside
-    )
-}
 pub(super) fn IsLineShorthand(id: CSSPropertyID) -> bool {
     use CSSPropertyID::*;
     matches!(

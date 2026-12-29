@@ -7,34 +7,6 @@ use style_values::{EOverscrollBehavior};
 use layout_style::style::computed_style_constants::ScrollbarGutter;
 use layout_style::style::{scroll_snap_data::cc, style_scrollbar_color::StyleScrollbarColor};
 
-pub(super) fn IsScrollProperty(id: CSSPropertyID) -> bool {
-    use CSSPropertyID::*;
-    matches!(
-        id,
-        kScrollbarColor
-            | kScrollbarGutter
-            | kOverscrollBehaviorX
-            | kOverscrollBehaviorY
-            | kScrollSnapAlign
-            | kScrollSnapType
-            | kScrollMarginTop
-            | kScrollMarginRight
-            | kScrollMarginBottom
-            | kScrollMarginLeft
-            | kScrollMarginBlockStart
-            | kScrollMarginBlockEnd
-            | kScrollMarginInlineStart
-            | kScrollMarginInlineEnd
-            | kScrollPaddingTop
-            | kScrollPaddingRight
-            | kScrollPaddingBottom
-            | kScrollPaddingLeft
-            | kScrollPaddingBlockStart
-            | kScrollPaddingBlockEnd
-            | kScrollPaddingInlineStart
-            | kScrollPaddingInlineEnd
-    )
-}
 fn IsSide(id: CSSPropertyID) -> bool {
     use CSSPropertyID::*;
     matches!(

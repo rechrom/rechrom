@@ -25,15 +25,6 @@
 //! 1641-1643 experimental. InterestDelay has no runtime flag in css_properties.json5.
 #![allow(non_snake_case)]
 use super::*;
-pub(super) fn IsProperty(id: CSSPropertyID) -> bool {
-    matches!(
-        id,
-        CSSPropertyID::kDynamicRangeLimit
-            | CSSPropertyID::kFlowTolerance
-            | CSSPropertyID::kInterestDelayStart
-            | CSSPropertyID::kInterestDelayEnd
-    )
-}
 pub(super) fn Consume<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,

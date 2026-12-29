@@ -57,6 +57,10 @@ pub(crate) fn AnimationValue(
     style: &ComputedStyle,
     phase: CSSValuePhase,
 ) -> Option<Result<Rc<Value>, ComputedStyleValueError>> {
+    use style_model::css_registry::{CSSModule, CSS_REGISTRY};
+    if !CSS_REGISTRY.Contains(CSSModule::Animations) {
+        return None;
+    }
     let animations: Option<&CSSAnimationData> = unsafe { style.Animations().Get().as_ref() };
     let transitions: Option<&CSSTransitionData> = unsafe { style.Transitions().Get().as_ref() };
     let animation_timing: Option<&CSSTimingData> = animations.map(|data| &**data);

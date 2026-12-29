@@ -252,6 +252,9 @@ pub fn IsEditingPropertyWebExposed(
     use style_model::css_property_names::{
         kNotKnownExposedPropertyBit, FindProperty, GetPropertyName,
     };
+    if !style_model::css_registry::CSS_REGISTRY.HasBuiltin(property) {
+        return Ok(false);
+    }
     let entry = FindProperty(GetPropertyName(property).as_bytes())
         .ok_or(ComputedStyleValueError::ContextDependentExposure(property))?;
     if entry.id_and_exposed_bit & kNotKnownExposedPropertyBit != 0 {

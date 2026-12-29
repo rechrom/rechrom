@@ -3,19 +3,6 @@
 #![allow(non_snake_case)]
 use super::*;
 
-pub(super) fn IsInteractionProperty(id: CSSPropertyID) -> bool {
-    use CSSPropertyID::*;
-    matches!(
-        id,
-        kTouchAction
-            | kWillChange
-            | kAppearance
-            | kImageOrientation
-            | kHangingPunctuation
-            | kMarginTrim
-    )
-}
-
 pub(super) fn Consume<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,

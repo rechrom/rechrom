@@ -29,15 +29,6 @@
 #![allow(non_snake_case)]
 use super::*;
 
-pub(super) fn IsProperty(id: CSSPropertyID) -> bool {
-    matches!(
-        id,
-        CSSPropertyID::kInitialLetter
-            | CSSPropertyID::kScrollMarkerGroup
-            | CSSPropertyID::kTriggerScope
-    )
-}
-
 fn Size<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,

@@ -82,12 +82,11 @@ impl CSSProperty {
     pub const kPercentagesDoNotDependOnUsedValue: Flags = 1u64 << 39;
 
     // cpp: css_property.h:304-316
-    pub fn new(property_id: CSSPropertyID, flags: Flags, repetition_separator: char) -> Self {
-        debug_assert_ne!(flags & Self::kVisited, flags & Self::kNotVisited);
-        debug_assert_ne!(flags & Self::kAnimation, flags & Self::kNotAnimation);
-        debug_assert_ne!(
-            flags & Self::kLegacyOverlapping,
-            flags & Self::kNotLegacyOverlapping
+    pub const fn new(property_id: CSSPropertyID, flags: Flags, repetition_separator: char) -> Self {
+        debug_assert!((flags & Self::kVisited) != (flags & Self::kNotVisited));
+        debug_assert!((flags & Self::kAnimation) != (flags & Self::kNotAnimation));
+        debug_assert!(
+            (flags & Self::kLegacyOverlapping) != (flags & Self::kNotLegacyOverlapping)
         );
         debug_assert!(repetition_separator.is_ascii());
         Self {

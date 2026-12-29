@@ -32,7 +32,7 @@ fn list(ids: Vec<V>) -> Rc<Value> {
 }
 pub fn FontValue(property: P, style: &ComputedStyle) -> Option<Rc<Value>> {
     let font = style.GetFontDescription();
-    Some(match property {
+    Some(style_model::match_css_property!(property, {
         P::kFontStretch => values::numeric(font.Stretch().ToFloat() as f64, UnitType::kPercentage),
         P::kFontKerning => ident(match font.GetKerning() {
             Kerning::kAutoKerning => V::kAuto,
@@ -73,7 +73,7 @@ pub fn FontValue(property: P, style: &ComputedStyle) -> Option<Rc<Value>> {
             } else {
                 values::string(atom_string(language))
             }
-        }
+        },
         P::kFontSizeAdjust => {
             let adjust = style.FontSizeAdjust();
             if !style.HasFontSizeAdjust() || adjust.Value() == FontSizeAdjust::kFontSizeAdjustNone {
@@ -100,7 +100,7 @@ pub fn FontValue(property: P, style: &ComputedStyle) -> Option<Rc<Value>> {
                     }
                 }
             }
-        }
+        },
         P::kFontFeatureSettings => {
             if let Some(settings) = font
                 .FeatureSettings()
@@ -123,7 +123,7 @@ pub fn FontValue(property: P, style: &ComputedStyle) -> Option<Rc<Value>> {
             } else {
                 ident(V::kNormal)
             }
-        }
+        },
         P::kFontVariationSettings => {
             if let Some(settings) = font
                 .VariationSettings()
@@ -146,7 +146,7 @@ pub fn FontValue(property: P, style: &ComputedStyle) -> Option<Rc<Value>> {
             } else {
                 ident(V::kNormal)
             }
-        }
+        },
         P::kFontVariantNumeric => {
             let value = font.VariantNumeric();
             if value.IsAllNormal() {
@@ -188,7 +188,7 @@ pub fn FontValue(property: P, style: &ComputedStyle) -> Option<Rc<Value>> {
                 }
                 list(ids)
             }
-        }
+        },
         P::kFontVariantEastAsian => {
             let value = font.VariantEastAsian();
             if value.IsAllNormal() {
@@ -216,7 +216,7 @@ pub fn FontValue(property: P, style: &ComputedStyle) -> Option<Rc<Value>> {
                 }
                 list(ids)
             }
-        }
+        },
         P::kFontVariantAlternates => {
             if let Some(alternates) = font
                 .FontVariantAlternatesValue()
@@ -263,7 +263,7 @@ pub fn FontValue(property: P, style: &ComputedStyle) -> Option<Rc<Value>> {
             } else {
                 ident(V::kNormal)
             }
-        }
+        },
         _ => return None,
-    })
+    }))
 }

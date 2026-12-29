@@ -30,7 +30,7 @@ pub fn ApplyInitial(
     if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
-    match property {
+    style_model::match_css_property!(setters property, {
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:83
         CSSPropertyID::kForcedColorAdjust => {
             builder.SetForcedColorAdjust(ComputedStyleInitialValues::InitialForcedColorAdjust());
@@ -1704,7 +1704,7 @@ pub fn ApplyInitial(
             );
         }
         _ => return Err(LonghandApplicationError::Unsupported(property)),
-    }
+    });
     Ok(())
 }
 
@@ -1716,7 +1716,7 @@ pub fn ApplyInherit(
     if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
-    match property {
+    style_model::match_css_property!(setters property, {
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:86
         CSSPropertyID::kForcedColorAdjust => {
             builder.SetForcedColorAdjust(parent.ForcedColorAdjust());
@@ -2936,7 +2936,7 @@ pub fn ApplyInherit(
             builder.SetSubtreeWillChangeContents(parent.SubtreeWillChangeContents());
         }
         _ => return Err(LonghandApplicationError::Unsupported(property)),
-    }
+    });
     Ok(())
 }
 
@@ -2948,7 +2948,7 @@ pub fn ApplyIdentifier(
     if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
-    match property {
+    style_model::match_css_property!(setters property, {
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:89
         CSSPropertyID::kForcedColorAdjust => {
             // cpp: out/Min/gen/third_party/blink/renderer/core/css/css_value_id_mappings_generated.h:124
@@ -4193,7 +4193,7 @@ pub fn ApplyIdentifier(
             );
         }
         _ => return Err(LonghandApplicationError::Unsupported(property)),
-    }
+    });
     Ok(())
 }
 
@@ -4208,7 +4208,7 @@ pub fn ApplyNumber(
     if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
-    match property {
+    style_model::match_css_property!(setters property, {
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:8039
         CSSPropertyID::kFlexGrow => {
             builder.SetFlexGrow(value.clamp(f32::MIN as f64, f32::MAX as f64) as f32);
@@ -4250,7 +4250,7 @@ pub fn ApplyNumber(
             builder.SetBoxOrdinalGroup(value as u32);
         }
         _ => return Err(LonghandApplicationError::Unsupported(property)),
-    }
+    });
     Ok(())
 }
 
@@ -4262,7 +4262,7 @@ pub fn ApplyConvertedLength(
     if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
-    match property {
+    style_model::match_css_property!(setters property, {
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:5501
         CSSPropertyID::kBottom => {
             builder.SetBottom(value);
@@ -4464,7 +4464,7 @@ pub fn ApplyConvertedLength(
             builder.SetY(value);
         }
         _ => return Err(LonghandApplicationError::Unsupported(property)),
-    }
+    });
     Ok(())
 }
 
@@ -4476,7 +4476,7 @@ pub fn ApplyConvertedColor(
     if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
-    match property {
+    style_model::match_css_property!(setters property, {
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:1276
         CSSPropertyID::kInternalVisitedBackgroundColor => {
             builder.SetInternalVisitedBackgroundColor(value);
@@ -4586,7 +4586,7 @@ pub fn ApplyConvertedColor(
             builder.SetTextStrokeColor(value);
         }
         _ => return Err(LonghandApplicationError::Unsupported(property)),
-    }
+    });
     Ok(())
 }
 
@@ -4598,7 +4598,7 @@ pub fn ApplyConvertedBorderWidth(
     if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
-    match property {
+    style_model::match_css_property!(setters property, {
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:4324
         CSSPropertyID::kBorderBottomWidth => {
             builder.SetBorderBottomWidth(value);
@@ -4620,7 +4620,7 @@ pub fn ApplyConvertedBorderWidth(
             builder.SetOutlineWidth(value);
         }
         _ => return Err(LonghandApplicationError::Unsupported(property)),
-    }
+    });
     Ok(())
 }
 
@@ -4632,7 +4632,7 @@ pub fn ApplyConvertedContentAlignment(
     if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
-    match property {
+    style_model::match_css_property!(setters property, {
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:2072
         CSSPropertyID::kAlignContent => {
             builder.SetAlignContent(value);
@@ -4642,7 +4642,7 @@ pub fn ApplyConvertedContentAlignment(
             builder.SetJustifyContent(value);
         }
         _ => return Err(LonghandApplicationError::Unsupported(property)),
-    }
+    });
     Ok(())
 }
 
@@ -4654,7 +4654,7 @@ pub fn ApplyConvertedSelfAlignment(
     if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
-    match property {
+    style_model::match_css_property!(setters property, {
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:2101
         CSSPropertyID::kAlignItems => {
             builder.SetAlignItems(value);
@@ -4672,7 +4672,7 @@ pub fn ApplyConvertedSelfAlignment(
             builder.SetJustifySelf(value);
         }
         _ => return Err(LonghandApplicationError::Unsupported(property)),
-    }
+    });
     Ok(())
 }
 
@@ -4684,13 +4684,13 @@ pub fn ApplyConvertedFlexWrap(
     if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
-    match property {
+    style_model::match_css_property!(setters property, {
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:8132
         CSSPropertyID::kFlexWrap => {
             builder.SetFlexWrap(value);
         }
         _ => return Err(LonghandApplicationError::Unsupported(property)),
-    }
+    });
     Ok(())
 }
 
@@ -4702,13 +4702,13 @@ pub fn ApplyConvertedNameList(
     if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
-    match property {
+    style_model::match_css_property!(setters property, {
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:2597
         CSSPropertyID::kAnimationName => {
             *builder.AccessAnimations().NameListMut() = value.to_vec().into();
         }
         _ => return Err(LonghandApplicationError::Unsupported(property)),
-    }
+    });
     Ok(())
 }
 
@@ -4720,13 +4720,13 @@ pub fn ApplyConvertedCompositionList(
     if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
-    match property {
+    style_model::match_css_property!(setters property, {
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:2321
         CSSPropertyID::kAnimationComposition => {
             *builder.AccessAnimations().CompositionListMut() = value.to_vec();
         }
         _ => return Err(LonghandApplicationError::Unsupported(property)),
-    }
+    });
     Ok(())
 }
 
@@ -4738,13 +4738,13 @@ pub fn ApplyConvertedTimelineList(
     if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
-    match property {
+    style_model::match_css_property!(setters property, {
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:2796
         CSSPropertyID::kAnimationTimeline => {
             *builder.AccessAnimations().TimelineListMut() = value.to_vec();
         }
         _ => return Err(LonghandApplicationError::Unsupported(property)),
-    }
+    });
     Ok(())
 }
 
@@ -4756,13 +4756,13 @@ pub fn ApplyConvertedRangeStartList(
     if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
-    match property {
+    style_model::match_css_property!(setters property, {
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:2745
         CSSPropertyID::kAnimationRangeStart => {
             *builder.AccessAnimations().RangeStartListMut() = value.to_vec();
         }
         _ => return Err(LonghandApplicationError::Unsupported(property)),
-    }
+    });
     Ok(())
 }
 
@@ -4774,13 +4774,13 @@ pub fn ApplyConvertedRangeEndList(
     if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
-    match property {
+    style_model::match_css_property!(setters property, {
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:2694
         CSSPropertyID::kAnimationRangeEnd => {
             *builder.AccessAnimations().RangeEndListMut() = value.to_vec();
         }
         _ => return Err(LonghandApplicationError::Unsupported(property)),
-    }
+    });
     Ok(())
 }
 
@@ -4792,7 +4792,7 @@ pub fn ApplyConvertedDelayStartList(
     if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
-    match property {
+    style_model::match_css_property!(setters property, {
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:2367
         CSSPropertyID::kAnimationDelay => {
             *builder.AccessAnimations().DelayStartListMut() = value.to_vec();
@@ -4802,7 +4802,7 @@ pub fn ApplyConvertedDelayStartList(
             *builder.AccessTransitions().DelayStartListMut() = value.to_vec();
         }
         _ => return Err(LonghandApplicationError::Unsupported(property)),
-    }
+    });
     Ok(())
 }
 
@@ -4814,7 +4814,7 @@ pub fn ApplyConvertedDurationList(
     if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
-    match property {
+    style_model::match_css_property!(setters property, {
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:2459
         CSSPropertyID::kAnimationDuration => {
             *builder.AccessAnimations().DurationListMut() = value.to_vec();
@@ -4824,7 +4824,7 @@ pub fn ApplyConvertedDurationList(
             *builder.AccessTransitions().DurationListMut() = value.to_vec();
         }
         _ => return Err(LonghandApplicationError::Unsupported(property)),
-    }
+    });
     Ok(())
 }
 
@@ -4836,13 +4836,13 @@ pub fn ApplyConvertedDirectionList(
     if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
-    match property {
+    style_model::match_css_property!(setters property, {
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:2413
         CSSPropertyID::kAnimationDirection => {
             *builder.AccessAnimations().DirectionListMut() = value.to_vec();
         }
         _ => return Err(LonghandApplicationError::Unsupported(property)),
-    }
+    });
     Ok(())
 }
 
@@ -4854,13 +4854,13 @@ pub fn ApplyConvertedFillModeList(
     if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
-    match property {
+    style_model::match_css_property!(setters property, {
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:2505
         CSSPropertyID::kAnimationFillMode => {
             *builder.AccessAnimations().FillModeListMut() = value.to_vec();
         }
         _ => return Err(LonghandApplicationError::Unsupported(property)),
-    }
+    });
     Ok(())
 }
 
@@ -4872,13 +4872,13 @@ pub fn ApplyConvertedIterationCountList(
     if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
-    match property {
+    style_model::match_css_property!(setters property, {
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:2551
         CSSPropertyID::kAnimationIterationCount => {
             *builder.AccessAnimations().IterationCountListMut() = value.to_vec();
         }
         _ => return Err(LonghandApplicationError::Unsupported(property)),
-    }
+    });
     Ok(())
 }
 
@@ -4890,13 +4890,13 @@ pub fn ApplyConvertedPlayStateList(
     if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
-    match property {
+    style_model::match_css_property!(setters property, {
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:2643
         CSSPropertyID::kAnimationPlayState => {
             *builder.AccessAnimations().PlayStateListMut() = value.to_vec();
         }
         _ => return Err(LonghandApplicationError::Unsupported(property)),
-    }
+    });
     Ok(())
 }
 
@@ -4908,7 +4908,7 @@ pub fn ApplyConvertedTimingFunctionList(
     if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
-    match property {
+    style_model::match_css_property!(setters property, {
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:2842
         CSSPropertyID::kAnimationTimingFunction => {
             *builder.AccessAnimations().TimingFunctionListMut() = value.to_vec();
@@ -4918,7 +4918,7 @@ pub fn ApplyConvertedTimingFunctionList(
             *builder.AccessTransitions().TimingFunctionListMut() = value.to_vec();
         }
         _ => return Err(LonghandApplicationError::Unsupported(property)),
-    }
+    });
     Ok(())
 }
 
@@ -4930,13 +4930,13 @@ pub fn ApplyConvertedPropertyList(
     if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
-    match property {
+    style_model::match_css_property!(setters property, {
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:17681
         CSSPropertyID::kTransitionProperty => {
             *builder.AccessTransitions().PropertyListMut() = value.to_vec();
         }
         _ => return Err(LonghandApplicationError::Unsupported(property)),
-    }
+    });
     Ok(())
 }
 
@@ -4948,13 +4948,13 @@ pub fn ApplyConvertedBehaviorList(
     if !crate::render_delay_features::IsExposed(property) {
         return Err(LonghandApplicationError::Unsupported(property));
     }
-    match property {
+    style_model::match_css_property!(setters property, {
         // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/longhands.cc:17543
         CSSPropertyID::kTransitionBehavior => {
             *builder.AccessTransitions().BehaviorListMut() = value.to_vec();
         }
         _ => return Err(LonghandApplicationError::Unsupported(property)),
-    }
+    });
     Ok(())
 }
 

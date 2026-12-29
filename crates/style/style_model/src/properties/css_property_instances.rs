@@ -12,7 +12,6 @@
 
 use super::css_property::CSSProperty;
 use style_values::CSSPropertyID;
-use std::sync::LazyLock;
 
 // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/css_property_instances.h:850
 // Source ABI width; Rust uses typed indexing rather than raw pointer strides.
@@ -35,7 +34,9 @@ impl CSSPropertyUnion {
 }
 
 // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/css_property_instances.cc:4985-5812
-pub static kCssProperties: LazyLock<[CSSPropertyUnion; 826]> = LazyLock::new(|| {
+// Keep the stable Blink ID space even in partial builds. These records are
+// immutable and have no runtime dependencies, so emit the table as data.
+pub static kCssProperties: [CSSPropertyUnion; 826] = {
     [
         CSSPropertyUnion::Invalid,
         // cpp: third_party/blink/renderer/core/css/properties/longhands/variable.h:22,35-41
@@ -10225,7 +10226,7 @@ pub static kCssProperties: LazyLock<[CSSPropertyUnion; 826]> = LazyLock::new(|| 
         CSSPropertyUnion::Alias(CSSPropertyID::kAliasGridRowGap),
         CSSPropertyUnion::Alias(CSSPropertyID::kAliasGridGap),
     ]
-});
+};
 
 // cpp: out/Min/gen/third_party/blink/renderer/core/css/properties/css_property_instances.h:859-863
 pub fn GetPropertyInternal(id: CSSPropertyID) -> &'static CSSPropertyUnion {

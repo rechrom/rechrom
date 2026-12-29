@@ -32,6 +32,7 @@ use layout_style::style::css_timing_data::{
     CSSAnimationData, CSSTimingData, CSSTransitionData, TransitionBehavior, TransitionProperty,
 };
 use std::collections::BTreeMap;
+use style_model::css_registry::{CSSModule, CSS_REGISTRY};
 
 #[derive(Default)]
 pub(super) struct CSSAnimations {
@@ -59,6 +60,10 @@ pub(super) struct CSSAnimations {
 }
 
 impl CSSAnimations {
+    // This owner produces updates from animation-* and transition-* only.
+    // Script animations and their sampled styles have an independent path.
+    pub(super) const ENABLED: bool = CSS_REGISTRY.Contains(CSSModule::Animations);
+
     /// Recalc committed a new style for `index` (element.cc
     /// Element::RecalcOwnStyle -> StyleResolver::ApplyAnimatedStyle): mark it
     /// when its animation list changed (CSSAnimationData::
@@ -117,6 +122,9 @@ impl CSSAnimations {
     }
 
     pub(super) fn TakePendingUpdate(&mut self) -> CSSAnimationUpdate {
+        if !Self::ENABLED {
+            return CSSAnimationUpdate::default();
+        }
         CSSAnimationUpdate {
             elements: std::mem::take(&mut self.pending)
                 .into_iter()
@@ -233,6 +241,9 @@ impl DocumentStyleEngine {
         document: &Document,
         media: &MediaValuesCachedData,
     ) {
+        if !CSSAnimations::ENABLED {
+            return;
+        }
         // Element::DetachLayoutTree -> CSSAnimations::Cancel for the
         // transitioning elements that left the document (or whose arena
         // slot now holds another node).
@@ -652,7 +663,8 @@ fn PropertiesForTransitionAll(with_discrete: bool) -> &'static [CSSPropertyID] {
                     return false;
                 }
                 let property = CSSProperty::Get(id);
-                property.IsProperty()
+                CSS_REGISTRY.HasBuiltin(id)
+                    && property.IsProperty()
                     && (with_discrete || property.IsInterpolable())
                     && !property.IsShorthand()
                     && !IsAnimationAffectingProperty(id)
@@ -755,7 +767,7 @@ fn CalculateTransitionUpdate(
                         timing: Option<&CSSTransitionTiming>,
                         allow_discrete: bool,
                         listed: &mut Option<Vec<std::string::String>>| {
-        if IsAnimationAffectingProperty(longhand) {
+        if !CSS_REGISTRY.HasBuiltin(longhand) || IsAnimationAffectingProperty(longhand) {
             return;
         }
         let physical = ResolvePhysical(longhand, writing_direction);

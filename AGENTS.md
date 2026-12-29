@@ -317,6 +317,17 @@ package names only packages after it, none names the facade, and there is
 no backend or adapter layer: the kernels work on the concrete Document,
 Element, sheet, rule and resolver types, and a trait exists only for a
 Blink virtual class or an embedder service.
+`style_model::css_registry::CreateCSSRegistry` assembles the built-in CSS
+capabilities at compile time. The parser, rule sets, cascade, computed
+values and CSSOM share that selection. Assign each canonical ID once in
+`css_modules!` and group shorthands with the longhands they expand to.
+Aliases follow their canonical ID. A capability can also own at-rules or
+UA resources without owning any property IDs. Keep each consumer and its
+state in the owning layer. Use `css_module_storage!` for module-specific
+fields that should disappear from reduced builds. Custom properties,
+variable substitution and script registrations remain in the base.
+The document's `PropertyRegistry` handles script registrations separately
+from the optional stylesheet declarations supplied by `property-rules`.
 `StyleEngine` has two doors: `Apply(&mut DOM, StyleMutation) ->
 LifecycleInvalidation` (every outside input; the Page sends media values,
 font metrics, theme and interaction or page-focus changes through it, and

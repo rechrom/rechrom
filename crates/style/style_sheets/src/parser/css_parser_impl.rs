@@ -21,6 +21,7 @@
 
 #![allow(non_snake_case, non_upper_case_globals, non_camel_case_types)]
 
+use style_model::css_registry::{CSSModule, CSS_REGISTRY};
 use super::allowed_rules::{AllowedRules, QualifiedRuleType};
 use super::css_at_rule_id::{AtRuleRuntimeFeatures, CSSAtRuleID, CssAtRuleID};
 use super::css_nesting_type::CSSNestingType;
@@ -1783,7 +1784,7 @@ impl CSSParserImpl<'_> {
                 .ConsumeStyleRule(stream, nesting, parent, false, &mut invalid_rule_error)
                 .map(|rule| Rc::new(StyleRuleBase::Style(rule)));
         }
-        if allowed.Has(QualifiedRuleType::kKeyframe) {
+        if CSS_REGISTRY.Contains(CSSModule::Animations) && allowed.Has(QualifiedRuleType::kKeyframe) {
             stream.EnsureLookAhead();
             let start = stream.LookAheadOffset();
             let mut keys = Self::ConsumeKeyframeKeyList(self.context_, stream);
@@ -2118,6 +2119,10 @@ impl CSSParserImpl<'_> {
         nesting: CSSNestingType,
         parent: Option<Rc<StyleRule>>,
     ) -> Option<Rc<StyleRuleBase>> {
+        if !CSS_REGISTRY.Contains(CSSModule::Animations) {
+            self.ConsumeErroneousAtRule(stream, CSSAtRuleID::kCSSAtRuleStartingStyle);
+            return None;
+        }
         let start = stream.LookAheadOffset();
         let end = stream.LookAheadOffset();
         if !self.ConsumeEndOfPreludeForAtRuleWithBlock(stream, CSSAtRuleID::kCSSAtRuleStartingStyle)
@@ -2139,6 +2144,10 @@ impl CSSParserImpl<'_> {
         &mut self,
         stream: &mut CSSParserTokenStream<'_, T>,
     ) -> Option<Rc<StyleRuleBase>> {
+        if !CSS_REGISTRY.Contains(CSSModule::Fonts) {
+            self.ConsumeErroneousAtRule(stream, CSSAtRuleID::kCSSAtRuleFontFace);
+            return None;
+        }
         let start = stream.LookAheadOffset();
         let end = stream.LookAheadOffset();
         if !self.ConsumeEndOfPreludeForAtRuleWithBlock(stream, CSSAtRuleID::kCSSAtRuleFontFace) {
@@ -2173,6 +2182,15 @@ impl CSSParserImpl<'_> {
         prefixed: bool,
         stream: &mut CSSParserTokenStream<'_, T>,
     ) -> Option<Rc<StyleRuleBase>> {
+        if !CSS_REGISTRY.Contains(CSSModule::Animations) {
+            let id = if prefixed {
+                CSSAtRuleID::kCSSAtRuleWebkitKeyframes
+            } else {
+                CSSAtRuleID::kCSSAtRuleKeyframes
+            };
+            self.ConsumeErroneousAtRule(stream, id);
+            return None;
+        }
         let start = stream.LookAheadOffset();
         let token = stream.Peek();
         let name = if token.GetType() == kIdentToken
@@ -2282,6 +2300,10 @@ impl CSSParserImpl<'_> {
         id: CSSAtRuleID,
         stream: &mut CSSParserTokenStream<'_, T>,
     ) -> Option<crate::style_rule_font_feature_values::StyleRuleFontFeature> {
+        if !CSS_REGISTRY.Contains(CSSModule::Fonts) {
+            self.ConsumeErroneousAtRule(stream, id);
+            return None;
+        }
         let start = stream.LookAheadOffset();
         let feature = ToStyleRuleFontFeatureType(id)?;
         stream.ConsumeWhitespace();
@@ -2312,6 +2334,10 @@ impl CSSParserImpl<'_> {
         &mut self,
         stream: &mut CSSParserTokenStream<'_, T>,
     ) -> Option<Rc<StyleRuleBase>> {
+        if !CSS_REGISTRY.Contains(CSSModule::Fonts) {
+            self.ConsumeErroneousAtRule(stream, CSSAtRuleID::kCSSAtRuleFontFeatureValues);
+            return None;
+        }
         use crate::style_rule_font_feature_values::{
             FontFeatureAliases, FontFeatureType as F, StyleRuleFontFeatureValues,
         };
@@ -2434,6 +2460,10 @@ impl CSSParserImpl<'_> {
         &mut self,
         stream: &mut CSSParserTokenStream<'_, T>,
     ) -> Option<Rc<StyleRuleBase>> {
+        if !CSS_REGISTRY.Contains(CSSModule::PropertyRules) {
+            self.ConsumeErroneousAtRule(stream, CSSAtRuleID::kCSSAtRuleProperty);
+            return None;
+        }
         let start = stream.LookAheadOffset();
         if !IsValidVariableNameToken(stream.Peek()) {
             self.ConsumeErroneousAtRule(stream, CSSAtRuleID::kCSSAtRuleProperty);

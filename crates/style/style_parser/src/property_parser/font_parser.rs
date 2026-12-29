@@ -26,20 +26,6 @@ use super::*;
 use CSSPropertyID::*;
 use CSSValueID::*;
 
-pub(super) fn IsFontProperty(id: CSSPropertyID) -> bool {
-    matches!(
-        id,
-        kFontVariantCaps
-            | kFontVariantLigatures
-            | kFontVariantNumeric
-            | kFontVariantEastAsian
-            | kFontVariantAlternates
-            | kFontVariantPosition
-            | kFontVariantEmoji
-            | kFontLanguageOverride
-            | kFontSizeAdjust
-    )
-}
 // cpp: font_variant_ligatures_parser.h:28-77; numeric_parser.h:24-74;
 // east_asian_parser.h:29-62. The group is the source's mutually exclusive slot.
 fn Group(id: CSSPropertyID, value: CSSValueID) -> Option<usize> {

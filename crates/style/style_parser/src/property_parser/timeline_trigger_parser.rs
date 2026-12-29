@@ -32,9 +32,6 @@ pub(super) const FIELDS: [CSSPropertyID; 6] = [
     CSSPropertyID::kTimelineTriggerActiveRangeStart,
     CSSPropertyID::kTimelineTriggerActiveRangeEnd,
 ];
-pub(super) fn IsProperty(id: CSSPropertyID) -> bool {
-    FIELDS.contains(&id)
-}
 pub(super) fn IsShorthand(id: CSSPropertyID) -> bool {
     matches!(
         id,

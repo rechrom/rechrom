@@ -24,6 +24,7 @@ pub mod css_primitive_value;
 pub mod css_property_name;
 pub mod css_property_names;
 pub mod css_reflection_direction;
+pub mod css_registry;
 pub mod css_resolution_units;
 pub mod css_resource_fetch_restriction;
 pub mod css_selector;

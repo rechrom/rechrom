@@ -44,17 +44,6 @@ use CSSValueID::*;
 mod shape_parser;
 mod svg_path_byte_stream;
 pub(super) use shape_parser::ShapeFunction;
-pub(super) fn IsEffectsProperty(id: CSSPropertyID) -> bool {
-    matches!(
-        id,
-        CSSPropertyID::kFilter
-            | CSSPropertyID::kBackdropFilter
-            | CSSPropertyID::kClipPath
-            | CSSPropertyID::kCursor
-            | CSSPropertyID::kShapeOutside
-            | CSSPropertyID::kShapeImageThreshold
-    )
-}
 fn LengthValue<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,

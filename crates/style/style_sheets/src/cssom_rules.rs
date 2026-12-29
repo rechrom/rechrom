@@ -31,6 +31,7 @@
 //! invalidates style.
 #![allow(non_snake_case)]
 
+use style_model::css_registry::{CSSModule, CSS_REGISTRY};
 use crate::css_markup::{SerializeIdentifier, SerializeString};
 use crate::css_property_value_set::{CSSPropertyValueSet, MutableCSSPropertyValueSet};
 use crate::parsed_style_sheet::{ParsedStyleSheet, SourceRuleExtent};
@@ -527,6 +528,9 @@ impl CSSOMRule {
     /// StyleRuleKeyframes::FindKeyframeIndex: the last keyframe whose keys
     /// equal the parsed `key` list.
     pub fn FindKeyframe(&self, contents: &StyleSheetContents, key: &str) -> Option<usize> {
+        if !CSS_REGISTRY.Contains(CSSModule::Animations) {
+            return None;
+        }
         let StyleRuleBase::Keyframes(keyframes) = self.Base()? else {
             return None;
         };
@@ -2015,21 +2019,33 @@ pub fn DeleteRule(
 
 /// CSSKeyframesRule::appendRule.
 pub fn AppendKeyframe(sheet: &mut CSSStyleSheet, keyframes: &[u32], rule_text: &str) -> Result<CSSOMRuleEdit, CSSOMRuleMutationError> {
+    if !CSS_REGISTRY.Contains(CSSModule::Animations) {
+        return Err(CSSOMRuleMutationError::InvalidState);
+    }
     EditTopLevelRule(sheet, keyframes, |single, path| SpliceAppendKeyframe(single, path, rule_text))
 }
 
 /// CSSKeyframesRule::deleteRule.
 pub fn DeleteKeyframe(sheet: &mut CSSStyleSheet, keyframes: &[u32], key: &str) -> Result<CSSOMRuleEdit, CSSOMRuleMutationError> {
+    if !CSS_REGISTRY.Contains(CSSModule::Animations) {
+        return Err(CSSOMRuleMutationError::InvalidState);
+    }
     EditTopLevelRule(sheet, keyframes, |single, path| SpliceDeleteKeyframe(single, path, key))
 }
 
 /// CSSKeyframesRule::setName.
 pub fn SetKeyframesName(sheet: &mut CSSStyleSheet, path: &[u32], name: &str) -> Result<CSSOMRuleEdit, CSSOMRuleMutationError> {
+    if !CSS_REGISTRY.Contains(CSSModule::Animations) {
+        return Err(CSSOMRuleMutationError::InvalidState);
+    }
     EditTopLevelRule(sheet, path, |single, path| SpliceSetKeyframesName(single, path, name))
 }
 
 /// CSSKeyframeRule::setKeyText.
 pub fn SetKeyText(sheet: &mut CSSStyleSheet, path: &[u32], key_text: &str) -> Result<CSSOMRuleEdit, CSSOMRuleMutationError> {
+    if !CSS_REGISTRY.Contains(CSSModule::Animations) {
+        return Err(CSSOMRuleMutationError::InvalidState);
+    }
     EditTopLevelRule(sheet, path, |single, path| SpliceSetKeyText(single, path, key_text))
 }
 

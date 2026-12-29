@@ -125,7 +125,7 @@ pub(crate) fn ShorthandValue(
     let longhand = |id: P| CSSValueFromComputedStyleWithLayoutObject(id, style, layout_object, options);
     let longhands = style_model::property_metadata::ShorthandFor(property);
     let no_value = ComputedStyleValueError::NoValue(property);
-    Ok(Some(match property {
+    Ok(Some(style_model::match_css_property!(property, {
         P::kFont => ValueForFont(style, options, property)?,
         P::kFontVariant => ValuesForFontVariantProperty(property, &longhand)?,
         P::kFontSynthesis => ValuesForFontSynthesisProperty(property, &longhand)?,
@@ -153,7 +153,7 @@ pub(crate) fn ShorthandValue(
                 }
             }
             top
-        }
+        },
         // border-block-start/-end, border-inline-start/-end are in the
         // `border` logical property group (css_properties.json5): Blink's
         // CSSProperty::CSSValueFromComputedStyle resolves them against the
@@ -169,7 +169,7 @@ pub(crate) fn ShorthandValue(
             let physical =
                 [P::kBorderTop, P::kBorderRight, P::kBorderBottom, P::kBorderLeft][side as usize];
             return ShorthandValue(physical, style, layout_object, options);
-        }
+        },
         // BorderBlock / BorderInline: the start side's value when both sides
         // are equivalent, else nullptr.
         P::kBorderBlock | P::kBorderInline => {
@@ -186,7 +186,7 @@ pub(crate) fn ShorthandValue(
                 return Err(no_value);
             }
             value_start
-        }
+        },
         // ValuesForInlineBlockShorthand and ValuesForPlaceShorthand: both
         // longhands as a CSSValuePair dropping identical values.
         P::kBorderBlockColor
@@ -234,7 +234,7 @@ pub(crate) fn ShorthandValue(
             } else {
                 SlashList(vec![pre_slash, height])
             }
-        }
+        },
         // ValuesForContainerShorthand: the name, then the type unless
         // `normal`.
         P::kContainer => {
@@ -245,7 +245,7 @@ pub(crate) fn ShorthandValue(
                 list.push(container_type);
             }
             SlashList(list)
-        }
+        },
         // ValuesForGridShorthand: trailing `none` values are dropped.
         P::kGrid => {
             let mut last_index = longhands.len();
@@ -261,7 +261,7 @@ pub(crate) fn ShorthandValue(
                 list.push(longhand(id)?);
             }
             SlashList(list)
-        }
+        },
         // ValuesForGridAreaShorthand.
         P::kGridArea => {
             let grid_row_start = longhand(longhands[0])?;
@@ -287,7 +287,7 @@ pub(crate) fn ShorthandValue(
                 list.push(grid_column_end);
             }
             SlashList(list)
-        }
+        },
         // ValuesForGridLineShorthand.
         P::kGridColumn | P::kGridRow => {
             let line_start = longhand(longhands[0])?;
@@ -298,7 +298,7 @@ pub(crate) fn ShorthandValue(
                 list.push(line_end);
             }
             SlashList(list)
-        }
+        },
         // ValuesForGridTemplateShorthand: the computed track lists (not the
         // used ones), falling back to the longhand value for implicit tracks.
         P::kGridTemplate => {
@@ -331,7 +331,7 @@ pub(crate) fn ShorthandValue(
                 },
                 Some(template_area_values),
             )
-        }
+        },
         // Marker: marker-start when all three markers are equivalent
         // (ValueForSVGResource), else nullptr.
         P::kMarker => {
@@ -341,7 +341,7 @@ pub(crate) fn ShorthandValue(
                 return Err(no_value);
             }
             marker_start
-        }
+        },
         // OverscrollBehavior: x, then y when it differs.
         P::kOverscrollBehavior => {
             let x = longhand(P::kOverscrollBehaviorX)?;
@@ -351,7 +351,7 @@ pub(crate) fn ShorthandValue(
                 list.push(y);
             }
             SpaceList(list)
-        }
+        },
         // PositionTry: a non-initial position-try-order, then the fallbacks
         // (ValueForPositionTryFallbacks, or `none`).
         P::kPositionTry => {
@@ -362,7 +362,7 @@ pub(crate) fn ShorthandValue(
             }
             list.push(longhand(P::kPositionTryFallbacks)?);
             SpaceList(list)
-        }
+        },
         // TextWrap: the mode when the style is initial (`auto`), the style
         // when the mode is initial (`wrap`), else both.
         P::kTextWrap => {
@@ -377,7 +377,7 @@ pub(crate) fn ShorthandValue(
                     SpaceList(vec![mode, wrap_style])
                 }
             }
-        }
+        },
         P::kWhiteSpace => ValueForWhiteSpace(style, &longhand)?,
         P::kTextBox => ValueForTextBox(style, &longhand)?,
         // PageBreakAfter/Before: ValueForPageBreakBetween over break-after /
@@ -395,7 +395,7 @@ pub(crate) fn ShorthandValue(
                 Some(V::kPage) => Ident(V::kAlways),
                 _ => value,
             }
-        }
+        },
         // WebkitColumnBreakAfter/Before: ValueForWebkitColumnBreakBetween.
         P::kWebkitColumnBreakAfter | P::kWebkitColumnBreakBefore => {
             let value = longhand(if property == P::kWebkitColumnBreakAfter {
@@ -411,7 +411,7 @@ pub(crate) fn ShorthandValue(
                 Some(V::kAvoidColumn) => Ident(V::kAvoid),
                 _ => value,
             }
-        }
+        },
         // PageBreakInside: ValueForPageBreakInside over break-inside.
         P::kPageBreakInside => {
             let value = longhand(P::kBreakInside)?;
@@ -420,7 +420,7 @@ pub(crate) fn ShorthandValue(
                 Some(V::kAvoidPage) => Ident(V::kAvoid),
                 _ => value,
             }
-        }
+        },
         // WebkitColumnBreakInside: ValueForWebkitColumnBreakInside.
         P::kWebkitColumnBreakInside => {
             let value = longhand(P::kBreakInside)?;
@@ -429,7 +429,7 @@ pub(crate) fn ShorthandValue(
                 Some(V::kAvoidColumn) => Ident(V::kAvoid),
                 _ => value,
             }
-        }
+        },
         P::kCornerShape => ValueForCornerShapeShorthand(style),
         P::kScrollTimeline => CSSValueForTimelineShorthand(
             style.ScrollTimelineName(),
@@ -448,7 +448,7 @@ pub(crate) fn ShorthandValue(
         P::kAnimationRange => crate::computed_animation_values::AnimationRangeShorthandValue(style)?,
         P::kBackground => ValuesForBackgroundShorthand(style, options, &longhand)?,
         _ => return Ok(None),
-    }))
+    })))
 }
 
 // computed_style_utils.cc:4091-4104 ValuesForShorthandProperty.

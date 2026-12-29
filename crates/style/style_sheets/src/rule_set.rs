@@ -1135,11 +1135,19 @@ pub struct RuleSet {
     root_element_rules: Vec<RuleData>,
     features: RuleFeatureSet,
     page_rules: Vec<CascadeLayered<TypedRuleRef<PageRuleKind>>>,
-    font_face_rules: Vec<CascadeLayered<TypedRuleRef<FontFaceRuleKind>>>,
-    font_feature_values_rules: Vec<CascadeLayered<Rc<StyleRuleFontFeatureValues>>>,
+    font_face_rules: style_model::css_module_storage!(
+        Fonts, Vec<CascadeLayered<TypedRuleRef<FontFaceRuleKind>>>
+    ),
+    font_feature_values_rules: style_model::css_module_storage!(
+        Fonts, Vec<CascadeLayered<Rc<StyleRuleFontFeatureValues>>>
+    ),
     view_transition_rules: Vec<CascadeLayered<Rc<StyleRuleViewTransition>>>,
-    keyframes_rules: Vec<CascadeLayered<Rc<StyleRuleKeyframes>>>,
-    property_rules: Vec<CascadeLayered<TypedRuleRef<PropertyRuleKind>>>,
+    keyframes_rules: style_model::css_module_storage!(
+        Animations, Vec<CascadeLayered<Rc<StyleRuleKeyframes>>>
+    ),
+    property_rules: style_model::css_module_storage!(
+        PropertyRules, Vec<CascadeLayered<TypedRuleRef<PropertyRuleKind>>>
+    ),
     counter_style_rules: Vec<CascadeLayered<Rc<StyleRuleCounterStyle>>>,
     position_try_rules: Vec<CascadeLayered<Rc<StyleRulePositionTry>>>,
     function_rules: Vec<CascadeLayered<TypedRuleRef<FunctionRuleKind>>>,
@@ -1182,11 +1190,11 @@ impl RuleSet {
             unbounded_pseudo_class_rules: Vec::new(),
             root_element_rules: Vec::new(),
             page_rules: Vec::new(),
-            font_face_rules: Vec::new(),
-            font_feature_values_rules: Vec::new(),
+            font_face_rules: Default::default(),
+            font_feature_values_rules: Default::default(),
             view_transition_rules: Vec::new(),
-            keyframes_rules: Vec::new(),
-            property_rules: Vec::new(),
+            keyframes_rules: Default::default(),
+            property_rules: Default::default(),
             counter_style_rules: Vec::new(),
             position_try_rules: Vec::new(),
             function_rules: Vec::new(),
@@ -1639,7 +1647,7 @@ impl RuleSet {
         self.page_rules.push(CascadeLayered::new(rule, layer));
     }
     pub fn FontFaceRules(&self) -> &[CascadeLayered<TypedRuleRef<FontFaceRuleKind>>] {
-        &self.font_face_rules
+        self.font_face_rules.first().map_or(&[], Vec::as_slice)
     }
     // cpp: rule_set.cc:922-982 category insertion
     pub fn AddFontFaceRule(
@@ -1647,11 +1655,13 @@ impl RuleSet {
         rule: TypedRuleRef<FontFaceRuleKind>,
         layer: Option<CascadeLayer>,
     ) {
-        self.need_compaction = true;
-        self.font_face_rules.push(CascadeLayered::new(rule, layer));
+        if let Some(rules) = self.font_face_rules.first_mut() {
+            self.need_compaction = true;
+            rules.push(CascadeLayered::new(rule, layer));
+        }
     }
     pub fn FontFeatureValuesRules(&self) -> &[CascadeLayered<Rc<StyleRuleFontFeatureValues>>] {
-        &self.font_feature_values_rules
+        self.font_feature_values_rules.first().map_or(&[], Vec::as_slice)
     }
     // cpp: rule_set.cc:922-982 category insertion
     pub fn AddFontFeatureValuesRule(
@@ -1659,9 +1669,10 @@ impl RuleSet {
         rule: Rc<StyleRuleFontFeatureValues>,
         layer: Option<CascadeLayer>,
     ) {
-        self.need_compaction = true;
-        self.font_feature_values_rules
-            .push(CascadeLayered::new(rule, layer));
+        if let Some(rules) = self.font_feature_values_rules.first_mut() {
+            self.need_compaction = true;
+            rules.push(CascadeLayered::new(rule, layer));
+        }
     }
     pub fn ViewTransitionRules(&self) -> &[CascadeLayered<Rc<StyleRuleViewTransition>>] {
         &self.view_transition_rules
@@ -1677,7 +1688,7 @@ impl RuleSet {
             .push(CascadeLayered::new(rule, layer));
     }
     pub fn KeyframesRules(&self) -> &[CascadeLayered<Rc<StyleRuleKeyframes>>] {
-        &self.keyframes_rules
+        self.keyframes_rules.first().map_or(&[], Vec::as_slice)
     }
     // cpp: rule_set.cc:922-982 category insertion
     pub fn AddKeyframesRule(
@@ -1685,11 +1696,13 @@ impl RuleSet {
         rule: Rc<StyleRuleKeyframes>,
         layer: Option<CascadeLayer>,
     ) {
-        self.need_compaction = true;
-        self.keyframes_rules.push(CascadeLayered::new(rule, layer));
+        if let Some(rules) = self.keyframes_rules.first_mut() {
+            self.need_compaction = true;
+            rules.push(CascadeLayered::new(rule, layer));
+        }
     }
     pub fn PropertyRules(&self) -> &[CascadeLayered<TypedRuleRef<PropertyRuleKind>>] {
-        &self.property_rules
+        self.property_rules.first().map_or(&[], Vec::as_slice)
     }
     // cpp: rule_set.cc:922-982 category insertion
     pub fn AddPropertyRule(
@@ -1697,8 +1710,10 @@ impl RuleSet {
         rule: TypedRuleRef<PropertyRuleKind>,
         layer: Option<CascadeLayer>,
     ) {
-        self.need_compaction = true;
-        self.property_rules.push(CascadeLayered::new(rule, layer));
+        if let Some(rules) = self.property_rules.first_mut() {
+            self.need_compaction = true;
+            rules.push(CascadeLayered::new(rule, layer));
+        }
     }
     pub fn CounterStyleRules(&self) -> &[CascadeLayered<Rc<StyleRuleCounterStyle>>] {
         &self.counter_style_rules
@@ -1963,10 +1978,16 @@ impl RuleSet {
         self.active_view_transition_rules.shrink_to_fit();
         self.unbounded_pseudo_class_rules.shrink_to_fit();
         self.page_rules.shrink_to_fit();
-        self.font_face_rules.shrink_to_fit();
+        if let Some(rules) = self.font_face_rules.first_mut() {
+            rules.shrink_to_fit();
+        }
         self.font_palette_values_rules.shrink_to_fit();
-        self.keyframes_rules.shrink_to_fit();
-        self.property_rules.shrink_to_fit();
+        if let Some(rules) = self.keyframes_rules.first_mut() {
+            rules.shrink_to_fit();
+        }
+        if let Some(rules) = self.property_rules.first_mut() {
+            rules.shrink_to_fit();
+        }
         self.counter_style_rules.shrink_to_fit();
         self.position_try_rules.shrink_to_fit();
         self.layer_intervals.shrink_to_fit();

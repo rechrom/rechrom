@@ -20,17 +20,6 @@ use layout_style::style::{
     shape_value::ShapeValue,
     style_path::StylePath,
 };
-pub(super) fn IsEffectsProperty(id: CSSPropertyID) -> bool {
-    matches!(
-        id,
-        CSSPropertyID::kFilter
-            | CSSPropertyID::kBackdropFilter
-            | CSSPropertyID::kClipPath
-            | CSSPropertyID::kCursor
-            | CSSPropertyID::kShapeOutside
-            | CSSPropertyID::kShapeImageThreshold
-    )
-}
 fn Identifier(
     id: CSSPropertyID,
     v: &Value,

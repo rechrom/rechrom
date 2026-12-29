@@ -4,23 +4,6 @@
 use super::*;
 use crate::css_border_image_slice_value::{quad, slice};
 
-pub(super) fn IsBorderImageProperty(id: CSSPropertyID) -> bool {
-    use CSSPropertyID::*;
-    matches!(
-        id,
-        kBorderImageSource
-            | kBorderImageSlice
-            | kBorderImageWidth
-            | kBorderImageOutset
-            | kBorderImageRepeat
-            | kWebkitBorderImage
-            | kWebkitMaskBoxImageSource
-            | kWebkitMaskBoxImageSlice
-            | kWebkitMaskBoxImageWidth
-            | kWebkitMaskBoxImageOutset
-            | kWebkitMaskBoxImageRepeat
-    )
-}
 fn Repeat<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,

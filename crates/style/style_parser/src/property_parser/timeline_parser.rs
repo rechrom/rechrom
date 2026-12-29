@@ -42,19 +42,6 @@
 #![allow(non_snake_case)]
 use super::*;
 
-pub(super) fn IsProperty(id: CSSPropertyID) -> bool {
-    use CSSPropertyID::*;
-    matches!(
-        id,
-        kScrollTimelineName
-            | kScrollTimelineAxis
-            | kViewTimelineName
-            | kViewTimelineAxis
-            | kViewTimelineInset
-            | kTimelineScope
-    )
-}
-
 // css_parsing_utils.cc:1757-1785,4949-4961. CSSIdentFunction is test-only,
 // disabled at stable defaults. Preserve the decoded, case-sensitive ident.
 fn Name<T: TokenStreamTokenizer>(

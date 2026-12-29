@@ -11,19 +11,6 @@ use layout_style::style::{
     position_try_fallbacks::{kNoTryTactics, PositionTryFallback, PositionTryFallbacks},
     style_position_anchor::{StylePositionAnchor, Type},
 };
-pub(super) fn IsAnchorProperty(id: CSSPropertyID) -> bool {
-    use CSSPropertyID::*;
-    matches!(
-        id,
-        kAnchorName
-            | kAnchorScope
-            | kPositionAnchor
-            | kPositionArea
-            | kPositionVisibility
-            | kPositionTryFallbacks
-            | kPositionTryOrder
-    )
-}
 // converter.cc:2287-2294. The existing production owner operates in the null
 // document-root scope domain. Preserve computed style scoped names, never plain strings.
 // Shadow/non-null scope and StyleResolverState::HasTreeScopedReference need an
