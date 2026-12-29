@@ -55,12 +55,16 @@ document wake can use the same features. Low-level callers can provide
 
 - `WebFeatures::new()` keeps the core DOM, events, HTML, CSS, Window, fetch,
   MessageChannel, BroadcastChannel, canvas (2D and bitmap rendering) and
-  animation. The full preset adds IndexedDB, WebGPU, WebGL, Web Audio and
+  animation. The full preset adds FontLoading, IndexedDB, WebGPU, WebGL, Web Audio and
   DedicatedWorker. Registering WebGL preserves context availability checks.
 - `WebFeature::install` is a browser assembly step. The browser hands each
   engine only its own registrations. A `WebApiFeature` works directly with
   `.with(...)`. A feature spanning several engines can implement `WebFeature`
   and call `features.web_api.register(...)` alongside its other registrations.
+- `web_modules::FontLoading` registers the FontFace and FontFaceSet interfaces
+  and the Document.fonts getter together. Stylesheet font rules use the CSS
+  registry independently. Set `RECHROM_WEB_FONT_LOADING=0` at build time to
+  remove support for registering the API in any profile.
 - Select guest WebAssembly separately via `Options.wasm` or
   `BrowserContext.wasm`. `Options::default()` uses the built-in interpreter.
   `Options::with_features` starts with `wasm: None`, leaving the namespace

@@ -14,6 +14,53 @@ use css_parser::css_tokenizer::CSSTokenizer;
 #[cfg(test)]
 use foundation::{InitStringStatics, String as BlinkString};
 
+/// Parsed and projected rule data share the same slice interface. A
+/// disabled module contributes no vector header or element drop code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModuleRuleList<T, const N: usize>([Vec<T>; N]);
+
+impl<T, const N: usize> Default for ModuleRuleList<T, N> {
+    fn default() -> Self {
+        Self(std::array::from_fn(|_| Vec::new()))
+    }
+}
+
+impl<T, const N: usize> FromIterator<T> for ModuleRuleList<T, N> {
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
+        let mut rules = Self::default();
+        if let Some(list) = rules.0.first_mut() {
+            *list = iter.into_iter().collect();
+        }
+        rules
+    }
+}
+
+impl<T, const N: usize> std::ops::Deref for ModuleRuleList<T, N> {
+    type Target = [T];
+
+    fn deref(&self) -> &[T] {
+        self.0.first().map(Vec::as_slice).unwrap_or_default()
+    }
+}
+
+impl<T, const N: usize> std::ops::DerefMut for ModuleRuleList<T, N> {
+    fn deref_mut(&mut self) -> &mut [T] {
+        self.0.first_mut().map(Vec::as_mut_slice).unwrap_or_default()
+    }
+}
+
+impl<T, const N: usize> ModuleRuleList<T, N> {
+    pub fn push(&mut self, rule: T) {
+        if let Some(list) = self.0.first_mut() {
+            list.push(rule);
+        }
+    }
+}
+
+pub type FontFaceRules<T> = ModuleRuleList<T, {
+    style_values::css_registry::CSS_REGISTRY.Contains(style_values::css_registry::CSSModule::Fonts) as usize
+}>;
+
 // cpp: cssom/css_style_sheet.h:11-15
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CSSDeclaration {
@@ -135,7 +182,7 @@ pub enum CSSUserAgentStyleSheetRole {
 #[derive(Clone, Default)]
 pub struct CSSStyleSheet {
     pub rules: Vec<CSSStyleRule>,
-    pub font_faces: Vec<CSSFontFaceRule>,
+    pub font_faces: FontFaceRules<CSSFontFaceRule>,
     pub keyframes: Vec<CSSKeyframesRule>,
     pub scopes: Vec<crate::CSSScopeRule>,
     pub property_rules: Vec<crate::CSSPropertyRule>,
@@ -356,7 +403,7 @@ impl CSSStyleSheet {
         for rule in &mut self.rules {
             rule.media_conditions.insert(0, media.clone());
         }
-        for face in &mut self.font_faces {
+        for face in self.font_faces.iter_mut() {
             face.media_conditions.insert(0, media.clone());
         }
         for keyframes in &mut self.keyframes {
@@ -443,7 +490,9 @@ fn AppendNestedSheet(
         }
         destination.rules.push(rule);
     }
-    destination.font_faces.extend(nested.font_faces);
+    for (dest, src) in destination.font_faces.0.iter_mut().zip(nested.font_faces.0) {
+        dest.extend(src);
+    }
     for mut keyframes in nested.keyframes {
         if let Some(condition) = media_condition {
             keyframes.media_conditions.insert(0, condition.to_owned());

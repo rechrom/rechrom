@@ -26,7 +26,7 @@ pub fn ResolveCSSStyleSheetURLs(
     for rule in &mut sheet.rules {
         resolve_block(&mut rule.declaration_text, &mut rule.declarations, base_url)?;
     }
-    for rule in &mut sheet.font_faces {
+    for rule in sheet.font_faces.iter_mut() {
         resolve_block(&mut rule.declaration_text, &mut rule.declarations, base_url)?;
     }
     for keyframes in &mut sheet.keyframes {

@@ -213,19 +213,21 @@ pub(super) fn FrameWindowDOMHost(
             domain: domain.clone(),
             frame,
         })),
-        read_font_loading: Some({
+        read_font_loading: dom::font_loading::FONT_LOADING_API.then(|| {
             let doc = doc.clone();
             Box::new(move || {
                 doc.Resources()
                     .is_some_and(|resources| resources.HasPendingFonts())
-            })
+            }) as Box<dyn FnMut() -> bool>
         }),
         // FontFace / FontFaceSet: the Document's resource fetcher creates,
         // parses and loads faces and publishes the connected loaded ones to
         // the font engine's FontFaceCache.
-        font_faces: Some(Rc::new(FrameFontFaceHost {
-            document: Rc::downgrade(&doc),
-        })),
+        font_faces: dom::font_loading::FONT_LOADING_API.then(|| {
+            Rc::new(FrameFontFaceHost {
+                document: Rc::downgrade(&doc),
+            }) as Rc<dyn webapi::dom_bindings::FontFaceHost>
+        }),
         // HTMLCanvasElement::GetCanvasRenderingContext's "2d" factory over
         // this Document's canvas elements (CanvasRenderingContext2D::Factory).
         create_canvas_2d: Some({

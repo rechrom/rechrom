@@ -235,8 +235,6 @@ pub struct DOMJavaScriptBindings {
     /// Each media element's [SameObject] TextTrackList wrapper (`text_tracks`):
     /// element id -> wrapper id, a generic EventTarget of the Window's store.
     text_track_lists: RefCell<HashMap<HostObjectId, HostObjectId>>,
-    /// Each Document's FontFaceSet ready state (`webapi_css::font_face_set`).
-    font_face_sets: RefCell<HashMap<HostObjectId, Rc<webapi_css::font_face_set::FontFaceSetDocument>>>,
     /// The document's DOMSelection ([SameObject] getSelection).
     selection_object: Rc<dyn std::any::Any>,
     /// The generated MutationObserver's delivery host; the observers owner

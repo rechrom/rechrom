@@ -340,8 +340,46 @@ pub(super) fn ParseShorthand<T: TokenStreamTokenizer>(
         }
         return Ok(());
     }
-    let mut optional = [None, None, None, None];
+    let FontShorthand { mut optional, size, height, family } = ConsumeFont(stream, mode)?;
     let optional_ids = [kFontStyle, kFontVariantCaps, kFontWeight, kFontStretch];
+    for &property in ShorthandFor(id) {
+        let value = if let Some(index) = optional_ids.iter().position(|&v| v == property) {
+            optional[index]
+                .take()
+                .unwrap_or_else(|| values::identifier(kNormal))
+        } else if property == kFontSize {
+            size.clone()
+        } else if property == kLineHeight {
+            height.clone()
+        } else if property == kFontFamily {
+            family.clone()
+        } else {
+            values::identifier(match property {
+                kFontSizeAdjust => kNone,
+                kFontKerning | kFontOpticalSizing => kAuto,
+                _ => kNormal,
+            })
+        };
+        out.push(make_expanded(property, id, value, false));
+    }
+    Ok(())
+}
+
+struct FontShorthand {
+    optional: [Option<Rc<Value>>; 4],
+    size: Rc<Value>,
+    height: Rc<Value>,
+    family: Rc<Value>,
+}
+
+// CSSParser::ParseFont and declaration parsing consume the same grammar.
+// Only declarations expand it to registered CSS properties.
+fn ConsumeFont<T: TokenStreamTokenizer>(
+    stream: &mut Stream<T>,
+    mode: CSSParserMode,
+) -> Result<FontShorthand, PropertyParseError> {
+    let id = kFont;
+    let mut optional = [None, None, None, None];
     for _ in 0..4 {
         let value = stream.Peek().Id();
         if value == kNormal {
@@ -405,25 +443,40 @@ pub(super) fn ParseShorthand<T: TokenStreamTokenizer>(
             values::identifier(kNormal)
         };
     let family = ConsumeLonghand(kFontFamily, stream, mode)?;
-    for &property in ShorthandFor(id) {
-        let value = if let Some(index) = optional_ids.iter().position(|&v| v == property) {
-            optional[index]
-                .take()
-                .unwrap_or_else(|| values::identifier(kNormal))
-        } else if property == kFontSize {
-            size.clone()
-        } else if property == kLineHeight {
-            height.clone()
-        } else if property == kFontFamily {
-            family.clone()
-        } else {
-            values::identifier(match property {
-                kFontSizeAdjust => kNone,
-                kFontKerning | kFontOpticalSizing => kAuto,
-                _ => kNormal,
-            })
-        };
-        out.push(make_expanded(property, id, value, false));
+    Ok(FontShorthand { optional, size, height, family })
+}
+
+/// The serialized longhands used for FontFaceSet matching.
+pub struct FontMatchStyle {
+    pub family: String,
+    pub weight: String,
+    pub style: String,
+}
+
+pub fn ParseFontForMatching(text: &str) -> Option<FontMatchStyle> {
+    let text = String::FromUtf8(text.as_bytes());
+    let (data, _) = ParseVariableData(&text, false, true).ok()?;
+    let mut stream = CSSParserTokenStream::FromTokenizer(VariableTokenReplay::new(&data));
+    stream.ConsumeWhitespace();
+    let first = stream.Peek().Id();
+    if (kCaption as i32..=kStatusBar as i32).contains(&(first as i32)) {
+        stream.ConsumeIncludingWhitespace();
+        return stream.AtEnd().then(|| FontMatchStyle {
+            family: String::default(),
+            weight: String::from("normal"),
+            style: String::from("normal"),
+        });
     }
-    Ok(())
+    let parsed = ConsumeFont(&mut stream, CSSParserMode::kHTMLStandardMode).ok()?;
+    if !stream.AtEnd() {
+        return None;
+    }
+    let keyword = |value: &Option<Rc<Value>>| {
+        value.as_ref().map_or_else(|| String::from("normal"), |v| v.CssText())
+    };
+    Some(FontMatchStyle {
+        family: parsed.family.CssText(),
+        weight: keyword(&parsed.optional[2]),
+        style: keyword(&parsed.optional[0]),
+    })
 }

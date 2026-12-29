@@ -507,7 +507,7 @@ fn main() {
     }
     // Group 9: Element.attributes (NamedNodeMap / Attr, `named_node_map`),
     // Range.createContextualFragment (the facade records the DOM area's
-    // fragment-parsing mutations), FontFaceSource.fonts and
+    // fragment-parsing mutations) and
     // DocumentOrShadowRoot.styleSheets / adoptedStyleSheets (the CSS area's
     // objects, host members the facade answers).
     {
@@ -521,7 +521,7 @@ fn main() {
                     binding.host = Extend(
                         binding.host,
                         &[
-                            "fonts", "styleSheets", "adoptedStyleSheets", "elementFromPoint",
+                            "styleSheets", "adoptedStyleSheets", "elementFromPoint",
                             "elementsFromPoint",
                             // Document::caretRangeFromPoint: the Page's
                             // hit-test position, a new Range of the DOM area.

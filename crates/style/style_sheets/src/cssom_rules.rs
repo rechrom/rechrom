@@ -266,7 +266,7 @@ impl CSSOMRule {
             StyleRuleBase::Style(_) => CSSOMRuleKind::Style,
             StyleRuleBase::Import(_) => CSSOMRuleKind::Import,
             StyleRuleBase::Media(_) => CSSOMRuleKind::Media,
-            StyleRuleBase::FontFace(_) => CSSOMRuleKind::FontFace,
+            StyleRuleBase::FontFace(_) if CSS_REGISTRY.Contains(CSSModule::Fonts) => CSSOMRuleKind::FontFace,
             StyleRuleBase::Page(_) => CSSOMRuleKind::Page,
             StyleRuleBase::PageMargin(_) => CSSOMRuleKind::Margin,
             StyleRuleBase::Keyframes(_) => CSSOMRuleKind::Keyframes,
@@ -280,7 +280,7 @@ impl CSSOMRule {
             StyleRuleBase::Scope(_) => CSSOMRuleKind::Scope,
             StyleRuleBase::StartingStyle(_) => CSSOMRuleKind::StartingStyle,
             StyleRuleBase::NestedDeclarations(_) => CSSOMRuleKind::NestedDeclarations,
-            StyleRuleBase::FontFeatureValues(_) => CSSOMRuleKind::FontFeatureValues,
+            StyleRuleBase::FontFeatureValues(_) if CSS_REGISTRY.Contains(CSSModule::Fonts) => CSSOMRuleKind::FontFeatureValues,
             _ => CSSOMRuleKind::Other,
         }
     }
@@ -371,7 +371,7 @@ impl CSSOMRule {
                 StyleRuleBase::Keyframe(keyframe) => {
                     Some(keyframe.Properties().WithPropertySet(read))
                 }
-                StyleRuleBase::FontFace(face) => Some(face.Properties().WithPropertySet(read)),
+                StyleRuleBase::FontFace(face) if CSS_REGISTRY.Contains(CSSModule::Fonts) => Some(face.Properties().WithPropertySet(read)),
                 StyleRuleBase::Page(page) => Some(page.Properties().WithPropertySet(read)),
                 StyleRuleBase::PageMargin(margin) => {
                     Some(margin.Properties().WithPropertySet(read))
@@ -783,7 +783,7 @@ impl CSSOMRule {
                 result.push_str(");");
             }
             // css_font_face_rule.cc CSSFontFaceRule::cssText.
-            StyleRuleBase::FontFace(_) => {
+            StyleRuleBase::FontFace(_) if CSS_REGISTRY.Contains(CSSModule::Fonts) => {
                 result.push_str("@font-face { ");
                 let decls = declarations();
                 result.push_str(&decls);

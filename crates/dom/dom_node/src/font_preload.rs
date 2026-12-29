@@ -1,4 +1,4 @@
-//! HTMLLinkElement/LinkLoader's font-preload producer journal. The existing
+//! HTMLLinkElement/LinkLoader's shared font and module preload journal. The existing
 //! insertion/attribute/removal walk records each original source transition;
 //! ResourceFetcher consumes it at the synchronous DOM boundary or parser token.
 use crate::persistent_document::PersistentDocument;
@@ -23,6 +23,14 @@ pub struct FontPreloadMutation {
     pub has_body: bool,
 }
 impl PersistentDocument {
+    fn LinkPreloads(&self) -> &std::cell::RefCell<std::collections::VecDeque<FontPreloadMutation>> {
+        &self.document_metadata[&self.Node(self.Root()).Id()].link_preloads
+    }
+
+    pub fn TakeLinkPreloads(&self) -> std::collections::VecDeque<FontPreloadMutation> {
+        self.LinkPreloads().take()
+    }
+
     pub(super) fn FontPreloadAttributeChanged(&self, node: usize, name: &str, namespace: &str) {
         if namespace.is_empty()
             && matches!(
@@ -71,7 +79,7 @@ impl PersistentDocument {
         let has_body = self
             .GetRenderBlockingResourceManager()
             .is_some_and(|owner| owner.borrow().DocumentHasBody());
-        self.FontLoading().RecordPreload(FontPreloadMutation {
+        self.LinkPreloads().borrow_mut().push_back(FontPreloadMutation {
             node: element.Id(),
             reason,
             active,

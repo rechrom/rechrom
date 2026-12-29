@@ -12,7 +12,6 @@
 //! Window's task queue).
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use dom::dom_mutation::DOMMutation;
@@ -59,6 +58,8 @@ pub enum FontPromisePreparation {
 /// Whether `interface` is one of this area's generated interfaces.
 pub fn IsCSSInterface(interface: &str) -> bool {
     crate::bindings::INTERFACES.iter().any(|entry| entry.name == interface)
+        || (dom::font_loading::FONT_LOADING_API
+            && crate::idl::FONT_LOADING_INTERFACES.iter().any(|entry| entry.name == interface))
 }
 
 /// Return a dispatched member's result, emitting the mutation it asks for
@@ -83,8 +84,6 @@ pub struct CSSArea<'a> {
     pub wrappers: &'a RefCell<CSSWrapperTable>,
     /// The facade's wrapper id allocator.
     pub next_id: &'a Cell<u64>,
-    /// Each Document's FontFaceSet ready state.
-    pub font_face_sets: &'a RefCell<HashMap<u64, Rc<FontFaceSetDocument>>>,
     pub cssom_world: &'a CSSOMWorldSlot,
     pub store: &'a dyn CSSWindowStore,
 }
@@ -201,7 +200,7 @@ impl CSSArea<'_> {
 
     /// The Document's FontFaceSet ready state.
     fn FontFaceSetDocument(&self, document: u64) -> Rc<FontFaceSetDocument> {
-        self.font_face_sets.borrow_mut().entry(document).or_default().clone()
+        self.wrappers.borrow_mut().FontFaceSetDocument(document)
     }
 
     /// FontFaceSetDocument::ready (a host member of the generated
@@ -245,7 +244,7 @@ impl CSSArea<'_> {
         if !load_finished {
             return;
         }
-        let Some(state) = self.font_face_sets.borrow().get(&document_id).cloned() else {
+        let Some(state) = self.wrappers.borrow().ExistingFontFaceSet(document_id) else {
             return;
         };
         let loading = crate::font_face_set::IsLoading(read_font_loading);

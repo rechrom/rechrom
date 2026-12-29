@@ -165,6 +165,9 @@ impl super::lifecycle::PageLifecycle<'_> {
     /// its tasks, layout checks and face changes run against that frame's
     /// own Document).
     pub(super) fn ProcessFontLoadingEffects(&mut self) {
+        if !dom::font_loading::WEB_FONT_RESOURCES {
+            return;
+        }
         for frame in self.state.FrameTree().FramesInTreeOrder() {
             self.ProcessFrameFontLoadingEffects(&frame);
         }

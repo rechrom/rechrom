@@ -247,10 +247,23 @@ realm is released. Use the default backend for general browsing.
 
 `bash apps/rechrom_web/build.sh --minimal-web-api` selects the core preset
 in the Wasm entry point. It omits IndexedDB, WebGPU, WebGL, Web Audio,
-DedicatedWorker, guest WebAssembly, SubtleCrypto, media playback and
+DedicatedWorker, the CSS Font Loading API, guest WebAssembly, SubtleCrypto, media playback and
 bitmap decoding. The core keeps DOM, fetch, MessageChannel, BroadcastChannel, 2D canvas and secure
 random values. Rechrom itself still runs as Wasm and uses `worker.js` for
 its own threads. Select `--no-intl` independently to omit the Intl provider.
+
+The standard preset installs `FontFace`, `FontFaceSet` and `document.fonts`.
+Use `--font-loading` to add them to the minimal preset, or `--no-font-loading`
+to omit them from the standard preset. With `--no-script` the API is omitted
+by default. The CSS `fonts` module independently controls font properties,
+stylesheet font rules and their CSSOM interfaces. A script can still call
+`document.fonts.check()` with a font shorthand when those properties are off.
+
+When both consumers are disabled, Rechrom omits web font preloads,
+downloading, decoding and registration. For example, use
+`--minimal-web-api --css-core` or `--no-font-loading --css-modules=display,colors`.
+System fonts, text shaping, canvas text and module script preloads remain
+independent of that selection.
 
 | Build flags | DedicatedWorker | Guest WebAssembly | SubtleCrypto |
 | --- | --- | --- | --- |

@@ -9,12 +9,16 @@ pub fn dedicated_worker() -> DedicatedWorker {
 }
 
 pub fn full(profile: Option<&std::path::Path>) -> WebFeatures {
-    WebFeatures::new()
+    let mut features = WebFeatures::new()
         .with(WebGPU)
         .with(WebGL)
         .with(IndexedDB::new(profile))
         .with(WebAudio)
-        .with(dedicated_worker())
+        .with(dedicated_worker());
+    if FontLoading::AVAILABLE {
+        features.web_api.register(FontLoading);
+    }
+    features
 }
 
 pub fn minimal(_: Option<&std::path::Path>) -> WebFeatures {

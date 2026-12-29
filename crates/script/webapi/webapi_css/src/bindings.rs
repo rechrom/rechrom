@@ -310,7 +310,9 @@ pub fn Dispatch(
             crate::idl::DispatchCSSStyleDeclaration(&mut binding, operation, member, arguments)
                 .map(CSSOperation::Done)
         }
-        ("FontFaceSet", CSSReceiver::FontFaceSet { document }) => {
+        ("FontFaceSet", CSSReceiver::FontFaceSet { document })
+            if dom::font_loading::FONT_LOADING_API =>
+        {
             let mut binding = crate::font_face_set::FontFaceSetBinding { services, document };
             crate::idl::DispatchFontFaceSet(&mut binding, operation, member, arguments)
                 .map(CSSOperation::Done)
@@ -320,7 +322,9 @@ pub fn Dispatch(
             crate::idl::DispatchStyleSheetList(&mut binding, operation, member, arguments)
                 .map(CSSOperation::Done)
         }
-        ("FontFace", CSSReceiver::FontFace { owner }) => {
+        ("FontFace", CSSReceiver::FontFace { owner })
+            if dom::font_loading::FONT_LOADING_API =>
+        {
             let mut binding = crate::font_face::FontFaceBinding {
                 services,
                 face: services.wrappers.FontFaceByOwner(owner),
@@ -328,7 +332,9 @@ pub fn Dispatch(
             crate::idl::DispatchFontFace(&mut binding, operation, member, arguments)
                 .map(CSSOperation::Done)
         }
-        ("FontFace", CSSReceiver::FontFaceConstructor) => {
+        ("FontFace", CSSReceiver::FontFaceConstructor)
+            if dom::font_loading::FONT_LOADING_API =>
+        {
             let mut binding = crate::font_face::FontFaceBinding {
                 services,
                 face: None,

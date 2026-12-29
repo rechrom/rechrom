@@ -90,25 +90,9 @@ pub struct ResolvedFont {
 /// family list, weight (bolder / lighter relative to the default normal
 /// weight) and style.
 pub fn ResolveFontStyle(font: &str) -> Option<ResolvedFont> {
-    let trimmed = font.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let keyword = trimmed.to_ascii_lowercase();
-    if matches!(
-        keyword.as_str(),
-        "inherit" | "initial" | "unset" | "revert" | "revert-layer" | "default"
-    ) {
-        return None;
-    }
-    let style = cssom::CSSInlineStyle::new("");
-    let parsed = match style::SetInlineCSSDeclaration(&style, "font", trimmed, "", true)? {
-        style::CSSInlineDeclarationMutation::Changed(parsed)
-        | style::CSSInlineDeclarationMutation::ChangedIndependent(parsed) => parsed,
-        style::CSSInlineDeclarationMutation::Unchanged => return None,
-    };
-    let families = ParseFamilyList(&style::GetInlineCSSDeclaration(&parsed, "font-family", true));
-    let weight = match style::GetInlineCSSDeclaration(&parsed, "font-weight", true)
+    let parsed = style::ParseFontForMatching(font)?;
+    let families = ParseFamilyList(&parsed.family.Utf8());
+    let weight = match parsed.weight.Utf8()
         .trim()
         .to_ascii_lowercase()
         .as_str()
@@ -117,7 +101,7 @@ pub fn ResolveFontStyle(font: &str) -> Option<ResolvedFont> {
         "lighter" => 100.0,
         number => number.parse::<f64>().unwrap_or(400.0),
     };
-    let slope = style::GetInlineCSSDeclaration(&parsed, "font-style", true).to_ascii_lowercase();
+    let slope = parsed.style.Utf8().to_ascii_lowercase();
     let italic = slope.starts_with("italic") || slope.starts_with("oblique");
     Some(ResolvedFont {
         families,

@@ -149,7 +149,9 @@ impl DOMJavaScriptBindings {
         // DocumentOrShadowRoot.styleSheets / adoptedStyleSheets.
         match (interface.as_str(), member.as_str()) {
             ("Element", "attributes") => return self.ElementAttributes(receiver),
-            ("Document", "fonts") => return self.DocumentFonts(receiver),
+            ("Document", "fonts") if dom::font_loading::FONT_LOADING_API => {
+                return self.DocumentFonts(receiver);
+            }
             ("Document" | "ShadowRoot", "styleSheets") => return self.StyleSheetListOf(receiver),
             ("Document" | "ShadowRoot", "adoptedStyleSheets") => {
                 return self.AdoptedStyleSheetsOf(receiver)

@@ -449,11 +449,15 @@ impl URLLoader for FailingLoader {
 #[test]
 fn font_fallback_progresses_one_poll_pass_at_a_time_and_keeps_failure_callbacks() {
     let requests = Rc::new(RefCell::new(vec![]));
-    let fetcher = fetcher_with_environment(
+    let (fetcher, document) = fetcher_with_document(
         Rc::new(RefCell::new(FailingLoader(requests.clone()))),
     );
-    // Resource transport fixture; stylesheet acceptance belongs to Style.
-    let sheet = style::ParseCSS("@font-face { font-family: X; src: url(a.ttf),url(b.ttf); }");
+    crate::frame_fetch_context::InstallFrameFetchSecurity(&fetcher, document);
+    // Compiled font sources already carry the stylesheet's base URL.
+    let sheet = style::ParseCSSWithBase(
+        "@font-face { font-family: X; src: url(a.ttf),url(b.ttf); }",
+        "https://fonts.test/",
+    );
     fetcher
         .QueueFontFace(&sheet.font_faces[0], "https://fonts.test/")
         .unwrap();

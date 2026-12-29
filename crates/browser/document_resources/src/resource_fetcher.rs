@@ -10,6 +10,8 @@ mod embedded_image;
 pub use image_downloader::IconURL;
 use loader::document_loader::{DecodeText, RequireResponse, ResolveUrl, ResourceLoadResult, ResourceLoader};
 use cssom::{CSSFontFaceRule, CSSStyleSheet};
+use dom::font_loading::WEB_FONT_RESOURCES;
+use style_values::css_registry::{CSSModule, CSS_REGISTRY};
 use loader::fetch::decode::DecodeEffect;
 use dom::{Document, DOM};
 use image_resource::{
@@ -266,8 +268,9 @@ pub struct DocumentResourceFetcher {
     responsive_image_selector: RefCell<Option<Rc<ResponsiveImageSelector>>>,
     preload_image_selector: RefCell<Option<Rc<PreloadImageSelector>>>,
     preload_media_matcher: RefCell<Option<Rc<dyn Fn(&str) -> bool>>>,
-    pending_fonts: RefCell<Vec<PendingFontFace>>,
-    font_loading: font_face_resources::FontFetchContext,
+    // The SVG document fetcher uses the same frame security source.
+    fetch_security: RefCell<Option<Rc<dyn Fn(&Document) -> Arc<loader::network::fetch_policy::RawFetchSecurityContext>>>>,
+    font_loading: [font_face_resources::FontFetchContext; WEB_FONT_RESOURCES as usize],
     /// The main world's Modulator (its module map) that
     /// PreloadHelper::ModulePreloadIfNeeded reaches through
     /// `Modulator::From(ToScriptStateForMainWorld(frame))`; the script
@@ -419,8 +422,8 @@ impl DocumentResourceFetcher {
             responsive_image_selector: RefCell::new(None),
             preload_image_selector: RefCell::new(None),
             preload_media_matcher: RefCell::new(None),
-            pending_fonts: RefCell::new(Vec::new()),
-            font_loading: font_face_resources::FontFetchContext::default(),
+            fetch_security: Default::default(),
+            font_loading: Default::default(),
             modulator: RefCell::new(None),
         };
         fetcher.SetFrameEnvironment(environment);
@@ -869,14 +872,14 @@ impl DocumentResourceFetcher {
             self.CommitStyleSheet(d, sheet);
             return Ok(());
         }
-        if d.StyleSheetCanBeActivated(&sheet) {
+        if CSS_REGISTRY.Contains(CSSModule::Fonts) && d.StyleSheetCanBeActivated(&sheet) {
             // RuleSet order: @import children's faces precede the sheet's own.
             for import in style::CSSStyleSheetImportRequests(&sheet) {
                 for rule in &import.ImportedFontFaces() {
                     self.QueueCompiledFontFaceInDocument(rule, base, d)?;
                 }
             }
-            for rule in &sheet.font_faces {
+            for rule in sheet.font_faces.iter() {
                 self.QueueCompiledFontFaceInDocument(rule, base, d)?;
             }
         }
@@ -1325,6 +1328,9 @@ impl DocumentResourceFetcher {
     }
     // cpp: browser/browser.cc:1130-1172
     pub fn QueueFontFace(&self, rule: &CSSFontFaceRule, base: &str) -> io::Result<()> {
+        if !CSS_REGISTRY.Contains(CSSModule::Fonts) {
+            return Ok(());
+        }
         self.QueueCompiledFontFace(rule, base)
     }
     // Register immutable face descriptors with FontEngine before LayoutText
@@ -1332,8 +1338,11 @@ impl DocumentResourceFetcher {
     // so later text/style mutations can activate them without another sheet.
     // cpp: core/css/font_face_set_document.cc; core/css/css_font_selector.cc
     pub fn PrepareFontFaces(&self) {
+        if !WEB_FONT_RESOURCES {
+            return;
+        }
         let set = self.FontLoadingDocument().FontFaceSet();
-        let faces = self.pending_fonts.borrow();
+        let faces = self.FontContext().pending_fonts.borrow();
         let metadata = faces
             .iter()
             .enumerate()
@@ -1355,20 +1364,23 @@ impl DocumentResourceFetcher {
     }
     // cpp: browser/browser.cc:1198-1208
     pub fn StartPendingFonts(&self) {
+        if !WEB_FONT_RESOURCES {
+            return;
+        }
         self.PrepareFontFaces();
         if let Some(queries) = &*self.font_queries.borrow() {
             let requested = queries.DrainWebFontRequests();
             if std::env::var_os("RECHROM_TRACE_FONT_BINDING").is_some() && !requested.is_empty() {
                 eprintln!("FONT_FACE_DEMAND ids={requested:?}");
             }
-            let mut faces = self.pending_fonts.borrow_mut();
+            let mut faces = self.FontContext().pending_fonts.borrow_mut();
             for id in requested {
                 if let Some(face) = faces.get_mut(id as usize) {
                     face.selected = true;
                 }
             }
         }
-        let count = self.pending_fonts.borrow().len();
+        let count = self.FontContext().pending_fonts.borrow().len();
         for index in 0..count {
             self.StartFontAt(index);
         }
@@ -2405,11 +2417,13 @@ impl DocumentResourceFetcher {
         Ok(sampled)
     }
     pub fn HasPendingFonts(&self) -> bool {
-        self.pending_fonts.borrow().iter().any(|face| {
+        if !WEB_FONT_RESOURCES {
+            return false;
+        }
+        self.FontContext().pending_fonts.borrow().iter().any(|face| {
             face.selected
                 && face.owner.LoadStatus() == dom::font_loading::FontFaceLoadStatus::Loading
-        }) || self
-            .font_loading
+        }) || self.FontContext()
             .preloads
             .borrow()
             .values()
@@ -2559,21 +2573,44 @@ impl DocumentResourceFetcher {
         client: &mut dyn DocumentResourceFetcherClient,
         max_completions: usize,
     ) -> usize {
+        if !WEB_FONT_RESOURCES {
+            return 0;
+        }
         self.StartPendingFonts();
         let resources = self.FontResourcesSnapshot();
         let mut completed = 0;
+        let mut failures = Vec::new();
         for resource in resources {
             if completed >= max_completions {
                 break;
             }
             if resource.Poll() {
                 completed += 1;
+                // A single transfer can serve several faces. Record its URL
+                // once before a fallback replaces the failed source.
+                if let Some(Err(error)) = resource.Decoded() {
+                    let fonts = self.FontContext().pending_fonts.borrow();
+                    if let Some(url) = fonts.iter().find_map(|face| {
+                        if !Rc::ptr_eq(face.resource.as_ref()?, &resource) {
+                            return None;
+                        }
+                        match face.sources.get(face.next_url)? {
+                            font_face_resources::FaceSource::Remote(url) => Some(url.clone()),
+                            font_face_resources::FaceSource::Local(_) => None,
+                        }
+                    }) {
+                        failures.push((url, error));
+                    }
+                }
             }
         }
         for (owner, font) in self.CompleteFontResources() {
             self.FontFaceCacheChanged(owner, font, client);
         }
         self.PrepareFontFaces();
+        for (url, error) in failures {
+            client.Host().DidFailResource(&url, &error);
+        }
         completed
     }
     /// The ready font responses of this Document applied after its layout

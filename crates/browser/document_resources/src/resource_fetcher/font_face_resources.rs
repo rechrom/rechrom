@@ -33,8 +33,7 @@ pub(super) enum FaceSource {
 }
 #[derive(Default)]
 pub(super) struct FontFetchContext {
-    pub(super) security:
-        RefCell<Option<Rc<dyn Fn(&Document) -> Arc<loader::network::fetch_policy::RawFetchSecurityContext>>>>,
+    pub(super) pending_fonts: RefCell<Vec<PendingFontFace>>,
     resources: RefCell<HashMap<u64, Rc<FontResource>>>,
     data_factory: RefCell<Option<Arc<font_engine::embedder::FontDataFactory>>>,
     pub(super) local_resolver: RefCell<Option<Rc<dyn Fn(&str) -> io::Result<Option<FontFace>>>>>,
@@ -143,29 +142,37 @@ impl FontFaceLoadSource for LoadSource<'_> {
     }
 }
 impl DocumentResourceFetcher {
+    pub(super) fn FontContext(&self) -> &FontFetchContext {
+        self.font_loading.first().expect("web font resources enabled")
+    }
+
     pub fn SetFontFetchSecuritySource(
         &self,
         security: Rc<dyn Fn(&Document) -> Arc<loader::network::fetch_policy::RawFetchSecurityContext>>,
     ) {
-        *self.font_loading.security.borrow_mut() = Some(security);
+        *self.fetch_security.borrow_mut() = Some(security);
     }
     pub fn FontLoadingDocument(&self) -> Rc<FontLoadingDocument> {
         self.document.borrow().GetDocument().FontLoading()
     }
     pub fn SetFontDataFactory(&self, factory: Option<Arc<font_engine::embedder::FontDataFactory>>) {
-        *self.font_loading.data_factory.borrow_mut() = factory;
+        if let Some(fonts) = self.font_loading.first() {
+            *fonts.data_factory.borrow_mut() = factory;
+        }
     }
 
     fn CreateFromData(
         &self,
         bytes: font_engine::embedder::SharedFontBytes,
     ) -> font_engine::embedder::SharedFontBytes {
-        let factory = self.font_loading.data_factory.borrow().clone();
+        let factory = self.FontContext().data_factory.borrow().clone();
         factory.and_then(|create| create(&bytes)).unwrap_or(bytes)
     }
 
     pub fn SetLocalFontResolver(&self, resolver: Rc<dyn Fn(&str) -> io::Result<Option<FontFace>>>) {
-        *self.font_loading.local_resolver.borrow_mut() = Some(resolver);
+        if let Some(fonts) = self.font_loading.first() {
+            *fonts.local_resolver.borrow_mut() = Some(resolver);
+        }
     }
     pub fn CreateFontFace(
         &self,
@@ -213,7 +220,7 @@ impl DocumentResourceFetcher {
                         )),
                     })),
                 }
-                self.pending_fonts.borrow_mut().push(pending);
+                self.FontContext().pending_fonts.borrow_mut().push(pending);
             }
         }
         face
@@ -330,7 +337,7 @@ impl DocumentResourceFetcher {
                 .FontFaceSet()
                 .AddCSSConnected(face);
         }
-        self.pending_fonts.borrow_mut().push(pending);
+        self.FontContext().pending_fonts.borrow_mut().push(pending);
     }
     pub(super) fn QueueCompiledFontFace(
         &self,
@@ -376,7 +383,7 @@ impl DocumentResourceFetcher {
         };
         // CSSFontFaceCache tracks the original style rule identity. The raw
         // CSSOM facade's cloned compiled owner preserves that same identity.
-        if self.pending_fonts.borrow().iter().any(|pending| {
+        if self.FontContext().pending_fonts.borrow().iter().any(|pending| {
             pending
                 .compiled
                 .as_ref()
@@ -385,7 +392,7 @@ impl DocumentResourceFetcher {
             return Ok(());
         }
         self.RegisterPendingFontFace(face.clone(), true, Some(&context));
-        self.pending_fonts.borrow_mut().last_mut().unwrap().compiled = Some(compiled);
+        self.FontContext().pending_fonts.borrow_mut().last_mut().unwrap().compiled = Some(compiled);
         Ok(())
     }
     fn FontResource(
@@ -415,7 +422,7 @@ impl DocumentResourceFetcher {
         policy: loader::fetch::ResourceLoadEventPolicy,
     ) -> io::Result<Rc<FontResource>> {
         let origin = loader::fetch::DocumentRequestOrigin(document);
-        let security = self.font_loading.security.borrow().clone().ok_or_else(|| {
+        let security = self.fetch_security.borrow().clone().ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::Unsupported,
                 "font fetch requires the canonical frame security owner",
@@ -434,11 +441,11 @@ impl DocumentResourceFetcher {
         .map_err(io::Error::other)?;
         let loader = self.engine.StartWithLoadEventPolicy(request, policy);
         let identity = loader.Identity();
-        if let Some(resource) = self.font_loading.resources.borrow().get(&identity).cloned() {
+        if let Some(resource) = self.FontContext().resources.borrow().get(&identity).cloned() {
             return Ok(resource);
         }
         let resource = FontResource::new(self.engine.clone(), loader, &document.FontLoading());
-        self.font_loading
+        self.FontContext()
             .resources
             .borrow_mut()
             .insert(identity, resource.clone());
@@ -455,8 +462,7 @@ impl DocumentResourceFetcher {
                 set.BeginFontLoading(owner.clone());
             }
         }
-        let index = self
-            .pending_fonts
+        let index = self.FontContext().pending_fonts
             .borrow()
             .iter()
             .position(|pending| Rc::ptr_eq(&pending.owner, owner));
@@ -464,13 +470,13 @@ impl DocumentResourceFetcher {
             owner.SetError(None);
             return;
         };
-        self.pending_fonts.borrow_mut()[index].selected = true;
+        self.FontContext().pending_fonts.borrow_mut()[index].selected = true;
         self.StartFontAt(index);
     }
     pub(super) fn StartFontAt(&self, index: usize) {
         loop {
             let (owner, source) = {
-                let pending = self.pending_fonts.borrow();
+                let pending = self.FontContext().pending_fonts.borrow();
                 let face = &pending[index];
                 if !face.selected
                     || face.resource.is_some()
@@ -512,13 +518,13 @@ impl DocumentResourceFetcher {
                         Ok(resource) => {
                             resource.RequestDecode();
                             let ready = resource.Decoded();
-                            self.pending_fonts.borrow_mut()[index].resource = Some(resource);
+                            self.FontContext().pending_fonts.borrow_mut()[index].resource = Some(resource);
                             if let Some(result) = ready {
                                 self.FinishFontAt(index, result);
                             }
                             return;
                         }
-                        Err(_) => self.pending_fonts.borrow_mut()[index].next_url += 1,
+                        Err(_) => self.FontContext().pending_fonts.borrow_mut()[index].next_url += 1,
                     }
                 }
                 FaceSource::Local(name) => {
@@ -528,20 +534,20 @@ impl DocumentResourceFetcher {
                     // unique-name lookup finds no face, so an unavailable
                     // local() never fails the FontFace: the next source loads.
                     // A host without a local-font lookup finds none.
-                    let resolver = self.font_loading.local_resolver.borrow().clone();
+                    let resolver = self.FontContext().local_resolver.borrow().clone();
                     let found = resolver
                         .and_then(|resolver| resolver(&name.Utf8()).ok().flatten());
                     match found {
                         Some(font) => {
                             {
-                                let mut pending = self.pending_fonts.borrow_mut();
+                                let mut pending = self.FontContext().pending_fonts.borrow_mut();
                                 pending[index].decoded = Some(font.bytes.clone());
                                 pending[index].local_face = Some(font);
                             }
                             owner.SetLoadStatus(FontFaceLoadStatus::Loaded);
                             return;
                         }
-                        None => self.pending_fonts.borrow_mut()[index].next_url += 1,
+                        None => self.FontContext().pending_fonts.borrow_mut()[index].next_url += 1,
                     }
                 }
             }
@@ -554,7 +560,7 @@ impl DocumentResourceFetcher {
     ) {
         let result = result.map(|bytes| self.CreateFromData(bytes));
         let owner = {
-            let mut pending = self.pending_fonts.borrow_mut();
+            let mut pending = self.FontContext().pending_fonts.borrow_mut();
             let face = &mut pending[index];
             face.resource = None;
             face.next_url += 1;
@@ -570,7 +576,7 @@ impl DocumentResourceFetcher {
             owner.SetLoadStatus(FontFaceLoadStatus::Loaded);
         } else {
             let terminal = {
-                let pending = self.pending_fonts.borrow();
+                let pending = self.FontContext().pending_fonts.borrow();
                 let face = &pending[index];
                 (face.next_url == face.sources.len()).then(|| face.owner.clone())
             };
@@ -612,7 +618,7 @@ impl DocumentResourceFetcher {
         client.Host().InvalidateLifecycle(invalidation);
     }
     pub fn FontFaceMembershipChanged(&self, face: &Rc<DOMFontFace>) {
-        let mut pending = self.pending_fonts.borrow_mut();
+        let mut pending = self.FontContext().pending_fonts.borrow_mut();
         if let Some(pending) = pending
             .iter_mut()
             .find(|pending| Rc::ptr_eq(&pending.owner, face))
@@ -625,7 +631,7 @@ impl DocumentResourceFetcher {
 
 impl DocumentResourceFetcher {
     pub(super) fn FontResourcesSnapshot(&self) -> Vec<Rc<FontResource>> {
-        self.font_loading
+        self.FontContext()
             .resources
             .borrow()
             .values()
@@ -636,8 +642,7 @@ impl DocumentResourceFetcher {
     /// apply once no pending-face borrow is held.
     pub(super) fn CompleteFontResources(&self) -> Vec<(u64, Option<FontFace>)> {
         let mut changes = Vec::new();
-        let results = self
-            .pending_fonts
+        let results = self.FontContext().pending_fonts
             .borrow()
             .iter()
             .enumerate()
@@ -652,7 +657,7 @@ impl DocumentResourceFetcher {
             self.FinishFontAt(index, result);
         }
         let set = self.FontLoadingDocument().FontFaceSet();
-        let mut pending = self.pending_fonts.borrow_mut();
+        let mut pending = self.FontContext().pending_fonts.borrow_mut();
         for face in pending.iter_mut() {
             let connected = set.Has(&face.owner);
             if !connected && face.published {
@@ -692,13 +697,15 @@ impl DocumentResourceFetcher {
     /// before the following token can insert body or execute a script.
     pub fn ProcessFontPreloadMutations(&self, document: &Document) {
         use dom::font_preload::FontPreloadReason;
-        let context = document.FontLoading();
-        for params in context.TakePreloads() {
+        for params in document.TakeLinkPreloads() {
             // LinkLoader::LoadLink runs PreloadHelper::ModulePreloadIfNeeded
             // for the same link transition (link_loader.cc), parser-inserted
             // or script-inserted alike.
             self.ModulePreloadIfNeeded(&params);
-            let previous = self.font_loading.preloads.borrow_mut().remove(&params.node);
+            if !WEB_FONT_RESOURCES {
+                continue;
+            }
+            let previous = self.FontContext().preloads.borrow_mut().remove(&params.node);
             let is_font = params.active
                 && params
                     .rel
@@ -715,6 +722,7 @@ impl DocumentResourceFetcher {
                 }
                 continue;
             }
+            let context = document.FontLoading();
             let pending = match previous {
                 Some((_, previous))
                     if params.reason == FontPreloadReason::MediaChange
@@ -747,7 +755,7 @@ impl DocumentResourceFetcher {
                 }
             };
             let key = params.href.clone().unwrap_or_default();
-            self.font_loading
+            self.FontContext()
                 .preloads
                 .borrow_mut()
                 .insert(params.node, (key, pending.clone()));

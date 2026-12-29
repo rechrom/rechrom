@@ -7,7 +7,7 @@ target_dir="${CARGO_TARGET_DIR:-$PWD/target}"
 out="$target_dir/web"
 mode=
 intl=host
-unset RECHROM_HOST_SCRIPT RECHROM_NO_SCRIPT RECHROM_MINIMAL_WEB_API RECHROM_GUEST_WASM RECHROM_WEB_CRYPTO RECHROM_WEB_MEDIA RECHROM_WEB_IMAGES RECHROM_BUILTIN_AVIF RECHROM_CSS_CORE RECHROM_CSS_MODULES
+unset RECHROM_HOST_SCRIPT RECHROM_NO_SCRIPT RECHROM_MINIMAL_WEB_API RECHROM_WEB_FONT_LOADING RECHROM_GUEST_WASM RECHROM_WEB_CRYPTO RECHROM_WEB_MEDIA RECHROM_WEB_IMAGES RECHROM_BUILTIN_AVIF RECHROM_CSS_CORE RECHROM_CSS_MODULES
 features=()
 scroll_probe=
 for flag in "$@"; do
@@ -26,6 +26,11 @@ for flag in "$@"; do
         continue
       fi ;;
     --builtin-avif) export RECHROM_BUILTIN_AVIF=1; continue ;;
+    --font-loading|--no-font-loading)
+      if [[ -z ${RECHROM_WEB_FONT_LOADING:-} ]]; then
+        if [[ $flag == --font-loading ]]; then export RECHROM_WEB_FONT_LOADING=1; else export RECHROM_WEB_FONT_LOADING=0; fi
+        continue
+      fi ;;
     --images|--no-images)
       if [[ -z ${RECHROM_WEB_IMAGES:-} ]]; then
         if [[ $flag == --images ]]; then export RECHROM_WEB_IMAGES=1; else export RECHROM_WEB_IMAGES=0; fi
@@ -55,9 +60,12 @@ for flag in "$@"; do
       if [[ $intl == host ]]; then intl=$flag; continue; fi ;;
     --compact|--dedup|--with-names) if [[ -z $mode ]]; then mode=$flag; continue; fi ;;
   esac
-  echo "Usage: bash apps/rechrom_web/build.sh [--compact | --dedup | --with-names] [--scroll-probe] [--no-intl | --full-intl] [--minimal-web-api] [--no-script | --host-script] [--guest-wasm | --no-guest-wasm] [--web-crypto | --no-web-crypto] [--media | --no-media | --audio-only | --video-only] [--images | --no-images] [--builtin-avif] [--css-core | --css-modules=NAME,...]" >&2
+  echo "Usage: bash apps/rechrom_web/build.sh [--compact | --dedup | --with-names] [--scroll-probe] [--no-intl | --full-intl] [--minimal-web-api] [--font-loading | --no-font-loading] [--no-script | --host-script] [--guest-wasm | --no-guest-wasm] [--web-crypto | --no-web-crypto] [--media | --no-media | --audio-only | --video-only] [--images | --no-images] [--builtin-avif] [--css-core | --css-modules=NAME,...]" >&2
   exit 2
 done
+if [[ -z ${RECHROM_WEB_FONT_LOADING:-} && -n ${RECHROM_MINIMAL_WEB_API:-}${RECHROM_NO_SCRIPT:-} ]]; then
+  export RECHROM_WEB_FONT_LOADING=0
+fi
 if [[ -n ${RECHROM_BUILTIN_AVIF:-} ]]; then
   if [[ ${RECHROM_WEB_IMAGES:-} == 0 ]]; then
     echo "--builtin-avif requires images" >&2

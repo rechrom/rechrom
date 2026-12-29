@@ -506,7 +506,7 @@ pub struct ParsedStyleSheet {
     pub source: String,
     pub rules: Vec<ParsedStyleRule>,
     pub layer_statements: Vec<LayerStatement>,
-    pub font_faces: Vec<ParsedFontFaceRule>,
+    pub font_faces: cssom::css_style_sheet::FontFaceRules<ParsedFontFaceRule>,
     pub imports: Vec<ParsedImportRule>,
     pub namespaces: Vec<Rc<crate::style_rule_namespace::StyleRuleNamespace>>,
     pub import_loads: Vec<ImportLoad>,
@@ -1062,7 +1062,7 @@ pub(crate) fn ParseWithImportPolicy(
             .unwrap_or_else(|| text.clone()),
         rules: Vec::new(),
         layer_statements: Vec::new(),
-        font_faces: Vec::new(),
+        font_faces: Default::default(),
         imports: Vec::new(),
         namespaces: Vec::new(),
         import_loads: Vec::new(),
@@ -1167,6 +1167,18 @@ fn Flatten(
             let Some(range) = TakeRange(ranges, RuleType::kFontFace) else {
                 return;
             };
+            if !containers.is_empty() {
+                output.diagnostics.push(Diagnostic {
+                    kind: DiagnosticKind::Unsupported,
+                    offset: range.header_start,
+                    operation: "container-dependent font-face registration",
+                    source_line: 1606,
+                });
+                return;
+            }
+            if !active {
+                return;
+            }
             output.font_faces.push(ParsedFontFaceRule {
                 rule: StyleRuleFontFace::new(match rule.Properties() {
                     CSSPropertyValueSetRuleHandle::Immutable(set) => {
@@ -1182,17 +1194,6 @@ fn Flatten(
                 source_order: position,
                 source_range: range,
             });
-            if !active || !containers.is_empty() {
-                let removed = output.font_faces.pop();
-                if !containers.is_empty() {
-                    output.diagnostics.push(Diagnostic {
-                        kind: DiagnosticKind::Unsupported,
-                        offset: removed.map_or(0, |rule| rule.source_range.header_start),
-                        operation: "container-dependent font-face registration",
-                        source_line: 1606,
-                    });
-                }
-            }
         }
         StyleRuleBase::Keyframes(rule) if CSS_REGISTRY.Contains(CSSModule::Animations) => {
             let Some(range) = TakeRange(ranges, RuleType::kKeyframes) else {

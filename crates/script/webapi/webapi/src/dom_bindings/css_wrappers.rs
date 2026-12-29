@@ -28,7 +28,6 @@ macro_rules! css_area {
             document: &$bindings.document,
             wrappers: &$bindings.css_wrappers,
             next_id: &$bindings.next_collection_id,
-            font_face_sets: &$bindings.font_face_sets,
             cssom_world: &$bindings.cssom_world,
             store: &*$bindings.native_store,
         }
@@ -81,7 +80,9 @@ impl DOMJavaScriptBindings {
     }
 
     pub fn FontFaceSetDidLayout(&mut self) {
-        css_area!(self).FontFaceSetDidLayout(self.services.host.read_font_loading.as_mut())
+        if dom::font_loading::FONT_LOADING_API && self.css_wrappers.borrow().HasFontFaceSets() {
+            css_area!(self).FontFaceSetDidLayout(self.services.host.read_font_loading.as_mut());
+        }
     }
 
     pub(super) fn StyleSheetListOf(&self, scope: HostObjectId) -> HostResult {

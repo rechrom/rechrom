@@ -446,7 +446,7 @@ impl DOMJavaScriptBindings {
                 receiver,
                 interface: "FontFace",
                 member: "loaded",
-            }) => {
+            }) if dom::font_loading::FONT_LOADING_API => {
                 if let Some(continuation) = self
                     .LocalHostObject(receiver)
                     .and_then(|id| self.PrepareFontPromise(id, "loaded", true, &[]))
@@ -458,7 +458,7 @@ impl DOMJavaScriptBindings {
                 receiver,
                 member: "load",
                 arguments,
-            }) => {
+            }) if dom::font_loading::FONT_LOADING_API => {
                 if let Some(continuation) = self
                     .LocalHostObject(receiver)
                     .and_then(|id| self.PrepareFontPromise(id, "load", false, arguments))
@@ -473,7 +473,7 @@ impl DOMJavaScriptBindings {
                 receiver,
                 interface: "FontFaceSet",
                 member: "ready",
-            }) => {
+            }) if dom::font_loading::FONT_LOADING_API => {
                 if let Some(continuation) =
                     self.LocalHostObject(receiver).and_then(|id| self.PrepareFontFaceSetReady(id))
                 {

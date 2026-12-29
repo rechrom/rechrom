@@ -30,6 +30,30 @@ fn main() {
     if editing {
         println!("cargo:rustc-cfg=cssom_editing");
     }
+    let font_loading = [
+        // FontFaceSet's setlike members and check are native over the
+        // Document's FontFaceSet (dom font_loading); load and ready settle
+        // their promises later, so they are host members the facade
+        // prepares with the realm runtime (`font_face_set`).
+        Binding {
+            interface: "FontFaceSet",
+            native: &["status", "check", "iterable", "size", "has", "add", "delete", "clear"],
+            host: &["ready", "load"],
+        },
+        // FontFace (font_face.cc): the constructor, the descriptor
+        // attributes and status are native (`font_face`); load() and the
+        // loaded promise are host members settled from the face's load.
+        Binding {
+            interface: "FontFace",
+            native: &[
+                "constructor", "family", "style", "weight", "stretch", "unicodeRange",
+                "variant", "featureSettings", "variationSettings", "display",
+                "ascentOverride", "descentOverride", "lineGapOverride", "sizeAdjust",
+                "status",
+            ],
+            host: &["load", "loaded"],
+        },
+    ];
     let bound = [
         // DocumentOrShadowRoot::styleSheets (style_sheet_list.cc).
         Binding {
@@ -183,28 +207,6 @@ fn main() {
             },
             host: &[],
         },
-        // FontFaceSet's setlike members and check are native over the
-        // Document's FontFaceSet (dom font_loading); load and ready settle
-        // their promises later, so they are host members the facade
-        // prepares with the realm runtime (`font_face_set`).
-        Binding {
-            interface: "FontFaceSet",
-            native: &["status", "check", "iterable", "size", "has", "add", "delete", "clear"],
-            host: &["ready", "load"],
-        },
-        // FontFace (font_face.cc): the constructor, the descriptor
-        // attributes and status are native (`font_face`); load() and the
-        // loaded promise are host members settled from the face's load.
-        Binding {
-            interface: "FontFace",
-            native: &[
-                "constructor", "family", "style", "weight", "stretch", "unicodeRange",
-                "variant", "featureSettings", "variationSettings", "display",
-                "ascentOverride", "descentOverride", "lineGapOverride", "sizeAdjust",
-                "status",
-            ],
-            host: &["load", "loaded"],
-        },
         // The CSS namespace (css.idl, `css_namespace`): its operations
         // cross as `__idlStatic` calls.
         Binding {
@@ -232,13 +234,17 @@ fn main() {
         native: &[],
         host: &[],
     }));
-    if !container_queries {
-        bindings.retain(|binding| binding.interface != "CSSContainerRule");
-    }
-    webidl_codegen::GenerateBindingsWithSelection(&bindings, |model| {
-        if !container_queries {
-            model.interfaces.retain(|interface| interface.name != "CSSContainerRule");
+    let enabled = |name: &str| match name {
+        "CSSContainerRule" => container_queries,
+        "CSSFontFaceRule" | "CSSFontFeatureValuesRule" | "CSSFontPaletteValuesRule" => {
+            CSS_REGISTRY.Contains(CSSModule::Fonts)
         }
+        _ => true,
+    };
+    bindings.retain(|binding| enabled(binding.interface));
+    let modules = [("FONT_LOADING", &font_loading[..])];
+    webidl_codegen::GenerateSelectedModules(&bindings, &modules, |model| {
+        model.interfaces.retain(|interface| enabled(&interface.name));
         if editing {
             return;
         }

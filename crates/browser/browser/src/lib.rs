@@ -24,7 +24,7 @@ pub use image_decoders::{DefaultImageProvider, ImageProvider, image_decoder};
 pub use webcrypto::{CryptoCompletion, CryptoError, CryptoOperation, CryptoProvider, DefaultCryptoProvider};
 pub mod web_modules {
     pub use crate::web_features::DedicatedWorker;
-    pub use webapi::modules::{IndexedDB, WebAudio, WebGL, WebGPU};
+    pub use webapi::modules::{FontLoading, IndexedDB, WebAudio, WebGL, WebGPU};
 }
 pub mod dom_mutation;
 mod form_submission;
@@ -331,6 +331,9 @@ pub fn CreatePageHostEnvironmentWithPlatform(
     // Standalone Page constructors preserve the standard Web Crypto and media backends.
     // BrowserContext supplies the embedding's selection independently.
     let mut host = page_environment(width, height, services, None);
+    if web_modules::FontLoading::AVAILABLE {
+        host.web_api.register(web_modules::FontLoading);
+    }
     host.web_api.crypto = Some(std::sync::Arc::new(DefaultCryptoProvider));
     host.web_api.images = Some(std::sync::Arc::new(DefaultImageProvider));
     host.set_media_provider(Some(std::sync::Arc::new(DefaultMediaProvider::default())));

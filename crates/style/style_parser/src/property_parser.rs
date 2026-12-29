@@ -52,6 +52,7 @@ mod typography_parser;
 mod viewport_parser;
 
 mod font_parser;
+pub use font_parser::{FontMatchStyle, ParseFontForMatching};
 
 mod border_image_parser;
 mod color_ui_parser;

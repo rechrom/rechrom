@@ -14,6 +14,22 @@ use std::{
     },
 };
 use style_parser::{at_rule_descriptors::AtRuleDescriptorID as D, css_values::Value};
+/// Build availability of the imperative API. Individual Windows still
+/// install its interfaces through the embedding's WebApiFeatures.
+pub const FONT_LOADING_API: bool = match option_env!("RECHROM_WEB_FONT_LOADING") {
+    Some(value) => match value.as_bytes() {
+        b"0" => false,
+        b"1" => true,
+        _ => panic!("RECHROM_WEB_FONT_LOADING must be 0 or 1"),
+    },
+    None => true,
+};
+
+/// CSS-connected faces and script-created faces use the same FontResource
+/// and preload cache. System font selection needs neither.
+pub const WEB_FONT_RESOURCES: bool = FONT_LOADING_API
+    || style_values::css_registry::CSS_REGISTRY.Contains(style_values::css_registry::CSSModule::Fonts);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FontFaceLoadStatus {
     Unloaded,
@@ -256,7 +272,6 @@ impl FontFace {
 }
 pub struct FontLoadingDocument {
     faces: RefCell<HashMap<FontFaceOwner, Weak<FontFace>>>,
-    preloads: RefCell<VecDeque<crate::font_preload::FontPreloadMutation>>,
     manager: RefCell<Option<Rc<RefCell<RenderBlockingResourceManager>>>>,
     lifetime: RefCell<Arc<AtomicBool>>,
     has_window: Cell<bool>,
@@ -268,7 +283,6 @@ impl Default for FontLoadingDocument {
     fn default() -> Self {
         Self {
             faces: RefCell::new(HashMap::new()),
-            preloads: RefCell::new(VecDeque::new()),
             manager: RefCell::new(None),
             lifetime: RefCell::new(Arc::new(AtomicBool::new(false))),
             has_window: Cell::new(false),
@@ -279,12 +293,6 @@ impl Default for FontLoadingDocument {
     }
 }
 impl FontLoadingDocument {
-    pub(crate) fn RecordPreload(&self, mutation: crate::font_preload::FontPreloadMutation) {
-        self.preloads.borrow_mut().push_back(mutation);
-    }
-    pub fn TakePreloads(&self) -> VecDeque<crate::font_preload::FontPreloadMutation> {
-        std::mem::take(&mut *self.preloads.borrow_mut())
-    }
     pub fn BindDocument(
         &self,
         lifetime: Arc<AtomicBool>,
@@ -637,6 +645,7 @@ impl crate::persistent_document::PersistentDocument {
             .get(&self.Node(self.Root()).Id())
             .expect("Document font loading supplement")
             .font_loading
+            .get_or_init(Default::default)
             .clone();
         owner.BindDocument(
             self.NativeExecutionContextLifetime(),

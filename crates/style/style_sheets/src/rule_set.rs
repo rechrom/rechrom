@@ -2275,9 +2275,9 @@ impl RuleSet {
                         );
                     }
                 }
-                FontFace(_) => self.AddFontFaceRule(TypedRuleRef::new(base.clone()), layer.clone()),
-                FontPaletteValues(rule) => self.AddFontPaletteValuesRule(rule.clone()),
-                FontFeatureValues(rule) => {
+                FontFace(_) if CSS_REGISTRY.Contains(CSSModule::Fonts) => self.AddFontFaceRule(TypedRuleRef::new(base.clone()), layer.clone()),
+                FontPaletteValues(rule) if CSS_REGISTRY.Contains(CSSModule::Fonts) => self.AddFontPaletteValuesRule(rule.clone()),
+                FontFeatureValues(rule) if CSS_REGISTRY.Contains(CSSModule::Fonts) => {
                     self.AddFontFeatureValuesRule(rule.clone(), layer.clone())
                 }
                 Keyframes(rule) => self.AddKeyframesRule(rule.clone(), layer.clone()),

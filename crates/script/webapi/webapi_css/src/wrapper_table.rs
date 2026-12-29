@@ -12,7 +12,8 @@
 
 use crate::bindings::{CSSReceiver, CSSWrappers};
 use crate::style_sheet::{RulePath, StyleSheetRef};
-use dom::font_loading::FontFace as DOMFontFace;
+use dom::font_loading::{FontFace as DOMFontFace, FONT_LOADING_API};
+use crate::font_face_set::FontFaceSetDocument;
 use javascript::javascript_runtime::{HostObjectRef, HostValue};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -55,6 +56,12 @@ pub struct CSSWrapperTable {
     /// The declaration wrappers whose interceptor object exists (the
     /// runtime keeps it as the id's wrapper once created).
     interceptors: HashSet<u64>,
+    fonts: [FontWrappers; FONT_LOADING_API as usize],
+}
+
+#[derive(Default)]
+struct FontWrappers {
+    sets: HashMap<u64, Rc<FontFaceSetDocument>>,
     /// The FontFace of each FontFace wrapper (the ScriptWrappable its V8
     /// wrapper keeps alive), by DOM owner identity.
     font_faces: HashMap<u64, Rc<DOMFontFace>>,
@@ -109,20 +116,32 @@ impl CSSWrapperTable {
                 node(scope).map(|scope| CSSReceiver::StyleSheetList { scope })
             }
             CSSWrapperKey::FontFace(owner) => self
-                .font_faces
-                .contains_key(&owner)
+                .fonts.first()
+                .is_some_and(|fonts| fonts.font_faces.contains_key(&owner))
                 .then_some(CSSReceiver::FontFace { owner }),
         })
     }
 
     /// The FontFace of FontFace wrapper key `owner`.
     pub fn FontFace(&self, owner: u64) -> Option<Rc<DOMFontFace>> {
-        self.font_faces.get(&owner).cloned()
+        self.fonts.first()?.font_faces.get(&owner).cloned()
+    }
+
+    pub fn HasFontFaceSets(&self) -> bool {
+        self.fonts.first().is_some_and(|fonts| !fonts.sets.is_empty())
+    }
+
+    pub(crate) fn ExistingFontFaceSet(&self, id: u64) -> Option<Rc<FontFaceSetDocument>> {
+        self.fonts.first()?.sets.get(&id).cloned()
+    }
+
+    pub(crate) fn FontFaceSetDocument(&mut self, id: u64) -> Rc<FontFaceSetDocument> {
+        self.fonts.first_mut().expect("FontLoading installed").sets.entry(id).or_default().clone()
     }
 
     /// The shared cell of the FontFaces' `loaded` promises.
     pub fn LoadedPromises(&self) -> Rc<RefCell<HashMap<u64, HostValue>>> {
-        self.loaded_promises.clone()
+        self.fonts.first().expect("FontLoading installed").loaded_promises.clone()
     }
 
     /// Bind wrapper `id` to `key` (FontFaceSet binds its EventTarget).
@@ -270,6 +289,7 @@ impl CSSWrappers for CSSWrapperIds<'_> {
         let owner = face.Owner().0;
         self.table
             .borrow_mut()
+            .fonts.first_mut().expect("FontLoading installed")
             .font_faces
             .entry(owner)
             .or_insert_with(|| face.clone());

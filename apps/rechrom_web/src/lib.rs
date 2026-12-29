@@ -67,8 +67,14 @@ impl Browser {
         let host_script = option_env!("RECHROM_HOST_SCRIPT").is_some();
         let quickjs = !host_script && option_env!("RECHROM_NO_SCRIPT").is_none();
         let minimal = option_env!("RECHROM_MINIMAL_WEB_API").is_some();
-        let features = if minimal {
-            browser_app::web_modules::minimal
+        let features: fn(Option<&std::path::Path>) -> browser_app::WebFeatures = if minimal || host_script {
+            |profile| {
+                let mut features = browser_app::web_modules::minimal(profile);
+                if browser_app::web_modules::FontLoading::AVAILABLE {
+                    features.web_api.register(browser_app::web_modules::FontLoading);
+                }
+                features
+            }
         } else {
             browser_app::web_modules::full
         };
@@ -125,6 +131,7 @@ impl Browser {
             }
         };
         if host_script {
+            options.features = features;
             options.script = Some(Arc::new(platform_web::WebScriptRuntimeProvider));
         }
         // Construct the trait object only on the enabled path. A conditional

@@ -68,7 +68,7 @@ impl DocumentResourceFetcher {
         let document = self.document.borrow();
         let document = document.GetDocument();
         let origin = loader::fetch::DocumentRequestOrigin(document);
-        let security = self.font_loading.security.borrow().clone().ok_or_else(|| {
+        let security = self.fetch_security.borrow().clone().ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::Unsupported,
                 "SVG resource document fetch requires the frame security owner",

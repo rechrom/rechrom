@@ -62,6 +62,13 @@ pub(crate) fn GeneratedBindings() -> &'static GeneratedBindingTable {
             (IDLArea::Dom, webapi_dom::bindings::INTERFACES),
             (IDLArea::Html, webapi_html::bindings::INTERFACES),
             (IDLArea::Css, webapi_css::bindings::INTERFACES),
+            // Native receiver dispatch only. The Window's installed
+            // interfaces are selected separately by WebApiFeatures.
+            (IDLArea::Css, if dom::font_loading::FONT_LOADING_API {
+                webapi_css::idl::FONT_LOADING_INTERFACES
+            } else {
+                &[]
+            }),
             (IDLArea::Fetch, webapi_fetch::bindings::INTERFACES),
             (IDLArea::Canvas, webapi_canvas::bindings::INTERFACES),
         ] {
@@ -597,7 +604,7 @@ impl DOMJavaScriptBindings {
         if interface == "CSSStyleSheet" {
             return self.ConstructCSSStyleSheet(rest);
         }
-        if interface == "FontFace" {
+        if dom::font_loading::FONT_LOADING_API && interface == "FontFace" {
             return self.ConstructFontFace(rest);
         }
         if let Some(result) = self.ConstructDOMObject(interface, rest) {

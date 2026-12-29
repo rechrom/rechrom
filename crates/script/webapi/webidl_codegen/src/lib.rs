@@ -62,6 +62,15 @@ pub fn GenerateBindings(bindings: &[Binding]) {
 /// and FOO_BOOTSTRAP_SOURCE. Shared types and dictionaries are generated
 /// once. Base interfaces must be installed before extensions.
 pub fn GenerateBindingsWithModules(core: &[Binding], modules: &[(&str, &[Binding])]) {
+    GenerateSelectedModules(core, modules, |_| {});
+}
+
+/// Select members and interfaces before splitting the generated registries.
+pub fn GenerateSelectedModules(
+    core: &[Binding],
+    modules: &[(&str, &[Binding])],
+    select: impl FnOnce(&mut model::Model),
+) {
     let mut bindings = core.to_vec();
     for (_, group) in modules {
         for binding in *group {
@@ -72,7 +81,7 @@ pub fn GenerateBindingsWithModules(core: &[Binding], modules: &[(&str, &[Binding
             bindings.push(*binding);
         }
     }
-    Write(Some(bindings), false, modules, |_| {});
+    Write(Some(bindings), false, modules, select);
 }
 
 /// [`GenerateBindings`] with the [Reflect] default methods (see

@@ -69,7 +69,9 @@ impl CSSStyleSheetImportRequest {
             out.extend(rule.ImportedFontFaces());
         }
         let mut out = Vec::new();
-        Collect(&self.rule, &mut out);
+        if CSS_REGISTRY.Contains(CSSModule::Fonts) {
+            Collect(&self.rule, &mut out);
+        }
         out
     }
 }
@@ -152,7 +154,7 @@ fn PreserveStyleSheetOwnerMetadata(source: &CSSStyleSheet, target: &mut CSSStyle
         for rule in &mut target.rules {
             rule.media_conditions.insert(0, media.clone());
         }
-        for face in &mut target.font_faces {
+        for face in target.font_faces.iter_mut() {
             face.media_conditions.insert(0, media.clone());
         }
         for keyframes in &mut target.keyframes {

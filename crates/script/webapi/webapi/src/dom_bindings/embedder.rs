@@ -271,7 +271,6 @@ impl DOMJavaScriptBindings {
             dom_implementations: Default::default(),
             attr_nodes: Default::default(),
             text_track_lists: Default::default(),
-            font_face_sets: Default::default(),
             selection_object: Rc::new(dom_objects::SelectionOwner),
             _mutation_observer_host: mutation_observer_host,
             task_attribution_tracker: Default::default(),

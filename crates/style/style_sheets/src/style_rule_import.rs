@@ -61,7 +61,7 @@ pub struct StyleRuleImport {
     /// The attached child sheet's @font-face rules as the loader projected
     /// them (their compiled descriptor owners keep their identity). Rechrom
     /// registers web fonts from these CSSOM projections, not from RuleSet.
-    imported_font_faces: RefCell<Vec<cssom::CSSFontFaceRule>>,
+    imported_font_faces: RefCell<cssom::css_style_sheet::FontFaceRules<cssom::CSSFontFaceRule>>,
     requested: Cell<bool>,
     supported: bool,
     origin_clean: OriginClean,
@@ -88,7 +88,7 @@ impl StyleRuleImport {
             supports_string,
             media_queries,
             style_sheet: RefCell::new(None),
-            imported_font_faces: RefCell::new(Vec::new()),
+            imported_font_faces: Default::default(),
             requested: Cell::new(false),
             supported,
             origin_clean,
@@ -122,11 +122,11 @@ impl StyleRuleImport {
     pub fn AttachImportedContents(&self, contents: Rc<StyleSheetContents>) {
         *self.style_sheet.borrow_mut() = Some(contents);
     }
-    pub fn SetImportedFontFaces(&self, font_faces: Vec<cssom::CSSFontFaceRule>) {
+    pub fn SetImportedFontFaces(&self, font_faces: cssom::css_style_sheet::FontFaceRules<cssom::CSSFontFaceRule>) {
         *self.imported_font_faces.borrow_mut() = font_faces;
     }
     pub fn ImportedFontFaces(&self) -> Vec<cssom::CSSFontFaceRule> {
-        self.imported_font_faces.borrow().clone()
+        self.imported_font_faces.borrow().to_vec()
     }
     pub fn MediaQueries(&self) -> Rc<QuerySet> {
         self.media_queries.clone()

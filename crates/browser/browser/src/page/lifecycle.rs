@@ -389,9 +389,11 @@ impl PageLifecycle<'_> {
             return Ok(true);
         }
         // FontFaceSetDocument::DidLayout (local_frame_view.cc:1894-1920).
-        for frame in self.state.FrameTree().FramesInTreeOrder() {
-            if let Some(window) = frame.DomWindow() {
-                window.FontFaceSetDidLayout();
+        if dom::font_loading::FONT_LOADING_API {
+            for frame in self.state.FrameTree().FramesInTreeOrder() {
+                if let Some(window) = frame.DomWindow() {
+                    window.FontFaceSetDidLayout();
+                }
             }
         }
         // RunPaintLifecyclePhase pushes every painted artifact.
