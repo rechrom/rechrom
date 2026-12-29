@@ -933,6 +933,30 @@ pub struct CompositedAnimationPropertyBinding {
     pub node_id: u64,
     pub property: CompositedAnimationProperty,
     pub element_id: foundation::CompositorElementId,
+    pub reference_box: Option<Size>,
+}
+
+impl CompositedAnimationPropertyBinding {
+    // ComputedStyleUtils::ReferenceBoxForTransform, as consumed by
+    // CompositorAnimations (compositor_animations.cc:1015-1021). Use the
+    // same local CSS box as TransformAndOrigin. SVG descendants without
+    // a CSS layout box need their own SVG reference geometry.
+    pub fn Transform(
+        node_id: u64,
+        element_id: foundation::CompositorElementId,
+        cursor: PaintFragmentCursor<'_>,
+    ) -> Self {
+        let fragment = cursor.PaintData();
+        let reference_box = fragment.Style()
+            .filter(|_| !IsSvgLayoutChild(fragment.paint.SourceKind()))
+            .map(|style| ResolveTransformReferenceRect(
+                TransformReferenceBoxForStyle(style),
+                fragment.ViewSize(),
+                fragment.Borders(),
+                fragment.Padding(),
+            ).size);
+        Self { node_id, property: CompositedAnimationProperty::Transform, element_id, reference_box }
+    }
 }
 
 pub struct PrePaintTreeWalk {
@@ -8510,7 +8534,9 @@ impl PrePaintTreeWalk {
                     rejection = 4;
                     break;
                 }
-                transform_proposals.insert(key, (current.clone(), matrix, origin, fragment.ViewNodeId()));
+                transform_proposals.insert(
+                    key, (current.clone(), matrix, origin, fragment.ViewNodeId(), reference_rect.size),
+                );
             }
             if rejection != 0 {
                 break;
@@ -8581,7 +8607,7 @@ impl PrePaintTreeWalk {
             self.PropertyValuesChangedOutsideWalk();
         }
         let mut update = DirectCompositedAnimationPropertyUpdate::default();
-        for (_, (node, matrix, origin, node_id)) in transform_proposals {
+        for (_, (node, matrix, origin, node_id, size)) in transform_proposals {
             let store = &mut self.property_node_store;
             paint_artifact::property_cell::with_writer(|writer| {
                 store.DirectlyUpdateTransform(
@@ -8604,6 +8630,7 @@ impl PrePaintTreeWalk {
                     node_id,
                     property: CompositedAnimationProperty::Transform,
                     element_id,
+                    reference_box: Some(size),
                 });
             }
         }
@@ -8622,6 +8649,7 @@ impl PrePaintTreeWalk {
                     node_id,
                     property: CompositedAnimationProperty::Opacity,
                     element_id,
+                    reference_box: None,
                 });
             }
         }
@@ -8679,6 +8707,7 @@ impl PrePaintTreeWalk {
     ) -> Vec<CompositedAnimationPropertyBinding> {
         fn collect_transform(
             node_id: u64,
+            cursor: PaintFragmentCursor<'_>,
             node: Option<&Arc<TransformPaintPropertyNode>>,
             seen: &mut HashSet<u64>,
             output: &mut Vec<CompositedAnimationPropertyBinding>,
@@ -8692,11 +8721,9 @@ impl PrePaintTreeWalk {
                     && foundation::CompositorElementId::IsValidInternalValue(internal)
                     && seen.insert(internal)
                 {
-                    output.push(CompositedAnimationPropertyBinding {
-                        node_id,
-                        property: CompositedAnimationProperty::Transform,
-                        element_id,
-                    });
+                    output.push(CompositedAnimationPropertyBinding::Transform(
+                        node_id, element_id, cursor,
+                    ));
                 }
                 node = current.Parent(access);
             }
@@ -8722,6 +8749,7 @@ impl PrePaintTreeWalk {
                         node_id,
                         property: CompositedAnimationProperty::Opacity,
                         element_id,
+                        reference_box: None,
                     });
                 }
                 node = current.Parent(access);
@@ -8746,9 +8774,9 @@ impl PrePaintTreeWalk {
             let data = cursor
                 .PrePaintData::<PrePaintFragmentData>()
                 .filter(|data| data.WasWalked())?;
-            Some((*node_id, data))
+            Some((*node_id, cursor, data))
         });
-        for (node_id, data) in walked {
+        for (node_id, cursor, data) in walked {
             matched.insert(node_id);
             let Some(state) = data.LocalBorderBoxPropertiesRef() else {
                 continue;
@@ -8785,7 +8813,7 @@ impl PrePaintTreeWalk {
                 ],
             );
             if applies_transform {
-                collect_transform(node_id, Some(&state.transform), &mut seen_transforms, &mut output);
+                collect_transform(node_id, cursor, Some(&state.transform), &mut seen_transforms, &mut output);
             }
             if applies_opacity {
                 collect_effect(node_id, Some(&state.effect), &mut seen_effects, &mut output);

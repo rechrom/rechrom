@@ -183,6 +183,7 @@ impl super::lifecycle::PageLifecycle<'_> {
                     }
                 },
                 element_id: binding.element_id.GetInternalValue(),
+                reference_box: binding.reference_box,
             })
             .collect::<Vec<_>>();
         let executor = self.state.compositor_executor.clone();

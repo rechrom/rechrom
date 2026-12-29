@@ -1115,12 +1115,16 @@ fn CompositorPropertyAnimationMutation(
                 unreachable!()
             };
             let mut curve = layerize::commit::animation::KeyframedTransformAnimationCurve::default();
-            for (offset, value) in keyframes {
+            let size = candidate.DependentBoxSize(
+                animation::compositor_animations::CompositorTargetProperty::Transform,
+                binding.reference_box,
+            )?;
+            for (offset, value) in keyframes.Resolve(size) {
                 curve.AddKeyframe(
                     scroll_animation::TimeDelta::Microseconds(
                         (candidate.timing.duration.max(0.0) * offset * 1_000_000.0) as i64,
                     ),
-                    value.clone(),
+                    value,
                     CompositorAnimationTimingFunction(&candidate.timing.easing),
                 );
             }

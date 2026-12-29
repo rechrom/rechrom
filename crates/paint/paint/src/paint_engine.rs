@@ -536,7 +536,12 @@ fn CollectCompositedAnimationPropertyUpdate(
     }
 
     impl Collector {
-        fn transform(&mut self, node_id: u64, node: &Arc<TransformPaintPropertyNode>) {
+        fn transform(
+            &mut self,
+            node_id: u64,
+            cursor: layout::result::PaintFragmentCursor<'_>,
+            node: &Arc<TransformPaintPropertyNode>,
+        ) {
             if !self.valid
                 || !self
                     .seen_transforms
@@ -560,11 +565,9 @@ fn CollectCompositedAnimationPropertyUpdate(
                     && self.seen_transform_bindings.insert(internal)
                 {
                     self.bindings
-                        .push(prepaint::CompositedAnimationPropertyBinding {
-                            node_id,
-                            property: prepaint::CompositedAnimationProperty::Transform,
-                            element_id,
-                        });
+                        .push(prepaint::CompositedAnimationPropertyBinding::Transform(
+                            node_id, element_id, cursor,
+                        ));
                 }
                 match paint_artifact::property_cell::with_access(|a| node.lifecycle.node_changed(a)) {
                     PaintPropertyChangeType::Unchanged => {}
@@ -582,7 +585,7 @@ fn CollectCompositedAnimationPropertyUpdate(
                 }
             }
             if let Some(parent) = &parent {
-                self.transform(node_id, parent);
+                self.transform(node_id, cursor, parent);
             }
         }
 
@@ -614,6 +617,7 @@ fn CollectCompositedAnimationPropertyUpdate(
                             node_id,
                             property: prepaint::CompositedAnimationProperty::Opacity,
                             element_id,
+                            reference_box: None,
                         });
                 }
                 match paint_artifact::property_cell::with_access(|a| node.lifecycle.node_changed(a)) {
@@ -643,12 +647,13 @@ fn CollectCompositedAnimationPropertyUpdate(
         fn occurrence(
             &mut self,
             node_id: u64,
+            cursor: layout::result::PaintFragmentCursor<'_>,
             data: &prepaint::fragment_data::PrePaintFragmentData,
         ) {
             self.matched_targets.insert(node_id);
             let (transform, effect) = OwnAnimatedPropertyStarts(data);
             if let Some(transform) = &transform {
-                self.transform(node_id, transform);
+                self.transform(node_id, cursor, transform);
             }
             if let Some(effect) = &effect {
                 self.effect(node_id, effect);
@@ -664,7 +669,7 @@ fn CollectCompositedAnimationPropertyUpdate(
     pre_paint.VisitWalkedOccurrences(root, &mut |cursor, data| {
         let node_id = cursor.PaintData().ViewNodeId();
         if targeted_nodes.contains(&node_id) {
-            collector.occurrence(node_id, data);
+            collector.occurrence(node_id, cursor, data);
         }
     });
     if collector.matched_targets.len() != targeted_nodes.len() {

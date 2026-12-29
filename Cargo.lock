@@ -113,6 +113,7 @@ dependencies = [
  "compositor_animation",
  "compositor_tree",
  "cssom",
+ "foundation",
  "scroll_animation",
  "style_values",
 ]

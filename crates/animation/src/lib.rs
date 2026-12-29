@@ -10,6 +10,7 @@ use compositor_animation::keyframed_animation_curve::{
     CanInterpolateTransformOperations, TransformOperation, TransformOperations,
 };
 use cssom::CSSDeclaration;
+use foundation::{FloatValueForLength, LayoutSize, Length};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
@@ -225,7 +226,50 @@ pub enum CSSAnimationEventDetail {
 #[derive(Clone, Debug)]
 pub enum CompositorPropertyCurve {
     Opacity(Vec<(f64, f32)>),
-    Transform(Vec<(f64, TransformOperations)>),
+    Transform(CompositorTransformCurve),
+}
+
+// CompositorKeyframeTransform retains the computed lengths until the
+// target's transform reference box is known (compositor_animations.cc:
+// 895-906,1015-1021). cc only receives resolved gfx operations.
+#[derive(Clone, Debug)]
+enum KeyframeTransformOperation {
+    Translate { x: Length, y: Length, z: f64 },
+    Fixed(TransformOperation),
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CompositorTransformCurve {
+    keyframes: Vec<(f64, Vec<KeyframeTransformOperation>)>,
+    depends_on_width: bool,
+    depends_on_height: bool,
+}
+
+impl CompositorTransformCurve {
+    // KeyframeEffect::UpdateBoxSizeAndCheckTransformAxisAlignment
+    // (keyframe_effect.cc:615-656). Only a change on a dependent axis
+    // requires a new compositor model. A missing box isn't a zero-size box.
+    fn DependentBoxSize(&self, reference: Option<LayoutSize>) -> Option<LayoutSize> {
+        Some(LayoutSize {
+            width: if self.depends_on_width { reference?.width } else { 0.0 },
+            height: if self.depends_on_height { reference?.height } else { 0.0 },
+        })
+    }
+
+    // ToGfxTransformOperations (animation_translation_util.cc:41-72).
+    pub fn Resolve(&self, size: LayoutSize) -> Vec<(f64, TransformOperations)> {
+        self.keyframes.iter().map(|(offset, operations)| {
+            let values = operations.iter().map(|operation| match operation {
+                KeyframeTransformOperation::Translate { x, y, z } => TransformOperation::Translate {
+                    x: FloatValueForLength(x, size.width as f32) as f64,
+                    y: FloatValueForLength(y, size.height as f32) as f64,
+                    z: *z,
+                },
+                KeyframeTransformOperation::Fixed(value) => value.clone(),
+            }).collect();
+            (*offset, values)
+        }).collect()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -1615,7 +1659,15 @@ fn ParseAngleDegrees(value: &str) -> Option<f64> {
     }
 }
 
-fn ParseTransformOperations(value: &str) -> Option<TransformOperations> {
+fn ParseTranslationLength(value: &str) -> Option<Length> {
+    if let Some(percent) = value.strip_suffix('%') {
+        return ParseNumber(percent).map(Length::Percent);
+    }
+    ParseLengthPx(value).map(Length::Fixed)
+}
+
+fn ParseTransformOperations(value: &str) -> Option<Vec<KeyframeTransformOperation>> {
+    use KeyframeTransformOperation::{Fixed, Translate};
     let value = value.trim();
     if value == "none" {
         return Some(Vec::new());
@@ -1633,51 +1685,47 @@ fn ParseTransformOperations(value: &str) -> Option<TransformOperations> {
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>();
         let operation = match name {
-            "translateY" if arguments.len() == 1 => TransformOperation::Translate {
-                x: 0.0,
-                y: ParseLengthPx(arguments[0])?,
+            "translateY" if arguments.len() == 1 => Translate {
+                x: Length::Fixed(0),
+                y: ParseTranslationLength(arguments[0])?,
                 z: 0.0,
             },
-            "translateX" if arguments.len() == 1 => TransformOperation::Translate {
-                x: ParseLengthPx(arguments[0])?,
-                y: 0.0,
+            "translateX" if arguments.len() == 1 => Translate {
+                x: ParseTranslationLength(arguments[0])?,
+                y: Length::Fixed(0),
                 z: 0.0,
             },
-            "translate" if (1..=2).contains(&arguments.len()) => TransformOperation::Translate {
-                x: ParseLengthPx(arguments[0])?,
-                y: arguments
-                    .get(1)
-                    .map_or(Some(0.0), |value| ParseLengthPx(value))?,
+            "translate" if (1..=2).contains(&arguments.len()) => Translate {
+                x: ParseTranslationLength(arguments[0])?,
+                y: ParseTranslationLength(arguments.get(1).copied().unwrap_or("0"))?,
                 z: 0.0,
             },
-            "translate3d" if arguments.len() == 3 => TransformOperation::Translate {
-                x: ParseLengthPx(arguments[0])?,
-                y: ParseLengthPx(arguments[1])?,
+            "translate3d" if arguments.len() == 3 => Translate {
+                x: ParseTranslationLength(arguments[0])?,
+                y: ParseTranslationLength(arguments[1])?,
                 z: ParseLengthPx(arguments[2])?,
             },
             "scale" if (1..=2).contains(&arguments.len()) => {
                 let x = ParseNumber(arguments[0])?;
-                TransformOperation::Scale {
+                Fixed(TransformOperation::Scale {
                     x,
-                    y: arguments
-                        .get(1)
-                        .map_or(Some(x), |value| ParseNumber(value))?,
+                    y: arguments.get(1).map_or(Some(x), |value| ParseNumber(value))?,
                     z: 1.0,
-                }
+                })
             }
-            "scaleX" if arguments.len() == 1 => TransformOperation::Scale {
+            "scaleX" if arguments.len() == 1 => Fixed(TransformOperation::Scale {
                 x: ParseNumber(arguments[0])?,
                 y: 1.0,
                 z: 1.0,
-            },
-            "scaleY" if arguments.len() == 1 => TransformOperation::Scale {
+            }),
+            "scaleY" if arguments.len() == 1 => Fixed(TransformOperation::Scale {
                 x: 1.0,
                 y: ParseNumber(arguments[0])?,
                 z: 1.0,
-            },
-            "rotate" | "rotateZ" if arguments.len() == 1 => TransformOperation::RotateZ {
+            }),
+            "rotate" | "rotateZ" if arguments.len() == 1 => Fixed(TransformOperation::RotateZ {
                 degrees: ParseAngleDegrees(arguments[0])?,
-            },
+            }),
             _ => return None,
         };
         operations.push(operation);
@@ -1764,25 +1812,35 @@ fn CompositorCurves(definition: &CSSAnimationDefinition) -> Option<Vec<Composito
             }
             curves.push(CompositorPropertyCurve::Opacity(values));
         } else {
-            let values = definition
-                .keyframes
-                .iter()
-                .filter_map(|frame| {
-                    frame
-                        .declarations
-                        .iter()
-                        .rev()
-                        .find(|value| value.property == property && !value.important)
-                        .and_then(|value| ParseTransformOperations(&value.value))
-                        .map(|value| (frame.offset, value))
-                })
-                .collect::<Vec<_>>();
-            if values.first().is_none_or(|value| value.0 != 0.0)
-                || values.last().is_none_or(|value| value.0 != 1.0)
+            let mut curve = CompositorTransformCurve::default();
+            for frame in &definition.keyframes {
+                let Some(value) = frame.declarations.iter().rev()
+                    .find(|value| value.property == property && !value.important)
+                else {
+                    continue;
+                };
+                // Never skip an unsupported intermediate transform and
+                // silently interpolate across the missing keyframe.
+                let Some(operations) = ParseTransformOperations(&value.value) else {
+                    TraceCompositorCurveRejection(definition, 4, 2, curve.keyframes.len(), 0, 0);
+                    return None;
+                };
+                for operation in &operations {
+                    if let KeyframeTransformOperation::Translate { x, y, .. } = operation {
+                        curve.depends_on_width |= x.MayHavePercentDependence();
+                        curve.depends_on_height |= y.MayHavePercentDependence();
+                    }
+                }
+                curve.keyframes.push((frame.offset, operations));
+            }
+            if curve.keyframes.first().is_none_or(|value| value.0 != 0.0)
+                || curve.keyframes.last().is_none_or(|value| value.0 != 1.0)
             {
-                TraceCompositorCurveRejection(definition, 4, 2, values.len(), 0, 0);
+                TraceCompositorCurveRejection(definition, 4, 2, curve.keyframes.len(), 0, 0);
                 return None;
             }
+            // Compatibility depends on operation types alone.
+            let values = curve.Resolve(LayoutSize::default());
             if !CompatibleTransformKeyframes(&values) {
                 let incompatible = values
                     .windows(2)
@@ -1792,7 +1850,7 @@ fn CompositorCurves(definition: &CSSAnimationDefinition) -> Option<Vec<Composito
                 TraceCompositorCurveRejection(definition, 5, 2, values.len(), left, right);
                 return None;
             }
-            curves.push(CompositorPropertyCurve::Transform(values));
+            curves.push(CompositorPropertyCurve::Transform(curve));
         }
     }
     Some(curves)
@@ -2243,5 +2301,68 @@ mod tests {
             }),
             Err(AnimationError::OutOfOrderFrame)
         ));
+    }
+
+    #[test]
+    fn compositor_resolves_percentage_pivot_and_rebinds_on_resize() {
+        use compositor_animations::{CompositorAnimationBinding, CompositorTargetProperty};
+        use compositor_animation::compositor_mutation::PropertyAnimationMutation;
+        use compositor_animation::gfx_keyframe_model::LimitDirection;
+        use compositor_animation::keyframe_model::CompositorAnimationCurve;
+        use scroll_animation::{TimeDelta, TimeTicks};
+
+        let mut engine = AnimationEngine::new();
+        let keyframe = |offset, angle| CSSKeyframe {
+            offset,
+            declarations: vec![CSSDeclaration {
+                property: "transform".into(),
+                value: format!("translate(50%,25%) rotate({angle}deg) translate(-50%,-25%)"),
+                important: false,
+            }],
+        };
+        let definition = CSSAnimationDefinition {
+            key: CSSAnimationKey { node_id: 7, list_index: 0 },
+            name: "spin".into(),
+            timing: CSSAnimationTiming {
+                delay: 0.0,
+                duration: 1.0,
+                iterations: f64::INFINITY,
+                direction: CSSPlaybackDirection::Normal,
+                fill: CSSFillMode::None,
+                play_state: CSSPlayState::Running,
+                easing: CSSTimingFunction::Linear,
+            },
+            keyframes: vec![keyframe(0.0, 0), keyframe(1.0, 360)],
+        };
+        engine.UpdateCSSAnimations(vec![definition], None);
+        let mut binding = CompositorAnimationBinding {
+            node_id: 7,
+            property: CompositorTargetProperty::Transform,
+            element_id: 17,
+            reference_box: None,
+        };
+        let clock = |_| TimeTicks::default();
+        assert!(engine.PlanCompositorAnimationStarts(&[binding], &clock).is_empty());
+        for (width, height) in [(80.0, 40.0), (120.0, 40.0), (120.0, 60.0)] {
+            binding.reference_box = Some(LayoutSize { width, height });
+            let mut starts = engine.PlanCompositorAnimationStarts(&[binding], &clock);
+            assert_eq!(starts.len(), 1);
+            let start = starts.pop().unwrap();
+            let PropertyAnimationMutation::Install {
+                curve: CompositorAnimationCurve::Transform(curve), ..
+            } = start.mutation else { panic!("expected a cc transform curve") };
+            let x = width / 2.0;
+            let y = height / 4.0;
+            assert_eq!(
+                curve.GetValue(TimeDelta::Microseconds(250_000), LimitDirection::RIGHT),
+                vec![
+                    TransformOperation::Translate { x, y, z: 0.0 },
+                    TransformOperation::RotateZ { degrees: 90.0 },
+                    TransformOperation::Translate { x: -x, y: -y, z: 0.0 },
+                ]
+            );
+            engine.DidStartAnimationOnCompositor(start.key, start.property, start.installation);
+            assert!(engine.PlanCompositorAnimationStarts(&[binding], &clock).is_empty());
+        }
     }
 }

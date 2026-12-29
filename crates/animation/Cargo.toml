@@ -4,6 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+foundation = { path = "../base/foundation" }
 style_values = { path = "../base/style_values" }
 browser_tracing = { path = "../base/tracing" }
 cssom = { path = "../dom/cssom" }

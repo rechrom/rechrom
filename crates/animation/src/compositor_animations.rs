@@ -24,6 +24,7 @@ use compositor_animation::keyframed_animation_curve::{
 };
 use compositor_tree::target_property::Type as TargetProperty;
 use compositor_tree::ElementId;
+use foundation::LayoutSize;
 use scroll_animation::{cubic_bezier::CubicBezier, TimeDelta, TimeTicks};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
@@ -63,22 +64,40 @@ impl CompositorTargetProperty {
     }
 }
 
+impl CompositorAnimationCandidate {
+    pub fn DependentBoxSize(
+        &self,
+        property: CompositorTargetProperty,
+        reference: Option<LayoutSize>,
+    ) -> Option<LayoutSize> {
+        if property == CompositorTargetProperty::Opacity {
+            return Some(LayoutSize::default());
+        }
+        self.curves.iter().find_map(|curve| match curve {
+            CompositorPropertyCurve::Transform(value) => value.DependentBoxSize(reference),
+            CompositorPropertyCurve::Opacity(_) => None,
+        })
+    }
+}
+
 /// A composited property's element: Paint's CompositedAnimationPropertyBinding
 /// (the animated node, its property and the property-tree element id
 /// PaintArtifactCompositor assigned), as plain values.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CompositorAnimationBinding {
     pub node_id: u64,
     pub property: CompositorTargetProperty,
     pub element_id: u64,
+    pub reference_box: Option<LayoutSize>,
 }
 
 /// The installed cc KeyframeModel of one CSS animation property.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CompositorAnimationInstallation {
     pub identity: u64,
     pub generation: u64,
     pub element_id: u64,
+    box_size: LayoutSize,
 }
 
 /// A planned Animation::StartAnimationOnCompositor: apply `mutation` to the
@@ -136,6 +155,7 @@ pub fn StartAnimationMutation(
     candidate: &CompositorAnimationCandidate,
     property: CompositorTargetProperty,
     element_id: u64,
+    box_size: LayoutSize,
     start_time: Option<TimeTicks>,
 ) -> Option<PropertyAnimationMutation> {
     let duration = candidate.timing.duration.max(0.0);
@@ -147,8 +167,8 @@ pub fn StartAnimationMutation(
                 CompositorPropertyCurve::Opacity(_) => None,
             })?;
             let mut curve = KeyframedTransformAnimationCurve::default();
-            for (offset, value) in keyframes {
-                curve.AddKeyframe(Seconds(duration * offset), value.clone(), easing());
+            for (offset, value) in keyframes.Resolve(box_size) {
+                curve.AddKeyframe(Seconds(duration * offset), value, easing());
             }
             CompositorAnimationCurve::Transform(curve)
         }
@@ -267,6 +287,10 @@ impl AnimationEngine {
                 duplicate_binding += 1;
                 continue;
             }
+            let Some(box_size) = candidate.DependentBoxSize(property, binding.reference_box) else {
+                unsupported_mutation += 1;
+                continue;
+            };
             let identity = CompositorAnimationIdentity(candidate.effect_id, property);
             if css
                 .compositor
@@ -276,6 +300,7 @@ impl AnimationEngine {
                     current.identity == identity
                         && current.generation == candidate.generation
                         && current.element_id == binding.element_id
+                        && current.box_size == box_size
                 })
             {
                 already_installed += 1;
@@ -283,7 +308,7 @@ impl AnimationEngine {
             }
             let start_time = CompositorStartTime(candidate, time_ticks);
             let Some(mutation) =
-                StartAnimationMutation(candidate, property, binding.element_id, start_time)
+                StartAnimationMutation(candidate, property, binding.element_id, box_size, start_time)
             else {
                 unsupported_mutation += 1;
                 continue;
@@ -295,6 +320,7 @@ impl AnimationEngine {
                     identity,
                     generation: candidate.generation,
                     element_id: binding.element_id,
+                    box_size,
                 },
                 mutation,
             });
@@ -370,9 +396,9 @@ impl AnimationEngine {
                 return false;
             };
             let start_time = CompositorStartTime(candidate, time_ticks);
-            let Some(mutation) =
-                StartAnimationMutation(candidate, *property, installed.element_id, start_time)
-            else {
+            let Some(mutation) = StartAnimationMutation(
+                candidate, *property, installed.element_id, installed.box_size, start_time,
+            ) else {
                 removals.insert(installed.identity);
                 return false;
             };
