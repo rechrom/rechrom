@@ -7,14 +7,10 @@ use weborigin::user_agent_metadata::{
     UserAgentBrandList, UserAgentBrandVersion, UserAgentBrandVersionType, UserAgentMetadata,
 };
 
-/// version_info::GetProductName of a GOOGLE_CHROME_BRANDING build
-/// (user_agent_utils.cc:166-168 adds it to the brand list unless
-/// CHROMIUM_BRANDING): Rechrom reports the Chrome product in its
-/// User-Agent string ("Chrome/<version>", navigator.vendor "Google Inc."),
-/// so its brand list is Chrome's. `chrome --headless` keeps the same brands
-/// (only GetUserAgentInternal's product token gains "Headless"; the brand
-/// list does not read kHeadless).
-const PRODUCT_BRAND: &str = "Google Chrome";
+/// Product identity supplied by this embedder (user_agent_utils.cc:166-168).
+/// Keep the Chromium compatibility tokens in the legacy UA, and identify
+/// Rechrom both there and in Client Hints, including in headless mode.
+const PRODUCT_BRAND: &str = "Rechrom";
 
 /// blink::kDesktopFormFactor (third_party/blink/public/common/user_agent/
 /// user_agent_metadata.h).
@@ -35,10 +31,10 @@ pub(crate) fn configure(
     };
     let mobile = platform.form_factor == platform::FormFactor::Mobile;
     let suffix = if mobile { " Mobile" } else { "" };
+    let version = loader::network::PRODUCT_VERSION;
     options.user_agent = format!(
-        "Mozilla/5.0 ({}) AppleWebKit/537.36 (KHTML, like Gecko) {product}/{}{suffix} Safari/537.36",
+        "Mozilla/5.0 ({}) AppleWebKit/537.36 (KHTML, like Gecko) {product}/{version}{suffix} Safari/537.36 {PRODUCT_BRAND}/{version}",
         platform.reduced,
-        loader::network::PRODUCT_VERSION,
     );
     options.user_agent_metadata = Some(UserAgentMetadata {
         brand_version_list: GetUserAgentBrandList(UserAgentBrandVersionType::kMajorVersion),
@@ -176,6 +172,39 @@ fn ShuffleBrandList(brand_version_list: UserAgentBrandList, seed: usize) -> User
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rechrom_identity_matches_across_platforms_and_client_hints() {
+        use loader::network::{PRODUCT_MAJOR_VERSION, PRODUCT_VERSION};
+        use platform::FormFactor::{Desktop, Mobile, Tablet};
+
+        for form_factor in [Desktop, Mobile, Tablet] {
+            for headless in [false, true] {
+                let mut options = loader::network::DefaultURLLoaderOptions::default();
+                let mobile = form_factor == Mobile;
+                let platform = platform::UserAgentPlatform {
+                    form_factor,
+                    ..Default::default()
+                };
+                configure(&mut options, &platform, headless);
+                let ua = &options.user_agent;
+                assert!(ua.ends_with(&format!(" Safari/537.36 Rechrom/{PRODUCT_VERSION}")));
+                assert_eq!(ua.matches(" Rechrom/").count(), 1);
+                assert_eq!(ua.contains(" Mobile "), mobile);
+                assert_eq!(ua.contains(" HeadlessChrome/"), headless);
+                let hints = options.user_agent_metadata.unwrap();
+                assert_eq!(hints.mobile, mobile);
+                for (brands, version) in [
+                    (hints.brand_version_list, PRODUCT_MAJOR_VERSION),
+                    (hints.brand_full_version_list, PRODUCT_VERSION),
+                ] {
+                    assert!(brands.contains(&UserAgentBrandVersion::new("Rechrom", version)));
+                    assert!(brands.contains(&UserAgentBrandVersion::new("Chromium", version)));
+                    assert!(!brands.iter().any(|item| item.brand == "Google Chrome"));
+                }
+            }
+        }
+    }
 
     #[test]
     fn contexts_keep_their_own_user_agent_and_hints() {
