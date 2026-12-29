@@ -80,9 +80,9 @@ pub struct EditorState<S: Clone, T> {
     running_exec_command: Rc<Cell<bool>>,
     should_start_new_kill_ring_sequence: Cell<bool>,
     kill_ring: RefCell<Option<Rc<dyn super::kill_ring::KillRingPlatform>>>,
-    typing_style: RefCell<Option<Rc<RefCell<T>>>>,
+    typing_style: style::editing_style::Storage<RefCell<Option<Rc<RefCell<T>>>>>,
     // editor.h:114-115,260; SetShouldStyleWithCss mutates this same slot.
-    should_style_with_css: Cell<bool>,
+    should_style_with_css: style::editing_style::Storage<Cell<bool>>,
     undo_stack: super::commands::undo_stack::UndoStack<S>,
     last_edit_command:
         RefCell<Option<Rc<super::commands::composite_edit_command::CompositeEditCommand<S>>>>,
@@ -98,8 +98,8 @@ impl<S: Clone, T> Default for EditorState<S, T> {
             running_exec_command: Rc::new(Cell::new(false)),
             should_start_new_kill_ring_sequence: Cell::new(false),
             kill_ring: RefCell::new(None),
-            typing_style: RefCell::new(None),
-            should_style_with_css: Cell::new(false),
+            typing_style: Default::default(),
+            should_style_with_css: Default::default(),
             undo_stack: Default::default(),
             last_edit_command: RefCell::new(None),
             default_paragraph_separator: Cell::new(EditorParagraphSeparator::kIsDiv),
@@ -205,19 +205,23 @@ impl<S: Clone, T> EditorState<S, T> {
         self.default_paragraph_separator.set(value)
     }
     pub fn TypingStyle(&self) -> Option<Rc<RefCell<T>>> {
-        self.typing_style.borrow().clone()
+        self.typing_style.first()?.borrow().clone()
     }
     pub fn SetTypingStyle(&self, value: Option<Rc<RefCell<T>>>) {
-        *self.typing_style.borrow_mut() = value;
+        if let Some(slot) = self.typing_style.first() {
+            *slot.borrow_mut() = value;
+        }
     }
     pub fn ClearTypingStyle(&self) {
-        self.typing_style.borrow_mut().take();
+        self.SetTypingStyle(None);
     }
     pub fn ShouldStyleWithCss(&self) -> bool {
-        self.should_style_with_css.get()
+        self.should_style_with_css.first().is_some_and(Cell::get)
     }
     pub fn SetShouldStyleWithCss(&self, value: bool) {
-        self.should_style_with_css.set(value);
+        if let Some(slot) = self.should_style_with_css.first() {
+            slot.set(value);
+        }
     }
     pub fn LastEditCommand(
         &self,
@@ -234,7 +238,7 @@ impl<S: Clone, T> EditorState<S, T> {
         &self.undo_stack
     }
     pub fn Clear(&self) {
-        self.should_style_with_css.set(false);
+        self.SetShouldStyleWithCss(false);
         self.default_paragraph_separator
             .set(EditorParagraphSeparator::kIsDiv);
         self.last_edit_command.borrow_mut().take();

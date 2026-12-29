@@ -702,6 +702,7 @@ impl FrameHost for FrameViewHost {
     ) -> Result<EditingStyleAnswer, cssom::editing_style::EditingStyleError> {
         use cssom::editing_style::EditingStyleError;
         AssertNoFrameViewOpen("FrameHost::ComputeEditingStyle");
+        style::editing_style::RequireEnabled()?;
         let (_, local, doc) = self.Owners(frame).map_err(|_| EditingStyleError::MissingStyle)?;
         let page = local.Page().ok_or(EditingStyleError::MissingStyle)?;
         // Document::UpdateStyleAndLayout before EditingStyle reads computed

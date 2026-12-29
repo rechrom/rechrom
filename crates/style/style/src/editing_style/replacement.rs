@@ -293,6 +293,7 @@ pub fn QueryReplacementEditingStyle(
     operation: Op,
     environment: Option<&dyn EnvironmentVariableResolver>,
 ) -> Result<Out, Error> {
+    RequireEnabled()?;
     match operation {
         Op::Inline { node_id } => {
             let node = Node(document, node_id)?;

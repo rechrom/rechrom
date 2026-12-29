@@ -793,6 +793,12 @@ impl DocumentStyleEngine {
         environment_variables: Option<&dyn EnvironmentVariableResolver>,
         serialization_scope: Option<crate::serialization_style_query::SerializationRuleScope>,
     ) -> Result<CollectedRules, DocumentStyleError> {
+        // The ordinary cascade shares this collector with EditingStyle.
+        let serialization_scope = if crate::editing_style::ENABLED {
+            serialization_scope
+        } else {
+            None
+        };
         let for_serialization = serialization_scope.is_some();
         let mut trace = browser_tracing::span("style_match", "StyleEngine.CollectRules");
         trace.set("node_id", document.Node(index).Id() as f64);

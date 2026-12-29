@@ -141,6 +141,7 @@ css_modules! {
         PropertyRules b"property-rules",
         UserAgent b"ua-styles",
         MediaControls b"ua-media-controls",
+        EditingStyle b"editing-style",
     }
     Display b"display" {
         General: [

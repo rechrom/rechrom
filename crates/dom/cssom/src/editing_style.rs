@@ -27,6 +27,7 @@ pub enum EditingStyleOperation {
 }
 #[derive(Clone, Copy, Debug)]
 pub enum EditingStyleError {
+    Disabled,
     MissingStyle,
     MissingCompiledDeclaration,
     UnavailableComputedValue,

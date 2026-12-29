@@ -82,6 +82,9 @@ impl StyledMarkupDocument for NativeStyledMarkup<'_> {
         n: usize,
         annotate: bool,
     ) -> Result<Option<Self::Style>, SerializationError> {
+        if !style::editing_style::ENABLED {
+            return Ok(None);
+        }
         self.Style(StyleOp::Wrapping {
             node_id: self.Id(n),
             annotate,

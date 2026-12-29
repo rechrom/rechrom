@@ -221,7 +221,9 @@ impl<'a, D: StyledMarkupDocument> Traverser<'a, D> {
         if self.markup.Kind(node) != MarkupNodeKind::Element {
             return Ok(());
         }
-        let style = if self.ApplyWrappingStyle(node) || self.NeedsInlineStyle(node) {
+        let style = if style::editing_style::ENABLED
+            && (self.ApplyWrappingStyle(node) || self.NeedsInlineStyle(node))
+        {
             Some(self.InlineStyle(node, true)?)
         } else {
             None
@@ -283,9 +285,10 @@ impl<'a, D: StyledMarkupDocument> Traverser<'a, D> {
                 );
             }
             MarkupNodeKind::Element => {
-                if self.document.Facts(node).is_html_element
-                    && self.accumulator.options.annotate_for_interchange
-                    || self.ApplyWrappingStyle(node)
+                if style::editing_style::ENABLED
+                    && (self.document.Facts(node).is_html_element
+                        && self.accumulator.options.annotate_for_interchange
+                        || self.ApplyWrappingStyle(node))
                 {
                     let style = self.InlineStyle(node, false)?;
                     self.accumulator
@@ -533,10 +536,12 @@ pub fn CreateMarkup<D: StyledMarkupDocument>(
         while let Some(node) = ancestor {
             if !Tag(&markup, node, "mtr") {
                 if Some(node) == range.fully_selected_root && !options.convert_blocks_to_inlines {
-                    let style = document.FullySelectedRootStyle(node)?;
-                    traverser
-                        .accumulator
-                        .WrapWithStyleNode(document.StyleText(&style));
+                    if style::editing_style::ENABLED {
+                        let style = document.FullySelectedRootStyle(node)?;
+                        traverser
+                            .accumulator
+                            .WrapWithStyleNode(document.StyleText(&style));
+                    }
                 } else {
                     traverser.WrapWithNode(node)?;
                 }

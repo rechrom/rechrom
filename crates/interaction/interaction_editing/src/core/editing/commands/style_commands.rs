@@ -227,6 +227,9 @@ pub fn State(c: &CommandQuery<'_>, state: S) -> Option<EditResult<T>> {
     if matches!(state, S::StateOrderedList | S::StateUnorderedList) {
         return Some(Ok(ListState(c, state == S::StateOrderedList)));
     }
+    if !style::editing_style::ENABLED {
+        return None;
+    }
     let (property, value) = match state {
         S::StyleCommands_StateBold => (P::kFontWeight, V::kBold),
         S::StyleCommands_StateItalic => (P::kFontStyle, V::kItalic),
@@ -274,6 +277,9 @@ pub fn State(c: &CommandQuery<'_>, state: S) -> Option<EditResult<T>> {
     Some(StateStyle(c, property, value))
 }
 pub fn Value(c: &CommandQuery<'_>, value: L) -> Option<EditResult<String>> {
+    if !style::editing_style::ENABLED {
+        return None;
+    }
     let property = match value {
         L::StyleCommands_ValueBackColor => P::kBackgroundColor,
         L::StyleCommands_ValueForeColor => P::kColor,
@@ -316,6 +322,16 @@ pub struct StyleCommandOutcome {
     pub accepted: bool,
     pub applied: bool,
     pub input_type: I,
+}
+/// These commands either enter ApplyStyleCommand or query its declarations.
+/// Keep structural commands (lists, formatBlock) available independently.
+pub(super) fn RequiresEditingStyle(command: F) -> bool {
+    IsStyleCommand(command) || matches!(
+        command,
+        F::ExecuteCreateLink | F::ExecuteUnlink | F::ExecuteRemoveFormat
+            | F::ExecuteJustifyCenter | F::ExecuteJustifyFull
+            | F::ExecuteJustifyLeft | F::ExecuteJustifyRight
+    )
 }
 pub fn IsStyleCommand(command: F) -> bool {
     use F::*;

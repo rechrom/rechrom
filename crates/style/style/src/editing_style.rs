@@ -16,6 +16,7 @@ use foundation::{TextDirection};
 use style_values::{CSSPropertyID as P, CSSValueID as V};
 use layout_style::style::computed_style::ComputedStyle;
 use std::rc::Rc;
+use style_model::css_registry::{CSSModule, CSS_REGISTRY};
 use style_model::properties::css_property::CSSProperty;
 use style_parser::{
     css_property_value_set::{CSSPropertyValueSet, ImmutableCSSPropertyValueSet},
@@ -28,6 +29,16 @@ mod replacement;
 pub use replacement::QueryReplacementEditingStyle;
 mod apply;
 pub use apply::QueryApplyEditingStyle;
+
+/// EditingStyle consumes the selected properties without registering any of
+/// its own. The editor and the Style owner share this compile-time selection.
+pub const ENABLED: bool = CSS_REGISTRY.Contains(CSSModule::EditingStyle);
+pub type Storage<T> = style_model::css_module_storage!(EditingStyle, T);
+
+#[inline]
+pub fn RequireEnabled() -> Result<(), Error> {
+    if ENABLED { Ok(()) } else { Err(Error::Disabled) }
+}
 
 const EDITING_PROPERTIES: &[P] = &[
     P::kBackgroundColor,
@@ -60,6 +71,7 @@ pub fn ElementIsStyledSpanOrHtmlEquivalent(
     document: &dom::Document,
     node_id: u64,
 ) -> Result<bool, Error> {
+    RequireEnabled()?;
     let Some(index) = document.FindNodeById(node_id) else {
         return Ok(false);
     };
@@ -175,7 +187,7 @@ fn Capture(
     let properties: Vec<_> = EDITING_PROPERTIES
         .iter()
         .copied()
-        .filter(|property| style_model::css_registry::CSS_REGISTRY.HasCanonical(*property))
+        .filter(|property| CSS_REGISTRY.HasCanonical(*property))
         .filter(|property| all || CSSProperty::Get(*property).IsInherited())
         .collect();
     let mut result = declaration
@@ -258,6 +270,7 @@ pub fn QueryEditingStyleApplication(
     declaration: CSSInlineStyle,
     originals: &[(P, V, foundation::QualifiedName)],
 ) -> Result<cssom::editing_style::EditingStyleApplication, Error> {
+    RequireEnabled()?;
     let mut result = Properties(&declaration)?.MutableCopy();
     let mut tags = Vec::new();
     let identifier = |set: &ComputedPropertySet, property| match set
@@ -373,6 +386,7 @@ pub fn QueryEditingStyleApplication(
     })
 }
 pub fn QueryEditingStyle(document: &dom::Document, operation: Op) -> Result<CSSInlineStyle, Error> {
+    RequireEnabled()?;
     let mode = if document.GetCompatibilityMode()
         == dom::persistent_document::CompatibilityMode::kQuirks
     {

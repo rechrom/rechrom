@@ -86,6 +86,7 @@ bash examples/browser-in-browser/build.sh --dedup --minimal-web-api --images \
 | Typography and content | `fonts`, `writing-modes`, `text`, `text-decoration`, `lists`, `math` |
 | Other properties | `interaction`, `descriptor-names` |
 | Stylesheet registrations | `property-rules` |
+| Rich-text editing | `editing-style` |
 | User-agent resources | `ua-styles`, `ua-media-controls` |
 
 For an explicit module list, include `ua-styles` to load the normal Blink
@@ -94,6 +95,12 @@ These resources use the selected properties and do not enable any additional
 property IDs. Include `property-rules` to parse and cascade `@property`.
 Unregistered custom properties, `var()` and script registrations remain
 available independently.
+
+`editing-style` enables formatting commands, typing style preservation and
+CSS annotations on clipboard markup. It uses the selected properties and
+does not register any property IDs. Without it, text input, deletion and
+structural editing remain available. Range serialization still walks the
+DOM and omits inline styles. Clipboard markup still goes through sanitization.
 
 Property modules select canonical IDs. For example, `display` owns the `display`
 property including its keyword values, while `grid` owns the grid-specific

@@ -439,6 +439,9 @@ pub fn RemovePreservingChildren(c: &StructuralCommand, node: u64) -> EditResult 
     c.Remove(node)
 }
 fn PushAnchorElementDown(c: &StructuralCommand, anchor: u64) -> EditResult {
+    if !style::editing_style::ENABLED {
+        return Ok(());
+    }
     let mut first = anchor;
     while let Some(node) = c.ChildAt(&first, 0) {
         first = node;
@@ -770,7 +773,9 @@ pub fn BreakOutOfEmptyListItem(
     }) else {
         return Ok(None);
     };
-    let style = ctx.MergeTypingStyle(ctx.CaptureStyle(position, false)?)?;
+    let style = style::editing_style::ENABLED
+        .then(|| ctx.MergeTypingStyle(ctx.CaptureStyle(position, false)?))
+        .transpose()?;
     let mut new_block = None;
     if let Some(outer) = ctx.Parent(&list) {
         if ctx.Tag(outer, "li") {
@@ -809,9 +814,7 @@ pub fn BreakOutOfEmptyListItem(
     }
     AppendPlaceholder(ctx, new_block)?;
     let mut ending = Position::FirstPositionInNode(new_block);
-    if let Some(style) = ctx.PrepareStyle(&style, &ending)? {
-        ending = ctx.ApplyStyle(&style, &ending)?;
-    }
+    ctx.ApplyPreservedStyle(style.as_ref(), &mut ending)?;
     ctx.SetEndingPosition(&ending);
     Ok(Some(ending))
 }
@@ -837,7 +840,9 @@ pub(super) fn MoveParagraphWithResult(
     // paragraph's inherited editing properties while moving its native
     // nodes out of their old block. Keep this separate from Editor's
     // pending typing style, which is recomputed after deletion.
-    let moving_style = ctx.CaptureStyle(start, false)?;
+    let moving_style = style::editing_style::ENABLED
+        .then(|| ctx.CaptureStyle(start, false))
+        .transpose()?;
     let destination = ctx.Track(destination)?;
     let mut start = ctx
         .QueryPosition(start, StructuralPositionQuery::Forward)
@@ -905,9 +910,7 @@ pub(super) fn MoveParagraphWithResult(
         node = ctx.NextSibling(&current);
     }
     let mut insertion = ctx.Tracked(&destination);
-    if let Some(style) = ctx.PrepareStyle(&moving_style, &insertion)? {
-        insertion = ctx.ApplyStyle(&style, &insertion)?;
-    }
+    ctx.ApplyPreservedStyle(moving_style.as_ref(), &mut insertion)?;
     let mut inserted_start = None;
     for node in moving {
         ctx.Remove(node)?;
@@ -1152,7 +1155,7 @@ pub fn MoveParagraphs(
             constraining_ancestor,
         )?
     };
-    let empty_style = if empty && preserve_style {
+    let empty_style = if style::editing_style::ENABLED && empty && preserve_style {
         let style = c.MergeTypingStyle(c.CaptureStyle(&start, false)?)?;
         match c.ApplyStyleQuery(ApplyStyleQuery::Extract(style, StyleExtraction::Block))? {
             ApplyStyleResult::Extract { remaining, .. } => Some(remaining),
@@ -1216,12 +1219,13 @@ pub fn MoveParagraphs(
     .map_err(|_| EditingAborted)?;
     c.UpdateStyleAndLayout();
     let ending = c.EndingRange();
-    if let Some(style) = empty_style.filter(|_| {
-        ending.0 == ending.1
+    if let Some(style) = empty_style {
+        if style::editing_style::ENABLED && ending.0 == ending.1
             && AtEdge(c, &ending.0, Q::ParagraphStart)
             && AtEdge(c, &ending.0, Q::ParagraphEnd)
-    }) {
-        c.ApplyReplacementStyleRange(&style, &ending.0, &ending.1)?;
+        {
+            c.ApplyReplacementStyleRange(&style, &ending.0, &ending.1)?;
+        }
     }
     if let Some((start, end)) = indices {
         if host.DocumentElement().is_some() {

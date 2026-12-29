@@ -110,12 +110,13 @@ impl InsertParagraphSeparatorCommand {
         if insertion.IsNull() {
             return Err(EditingAborted);
         }
-        let style =
-            if IsParagraphEdge(ctx, &insertion, true) || IsParagraphEdge(ctx, &insertion, false) {
-                Some(ctx.MergeTypingStyle(ctx.CaptureStyle(&insertion, false)?)?)
-            } else {
-                None
-            };
+        let style = if style::editing_style::ENABLED
+            && (IsParagraphEdge(ctx, &insertion, true) || IsParagraphEdge(ctx, &insertion, false))
+        {
+            Some(ctx.MergeTypingStyle(ctx.CaptureStyle(&insertion, false)?)?)
+        } else {
+            None
+        };
         if let Some(ending) = BreakOutOfEmptyListItem(ctx, &insertion)? {
             return Ok(ending);
         }
@@ -273,11 +274,7 @@ impl InsertParagraphSeparatorCommand {
             .iter()
             .any(|tag| ctx.Tag(block, tag))
         {
-            if let Some(style) = style {
-                if let Some(style) = ctx.PrepareStyle(&style, &ending)? {
-                    ending = ctx.ApplyStyle(&style, &ending)?;
-                }
-            }
+            ctx.ApplyPreservedStyle(style.as_ref(), &mut ending)?;
         }
         ctx.SetEndingPosition(&ending);
         Ok(ending)

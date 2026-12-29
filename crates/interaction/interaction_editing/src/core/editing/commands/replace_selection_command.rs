@@ -294,6 +294,9 @@ pub fn ElementToSplitToAvoidPastingIntoInlineElementsWithStyle(
     ctx: &StructuralCommand,
     p: &Position<u64>,
 ) -> EditResult<Option<u64>> {
+    if !style::editing_style::ENABLED {
+        return Ok(None);
+    }
     let stop = ctx.EnclosingBlock(p);
     let root = p
         .ComputeContainerNode(ctx)
@@ -963,7 +966,7 @@ impl ReplaceSelectionCommand {
         {
             self.options.match_style = false;
         }
-        let insertion_style = if self.options.match_style {
+        let insertion_style = if style::editing_style::ENABLED && self.options.match_style {
             Some(c.MergeTypingStyle(c.CaptureStyle(start, false)?)?)
         } else {
             None
@@ -1028,18 +1031,22 @@ impl ReplaceSelectionCommand {
             }
         }
         insertion = positions::PositionAvoidingSpecialElementBoundary(c, &insertion)?;
-        c.SetTypingStyle(None);
+        if style::editing_style::ENABLED {
+            c.SetTypingStyle(None);
+        }
         markup::RemoveHeadContents(c, fragment.root)?;
         c.UpdateStyleAndLayout();
         insertion = positions::PositionAvoidingPrecedingNodes(c, &insertion);
         insertion = positions::PositionOutsideTabSpan(c, &insertion)?;
-        styles::HandleStyleSpansBeforeInsertion(
-            c,
-            &insertion,
-            fragment.root,
-            self.options.moving_paragraph,
-            self.input_type == InputType::kInsertFromPaste,
-        )?;
+        if style::editing_style::ENABLED {
+            styles::HandleStyleSpansBeforeInsertion(
+                c,
+                &insertion,
+                fragment.root,
+                self.options.moving_paragraph,
+                self.input_type == InputType::kInsertFromPaste,
+            )?;
+        }
         if fragment.IsEmpty(c) || fragment.FirstChild(c).is_none() {
             return Ok(());
         }
@@ -1166,18 +1173,20 @@ impl ReplaceSelectionCommand {
             }
         }
         markup::MakeInsertedContentRoundTrippableWithHTMLTreeBuilder(c, &inserted)?;
-        styles::RemoveRedundantStylesAndKeepStyleSpanInline(
-            c,
-            &mut inserted,
-            self.options.moving_paragraph,
-        )?;
-        if self.options.sanitize_fragment {
-            if let Some(first) = inserted.first {
-                super::simplify_markup_command::SimplifyMarkupCommand::Apply(
-                    c,
-                    first,
-                    inserted.PastLastLeaf(c),
-                )?;
+        if style::editing_style::ENABLED {
+            styles::RemoveRedundantStylesAndKeepStyleSpanInline(
+                c,
+                &mut inserted,
+                self.options.moving_paragraph,
+            )?;
+            if self.options.sanitize_fragment {
+                if let Some(first) = inserted.first {
+                    super::simplify_markup_command::SimplifyMarkupCommand::Apply(
+                        c,
+                        first,
+                        inserted.PastLastLeaf(c),
+                    )?;
+                }
             }
         }
         let mut range = ReplacementRange {
@@ -1394,7 +1403,7 @@ impl ReplaceSelectionCommand {
         if !start.IsNull() && start.IsConnected(c) && !end.IsNull() && end.IsConnected(c) {
             c.RebalanceReplacementWhitespace(&start)?;
             c.RebalanceReplacementWhitespace(&end)?;
-            if self.options.match_style {
+            if style::editing_style::ENABLED && self.options.match_style {
                 let a = c.Track(&start)?;
                 let b = c.Track(&end)?;
                 c.ApplyReplacementStyleRange(

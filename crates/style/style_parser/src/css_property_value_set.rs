@@ -878,6 +878,11 @@ impl MutableCSSPropertyValueSet {
     }
     pub fn SetProperty(&mut self, id: CSSPropertyID, value: Rc<CSSValue>, important: bool) {
         debug_assert_ne!(id, CSSPropertyID::kVariable);
+        // EditingStyle can synthesize a declaration directly from a tag or a
+        // command, without going through the parser's property-name lookup.
+        if !style_model::css_registry::CSS_REGISTRY.HasBuiltin(id) {
+            return;
+        }
         debug_assert_ne!(id, CSSPropertyID::kWhiteSpace);
         let ids = ShorthandForProperty(id);
         if ids.is_empty() {

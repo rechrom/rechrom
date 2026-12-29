@@ -2185,7 +2185,13 @@ impl EditingCommandType {
         if self == Self::Invalid {
             None
         } else {
-            Some(&EDITOR_COMMANDS[self as usize - 1])
+            let command = &EDITOR_COMMANDS[self as usize - 1];
+            if !style::editing_style::ENABLED
+                && super::style_commands::RequiresEditingStyle(command.execute)
+            {
+                return None;
+            }
+            Some(command)
         }
     }
 }

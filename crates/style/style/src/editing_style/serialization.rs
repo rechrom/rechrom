@@ -247,7 +247,9 @@ fn AddImplicit(
             ("face", P::kFontFamily),
             ("size", P::kFontSize),
         ] {
-            if style.HasProperty(property) || inline.HasProperty(property) {
+            if !CSS_REGISTRY.HasBuiltin(property)
+                || style.HasProperty(property) || inline.HasProperty(property)
+            {
                 continue;
             }
             let Some(attribute) = n.FindAttribute(attribute) else {
@@ -364,6 +366,7 @@ pub fn QuerySerializationEditingStyle(
     operation: SerializationOp,
     environment: Option<&dyn EnvironmentVariableResolver>,
 ) -> Result<CSSInlineStyle, Error> {
+    RequireEnabled()?;
     let result = match operation {
         SerializationOp::Wrapping { node_id, annotate } => Wrapping(
             engine,

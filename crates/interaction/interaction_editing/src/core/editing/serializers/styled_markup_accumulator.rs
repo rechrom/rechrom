@@ -123,7 +123,10 @@ impl<'a> StyledMarkupAccumulator<'a> {
         out.extend(self.document.QualifiedName(node));
         for index in 0..self.document.AttributeCount(node) {
             let attribute = self.document.Attribute(node, index);
-            if inline_style.is_some()
+            // Without EditingStyle the range walk still serializes the DOM
+            // and sanitizes markup. Never substitute the raw style attribute
+            // for the filtered declaration that would have replaced it.
+            if (inline_style.is_some() || !style::editing_style::ENABLED)
                 && attribute.namespace.is_empty()
                 && attribute
                     .local_name

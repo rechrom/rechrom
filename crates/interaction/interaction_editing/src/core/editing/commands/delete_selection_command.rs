@@ -271,7 +271,9 @@ impl DeleteSelectionCommand {
         if only_br {
             ctx.Remove(after_br.ok_or(EditingAborted)?)?;
             let ending = ctx.Tracked(&tracked_ending);
-            Self::CalculateTypingStyle(ctx, &ending, typing_style, quote_style)?;
+            if style::editing_style::ENABLED {
+                Self::CalculateTypingStyle(ctx, &ending, typing_style, quote_style)?;
+            }
             ctx.SetEndingPosition(&ending);
             super::composite_edit_command::RebalanceWhitespaceAt(ctx, &ending)?;
             return Ok(ending);
@@ -436,7 +438,9 @@ impl DeleteSelectionCommand {
             }
         }
         super::composite_edit_command::RebalanceWhitespaceAt(ctx, &ending)?;
-        Self::CalculateTypingStyle(ctx, &ending, typing_style, quote_style)?;
+        if style::editing_style::ENABLED {
+            Self::CalculateTypingStyle(ctx, &ending, typing_style, quote_style)?;
+        }
         ctx.UpdateStyleAndLayout();
         ending = ctx.QueryPosition(&ending, StructuralPositionQuery::Visible);
         ctx.SetEndingPosition(&ending);
@@ -449,6 +453,9 @@ impl DeleteSelectionCommand {
         upstream_start: &Position<u64>,
         downstream_end: &Position<u64>,
     ) -> EditResult<(Option<NativeEditingStyle>, Option<NativeEditingStyle>)> {
+        if !style::editing_style::ENABLED {
+            return Ok((None, None));
+        }
         // delete_selection_command.cc:417-532. Preserve the first original
         // tag for each property/value while walking only the editable ancestry.
         let mut node = start.AnchorNode().copied();

@@ -257,7 +257,7 @@ impl ApplyStyleCommand {
         self.end = end;
     }
     pub fn DoApply(&mut self, c: &StructuralCommand) -> EditResult {
-        if self.start.IsNull() || self.end.IsNull() {
+        if !style::editing_style::ENABLED || self.start.IsNull() || self.end.IsNull() {
             return Err(EditingAborted);
         }
         if self.force_block {

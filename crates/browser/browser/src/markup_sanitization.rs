@@ -63,15 +63,18 @@ struct StagingLifecycle {
     // update that owns the Document mutably, and never change afterwards.
     environment_attached: bool,
 }
-struct StagingStyleQueries<'a> {
-    style: &'a RefCell<style::StyleEngine>,
-    document: &'a Document,
+/// Both the live selection and the sanitization document lend their own
+/// StyleEngine to the serializer. Check the module before borrowing either.
+pub(crate) struct MarkupStyles<'a> {
+    pub(crate) style: &'a RefCell<style::StyleEngine>,
+    pub(crate) document: &'a Document,
 }
-impl MarkupStyleQueries for StagingStyleQueries<'_> {
+impl MarkupStyleQueries for MarkupStyles<'_> {
     fn Query(
         &self,
         operation: cssom::editing_style::SerializationStyleOperation,
     ) -> Result<cssom::CSSInlineStyle, cssom::editing_style::EditingStyleError> {
+        style::editing_style::RequireEnabled()?;
         style::editing_style::QuerySerializationEditingStyle(
             &mut self.style.borrow_mut(),
             self.document,
@@ -144,7 +147,7 @@ impl MarkupSanitizationLifecycle for StagingLifecycle {
         let document = &*document;
         let _document_lease = layout::lifecycle::DocumentLease::new(document.GetDocument());
         let output = self.layout.Query().Output().ok_or(FragmentError::ParseFailed)?;
-        let styles = StagingStyleQueries {
+        let styles = MarkupStyles {
             style: &self.style,
             document: document.GetDocument(),
         };

@@ -14,7 +14,7 @@ impl<'d> dyn EditingEventDispatch + 'd {
         source: EditorCommandSource,
     ) -> Option<Result<bool, EditorCommandError>> {
         let command = command_type.Descriptor()?.execute;
-        if !IsStyleCommand(command) {
+        if !style::editing_style::ENABLED || !IsStyleCommand(command) {
             return None;
         }
         let result = (|| {

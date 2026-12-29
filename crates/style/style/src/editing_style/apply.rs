@@ -442,6 +442,7 @@ fn LegacyFontSize(
     }
 }
 pub fn QueryApplyEditingStyle(document: &dom::Document, operation: Op) -> Result<Out, Error> {
+    RequireEnabled()?;
     Ok(match operation {
         Op::Empty => Out::Declaration(Retain(Empty(document), Mode(document))),
         Op::Create { properties } => {
@@ -449,6 +450,9 @@ pub fn QueryApplyEditingStyle(document: &dom::Document, operation: Op) -> Result
             let mode = crate::parser::css_parser_mode::CSSParserMode::kHTMLQuirksMode;
             let mut result = ComputedPropertySet::new(mode);
             for (property, value) in properties {
+                if !CSS_REGISTRY.HasBuiltin(property) {
+                    return Ok(Out::InvalidValue);
+                }
                 match value {
                     Value::Identifier(value) => {
                         result.SetProperty(property, values::identifier(value), false);

@@ -35,28 +35,11 @@ impl interaction::embedder::editing::EditingMarkupSerializer for PageMarkupSeria
         let output = layout.Query().Output().ok_or(SerializationError::MissingLayout)?;
         let owner = doc.document.borrow();
         let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
-        struct Styles<'a> {
-            engine: &'a RefCell<style::StyleEngine>,
-            document: &'a dom::Document,
-        }
-        impl interaction::embedder::editing::MarkupStyleQueries for Styles<'_> {
-            fn Query(
-                &self,
-                operation: cssom::editing_style::SerializationStyleOperation,
-            ) -> Result<cssom::CSSInlineStyle, cssom::editing_style::EditingStyleError> {
-                style::editing_style::QuerySerializationEditingStyle(
-                    &mut self.engine.borrow_mut(),
-                    self.document,
-                    operation,
-                    None,
-                )
-            }
-        }
         interaction::embedder::editing::SerializeMarkupRangeWithAncestor(
             owner.GetDocument(),
             output,
-            &Styles {
-                engine: &doc.style,
+            &crate::markup_sanitization::MarkupStyles {
+                style: &doc.style,
                 document: owner.GetDocument(),
             },
             selection,

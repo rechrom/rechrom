@@ -37,6 +37,9 @@ pub(crate) fn ApplyLinkFormat(
     value: &str,
     composite: &Rc<CompositeEditCommand<ImeTypingSelection>>,
 ) -> EditResult<bool> {
+    if !style::editing_style::ENABLED && command != F::ExecuteFormatBlock {
+        return Ok(false);
+    }
     let c = Context(host, composite);
     let range = host
         .Range(&composite.EndingSelection())

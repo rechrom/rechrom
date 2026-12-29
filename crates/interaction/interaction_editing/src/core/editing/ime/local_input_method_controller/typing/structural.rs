@@ -283,7 +283,24 @@ impl StructuralCommand {
             .editor
             .SetTypingStyle(style.map(|s| Rc::new(RefCell::new(s))));
     }
-    pub(crate) fn ApplyStyle(
+    /// Paragraph moves and splits preserve the difference at the new caret.
+    /// Keep both preparation and application behind the same module boundary.
+    pub(crate) fn ApplyPreservedStyle(
+        &self,
+        style: Option<&NativeEditingStyle>,
+        position: &mut Position<u64>,
+    ) -> EditResult {
+        if !style::editing_style::ENABLED {
+            return Ok(());
+        }
+        if let Some(style) = style {
+            if let Some(prepared) = self.PrepareStyle(style, position)? {
+                *position = self.ApplyStyle(&prepared, position)?;
+            }
+        }
+        Ok(())
+    }
+    fn ApplyStyle(
         &self,
         style: &NativeEditingStyle,
         position: &Position<u64>,
@@ -603,7 +620,7 @@ pub(super) fn Replace(
     // insert_text_command.cc:428-458 applies the retained typing style to
     // the inserted range. The same ApplyStyleCommand handles style removal,
     // relative font sizes, splitting and its resulting selection.
-    if !text.is_empty() {
+    if style::editing_style::ENABLED && !text.is_empty() {
         let typing = ctx
             .dom
             .editor
