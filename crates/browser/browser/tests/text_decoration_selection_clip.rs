@@ -745,13 +745,24 @@ fn selection_background_expands_to_containing_line_height() {
         let data = text.PaintData();
         let line_height = data.ViewTextLineHeight().expect("containing line height");
         assert!(line_height > data.ViewSize().height);
-        let background = frame_artifact
-            .items
+        let access = paint::artifact::artifact_access();
+        let (visual_rect, background) = frame_artifact
+            .display_items
+            .get(&access)
             .iter()
-            .find(|item| item.node_id == node_id && item.r#type == DisplayItemType::kDrawRect)
-            .expect("selection background")
-            .rect;
+            .find_map(|drawing| {
+                drawing
+                    .RecordOps(&frame_artifact)
+                    .iter()
+                    .find(|op| op.node_id == node_id && op.r#type == DisplayItemType::kDrawRect)
+                    .map(|op| (drawing.VisualRect(), op.rect))
+            })
+            .expect("selection background");
         assert!(background.height >= line_height);
+        assert!(
+            visual_rect.contains(background),
+            "clearing the selection must invalidate the entire background {background:?}, got {visual_rect:?}"
+        );
     });
 }
 

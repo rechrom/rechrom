@@ -4758,7 +4758,14 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         {
             return;
         }
-        let append_selection_background = |rect: PaintRect| {
+        // text_fragment_painter.cc:694-696,801-804.
+        let selection_background = selection_rect.filter(|_| {
+            phase != PaintPhase::kSelectionDragImage && !text_clip && !fragment.paint.IsPrinting()
+        });
+        let append_selection_background = || {
+            let Some(rect) = selection_background else {
+                return;
+            };
             // highlight_painter.cc:63-75,882-900,1006-1028: transparent or
             // empty highlights do not record a draw, and the physical
             // background is pixel-snapped before it reaches GraphicsContext.
@@ -4926,21 +4933,31 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
             alpha: 1.0,
         };
         let glyph_runs = self.context.borrow_mut().TextGlyphRuns(self.node);
-        let _drawing = visual_rect.map(|visual_rect| {
+        let drawing = visual_rect.map(|visual_rect| {
             if let Some((id, client)) = selection_client {
                 DrawingRecorder::with_client(self.context, self.node, id, client, visual_rect)
             } else {
                 DrawingRecorder::new(self.context, self.node, drawing_type, visual_rect)
             }
         });
+        // Blink: core/paint/text_fragment_painter.cc:721-733. The selection
+        // can extend past the ink to the line edges. Include it in the old
+        // drawing's invalidation bounds when the range shrinks or disappears.
+        if let (Some(recorder), Some(mut rect)) = (&drawing, selection_background) {
+            if let Some(svg) = &svg {
+                rect.x /= svg.scaling_factor;
+                rect.y /= svg.scaling_factor;
+                rect.width /= svg.scaling_factor;
+                rect.height /= svg.scaling_factor;
+            }
+            recorder.UniteVisualRect(self.EnclosingRect(rect));
+        }
         // A selected forced line break has no glyph run, but Chromium gives its
         // background the scaled font's space width (inline_cursor.cc:529-537).
         // Do not manufacture glyphs or decorations for it; retain the real
         // selection background before leaving the text-proper path.
         if glyph_runs.is_empty() && text_item_facts.2.is_none() {
-            if let Some(rect) = selection_rect {
-                append_selection_background(rect);
-            }
+            append_selection_background();
             return;
         }
         let apply_svg_transform = svg.as_ref().is_some_and(|svg| svg.has_transform);
@@ -5475,7 +5492,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
             // HighlightPainter::PaintHighlightOverlays paints the originating
             // shadow first, then each highlight layer's background and shadow,
             // before any under/over decoration or text proper.
-            append_selection_background(rect);
+            append_selection_background();
             if apply_text_fit {
                 AppendTextFitTransform(
                     self.context,
