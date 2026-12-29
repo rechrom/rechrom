@@ -29,6 +29,8 @@
 
 ## Size
 
+Rechrom targets a **1:1 visual match with Chromium**.
+
 | Browser | Package | Size |
 | --- | --- | ---: |
 | [Rechrom Web](https://rechrom-web.bluejackrabbit256.chatgpt.site/) | Wasm download | **8.4 MB** |
