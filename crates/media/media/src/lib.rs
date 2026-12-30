@@ -54,6 +54,7 @@ pub mod audio_renderer_algorithm;
 pub mod data_source;
 pub mod dav1d_video_decoder;
 pub mod mime_util;
+mod mp4_timing;
 pub mod notification;
 pub mod pipeline;
 mod provider;

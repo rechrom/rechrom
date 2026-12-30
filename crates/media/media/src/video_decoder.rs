@@ -97,8 +97,8 @@ pub struct VideoDecoderConfig {
 #[derive(Clone, Copy, Debug)]
 pub struct DecoderBuffer<'a> {
     pub data: &'a [u8],
-    /// The packet's timestamp, in seconds (decode order for MP4, whose
-    /// composition offsets the demuxer does not apply).
+    /// The picture's presentation timestamp in seconds. Packets reach the
+    /// decoder in decode order, which may differ from presentation order.
     pub timestamp: f64,
     pub duration: f64,
     pub is_keyframe: bool,

@@ -294,6 +294,14 @@ impl MultiBufferDataSource {
         self.arrived.notify_all();
     }
 
+    /// Borrow an already resident region for container metadata, without
+    /// starting a range request or changing the demuxer's read position.
+    pub(crate) fn WithCachedBytes<T>(&self, position: u64, read: impl FnOnce(&[u8]) -> Option<T>) -> Option<T> {
+        let state = self.state.lock().ok()?;
+        let (start, bytes) = state.RegionContaining(position)?;
+        read(&bytes[(position - start) as usize..])
+    }
+
     /// BlockingUrlProtocol::Read at `position`: copies what is cached
     /// there, waiting (and asking for a range when needed) until bytes
     /// arrive. `Ok(0)` is the end of the resource.

@@ -26,15 +26,11 @@
 //! process). A video-only resource plays a silent stream as its time
 //! source (Chromium renders against a WallClockTimeSource when there is no
 //! audio). A seek the container cannot do reopens the demuxer and decodes
-//! up to the target. Symphonia's MP4 reader applies neither `ctts` nor
-//! `stss`: packet timestamps are decode times, so the video decoder
-//! stream gives each output frame (decoders output in presentation order)
-//! the smallest pending input timestamp, which is the presentation time up
-//! to the stream's constant composition offset, and a seek searches back
-//! for a packet whose bitstream starts a keyframe. (VP8, VP9 and AV1 have
-//! no reordering, so each of their frames takes its own packet's
-//! timestamp; a frame-threaded decoder outputs them in order too, so they
-//! go through the same pending timestamps.) A video element whose video
+//! up to the target. The MP4 reader skips ctts and stss, so the
+//! video stream recovers composition times from the track's sample table
+//! and seeks back to a bitstream keyframe. Compressed packets stay in
+//! decode order. The decoder returns pictures in presentation order, and
+//! the pending timestamps account for delayed output. A video element whose video
 //! stream no decoder takes fails
 //! with DECODER_ERROR_NOT_SUPPORTED, and a video decode error fails the
 //! pipeline with PIPELINE_ERROR_DECODE, as in Chromium.
@@ -67,6 +63,7 @@ use webaudio::platform::{AudioDevice, AudioDeviceFactory, AudioDeviceParams};
 use crate::audio_buffer_queue::AudioBuffer;
 use crate::audio_renderer::{AudioRendererImpl, SinkCallback};
 use crate::data_source::{DataSourceReader, MultiBufferDataSource};
+use crate::mp4_timing::CompositionOffsets;
 use crate::notification::{MediaNotificationQueue, PipelineMetadata, PipelineNotification, PipelineStatus};
 use crate::video_bitstream::{self, ParameterSets};
 use crate::video_decoder::{DecoderBuffer, VideoCodec, VideoDecoder, VideoDecoderConfig, VideoDecoderSelection};
@@ -205,6 +202,7 @@ struct VideoStream {
     /// H.264 / HEVC: the configuration record's NAL length size and
     /// parameter sets (frames are converted to Annex B).
     parameter_sets: Option<ParameterSets>,
+    composition: Option<CompositionOffsets>,
     decoder: Box<dyn VideoDecoder>,
     /// After an open or a seek the decoder takes a keyframe first.
     awaiting_keyframe: bool,
@@ -481,6 +479,11 @@ impl Demuxer {
                     track_id: *track_id,
                     time_base: *time_base,
                     codec: config.codec,
+                    composition: if format.format_info().format == symphonia::core::formats::well_known::FORMAT_ID_ISOMP4 {
+                        CompositionOffsets::FromSource(source, *track_id)
+                    } else {
+                        None
+                    },
                     parameter_sets,
                     decoder,
                     awaiting_keyframe: true,
@@ -816,9 +819,10 @@ impl Demuxer {
         let Some(video) = self.video.as_mut() else {
             return VideoReadResult::EndOfStream(Vec::new());
         };
+        let pts = video.composition.as_ref().map_or(packet.pts, |offsets| offsets.PresentationTime(packet.pts));
         let timestamp = video
             .time_base
-            .and_then(|time_base| time_base.calc_time(packet.pts))
+            .and_then(|time_base| time_base.calc_time(pts))
             .map(|time| time.as_secs_f64())
             .unwrap_or(video.next_timestamp);
         let duration = video
@@ -849,7 +853,7 @@ impl Demuxer {
         }
         video.awaiting_keyframe = false;
         // Every input's timestamp waits for its output frame: H.264 / HEVC
-        // reorder (MP4 packets carry decode times), and a frame-threaded
+        // reorder pictures, and a frame-threaded
         // decoder (Dav1dVideoDecoder) outputs a packet's frame from a later
         // Decode, as Chromium's decoders carry the buffer timestamp through
         // (dav1d's Dav1dData::m.timestamp).
