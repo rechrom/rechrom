@@ -51,3 +51,52 @@ pub fn AttemptStaticStringCreationBuffer<const INLINE: usize>(
         },
     )
 }
+
+// cpp: html/parser/html_parser_idioms.cc:322-372
+fn ExtractCharset(mut value: &str) -> Option<&str> {
+    const KEY: &[u8] = b"charset";
+    while let Some(pos) = value
+        .as_bytes()
+        .windows(KEY.len())
+        .position(|s| s.eq_ignore_ascii_case(KEY))
+    {
+        value = value[pos + KEY.len()..].trim_start_matches(|c| c <= ' ');
+        let Some(rest) = value.strip_prefix('=') else {
+            continue;
+        };
+        let rest = rest.trim_start_matches(|c| c <= ' ');
+        if let Some(quote @ ('"' | '\'')) = rest.chars().next() {
+            return rest[1..].split_once(quote).map(|(label, _)| label);
+        }
+        return rest
+            .split(|c| c <= ' ' || matches!(c, '"' | '\'' | ';'))
+            .next();
+    }
+    None
+}
+
+// cpp: html/parser/html_parser_idioms.cc:380-411
+pub(crate) fn EncodingFromMetaAttributes(
+    attributes: &[super::html_token::Attribute],
+) -> Option<foundation::text_codec::TextEncoding> {
+    use foundation::text_codec::TextEncoding;
+    let get = |name: &str| {
+        attributes
+            .iter()
+            .find(|a| {
+                a.NameBuffer()
+                    .as_slice()
+                    .iter()
+                    .copied()
+                    .eq(name.encode_utf16())
+            })
+            .map(|a| a.Value().Utf8())
+    };
+    if let Some(label) = get("charset") {
+        return TextEncoding::for_label(label.as_bytes());
+    }
+    if !get("http-equiv")?.eq_ignore_ascii_case("content-type") {
+        return None;
+    }
+    TextEncoding::for_label(ExtractCharset(&get("content")?)?.as_bytes())
+}

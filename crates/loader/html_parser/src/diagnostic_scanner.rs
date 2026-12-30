@@ -73,7 +73,7 @@ struct LexicalContext {
 impl DiagnosticHTMLScanner {
     pub fn new(encoding: &str, scripting: bool) -> io::Result<Self> {
         Ok(Self {
-            decoder: TextDecoder::new(encoding)?,
+            decoder: TextDecoder::new_html(encoding)?,
             tokenizer: HTMLTokenizer::new(HTMLParserOptions {
                 scripting_flag: scripting,
                 ..HTMLParserOptions::default()

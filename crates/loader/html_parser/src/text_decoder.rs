@@ -1,19 +1,39 @@
-//! Blink TextResourceDecoder::CheckForBOM. A split byte order mark can
-//! override the HTTP charset before the document consumes its first token.
+//! Blink TextResourceDecoder. A BOM overrides the HTTP charset, which
+//! overrides an HTML meta declaration.
+use crate::parser::html_meta_charset_parser::HTMLMetaCharsetParser;
 use dom::document_metadata::DocumentTextEncoding;
 use foundation::text_codec::{Decoder, TextEncoding};
-use std::io;
+use std::{io, ops::ControlFlow};
 
 pub(crate) struct TextDecoder {
     encoding: TextEncoding,
     codec: Option<Decoder>,
     prefix: Vec<u8>,
+    meta: Option<Box<HTMLMetaCharsetParser>>,
 }
 
 impl TextDecoder {
     pub(crate) fn new(label: &str) -> io::Result<Self> {
+        Self::with_encoding(TextEncoding::resource(label), None)
+    }
+
+    // html/parser/text_resource_decoder_builder.cc:161-167. Only a valid
+    // explicit charset suppresses HTML meta detection.
+    pub(crate) fn new_html(label: &str) -> io::Result<Self> {
+        let encoding = TextEncoding::resource_label(label);
+        let meta = encoding
+            .is_none()
+            .then(|| Box::new(HTMLMetaCharsetParser::new()));
+        Self::with_encoding(encoding.unwrap_or(TextEncoding::UTF8), meta)
+    }
+
+    fn with_encoding(
+        encoding: TextEncoding,
+        meta: Option<Box<HTMLMetaCharsetParser>>,
+    ) -> io::Result<Self> {
         Ok(Self {
-            encoding: TextEncoding::resource(label),
+            encoding,
+            meta,
             codec: None,
             prefix: Vec::new(),
         })
@@ -45,7 +65,28 @@ impl TextDecoder {
             if let Some((encoding, skip)) = TextEncoding::sniff(input) {
                 self.encoding = encoding;
                 input = &input[skip..];
+                self.meta = None;
             }
+        }
+        // html/parser/text_resource_decoder.cc:101-128,297-320,412-429.
+        // Scan each chunk before decoding it, without blocking streaming
+        // parsing while a declaration is still incomplete.
+        if let Some(meta) = &mut self.meta {
+            if let ControlFlow::Break(found) = meta.CheckForMetaCharset(input) {
+                self.meta = None;
+                if let Some(encoding) = found {
+                    self.encoding = if encoding.name() == "x-user-defined" {
+                        TextEncoding::WINDOWS1252
+                    } else {
+                        encoding.output()
+                    };
+                    self.codec = None;
+                }
+            } else if eof {
+                self.meta = None;
+            }
+        }
+        if self.codec.is_none() {
             self.codec = Decoder::new(self.encoding, false);
             if self.codec.is_none() {
                 self.encoding = TextEncoding::UTF8;

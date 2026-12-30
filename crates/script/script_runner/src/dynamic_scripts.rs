@@ -1,7 +1,8 @@
 #![allow(non_snake_case)]
 //! Page's connected-subtree script tasks over the existing persistent DOM.
+use crate::classic_pending_script::ClassicPendingScript;
 use crate::script_scheduler::ScriptLoadClient;
-use loader::document_loader::{DecodeText, RequireResponse, ResolveUrl, ResourceLoader};
+use loader::document_loader::ResolveUrl;
 use dom::{Document, DOM};
 use html_parser::html_parser::ParserScript;
 use javascript::javascript_runtime::{JavaScriptRealm, JavaScriptRuntime};
@@ -46,7 +47,7 @@ pub struct DynamicScriptTasks {
     started: StartedScripts,
     supports_modules: bool,
     modules: RefCell<Rc<document_resources::ModuleResources>>,
-    resources: RefCell<HashMap<u64, ResourceLoader>>,
+    resources: RefCell<HashMap<u64, ClassicPendingScript>>,
     render_blocking_scripts: RefCell<
         HashMap<u64, Rc<dom::render_blocking_resource_manager::ScriptRenderBlockingRegistration>>,
     >,
@@ -244,7 +245,7 @@ impl DynamicScriptTasks {
                     }
                     self.pending_modules.borrow_mut().insert(id);
                 } else {
-                    self.StartScriptLoad(id, src)?;
+                    self.StartScriptLoad(tree, node, src)?;
                 }
                 // Dynamic scripts have no implicit parser-inserted blocker.
                 if (kind == Kind::Module || !src.is_empty())
@@ -276,7 +277,8 @@ impl DynamicScriptTasks {
         Ok(())
     }
     // cpp: browser/browser.cc:1427-1439
-    fn StartScriptLoad(&self, id: u64, src: &str) -> io::Result<()> {
+    fn StartScriptLoad(&self, tree: &Document, node: usize, src: &str) -> io::Result<()> {
+        let id = tree.Node(node).Id();
         if src.is_empty() || self.resources.borrow().contains_key(&id) {
             return Ok(());
         }
@@ -287,7 +289,10 @@ impl DynamicScriptTasks {
             defer: loader::network::RequestDefer::Lazy,
             ..Default::default()
         };
-        let pending = self.resource_engine.Start(request);
+        let pending = ClassicPendingScript {
+            encoding: ClassicPendingScript::EncodingFor(tree, node),
+            resource: self.resource_engine.Start(request),
+        };
         self.resources.borrow_mut().insert(id, pending);
         Ok(())
     }
@@ -305,14 +310,14 @@ impl DynamicScriptTasks {
                 .Node(index)
                 .FindAttribute("src")
                 .map_or("", |a| a.value.as_str());
-            if !src.is_empty() && self.StartScriptLoad(id, src).is_err() {
+            if !src.is_empty() && self.StartScriptLoad(tree, index, src).is_err() {
                 return true;
             }
         }
         self.resources
             .borrow_mut()
             .get_mut(&id)
-            .is_none_or(|p| p.Poll())
+            .is_none_or(|p| p.resource.Poll())
     }
     // Blink's ScriptLoader uses ClassicPendingScript for both parser and
     // dynamic external scripts. Loading/compilation gates readiness, while
@@ -372,32 +377,27 @@ impl DynamicScriptTasks {
             let mut text = String::new();
             if src.is_empty() {
                 AppendText(tree, index, &mut text);
+            } else {
+                self.StartScriptLoad(tree, index, &src)?;
             }
             (src, text)
         };
         if src.is_empty() {
             return Ok((inline, self.current_url.clone()));
         }
-        self.StartScriptLoad(id, &src)?;
         // Readiness started and polled this request before scheduling execution.
         let mut pending = self
             .resources
             .borrow_mut()
             .remove(&id)
             .expect("started external script has a pending load");
-        if !pending.Poll() {
+        if !pending.resource.Poll() {
             return Err(io::Error::new(
                 io::ErrorKind::WouldBlock,
                 "script is not ready",
             ));
         }
-        let response = RequireResponse(pending.TakeResult())?;
-        let name = if response.final_url.is_empty() {
-            ResolveUrl(&self.base_url.borrow(), &src)?
-        } else {
-            response.final_url.clone()
-        };
-        Ok((DecodeText(&response)?, name))
+        pending.TakeSource(|| ResolveUrl(&self.base_url.borrow(), &src))
     }
     // cpp: browser/browser.cc:1615-1643
     /// Returns the event PendingScript::ExecuteScriptBlockInternal

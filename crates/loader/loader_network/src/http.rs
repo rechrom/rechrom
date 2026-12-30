@@ -219,6 +219,9 @@ impl URLLoadOperation for HTTPURLLoad {
             final_url: response.final_url,
             status_code: response.status,
             mime_type: self.mime.clone(),
+            // net/http/http_response_headers.cc:1067-1084. An absent
+            // charset leaves the document decoder free to inspect markup.
+            text_encoding: String::new(),
             content_dpr: response.content_dpr,
             content_disposition: response.content_disposition,
             content_language: response.content_language,
@@ -421,7 +424,7 @@ impl crate::URLStreamOperation for HTTPURLStream {
                     content_language,
                     refresh: RefreshHeader(&headers),
                     headers,
-                    text_encoding: "utf-8".into(),
+                    text_encoding: String::new(),
                     request_referrer,
                     referrer_policy: crate::ReferrerPolicy::FromHeader(&referrer_policy),
                     content_security_policy,

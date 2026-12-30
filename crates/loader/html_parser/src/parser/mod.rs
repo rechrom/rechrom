@@ -3,6 +3,7 @@ pub mod html_construction_site;
 pub mod html_entity_parser;
 pub mod html_entity_search;
 pub mod html_entity_table;
+pub(crate) mod html_meta_charset_parser;
 pub mod html_parser_idioms;
 pub mod html_parser_options;
 pub mod html_srcset_parser;

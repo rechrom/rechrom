@@ -435,6 +435,12 @@ Ship `text_codec.js` alongside `worker.js` in every preset. Each worker
 uses the host's `TextDecoder` for non-UTF-8 input. The engine handles UTF-8
 directly. For HTML and text resources, a UTF-8 or UTF-16 byte order mark
 takes precedence over the response charset, even across network chunks.
+When HTTP supplies no valid charset, HTML checks both `<meta charset>`
+and `<meta http-equiv="Content-Type">` before falling back to UTF-8.
+For example, a declaration of GB2312 selects GBK. External classic scripts
+without a BOM or response charset use the script element's valid `charset`
+or the document encoding. Transports should preserve the original bytes
+and leave the charset absent when the server omits it.
 The document exposes the selected encoding through `characterSet`,
 `charset` and `inputEncoding`.
 

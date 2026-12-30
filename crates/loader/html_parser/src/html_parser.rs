@@ -2417,7 +2417,7 @@ impl HTMLDocumentParserState {
                 "parser text encoding already initialized",
             ));
         }
-        self.decoder_ = Some(crate::text_decoder::TextDecoder::new(label)?);
+        self.decoder_ = Some(crate::text_decoder::TextDecoder::new_html(label)?);
         Ok(())
     }
     /// DecodedDataDocumentParser::AppendDecodedData carries this actual
@@ -2437,7 +2437,7 @@ impl HTMLDocumentParserState {
     }
     pub fn AppendBytes(&mut self, bytes: &[u8]) -> std::io::Result<()> {
         if self.decoder_.is_none() {
-            self.SetTextEncoding("utf-8")?;
+            self.SetTextEncoding("")?;
         }
         let text = self.decoder_.as_mut().unwrap().append(bytes, false)?;
         self.Append(&text);

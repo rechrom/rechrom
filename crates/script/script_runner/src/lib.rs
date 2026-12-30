@@ -22,6 +22,7 @@
 //! embedding keeps the frame tree and reaches a Window's frame through the
 //! `local_dom_window::DOMWindowFrame` facet it implements.
 
+mod classic_pending_script;
 pub mod document_pipeline;
 pub mod dom_mutation;
 pub mod dynamic_scripts;

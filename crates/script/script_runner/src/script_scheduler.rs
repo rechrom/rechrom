@@ -2,6 +2,7 @@
 
 //! Source script scheduling over the persistent parser arena.
 
+use crate::classic_pending_script::ClassicPendingScript;
 use crate::{dynamic_scripts::DynamicScriptTasks, script_execution::ParserScriptTasks};
 use loader::document_loader::{DecodeText, DocumentLoader, ResolveUrl};
 use document_resources::ResolveCSSStyleSheetURLs;
@@ -724,6 +725,7 @@ struct ScriptDescriptor {
     is_html_script: bool,
     src: String,
     script_type: String,
+    encoding: &'static str,
     asynchronous: bool,
     deferred: bool,
     blocking_render: bool,
@@ -737,7 +739,7 @@ pub struct ScriptScheduler {
     bindings: Rc<RefCell<DOMJavaScriptBindings>>,
     tasks: ParserScriptTasks,
     resources: Rc<RefCell<ParserResources>>,
-    script_resources: HashMap<u64, ResourceLoader>,
+    script_resources: HashMap<u64, ClassicPendingScript>,
     render_blocking_scripts:
         HashMap<u64, Rc<dom::render_blocking_resource_manager::ScriptRenderBlockingRegistration>>,
     prepared_classic_sources: HashMap<u64, io::Result<(String, String)>>,
@@ -944,6 +946,7 @@ impl ScriptScheduler {
                 is_html_script: element.IsHTMLElement("script"),
                 src: if svg { svg_href() } else { attribute("src") },
                 script_type: attribute("type"),
+                encoding: ClassicPendingScript::EncodingFor(tree, node),
                 asynchronous: element.FindAttribute("async").is_some(),
                 deferred: !svg && element.FindAttribute("defer").is_some(),
                 blocking_render: !svg
@@ -1053,8 +1056,10 @@ impl ScriptScheduler {
                 ("defer", descriptor.deferred as u8 as f64),
             ],
         );
-        self.script_resources
-            .insert(script.node_id, resources.resources.Start(request));
+        self.script_resources.insert(script.node_id, ClassicPendingScript {
+            resource: resources.resources.Start(request),
+            encoding: descriptor.encoding,
+        });
         // HTMLScriptElement.cc445-454: parser-inserted classic scripts block
         // implicitly unless async/defer; explicit blocking=render also applies.
         if descriptor.is_html_script
@@ -1081,7 +1086,7 @@ impl ScriptScheduler {
         }
         self.script_resources
             .get_mut(&script.node_id)
-            .is_none_or(|p| p.Poll())
+            .is_none_or(|p| p.resource.Poll())
     }
     // cpp: ScriptStreamer / PendingScript::IsReady. Preparation may yield
     // while external classic source is compiled off the document owner. The
@@ -1167,14 +1172,8 @@ impl ScriptScheduler {
                 "script is not ready",
             ));
         }
-        let mut pending = self.script_resources.remove(&script.node_id).unwrap();
-        let response = RequireResponse(pending.TakeResult())?;
-        let source_name = if response.final_url.is_empty() {
-            ResolveUrl(&self.resources.borrow().base_url, &descriptor.src)?
-        } else {
-            response.final_url.clone()
-        };
-        Ok((DecodeText(&response)?, source_name))
+        let pending = self.script_resources.remove(&script.node_id).unwrap();
+        pending.TakeSource(|| ResolveUrl(&self.resources.borrow().base_url, &descriptor.src))
     }
     // cpp: browser/browser.cc:1321-1354
     pub fn FinishStyleSheets(

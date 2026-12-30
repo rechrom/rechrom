@@ -14,12 +14,17 @@ impl TextEncoding {
     }
 
     pub fn resource(label: &str) -> Self {
+        Self::resource_label(label).unwrap_or(Self::UTF8)
+    }
+
+    /// Preserve the difference between an explicit label and the fallback.
+    pub fn resource_label(label: &str) -> Option<Self> {
         let label = label.trim().trim_matches(['"', '\'']);
         // Also accept the historical spelling used by TextCodecLatin1.
         if label.eq_ignore_ascii_case("latin-1") {
-            return Self::WINDOWS1252;
+            return Some(Self::WINDOWS1252);
         }
-        Self::for_label(label.as_bytes()).unwrap_or(Self::UTF8)
+        Self::for_label(label.as_bytes())
     }
 
     pub fn name(self) -> &'static str {
