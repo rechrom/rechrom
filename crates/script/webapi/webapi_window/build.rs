@@ -32,7 +32,7 @@
 use webidl_codegen::Binding;
 
 fn main() {
-    webidl_codegen::GenerateBindings(&[
+    let core = &[
         Binding {
             interface: "WindowProperties",
             native: &[],
@@ -192,25 +192,13 @@ fn main() {
             native: &["randomUUID", "getRandomValues"],
             host: &[],
         },
-        // Routed (`performance`): the Performance family over the Window's
-        // PerformanceTimeline, the native object of the Window store's
-        // Performance wrapper; entries, observers and entry lists are
-        // wrappers of that store. `now` and `timing` are not bound: the
-        // Window bootstrap installs the realm global host's native number
-        // operation (no host dispatch) as Performance.prototype.now and a
-        // `timing` accessor over the Window-owned PERFORMANCE_TIMING object
-        // (a global-namespace object a member of the store cannot name).
+        // High Resolution Time and the Window-owned legacy navigation
+        // objects stay available without the timeline. The realm installs
+        // Performance.prototype.now as a native number operation.
         Binding {
             interface: "Performance",
-            native: &[
-                "timeOrigin", "getEntries", "getEntriesByType", "getEntriesByName",
-                "clearResourceTimings", "setResourceTimingBufferSize", "mark", "clearMarks",
-                "measure", "clearMeasures", "toJSON", "eventCounts",
-            ],
-            // timing / navigation ([SameObject]): the Window-owned
-            // PerformanceTiming and PerformanceNavigation objects (the
-            // facade's realm global host answers them).
-            host: &["timing", "navigation"],
+            native: &[],
+            host: &["timeOrigin", "timing", "navigation", "toJSON"],
         },
         // performance_navigation.idl: the Window-owned PERFORMANCE_NAVIGATION
         // object (`bindings::PerformanceNavigationBinding`).
@@ -233,6 +221,81 @@ fn main() {
             ],
             host: &[],
         },
+        // `scripted_idle_task_controller`: deadlines are wrappers of the
+        // Window's store.
+        Binding {
+            interface: "IdleDeadline",
+            native: &["timeRemaining", "didTimeout"],
+            host: &[],
+        },
+        // Routed (`storage`): the areas live in the Window's wrapper store;
+        // the facade installs the named-property interceptor
+        // (StorageArea::AnonymousNamedGetter / Setter, NamedPropertyQuery).
+        Binding {
+            interface: "Storage",
+            native: &["length", "key", "getItem", "setItem", "removeItem", "clear"],
+            host: &[],
+        },
+        // bar_prop.idl / external.idl (`bar_prop`): Window-owned objects.
+        Binding {
+            interface: "BarProp",
+            native: &["visible"],
+            host: &[],
+        },
+        Binding {
+            interface: "External",
+            native: &["AddSearchProvider", "IsSearchProviderInstalled"],
+            host: &[],
+        },
+        // plugin.idl / mime_type.idl: interface objects only (the plugin
+        // arrays are empty: no PDF viewer, DOMPluginArray::
+        // IsPdfViewerAvailable).
+        Binding {
+            interface: "Plugin",
+            native: &[],
+            host: &[],
+        },
+        Binding {
+            interface: "MimeType",
+            native: &[],
+            host: &[],
+        },
+        Binding {
+            interface: "Screen",
+            native: &[
+                "availWidth", "availHeight", "width", "height", "colorDepth", "pixelDepth",
+                "availLeft", "availTop",
+            ],
+            // orientation (screen_screen_orientation.idl): the Window store's
+            // ScreenOrientation (`window_supplements`).
+            host: &["orientation"],
+        },
+        // The Window's supplements in its wrapper store
+        // (`window_supplements`): VisualViewport, ScreenOrientation,
+        // NetworkInformation and UserActivation. Their EventHandler
+        // attributes are generated.
+        Binding {
+            interface: "VisualViewport",
+            native: &["offsetLeft", "offsetTop", "pageLeft", "pageTop", "width", "height", "scale"],
+            host: &[],
+        },
+        Binding {
+            interface: "ScreenOrientation",
+            native: &["angle", "type", "lock", "unlock"],
+            host: &[],
+        },
+        Binding {
+            interface: "NetworkInformation",
+            native: &["effectiveType", "rtt", "downlink", "saveData"],
+            host: &[],
+        },
+        Binding {
+            interface: "UserActivation",
+            native: &["hasBeenActive", "isActive"],
+            host: &[],
+        },
+    ];
+    let entries = &[
         Binding {
             interface: "PerformanceEntry",
             native: &["name", "entryType", "startTime", "duration", "toJSON"],
@@ -348,78 +411,19 @@ fn main() {
             native: &["iterable", "size", "get", "has"],
             host: &[],
         },
-        // `scripted_idle_task_controller`: deadlines are wrappers of the
-        // Window's store.
-        Binding {
-            interface: "IdleDeadline",
-            native: &["timeRemaining", "didTimeout"],
-            host: &[],
-        },
-        // Routed (`storage`): the areas live in the Window's wrapper store;
-        // the facade installs the named-property interceptor
-        // (StorageArea::AnonymousNamedGetter / Setter, NamedPropertyQuery).
-        Binding {
-            interface: "Storage",
-            native: &["length", "key", "getItem", "setItem", "removeItem", "clear"],
-            host: &[],
-        },
-        // bar_prop.idl / external.idl (`bar_prop`): Window-owned objects.
-        Binding {
-            interface: "BarProp",
-            native: &["visible"],
-            host: &[],
-        },
-        Binding {
-            interface: "External",
-            native: &["AddSearchProvider", "IsSearchProviderInstalled"],
-            host: &[],
-        },
-        // plugin.idl / mime_type.idl: interface objects only (the plugin
-        // arrays are empty: no PDF viewer, DOMPluginArray::
-        // IsPdfViewerAvailable).
-        Binding {
-            interface: "Plugin",
-            native: &[],
-            host: &[],
-        },
-        Binding {
-            interface: "MimeType",
-            native: &[],
-            host: &[],
-        },
-        Binding {
-            interface: "Screen",
-            native: &[
-                "availWidth", "availHeight", "width", "height", "colorDepth", "pixelDepth",
-                "availLeft", "availTop",
-            ],
-            // orientation (screen_screen_orientation.idl): the Window store's
-            // ScreenOrientation (`window_supplements`).
-            host: &["orientation"],
-        },
-        // The Window's supplements in its wrapper store
-        // (`window_supplements`): VisualViewport, ScreenOrientation,
-        // NetworkInformation and UserActivation. Their EventHandler
-        // attributes are generated.
-        Binding {
-            interface: "VisualViewport",
-            native: &["offsetLeft", "offsetTop", "pageLeft", "pageTop", "width", "height", "scale"],
-            host: &[],
-        },
-        Binding {
-            interface: "ScreenOrientation",
-            native: &["angle", "type", "lock", "unlock"],
-            host: &[],
-        },
-        Binding {
-            interface: "NetworkInformation",
-            native: &["effectiveType", "rtt", "downlink", "saveData"],
-            host: &[],
-        },
-        Binding {
-            interface: "UserActivation",
-            native: &["hasBeenActive", "isActive"],
-            host: &[],
-        },
-    ]);
+    ];
+    let timeline = &[Binding {
+        interface: "Performance",
+        native: &[
+            "getEntries", "getEntriesByType", "getEntriesByName", "clearResourceTimings",
+            "setResourceTimingBufferSize", "mark", "clearMarks", "measure", "clearMeasures",
+            "eventCounts",
+        ],
+        host: &["onresourcetimingbufferfull"],
+    }];
+    webidl_codegen::GenerateBindingsWithPartials(
+        core,
+        &[("PERFORMANCE_TIMELINE", entries)],
+        &[("PERFORMANCE_MEMBERS", timeline)],
+    );
 }

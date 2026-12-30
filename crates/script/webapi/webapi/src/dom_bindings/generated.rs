@@ -59,7 +59,22 @@ pub(crate) fn GeneratedBindings() -> &'static GeneratedBindingTable {
         };
         for (area, entries) in [
             (IDLArea::Events, webapi_events::bindings::INTERFACES),
+            (IDLArea::Events, if crate::modules::WebAnimations::AVAILABLE {
+                webapi_events::idl::WEB_ANIMATIONS_INTERFACES
+            } else {
+                &[]
+            }),
             (IDLArea::Dom, webapi_dom::bindings::INTERFACES),
+            (IDLArea::Dom, if crate::modules::DOMGeometry::AVAILABLE {
+                webapi_dom::idl::DOM_GEOMETRY_INTERFACES
+            } else {
+                &[]
+            }),
+            (IDLArea::Dom, if crate::modules::XPath::AVAILABLE {
+                webapi_dom::idl::XPATH_INTERFACES
+            } else {
+                &[]
+            }),
             (IDLArea::Html, webapi_html::bindings::INTERFACES),
             (IDLArea::Css, webapi_css::bindings::INTERFACES),
             // Native receiver dispatch only. The Window's installed
@@ -70,7 +85,22 @@ pub(crate) fn GeneratedBindings() -> &'static GeneratedBindingTable {
                 &[]
             }),
             (IDLArea::Fetch, webapi_fetch::bindings::INTERFACES),
+            (IDLArea::Fetch, if crate::modules::StreamPipes::AVAILABLE {
+                webapi_fetch::streams::STREAM_PIPES_INTERFACES
+            } else {
+                &[]
+            }),
+            (IDLArea::Fetch, if crate::modules::URLPattern::AVAILABLE {
+                webapi_fetch::url_pattern::URL_PATTERN_INTERFACES
+            } else {
+                &[]
+            }),
             (IDLArea::Canvas, webapi_canvas::bindings::INTERFACES),
+            (IDLArea::Canvas, if crate::modules::Canvas2D::AVAILABLE {
+                webapi_canvas::idl::CANVAS_2D_INTERFACES
+            } else {
+                &[]
+            }),
         ] {
             table.registry.Register(entries);
             for entry in entries {
@@ -99,7 +129,6 @@ pub(crate) fn RealmInterface(interface: &str) -> Option<&'static IDLInterfaceEnt
                 webapi_window::bindings::INTERFACES,
                 webapi_fetch::bindings::INTERFACES,
                 webapi_canvas::bindings::INTERFACES,
-                webapi_animation::bindings::INTERFACES,
             ] {
                 for &entry in entries {
                     table.entry(entry.name).or_insert(entry);

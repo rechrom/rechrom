@@ -116,7 +116,6 @@ impl super::lifecycle::PageLifecycle<'_> {
             return;
         };
         let timing = &main.paint_timing;
-        let mut pending = Vec::new();
         // PaintTiming::NotifyPaint (paint_timing.cc:215-232): a first paint
         // marks first paint; contentful content (text, image, canvas, SVG:
         // MarkFirstContentfulPaint) marks first contentful paint, which
@@ -124,12 +123,19 @@ impl super::lifecycle::PageLifecycle<'_> {
         // 525-547). First paint is reported first.
         let contentful =
             artifact.first_contentful_painted || artifact.text_painted || artifact.image_painted;
-        if (artifact.first_painted || contentful) && !timing.first_paint.replace(true) {
+        // Loading also reads first contentful paint without a JS timeline.
+        let first = (artifact.first_painted || contentful) && !timing.first_paint.replace(true);
+        let first_contentful = contentful && !timing.first_contentful_paint.replace(true);
+        if !window.web_api.HasPerformanceTimeline() {
+            return;
+        }
+        let mut pending = Vec::new();
+        if first {
             pending.push(PendingPaintTimingReport::Paint {
                 first_contentful: false,
             });
         }
-        if contentful && !timing.first_contentful_paint.replace(true) {
+        if first_contentful {
             pending.push(PendingPaintTimingReport::Paint {
                 first_contentful: true,
             });
@@ -517,6 +523,9 @@ impl FrameDocument {
         let Some(window) = main.Window() else {
             return;
         };
+        if !window.web_api.HasPerformanceTimeline() {
+            return;
+        }
         let sources = {
             let owner = main.document.borrow();
             let document = owner.GetDocument();

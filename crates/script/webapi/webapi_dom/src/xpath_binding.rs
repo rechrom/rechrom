@@ -15,6 +15,15 @@
 //! Document as receiver. An XPathResult's Attr nodes are the element's one
 //! Attr nodes (`named_node_map::AttrNodes`).
 
+pub const AVAILABLE: bool = match option_env!("RECHROM_WEB_XPATH") {
+    Some(value) => match value.as_bytes() {
+        b"0" => false,
+        b"1" => true,
+        _ => panic!("RECHROM_WEB_XPATH must be 0 or 1"),
+    },
+    None => true,
+};
+
 use std::any::Any;
 use std::cell::RefCell;
 use std::rc::Rc;

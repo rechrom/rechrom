@@ -5,7 +5,7 @@
 //! Window's [`PerformanceTimeline`] (Chromium core/timing at 6c1d401f).
 //!
 //! Routed by the facade (`dom_bindings/window_store/performance.rs`). The
-//! receiver is a wrapper of the Window's store (the timeline itself for
+//! receiver is a wrapper of the Window's store (the clock object for
 //! Performance, an entry, an observer, an entry list; 0 for a constructor
 //! or a static member). The members run in the
 //! facade's script invocation ([CallWith=ScriptState]: User Timing details
@@ -56,37 +56,52 @@ pub trait PerformanceWrapperStore {
     fn CreateDOMRectReadOnly(&self, x: f64, y: f64, width: f64, height: f64) -> Rc<dyn ScriptNativeObject>;
 }
 
-/// The generated interfaces this module binds.
-pub const PERFORMANCE_INTERFACES: [&str; 18] = [
-    "Performance",
-    "PerformanceEntry",
-    "PerformanceMark",
-    "PerformanceMeasure",
-    "PerformanceEventTiming",
-    "PerformanceResourceTiming",
-    "PerformanceNavigationTiming",
-    "PerformanceObserver",
-    "PerformanceObserverEntryList",
-    "PerformancePaintTiming",
-    "LargestContentfulPaint",
-    "LayoutShift",
-    "LayoutShiftAttribution",
-    "PerformanceLongTaskTiming",
-    "TaskAttributionTiming",
-    "PerformanceElementTiming",
-    "VisibilityStateEntry",
-    "EventCounts",
-];
+/// Native interfaces in the Window store. A profile still has to install
+/// the corresponding constructors and prototype members.
+pub fn PerformanceInterface(name: &str) -> Option<&'static str> {
+    if name == "Performance" {
+        return Some("Performance");
+    }
+    if !super::TIMELINE_AVAILABLE {
+        return None;
+    }
+    super::PERFORMANCE_TIMELINE_INTERFACES.iter()
+        .find(|entry| entry.name == name)
+        .map(|entry| entry.name)
+}
+
+/// Performance::BuildJSONValue (performance.cc:1393-1396) and
+/// WindowPerformance::BuildJSONValue (window_performance.cc:490-494):
+/// the Window-owned PerformanceTiming and PerformanceNavigation objects.
+pub(crate) fn PerformanceJSON(timing: &WindowPerformanceTiming) -> HostValue {
+    let window_owned = |id| HostValue::Object(HostObjectRef { id });
+    HostValue::Record(vec![
+        ("timeOrigin".into(), HostValue::Number(timing.TimeOrigin())),
+        (
+            "timing".into(),
+            window_owned(crate::window_objects::PERFORMANCE_TIMING),
+        ),
+        (
+            "navigation".into(),
+            window_owned(crate::window_objects::PERFORMANCE_NAVIGATION),
+        ),
+    ])
+}
 
 /// Whether the native object of a Window store wrapper implements the
 /// generated interface `interface` (Blink's WrapperTypeInfo check).
 pub fn PerformanceImplements(object: &Rc<dyn ScriptNativeObject>, interface: &str) -> bool {
     let any: &dyn Any = object.AsAny();
+    if interface == "Performance" {
+        return any.is::<super::Performance>();
+    }
+    if !super::TIMELINE_AVAILABLE {
+        return false;
+    }
     if let Some(entry) = any.downcast_ref::<PerformanceEntry>() {
         return entry.Implements(interface);
     }
     match interface {
-        "Performance" => any.is::<PerformanceTimeline>(),
         "PerformanceObserver" => any.is::<PerformanceObserver>(),
         "PerformanceObserverEntryList" => any.is::<PerformanceObserverEntryList>(),
         "LayoutShiftAttribution" => any.is::<LayoutShiftAttribution>(),
@@ -104,6 +119,12 @@ pub fn PerformanceOperationInterface(
     member: &str,
 ) -> Option<&'static str> {
     let any: &dyn Any = object.AsAny();
+    if any.is::<super::Performance>() {
+        return crate::idl::Performance_INTERFACE.Member(member).map(|_| "Performance");
+    }
+    if !super::TIMELINE_AVAILABLE {
+        return None;
+    }
     let interface = if let Some(entry) = any.downcast_ref::<PerformanceEntry>() {
         match entry.InterfaceName() {
             own @ ("PerformanceEventTiming"
@@ -130,8 +151,6 @@ pub fn PerformanceOperationInterface(
         "EventCounts"
     } else if any.is::<LayoutShiftAttribution>() {
         "LayoutShiftAttribution"
-    } else if any.is::<PerformanceTimeline>() {
-        "Performance"
     } else if any.is::<PerformanceObserver>() {
         "PerformanceObserver"
     } else if any.is::<PerformanceObserverEntryList>() {
@@ -141,7 +160,7 @@ pub fn PerformanceOperationInterface(
     };
     // Inherited members (EventTarget's on Performance) belong to their own
     // interface's bindings.
-    crate::idl::INTERFACES
+    super::PERFORMANCE_TIMELINE_INTERFACES
         .iter()
         .find(|entry| entry.name == interface)
         .and_then(|entry| entry.Member(member))
@@ -366,10 +385,6 @@ impl PerformanceBinding<'_> {
 // operation (`__performanceNow`, V8Performance::NowOperationCallback with no
 // host dispatch) as Performance.prototype.now.
 impl idl::PerformanceImpl for PerformanceBinding<'_> {
-    /// Performance::timeOrigin (performance.cc:350-357).
-    fn timeOrigin(&self) -> IDLResult<f64> {
-        Ok(self.timing.TimeOrigin())
-    }
     /// WindowPerformance::eventCounts (window_performance.cc:1655-1660,
     /// [SameObject]): the timeline's one EventCounts, traced by the
     /// Performance (Performance::Trace).
@@ -526,23 +541,7 @@ impl idl::PerformanceImpl for PerformanceBinding<'_> {
         self.timeline.ClearMeasures(name.as_deref());
         Ok(())
     }
-    /// Performance::BuildJSONValue (performance.cc:1393-1396) and
-    /// WindowPerformance::BuildJSONValue (window_performance.cc:490-494):
-    /// the Window-owned PerformanceTiming and PerformanceNavigation objects.
-    fn toJSONForBinding(&mut self) -> IDLResult<HostValue> {
-        let window_owned = |id| HostValue::Object(HostObjectRef { id });
-        Ok(HostValue::Record(vec![
-            ("timeOrigin".into(), HostValue::Number(self.timing.TimeOrigin())),
-            (
-                "timing".into(),
-                window_owned(crate::window_objects::PERFORMANCE_TIMING),
-            ),
-            (
-                "navigation".into(),
-                window_owned(crate::window_objects::PERFORMANCE_NAVIGATION),
-            ),
-        ]))
-    }
+
 }
 
 // cpp: third_party/blink/renderer/core/timing/performance_entry.cc

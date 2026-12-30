@@ -167,29 +167,33 @@ impl PageAnimator<'_> {
             let Some(doc) = frame.CurrentDocument() else {
                 continue;
             };
-            let _trace = browser_tracing::span("lifecycle", "Page.AnimateBeginFrame");
-            self.state.ApplyFrameAnimationMutation(
-                frame,
-                &doc,
-                animation::AnimationMutation::BeginFrame {
-                    source_id: args.source_id,
-                    begin_frame_sequence: args.sequence_number,
-                    frame_time: args.frame_time,
-                },
-            );
-            // The frame's own Window clock maps the frame time to its
-            // DOMHighResTimeStamp.
-            let timeline_time = frame
-                .window_performance_timing
-                .borrow()
-                .MonotonicTimeToDOMHighResTimeStamp(args.frame_time);
-            self.state.ApplyFrameAnimationMutation(
-                frame,
-                &doc,
-                animation::AnimationMutation::UpdateAnimationTimingForAnimationFrame {
-                    timeline_time,
-                },
-            );
+            if animation::CSS_ANIMATIONS_ENABLED {
+                let _trace = browser_tracing::span("lifecycle", "Page.AnimateBeginFrame");
+                self.state.ApplyFrameAnimationMutation(
+                    frame,
+                    &doc,
+                    animation::AnimationMutation::BeginFrame {
+                        source_id: args.source_id,
+                        begin_frame_sequence: args.sequence_number,
+                        frame_time: args.frame_time,
+                    },
+                );
+            }
+            if animation::WEB_ANIMATIONS_ENABLED && doc.animation_engine.borrow().HasScriptAnimations() {
+                // The frame's own Window clock maps the frame time to its
+                // DOMHighResTimeStamp.
+                let timeline_time = frame
+                    .window_performance_timing
+                    .borrow()
+                    .MonotonicTimeToDOMHighResTimeStamp(args.frame_time);
+                self.state.ApplyFrameAnimationMutation(
+                    frame,
+                    &doc,
+                    animation::AnimationMutation::UpdateAnimationTimingForAnimationFrame {
+                        timeline_time,
+                    },
+                );
+            }
             // The CSS transition / animation events the timeline update
             // queued, and the other animation-frame events.
             match frame.DomWindow() {
@@ -218,7 +222,9 @@ impl PageAnimator<'_> {
                 window.ServiceScriptedAnimations(args.frame_time);
             }
         }
-        self.PostAnimate(frames);
+        if animation::WEB_ANIMATIONS_ENABLED {
+            self.PostAnimate(frames);
+        }
     }
 
     fn PostAnimate(&self, frames: &[Rc<LocalFrame>]) {
@@ -226,6 +232,9 @@ impl PageAnimator<'_> {
             let Some(doc) = frame.CurrentDocument() else {
                 continue;
             };
+            if !doc.animation_engine.borrow().HasScriptAnimations() {
+                continue;
+            }
             // PendingAnimations::Update (pending_animations.cc:62-200):
             // the script animations' pending play / pause tasks commit
             // at this frame's timeline time; their ready promises settle
@@ -260,6 +269,9 @@ impl PageAnimator<'_> {
     }
 
     pub(in crate::page) fn RenderingUpdateFinished(&self) {
+        if !animation::CSS_ANIMATIONS_ENABLED {
+            return;
+        }
         // The end of the rendering update (LocalFrameView::
         // UpdateLifecyclePhases after paint, PendingAnimations::Update):
         // the CSS transitions this frame's style update played started

@@ -1,7 +1,7 @@
 //! The zlib halves of the worker realm's CompressionStream /
 //! DecompressionStream (Blink modules/compression at 6c1d401f:
 //! deflate_transformer.cc and inflate_transformer.cc). The bootstrap's
-//! TransformStream transformers (worker_streams.js) call them through the
+//! TransformStream transformers (worker_stream_pipes.js) call them through the
 //! `__workerCompression*` natives; the codec is the Window's
 //! store-independent [`crate::compression`] (one translation for both
 //! realms).

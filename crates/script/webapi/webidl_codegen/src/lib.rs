@@ -48,7 +48,7 @@ pub fn GenerateJS(sources: &[Source<'_>], options: &Options) -> String {
 /// `$CARGO_MANIFEST_DIR/idl` is bound natively; no bootstrap JavaScript is
 /// generated (the area's interfaces stay hand-written in the bootstrap).
 pub fn GenerateForCrate() {
-    Write(None, false, &[], |_| {});
+    Write(None, false, &[], &[], |_| {});
 }
 
 /// build.rs entry point for an area that installs its interfaces through
@@ -71,6 +71,15 @@ pub fn GenerateSelectedModules(
     modules: &[(&str, &[Binding])],
     select: impl FnOnce(&mut model::Model),
 ) {
+    GenerateGroups(core, modules, &[], select);
+}
+
+fn GenerateGroups(
+    core: &[Binding],
+    modules: &[(&str, &[Binding])],
+    partials: &[(&str, &[Binding])],
+    select: impl FnOnce(&mut model::Model),
+) {
     let mut bindings = core.to_vec();
     for (_, group) in modules {
         for binding in *group {
@@ -81,26 +90,55 @@ pub fn GenerateSelectedModules(
             bindings.push(*binding);
         }
     }
-    Write(Some(bindings), false, modules, select);
+    // Native partial members share the interface's Rust trait and dispatch.
+    // Only their JS installation belongs to the optional group.
+    for (_, group) in partials {
+        for partial in *group {
+            if partial.native.is_empty() {
+                continue;
+            }
+            let base = bindings.iter_mut().find(|b| b.interface == partial.interface)
+                .expect("partial interface requires a registered base");
+            assert!(partial.native.iter().all(|m| !base.native.contains(m) && !base.host.contains(m)),
+                "duplicate native partial member on {}", partial.interface);
+            base.native = if base.native.is_empty() {
+                partial.native
+            } else {
+                Box::leak([base.native, partial.native].concat().into_boxed_slice())
+            };
+        }
+    }
+    Write(Some(bindings), false, modules, partials, select);
 }
 
 /// [`GenerateBindings`] with the [Reflect] default methods (see
 /// [`Options::reflect`]): the area implements `R::Reflection` for its
 /// element receiver.
 pub fn GenerateReflectingBindings(bindings: &[Binding]) {
-    Write(Some(bindings.to_vec()), true, &[], |_| {});
+    Write(Some(bindings.to_vec()), true, &[], &[], |_| {});
 }
 
 /// Select the surface of an area's interfaces before computing member
 /// indices. Dispatch, registration and bootstrap must use the same model.
 pub fn GenerateBindingsWithSelection(bindings: &[Binding], select: impl FnOnce(&mut model::Model)) {
-    Write(Some(bindings.to_vec()), false, &[], select);
+    Write(Some(bindings.to_vec()), false, &[], &[], select);
+}
+
+/// Generate optional members on existing prototypes. Their installer
+/// shares the core IDL member indices and the normal argument conversions.
+pub fn GenerateBindingsWithPartials(
+    core: &[Binding],
+    modules: &[(&str, &[Binding])],
+    partials: &[(&str, &[Binding])],
+) {
+    GenerateGroups(core, modules, partials, |_| {});
 }
 
 fn Write(
     bindings: Option<Vec<Binding>>,
     reflect: bool,
     modules: &[(&str, &[Binding])],
+    partials: &[(&str, &[Binding])],
     select: impl FnOnce(&mut model::Model),
 ) {
     let manifest = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
@@ -140,10 +178,14 @@ fn Write(
     let mut model = model::Lower(&sources);
     select(&mut model);
     let mut code = emit::Declarations(&model, &options);
+    for (name, bindings) in partials {
+        let js = emit_js::EmitPartials(&model, bindings);
+        code.push_str(&format!("pub static {name}_BOOTSTRAP_SOURCE: &str = {js:?};\n"));
+    }
     let mut install = |model: &model::Model, prefix: &str| {
         emit::Registry(&mut code, model, prefix);
         let js = if generate_js {
-            emit_js::EmitJS(model, &options)
+            emit_js::EmitJSWithPartials(model, &options, partials)
         } else {
             String::new()
         };

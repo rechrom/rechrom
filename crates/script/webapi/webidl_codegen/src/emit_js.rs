@@ -23,7 +23,30 @@ use std::fmt::Write as _;
 use crate::emit::{Bound, Emitter, Escape, MemberTarget, Required, Wire};
 use crate::model::{Argument, ExtAttr, Has, IdentValue, IdlType, Interface, Kind, Member, Model, Operation};
 
+pub(crate) fn EmitPartials(model: &Model, bindings: &[crate::Binding]) -> String {
+    let emitter = Emitter { model, bindings: Some(bindings), reflect: false, out: String::new() };
+    emitter.CheckBindings();
+    let mut out = String::new();
+    for binding in bindings {
+        let name = binding.interface;
+        let interface = model.interfaces.iter().find(|i| i.name == name).unwrap();
+        let (operations, _) = Emitter::Groups(interface);
+        let _ = writeln!(out, "{{ const P = {name}.prototype;");
+        emitter.MembersJS(interface, &operations, true, &[], &mut out);
+        let _ = writeln!(out, "}}");
+    }
+    out
+}
+
 pub fn EmitJS(model: &Model, options: &crate::emit::Options) -> String {
+    EmitJSWithPartials(model, options, &[])
+}
+
+pub(crate) fn EmitJSWithPartials(
+    model: &Model,
+    options: &crate::emit::Options,
+    partials: &[(&str, &[crate::Binding])],
+) -> String {
     let emitter = Emitter {
         model,
         bindings: options.bindings.as_deref(),
@@ -49,7 +72,7 @@ pub fn EmitJS(model: &Model, options: &crate::emit::Options) -> String {
                         .any(|i| i.name == parent && emitter.BindingOf(&i.name).is_some())
             });
             if ready {
-                emitter.InterfaceJS(interface, &mut out);
+                emitter.InterfaceJS(interface, partials, &mut out);
                 done.push(&interface.name);
             }
             !ready
@@ -106,7 +129,7 @@ fn Quote(text: &str) -> String {
 }
 
 impl Emitter<'_> {
-    fn InterfaceJS(&self, interface: &Interface, out: &mut String) {
+    fn InterfaceJS(&self, interface: &Interface, partials: &[(&str, &[crate::Binding])], out: &mut String) {
         let name = &interface.name;
         let q = Quote(name);
         let (operations, constructors) = Self::Groups(interface);
@@ -254,14 +277,6 @@ impl Emitter<'_> {
         if is_global {
             let _ = writeln!(out, "Object.setPrototypeOf(globalThis, P);");
         }
-        let receiver_check = |out: &mut String| {
-            if is_global {
-                let _ = writeln!(out, "  idlGlobalReceiver(this);");
-            } else {
-                let _ = writeln!(out, "  requireInterface(this, {q});");
-            }
-        };
-        let member_target = if is_global { "globalThis" } else { "P" };
         let constants: Vec<String> = interface
             .members
             .iter()
@@ -273,16 +288,113 @@ impl Emitter<'_> {
         if !constants.is_empty() {
             let _ = writeln!(out, "idlConstants({name}, [{}]);", constants.join(", "));
         }
+        self.MembersJS(interface, &operations, false, partials, out);
+        let has_stringifier = interface.members.iter().any(|m| match m {
+            Member::Stringifier { .. } => true,
+            Member::Attribute(a) => a.stringifier,
+            _ => false,
+        });
+        if has_stringifier && self.MemberBound(name, "toString").is_some() {
+            // A [RaisesException] `stringifier;` (DOMMatrixReadOnly's
+            // InvalidStateError) rethrows the implementation's DOMException.
+            let raises = interface
+                .members
+                .iter()
+                .any(|m| matches!(m, Member::Stringifier { raises: true }));
+            let call = if raises {
+                format!("idlRaise(M(this), {})", Quote(&format!("Failed to execute 'toString' on '{name}': ")))
+            } else {
+                "M(this)".to_string()
+            };
+            let _ = writeln!(
+                out,
+                "{{ const M = idlMember({q}, 0, IDL_STRINGIFIER);\nidlOperation(P, 'toString', 0, function() {{\n    requireInterface(this, {q});\n    return {call};\n}}, false); }}"
+            );
+        }
+        // Web IDL 3.7.9 iterable declarations: a value iterator over an
+        // indexed getter uses %Array.prototype%'s methods; any other
+        // iterable gets entries / keys / values / forEach / @@iterator and a
+        // "<Name> Iterator" prototype whose next() asks the native for the
+        // item at its index (`__idlIterate`).
+        let iterable = interface.members.iter().find_map(|m| match m {
+            Member::Iterable { key, .. } => Some(key.is_some()),
+            _ => None,
+        });
+        // An interface that supports indexed properties (an indexed
+        // property getter) has @@iterator = %Array.prototype.values% even
+        // without an iterable declaration (Web IDL 3.7.10; Blink's
+        // interface template installs it for DOMRectList, NodeList, ...).
+        let indexed_getter = interface.members.iter().find_map(|m| match m {
+            Member::Operation(o) if o.special == Some(crate::model::Special::Getter)
+                && o.args.first().is_some_and(|a| matches!(self.Unalias(&a.ty.ty), IdlType::Integer(_))) =>
+            {
+                Some(o.name.as_str())
+            }
+            _ => None,
+        });
+        if iterable.is_none() && indexed_getter.is_some_and(|n| self.MemberBound(name, n).is_some()) {
+            let _ = writeln!(
+                out,
+                "Object.defineProperty(P, Symbol.iterator, {{value: Array.prototype.values, writable: true, configurable: true}});"
+            );
+        }
+        if let Some(pair) = iterable {
+            if self.MemberBound(name, "iterable").is_some() {
+                let indexed = interface.members.iter().any(|m| {
+                    matches!(m, Member::Operation(o) if o.special == Some(crate::model::Special::Getter)
+                        && o.args.first().is_some_and(|a| matches!(self.Unalias(&a.ty.ty), IdlType::Integer(_))))
+                });
+                if !pair && indexed {
+                    let _ = writeln!(out, "idlArrayIterable(P);");
+                } else {
+                    let _ = writeln!(out, "idlIterable(P, {q}, {pair});");
+                }
+            }
+        }
+        let _ = writeln!(out, "}}");
+    }
+
+    fn MembersJS(
+        &self,
+        interface: &Interface,
+        operations: &[(String, Vec<&Operation>)],
+        partial: bool,
+        deferred: &[(&str, &[crate::Binding])],
+        out: &mut String,
+    ) {
+        let name = &interface.name;
+        let q = Quote(name);
+        let is_global = Has(&interface.ext, "Global");
+        let receiver_check = |out: &mut String| {
+            if is_global {
+                let _ = writeln!(out, "  idlGlobalReceiver(this);");
+            } else {
+                let _ = writeln!(out, "  requireInterface(this, {q});");
+            }
+        };
+        let deferred_member = |member: &str| deferred.iter().any(|(_, group)| {
+            group.iter().any(|b| b.interface == name
+                && (b.native.contains(&member) || b.host.contains(&member)))
+        });
+        let member_target = if is_global { "globalThis" } else { "P" };
         for member in &interface.members {
             let Member::Attribute(attribute) = member else {
                 continue;
             };
+            if deferred_member(&attribute.name) {
+                continue;
+            }
             if Self::IsEventHandler(attribute) {
                 // Blink's event handler IDL attributes (bind_gen
                 // attribute.py, `is_event_handler`): the receiver's
                 // attribute event listener for the name minus `on`, through
                 // the attribute's two member functions.
-                if self.EventHandlerBound(name, attribute) {
+                let install = if partial {
+                    self.MemberBound(name, &attribute.name).is_some()
+                } else {
+                    self.EventHandlerBound(name, attribute)
+                };
+                if install {
                     let _ = writeln!(
                         out,
                         "idlEventHandler({member_target}, {q}, {}, {}, {}, {is_global});",
@@ -467,8 +579,8 @@ impl Emitter<'_> {
                 );
             }
         }
-        for (op_name, group) in &operations {
-            if self.MemberBound(name, op_name).is_none() {
+        for (op_name, group) in operations {
+            if deferred_member(op_name) || self.MemberBound(name, op_name).is_none() {
                 continue;
             }
             // An unnamed indexed getter (model.rs `RechromUnnamed`) has no
@@ -536,69 +648,6 @@ impl Emitter<'_> {
                 installed.iter().any(|o| Has(&o.ext, "LegacyUnforgeable"))
             );
         }
-        let has_stringifier = interface.members.iter().any(|m| match m {
-            Member::Stringifier { .. } => true,
-            Member::Attribute(a) => a.stringifier,
-            _ => false,
-        });
-        if has_stringifier && self.MemberBound(name, "toString").is_some() {
-            // A [RaisesException] `stringifier;` (DOMMatrixReadOnly's
-            // InvalidStateError) rethrows the implementation's DOMException.
-            let raises = interface
-                .members
-                .iter()
-                .any(|m| matches!(m, Member::Stringifier { raises: true }));
-            let call = if raises {
-                format!("idlRaise(M(this), {})", Quote(&format!("Failed to execute 'toString' on '{name}': ")))
-            } else {
-                "M(this)".to_string()
-            };
-            let _ = writeln!(
-                out,
-                "{{ const M = idlMember({q}, 0, IDL_STRINGIFIER);\nidlOperation(P, 'toString', 0, function() {{\n    requireInterface(this, {q});\n    return {call};\n}}, false); }}"
-            );
-        }
-        // Web IDL 3.7.9 iterable declarations: a value iterator over an
-        // indexed getter uses %Array.prototype%'s methods; any other
-        // iterable gets entries / keys / values / forEach / @@iterator and a
-        // "<Name> Iterator" prototype whose next() asks the native for the
-        // item at its index (`__idlIterate`).
-        let iterable = interface.members.iter().find_map(|m| match m {
-            Member::Iterable { key, .. } => Some(key.is_some()),
-            _ => None,
-        });
-        // An interface that supports indexed properties (an indexed
-        // property getter) has @@iterator = %Array.prototype.values% even
-        // without an iterable declaration (Web IDL 3.7.10; Blink's
-        // interface template installs it for DOMRectList, NodeList, ...).
-        let indexed_getter = interface.members.iter().find_map(|m| match m {
-            Member::Operation(o) if o.special == Some(crate::model::Special::Getter)
-                && o.args.first().is_some_and(|a| matches!(self.Unalias(&a.ty.ty), IdlType::Integer(_))) =>
-            {
-                Some(o.name.as_str())
-            }
-            _ => None,
-        });
-        if iterable.is_none() && indexed_getter.is_some_and(|n| self.MemberBound(name, n).is_some()) {
-            let _ = writeln!(
-                out,
-                "Object.defineProperty(P, Symbol.iterator, {{value: Array.prototype.values, writable: true, configurable: true}});"
-            );
-        }
-        if let Some(pair) = iterable {
-            if self.MemberBound(name, "iterable").is_some() {
-                let indexed = interface.members.iter().any(|m| {
-                    matches!(m, Member::Operation(o) if o.special == Some(crate::model::Special::Getter)
-                        && o.args.first().is_some_and(|a| matches!(self.Unalias(&a.ty.ty), IdlType::Integer(_))))
-                });
-                if !pair && indexed {
-                    let _ = writeln!(out, "idlArrayIterable(P);");
-                } else {
-                    let _ = writeln!(out, "idlIterable(P, {q}, {pair});");
-                }
-            }
-        }
-        let _ = writeln!(out, "}}");
     }
 
     /// The bound operations of namespace `interface` (Web IDL 3.13.1:

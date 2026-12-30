@@ -242,6 +242,7 @@ impl DOMJavaScriptBindings {
             native_mutation_observers,
             native_document_owner: None,
             object_namespace: Default::default(),
+            canvas_2d: crate::modules::Canvas2D::installed(&services.host.web_api),
             services,
             document,
             emit_mutation,
@@ -489,7 +490,8 @@ impl DOMJavaScriptBindings {
     /// 2D factory and HTMLCanvasElement::DidDraw (the canvas dirty handler).
     pub(crate) fn CanvasServices(&self) -> webapi_canvas::CanvasServices {
         webapi_canvas::CanvasServices {
-            create_offscreen_canvas_2d: self.services.host.create_offscreen_canvas_2d.clone(),
+            create_offscreen_canvas_2d: self.services.host.create_offscreen_canvas_2d.clone()
+                .filter(|_| self.canvas_2d),
             did_draw: self
                 .canvas_dirty
                 .clone()
@@ -562,8 +564,8 @@ impl DOMJavaScriptBindings {
     ) -> HostValue {
         self.window_store.WrapNative(Rc::new(deadline))
     }
-    pub fn ObserveMetrics(&self, observer: Option<webapi_window::performance::MetricObserver>) {
-        webapi_window::window_members::WindowMembers::ObserveMetrics(&*self.window_store, observer);
+    pub fn ObserveMetrics(&self, observer: Option<webapi_window::performance::MetricObserver>) -> bool {
+        webapi_window::window_members::WindowMembers::ObserveMetrics(&*self.window_store, observer)
     }
     /// The Window's clock and time origin for its Performance
     /// (`webapi_window::performance`, in the Window's wrapper store).
@@ -759,7 +761,10 @@ impl DOMJavaScriptBindings {
         }
         self.event_handler_attributes
             .InheritMainWorld(&previous.event_handler_attributes);
-        for name in ["__jsonParse", "__jsonStringify", "__streamsArrayBuffer", "__urlPatternRegExp"] {
+        for name in ["__jsonParse", "__jsonStringify", "__streamsArrayBuffer"]
+            .into_iter()
+            .chain(crate::modules::URLPattern::AVAILABLE.then_some("__urlPatternRegExp"))
+        {
             if let Some(callback) = previous.method_wrappers.get(name) {
                 self.native_store.BindScriptJSON(name, callback);
             }

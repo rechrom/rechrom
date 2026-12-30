@@ -165,9 +165,6 @@ pub struct PerformanceTimeline {
     delivery_task_requested: Cell<bool>,
     /// PerformanceEntry `index_seq` (performance_entry.cc:42-44).
     next_index: Cell<u64>,
-    /// Performance is an EventTarget (performance.h:110); its target is
-    /// bound when the Window store first wraps the timeline.
-    event_target: OnceCell<Rc<EventTarget>>,
     /// Entries that entered / left the buffers since the last
     /// [`Self::TakeTraceChanges`]: Performance::Trace traces its buffers
     /// (performance.cc:1418-1433), so their wrappers live as long as the
@@ -253,7 +250,6 @@ impl PerformanceTimeline {
             observer_filter_options: Cell::new(entry_type::kInvalid),
             delivery_task_requested: Cell::new(false),
             next_index: Cell::new(0),
-            event_target: OnceCell::new(),
             trace_added: RefCell::new(Vec::new()),
             trace_removed: RefCell::new(Vec::new()),
         }
@@ -300,13 +296,7 @@ impl PerformanceTimeline {
         }
         self.metric_observer.replace(observer);
     }
-    /// Bind the EventTarget of the Window's Performance wrapper (once).
-    pub fn BindEventTarget(&self, target: Rc<EventTarget>) {
-        let _ = self.event_target.set(target);
-    }
-    pub fn HasEventTarget(&self) -> bool {
-        self.event_target.get().is_some()
-    }
+
     /// The registered observers (Performance::observers_), whose wrappers
     /// stay alive while registered (PerformanceObserver::HasPendingActivity).
     pub fn RegisteredObservers(&self) -> Vec<Rc<PerformanceObserver>> {
@@ -1229,9 +1219,36 @@ impl PerformanceTimeline {
     }
 }
 
-/// The Window's Performance object (performance.h:110, an EventTarget):
-/// the timeline is the native object of `window.performance`.
-impl ScriptNativeObject for PerformanceTimeline {
+/// DOMWindowPerformance::performance always returns one EventTarget.
+/// The clock has no entry buffers until the profile installs the timeline.
+#[derive(Default)]
+pub struct Performance {
+    event_target: OnceCell<Rc<EventTarget>>,
+    timeline: [Option<Box<PerformanceTimeline>>; super::TIMELINE_AVAILABLE as usize],
+}
+
+impl Performance {
+    pub(crate) fn new(enabled: bool) -> Self {
+        Self {
+            event_target: OnceCell::new(),
+            timeline: std::array::from_fn(|_| enabled.then(Box::default)),
+        }
+    }
+
+    pub(crate) fn Timeline(&self) -> Option<&PerformanceTimeline> {
+        self.timeline.first()?.as_deref()
+    }
+
+    /// Bind the EventTarget of the Window's Performance wrapper (once).
+    pub fn BindEventTarget(&self, target: Rc<EventTarget>) {
+        let _ = self.event_target.set(target);
+    }
+    pub fn HasEventTarget(&self) -> bool {
+        self.event_target.get().is_some()
+    }
+}
+
+impl ScriptNativeObject for Performance {
     fn AsAny(&self) -> &dyn Any {
         self
     }
@@ -1243,7 +1260,7 @@ impl ScriptNativeObject for PerformanceTimeline {
     }
     // WindowPerformance::Trace traces event_counts_.
     fn VisitNativeObjects(&self, visit: &mut dyn FnMut(Rc<dyn ScriptNativeObject>)) {
-        if let Some(counts) = self.event_counts.get() {
+        if let Some(counts) = self.Timeline().and_then(|timeline| timeline.event_counts.get()) {
             visit(counts.clone() as Rc<dyn ScriptNativeObject>);
         }
     }

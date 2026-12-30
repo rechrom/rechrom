@@ -30,6 +30,11 @@ impl DOMJavaScriptBindings {
         member: &str,
         arguments: &[HostValue],
     ) -> Option<HostResult> {
+        if webapi_dom::geometry::IsExtendedGeometryInterface(interface)
+            && !crate::modules::DOMGeometry::installed(&self.services.host.web_api)
+        {
+            return None;
+        }
         geometry::ConstructGeometry(&*self.native_store, interface, operation, member, arguments)
     }
 

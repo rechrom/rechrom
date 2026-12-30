@@ -142,6 +142,7 @@ pub fn Run(
     let transport = host.CreateWorkerTransport();
     let script_url = startup.params.url.clone();
     let source = BootstrapSource(&startup.params);
+    let canvas_2d = startup.params.canvas_2d;
     let state = WorkerGlobalScopeState::new(startup.params, proxy.clone(), transport);
     // The parent already resolved a blob token, so this root bypasses StartLoad.
     if matches!(startup.main_script, WorkerMainScript::Blob { .. }) {
@@ -154,7 +155,9 @@ pub fn Run(
     }
     // The worker's canvas resource provider factory and FontCache, made on
     // this thread (OffscreenCanvas in a WorkerGlobalScope).
-    state.Canvas().BindServices(host.CreateWorkerCanvasServices());
+    if webapi_bindings::bootstrap::CANVAS_2D_AVAILABLE && canvas_2d {
+        state.Canvas().BindServices(host.CreateWorkerCanvasServices());
+    }
     let bindings: Rc<RefCell<dyn JavaScriptHostBindings>> =
         Rc::new(RefCell::new(DedicatedWorkerGlobalScope::new(state.clone())));
     // WorkerThread::InitializeOnWorkerThread -> WorkerOrWorkletScript

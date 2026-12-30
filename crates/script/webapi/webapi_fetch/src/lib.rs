@@ -44,12 +44,15 @@ pub mod broadcast_channel;
 pub mod body;
 pub mod clipboard_item;
 pub mod body_bindings;
+#[cfg(rechrom_stream_pipes)]
 pub mod compression;
+#[cfg(rechrom_stream_pipes)]
 pub mod compression_streams;
 pub mod doors;
 pub mod dom_url;
 pub mod encoding;
 pub mod file_reader;
+#[cfg(rechrom_stream_pipes)]
 pub mod encoding_streams;
 pub mod event_source;
 pub mod network_channels;

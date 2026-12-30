@@ -140,7 +140,7 @@ impl LocalFrame {
         }
         // CSS transition / animation events (Document::
         // EnqueueAnimationFrameEvent).
-        if !output.events.is_empty() {
+        if animation::CSS_ANIMATIONS_ENABLED && !output.events.is_empty() {
             let invalidation = doc.document.EnqueueCSSAnimationEvents(output.events);
             self.ApplyInvalidation(invalidation);
         }

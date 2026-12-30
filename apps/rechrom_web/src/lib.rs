@@ -70,6 +70,27 @@ impl Browser {
         let features: fn(Option<&std::path::Path>) -> browser_app::WebFeatures = if minimal || host_script {
             |profile| {
                 let mut features = browser_app::web_modules::minimal(profile);
+                if browser_app::web_modules::PerformanceTimeline::AVAILABLE {
+                    features.web_api.register(browser_app::web_modules::PerformanceTimeline);
+                }
+                if browser_app::web_modules::StreamPipes::AVAILABLE {
+                    features.web_api.register(browser_app::web_modules::StreamPipes);
+                }
+                if browser_app::web_modules::DOMGeometry::AVAILABLE {
+                    features.web_api.register(browser_app::web_modules::DOMGeometry);
+                }
+                if browser_app::web_modules::Canvas2D::AVAILABLE {
+                    features.web_api.register(browser_app::web_modules::Canvas2D);
+                }
+                if browser_app::web_modules::XPath::AVAILABLE {
+                    features.web_api.register(browser_app::web_modules::XPath);
+                }
+                if browser_app::web_modules::URLPattern::AVAILABLE {
+                    features.web_api.register(browser_app::web_modules::URLPattern);
+                }
+                if browser_app::web_modules::WebAnimations::AVAILABLE {
+                    features.web_api.register(browser_app::web_modules::WebAnimations);
+                }
                 if browser_app::web_modules::FontLoading::AVAILABLE {
                     features.web_api.register(browser_app::web_modules::FontLoading);
                 }

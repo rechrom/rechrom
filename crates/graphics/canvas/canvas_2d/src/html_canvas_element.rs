@@ -268,19 +268,13 @@ impl HTMLCanvasElementState {
         let context_clean = context.OriginClean();
         // A 2D context keeps the front buffer of its current revision, so an
         // unchanged canvas publishes the same pixels without a copy.
-        let image_2d = context
-            .AsCanvasRenderingContext2D()
-            .map(|context_2d| context_2d.SnapshotImage());
-        let (width, height, pixels) = match image_2d {
-            Some(image) => {
-                let image = image?;
-                (image.width, image.height, image.pixels)
-            }
-            None => {
-                let snapshot = context.PaintRenderingResultsToCanvas()?;
-                let (width, height) = (snapshot.width, snapshot.height);
-                (width, height, snapshot.IntoTightlyPackedPixels()?)
-            }
+        let (width, height, pixels) = if context.GetContextType() == CanvasContextType::Canvas2D {
+            let image = context.GetImage()?;
+            (image.width, image.height, image.pixels)
+        } else {
+            let snapshot = context.PaintRenderingResultsToCanvas()?;
+            let (width, height) = (snapshot.width, snapshot.height);
+            (width, height, snapshot.IntoTightlyPackedPixels()?)
         };
         if !any_size && (width != self.width || height != self.height) {
             return None;
@@ -315,22 +309,15 @@ impl HTMLCanvasElementState {
         }
         let origin_clean = self.OriginClean();
         let context = self.context.as_mut()?;
-        let image_2d = context
-            .AsCanvasRenderingContext2D()
-            .map(|context_2d| context_2d.SnapshotImage());
-        match image_2d {
-            Some(image) => {
-                let mut image = image?;
-                image.origin_clean &= origin_clean;
-                Some(image)
-            }
-            None => {
-                let snapshot = context.PaintRenderingResultsToCanvas()?;
-                let (width, height) = (snapshot.width, snapshot.height);
-                let pixels = snapshot.IntoTightlyPackedPixels()?;
-                Canvas2DImage::new(width, height, pixels, Canvas2DImageAlpha::Premultiplied, origin_clean)
-            }
+        if context.GetContextType() == CanvasContextType::Canvas2D {
+            let mut image = context.GetImage()?;
+            image.origin_clean &= origin_clean;
+            return Some(image);
         }
+        let snapshot = context.PaintRenderingResultsToCanvas()?;
+        let (width, height) = (snapshot.width, snapshot.height);
+        let pixels = snapshot.IntoTightlyPackedPixels()?;
+        Canvas2DImage::new(width, height, pixels, Canvas2DImageAlpha::Premultiplied, origin_clean)
     }
 
     /// The canvas's 2D context, when it has one (the script object Blink's

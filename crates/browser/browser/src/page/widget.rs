@@ -2131,12 +2131,14 @@ impl Page {
         // local frame's Window.
         for frame in self.state.FrameTree().FramesInTreeOrder() {
             if let Some(window) = frame.DomWindow() {
-                window.web_api.ReportPerformanceTimelineEntry(
-                    webapi::realm_global::PerformanceTimelineReport::VisibilityState {
-                        visible,
-                        time,
-                    },
-                );
+                if window.web_api.HasPerformanceTimeline() {
+                    window.web_api.ReportPerformanceTimelineEntry(
+                        webapi::realm_global::PerformanceTimelineReport::VisibilityState {
+                            visible,
+                            time,
+                        },
+                    );
+                }
                 window.DispatchVisibilityChange();
             }
         }

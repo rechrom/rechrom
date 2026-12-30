@@ -59,7 +59,6 @@ fn BuildDOMBootstrap(extra: &[(&str, &str)]) -> String {
         ("window", webapi_window::bindings::BOOTSTRAP_SOURCE),
         ("fetch", webapi_fetch::bindings::BOOTSTRAP_SOURCE),
         ("canvas", webapi_canvas::bindings::BOOTSTRAP_SOURCE),
-        ("animation", webapi_animation::bindings::BOOTSTRAP_SOURCE),
     ];
     sources.extend_from_slice(extra);
     webapi_bindings::bootstrap::ComposeDOMBootstrap(&sources)

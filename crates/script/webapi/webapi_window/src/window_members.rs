@@ -9,8 +9,8 @@
 //! [`WindowMembers`], implemented for every store.
 //!
 //! Performance (Chromium third_party/blink/renderer/core/timing at
-//! 6c1d401f): the PerformanceTimeline is the native object of
-//! `window.performance` (DOMWindowPerformance::performance), its entries,
+//! 6c1d401f): the PerformanceTimeline belongs to the native object of
+//! `window.performance` when enabled. Its entries,
 //! PerformanceObservers and PerformanceObserverEntryLists are wrappers of
 //! the store, and the generated members run in the Window's script
 //! invocation ([CallWith=ScriptState]: User Timing details serialize and
@@ -41,7 +41,7 @@ use crate::media_query_list::{
 };
 use crate::performance::{
     DispatchPerformance, PerformanceBinding, PerformanceEntry, PerformanceObserverCallbackArguments,
-    PerformanceTimeline, PerformanceTimelineReport, PerformanceTimingAttributes,
+    Performance, PerformanceTimelineReport, PerformanceTimingAttributes, TIMELINE_AVAILABLE,
     PerformanceWrapperStore, ReportEventTimingRecord, ResourceTimingInfo, WindowPerformanceTiming,
 };
 use crate::storage::{DispatchStorage, StorageArea, StorageType, WindowStorage};
@@ -83,7 +83,7 @@ pub struct WindowAreaState {
     pub history: HistoryOwner,
     /// The Window's Performance (its timeline, clock and delivery task
     /// runner) and the registered observers whose wrappers are rooted.
-    performance: Rc<PerformanceTimeline>,
+    performance: Rc<Performance>,
     performance_timing: OnceCell<Rc<WindowPerformanceTiming>>,
     performance_task: OnceCell<PerformanceTimelineTaskRunner>,
     performance_observers_rooted: RefCell<HashSet<u64>>,
@@ -104,6 +104,13 @@ pub struct WindowAreaState {
 }
 
 impl WindowAreaState {
+    pub fn new(performance_timeline: bool) -> Self {
+        Self {
+            performance: Rc::new(Performance::new(performance_timeline)),
+            ..Self::default()
+        }
+    }
+
     /// The Window's last media values (viewport size and scale), which the
     /// supplements read (the screen is the viewport).
     pub(crate) fn MediaViewport(&self) -> WindowViewport {
@@ -284,11 +291,16 @@ pub trait WindowMembers: WindowAreaStore + Sized {
 
     // ---- Performance ----
 
+    fn ObserveMetrics(&self, observer: Option<crate::performance::MetricObserver>) -> bool {
+        let Some(timeline) = self.WindowState().performance.Timeline() else {
+            return false;
+        };
+        timeline.ObserveMetrics(observer);
+        true
+    }
+
     /// The Window's clock and time origin, and the task runner of its
     /// observer delivery task (bound once by the engine).
-    fn ObserveMetrics(&self, observer: Option<crate::performance::MetricObserver>) {
-        self.WindowState().performance.ObserveMetrics(observer);
-    }
     fn BindPerformance(&self, timing: Rc<WindowPerformanceTiming>) {
         let _ = self.WindowState().performance_timing.set(timing);
     }
@@ -304,12 +316,12 @@ pub trait WindowMembers: WindowAreaStore + Sized {
         if self.IsContextDestroyed() || !self.HasNamespace() {
             return None;
         }
-        let timeline = self.WindowState().performance.clone();
-        if !timeline.HasEventTarget() {
+        let performance = self.WindowState().performance.clone();
+        if !performance.HasEventTarget() {
             let id = NativeObjectStore::Allocate(self);
             let target = WindowAreaStore::CreateEventTarget(self, id);
-            timeline.BindEventTarget(target);
-            NativeObjectStore::StoreAt(self, id, timeline.clone());
+            performance.BindEventTarget(target);
+            NativeObjectStore::StoreAt(self, id, performance.clone());
             // DOMWindowPerformance::performance_ is traced by the Window:
             // the wrapper is a root for the context's lifetime.
             self.Publish(vec![C::Root {
@@ -318,11 +330,15 @@ pub trait WindowMembers: WindowAreaStore + Sized {
                 rooted: true,
             }]);
             // The entries buffered before the wrapper existed.
-            let _ = timeline.TakeTraceChanges();
-            let entries = timeline.BufferedEntries();
-            self.PublishEntryEdges(id, &entries, true);
+            if TIMELINE_AVAILABLE {
+                if let Some(timeline) = performance.Timeline() {
+                    let _ = timeline.TakeTraceChanges();
+                    let entries = timeline.BufferedEntries();
+                    self.PublishEntryEdges(id, &entries, true);
+                }
+            }
         }
-        Some(self.WrapValue(timeline))
+        Some(self.WrapValue(performance))
     }
 
     /// Performance::Trace (performance.cc:1418-1433): the Performance
@@ -373,17 +389,33 @@ pub trait WindowMembers: WindowAreaStore + Sized {
                 "the Window execution context is destroyed",
             );
         }
+        if interface == "Performance" {
+            let value = match (operation, member) {
+                (IDLOperation::Get, "timeOrigin") => Some(HostValue::Number(timing.TimeOrigin())),
+                (IDLOperation::Call, "toJSON") => Some(crate::performance::PerformanceJSON(&timing)),
+                _ => None,
+            };
+            if let Some(value) = value {
+                return HostResult { value, ..Default::default() };
+            }
+        }
+        if !TIMELINE_AVAILABLE {
+            return IllegalInvocation();
+        }
+        let Some(timeline) = self.WindowState().performance.Timeline() else {
+            return IllegalInvocation();
+        };
         let attributes = WindowTimingAttributes(timing.TimeOrigin() as u64);
         // The navigation entry of the Window's committed navigation
         // (WindowPerformance::CreateNavigationTimingInstance) and the
         // constructor's visibility-state entry.
-        self.WindowState().performance.EnsureNavigationTiming(&timing);
-        self.WindowState().performance.EnsureInitialVisibilityState(&timing);
+        timeline.EnsureNavigationTiming(&timing);
+        timeline.EnsureInitialVisibilityState(&timing);
         let mut result = None;
         self.WithScriptInvocation(runtime, &mut |invocation| {
             let mut binding = PerformanceBinding {
                 timing: &timing,
-                timeline: &self.WindowState().performance,
+                timeline,
                 store: self,
                 invocation,
                 values: self.ScriptValues(),
@@ -427,10 +459,13 @@ pub trait WindowMembers: WindowAreaStore + Sized {
     /// (window_performance.cc:1230-1284): first-input and the Event Timing
     /// buffer and observers.
     fn ReportEventTiming(&self, record: &HostValue) {
-        if self.IsContextDestroyed() {
+        if !TIMELINE_AVAILABLE || self.IsContextDestroyed() {
             return;
         }
-        ReportEventTimingRecord(&self.WindowState().performance, record);
+        let Some(timeline) = self.WindowState().performance.Timeline() else {
+            return;
+        };
+        ReportEventTimingRecord(timeline, record);
         self.UpdatePerformanceActivity();
     }
 
@@ -441,12 +476,13 @@ pub trait WindowMembers: WindowAreaStore + Sized {
     /// with no culprit frame owner, and Performance::AddLongTaskTiming
     /// creates the entry (performance.cc:821-853).
     fn ReportLongTask(&self, start: f64, end: f64) {
-        if self.IsContextDestroyed() {
+        if !TIMELINE_AVAILABLE || self.IsContextDestroyed() {
             return;
         }
-        self.WindowState()
-            .performance
-            .AddLongTaskTiming(start, end, "self", "window", "", "", "");
+        let Some(timeline) = self.WindowState().performance.Timeline() else {
+            return;
+        };
+        timeline.AddLongTaskTiming(start, end, "self", "window", "", "", "");
         self.UpdatePerformanceActivity();
     }
 
@@ -455,13 +491,16 @@ pub trait WindowMembers: WindowAreaStore + Sized {
     /// visibility state: `performance::PerformanceTimelineReport`), entered
     /// into the timeline as its Blink WindowPerformance callee does.
     fn ReportPerformanceTimelineEntry(&self, report: PerformanceTimelineReport) {
-        if self.IsContextDestroyed() {
+        if !TIMELINE_AVAILABLE || self.IsContextDestroyed() {
             return;
         }
+        let Some(timeline) = self.WindowState().performance.Timeline() else {
+            return;
+        };
         let Some(timing) = self.WindowState().performance_timing.get().cloned() else {
             return;
         };
-        self.WindowState().performance.Report(&timing, report);
+        timeline.Report(&timing, report);
         self.UpdatePerformanceActivity();
     }
 
@@ -482,9 +521,12 @@ pub trait WindowMembers: WindowAreaStore + Sized {
         content_type: &str,
         body_size: u64,
     ) {
-        if self.IsContextDestroyed() {
+        if !TIMELINE_AVAILABLE || self.IsContextDestroyed() {
             return;
         }
+        let Some(timeline) = self.WindowState().performance.Timeline() else {
+            return;
+        };
         let info = ResourceTimingInfo {
             allow_timing_details: true,
             is_secure_transport: name.starts_with("https:") || name.starts_with("wss:"),
@@ -493,7 +535,7 @@ pub trait WindowMembers: WindowAreaStore + Sized {
             encoded_body_size: body_size,
             decoded_body_size: body_size,
         };
-        self.WindowState().performance.AddResourceTiming(
+        timeline.AddResourceTiming(
             name,
             initiator_type,
             info,
@@ -509,7 +551,10 @@ pub trait WindowMembers: WindowAreaStore + Sized {
     fn UpdatePerformanceActivity(&self) {
         let state = self.WindowState();
         let destroyed = self.IsContextDestroyed();
-        let (added, removed) = state.performance.TakeTraceChanges();
+        let Some(timeline) = state.performance.Timeline() else {
+            return;
+        };
+        let (added, removed) = timeline.TakeTraceChanges();
         let owner = self.WrapperId(ScriptNativeObject::ScriptIdentity(&*state.performance));
         if let (Some(owner), false) = (owner, destroyed) {
             self.PublishEntryEdges(owner, &added, true);
@@ -518,9 +563,7 @@ pub trait WindowMembers: WindowAreaStore + Sized {
         let registered: HashSet<u64> = if destroyed {
             HashSet::new()
         } else {
-            state
-                .performance
-                .RegisteredObservers()
+            timeline.RegisteredObservers()
                 .iter()
                 .filter_map(|observer| self.WrapperId(observer.ScriptIdentity()))
                 .collect()
@@ -546,7 +589,7 @@ pub trait WindowMembers: WindowAreaStore + Sized {
         if !changes.is_empty() {
             self.Publish(changes);
         }
-        if state.performance.TakeDeliveryTaskRequest() && !destroyed {
+        if timeline.TakeDeliveryTaskRequest() && !destroyed {
             self.PostPerformanceDelivery();
         }
     }
@@ -572,7 +615,10 @@ pub trait WindowMembers: WindowAreaStore + Sized {
     /// entry list, the observer and the callback options, `this` being the
     /// observer (V8PerformanceObserverCallback::InvokeAndReportException).
     fn DeliverPerformanceObservations(&self, runtime: &mut dyn JavaScriptHostRuntime) {
-        let deliveries = self.WindowState().performance.DeliverObservationsTimerFired();
+        let Some(timeline) = self.WindowState().performance.Timeline() else {
+            return;
+        };
+        let deliveries = timeline.DeliverObservationsTimerFired();
         for delivery in &deliveries {
             if self.IsContextDestroyed() {
                 break;
@@ -590,7 +636,9 @@ pub trait WindowMembers: WindowAreaStore + Sized {
     /// ExecutionContext teardown: the observers' and the Performance
     /// wrapper's roots are released.
     fn PerformanceContextDestroyed(&self) {
-        self.UpdatePerformanceActivity();
+        if TIMELINE_AVAILABLE {
+            self.UpdatePerformanceActivity();
+        }
         let owner =
             self.WrapperId(ScriptNativeObject::ScriptIdentity(&*self.WindowState().performance));
         if let Some(id) = owner {
@@ -1050,14 +1098,17 @@ pub fn PreparePerformanceMember<S: WindowMembers>(
     local: &dyn Fn(&HostValue) -> Option<u64>,
 ) -> Option<HostContinuation> {
     use crate::performance::{
-        PerformanceImplements, PerformanceOperationInterface, PERFORMANCE_INTERFACES,
+        PerformanceImplements, PerformanceInterface, PerformanceOperationInterface,
     };
     let object = |value: &HostValue| -> Option<(u64, Rc<dyn ScriptNativeObject>)> {
         let id = local(value)?;
         Some((id, NativeObjectStore::ScriptObject(&**store, id)?))
     };
     let known = |interface: &str| -> Option<&'static str> {
-        PERFORMANCE_INTERFACES.iter().copied().find(|name| *name == interface)
+        if interface != "Performance" && store.WindowState().performance.Timeline().is_none() {
+            return None;
+        }
+        PerformanceInterface(interface)
     };
     let (receiver, interface, operation, member, arguments): (
         u64,

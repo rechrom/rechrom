@@ -29,7 +29,7 @@
 use webidl_codegen::Binding;
 
 fn main() {
-    webidl_codegen::GenerateBindings(&[
+    let core = &[
         Binding {
             interface: "HTMLCanvasElement",
             native: &["width", "height", "getContext", "transferControlToOffscreen"],
@@ -47,14 +47,6 @@ fn main() {
             ],
             host: &[],
         },
-        // OffscreenCanvasRenderingContext2D shares the 2D members (and
-        // their native binding, `Canvas2DBinding`) with
-        // CanvasRenderingContext2D, as Blink's BaseRenderingContext2D.
-        Binding {
-            interface: "OffscreenCanvasRenderingContext2D",
-            native: CONTEXT_2D_NATIVE,
-            host: &[],
-        },
         // ImageBitmap (image_bitmap.idl): `image_bitmap::ImageBitmapBinding`.
         Binding {
             interface: "ImageBitmap",
@@ -66,6 +58,21 @@ fn main() {
         Binding {
             interface: "ImageBitmapRenderingContext",
             native: &["canvas", "transferFromImageBitmap"],
+            host: &[],
+        },
+        Binding {
+            interface: "ImageData",
+            native: &["constructor", "width", "height", "colorSpace", "data"],
+            host: &[],
+        },
+    ];
+    let context_2d = &[
+        // OffscreenCanvasRenderingContext2D shares the 2D members (and
+        // their native binding, `Canvas2DBinding`) with
+        // CanvasRenderingContext2D, as Blink's BaseRenderingContext2D.
+        Binding {
+            interface: "OffscreenCanvasRenderingContext2D",
+            native: CONTEXT_2D_NATIVE,
             host: &[],
         },
         Binding {
@@ -101,12 +108,8 @@ fn main() {
             ],
             host: &[],
         },
-        Binding {
-            interface: "ImageData",
-            native: &["constructor", "width", "height", "colorSpace", "data"],
-            host: &[],
-        },
-    ]);
+    ];
+    webidl_codegen::GenerateBindingsWithModules(core, &[("CANVAS_2D", context_2d)]);
 }
 
 /// The CanvasRenderingContext2D members `canvas_rendering_context_2d::

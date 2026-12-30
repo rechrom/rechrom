@@ -546,6 +546,7 @@ impl LayerizeEngine {
     /// is retired first instead of being reported as an impl failure.
     pub fn Shutdown(&mut self) {
         self.endpoint.WaitForCommitRelease();
+        self.mutator_host.Clear();
         if let Some(pac) = self.pac.take() {
             let mut context = LayerContext::new(self.main.GetMut(&self.endpoint), &**self.paint.CcServices());
             pac.Destroy(&mut context);

@@ -125,6 +125,7 @@ impl ScriptNativeObject for ReadableStreamDefaultController {
         }
         // A native pull / cancel algorithm's Members (a TransformStream's
         // readable side holds its TransformStream).
+        #[cfg(rechrom_stream_pipes)]
         for algorithm in [&self.pull_algorithm, &self.cancel_algorithm] {
             if let Some(algorithm) = &*algorithm.borrow() {
                 algorithm.VisitNativeObjects(visit);
@@ -404,6 +405,7 @@ impl ReadableStreamDefaultController {
     /// ReadableStreamDefaultControllerHasBackpressure
     /// (readable_stream_default_controller.cc:296-303): the opposite of
     /// ShouldCallPull.
+    #[cfg(rechrom_stream_pipes)]
     pub(super) fn HasBackpressure(controller: &Self) -> bool {
         !Self::ShouldCallPull(controller)
     }

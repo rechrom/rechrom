@@ -39,6 +39,15 @@ impl DOMJavaScriptBindings {
             Some((id, fetch::ReceiverInterface(&*self.FetchStore(id), id)?))
         };
         let call = webapi_fetch::generated_calls::ReadFetchCall(call, &receiver_interface)?;
+        if crate::modules::StreamPipes::AVAILABLE && !self.native_store.stream_pipes
+            && (webapi_fetch::streams::IsStreamPipe(call.interface)
+                || (call.interface == "ReadableStream" && matches!(call.member, "pipeTo" | "pipeThrough")))
+        {
+            return None;
+        }
+        if call.interface == "URLPattern" && !crate::modules::URLPattern::installed(&self.services.host.web_api) {
+            return None;
+        }
         let owner = if call.UsesWindowStore() { self.window_store.clone() } else { self.FetchStore(call.receiver) };
         let arguments = if call.IsFormDataConstructor() {
             let node = |value: &HostValue, interface: &str| {

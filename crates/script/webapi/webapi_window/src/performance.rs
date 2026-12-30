@@ -11,13 +11,27 @@
 //! Wave B2 (routed): [`PerformanceTimeline`] (`timeline`) is Blink's
 //! Performance entry owner (performance.cc: the User Timing maps, the
 //! resource and Event Timing buffers, first-input, the registered and
-//! active PerformanceObservers and their delivery task) and the native
-//! object of `window.performance` in the facade's Window store; `entry`
+//! active PerformanceObservers and their delivery task). The Window
+//! store installs it on the clock object when selected. `entry`
 //! holds PerformanceEntry and its subclasses, `observer`
 //! PerformanceObserver and PerformanceObserverEntryList, and `binding` the
 //! generated `Performance*Impl` traits over them. Ready Event Timing
 //! entries reach the timeline through [`BindEventTimingEffects`]'s record
 //! ([`ReportEventTimingRecord`]).
+pub const TIMELINE_AVAILABLE: bool = match option_env!("RECHROM_WEB_PERFORMANCE_TIMELINE") {
+    Some(value) => match value.as_bytes() {
+        b"0" => false,
+        b"1" => true,
+        _ => panic!("RECHROM_WEB_PERFORMANCE_TIMELINE must be 0 or 1"),
+    },
+    None => true,
+};
+
+pub use crate::idl::{
+    PERFORMANCE_MEMBERS_BOOTSTRAP_SOURCE, PERFORMANCE_TIMELINE_BOOTSTRAP_SOURCE,
+    PERFORMANCE_TIMELINE_INTERFACES,
+};
+
 mod binding;
 mod entry;
 mod event_counts;

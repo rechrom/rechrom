@@ -119,9 +119,10 @@ include both for a mixin that calls a custom function. Neither is required
 for ordinary `var()` references or fallbacks.
 
 `animations` enables CSS animations, transitions, `@keyframes` and
-`@starting-style`. Omitting it keeps the Web Animations API, including
-`Element.animate()`, the document timeline and sampling of registered
-properties. `view-transitions` and `motion` remain separate selections.
+`@starting-style`. The Web Animations API is selected independently. With
+`--web-animations`, `Element.animate()` and the document timeline can sample
+registered properties even if CSS animations are omitted. `view-transitions`
+and `motion` remain separate selections.
 
 `editing-style` enables formatting commands, typing style preservation and
 CSS annotations on clipboard markup. It uses the selected properties and
@@ -247,10 +248,58 @@ realm is released. Use the default backend for general browsing.
 
 `bash apps/rechrom_web/build.sh --minimal-web-api` selects the core preset
 in the Wasm entry point. It omits IndexedDB, WebGPU, WebGL, Web Audio,
-DedicatedWorker, the CSS Font Loading API, guest WebAssembly, SubtleCrypto, media playback and
-bitmap decoding. The core keeps DOM, fetch, MessageChannel, BroadcastChannel, 2D canvas and secure
-random values. Rechrom itself still runs as Wasm and uses `worker.js` for
-its own threads. Select `--no-intl` independently to omit the Intl provider.
+DedicatedWorker, Performance Timeline, stream pipes, DOM Geometry, Canvas 2D,
+XPath, URLPattern,
+Web Animations, the CSS Font Loading API, guest WebAssembly, SubtleCrypto,
+media playback and bitmap decoding. The core keeps DOM, fetch, MessageChannel,
+BroadcastChannel, bitmap rendering and secure random values. Rechrom itself still runs as Wasm and uses `worker.js` for its own
+threads. Select `--no-intl` independently to omit the Intl provider.
+
+The standard preset includes the Performance Timeline API on Window.
+Use `--performance-timeline` to add it to the minimal preset or
+`--no-performance-timeline` to omit it. With `--no-script` the module is
+off by default. The module includes entry queries, User Timing marks and
+measures, resource timing buffers, event counts and PerformanceObserver.
+The core retains `performance.now()`, `timeOrigin`, `timing`, `navigation`
+and `toJSON()`. Worker clocks and internal event timing remain independent.
+
+The standard preset includes writable and transform streams. Use
+`--stream-pipes` to add them to the minimal preset or `--no-stream-pipes`
+to omit them. They are off by default with `--no-script`. The selection
+covers `ReadableStream.pipeTo()` and `pipeThrough()`, writers, controllers,
+text encoding and decoding streams, and compression and decompression
+streams. Dedicated workers inherit the selection. Both presets keep
+readable streams, BYOB readers, queuing strategies, Request and Response
+bodies, `Blob.stream()`, `TextEncoder` and `TextDecoder`.
+
+DOM Geometry and Canvas 2D are independent. Both are enabled in the
+standard preset and disabled by default with `--minimal-web-api` or
+`--no-script`. Dedicated workers inherit the page's selection.
+
+- `--dom-geometry` / `--no-dom-geometry` controls DOMMatrix, DOMPoint,
+  their read-only variants, WebKitCSSMatrix and DOMQuad. DOMRect,
+  client rectangles and CSS transforms remain independent.
+- `--canvas-2d` / `--no-canvas-2d` controls the 2D contexts, Path2D,
+  gradients, patterns and TextMetrics. When disabled, requesting a 2D
+  context returns null. HTMLCanvasElement, OffscreenCanvas, ImageData,
+  ImageBitmap, createImageBitmap and bitmaprenderer remain in core.
+  Other context factories and Rechrom's own display canvas are independent.
+
+The standard preset includes XPath and URLPattern. Use `--no-xpath` or
+`--no-url-pattern` to omit either one. Both are off by default with
+`--minimal-web-api` or `--no-script`. Use `--xpath` or `--url-pattern`
+to include them individually. XPath includes the Document methods and
+the evaluator, expression and result interfaces. Dedicated workers inherit
+URLPattern from their creating Window. DOM selectors, URL, URLSearchParams
+and fetch remain available independently.
+
+The standard preset installs the Web Animations API. Use `--web-animations`
+to add it to the minimal preset or `--no-web-animations` to omit it. With
+`--no-script` it is omitted by default. CSS `animations` controls stylesheet
+animations and transitions independently. For example, `--minimal-web-api`
+keeps CSS animations while `--css-core --web-animations` exposes script
+timelines and effects for the properties available in that build.
+`requestAnimationFrame` and scrolling do not depend on either selection.
 
 The standard preset installs `FontFace`, `FontFaceSet` and `document.fonts`.
 Use `--font-loading` to add them to the minimal preset, or `--no-font-loading`

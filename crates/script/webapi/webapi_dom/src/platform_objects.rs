@@ -65,10 +65,6 @@ const DOM_OBJECT_INTERFACES: &[&str] = &[
     "ResizeObserverSize",
     "NamedNodeMap",
     "Attr",
-    // core/xml XPath (`xpath_binding`).
-    "XPathEvaluator",
-    "XPathExpression",
-    "XPathResult",
 ];
 
 /// Root reason of a MutationObserver with registrations: Blink's
@@ -87,6 +83,7 @@ pub struct SelectionOwner;
 /// interface a StaticRange implements).
 pub fn IsDOMObjectInterface(interface: &str) -> bool {
     DOM_OBJECT_INTERFACES.contains(&interface)
+        || (crate::xpath_binding::AVAILABLE && crate::xpath_binding::XPATH_INTERFACES.contains(&interface))
         || crate::svg_types::SVG_TYPE_INTERFACES.contains(&interface)
         || matches!(interface, "NodeRange" | "AbstractRange" | "Node")
 }
@@ -163,6 +160,7 @@ impl NodeFilterHost for NoNodeFilter {
 
 /// The facade's per-realm state of this area, lent for one host call.
 pub struct DOMArea<'a, S> {
+    pub xpath: bool,
     pub document: &'a Rc<RefCell<DOM>>,
     pub store: &'a Rc<S>,
     pub emit_mutation: &'a Rc<RefCell<DOMMutationEmitter>>,
@@ -392,7 +390,8 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
             // XPathExpression / XPathResult (and the XPathEvaluator
             // constructor): XPathEvaluator's operations run as a
             // continuation (`PrepareXPathMember`).
-            _ if crate::xpath_binding::XPATH_INTERFACES.contains(&interface) => {
+            _ if crate::xpath_binding::AVAILABLE && self.xpath
+                && crate::xpath_binding::XPATH_INTERFACES.contains(&interface) => {
                 crate::xpath_binding::DispatchXPath(
                     self.document,
                     store,
@@ -441,8 +440,7 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
                 | "StaticRange"
                 | "IntersectionObserver"
                 | "ResizeObserver"
-                | "XPathEvaluator"
-        ) {
+        ) && !(crate::xpath_binding::AVAILABLE && self.xpath && interface == "XPathEvaluator") {
             return None;
         }
         Some(

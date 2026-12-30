@@ -24,7 +24,7 @@ pub use image_decoders::{DefaultImageProvider, ImageProvider, image_decoder};
 pub use webcrypto::{CryptoCompletion, CryptoError, CryptoOperation, CryptoProvider, DefaultCryptoProvider};
 pub mod web_modules {
     pub use crate::web_features::DedicatedWorker;
-    pub use webapi::modules::{FontLoading, IndexedDB, WebAudio, WebGL, WebGPU};
+    pub use webapi::modules::{Canvas2D, DOMGeometry, FontLoading, IndexedDB, PerformanceTimeline, StreamPipes, URLPattern, WebAnimations, WebAudio, WebGL, WebGPU, XPath};
 }
 pub mod dom_mutation;
 mod form_submission;
@@ -331,6 +331,27 @@ pub fn CreatePageHostEnvironmentWithPlatform(
     // Standalone Page constructors preserve the standard Web Crypto and media backends.
     // BrowserContext supplies the embedding's selection independently.
     let mut host = page_environment(width, height, services, None);
+    if web_modules::PerformanceTimeline::AVAILABLE {
+        host.web_api.register(web_modules::PerformanceTimeline);
+    }
+    if web_modules::StreamPipes::AVAILABLE {
+        host.web_api.register(web_modules::StreamPipes);
+    }
+    if web_modules::DOMGeometry::AVAILABLE {
+        host.web_api.register(web_modules::DOMGeometry);
+    }
+    if web_modules::Canvas2D::AVAILABLE {
+        host.web_api.register(web_modules::Canvas2D);
+    }
+    if web_modules::XPath::AVAILABLE {
+        host.web_api.register(web_modules::XPath);
+    }
+    if web_modules::URLPattern::AVAILABLE {
+        host.web_api.register(web_modules::URLPattern);
+    }
+    if web_modules::WebAnimations::AVAILABLE {
+        host.web_api.register(web_modules::WebAnimations);
+    }
     if web_modules::FontLoading::AVAILABLE {
         host.web_api.register(web_modules::FontLoading);
     }

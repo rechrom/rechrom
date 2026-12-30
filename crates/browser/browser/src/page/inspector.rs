@@ -26,12 +26,9 @@ impl Page {
         let Some(window) = self.MainWindow() else {
             return false;
         };
-        window
-            .web_api
-            .DOMBindings()
-            .borrow()
-            .ObserveMetrics(observer);
-        true
+        let bindings = window.web_api.DOMBindings();
+        let attached = bindings.borrow().ObserveMetrics(observer);
+        attached
     }
 
     pub fn TraceFrameTree(&self) {

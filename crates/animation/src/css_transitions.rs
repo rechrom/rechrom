@@ -25,7 +25,7 @@
 
 use super::*;
 use crate::css_animation_objects::{CSSAnimationObjectState, CSSAnimationPlayback, CSSPlaybackMut};
-use crate::script_animation::ScriptAnimations;
+use crate::ScriptAnimationSlot;
 
 /// The timing CSSTransitionData::ConvertToTiming gives one transition-list
 /// entry: delay and duration in seconds, and the easing.
@@ -299,7 +299,7 @@ impl CSSTransitions {
         elements: Vec<ElementCSSTransitionUpdate>,
         now: f64,
         start_now: bool,
-        script: &mut ScriptAnimations,
+        script: &mut ScriptAnimationSlot,
         timeline_time: Option<f64>,
         output: &mut AnimationOutput,
     ) {
@@ -469,7 +469,7 @@ impl CSSTransitions {
     /// PendingAnimations::Update (pending_animations.cc) for the transitions
     /// a style update between frames played: their start time is the
     /// timeline time `now` of the first frame that renders them.
-    pub(crate) fn ResolvePendingStartTimes(&mut self, now: f64, script: &mut ScriptAnimations) {
+    pub(crate) fn ResolvePendingStartTimes(&mut self, now: f64, script: &mut ScriptAnimationSlot) {
         for running in self.transitions.values_mut() {
             if !running.Playback().Pending() {
                 continue;
@@ -553,7 +553,7 @@ impl CSSTransitions {
         &mut self,
         id: u64,
         now: f64,
-        script: &mut ScriptAnimations,
+        script: &mut ScriptAnimationSlot,
         timeline_time: Option<f64>,
         output: &mut AnimationOutput,
     ) -> bool {
@@ -595,7 +595,7 @@ impl CSSTransitions {
     pub(crate) fn Sample(
         &mut self,
         now: f64,
-        script: &mut ScriptAnimations,
+        script: &mut ScriptAnimationSlot,
         timeline_time: Option<f64>,
         output: &mut AnimationOutput,
     ) -> bool {

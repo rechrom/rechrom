@@ -85,6 +85,7 @@ fn features_are_scoped_to_the_embedding_and_survive_initial_document_replacement
     check(&mut runtime, &a, CORE);
     // Extend a configuration whose bootstrap has already been cached.
     let db = core.clone().with(IndexedDB::new(None));
+    let db = if Canvas2D::AVAILABLE { db.with(Canvas2D) } else { db };
     let (first, b) = window(&mut runtime, db.clone());
     check(
         &mut runtime,
@@ -112,6 +113,9 @@ fn features_are_scoped_to_the_embedding_and_survive_initial_document_replacement
         check(audio.sampleRate === 44100, 'audio native');
     "#,
     );
+    if Canvas2D::AVAILABLE {
+        check(&mut runtime, &b, "window.savedPath = Path2D");
+    }
     let replacement = WebApiEngine::ForWindowReuse(
         document(),
         DOMBindingsHost {
@@ -130,7 +134,7 @@ fn features_are_scoped_to_the_embedding_and_survive_initial_document_replacement
         &b,
         r#"
         check(new ImageData(1, 1).width === 1, 'ImageData in replacement Document');
-        check(new Path2D() instanceof Path2D, 'Path2D in replacement Document');
+        if ('savedPath' in window) check(new Path2D() instanceof savedPath, 'Path2D in replacement Document');
         const canvas = document.querySelector('canvas');
         const ctx = canvas.getContext('bitmaprenderer');
         check(ctx instanceof ImageBitmapRenderingContext && ctx.canvas === canvas, 'canvas owner');

@@ -37,6 +37,10 @@ impl loader::fetch::xhr_transport::XMLHttpRequestTransport for XHR {
 }
 
 fn fixture() -> Page {
+    fixture_with_host(browser::CreatePageHostEnvironment(640, 480))
+}
+
+fn fixture_with_host(host: browser::PageHostEnvironment) -> Page {
     let registry = browser::CreateLayoutRegistry();
     let mut page = Page::Create(
         Rc::new(RefCell::new(Loader)),
@@ -44,7 +48,7 @@ fn fixture() -> Page {
             image_decoders::skia_image_decoder::SkiaImageDecoder,
         )),
         Rc::new(RefCell::new(browser::CreateSVGImageDecoder(&registry))),
-        browser::CreatePageHostEnvironment(640, 480),
+        host,
         Some(ScriptEnvironment {
             runtime: Box::new(QuickJsJavaScriptRuntime::with_max_stack_size(
                 4 * 1024 * 1024,
@@ -135,5 +139,49 @@ fn inline_sheets_follow_their_owner_and_tree_scope() {
             "test:inline-sheet-lifecycle",
         ).unwrap();
         assert!(result.Succeeded(), "{:?}", result.exception);
+    });
+}
+
+#[test]
+fn inline_css_animation_survives_without_web_animations_until_page_shutdown() {
+    use style_values::css_registry::{CSSModule, CSS_REGISTRY};
+    if !animation::CSS_ANIMATIONS_ENABLED || !CSS_REGISTRY.Contains(CSSModule::Effects) {
+        return;
+    }
+    test_thread::run(|| {
+        let mut host = browser::CreatePageHostEnvironment(640, 480);
+        host.web_api = browser::WebApiFeatures::new();
+        let mut page = fixture_with_host(host);
+        let result = page.Evaluate(
+            r#"
+            if ('Animation' in globalThis || 'AnimationPlaybackEvent' in globalThis ||
+                'animate' in Element.prototype || 'getAnimations' in Element.prototype ||
+                'timeline' in document || 'getAnimations' in document)
+                throw Error('Web Animations installed in a core Window');
+            const sheet = document.createElement('style');
+            sheet.textContent = '@keyframes fade { from { opacity: .2 } to { opacity: .8 } }' +
+                '#target { animation: fade 20s linear -10s paused both }';
+            document.head.appendChild(sheet);
+            const target = document.createElement('div');
+            target.id = 'target';
+            document.body.appendChild(target);
+            if (!(Math.abs(Number(getComputedStyle(target).getPropertyValue('opacity')) - .5) < .01))
+                throw Error('CSS animation did not sample');
+            "#,
+            "test:css-animation-without-waapi",
+        ).unwrap();
+        assert!(result.Succeeded(), "{:?}", result.exception);
+        let frame_time = std::time::Instant::now();
+        let interval = std::time::Duration::from_millis(16);
+        page.UpdateRendering(foundation::begin_frame::BeginFrameArgs {
+            source_id: 1,
+            sequence_number: 1,
+            frame_time,
+            deadline: frame_time + interval,
+            interval,
+        }).unwrap();
+        // Leave the property animation attached. Teardown must detach it
+        // from the element and timeline before releasing the last owner.
+        drop(page);
     });
 }

@@ -45,7 +45,10 @@ pub fn DispatchMostDerived<H: EventBindingHost + EventTargetBindingHost + ?Sized
 ) -> Option<HostResult> {
     let interface = registry
         .MostDerivedDeclaring(member, |entry| {
-            INTERFACES.iter().any(|own| own.name == entry.name) && Implements(entry.name, &*host, receiver)
+            (INTERFACES.iter().any(|own| own.name == entry.name)
+                || (H::WEB_ANIMATIONS && crate::idl::WEB_ANIMATIONS_INTERFACES
+                    .iter().any(|own| own.name == entry.name)))
+                && Implements(entry.name, &*host, receiver)
         })?
         .name;
     Dispatch(interface, host, receiver, operation, member, arguments).filter(|result| result.handled)
@@ -54,6 +57,9 @@ pub fn DispatchMostDerived<H: EventBindingHost + EventTargetBindingHost + ?Sized
 /// What the generated Event-family interfaces need beyond
 /// `ScriptEventHost`. The facade implements it.
 pub trait EventBindingHost: ScriptEventHost {
+    /// Include the optional playback event binding in native dispatch.
+    const WEB_ANIMATIONS: bool = false;
+
     fn UsesMetaAccelerator(&self) -> bool;
     /// The realm's Event wrapper table (the facade's `DOMServices::events`).
     fn BoundEvents(&self) -> &RefCell<BoundEvents>;
@@ -323,7 +329,7 @@ pub fn Dispatch<H: EventBindingHost + EventTargetBindingHost + ?Sized>(
             idl::DispatchPageTransitionEvent(&mut binding, operation, member, arguments)
         }
         "HashChangeEvent" => idl::DispatchHashChangeEvent(&mut binding, operation, member, arguments),
-        "AnimationPlaybackEvent" => {
+        "AnimationPlaybackEvent" if H::WEB_ANIMATIONS => {
             idl::DispatchAnimationPlaybackEvent(&mut binding, operation, member, arguments)
         }
         "TransitionEvent" => {

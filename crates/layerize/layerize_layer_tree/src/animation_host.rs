@@ -521,14 +521,26 @@ impl AnimationHostOwner {
 
     pub fn Clear(&self) {
         self.WithScroll(None, None, |scroll, call| scroll.Destroy(call));
+        // AnimationHost::EraseTimeline (cc/animation/animation_host.cc:186-190).
+        // Detach elements and animations before releasing the host references.
+        // ClearAnimations re-enters the host, so release the state lock first.
+        let timelines = std::mem::take(&mut self.lock().timelines);
+        let mut call = AnimationCall::detached(self);
+        for timeline in timelines.into_values() {
+            let mut timeline = timeline.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            timeline.ClearAnimations(&mut call);
+            timeline.SetAnimationHost(None, &mut call);
+        }
         let mut state = self.lock();
-        state.timelines.clear();
         state.animations.clear();
+        state.source_scroll_animations.clear();
+        state.source_scroll_completions.clear();
         state.source_property_animations.clear();
         state.ticking.clear();
         state.elements.clear();
         state.current_frame_had_raf = false;
         state.pending_compositor_metrics_tracker_infos.clear();
+        state.needs_commit = false;
         state.needs_push_properties = false;
     }
 

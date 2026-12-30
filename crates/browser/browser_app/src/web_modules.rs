@@ -15,6 +15,27 @@ pub fn full(profile: Option<&std::path::Path>) -> WebFeatures {
         .with(IndexedDB::new(profile))
         .with(WebAudio)
         .with(dedicated_worker());
+    if PerformanceTimeline::AVAILABLE {
+        features.web_api.register(PerformanceTimeline);
+    }
+    if StreamPipes::AVAILABLE {
+        features.web_api.register(StreamPipes);
+    }
+    if DOMGeometry::AVAILABLE {
+        features.web_api.register(DOMGeometry);
+    }
+    if Canvas2D::AVAILABLE {
+        features.web_api.register(Canvas2D);
+    }
+    if XPath::AVAILABLE {
+        features.web_api.register(XPath);
+    }
+    if URLPattern::AVAILABLE {
+        features.web_api.register(URLPattern);
+    }
+    if WebAnimations::AVAILABLE {
+        features.web_api.register(WebAnimations);
+    }
     if FontLoading::AVAILABLE {
         features.web_api.register(FontLoading);
     }

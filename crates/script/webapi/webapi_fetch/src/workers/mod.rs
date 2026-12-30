@@ -62,6 +62,7 @@ pub mod dedicated_worker;
 pub mod messaging_proxy;
 pub mod port_bridge;
 pub mod worker_canvas;
+#[cfg(rechrom_stream_pipes)]
 pub mod worker_compression;
 pub mod worker_global_scope;
 pub mod worker_module_map;

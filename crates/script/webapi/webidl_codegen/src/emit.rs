@@ -293,7 +293,7 @@ pub(crate) fn Registry(code: &mut String, model: &Model, prefix: &str) {
 
 impl Emitter<'_> {
     /// Fail the build for a binding naming an unknown interface or member.
-    fn CheckBindings(&self) {
+    pub(crate) fn CheckBindings(&self) {
         let Some(bindings) = self.bindings else {
             return;
         };

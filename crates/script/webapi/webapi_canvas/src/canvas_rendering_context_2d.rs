@@ -19,6 +19,8 @@
 //! `ctx.fillStyle === gradient`); the context's identity is its canvas
 //! element's context owner (getContext('2d') returns the same object).
 
+pub use webapi_bindings::bootstrap::CANVAS_2D_AVAILABLE as AVAILABLE;
+
 use std::any::Any;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -61,17 +63,21 @@ pub const BITMAP_RENDERER_INTERFACE: &str =
 
 /// The interfaces this module binds (with OffscreenCanvas, ImageBitmap and
 /// ImageBitmapRenderingContext, whose members it routes to their modules).
-pub const INTERFACES: &[&str] = &[
-    CONTEXT_2D_INTERFACE,
-    OFFSCREEN_CONTEXT_2D_INTERFACE,
-    GRADIENT_INTERFACE,
-    PATTERN_INTERFACE,
-    TEXT_METRICS_INTERFACE,
-    IMAGE_DATA_INTERFACE,
-    OFFSCREEN_CANVAS_INTERFACE,
-    IMAGE_BITMAP_INTERFACE,
-    BITMAP_RENDERER_INTERFACE,
-];
+pub const INTERFACES: &[&str] = if AVAILABLE {
+    &[
+        CONTEXT_2D_INTERFACE,
+        OFFSCREEN_CONTEXT_2D_INTERFACE,
+        GRADIENT_INTERFACE,
+        PATTERN_INTERFACE,
+        TEXT_METRICS_INTERFACE,
+        IMAGE_DATA_INTERFACE,
+        OFFSCREEN_CANVAS_INTERFACE,
+        IMAGE_BITMAP_INTERFACE,
+        BITMAP_RENDERER_INTERFACE,
+    ]
+} else {
+    &[IMAGE_DATA_INTERFACE, OFFSCREEN_CANVAS_INTERFACE, IMAGE_BITMAP_INTERFACE, BITMAP_RENDERER_INTERFACE]
+};
 
 // ---------------------------------------------------------------------------
 // Native objects.
@@ -307,7 +313,7 @@ pub(crate) fn Wrap<S: Path2DStore + ?Sized>(store: &S, object: Rc<dyn ScriptNati
 /// brand checks); `None` for an interface this module does not bind.
 pub fn Implements<S: Path2DStore + ?Sized>(store: &S, id: u64, interface: &str) -> Option<bool> {
     Some(match interface {
-        CONTEXT_2D_INTERFACE | OFFSCREEN_CONTEXT_2D_INTERFACE => {
+        CONTEXT_2D_INTERFACE | OFFSCREEN_CONTEXT_2D_INTERFACE if AVAILABLE => {
             ObjectOf::<CanvasRenderingContext2DObject, S>(store, id)
                 .is_some_and(|object| object.ScriptInterfaceName() == interface)
         }
@@ -322,9 +328,9 @@ pub fn Implements<S: Path2DStore + ?Sized>(store: &S, id: u64, interface: &str) 
             S,
         >(store, id)
         .is_some(),
-        GRADIENT_INTERFACE => ObjectOf::<CanvasGradientObject, S>(store, id).is_some(),
-        PATTERN_INTERFACE => ObjectOf::<CanvasPatternObject, S>(store, id).is_some(),
-        TEXT_METRICS_INTERFACE => ObjectOf::<TextMetricsObject, S>(store, id).is_some(),
+        GRADIENT_INTERFACE if AVAILABLE => ObjectOf::<CanvasGradientObject, S>(store, id).is_some(),
+        PATTERN_INTERFACE if AVAILABLE => ObjectOf::<CanvasPatternObject, S>(store, id).is_some(),
+        TEXT_METRICS_INTERFACE if AVAILABLE => ObjectOf::<TextMetricsObject, S>(store, id).is_some(),
         IMAGE_DATA_INTERFACE => ObjectOf::<ImageDataObject, S>(store, id).is_some(),
         _ => return None,
     })
@@ -1389,12 +1395,12 @@ fn IllegalInvocation() -> HostResult {
 /// Whether interface `interface` declares `member` (its mixins included).
 fn DeclaresMember(interface: &str, member: &str) -> bool {
     match interface {
-        CONTEXT_2D_INTERFACE => crate::idl::CanvasRenderingContext2D_INTERFACE.Member(member).is_some(),
-        GRADIENT_INTERFACE => crate::idl::CanvasGradient_INTERFACE.Member(member).is_some(),
-        PATTERN_INTERFACE => crate::idl::CanvasPattern_INTERFACE.Member(member).is_some(),
-        TEXT_METRICS_INTERFACE => crate::idl::TextMetrics_INTERFACE.Member(member).is_some(),
+        CONTEXT_2D_INTERFACE if AVAILABLE => crate::idl::CanvasRenderingContext2D_INTERFACE.Member(member).is_some(),
+        GRADIENT_INTERFACE if AVAILABLE => crate::idl::CanvasGradient_INTERFACE.Member(member).is_some(),
+        PATTERN_INTERFACE if AVAILABLE => crate::idl::CanvasPattern_INTERFACE.Member(member).is_some(),
+        TEXT_METRICS_INTERFACE if AVAILABLE => crate::idl::TextMetrics_INTERFACE.Member(member).is_some(),
         IMAGE_DATA_INTERFACE => crate::idl::ImageData_INTERFACE.Member(member).is_some(),
-        OFFSCREEN_CONTEXT_2D_INTERFACE => crate::idl::OffscreenCanvasRenderingContext2D_INTERFACE
+        OFFSCREEN_CONTEXT_2D_INTERFACE if AVAILABLE => crate::idl::OffscreenCanvasRenderingContext2D_INTERFACE
             .Member(member)
             .is_some(),
         OFFSCREEN_CANVAS_INTERFACE => crate::idl::OffscreenCanvas_INTERFACE.Member(member).is_some(),
@@ -1440,7 +1446,7 @@ fn Run<S: crate::CanvasStore + ?Sized>(
     let result = match interface {
         // OffscreenCanvasRenderingContext2D's members are
         // BaseRenderingContext2D's: they run through the 2D binding.
-        CONTEXT_2D_INTERFACE | OFFSCREEN_CONTEXT_2D_INTERFACE => {
+        CONTEXT_2D_INTERFACE | OFFSCREEN_CONTEXT_2D_INTERFACE if AVAILABLE => {
             let Some(object) = ObjectOf::<CanvasRenderingContext2DObject, S>(store, receiver) else {
                 return IllegalInvocation();
             };
@@ -1452,19 +1458,19 @@ fn Run<S: crate::CanvasStore + ?Sized>(
             };
             crate::idl::DispatchCanvasRenderingContext2D(&mut binding, operation, member, arguments)
         }
-        GRADIENT_INTERFACE => {
+        GRADIENT_INTERFACE if AVAILABLE => {
             let Some(object) = ObjectOf::<CanvasGradientObject, S>(store, receiver) else {
                 return IllegalInvocation();
             };
             crate::idl::DispatchCanvasGradient(&mut GradientBinding(object), operation, member, arguments)
         }
-        PATTERN_INTERFACE => {
+        PATTERN_INTERFACE if AVAILABLE => {
             let Some(object) = ObjectOf::<CanvasPatternObject, S>(store, receiver) else {
                 return IllegalInvocation();
             };
             crate::idl::DispatchCanvasPattern(&mut PatternBinding(object), operation, member, arguments)
         }
-        TEXT_METRICS_INTERFACE => {
+        TEXT_METRICS_INTERFACE if AVAILABLE => {
             let Some(object) = ObjectOf::<TextMetricsObject, S>(store, receiver) else {
                 return IllegalInvocation();
             };

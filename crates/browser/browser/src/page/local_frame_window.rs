@@ -409,6 +409,9 @@ impl DOMWindowFrame for LocalFrame {
             LocalFrame::ScheduleVisualUpdate(self);
             return;
         }
+        if !animation::DOCUMENT_ANIMATIONS_ENABLED {
+            return;
+        }
         let last_time = doc.animation_engine.borrow().LastTime();
         self.ApplyAnimationMutation(animation::AnimationMutation::Tick(animation::AnimationTick {
             monotonic_time: (monotonic_time_ms / 1000.0).max(last_time),

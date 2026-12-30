@@ -7,7 +7,7 @@
 //!
 //! Blink compiles through V8 directly. Rechrom's realm runs QuickJS, so the
 //! bootstrap captures the realm's intrinsic RegExp before author script
-//! (`__urlPatternRegExp` in webapi_bindings' idl_runtime.js for a Window,
+//! (`__urlPatternRegExp` in script_regexp.js for a Window,
 //! the `urlpatternregexp` entry point of the worker bootstrap) and this
 //! runner calls it with the current runtime: `(0, source, ignoreCase)`
 //! answers whether the expression compiles, `(1, source, ignoreCase,

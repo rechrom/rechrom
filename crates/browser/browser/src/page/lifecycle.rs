@@ -485,6 +485,9 @@ impl PageLifecycle<'_> {
     /// LocalFrameView::ScheduleAnimation: a frame's document timeline whose
     /// WakeAfter time is due asks for the next animation frame.
     fn ScheduleDueAnimationService(&mut self) {
+        if !animation::CSS_ANIMATIONS_ENABLED {
+            return;
+        }
         let now = std::time::Instant::now();
         let mut due = false;
         for frame in self.state.FrameTree().FramesInTreeOrder() {

@@ -33,6 +33,7 @@ use crate::workers::cross_thread_port::{CrossThreadPortEnd, CrossThreadPortMessa
 use crate::workers::messaging_proxy::{
     CrossThreadSourceLocation, DedicatedWorkerObjectProxy, TransferableMessage,
 };
+#[cfg(rechrom_stream_pipes)]
 use crate::workers::worker_compression::{CompressionCodec, ParseFormat};
 use crate::workers::worker_network::{WorkerChannelHost, WorkerNetworkChannels};
 use crate::workers::worker_platform::WorkerLockClient;
@@ -65,19 +66,21 @@ use weborigin::security::StorageKey;
 /// The bootstrap parts evaluated after it in the same script: each is an
 /// IIFE over `__workerInternals` (the shared helpers worker_global_scope.js
 /// publishes), and the last removes that slot.
-const BOOTSTRAP_PARTS: &str = concat!(
+const BOOTSTRAP_START: &str = concat!(
     include_str!("worker_global_scope.js"),
-    "\n",
+    "\n(() => {\n",
     include_str!("worker_streams.js"),
     "\n",
+);
+const BOOTSTRAP_AFTER_STREAMS: &str = concat!(
+    "})();\n",
     include_str!("worker_fileapi_messaging.js"),
     "\n",
     include_str!("worker_network.js"),
     "\n",
     include_str!("worker_platform.js"),
     "\n",
-    include_str!("worker_url_pattern.js"),
-    "\n",
+    "(() => {\n",
     include_str!("worker_canvas.js"),
     "\n",
 );
@@ -88,18 +91,118 @@ const BOOTSTRAP_PARTS: &str = concat!(
 /// [SecureContext]: it follows the scope's isSecureContext.
 pub(super) fn BootstrapSource(params: &WorkerGlobalScopeParams) -> &'static str {
     // Only source text is cached. Capabilities belong to the creating profile.
-    static CORE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    static WITH_CRYPTO: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    if params.crypto.is_none() {
-        return CORE.get_or_init(|| [BOOTSTRAP_PARTS, include_str!("worker_parts_end.js")].concat());
-    }
-    WITH_CRYPTO.get_or_init(|| {
-        format!(
-            "{BOOTSTRAP_PARTS}(() => {{\n'use strict';\nconst native = globalThis.__workerWebCrypto;\ndelete globalThis.__workerWebCrypto;\nconst secure = globalThis.isSecureContext === true;\n({source})(globalThis, native, () => secure);\n}})();\n{end}",
-            source = webapi_bindings::web_crypto::SUBTLE_CRYPTO_SOURCE,
-            end = include_str!("worker_parts_end.js"),
-        )
+    use webapi_bindings::bootstrap::{CANVAS_2D_AVAILABLE, DOM_GEOMETRY_AVAILABLE};
+    static SOURCES: [std::sync::OnceLock<String>; 32] =
+        [const { std::sync::OnceLock::new() }; 32];
+    let pattern = crate::url_pattern::AVAILABLE && params.url_pattern;
+    let crypto = params.crypto.is_some();
+    let pipes = crate::streams::PIPES_AVAILABLE && params.stream_pipes;
+    let geometry = DOM_GEOMETRY_AVAILABLE && params.dom_geometry;
+    let drawing = CANVAS_2D_AVAILABLE && params.canvas_2d;
+    let index = (geometry as usize) << 4 | (drawing as usize) << 3
+        | (pipes as usize) << 2 | (pattern as usize) << 1 | crypto as usize;
+    SOURCES[index].get_or_init(|| {
+        let mut source = String::from(BOOTSTRAP_START);
+        #[cfg(rechrom_stream_pipes)]
+        if pipes {
+            source.push_str(include_str!("worker_stream_pipes.js"));
+        }
+        source.push_str(BOOTSTRAP_AFTER_STREAMS);
+        if geometry {
+            source.push_str(include_str!("worker_dom_geometry.js"));
+        }
+        if drawing {
+            source.push_str(include_str!("worker_canvas_2d.js"));
+        }
+        source.push_str("})();\n");
+        if crate::url_pattern::AVAILABLE && pattern {
+            source.push_str(include_str!("worker_url_pattern.js"));
+            source.push('\n');
+        }
+        if crypto {
+            source.push_str(&format!(
+                "(() => {{\n'use strict';\nconst native = globalThis.__workerWebCrypto;\ndelete globalThis.__workerWebCrypto;\nconst secure = globalThis.isSecureContext === true;\n({source})(globalThis, native, () => secure);\n}})();\n",
+                source = webapi_bindings::web_crypto::SUBTLE_CRYPTO_SOURCE,
+            ));
+        }
+        source.push_str(include_str!("worker_parts_end.js"));
+        source
     })
+}
+
+#[cfg(rechrom_stream_pipes)]
+struct WorkerCompression {
+    codecs: RefCell<HashMap<u64, CompressionCodec>>,
+    next_id: Cell<u64>,
+    gzip_os_code: u8,
+}
+
+#[cfg(rechrom_stream_pipes)]
+impl WorkerCompression {
+    const NATIVES: &[&str] = &[
+        "__workerCompressionCreate",
+        "__workerCompressionTransform",
+        "__workerCompressionFlush",
+        "__workerCompressionRelease",
+    ];
+
+    fn Invoke(&self, member: &str, args: &[HostValue], runtime: &mut dyn JavaScriptHostRuntime) -> HostResult {
+        let argument = |index: usize| args.get(index).cloned().unwrap_or_default();
+        match member {
+            // CompressionStream / DecompressionStream constructors
+            // (compression_stream.cc / decompression_stream.cc Create): (format,
+            // decompress) -> transformer id, or the TypeError of an unknown
+            // format.
+            "__workerCompressionCreate" => {
+                let format = match Text(runtime, &argument(0)) {
+                    Ok(text) => text,
+                    Err(error) => return error,
+                };
+                let decompress = matches!(args.get(1), Some(HostValue::Boolean(true)));
+                let Some(parsed) = ParseFormat(&format) else {
+                    return HostResult::Failure(
+                        JavaScriptExceptionKind::kTypeError,
+                        format!("Unsupported compression format: '{format}'"),
+                    );
+                };
+                let id = self.next_id.get() + 1;
+                self.next_id.set(id);
+                self.codecs.borrow_mut()
+                    .insert(id, CompressionCodec::new(parsed, decompress, self.gzip_os_code));
+                Value(HostValue::Number(id as f64))
+            }
+            // DeflateTransformer / InflateTransformer::Transform (id, bytes) and
+            // ::Flush (id): the output bytes, or the TypeError.
+            "__workerCompressionTransform" | "__workerCompressionFlush" => {
+                let id = Number(runtime, &argument(0));
+                let mut compressors = self.codecs.borrow_mut();
+                let Some(codec) = (id.is_finite()).then(|| compressors.get_mut(&(id as u64))).flatten() else {
+                    return HostResult::Failure(JavaScriptExceptionKind::kTypeError, "Illegal invocation");
+                };
+                let output = if member == "__workerCompressionFlush" {
+                    codec.Flush()
+                } else {
+                    let bytes: &[u8] = match args.get(1) {
+                        Some(HostValue::Bytes(bytes)) => bytes,
+                        _ => &[],
+                    };
+                    codec.Transform(bytes)
+                };
+                match output {
+                    Ok(bytes) => Value(HostValue::Bytes(Arc::from(bytes))),
+                    Err(message) => HostResult::Failure(JavaScriptExceptionKind::kTypeError, message),
+                }
+            }
+            "__workerCompressionRelease" => {
+                let id = Number(runtime, &argument(0));
+                if id.is_finite() {
+                    self.codecs.borrow_mut().remove(&(id as u64));
+                }
+                HostResult::default()
+            }
+            _ => HostResult::Failure(JavaScriptExceptionKind::kTypeError, "Illegal invocation"),
+        }
+    }
 }
 
 /// The global host's native members, captured and removed by the bootstrap.
@@ -135,17 +238,11 @@ const NATIVES: &[&str] = &[
     "__workerBroadcastChannelCreate",
     "__workerBroadcastChannelPost",
     "__workerBroadcastChannelClose",
-    "__workerCompressionCreate",
-    "__workerCompressionTransform",
-    "__workerCompressionFlush",
-    "__workerCompressionRelease",
     // WebSocket and EventSource (`worker_network`).
     "__workerNetwork",
     // The scheduler, Web Locks, Permissions and StorageManager
     // (`worker_platform`).
     "__workerPlatform",
-    // URLPattern (`worker_url_pattern`).
-    "__workerURLPattern",
     // OffscreenCanvas, its contexts, ImageBitmap, Path2D and the worker's
     // animation frames (`worker_canvas`).
     "__workerCanvas",
@@ -410,6 +507,10 @@ pub struct FetchCompletion {
 
 /// GlobalScopeCreationParams: what the parent hands the worker thread.
 pub struct WorkerGlobalScopeParams {
+    pub(super) stream_pipes: bool,
+    pub(super) dom_geometry: bool,
+    pub(super) canvas_2d: bool,
+    pub(super) url_pattern: bool,
     pub(super) crypto: Option<Arc<dyn CryptoProvider>>,
     pub(super) images: Option<Arc<dyn image_decoders::ImageProvider>>,
     pub(super) settings: loader::fetch::FetchClientSettings,
@@ -440,7 +541,6 @@ pub struct WorkerGlobalScopeState {
     name: String,
     user_agent: String,
     navigator_platform: String,
-    gzip_os_code: u8,
     hardware_concurrency: u32,
     referrer: String,
     secure_context: bool,
@@ -476,8 +576,8 @@ pub struct WorkerGlobalScopeState {
     broadcast_cursor: Cell<u64>,
     /// The CompressionStream / DecompressionStream transformers by id
     /// (modules/compression deflate_transformer.cc / inflate_transformer.cc).
-    compressors: RefCell<HashMap<u64, CompressionCodec>>,
-    next_compressor_id: Cell<u64>,
+    #[cfg(rechrom_stream_pipes)]
+    compression: Option<WorkerCompression>,
     /// The worker's WebSockets and EventSources and their networking task
     /// source (`worker_network`).
     network: WorkerNetworkChannels,
@@ -490,12 +590,20 @@ pub struct WorkerGlobalScopeState {
     /// The worker's LockManager client (`worker_platform`).
     locks: WorkerLockClient,
     /// The worker's URLPatterns (`worker_url_pattern`).
-    url_patterns: WorkerURLPatterns,
+    url_patterns: Option<WorkerURLPatterns>,
     /// The worker's canvas objects (`worker_canvas`).
     canvas: WorkerCanvases,
 }
 
 impl WorkerGlobalScopeState {
+    fn CompressionNatives(&self) -> &'static [&'static str] {
+        #[cfg(rechrom_stream_pipes)]
+        if self.compression.is_some() {
+            return WorkerCompression::NATIVES;
+        }
+        &[]
+    }
+
     /// The worker thread's task queues.
     pub fn Tasks(&self) -> &WorkerTaskQueue {
         &self.tasks
@@ -559,7 +667,6 @@ impl WorkerGlobalScopeState {
             name: params.name,
             user_agent: params.user_agent,
             navigator_platform: params.navigator_platform,
-            gzip_os_code: params.gzip_os_code,
             hardware_concurrency: params.hardware_concurrency,
             referrer: params.referrer,
             secure_context: params.secure_context,
@@ -584,15 +691,20 @@ impl WorkerGlobalScopeState {
             broadcast_channels: RefCell::new(BTreeMap::new()),
             next_broadcast_id: Cell::new(0),
             broadcast_cursor: Cell::new(0),
-            compressors: RefCell::new(HashMap::new()),
-            next_compressor_id: Cell::new(0),
+            #[cfg(rechrom_stream_pipes)]
+            compression: params.stream_pipes.then(|| WorkerCompression {
+                codecs: RefCell::default(),
+                next_id: Cell::new(0),
+                gzip_os_code: params.gzip_os_code,
+            }),
             network,
             crypto: params.crypto,
             crypto_operations: RefCell::new(Vec::new()),
             tasks: WorkerTaskQueue::default(),
             locks: WorkerLockClient::default(),
-            url_patterns: WorkerURLPatterns::default(),
-            canvas: WorkerCanvases::new(params.images),
+            url_patterns: (crate::url_pattern::AVAILABLE && params.url_pattern)
+                .then(WorkerURLPatterns::default),
+            canvas: WorkerCanvases::new(params.images, params.canvas_2d),
         })
     }
     /// The first SubtleCrypto operation whose result arrived, removed from
@@ -920,12 +1032,17 @@ impl WorkerGlobalScopeState {
         let ports = std::mem::take(&mut *self.ports.borrow_mut());
         drop(ports);
         self.decoders.borrow_mut().clear();
-        self.url_patterns.Clear();
+        if let Some(patterns) = &self.url_patterns {
+            patterns.Clear();
+        }
         self.canvas.Clear();
         // BroadcastChannel::ContextDestroyed disconnects every channel.
         let channels = std::mem::take(&mut *self.broadcast_channels.borrow_mut());
         drop(channels);
-        self.compressors.borrow_mut().clear();
+        #[cfg(rechrom_stream_pipes)]
+        if let Some(compression) = &self.compression {
+            compression.codecs.borrow_mut().clear();
+        }
         if let Some(store) = &self.blob_urls {
             for url in self.registered_blob_urls.borrow_mut().drain() {
                 store.Revoke(&url);
@@ -1230,9 +1347,11 @@ fn InvokeNative(
         }
         // URLPattern members (`worker_url_pattern`): the operation name,
         // then its arguments; the expressions run on the realm's RegExp.
-        "__workerURLPattern" => {
-            let regexp = state.Callback("urlpatternregexp");
-            state.url_patterns.Invoke(regexp, runtime, args)
+        "__workerURLPattern" if crate::url_pattern::AVAILABLE => {
+            let Some(patterns) = state.url_patterns.as_ref() else {
+                return HostResult::Failure(JavaScriptExceptionKind::kTypeError, "Illegal invocation");
+            };
+            patterns.Invoke(state.Callback("urlpatternregexp"), runtime, args)
         }
         // Provider completion wakes the worker loop, which settles the
         // promise in a task (`TakeCompletedCryptoOperation`).
@@ -1464,58 +1583,12 @@ fn InvokeNative(
             }
             HostResult::default()
         }
-        // CompressionStream / DecompressionStream constructors
-        // (compression_stream.cc / decompression_stream.cc Create): (format,
-        // decompress) -> transformer id, or the TypeError of an unknown
-        // format.
-        "__workerCompressionCreate" => {
-            let format = match Text(runtime, &argument(0)) {
-                Ok(text) => text,
-                Err(error) => return error,
-            };
-            let decompress = matches!(args.get(1), Some(HostValue::Boolean(true)));
-            let Some(parsed) = ParseFormat(&format) else {
-                return HostResult::Failure(
-                    JavaScriptExceptionKind::kTypeError,
-                    format!("Unsupported compression format: '{format}'"),
-                );
-            };
-            let id = state.next_compressor_id.get() + 1;
-            state.next_compressor_id.set(id);
-            state
-                .compressors
-                .borrow_mut()
-                .insert(id, CompressionCodec::new(parsed, decompress, state.gzip_os_code));
-            Value(HostValue::Number(id as f64))
-        }
-        // DeflateTransformer / InflateTransformer::Transform (id, bytes) and
-        // ::Flush (id): the output bytes, or the TypeError.
-        "__workerCompressionTransform" | "__workerCompressionFlush" => {
-            let id = Number(runtime, &argument(0));
-            let mut compressors = state.compressors.borrow_mut();
-            let Some(codec) = (id.is_finite()).then(|| compressors.get_mut(&(id as u64))).flatten() else {
+        #[cfg(rechrom_stream_pipes)]
+        name if WorkerCompression::NATIVES.contains(&name) => {
+            let Some(compression) = &state.compression else {
                 return HostResult::Failure(JavaScriptExceptionKind::kTypeError, "Illegal invocation");
             };
-            let output = if member == "__workerCompressionFlush" {
-                codec.Flush()
-            } else {
-                let bytes: &[u8] = match args.get(1) {
-                    Some(HostValue::Bytes(bytes)) => bytes,
-                    _ => &[],
-                };
-                codec.Transform(bytes)
-            };
-            match output {
-                Ok(bytes) => Value(HostValue::Bytes(Arc::from(bytes))),
-                Err(message) => HostResult::Failure(JavaScriptExceptionKind::kTypeError, message),
-            }
-        }
-        "__workerCompressionRelease" => {
-            let id = Number(runtime, &argument(0));
-            if id.is_finite() {
-                state.compressors.borrow_mut().remove(&(id as u64));
-            }
-            HostResult::default()
+            compression.Invoke(name, args, runtime)
         }
         // XMLHttpRequest::send of a synchronous request (xml_http_request.
         // cc:1097-1159, kRequestSynchronously): the worker blocks until the
@@ -1873,25 +1946,31 @@ impl DedicatedWorkerGlobalScope {
 impl JavaScriptHostBindings for DedicatedWorkerGlobalScope {
     fn GlobalNames(&self) -> Vec<String> {
         NATIVES.iter().copied()
+            .chain(self.state.CompressionNatives().iter().copied())
+            .chain(self.state.url_patterns.as_ref().map(|_| "__workerURLPattern"))
             .chain(self.state.crypto.as_ref().map(|_| "__workerWebCrypto"))
             .map(str::to_owned)
             .collect()
     }
     fn IsGlobalOperation(&self, name: &str) -> bool {
-        NATIVES.contains(&name) || (name == "__workerWebCrypto" && self.state.crypto.is_some())
+        NATIVES.contains(&name)
+            || self.state.CompressionNatives().contains(&name)
+            || (name == "__workerURLPattern" && self.state.url_patterns.is_some())
+            || (name == "__workerWebCrypto" && self.state.crypto.is_some())
     }
     /// postMessage / structuredClone keep the transfer list's ArrayBuffers
     /// (and the message) as themselves; the byte-consuming members read
     /// ArrayBuffers as bytes.
     fn ArgumentPolicy(&self, _receiver: HostObjectId, member: &str) -> HostArgumentPolicy {
         match member {
+            #[cfg(rechrom_stream_pipes)]
+            "__workerCompressionTransform" => HostArgumentPolicy::Values,
             "__workerFetch"
             | "__workerFetchSync"
             | "__workerDecodeUTF8"
             | "__workerEncodeUTF8"
             | "__workerBlobURLCreate"
             | "__workerTextDecoderDecode"
-            | "__workerCompressionTransform"
             | "__workerNetwork"
             | "__workerWebCrypto"
             | "__workerURLPattern"

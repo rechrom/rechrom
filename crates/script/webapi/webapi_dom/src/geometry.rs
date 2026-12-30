@@ -5,6 +5,8 @@
 //! door. The natives are wrapper objects of the Window's store, which the
 //! facade lends as [`GeometryWrappers`].
 
+pub use webapi_bindings::bootstrap::DOM_GEOMETRY_AVAILABLE as AVAILABLE;
+
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -124,17 +126,12 @@ pub trait GeometryWrappers {
 
 /// The interfaces of this module.
 pub fn IsGeometryInterface(interface: &str) -> bool {
-    matches!(
-        interface,
-        "DOMRectReadOnly"
-            | "DOMRect"
-            | "DOMRectList"
-            | "DOMMatrixReadOnly"
-            | "DOMMatrix"
-            | "DOMPointReadOnly"
-            | "DOMPoint"
-            | "DOMQuad"
-    )
+    matches!(interface, "DOMRectReadOnly" | "DOMRect" | "DOMRectList")
+        || IsExtendedGeometryInterface(interface)
+}
+
+pub fn IsExtendedGeometryInterface(interface: &str) -> bool {
+    AVAILABLE && matches!(interface, "DOMMatrixReadOnly" | "DOMMatrix" | "DOMPointReadOnly" | "DOMPoint" | "DOMQuad")
 }
 
 /// geometry_util.h NanSafeMin / NanSafeMax.
@@ -329,21 +326,21 @@ pub fn DispatchGeometry(
                 DispatchDOMRectReadOnly(&mut binding, operation, member, arguments)
             }
         }
-        ("DOMMatrixReadOnly" | "DOMMatrix", None | Some(GeometryObject::Matrix(_))) => {
+        ("DOMMatrixReadOnly" | "DOMMatrix", None | Some(GeometryObject::Matrix(_))) if AVAILABLE => {
             let matrix = match object {
                 Some(GeometryObject::Matrix(matrix)) => Some(matrix.clone()),
                 _ => None,
             };
             crate::dom_matrix::DispatchDOMMatrixFamily(interface, matrix, wrappers, operation, member, arguments)
         }
-        ("DOMPointReadOnly" | "DOMPoint", None | Some(GeometryObject::Point(_))) => {
+        ("DOMPointReadOnly" | "DOMPoint", None | Some(GeometryObject::Point(_))) if AVAILABLE => {
             let point = match object {
                 Some(GeometryObject::Point(point)) => Some(point.clone()),
                 _ => None,
             };
             crate::dom_point::DispatchDOMPointFamily(interface, point, wrappers, operation, member, arguments)
         }
-        ("DOMQuad", None | Some(GeometryObject::Quad(_))) => {
+        ("DOMQuad", None | Some(GeometryObject::Quad(_))) if AVAILABLE => {
             let quad = match object {
                 Some(GeometryObject::Quad(quad)) => Some(quad.clone()),
                 _ => None,

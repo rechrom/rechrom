@@ -532,7 +532,7 @@ pub trait WindowFetch: WindowFetchStore + Sized {
                 args,
                 Some(&mut *runtime),
             )
-        } else if crate::url_pattern::binding::IsURLPattern(interface) {
+        } else if crate::url_pattern::AVAILABLE && crate::url_pattern::binding::IsURLPattern(interface) {
             // core/url_pattern: the component expressions compile and match
             // with the realm's intrinsic RegExp.
             let regexp = state.url_pattern_regexp.borrow().clone();
@@ -697,7 +697,7 @@ pub trait WindowFetch: WindowFetchStore + Sized {
                 *self.FetchState().streams_array_buffers.borrow_mut() = Some(callback.clone())
             }
             // URLPattern's ScriptRegexp (`url_pattern::script_regexp`).
-            "__urlPatternRegExp" => {
+            "__urlPatternRegExp" if crate::url_pattern::AVAILABLE => {
                 *self.FetchState().url_pattern_regexp.borrow_mut() = Some(callback.clone())
             }
             _ => {}

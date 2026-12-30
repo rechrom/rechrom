@@ -108,9 +108,6 @@ fn main() {
                 // runs the DOM owner's fullscreen stack and settles the
                 // promise with the change event in a Window task.
                 "requestFullscreen",
-                // animatable.idl (group 9c, `animatable`): Animatable::animate
-                // / getAnimations, handed to the animation area.
-                "animate", "getAnimations",
             ],
         },
         // `dom_token_list`: a wrapper of the Window's store over the
@@ -140,51 +137,6 @@ fn main() {
         Binding {
             interface: "DOMRectList",
             native: &["length", "item"],
-            host: &[],
-        },
-        // core/geometry DOMMatrixReadOnly / DOMMatrix and DOMPointReadOnly /
-        // DOMPoint (`dom_matrix`, `dom_point`): wrappers of the Window's
-        // store over a gfx::Transform and its is2D flag.
-        Binding {
-            interface: "DOMMatrixReadOnly",
-            native: &[
-                "constructor", "fromMatrix", "fromFloat32Array", "fromFloat64Array", "a", "b",
-                "c", "d", "e", "f", "m11", "m12", "m13", "m14", "m21", "m22", "m23", "m24",
-                "m31", "m32", "m33", "m34", "m41", "m42", "m43", "m44", "is2D", "isIdentity",
-                "translate", "scale", "scaleNonUniform", "scale3d", "rotate",
-                "rotateFromVector", "rotateAxisAngle", "skewX", "skewY", "multiply", "flipX",
-                "flipY", "inverse", "transformPoint", "toFloat32Array", "toFloat64Array",
-                "toString", "toJSON",
-            ],
-            host: &[],
-        },
-        Binding {
-            interface: "DOMMatrix",
-            native: &[
-                "constructor", "fromMatrix", "fromFloat32Array", "fromFloat64Array", "a", "b",
-                "c", "d", "e", "f", "m11", "m12", "m13", "m14", "m21", "m22", "m23", "m24",
-                "m31", "m32", "m33", "m34", "m41", "m42", "m43", "m44", "multiplySelf",
-                "preMultiplySelf", "translateSelf", "scaleSelf", "scale3dSelf", "rotateSelf",
-                "rotateFromVectorSelf", "rotateAxisAngleSelf", "skewXSelf", "skewYSelf",
-                "invertSelf", "setMatrixValue",
-            ],
-            host: &[],
-        },
-        Binding {
-            interface: "DOMPointReadOnly",
-            native: &["constructor", "fromPoint", "x", "y", "z", "w", "matrixTransform", "toJSON"],
-            host: &[],
-        },
-        Binding {
-            interface: "DOMPoint",
-            native: &["constructor", "fromPoint", "x", "y", "z", "w"],
-            host: &[],
-        },
-        // dom_quad.idl (`dom_quad`): a geometry wrapper of the Window's
-        // store over four DOMPoints (fromQuad is commented out).
-        Binding {
-            interface: "DOMQuad",
-            native: &["constructor", "fromRect", "p1", "p2", "p3", "p4", "getBounds", "toJSON"],
             host: &[],
         },
         Binding {
@@ -284,10 +236,6 @@ fn main() {
                 // Document::execCommand: the Page's editor command door
                 // after the value's Trusted Types check.
                 "execCommand",
-                // document_animation.idl / DocumentOrShadowRoot (group 9c,
-                // `animatable`): the animation area's DocumentTimeline and
-                // the Document's animations.
-                "timeline", "getAnimations",
             ],
         },
         // NodeList and HTMLCollection (node_list.idl, html_collection.idl):
@@ -542,37 +490,6 @@ fn main() {
                 _ => {}
             }
         }
-        // core/xml XPath (`xpath_binding`, over `dom::xpath`).
-        // document_xpath_evaluator.idl's members are host members of
-        // Document, answered (as XPathEvaluator's operations are) by the
-        // area's continuation, which calls the namespace resolver in the
-        // current script invocation (DocumentXPathEvaluator forwards to an
-        // XPathEvaluator); XPathNSResolver is a callback interface argument.
-        for binding in &mut bindings {
-            if binding.interface == "Document" {
-                binding.host = Extend(binding.host, &["createExpression", "createNSResolver", "evaluate"]);
-            }
-        }
-        bindings.extend([
-            Binding {
-                interface: "XPathEvaluator",
-                native: &["constructor", "createExpression", "createNSResolver", "evaluate"],
-                host: &[],
-            },
-            Binding {
-                interface: "XPathExpression",
-                native: &["evaluate"],
-                host: &[],
-            },
-            Binding {
-                interface: "XPathResult",
-                native: &[
-                    "resultType", "numberValue", "stringValue", "booleanValue", "singleNodeValue",
-                    "invalidIteratorState", "snapshotLength", "iterateNext", "snapshotItem",
-                ],
-                host: &[],
-            },
-        ]);
         bindings.extend([
             Binding {
                 interface: "NamedNodeMap",
@@ -721,7 +638,89 @@ fn main() {
         native: &[],
         host: &[],
     }));
-    webidl_codegen::GenerateBindings(&bindings);
+    let geometry = &[
+        // core/geometry DOMMatrixReadOnly / DOMMatrix and DOMPointReadOnly /
+        // DOMPoint (`dom_matrix`, `dom_point`): wrappers of the Window's
+        // store over a gfx::Transform and its is2D flag.
+        Binding {
+            interface: "DOMMatrixReadOnly",
+            native: &[
+                "constructor", "fromMatrix", "fromFloat32Array", "fromFloat64Array", "a", "b",
+                "c", "d", "e", "f", "m11", "m12", "m13", "m14", "m21", "m22", "m23", "m24",
+                "m31", "m32", "m33", "m34", "m41", "m42", "m43", "m44", "is2D", "isIdentity",
+                "translate", "scale", "scaleNonUniform", "scale3d", "rotate",
+                "rotateFromVector", "rotateAxisAngle", "skewX", "skewY", "multiply", "flipX",
+                "flipY", "inverse", "transformPoint", "toFloat32Array", "toFloat64Array",
+                "toString", "toJSON",
+            ],
+            host: &[],
+        },
+        Binding {
+            interface: "DOMMatrix",
+            native: &[
+                "constructor", "fromMatrix", "fromFloat32Array", "fromFloat64Array", "a", "b",
+                "c", "d", "e", "f", "m11", "m12", "m13", "m14", "m21", "m22", "m23", "m24",
+                "m31", "m32", "m33", "m34", "m41", "m42", "m43", "m44", "multiplySelf",
+                "preMultiplySelf", "translateSelf", "scaleSelf", "scale3dSelf", "rotateSelf",
+                "rotateFromVectorSelf", "rotateAxisAngleSelf", "skewXSelf", "skewYSelf",
+                "invertSelf", "setMatrixValue",
+            ],
+            host: &[],
+        },
+        Binding {
+            interface: "DOMPointReadOnly",
+            native: &["constructor", "fromPoint", "x", "y", "z", "w", "matrixTransform", "toJSON"],
+            host: &[],
+        },
+        Binding {
+            interface: "DOMPoint",
+            native: &["constructor", "fromPoint", "x", "y", "z", "w"],
+            host: &[],
+        },
+        // dom_quad.idl (`dom_quad`): a geometry wrapper of the Window's
+        // store over four DOMPoints (fromQuad is commented out).
+        Binding {
+            interface: "DOMQuad",
+            native: &["constructor", "fromRect", "p1", "p2", "p3", "p4", "getBounds", "toJSON"],
+            host: &[],
+        },
+    ];
+    // DocumentXPathEvaluator forwards these members to XPathEvaluator.
+    let xpath = &[
+        Binding {
+            interface: "XPathEvaluator",
+            native: &["constructor", "createExpression", "createNSResolver", "evaluate"],
+            host: &[],
+        },
+        Binding {
+            interface: "XPathExpression",
+            native: &["evaluate"],
+            host: &[],
+        },
+        Binding {
+            interface: "XPathResult",
+            native: &[
+                "resultType", "numberValue", "stringValue", "booleanValue", "singleNodeValue",
+                "invalidIteratorState", "snapshotLength", "iterateNext", "snapshotItem",
+            ],
+            host: &[],
+        },
+    ];
+    let document_xpath = &[Binding {
+        interface: "Document",
+        native: &[],
+        host: &["createExpression", "createNSResolver", "evaluate"],
+    }];
+    // animatable.idl and document_animation.idl extend core prototypes.
+    let animations = &[
+        Binding { interface: "Element", native: &[], host: &["animate", "getAnimations"] },
+        Binding { interface: "Document", native: &[], host: &["timeline", "getAnimations"] },
+    ];
+    webidl_codegen::GenerateBindingsWithPartials(
+        &bindings,
+        &[("DOM_GEOMETRY", geometry), ("XPATH", xpath)],
+        &[("XPATH_DOCUMENT", document_xpath), ("WEB_ANIMATIONS", animations)],
+    );
 }
 
 /// `list` followed by `extra`, for a build-script-lifetime binding list.

@@ -74,8 +74,7 @@ impl browser::page::WorkerThreadHost for WorkerThreads {
     /// worker thread (the renderer's raster service and a worker
     /// FontSelector over the platform fonts).
     fn CreateWorkerCanvasServices(&self) -> Option<browser::page::WorkerCanvasServices> {
-        Some(browser::page::CreateWorkerCanvasServicesWithFonts(
-            &self.fonts,
-        ))
+        browser::web_modules::Canvas2D::AVAILABLE
+            .then(|| browser::page::CreateWorkerCanvasServicesWithFonts(&self.fonts))
     }
 }

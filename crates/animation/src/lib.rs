@@ -16,10 +16,22 @@ use std::time::Instant;
 
 pub mod script_animation;
 
+/// Build availability. The embedding still selects Web Animations per Window.
+pub const WEB_ANIMATIONS_ENABLED: bool = match option_env!("RECHROM_WEB_ANIMATIONS") {
+    Some(value) => match value.as_bytes() {
+        b"0" => false,
+        b"1" => true,
+        _ => panic!("RECHROM_WEB_ANIMATIONS must be 0 or 1"),
+    },
+    None => true,
+};
+
 /// Only stylesheet-driven effects need the CSS animation state and the
 /// compositor bindings it produces. Script effects share the document clock.
 pub const CSS_ANIMATIONS_ENABLED: bool = style_values::css_registry::CSS_REGISTRY
     .Contains(style_values::css_registry::CSSModule::Animations);
+
+pub const DOCUMENT_ANIMATIONS_ENABLED: bool = CSS_ANIMATIONS_ENABLED || WEB_ANIMATIONS_ENABLED;
 
 /// CompositorAnimations: the CSS animations' cc KeyframeModels
 /// (core/animation/compositor_animations.cc).
@@ -377,6 +389,30 @@ pub enum AnimationError {
     OutOfOrderFrame,
 }
 
+// CSS effects can be sampled without a Window observing their promises
+// or playback events. Only a registered script consumer owns this queue.
+#[derive(Default)]
+pub(crate) struct ScriptAnimationSlot {
+    // The zero-length build also eliminates the drop glue for script objects.
+    state: [Option<Box<ScriptAnimations>>; WEB_ANIMATIONS_ENABLED as usize],
+}
+
+impl ScriptAnimationSlot {
+    fn Get(&self) -> Option<&ScriptAnimations> {
+        self.state.first()?.as_deref()
+    }
+
+    fn GetMut(&mut self) -> Option<&mut ScriptAnimations> {
+        self.state.first_mut()?.as_deref_mut()
+    }
+
+    fn Notify(&mut self, notification: script_animation::ScriptAnimationNotification) {
+        if let Some(script) = self.GetMut() {
+            script.Notify(notification);
+        }
+    }
+}
+
 pub struct AnimationEngine {
     last_time: f64,
     last_begin_frame: Option<(u64, u64)>,
@@ -385,7 +421,7 @@ pub struct AnimationEngine {
     targeted_batch_compatible: bool,
     /// The Web Animations API animations of the document timeline
     /// (`script_animation`).
-    script: ScriptAnimations,
+    script: ScriptAnimationSlot,
     // Script animations use the same document clock and paint batching even
     // when the stylesheet supplies no animation or transition effects.
     css: style_values::css_module_storage!(Animations, CSSAnimationState),
@@ -452,13 +488,23 @@ impl RetainedCSSAnimation {
 
 impl Default for AnimationEngine {
     fn default() -> Self {
+        let mut engine = Self::WithoutScript();
+        engine.EnableScriptAnimations();
+        engine
+    }
+}
+
+impl AnimationEngine {
+    /// A Document starts without a Window. Attaching an animation host
+    /// installs script state without disturbing already-running CSS effects.
+    pub fn WithoutScript() -> Self {
         Self {
             last_time: 0.0,
             last_begin_frame: None,
             last_frame_time: None,
             targeted_nodes: BTreeSet::new(),
             targeted_batch_compatible: true,
-            script: ScriptAnimations::default(),
+            script: ScriptAnimationSlot::default(),
             css: Default::default(),
         }
     }
@@ -476,6 +522,16 @@ fn NextCSSEffectId() -> u64 {
 impl AnimationEngine {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn EnableScriptAnimations(&mut self) {
+        if let Some(slot) = self.script.state.first_mut() {
+            slot.get_or_insert_with(Box::default);
+        }
+    }
+
+    pub fn HasScriptAnimations(&self) -> bool {
+        WEB_ANIMATIONS_ENABLED && self.script.Get().is_some()
     }
 
     pub fn LastTime(&self) -> f64 {
@@ -537,7 +593,7 @@ impl AnimationEngine {
         // promises and dispatches its cancel event with the next frame's
         // animation events (a style update outside a frame has no other
         // frame to wait for).
-        if self.script.HasNotifications() {
+        if self.script.Get().is_some_and(ScriptAnimations::HasNotifications) {
             output.effects.push(AnimationEffect::RequestBeginFrame);
         }
         output
@@ -1172,6 +1228,13 @@ impl AnimationEngine {
                     ..Default::default()
                 })
             }
+            // The shared mutation dispatcher also serves CSS-only builds.
+            // Keep script sampling unreachable even across codegen units.
+            AnimationMutation::UpdateAnimationTimingForAnimationFrame { .. }
+            | AnimationMutation::PostAnimate { .. }
+            | AnimationMutation::UpdatePendingAnimations if !WEB_ANIMATIONS_ENABLED => {
+                Ok(AnimationOutput::default())
+            }
             AnimationMutation::UpdateAnimationTimingForAnimationFrame { timeline_time } => {
                 if !timeline_time.is_finite() {
                     return Err(AnimationError::InvalidTime);
@@ -1187,18 +1250,26 @@ impl AnimationEngine {
                     css.css_timeline_offset
                         .get_or_insert(timeline_time - css_time * 1000.0);
                 }
-                self.script.UpdateTime(timeline_time);
-                self.script.UpdateAnimationTimingForAnimationFrame();
+                let Some(script) = self.script.GetMut() else {
+                    return Ok(AnimationOutput::default());
+                };
+                script.UpdateTime(timeline_time);
+                script.UpdateAnimationTimingForAnimationFrame();
                 Ok(self.ScriptOutput())
             }
             AnimationMutation::PostAnimate {
                 next_frame_has_pending_raf,
             } => {
-                self.script.PostAnimate(next_frame_has_pending_raf);
+                if let Some(script) = self.script.GetMut() {
+                    script.PostAnimate(next_frame_has_pending_raf);
+                }
                 Ok(AnimationOutput::default())
             }
             AnimationMutation::UpdatePendingAnimations => {
-                self.script.UpdatePendingAnimations();
+                let Some(script) = self.script.GetMut() else {
+                    return Ok(AnimationOutput::default());
+                };
+                script.UpdatePendingAnimations();
                 Ok(self.ScriptOutput())
             }
             AnimationMutation::RenderingUpdateFinished => {
@@ -1221,22 +1292,27 @@ impl AnimationEngine {
         now: f64,
         operation: &mut dyn FnMut(&mut ScriptAnimations),
     ) -> AnimationOutput {
+        let Some(script) = self.script.GetMut() else {
+            return AnimationOutput::default();
+        };
         if now.is_finite() {
-            self.script.UpdateDynamicTime(now);
+            script.UpdateDynamicTime(now);
         }
-        operation(&mut self.script);
+        operation(script);
         self.ScriptOutput()
     }
 
-    /// The document's script animations, for reads.
+    /// The document's script animations, for reads after HasScriptAnimations().
     pub fn ScriptAnimations(&self) -> &ScriptAnimations {
-        &self.script
+        self.script.Get().expect("script animations enabled")
     }
 
     /// The script animations' queued samples as an output, with a frame
     /// request while one of them needs servicing.
     fn ScriptOutput(&mut self) -> AnimationOutput {
-        let samples = self.script.TakeSamples();
+        let script = self.script.GetMut().expect("script animations enabled");
+        let needs_frame = script.NeedsAnimationFrame();
+        let samples = script.TakeSamples();
         let mut output = AnimationOutput::default();
         if !samples.is_empty() {
             output
@@ -1244,7 +1320,7 @@ impl AnimationEngine {
                 .push(DocumentMutation::ApplyStyleBatch(samples.clone()));
             self.RecordTargetedProperties(&samples, &mut output);
         }
-        if self.script.NeedsAnimationFrame() {
+        if needs_frame {
             output.effects.push(AnimationEffect::RequestBeginFrame);
         }
         output

@@ -32,8 +32,7 @@
 //!   FrameRequestCallbackCollection (requestAnimationFrame).
 //! - `task_queue`: the Window's host task source.
 //! - `performance`: the Window clock, Performance time origin and Event
-//!   Timing records, and the PerformanceTimeline (the native object of
-//!   `window.performance` in the facade's Window store), entries,
+//!   Timing records, the optional PerformanceTimeline, its entries,
 //!   PerformanceObserver and the generated `Performance*Impl` traits.
 //! - `scripted_idle_task_controller`: requestIdleCallback /
 //!   cancelIdleCallback (generated Window members) and IdleDeadline

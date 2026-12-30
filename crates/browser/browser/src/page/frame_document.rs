@@ -116,7 +116,7 @@ impl FrameDocument {
             discovered_style_image_revision: Cell::new(0),
             #[cfg(test)]
             full_layout_lifecycles: Cell::new(0),
-            animation_engine: RefCell::new(animation::AnimationEngine::new()),
+            animation_engine: RefCell::new(animation::AnimationEngine::WithoutScript()),
             compositor_driven_animations: Default::default(),
             pending_property_animation_replacements: Default::default(),
             pending_property_animation_removals: Default::default(),

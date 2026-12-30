@@ -54,6 +54,7 @@ type Records = RefCell<HashMap<HostObjectId, HashMap<String, HostValue>>>;
 /// V8ScriptValueSerializer / V8ScriptValueDeserializer over one Document
 /// namespace of the Window.
 pub(super) struct WindowScriptValueSerializer {
+    dom_geometry: bool,
     native_store: Weak<Store>,
     window_store: Weak<Store>,
     document: Weak<RefCell<DOM>>,
@@ -125,6 +126,7 @@ fn ReadDoubles<const N: usize>(reader: &mut ScriptValueReader<'_>) -> Option<[f6
 impl WindowScriptValueSerializer {
     pub(super) fn new(bindings: &DOMJavaScriptBindings) -> Self {
         Self {
+            dom_geometry: crate::modules::DOMGeometry::installed(&bindings.services.host.web_api),
             native_store: Rc::downgrade(&bindings.native_store),
             window_store: Rc::downgrade(&bindings.window_store),
             document: Rc::downgrade(&bindings.document),
@@ -271,17 +273,20 @@ impl WindowScriptValueSerializer {
         WriteDOMObjectResult::Written
     }
 
-    fn WriteGeometry(object: &GeometryObject, writer: &mut ScriptValueWriter<'_>) -> WriteDOMObjectResult {
+    fn WriteGeometry(&self, object: &GeometryObject, writer: &mut ScriptValueWriter<'_>) -> WriteDOMObjectResult {
         match object {
-            GeometryObject::Point(point) => {
-                writer.WriteTag(if point.writable { tag::kDOMPointTag } else { tag::kDOMPointReadOnlyTag });
-                for value in [&point.x, &point.y, &point.z, &point.w] {
-                    writer.WriteDouble(value.get());
-                }
-            }
             GeometryObject::Rect(rect) => {
                 writer.WriteTag(if rect.writable { tag::kDOMRectTag } else { tag::kDOMRectReadOnlyTag });
                 for value in [&rect.x, &rect.y, &rect.width, &rect.height] {
+                    writer.WriteDouble(value.get());
+                }
+            }
+            _ if !crate::modules::DOMGeometry::AVAILABLE || !self.dom_geometry => {
+                return WriteDOMObjectResult::NotSerializable("DOMGeometry".into());
+            }
+            GeometryObject::Point(point) => {
+                writer.WriteTag(if point.writable { tag::kDOMPointTag } else { tag::kDOMPointReadOnlyTag });
+                for value in [&point.x, &point.y, &point.z, &point.w] {
                     writer.WriteDouble(value.get());
                 }
             }
@@ -324,13 +329,14 @@ impl WindowScriptValueSerializer {
     /// ReadDOMObject's new geometry object, wrapped in the Document's store.
     fn ReadGeometry(&self, tag: u8, reader: &mut ScriptValueReader<'_>) -> Option<HostValue> {
         let object = match tag {
-            tag::kDOMPointTag | tag::kDOMPointReadOnlyTag => {
-                let [x, y, z, w] = ReadDoubles::<4>(reader)?;
-                GeometryObject::Point(Rc::new(DOMPointNative::new(x, y, z, w, tag == tag::kDOMPointTag)))
-            }
             tag::kDOMRectTag | tag::kDOMRectReadOnlyTag => {
                 let [x, y, width, height] = ReadDoubles::<4>(reader)?;
                 GeometryObject::Rect(Rc::new(DOMRectNative::new(x, y, width, height, tag == tag::kDOMRectTag)))
+            }
+            _ if !crate::modules::DOMGeometry::AVAILABLE || !self.dom_geometry => return None,
+            tag::kDOMPointTag | tag::kDOMPointReadOnlyTag => {
+                let [x, y, z, w] = ReadDoubles::<4>(reader)?;
+                GeometryObject::Point(Rc::new(DOMPointNative::new(x, y, z, w, tag == tag::kDOMPointTag)))
             }
             tag::kDOMQuadTag => {
                 let values = ReadDoubles::<16>(reader)?;
@@ -423,7 +429,7 @@ impl ScriptValueSerializerDelegate for WindowScriptValueSerializer {
             return WriteDOMObjectResult::Written;
         }
         if let Some(geometry) = any.downcast_ref::<NativeGeometry>() {
-            return Self::WriteGeometry(&geometry.0, writer);
+            return self.WriteGeometry(&geometry.0, writer);
         }
         if any.is::<MessagePort>() {
             let Some(index) = transfer_index else {
@@ -456,7 +462,9 @@ impl ScriptValueSerializerDelegate for WindowScriptValueSerializer {
             return WriteDOMObjectResult::Written;
         }
         let interface = native.ScriptInterfaceName();
-        if matches!(interface, "ReadableStream" | "WritableStream" | "TransformStream") {
+        if interface == "ReadableStream"
+            || (crate::modules::StreamPipes::AVAILABLE && matches!(interface, "WritableStream" | "TransformStream"))
+        {
             return WriteDOMObjectResult::Error(format!(
                 "A {interface} could not be cloned because it was not transferred."
             ));

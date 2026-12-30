@@ -30,7 +30,15 @@ pub use crate::idl::{BOOTSTRAP_SOURCE, INTERFACES};
 
 /// The registration entry of this area's interface `name`.
 pub fn Interface(name: &str) -> Option<&'static IDLInterfaceEntry> {
-    INTERFACES.iter().copied().find(|entry| entry.name == name)
+    if crate::url_pattern::AVAILABLE && name == "URLPattern" {
+        return crate::idl::URL_PATTERN_INTERFACES.first().copied();
+    }
+    let entries = if crate::streams::IsStreamPipe(name) {
+        crate::idl::STREAM_PIPES_INTERFACES
+    } else {
+        INTERFACES
+    };
+    entries.iter().copied().find(|entry| entry.name == name)
 }
 
 /// Whether `interface` is one of the Trusted Types interfaces (their

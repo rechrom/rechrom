@@ -267,6 +267,7 @@ pub struct DOMJavaScriptBindings {
     supplements: Rc<[Rc<dyn crate::features::WindowSupplement>]>,
     canvas_contexts: Vec<Box<dyn crate::features::CanvasContexts>>,
     canvas_dirty: Option<CanvasDirtyHandler>,
+    canvas_2d: bool,
     /// What another Document's bindings reach of these when a node moves
     /// between the two Documents (`cross_document`); the namespace's
     /// `NativeDocumentOwner`.
@@ -526,7 +527,7 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
         if name == "__jsonParse"
             || name == "__jsonStringify"
             || name == "__streamsArrayBuffer"
-            || name == "__urlPatternRegExp"
+            || (crate::modules::URLPattern::AVAILABLE && name == "__urlPatternRegExp")
         {
             self.native_store.BindScriptJSON(name, &value);
             if !Rc::ptr_eq(&self.native_store, &self.window_store) {

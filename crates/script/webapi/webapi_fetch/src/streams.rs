@@ -37,6 +37,7 @@
 pub mod array_buffer;
 mod binding;
 mod miscellaneous_operations;
+#[cfg(rechrom_stream_pipes)]
 mod pipe_to_engine;
 pub mod queuing_strategy;
 mod readable_byte_stream_controller;
@@ -45,17 +46,24 @@ mod readable_stream_byob_reader;
 mod readable_stream_byob_request;
 mod readable_stream_default_controller;
 mod readable_stream_default_reader;
+#[cfg(rechrom_stream_pipes)]
 mod stream_promise;
+#[cfg(rechrom_stream_pipes)]
 mod transform_stream;
+#[cfg(rechrom_stream_pipes)]
 mod writable_stream;
+#[cfg(rechrom_stream_pipes)]
 mod writable_stream_default_controller;
+#[cfg(rechrom_stream_pipes)]
 mod writable_stream_default_writer;
 
 pub use readable_stream::{CreateBodyStream, LockAndDisturb, ReadableStream};
+#[cfg(rechrom_stream_pipes)]
 pub use transform_stream::{
     CreateWithTransformer as CreateTransformStreamWithTransformer, TransformStream,
     TransformStreamDefaultController, TransformStreamTransformer,
 };
+#[cfg(rechrom_stream_pipes)]
 pub use writable_stream::WritableStream;
 
 use binding::StreamsBinding;
@@ -63,6 +71,28 @@ use crate::wrapper_store::FetchBindingsHost;
 use interaction::script::ScriptInvocation;
 use javascript::javascript_runtime::{HostResult, HostValue};
 use webapi_bindings::idl::IDLOperation;
+
+pub const PIPES_AVAILABLE: bool = cfg!(rechrom_stream_pipes);
+
+pub use crate::idl::{
+    STREAM_PIPES_BOOTSTRAP_SOURCE, STREAM_PIPES_INTERFACES, STREAM_PIPE_MEMBERS_BOOTSTRAP_SOURCE,
+};
+
+/// The writable side and the transforms that expose a readable/writable pair.
+pub fn IsStreamPipe(interface: &str) -> bool {
+    PIPES_AVAILABLE && matches!(
+        interface,
+        "WritableStream"
+            | "WritableStreamDefaultWriter"
+            | "WritableStreamDefaultController"
+            | "TransformStream"
+            | "TransformStreamDefaultController"
+            | "TextEncoderStream"
+            | "TextDecoderStream"
+            | "CompressionStream"
+            | "DecompressionStream"
+    )
+}
 
 /// Whether `interface` is one of the stream interfaces [`DispatchStreams`]
 /// selects.
@@ -75,16 +105,7 @@ pub fn IsStreams(interface: &str) -> bool {
             | "ReadableByteStreamController"
             | "ReadableStreamBYOBReader"
             | "ReadableStreamBYOBRequest"
-            | "WritableStream"
-            | "WritableStreamDefaultWriter"
-            | "WritableStreamDefaultController"
-            | "TransformStream"
-            | "TransformStreamDefaultController"
-            | "TextEncoderStream"
-            | "TextDecoderStream"
-            | "CompressionStream"
-            | "DecompressionStream"
-    )
+    ) || IsStreamPipe(interface)
 }
 
 /// Dispatch `member` of a stream interface on wrapper `receiver` (0 for a
@@ -128,23 +149,9 @@ pub fn DispatchStreams(
         "ReadableStreamBYOBRequest" => {
             idl::DispatchReadableStreamBYOBRequest(&mut binding, operation, member, arguments)
         }
-        "WritableStream" => idl::DispatchWritableStream(&mut binding, operation, member, arguments),
-        "WritableStreamDefaultWriter" => {
-            idl::DispatchWritableStreamDefaultWriter(&mut binding, operation, member, arguments)
-        }
-        "WritableStreamDefaultController" => {
-            idl::DispatchWritableStreamDefaultController(&mut binding, operation, member, arguments)
-        }
-        "TransformStream" => idl::DispatchTransformStream(&mut binding, operation, member, arguments),
-        "TransformStreamDefaultController" => {
-            idl::DispatchTransformStreamDefaultController(&mut binding, operation, member, arguments)
-        }
-        "TextEncoderStream" => idl::DispatchTextEncoderStream(&mut binding, operation, member, arguments),
-        "TextDecoderStream" => idl::DispatchTextDecoderStream(&mut binding, operation, member, arguments),
-        "CompressionStream" => idl::DispatchCompressionStream(&mut binding, operation, member, arguments),
-        "DecompressionStream" => {
-            idl::DispatchDecompressionStream(&mut binding, operation, member, arguments)
-        }
+        #[cfg(rechrom_stream_pipes)]
+        _ => binding.DispatchPipe(interface, operation, member, arguments),
+        #[cfg(not(rechrom_stream_pipes))]
         _ => None,
     };
     binding.TraceReceiver();

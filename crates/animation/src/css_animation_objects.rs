@@ -39,7 +39,7 @@ use super::*;
 use crate::css_transitions::CSSTransitionObject;
 use crate::script_animation::{
     AnimationEventKind, AnimationPromiseKind, AnimationPromiseState, ComputedTimingAt, PromiseSlot,
-    ScriptAnimationError, ScriptAnimationNotification, ScriptAnimations, ScriptComputedTiming,
+    ScriptAnimationError, ScriptAnimationNotification, ScriptComputedTiming,
     ScriptFillMode, ScriptKeyframe, ScriptPlayState, ScriptStepPosition, ScriptTiming,
     ScriptTimingFunction,
 };
@@ -107,7 +107,7 @@ impl CSSAnimationObjectState {
     }
 
     /// AnimationPromise::Resolve of a created, pending promise.
-    fn ResolvePromise(&mut self, script: &mut ScriptAnimations, id: u64, kind: AnimationPromiseKind) {
+    fn ResolvePromise(&mut self, script: &mut ScriptAnimationSlot, id: u64, kind: AnimationPromiseKind) {
         let slot = self.Slot(kind);
         if !slot.created || slot.state != AnimationPromiseState::Pending {
             return;
@@ -135,7 +135,7 @@ impl CSSAnimationObjectState {
     /// reset.
     fn RejectAndResetPromise(
         &mut self,
-        script: &mut ScriptAnimations,
+        script: &mut ScriptAnimationSlot,
         id: u64,
         kind: AnimationPromiseKind,
     ) {
@@ -156,7 +156,7 @@ impl CSSAnimationObjectState {
 
     /// Animation::CommitPendingPlay -> ResolvePromiseMaybeAsync(ready)
     /// (animation.cc:1086-1145): the pending play committed.
-    pub(crate) fn ResolveReady(&mut self, script: &mut ScriptAnimations, id: u64) {
+    pub(crate) fn ResolveReady(&mut self, script: &mut ScriptAnimationSlot, id: u64) {
         self.ResolvePromise(script, id, AnimationPromiseKind::Ready);
     }
 
@@ -167,7 +167,7 @@ impl CSSAnimationObjectState {
     /// resets once resolved) and the cancel AnimationPlaybackEvent queues.
     pub(crate) fn Cancel(
         &mut self,
-        script: &mut ScriptAnimations,
+        script: &mut ScriptAnimationSlot,
         id: u64,
         pending: bool,
         timeline_time: Option<f64>,
@@ -202,7 +202,7 @@ impl CSSAnimationObjectState {
     /// new finished promise.
     pub(crate) fn UpdateFinishedState(
         &mut self,
-        script: &mut ScriptAnimations,
+        script: &mut ScriptAnimationSlot,
         id: u64,
         finished: bool,
         current_time: Option<f64>,
@@ -320,7 +320,7 @@ impl CSSPlaybackMut<'_> {
     /// an idle animation) and ignore_css_play_state_ is set. Gap: the pause
     /// task commits at once (Blink waits for the next frame), so the ready
     /// promise resolves now.
-    fn Pause(&mut self, script: &mut ScriptAnimations, id: u64, now: f64) {
+    fn Pause(&mut self, script: &mut ScriptAnimationSlot, id: u64, now: f64) {
         let view = self.View();
         self.object.play_state_override = Some(CSSPlayState::Paused);
         if view.paused && !view.cancelled {
@@ -361,7 +361,7 @@ impl CSSPlaybackMut<'_> {
     /// Animation::finish (animation.cc:1983-2027): the current time becomes
     /// the effect end; a pending play commits. Gap: an animation paused by
     /// animation-play-state stays paused at its end.
-    fn Finish(&mut self, script: &mut ScriptAnimations, id: u64, now: f64) -> Result<(), ScriptAnimationError> {
+    fn Finish(&mut self, script: &mut ScriptAnimationSlot, id: u64, now: f64) -> Result<(), ScriptAnimationError> {
         if self.effect_end.is_infinite() {
             return Err(ScriptAnimationError::InvalidState(
                 "Cannot finish Animation with an infinite target effect end.",
@@ -540,7 +540,7 @@ enum Found<'b> {
 /// are milliseconds on the document timeline.
 pub struct CSSAnimationObjects<'a> {
     engine: &'a mut CSSAnimationState,
-    script: &'a mut ScriptAnimations,
+    script: &'a mut ScriptAnimationSlot,
     changed: bool,
     output: AnimationOutput,
 }
@@ -866,7 +866,7 @@ impl AnimationEngine {
     /// CSSTransition objects. A changed object's effect samples again; the
     /// output carries its style, events and the frame that commits a
     /// pending play. The promise and event notifications stay queued for
-    /// [`ScriptAnimations::TakeNotifications`].
+    /// [`crate::script_animation::ScriptAnimations::TakeNotifications`].
     pub fn RunCSSAnimationObjects(
         &mut self,
         operation: &mut dyn FnMut(&mut CSSAnimationObjects<'_>),

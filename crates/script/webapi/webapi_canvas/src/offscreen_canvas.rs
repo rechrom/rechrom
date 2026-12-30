@@ -219,7 +219,7 @@ impl<S: CanvasStore + ?Sized> OffscreenCanvasBinding<'_, S> {
             }
         }
         let context: Rc<dyn ScriptNativeObject> = match context_type {
-            CanvasContextType::Canvas2D => {
+            CanvasContextType::Canvas2D if crate::canvas_rendering_context_2d::AVAILABLE => {
                 let Some(create) = self.services.create_offscreen_canvas_2d.as_ref() else {
                     return Ok(null);
                 };

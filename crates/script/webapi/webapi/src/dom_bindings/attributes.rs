@@ -325,7 +325,7 @@ impl DOMJavaScriptBindings {
     /// Whether an interface of the events area declares `member`. When none
     /// does, `DispatchEventsMember` answers `None` for every receiver and
     /// operation without effect: its `MostDerivedDeclaring` accepts only an
-    /// entry of `webapi_events::bindings::INTERFACES` among the entries
+    /// entry of the core or optional event interfaces among the entries
     /// declaring `member` (testing that before the receiver's `Implements`),
     /// and those are exactly the entries whose area is `IDLArea::Events`
     /// (`GeneratedBindings` registers each area's entries under its area,
@@ -484,7 +484,7 @@ impl DOMJavaScriptBindings {
         }
         // The Window's Performance, its entries, observers and entry lists
         // (webapi_window performance*.idl).
-        if webapi_window::performance::PERFORMANCE_INTERFACES.contains(&interface) {
+        if webapi_window::performance::PerformanceInterface(interface).is_some() {
             return self.PerformanceObjectImplements(receiver, interface);
         }
         // The Window's Animation / KeyframeEffect / DocumentTimeline
@@ -496,10 +496,12 @@ impl DOMJavaScriptBindings {
             return implements;
         }
         // The Document's Path2D objects (webapi_canvas path_2d.idl).
-        if let Some(implements) =
-            webapi_canvas::path_2d::Implements(&*self.native_store, receiver, interface)
-        {
-            return implements;
+        if crate::modules::Canvas2D::AVAILABLE {
+            if let Some(implements) =
+                webapi_canvas::path_2d::Implements(&*self.native_store, receiver, interface)
+            {
+                return implements;
+            }
         }
         // The Document's 2D contexts, gradients, patterns, TextMetrics and
         // ImageData (webapi_canvas canvas_rendering_context_2d.idl ...).

@@ -192,6 +192,7 @@ pub(super) fn FrameWindowDOMHost(
     invalidate: Rc<dyn Fn(LifecycleInvalidation)>,
     event_handler_registry: Option<Rc<interaction::events::EventHandlerRegistryTargets>>,
 ) -> DOMBindingsHost {
+    let canvas_2d = webapi::modules::Canvas2D::installed(agent.Factory().WebApiFeatures());
     let focus_domain = domain.clone();
     // The Window's bindings update the frame's EventHandlerRegistry (the
     // local root's, LocalFrame::GetEventHandlerRegistry) directly
@@ -209,7 +210,8 @@ pub(super) fn FrameWindowDOMHost(
         convert_window_view: Some(agent.WindowViewConverter()),
         // The Document's AnimationEngine (Document::Timeline,
         // Element::animate): every frame's Window reaches its own.
-        animation: Some(super::web_animations::CreateFrameAnimationHost(&doc)),
+        animation: webapi::modules::WebAnimations::installed(agent.Factory().WebApiFeatures())
+            .then(|| super::web_animations::CreateFrameAnimationHost(&doc)),
         // Window.localStorage: every frame's Window of every Page shares the
         // profile's areas (ProcessLocalStorage).
         local_storage: Some(ProcessLocalStorage()),
@@ -300,18 +302,18 @@ pub(super) fn FrameWindowDOMHost(
         }),
         // HTMLCanvasElement::GetCanvasRenderingContext's "2d" factory over
         // this Document's canvas elements (CanvasRenderingContext2D::Factory).
-        create_canvas_2d: Some({
+        create_canvas_2d: canvas_2d.then(|| {
             let doc = Rc::downgrade(&doc);
-            Rc::new(move |canvas_node: u64| doc.upgrade()?.CreateCanvas2DContextFactory(canvas_node))
+            Rc::new(move |canvas_node: u64| doc.upgrade()?.CreateCanvas2DContextFactory(canvas_node)) as Rc<dyn Fn(_) -> _>
         }),
         // OffscreenCanvas::GetCanvasRenderingContext's "2d" factory for the
         // Window's OffscreenCanvases (OffscreenCanvasRenderingContext2D::
         // Factory), with the placeholder canvas's node id when it has one.
-        create_offscreen_canvas_2d: Some({
+        create_offscreen_canvas_2d: canvas_2d.then(|| {
             let doc = Rc::downgrade(&doc);
             Rc::new(move |placeholder: Option<u64>| {
                 doc.upgrade()?.CreateOffscreenCanvas2DContextFactory(placeholder)
-            })
+            }) as Rc<dyn Fn(_) -> _>
         }),
         write_viewport_scroll: Some({
             let scroll = scroll.clone();

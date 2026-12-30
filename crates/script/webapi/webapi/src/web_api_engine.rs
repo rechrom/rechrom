@@ -110,6 +110,7 @@ fn LocationNavigator(
 /// no thread, clock loop, Page reference or renderer dependency.
 pub struct WebApiEngine {
     features: crate::WebApiFeatures,
+    performance_timeline: bool,
     media_features_changed: Rc<dyn Fn(webapi_window::viewport::WindowViewport)>,
     /// The Window's media values (WindowJavaScriptBindings' shared viewport),
     /// updated here without borrowing the Window's bindings: a frame resize
@@ -201,11 +202,14 @@ impl WebApiEngine {
         // The Window's Performance lives in its wrapper store: the clock,
         // the Event Timing feed and the realm global's `performance`.
         dom.borrow().BindPerformance(window.borrow().PerformanceTiming());
-        let report = dom.borrow().EventTimingReporter();
-        WindowJavaScriptBindings::BindPerformanceEffects(&window, report);
-        // PerformanceMonitor's long tasks of this Window (WindowPerformance::
-        // ReportLongTask), reported by its task turn.
-        window.borrow_mut().long_task_reporter = Some(dom.borrow().LongTaskReporter());
+        let performance_timeline = crate::modules::PerformanceTimeline::installed(&features);
+        if performance_timeline {
+            let report = dom.borrow().EventTimingReporter();
+            WindowJavaScriptBindings::BindPerformanceEffects(&window, report);
+            // PerformanceMonitor's long tasks of this Window (WindowPerformance::
+            // ReportLongTask), reported by its task turn.
+            window.borrow_mut().long_task_reporter = Some(dom.borrow().LongTaskReporter());
+        }
         let wrapper = dom.borrow().PerformanceWrapperSource();
         window.borrow_mut().SetPerformanceWrapper(wrapper);
         // window.getSelection: the document's Selection.
@@ -239,6 +243,7 @@ impl WebApiEngine {
         let viewport = window.borrow().ViewportCell();
         Self {
             features,
+            performance_timeline,
             media_features_changed,
             viewport,
             dom,
@@ -272,6 +277,7 @@ impl WebApiEngine {
         Self::ConnectAbortTaskRunner(&dom, &previous.window);
         Self {
             features: previous.features.clone(),
+            performance_timeline: previous.performance_timeline,
             media_features_changed: previous.media_features_changed.clone(),
             viewport: previous.viewport.clone(),
             dom,
@@ -333,6 +339,10 @@ impl WebApiEngine {
             host,
             user_agent: window.scope.user_agent.clone(),
             navigator_platform: window.scope.navigator_platform.clone(),
+            stream_pipes: crate::modules::StreamPipes::installed(&self.features),
+            dom_geometry: crate::modules::DOMGeometry::installed(&self.features),
+            canvas_2d: crate::modules::Canvas2D::installed(&self.features),
+            url_pattern: crate::modules::URLPattern::installed(&self.features),
             crypto: self.features.crypto.clone(),
             images: self.features.images.clone(),
             gzip_os_code: self.dom.borrow().ExecutionContextPreferences().gzip_os_code,
@@ -414,26 +424,28 @@ impl WebApiEngine {
             }),
             unregister: Rc::new(move |id| window_unregister.UnregisterCrossThreadSource(id)),
         });
-        // Performance's observer delivery task (TaskType::
-        // kPerformanceTimeline): the Window's host task source.
-        let timeline = Rc::downgrade(window);
-        let timeline_runner = task_runner.clone();
-        dom.borrow().BindPerformanceTimelineTaskRunner(Rc::new(move |callback| {
-            if timeline.strong_count() == 0 {
-                return;
-            }
-            let mut callback = Some(callback);
-            timeline_runner.EnqueueTaskWithRuntime(
-                Box::new(move |runtime, realm| {
-                    let _ = runtime.WithHostRuntime(realm, &mut |runtime| {
-                        if let Some(callback) = callback.take() {
-                            callback(runtime);
-                        }
-                    });
-                }),
-                None,
-            );
-        }));
+        if crate::modules::PerformanceTimeline::installed(dom.borrow().features()) {
+            // Performance's observer delivery task (TaskType::
+            // kPerformanceTimeline): the Window's host task source.
+            let timeline = Rc::downgrade(window);
+            let timeline_runner = task_runner.clone();
+            dom.borrow().BindPerformanceTimelineTaskRunner(Rc::new(move |callback| {
+                if timeline.strong_count() == 0 {
+                    return;
+                }
+                let mut callback = Some(callback);
+                timeline_runner.EnqueueTaskWithRuntime(
+                    Box::new(move |runtime, realm| {
+                        let _ = runtime.WithHostRuntime(realm, &mut |runtime| {
+                            if let Some(callback) = callback.take() {
+                                callback(runtime);
+                            }
+                        });
+                    }),
+                    None,
+                );
+            }));
+        }
         // scheduler.postTask / yield (DOMScheduler's WebSchedulingTaskQueues,
         // FrameScheduler::CreateWebSchedulingTaskQueue): the Window's task
         // runner's web scheduling queues, selected by their priority in the
@@ -634,6 +646,13 @@ impl WebApiEngine {
         }
     }
 
+    /// Skip preparing entry payloads when the Window has no timeline.
+    /// The clock and internal timing signals are available in every profile.
+    #[inline]
+    pub fn HasPerformanceTimeline(&self) -> bool {
+        crate::modules::PerformanceTimeline::AVAILABLE && self.performance_timeline
+    }
+
     /// DOMWindowPerformance::performance(window)->AddResourceTiming
     /// (frame_fetch_context.cc:503-517 → performance.cc:641-669): a finished
     /// subresource load of the Window's Document, reported by its
@@ -651,6 +670,9 @@ impl WebApiEngine {
         content_type: &str,
         body_size: u64,
     ) {
+        if !self.HasPerformanceTimeline() {
+            return;
+        }
         let (Ok(window), Ok(dom)) = (self.window.try_borrow(), self.dom.try_borrow()) else {
             return;
         };
@@ -680,6 +702,9 @@ impl WebApiEngine {
         &self,
         report: webapi_window::performance::PerformanceTimelineReport,
     ) {
+        if !self.HasPerformanceTimeline() {
+            return;
+        }
         let Ok(dom) = self.dom.try_borrow() else {
             return;
         };
@@ -738,7 +763,7 @@ impl WebApiEngine {
         // queued AnimationPlaybackEvents (animation-frame events), before
         // the requestAnimationFrame callbacks (PageAnimator::
         // ServiceScriptedAnimations).
-        if realm.IsValid() {
+        if realm.IsValid() && self.dom.borrow().HasWebAnimations() {
             let dispatch = self.dom.borrow().AnimationFrameDispatch();
             let mut dispatch = Some(dispatch);
             if let Err(error) = runtime.WithHostRuntime(realm, &mut |runtime| {

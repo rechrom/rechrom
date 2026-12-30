@@ -61,6 +61,7 @@ use canvas::{
 use javascript::javascript_runtime::{HostResult, HostValue, JavaScriptExceptionKind, JavaScriptNull};
 
 use crate::doors::WorkerCanvasServices;
+use webapi_bindings::bootstrap::CANVAS_2D_AVAILABLE;
 
 /// One failure of a canvas operation: a DOMException the part throws, or
 /// a TypeError / RangeError thrown here.
@@ -215,6 +216,7 @@ enum CanvasObject {
 /// The worker global scope's canvas objects by id.
 #[derive(Default)]
 pub struct WorkerCanvases {
+    canvas_2d: bool,
     images: Option<Arc<dyn image_decoders::ImageProvider>>,
     services: RefCell<Option<WorkerCanvasServices>>,
     host: RefCell<Option<Rc<dyn Canvas2DHost>>>,
@@ -229,8 +231,8 @@ enum BitmapSource {
 }
 
 impl WorkerCanvases {
-    pub(super) fn new(images: Option<Arc<dyn image_decoders::ImageProvider>>) -> Self {
-        Self { images, ..Default::default() }
+    pub(super) fn new(images: Option<Arc<dyn image_decoders::ImageProvider>>, canvas_2d: bool) -> Self {
+        Self { images, canvas_2d, ..Default::default() }
     }
 
     /// The worker thread's canvas services (WorkerThreadHost::
@@ -351,6 +353,7 @@ impl WorkerCanvases {
             operation if operation.starts_with("canvas") => self.CanvasOperation(operation, args),
             operation if operation.starts_with("bitmap") => self.BitmapOperation(operation, args),
             "createImageBitmap" => self.CreateImageBitmap(args),
+            _ if !CANVAS_2D_AVAILABLE || !self.canvas_2d => Err(Illegal()),
             "ctx" => self.ContextOperation(args),
             "gradientAddColorStop" => self.GradientAddColorStop(args),
             "patternSetTransform" => match self.objects.borrow().get(&Id(args, 0)) {
@@ -511,7 +514,7 @@ impl WorkerCanvases {
             ..Default::default()
         };
         let object = match context_type {
-            CanvasContextType::Canvas2D => {
+            CanvasContextType::Canvas2D if CANVAS_2D_AVAILABLE && self.canvas_2d => {
                 let (Some(host), Some(backend)) = (
                     self.host.borrow().clone(),
                     self.services.borrow().as_ref().map(|services| services.backend.clone()),

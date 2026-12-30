@@ -263,7 +263,12 @@ impl DOMJavaScriptBindings {
             .or_else(|| window_members::PreparePerformanceMember(store, call, &local))
             .or_else(|| self.PrepareAnimationMember(call, &local))
             .or_else(|| self.PrepareSupplement(call))
-            .or_else(|| webapi_canvas::path_2d::PreparePath2DMember(&*self.native_store, call, &local))
+            .or_else(|| {
+                if !crate::modules::Canvas2D::AVAILABLE || !self.canvas_2d {
+                    return None;
+                }
+                webapi_canvas::path_2d::PreparePath2DMember(&*self.native_store, call, &local)
+            })
             .or_else(|| {
                 webapi_canvas::canvas_rendering_context_2d::PrepareCanvas2DMember(
                     &self.native_store,

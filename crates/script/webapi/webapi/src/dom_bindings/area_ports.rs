@@ -443,6 +443,11 @@ impl webapi_canvas::bindings::CanvasRenderingContextFactories for DOMJavaScriptB
         // `create_canvas_2d` door. The element and its returned wrappers
         // share the Document namespace, even when the Window is reused.
         if request.context_type == ::canvas::CanvasContextType::Canvas2D {
+            if !crate::modules::Canvas2D::AVAILABLE || !self.canvas_2d {
+                return webapi_bindings::host_result::value(
+                    HostValue::Null(javascript::javascript_runtime::JavaScriptNull),
+                );
+            }
             let create = self.services.host.create_canvas_2d.clone();
             return webapi_canvas::canvas_rendering_context_2d::GetContext2D(
                 &*self.native_store,

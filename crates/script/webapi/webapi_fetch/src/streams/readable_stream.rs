@@ -131,6 +131,7 @@ impl ReadableStream {
     }
 
     /// The stream's controller when it is a ReadableStreamDefaultController.
+    #[cfg(rechrom_stream_pipes)]
     pub(super) fn Controller(&self) -> Option<Rc<ReadableStreamDefaultController>> {
         match &*self.readable_stream_controller.borrow() {
             Some(ReadableStreamController::Default(controller)) => Some(controller.clone()),
@@ -263,6 +264,7 @@ pub fn Create(
 /// (readable_stream.cc:349-387, CreateReadableStream in the standard): a
 /// stream over native algorithms (a TransformStream's readable side). `Err`
 /// is the exception the start algorithm threw.
+#[cfg(rechrom_stream_pipes)]
 pub(super) fn CreateWithAlgorithms(
     i: &dyn ScriptInvocation,
     start_algorithm: StreamStartAlgorithm,

@@ -35,10 +35,9 @@ pub const CLASSED_INTERFACES: &[&str] = &[
     "DataTransferItemList", "DataTransferItem", "FileList", "InputDeviceCapabilities", "Touch",
     "TouchList",
     "TrustedHTML", "TrustedScript", "TrustedScriptURL", "TrustedTypePolicy",
-    "TrustedTypePolicyFactory", "Headers", "TextEncoder", "TextDecoder", "URLPattern",
+    "TrustedTypePolicyFactory", "Headers", "TextEncoder", "TextDecoder",
     "XMLHttpRequest",
     "XMLHttpRequestUpload", "Range", "DOMRectReadOnly", "DOMRect", "DOMRectList",
-    "DOMMatrixReadOnly", "DOMMatrix", "DOMPointReadOnly", "DOMPoint", "DOMQuad",
     "DOMTokenList", "ValidityState", "ElementInternals", "CustomStateSet", "TreeWalker",
     "NodeIterator", "MutationObserver", "MutationRecord", "XMLSerializer",
     // The SVG basic types (webapi_dom `svg_types`: SVGElement.className,
@@ -49,8 +48,6 @@ pub const CLASSED_INTERFACES: &[&str] = &[
     "SVGPoint",
     "DOMParser", "DOMImplementation", "StaticRange", "CaretPosition", "Selection",
     "IntersectionObserver",
-    // core/xml XPath (webapi_dom `xpath_binding`).
-    "XPathEvaluator", "XPathExpression", "XPathResult",
     "IntersectionObserverEntry", "ResizeObserver", "ResizeObserverEntry",
     "ResizeObserverSize", "MessageChannel", "MessagePort", "MessageEvent", "Storage",
     "FileReader", "BroadcastChannel",
@@ -62,27 +59,16 @@ pub const CLASSED_INTERFACES: &[&str] = &[
     "PermissionStatus", "StorageManager",
     // modules/websockets and modules/eventsource (webapi_fetch).
     "WebSocket", "EventSource",
-    "IdleDeadline", "Performance", "PerformanceEntry", "PerformanceMark", "PerformanceMeasure",
-    "PerformanceEventTiming", "PerformanceResourceTiming", "PerformanceNavigationTiming",
-    "PerformanceObserver", "PerformanceObserverEntryList",
-    // The Page-reported timing entries and their attribution objects, and
-    // the Window's EventCounts (webapi_window `performance`).
-    "PerformancePaintTiming", "LargestContentfulPaint", "LayoutShift", "LayoutShiftAttribution",
-    "PerformanceLongTaskTiming", "TaskAttributionTiming", "PerformanceElementTiming",
-    "VisibilityStateEntry", "EventCounts",
-    "CustomElementRegistry", "NamedNodeMap", "Attr", "Animation", "CSSAnimation", "CSSTransition", "KeyframeEffect", "DocumentTimeline",
-    "Path2D", "CanvasRenderingContext2D", "CanvasGradient", "CanvasPattern", "TextMetrics",
+    "IdleDeadline", "Performance",
+    "CustomElementRegistry", "NamedNodeMap", "Attr",
     "ImageData",
     // core/offscreencanvas, core/imagebitmap and modules/canvas's
     // OffscreenCanvas contexts (webapi_canvas).
-    "OffscreenCanvas", "OffscreenCanvasRenderingContext2D", "ImageBitmap",
+    "OffscreenCanvas", "ImageBitmap",
     "ImageBitmapRenderingContext",
     "ReadableStream", "ReadableStreamDefaultController", "ReadableStreamDefaultReader",
     "CountQueuingStrategy", "ByteLengthQueuingStrategy",
     "ReadableByteStreamController", "ReadableStreamBYOBReader", "ReadableStreamBYOBRequest",
-    "WritableStream", "WritableStreamDefaultWriter", "WritableStreamDefaultController",
-    "TransformStream", "TransformStreamDefaultController", "TextEncoderStream",
-    "TextDecoderStream", "CompressionStream", "DecompressionStream",
     // The Window's supplements (webapi_window `window_supplements`).
     "VisualViewport", "ScreenOrientation", "NetworkInformation", "UserActivation",
 ];

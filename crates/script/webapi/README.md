@@ -54,13 +54,42 @@ document wake can use the same features. Low-level callers can provide
 `PageHostEnvironment.web_api` and `PageThreads.workers` directly.
 
 - `WebFeatures::new()` keeps the core DOM, events, HTML, CSS, Window, fetch,
-  MessageChannel, BroadcastChannel, canvas (2D and bitmap rendering) and
-  animation. The full preset adds FontLoading, IndexedDB, WebGPU, WebGL, Web Audio and
-  DedicatedWorker. Registering WebGL preserves context availability checks.
+  MessageChannel, BroadcastChannel, DOMRect and bitmap rendering.
+  The full preset adds DOMGeometry, Canvas2D, PerformanceTimeline, StreamPipes,
+  XPath, URLPattern, WebAnimations,
+  FontLoading, IndexedDB, WebGPU, WebGL, Web Audio and DedicatedWorker. Registering WebGL preserves context availability checks.
 - `WebFeature::install` is a browser assembly step. The browser hands each
   engine only its own registrations. A `WebApiFeature` works directly with
   `.with(...)`. A feature spanning several engines can implement `WebFeature`
   and call `features.web_api.register(...)` alongside its other registrations.
+- `web_modules::PerformanceTimeline` installs Window performance entries,
+  User Timing, resource timing buffers, event counts and observer delivery.
+  Set `RECHROM_WEB_PERFORMANCE_TIMELINE=0` to exclude this module at build
+  time. High Resolution Time, legacy navigation objects and internal event
+  timing remain independent.
+- `web_modules::StreamPipes` installs WritableStream, TransformStream, their
+  text and compression transforms and the ReadableStream pipe methods.
+  Dedicated workers inherit the Window selection. Build with
+  `RECHROM_WEB_STREAM_PIPES=0` to omit the native pipe algorithms and codecs.
+  Fetch and Blob retain readable streams and both reader types in the core.
+- `web_modules::DOMGeometry` installs DOMPoint, DOMMatrix, their read-only
+  interfaces and DOMQuad. Set `RECHROM_WEB_DOM_GEOMETRY=0` to omit these
+  bindings and their clone hooks. DOMRect and client rectangles stay in core.
+- `web_modules::Canvas2D` installs both 2D contexts, CanvasGradient,
+  CanvasPattern, TextMetrics and Path2D. Set `RECHROM_WEB_CANVAS_2D=0` to
+  omit their bindings and backend factories. ImageData, ImageBitmap and
+  bitmaprenderer remain available. Workers inherit both module selections.
+- `web_modules::XPath` installs XPathEvaluator, XPathExpression, XPathResult
+  and the Document methods createExpression, createNSResolver and evaluate.
+  Set `RECHROM_WEB_XPATH=0` to exclude them at build time.
+- `web_modules::URLPattern` installs URLPattern on Window and any dedicated
+  workers it creates. Set `RECHROM_WEB_URL_PATTERN=0` to omit the API while
+  retaining URL, URLSearchParams and fetch.
+- `web_modules::WebAnimations` registers the Animation, effect, timeline and
+  playback event interfaces together with Element.animate, Document.timeline
+  and both getAnimations methods. Set `RECHROM_WEB_ANIMATIONS=0` to exclude
+  the API at build time. The CSS animations module, scroll animations and
+  requestAnimationFrame stay independent.
 - `web_modules::FontLoading` registers the FontFace and FontFaceSet interfaces
   and the Document.fonts getter together. Stylesheet font rules use the CSS
   registry independently. Set `RECHROM_WEB_FONT_LOADING=0` at build time to
@@ -708,9 +737,10 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   exception of a promise member rejects. JSON parse / stringify are the
   facade's `promise::ScriptJSON`. RequestInit / ResponseInit `body` is
   spelled `BodyInit?` (the fetch union without ReadableStream) instead
-  of Blink's `any`. Not bound: Blob.stream / textStream / bytes,
-  File.lastModifiedDate, Body.formData / bytes / textStream and
-  Request's stream `body` attribute (Response.body: see Streams below).
+  of Blink's `any`. Blob.stream and the Request and Response body getters
+  share the readable stream implementation described below. Blob.textStream,
+  Blob.bytes, File.lastModifiedDate and Body.formData / bytes / textStream
+  are unbound.
   Routing (phase B): the facade's `PrepareFetchMember` prepares the
   generated members of Blob, File, FormData, URL and URLSearchParams and
   `WindowWrapperStore::DispatchGenerated` runs `DispatchBody` with a
@@ -791,14 +821,13 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   RejectInvalidConsumption, locking and disturbing the stream when the
   body is consumed. CountQueuingStrategy / ByteLengthQueuingStrategy keep
   their highWaterMark and hand out the realm's one native size function.
-  Not translated: ReadableByteStreamController / ReadableStreamBYOBReader
-  (a `type: "bytes"` source throws a TypeError, a "byob" reader throws as
-  for a default stream, so Response.body is a default stream where Blink's
-  is a byte stream), the async iterator (the generator has no
-  async_iterable), tee, pipeTo / pipeThrough, transfer, the reader's
-  [ActiveScriptWrappable] root, Request.body (runtime-disabled
-  FetchUploadStreaming) and bodies made from a ReadableStream (`new
-  Response(stream)`: BodyInit has no ReadableStream member).
+  Byte sources also support ReadableByteStreamController and BYOB readers.
+  The optional StreamPipes module extends ReadableStream with pipeTo and
+  pipeThrough and installs the writable and transform interfaces. Its
+  Worker script shares the core stream slots in the same bootstrap scope.
+  The Window implementation still lacks the async iterator, tee, stream
+  transfer, the reader's [ActiveScriptWrappable] root and construction of a
+  body from a ReadableStream (`BodyInit` has no ReadableStream member).
 - `webapi_dom` (wave R2): Blink core/dom native implementations, on the
   existing glue (no codegen yet). It holds the Node / CharacterData /
   ProcessingInstruction attribute reads (`node`), the Element (`element`)
@@ -842,7 +871,7 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   (`canvas_rendering_context_2d`): `idl/` adds Chromium's
   canvas_rendering_context_2d (CanvasImageSource as a [CrossAreaUnion]
   typedef), the BaseRenderingContext2D and Canvas2DRecorderContext mixins
-  (getTransform answers a plain object until DOMMatrix exists;
+  (Window getTransform returns a matrix record,
   setTransform takes DOMMatrix2DInit), canvas_rendering_context_2d_settings,
   canvas_gradient, canvas_pattern, text_metrics, image_data (+
   ImageDataSettings, PredefinedColorSpace), each header naming its
@@ -1134,11 +1163,11 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
     timeRemaining() is the period's remaining time clamped to 100 us,
     IdleDeadline is a branded platform object, ids are Blink's.
   - Performance (routed, group 3e): the Window-owned PERFORMANCE object
-    is gone. The Window store owns the `PerformanceTimeline`
-    (`WindowAreaState`, `webapi_window::window_members`), which
-    is the native object of `window.performance` (an EventTarget of the
-    store, created on the realm global host's first `performance` read
-    and cached by the runtime as a same-object attribute). Performance,
+    is gone. The Window store owns the native `Performance` object
+    (`WindowAreaState`, `webapi_window::window_members`). Its EventTarget is
+    created on the first `performance` read. The runtime caches its wrapper
+    as a same-object attribute. The optional `PerformanceTimeline` owns
+    the entry buffers and registered observers. Performance,
     PerformanceEntry / Mark / Measure / EventTiming and
     PerformanceObserver(EntryList) are the generated interfaces;
     entries, observers and entry lists are wrappers of the store (one per

@@ -50,6 +50,18 @@
 use webidl_codegen::Binding;
 
 fn main() {
+    // Keep the generated ReadableStream trait and its implementation in sync.
+    // Disabling the pipe methods also removes the options and pair conversions.
+    println!("cargo:rerun-if-env-changed=RECHROM_WEB_STREAM_PIPES");
+    println!("cargo:rustc-check-cfg=cfg(rechrom_stream_pipes)");
+    let pipes = match std::env::var("RECHROM_WEB_STREAM_PIPES").as_deref() {
+        Ok("0") => false,
+        Ok("1") | Err(std::env::VarError::NotPresent) => true,
+        _ => panic!("RECHROM_WEB_STREAM_PIPES must be 0 or 1"),
+    };
+    if pipes {
+        println!("cargo:rustc-cfg=rechrom_stream_pipes");
+    }
     let core = &[
         Binding {
             interface: "Headers",
@@ -88,18 +100,6 @@ fn main() {
             ],
             host: &[],
         },
-        // core/url_pattern (`url_pattern::binding`, routed like TextEncoder):
-        // URLPattern with its URLPatternInit / URLPatternOptions
-        // dictionaries. generate and compareComponent are experimental at
-        // this revision and commented out of the copied idl.
-        Binding {
-            interface: "URLPattern",
-            native: &[
-                "constructor", "test", "exec", "protocol", "username", "password", "hostname",
-                "port", "pathname", "search", "hash", "hasRegExpGroups",
-            ],
-            host: &[],
-        },
         Binding {
             interface: "URLSearchParams",
             native: &[
@@ -131,66 +131,11 @@ fn main() {
             host: &["body"],
         },
         // core/streams (`streams`, routed): ReadableStream with its default
-        // controller and default reader, and the two queuing strategies.
-        // Not bound: the async iterable, tee and the byte stream classes
-        // (see idl/readable_stream.idl).
+        // and byte readers, controllers and the two queuing strategies.
+        // The pipe methods are installed with the writable interfaces.
         Binding {
             interface: "ReadableStream",
-            native: &["constructor", "locked", "cancel", "getReader", "pipeThrough", "pipeTo"],
-            host: &[],
-        },
-        // core/streams (`streams`, routed): WritableStream with its default
-        // writer and controller, TransformStream with its default
-        // controller.
-        Binding {
-            interface: "WritableStream",
-            native: &["constructor", "locked", "abort", "close", "getWriter"],
-            host: &[],
-        },
-        Binding {
-            interface: "WritableStreamDefaultWriter",
-            native: &[
-                "constructor", "closed", "desiredSize", "ready", "abort", "close", "releaseLock",
-                "write",
-            ],
-            host: &[],
-        },
-        Binding {
-            interface: "WritableStreamDefaultController",
-            native: &["signal", "error"],
-            host: &[],
-        },
-        Binding {
-            interface: "TransformStream",
-            native: &["constructor", "readable", "writable"],
-            host: &[],
-        },
-        Binding {
-            interface: "TransformStreamDefaultController",
-            native: &["desiredSize", "enqueue", "error", "terminate"],
-            host: &[],
-        },
-        // modules/encoding and modules/compression TransformStreams
-        // (`encoding_streams`, `compression_streams`), routed with the
-        // streams.
-        Binding {
-            interface: "TextEncoderStream",
-            native: &["constructor", "encoding", "readable", "writable"],
-            host: &[],
-        },
-        Binding {
-            interface: "TextDecoderStream",
-            native: &["constructor", "encoding", "fatal", "ignoreBOM", "readable", "writable"],
-            host: &[],
-        },
-        Binding {
-            interface: "CompressionStream",
-            native: &["constructor", "readable", "writable"],
-            host: &[],
-        },
-        Binding {
-            interface: "DecompressionStream",
-            native: &["constructor", "readable", "writable"],
+            native: &["constructor", "locked", "cancel", "getReader"],
             host: &[],
         },
         Binding {
@@ -508,6 +453,81 @@ fn main() {
             host: &[],
         },
     ];
+    let stream_pipes = &[
+        // core/streams (`streams`, routed): WritableStream with its default
+        // writer and controller, TransformStream with its default
+        // controller.
+        Binding {
+            interface: "WritableStream",
+            native: &["constructor", "locked", "abort", "close", "getWriter"],
+            host: &[],
+        },
+        Binding {
+            interface: "WritableStreamDefaultWriter",
+            native: &[
+                "constructor", "closed", "desiredSize", "ready", "abort", "close", "releaseLock",
+                "write",
+            ],
+            host: &[],
+        },
+        Binding {
+            interface: "WritableStreamDefaultController",
+            native: &["signal", "error"],
+            host: &[],
+        },
+        Binding {
+            interface: "TransformStream",
+            native: &["constructor", "readable", "writable"],
+            host: &[],
+        },
+        Binding {
+            interface: "TransformStreamDefaultController",
+            native: &["desiredSize", "enqueue", "error", "terminate"],
+            host: &[],
+        },
+        // modules/encoding and modules/compression TransformStreams
+        // (`encoding_streams`, `compression_streams`), routed with the
+        // streams.
+        Binding {
+            interface: "TextEncoderStream",
+            native: &["constructor", "encoding", "readable", "writable"],
+            host: &[],
+        },
+        Binding {
+            interface: "TextDecoderStream",
+            native: &["constructor", "encoding", "fatal", "ignoreBOM", "readable", "writable"],
+            host: &[],
+        },
+        Binding {
+            interface: "CompressionStream",
+            native: &["constructor", "readable", "writable"],
+            host: &[],
+        },
+        Binding {
+            interface: "DecompressionStream",
+            native: &["constructor", "readable", "writable"],
+            host: &[],
+        },
+    ];
+    let pipe_members = &[Binding {
+        interface: "ReadableStream",
+        native: if pipes { &["pipeThrough", "pipeTo"] } else { &[] },
+        host: &[],
+    }];
+    let url_pattern = &[
+        // core/url_pattern (`url_pattern::binding`, routed like TextEncoder):
+        // URLPattern with its URLPatternInit / URLPatternOptions
+        // dictionaries. generate and compareComponent are experimental at
+        // this revision and commented out of the copied idl.
+        Binding {
+            interface: "URLPattern",
+            native: &[
+                "constructor", "test", "exec", "protocol", "username", "password", "hostname",
+                "port", "pathname", "search", "hash", "hasRegExpGroups",
+            ],
+            host: &[],
+        },
+    ];
     let worker = &[
         // Routed (`workers::dedicated_worker`, core/workers): the Worker
         // object of a dedicated worker over the Window store. onmessage and
@@ -518,5 +538,9 @@ fn main() {
             host: &[],
         },
     ];
-    webidl_codegen::GenerateBindingsWithModules(core, &[("WORKER", worker)]);
+    webidl_codegen::GenerateBindingsWithPartials(
+        core,
+        &[("WORKER", worker), ("URL_PATTERN", url_pattern), ("STREAM_PIPES", stream_pipes)],
+        &[("STREAM_PIPE_MEMBERS", pipe_members)],
+    );
 }

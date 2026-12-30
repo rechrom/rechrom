@@ -69,9 +69,12 @@ pub struct WindowWrapperStore {
     // CustomElementRegistry.
     frame_interaction: RefCell<Option<FrameInteraction>>,
     custom_elements: Rc<webapi_html::custom_element_registry::NativeCustomElementRegistry>,
+    pub(super) stream_pipes: bool,
+    pub(super) xpath: bool,
     // The Window's Animation / KeyframeEffect / DocumentTimeline objects
     // (`webapi_animation::window_animations`, `animation_port`).
-    animation: webapi_animation::WindowAnimationState,
+    animation: [Option<Box<webapi_animation::WindowAnimationState>>;
+        crate::modules::WebAnimations::AVAILABLE as usize],
     // The Page's Web Storage owners (`storage_port`): the profile's
     // LocalStorageImpl and the Page's session storage namespace.
     storage_backends: storage_port::WindowStorageBackends,
@@ -147,20 +150,28 @@ impl WindowWrapperStore {
         clock: Option<Rc<dyn EventClock>>,
         exception: Rc<dyn Fn(&str, &str) -> HostValue>,
     ) -> Rc<Self> {
+        let performance_timeline = crate::modules::PerformanceTimeline::installed(&features);
+        let stream_pipes = crate::modules::StreamPipes::installed(&features);
+        let xpath = crate::modules::XPath::installed(&features);
+        let animation = std::array::from_fn(|_| {
+            crate::modules::WebAnimations::installed(&features).then(Box::default)
+        });
         let owner = Rc::new_cyclic(|self_: &Weak<Self>| Self {
             self_: self_.clone(),
             wrappers: WrapperStore::new(Box::new(Hooks(self_.clone(), Rc::downgrade(graph), listeners.clone(), features)), next_id, classes, exception),
             graph: Rc::downgrade(graph),
             dispatching_error: Cell::new(false),
             events: WindowEventContext::new(self_.clone(), Rc::new(RefCell::new(Rc::downgrade(document))), Rc::downgrade(graph) as Weak<dyn webapi_events::event_listeners::ListenerBindingGraph>, listeners, events, current_event, event_state, clock),
-            window: Default::default(),
+            window: WindowAreaState::new(performance_timeline),
             fetch: Default::default(),
             worker_environment: Default::default(),
             preferences: Default::default(),
             observers: Default::default(),
             frame_interaction: Default::default(),
             custom_elements: Default::default(),
-            animation: Default::default(),
+            stream_pipes,
+            xpath,
+            animation,
             storage_backends: Default::default(),
         });
         webapi_fetch::abort_context::AbortContextState::Install(&owner);

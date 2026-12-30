@@ -37,6 +37,7 @@ pub mod bindings;
 pub mod doors;
 pub mod effect_input;
 pub mod timing_input;
+pub use animation::WEB_ANIMATIONS_ENABLED;
 pub mod window_animations;
 
 pub use window_animations::{AnimationStore, WindowAnimationState};

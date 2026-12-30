@@ -14,9 +14,15 @@
 use super::*;
 use webapi_animation::window_animations::{self as animations, WindowAnimationState};
 
+impl WindowWrapperStore {
+    fn WebAnimations(&self) -> Option<&WindowAnimationState> {
+        self.animation.first()?.as_deref()
+    }
+}
+
 impl webapi_animation::AnimationStore for WindowWrapperStore {
     fn AnimationState(&self) -> &WindowAnimationState {
-        &self.animation
+        self.WebAnimations().expect("Web Animations installed")
     }
     fn WeakAnimationStore(&self) -> Weak<Self> {
         self.self_.clone()
@@ -52,7 +58,7 @@ impl webapi_animation::AnimationStore for WindowWrapperStore {
     /// the Page's style update (the underlying values of neutral
     /// keyframes).
     fn UnderlyingValues(&self, node: u64, properties: &[String]) -> Vec<cssom::CSSDeclaration> {
-        let Some(host) = self.animation.Host() else {
+        let Some(host) = self.WebAnimations().and_then(WindowAnimationState::Host) else {
             return Vec::new();
         };
         host.UpdateStyle(node);
@@ -205,12 +211,17 @@ impl webapi_dom::animatable::AnimatableStore for WindowWrapperStore {
 }
 
 impl DOMJavaScriptBindings {
-    /// Bind the Document's AnimationEngine door to the Window's animation
-    /// state (a Document replaced in the same Window binds its own).
+    // Keep the build constant at the dispatch boundary. The per-Window
+    // lookup alone may survive cross-unit compilation in a core build.
+    pub(crate) fn HasWebAnimations(&self) -> bool {
+        crate::modules::WebAnimations::AVAILABLE && self.window_store.WebAnimations().is_some()
+    }
+
+    /// A Document replaced in the same Window binds its own animation host.
     fn BindAnimationHost(&self) {
-        self.window_store
-            .animation
-            .BindHost(&self.services.host.animation);
+        if let Some(state) = self.window_store.WebAnimations() {
+            state.BindHost(&self.services.host.animation);
+        }
     }
 
     /// `PrepareAnimationMember` for a generated attribute getter: `call` is
@@ -239,6 +250,9 @@ impl DOMJavaScriptBindings {
         member: &str,
         local: &dyn Fn(&HostValue) -> Option<u64>,
     ) -> Option<HostContinuation> {
+        if !self.HasWebAnimations() {
+            return None;
+        }
         if (interface == "Document" && member == "timeline")
             || animations::ANIMATION_INTERFACES.contains(&interface)
         {
@@ -257,6 +271,9 @@ impl DOMJavaScriptBindings {
         call: &HostCall<'_>,
         local: &dyn Fn(&HostValue) -> Option<u64>,
     ) -> Option<HostContinuation> {
+        if !self.HasWebAnimations() {
+            return None;
+        }
         self.BindAnimationHost();
         let store = &self.window_store;
         animations::PrepareAnimationMember(store, call, local).or_else(|| {
@@ -276,12 +293,16 @@ impl DOMJavaScriptBindings {
         receiver: HostObjectId,
         interface: &str,
     ) -> Option<bool> {
+        if !self.HasWebAnimations() {
+            return None;
+        }
         animations::Implements(&*self.window_store, receiver, interface)
     }
 
     /// Whether AnimationPlaybackEvents wait for the next animation frame.
     pub fn HasPendingAnimationEvents(&self) -> bool {
-        self.window_store.animation.HasPendingEvents()
+        crate::modules::WebAnimations::AVAILABLE
+            && self.window_store.WebAnimations().is_some_and(WindowAnimationState::HasPendingEvents)
     }
 
     /// The frame's animation step before the requestAnimationFrame
@@ -297,6 +318,9 @@ impl DOMJavaScriptBindings {
 
     /// PendingAnimations::Update's notifications settle in a posted task.
     pub fn PostAnimationNotifications(&self) {
+        if !self.HasWebAnimations() {
+            return;
+        }
         self.BindAnimationHost();
         animations::PostPendingNotifications(&self.window_store);
     }

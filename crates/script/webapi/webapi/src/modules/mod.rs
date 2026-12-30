@@ -21,6 +21,164 @@ pub use gpu::WebGPU;
 pub use webgl::WebGL;
 pub use worker::Worker;
 
+/// Performance entries, User Timing and observer delivery on Window.
+/// High Resolution Time remains part of the core Performance object.
+pub struct PerformanceTimeline;
+
+impl PerformanceTimeline {
+    pub const AVAILABLE: bool = webapi_window::performance::TIMELINE_AVAILABLE;
+
+    pub(crate) fn installed(features: &WebApiFeatures) -> bool {
+        Self::AVAILABLE && features.modules().interfaces.contains_key("PerformanceObserver")
+    }
+}
+
+impl WebApiFeature for PerformanceTimeline {
+    fn install(self, registry: &mut WebApiRegistry) {
+        assert!(Self::AVAILABLE, "PerformanceTimeline is disabled in this build");
+        registry.bindings(
+            webapi_window::performance::PERFORMANCE_TIMELINE_INTERFACES,
+            webapi_window::performance::PERFORMANCE_TIMELINE_BOOTSTRAP_SOURCE,
+        );
+        registry.bindings(&[], webapi_window::performance::PERFORMANCE_MEMBERS_BOOTSTRAP_SOURCE);
+        registry.window_constructor("PerformanceMark");
+        registry.window_constructor("PerformanceObserver");
+    }
+}
+
+/// WritableStream, transforms and the pipe methods on the core ReadableStream.
+pub struct StreamPipes;
+
+impl StreamPipes {
+    pub const AVAILABLE: bool = webapi_fetch::streams::PIPES_AVAILABLE;
+
+    pub(crate) fn installed(features: &WebApiFeatures) -> bool {
+        Self::AVAILABLE && features.modules().interfaces.contains_key("WritableStream")
+    }
+}
+
+impl WebApiFeature for StreamPipes {
+    fn install(self, registry: &mut WebApiRegistry) {
+        assert!(Self::AVAILABLE, "StreamPipes is disabled in this build");
+        registry.bindings(
+            webapi_fetch::streams::STREAM_PIPES_INTERFACES,
+            webapi_fetch::streams::STREAM_PIPES_BOOTSTRAP_SOURCE,
+        );
+        registry.bindings(&[], webapi_fetch::streams::STREAM_PIPE_MEMBERS_BOOTSTRAP_SOURCE);
+    }
+}
+
+/// DOMMatrix, DOMPoint and DOMQuad. Layout rectangles stay in core.
+pub struct DOMGeometry;
+
+impl DOMGeometry {
+    pub const AVAILABLE: bool = webapi_dom::geometry::AVAILABLE;
+
+    pub fn installed(features: &WebApiFeatures) -> bool {
+        Self::AVAILABLE && features.modules().interfaces.contains_key("DOMMatrix")
+    }
+}
+
+impl WebApiFeature for DOMGeometry {
+    fn install(self, registry: &mut WebApiRegistry) {
+        assert!(Self::AVAILABLE, "DOMGeometry is disabled in this build");
+        registry.bindings(
+            webapi_dom::idl::DOM_GEOMETRY_INTERFACES,
+            webapi_dom::idl::DOM_GEOMETRY_BOOTSTRAP_SOURCE,
+        );
+    }
+}
+
+/// The 2D contexts and their drawing objects, including Path2D.
+pub struct Canvas2D;
+
+impl Canvas2D {
+    pub const AVAILABLE: bool = webapi_canvas::canvas_rendering_context_2d::AVAILABLE;
+
+    pub fn installed(features: &WebApiFeatures) -> bool {
+        Self::AVAILABLE && features.modules().interfaces.contains_key("CanvasRenderingContext2D")
+    }
+}
+
+impl WebApiFeature for Canvas2D {
+    fn install(self, registry: &mut WebApiRegistry) {
+        assert!(Self::AVAILABLE, "Canvas2D is disabled in this build");
+        registry.bindings(
+            webapi_canvas::idl::CANVAS_2D_INTERFACES,
+            webapi_canvas::idl::CANVAS_2D_BOOTSTRAP_SOURCE,
+        );
+    }
+}
+
+pub struct XPath;
+
+impl XPath {
+    pub const AVAILABLE: bool = webapi_dom::xpath_binding::AVAILABLE;
+
+    pub(crate) fn installed(features: &WebApiFeatures) -> bool {
+        Self::AVAILABLE && features.modules().interfaces.contains_key("XPathEvaluator")
+    }
+}
+
+impl WebApiFeature for XPath {
+    fn install(self, registry: &mut WebApiRegistry) {
+        assert!(Self::AVAILABLE, "XPath is disabled in this build");
+        registry.bindings(
+            webapi_dom::idl::XPATH_INTERFACES,
+            webapi_dom::idl::XPATH_BOOTSTRAP_SOURCE,
+        );
+        registry.bindings(&[], webapi_dom::idl::XPATH_DOCUMENT_BOOTSTRAP_SOURCE);
+    }
+}
+
+pub struct URLPattern;
+
+impl URLPattern {
+    pub const AVAILABLE: bool = webapi_fetch::url_pattern::AVAILABLE;
+
+    pub(crate) fn installed(features: &WebApiFeatures) -> bool {
+        Self::AVAILABLE && features.modules().interfaces.contains_key("URLPattern")
+    }
+}
+
+impl WebApiFeature for URLPattern {
+    fn install(self, registry: &mut WebApiRegistry) {
+        assert!(Self::AVAILABLE, "URLPattern is disabled in this build");
+        registry.bindings(&[], webapi_fetch::url_pattern::REGEXP_SOURCE);
+        registry.bindings(
+            webapi_fetch::url_pattern::URL_PATTERN_INTERFACES,
+            webapi_fetch::url_pattern::URL_PATTERN_BOOTSTRAP_SOURCE,
+        );
+    }
+}
+
+/// Web Animations objects, their playback events and the Animatable
+/// members on existing DOM prototypes form one Window capability.
+pub struct WebAnimations;
+
+impl WebAnimations {
+    pub const AVAILABLE: bool = webapi_animation::WEB_ANIMATIONS_ENABLED;
+
+    pub fn installed(features: &WebApiFeatures) -> bool {
+        Self::AVAILABLE && features.modules().interfaces.contains_key("Animation")
+    }
+}
+
+impl WebApiFeature for WebAnimations {
+    fn install(self, registry: &mut WebApiRegistry) {
+        assert!(Self::AVAILABLE, "WebAnimations is disabled in this build");
+        registry.bindings(
+            webapi_events::idl::WEB_ANIMATIONS_INTERFACES,
+            webapi_events::idl::WEB_ANIMATIONS_BOOTSTRAP_SOURCE,
+        );
+        registry.bindings(
+            webapi_animation::bindings::INTERFACES,
+            webapi_animation::bindings::BOOTSTRAP_SOURCE,
+        );
+        registry.bindings(&[], webapi_dom::idl::WEB_ANIMATIONS_BOOTSTRAP_SOURCE);
+    }
+}
+
 /// The CSS Font Loading API supplements Document independently of
 /// stylesheet @font-face rules and the system font provider.
 pub struct FontLoading;

@@ -84,6 +84,8 @@ impl ScriptEventHost for DOMJavaScriptBindings {
 
 // The generated Event-family interfaces' port (`webapi_events::bindings`).
 impl EventBindingHost for DOMJavaScriptBindings {
+    const WEB_ANIMATIONS: bool = crate::modules::WebAnimations::AVAILABLE;
+
     fn UsesMetaAccelerator(&self) -> bool {
         self.form_validation_state.input_preferences.get().keyboard.meta_accelerator
     }

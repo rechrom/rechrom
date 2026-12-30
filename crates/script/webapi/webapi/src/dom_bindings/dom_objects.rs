@@ -50,6 +50,7 @@ impl DOMJavaScriptBindings {
     /// This realm's state of the DOM area, lent for one host call.
     pub(super) fn DOMArea(&self) -> DOMArea<'_, window_store::WindowWrapperStore> {
         DOMArea {
+            xpath: self.native_store.xpath,
             document: &self.document,
             store: &self.native_store,
             emit_mutation: &self.emit_mutation,
@@ -89,6 +90,9 @@ impl DOMJavaScriptBindings {
     }
 
     pub(super) fn PrepareXPathMember(&self, call: &HostCall<'_>) -> Option<HostContinuation> {
+        if !crate::modules::XPath::AVAILABLE || !self.native_store.xpath {
+            return None;
+        }
         self.DOMArea().PrepareXPathMember(call, &|value| self.LocalHostObject(value))
     }
 

@@ -942,6 +942,10 @@ impl WindowScriptFactory {
         *self.document_wake.borrow_mut() = Some(wake);
     }
 
+    pub fn WebApiFeatures(&self) -> &webapi::WebApiFeatures {
+        &self.features
+    }
+
     pub fn WithWebApi(mut self, features: webapi::WebApiFeatures) -> Self {
         self.features = features;
         self

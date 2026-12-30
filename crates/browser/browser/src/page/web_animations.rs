@@ -108,6 +108,7 @@ impl webapi::AnimationHost for FrameAnimationHost {
 /// The Web Animations door of `document`'s frame (bound into the frame's
 /// DOMBindingsHost when its Window installs).
 pub(super) fn CreateFrameAnimationHost(document: &Rc<FrameDocument>) -> Rc<dyn webapi::AnimationHost> {
+    document.animation_engine.borrow_mut().EnableScriptAnimations();
     Rc::new(FrameAnimationHost {
         document: Rc::downgrade(document),
     })
@@ -123,6 +124,9 @@ impl super::lifecycle::PageLifecycle<'_> {
     /// the main AnimationHost in this lifecycle. A replaced Document's
     /// KeyframeModels are cancelled with them.
     pub(super) fn ApplyPendingCompositorAnimationUpdates(&mut self) -> io::Result<()> {
+        if !animation::CSS_ANIMATIONS_ENABLED {
+            return Ok(());
+        }
         let _trace = browser_tracing::span("lifecycle", "Page.ApplyPendingPropertyAnimations");
         let mut mutated = false;
         for frame in self.state.FrameTree().FramesInTreeOrder() {
