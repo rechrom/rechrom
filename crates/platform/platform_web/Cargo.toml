@@ -12,6 +12,7 @@ image_resource = { path = "../../base/image_resource" }
 platform = { path = "../platform" }
 network_transport = { path = "../../base/network_transport" }
 interaction = { path = "../../interaction/interaction" }
+media = { path = "../../media/media" }
 memory_allocator = { path = "../../base/memory_allocator" }
 foundation = { path = "../../base/foundation" }
 fileapi = { path = "../../script/webapi/fileapi" }

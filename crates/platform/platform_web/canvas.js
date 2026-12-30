@@ -253,15 +253,18 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
   }
   // Connect each decoder once. Subsequent requests and shared pixel views
   // travel directly between Workers, never through the presentation loop.
-  let images;
-  function connectImages(port) {
+  const codecs = new Map();
+  function connectCodec(type, port) {
     try {
-      if (!images) {
-        images = new Worker(new URL('./images.js', import.meta.url), { type: 'module' });
-        workers.add(images);
-        images.onerror = event => fail(new Error(event.message || 'Image Worker failed'));
+      let worker = codecs.get(type);
+      if (!worker) {
+        const url = type === 'images' ? new URL('./images.js', import.meta.url) : new URL('./video.js', import.meta.url);
+        worker = new Worker(url, { type: 'module' });
+        workers.add(worker);
+        codecs.set(type, worker);
+        worker.onerror = event => fail(new Error(event.message || type + ' Worker failed'));
       }
-      images.postMessage(port, [port]);
+      worker.postMessage(port, [port]);
     } catch (error) {
       fail(error);
     }
@@ -308,8 +311,8 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
       switch (m.type) {
         case 'memoryStats': {
           if (!pendingStats) break;
-          // The UI reactor and image decoder have no WASI-spawned stack.
-          const stats = memorySnapshot(m, maximum * 65536, workers.size - 1 - (images ? 1 : 0));
+          // The UI reactor and codec Workers have no WASI-spawned stack.
+          const stats = memorySnapshot(m, maximum * 65536, workers.size - 1 - codecs.size);
           if (stats.status === 'inconsistent' && !pendingStats.retried) {
             pendingStats.retried = true;
             post('memoryStats');
@@ -327,7 +330,7 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
             }).catch(error => { if (!signal.aborted) onError(error); });
           }
           break;
-        case 'images': connectImages(m.port); break;
+        case 'images': case 'video': connectCodec(m.type, m.port); break;
         case 'spawn': startWorker({ tid: m.tid, arg: m.arg }); break;
         case 'finished': workers.delete(worker); break;
         case 'wake': post('wake'); break;

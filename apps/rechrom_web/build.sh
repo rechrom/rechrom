@@ -229,7 +229,7 @@ if [[ -z ${RECHROM_WEB_DEVTOOLS:-} ]]; then
   rm -f "$out/devtools/backend.wasm" "$out/devtools/client.html"
 fi
 cp crates/platform/platform_web/canvas.js "$out/rechrom.js"
-cp crates/platform/platform_web/{worker,wasi,memory,text_codec,text_input,fonts,images}.js apps/rechrom_web/{package.json,README.md} "$out/"
+cp crates/platform/platform_web/{worker,wasi,memory,text_codec,text_input,fonts,images,video}.js apps/rechrom_web/{package.json,README.md} "$out/"
 if [[ -n ${RECHROM_WEB_DEVTOOLS:-} ]]; then
   bash devtools/backend/build-web.sh
   python3 apps/rechrom_web/package_devtools.py "$out"

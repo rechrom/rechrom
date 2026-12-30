@@ -115,7 +115,7 @@ impl Browser {
             "http" => platform::NetworkTransport::http(wire),
             _ => return Err(io::ErrorKind::InvalidInput.into()),
         };
-        let context_options = platform_web::options(http, cores, navigator, pointers, maximum_pages);
+        let mut context_options = platform_web::options(http, cores, navigator, pointers, maximum_pages);
         // Only the selected preset is reachable from the Wasm entry point.
         // The engine uses the same per-context registry in either build.
         let host_script = option_env!("RECHROM_HOST_SCRIPT").is_some();
@@ -199,10 +199,16 @@ impl Browser {
         // Keep each concrete service reachable only from its selected preset.
         match option_env!("RECHROM_WEB_MEDIA") {
             Some("audio") => options.media = Some(Arc::new(browser_app::DefaultMediaProvider::audio_only())),
-            Some("video") => options.media = Some(Arc::new(browser_app::DefaultMediaProvider::video_only())),
             Some("none") => {}
             None if minimal => {}
-            _ => options.media = Some(Arc::new(browser_app::DefaultMediaProvider::default())),
+            mode => {
+                context_options.media.video = Some(Arc::new(platform_web::WebVideoDecoderService));
+                options.media = Some(Arc::new(if mode == Some("video") {
+                    browser_app::DefaultMediaProvider::video_only()
+                } else {
+                    browser_app::DefaultMediaProvider::default()
+                }));
+            }
         }
         let (tx, messages) = mpsc::channel();
         let mut app = Application::new(

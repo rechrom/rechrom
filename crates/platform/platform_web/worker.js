@@ -96,15 +96,15 @@ const rechrom = {
   fetch_cancel(id) { send({ type: 'cancel', id }); },
 };
 
-// Keep the synchronous ImageDecoder ABI. Only the calling Wasm Worker
+// Keep the synchronous image and video decoder ABIs. Only the calling Wasm Worker
 // waits. The codec Worker replies directly, without a task on this loop.
-function imageImports() {
+function codecChannel(type) {
   let port;
   const state = new Int32Array(new SharedArrayBuffer(8));
   function call(op, request) {
     if (!port) {
       const { port1, port2 } = new MessageChannel();
-      send({ type: 'images', port: port2 }, [port2]);
+      send({ type, port: port2 }, [port2]);
       port = port1;
     }
     Atomics.store(state, 0, 0);
@@ -114,6 +114,11 @@ function imageImports() {
     while ((result = Atomics.load(state, 0)) === 0) Atomics.wait(state, 0, 0);
     return result === 1;
   }
+  return { call, state, discard: () => port.postMessage({ op: 'discard' }) };
+}
+
+function imageImports() {
+  const { call, state, discard } = codecChannel('images');
   return {
     supports(ptr, length) {
       return call('supports', { type: read(ptr, length) });
@@ -129,7 +134,44 @@ function imageImports() {
       const bytes = new Uint8Array(memory.buffer, ptr, length);
       return call('copy', { index, bytes }) ? state[1] >>> 0 : -1;
     },
-    discard() { port.postMessage({ op: 'discard' }); },
+    discard,
+  };
+}
+
+function videoImports() {
+  const probe = codecChannel('video');
+  const decoders = new Map();
+  let nextId = 1;
+  const frameInfo = ptr => new Uint32Array(memory.buffer, ptr, 3);
+  return {
+    supports(ptr, length) {
+      return probe.call('supports', { codec: read(ptr, length) });
+    },
+    configure(ptr, length, width, height) {
+      const channel = codecChannel('video');
+      if (!channel.call('configure', { codec: read(ptr, length), width, height })) return 0;
+      const id = nextId++;
+      decoders.set(id, channel);
+      return id;
+    },
+    decode(id, ptr, length, timestamp, key, out) {
+      return decoders.get(id).call('decode', {
+        bytes: new Uint8Array(memory.buffer, ptr, length), timestamp, key, info: frameInfo(out),
+      });
+    },
+    flush(id, out) { return decoders.get(id).call('flush', { info: frameInfo(out) }); },
+    copy_nv12(id, y, yLen, uv, uvLen, out) {
+      return decoders.get(id).call('copy', {
+        y: new Uint8Array(memory.buffer, y, yLen),
+        uv: new Uint8Array(memory.buffer, uv, uvLen),
+        info: frameInfo(out),
+      });
+    },
+    reset(id) { return decoders.get(id).call('reset'); },
+    close_decoder(id) {
+      decoders.get(id).discard();
+      decoders.delete(id);
+    },
   };
 }
 
@@ -148,6 +190,7 @@ self.onmessage = async ({ data: msg }) => {
         imports.fonts = fontImports(memory, msg.fonts);
         const modules = new Set(WebAssembly.Module.imports(msg.module).map(i => i.module));
         if (modules.has('images')) imports.images = imageImports();
+        if (modules.has('video')) imports.video = videoImports();
         if (modules.has('intl') || modules.has('scriptruntime')) {
           loading = Promise.all([
             modules.has('intl') && import('./intl.js'),

@@ -18,7 +18,7 @@ bash apps/rechrom_web/build.sh
 ```
 
 The build writes `rechrom.js`, `fonts.js`, `images.js`, `memory.js`, `text_codec.js`,
-`text_input.js`, `worker.js`, `wasi.js` and `rechrom.wasm`
+`text_input.js`, `video.js`, `worker.js`, `wasi.js` and `rechrom.wasm`
 in `target/web/`. The default build also writes `intl.js`. Deploy the files
 from the same build together.
 To create a local npm tarball run `npm pack` from the output directory.
@@ -656,6 +656,18 @@ the DOM still creates audio and video elements, including `new Audio()`,
 and reflects attributes such as `src`, `width`, `height` and `poster`.
 Poster images use the normal image loader and require the appropriate
 image provider. Use `--images` for bitmap posters in a minimal build.
+
+When video decoding is enabled, the Web platform probes the host's
+WebCodecs `VideoDecoder` in a Worker. Supported H.264, HEVC, VP8, VP9
+and AV1 streams use that service. H.264 and HEVC use Annex B. The adapter
+copies 8-bit I420 or NV12 pictures into the player's NV12 planes. The
+existing software AV1 decoder remains available when the host cannot
+configure a decoder. The host does not receive a URL or a media element.
+Rechrom still handles loading, demuxing, timing, seeking and rendering.
+Audio decoding uses the existing silent output device on Web.
+
+Run `python3 apps/rechrom_web/tests/video.py` with Playwright, an H.264-capable
+Chromium and FFmpeg with libx264 to check playback and seeking.
 
 For custom profiles, register `browser_app::web_modules::HTMLMedia` in
 `features.web_api` for the playback API and set `Options.media` for the

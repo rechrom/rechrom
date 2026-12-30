@@ -4320,6 +4320,7 @@ dependencies = [
  "image_resource",
  "interaction",
  "javascript",
+ "media",
  "memory_allocator",
  "network_transport",
  "platform",
