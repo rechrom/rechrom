@@ -9,6 +9,7 @@ use interaction::{
 #[derive(Default)]
 pub(super) struct Divider {
     grab: Option<(Option<u32>, f64)>,
+    last_percent: Option<f64>,
     hovered: bool,
 }
 
@@ -59,6 +60,12 @@ impl BrowserWindow {
         let (point, touch, down, up) = match input {
             InputEvent::Mouse(e) => {
                 use MouseEventType::*;
+                if e.r#type == kMove
+                    && e.buttons == 0
+                    && matches!(self.sidebar.grab, Some((None, _)))
+                {
+                    self.reset_divider();
+                }
                 match e.r#type {
                     kMove | kEnter if self.sidebar.grab.is_none() => {
                         let over = e.buttons == 0 && self.divider_offset(e.position, 5.0).is_some();
@@ -116,11 +123,15 @@ impl BrowserWindow {
             (18000.0 / width).min(32.0),
             if width < 800.0 { 50.0 } else { 200.0 / 3.0 },
         );
-        self.patch_toolbar(vec![Patch::Attribute {
-            id: "sidebar".into(),
-            name: "style".into(),
-            value: Some(format!("flex-basis:{percent:.3}%")),
-        }]);
+        // Release usually repeats the last move. A drag against either
+        // limit can also supply the same clamped width for many frames.
+        if self.sidebar.last_percent.replace(percent) != Some(percent) {
+            self.patch_toolbar(vec![Patch::Attribute {
+                id: "sidebar".into(),
+                name: "style".into(),
+                value: Some(format!("flex-basis:{percent:.3}%")),
+            }]);
+        }
         if up {
             self.reset_divider();
         }

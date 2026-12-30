@@ -3969,7 +3969,11 @@ fn document_sequence(
                             &page, viewport.scale,
                         );
                         let mounts = web_contents::WebContentsElement::mounts(&page, viewport.scale);
-                        if committed || content != reported_content_geometry || mounts != reported_mounts
+                        // A no-op patch can advance the toolbar frame's revision
+                        // without changing geometry. Publish the matching scene
+                        // too, or Display will keep waiting on the old revision.
+                        if committed || embedder_revision_changed
+                            || content != reported_content_geometry || mounts != reported_mounts
                             || layout_resize.is_some()
                         {
                             reported_content_geometry = content;
