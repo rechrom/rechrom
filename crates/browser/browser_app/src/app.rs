@@ -100,6 +100,16 @@ pub struct Application {
     display_properties: Option<engine::DisplayProperties>,
 }
 impl Application {
+    /// Sample this browser's allocation tree, including its live Pages.
+    pub fn memory_stats(&self) -> Option<browser::MemoryStats> {
+        self.context.memory_allocator.stats()
+    }
+
+    /// This application's branch and a separate sample from its host.
+    pub fn memory_report(&self) -> browser::MemoryReport {
+        self.context.memory_report()
+    }
+
     /// The notifier must enqueue the supplied message on the owning UI
     /// sequence. It may be called on any browser thread.
     pub fn new(

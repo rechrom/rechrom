@@ -51,6 +51,7 @@ impl browser::page::WorkerThreadHost for WorkerThreads {
     }
     fn CreateWorkerRuntime(&self) -> Box<dyn javascript::javascript_runtime::JavaScriptRuntime> {
         self.provider.create_runtime(RuntimeOptions {
+            memory_allocator: self.runtime_options.memory_allocator.child("Worker"),
             max_stack_size: Some(crate::thread_stack::VM),
             ..self.runtime_options.clone()
         })

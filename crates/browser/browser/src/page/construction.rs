@@ -114,8 +114,9 @@ impl PageState {
         client: Rc<RefCell<dyn PageClient>>,
         scripting: Option<ScriptEnvironment>,
         workers: Option<Arc<dyn WorkerThreadHost>>,
-    ) -> Rc<Self> {
+    ) -> Rc<Self, crate::MemoryAllocator> {
         let crate::PageHostEnvironment {
+            memory_allocator,
             web_api,
             environment,
             layout_size: main_layout_size,
@@ -193,7 +194,8 @@ impl PageState {
                 .WithWorkerThreadHost(workers),
             )
         });
-        let state = Rc::new_cyclic(|page: &Weak<Self>| Self {
+        let timing_allocator = memory_allocator.child("EventTiming");
+        let state = Rc::new_cyclic_in(|page: &frame_api::WeakPage| Self {
             plugins: Default::default(),
             system_cursor_size_dip: Cell::new(None),
             // The Frame tree lives for the Page; navigations replace only a
@@ -224,7 +226,7 @@ impl PageState {
                 alpha: 1.0,
             })),
             should_clear_document_background: Rc::new(Cell::new(true)),
-            event_timing_widget: Default::default(),
+            event_timing_widget: Rc::new_in(Default::default(), timing_allocator),
             page_visible: Cell::new(true),
             performance_visibility_changed_at: Cell::new(None),
             has_begin_frame_source: Rc::new(Cell::new(false)),
@@ -259,7 +261,7 @@ impl PageState {
             animation_begin_frame_requested: Cell::new(false),
             // Page::GetChromeClient: the Page's one ChromeClientImpl.
             chrome_client: chrome_client::ChromeClientImpl::new(page.clone()),
-        });
+        }, memory_allocator);
         // The local root's WebFrameWidget (WebFrameWidgetImpl::BindLocalRoot).
         state.widget.BindLocalRoot(state.MainFrame());
         // WebFrameWidgetImpl::SetCursor: cursor changes reach the embedder.
@@ -295,7 +297,7 @@ impl PageState {
         ));
         // The Page's ValidationMessageClient host and StyledMarkupSerializer,
         // before the first frame attaches.
-        state.InstallValidationMessageSink();
+        Self::InstallValidationMessageSink(&state);
         frame_selection_host::InstallMarkupSerializer(&state.interaction_engine, state.FrameTree());
         // The main LocalFrame: FrameLoader::Init with the host binding, then
         // its initial empty Document installed as a child frame's is.
@@ -328,7 +330,7 @@ impl PageState {
     /// PaintController, the widget's input reset for the Document change,
     /// the Page's validation bubble and frame flags, then every frame's
     /// StyleEngine binds the new main Document's CSSFontSelector.
-    pub(super) fn DidCommitMainFrameDocument(self: &Rc<Self>) {
+    pub(super) fn DidCommitMainFrameDocument(&self) {
         self.SetTapHighlight(None);
         // The new outermost Document's FontCache becomes the Page
         // environment's, which every frame's Layout reads.
@@ -376,7 +378,7 @@ impl PageState {
     }
 
     #[cfg(test)]
-    pub(super) fn new(host: crate::PageHostEnvironment, client: Rc<RefCell<dyn PageClient>>) -> Rc<Self> {
+    pub(super) fn new(host: crate::PageHostEnvironment, client: Rc<RefCell<dyn PageClient>>) -> Rc<Self, crate::MemoryAllocator> {
         struct NoNetwork;
         impl URLLoader for NoNetwork {
             fn Load(

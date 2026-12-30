@@ -41,7 +41,7 @@ impl LocalFrame {
         self.LocalFrameRoot()?.event_handler_registry.clone()
     }
     /// Frame::GetPage.
-    pub(crate) fn Page(&self) -> Option<Rc<PageState>> {
+    pub(crate) fn Page(&self) -> Option<Rc<PageState, crate::MemoryAllocator>> {
         self.Tree()?.Page()
     }
     /// Frame::Parent (None for the main frame, which has no owner element).
@@ -134,7 +134,7 @@ impl LocalFrame {
 
 /// Frame::GetPage's owner as the frame tree holds it (Blink's FrameTree
 /// reaches its Page through its frames): weak, as the Page owns the tree.
-pub(super) type WeakPage = Weak<PageState>;
+pub(super) type WeakPage = Weak<PageState, crate::MemoryAllocator>;
 
 /// The Page-wide facts a frame's Document StyleEngine binds: the Page's
 /// media preferences and the main Document's CSSFontSelector (Blink reads
@@ -205,7 +205,7 @@ impl PageState {
 impl super::widget::WebFrameWidget {
     /// WebFrameWidgetImpl::LocalRootImpl()->GetFrame()->GetPage(): the Page
     /// of the widget's local root.
-    pub(super) fn Page(&self) -> Option<Rc<PageState>> {
+    pub(super) fn Page(&self) -> Option<Rc<PageState, crate::MemoryAllocator>> {
         self.LocalRoot()?.Page()
     }
 }
@@ -213,7 +213,7 @@ impl super::widget::WebFrameWidget {
 #[allow(non_snake_case)]
 impl FrameTree {
     /// Frame::GetPage for every frame of the tree.
-    pub(crate) fn Page(&self) -> Option<Rc<PageState>> {
+    pub(crate) fn Page(&self) -> Option<Rc<PageState, crate::MemoryAllocator>> {
         self.page.upgrade()
     }
     /// The frame with identity `token`, the main frame included.

@@ -51,6 +51,7 @@ mod worker_threads;
 
 pub use app::{run, Application};
 pub use browser::{
+    MemoryAllocator, MemoryReport, MemoryStats,
     image_decoder, DefaultImageProvider, ImageProvider,
     HostTimeZone, JavaScriptRuntime, QuickJsProvider, RuntimeOptions, ScriptRuntimeProvider,
     intl, media, wasm_engine, webcrypto, CryptoCompletion, CryptoError, CryptoOperation, CryptoProvider,

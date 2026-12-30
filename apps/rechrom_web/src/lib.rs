@@ -14,6 +14,12 @@ use std::{
 #[cfg(feature = "scroll_probe")]
 mod scroll_probe;
 
+// The WASI workers share this static with the UI worker. Keep the system
+// backend so direct libc allocations still use the same underlying arena.
+#[global_allocator]
+static HEAP: memory_allocator::GlobalHeap<std::alloc::System> =
+    memory_allocator::GlobalHeap::new(std::alloc::System);
+
 struct Browser {
     app: Application,
     window: CanvasWindow,
@@ -49,6 +55,7 @@ impl Browser {
         scale: f64,
         cores: usize,
         pointers: PointerDevices,
+        maximum_pages: u32,
     ) -> io::Result<Self> {
         let args = event_strings();
         let [address, origin, language, zone, navigator, host_intl, transport, optional @ ..] = args.as_slice() else {
@@ -61,7 +68,7 @@ impl Browser {
             "http" => platform::NetworkTransport::http(wire),
             _ => return Err(io::ErrorKind::InvalidInput.into()),
         };
-        let context_options = platform_web::options(http, cores, navigator, pointers);
+        let context_options = platform_web::options(http, cores, navigator, pointers, maximum_pages);
         // Only the selected preset is reachable from the Wasm entry point.
         // The engine uses the same per-context registry in either build.
         let host_script = option_env!("RECHROM_HOST_SCRIPT").is_some();
@@ -109,6 +116,7 @@ impl Browser {
             _ => return Err(io::ErrorKind::InvalidInput.into()),
         };
         let mut options = Options {
+            memory_allocator: browser_app::MemoryAllocator::new("Browser"),
             main_thread_policy,
             layout: Some(BrowserLayout::DESKTOP),
             fonts: Some(Arc::new(platform_web::WebFontProvider)),
@@ -188,6 +196,7 @@ pub extern "C" fn start(
     primary_hover: i32,
     max_touch_points: i32,
     initial_heap_bytes: usize,
+    maximum_pages: u32,
 ) -> bool {
     // WASI's allocator gets its arena from memory.grow, above the initial
     // imported memory. Grow once before the rendering and document workers
@@ -200,6 +209,9 @@ pub extern "C" fn start(
             drop(std::hint::black_box(arena));
         }
     }
+    // A temporary address-space reservation is not a workload peak. Keep
+    // every live allocation, including those made before start().
+    HEAP.reset_peak();
     let pointers = PointerDevices {
         pointer_types,
         hover_types,
@@ -207,7 +219,7 @@ pub extern "C" fn start(
         primary_hover,
         max_touch_points,
     };
-    match Browser::new(width, height, scale, cores, pointers) {
+    match Browser::new(width, height, scale, cores, pointers, maximum_pages) {
         Ok(b) => {
             BROWSER.set(Some(b));
             true
@@ -218,6 +230,26 @@ pub extern "C" fn start(
         }
     }
 }
+
+// The UI worker copies the report before the next input event. Like the
+// scroll probe, pack length:address in an i64 without exporting a Rust layout.
+#[no_mangle]
+pub extern "C" fn memory_stats() -> u64 {
+    // One shared memory per browser. Only this host knows that the global
+    // counter and the explicitly routed requests cover the same instance.
+    let global = HEAP.usage();
+    let Some(stats) = BROWSER.with_borrow(|b| b.as_ref().map(|b| b.app.memory_report())) else {
+        return 0;
+    };
+    INPUT.with_borrow_mut(|bytes| {
+        bytes.clear();
+        if serde_json::to_writer(&mut *bytes, &(global, stats)).is_err() {
+            return 0;
+        }
+        ((bytes.len() as u64) << 32) | (bytes.as_ptr() as u64)
+    })
+}
+
 fn dispatch(f: impl FnOnce(&mut Browser)) {
     BROWSER.with_borrow_mut(|b| {
         if let Some(b) = b {

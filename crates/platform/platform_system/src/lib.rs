@@ -7,6 +7,7 @@
 pub mod font_catalog;
 #[cfg(any(target_vendor = "apple", all(test, unix)))]
 mod mapped_font;
+mod memory;
 pub mod native_system_colors;
 pub mod pointer_device;
 pub mod system_font_provider;
@@ -19,6 +20,7 @@ use std::sync::Arc;
 /// is created. Embedders can replace individual factories before assembly.
 pub fn options() -> platform::ContextOptions {
     platform::ContextOptions {
+        memory: Arc::new(memory::sample),
         http: platform::NetworkTransport::pooled(Arc::new(platform_http::Sockets)),
         fonts: platform::font::Fonts::new(NativeFontProvider),
         input: input_preferences(),

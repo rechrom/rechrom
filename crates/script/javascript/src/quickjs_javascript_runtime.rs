@@ -186,7 +186,7 @@ pub struct QuickJsProvider;
 
 impl ScriptRuntimeProvider for QuickJsProvider {
     fn create_runtime(&self, options: RuntimeOptions) -> Box<dyn JavaScriptRuntime> {
-        Box::new(QuickJsJavaScriptRuntime::with_environment(
+        let mut runtime = QuickJsJavaScriptRuntime::with_environment(
             options.max_stack_size.map(std::num::NonZeroUsize::get),
             QuickJsEnvironment {
                 intl: IntlEnvironment {
@@ -196,7 +196,9 @@ impl ScriptRuntimeProvider for QuickJsProvider {
                 wasm: options.wasm,
                 console: options.console,
             },
-        ))
+        );
+        runtime.memory_allocator = options.memory_allocator;
+        Box::new(runtime)
     }
 }
 
@@ -316,6 +318,7 @@ struct PreparedClassicScript {
     outcome: Option<module_worker::Outcome>,
 }
 pub struct QuickJsJavaScriptRuntime {
+    memory_allocator: memory_allocator::MemoryAllocator,
     realms: Rc<RefCell<Vec<JavaScriptRealm>>>,
     stack_budget: usize,
     compilation_executor: Option<std::sync::Arc<dyn executor::Executor>>,
@@ -368,6 +371,7 @@ impl QuickJsJavaScriptRuntime {
         );
         Self {
             realms: Default::default(),
+            memory_allocator: Default::default(),
             stack_budget: bytes,
             compilation_executor: Some(executor::inline()),
             module_worker: None,
@@ -2340,7 +2344,7 @@ impl JavaScriptRuntime for QuickJsJavaScriptRuntime {
     }
     fn CreateRealm(&mut self, host: Rc<RefCell<dyn JavaScriptHostBindings>>) -> JavaScriptRealm {
         create_realm(
-            Context::with_max_stack_size(self.stack_budget),
+            Context::with_allocator(self.stack_budget, self.memory_allocator.child("QuickJS")),
             host,
             &self.realms,
             None,

@@ -618,7 +618,10 @@ struct CallbackState {
 }
 // A Window Agent owns one heap/job queue and multiple independent Contexts.
 // Values may cross those Contexts by identity; unrelated Agents stay isolated.
+mod heap;
 struct AgentOwner {
+    // Stable JSMallocState::opaque through the last free in JS_FreeRuntime.
+    _heap: Option<Rc<memory_allocator::MemoryAllocator>>,
     rt: *mut JSRuntime,
     task_tracker: Rc<dom_values::task_attribution::TaskAttributionTracker>,
 }
@@ -1261,12 +1264,19 @@ impl Context {
         Self::with_max_stack_size(1024 * 1024)
     }
     pub fn with_max_stack_size(bytes: usize) -> Self {
+        Self::with_allocator(bytes, Default::default())
+    }
+    pub(super) fn with_allocator(bytes: usize, allocator: memory_allocator::MemoryAllocator) -> Self {
         assert!(
             bytes > 0,
             "the maximum stack size must retain overflow protection"
         );
         unsafe {
-            let rt = JS_NewRuntime();
+            let heap = allocator.is_enabled().then(|| Rc::new(allocator));
+            let rt = match &heap {
+                Some(owner) => JS_NewRuntime2(&heap::FUNCTIONS, Rc::as_ptr(owner).cast_mut().cast()),
+                None => JS_NewRuntime(),
+            };
             assert!(!rt.is_null(), "QuickJS runtime allocation");
             JS_SetMaxStackSize(rt, bytes);
             JS_EnableExceptionMetadata(rt, true);
@@ -1318,6 +1328,7 @@ impl Context {
             JS_SetGlobalObjectExoticMethods(rt, ptr::addr_of!(GLOBAL_OBJECT_EXOTIC));
             let slot = Rc::new(RefCell::new(None));
             let agent = Rc::new(AgentOwner {
+                _heap: heap,
                 rt,
                 task_tracker: dom_values::task_attribution::TaskAttributionTracker::new(slot),
             });

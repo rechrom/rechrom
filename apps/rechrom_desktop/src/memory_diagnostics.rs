@@ -1,22 +1,35 @@
 #[cfg(feature = "allocation_diagnostics")]
 use platform_desktop::memory::report_allocator;
 
-/// Observe only process allocator counters from this helper thread. Page, JS
-/// and native heap owners remain confined to their existing owner-thread census.
-pub(crate) fn start_sampler() {
-    #[cfg(feature = "allocation_diagnostics")]
+/// Sample counters and host facts. Never access Page or JS objects here.
+pub(crate) fn start_sampler(
+    scope: browser_app::MemoryAllocator,
+    provider: platform::memory::MemoryProvider,
+) {
     if std::env::var_os("RECHROM_MEMORY_DIAGNOSTICS").is_some() {
         let _ = std::thread::Builder::new()
             .name("allocation-census".into())
-            .spawn(|| {
+            .spawn(move || {
+                #[cfg(feature = "allocation_diagnostics")]
                 let _phase = browser_tracing::diagnostics::AllocationScope::new(17);
                 loop {
-                    let time_ns = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_nanos();
-                    browser_tracing::allocation::report(time_ns);
-                    report_allocator(time_ns, "sampler");
+                    {
+                        let global = super::ALLOCATOR.usage();
+                        let report = browser_app::MemoryReport::sample(&scope, &provider);
+                        let json = serde_json::json!({
+                            "global": global, "instance": report.heap, "platform": report.platform,
+                        });
+                        eprintln!("memory-report {json}");
+                    }
+                    #[cfg(feature = "allocation_diagnostics")]
+                    {
+                        let time_ns = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_nanos();
+                        browser_tracing::allocation::report(time_ns);
+                        report_allocator(time_ns, "sampler");
+                    }
                     std::thread::sleep(std::time::Duration::from_secs(1));
                 }
             });

@@ -1589,6 +1589,8 @@ pub type ConsoleSink = Arc<dyn Fn(&str, Vec<ConsoleArgument>) + Send + Sync>;
 #[derive(Clone, Default)]
 pub struct RuntimeOptions {
     pub console: Option<ConsoleSink>,
+    /// Parent for allocations of this agent's VM.
+    pub memory_allocator: memory_allocator::MemoryAllocator,
     pub max_stack_size: Option<std::num::NonZeroUsize>,
     pub intl: Option<Arc<icu::intl::IntlProvider>>,
     pub default_time_zone: Option<HostTimeZone>,

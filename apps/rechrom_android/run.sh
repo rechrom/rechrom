@@ -73,7 +73,7 @@ out="$root/target/android/$abi/$profile"
 mkdir -p "$out/lib/$abi"
 # Use the same library boundary as the iOS host. Native entry points in
 # bridge.c pull the Rust implementation in from the static archive.
-cargo rustc --locked --profile "$profile" -j 1 -p rechrom_android --lib \
+cargo rustc --locked --profile "$profile" -j 1 -p rechrom_android --features global_heap_stats --lib \
     --target "$target" --target-dir "$root/target" --crate-type staticlib
 lib="$root/target/$target/$profile/librechrom_android.a"
 "$cc" -std=c11 -O2 -fPIC -Wall -Werror -c "$platform/bridge.c" -o "$out/bridge.o"

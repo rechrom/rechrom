@@ -34,6 +34,7 @@ pub(crate) fn create(
         app.user_agent.as_deref(),
     )?;
     Ok(Arc::new(browser::BrowserContext {
+        memory_allocator: app.memory_allocator.clone(),
         script: app.script.clone(),
         intl: app.intl.clone(),
         wasm: app.wasm.clone(),

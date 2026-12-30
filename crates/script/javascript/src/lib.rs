@@ -1,4 +1,5 @@
 #![allow(non_snake_case, non_camel_case_types)]
+#![feature(allocator_api)]
 
 pub mod serialized_script_value;
 pub use serialized_script_value::{JavaScriptSerializationError, SerializedScriptValue};

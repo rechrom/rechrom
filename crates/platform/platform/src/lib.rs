@@ -5,6 +5,7 @@
 pub mod display;
 pub mod font;
 pub mod host;
+pub mod memory;
 pub mod pointer_device;
 pub mod text_input;
 pub mod vsync;
@@ -75,6 +76,7 @@ pub type ThreadInitializer = Arc<dyn Fn() + Send + Sync>;
 /// handle lives here. Each consumer receives just the services it needs.
 #[derive(Clone)]
 pub struct ContextOptions {
+    pub memory: memory::MemoryProvider,
     pub http: NetworkTransport,
     pub fonts: font::Fonts,
     pub input: InputPreferences,
@@ -97,6 +99,7 @@ pub struct ContextOptions {
 impl Default for ContextOptions {
     fn default() -> Self {
         Self {
+            memory: Arc::new(memory::MemoryInfo::default),
             http: NetworkTransport::default(),
             fonts: Default::default(),
             input: Default::default(),

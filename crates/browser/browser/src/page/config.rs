@@ -18,6 +18,7 @@ impl ScriptConfig {
     fn create(
         self,
         context: &crate::BrowserContext,
+        memory_allocator: &crate::MemoryAllocator,
         services: Option<&PageServices>,
         wake: Option<&URLWakeCallback>,
         console: Option<javascript::javascript_runtime::ConsoleSink>,
@@ -31,6 +32,7 @@ impl ScriptConfig {
         let provider = context.script.as_ref()?;
         let options = crate::RuntimeOptions {
             console,
+            memory_allocator: memory_allocator.clone(),
             max_stack_size,
             intl: context.intl.clone(),
             default_time_zone: services.and_then(|s| s.time_zone.clone()),
@@ -163,7 +165,7 @@ impl Page {
         crate::UpdateWebNativeThemeScrollbarPartSizes(&mut host.environment);
 
         let console = client.as_ref().and_then(|client| client.borrow().ConsoleSink());
-        let scripting = scripts.create(context, platform, wake.as_ref(), console);
+        let scripting = scripts.create(context, &host.memory_allocator, platform, wake.as_ref(), console);
         let mut page = context.create_page(host, client, scripting)?;
         page.state.settings.main_frame_clips_content.set(preferences.main_frame_clips_content);
         if preferences.touch_zoom {

@@ -171,10 +171,26 @@ self.onmessage = async ({ data: msg }) => {
         phase = 'start';
         api._initialize();
         input(encoder.encode(msg.settings.join('\0')));
-        if (!api.start(...msg.size, navigator.hardwareConcurrency || 0, ...msg.pointers, msg.initialHeapBytes)) {
+        if (!api.start(...msg.size, navigator.hardwareConcurrency || 0, ...msg.pointers, msg.initialHeapBytes, msg.maximum)) {
           throw new Error('Rechrom startup failed');
         }
         send({ type: 'ready' });
+        break;
+      }
+      case 'memoryStats': {
+        const report = api.memory_stats?.();
+        const sample = report ? JSON.parse(read(Number(report & 0xffffffffn), Number(report >> 32n))) : null;
+        // Earlier modules exported just the Rust heap tree.
+        const [global, scoped] = Array.isArray(sample) ? sample : [];
+        const instance = scoped?.heap;
+        // One browser per memory, backed by Rust Global. Keep the SDK's
+        // Rust -> Page view, and expose the actual injected scope separately.
+        const children = instance?.children ?? [];
+        const heap = global ? {
+          id: 0, name: 'Rust', ...global, children,
+          directBytes: Math.max(0, global.liveBytes - children.reduce((sum, child) => sum + child.liveBytes, 0)),
+        } : sample;
+        send({ type: 'memoryStats', heap, instance, platform: scoped?.platform, linearBytes: memory.buffer.byteLength });
         break;
       }
       case 'wake':

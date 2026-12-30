@@ -47,6 +47,8 @@ pub enum MainThreadPolicy {
 /// Application settings supplied by the host. Defaults require neither a
 /// writable working directory nor a listening socket.
 pub struct Options {
+    /// This application's allocator. Pass a fresh root or a child of a host group.
+    pub memory_allocator: browser::MemoryAllocator,
     /// Shared factory, never a shared VM. None runs pages without scripts.
     pub script: Option<std::sync::Arc<dyn browser::ScriptRuntimeProvider>>,
     /// Called once per profile. The empty set still installs the core DOM.
@@ -124,6 +126,7 @@ impl Options {
     /// Construct directly without linking QuickJS or optional web modules.
     pub fn without_script(intl: impl Into<Option<browser::IntlProvider>>) -> Self {
         Self {
+            memory_allocator: Default::default(),
             script: None,
             features: crate::web_modules::minimal,
             wasm: None,

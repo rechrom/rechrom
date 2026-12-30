@@ -93,6 +93,15 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
   const lifetime = new AbortController();
   const { signal } = lifetime;
   const ready = Promise.withResolvers();
+  let pendingStats;
+  function memoryStats() {
+    if (signal.aborted) return Promise.reject(signal.reason);
+    if (!pendingStats) {
+      pendingStats = Promise.withResolvers();
+      post('memoryStats');
+    }
+    return pendingStats.promise;
+  }
   let ui, raf, interval = 1 / 60, previous;
   const intervals = [];
   function frame(t) {
@@ -144,6 +153,8 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
   function dispose() {
     if (signal.aborted) return;
     lifetime.abort();
+    pendingStats?.reject(signal.reason);
+    pendingStats = undefined;
     observer.disconnect();
     cancelAnimationFrame(raf);
     for (const worker of workers) worker.terminate();
@@ -286,6 +297,11 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
     worker.onmessage = ({ data: m }) => {
       if (signal.aborted) return;
       switch (m.type) {
+        case 'memoryStats':
+          pendingStats?.resolve({ heap: m.heap, instance: m.instance ?? null, platform: m.platform ?? null,
+            linearBytes: m.linearBytes, limitBytes: maximum * 65536 });
+          pendingStats = undefined;
+          break;
         case 'images': connectImages(m.port); break;
         case 'spawn': startWorker({ tid: m.tid, arg: m.arg }); break;
         case 'finished': workers.delete(worker); break;
@@ -365,7 +381,7 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
     canFormat ? '1' : '0', transport === localFetch ? 'fetch' : 'http'];
   if (mainThreadPolicy !== undefined || userAgent !== undefined) settings.push(mainThreadPolicy ?? '');
   if (userAgent !== undefined) settings.push(userAgent);
-  ui = startWorker({ pointers, initialHeapBytes: initialHeapMiB * 1048576,
+  ui = startWorker({ pointers, maximum, initialHeapBytes: initialHeapMiB * 1048576,
     size: [width, height, devicePixelRatio], settings });
   if (signal.aborted) return ready.promise;
   observer.observe(canvas);
@@ -429,5 +445,5 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
       flags(e), (performance.timeOrigin + e.timeStamp) / 1000]);
   });
   await ready.promise;
-  return { dispose, navigate(address) { post('navigate', [], [address]); } };
+  return { dispose, memoryStats, navigate(address) { post('navigate', [], [address]); } };
 }

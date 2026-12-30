@@ -1,4 +1,7 @@
 #![allow(non_snake_case, non_upper_case_globals)]
+#![feature(allocator_api)]
+
+pub use memory_allocator::{MemoryAllocator, MemoryStats};
 
 use font_engine::description::FontFaceCatalog;
 use layout::values::{FrameEnvironment, OverscrollType, Size, ViewportGeometry};
@@ -12,7 +15,7 @@ use std::path::Path;
 
 pub mod begin_frame_source;
 pub mod browser_context;
-pub use browser_context::BrowserContext;
+pub use browser_context::{BrowserContext, MemoryReport};
 pub use icu::intl::{self, IntlProvider};
 pub use javascript::{HostTimeZone, JavaScriptRuntime, QuickJsProvider, RuntimeOptions, ScriptRuntimeProvider, Wasm};
 pub use javascript::wasm_engine::{self, WasmEngine, WasmProvider, WasmiProvider};
@@ -271,6 +274,8 @@ pub fn UpdateWebNativeThemeScrollbarPartSizes(environment: &mut FrameEnvironment
 /// the platform face catalog each Document's FontCache starts from.
 #[derive(Clone)]
 pub struct PageHostEnvironment {
+    /// This Page's allocator. Modules create named children when assembled.
+    pub memory_allocator: MemoryAllocator,
     pub web_api: WebApiFeatures,
     pub word_break: std::sync::Arc<dyn intl::WordBreakProvider>,
     pub collation: Option<std::sync::Arc<dyn intl::CollationProvider>>,
@@ -367,6 +372,7 @@ fn page_environment(
     intl: Option<&IntlProvider>,
 ) -> PageHostEnvironment {
     PageHostEnvironment {
+        memory_allocator: Default::default(),
         web_api: WebApiFeatures::new(),
         word_break: intl.map_or_else(
             || std::sync::Arc::new(intl::UnicodeWordBreakProvider) as _,

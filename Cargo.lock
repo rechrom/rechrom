@@ -282,6 +282,7 @@ dependencies = [
  "layout",
  "layout_style",
  "loader",
+ "memory_allocator",
  "navigation_history",
  "paint",
  "paint_skia",
@@ -294,6 +295,7 @@ dependencies = [
  "resize_observer",
  "script_runner",
  "scroll_animation",
+ "serde",
  "serde_json",
  "style",
  "style_values",
@@ -2564,6 +2566,7 @@ dependencies = [
  "icu_plurals",
  "icu_time",
  "jiff",
+ "memory_allocator",
  "quickjs",
  "sha2",
  "unicode-segmentation",
@@ -3199,6 +3202,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d1219ed1b7f229ee7104d281dd01d6802fe28bb6e95d292942c4daacdeb798c0"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "memory_allocator"
+version = "0.0.1"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
@@ -4125,6 +4135,7 @@ dependencies = [
  "paint_input_types",
  "raster",
  "renderer",
+ "serde",
  "style_values",
  "webapi_bindings",
  "webaudio",
@@ -4612,6 +4623,7 @@ name = "rechrom_android"
 version = "0.0.1"
 dependencies = [
  "browser_app",
+ "memory_allocator",
  "platform",
  "platform_android",
  "platform_system",
@@ -4629,6 +4641,7 @@ dependencies = [
  "image",
  "image_decoders",
  "image_resource",
+ "memory_allocator",
  "mimalloc",
  "paint",
  "platform",
@@ -4645,6 +4658,7 @@ version = "0.0.1"
 dependencies = [
  "browser_app",
  "browser_tracing",
+ "memory_allocator",
  "platform",
  "platform_ios",
  "platform_system",
@@ -4656,6 +4670,7 @@ version = "0.0.1"
 dependencies = [
  "browser_app",
  "browser_tracing",
+ "memory_allocator",
  "platform",
  "platform_web",
  "serde_json",

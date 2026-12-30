@@ -12,6 +12,7 @@ dom_values = { path = "../../base/dom_values" }
 foundation = { path = "../../base/foundation" }
 executor = { path = "../../base/executor" }
 browser_tracing = { path = "../../base/tracing" }
+memory_allocator = { path = "../../base/memory_allocator" }
 icu_locale = "2.3"
 icu_decimal = { version = "2.3", features = ["ryu", "unstable"] }
 icu_plurals = "2.3"

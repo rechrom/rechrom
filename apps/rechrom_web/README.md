@@ -863,6 +863,54 @@ roughly 635 MiB startup heap on a long repository page at 2× scale. Set
 `initialHeapMiB: 0` in `createBrowser` to grow entirely on demand. The shared
 memory limit remains 1 GiB.
 
+### Heap statistics
+
+Call `memoryStats()` on the host handle returned by `createBrowser`.
+The Promise resolves to a sample of this browser's shared memory, in bytes.
+
+```js
+const { heap, instance, linearBytes, limitBytes } = await browser.memoryStats();
+console.log(heap.liveBytes, heap.peakBytes, linearBytes, limitBytes);
+console.log(instance.liveBytes, Math.max(0, heap.liveBytes - instance.liveBytes));
+console.table(heap.children);
+```
+
+- `linearBytes` is the current addressable length of the shared WASM memory.
+  `limitBytes` is the configured growth limit. Neither measures resident RAM.
+- `instance` is the allocator tree injected into this browser. It includes
+  explicitly routed requests. Each call to `createBrowser` owns an independent
+  WebAssembly memory and instance tree. IDs are local to that tree.
+- `heap` keeps the Rust global total and the same Page children for SDK
+  compatibility. The Web product routes explicit requests through Rust Global,
+  so its global live bytes already include the instance. Their difference
+  estimates unattributed Rust bytes. Do not add the two totals or subtract peaks.
+- `platform` contains the host measurements sampled by the kernel. The Web
+  provider reports `linearBytes` and `limitBytes`. Resident memory and
+  system pressure are unknown and reported as `null`. The top-level linear
+  size is read again when the worker sends the response.
+- The allocator tree is sampled in bytes. Each node has an `id`, a `name`,
+  `liveBytes`, `peakBytes`, `directBytes` and `children`. IDs distinguish
+  simultaneous Pages with the same name. A Page can also host browser controls.
+- `liveBytes` includes descendants. Instance nodes track `directBytes` on
+  allocation and add children when sampled. The SDK's `heap.directBytes`
+  is the global remainder after subtracting Pages, including unattributed Rust requests.
+- `heap.peakBytes` tracks the global high-water mark after the temporary
+  startup reservation. Leaves record direct peaks on allocation. A parent's
+  `peakBytes` retains the largest sampled total, direct peak or individual
+  child peak observed so far. Brief overlaps between samples can be missed.
+- The root covers Rust global allocations from all WASI threads. Page nodes
+  currently track the PageState allocation, the EventTiming widget and
+  QuickJS agent heap blocks (including their host prefixes). Other Rust
+  allocations, including most layout and rendering data, remain at the root.
+  Direct libc requests, allocator slack, host JS and GPU memory are outside
+  these counts. The Web SDK uses the WASI system allocator underneath.
+- Counters are sampled while workers run. Totals can change during a read.
+  Concurrent callers share a request. Disposal rejects pending and subsequent
+  calls with `AbortError`. A module without the statistics export reports
+  `heap: null`. Older modules can report a heap without an instance or platform.
+
+### Canvas output
+
 Skia's native N32 format, software tiles, render passes and Canvas ImageData
 use RGBA8888 on Web. The host copies full-width changes in one typed array
 operation and copies narrower changes row by row, without channel conversion.

@@ -43,7 +43,7 @@ struct WindowEventTimingEnvironment {
     identity: dom::Node,
     frame: u64,
     clock: PageCompositorClockMapping,
-    widget: Weak<PageEventTimingWidget>,
+    widget: Weak<PageEventTimingWidget, crate::MemoryAllocator>,
 }
 impl WindowEventTimingEnvironment {
     fn Document(&self) -> Option<Rc<DocumentEngine>> {

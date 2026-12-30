@@ -943,7 +943,7 @@ struct PageState {
     should_paint_base_background_color: Rc<Cell<bool>>,
     base_background_color: Rc<Cell<Color>>,
     should_clear_document_background: Rc<Cell<bool>>,
-    event_timing_widget: Rc<event_timing::PageEventTimingWidget>,
+    event_timing_widget: Rc<event_timing::PageEventTimingWidget, crate::MemoryAllocator>,
     page_visible: Cell<bool>,
     performance_visibility_changed_at: Cell<Option<std::time::Instant>>,
     has_begin_frame_source: Rc<Cell<bool>>,
@@ -1628,7 +1628,7 @@ impl<T: std::ops::Deref> std::ops::Deref for MainFrameRef<'_, T> {
 
 /// One persistent Page lifecycle, independent of whether scripts are enabled.
 pub struct Page {
-    state: Rc<PageState>,
+    state: Rc<PageState, crate::MemoryAllocator>,
     begin_frame: widget::PageBeginFrame,
     presentation: lifecycle::FramePresentation,
 }
@@ -1651,6 +1651,11 @@ pub struct PageMemoryDiagnostics {
     pub unique_bitmap_capacity: usize,
 }
 impl Page {
+    /// The live allocator used for this Page's state and module children.
+    pub fn memory_allocator(&self) -> &crate::MemoryAllocator {
+        Rc::allocator(&self.state)
+    }
+
     pub fn JavaScriptGarbageCollectionRequested(&self) -> bool {
         self.state
             .WindowAgent()

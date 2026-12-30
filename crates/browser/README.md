@@ -206,6 +206,97 @@ For a custom view environment use `BrowserContext::page_environment` and
 decoders can use `Page::CreateWithThreads`. All paths assemble the same
 engines.
 
+## Heap accounting
+
+Inject a `MemoryAllocator` with `browser_app::Options::memory_allocator` or
+the corresponding field on a standalone `BrowserContext`. Both defaults
+leave tracking off. A host can give each browser an independent tree with
+`MemoryAllocator::new("Browser")` or group several windows explicitly.
+Neither approach requires installing a global allocator.
+
+```rust
+use browser_app::{MemoryAllocator, Options};
+use std::alloc::System;
+
+let group = MemoryAllocator::new("Windows");
+let first = Options {
+    memory_allocator: group.child("Browser"),
+    ..Options::default()
+};
+let second = Options {
+    memory_allocator: group.child_with_backend("Browser", System),
+    ..Options::default()
+};
+```
+
+Only the host retains the group handle. Its `stats()` includes both instances.
+The handles in `first` and `second` can sample only their own descendants.
+IDs are unique within one tree. Use distinct children for distinct windows.
+Cloning a handle shares its owner and counters. A child inherits its parent's
+allocator unless the host supplies a different one. Pass a raw allocator to
+`with_backend` or `child_with_backend` so a request traverses the counters
+only once. The iOS and Android factories accept a handle through
+`create_application_with_allocator`.
+
+Each `BrowserContext::page_environment` creates a new Page node. When
+assembling a module, pass it a named child of the Page allocator. For
+example, a module can construct its backing buffer with
+`Vec::<u8, _>::new_in(page.memory_allocator().child("Buffers"))` on the
+project's toolchain with `allocator_api` enabled. A collection holds the same
+allocator until its storage is released. Parents hold weak references to
+children, so sampling does not keep a closed Page alive.
+
+The allocator handle is one pointer wide. An allocation, resize or free
+updates only that node's direct counters in O(1) with respect to tree depth.
+There is no per-block ownership header. The default path calls Rust Global
+directly. Only an injected backend needs dynamic dispatch.
+
+`application.memory_stats()` visits the injected subtree once. Each node's
+live bytes are its direct bytes plus the returned children's live bytes.
+Workers keep running during a snapshot, so nodes can represent slightly
+different instants. A leaf records its peak on allocation. A parent retains
+the largest sampled total, direct peak or individual child peak it has seen.
+Short-lived children and overlapping peaks between samples can be missed.
+The optional global observer still records its peak on allocation.
+
+### Host observations
+
+`application.memory_report()` and `BrowserContext::memory_report()` pair the
+same subtree with measurements supplied by `ContextOptions::memory`. The
+provider runs on demand, outside the allocation path. A portable host returns
+unknown fields by default. Embedders can install their own callback.
+
+```rust
+use platform::memory::{MemoryInfo, MemoryPressure};
+let mut options = platform::ContextOptions::default();
+options.memory = std::sync::Arc::new(|| MemoryInfo {
+    pressure: Some(MemoryPressure::Warning),
+    ..Default::default()
+});
+```
+
+Native providers report process resident bytes and physical RAM when the OS
+exposes them. Linux and Android also read available RAM and the 10-second
+memory stall percentage from procfs when accessible. Windows reads the OS
+low-memory flag. Apple targets query the kernel pressure level when available.
+A system measurement is neither a process budget nor a per-window cost.
+The Web provider reports the size and growth limit of one shared memory.
+These observations do not trigger eviction or impose allocation limits.
+
+A final product can install `memory_allocator::GlobalHeap` around its existing
+Rust allocator and call `usage()` to count ordinary Rust requests across the
+linked program. The observer has no owner registry. It never selects a
+browser or changes a backend. Libraries can omit it entirely. Mobile product
+build scripts enable the optional `global_heap_stats` feature. The desktop
+app emits a JSON sample every second when `RECHROM_MEMORY_DIAGNOSTICS` is set.
+
+Compare the observer against a host group only when every branch goes
+through the observed Rust global allocator. In that case the difference in
+live bytes is unassigned, including ordinary collections without explicit
+owners. Direct `System` or arena backends may bypass or overlap the global
+counter. Keep those totals separate. The Web SDK documents its
+[coverage](../../apps/rechrom_web/README.md#heap-statistics).
+
 ## Selecting providers
 
 An embedder that wants system discovery adds `platform_system` at its entry

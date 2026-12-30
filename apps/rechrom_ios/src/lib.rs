@@ -7,6 +7,13 @@ mod scroll_probe;
 use browser_app::{layout::BrowserLayout, Options};
 use std::{io, path::PathBuf, sync::Arc};
 
+// Only the standalone native product opts in. Library consumers keep
+// control of the final binary's allocation entry point.
+#[cfg(feature = "global_heap_stats")]
+#[global_allocator]
+pub static HEAP: memory_allocator::GlobalHeap<std::alloc::System> =
+    memory_allocator::GlobalHeap::new(std::alloc::System);
+
 pub use browser_app::{Application, UserEvent};
 pub use platform::{host::window::WindowEvent, ContextOptions};
 
@@ -18,11 +25,29 @@ pub fn create_application(
     prefers_reduced_motion: bool,
     notify: Arc<dyn Fn(UserEvent) + Send + Sync>,
 ) -> io::Result<Application> {
+    create_application_with_allocator(
+        context_options,
+        user_data_dir,
+        prefers_reduced_motion,
+        notify,
+        browser_app::MemoryAllocator::new("Browser"),
+    )
+}
+
+/// Supply a private allocator or one child of a host-owned group per window.
+pub fn create_application_with_allocator(
+    context_options: ContextOptions,
+    user_data_dir: Option<PathBuf>,
+    prefers_reduced_motion: bool,
+    notify: Arc<dyn Fn(UserEvent) + Send + Sync>,
+    memory_allocator: browser_app::MemoryAllocator,
+) -> io::Result<Application> {
     #[cfg(feature = "scroll_probe")]
     let layout = scroll_probe::LAYOUT;
     #[cfg(not(feature = "scroll_probe"))]
     let layout = BrowserLayout::MOBILE;
     let options = Options {
+        memory_allocator,
         // Closing the last tab must keep the iOS scene alive.
         layout: Some(BrowserLayout {
             replace_last_tab: true,

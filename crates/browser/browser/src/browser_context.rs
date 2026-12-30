@@ -12,9 +12,32 @@ use crate::page::{Page, PageClient, ScriptEnvironment, WorkerThreadHost};
 use javascript::javascript_runtime::JavaScriptRuntime;
 use std::{cell::RefCell, io, rc::Rc, sync::Arc};
 
+/// Only the subtree injected into this context. Host facts have a separate
+/// scope and must never be added to the allocator's requested bytes.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryReport {
+    pub heap: Option<crate::MemoryStats>,
+    pub platform: platform::memory::MemoryInfo,
+}
+
+impl MemoryReport {
+    pub fn sample(
+        scope: &crate::MemoryAllocator,
+        provider: &platform::memory::MemoryProvider,
+    ) -> Self {
+        let platform = provider();
+        Self {
+            heap: scope.stats(),
+            platform,
+        }
+    }
+}
+
 /// Supply this once at assembly time. Window handles, frame clocks and
 /// presentation surfaces are local to each embedding.
 pub struct BrowserContext {
+    pub memory_allocator: crate::MemoryAllocator,
     /// Runtime factory for document agents and their dedicated workers.
     pub script: Option<Arc<dyn crate::ScriptRuntimeProvider>>,
     pub features: crate::WebFeatures,
@@ -36,6 +59,7 @@ pub struct BrowserContext {
 impl Default for BrowserContext {
     fn default() -> Self {
         Self {
+            memory_allocator: Default::default(),
             script: Some(Arc::new(crate::QuickJsProvider)),
             features: Default::default(),
             intl: None,
@@ -58,6 +82,10 @@ pub struct PageScripting {
 }
 
 impl BrowserContext {
+    pub fn memory_report(&self) -> MemoryReport {
+        MemoryReport::sample(&self.memory_allocator, &self.options.memory)
+    }
+
     /// The widget uses integer dimensions while the initial containing
     /// block can have a fractional size in CSS pixels.
     pub fn page_environment(&self, size: layout::values::Size) -> crate::PageHostEnvironment {
@@ -67,6 +95,7 @@ impl BrowserContext {
             &self.options,
             self.intl.as_deref(),
         );
+        host.memory_allocator = self.memory_allocator.child("Page");
         host.layout_size = size;
         host.web_api = self.features.web_api.clone();
         host.web_api.crypto = self.crypto.clone();

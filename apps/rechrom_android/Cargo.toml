@@ -4,7 +4,11 @@ version = "0.0.1"
 edition = "2021"
 publish = false
 
+[features]
+global_heap_stats = ["dep:memory_allocator"]
+
 [dependencies]
+memory_allocator = { path = "../../crates/base/memory_allocator", optional = true }
 browser_app = { path = "../../crates/browser/browser_app" }
 platform = { path = "../../crates/platform/platform" }
 

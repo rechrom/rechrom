@@ -47,10 +47,16 @@ pub fn options(
     cores: usize,
     navigator: &str,
     pointers: platform::pointer_device::PointerDevices,
+    maximum_pages: u32,
 ) -> platform::ContextOptions {
     use platform::{ContextOptions, UserAgentPlatform};
     ContextOptions {
         http,
+        memory: Arc::new(move || platform::memory::MemoryInfo {
+            linear_bytes: Some(core::arch::wasm32::memory_size(0) as u64 * 65536),
+            limit_bytes: (maximum_pages != 0).then_some(u64::from(maximum_pages) * 65536),
+            ..Default::default()
+        }),
         // Skia N32, software tiles and the Canvas output all use RGBA.
         compositor: platform::CompositorPreferences::default(),
         fonts: platform::font::Fonts::new(WebFontProvider),

@@ -65,7 +65,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 
 | Folder | Packages |
 |---|---|
-| `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values`, `display_values` and `dom_values`, `browser_tracing`, `executor`, `skia`, `icu`, `image_resource`, `navigation_history`, `record_log` (the checksummed append log under the profile's IndexedDB and cookie files), `liburlpattern` (third_party/liburlpattern, under URLPattern) |
+| `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values`, `display_values` and `dom_values`, `browser_tracing`, `memory_allocator`, `executor`, `skia`, `icu`, `image_resource`, `navigation_history`, `record_log` (the checksummed append log under the profile's IndexedDB and cookie files), `liburlpattern` (third_party/liburlpattern, under URLPattern) |
 | `loader/` | `loader`, `html_parser`, `loader_fetch`, `loader_network`, `image_decoders` |
 | `dom/` | `dom`, `dom_node`, `cssom`, `css_parser` |
 | `style/`, `layout/`, `paint/`, `layerize/`, `compositor/` | that stage's packages and shared roots |
@@ -192,6 +192,14 @@ Canvas, Fetch, Workers, WASI and animation frame requests in `platform_web`.
 `examples/browser-in-browser` consumes the packaged ES module.
 Keep standalone Page construction independent of
 `browser_app`.
+
+The host injects the memory allocator through `Options::memory_allocator`.
+`BrowserContext` provides each Page with a named child. Pass a child handle
+to a module at construction so its allocations retain their owner across
+threads. Only the host can group instances or install an optional global
+counter. Never select a backend or infer an owner from the current thread.
+Read system memory facts through `ContextOptions::memory`, outside allocation
+hooks. Never add process or linear memory to an instance's live bytes.
 
 ### 1.2 Boundary interfaces
 

@@ -1,19 +1,20 @@
 // Chromium identifiers keep their source spelling.
 #![allow(non_snake_case)]
 
-// Diagnostic builds alone replace Rust's global allocation entry point. The
-// ordinary Release build retains the standard allocator without header overhead.
+// A process counter around the selected backend. Browser instances get
+// their own allocators through Options, independently of this observer.
 #[cfg(feature = "allocation_diagnostics")]
 #[global_allocator]
-static ALLOCATOR: browser_tracing::allocation::PhaseAllocator =
-    browser_tracing::allocation::PhaseAllocator;
+static ALLOCATOR: memory_allocator::GlobalHeap<browser_tracing::allocation::PhaseAllocator> =
+    memory_allocator::GlobalHeap::new(browser_tracing::allocation::PhaseAllocator);
 // Ordinary builds use mimalloc's size-class allocator: the Windows heap
 // (RtlAllocateHeap/RtlFreeHeap) was ~8% of the document thread on script-heavy
 // pages, where QuickJS and the engines allocate through Rust's global
 // allocator.
 #[cfg(not(feature = "allocation_diagnostics"))]
 #[global_allocator]
-static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+static ALLOCATOR: memory_allocator::GlobalHeap<mimalloc::MiMalloc> =
+    memory_allocator::GlobalHeap::new(mimalloc::MiMalloc);
 
 mod cli;
 mod memory_diagnostics;
@@ -33,10 +34,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     (context_options.presentation_thread)();
     platform_desktop::interaction_text_settings::initialize()?;
     platform_desktop::scrollbar_theme_settings::initialize()?;
-    memory_diagnostics::start_sampler();
     let Some((mut options, headless, port)) = cli::parse()? else {
         return Ok(());
     };
+    options.memory_allocator = browser_app::MemoryAllocator::new("Browser");
+    memory_diagnostics::start_sampler(options.memory_allocator.clone(), context_options.memory.clone());
     if !headless && options.user_data_dir.is_none() {
         options.user_data_dir = platform_desktop::system_info::user_data_directory("Rechrom");
     }

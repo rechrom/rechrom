@@ -29,6 +29,7 @@ image_decoders = { path = "../../crates/loader/image_decoders" }
 png = "0.18"
 
 [dependencies]
+memory_allocator = { path = "../../crates/base/memory_allocator" }
 browser_app = { path = "../../crates/browser/browser_app" }
 platform_desktop = { path = "../../crates/platform/platform_desktop" }
 platform = { path = "../../crates/platform/platform" }

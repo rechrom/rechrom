@@ -44,6 +44,7 @@ const ROOTS: &[(&str, Root)] = &[
     // (components/viz and cc depend on //ui/gfx).
     ("gfx", Root::Base),
     ("browser_tracing", Root::Base),
+    ("memory_allocator", Root::Base),
     ("executor", Root::Base),
     ("skia", Root::Base),
     ("icu", Root::Base),

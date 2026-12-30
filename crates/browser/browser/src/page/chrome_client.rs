@@ -22,7 +22,7 @@ use interaction::output::ChromeEffect;
 
 /// The Page's ChromeClient (ChromeClientImpl over the WebView client).
 pub(crate) struct ChromeClientImpl {
-    page: Weak<PageState>,
+    page: super::frame_api::WeakPage,
     /// The Page's popup and host task queue behind each frame's
     /// FrameScheduler (PagePopup / ChromeClient::ScheduleAnimation's task
     /// side; `popup_tasks.rs`).
@@ -64,7 +64,7 @@ pub(super) struct OpenPagePopup {
 
 #[allow(non_snake_case)]
 impl ChromeClientImpl {
-    pub(crate) fn new(page: Weak<PageState>) -> Rc<Self> {
+    pub(crate) fn new(page: super::frame_api::WeakPage) -> Rc<Self> {
         Rc::new(Self {
             page,
             popup_tasks: Default::default(),
@@ -138,7 +138,7 @@ impl ChromeClientImpl {
             .filter(|front| front.request_id == request_id)
             .cloned()
     }
-    fn Page(&self) -> Option<Rc<PageState>> {
+    fn Page(&self) -> Option<Rc<PageState, crate::MemoryAllocator>> {
         self.page.upgrade()
     }
     /// probe::DidClearDocumentOfWindowObject (FrameLoader::
@@ -645,9 +645,9 @@ impl PageState {
     /// The Page's ValidationMessageClient overlay reaches the embedder's
     /// validation bubble and AXObjectCache notification (ChromeClient's
     /// validation-message popup).
-    pub(super) fn InstallValidationMessageSink(self: &Rc<Self>) {
-        let state = Rc::downgrade(self);
-        self.interaction_engine
+    pub(super) fn InstallValidationMessageSink(page: &Rc<Self, crate::MemoryAllocator>) {
+        let state = Rc::downgrade(page);
+        page.interaction_engine
             .Focus()
             .ValidationMessageClient()
             .SetSink(Rc::new(move |output: interaction::embedder::focus::ValidationMessageOutput| {
