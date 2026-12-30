@@ -1076,8 +1076,14 @@ swap/present are host responsibilities.
   and pass that value to `PageConfig::new`. `PageConfig::standalone` works
   without window services. Both register `InteractionModule::FULL`.
   `PageConfig::preview` omits interaction and script. Keep the Document's
-  lifecycle and the compositor independent of widget input. Scripted
-  Windows bind the frame's existing interaction and form services.
+  lifecycle and the compositor independent of widget input. The module
+  registers scheduled widget dispatch for task turns, BeginFrame and
+  in-process impl requests, plus visual hit testing after a frame. The
+  engine and each frame bind their operations at construction. Keep the
+  implementations out of the static call graph of preview-only hosts.
+  Scripted Documents register their Window services after the frame's
+  interaction and form owners are attached. Both a navigation commit and
+  lazy WindowProxy access use that Document's registration.
   Keep display properties and the frame source
   per view. The embedder supplies `PagePreferences` as a unit.
 - `browser::WebContents<P>` holds the primary and optional pending Page

@@ -60,10 +60,18 @@ pub struct BrowserContext {
 
 impl Default for BrowserContext {
     fn default() -> Self {
+        Self::with_script_provider(Some(Arc::new(crate::QuickJsProvider)))
+    }
+}
+
+impl BrowserContext {
+    /// Select the runtime at profile construction. A preview-only embedder
+    /// can pass None without referencing the default QuickJS factory.
+    pub fn with_script_provider(script: Option<Arc<dyn crate::ScriptRuntimeProvider>>) -> Self {
         Self {
             memory_allocator: Default::default(),
             code_cache: None,
-            script: Some(Arc::new(crate::QuickJsProvider)),
+            script,
             features: Default::default(),
             intl: None,
             wasm: None,

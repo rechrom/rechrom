@@ -9,6 +9,54 @@ use crate::interaction_contract::{InteractionDocument, InteractionResult};
 use crate::event_handling_unit::event_handler_binding::PageEventHandlerSource;
 use crate::frame::{Interaction, InteractionFragmentSource};
 
+use crate::event_dispatcher::EventDispatcher;
+use crate::frame::TextInputState;
+use crate::input_type::{InputTypeContext, PendingFormEntryList};
+use crate::interaction_contract::FormSubmissionParameters;
+use interaction_event_dispatch::core::dom::events::{
+    event::EventRef, event_dispatch_result::DispatchEventResult,
+};
+use interaction_hit_testing::resident::editing_positions::ResidentEditingPositionQueries;
+
+/// Shared Document, Window and lifecycle code reaches the installed units
+/// through these entries. Keep one immutable table for all frames. The
+/// frame and listener turn are borrowed at the call, never stored here.
+pub(crate) struct FrameOperations {
+    pub(crate) apply: fn(
+        &Interaction<'_>, InteractionMutation<'_>, TurnScope<'_>,
+    ) -> Result<InteractionResult, InteractionError>,
+    pub(crate) dispatch: fn(
+        &Interaction<'_>, EventRef, u64, &InteractionDocument,
+    ) -> DispatchEventResult,
+    pub(crate) default_actions: for<'frame> fn(
+        &EventDispatcher<'_, 'frame>,
+    ) -> InputTypeContext<'frame>,
+    pub(crate) finish_form: fn(
+        &Interaction<'_>, &InteractionDocument, PendingFormEntryList, FormSubmissionParameters,
+    ),
+    pub(crate) refresh_validity: fn(
+        &Interaction<'_>, &InteractionDocument,
+    ) -> Result<(), crate::forms::ValidationRequired>,
+    pub(crate) text_input: fn(&Interaction<'_>, &InteractionDocument) -> Option<TextInputState>,
+    pub(crate) editing_positions: fn(&Interaction<'_>) -> Rc<dyn ResidentEditingPositionQueries>,
+    pub(crate) update_appearance: fn(&Interaction<'_>, bool) -> bool,
+}
+
+impl FrameOperations {
+    pub(crate) const FULL: Self = Self {
+        apply: |frame, mutation, turn| frame.DispatchMutation(mutation, turn),
+        dispatch: |frame, event, target, document| frame.DispatchBindingEvent(event, target, document),
+        default_actions: |dispatcher| dispatcher.DefaultActionContext(),
+        finish_form: |frame, document, pending, parameters| {
+            frame.SubmitEntryList(document, pending, parameters)
+        },
+        refresh_validity: |frame, document| frame.Query().FormValidation().RefreshControlValidity(document),
+        text_input: |frame, document| frame.ReadTextInputState(document),
+        editing_positions: |frame| frame.units.editing.clone(),
+        update_appearance: |frame, restart| frame.UpdateAppearance(restart),
+    };
+}
+
 impl<'listener> Interaction<'listener> {
     /// HTMLFormElement submissions this frame prepared that wait for the
     /// lifecycle (`InteractionEngine::CompleteFormSubmissions`).
@@ -117,7 +165,16 @@ impl<'listener> Interaction<'listener> {
     /// synchronously in this scope's listener turn. Outputs leave through the
     /// frame's emitter before this returns; the result is the input's
     /// dispatch result (default for a state change).
-    pub fn Apply<'frame>(
+    #[inline]
+    pub fn Apply(
+        &self,
+        mutation: InteractionMutation<'_>,
+        turn: TurnScope<'_>,
+    ) -> Result<InteractionResult, InteractionError> {
+        (self.units.operations.apply)(self, mutation, turn)
+    }
+
+    pub(crate) fn DispatchMutation<'frame>(
         &self,
         mutation: InteractionMutation<'_>,
         turn: TurnScope<'frame>,
@@ -134,7 +191,7 @@ impl<'listener> Interaction<'listener> {
         // frame's Window listeners enter each listener's own ScriptState).
         if let Some(script) = script {
             let scoped = self.WithScriptInvocation(script);
-            return scoped.Apply(
+            return scoped.DispatchMutation(
                 mutation,
                 TurnScope {
                     document,

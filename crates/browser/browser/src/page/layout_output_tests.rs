@@ -115,13 +115,15 @@ fn held(state: &PageState) -> u64 {
 #[test]
 fn preview_paints_without_installing_input_on_document_replacement() {
     crate::test_thread::run(|| {
-        let context = crate::BrowserContext::default();
+        let context = crate::BrowserContext::with_script_provider(None);
+        assert!(context.script.is_none());
         let mut config = PageConfig::preview(&context, 320., 200.);
         config.scripts = ScriptConfig::Enabled;
         assert!(matches!(Page::new(config), Err(e) if e.kind() == io::ErrorKind::InvalidInput));
 
         let mut preview = Page::new(PageConfig::preview(&context, 320., 200.)).unwrap();
         assert!(preview.state.InteractionEngine().is_none());
+        assert!(preview.MainDocument().window_bindings.get().is_none());
         assert!(preview.MainFrame().GetEventHandlerRegistry().is_none());
         assert!(preview.TouchInput().is_none());
         assert!(preview.state.RootInteraction().is_none());
@@ -148,6 +150,8 @@ fn preview_paints_without_installing_input_on_document_replacement() {
                 }).unwrap();
             }
             assert!(preview.MainWindow().is_none());
+            assert!(preview.MainDocument().window_bindings.get().is_none());
+            assert!(reference.MainDocument().window_bindings.get().is_none());
             assert!(preview.state.RootInteraction().is_none());
             assert!(preview.MainDocument().form_controller.get().is_none());
             assert!(reference.state.RootInteraction().is_some());
@@ -162,6 +166,61 @@ fn preview_paints_without_installing_input_on_document_replacement() {
             assert_ne!(last_png.as_ref(), Some(&png), "replacement Document must repaint");
             last_png = Some(png);
         }
+    });
+}
+
+#[test]
+fn scriptless_page_dispatches_registered_input_on_frame_or_task() {
+    use foundation::begin_frame::{BeginFrameArgs, BeginFrameSource};
+    use interaction::input_events::{InputEvent, MouseEvent, MouseEventType};
+    use std::time::{Duration, Instant};
+
+    struct ManualFrames;
+    impl BeginFrameSource for ManualFrames {
+        fn request_begin_frame(&self) {}
+    }
+
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::default();
+        let mut config = PageConfig::preview(&context, 320., 200.);
+        config.interaction = Some(InteractionModule::FULL);
+        let mut page = Page::new(config).unwrap();
+        page.SetSystemCursorSize(0., 0.).unwrap();
+        crate::test_thread::InstallInteractionTextSettings(&mut page);
+        page.ParseDocumentSource("<!doctype html><body>input").unwrap();
+        page.SetBeginFrameSource(Some(Arc::new(ManualFrames)));
+        let interval = Duration::from_millis(16);
+        let render = |page: &mut Page, sequence_number| {
+            let frame_time = Instant::now();
+            page.UpdateRendering(BeginFrameArgs {
+                source_id: 1,
+                sequence_number,
+                frame_time,
+                deadline: frame_time + interval,
+                interval,
+            }).unwrap();
+        };
+        render(&mut page, 1);
+        let queue_move = |page: &mut Page| {
+            let input = InputEvent::Mouse(MouseEvent {
+                r#type: MouseEventType::kMove,
+                position: interaction::input_events::Offset { x: 12., y: 12. },
+                ..Default::default()
+            });
+            page.QueueFrameInput(input, Instant::now(), 1).unwrap();
+            assert!(page.TakeDispatchedFrameInputs().is_empty());
+        };
+        queue_move(&mut page);
+        page.RunTask().unwrap();
+        assert!(page.TakeDispatchedFrameInputs().is_empty());
+        render(&mut page, 2);
+        assert_eq!(page.TakeDispatchedFrameInputs().len(), 1);
+
+        // Losing the frame source transfers the queued move to the task pump.
+        queue_move(&mut page);
+        page.SetBeginFrameSource(None);
+        page.RunTask().unwrap();
+        assert_eq!(page.TakeDispatchedFrameInputs().len(), 1);
     });
 }
 

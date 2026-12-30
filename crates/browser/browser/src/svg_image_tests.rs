@@ -32,7 +32,7 @@ fn document_image_svg_filter_uses_the_svg_visual_reference_box() {
         let created = decoder
             .create(
                 29,
-                Arc::from(TURBULENCE_FILTER_SVG),
+                TURBULENCE_FILTER_SVG,
                 "image/svg+xml",
                 &container,
             )
@@ -66,7 +66,7 @@ fn document_image_timeline_publishes_immutable_changed_records_only() {
         let mut decoder = crate::CreateSVGImageDecoderWithEnvironment(&registry, &host);
         let container = ContainerKey::new(64, 32, 1.0, 2.0);
         let mut created = decoder
-            .create(17, Arc::from(ANIMATED_SVG), "image/svg+xml", &container)
+            .create(17, ANIMATED_SVG, "image/svg+xml", &container)
             .unwrap();
         assert_eq!(created.initial_frame.resource_id, 17);
         assert_eq!(created.initial_frame.revision, 1);
@@ -129,7 +129,7 @@ fn document_image_container_is_part_of_the_published_snapshot() {
         let mut decoder = crate::CreateSVGImageDecoder(&registry);
         let original = ContainerKey::new(64, 32, 1.0, 1.0);
         let mut created = decoder
-            .create(23, Arc::from(ANIMATED_SVG), "image/svg+xml", &original)
+            .create(23, ANIMATED_SVG, "image/svg+xml", &original)
             .unwrap();
         let resized = ContainerKey::new(128, 64, 1.0, 2.0);
         let effects = created

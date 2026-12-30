@@ -1,6 +1,16 @@
 //! Page input: host input dispatch, caret, cursor and the input-side setters.
 use super::*;
 
+/// Work submitted by the shared task and frame pumps. The registered
+/// module owns the dispatch code, including the synchronous impl route.
+pub(super) enum ScheduledInput {
+    Task { flush: bool },
+    BeginFrame,
+    Impl(InputToImpl),
+}
+
+pub(super) type ServiceInput = fn(&mut WidgetInputHandler<'_, '_>, ScheduledInput) -> io::Result<()>;
+
 /// WidgetBaseInputHandler and the local root's main-thread input queue
 /// (widget_base_input_handler.cc:235-385, web_frame_widget_impl.cc:3459).
 /// The queue owns packet lifetimes. A dispatch borrows the current rendering
@@ -8,17 +18,19 @@ use super::*;
 pub(super) struct WidgetInputHandler<'turn, 'page> {
     pub(super) lifecycle: &'turn mut lifecycle::PageLifecycle<'page>,
     pub(super) engine: &'page interaction::InteractionEngine,
+    pub(super) service: ServiceInput,
     pub(super) queue: interaction::input_events::WidgetInput<'page>,
+}
+
+impl WidgetInputHandler<'_, '_> {
+    pub(super) fn Service(&mut self, input: ScheduledInput) -> io::Result<()> {
+        (self.service)(self, input)
+    }
 }
 
 impl<'page> lifecycle::PageLifecycle<'page> {
     pub(super) fn OptionalInput(&mut self) -> Option<WidgetInputHandler<'_, 'page>> {
-        let engine = self.state.InteractionEngine()?;
-        Some(WidgetInputHandler {
-            lifecycle: self,
-            engine,
-            queue: engine.WidgetInput(),
-        })
+        Some(self.state.interaction.as_ref()?.Input(self))
     }
 
     pub(super) fn Input(&mut self) -> io::Result<WidgetInputHandler<'_, 'page>> {

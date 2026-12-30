@@ -1268,6 +1268,11 @@ impl LocalFrame {
         let controller =
             interaction::embedder::forms::PageFormController::Install(document.clone(), engine.clone());
         let _ = runtime.form_controller.set(controller);
+        // WindowInit borrows these same owners for commit and lazy WindowProxy
+        // creation. Even the initial empty Document can be reached by a proxy.
+        if page.WindowAgent().is_some() {
+            runtime.window_bindings.get_or_init(|| &super::local_frame_window::WindowBindings::SCRIPTED);
+        }
     }
     /// Document::SetFocusedElement / SetHoverElement / SetActiveElement for
     /// the frame's Document `runtime`: the Document records selector and

@@ -24,6 +24,59 @@ use webapi::dom_bindings::{
     FrameProperty, FramePropertyGetter, PostMessageSource, ReadPostMessageSource,
 };
 
+/// The script entries of an attached Document. The loader and
+/// WindowProxy may ask for a Window before or after a navigation commit.
+/// Neither the scriptless loader nor a passive frame constructs DOM bindings.
+pub(super) struct WindowBindings {
+    initialize: fn(
+        &Rc<LocalFrame>,
+        &Rc<WindowAgent>,
+        &Rc<FrameDocument>,
+        Option<Rc<LocalDOMWindow>>,
+        loader::document_loader::StaticDocumentWindowDisposition,
+    ) -> io::Result<Rc<LocalDOMWindow>>,
+    ensure_in_host: fn(
+        &Rc<LocalFrame>,
+        &Rc<WindowAgent>,
+        &Rc<FrameDocument>,
+        &mut dyn JavaScriptHostRuntime,
+    ) -> Result<Rc<LocalDOMWindow>, JavaScriptException>,
+    pub(super) initialize_navigation: fn(
+        &LocalDOMWindow, Rc<loader::document_loader::DocumentLoaderNavigationState>,
+    ),
+    pub(super) with_script_host: fn(&LocalDOMWindow, &mut dyn FnMut(&mut dyn loader::ScriptHost)),
+}
+
+impl WindowBindings {
+    pub(super) const SCRIPTED: Self = Self {
+        initialize: |frame, agent, doc, previous, disposition| {
+            agent.InitializeWindow(
+                Rc::downgrade(frame) as Weak<dyn DOMWindowFrame>,
+                frame.Loader().clone(),
+                &doc.document,
+                frame.WindowDOMHost(agent, doc),
+                previous,
+                disposition,
+                frame.WindowInit(doc),
+            )
+        },
+        ensure_in_host: |frame, agent, doc, host| {
+            agent.EnsureWindowInHost(
+                Rc::downgrade(frame) as Weak<dyn DOMWindowFrame>,
+                frame.Loader().clone(),
+                &doc.document,
+                frame.WindowDOMHost(agent, doc),
+                frame.WindowInit(doc),
+                host,
+            )
+        },
+        initialize_navigation: LocalDOMWindow::InitializeNavigation,
+        with_script_host: |window, run| {
+            run(&mut LoaderScriptHost(&mut script_runner::local_dom_window::WindowScriptLoadingHost(window)))
+        },
+    };
+}
+
 impl LocalFrame {
     /// DocumentLoader::InitializeWindow (document_loader.cc:2784-2868) for
     /// the frame's committed Document `doc`: the Agent creates the Window, or
@@ -42,16 +95,9 @@ impl LocalFrame {
         let Some(agent) = page.WindowAgent() else {
             return Ok(None);
         };
-        let window = agent.InitializeWindow(
-            Rc::downgrade(self) as Weak<dyn DOMWindowFrame>,
-            self.Loader().clone(),
-            &doc.document,
-            self.WindowDOMHost(&agent, doc),
-            previous,
-            disposition,
-            self.WindowInit(doc),
-        )?;
-        Ok(Some(window))
+        let bindings = doc.window_bindings.get()
+            .ok_or_else(|| io::Error::other("InitializeWindow requires an attached Document"))?;
+        (bindings.initialize)(self, agent, doc, previous, disposition).map(Some)
     }
 
     /// FrameLoader::DispatchDidClearDocumentOfWindowObject (frame_loader.cc)
@@ -135,14 +181,9 @@ impl LocalFrame {
         let doc = self
             .CurrentDocument()
             .ok_or_else(|| failure("LocalFrame Document unavailable"))?;
-        let window = agent.EnsureWindowInHost(
-            Rc::downgrade(self) as Weak<dyn DOMWindowFrame>,
-            self.Loader().clone(),
-            &doc.document,
-            self.WindowDOMHost(&agent, &doc),
-            self.WindowInit(&doc),
-            host,
-        )?;
+        let bindings = doc.window_bindings.get()
+            .ok_or_else(|| failure("LocalFrame Document is not attached"))?;
+        let window = (bindings.ensure_in_host)(self, agent, &doc, host)?;
         doc.SetWindow(window.clone());
         Ok(window)
     }

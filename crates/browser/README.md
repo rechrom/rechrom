@@ -133,10 +133,13 @@ value to the document sequence. The config borrows both the context and the
 platform value for construction. The returned Page owns its bindings. Use
 `PageConfig::standalone(context, 800.0, 600.0)` without window services.
 
-For passive rendering, supply a preview configuration.
+For a preview-only embedder, select the script provider when creating the
+profile. This lets the linker discard QuickJS if no other code references
+it. A mixed host can use its existing context with the same preview config.
 
 ```rust
-let mut page = browser::Page::new(browser::PageConfig::preview(context, 800.0, 600.0))?;
+let context = browser::BrowserContext::with_script_provider(None);
+let mut page = browser::Page::new(browser::PageConfig::preview(&context, 800.0, 600.0))?;
 page.Navigate(url)?;
 ```
 

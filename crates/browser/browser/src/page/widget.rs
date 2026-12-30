@@ -1940,7 +1940,9 @@ impl super::lifecycle::PageLifecycle<'_> {
         loop {
             let task = self.state.widget.task_runner.borrow().TakeTask();
             match task {
-                Some(CompositorThreadTask::ImplInput(input)) => self.Input()?.RouteImplInput(input)?,
+                Some(CompositorThreadTask::ImplInput(request)) => {
+                    self.Input()?.Service(input::ScheduledInput::Impl(request))?;
+                }
                 Some(_) => unreachable!("only input-handler requests run in process"),
                 None => break,
             }

@@ -69,7 +69,7 @@ impl Page {
     /// WebKit LocalFrameView::fixedContainerEdges, for a solid top edge.
     /// Reuse Blink's prepared hit test and client geometry in a single view
     /// borrow. Only a changed color crosses the WebViewClient boundary.
-    pub(super) fn UpdateTopFixedColor(&self) -> io::Result<()> {
+    pub(super) fn UpdateTopFixedColor(&self, engine: &interaction::InteractionEngine) -> io::Result<()> {
         let page = &self.state;
         if !page.widget.layer_tree.HasHost() {
             return Ok(());
@@ -95,7 +95,7 @@ impl Page {
                     x: f64::from((origin.x() + width * 0.5) / zoom),
                     y: f64::from(origin.y() / zoom) + 4.0,
                 };
-                let hit = page.InteractionEngine()?.Query().VisualNodeAtPoint(view, point).ok()?;
+                let hit = engine.Query().VisualNodeAtPoint(view, point).ok()?;
                 Some(hit.and_then(|id| {
                     let (node, color) = layout.Node(id)?.ViewportConstrainedBackground()?;
                     // Absolute quads include sticky offsets and fixed containers.

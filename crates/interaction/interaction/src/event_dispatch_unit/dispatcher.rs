@@ -1852,6 +1852,10 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     /// current turn: the live DOM owner, the unit state, the turn's script
     /// invocation and form continuation, and this dispatcher as its host.
     pub(crate) fn Context(&self) -> InputTypeContext<'frame> {
+        (self.units.operations.default_actions)(self)
+    }
+
+    pub(crate) fn DefaultActionContext(&self) -> InputTypeContext<'frame> {
         InputTypeContext {
             anchor_navigation: self
                 .InputFrame()

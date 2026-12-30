@@ -48,6 +48,8 @@ pub struct Interaction<'a> {
 
 /// The frame's persistent interaction state, by unit.
 pub(crate) struct FrameUnits {
+    /// Installed once with the units, shared by every listener scope.
+    pub(crate) operations: &'static crate::page_interaction::FrameOperations,
     /// FrameScheduler task bodies are shared by all listener scopes.
     pub(crate) tasks: Rc<crate::frame_tasks::FrameTaskQueue>,
     pub(crate) emit: InteractionOutputEmitter,
@@ -303,6 +305,7 @@ impl<'a> Interaction<'a> {
     ) -> Self {
         Self {
             units: Rc::new(FrameUnits {
+                operations: &crate::page_interaction::FrameOperations::FULL,
                 tasks: Default::default(),
                 emit,
                 state: Rc::new(RefCell::new(InteractionState::default())),
@@ -770,6 +773,10 @@ impl<'a> Interaction<'a> {
     /// borrows this already-owned value/selection state; it never reaches back
     /// into DOM or editing owners while AppKit synchronously queries the IME.
     pub(crate) fn TextInputState(&self, document: &InteractionDocument) -> Option<TextInputState> {
+        (self.units.operations.text_input)(self, document)
+    }
+
+    pub(crate) fn ReadTextInputState(&self, document: &InteractionDocument) -> Option<TextInputState> {
         let focused = self.units.state.borrow().focused_element?.Id();
         if self.units.editing.selections.ActiveControl() != Some(focused) {
             return None;
@@ -1790,6 +1797,15 @@ impl<'a> Interaction<'a> {
         pending: crate::input_type::PendingFormEntryList,
         parameters: crate::interaction_contract::FormSubmissionParameters,
     ) {
+        (self.units.operations.finish_form)(self, document, pending, parameters)
+    }
+
+    pub(crate) fn SubmitEntryList(
+        &self,
+        document: &InteractionDocument,
+        pending: crate::input_type::PendingFormEntryList,
+        parameters: crate::interaction_contract::FormSubmissionParameters,
+    ) {
         let _submission_scope = pending.Token().SubmissionScope();
         let dispatcher = self.Dispatcher(document, None);
         match dispatcher.FinishEntryList(pending) {
@@ -2111,6 +2127,16 @@ impl<'a> Interaction<'a> {
     /// EventTarget::dispatchEventForBindings: a script's own Event, already
     /// marked untrusted by the bindings, dispatched at `target`.
     pub fn DispatchEventForBindings(
+        &self,
+        event: interaction_event_dispatch::core::dom::events::event::EventRef,
+        target: u64,
+        document: &InteractionDocument,
+    ) -> interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult
+    {
+        (self.units.operations.dispatch)(self, event, target, document)
+    }
+
+    pub(crate) fn DispatchBindingEvent(
         &self,
         event: interaction_event_dispatch::core::dom::events::event::EventRef,
         target: u64,

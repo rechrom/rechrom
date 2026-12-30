@@ -29,8 +29,39 @@ struct AttachedDocument {
     _source: std::rc::Rc<crate::event_handling_unit::event_handler_binding::PageEventHandlerSource>,
 }
 
-#[derive(Default)]
+/// Entry points used by a shared Page even when it has no input queue.
+/// Constructing the engine installs the unit implementations together.
+/// No callback owns a Page, a Document or a frame borrow.
+struct PageOperations {
+    apply: fn(&InteractionEngine, crate::mutation::PageInteractionMutation<'_>),
+    detach: fn(&InteractionEngine, &InteractionFrameId),
+    clear_focus: fn(&InteractionEngine, InteractionFrameId),
+    after_layout: fn(&InteractionEngine, InteractionFrameId),
+    cursor: fn(
+        &InteractionEngine, InteractionFrameId, bool,
+        &mut Vec<crate::hit_testing_unit::cursor::ResidentCursorImageFailure>,
+    ) -> crate::event_handling_unit::CursorUpdate,
+}
+
+impl PageOperations {
+    const FULL: Self = Self {
+        apply: InteractionEngine::DispatchPageMutation,
+        detach: InteractionEngine::DetachFrameUnits,
+        clear_focus: |engine, frame| {
+            if let Some(interaction) = engine.Frame(&frame) {
+                interaction.ClearFocusedElementIfNeeded();
+            }
+        },
+        after_layout: |engine, _| engine.focus.ValidationMessageClient().UpdatePrePaint(),
+        cursor: |engine, root, force, failures| {
+            engine.EnsureScrollOwners();
+            engine.event_handling.Page().UpdateCursor(root, force, failures)
+        },
+    };
+}
+
 pub struct InteractionEngine {
+    operations: &'static PageOperations,
     /// The attached frames; each frame's focus owners hold it weakly to reach
     /// another frame's Document (Page::MainFrame and its FrameTree).
     frames: std::rc::Rc<RefCell<Vec<(InteractionFrameId, Interaction<'static>)>>>,
@@ -46,6 +77,12 @@ pub struct InteractionEngine {
     /// The upward doors each frame attached through
     /// [`InteractionEngine::Attach`] was created with.
     attachments: RefCell<Vec<(InteractionFrameId, AttachedDocument)>>,
+}
+
+impl Default for InteractionEngine {
+    fn default() -> Self {
+        Self::WithEventHandling(Default::default())
+    }
 }
 
 impl InteractionEngine {
@@ -80,6 +117,7 @@ impl InteractionEngine {
 
     fn WithEventHandling(event_handling: crate::event_handling_unit::EventHandlingUnit) -> Self {
         Self {
+            operations: &PageOperations::FULL,
             frames: Default::default(),
             output: Default::default(),
             event_handling,
@@ -107,6 +145,10 @@ impl InteractionEngine {
     }
 
     pub fn ApplyPage(&self, mutation: crate::mutation::PageInteractionMutation<'_>) {
+        (self.operations.apply)(self, mutation)
+    }
+
+    fn DispatchPageMutation(&self, mutation: crate::mutation::PageInteractionMutation<'_>) {
         use crate::mutation::PageInteractionMutation::*;
         match mutation {
             DetachFocus(frame) => self.focus.DetachFrame(frame),
@@ -149,8 +191,7 @@ impl InteractionEngine {
         force: bool,
         failures: &mut Vec<crate::hit_testing_unit::cursor::ResidentCursorImageFailure>,
     ) -> crate::event_handling_unit::CursorUpdate {
-        self.EnsureScrollOwners();
-        self.event_handling.Page().UpdateCursor(root, force, failures)
+        (self.operations.cursor)(self, root, force, failures)
     }
 
     /// MouseEventManager::LastKnownMousePositionInViewport of `frame`'s
@@ -240,6 +281,10 @@ impl InteractionEngine {
     /// WillDetachDocument: the frame's observer leaves its Document first,
     /// then every unit drops the frame.
     pub fn DetachFrame(&self, frame: &InteractionFrameId) {
+        (self.operations.detach)(self, frame)
+    }
+
+    fn DetachFrameUnits(&self, frame: &InteractionFrameId) {
         if let Some(delegate) = self.Frame(frame) {
             delegate.StopObservingDocument();
             // A detached frame's posted task bodies die with it; their
@@ -448,7 +493,7 @@ impl InteractionEngine {
     /// scheduled).
     pub fn UpdateAppearance(&self, frame: InteractionFrameId, restart_blink: bool) -> bool {
         self.Frame(&frame)
-            .is_some_and(|interaction| interaction.UpdateAppearance(restart_blink))
+            .is_some_and(|frame| (frame.units.operations.update_appearance)(&frame, restart_blink))
     }
 
     /// The Page's per-BeginFrame animation tick of the ProgrammaticScroll-
@@ -574,9 +619,7 @@ impl InteractionEngine {
     /// focusable starts the Document's clear-focused-element timer, whose
     /// task blurs it (`InteractionMutation::RunTask`).
     pub fn ClearFocusedElementIfNeeded(&self, frame: InteractionFrameId) {
-        if let Some(interaction) = self.Frame(&frame) {
-            interaction.ClearFocusedElementIfNeeded();
-        }
+        (self.operations.clear_focus)(self, frame)
     }
 
     /// MouseEventManager::IsMousePositionUnknown of `frame`
@@ -645,8 +688,7 @@ impl InteractionEngine {
     /// and LayoutOverlay). The Page's one bubble follows its anchor in
     /// whichever frame owns it.
     pub fn DidUpdateLifecycle(&self, frame: InteractionFrameId) {
-        let _ = frame;
-        self.focus.ValidationMessageClient().UpdatePrePaint();
+        (self.operations.after_layout)(self, frame)
     }
 }
 

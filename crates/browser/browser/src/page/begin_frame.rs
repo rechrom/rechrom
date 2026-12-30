@@ -151,8 +151,8 @@ impl Page {
             // UpdateLifecycleToPrePaintClean through the frame view).
             animator.SampleAnimatedImages()?;
             let initial_done = profile.map(|start| start.elapsed());
-            if let Some(mut input) = cycle.OptionalInput() {
-                input.DispatchFrameInput()?;
+            if let Some(mut handler) = cycle.OptionalInput() {
+                handler.Service(input::ScheduledInput::BeginFrame)?;
             }
             let now = animator.AnimateScrolls()?;
             let frames = animator.DispatchScrollEvents()?;
@@ -206,7 +206,11 @@ impl Page {
             trace.set("font_fallback_candidates", fonts.fallback_candidates as f64);
             trace.set("font_system_queries", fonts.system_queries as f64);
         }
-        let result = result.and_then(|()| self.UpdateTopFixedColor());
+        // The color sampler is a visual hit test over the completed frame.
+        let result = match &self.state.interaction {
+            Some(registered) => result.and_then(|()| registered.SampleTopEdge(self)),
+            None => result,
+        };
         trace.set("success", result.is_ok() as u8 as f64);
         trace.set(
             "presented_sequence",
@@ -239,10 +243,21 @@ impl super::lifecycle::PageLifecycle<'_> {
 }
 
 impl super::input::WidgetInputHandler<'_, '_> {
-    pub(super) fn RunGestureTimeouts(&mut self) -> io::Result<()> {
-        self.queue.RunGestureTimeouts();
-        self.DispatchGeneratedGestures()
+    pub(super) fn DispatchScheduledInput(&mut self, input: input::ScheduledInput) -> io::Result<()> {
+        match input {
+            input::ScheduledInput::Task { flush } => {
+                self.queue.RunGestureTimeouts();
+                self.DispatchGeneratedGestures()?;
+                if flush {
+                    self.FlushFrameInputs()?;
+                }
+                Ok(())
+            }
+            input::ScheduledInput::BeginFrame => self.DispatchFrameInput(),
+            input::ScheduledInput::Impl(request) => self.RouteImplInput(request),
+        }
     }
+
     fn DispatchGeneratedGestures(&mut self) -> io::Result<()> {
         for mut gesture in self.queue.TakeGeneratedGestures() {
             if !self.lifecycle.state.widget.IsExternal() {

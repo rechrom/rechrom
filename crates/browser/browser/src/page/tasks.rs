@@ -169,11 +169,8 @@ impl Page {
             }
         }
         let flush = self.begin_frame.source.is_none();
-        if let Some(mut input) = self.Lifecycle().OptionalInput() {
-            input.RunGestureTimeouts()?;
-            if flush {
-                input.FlushFrameInputs()?;
-            }
+        if let Some(mut handler) = self.Lifecycle().OptionalInput() {
+            handler.Service(input::ScheduledInput::Task { flush })?;
         }
         main_loader.BeginTaskTurn(milliseconds);
         drop(prologue_trace);

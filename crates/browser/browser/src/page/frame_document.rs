@@ -87,6 +87,9 @@ pub(crate) struct FrameDocument {
     pub(super) pending_property_animation_replacements:
         RefCell<Vec<layerize::commit::animation::PropertyAnimationMutation>>,
     pub(super) pending_property_animation_removals: RefCell<std::collections::BTreeSet<u64>>,
+    /// Installed after the frame has both the Window's interaction owners
+    /// and a script agent. This does not create a Window or retain the Page.
+    pub(super) window_bindings: std::cell::OnceCell<&'static super::local_frame_window::WindowBindings>,
     /// The Document's LocalDOMWindow (Blink LocalFrame::DomWindow() for the
     /// frame's current Document), for the main frame and every child frame.
     /// Set when the Window is installed for this Document; taken when the
@@ -141,6 +144,7 @@ impl FrameDocument {
             directory_drop_requests: Default::default(),
             lazy_image_nodes: Default::default(),
             video_frame_resources: Default::default(),
+            window_bindings: Default::default(),
             window: Default::default(),
             paint_timing: Default::default(),
         }

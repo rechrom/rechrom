@@ -79,8 +79,7 @@ impl PageState {
         // HTMLInputElement::InitializeTypeInParsing before the first recalc.
         dom::attribute_lifecycle::DrainAttributeLifecycle(&doc.document.Handle());
         if let Some(interaction) = self.FrameTree().FocusInteraction(frame.state.Identity()) {
-            interaction.Query().FormValidation()
-                .RefreshControlValidity(&doc.document.Handle())
+            interaction.Query().RefreshControlValidity(&doc.document.Handle())
                 .expect("Page installs native constraint-validation collaborators before Style");
         }
         // Element::PseudoStateChanged; StyleEngine dirties only on change.

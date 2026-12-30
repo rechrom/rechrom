@@ -202,6 +202,6 @@ impl<'a> crate::frame::Interaction<'a> {
         &self,
     ) -> Rc<dyn interaction_hit_testing::resident::editing_positions::ResidentEditingPositionQueries>
     {
-        self.units.editing.clone()
+        (self.units.operations.editing_positions)(self)
     }
 }

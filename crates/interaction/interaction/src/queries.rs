@@ -225,6 +225,12 @@ impl InteractionQuery<'_, '_> {
         crate::forms::FormValidation::ForFrame(self.frame.FormControlState())
     }
 
+    /// Refresh the same live control validity used by the Window before
+    /// matching validity pseudo-classes during style recalc.
+    pub fn RefreshControlValidity(&self, document: &InteractionDocument) -> Result<(), crate::forms::ValidationRequired> {
+        (self.frame.units.operations.refresh_validity)(self.frame, document)
+    }
+
     /// Native drag completion can arrive without one or both coordinates.
     pub fn LastKnownMousePositionInViewport(&self) -> gfx::PointF {
         self.frame.units.event_handling.source_input.mouse.LastKnownMousePositionInViewport()

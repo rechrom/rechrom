@@ -9,6 +9,18 @@ focus, cursor and hit-test values through `Query()`. The scheduler borrows
 `WidgetInput` from the engine. The input package admits packets and owns
 coalescing. Page selects the rendering opportunity and compositor route.
 
+`InteractionModule::FULL` registers Document attachment, widget dispatch
+and the post-frame visual hit test. The engine and its frames each borrow
+an immutable table of operations installed at construction. Shared Window
+and lifecycle code calls the facade through the registered entries. The
+units own the editor, default actions and cursor controller. The table
+holds no references to a Page, a Document or a listener turn.
+
+A preview-only embedder lets the linker discard those implementations.
+A binary that can also create interactive Pages retains them even when
+the current Page is a preview. Some shared code still serves passive
+Documents, including event timing and viewport zoom.
+
 `Attach` binds a Document to one frame. A frame's `Interaction` shares its
 units and task queue across listener scopes. The attachment retains the
 EventHandler source and the frame references that source weakly. Detaching

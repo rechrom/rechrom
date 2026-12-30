@@ -19,7 +19,6 @@ use loader::{LoaderCommitRequest, LoaderDocumentServices, LoaderResourceReport};
 use navigation_history::{FrameLoadType, HistoryItemOwner, SessionHistoryState};
 use script_runner::{
     dynamic_scripts::DynamicScriptTasks,
-    local_dom_window::WindowScriptLoadingHost,
     script_scheduler::ScriptScheduler,
     LoaderScriptServices, ParserServices, ScriptLoadingHost,
 };
@@ -91,12 +90,13 @@ impl loader::LocalFrameClient for LocalFrameClientImpl {
             return;
         };
         // The parser's HTMLParserScriptRunnerHost is the Document's Window.
-        match frame.DomWindow() {
-            Some(window) => run(&mut LoaderScriptHost(&mut WindowScriptLoadingHost(&window))),
-            None => run(&mut LoaderScriptHost(&mut ScriptlessLoadingHost(
-                frame.ScriptLoadClient(),
-            ))),
+        if let Some(doc) = frame.CurrentDocument() {
+            if let Some(window) = doc.Window() {
+                let bindings = doc.window_bindings.get().expect("a Window has an attached Document");
+                return (bindings.with_script_host)(&window, run);
+            }
         }
+        run(&mut LoaderScriptHost(&mut ScriptlessLoadingHost(frame.ScriptLoadClient())));
     }
 
     fn InstallNewDocument(
@@ -171,7 +171,10 @@ impl loader::LocalFrameClient for LocalFrameClientImpl {
         self.InstallHistoryRestore(loader);
         match &window {
             // The Window's Navigation API publishes the committed entry.
-            Some(window) => window.InitializeNavigation(loader.clone()),
+            Some(window) => {
+                let bindings = runtime.window_bindings.get().expect("a Window has an attached Document");
+                (bindings.initialize_navigation)(window, loader.clone());
+            }
             // A Document without a Window publishes its item directly
             // (RenderFrameImpl::DidCommitNavigation).
             None => {

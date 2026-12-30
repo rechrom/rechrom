@@ -14,30 +14,55 @@ type AttachInteraction = fn(
 /// editing implementations stay in their respective interaction packages.
 #[derive(Clone, Copy)]
 pub struct InteractionModule {
+    entries: &'static InteractionEntries,
+}
+
+struct InteractionEntries {
     create: fn(Arc<PageCompositorExecutor>, platform::InputPreferences)
         -> interaction::InteractionEngine,
     bind: fn(&Rc<PageState, crate::MemoryAllocator>, &interaction::InteractionEngine),
     attach: AttachInteraction,
+    service: input::ServiceInput,
+    sample_top_edge: fn(&Page, &interaction::InteractionEngine) -> io::Result<()>,
 }
 
 impl InteractionModule {
     pub const FULL: Self = Self {
-        create: |clock, preferences| interaction::InteractionEngine::ForWidget(clock, preferences),
-        bind: PageState::BindInteraction,
-        attach: local_frame::LocalFrame::AttachInteraction,
+        entries: &InteractionEntries {
+            create: |clock, preferences| interaction::InteractionEngine::ForWidget(clock, preferences),
+            bind: PageState::BindInteraction,
+            attach: local_frame::LocalFrame::AttachInteraction,
+            service: |handler, input| handler.DispatchScheduledInput(input),
+            sample_top_edge: Page::UpdateTopFixedColor,
+        },
     };
 }
 
-/// Store only the attachment entry needed after creation. Child frames
-/// and later navigations share the same Page engine.
+/// Child frames and later navigations share the Page engine and its entries.
 pub(super) struct InstalledInteraction {
     engine: interaction::InteractionEngine,
-    attach: AttachInteraction,
+    entries: &'static InteractionEntries,
 }
 
 impl InstalledInteraction {
+    pub(super) fn Input<'turn, 'page>(
+        &'page self,
+        lifecycle: &'turn mut lifecycle::PageLifecycle<'page>,
+    ) -> input::WidgetInputHandler<'turn, 'page> {
+        input::WidgetInputHandler {
+            lifecycle,
+            engine: &self.engine,
+            queue: self.engine.WidgetInput(),
+            service: self.entries.service,
+        }
+    }
+
     pub(super) fn Attach(&self, frame: &Rc<local_frame::LocalFrame>, doc: &Rc<FrameDocument>) {
-        (self.attach)(frame, doc, &self.engine);
+        (self.entries.attach)(frame, doc, &self.engine);
+    }
+
+    pub(super) fn SampleTopEdge(&self, page: &Page) -> io::Result<()> {
+        (self.entries.sample_top_edge)(page, &self.engine)
     }
 }
 
@@ -267,11 +292,11 @@ impl PageState {
         // widget_base.cc:264-269). Every frame's Interaction attaches to it
         // at its Document's install (InteractionEngine::Attach).
         let interaction = module.map(|module| {
-            let engine = (module.create)(compositor_executor.clone(), input);
+            let engine = (module.entries.create)(compositor_executor.clone(), input);
             if let Some(screen) = frame_environment.screen_info {
                 engine.WidgetInput().SetGestureDisplaySize(screen.rect.width, screen.rect.height);
             }
-            Box::new(InstalledInteraction { engine, attach: module.attach })
+            Box::new(InstalledInteraction { engine, entries: module.entries })
         });
         // The Page's CodeCacheHost (CodeCacheHostImpl, bound for the
         // Page's frames): its scripts consume and produce through it.
@@ -383,7 +408,7 @@ impl PageState {
         // The local root's WebFrameWidget (WebFrameWidgetImpl::BindLocalRoot).
         state.widget.BindLocalRoot(state.MainFrame());
         if let Some((module, engine)) = module.zip(state.InteractionEngine()) {
-            (module.bind)(&state, engine);
+            (module.entries.bind)(&state, engine);
         }
         // The main LocalFrame: FrameLoader::Init with the host binding, then
         // its initial empty Document installed as a child frame's is.
