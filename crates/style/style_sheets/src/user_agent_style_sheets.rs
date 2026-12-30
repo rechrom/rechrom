@@ -61,7 +61,7 @@ fn Base64(bytes: &[u8]) -> String {
 fn FlattenImages(css: &str) -> String {
     let mut out = css.to_owned();
     for (name, svg) in HTML_IMAGES {
-        let replacement = if foundation::SVG_ENABLED {
+        let replacement = if foundation::WEB_MODULES.svg.is_some() {
             format!("url(\"data:image/svg+xml;base64,{}\")", Base64(svg.as_bytes()))
         } else {
             "none".to_owned()
@@ -131,7 +131,7 @@ thread_local! {
             CSSUserAgentStyleSheetRole::kFullscreen,
         ),
     ].into_iter()
-        .chain(foundation::SVG_ENABLED.then(|| {
+        .chain(foundation::WEB_MODULES.svg.is_some().then(|| {
             ParseUserAgentCSSWithRole(SVG_USER_AGENT_CSS, CSSUserAgentStyleSheetRole::kSVG)
         }))
         .chain([ParseUserAgentCSSWithRole(MATHML_USER_AGENT_CSS, CSSUserAgentStyleSheetRole::kMathML)])

@@ -79,15 +79,15 @@ fn fixture(html: &str) -> (Page, Turns) {
 }
 
 fn fixture_at(url: &str, html: &str) -> (Page, Turns) {
-    fixture_with_platform(url, html, &platform::PlatformServices::default())
+    fixture_with_platform(url, html, &platform::ContextOptions::default())
 }
 
 fn fixture_with_platform(
     url: &str,
     html: &str,
-    services: &platform::PlatformServices,
+    services: &platform::ContextOptions,
 ) -> (Page, Turns) {
-    let space = browser::CreatePageHostEnvironmentWithPlatform(400, 300, services);
+    let space = browser::CreatePageHostEnvironmentWithOptions(400, 300, services);
     fixture_with_environment(url, html, space)
 }
 
@@ -855,7 +855,7 @@ fn control_click_uses_the_owning_pages_preferences_after_child_navigation() {
     };
     test_thread::run(|| {
         let open = |control_click_context_menu| {
-            let mut services = platform::PlatformServices::default();
+            let mut services = platform::ContextOptions::default();
             services.input.control_click_context_menu = control_click_context_menu;
             services.input.keyboard.meta_accelerator = control_click_context_menu;
             services.execution_context.native_crlf = control_click_context_menu;

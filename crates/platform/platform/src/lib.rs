@@ -74,7 +74,7 @@ pub type ThreadInitializer = Arc<dyn Fn() + Send + Sync>;
 /// Supplied by the embedder at context creation. No window, Page or native
 /// handle lives here. Each consumer receives just the services it needs.
 #[derive(Clone)]
-pub struct PlatformServices {
+pub struct ContextOptions {
     pub http: NetworkTransport,
     pub fonts: font::Fonts,
     pub input: InputPreferences,
@@ -94,7 +94,7 @@ pub struct PlatformServices {
 
 /// Portable defaults for standalone pages. No system discovery, window
 /// libraries, device initialization or process-global provider registry.
-impl Default for PlatformServices {
+impl Default for ContextOptions {
     fn default() -> Self {
         Self {
             http: NetworkTransport::default(),

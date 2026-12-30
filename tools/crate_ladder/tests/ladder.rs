@@ -31,6 +31,7 @@ enum Root {
 
 const ROOTS: &[(&str, Root)] = &[
     ("foundation", Root::Base),
+    ("web_capabilities", Root::Base),
     // Blink platform/weborigin and its network / CSP values (crates/base/weborigin).
     ("weborigin", Root::Value),
     // CSS and ComputedStyle values more than one engine names (crates/base/style_values).
@@ -2609,9 +2610,9 @@ fn interaction_three_doors() {
 /// Root items of the `layout` facade other crates may name (AGENTS.md 1.3
 /// Layout): the engine (its doors `new`, `Apply`, `Update`,
 /// `GetLayoutResult` and `Query` are methods on it), `CreateLayoutRegistry`
-/// with the `LayoutPlatformServices` it takes and the `LayoutRegistry` it
+/// with the `LayoutOptions` it takes and the `LayoutRegistry` it
 /// builds for `LayoutEngine::new`.
-const LAYOUT_DOORS: &[&str] = &["LayoutEngine", "CreateLayoutRegistry", "LayoutPlatformServices", "LayoutRegistry"];
+const LAYOUT_DOORS: &[&str] = &["LayoutEngine", "CreateLayoutRegistry", "LayoutOptions", "LayoutRegistry"];
 
 /// Topic modules of the `layout` facade: the registry, the `Apply` inputs,
 /// the lifecycle results, the borrowed result Paint and Interaction walk,

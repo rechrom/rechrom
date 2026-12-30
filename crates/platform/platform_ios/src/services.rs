@@ -4,7 +4,7 @@ use interaction::embedder::{
     editing::*, event_handler::NativeKeyboardModifiers, file_chooser::FileChooserResult,
 };
 use javascript::HostTimeZone;
-use platform::{host::*, pointer_device::*, FormFactor, PlatformServices, UserAgentPlatform};
+use platform::{host::*, pointer_device::*, FormFactor, ContextOptions, UserAgentPlatform};
 use std::{
     ffi::{CStr, CString},
     io,
@@ -19,7 +19,7 @@ extern "C" {
     fn rc_set_presentation_priority();
 }
 
-pub(super) unsafe fn configure(services: &mut PlatformServices, config: &Configuration) {
+pub(super) unsafe fn configure(services: &mut ContextOptions, config: &Configuration) {
     let device = if config.tablet { "iPad" } else { "iPhone" };
     let version = CStr::from_ptr(config.system_version)
         .to_string_lossy()

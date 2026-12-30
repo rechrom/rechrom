@@ -21,6 +21,9 @@
 // LoongArch builds therefore require a nightly toolchain.
 #![cfg_attr(target_arch = "loongarch64", feature(stdarch_loongarch))]
 
+pub mod effect_registry;
+pub use effect_registry::EFFECTS;
+
 // Host-buffer boundary for the browser CPU replay migration. No legacy backend.
 pub mod raster_target;
 

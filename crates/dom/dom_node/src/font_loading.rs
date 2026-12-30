@@ -16,14 +16,7 @@ use std::{
 use style_parser::{at_rule_descriptors::AtRuleDescriptorID as D, css_values::Value};
 /// Build availability of the imperative API. Individual Windows still
 /// install its interfaces through the embedding's WebApiFeatures.
-pub const FONT_LOADING_API: bool = match option_env!("RECHROM_WEB_FONT_LOADING") {
-    Some(value) => match value.as_bytes() {
-        b"0" => false,
-        b"1" => true,
-        _ => panic!("RECHROM_WEB_FONT_LOADING must be 0 or 1"),
-    },
-    None => true,
-};
+pub const FONT_LOADING_API: bool = foundation::WEB_MODULES.api.font_loading;
 
 /// CSS-connected faces and script-created faces use the same FontResource
 /// and preload cache. System font selection needs neither.

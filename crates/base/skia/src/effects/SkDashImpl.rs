@@ -39,7 +39,7 @@ impl crate::src::core::SkFlattenable::SkFlattenableView for SkDashImpl {
     }
     // Source: src/effects/SkDashImpl.h:32-32
     fn getFactory(&self) -> Option<crate::src::core::SkFlattenable::Factory> {
-        Some(Self::CreateProc)
+        crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
     }
     fn getTypeName(&self) -> Option<&str> {
         Some("SkDashImpl")

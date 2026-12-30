@@ -68,7 +68,7 @@ impl SkConicalGradient {
 // Source: src/shaders/gradients/SkConicalGradient.h:96-96
 impl crate::src::core::SkFlattenable::SkFlattenableView for SkConicalGradient {
     fn getFactory(&self) -> Option<crate::src::core::SkFlattenable::Factory> {
-        Some(Self::CreateProc)
+        crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
     }
     fn getTypeName(&self) -> Option<&str> {
         Some("SkConicalGradient")

@@ -84,7 +84,7 @@ impl SkEmbossMaskFilter {
 }
 impl SkFlattenableView for SkEmbossMaskFilter {
     fn getFactory(&self) -> Option<flat::Factory> {
-        Some(Self::CreateProc)
+        crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
     }
     fn getTypeName(&self) -> Option<&str> {
         Some("SkEmbossMaskFilter")

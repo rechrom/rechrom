@@ -2472,6 +2472,7 @@ fn translated_canvas_filter(
             // bounds propagation.
             imagefilters::SkShaderImageFilter::Shader(shader, false, None)
         }
+        RenderSvgFilterKind::Convolve { .. } if skia::EFFECTS.runtime.is_none() => input,
         RenderSvgFilterKind::Convolve {
             order_x,
             order_y,
@@ -2708,7 +2709,7 @@ fn translated_filter_graph(
         PaintFilterReplay::Operations(operations) => {
             translated_filter_operations_in_space(operations, matrix, input, input_linear_rgb)
         }
-        PaintFilterReplay::Reference { .. } if !foundation::SVG_ENABLED => {
+        PaintFilterReplay::Reference { .. } if foundation::WEB_MODULES.svg.is_none() => {
             Ok((input, input_linear_rgb))
         }
         PaintFilterReplay::Reference {
@@ -3457,6 +3458,25 @@ fn translated_reference_filter(
     let crop = |region: [f32; 4]| {
         SkRect::MakeXYWH(region[0], region[1], region[2].max(0.0), region[3].max(0.0))
     };
+    // Bypass an unsupported reference as a unit. A missing intermediate
+    // filter would otherwise mean SourceGraphic to subsequent Skia nodes.
+    if skia::EFFECTS.runtime.is_none()
+        && graph.primitives.iter().any(|primitive| {
+            matches!(
+                &primitive.kind,
+                RenderSvgFilterKind::Morphology { .. }
+                    | RenderSvgFilterKind::DisplacementMap { .. }
+                    | RenderSvgFilterKind::Convolve { .. }
+                    | RenderSvgFilterKind::Lighting { .. }
+                    | RenderSvgFilterKind::Composite {
+                        operator: RenderSvgComposite::Arithmetic,
+                        ..
+                    }
+            )
+        })
+    {
+        return Ok((source, source_linear_rgb));
+    }
     let filter_region = crop(graph.region);
     let source_alpha = |input: Option<Arc<dyn SkImageFilter>>| {
         let mut matrix = [0.0; 20];
@@ -5545,7 +5565,7 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
         if shader.kind != command::PaintShaderKind::kPattern {
             return command_paint_with_gradient_shader(item, stroke);
         }
-        if !foundation::SVG_ENABLED {
+        if foundation::WEB_MODULES.svg.is_none() {
             return Err(io::ErrorKind::Unsupported.into());
         }
         let mut paint = command_paint(item, stroke);
@@ -5577,7 +5597,7 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
         alpha: f32,
         blend: SkBlendMode,
     ) -> io::Result<()> {
-        if !foundation::SVG_ENABLED {
+        if foundation::WEB_MODULES.svg.is_none() {
             return Err(io::ErrorKind::Unsupported.into());
         }
         let record = shader

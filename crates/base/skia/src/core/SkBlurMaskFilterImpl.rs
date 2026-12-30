@@ -753,7 +753,7 @@ pub fn MakeBlur(style: SkBlurStyle, sigma: f32, respectCTM: bool) -> Option<Arc<
 // Source: src/core/SkBlurMaskFilterImpl.h:71-71
 impl crate::src::core::SkFlattenable::SkFlattenableView for SkBlurMaskFilterImpl {
     fn getFactory(&self) -> Option<crate::src::core::SkFlattenable::Factory> {
-        Some(Self::CreateProc)
+        crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
     }
     fn getTypeName(&self) -> Option<&str> {
         Some("SkBlurMaskFilterImpl")

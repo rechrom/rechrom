@@ -163,7 +163,7 @@ pub(crate) fn SVGViewBoxAndNaturalSizing(
     index: usize,
 ) -> Option<(Option<SvgViewBoxData>, SVGNaturalSizing)> {
     let node = document.Node(index);
-    if !foundation::SVG_ENABLED
+    if foundation::WEB_MODULES.svg.is_none()
         || node.Namespace() != DOMNamespace::kSVG
         || !matches!(node.Name(), "svg" | "marker")
     {

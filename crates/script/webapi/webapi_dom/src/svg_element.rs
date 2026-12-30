@@ -19,14 +19,7 @@ use crate::node_binding::NodeBinding;
 use crate::svg_types::{SVGAnimatedPropertyKind, SVGLengthInitial};
 
 /// Specialized wrappers can be omitted independently of SVG rendering.
-pub const AVAILABLE: bool = foundation::SVG_ENABLED && match option_env!("RECHROM_WEB_SVG_DOM") {
-    Some(value) => match value.as_bytes() {
-        b"0" => false,
-        b"1" => true,
-        _ => panic!("RECHROM_WEB_SVG_DOM must be 0 or 1"),
-    },
-    None => true,
-};
+pub const AVAILABLE: bool = foundation::WEB_MODULES.api.svg_dom;
 
 /// svg_tag_names.json5 at the pinned revision: each SVG element's local
 /// name and the JS interface of the class SVGElementFactory creates for it

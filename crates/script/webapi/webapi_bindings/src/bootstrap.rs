@@ -5,23 +5,9 @@
 // are ported to Rust; no C++ runtime code is linked or called.
 
 // Window IDL and the hand-written worker bootstrap expose the same optional families.
-pub const DOM_GEOMETRY_AVAILABLE: bool = match option_env!("RECHROM_WEB_DOM_GEOMETRY") {
-    Some(value) => match value.as_bytes() {
-        b"0" => false,
-        b"1" => true,
-        _ => panic!("RECHROM_WEB_DOM_GEOMETRY must be 0 or 1"),
-    },
-    None => true,
-};
+pub const DOM_GEOMETRY_AVAILABLE: bool = foundation::WEB_MODULES.api.dom_geometry;
 
-pub const CANVAS_2D_AVAILABLE: bool = match option_env!("RECHROM_WEB_CANVAS_2D") {
-    Some(value) => match value.as_bytes() {
-        b"0" => false,
-        b"1" => true,
-        _ => panic!("RECHROM_WEB_CANVAS_2D must be 0 or 1"),
-    },
-    None => true,
-};
+pub const CANVAS_2D_AVAILABLE: bool = foundation::WEB_MODULES.api.canvas_2d;
 
 /// The Web IDL runtime the generated bindings call (receiver brand checks,
 /// member installers, ECMAScript-to-IDL conversions), at the top of the DOM

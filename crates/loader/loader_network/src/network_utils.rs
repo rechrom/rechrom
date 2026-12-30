@@ -35,7 +35,7 @@ impl AcceptHeaders {
             }
         }
         frame.push_str("*/*;q=0.8");
-        if foundation::SVG_ENABLED {
+        if foundation::WEB_MODULES.svg.is_some() {
             image.push_str("image/svg+xml,");
         }
         if !types.is_empty() {

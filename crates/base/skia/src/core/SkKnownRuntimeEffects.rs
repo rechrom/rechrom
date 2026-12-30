@@ -229,6 +229,10 @@ pub fn MaybeGetKnownRuntimeEffect(candidate: u32) -> Option<Arc<SkRuntimeEffect>
 }
 // Source: src/core/SkKnownRuntimeEffects.cpp:474-602
 pub fn GetKnownRuntimeEffect(key: StableKey) -> Option<&'static Arc<SkRuntimeEffect>> {
+    (crate::EFFECTS.runtime?.lookup)(key)
+}
+
+pub(crate) fn lookup_builtin(key: StableKey) -> Option<&'static Arc<SkRuntimeEffect>> {
     match key {
         StableKey::kInvalid => None,
         StableKey::k1DBlur4 => {

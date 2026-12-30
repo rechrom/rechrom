@@ -488,6 +488,9 @@ pub unsafe fn MakeColorFilter(
     targetedHdrHeadroom: f32,
     scaleFactor: f32,
 ) -> Result<Option<Arc<dyn SkColorFilter>>, crate::RasterError> {
+    if crate::EFFECTS.runtime.is_none() {
+        return Ok(None);
+    }
     use crate::src::core::SkRuntimeEffect::{ChildPtr, SkRuntimeShaderBuilder};
     let weighting = ComputeWeighting(hatm, targetedHdrHeadroom);
     let Some(effect) = agtm_runtime_effect() else {

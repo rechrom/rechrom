@@ -33,16 +33,7 @@ pub use path_forward::{Path, PointAndTangent};
 pub use physical_conversions::{ToFlooredPoint, ToFlooredSize, ToRoundedPoint, ToRoundedSize};
 pub use physical_rect::PhysicalRect;
 pub use physical_rect::{SnapSizeToPixel, ToPixelSnappedRect};
-/// Build-wide SVG capability. Each layer owns its registration.
-/// Namespace-aware parsing and serialization remain available in all builds.
-pub const SVG_ENABLED: bool = match option_env!("RECHROM_SVG") {
-    Some(value) => match value.as_bytes() {
-        b"0" => false,
-        b"1" => true,
-        _ => panic!("RECHROM_SVG must be 0 or 1"),
-    },
-    None => true,
-};
+pub use web_capabilities::{SvgRendering, WebApiModules, WEB_MODULES};
 
 pub const RULE_NONZERO: WindRule = WindRule::RULE_NONZERO;
 

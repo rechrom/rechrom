@@ -1050,6 +1050,20 @@ impl SkRuntimeEffect {
         options: &Options<'_>,
         kind: crate::src::sksl::SkSLProgramKind::ProgramKind,
     ) -> EffectResult {
+        match crate::EFFECTS.runtime {
+            Some(runtime) => (runtime.compile)(sksl, options, kind),
+            None => EffectResult {
+                effect: None,
+                errorText: b"SkSL runtime effects are disabled".to_vec(),
+            },
+        }
+    }
+
+    pub(crate) fn compile_source(
+        sksl: Vec<u8>,
+        options: &Options<'_>,
+        kind: crate::src::sksl::SkSLProgramKind::ProgramKind,
+    ) -> EffectResult {
         unsafe {
             let mut compiler = crate::src::sksl::SkSLCompiler::Compiler::new();
             let settings = MakeSettings(options);

@@ -17,14 +17,7 @@ use std::time::Instant;
 pub mod script_animation;
 
 /// Build availability. The embedding still selects Web Animations per Window.
-pub const WEB_ANIMATIONS_ENABLED: bool = match option_env!("RECHROM_WEB_ANIMATIONS") {
-    Some(value) => match value.as_bytes() {
-        b"0" => false,
-        b"1" => true,
-        _ => panic!("RECHROM_WEB_ANIMATIONS must be 0 or 1"),
-    },
-    None => true,
-};
+pub const WEB_ANIMATIONS_ENABLED: bool = foundation::WEB_MODULES.api.web_animations;
 
 /// Only stylesheet-driven effects need the CSS animation state and the
 /// compositor bindings it produces. Script effects share the document clock.

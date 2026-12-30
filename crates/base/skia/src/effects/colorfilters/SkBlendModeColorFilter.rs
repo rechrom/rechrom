@@ -67,7 +67,7 @@ use std::sync::Arc;
 // Source: src/effects/colorfilters/SkBlendModeColorFilter.h:34-34
 impl crate::src::core::SkFlattenable::SkFlattenableView for SkBlendModeColorFilter {
     fn getFactory(&self) -> Option<crate::src::core::SkFlattenable::Factory> {
-        Some(Self::CreateProc)
+        crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
     }
     fn getTypeName(&self) -> Option<&str> {
         Some("SkBlendModeColorFilter")

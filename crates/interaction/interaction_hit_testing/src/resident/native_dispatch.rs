@@ -301,7 +301,7 @@ impl<'a> ResidentNativeHitTestSource<'a> {
         offset: PhysicalOffset,
         phase: HitTestPhase,
     ) -> NativeHitTestResult {
-        if !foundation::SVG_ENABLED {
+        if foundation::WEB_MODULES.svg.is_none() {
             return Ok(false);
         }
         if kind == Kind::SvgRoot {
@@ -581,7 +581,7 @@ impl ResidentNativeHitTestSource<'_> {
         offset: PhysicalOffset,
         phase: HitTestPhase,
     ) -> NativeHitTestResult {
-        if foundation::SVG_ENABLED && self.source.Kind() == Kind::SvgRoot {
+        if foundation::WEB_MODULES.svg.is_some() && self.source.Kind() == Kind::SvgRoot {
             return super::svg_dispatch::RootHitTestChildren(
                 self.source,
                 self.root,

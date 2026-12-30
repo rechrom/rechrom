@@ -69,9 +69,9 @@ pub(crate) fn InstallInteractionTextSettings(page: &mut crate::page::Page) {
 }
 
 /// Only tests that explicitly use network fixtures opt in to sockets.
-pub(crate) fn network_platform() -> platform::PlatformServices {
-    platform::PlatformServices {
-        http: platform_system::services().http,
+pub(crate) fn network_platform() -> platform::ContextOptions {
+    platform::ContextOptions {
+        http: platform_system::options().http,
         ..Default::default()
     }
 }

@@ -57,7 +57,7 @@ impl SkDisplacementMapImageFilter {
 // Source: src/effects/imagefilters/SkDisplacementMapImageFilter.cpp:64-64
 impl crate::src::core::SkFlattenable::SkFlattenableView for SkDisplacementMapImageFilter {
     fn getFactory(&self) -> Option<crate::src::core::SkFlattenable::Factory> {
-        Some(Self::CreateProc)
+        crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
     }
     fn getTypeName(&self) -> Option<&str> {
         Some("SkDisplacementMapImageFilter")
@@ -113,9 +113,7 @@ unsafe fn make_displacement_shader(
     if displacement.is_none() {
         displacement = SkColorShader::Color(crate::src::core::SkColor::SK_ColorTRANSPARENT);
     }
-    let effect = GetKnownRuntimeEffect(StableKey::kDisplacement)
-        .expect("native known displacement effect")
-        .clone();
+    let effect = GetKnownRuntimeEffect(StableKey::kDisplacement)?.clone();
     let selector = |c| {
         [
             if c == SkColorChannel::kR { 1.0f32 } else { 0.0 },
@@ -147,6 +145,9 @@ pub fn DisplacementMap(
     color: Filter,
     crop: Option<SkRect>,
 ) -> Filter {
+    if crate::EFFECTS.runtime.is_none() {
+        return None;
+    }
     if !channel_selector_type_is_valid(x) || !channel_selector_type_is_valid(y) {
         return None;
     }

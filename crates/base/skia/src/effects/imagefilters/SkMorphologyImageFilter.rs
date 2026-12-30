@@ -59,7 +59,7 @@ impl SkMorphologyImageFilter {
 // Source: src/effects/imagefilters/SkMorphologyImageFilter.cpp:57-57
 impl crate::src::core::SkFlattenable::SkFlattenableView for SkMorphologyImageFilter {
     fn getFactory(&self) -> Option<crate::src::core::SkFlattenable::Factory> {
-        Some(Self::CreateProc)
+        crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
     }
     fn getTypeName(&self) -> Option<&str> {
         Some("SkMorphologyImageFilter")
@@ -115,6 +115,9 @@ impl SkMorphologyImageFilter {
 
 // Source: src/effects/imagefilters/SkMorphologyImageFilter.cpp:106-124
 fn make_morphology(kind: MorphType, radii: SkSize, input: Filter, crop: Option<SkRect>) -> Filter {
+    if crate::EFFECTS.runtime.is_none() {
+        return None;
+    }
     if radii.width() < 0.0 || radii.height() < 0.0 {
         return None;
     }
@@ -137,9 +140,7 @@ unsafe fn make_linear_morphology(
     radius: i32,
 ) -> Shader {
     crate::SkASSERT!(@source b"src/effects/imagefilters/SkMorphologyImageFilter.cpp\0".as_ptr(),136; @condition b"radius <= kMaxLinearRadius\0".as_ptr(); radius<=kMaxLinearRadius);
-    let effect = GetKnownRuntimeEffect(StableKey::kLinearMorphology)
-        .expect("native known linear morphology effect")
-        .clone();
+    let effect = GetKnownRuntimeEffect(StableKey::kLinearMorphology)?.clone();
     let mut builder = SkRuntimeEffectBuilder::new(effect);
     builder
         .child(b"child")
@@ -168,9 +169,7 @@ unsafe fn make_sparse_morphology(
     direction: MorphDirection,
     radius: i32,
 ) -> Shader {
-    let effect = GetKnownRuntimeEffect(StableKey::kSparseMorphology)
-        .expect("native known sparse morphology effect")
-        .clone();
+    let effect = GetKnownRuntimeEffect(StableKey::kSparseMorphology)?.clone();
     let mut builder = SkRuntimeEffectBuilder::new(effect);
     builder
         .child(b"child")

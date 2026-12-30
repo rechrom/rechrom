@@ -1374,7 +1374,6 @@ impl RasterShaderBlurAlgorithm {
 
 // Source: src/core/SkBlurEngine.cpp:1284-1312
 struct RasterBlurEngine {
-    fShaderBlurAlgorithm: RasterShaderBlurAlgorithm,
     fRGBA8BlurAlgorithm: Raster8888BlurAlgorithm,
     fA8BlurAlgorithm: RasterA8BlurAlgorithm,
 }
@@ -1393,7 +1392,7 @@ impl SkBlurEngine for RasterBlurEngine {
         } else if rgba8_blur {
             Some(&self.fRGBA8BlurAlgorithm)
         } else {
-            Some(&self.fShaderBlurAlgorithm)
+            crate::EFFECTS.runtime.map(|runtime| runtime.shader_blur)
         }
     }
 }
@@ -1401,7 +1400,6 @@ impl SkBlurEngine for RasterBlurEngine {
 // Source: src/core/SkBlurEngine.cpp:1316-1319
 pub fn GetRasterBlurEngine() -> &'static dyn SkBlurEngine {
     static INSTANCE: RasterBlurEngine = RasterBlurEngine {
-        fShaderBlurAlgorithm: RasterShaderBlurAlgorithm,
         fRGBA8BlurAlgorithm: Raster8888BlurAlgorithm,
         fA8BlurAlgorithm: RasterA8BlurAlgorithm,
     };

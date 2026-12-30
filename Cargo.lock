@@ -1474,6 +1474,7 @@ dependencies = [
  "gfx",
  "icu",
  "smallvec",
+ "web_capabilities",
 ]
 
 [[package]]
@@ -6264,6 +6265,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "web_capabilities"
+version = "0.0.1"
+
+[[package]]
 name = "web_font"
 version = "0.0.1"
 dependencies = [
@@ -6421,6 +6426,7 @@ dependencies = [
  "loader",
  "navigation_history",
  "url",
+ "web_capabilities",
  "webapi_bindings",
  "webidl_codegen",
  "weborigin",

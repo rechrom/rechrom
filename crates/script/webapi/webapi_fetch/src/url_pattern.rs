@@ -24,14 +24,7 @@
 //! the pinned revision, so not exposed; [`URLPattern::compareComponent`]
 //! and [`component::Component::Generate`] are translated for them.
 
-pub const AVAILABLE: bool = match option_env!("RECHROM_WEB_URL_PATTERN") {
-    Some(value) => match value.as_bytes() {
-        b"0" => false,
-        b"1" => true,
-        _ => panic!("RECHROM_WEB_URL_PATTERN must be 0 or 1"),
-    },
-    None => true,
-};
+pub const AVAILABLE: bool = foundation::WEB_MODULES.api.url_pattern;
 
 pub use crate::idl::{URL_PATTERN_BOOTSTRAP_SOURCE, URL_PATTERN_INTERFACES};
 pub const REGEXP_SOURCE: &str = include_str!("url_pattern/script_regexp.js");

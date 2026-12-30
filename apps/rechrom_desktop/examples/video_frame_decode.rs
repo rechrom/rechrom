@@ -12,7 +12,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(extension) if extension.eq_ignore_ascii_case("mov") => "video/quicktime",
         _ => "video/mp4",
     };
-    let media = platform_system::services().media;
+    let media = platform_system::options().media;
     let frame = image_decoders::video_frame_decoder::DecodeVideoFirstFrame(
         &bytes,
         mime_type,

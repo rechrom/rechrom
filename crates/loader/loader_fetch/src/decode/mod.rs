@@ -157,16 +157,16 @@ impl DecodeEngine {
         bitmap_decoder: Rc<RefCell<dyn ImageDecoder>>,
         document_image_decoder: Rc<RefCell<dyn DocumentImageDecoder>>,
     ) -> Self {
-        Self::WithImageDecoders(Some(bitmap_decoder), document_image_decoder)
+        Self::WithImageDecoders(Some(bitmap_decoder), Some(document_image_decoder))
     }
 
     pub fn WithImageDecoders(
         bitmap_decoder: Option<Rc<RefCell<dyn ImageDecoder>>>,
-        document_image_decoder: Rc<RefCell<dyn DocumentImageDecoder>>,
+        document_image_decoder: Option<Rc<RefCell<dyn DocumentImageDecoder>>>,
     ) -> Self {
         Self {
             bitmap_decoder,
-            document_image_decoder: Some(document_image_decoder),
+            document_image_decoder,
             ..Self::new()
         }
     }
@@ -377,11 +377,9 @@ impl DecodeEngine {
         mime_type: &str,
         container: &ContainerKey,
     ) -> io::Result<DecodedImageResource> {
-        let document_decoder = self
-            .document_image_decoder
-            .as_ref()
-            .ok_or_else(|| io::Error::other("document image decoder is not configured"))?;
-        if document_decoder.borrow().can_decode(&bytes, mime_type) {
+        if let Some(document_decoder) = self.document_image_decoder.as_ref()
+            .filter(|decoder| decoder.borrow().can_decode(&bytes, mime_type))
+        {
             if self.document_images.borrow().contains_key(&resource_id) {
                 return Err(io::Error::other("document image identity already exists"));
             }

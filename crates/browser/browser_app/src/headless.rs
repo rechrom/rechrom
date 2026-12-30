@@ -17,29 +17,29 @@ use std::{
 
 pub fn run(
     options: Options,
-    platform: platform::PlatformServices,
+    context_options: platform::ContextOptions,
     services: Arc<platform::host::WindowServices>,
     connect: impl FnOnce(platform::vsync::VSyncCallback)
         -> io::Result<Box<dyn platform::vsync::VSyncProvider>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    run_inner(options, platform, services, connect, #[cfg(feature = "cdp")] |_| Ok(()))
+    run_inner(options, context_options, services, connect, #[cfg(feature = "cdp")] |_| Ok(()))
 }
 
 #[cfg(feature = "cdp")]
 pub fn run_with_cdp(
     options: Options,
-    platform: platform::PlatformServices,
+    context_options: platform::ContextOptions,
     services: Arc<platform::host::WindowServices>,
     connect: impl FnOnce(platform::vsync::VSyncCallback)
         -> io::Result<Box<dyn platform::vsync::VSyncProvider>>,
     ready: impl FnOnce(crate::CdpEndpoint) -> io::Result<()>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    run_inner(options, platform, services, connect, ready)
+    run_inner(options, context_options, services, connect, ready)
 }
 
 fn run_inner(
     options: Options,
-    platform: platform::PlatformServices,
+    context_options: platform::ContextOptions,
     services: Arc<platform::host::WindowServices>,
     connect: impl FnOnce(platform::vsync::VSyncCallback)
         -> io::Result<Box<dyn platform::vsync::VSyncProvider>>,
@@ -56,7 +56,7 @@ fn run_inner(
         );
     }
     let profile = crate::profile::Profile::open(options.user_data_dir.as_deref());
-    let context = crate::browser_context::create(platform, &options, true, &profile)?;
+    let context = crate::browser_context::create(context_options, &options, true, &profile)?;
     let frame_source = crate::begin_frame_source::OrderedBeginFrameSource::new(connect)?;
     let mailbox: engine::FrameMailbox = Arc::new(Mutex::new(None));
     let (events, receiver) = mpsc::channel();

@@ -40,7 +40,7 @@ impl SkShader for SkEmptyShader {
 // Source: src/shaders/SkEmptyShader.h:42-42
 impl crate::src::core::SkFlattenable::SkFlattenableView for SkEmptyShader {
     fn getFactory(&self) -> Option<crate::src::core::SkFlattenable::Factory> {
-        Some(Self::CreateProc)
+        crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
     }
     fn getTypeName(&self) -> Option<&str> {
         Some("SkEmptyShader")

@@ -203,7 +203,7 @@ impl SkFlattenable for SkComposePathEffect {
 }
 impl crate::src::core::SkFlattenable::SkFlattenableView for SkComposePathEffect {
     fn getFactory(&self) -> Option<crate::src::core::SkFlattenable::Factory> {
-        Some(Self::CreateProc)
+        crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
     }
 
     // Actual native SK_FLATTENABLE_HOOKS dispatch and inherited pair serialization.
@@ -323,7 +323,7 @@ impl SkFlattenable for SkSumPathEffect {
 }
 impl crate::src::core::SkFlattenable::SkFlattenableView for SkSumPathEffect {
     fn getFactory(&self) -> Option<crate::src::core::SkFlattenable::Factory> {
-        Some(Self::CreateProc)
+        crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
     }
 
     fn flatten(

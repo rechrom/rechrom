@@ -280,7 +280,7 @@ macro_rules! owner {
         }
         impl SkFlattenableView for $ty {
             fn getFactory(&self) -> Option<Factory> {
-                Some(Self::CreateProc)
+                crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
             }
             fn getTypeName(&self) -> Option<&str> {
                 Some($name)

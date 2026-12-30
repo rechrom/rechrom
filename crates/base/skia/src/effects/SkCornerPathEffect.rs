@@ -197,7 +197,7 @@ impl crate::src::core::SkFlattenable::SkFlattenableView for SkCornerPathEffectIm
     }
     // Source: src/effects/SkCornerPathEffect.cpp:167-167
     fn getFactory(&self) -> Option<crate::src::core::SkFlattenable::Factory> {
-        Some(Self::CreateProc)
+        crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
     }
     // Source: src/effects/SkCornerPathEffect.cpp:168-168
     fn getTypeName(&self) -> Option<&str> {

@@ -38,8 +38,9 @@ impl SkBlenders {
             }
         }
 
-        let effect = GetKnownRuntimeEffect(StableKey::kArithmetic)
-            .expect("native arithmetic runtime effect");
+        let Some(effect) = GetKnownRuntimeEffect(StableKey::kArithmetic) else {
+            return sk_sp::default();
+        };
         let uniforms = [k1, k2, k3, k4, if enforce_premul { 0.0 } else { 1.0 }];
         let data = unsafe {
             SkData::MakeWithCopy(

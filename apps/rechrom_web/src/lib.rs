@@ -61,47 +61,14 @@ impl Browser {
             "http" => platform::NetworkTransport::http(wire),
             _ => return Err(io::ErrorKind::InvalidInput.into()),
         };
-        let services = platform_web::services(http, cores, navigator, pointers);
+        let context_options = platform_web::options(http, cores, navigator, pointers);
         // Only the selected preset is reachable from the Wasm entry point.
         // The engine uses the same per-context registry in either build.
         let host_script = option_env!("RECHROM_HOST_SCRIPT").is_some();
         let quickjs = !host_script && option_env!("RECHROM_NO_SCRIPT").is_none();
         let minimal = option_env!("RECHROM_MINIMAL_WEB_API").is_some();
         let features: fn(Option<&std::path::Path>) -> browser_app::WebFeatures = if minimal || host_script {
-            |profile| {
-                let mut features = browser_app::web_modules::minimal(profile);
-                if browser_app::web_modules::PerformanceTimeline::AVAILABLE {
-                    features.web_api.register(browser_app::web_modules::PerformanceTimeline);
-                }
-                if browser_app::web_modules::StreamPipes::AVAILABLE {
-                    features.web_api.register(browser_app::web_modules::StreamPipes);
-                }
-                if browser_app::web_modules::DOMGeometry::AVAILABLE {
-                    features.web_api.register(browser_app::web_modules::DOMGeometry);
-                }
-                if browser_app::web_modules::SVGDOM::AVAILABLE {
-                    features.web_api.register(browser_app::web_modules::SVGDOM);
-                }
-                if browser_app::web_modules::Canvas2D::AVAILABLE {
-                    features.web_api.register(browser_app::web_modules::Canvas2D);
-                }
-                if browser_app::web_modules::HTMLMedia::AVAILABLE {
-                    features.web_api.register(browser_app::web_modules::HTMLMedia);
-                }
-                if browser_app::web_modules::XPath::AVAILABLE {
-                    features.web_api.register(browser_app::web_modules::XPath);
-                }
-                if browser_app::web_modules::URLPattern::AVAILABLE {
-                    features.web_api.register(browser_app::web_modules::URLPattern);
-                }
-                if browser_app::web_modules::WebAnimations::AVAILABLE {
-                    features.web_api.register(browser_app::web_modules::WebAnimations);
-                }
-                if browser_app::web_modules::FontLoading::AVAILABLE {
-                    features.web_api.register(browser_app::web_modules::FontLoading);
-                }
-                features
-            }
+            browser_app::web_modules::selected
         } else {
             browser_app::web_modules::full
         };
@@ -185,7 +152,7 @@ impl Browser {
         let (tx, messages) = mpsc::channel();
         let mut app = Application::new(
             options,
-            services,
+            context_options,
             Arc::new(move |event| {
                 if tx.send(event).is_ok() {
                     platform_web::notify()

@@ -48,4 +48,5 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 # Impl traits, dispatch functions, registration entries and bootstrap
 # installation into OUT_DIR.
 [build-dependencies]
+web_capabilities = { path = "../../../base/web_capabilities" }
 webidl_codegen = { path = "../webidl_codegen" }

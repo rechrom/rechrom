@@ -7,14 +7,7 @@ use webapi_html::html_media_element::{BOOTSTRAP_SOURCE, MEDIA_NATIVE};
 pub struct HTMLMedia;
 
 impl HTMLMedia {
-    pub const AVAILABLE: bool = match option_env!("RECHROM_WEB_HTML_MEDIA") {
-        Some(value) => match value.as_bytes() {
-            b"0" => false,
-            b"1" => true,
-            _ => panic!("RECHROM_WEB_HTML_MEDIA must be 0 or 1"),
-        },
-        None => true,
-    };
+    pub const AVAILABLE: bool = foundation::WEB_MODULES.api.html_media;
 
     pub fn installed(features: &WebApiFeatures) -> bool {
         Self::AVAILABLE && features.modules().natives.iter().any(|n| n.name == MEDIA_NATIVE)

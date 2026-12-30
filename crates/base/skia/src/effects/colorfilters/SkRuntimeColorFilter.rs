@@ -69,7 +69,7 @@ impl Drop for SkRuntimeColorFilter {
 impl SkFlattenableView for SkRuntimeColorFilter {
     // Source: src/effects/colorfilters/SkRuntimeColorFilter.h:41-41
     fn getFactory(&self) -> Option<Factory> {
-        Some(Self::CreateProc)
+        crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
     }
     // Source: src/effects/colorfilters/SkRuntimeColorFilter.h:35-35
     fn flatten(&self, buffer: &mut dyn SkWriteBuffer) -> Result<(), crate::RasterError> {
@@ -243,20 +243,57 @@ pub fn Lerp(
     }
     let effect = crate::src::core::SkKnownRuntimeEffects::GetKnownRuntimeEffect(
         crate::src::core::SkKnownRuntimeEffects::StableKey::kLerp,
-    )
-    .expect("native known lerp effect");
+    )?;
     let data =
         unsafe { SkData::MakeWithCopy(weight.to_ne_bytes().as_ptr(), core::mem::size_of::<f32>()) };
     effect.makeColorFilterFromFilters(Some(data), &[cf0, cf1])
 }
 // Source: src/effects/colorfilters/SkRuntimeColorFilter.cpp:162-168
 pub fn MakeLumaColorFilter() -> Option<Arc<dyn crate::src::core::SkColorFilter::SkColorFilter>> {
+    if crate::EFFECTS.runtime.is_none() {
+        return Some(Arc::new(Luma));
+    }
     let effect = crate::src::core::SkKnownRuntimeEffects::GetKnownRuntimeEffect(
         crate::src::core::SkKnownRuntimeEffects::StableKey::kLuma,
-    )
-    .expect("native known luma effect");
+    )?;
     effect.makeColorFilterNoChildren(Some(SkData::MakeEmpty()))
 }
+// In the raster-only embedding, bind the existing premultiplied sk_luma
+// operation directly. A color matrix would unpremultiply the input first.
+// Source: src/core/SkKnownRuntimeEffects.cpp:419-430, src/opts/SkRasterPipeline_opts.h:3664-3667.
+struct Luma;
+impl SkFlattenableView for Luma {
+    fn getFactory(&self) -> Option<Factory> {
+        None
+    }
+    fn getTypeName(&self) -> Option<&str> {
+        None
+    }
+    fn getFlattenableType(&self) -> Type {
+        Type::kSkColorFilter_Type
+    }
+}
+impl crate::src::core::SkColorFilter::SkColorFilter for Luma {}
+impl super::SkColorFilterBase::SkColorFilterBase for Luma {
+    unsafe fn appendStages(
+        &self,
+        rec: &SkStageRec<'_>,
+        _opaque: bool,
+    ) -> Result<bool, crate::RasterError> {
+        use crate::src::core::SkRasterPipelineOpList::SkRasterPipelineOp as Op;
+        // Both stages are context-free and the caller owns the pipeline.
+        unsafe {
+            let p = &mut *rec.fPipeline;
+            p.append(Op::bt709_luminance_or_luma_to_alpha, core::ptr::null_mut());
+            p.append(Op::clamp_a_01, core::ptr::null_mut());
+        }
+        Ok(true)
+    }
+    fn r#type(&self) -> super::SkColorFilterBase::Type {
+        super::SkColorFilterBase::Type::kRuntime
+    }
+}
+
 // Source: src/effects/colorfilters/SkRuntimeColorFilter.cpp:170-181
 // The actual kNumColors declaration is include/effects/SkOverdrawColorFilter.h:28.
 // The newly admitted header owns the actual class and count.
@@ -272,7 +309,7 @@ pub fn MakeWithSkColors(
         SkKnownRuntimeEffects::{GetKnownRuntimeEffect, StableKey},
     };
     let overdrawEffect =
-        GetKnownRuntimeEffect(StableKey::kOverdraw).expect("native known overdraw effect");
+        GetKnownRuntimeEffect(StableKey::kOverdraw)?;
     let data = unsafe {
         SkData::MakeUninitialized(
             SkOverdrawColorFilter::kNumColors as usize * core::mem::size_of::<SkPMColor4f>(),

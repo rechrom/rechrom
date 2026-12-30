@@ -10,6 +10,7 @@ members = [
     "crates/script/quickjs_tools",
     "crates/script/wasm_engine",
     "crates/base/foundation",
+    "crates/base/web_capabilities",
     "crates/base/weborigin",
     "crates/base/style_values",
     "crates/base/display_values",

@@ -3,12 +3,12 @@
 The desktop executable selects providers in `apps/rechrom_desktop/src/main.rs`.
 The shared application in `crates/browser/browser_app` depends on the
 `platform` contracts. An embedder can depend on `browser` and `platform` alone. It can also use
-`platform_system::services()` for the current target without creating a
+`platform_system::options()` for the current target without creating a
 desktop event loop.
 
 | Lifetime | Input from the host | Browser owner |
 | --- | --- | --- |
-| Browser context | `PlatformServices` supplies HTTP transport, fonts, media, pointer devices, colors, user agent facts, available parallelism, deadline timers and thread initialization | `BrowserContext` shares these services, network options and executors across pages |
+| Browser context | `ContextOptions` supplies HTTP transport, fonts, media, pointer devices, colors, user agent facts, available parallelism, deadline timers and thread initialization | `BrowserContext` shares these services, network options and executors across pages |
 | Page and its local frames | `InputPreferences`, `RendererTheme` and `CompositorPreferences` in the page environment | The widget installs input conventions on document attachment and passes the initial compositor configuration through `ProxyImplInit` |
 | Window | `WindowServices`, `PlatformWindow` and `WindowEventLoop` supply system operations and events | The application owns tabs, controls, navigation and surface routing |
 | Window text input | `TextInputProvider` connects the native text client to one window | The focused Page owns the text, selection and composition |
@@ -35,14 +35,14 @@ cookie access, CORS, CSP, redirects and response limits.
 ```
 
 Desktop, iOS and Android inject socket pools through
-`platform_system::services()`. The pool reports the actual peer before
+`platform_system::options()`. The pool reports the actual peer before
 sending a request, including on a reused connection. The Web host injects
 anonymous same-origin Fetch and rejects redirects that Fetch cannot expose.
 A transfer reads only when polled. Dropping it cancels the exchange.
 
 Standalone services and loader options default to offline. Local resources
 remain available. To load an HTTP URL, pass host services to
-`browser::page::OpenUrlWithPlatform` or `browser::RenderUrlWithPlatform`
+`browser::page::OpenUrlWithOptions` or `browser::RenderUrlWithOptions`
 (with the synchronous presenter enabled). Direct loader callers set
 `DefaultURLLoaderOptions.backend` to `services.http.clone()`. The synchronous
 HTTP helpers also take explicit options.
@@ -176,17 +176,17 @@ of the field for selection and replacement.
 
 ## Standalone pages
 
-Start with `PlatformServices::default()` for portable defaults, or override
+Start with `ContextOptions::default()` for portable defaults, or override
 individual fields on the system bundle. For example, a host can set an
 overlap cap for page scrolling before creating a Page.
 
 ```rust
-let mut services = platform_system::services();
-services.input.scroll.page_overlap_limit = Some(40);
-let host = browser::CreatePageHostEnvironmentWithPlatform(800, 600, &services);
+let mut options = platform_system::options();
+options.input.scroll.page_overlap_limit = Some(40);
+let host = browser::CreatePageHostEnvironmentWithOptions(800, 600, &options);
 ```
 
-Set `BrowserContext::platform` to the chosen bundle and reuse the context
+Set `BrowserContext::options` to the chosen bundle and reuse the context
 across Pages. A window host captures `WindowServices::page_services()?` on
 the UI sequence. Its `PageServices` value carries text preferences, cursor
 size, time zone and factories for document-local services. The document

@@ -304,7 +304,7 @@ impl SkRuntimeShader {
 }
 impl crate::src::core::SkFlattenable::SkFlattenableView for SkRuntimeShader {
     fn getFactory(&self) -> Option<crate::src::core::SkFlattenable::Factory> {
-        Some(Self::CreateProc)
+        crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
     }
     fn flatten(
         &self,

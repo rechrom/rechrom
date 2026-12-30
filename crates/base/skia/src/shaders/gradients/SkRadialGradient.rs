@@ -16,7 +16,7 @@ impl SkRadialGradient {
 // Source: src/shaders/gradients/SkRadialGradient.h:38-38
 impl crate::src::core::SkFlattenable::SkFlattenableView for SkRadialGradient {
     fn getFactory(&self) -> Option<crate::src::core::SkFlattenable::Factory> {
-        Some(Self::CreateProc)
+        crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
     }
     fn getTypeName(&self) -> Option<&str> {
         Some("SkRadialGradient")

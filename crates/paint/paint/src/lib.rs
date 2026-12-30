@@ -98,13 +98,15 @@ pub mod testing {
 /// family fills only its own entries, so the order does not change the
 /// result; it is fixed so the table is built the same way every time. The
 /// PaintEngine builds it at construction.
-pub(crate) fn CreatePainterRegistry() -> paint_painter_base::PainterRegistry {
+pub(crate) fn CreatePainterRegistry(
+    svg: Option<fn(&mut paint_painter_base::PainterRegistry)>,
+) -> paint_painter_base::PainterRegistry {
     let mut registry = paint_painter_base::PainterRegistry::default();
     paint_painter_box::registration::Register(&mut registry);
     paint_painter_inline::registration::Register(&mut registry);
     paint_painter_table::registration::Register(&mut registry);
-    if foundation::SVG_ENABLED {
-        paint_painter_svg::registration::Register(&mut registry);
+    if let Some(register) = svg {
+        register(&mut registry);
     }
     paint_painter_forms::registration::Register(&mut registry);
     paint_painter_replaced::registration::Register(&mut registry);

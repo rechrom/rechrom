@@ -17,8 +17,8 @@ use std::sync::Arc;
 
 /// Default services for an independent Page or a desktop host. No event loop
 /// is created. Embedders can replace individual factories before assembly.
-pub fn services() -> platform::PlatformServices {
-    platform::PlatformServices {
+pub fn options() -> platform::ContextOptions {
+    platform::ContextOptions {
         http: platform::NetworkTransport::pooled(Arc::new(platform_http::Sockets)),
         fonts: platform::font::Fonts::new(NativeFontProvider),
         input: input_preferences(),

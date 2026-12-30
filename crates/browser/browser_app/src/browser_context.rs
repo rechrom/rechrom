@@ -2,15 +2,15 @@
 use std::{io, sync::Arc};
 
 pub(crate) fn create(
-    mut platform: platform::PlatformServices,
+    mut context_options: platform::ContextOptions,
     app: &crate::Options,
     headless: bool,
     profile: &crate::profile::Profile,
 ) -> io::Result<Arc<browser::BrowserContext>> {
     if let Some(provider) = &app.fonts {
-        platform.fonts = provider.create_services().into();
+        context_options.fonts = provider.create_services().into();
     } else {
-        platform.fonts.resolve();
+        context_options.fonts.resolve();
     }
     let mut options = loader::network::DefaultURLLoaderOptions::default();
     // One cookie store per profile: StoragePartitionImpl's NetworkContext
@@ -18,7 +18,7 @@ pub(crate) fn create(
     // RestrictedCookieManager and every URLLoader of that partition use
     // (services/network/network_context.cc). A navigation's new Page reads
     // and writes the same store as the Page it replaces.
-    options.backend = platform.http.clone();
+    options.backend = context_options.http.clone();
     options.cookie_store = Some(profile.cookies.clone());
     // Keep the process-wide admission window bounded. Letting every discovered
     // subresource enter one HTTP/2 connection at once can exhaust the peer's
@@ -29,7 +29,7 @@ pub(crate) fn create(
     options.trace_requests = std::env::var_os("BROWSER_APP_TRACE_NETWORK").is_some();
     crate::user_agent_metadata::configure(
         &mut options,
-        &platform.user_agent,
+        &context_options.user_agent,
         headless,
         app.user_agent.as_deref(),
     )?;
@@ -42,8 +42,8 @@ pub(crate) fn create(
         images: app.images.clone(),
         features: (app.features)(profile.path.as_deref()),
         network: options,
-        threads: page_threads(&platform)?,
-        platform,
+        threads: page_threads(&context_options)?,
+        options: context_options,
     }))
 }
 
@@ -51,7 +51,7 @@ pub(crate) fn create(
 /// remains independent; only finite background work runs on these shared
 /// workers, as it does on Chromium's browser/renderer worker pools.
 fn page_threads(
-    platform: &platform::PlatformServices,
+    context_options: &platform::ContextOptions,
 ) -> io::Result<browser::page::PageThreads> {
     let inline = std::env::var("RECHROM_EXECUTOR").as_deref() == Ok("inline");
     let (executor, script_compile_executor, compositor_executor, raster_executor): (
@@ -74,19 +74,19 @@ fn page_threads(
         // than the image-decode sequence (script_streamer.cc:1104-1109), so a
         // document with several large bundles cannot make decode or compile
         // wait behind the other class of work.
-        let parallelism = platform.available_parallelism.map_or(2, std::num::NonZeroUsize::get);
+        let parallelism = context_options.available_parallelism.map_or(2, std::num::NonZeroUsize::get);
         let compile_lanes = script_compile_lanes(parallelism);
         let raster_lanes = renderer_raster_lanes(parallelism);
         use crate::thread_stack::{COMPOSITOR, RENDER, SCRIPT};
         let pool = |name: &str, stack_bytes, lanes, initialize: platform::ThreadInitializer| -> io::Result<Arc<dyn executor::Executor>> {
             Ok(Arc::new(executor::PoolExecutor::new_with_timer(
-                name, stack_bytes, lanes, initialize, (platform.create_timer)()?,
+                name, stack_bytes, lanes, initialize, (context_options.create_timer)()?,
             )?))
         };
         (
             pool("page-work", RENDER, 2, Arc::new(|| {}))?,
             pool("page-script-compile", SCRIPT, compile_lanes, Arc::new(|| {}))?,
-            pool("page-compositor", COMPOSITOR, 1, platform.presentation_thread.clone())?,
+            pool("page-compositor", COMPOSITOR, 1, context_options.presentation_thread.clone())?,
             pool("page-raster", RENDER, raster_lanes, Arc::new(|| {}))?,
         )
     };

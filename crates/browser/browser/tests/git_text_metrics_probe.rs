@@ -81,7 +81,7 @@ fn git_text_metrics_probe() {
     let _heap = foundation::LayoutHeapScope::new();
     let requests = Rc::new(RefCell::new(Vec::new()));
     let options = loader::network::DefaultURLLoaderOptions {
-        backend: platform_system::services().http,
+        backend: platform_system::options().http,
         ..Default::default()
     };
     let loader = Rc::new(RefCell::new(RecordingLoader {

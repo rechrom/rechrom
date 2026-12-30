@@ -2172,7 +2172,9 @@ impl FilterResult {
     > {
         let mut parts = self.analyzed_shader_prefix(ctx, sampling, analysis);
         // Source: src/core/SkImageFilterTypes.cpp:1437-1453
-        if analysis.contains(BoundsAnalysis::kRequiresDecalInLayerSpace) {
+        if crate::EFFECTS.runtime.is_some()
+            && analysis.contains(BoundsAnalysis::kRequiresDecalInLayerSpace)
+        {
             crate::SkASSERT!(@source b"src/core/SkImageFilterTypes.cpp\0".as_ptr(),1438; @condition b"fTileMode == SkTileMode::kDecal\0".as_ptr(); self.fTileMode==crate::include::core::SkTileMode::SkTileMode::kDecal);
             let effect = crate::src::core::SkKnownRuntimeEffects::GetKnownRuntimeEffect(
                 crate::src::core::SkKnownRuntimeEffects::StableKey::kDecal,
@@ -2635,7 +2637,8 @@ impl FilterResult {
             if fills {
                 analysis |= BoundsAnalysis::kHasLayerFillingEffect;
             }
-            if decalLeaks {
+            // Without the layer-space SkSL shader keep the image shader's decal tile mode.
+            if crate::EFFECTS.runtime.is_some() && decalLeaks {
                 let mut scaleFactors = [0.0; 2];
                 if !(netTransform.geometry().getMinMaxScales(&mut scaleFactors)
                     && SkScalarNearlyEqual(scaleFactors[0], 1.0, 0.2)

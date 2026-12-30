@@ -24,7 +24,7 @@ pub use image_decoders::{DefaultImageProvider, ImageProvider, image_decoder};
 pub use webcrypto::{CryptoCompletion, CryptoError, CryptoOperation, CryptoProvider, DefaultCryptoProvider};
 pub mod web_modules {
     pub use crate::web_features::DedicatedWorker;
-    pub use webapi::modules::{Canvas2D, DOMGeometry, FontLoading, HTMLMedia, IndexedDB, PerformanceTimeline, StreamPipes, SVGDOM, URLPattern, WebAnimations, WebAudio, WebGL, WebGPU, XPath};
+    pub use webapi::modules::{WebApiModules, Canvas2D, DOMGeometry, FontLoading, HTMLMedia, IndexedDB, PerformanceTimeline, StreamPipes, SVGDOM, URLPattern, WebAnimations, WebAudio, WebGL, WebGPU, XPath};
 }
 pub mod dom_mutation;
 mod form_submission;
@@ -57,8 +57,14 @@ mod test_thread;
 // Shared Layout registry; missing source package slots retain source
 // capability errors, and are not replaced with generic boxes.
 pub fn CreateLayoutRegistry() -> LayoutRegistry {
-    layout::CreateLayoutRegistry(layout::LayoutPlatformServices {
-        svg_shape_path: foundation::SVG_ENABLED.then_some(paint_skia::svg_shape_path::CreateSvgShapePath),
+    fn register_svg(registry: &mut LayoutRegistry) {
+        layout::LayoutOptions::RegisterSVG(
+            registry,
+            paint_skia::svg_shape_path::CreateSvgShapePath,
+        );
+    }
+    layout::CreateLayoutRegistry(layout::LayoutOptions {
+        svg: foundation::WEB_MODULES.svg.map(|_| register_svg as _),
         shape_coverage: Some(&paint_skia::shape_coverage::SkiaShapeCoverageRasterizer),
     })
 }
@@ -131,7 +137,7 @@ fn installed_layout_algorithms_keep_their_performance_owner() {
             "layout_algo_forms",
         ),
     ];
-    if foundation::SVG_ENABLED {
+    if foundation::WEB_MODULES.svg.is_some() {
         support_owners.push((
             "svg_support",
             registry.algorithms.svg_support.performance_owner,
@@ -157,6 +163,17 @@ fn installed_layout_algorithms_keep_their_performance_owner() {
     for (slot, actual, expected) in support_owners {
         assert_eq!(actual, Some(expected), "{slot} owner");
     }
+}
+
+/// The document decoder is independent of the bitmap provider. Delay all
+/// environment and layout construction until the embedding requests SVG.
+pub(crate) fn document_image_decoder(
+    svg: Option<foundation::SvgRendering>,
+    host: &PageHostEnvironment,
+) -> Option<std::rc::Rc<RefCell<dyn image_resource::DocumentImageDecoder>>> {
+    svg?;
+    let decoder = CreateSVGImageDecoderWithEnvironment(&CreateLayoutRegistry(), host);
+    Some(std::rc::Rc::new(RefCell::new(decoder)))
 }
 
 /// Assemble an isolated SVG document with the browser's retained UA rules.
@@ -199,7 +216,7 @@ pub fn CreateSVGImageDecoderWithEnvironment(
 pub type BrowserFontBackendFactory = Option<std::sync::Arc<dyn font_engine::embedder::FontBackendFactory>>;
 
 /// Standalone frames use the built-in font backend. Native hosts pass
-/// their backend through PlatformServices::fonts instead.
+/// their backend through ContextOptions::fonts instead.
 pub fn CreateBrowserFontBackendFactory() -> BrowserFontBackendFactory {
     None
 }
@@ -313,9 +330,9 @@ fn pointer_settings(devices: platform::pointer_device::PointerDevices)
 }
 
 /// Create a standalone environment using bundled fonts and portable defaults.
-/// Hosts supply their services via CreatePageHostEnvironmentWithPlatform.
+/// Hosts supply their options via CreatePageHostEnvironmentWithOptions.
 pub fn CreatePageHostEnvironment(width: u32, height: u32) -> PageHostEnvironment {
-    CreatePageHostEnvironmentWithPlatform(width, height, &platform::PlatformServices::default())
+    CreatePageHostEnvironmentWithOptions(width, height, &platform::ContextOptions::default())
 }
 
 pub fn CreatePageHostEnvironmentWithFontBackendFactory(
@@ -323,49 +340,20 @@ pub fn CreatePageHostEnvironmentWithFontBackendFactory(
     height: u32,
     font_backend_factory: BrowserFontBackendFactory,
 ) -> PageHostEnvironment {
-    let mut services = platform::PlatformServices::default();
-    services.fonts.backend = font_backend_factory;
-    CreatePageHostEnvironmentWithPlatform(width, height, &services)
+    let mut options = platform::ContextOptions::default();
+    options.fonts.backend = font_backend_factory;
+    CreatePageHostEnvironmentWithOptions(width, height, &options)
 }
 
-pub fn CreatePageHostEnvironmentWithPlatform(
+pub fn CreatePageHostEnvironmentWithOptions(
     width: u32,
     height: u32,
-    services: &platform::PlatformServices,
+    options: &platform::ContextOptions,
 ) -> PageHostEnvironment {
     // Standalone Page constructors preserve the standard Web Crypto and media backends.
     // BrowserContext supplies the embedding's selection independently.
-    let mut host = page_environment(width, height, services, None);
-    if web_modules::PerformanceTimeline::AVAILABLE {
-        host.web_api.register(web_modules::PerformanceTimeline);
-    }
-    if web_modules::StreamPipes::AVAILABLE {
-        host.web_api.register(web_modules::StreamPipes);
-    }
-    if web_modules::DOMGeometry::AVAILABLE {
-        host.web_api.register(web_modules::DOMGeometry);
-    }
-    if web_modules::SVGDOM::AVAILABLE {
-        host.web_api.register(web_modules::SVGDOM);
-    }
-    if web_modules::Canvas2D::AVAILABLE {
-        host.web_api.register(web_modules::Canvas2D);
-    }
-    if web_modules::HTMLMedia::AVAILABLE {
-        host.web_api.register(web_modules::HTMLMedia);
-    }
-    if web_modules::XPath::AVAILABLE {
-        host.web_api.register(web_modules::XPath);
-    }
-    if web_modules::URLPattern::AVAILABLE {
-        host.web_api.register(web_modules::URLPattern);
-    }
-    if web_modules::WebAnimations::AVAILABLE {
-        host.web_api.register(web_modules::WebAnimations);
-    }
-    if web_modules::FontLoading::AVAILABLE {
-        host.web_api.register(web_modules::FontLoading);
-    }
+    let mut host = page_environment(width, height, options, None);
+    host.web_api.register(foundation::WEB_MODULES.api);
     host.web_api.crypto = Some(std::sync::Arc::new(DefaultCryptoProvider));
     host.web_api.images = Some(std::sync::Arc::new(DefaultImageProvider));
     host.set_media_provider(Some(std::sync::Arc::new(DefaultMediaProvider::default())));
@@ -375,7 +363,7 @@ pub fn CreatePageHostEnvironmentWithPlatform(
 fn page_environment(
     width: u32,
     height: u32,
-    services: &platform::PlatformServices,
+    options: &platform::ContextOptions,
     intl: Option<&IntlProvider>,
 ) -> PageHostEnvironment {
     PageHostEnvironment {
@@ -385,29 +373,29 @@ fn page_environment(
             |p| p.word_break.clone(),
         ),
         collation: intl.map(|p| p.collation.clone()),
-        font_services: services.fonts.resolve().clone(),
-        input: services.input,
-        compositor: services.compositor,
-        navigator_platform: services.user_agent.navigator.clone(),
-        execution_context: services.execution_context,
-        media: services.media.clone(),
-        environment: frame_environment_for_view(width, height, services),
+        font_services: options.fonts.resolve().clone(),
+        input: options.input,
+        compositor: options.compositor,
+        navigator_platform: options.user_agent.navigator.clone(),
+        execution_context: options.execution_context,
+        media: options.media.clone(),
+        environment: frame_environment_for_view(width, height, options),
         layout_size: Size {
             width: f64::from(width),
             height: f64::from(height),
         },
         viewport: Some(CreateViewportGeometry(width, height)),
-        fonts: prepared_font_catalog(&services.fonts),
-        pointer_device: pointer_settings((services.pointer_devices)()),
+        fonts: prepared_font_catalog(&options.fonts),
+        pointer_device: pointer_settings((options.pointer_devices)()),
     }
 }
 
 /// A staging Document can use the same screen and style inputs without
-/// constructing a Page, its interaction services or a script agent.
+/// constructing a Page, its interaction options or a script agent.
 fn frame_environment_for_view(
     width: u32,
     height: u32,
-    services: &platform::PlatformServices,
+    options: &platform::ContextOptions,
 ) -> FrameEnvironment {
     FrameEnvironment {
         // Standalone Pages have one virtual display until the embedder
@@ -417,9 +405,9 @@ fn frame_environment_for_view(
             1.0,
         )),
         ..frame_environment(
-            services.fonts.backend.clone(),
-            (services.system_colors)(),
-            services.theme,
+            options.fonts.backend.clone(),
+            (options.system_colors)(),
+            options.theme,
         )
     }
 }
@@ -545,18 +533,18 @@ pub fn CreatePlatformFontCatalog() -> FontFaceCatalog {
 /// navigation. A hierarchical in-memory document URL preserves the source
 /// URL semantics required by same-document SVG/CSS fragment references.
 pub fn RenderHtml(source: &str, width: u32, height: u32) -> Vec<u8> {
-    RenderHtmlWithPlatform(source, width, height, &platform::PlatformServices::default())
+    RenderHtmlWithOptions(source, width, height, &platform::ContextOptions::default())
 }
 
 #[cfg(any(test, feature = "synchronous_presenter"))]
-pub fn RenderHtmlWithPlatform(
+pub fn RenderHtmlWithOptions(
     source: &str,
     width: u32,
     height: u32,
-    platform: &platform::PlatformServices,
+    context_options: &platform::ContextOptions,
 ) -> Vec<u8> {
     let options = loader::network::DefaultURLLoaderOptions {
-        backend: platform.http.clone(),
+        backend: context_options.http.clone(),
         ..Default::default()
     };
     let mut loader = loader::network::DefaultURLLoader::new(options.clone())
@@ -572,7 +560,7 @@ pub fn RenderHtmlWithPlatform(
         .expect("HTML render source registration failed");
     let mut page = page::OpenUrlWithDefaultLoader(
         url,
-        CreatePageHostEnvironmentWithPlatform(width, height, platform),
+        CreatePageHostEnvironmentWithOptions(width, height, context_options),
         std::rc::Rc::new(RefCell::new(page::NullPageClient::default())),
         options,
         loader,
@@ -616,22 +604,22 @@ pub fn RenderFile(path: &Path, width: u32, height: u32) -> io::Result<Vec<u8>> {
 
 #[cfg(any(test, feature = "synchronous_presenter"))]
 pub fn RenderUrl(url: &str, width: u32, height: u32) -> std::io::Result<Vec<u8>> {
-    RenderUrlWithPlatform(url, width, height, &platform::PlatformServices::default())
+    RenderUrlWithOptions(url, width, height, &platform::ContextOptions::default())
 }
 
 #[cfg(any(test, feature = "synchronous_presenter"))]
-pub fn RenderUrlWithPlatform(
+pub fn RenderUrlWithOptions(
     url: &str,
     width: u32,
     height: u32,
-    platform: &platform::PlatformServices,
+    context_options: &platform::ContextOptions,
 ) -> std::io::Result<Vec<u8>> {
-    let mut page = page::OpenUrlWithPlatform(
+    let mut page = page::OpenUrlWithOptions(
         url,
         width,
         height,
         std::rc::Rc::new(RefCell::new(page::NullPageClient::default())),
-        platform,
+        context_options,
     )?;
     page.RunTask()?;
     RenderPagePng(&mut page, width, height)
@@ -864,7 +852,7 @@ mod tests {
                 stream.write_all(response.as_bytes()).unwrap();
             }
         });
-        let png = RenderUrlWithPlatform(
+        let png = RenderUrlWithOptions(
             &format!("http://127.0.0.1:{port}/start"), 400, 320,
             &crate::test_thread::network_platform(),
         ).unwrap();

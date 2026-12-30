@@ -216,13 +216,11 @@ system fonts and use its own thread initializer.
 
 ```rust
 fn context(start_thread: platform::ThreadInitializer) -> browser::BrowserContext {
-    let mut platform = platform_system::services();
-    platform.presentation_thread = start_thread;
+    let mut options = platform_system::options();
+    options.presentation_thread = start_thread;
     browser::BrowserContext {
-        intl: None,
-        network: Default::default(),
-        platform,
-        threads: Default::default(),
+        options,
+        ..Default::default()
     }
 }
 ```
@@ -243,16 +241,16 @@ factories belong to the context and reach each Window through its Page.
 Each Page and worker calls `fonts.create_provider` on its own sequence.
 Pass the context's `fonts` to `CreateWorkerCanvasServicesWithFonts` and
 `fonts.render` to `NewCompositorServices` and the window renderer. The
-standalone constructors use `platform::PlatformServices::default()`. This
+standalone constructors use `platform::ContextOptions::default()`. This
 keeps bundled and document fonts, a fine hover pointer and silent media
 defaults without querying the OS. To opt into native services use
-`CreatePageHostEnvironmentWithPlatform` or `BrowserContext::page_environment`.
+`CreatePageHostEnvironmentWithOptions` or `BrowserContext::page_environment`.
 
 The host supplies the UA string and matching client hints in
 `BrowserContext::network`. The standalone transport uses the Rechrom
 product token and omits client hints. The app samples the platform once
 when constructing a context. Page, worker and XHR share that context.
-Set `platform.user_agent.navigator` for the legacy `navigator.platform`
+Set `context.options.user_agent.navigator` for the legacy `navigator.platform`
 value. A dedicated worker inherits this value and the UA string from its
 creating Window. The thread provider only needs to start the thread and
 supply its runtime services.

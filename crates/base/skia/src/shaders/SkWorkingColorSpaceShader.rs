@@ -183,7 +183,7 @@ impl SkShaderBase for SkWorkingColorSpaceShader {
 // Source: src/shaders/SkWorkingColorSpaceShader.h:63-63
 impl crate::src::core::SkFlattenable::SkFlattenableView for SkWorkingColorSpaceShader {
     fn getFactory(&self) -> Option<crate::src::core::SkFlattenable::Factory> {
-        Some(Self::CreateProc)
+        crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
     }
     fn getTypeName(&self) -> Option<&str> {
         Some("SkWorkingColorSpaceShader")

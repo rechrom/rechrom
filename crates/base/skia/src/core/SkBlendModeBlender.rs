@@ -23,7 +23,7 @@ impl SkBlendModeBlender {
     }
     // Source: src/core/SkBlendModeBlender.h:28-28
     fn factory_impl(&self) -> Option<crate::src::core::SkFlattenable::Factory> {
-        Some(Self::CreateProc)
+        crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
     }
     // Source: src/core/SkBlendModeBlender.h:33-33
     pub fn asBlendMode(&self) -> Option<SkBlendMode> {

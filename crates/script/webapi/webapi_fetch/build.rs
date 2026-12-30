@@ -52,13 +52,8 @@ use webidl_codegen::Binding;
 fn main() {
     // Keep the generated ReadableStream trait and its implementation in sync.
     // Disabling the pipe methods also removes the options and pair conversions.
-    println!("cargo:rerun-if-env-changed=RECHROM_WEB_STREAM_PIPES");
     println!("cargo:rustc-check-cfg=cfg(rechrom_stream_pipes)");
-    let pipes = match std::env::var("RECHROM_WEB_STREAM_PIPES").as_deref() {
-        Ok("0") => false,
-        Ok("1") | Err(std::env::VarError::NotPresent) => true,
-        _ => panic!("RECHROM_WEB_STREAM_PIPES must be 0 or 1"),
-    };
+    let pipes = web_capabilities::WEB_MODULES.api.stream_pipes;
     if pipes {
         println!("cargo:rustc-cfg=rechrom_stream_pipes");
     }

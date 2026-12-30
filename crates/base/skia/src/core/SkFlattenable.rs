@@ -300,13 +300,13 @@ impl dyn SkFlattenable + '_ {
 pub(crate) struct PrivateInitializer;
 impl PrivateInitializer {
     pub(crate) unsafe fn InitEffects() {
-        unsafe {
-            crate::src::ports::SkGlobalInitialization_default::InitEffects();
+        if let Some(init) = crate::EFFECTS.deserializers {
+            unsafe { (init.effects)() };
         }
     }
     pub(crate) unsafe fn InitImageFilters() {
-        unsafe {
-            crate::src::ports::SkGlobalInitialization_default::InitImageFilters();
+        if let Some(init) = crate::EFFECTS.deserializers {
+            unsafe { (init.image_filters)() };
         }
     }
 }
@@ -349,24 +349,31 @@ macro_rules! SK_REGISTER_FLATTENABLE {
         $crate::src::core::SkFlattenable::Register(stringify!($type).as_bytes(), $type::CreateProc)
     };
 }
+// The hand-expanded hooks must release the same CreateProc references as
+// SK_FLATTENABLE_HOOKS, including those retained through trait object vtables.
 #[cfg(sk_disable_effect_deserialization)]
 #[macro_export]
-macro_rules! SK_FLATTENABLE_HOOKS {
-    ($type:ident) => {
-        fn getFactory(&self) -> Option<$crate::src::core::SkFlattenable::Factory> {
-            None
-        }
-        fn getTypeName(&self) -> Option<&str> {
-            Some(stringify!($type))
-        }
+macro_rules! SK_FLATTENABLE_FACTORY {
+    ($factory:path) => {
+        None
     };
 }
 #[cfg(not(sk_disable_effect_deserialization))]
 #[macro_export]
+macro_rules! SK_FLATTENABLE_FACTORY {
+    ($factory:path) => {
+        if $crate::EFFECTS.deserializers.is_some() {
+            Some($factory)
+        } else {
+            None
+        }
+    };
+}
+#[macro_export]
 macro_rules! SK_FLATTENABLE_HOOKS {
     ($type:ident) => {
         fn getFactory(&self) -> Option<$crate::src::core::SkFlattenable::Factory> {
-            Some($type::CreateProc)
+            $crate::SK_FLATTENABLE_FACTORY!($type::CreateProc)
         }
         fn getTypeName(&self) -> Option<&str> {
             Some(stringify!($type))

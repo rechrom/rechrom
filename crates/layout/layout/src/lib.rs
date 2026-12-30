@@ -18,7 +18,7 @@
 //!
 //! | Module | Contents |
 //! |---|---|
-//! | crate root | [`LayoutEngine`], [`LayoutRegistry`], [`CreateLayoutRegistry`], [`LayoutPlatformServices`] |
+//! | crate root | [`LayoutEngine`], [`LayoutRegistry`], [`CreateLayoutRegistry`], [`LayoutOptions`] |
 //! | [`registry`] | the [`LayoutRegistry`] that Layout packages register their algorithms and factories into |
 //! | [`mutation`] | the `Apply` inputs: `LayoutMutation`, the tree builder's `LayoutTreeUpdate`, family commands |
 //! | [`lifecycle`] | lifecycle results and errors (`LayoutEngineError`, `ScrollLayoutUpdate`, `ScrollLayoutResult`, `ScrollLayoutFallback`, `LayoutUpdateKind`) |
@@ -413,20 +413,30 @@ pub mod testing {
     }
 }
 
-/// Platform services the embedding injects into Layout. They are
-/// implemented by Paint's Skia geometry package, which depends on Layout, so
-/// the facade receives them as values instead of linking them.
+/// Optional layout capabilities. The embedding supplies geometry callbacks
+/// so Layout can use them without depending on the paint implementation.
 #[derive(Clone, Copy, Default)]
-pub struct LayoutPlatformServices {
-    /// Injected platform Path construction; SVG Layout owns the returned path.
-    pub svg_shape_path: Option<
-        fn(
-            &layout_base::internal::layout_input::SvgShapeData,
-        ) -> std::sync::Arc<dyn foundation::native_path::NativePath>,
-    >,
+pub struct LayoutOptions {
+    /// Assemble the SVG algorithms and the platform path factory together.
+    pub svg: Option<fn(&mut LayoutRegistry)>,
     /// Shape coverage rasterizer for `shape-outside` image/shape thresholds.
     pub shape_coverage:
         Option<&'static dyn layout_geometry::shape_coverage::ShapeCoverageRasterizer>,
+}
+
+impl LayoutOptions {
+    // Only the embedding's SVG registration callback references this entry.
+    // A runtime test of a path factory inside CreateLayoutRegistry would keep
+    // all SVG algorithms reachable from the core registry.
+    pub fn RegisterSVG(
+        registry: &mut LayoutRegistry,
+        create_path: fn(
+            &layout_base::internal::layout_input::SvgShapeData,
+        ) -> std::sync::Arc<dyn foundation::native_path::NativePath>,
+    ) {
+        layout_algo_svg::registration::Register(registry);
+        registry.objects.svg_shape_path = Some(create_path);
+    }
 }
 
 /// Build the registry the core [`LayoutEngine`] is constructed from: every
@@ -446,8 +456,8 @@ pub struct LayoutPlatformServices {
 /// 7. `layout_algo_forms::registration::Register`
 /// 8. `layout_algo_replaced::registration::Register`
 /// 9. `layout_algo_list::registration::Register`
-/// 10. `layout_algo_svg::registration::Register`
-/// 11. the embedding's platform services (`svg_shape_path`, `shape_coverage`)
+/// 10. the embedding's optional SVG registration (including `svg_shape_path`)
+/// 11. the embedding's `shape_coverage` service
 /// 12. only with feature `inline_layout`: `layout_algo_inline`'s
 ///     `registration::Register` (the `layout_algo_inline` crate), then
 ///     `layout_algo_block::block_inline_layout::RegisterInlineSupport`, then
@@ -455,7 +465,7 @@ pub struct LayoutPlatformServices {
 ///
 /// The base boundary (layout environment, constraint and tree preparation,
 /// result publication) is base code that `layout_base` calls directly.
-pub fn CreateLayoutRegistry(services: LayoutPlatformServices) -> LayoutRegistry {
+pub fn CreateLayoutRegistry(options: LayoutOptions) -> LayoutRegistry {
     let mut registry = LayoutRegistry::default();
     layout_algo_block::registration::Register(&mut registry);
     layout_algo_multicol::registration::Register(&mut registry);
@@ -466,11 +476,10 @@ pub fn CreateLayoutRegistry(services: LayoutPlatformServices) -> LayoutRegistry 
     layout_algo_forms::registration::Register(&mut registry);
     layout_algo_replaced::registration::Register(&mut registry);
     layout_algo_list::registration::Register(&mut registry);
-    if foundation::SVG_ENABLED {
-        layout_algo_svg::registration::Register(&mut registry);
-        registry.objects.svg_shape_path = services.svg_shape_path;
+    if let Some(register) = options.svg {
+        register(&mut registry);
     }
-    registry.shape_coverage = services.shape_coverage;
+    registry.shape_coverage = options.shape_coverage;
     #[cfg(feature = "inline_layout")]
     {
         layout_algo_inline::registration::Register(&mut registry);

@@ -33,7 +33,7 @@ impl SkShaderMaskFilterImpl {
 }
 impl SkFlattenableView for SkShaderMaskFilterImpl {
     fn getFactory(&self) -> Option<flat::Factory> {
-        Some(Self::CreateProc)
+        crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
     }
     fn getTypeName(&self) -> Option<&str> {
         Some("SkShaderMaskFilterImpl")

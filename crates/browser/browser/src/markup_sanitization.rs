@@ -18,7 +18,7 @@ impl MarkupSanitizationHost for BrowserMarkupSanitizationHost {
         // dimensions to unsanitized selectors and viewport-dependent CSS.
         let (width, height) = (800, 600);
         let environment = crate::frame_environment_for_view(
-            width, height, &platform::PlatformServices::default(),
+            width, height, &platform::ContextOptions::default(),
         );
         let mut fonts = font_engine::FontEngine::new(
             font_engine::mutation::FontContextVersion::default(),

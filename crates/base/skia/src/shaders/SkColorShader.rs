@@ -60,7 +60,7 @@ impl SkShader for SkColorShader {
 // Source: src/shaders/SkColorShader.h:45-45
 impl crate::src::core::SkFlattenable::SkFlattenableView for SkColorShader {
     fn getFactory(&self) -> Option<crate::src::core::SkFlattenable::Factory> {
-        Some(Self::CreateProc)
+        crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
     }
     fn getTypeName(&self) -> Option<&str> {
         Some("SkColorShader")

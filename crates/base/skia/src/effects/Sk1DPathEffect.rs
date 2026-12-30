@@ -278,7 +278,7 @@ impl SkFlattenable for SkPath1DPathEffectImpl {
 }
 impl SkFlattenableView for SkPath1DPathEffectImpl {
     fn getFactory(&self) -> Option<Factory> {
-        Some(Self::CreateProc)
+        crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
     }
     fn getTypeName(&self) -> Option<&str> {
         Some("SkPath1DPathEffect")

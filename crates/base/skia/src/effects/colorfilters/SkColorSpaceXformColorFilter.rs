@@ -81,7 +81,7 @@ impl SkColorFilterBase for SkColorSpaceXformColorFilter {
 // Source: src/effects/colorfilters/SkColorSpaceXformColorFilter.h:40-40
 impl crate::src::core::SkFlattenable::SkFlattenableView for SkColorSpaceXformColorFilter {
     fn getFactory(&self) -> Option<crate::src::core::SkFlattenable::Factory> {
-        Some(Self::CreateProc)
+        crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
     }
     fn getTypeName(&self) -> Option<&str> {
         Some("SkColorSpaceXformColorFilter")

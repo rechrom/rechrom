@@ -3871,7 +3871,7 @@ fn ResolveMaskLayers(
                 "unsupported SVG mask resource: {reason}"
             )));
         }
-        if let Some(reference) = layer.svg_reference.as_ref().filter(|_| foundation::SVG_ENABLED) {
+        if let Some(reference) = layer.svg_reference.as_ref().filter(|_| foundation::WEB_MODULES.svg.is_some()) {
             let object = ClipPathReferenceRect(
                 fragment,
                 absolute_offset,

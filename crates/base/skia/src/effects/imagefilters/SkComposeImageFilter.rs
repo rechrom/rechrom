@@ -42,7 +42,7 @@ pub fn Compose(
 // Source: src/effects/imagefilters/SkComposeImageFilter.cpp:48-48
 impl crate::src::core::SkFlattenable::SkFlattenableView for SkComposeImageFilter {
     fn getFactory(&self) -> Option<crate::src::core::SkFlattenable::Factory> {
-        Some(Self::CreateProc)
+        crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
     }
     fn getTypeName(&self) -> Option<&str> {
         Some("SkComposeImageFilter")

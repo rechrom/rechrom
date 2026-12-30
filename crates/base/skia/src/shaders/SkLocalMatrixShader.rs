@@ -94,7 +94,7 @@ impl SkShader for SkLocalMatrixShader {
 // Source: src/shaders/SkLocalMatrixShader.h:74-74
 impl crate::src::core::SkFlattenable::SkFlattenableView for SkLocalMatrixShader {
     fn getFactory(&self) -> Option<crate::src::core::SkFlattenable::Factory> {
-        Some(Self::CreateProc)
+        crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
     }
     fn getTypeName(&self) -> Option<&str> {
         Some("SkLocalMatrixShader")
@@ -285,7 +285,7 @@ impl SkCTMShader {
 // Source: src/shaders/SkLocalMatrixShader.h:105-105
 impl crate::src::core::SkFlattenable::SkFlattenableView for SkCTMShader {
     fn getFactory(&self) -> Option<crate::src::core::SkFlattenable::Factory> {
-        Some(Self::CreateProc)
+        crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
     }
     fn getTypeName(&self) -> Option<&str> {
         Some("SkCTMShader")

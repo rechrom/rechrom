@@ -284,7 +284,7 @@ impl PropertyFilterOperations {
                         operation: op.clone(),
                     })))
                 }
-                kReference if !foundation::SVG_ENABLED => continue,
+                kReference if foundation::WEB_MODULES.svg.is_none() => continue,
                 kReference => {
                     // Source: filter_effect_builder.cc:380-405,519-523. An
                     // unresolved/wrong-kind SVG resource produces no

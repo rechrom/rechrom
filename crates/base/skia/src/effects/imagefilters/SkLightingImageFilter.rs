@@ -183,9 +183,7 @@ unsafe fn make_normal_shader(
     edge: &LayerSpace<SkIRect>,
     depth: LayerZ,
 ) -> Option<Arc<dyn SkShader>> {
-    let effect = GetKnownRuntimeEffect(StableKey::kNormal)
-        .expect("native known normal effect")
-        .clone();
+    let effect = GetKnownRuntimeEffect(StableKey::kNormal)?.clone();
     let mut builder = SkRuntimeEffectBuilder::new(effect);
     builder
         .child(b"alphaMap")
@@ -212,9 +210,7 @@ unsafe fn make_lighting_shader(
     k: f32,
     shininess: f32,
 ) -> Option<Arc<dyn SkShader>> {
-    let effect = GetKnownRuntimeEffect(StableKey::kLighting)
-        .expect("native known lighting effect")
-        .clone();
+    let effect = GetKnownRuntimeEffect(StableKey::kLighting)?.clone();
     let mut builder = SkRuntimeEffectBuilder::new(effect);
     builder
         .child(b"normalMap")
@@ -265,6 +261,9 @@ fn make_lighting(
     input: Option<Arc<dyn SkImageFilter>>,
     crop: Option<SkRect>,
 ) -> Option<Arc<dyn SkImageFilter>> {
+    if crate::EFFECTS.runtime.is_none() {
+        return None;
+    }
     use crate::src::core::SkFloatingPoint::SkIsFinite;
     if !SkIsFinite(&[
         material.fK,
@@ -595,7 +594,7 @@ impl SkLightingImageFilter {
 // Source: src/effects/imagefilters/SkLightingImageFilter.cpp:179-179
 impl SkFlattenableView for SkLightingImageFilter {
     fn getFactory(&self) -> Option<Factory> {
-        Some(Self::CreateProc)
+        crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
     }
     fn getTypeName(&self) -> Option<&str> {
         Some("SkLightingImageFilter")

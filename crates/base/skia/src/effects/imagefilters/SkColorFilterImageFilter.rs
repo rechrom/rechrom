@@ -113,7 +113,7 @@ pub fn ColorFilter(
 // Source: src/effects/imagefilters/SkColorFilterImageFilter.cpp:40-40
 impl crate::src::core::SkFlattenable::SkFlattenableView for SkColorFilterImageFilter {
     fn getFactory(&self) -> Option<crate::src::core::SkFlattenable::Factory> {
-        Some(Self::CreateProc)
+        crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
     }
     fn getTypeName(&self) -> Option<&str> {
         Some("SkColorFilterImageFilter")

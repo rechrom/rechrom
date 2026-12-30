@@ -107,7 +107,7 @@ impl SkFlattenable for SkDiscretePathEffectImpl {
 }
 impl SkFlattenableView for SkDiscretePathEffectImpl {
     fn getFactory(&self) -> Option<flat::Factory> {
-        Some(Self::CreateProc)
+        crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
     }
     fn getTypeName(&self) -> Option<&str> {
         Some("SkDiscretePathEffect")

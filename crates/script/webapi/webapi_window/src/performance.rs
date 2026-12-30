@@ -18,14 +18,7 @@
 //! generated `Performance*Impl` traits over them. Ready Event Timing
 //! entries reach the timeline through [`BindEventTimingEffects`]'s record
 //! ([`ReportEventTimingRecord`]).
-pub const TIMELINE_AVAILABLE: bool = match option_env!("RECHROM_WEB_PERFORMANCE_TIMELINE") {
-    Some(value) => match value.as_bytes() {
-        b"0" => false,
-        b"1" => true,
-        _ => panic!("RECHROM_WEB_PERFORMANCE_TIMELINE must be 0 or 1"),
-    },
-    None => true,
-};
+pub const TIMELINE_AVAILABLE: bool = foundation::WEB_MODULES.api.performance_timeline;
 
 pub use crate::idl::{
     PERFORMANCE_MEMBERS_BOOTSTRAP_SOURCE, PERFORMANCE_TIMELINE_BOOTSTRAP_SOURCE,

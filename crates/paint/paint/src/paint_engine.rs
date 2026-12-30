@@ -1228,7 +1228,8 @@ struct RegisteredPainters(paint_painter_base::PainterRegistry);
 
 impl Default for RegisteredPainters {
     fn default() -> Self {
-        Self(crate::CreatePainterRegistry())
+        let svg = foundation::WEB_MODULES.svg.map(|_| paint_painter_svg::registration::Register as _);
+        Self(crate::CreatePainterRegistry(svg))
     }
 }
 

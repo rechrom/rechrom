@@ -1,11 +1,11 @@
 //! One shared browser application per Android activity. The platform owns
 //! the Looper, window, IME and display surface.
 use browser_app::{layout::BrowserLayout, Application, Options, UserEvent};
-use platform::PlatformServices;
+use platform::ContextOptions;
 use std::{io, path::PathBuf, sync::Arc};
 
 pub fn create_application(
-    services: PlatformServices,
+    context_options: ContextOptions,
     user_data_dir: PathBuf,
     notify: Arc<dyn Fn(UserEvent) + Send + Sync>,
 ) -> io::Result<Application> {
@@ -16,7 +16,7 @@ pub fn create_application(
             user_data_dir: Some(user_data_dir),
             ..Options::default()
         },
-        services,
+        context_options,
         notify,
     )
 }
@@ -33,9 +33,9 @@ unsafe extern "C" fn rc_android_create(
     platform_android::attach(
         handle,
         config,
-        platform_system::services(),
-        |services, profile, notify| {
-            let mut app = create_application(services, profile, notify)?;
+        platform_system::options(),
+        |context_options, profile, notify| {
+            let mut app = create_application(context_options, profile, notify)?;
             Ok(
                 move |window: &dyn platform::host::window::PlatformWindow, event| {
                     app.handle_event(window, event)

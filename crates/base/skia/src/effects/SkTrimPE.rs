@@ -55,11 +55,7 @@ impl SkFlattenable for SkTrimPE {
 }
 impl SkFlattenableView for SkTrimPE {
     fn getFactory(&self) -> Option<Factory> {
-        if cfg!(sk_disable_effect_deserialization) {
-            None
-        } else {
-            Some(Self::CreateProc)
-        }
+        crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
     }
     fn getTypeName(&self) -> Option<&str> {
         Some("SkTrimPE")

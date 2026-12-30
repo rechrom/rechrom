@@ -2199,7 +2199,7 @@ impl Drop for PageState {
 
 
 // cpp: browser/browser.cc:1859-1877
-/// Standalone navigation with portable, offline defaults. Use OpenUrlWithPlatform
+/// Standalone navigation with portable, offline defaults. Use OpenUrlWithOptions
 /// to supply HTTP transport and other host services.
 /// The returned Page owns its original DOM, runtime, resources and latest frame.
 pub fn OpenUrl(
@@ -2208,22 +2208,22 @@ pub fn OpenUrl(
     height: u32,
     client: Rc<RefCell<dyn PageClient>>,
 ) -> io::Result<Page> {
-    OpenUrlWithPlatform(url, width, height, client, &platform::PlatformServices::default())
+    OpenUrlWithOptions(url, width, height, client, &platform::ContextOptions::default())
 }
 
-pub fn OpenUrlWithPlatform(
+pub fn OpenUrlWithOptions(
     url: &str,
     width: u32,
     height: u32,
     client: Rc<RefCell<dyn PageClient>>,
-    platform: &platform::PlatformServices,
+    context_options: &platform::ContextOptions,
 ) -> io::Result<Page> {
     let options = loader::network::DefaultURLLoaderOptions {
-        backend: platform.http.clone(),
+        backend: context_options.http.clone(),
         ..Default::default()
     };
     let loader = loader::network::DefaultURLLoader::new(options.clone())?;
-    let host = crate::CreatePageHostEnvironmentWithPlatform(width, height, platform);
+    let host = crate::CreatePageHostEnvironmentWithOptions(width, height, context_options);
     OpenUrlWithDefaultLoader(url, host, client, options, loader)
 }
 
@@ -2238,11 +2238,10 @@ pub(crate) fn OpenUrlWithDefaultLoader(
     let loader = loader.with_image_types(images.as_ref().map_or(&[], |d| d.borrow().SupportedTypes()));
     let loader = Rc::new(RefCell::new(loader));
     let xhr = loader::fetch::xhr_transport::CreateHTTPXMLHttpRequestTransport(&options)?;
-    let registry = crate::CreateLayoutRegistry();
     let mut page = Page::CreateWithThreads(
         loader,
         images,
-        Rc::new(RefCell::new(crate::CreateSVGImageDecoderWithEnvironment(&registry, &host))),
+        crate::document_image_decoder(foundation::WEB_MODULES.svg, &host),
         host,
         Some(ScriptEnvironment {
             runtime: crate::ScriptRuntimeProvider::create_runtime(

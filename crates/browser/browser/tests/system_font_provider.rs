@@ -155,7 +155,7 @@ fn page_settles_system_font_requests_before_publishing_glyphs() {
             }
         }
         let registry = browser::CreateLayoutRegistry();
-        let constraints = browser::CreatePageHostEnvironmentWithPlatform(320, 120, &platform_system::services());
+        let constraints = browser::CreatePageHostEnvironmentWithOptions(320, 120, &platform_system::options());
         let emergency = constraints.fonts[0].bytes.clone();
         assert_eq!(
             constraints.fonts.len(),

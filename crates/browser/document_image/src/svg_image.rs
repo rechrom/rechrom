@@ -392,7 +392,7 @@ impl SVGImageDecoder {
     // cpp: image_decoder/svg_image_decoder.h:15-15
     // cpp: image_decoder/svg_image_decoder.cc:68-81
     pub fn CanDecode(&self, bytes: &[u8], mime_type: &str) -> bool {
-        if !foundation::SVG_ENABLED {
+        if foundation::WEB_MODULES.svg.is_none() {
             return false;
         }
         if SVGLowerASCII(mime_type).contains("image/svg+xml") {
@@ -1179,7 +1179,7 @@ impl image_resource::DocumentImageDecoder for SVGImageDecoder {
         mime_type: &str,
         container: &ContainerKey,
     ) -> io::Result<CreatedDocumentImage> {
-        if !foundation::SVG_ENABLED {
+        if foundation::WEB_MODULES.svg.is_none() {
             return Err(io::ErrorKind::Unsupported.into());
         }
         // This package owns the isolated Layout run, so a LayoutEngine

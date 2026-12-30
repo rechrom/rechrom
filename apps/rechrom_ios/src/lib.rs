@@ -8,12 +8,12 @@ use browser_app::{layout::BrowserLayout, Options};
 use std::{io, path::PathBuf, sync::Arc};
 
 pub use browser_app::{Application, UserEvent};
-pub use platform::{host::window::WindowEvent, PlatformServices};
+pub use platform::{host::window::WindowEvent, ContextOptions};
 
 /// Queue notifications for later delivery as WindowEvent::Message on the
 /// main thread. A missing profile directory selects an in-memory profile.
 pub fn create_application(
-    services: PlatformServices,
+    context_options: ContextOptions,
     user_data_dir: Option<PathBuf>,
     prefers_reduced_motion: bool,
     notify: Arc<dyn Fn(UserEvent) + Send + Sync>,
@@ -34,7 +34,7 @@ pub fn create_application(
         prefers_reduced_motion,
         ..Options::default()
     };
-    Application::new(options, services, notify)
+    Application::new(options, context_options, notify)
 }
 
 // The native target links the Cargo static library and calls this factory
@@ -48,9 +48,9 @@ unsafe extern "C" fn rechrom_create(
     let result = platform_ios::attach(
         view,
         config,
-        platform_system::services(),
-        |services, profile, notify| {
-            let mut app = create_application(services, Some(profile), config.reduce_motion, notify)?;
+        platform_system::options(),
+        |context_options, profile, notify| {
+            let mut app = create_application(context_options, Some(profile), config.reduce_motion, notify)?;
             Ok(
                 move |window: &dyn platform::host::window::PlatformWindow, event| {
                     app.handle_event(window, event)

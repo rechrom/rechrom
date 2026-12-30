@@ -23,6 +23,36 @@ pub use html_media::HTMLMedia;
 pub use webgl::WebGL;
 pub use worker::Worker;
 
+/// The embedding may inject any subset of the linked modules per profile.
+/// Individual registrations remain available for custom combinations.
+pub use foundation::WebApiModules;
+
+impl WebApiFeature for WebApiModules {
+    fn install(self, registry: &mut WebApiRegistry) {
+        // Keep the availability check outside each install call so an omitted
+        // module retains neither its generated IDL nor its native factories.
+        macro_rules! install {
+            ($($field:ident => $module:ident),+ $(,)?) => {
+                $(if $module::AVAILABLE && self.$field {
+                    $module.install(registry);
+                })+
+            };
+        }
+        install! {
+            performance_timeline => PerformanceTimeline,
+            stream_pipes => StreamPipes,
+            dom_geometry => DOMGeometry,
+            svg_dom => SVGDOM,
+            canvas_2d => Canvas2D,
+            html_media => HTMLMedia,
+            xpath => XPath,
+            url_pattern => URLPattern,
+            web_animations => WebAnimations,
+            font_loading => FontLoading,
+        }
+    }
+}
+
 /// Performance entries, User Timing and observer delivery on Window.
 /// High Resolution Time remains part of the core Performance object.
 pub struct PerformanceTimeline;

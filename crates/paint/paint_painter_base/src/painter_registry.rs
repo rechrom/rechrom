@@ -241,7 +241,7 @@ fn unregistered_object(name: &str) -> ! {
 impl PainterRegistry {
     #[inline]
     pub fn SVG(&self) -> Option<&'static SVGPainters> {
-        if foundation::SVG_ENABLED { self.svg } else { None }
+        self.svg
     }
 
     #[inline]

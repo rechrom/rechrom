@@ -388,7 +388,7 @@ comparable.
 **Layout**: `layout` is the facade and the only Layout package other engines
 may depend on (besides the shared roots below). `LayoutEngine` wraps the core
 engine and has these doors: `new(&LayoutRegistry)` (the registry
-`CreateLayoutRegistry(LayoutPlatformServices)` builds), `Apply(LayoutMutation)
+`CreateLayoutRegistry(LayoutOptions)` builds), `Apply(LayoutMutation)
 -> LifecycleInvalidation` for every outside input, `Update(Until) ->
 LayoutUpdateResult` for the lifecycle, `GetLayoutResult()`, which lends the
 resident root fragment as a borrowed `LayoutPaintOutput`, and `Query()`, a
@@ -1030,7 +1030,7 @@ swap/present are host responsibilities.
 ### 1.5 Page domains and the embedding
 
 - The embedder supplies a shared `browser::BrowserContext` with network
-  options and cookie store, injected `platform::PlatformServices` and finite
+  options and cookie store, injected `platform::ContextOptions` and finite
   worker pools. The context supplies media factories, font preferences and
   an optional shared `icu::intl::IntlProvider`. Bind word breaking and
   collation to the Page's editing locale. Pass the same optional services

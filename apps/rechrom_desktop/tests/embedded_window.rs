@@ -147,7 +147,7 @@ struct EmbeddedWindow {
 
 fn attach_window(
     options: Options,
-    services: platform::PlatformServices,
+    services: platform::ContextOptions,
     scale: u32,
     height: u32,
     target: Target,
@@ -243,7 +243,7 @@ fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
             "body.ready{background:blue}@media(device-width:700px){body.ready{background:lime}}",
             "</style><body><script>if(screen.width===1200&&innerHeight===HEIGHT)document.body.className='ready'</script>"
         ).replace("HEIGHT", &(400 - toolbar_height).to_string());
-    let services = platform_system::services();
+    let services = platform_system::options();
     let (target, pixels) = mpsc::channel();
     let EmbeddedWindow {
         mut app,
@@ -617,7 +617,7 @@ impl PanWindow {
             ..Options::default()
         };
         // Both mobile hosts use this gesture and viewport policy.
-        let mut services = platform_system::services();
+        let mut services = platform_system::options();
         services.compositor.bgra_output = true;
         services.compositor.raster_inducing_scroll = false;
         services.compositor.painted_overlay_scrollbars = true;

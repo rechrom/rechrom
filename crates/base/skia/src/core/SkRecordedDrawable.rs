@@ -218,7 +218,7 @@ impl crate::src::core::SkDrawable::SkDrawable for SkRecordedDrawable {
         unsafe { self.flatten_recorded(buffer) }
     }
     fn getFactory(&self) -> Option<crate::src::core::SkFlattenable::Factory> {
-        Some(Self::CreateProc)
+        crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
     }
     fn getTypeName(&self) -> Option<&str> {
         Some("SkRecordedDrawable")

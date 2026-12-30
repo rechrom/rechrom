@@ -4,7 +4,7 @@ use interaction::embedder::{
     editing::*, event_handler::NativeKeyboardModifiers, file_chooser::FileChooserResult,
 };
 use javascript::HostTimeZone;
-use platform::{host::*, pointer_device::*, FormFactor, PlatformServices, UserAgentPlatform};
+use platform::{host::*, pointer_device::*, FormFactor, ContextOptions, UserAgentPlatform};
 use std::{
     ffi::{c_void, CStr, CString},
     io,
@@ -26,7 +26,7 @@ extern "C" {
     ) -> bool;
     fn rc_display_priority();
 }
-pub(super) unsafe fn configure(services: &mut PlatformServices, config: &Configuration) {
+pub(super) unsafe fn configure(services: &mut ContextOptions, config: &Configuration) {
     services.user_agent = UserAgentPlatform {
         form_factor: if config.tablet {
             FormFactor::Tablet

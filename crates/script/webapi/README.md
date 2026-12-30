@@ -38,6 +38,34 @@ let options = Options::with_features(None, |profile| {
 });
 ```
 
+The same preset can be shared across profiles or customized for each host.
+`WebApiModules` registers the requested subset of the interfaces present in
+the binary. An empty selection leaves the core intact. For example, two
+profiles in a full build can use different Window bindings.
+
+```rust
+use browser_app::{web_modules::WebApiModules, WebFeatures};
+
+let drawing = WebFeatures::new().with(WebApiModules {
+    canvas_2d: true,
+    dom_geometry: true,
+    ..Default::default()
+});
+let queries = WebFeatures::new().with(WebApiModules {
+    xpath: true,
+    ..Default::default()
+});
+```
+
+For direct Cargo builds, `RECHROM_WEB_MODULES` accepts a comma-separated
+allowlist. Its names are `svg`, `svg-dom`, `performance-timeline`,
+`stream-pipes`, `dom-geometry`, `canvas-2d`, `html-media`, `xpath`,
+`url-pattern`, `web-animations` and `font-loading`. An empty string omits
+all eleven. Include `svg` when selecting `svg-dom`. A supplied list takes
+precedence over the individual Cargo overrides below. With no list or
+overrides, all modules are available. The Web build script produces the
+list from its command-line options.
+
 `Options::with_features` selects QuickJS by default. The profile's
 `ScriptRuntimeProvider` supplies the document and dedicated worker
 runtimes independently of feature registration. Without a runtime,

@@ -38,7 +38,7 @@ fn ElementKind(
 ) -> NodeKind {
     let node = document.Node(index);
     match node.Namespace() {
-        DOMNamespace::kSVG if !foundation::SVG_ENABLED => unreachable!("SVG subtree not attached"),
+        DOMNamespace::kSVG if foundation::WEB_MODULES.svg.is_none() => unreachable!("SVG subtree not attached"),
         DOMNamespace::kSVG => match node.Name() {
             "svg" => {
                 if document.CorrespondingSVGElement(index).is_some() {
@@ -443,7 +443,7 @@ fn FindFirstLetterContent<'a>(
         if node.Type() != DOMNodeType::kElement {
             continue;
         }
-        if !foundation::SVG_ENABLED && node.Namespace() == DOMNamespace::kSVG {
+        if foundation::WEB_MODULES.svg.is_none() && node.Namespace() == DOMNamespace::kSVG {
             continue;
         }
         // Source: HTMLImageElement::CreateLayoutObject. A collapsed broken
@@ -1094,7 +1094,7 @@ fn AppendSelectedChildren<'a>(
         let node = document.Node(child);
         // Leave the foreign subtree in the DOM. Skip attachment even
         // for display:contents when the SVG factories are absent.
-        if !foundation::SVG_ENABLED && node.Namespace() == DOMNamespace::kSVG {
+        if foundation::WEB_MODULES.svg.is_none() && node.Namespace() == DOMNamespace::kSVG {
             continue;
         }
         // Element::AttachLayoutTree redirects only this area's attachment; its

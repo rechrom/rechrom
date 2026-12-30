@@ -620,13 +620,13 @@ impl BrowserWindow {
         frame_source
             .GetFrameSource(0)?
             .SetClient(Arc::new(|_| {}))?;
-        let initialize_input = context.platform.presentation_thread.clone();
+        let initialize_input = context.options.presentation_thread.clone();
         #[cfg(feature = "cdp")]
         let mailbox = matches!(target, crate::window_surface::DisplayTarget::Window(_))
             .then(|| output.mailbox.clone());
         let frames = window_runtime::spawn(
-            context.platform.presentation_thread.clone(),
-            context.platform.fonts.render,
+            context.options.presentation_thread.clone(),
+            context.options.fonts.render,
             config,
             target,
             output.clone(),
@@ -720,7 +720,7 @@ impl BrowserWindow {
         std::thread::Builder::new()
             .name("browser-host".into())
             .spawn(move || {
-                (context.platform.presentation_thread)();
+                (context.options.presentation_thread)();
                 let _trace_scope = browser_tracing::scope(browser_tracing::Context {
                     target_id: 1,
                     ..Default::default()

@@ -977,10 +977,10 @@ impl DocumentStyleEngine {
                         // SVGMarkerElement's lengths and a <filter> element's
                         // or filter primitive's x/y/width/height read custom
                         // properties, attr() and env() of this element.
-                        let marker_inputs = (foundation::SVG_ENABLED
+                        let marker_inputs = (foundation::WEB_MODULES.svg.is_some()
                             && node.IsElement("marker", DOMNamespace::kSVG))
                             .then(|| node.SVGMarkerLengthInputs());
-                        let region_inputs = if foundation::SVG_ENABLED && marker_inputs.is_none() {
+                        let region_inputs = if foundation::WEB_MODULES.svg.is_some() && marker_inputs.is_none() {
                             node.SVGRegionLengthInputs()
                         } else {
                             None
@@ -2256,7 +2256,7 @@ impl DocumentStyleEngine {
         recalc_trace.set("children_probed", recalc_children_probed as f64);
         recalc_trace.set("resolved_nodes", stats.resolved_nodes as f64);
         let _recalc_finish_trace = browser_tracing::span("style", "StyleEngine.RecalcFinish");
-        if foundation::SVG_ENABLED && ensure_target.is_none() {
+        if foundation::WEB_MODULES.svg.is_some() && ensure_target.is_none() {
             let document = &*document_owner;
             self.svg_style_elements.retain(|index| {
                 document.ResolvedStyleFor(*index).is_some()

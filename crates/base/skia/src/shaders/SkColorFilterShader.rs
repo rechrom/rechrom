@@ -65,7 +65,7 @@ impl SkColorFilterShader {
 // Source: src/shaders/SkColorFilterShader.h:39-39
 impl crate::src::core::SkFlattenable::SkFlattenableView for SkColorFilterShader {
     fn getFactory(&self) -> Option<crate::src::core::SkFlattenable::Factory> {
-        Some(Self::CreateProc)
+        crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
     }
     fn getTypeName(&self) -> Option<&str> {
         Some("SkColorFilterShader")

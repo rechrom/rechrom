@@ -83,7 +83,7 @@ impl Drop for SkRuntimeBlender {
 impl SkFlattenableView for SkRuntimeBlender {
     // Source: src/core/SkRuntimeBlender.h:41-41
     fn getFactory(&self) -> Option<Factory> {
-        Some(Self::CreateProc)
+        crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
     }
     // Source: src/core/SkRuntimeBlender.h:39-39
     fn flatten(&self, buffer: &mut dyn SkWriteBuffer) -> Result<(), crate::RasterError> {

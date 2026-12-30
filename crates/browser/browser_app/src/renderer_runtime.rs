@@ -17,7 +17,7 @@ impl RendererRuntime {
         context: &browser::BrowserContext,
         policy: MainThreadPolicy,
     ) -> io::Result<Self> {
-        let initialize = context.platform.presentation_thread.clone();
+        let initialize = context.options.presentation_thread.clone();
         Ok(Self {
             main: Scheduler::main(policy, initialize.clone()),
             compositor: Scheduler::compositor(initialize)?,

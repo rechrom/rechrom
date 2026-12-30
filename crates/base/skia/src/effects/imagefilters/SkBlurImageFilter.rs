@@ -175,7 +175,7 @@ impl SkImageFilter for SkBlurImageFilter {
 // Source: src/effects/imagefilters/SkBlurImageFilter.cpp:49-49
 impl crate::src::core::SkFlattenable::SkFlattenableView for SkBlurImageFilter {
     fn getFactory(&self) -> Option<crate::src::core::SkFlattenable::Factory> {
-        Some(Self::CreateProc)
+        crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
     }
     fn getTypeName(&self) -> Option<&str> {
         Some("SkBlurImageFilter")

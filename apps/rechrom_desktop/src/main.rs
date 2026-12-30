@@ -29,8 +29,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // BrowserMainLoop::PreEarlyInitialization sets the UI thread's default
     // type to kPresentation (content/browser/browser_main_loop.cc:579). This
     // thread receives native resize/input before the frame threads it feeds.
-    let mut platform = platform_system::services();
-    (platform.presentation_thread)();
+    let mut context_options = platform_system::options();
+    (context_options.presentation_thread)();
     platform_desktop::interaction_text_settings::initialize()?;
     platform_desktop::scrollbar_theme_settings::initialize()?;
     memory_diagnostics::start_sampler();
@@ -46,7 +46,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(feature = "cdp")]
     let ready = {
         #[cfg(feature = "devtools-remote")]
-        let initialize = platform.presentation_thread.clone();
+        let initialize = context_options.presentation_thread.clone();
         move |endpoint: browser_app::CdpEndpoint| {
             let endpoint =
                 endpoint.with_sampling_profiler(std::sync::Arc::new(sampling_profiler::handle));
@@ -64,13 +64,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The audio output Web Audio's AudioContexts open (headless keeps the
     // null device).
     if !headless {
-        platform.media.audio = platform_desktop::audio_output();
+        context_options.media.audio = platform_desktop::audio_output();
     }
     // The platform video decoders a `<video>` element's player selects
     // first (Media Foundation on Windows, headless runs included).
-    platform.media.video = platform_desktop::video_decoders();
-    platform.user_agent = platform_desktop::system_info::user_agent_platform();
-    let create_timer = platform.create_timer.clone();
+    context_options.media.video = platform_desktop::video_decoders();
+    context_options.user_agent = platform_desktop::system_info::user_agent_platform();
+    let create_timer = context_options.create_timer.clone();
     if headless {
         #[cfg(not(feature = "cdp"))]
         use browser_app::run_headless as run;
@@ -78,7 +78,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         use browser_app::run_headless_with_cdp as run;
         return run(
             options,
-            platform,
+            context_options,
             platform_desktop::headless_services(),
             |notify| {
                 platform_system::vsync::timer(
@@ -107,7 +107,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     use browser_app::run_with_cdp as run;
     run(
         options,
-        platform,
+        context_options,
         events,
         #[cfg(feature = "cdp")]
         ready,

@@ -42,14 +42,14 @@ extern "C" {
     fn cursor(ptr: *const u8, len: usize);
 }
 
-pub fn services(
+pub fn options(
     http: platform::NetworkTransport,
     cores: usize,
     navigator: &str,
     pointers: platform::pointer_device::PointerDevices,
-) -> platform::PlatformServices {
-    use platform::{PlatformServices, UserAgentPlatform};
-    PlatformServices {
+) -> platform::ContextOptions {
+    use platform::{ContextOptions, UserAgentPlatform};
+    ContextOptions {
         http,
         // Skia N32, software tiles and the Canvas output all use RGBA.
         compositor: platform::CompositorPreferences::default(),

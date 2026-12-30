@@ -45,7 +45,7 @@ pub struct SkBlendShader {
 // Source: src/shaders/SkBlendShader.h:43-43
 impl crate::src::core::SkFlattenable::SkFlattenableView for SkBlendShader {
     fn getFactory(&self) -> Option<crate::src::core::SkFlattenable::Factory> {
-        Some(Self::CreateProc)
+        crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
     }
     fn getTypeName(&self) -> Option<&str> {
         Some("SkBlendShader")
@@ -230,8 +230,7 @@ pub fn BlendWithBlender(
     // Preserve the actual runtime-effect dependency; no approximate blend fallback.
     let effect = crate::src::core::SkKnownRuntimeEffects::GetKnownRuntimeEffect(
         crate::src::core::SkKnownRuntimeEffects::StableKey::kBlend,
-    )
-    .expect("native known blend effect");
+    )?;
     let children = [
         crate::src::core::SkRuntimeEffect::ChildPtr::Shader(src.unwrap()),
         crate::src::core::SkRuntimeEffect::ChildPtr::Shader(dst.unwrap()),

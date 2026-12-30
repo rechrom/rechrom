@@ -17,7 +17,7 @@ impl Page {
         Self::CreateWithThreads(
             loader,
             Some(images),
-            document_images,
+            Some(document_images),
             host,
             scripting,
             client,
@@ -28,7 +28,7 @@ impl Page {
     pub fn CreateWithThreads(
         loader: Rc<RefCell<dyn URLLoader>>,
         images: Option<Rc<RefCell<dyn ImageDecoder>>>,
-        document_images: Rc<RefCell<dyn DocumentImageDecoder>>,
+        document_images: Option<Rc<RefCell<dyn DocumentImageDecoder>>>,
         host: crate::PageHostEnvironment,
         mut scripting: Option<ScriptEnvironment>,
         client: Option<Rc<RefCell<dyn PageClient>>>,

@@ -8,6 +8,7 @@ name = "foundation"
 path = "src/lib.rs"
 
 [dependencies]
+web_capabilities = { path = "../web_capabilities" }
 gfx = { path = "../gfx" }
 browser_tracing = { path = "../tracing" }
 # Keep translated primitives independent of the higher-level interfaces here.

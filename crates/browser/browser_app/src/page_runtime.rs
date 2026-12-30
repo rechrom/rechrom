@@ -872,8 +872,8 @@ pub(crate) fn spawn(renderer: &RendererRuntime, params: Params) -> io::Result<Ha
     let impl_raster_executor = renderer.raster.clone();
     let impl_viewport = params.viewport;
     let panic_reporter = reporter.clone();
-    let font_render = params.context.platform.fonts.render;
-    let scroll = params.context.platform.input.scroll;
+    let font_render = params.context.options.fonts.render;
+    let scroll = params.context.options.input.scroll;
     let target_id = match document.0 {
         0 => 2,
         crate::mount::MOUNTED => browser_tracing::UNTRACED_TARGET,

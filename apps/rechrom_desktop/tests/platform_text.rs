@@ -1,11 +1,11 @@
 // These are rendering-path checks, not a Chromium pixel-parity oracle.
 fn render(html: &str, width: u32, height: u32) -> Vec<u8> {
-    browser::RenderHtmlWithPlatform(html, width, height, &platform_system::services())
+    browser::RenderHtmlWithOptions(html, width, height, &platform_system::options())
 }
 
 #[test]
 fn default_font_metrics_use_the_translated_skia_backend_on_apple_and_windows() {
-    let constraints = browser::CreatePageHostEnvironmentWithPlatform(320, 200, &platform_system::services());
+    let constraints = browser::CreatePageHostEnvironmentWithOptions(320, 200, &platform_system::options());
     #[cfg(any(target_vendor = "apple", windows))]
     assert!(constraints.environment.font_backend_factory.is_some());
     #[cfg(not(any(target_vendor = "apple", windows)))]

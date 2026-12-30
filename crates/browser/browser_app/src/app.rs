@@ -20,10 +20,10 @@ use std::{
 /// Convenience entry for hosts that own a blocking window event loop.
 pub fn run(
     options: Options,
-    platform: platform::PlatformServices,
+    context_options: platform::ContextOptions,
     events: impl platform::host::window::WindowEventLoop<crate::UserEvent>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    run_inner(options, platform, events, #[cfg(feature = "cdp")] None)
+    run_inner(options, context_options, events, #[cfg(feature = "cdp")] None)
 }
 
 #[cfg(feature = "cdp")]
@@ -32,16 +32,16 @@ type OnReady = Box<dyn FnOnce(crate::CdpEndpoint) -> io::Result<()>>;
 #[cfg(feature = "cdp")]
 pub fn run_with_cdp(
     options: Options,
-    platform: platform::PlatformServices,
+    context_options: platform::ContextOptions,
     events: impl platform::host::window::WindowEventLoop<crate::UserEvent>,
     ready: impl FnOnce(crate::CdpEndpoint) -> io::Result<()> + 'static,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    run_inner(options, platform, events, Some(Box::new(ready)))
+    run_inner(options, context_options, events, Some(Box::new(ready)))
 }
 
 fn run_inner(
     options: Options,
-    platform: platform::PlatformServices,
+    context_options: platform::ContextOptions,
     events: impl platform::host::window::WindowEventLoop<crate::UserEvent>,
     #[cfg(feature = "cdp")] ready: Option<OnReady>,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -50,7 +50,7 @@ fn run_inner(
         size: (options.width, options.height),
         minimum_size: (320, 200),
     };
-    let mut app = Application::new(options, platform, events.notifier())?;
+    let mut app = Application::new(options, context_options, events.notifier())?;
     #[cfg(feature = "cdp")]
     {
         app.on_cdp_ready = ready;
@@ -104,12 +104,12 @@ impl Application {
     /// sequence. It may be called on any browser thread.
     pub fn new(
         options: Options,
-        services: platform::PlatformServices,
+        context_options: platform::ContextOptions,
         notify: Arc<dyn Fn(crate::UserEvent) + Send + Sync>,
     ) -> io::Result<Self> {
         options.validate_layout()?;
         let profile = crate::profile::Profile::open(options.user_data_dir.as_deref());
-        let context = crate::browser_context::create(services, &options, false, &profile)?;
+        let context = crate::browser_context::create(context_options, &options, false, &profile)?;
         let renderer = RendererRuntime::new(&context, options.main_thread_policy)?;
         let current_location = options.address.clone();
         let crash_reports = options.working_directory.as_ref().map(|path| {

@@ -50,7 +50,7 @@ impl SkMagnifierImageFilter {
 // Source: src/effects/imagefilters/SkMagnifierImageFilter.cpp:58-58
 impl crate::src::core::SkFlattenable::SkFlattenableView for SkMagnifierImageFilter {
     fn getFactory(&self) -> Option<crate::src::core::SkFlattenable::Factory> {
-        Some(Self::CreateProc)
+        crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
     }
     fn getTypeName(&self) -> Option<&str> {
         Some("SkMagnifierImageFilter")
@@ -75,6 +75,9 @@ pub fn Magnifier(
     mut input: Filter,
     crop: Option<SkRect>,
 ) -> Filter {
+    if crate::EFFECTS.runtime.is_none() {
+        return None;
+    }
     if lens.isEmpty()
         || !lens.isFinite()
         || zoom <= 0.0
@@ -144,9 +147,7 @@ unsafe fn make_magnifier_shader(
     zoom: &LayerSpace<SkMatrix>,
     inset: &LayerSpace<SkSize>,
 ) -> Shader {
-    let effect = GetKnownRuntimeEffect(StableKey::kMagnifier)
-        .expect("native known magnifier effect")
-        .clone();
+    let effect = GetKnownRuntimeEffect(StableKey::kMagnifier)?.clone();
     let mut builder = SkRuntimeEffectBuilder::new(effect);
     builder
         .child(b"src")

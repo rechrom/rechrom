@@ -255,6 +255,12 @@ media playback and bitmap decoding. The core keeps DOM, fetch, MessageChannel,
 BroadcastChannel, bitmap rendering and secure random values. Rechrom itself still runs as Wasm and uses `worker.js` for its own
 threads. Select `--no-intl` independently to omit the Intl provider.
 
+The build script resolves SVG rendering and the ten optional Web API
+families into one module list. The WebIDL generator and engine use that
+list to determine what can be linked. Hosts can inject a smaller set per
+profile through [WebApiModules](../../crates/script/webapi/README.md).
+Changing a profile does not change the size of an existing binary.
+
 The standard preset includes the Performance Timeline API on Window.
 Use `--performance-timeline` to add it to the minimal preset or
 `--no-performance-timeline` to omit it. With `--no-script` the module is
@@ -308,6 +314,33 @@ without boxes. Typed SVG picture sources are skipped, so include a supported
 fallback. SVG icons in the browser UI also disappear. The switch conflicts
 with `--svg-dom` and an explicit `svg` in `--css-modules`. Enabling SVG
 does not change the selected CSS registry or bitmap codecs.
+
+### Skia runtime effects
+
+All presets include runtime effects by default. Use `--no-runtime-effects`
+to omit the SkSL runtime compiler and effect deserialization from the Web
+binary. The switch is independent of SVG, Canvas 2D and the guest script VM.
+For example, to measure the incremental savings on the small Web build, run
+the same command with and without the last flag.
+
+```sh
+bash apps/rechrom_web/build.sh --dedup --minimal-web-api --images --css-core --no-svg --no-runtime-effects
+```
+
+Skia assembles its [effect registry](../../crates/base/skia/effect_registry.rs)
+once at build time. The full preset provides the compiler, built-in effect
+lookup, shader blur and deserialization callbacks. The raster preset leaves
+these entries empty so the linker can discard their implementations.
+All raster workers share the selection. It applies to the whole binary.
+
+The smaller build keeps the CPU raster pipeline, SIMD, RGBA8888, BGRA8888
+and A8 blur, ordinary drop shadows and luminance masks. A Canvas convolution
+passes its input through. SVG filter graphs using convolution, morphology,
+displacement, lighting or arithmetic compositing are skipped as a whole.
+Other filters in the outer CSS chain still apply. Transformed decal edges
+use image-space sampling, which can change edge pixels under scaling.
+Use `--runtime-effects` for shader-based blur on other pixel formats,
+adaptive HDR tone mapping and the full set of built-in effects.
 
 ### Other Web APIs
 

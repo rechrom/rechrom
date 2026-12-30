@@ -36,7 +36,7 @@ impl SkColorFilterBase for SkGaussianColorFilter {
 // Source: src/effects/colorfilters/SkGaussianColorFilter.h:34-34
 impl crate::src::core::SkFlattenable::SkFlattenableView for SkGaussianColorFilter {
     fn getFactory(&self) -> Option<crate::src::core::SkFlattenable::Factory> {
-        Some(Self::CreateProc)
+        crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
     }
     fn getTypeName(&self) -> Option<&str> {
         Some("SkGaussianColorFilter")

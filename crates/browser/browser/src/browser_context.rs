@@ -29,7 +29,7 @@ pub struct BrowserContext {
     /// One factory per profile. Each document or worker owns its local decoder.
     pub images: Option<Arc<dyn crate::ImageProvider>>,
     pub network: loader::network::DefaultURLLoaderOptions,
-    pub platform: platform::PlatformServices,
+    pub options: platform::ContextOptions,
     pub threads: crate::page::PageThreads,
 }
 
@@ -44,7 +44,7 @@ impl Default for BrowserContext {
             media: None,
             images: None,
             network: Default::default(),
-            platform: Default::default(),
+            options: Default::default(),
             threads: Default::default(),
         }
     }
@@ -64,7 +64,7 @@ impl BrowserContext {
         let mut host = crate::page_environment(
             size.width.ceil() as u32,
             size.height.ceil() as u32,
-            &self.platform,
+            &self.options,
             self.intl.as_deref(),
         );
         host.layout_size = size;
@@ -91,8 +91,7 @@ impl BrowserContext {
         let observer = client.as_ref().and_then(|client| client.borrow().ResourceObserver());
         let loader: Rc<RefCell<dyn loader::network::URLLoader>> =
             Rc::new(RefCell::new(network::InstrumentedLoader {inner:loader,observer:observer.clone()}));
-        let document_images =
-            crate::CreateSVGImageDecoderWithEnvironment(&crate::CreateLayoutRegistry(), &host);
+        let document_images = crate::document_image_decoder(foundation::WEB_MODULES.svg, &host);
         let mut threads = self.threads.clone();
         let environment = if let Some(scripting) = scripting {
             threads.workers = scripting.workers;
@@ -110,7 +109,7 @@ impl BrowserContext {
         Ok(Page::CreateWithThreads(
             loader,
             images,
-            Rc::new(RefCell::new(document_images)),
+            document_images,
             host,
             environment,
             client,
@@ -182,7 +181,7 @@ mod tests {
 
             let called = Arc::new(AtomicBool::new(false));
             let mut context = BrowserContext::default();
-            context.platform.media.first_frame = Some(Arc::new({
+            context.options.media.first_frame = Some(Arc::new({
                 let called = called.clone();
                 move |_, _| {
                     called.store(true, Ordering::Relaxed);
@@ -213,7 +212,7 @@ mod tests {
         crate::test_thread::run(|| {
             use std::sync::atomic::{AtomicUsize, Ordering};
             let make = |max_touch_points: i32| {
-                let mut platform = platform::PlatformServices::default();
+                let mut platform = platform::ContextOptions::default();
                 platform.media.audio = Some(Arc::new(crate::media::NullAudioDeviceFactory));
                 let count = Arc::new(AtomicUsize::new(0));
                 let calls = count.clone();
@@ -234,7 +233,7 @@ mod tests {
                 });
                 (
                     BrowserContext {
-                        platform,
+                        options: platform,
                         ..BrowserContext::default()
                     },
                     count,
@@ -255,14 +254,14 @@ mod tests {
                     .max_touch_points,
                 5
             );
-            assert!(Arc::ptr_eq(host.media.audio.as_ref().unwrap(), first.platform.media.audio.as_ref().unwrap()));
+            assert!(Arc::ptr_eq(host.media.audio.as_ref().unwrap(), first.options.media.audio.as_ref().unwrap()));
             assert!(!Arc::ptr_eq(
                 host.media.audio.as_ref().unwrap(),
-                second.platform.media.audio.as_ref().unwrap()
+                second.options.media.audio.as_ref().unwrap()
             ));
             let _page = first.create_page(host, None, None).unwrap();
             assert_eq!(first_count.load(Ordering::Relaxed), 1);
-            let _canvas = crate::page::CreateWorkerCanvasServicesWithFonts(&first.platform.fonts);
+            let _canvas = crate::page::CreateWorkerCanvasServicesWithFonts(&first.options.fonts);
             assert_eq!(first_count.load(Ordering::Relaxed), 2);
             assert_eq!(second_count.load(Ordering::Relaxed), 0);
         });

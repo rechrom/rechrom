@@ -314,7 +314,7 @@ impl PersistentDocument {
     /// affected ids. Every registered id is re-resolved when the pending
     /// invalidations are taken.
     pub(crate) fn SVGResourceTargetsMayHaveChanged(&mut self) {
-        if !foundation::SVG_ENABLED {
+        if foundation::WEB_MODULES.svg.is_none() {
             return;
         }
         if self
@@ -354,7 +354,7 @@ impl PersistentDocument {
     /// traversal visits each element once (GetDependencyTraversalVisitedSet,
     /// svg_element.cc:1066-1074).
     pub(crate) fn InvalidateSVGResourcesFor(&mut self, node: usize, own_attribute: bool) {
-        if !foundation::SVG_ENABLED {
+        if foundation::WEB_MODULES.svg.is_none() {
             return;
         }
         // Only SVG content and the text inside it reaches a resource.
@@ -437,8 +437,11 @@ impl PersistentDocument {
     }
 
     /// Whether SVG resource invalidations wait for the layout tree.
+    /// Inline across the DOM boundary so a build without SVG drops the
+    /// entire invalidation walk, including its resource observer callbacks.
+    #[inline]
     pub fn HasPendingSVGResourceInvalidations(&self) -> bool {
-        foundation::SVG_ENABLED && (!self.svg_tree_scope_resources.pending.is_empty()
+        foundation::WEB_MODULES.svg.is_some() && (!self.svg_tree_scope_resources.pending.is_empty()
             || self.svg_tree_scope_resources.targets_dirty)
     }
 

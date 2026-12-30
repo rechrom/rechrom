@@ -138,9 +138,9 @@ fn html_paints_after_optional_svg_subtree() {
         let owner = page.Document();
         let doc = owner.GetDocument();
         let host = doc.FindNodeById(id(&page, "instance")).unwrap();
-        assert_eq!(doc.ShadowRoot(host).is_some(), foundation::SVG_ENABLED);
+        assert_eq!(doc.ShadowRoot(host).is_some(), foundation::WEB_MODULES.svg.is_some());
         let actual = current_pixels(&page);
-        let y = if foundation::SVG_ENABLED { 80 } else { 0 };
+        let y = if foundation::WEB_MODULES.svg.is_some() { 80 } else { 0 };
         assert_eq!(actual[(y + 20) * 320 + 15].to_ne_bytes(), [255, 0, 0, 255]);
     });
 }

@@ -126,9 +126,9 @@ pub struct Configuration {
 pub unsafe fn attach<T: Send + 'static, F>(
     view: View,
     config: &Configuration,
-    mut services: platform::PlatformServices,
+    mut services: platform::ContextOptions,
     create: impl FnOnce(
-        platform::PlatformServices,
+        platform::ContextOptions,
         PathBuf,
         Arc<dyn Fn(T) + Send + Sync>,
     ) -> io::Result<F>,

@@ -184,6 +184,9 @@ pub fn MatrixConvolution(
     input: Option<Arc<dyn SkImageFilter>>,
     crop: Option<SkRect>,
 ) -> Option<Arc<dyn SkImageFilter>> {
+    if crate::EFFECTS.runtime.is_none() {
+        return None;
+    }
     if size.fWidth < 1 || size.fHeight < 1 {
         return None;
     }
@@ -320,9 +323,7 @@ impl SkMatrixConvolutionImageFilter {
         if texture && self.fKernelBitmap.empty() {
             return None;
         }
-        let effect = GetKnownRuntimeEffect(key)
-            .expect("native known convolution effect")
-            .clone();
+        let effect = GetKnownRuntimeEffect(key)?.clone();
         let mut builder = SkRuntimeEffectBuilder::new(effect);
         builder
             .child(b"child")
@@ -364,7 +365,7 @@ impl SkMatrixConvolutionImageFilter {
 // Source: src/effects/imagefilters/SkMatrixConvolutionImageFilter.cpp:90-90
 impl SkFlattenableView for SkMatrixConvolutionImageFilter {
     fn getFactory(&self) -> Option<Factory> {
-        Some(Self::CreateProc)
+        crate::SK_FLATTENABLE_FACTORY!(Self::CreateProc)
     }
     fn getTypeName(&self) -> Option<&str> {
         Some("SkMatrixConvolutionImageFilter")

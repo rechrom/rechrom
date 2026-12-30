@@ -2148,7 +2148,7 @@ impl DocumentResourceFetcher {
                 false,
             )?;
         }
-        if foundation::SVG_ENABLED {
+        if foundation::WEB_MODULES.svg.is_some() {
             self.QueueReferencedSVGImages()?;
         }
         // This separate pass is solely for the platform still-frame decoder.
