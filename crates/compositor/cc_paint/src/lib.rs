@@ -35,7 +35,7 @@ mod image_values;
 pub use image_values::PaintImageLease;
 pub use image_values::CpuPaintImageInputError;
 mod lowering;
-pub use lowering::{CpuPaintColorFilter, CpuPaintShader, LowerPaintRecord, PaintSource};
+pub use lowering::{CpuPaintColorFilter, CpuPaintShader, DocumentImageRecordCache, LowerPaintRecord, PaintSource};
 pub mod metadata;
 pub mod node_info;
 mod node_id;

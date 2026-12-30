@@ -117,6 +117,7 @@ impl CpuPaintAnalysisTrace for AnalysisTrace {
 }
 
 pub struct SkiaPaintValueServices {
+    document_images: DocumentImageRecordCache,
     allocator: memory_allocator::MemoryAllocator,
     opaque_solid_color_layers_only: bool,
     diagnostics: Arc<Diagnostics>,
@@ -124,6 +125,9 @@ pub struct SkiaPaintValueServices {
 impl CpuPaintValueServices for SkiaPaintValueServices {
     fn PaintOpAllocator(&self) -> &memory_allocator::MemoryAllocator {
         &self.allocator
+    }
+    fn DocumentImageRecords(&self) -> Option<&DocumentImageRecordCache> {
+        Some(&self.document_images)
     }
     fn Metadata(&self, b: &CpuPaintOpBuffer) -> CpuBufferMetadata {
         super::metadata::project(b)
@@ -568,6 +572,7 @@ impl SkiaPaintPlatform {
             diagnostic_dump_count: AtomicU64::new(0),
         });
         let values = Arc::new(SkiaPaintValueServices {
+            document_images: DocumentImageRecordCache::default(),
             allocator,
             opaque_solid_color_layers_only,
             diagnostics: diagnostics.clone(),

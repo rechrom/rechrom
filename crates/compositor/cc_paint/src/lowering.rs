@@ -670,51 +670,51 @@ mod wavy_tests {
     }
 
 }
-/// A document image's recording is one immutable PaintRecord reused by every
-/// paint of that image. Lower it once and return the same buffer, as cc keeps
-/// one PaintRecord in the PaintShader: the raster record-shader cache is keyed
-/// by buffer identity, so a fresh lowering of identical content on every
-/// commit re-rasterized the whole pattern tile.
+
+/// Source: cc/paint/paint_shader.cc:210-224 and cc/paint/paint_record.h:23-34.
+/// Reuse the same buffer across draws and commits while a record or shader
+/// still owns it. The buffer owns its value services, so the reverse link
+/// must be weak. Keep it with those services, never on the renderer thread.
+#[derive(Default)]
+pub struct DocumentImageRecordCache {
+    entries: std::sync::Mutex<Vec<DocumentImageEntry>>,
+}
+
+struct DocumentImageEntry {
+    source: PaintRecord,
+    buffer: std::sync::Weak<super::CpuPaintOpBuffer, memory_allocator::MemoryAllocator>,
+}
+
 fn LoweredDocumentImageRecord(
     source: PaintRecord,
     values: Arc<dyn super::CpuPaintValueServices>,
 ) -> CpuPaintRecord {
-    struct Memo {
-        // Holding the source keeps its artifact allocation from being reused.
-        source: PaintRecord,
-        values: *const (),
-        lowered: Box<dyn std::any::Any>,
+    let Some(cache) = values.DocumentImageRecords() else {
+        return CpuPaintRecord::from_source(source, values);
+    };
+    let lookup = |entries: &mut [DocumentImageEntry]| {
+        let index = entries.iter().position(|entry| entry.source.SameSource(&source))?;
+        let buffer = entries[index].buffer.upgrade()?;
+        entries[..=index].rotate_right(1);
+        Some(CpuPaintRecord::Buffer(buffer))
+    };
+    if let Some(record) = lookup(&mut cache.entries.lock().unwrap()) {
+        return record;
     }
-    const CAPACITY: usize = 16;
-    thread_local! {
-        static MEMO: std::cell::RefCell<Vec<Memo>> = const { std::cell::RefCell::new(Vec::new()) };
-    }
-    let values_id = Arc::as_ptr(&values) as *const ();
-    MEMO.with(|memo| {
-        let mut memo = memo.borrow_mut();
-        if let Some(index) = memo
-            .iter()
-            .position(|entry| entry.values == values_id && entry.source.SameSource(&source))
-        {
-            if let Some(lowered) = memo[index].lowered.downcast_ref::<CpuPaintRecord>() {
-                let lowered = lowered.clone();
-                let entry = memo.remove(index);
-                memo.insert(0, entry);
-                return lowered;
-            }
+
+    // Nested SVG images can lower more records through the same services.
+    // Drop the lock during conversion, then reuse any concurrent publication.
+    let lowered = CpuPaintRecord::from_source(source.clone(), values.clone());
+    if let CpuPaintRecord::Buffer(buffer) = &lowered {
+        let mut entries = cache.entries.lock().unwrap();
+        if let Some(record) = lookup(&mut entries) {
+            return record;
         }
-        let lowered = CpuPaintRecord::from_source(source.clone(), values);
-        memo.insert(
-            0,
-            Memo {
-                source,
-                values: values_id,
-                lowered: Box::new(lowered.clone()),
-            },
-        );
-        memo.truncate(CAPACITY);
-        lowered
-    })
+        entries.retain(|entry| entry.buffer.strong_count() != 0);
+        entries.insert(0, DocumentImageEntry { source, buffer: Arc::downgrade(buffer) });
+        entries.truncate(16);
+    }
+    lowered
 }
 
 /// Source: third_party/blink/renderer/core/svg/graphics/svg_image.cc:283-297

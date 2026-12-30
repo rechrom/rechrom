@@ -692,6 +692,10 @@ a document reset and follows the actual buffer through copy-on-write.
 record allocations for that Page. Releasing a recording moves the vector
 to the record. Reuse allocates a new vector under the same owner. A source
 paint item referenced from the converted record stays under `Paint`.
+The Page's paint services cache weak references to converted SVG image
+buffers. Draws and pattern shaders can reuse a live buffer across commits.
+Closing a tab releases its cache even when the renderer thread handles
+other tabs.
 
 The Page's `EventLoop` owns ready and delayed task storage and scheduling
 indexes. Decoded font backing can outlive the loading Page through the font

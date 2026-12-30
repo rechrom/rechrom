@@ -233,6 +233,10 @@ impl std::ops::DerefMut for CpuPaintFlags {
 pub trait CpuPaintValueServices: Send + Sync {
     /// The recording can outlive its producer and be released by a raster worker.
     fn PaintOpAllocator(&self) -> &memory_allocator::MemoryAllocator;
+    /// Each cache belongs to one set of paint values and its allocator.
+    fn DocumentImageRecords(&self) -> Option<&super::DocumentImageRecordCache> {
+        None
+    }
     fn Metadata(&self, buffer: &CpuPaintOpBuffer) -> CpuBufferMetadata;
     fn AnalyzeAddedOp(
         &self,

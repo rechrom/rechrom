@@ -21,6 +21,11 @@ def check(browser, url):
             canvas, url: 'about:blank', mainThreadPolicy: 'shared',
             onError: e => errors.push(String(e)), onTitle: t => document.title = t,
             transport: { async start({url}) {
+                if (url.endsWith('/tile.svg')) {
+                    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">' +
+                        '<rect width="100" height="100" fill="#0a5ac8"/></svg>';
+                    return {status: 200, headers: [['content-type','image/svg+xml']], body: new Response(svg).body};
+                }
                 if (url.endsWith('/begin-edits')) {
                     await new Promise(resolve => { window.runEdits = () => resolve(); });
                     return {status: 200, headers: [['content-type','text/plain']], body: new Response('ok').body};
@@ -35,6 +40,7 @@ def check(browser, url):
                     js ? 'window.payload = "' + 'a'.repeat(256 * 1024) + '";' :
                     '<!doctype html><!--' + 't'.repeat(32768) + '--><style>p{color:navy}</style>' +
                     '<script src="/script.js"></script><script type="module">import "/dependency.js"</script>' +
+                    '<img src="/tile.svg" width="100" height="100">' +
                     '<a href="#target" style="position:fixed;inset:0;display:block">Link</a>' +
                     '<p id="target">Heap accounting</p><script>' +
                     '(async () => { const el = document.getElementById("target");' +
@@ -130,6 +136,10 @@ def check(browser, url):
         # A retained mutation record and its target have crossed the observer
         # callback, and a MessagePort delivered the attribute value.
         page.wait_for_function("typeof window.runEdits === 'function'")
+        # An external SVG must reach compositor playback before closing. A
+        # thread-local record cache used to retain the closed Page's CompositorPaint.
+        page.wait_for_function("""() => document.querySelector('canvas').getContext('2d')
+            .getImageData(40, 130, 1, 1).data.join() === '10,90,200,255'""")
         loaded = page.evaluate("sample()")
         content, = [p for p in loaded["owners"] if p["id"] not in before["pages"]]
         # Anchor default actions cache their target and document. A sanitizer
