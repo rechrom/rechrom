@@ -201,6 +201,34 @@ impl Application {
         self.browser_message = Some(Box::new(listener));
     }
 
+    /// Mount a trusted host-supplied memory client independently of a tab or CDP.
+    /// Echo the session so late responses cannot reach a replacement document.
+    #[cfg(feature = "memory-panel")]
+    pub fn mount_memory_panel(&self, html: String, session: u32) -> io::Result<crate::MountedPage> {
+        let send = |kind: &'static str| {
+            let notify = self.output.notify.clone();
+            move || notify(UserEvent::BrowserMessage(crate::BrowserMessage {
+                kind: kind.into(),
+                payload: session.to_string(),
+            }))
+        };
+        let close = send("memory.close");
+        let sample = send("memory.sample");
+        let mut options = crate::PageOptions::new(html).on_action(move |action| {
+            if action == "close" {
+                close();
+            }
+        });
+        options.host = Some(Arc::new(move |message| {
+            if message == "sample" {
+                sample();
+            }
+        }));
+        let panel = self.mount(options)?;
+        panel.show_in("sidebar")?;
+        Ok(panel)
+    }
+
     /// Deliver to the attached browser controls, never the selected tab.
     pub fn send_browser_message(&self, message: crate::BrowserMessage) -> io::Result<()> {
         self.page_commands()?

@@ -72,7 +72,7 @@ pub(crate) enum Request {
     Bind(&'static str, Option<PageId>),
     Close(PageId),
     Text(PageId, String, String),
-    #[cfg(feature = "devtools-panel")]
+    #[cfg(any(feature = "devtools-panel", feature = "memory-panel"))]
     Message(PageId, String),
 }
 
@@ -121,6 +121,12 @@ impl MountedPage {
     /// Set the page attribute on a browser UI web-contents element.
     pub fn show_in(&self, element: &str) -> io::Result<()> {
         bind(&self.sender, element, Some(self.id))
+    }
+
+    /// Deliver data only to this mounted document's trusted host bridge.
+    #[cfg(feature = "memory-panel")]
+    pub fn send_message(&self, message: String) -> io::Result<()> {
+        post(&self.sender, Request::Message(self.id, message))
     }
 
     pub fn set_text(&self, element: &str, value: String) -> io::Result<()> {

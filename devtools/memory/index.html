@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Memory</title>
+<style>{css}</style>
+</head>
+<body>
+<input id="rechrom-message" type="hidden">
+<header>
+  <svg aria-hidden="true" width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3.5" y="3.5" width="11" height="11" rx="1.5"/><path d="M6 1v3m3-3v3m3-3v3M6 14v3m3-3v3m3-3v3M1 6h3M1 9h3m-3 3h3m10-6h3m-3 3h3m-3 3h3M7 7h4v4H7z"/></svg>
+  <strong>Memory</strong><i></i><span class="grow">All pages</span>
+  <span id="state" role="status">Connecting…</span>
+  <button id="close" title="Close Memory" aria-label="Close Memory">×</button>
+</header>
+<div class="bar">
+  <button id="pause" title="Pause automatic updates">Pause</button>
+  <button id="refresh" title="Read one snapshot">Refresh</button>
+  <i></i><button id="pin" title="Compare future snapshots with the displayed snapshot">Set baseline</button>
+  <button id="reset" hidden>Clear</button><span class="grow"></span>
+  <button id="scope" title="Switch between live allocations and current capacity" hidden>Heap ⇄</button>
+</div>
+<div id="notice" role="alert" hidden></div>
+<div id="overview">
+  <div class="metrics">
+    <div><label>Heap in use</label><b id="heap">—</b></div>
+    <div><label id="available-label">Available</label><b id="available">—</b></div>
+    <div><label>Heap limit</label><b id="capacity">—</b></div>
+  </div>
+  <div id="budget" hidden>
+    <div id="meter" role="img"><div id="used"></div><div id="pool"></div><div id="growth"></div></div>
+    <div id="legend"><span id="percent"></span><span id="reusable"></span><span id="expandable"></span></div>
+    <div id="estimate" hidden>Available space may be lower due to overhead and fragmentation.</div>
+  </div>
+  <div id="trend">
+    <div id="trend-title"><strong id="trend-label">Heap trend</strong><span class="grow" id="range"></span><button id="zoom" hidden>Zoom in</button></div>
+    <div id="plot" role="img">
+      <div id="axis" aria-hidden="true"></div>
+      <div id="chart"></div>
+      <div id="guide"></div>
+    </div>
+    <div id="caption"><span id="now"></span><span id="other"></span><span id="scale"></span></div>
+  </div>
+</div>
+<div class="bar filter">
+  <input id="filter" type="search" placeholder="Filter allocations" aria-label="Filter allocations">
+  <button id="fold" title="Collapse nested branches">Collapse</button>
+  <button id="changes" hidden>Changes only</button>
+</div>
+<div id="columns" class="row">
+  <button class="name" id="by-name">Allocation</button>
+  <button class="self" id="by-self" title="Direct allocations only">Self</button>
+  <button class="total" id="by-total" title="Includes all children">Total ↓</button>
+  <button class="delta" id="by-delta" title="Total change since baseline" hidden>Change</button>
+</div>
+<div id="tree" role="tree" aria-label="Allocation owners"><div id="empty" class="empty">Waiting for memory data…</div></div>
+<footer><span id="coverage"></span><span class="grow" id="baseline"></span><button id="units" title="Change table units">MB</button></footer>
+<script>{js}</script>
+<script type="application/x-rechrom-rust" id="rechrom-host"></script>
+</body></html>

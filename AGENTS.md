@@ -102,6 +102,12 @@ mounted pages by PageId via the web-contents page attribute. Desktop
 `devtools-remote` owns opt-in discovery and WebSocket connections.
 Both clients use the same local `get_cdp` channel.
 
+The independent `devtools/memory` client uses the browser's trusted sidebar
+mount. Web `--memory-ui` loads it on demand without CDP. The host adapts
+the per-browser allocation ledger to a platform-independent snapshot and
+routes replies to the requesting mount. The compact header readout only
+requests a live heap counter while the panel is closed.
+
 `browser::Page` is the assembly root. It owns the document-side engines,
 routes their mutations and effects in this order, and passes each engine's
 typed resident output to the next boundary. Page contains lifecycle

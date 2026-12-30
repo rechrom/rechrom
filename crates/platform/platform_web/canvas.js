@@ -65,7 +65,7 @@ function touchHistory(event, x, y) {
 
 export async function createBrowser({ canvas, url = 'about:home', transport = localFetch, textInput = createTextInput, fonts = true,
   initialHeapMiB = 672, mainThreadPolicy, userAgent,
-  wasm = new URL('./rechrom.wasm', import.meta.url), onFirstFrame, onTitle, onBrowserMessage, onError = console.error }) {
+  wasm = new URL('./rechrom.wasm', import.meta.url), onFirstFrame, onTitle, onBrowserMessage, onMemoryUsage, onError = console.error }) {
   if (!crossOriginIsolated) throw new Error('Rechrom needs cross-origin isolation (COOP and COEP)');
   if (onBrowserMessage !== undefined && typeof onBrowserMessage !== 'function')
     throw new TypeError('Expected onBrowserMessage(message, browser)');
@@ -417,6 +417,11 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
   if (typeof bindDevToolsHost === 'function') {
     const defaultHandler = bindDevToolsHost(browser, ui, signal, module => { inspectionModule = module; });
     onBrowserMessage ??= defaultHandler;
+  }
+  if (typeof bindMemoryHost === 'function') {
+    onBrowserMessage = bindMemoryHost(browser, post, signal, onBrowserMessage, {
+      initialBytes: initial * 65536, limitBytes: maximum * 65536, onMemoryUsage,
+    });
   }
   observer.observe(canvas);
   window.addEventListener('resize', resize, { signal });

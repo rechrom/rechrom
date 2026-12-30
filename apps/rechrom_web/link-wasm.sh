@@ -16,6 +16,7 @@ for entry in _initialize wasi_thread_start input start memory_stats pump frame p
   args+=("--export=$entry")
 done
 args+=(--export-if-defined=scroll_trace_start --export-if-defined=scroll_trace_stop)
+args+=(--export-if-defined=memory_usage --export-if-defined=memory_open --export-if-defined=memory_reply --export-if-defined=memory_close)
 if [[ -n ${RECHROM_WEB_DEVTOOLS:-} ]]; then
   args+=(--export=install_devtools --export=inspection_request)
 fi

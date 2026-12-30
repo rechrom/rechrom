@@ -9,6 +9,7 @@ default = ["host_intl"]
 host_intl = []
 full_intl = []
 devtools = ["browser_app/devtools-panel"]
+memory-panel = ["browser_app/memory-panel"]
 scroll_probe = ["dep:browser_tracing"]
 
 [lib]

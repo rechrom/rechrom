@@ -242,6 +242,15 @@ self.onmessage = async ({ data: msg }) => {
         imeInput(msg.text, msg.formats);
         api.ime(...msg.args, msg.formats?.length ?? 0);
         break;
+      case 'memory_usage':
+        send({ type: 'browserMessage', message: { type: 'memory.usage', payload: String(api.memory_usage()) } });
+        break;
+      case 'memory_open':
+        input(encoder.encode(msg.strings[0]));
+        if (!api.memory_open?.(...msg.args))
+          send({ type: 'browserMessage', message: { type: 'memory.error', payload: String(msg.args[0]) } });
+        break;
+      case 'memory_reply':
       case 'key': case 'navigate':
         input(encoder.encode(msg.strings.join('\0')));
         api[msg.type](...msg.args);
@@ -253,6 +262,9 @@ self.onmessage = async ({ data: msg }) => {
         break;
       case 'wheel':
         api.wheel(...msg.args, (performance.timeOrigin + performance.now()) / 1000);
+        break;
+      case 'memory_close':
+        api.memory_close?.(...msg.args);
         break;
       case 'presented': case 'redraw': case 'mouse': case 'focus': case 'resize':
         api[msg.type](...msg.args);

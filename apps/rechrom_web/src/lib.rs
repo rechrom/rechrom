@@ -15,6 +15,8 @@ use std::{
 mod scroll_probe;
 #[cfg(feature = "devtools")]
 mod devtools;
+#[cfg(feature = "memory-panel")]
+mod memory_panel;
 mod wasi_heap;
 
 // The WASI workers share this static with the UI worker. Keep the system
@@ -28,6 +30,8 @@ struct Browser {
     window: CanvasWindow,
     messages: mpsc::Receiver<UserEvent>,
     fetch: Fetch,
+    #[cfg(feature = "memory-panel")]
+    memory_panel: Option<(u32, browser_app::MountedPage)>,
 }
 
 thread_local! {
@@ -222,6 +226,8 @@ impl Browser {
             window,
             messages,
             fetch,
+            #[cfg(feature = "memory-panel")]
+            memory_panel: None,
         })
     }
     fn send(&mut self, event: WindowEvent<UserEvent>) {

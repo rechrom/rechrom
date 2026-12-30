@@ -49,6 +49,49 @@ without requiring Binaryen. All modes package the module as `rechrom.wasm`.
 - `--compact` keeps the compact link step and skips `wasm-opt`.
 - `--with-names` keeps function names for stack traces and skips `wasm-opt`.
 
+## Independent Memory panel
+
+Build with `--memory-ui` to expose `browser.openMemory()`, `browser.closeMemory()`
+and the read-only `browser.memoryPanelOpen` flag. This requires scripting and
+Python 3. Serve `memory/client.html` next to `rechrom.js`, preserving the bytes
+for the integrity check. The host fetches it on first open, shares an in-flight
+request and keeps the document source for reopening. An open resolves after
+the first sample is sent. Closing during load cancels that request with
+`AbortError`. Rebuild only the client with
+`python3 apps/rechrom_web/package_memory.py target/web` and redeploy the
+document and updated `rechrom.js` together.
+
+Memory uses the trusted sidebar mount and the existing
+[`memoryStats()`](#heap-statistics) ledger. No CDP session or inspector
+backend is required. It stays open across tab switches and includes its own
+Page. Opening a different hosted tool in the same slot ends its session.
+Hosts can pass `onMemoryUsage(budget)` to `createBrowser`. A call to
+`browser.requestMemoryUsage()` reads the existing live-block counter on
+the UI worker. Requests coalesce while a reply is pending. Each full
+panel snapshot updates the same readout without a second query.
+
+The Web adapter counts live block sizes, including platform allocations
+and rounding. The heap limit excludes the initial 64 MiB reserved for
+static data and the main stack. Available space is an estimate, calculated
+as the heap limit minus live blocks. It includes both room for growth and
+the remainder of the existing pool. Metadata, fragmentation, untracked
+allocations and host constraints can all reduce what is usable. Neither
+resident RAM nor the largest allocatable block can be inferred here.
+
+The client in `devtools/memory` accepts a platform-independent ledger.
+A host can send the heap alone or include it under a capacity root with
+`kind: "heap"`. The optional `budget` describes `usedBytes`, `limitBytes`,
+`availableBytes` and optionally `growthBytes`, `estimated` and `pressure`.
+Hosts without a known budget can omit it. The client shows unknown values
+as dashes. The Web adapter translates the existing SDK ledger, leaving the
+public `memoryStats()` format unchanged.
+
+The table switches between heap and capacity. Self is direct storage, Total includes children and Change
+compares Total with one pinned baseline. Rows match by allocator ID within
+the same instance. Page numbers are allocator IDs, independent of tab IDs.
+Automatic refresh keeps at most 60 pairs of summary values and two snapshots.
+Pause stops the panel timer. A separate host may continue requesting stats.
+
 ## On-demand DevTools
 
 Both build scripts accept `--devtools-ui`. It requires scripting, Python 3
@@ -77,6 +120,8 @@ bash devtools/backend/build-web.sh
 python3 apps/rechrom_web/package_devtools.py "${CARGO_TARGET_DIR:-target}/web"
 ```
 
+For builds with both panels, run `package_memory.py` again after
+`package_devtools.py` to include the Memory loader in the new host.
 Deploy the new assets with the regenerated `rechrom.js`. A change to the
 private wire format requires rebuilding both WASM modules.
 

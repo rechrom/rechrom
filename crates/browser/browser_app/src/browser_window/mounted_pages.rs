@@ -13,6 +13,9 @@ use std::{io, time::Instant};
 pub(super) struct Entry {
     pub page: Handle,
     pub action: Action,
+    // A live tool session must stop when another tool takes its mount.
+    // Plain mounted pages keep their detached state.
+    pub hosted: bool,
     // Requested binding, followed by its last confirmed DOM layout.
     pub element: Option<&'static str>,
     pub layout: Option<MountLayout>,
@@ -40,6 +43,7 @@ impl BrowserWindow {
                     false,
                 )?;
                 page.visible(false);
+                let hosted = options.host.is_some();
                 if let Some(host) = options.host {
                     page.patch(Patch::InstallHost(host));
                 }
@@ -48,13 +52,14 @@ impl BrowserWindow {
                     Entry {
                         page,
                         action: options.action,
+                        hosted,
                         element: None,
                         layout: None,
                         surface: None,
                     },
                 );
             }
-            #[cfg(feature = "devtools-panel")]
+            #[cfg(any(feature = "devtools-panel", feature = "memory-panel"))]
             Request::Message(id, message) => {
                 if let Some(entry) = self.mounted.get(&id) {
                     entry
@@ -83,6 +88,9 @@ impl BrowserWindow {
                     }
                     if old == element && Some(id) == page {
                         return Ok(());
+                    }
+                    if entry.hosted && old == element && page.is_some() {
+                        (entry.action)("close");
                     }
                     self.input_surfaces.SurfaceRemoved(entry.page.document);
                     if self.mounted_focus == Some(id) {

@@ -334,7 +334,7 @@ pub(crate) enum Command {
     Active(bool),
     Patch(Vec<(Option<u64>, Patch)>),
     BrowserHost(crate::chrome::browser_host::Input),
-    #[cfg(feature = "devtools-panel")]
+    #[cfg(any(feature = "devtools-panel", feature = "memory-panel"))]
     HostMessage(String),
     StopLoading,
     TraverseHistory(browser::navigation_controller::HistoryEntry),
@@ -3346,7 +3346,10 @@ fn apply_patch(
                     }
                 })
             })?;
-            page.Evaluate("globalThis.RechromHost.ready()", "browser:host-ready")?;
+            // A trusted tool can identify its own cost without guessing from
+            // the order of page allocations or changing the accounting tree.
+            let owner = page.memory_allocator().id().map(|id| id.to_string()).unwrap_or_default();
+            page.Evaluate(&format!("globalThis.RechromHost.ready({owner})"), "browser:host-ready")?;
             return Ok(true);
         }
         Patch::Panel(model) => {
@@ -4278,7 +4281,7 @@ fn document_sequence(
                     host_inputs.push(input);
                 }
             }
-            #[cfg(feature = "devtools-panel")]
+            #[cfg(any(feature = "devtools-panel", feature = "memory-panel"))]
             Command::HostMessage(message) => {
                 if params.document.0 == crate::mount::MOUNTED {
                     // Pass a string literal, never evaluate protocol data as code.

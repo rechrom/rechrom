@@ -15,6 +15,7 @@ include=,
 exclude=,
 features=()
 scroll_probe=
+memory_ui=
 unset RECHROM_WEB_DEVTOOLS
 for flag in "$@"; do
   case "$flag" in
@@ -32,6 +33,7 @@ for flag in "$@"; do
   esac
   case "$flag" in
     --scroll-probe) scroll_probe=1; continue ;;
+    --memory-ui) memory_ui=1; continue ;;
     --devtools-ui) export RECHROM_WEB_DEVTOOLS=1; continue ;;
     --host-script) export RECHROM_HOST_SCRIPT=1; continue ;;
     --no-script) export RECHROM_NO_SCRIPT=1; continue ;;
@@ -80,7 +82,7 @@ for flag in "$@"; do
       if [[ $intl == host ]]; then intl=$flag; continue; fi ;;
     --compact|--dedup|--with-names) if [[ -z $mode ]]; then mode=$flag; continue; fi ;;
   esac
-  echo "Usage: bash apps/rechrom_web/build.sh [--compact | --dedup | --with-names] [--scroll-probe] [--devtools-ui] [--no-intl | --full-intl] [--minimal-web-api] [--font-loading | --no-font-loading] [--performance-timeline | --no-performance-timeline] [--stream-pipes | --no-stream-pipes] [--runtime-effects | --no-runtime-effects] [--legacy-form-encoding | --no-legacy-form-encoding] [--xml | --no-xml] [--svg | --no-svg] [--svg-dom | --no-svg-dom] [--dom-geometry | --no-dom-geometry] [--image-data | --no-image-data] [--image-bitmap | --no-image-bitmap] [--offscreen-canvas | --no-offscreen-canvas] [--canvas-encoding | --no-canvas-encoding] [--canvas-2d | --no-canvas-2d] [--xpath | --no-xpath] [--url-pattern | --no-url-pattern] [--web-animations | --no-web-animations] [--no-script | --host-script] [--guest-wasm | --no-guest-wasm] [--web-crypto | --no-web-crypto] [--html-media | --no-html-media] [--media | --no-media | --audio-only | --video-only] [--images | --no-images] [--builtin-avif] [--css-core | --css-modules=NAME,...]" >&2
+  echo "Usage: bash apps/rechrom_web/build.sh [--compact | --dedup | --with-names] [--scroll-probe] [--devtools-ui] [--memory-ui] [--no-intl | --full-intl] [--minimal-web-api] [--font-loading | --no-font-loading] [--performance-timeline | --no-performance-timeline] [--stream-pipes | --no-stream-pipes] [--runtime-effects | --no-runtime-effects] [--legacy-form-encoding | --no-legacy-form-encoding] [--xml | --no-xml] [--svg | --no-svg] [--svg-dom | --no-svg-dom] [--dom-geometry | --no-dom-geometry] [--image-data | --no-image-data] [--image-bitmap | --no-image-bitmap] [--offscreen-canvas | --no-offscreen-canvas] [--canvas-encoding | --no-canvas-encoding] [--canvas-2d | --no-canvas-2d] [--xpath | --no-xpath] [--url-pattern | --no-url-pattern] [--web-animations | --no-web-animations] [--no-script | --host-script] [--guest-wasm | --no-guest-wasm] [--web-crypto | --no-web-crypto] [--html-media | --no-html-media] [--media | --no-media | --audio-only | --video-only] [--images | --no-images] [--builtin-avif] [--css-core | --css-modules=NAME,...]" >&2
   exit 2
 done
 # SVG documents and image decoding are independent of script bindings.
@@ -148,6 +150,13 @@ case "$intl" in
   --full-intl) features=(--no-default-features --features full_intl) ;;
 esac
 if [[ -n $scroll_probe ]]; then features+=(--features scroll_probe); fi
+if [[ -n $memory_ui ]]; then
+  if [[ -n ${RECHROM_NO_SCRIPT:-} ]]; then
+    echo "--memory-ui requires scripting" >&2
+    exit 2
+  fi
+  features+=(--features memory-panel)
+fi
 if [[ -n ${RECHROM_WEB_DEVTOOLS:-} ]]; then
   if [[ -n ${RECHROM_NO_SCRIPT:-} ]]; then
     echo "--devtools-ui requires scripting" >&2
@@ -225,6 +234,11 @@ if [[ -n ${RECHROM_WEB_DEVTOOLS:-} ]]; then
   bash devtools/backend/build-web.sh
   python3 apps/rechrom_web/package_devtools.py "$out"
   cat apps/rechrom_web/devtools.js >> "$out/worker.js"
+fi
+if [[ -n $memory_ui ]]; then
+  python3 apps/rechrom_web/package_memory.py "$out"
+else
+  rm -f "$out/memory/client.html"
 fi
 if [[ -n $scroll_probe ]]; then
   cat apps/rechrom_web/scroll_probe.js >> "$out/worker.js"
