@@ -2,6 +2,13 @@
 //! these values neither own engines nor terminate the window event loop.
 use std::{any::Any, fmt, io};
 
+fn emit_record(prefix: &str, event: serde_json::Value) {
+    // stderr is unbuffered. Streaming a JSON Value through it turns each
+    // punctuation mark and field into a separate WASI Worker message.
+    let line = format!("{prefix}\t{event}\n");
+    eprint!("{line}");
+}
+
 #[derive(Clone, Debug)]
 pub struct PageError {
     pub document: (u64, u64),
@@ -15,7 +22,7 @@ pub struct PageError {
 }
 impl PageError {
     pub(crate) fn emit_stderr(&self) {
-        eprintln!("rechrom-page-error\t{}", self.json());
+        emit_record("rechrom-page-error", self.json());
     }
     pub(crate) fn json(&self) -> serde_json::Value {
         serde_json::json!({
@@ -60,8 +67,8 @@ pub struct ConsoleMessage {
 }
 impl ConsoleMessage {
     pub(crate) fn emit_stderr(&self) {
-        eprintln!(
-            "rechrom-console-message\t{}",
+        emit_record(
+            "rechrom-console-message",
             serde_json::json!({
                 "schema_version": 1,
                 "event": "ConsoleMessage",
@@ -74,7 +81,7 @@ impl ConsoleMessage {
                 "level": self.level,
                 "text": self.text,
                 "resource_url": self.resource_url,
-            })
+            }),
         );
     }
 }
