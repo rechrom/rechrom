@@ -41,9 +41,9 @@ impl Scope<'_> {
         }
         if self.preview {
             if let Ok(props) = self.page.InspectorProperties(&handle, 6) {
-                let overflow = props.len() > 5;
+                let overflow = props.entries.len() > 5;
                 let mut properties = Vec::new();
-                for prop in props.into_iter().take(5) {
+                for prop in props.entries.into_iter().take(5) {
                     let value = prop
                         .value
                         .map(|child| remote(self.page, &child).map(Remote::encode))
@@ -51,7 +51,7 @@ impl Scope<'_> {
                     let v = runtime::preview_property(prop.name, value);
                     properties.push(v);
                 }
-                result["preview"] = json!({"type":result["type"],"description":result["description"],"overflow":overflow,"properties":properties});
+                runtime::attach_preview(&mut result, props.array_length, properties, overflow);
             }
         }
         result["objectId"] = self
@@ -231,7 +231,7 @@ pub(super) fn dispatch(
                 group: &group,
                 preview,
             };
-            let props = page.InspectorProperties(&handle, 513)?;
+            let props = page.InspectorProperties(&handle, 513)?.entries;
             if props.len() > 512 {
                 return Err("Too many properties".into());
             }

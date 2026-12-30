@@ -1130,13 +1130,19 @@ pub struct InspectorProperty {
     pub name:String, pub value:Option<JavaScriptValue>,
     pub writable:bool, pub configurable:bool,
 }
+#[cfg(feature = "inspector")]
+pub struct InspectorProperties<T = InspectorProperty> {
+    pub array_length: Option<u32>,
+    pub entries: Vec<T>,
+}
+
 pub trait JavaScriptHostRuntime {
     #[cfg(feature="inspector")]
     fn InspectorPromise(&mut self, _value: &JavaScriptValue) -> InspectorPromise { InspectorPromise::Other }
     #[cfg(feature = "inspector")]
     fn InspectorJSON(&mut self, _value: &JavaScriptValue) -> Option<String> { None }
     #[cfg(feature = "inspector")]
-    fn InspectorOwnProperties(&mut self,_value:&JavaScriptValue,_limit:usize)->Option<Vec<InspectorProperty>> {None}
+    fn InspectorOwnProperties(&mut self,_value:&JavaScriptValue,_limit:usize)->Option<InspectorProperties> {None}
 
     /// A local child shares this Agent's VM and job queue, with a fresh global
     /// and ScriptState. These primitives can be used inside a host callback;
@@ -1580,9 +1586,10 @@ pub enum ConsoleArgument {
     String(String),
     Object,
     #[cfg(feature = "inspector")]
-    Preview(Vec<(String, Option<ConsoleArgument>)>),
+    Preview(InspectorProperties<(String, Option<ConsoleArgument>)>),
 }
-pub type ConsoleSink = Arc<dyn Fn(&str, Vec<ConsoleArgument>) + Send + Sync>;
+pub type ConsoleSink =
+    Arc<dyn Fn(&str, Vec<ConsoleArgument>, Option<JavaScriptSourceLocation>) + Send + Sync>;
 
 /// Agent creation parameters. No JS handles or document state cross
 /// threads. A missing stack budget selects the runtime's own default.

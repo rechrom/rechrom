@@ -10,7 +10,7 @@ use crate::http_transport::request_trace::RequestTrace;
 use std::{
     io::{self, BufRead, Read},
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::mpsc;
 
@@ -37,6 +37,7 @@ struct Stream {
     receiver: mpsc::Receiver<Event>,
     task: tokio::task::JoinHandle<()>,
     pending: Vec<u8>,
+    pending_at: Instant,
     offset: usize,
     wake: Wake,
     terminal: bool,
@@ -66,18 +67,19 @@ impl HTTPStreamOperation for Stream {
                 self.pending.clear();
                 self.offset = 0;
             }
-            return Ok(Some(HTTPStreamEvent::Data(data)));
+            return Ok(Some(HTTPStreamEvent::Data(data, self.pending_at)));
         }
         if self.terminal {
             return Ok(None);
         }
         match self.receiver.try_recv() {
-            Ok(Ok(HTTPStreamEvent::Data(data))) if data.len() > max_bytes => {
+            Ok(Ok(HTTPStreamEvent::Data(data, at))) if data.len() > max_bytes => {
+                self.pending_at = at;
                 self.pending = data;
                 self.Poll(max_bytes)
             }
             Ok(Ok(event)) => {
-                self.terminal = matches!(event, HTTPStreamEvent::Finished);
+                self.terminal = matches!(event, HTTPStreamEvent::Finished(..));
                 if self.terminal {
                     self.trace.event("HTTPStreamDelivered", &[]);
                 }
@@ -231,7 +233,7 @@ fn decode(
                 ("chunk_bytes", size as f64),
             ],
         );
-        tx.blocking_send(Ok(HTTPStreamEvent::Data(output[..size].to_vec())))
+        tx.blocking_send(Ok(HTTPStreamEvent::Data(output[..size].to_vec(), Instant::now())))
             .map_err(|_| io::Error::other("HTTP stream cancelled"))?;
         wake(&notify);
     }
@@ -330,7 +332,11 @@ async fn transfer(
     // Producer completion precedes publishing the terminal marker, which may
     // itself wait for the consumer to free space in the bounded output queue.
     trace.event("HTTPStreamComplete", &[("attempt", attempt as f64)]);
-    send(tx, Ok(HTTPStreamEvent::Finished), notify).await
+    send(
+        tx,
+        Ok(HTTPStreamEvent::Finished(Some(encoded_bytes as u64), Instant::now())),
+        notify,
+    ).await
 }
 impl PooledClient {
     pub fn StartStream(
@@ -406,6 +412,7 @@ impl PooledClient {
             receiver,
             task,
             pending: vec![],
+            pending_at: Instant::now(),
             offset: 0,
             wake: notify,
             terminal: false,
@@ -485,7 +492,7 @@ mod tests {
         let mut body = Vec::new();
         while !body.ends_with(b"</body>") {
             match poll(&mut *stream, 3) {
-                HTTPStreamEvent::Data(data) => {
+                HTTPStreamEvent::Data(data, _) => {
                     assert!(data.len() <= 3);
                     body.extend(data);
                 }
@@ -497,8 +504,8 @@ mod tests {
         release.send(()).unwrap();
         loop {
             match poll(&mut *stream, 3) {
-                HTTPStreamEvent::Data(data) => body.extend(data),
-                HTTPStreamEvent::Finished => break,
+                HTTPStreamEvent::Data(data, _) => body.extend(data),
+                HTTPStreamEvent::Finished(..) => break,
                 other => panic!("unexpected event: {other:?}"),
             }
         }
@@ -577,7 +584,7 @@ mod tests {
                     });
                     let mut decoded = vec![];
                     while let Some(event) = output.recv().await {
-                        if let Ok(HTTPStreamEvent::Data(data)) = event {
+                        if let Ok(HTTPStreamEvent::Data(data, _)) = event {
                             decoded.extend(data);
                         }
                     }
@@ -653,8 +660,8 @@ mod cancellation_tests {
         let mut body = vec![];
         loop {
             match second.Poll(16).unwrap() {
-                Some(HTTPStreamEvent::Data(data)) => body.extend(data),
-                Some(HTTPStreamEvent::Finished) => break,
+                Some(HTTPStreamEvent::Data(data, _)) => body.extend(data),
+                Some(HTTPStreamEvent::Finished(..)) => break,
                 _ => {
                     assert!(Instant::now() < deadline);
                     std::thread::sleep(Duration::from_millis(1));

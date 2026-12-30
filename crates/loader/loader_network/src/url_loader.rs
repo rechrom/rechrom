@@ -96,6 +96,8 @@ impl Default for URLRequest {
 // cpp: resource_loader/resource_loader.h:36-42
 #[derive(Clone, Debug)]
 pub struct URLResponse {
+    pub protocol: &'static str,
+    pub encoded_body_length: Option<u64>,
     pub headers: Vec<(String, String)>,
     pub headers_end: Option<std::time::Instant>,
     /// Native network timestamps, before decoding and main-thread delivery.
@@ -133,6 +135,8 @@ impl Default for URLResponse {
     fn default() -> Self {
         Self {
             headers: Vec::new(),
+            protocol: "",
+            encoded_body_length: None,
             headers_end: None,
             send_start: None,
             response_end: None,

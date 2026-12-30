@@ -32,6 +32,14 @@ fn report_metric(
 ) {
     use devtools_backend::Domain;
     use serde_json::json;
+    // EventTiming is an opt-in Rechrom extension. Ignore ungrouped
+    // dispatches before allocating a protocol event.
+    let interaction = entry.EventTiming();
+    if let Some(timing) = interaction {
+        if timing.interaction_id == 0 || !inspector.enabled(Domain::EventTiming) {
+            return;
+        }
+    }
     let time = |ms: f64| if ms == 0. { 0. } else { origin + ms / 1000. };
     let mut event =
         json!({"type":entry.entryType(),"name":entry.name(),"time":time(entry.startTime())});
@@ -69,6 +77,14 @@ fn report_metric(
         event["layoutShiftDetails"] = json!({"value":shift.value,"hadRecentInput":shift.had_recent_input,
             "lastInputTime":time(shift.last_input_time),"sources":sources});
         Domain::LayoutShift
+    } else if let Some(timing) = interaction {
+        event["duration"] = json!(entry.duration() / 1000.);
+        event["eventTimingDetails"] = json!({
+            "interactionId":timing.interaction_id,
+            "processingStart":time(timing.processing_start),
+            "processingEnd":time(timing.processing_end),
+        });
+        Domain::EventTiming
     } else {
         return;
     };

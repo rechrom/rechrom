@@ -286,11 +286,11 @@ impl PerformanceTimeline {
         self.trace_added.borrow_mut().push(entry.clone());
     }
 
-    /// Native observers receive the two existing entry buffers on attach
+    /// Native observers receive the existing entry buffers on attach
     /// and subsequent entries at the same point as PerformanceObserver.
     pub fn ObserveMetrics(&self, observer: Option<MetricObserver>) {
         if let Some(callback) = &observer {
-            for buffer in [&self.largest_contentful_paint_buffer, &self.layout_shift_buffer] {
+            for buffer in [&self.largest_contentful_paint_buffer, &self.layout_shift_buffer, &self.event_timing_buffer] {
                 for entry in buffer.borrow().iter() { callback(entry); }
             }
         }
@@ -546,6 +546,9 @@ impl PerformanceTimeline {
     /// projection of interaction's ready PerformanceEventTiming
     /// (`super::BindEventTimingEffects`).
     pub fn ReportEventTiming(&self, entry: Rc<PerformanceEntry>) {
+        if let Some(observer) = self.metric_observer.borrow().as_ref() {
+            observer(&entry);
+        }
         if self.HasObserverFor(entry_type::kEvent) {
             self.NotifyObserversOfEntry(&entry);
         }

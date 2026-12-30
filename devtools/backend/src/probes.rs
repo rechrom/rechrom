@@ -17,6 +17,7 @@ pub enum Domain {
     Page,
     LargestPaint,
     LayoutShift,
+    EventTiming,
 }
 
 impl Domain {
@@ -34,7 +35,7 @@ impl Domain {
     fn replay(self) -> bool {
         matches!(
             self,
-            Self::Runtime | Self::Log | Self::LargestPaint | Self::LayoutShift
+            Self::Runtime | Self::Log | Self::LargestPaint | Self::LayoutShift | Self::EventTiming
         )
     }
 }
@@ -48,7 +49,7 @@ struct Feed {
 }
 
 #[derive(Default)]
-pub(crate) struct Probes([Arc<Mutex<Feed>>; 8]);
+pub(crate) struct Probes([Arc<Mutex<Feed>>; Domain::EventTiming as usize + 1]);
 
 pub(crate) struct Subscription {
     pub session: Option<String>,
@@ -139,12 +140,19 @@ impl Inspector {
     }
     pub fn observing_metrics(&self) -> bool {
         self.enabled(Domain::LargestPaint) || self.enabled(Domain::LayoutShift)
+            || self.enabled(Domain::EventTiming)
     }
     pub fn clear_metrics(&self) {
         self.clear(Domain::LargestPaint);
         self.clear(Domain::LayoutShift);
+        self.clear(Domain::EventTiming);
     }
-    pub fn report_console(&self, method: &str, args: Vec<Value>) {
+    pub fn report_console(
+        &self,
+        method: &str,
+        args: Vec<Value>,
+        source: Option<(&str, usize, usize)>,
+    ) {
         let kind = match method {
             "warn" => "warning",
             "group" => "startGroup",
@@ -154,6 +162,11 @@ impl Inspector {
         };
         let mut data = json!({"type":kind,"executionContextId":self.main_context().unwrap_or(0),"timestamp":timestamp()});
         data["args"] = Value::Array(args);
+        if let Some((url, line, column)) = source {
+            data["stackTrace"] = json!({"callFrames":[{
+                "functionName":"","scriptId":"0","url":url,"lineNumber":line,"columnNumber":column
+            }]});
+        }
         self.notify(Domain::Runtime, "Runtime.consoleAPICalled", data);
     }
 

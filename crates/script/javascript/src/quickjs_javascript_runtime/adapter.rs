@@ -1734,6 +1734,33 @@ impl Context {
         })?;
         result.as_string().map(|s| s.to_string_lossy()).ok_or(Value::Undefined)
     }
+    /// Snapshot own descriptors without evaluating getters or consulting a
+    /// page-defined iterator. Only a real array has an intrinsic length.
+    #[cfg(feature = "inspector")]
+    pub(super) fn inspector_properties<T>(
+        &mut self,
+        value: &Value,
+        limit: usize,
+        mut map: impl FnMut(&mut Self, String, Option<Value>, i32) -> T,
+    ) -> Option<crate::javascript_runtime::InspectorProperties<T>> {
+        if !value.is_object() || self.is_proxy(value) {
+            return None;
+        }
+        let raw = value.checked(self).ok()?;
+        let array_length = if unsafe { JS_CloneKind(self.owner.ctx, raw) } == JSCloneKind::Array {
+            let key = self.intern("length");
+            Some(self.read_own(value, &key, false, &mut 0).ok()??.as_f64()? as u32)
+        } else {
+            None
+        };
+        let mut entries = Vec::new();
+        for key in self.clone_keys(value, false).ok()?.into_iter().take(limit) {
+            let mut flags = 0;
+            let child = self.read_own(value, &key, false, &mut flags).ok()?;
+            entries.push(map(self, key.to_string_lossy(), child, flags));
+        }
+        Some(crate::javascript_runtime::InspectorProperties { array_length, entries })
+    }
     pub fn is_proxy(&self, value: &Value) -> bool {
         value.is_object()
             && !value.owned().is_some_and(|v| v.owner.rt != self.owner.rt)

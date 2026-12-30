@@ -209,8 +209,8 @@ impl XMLHttpStreamOperation for StreamOperation {
                 content_type,
                 headers,
             },
-            HTTPStreamEvent::Data(bytes) => XMLHttpStreamEvent::Data(bytes),
-            HTTPStreamEvent::Finished => XMLHttpStreamEvent::Finished,
+            HTTPStreamEvent::Data(bytes, _) => XMLHttpStreamEvent::Data(bytes),
+            HTTPStreamEvent::Finished(..) => XMLHttpStreamEvent::Finished,
         }))
     }
     fn SetWakeCallback(&mut self, callback: loader_network::URLWakeCallback) {

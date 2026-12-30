@@ -449,7 +449,7 @@ impl Session {
                     if !types.iter().all(|t| {
                         matches!(
                             t.as_str(),
-                            Some("largest-contentful-paint" | "layout-shift")
+                            Some("largest-contentful-paint" | "layout-shift" | "event")
                         )
                     }) {
                         return Err("Unknown or unsupported entry type".into());
@@ -457,6 +457,7 @@ impl Session {
                     for (kind, domain) in [
                         ("largest-contentful-paint", Domain::LargestPaint),
                         ("layout-shift", Domain::LayoutShift),
+                        ("event", Domain::EventTiming),
                     ] {
                         self.subscribe(
                             inspector,

@@ -87,7 +87,7 @@ impl Page {
         &self,
         value: &javascript::javascript_runtime::JavaScriptValue,
         limit: usize,
-    ) -> Result<Vec<javascript::javascript_runtime::InspectorProperty>, String> {
+    ) -> Result<javascript::javascript_runtime::InspectorProperties, String> {
         let window = self.MainWindow().ok_or("Detached window")?;
         let mut properties = None;
         window

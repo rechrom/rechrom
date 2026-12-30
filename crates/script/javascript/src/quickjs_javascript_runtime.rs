@@ -4348,18 +4348,18 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
         self.context.inspector_json(value).ok()
     }
     #[cfg(feature = "inspector")]
-    fn InspectorOwnProperties(&mut self, value:&JavaScriptValue,limit:usize)->Option<Vec<InspectorProperty>> {
-        let value=value.Implementation::<Value>()?;
-        if !value.is_object() || self.context.is_proxy(value) {return None}
-        let keys=self.context.clone_keys(value,false).ok()?;
-        let mut props=Vec::new();
-        for key in keys.into_iter().take(limit) {
-            let mut flags=0;
-            let v=self.context.read_own(value,&key,false,&mut flags).ok()?;
-            props.push(InspectorProperty{name:key.to_string_lossy(), value:v.map(JavaScriptValue::new_traced),
-                writable:flags & quickjs::quickjs_header::JS_PROP_WRITABLE != 0,configurable:flags & quickjs::quickjs_header::JS_PROP_CONFIGURABLE != 0});
-        }
-        Some(props)
+    fn InspectorOwnProperties(
+        &mut self,
+        value: &JavaScriptValue,
+        limit: usize,
+    ) -> Option<InspectorProperties> {
+        let value = value.Implementation::<Value>()?;
+        self.context.inspector_properties(value, limit, |_, name, child, flags| InspectorProperty {
+            name,
+            value: child.map(JavaScriptValue::new_traced),
+            writable: flags & quickjs::quickjs_header::JS_PROP_WRITABLE != 0,
+            configurable: flags & quickjs::quickjs_header::JS_PROP_CONFIGURABLE != 0,
+        })
     }
     fn OwnEnumerablePropertyNames(&mut self, value: &HostValue) -> HostResult {
         let state = &host_namespaces::Active(self.state);

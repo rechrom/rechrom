@@ -51,6 +51,16 @@ pub fn instant_at(
         super::emit(category, name, at, None, &[], Some(args));
     }
 }
+/// Convert a producer timestamp inside an event payload callback. Use the
+/// attached trace clock, not the process or a CDP session's time origin.
+pub fn timestamp_seconds(at: Instant) -> Option<f64> {
+    super::LOCAL.with(|local| {
+        let local = local.borrow();
+        let recording = local.session.as_ref()?;
+        Some(super::timestamp(recording, at) as f64 / 1e9)
+    })
+}
+
 #[inline]
 pub fn span(category: &'static str, name: &'static str, args: &dyn Fn() -> Value) -> super::Span {
     let mut span = super::span(category, name);

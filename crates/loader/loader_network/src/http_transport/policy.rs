@@ -539,23 +539,21 @@ pub(super) async fn fetch_response<E: Exchange>(
             }
         }
         let status = response.status();
+        let (protocol, version) = match response.version() {
+            http::Version::HTTP_09 => ("http/0.9", 9.0),
+            http::Version::HTTP_10 => ("http/1.0", 10.0),
+            http::Version::HTTP_11 => ("http/1.1", 11.0),
+            http::Version::HTTP_2 => ("h2", 20.0),
+            http::Version::HTTP_3 => ("h3", 30.0),
+            _ => ("", 0.0),
+        };
         trace.event(
             "HTTPResponseHeaders",
             &[
                 ("attempt", attempt as f64),
                 ("redirect", redirects as f64),
                 ("status_code", status.as_u16() as f64),
-                (
-                    "protocol",
-                    match response.version() {
-                        http::Version::HTTP_09 => 9.0,
-                        http::Version::HTTP_10 => 10.0,
-                        http::Version::HTTP_11 => 11.0,
-                        http::Version::HTTP_2 => 20.0,
-                        http::Version::HTTP_3 => 30.0,
-                        _ => 0.0,
-                    },
-                ),
+                ("protocol", version),
                 (
                     "content_length",
                     response
@@ -649,6 +647,7 @@ pub(super) async fn fetch_response<E: Exchange>(
                     headers.remove(header::CONTENT_LOCATION);
                 }
                 redirect_chain.push(RedirectInfo {
+                    headers_end,
                     status_code: i64::from(status.as_u16()),
                     url_before_redirect: url.to_string(),
                     new_url: next.to_string(),
@@ -751,6 +750,8 @@ pub(super) async fn fetch_response<E: Exchange>(
         return Ok(ResponseStart {
             incoming: response.into_body(),
             response: HTTPResponseData {
+                protocol,
+                encoded_body_length: None,
                 redirects: redirect_chain,
                 send_start,
                 headers_end,

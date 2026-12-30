@@ -38,6 +38,8 @@ pub enum HTTPRequestPriority {
 /// `new_url` (FetchManager::Loader's url_list_).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RedirectInfo {
+    /// Arrival of the redirect response, before following the new URL.
+    pub headers_end: Option<Instant>,
     /// The redirect response's status code (301, 302, 303, 307 or 308).
     pub status_code: i64,
     /// The redirect response's CurrentRequestUrl(): the URL redirected from.
@@ -54,6 +56,9 @@ pub struct RedirectInfo {
 pub struct HTTPResponseData {
     /// The redirects followed before this response, in order.
     pub redirects: Vec<RedirectInfo>,
+    /// Negotiated HTTP version and measured body size before content decoding.
+    pub protocol: &'static str,
+    pub encoded_body_length: Option<u64>,
     pub send_start: Option<Instant>,
     pub headers_end: Option<Instant>,
     pub response_end: Option<Instant>,
@@ -116,6 +121,7 @@ pub enum HTTPStreamEvent {
         /// The response's header fields (Content-Range, Accept-Ranges and
         /// Content-Length for a ranged media load).
         headers: Vec<(String, String)>,
+        protocol: &'static str,
         send_start: Option<Instant>,
         headers_end: Option<Instant>,
         expected_content_length: Option<u64>,
@@ -136,8 +142,10 @@ pub enum HTTPStreamEvent {
         document_policy_report_only: String,
         require_document_policy: String,
     },
-    Data(Vec<u8>),
-    Finished,
+    /// Producer time travels with the chunk even if the client polls late.
+    Data(Vec<u8>, Instant),
+    /// Body bytes received before content decoding, when counted by the transport.
+    Finished(Option<u64>, Instant),
 }
 pub trait HTTPStreamOperation {
     fn Poll(&mut self, max_bytes: usize) -> io::Result<Option<HTTPStreamEvent>>;
@@ -149,6 +157,7 @@ impl HTTPResponseData {
         let HTTPResponseData {
             redirects,
             headers,
+            protocol,
             send_start,
             headers_end,
             expected_content_length,
@@ -173,6 +182,7 @@ impl HTTPResponseData {
         HTTPStreamEvent::Response {
             redirects,
             headers,
+            protocol,
             send_start,
             headers_end,
             expected_content_length,

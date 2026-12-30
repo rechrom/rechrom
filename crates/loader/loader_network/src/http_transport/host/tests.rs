@@ -133,13 +133,13 @@ fn a_pending_read_can_complete_into_smaller_buffers() {
     assert!(stream.Poll(4).unwrap().is_none());
     for expected in [b"ab", b"cd"] {
         assert!(
-            matches!(stream.Poll(2).unwrap(),Some(HTTPStreamEvent::Data(data)) if data==expected)
+            matches!(stream.Poll(2).unwrap(),Some(HTTPStreamEvent::Data(data, _)) if data==expected)
         );
     }
     assert_eq!(wire.reads.load(Ordering::Relaxed), 2);
     assert!(matches!(
         stream.Poll(1).unwrap(),
-        Some(HTTPStreamEvent::Finished)
+        Some(HTTPStreamEvent::Finished(..))
     ));
 }
 

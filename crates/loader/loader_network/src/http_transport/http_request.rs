@@ -335,6 +335,7 @@ async fn transfer_traced(
         ],
     );
     Ok(HTTPResponseData {
+        encoded_body_length: Some(encoded_bytes as u64),
         response_end,
         body,
         ..response

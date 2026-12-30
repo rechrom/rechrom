@@ -3250,7 +3250,7 @@ impl WebLocalFrameClient for Client {
             return None;
         }
         let inspector = Arc::downgrade(&self.inspector);
-        Some(Arc::new(move |method, args| {
+        Some(Arc::new(move |method, args, source| {
             let Some(inspector) = inspector.upgrade() else { return };
             fn encode(arg: Arg) -> serde_json::Value {
                 match arg {
@@ -3260,21 +3260,25 @@ impl WebLocalFrameClient for Client {
                     Arg::Number(n) => Remote::Number(n),
                     Arg::String(s) => Remote::String(s),
                     Arg::Object => Remote::Object,
-                    Arg::Preview(entries) => {
+                    Arg::Preview(preview) => {
+                        let entries = preview.entries;
                         let mut value = Remote::Object.encode();
                         let overflow = entries.len() > 5;
                         let properties: Vec<_> = entries.into_iter().take(5).map(|(name,arg)| {
                             devtools_backend::runtime::preview_property(name,arg.map(encode))
                         }).collect();
-                        value["preview"] = serde_json::json!({
-                            "type":"object","description":"Object","properties":properties,"overflow":overflow
-                        });
+                        devtools_backend::runtime::attach_preview(
+                            &mut value, preview.array_length, properties, overflow,
+                        );
                         return value;
                     }
                 }.encode()
             }
             let args = args.into_iter().map(encode).collect();
-            inspector.report_console(method, args);
+            let source = source.as_ref().map(|s| {
+                (s.source_name.as_str(), s.line.saturating_sub(1), s.column)
+            });
+            inspector.report_console(method, args, source);
         }))
     }
     fn DidReportScriptError(

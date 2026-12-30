@@ -28,10 +28,21 @@ impl HostCallable for Method {
         if self.fast_assert && args.first().is_some_and(Value::to_boolean) {
             return Ok(Value::Undefined);
         }
+        // Forward the formatter's converted values, as V8 does. Repeating
+        // String/parseInt in the frontend would lose the original conversion.
+        let mut formatted = Vec::new();
         if let Some(start) = self.start {
-            format(ctx, args, start, data)?;
+            format(ctx, args, start, data, |index, converted| {
+                if self.sink.is_some() && index < start + 32 {
+                    if formatted.is_empty() {
+                        formatted.extend_from_slice(&args[..args.len().min(start + 32)]);
+                    }
+                    formatted[index] = converted;
+                }
+            })?;
         }
         if let Some(sink) = &self.sink {
+            let args = if formatted.is_empty() { args } else { &formatted };
             // Mirror the console delegate after formatting. Inspect primitives
             // directly so merely opening DevTools cannot run author code.
             if matches!(
@@ -50,35 +61,53 @@ impl HostCallable for Method {
                     | "groupCollapsed"
                     | "groupEnd"
             ) {
+                #[cfg(feature = "inspector")]
+                let mut nested = 32;
                 let args = args
                     .iter()
                     .skip(usize::from(self.name == "assert"))
                     .take(32)
                     .map(|value| {
                         #[cfg(feature = "inspector")]
-                        if value.is_object() && !ctx.is_proxy(value) {
-                            if let Ok(keys) = ctx.clone_keys(value, false) {
-                                let mut preview = Vec::new();
-                                for key in keys.into_iter().take(6) {
-                                    let Ok(child) = ctx.read_own(value, &key, false, &mut 0) else {
-                                        break;
-                                    };
-                                    preview.push((
-                                        key.to_string_lossy().chars().take(100).collect(),
-                                        child.as_ref().map(|v| primitive(v, 100)),
-                                    ));
-                                }
-                                return ConsoleArgument::Preview(preview);
-                            }
+                        if let Some(preview) = snapshot(ctx, value, 0, &mut nested) {
+                            return preview;
                         }
                         primitive(value, 4096)
                     })
                     .collect();
-                sink(self.name, args);
+                let source = ctx.capture_current_source_location(0).map(|location| {
+                    crate::javascript_runtime::JavaScriptSourceLocation {
+                        source_name: location.filename,
+                        line: location.line,
+                        column: location.column,
+                    }
+                });
+                sink(self.name, args, source);
             }
         }
         Ok(Value::Undefined)
     }
+}
+
+// Keep console snapshots independent of the lifetime of the inspected realm.
+// Bound cycles and wide trees across the entire call. Only inspect own data.
+#[cfg(feature = "inspector")]
+fn snapshot(ctx: &mut Context, value: &Value, depth: u8, nested: &mut usize) -> Option<ConsoleArgument> {
+    if !value.is_object() || depth == 4 {
+        return None;
+    }
+    if depth > 0 {
+        *nested = nested.checked_sub(1)?;
+    }
+    let mut index = 0;
+    ctx.inspector_properties(value, 6, |ctx, name, child, _| {
+        index += 1;
+        // The sixth key is only the overflow sentinel.
+        let arg = child.filter(|_| index <= 5).map(|v| {
+            snapshot(ctx, &v, depth + 1, nested).unwrap_or_else(|| primitive(&v, 100))
+        });
+        (name.chars().take(100).collect(), arg)
+    }).map(ConsoleArgument::Preview)
 }
 
 fn primitive(value: &Value, limit: usize) -> ConsoleArgument {
@@ -93,7 +122,13 @@ fn primitive(value: &Value, limit: usize) -> ConsoleArgument {
     }
 }
 
-fn format(ctx: &mut Context, args: &[Value], start: usize, intrinsics: &[Value]) -> JsResult<()> {
+fn format(
+    ctx: &mut Context,
+    args: &[Value],
+    start: usize,
+    intrinsics: &[Value],
+    mut capture: impl FnMut(usize, Value),
+) -> JsResult<()> {
     if args.len() < start + 2 {
         return Ok(());
     }
@@ -126,11 +161,12 @@ fn format(ctx: &mut Context, args: &[Value], start: usize, intrinsics: &[Value])
             c if c == b'd' as u16 || c == b'i' as u16 || c == b'f' as u16 => {
                 if !args[index].is_symbol() {
                     let function = intrinsics[usize::from(c == b'f' as u16)].clone();
-                    ctx.call(
+                    let converted = ctx.call(
                         function,
                         Value::Undefined,
                         &[args[index].clone(), Value::Int(10)],
                     )?;
+                    capture(index, converted);
                 }
                 index += 1;
                 states[top].1 += 2;
@@ -152,6 +188,7 @@ fn format(ctx: &mut Context, args: &[Value], start: usize, intrinsics: &[Value])
                         .collect(),
                     0,
                 ));
+                capture(index - 1, converted);
             }
             c if c == b'c' as u16 || c == b'o' as u16 || c == b'O' as u16 || c == b'_' as u16 => {
                 index += 1;

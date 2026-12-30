@@ -313,8 +313,8 @@ impl HTTPStreamOperation for Operation {
         match self.read(max) {
             Poll::Pending => Ok(None),
             Poll::Ready(chunk) => Ok(Some(match chunk? {
-                Some(bytes) => HTTPStreamEvent::Data(bytes),
-                None => HTTPStreamEvent::Finished,
+                Some(bytes) => HTTPStreamEvent::Data(bytes, Instant::now()),
+                None => HTTPStreamEvent::Finished(None, Instant::now()),
             })),
         }
     }

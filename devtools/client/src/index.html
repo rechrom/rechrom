@@ -11,13 +11,16 @@
   <button id="pick" class="tool" aria-pressed="false" title="Select an element in the page to inspect it (Ctrl+Shift+C)" aria-label="Select an element">
     <svg width="18" height="18" viewBox="0 0 18 18"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="3 1" d="M9 14H2V2H15V9"/><path fill="currentColor" d="M8 7L17 11L13 12L16 16L14 17L11 13L10 16Z"/></svg>
   </button>
+  <span class="divider"></span>
   <nav role="tablist" aria-label="Panels">
     <button role="tab" id="tab-elements" aria-selected="true">Elements</button>
     <button role="tab" id="tab-console">Console</button>
     <button role="tab" id="tab-network">Network</button>
     <button role="tab" id="tab-performance">Performance</button>
   </nav>
-  <button id="issues" title="Show console errors" class="issues" hidden></button>
+  <button id="issues" title="Show console errors and warnings" hidden>
+    <span id="error-count" hidden></span><span id="warn-count" hidden></span>
+  </button>
   <button id="close" class="icon" title="Close DevTools (F12)" aria-label="Close DevTools">×</button>
 </header>
 <div id="error" role="alert" hidden></div>
@@ -39,6 +42,7 @@
     <button id="apply">Apply</button><button id="remove">Remove</button><button id="cancel-edit">×</button>
   </div>
   </div>
+  <div id="elements-split" class="split" role="separator"></div>
   <div id="style-pane">
   <div class="tabs">
     <button id="styles" aria-selected="true">Styles</button>
@@ -46,8 +50,11 @@
     <button id="edit-style" title="Edit inline declarations">element.style</button>
     <button id="refresh" title="Refresh DOM tree and styles">Refresh</button>
   </div>
-  <div class="bar compact">
-    <input id="css-filter" class="grow" type="search" placeholder="Filter" aria-label="Filter styles">
+  <div class="bar">
+    <div class="filter grow">
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path fill="currentColor" d="M3 3h10L9 9v4H7V9zm2.5 1.2L8 7.4l2.5-3.2z"/></svg>
+      <input id="css-filter" type="search" placeholder="Filter" aria-label="Filter styles">
+    </div>
     <button id="new-rule" title="Add an inline declaration">+ Property</button>
   </div>
   <div id="rules" class="scroll code"></div>
@@ -55,82 +62,148 @@
 </section>
 <section id="console" role="tabpanel" hidden>
   <div class="bar">
-    <button id="clear" class="tool" title="Clear console (Ctrl+L)" aria-label="Clear console"><span class="clear"></span></button>
-    <span class="divider"></span><span>top</span>
-    <input class="grow" type="search" id="console-filter" aria-label="Filter console" placeholder="Filter">
+    <button id="clear" class="tool" title="Clear console (Ctrl+L)" aria-label="Clear console"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><circle cx="10" cy="10" r="6.75" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 5.5l9 9" stroke="currentColor" stroke-width="1.5"/></svg></button>
+    <span class="divider"></span><span class="context">top</span><span class="divider"></span>
+    <div class="filter grow">
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path fill="currentColor" d="M3 3h10L9 9v4H7V9zm2.5 1.2L8 7.4l2.5-3.2z"/></svg>
+      <input type="search" id="console-filter" aria-label="Filter console" placeholder="Filter">
+    </div>
     <button id="levels" title="Filter by message level">All levels ▾</button>
-    <button id="keep-log" aria-pressed="false">Preserve log</button>
+    <span class="divider"></span>
+    <label class="check" for="keep-log"><input type="checkbox" id="keep-log">Preserve log</label>
   </div>
   <div class="scroll" id="console-scroll">
     <div id="log" class="code"></div>
     <div class="prompt">
-      <span class="blue">❯</span>
+      <svg width="14" height="14" viewBox="0 0 14 14" class="blue" aria-hidden="true"><path d="m5 3 4 4-4 4" fill="none" stroke="currentColor"/></svg>
       <input class="grow code" id="expression" aria-label="JavaScript expression" autocomplete="off" spellcheck="false">
-      <button id="run">Run</button>
+      <button id="run" title="Run (Enter)" aria-label="Run expression">Run</button>
     </div>
   </div>
 </section>
 <section id="network" role="tabpanel" hidden>
-  <div class="bar">
-    <button id="capture" class="tool" title="Stop recording network log" aria-label="Record network log" aria-pressed="true"><span class="dot"></span></button>
-    <button id="requests" class="tool" title="Clear network log" aria-label="Clear network log"><span class="clear"></span></button>
+  <div class="bar" id="net-tools">
+    <button id="capture" class="tool recorder" title="Stop recording network log" aria-label="Record network log" aria-pressed="true"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><circle cx="10" cy="10" r="6.75" fill="none" stroke="currentColor" stroke-width="1.5"/><circle class="start-mark" cx="10" cy="10" r="4"/><rect class="stop-mark" x="7" y="7" width="6" height="6"/></svg></button>
+    <button id="requests" class="tool" title="Clear network log" aria-label="Clear network log"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><circle cx="10" cy="10" r="6.75" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 5.5l9 9" stroke="currentColor" stroke-width="1.5"/></svg></button>
     <span class="divider"></span>
-    <button id="preserve" class="check" aria-pressed="false">Preserve log</button>
+    <button id="show-filters" class="tool" title="Toggle filters" aria-label="Toggle filters" aria-controls="net-filters" aria-pressed="true">
+      <svg width="20" height="20" viewBox="0 0 20 20"><path fill="currentColor" d="M3 4h14l-6 7v5H9v-5z"/></svg>
+    </button>
+    <button id="find-request" class="tool" title="Filter requests (Ctrl+F)" aria-label="Filter requests">
+      <svg width="20" height="20" viewBox="0 0 20 20"><path fill="none" stroke="currentColor" stroke-width="1.6" d="M13 8a4.5 4.5 0 1 1-9 0 4.5 4.5 0 1 1 9 0M12 11.5l5 5"/></svg>
+    </button>
+    <span class="divider"></span>
+    <label class="check" for="preserve"><input type="checkbox" id="preserve">Keep log</label>
+    <span class="divider"></span>
     <button id="reload" title="Reload page">Reload</button>
+    <button id="net-range" title="Reset time filter" hidden></button>
     <span class="grow right" id="net-state"></span>
   </div>
-  <div class="bar"><input class="grow" type="search" id="url-filter" placeholder="Filter" aria-label="Filter requests">
-    <button class="check" id="invert" aria-pressed="false">Invert</button>
+  <div id="net-filters">
+    <div class="bar">
+      <div class="filter grow">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path fill="currentColor" d="M3 3h10L9 9v4H7V9zm2.5 1.2L8 7.4l2.5-3.2z"/></svg>
+        <input type="search" id="url-filter" placeholder="Filter" title="Filter by text, method:, status-code:, domain:, protocol:, larger-than:, has-response-header: or is:running" aria-label="Filter requests">
+      </div>
+      <label class="check" for="invert"><input type="checkbox" id="invert">Invert</label>
+      <span class="divider"></span>
+      <label class="check" for="errors"><input type="checkbox" id="errors">Errors only</label>
+    </div>
+    <div id="types"></div>
   </div>
-  <div class="bar compact" id="types"></div>
-  <canvas id="waterfall" width="900" height="116" title="Click a request to see its details"></canvas>
+  <canvas id="waterfall" height="160" title="Drag to filter by time, click a request to inspect"></canvas>
   <div class="network-row heading" id="columns"></div>
   <div id="entries" class="scroll"></div>
-  <div id="detail" class="detail code" hidden></div>
+  <div id="net-split" class="split" hidden></div>
+  <div id="detail" class="detail" hidden></div>
   <div class="bar" id="totals"></div>
 </section>
 <section id="performance" role="tabpanel" hidden>
-  <div class="bar">
-    <button id="record"><span class="dot"></span>Record</button>
-    <button id="stop" disabled>Stop</button>
-    <button id="reload-record" title="Record and reload the page (Ctrl+Shift+E)">Reload &amp; record</button>
+  <div class="bar" id="perf-tools">
+    <button id="sidebar" class="tool" aria-pressed="true" title="Toggle sidebar" aria-label="Toggle sidebar" hidden>
+      <svg width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 2.5h13v11h-13zM6 3v10" stroke="currentColor" stroke-width="1.5" fill="none"/></svg>
+    </button>
+    <button id="record" class="tool recorder" title="Record (Ctrl+E)" aria-label="Record" aria-pressed="false"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><circle cx="10" cy="10" r="6.75" fill="none" stroke="currentColor" stroke-width="1.5"/><circle class="start-mark" cx="10" cy="10" r="4"/><rect class="stop-mark" x="7" y="7" width="6" height="6"/></svg></button>
+    <button id="reload-record" class="tool" title="Record and reload (Ctrl+Shift+E)" aria-label="Record and reload">
+      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><path d="M17 10a7 7 0 1 1-1.5-4.33V3H17v5h-5V6.5h2.24A5.5 5.5 0 1 0 15.5 10Z"/></svg>
+    </button>
+    <button id="reset" class="tool" title="Clear recording" aria-label="Clear recording"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><circle cx="10" cy="10" r="6.75" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 5.5l9 9" stroke="currentColor" stroke-width="1.5"/></svg></button>
     <span class="divider"></span>
-    <button id="reset" class="tool" title="Clear recording" aria-label="Clear recording"><span class="clear"></span></button>
-    <span class="grow right" id="state">Ready</span>
+    <button id="home" class="tool" title="Live metrics" aria-label="Live metrics" disabled>
+      <svg width="16" height="16" viewBox="0 0 16 16"><path d="M1 8L8 2l7 6M3.5 6v8H7v-4h2v4h3.5V6" stroke="currentColor" fill="none" stroke-width="1.5"/></svg>
+    </button>
+    <button id="state" class="grow" title="Show last recording" disabled>Live metrics</button>
   </div>
   <div id="timeline" class="scroll">
     <div id="live">
-      <div class="live-title">Local metrics</div>
-      <div class="vital">
-        <div>Largest Contentful Paint (LCP)</div>
-        <div class="score" id="lcp">–</div>
-        <button class="blue code" id="lcp-node" hidden></button>
+      <div id="local" class="scroll">
+        <div class="live-title">Local metrics</div>
+        <div id="cards">
+          <div class="vital">
+            <div>Largest Contentful Paint (LCP)</div>
+            <div class="score" id="lcp">–</div>
+            <div id="lcp-info"></div>
+            <button class="blue code" id="lcp-node" hidden></button>
+          </div>
+          <div class="vital">
+            <div>Cumulative Layout Shift (CLS)</div>
+            <div class="score" id="cls">–</div>
+            <div id="cls-info"></div>
+            <div id="shift-info" class="muted"></div>
+          </div>
+          <div class="vital">
+            <div>Interaction to Next Paint (INP)</div>
+            <div class="score" id="inp">–</div>
+            <div id="inp-info"></div>
+          </div>
+        </div>
+        <div class="tabs"><button id="interactions" aria-selected="true">Interactions</button><button id="shifts">Layout shifts</button></div>
+        <div id="metric-log"></div>
       </div>
-      <div class="vital">
-        <div>Cumulative Layout Shift (CLS)</div>
-        <div class="score" id="cls">–</div>
-        <div id="shift-info" class="muted"></div>
+      <div id="next-steps">
+        <div class="live-title">Next steps</div>
+        <div class="vital">
+          <div>Record a performance trace</div>
+          <div id="guide" role="status">Record a page interaction or reload to measure page load.</div>
+          <button id="start" class="primary">Record</button>
+          <button id="load-trace" class="primary">Record and reload</button>
+        </div>
+        <div id="recommend" class="vital" hidden></div>
       </div>
-      <div id="guide">Record a page interaction or reload to measure page load.</div>
     </div>
-    <div id="tracks" hidden>
-      <div class="heading caption">Overview</div>
-      <canvas id="overview" width="800" height="178"></canvas>
-      <div class="bar">
-        <span class="grow" id="range"></span>
-        <button id="out" title="Zoom out">−</button><button id="in" title="Zoom in">+</button>
-        <button id="full">Fit</button>
+    <div id="analysis" hidden>
+      <aside id="insights">
+        <div class="tabs"><button id="insight-tab" aria-selected="true">Insights</button><button id="annotations-tab">Annotations</button></div>
+        <div id="insight-body" class="scroll">
+          <div id="metrics"></div>
+          <div id="diagnostics"></div>
+        </div>
+        <div id="notes" class="scroll" hidden>
+          <div class="bar"><input class="grow" id="note" placeholder="Note for selected range" aria-label="Annotation"><button id="pin">Add</button></div>
+          <div id="bookmarks"></div>
+        </div>
+      </aside>
+      <div id="insight-split" class="split" role="separator"></div>
+      <div id="tracks">
+        <canvas id="overview" width="800" height="160" title="Drag to select a range or click to zoom"></canvas>
+        <div class="bar">
+          <span class="grow" id="range"></span>
+          <button id="out" title="Zoom out (S)">−</button><button id="in" title="Zoom in (W)">+</button>
+          <button id="full">Fit</button>
+        </div>
+        <div id="flame"></div>
+        <div id="selection" class="code" hidden></div>
+        <div id="summary-split" class="split" role="separator"></div>
+        <div id="details">
+          <div class="tabs" id="views">
+            <button id="sum" aria-selected="true">Summary</button>
+            <button id="up">Bottom-up</button>
+            <button id="tree-view">Call tree</button>
+            <button id="events">Event log</button>
+          </div>
+          <div id="summary" class="scroll"></div>
+        </div>
       </div>
-      <div id="metrics"></div>
-      <div id="flame"></div>
-      <div id="selection" class="code" hidden></div>
-      <div class="tabs" id="views">
-        <button id="sum" aria-selected="true">Summary</button>
-        <button id="up">Bottom-up</button>
-        <button id="tree-view">Call tree</button>
-        <button id="events">Event log</button>
-      </div>
-      <div id="summary" class="scroll"></div>
     </div>
   </div>
 </section>

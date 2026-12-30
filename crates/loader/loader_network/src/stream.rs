@@ -6,6 +6,7 @@ use std::{io, sync::Arc};
 pub type URLWakeCallback = Arc<dyn Fn() + Send + Sync>;
 #[derive(Clone, Debug, Default)]
 pub struct URLResponseHead {
+    pub protocol: &'static str,
     pub headers: Vec<(String, String)>,
     pub send_start: Option<std::time::Instant>,
     pub headers_end: Option<std::time::Instant>,
@@ -40,6 +41,11 @@ pub enum URLLoadEvent {
     Finished,
 }
 pub trait URLStreamOperation {
+    /// Producer timestamp for the last data or completion event. Completion
+    /// also reports the body size before content decoding, when measured.
+    fn BodyProgress(&self) -> (Option<std::time::Instant>, Option<u64>) {
+        (None, None)
+    }
     /// Never waits. Data events contain at most max_bytes bytes. Dropping the
     /// operation cancels delivery, including a producer blocked by backpressure.
     fn Poll(&mut self, max_bytes: usize) -> io::Result<Option<URLLoadEvent>>;
@@ -48,6 +54,7 @@ pub trait URLStreamOperation {
 impl URLResponse {
     pub fn Head(&self) -> URLResponseHead {
         URLResponseHead {
+            protocol: self.protocol,
             headers: self.headers.clone(),
             send_start: self.send_start,
             headers_end: self.headers_end,

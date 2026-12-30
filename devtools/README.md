@@ -86,6 +86,15 @@ app.set_page("sidebar", None)?; // hide and keep state
 drop(page);                    // release the document
 ```
 
+## Adapter changes
+
+The Rust `ConsoleSink` callback receives an optional source location after
+the message arguments. `HTTPStreamEvent::Data` and `Finished` carry producer
+timestamps. Completion also carries the optional encoded body length.
+Resource observers forward those fields to `NetworkAgent`. Existing custom
+URL stream providers can use the default `BodyProgress` when they lack a
+producer timestamp.
+
 ## Agents and data sources
 
 Both clients use the same commands. The existing browser queue delivers a
@@ -99,14 +108,17 @@ deliver live events after enable. A slow reader can miss older events.
 | Elements | `DOM.getDocument`, `DOM.requestChildNodes`, `DOM.getBoxModel`, `Overlay.setInspectMode`, `Overlay.highlightNode`, `CSS.getMatchedStylesForNode`, `CSS.setStyleTexts` | Inspect the main document, highlight its content boxes and edit one top-level author rule at a time |
 | Console | `Runtime.evaluate`, `Runtime.awaitPromise`, `Runtime.getProperties`, `Runtime.releaseObjectGroup`, `Runtime.consoleAPICalled`, `Runtime.exceptionThrown`, `Log.entryAdded` | Expand evaluated objects, inspect exceptions and clear messages |
 | Network | `Network.enable`, `requestWillBeSent`, `responseReceived`, `dataReceived`, `loadingFinished`, `loadingFailed`, `getResponseBody`, `getRequestPostData` | Page loads, fetch and XHR. Enable before navigating to capture the document request |
-| Performance | `PerformanceTimeline.enable`, `Performance.getMetrics`, `Tracing.start`, `Tracing.end`, `Tracing.dataCollected`, `Tracing.tracingComplete` | Buffered LCP and layout shifts, thread and resource tracks, interactions and summaries for the selected time range |
+| Performance | `PerformanceTimeline.enable`, `Performance.getMetrics`, `Tracing.start`, `Tracing.end`, `Tracing.dataCollected`, `Tracing.tracingComplete` | Buffered LCP and layout shifts, local INP estimate, thread and network tracks, insights and range summaries |
 
 Use a returned element's `nodeId` for CSS queries. Replacing the document
 invalidates old IDs. Same-document navigation preserves them. The panel
 updates loaded branches from mutation events and refreshes unknown branches
 as needed. Network and Performance use the same request IDs. Response
-bodies and POST data share a bounded cache. Per-hop connection timing,
-complete wire headers and encoded transfer sizes remain incomplete.
+bodies and POST data share a bounded cache. The native HTTP transport counts
+encoded body bytes before decompression. Transfer sizes exclude wire headers
+and framing. Buffered responses use network EOF time. Streaming responses use
+producer timestamps including decoding and backpressure, before polling
+by the document thread. DNS, connect and TLS times remain unavailable on this path.
 
 Listening is off by default. `--devtools-port 0` requests a free loopback
 port. Read the actual base from `devtools-url`. Discover WebSocket URLs through
@@ -119,7 +131,11 @@ tree query on the inspected document sequence. Engine probes write to
 `browser_tracing` and share the existing per-thread buffers. Network probes
 work during recording even without `Network.enable`. CDP also carries
 thread metadata and paired EventTiming endpoints. The on-page overview
-summarizes durations, instants and marks.
+summarizes durations, instants and marks. The optional Rechrom
+`PerformanceTimeline.enable` type `event` reuses ready Event Timing entries
+for live interaction estimates. The standard types remain independently
+selectable. The CPU overview bins recorded renderer activity by category.
+It does not sample JS stacks.
 
 Support covers a CDP subset. Tracing handles JSON ReportEvents in bounded
 record-until-full mode. Buffer size is estimated in event slots. Rechrom

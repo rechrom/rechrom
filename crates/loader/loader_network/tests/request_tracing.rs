@@ -148,13 +148,33 @@ fn trace_separates_network_decode_admission_and_delivery() {
     }
     assert!(!has(&completed, "HTTPResponseDelivered"));
     assert!(!has(&completed, "HTTPStreamDelivered"));
-    assert_eq!(buffered.Poll().unwrap().unwrap().body, plain);
+    let before_poll = Instant::now();
+    let response = buffered.Poll().unwrap().unwrap();
+    assert_eq!(response.body, plain);
+    assert_eq!(response.protocol, "http/1.1");
+    assert_eq!(response.encoded_body_length, Some(encoded_len as u64));
+    assert!(response.response_end.unwrap() <= before_poll);
+    let mut previous = None;
     let mut body = Vec::new();
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         match streamed.Poll(7).unwrap() {
-            Some(HTTPStreamEvent::Data(data)) => body.extend(data),
-            Some(HTTPStreamEvent::Finished) => break,
+            Some(HTTPStreamEvent::Response { protocol, headers_end, .. }) => {
+                assert_eq!(protocol, "http/1.1");
+                previous = headers_end;
+            }
+            Some(HTTPStreamEvent::Data(data, at)) => {
+                // The producer already ran. Polling in seven-byte slices must
+                // not move chunk timestamps to the document thread's clock.
+                assert!(previous.unwrap() <= at && at <= before_poll);
+                previous = Some(at);
+                body.extend(data);
+            }
+            Some(HTTPStreamEvent::Finished(length, at)) => {
+                assert!(previous.unwrap() <= at);
+                assert_eq!(length, Some(encoded_len as u64));
+                break;
+            }
             _ => {
                 assert!(Instant::now() < deadline);
                 thread::sleep(Duration::from_millis(1));

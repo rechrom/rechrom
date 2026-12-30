@@ -31,6 +31,7 @@ impl ResourceObserver for Observer {
                 &redirect.new_url,
                 &redirect.new_method,
                 &redirect.new_referrer,
+                redirect.headers_end,
             );
         }
         agent.response(
@@ -40,14 +41,14 @@ impl ResourceObserver for Observer {
             h.headers,
             h.send_start,
             h.headers_end,
-            h.length,
+            h.protocol,
         );
     }
-    fn received(&self, id: &str, kind: &str, chunk: &[u8]) {
-        self.agent(id, kind).received(chunk);
+    fn received(&self, id: &str, kind: &str, chunk: &[u8], at: Option<std::time::Instant>) {
+        self.agent(id, kind).received(chunk, at);
     }
-    fn finished(&self, id: &str, kind: &str, bytes: usize) {
-        self.agent(id, kind).finished(bytes);
+    fn finished(&self, id: &str, kind: &str, encoded: Option<u64>, at: Option<std::time::Instant>) {
+        self.agent(id, kind).finished(encoded, at);
     }
     fn failed(&self, id: &str, kind: &str, error: &str, cancelled: bool) {
         self.agent(id, kind).failed(error, cancelled);

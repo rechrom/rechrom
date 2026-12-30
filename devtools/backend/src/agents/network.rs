@@ -9,8 +9,12 @@ use std::{
 };
 
 pub(super) fn timestamp() -> f64 {
+    timestamp_at(Instant::now())
+}
+fn timestamp_at(at: Instant) -> f64 {
     static ORIGIN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-    ORIGIN.get_or_init(Instant::now).elapsed().as_secs_f64()
+    at.saturating_duration_since(*ORIGIN.get_or_init(|| at))
+        .as_secs_f64()
 }
 impl Inspector {
     pub fn load_event_fired(&self) {
@@ -31,7 +35,9 @@ pub struct NetworkAgent<'a> {
 impl NetworkAgent<'_> {
     fn emit(&self, method: &'static str, mut params: Value) {
         params["requestId"] = json!(self.id);
-        params["timestamp"] = json!(timestamp());
+        if params.get("timestamp").is_none() {
+            params["timestamp"] = json!(timestamp());
+        }
         self.inspector.notify(Domain::Network, method, params);
     }
     pub fn sent(
@@ -56,7 +62,8 @@ impl NetworkAgent<'_> {
                 .map(|(f, _)| f.loader.clone())
                 .unwrap_or_default()
         };
-        let mut params = self.request(url, method, referrer);
+        let started = Instant::now();
+        let mut params = self.request(url, method, referrer, started);
         params["frameId"] = frame.to_string().into();
         params["loaderId"] = loader.clone().into();
         params["request"]["headers"] = header_map(headers);
@@ -78,29 +85,39 @@ impl NetworkAgent<'_> {
             frame,
             loader,
             post,
-            started: Instant::now(),
+            started,
             body: Some(Vec::new()),
             complete: false,
             text: false,
-            encoded: None,
         });
         store.trim();
         drop(store);
         self.emit("Network.requestWillBeSent", params);
     }
-    fn request(&self, url: &str, method: &str, referrer: &str) -> Value {
+    fn request(&self, url: &str, method: &str, referrer: &str, at: Instant) -> Value {
         json!({"documentURL":if self.kind=="Document"{url}else{referrer},
             "request":{"url":url,"method":method,"headers":{}},
-            "wallTime":SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64(),
-            "initiator":{"type":"other"},"type":self.kind})
+            "timestamp":timestamp_at(at),
+            "wallTime":SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().saturating_sub(at.elapsed()).as_secs_f64(),
+            "initiator":{"type":if matches!(self.kind,"XHR" | "Fetch" | "EventSource") {"script"} else {"other"}},"type":self.kind})
     }
-    pub fn redirect(&self, from: &str, status: i64, to: &str, method: &str, referrer: &str) {
-        let mut p = self.request(to, method, referrer);
+    pub fn redirect(
+        &self,
+        from: &str,
+        status: i64,
+        to: &str,
+        method: &str,
+        referrer: &str,
+        at: Option<Instant>,
+    ) {
+        let started = at.unwrap_or_else(Instant::now);
+        let mut p = self.request(to, method, referrer, started);
         p["redirectResponse"] = json!({"url":from,"status":status,"headers":{}});
         p["redirectHasExtraInfo"] = false.into();
         let store = self.inspector.network_store();
         let mut store = store.lock().unwrap();
         if let Some(r) = store.get(self.id) {
+            r.started = started;
             p["frameId"] = r.frame.to_string().into();
             p["loaderId"] = r.loader.clone().into();
             if matches!(method, "GET" | "HEAD") {
@@ -117,7 +134,7 @@ impl NetworkAgent<'_> {
         headers: &[(String, String)],
         send: Option<Instant>,
         end: Option<Instant>,
-        length: Option<u64>,
+        protocol: &str,
     ) {
         let store = self.inspector.network_store();
         let mut store = store.lock().unwrap();
@@ -128,12 +145,14 @@ impl NetworkAgent<'_> {
             || ["json", "javascript", "xml", "svg"]
                 .iter()
                 .any(|s| mime.contains(s));
-        r.encoded = length;
         let mut response =
             json!({"url":url,"status":status,"mimeType":mime,"headers":header_map(headers)});
+        if !protocol.is_empty() {
+            response["protocol"] = protocol.into();
+        }
         if let Some(end) = end {
             let offset = |t: Instant| t.saturating_duration_since(r.started).as_secs_f64() * 1000.;
-            response["timing"] = json!({"requestTime":timestamp()-r.started.elapsed().as_secs_f64(),
+            response["timing"] = json!({"requestTime":timestamp_at(r.started),
                 "sendStart":send.map(offset).unwrap_or(-1.),"receiveHeadersEnd":offset(end),
                 "proxyStart":-1,"proxyEnd":-1,"dnsStart":-1,"dnsEnd":-1,"connectStart":-1,"connectEnd":-1,
                 "sslStart":-1,"sslEnd":-1,"workerStart":-1,"workerReady":-1,"workerFetchStart":-1,
@@ -141,11 +160,11 @@ impl NetworkAgent<'_> {
         }
         self.emit(
             "Network.responseReceived",
-            json!({"type":self.kind,"frameId":r.frame.to_string(),
+            json!({"timestamp":end.map(timestamp_at).unwrap_or_else(timestamp),"type":self.kind,"frameId":r.frame.to_string(),
             "loaderId":r.loader,"hasExtraInfo":false,"response":response}),
         );
     }
-    pub fn received(&self, chunk: &[u8]) {
+    pub fn received(&self, chunk: &[u8], at: Option<Instant>) {
         let store = self.inspector.network_store();
         let mut store = store.lock().unwrap();
         if let Some(r) = store.get(self.id) {
@@ -156,20 +175,22 @@ impl NetworkAgent<'_> {
                     r.body = None;
                 }
             }
+            let at = at.map(timestamp_at).unwrap_or_else(timestamp);
             store.trim();
             self.emit(
                 "Network.dataReceived",
-                json!({"dataLength":chunk.len(),"encodedDataLength":0}),
+                json!({"timestamp":at,"dataLength":chunk.len(),"encodedDataLength":0}),
             );
         }
     }
-    pub fn finished(&self, bytes: usize) {
+    pub fn finished(&self, encoded: Option<u64>, at: Option<Instant>) {
         let store = self.inspector.network_store();
         if let Some(r) = store.lock().unwrap().get(self.id) {
             r.complete = true;
             self.emit(
                 "Network.loadingFinished",
-                json!({"encodedDataLength":r.encoded.unwrap_or(bytes as u64)}),
+                json!({"timestamp":at.map(timestamp_at).unwrap_or_else(timestamp),
+                    "encodedDataLength":encoded.unwrap_or(0)}),
             );
         };
     }
@@ -212,7 +233,6 @@ struct Resource {
     body: Option<Vec<u8>>,
     text: bool,
     complete: bool,
-    encoded: Option<u64>,
 }
 #[derive(Default)]
 pub(crate) struct NetworkStore(VecDeque<Resource>);

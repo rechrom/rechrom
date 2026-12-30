@@ -7,6 +7,7 @@ use std::{
     io,
     rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
+    time::Instant,
 };
 
 pub struct ResourceRequest<'a> {
@@ -23,9 +24,9 @@ pub struct ResourceHead<'a> {
     pub mime: &'a str,
     pub headers: &'a [(String, String)],
     pub redirects: &'a [RedirectInfo],
-    pub send_start: Option<std::time::Instant>,
-    pub headers_end: Option<std::time::Instant>,
-    pub length: Option<u64>,
+    pub send_start: Option<Instant>,
+    pub headers_end: Option<Instant>,
+    pub protocol: &'static str,
 }
 
 // Kept: embedder resource observer, impl in browser_app.
@@ -33,8 +34,8 @@ pub trait ResourceObserver {
     fn enabled(&self) -> bool;
     fn sent(&self, id: &str, kind: &str, frame: u64, request: ResourceRequest<'_>);
     fn response(&self, id: &str, kind: &str, head: &ResourceHead<'_>);
-    fn received(&self, id: &str, kind: &str, chunk: &[u8]);
-    fn finished(&self, id: &str, kind: &str, bytes: usize);
+    fn received(&self, id: &str, kind: &str, chunk: &[u8], at: Option<Instant>);
+    fn finished(&self, id: &str, kind: &str, encoded: Option<u64>, at: Option<Instant>);
     fn failed(&self, id: &str, kind: &str, error: &str, cancelled: bool);
 }
 
@@ -47,6 +48,7 @@ struct Request {
     id: String,
     frame: u64,
     recording: u64,
+    started: Option<Instant>,
     kind: &'static str,
     bytes: usize,
     done: bool,
@@ -106,16 +108,12 @@ impl Request {
                 .unwrap_or_else(|| NEXT.fetch_add(1, Ordering::Relaxed).to_string()),
             frame,
             recording,
+            started: (recording != 0).then(Instant::now),
             kind,
             bytes: 0,
             done: false,
         };
-        probe.trace("ResourceSendRequest", &|| {
-            json!({
-                "requestId":probe.id,"frame":frame.to_string(),"url":request.url,
-                "requestMethod":request.method,"resourceType":kind
-            })
-        });
+        probe.trace_send(probe.started, request.url, request.method);
 
         if let Some(observer) = observer {
             observer.sent(&probe.id, kind, frame, request);
@@ -125,9 +123,9 @@ impl Request {
 }
 
 impl Request {
-    fn trace(&self, name: &'static str, data: &dyn Fn() -> Value) {
+    fn trace(&self, name: &'static str, at: Option<Instant>, data: &dyn Fn() -> Value) {
         if self.recording != 0 && self.recording == browser_tracing::active_recording_id() {
-            tl::instant(tl::TIMELINE, name, &|| {
+            tl::instant_at(tl::TIMELINE, name, at, &|| {
                 let mut args = json!({});
                 args["data"] = data();
                 args
@@ -137,45 +135,82 @@ impl Request {
     fn observer(&self) -> Option<&dyn ResourceObserver> {
         self.observer.as_deref().filter(|o| o.enabled())
     }
+    fn trace_send(&self, at: Option<Instant>, url: &str, method: &str) {
+        self.trace("ResourceSendRequest", at, &|| json!({
+            "requestId":self.id, "frame":self.frame.to_string(), "url":url,
+            "requestMethod":method, "resourceType":self.kind
+        }));
+    }
     fn response(&self, head: ResourceHead<'_>) {
         let (status, mime) = (head.status, head.mime);
         if let Some(o) = self.observer() {
             o.response(&self.id, self.kind, &head);
         }
-        self.trace("ResourceReceiveResponse", &|| json!({
-            "frame":self.frame.to_string(),"requestId":self.id,"statusCode":status,"mimeType":mime
-        }));
+        let Some(mut start) = self.started else { return };
+        for hop in head.redirects {
+            if let Some(at) = hop.headers_end {
+                self.trace_send(Some(at), &hop.new_url, &hop.new_method);
+                start = at;
+            }
+        }
+        // InspectorTraceEvents::DidReceiveResourceResponse / DidFinishLoading
+        // sample delivery on the consumer thread. Keep the earlier transport
+        // instants in the payload (inspector_trace_events.cc:183-221,958-972).
+        self.trace("ResourceReceiveResponse", None, &|| {
+            let mut data = json!({
+                "frame":self.frame.to_string(), "requestId":self.id,
+                "statusCode":status, "mimeType":mime, "protocol":head.protocol
+            });
+            if let Some(end) = head.headers_end.filter(|end| start <= *end) {
+                if let Some(base) = tl::timestamp_seconds(start) {
+                    let offset = |at: Instant| (at - start).as_secs_f64() * 1000.;
+                    let sent = head.send_start.filter(|at| start <= *at && *at <= end);
+                    data["timing"] = json!({
+                        "requestTime":base, "sendStart":sent.map(offset).unwrap_or(-1.),
+                        "receiveHeadersEnd":offset(end)
+                    });
+                }
+            }
+            data
+        });
     }
-    fn received(&mut self, chunk: &[u8]) {
+    fn received(&mut self, chunk: &[u8], at: Option<Instant>) {
         let length = chunk.len();
         if let Some(o) = self.observer() {
-            o.received(&self.id, self.kind, chunk);
+            o.received(&self.id, self.kind, chunk, at);
         }
         self.bytes += length;
         if length > 0 {
-            self.trace("ResourceReceivedData", &|| {
+            self.trace("ResourceReceivedData", None, &|| {
                 json!({
                     "frame":self.frame.to_string(), "requestId":self.id,"decodedBodyLength":length
                 })
             });
         }
     }
-    fn end(&mut self, failed: bool) {
+    fn end(&mut self, failed: bool, encoded: Option<u64>, at: Option<Instant>) {
         self.done = true;
-        self.trace("ResourceFinish", &|| {
-            json!({
+        self.trace("ResourceFinish", None, &|| {
+            let mut data = json!({
                 "requestId":self.id, "didFail":failed, "decodedBodyLength":self.bytes
-            })
+            });
+            if let Some(finish) = at.and_then(tl::timestamp_seconds) {
+                data["finishTime"] = finish.into();
+            }
+            if let Some(length) = encoded {
+                data["encodedDataLength"] = length.into();
+            }
+            data
         });
     }
-    fn finish(&mut self) {
-        self.end(false);
+    fn finish(&mut self, encoded: Option<u64>, at: Option<Instant>) {
+        self.end(false, encoded, at);
         if let Some(o) = self.observer() {
-            o.finished(&self.id, self.kind, self.bytes);
+            o.finished(&self.id, self.kind, encoded, at);
         }
     }
     fn failed(&mut self, error: &str, cancelled: bool) {
-        self.end(true);
+        self.end(true, None, None);
         if let Some(o) = self.observer() {
             o.failed(&self.id, self.kind, error, cancelled);
         }
@@ -219,6 +254,9 @@ impl URLLoader for InstrumentedLoader {
 }
 
 impl URLStreamOperation for Observed<Box<dyn URLStreamOperation>> {
+    fn BodyProgress(&self) -> (Option<Instant>, Option<u64>) {
+        self.operation.BodyProgress()
+    }
     fn Poll(&mut self, max_bytes: usize) -> io::Result<Option<URLLoadEvent>> {
         let result = self.operation.Poll(max_bytes);
         let probe = &mut self.request;
@@ -233,11 +271,16 @@ impl URLStreamOperation for Observed<Box<dyn URLStreamOperation>> {
                         redirects: &head.redirects,
                         send_start: head.send_start,
                         headers_end: head.headers_end,
-                        length: head.expected_content_length,
+                        protocol: head.protocol,
                     });
                 }
-                Ok(Some(URLLoadEvent::Data(chunk))) => probe.received(chunk),
-                Ok(Some(URLLoadEvent::Finished)) => probe.finish(),
+                Ok(Some(URLLoadEvent::Data(chunk))) => {
+                    probe.received(chunk, self.operation.BodyProgress().0)
+                }
+                Ok(Some(URLLoadEvent::Finished)) => {
+                    let (at, length) = self.operation.BodyProgress();
+                    probe.finish(length, at)
+                }
                 Err(e) => probe.failed(&e.to_string(), false),
                 Ok(None) => {}
             }
@@ -263,10 +306,10 @@ impl URLLoadOperation for Observed<Box<dyn URLLoadOperation>> {
                         redirects: &response.redirects,
                         send_start: response.send_start,
                         headers_end: response.headers_end,
-                        length: response.expected_content_length,
+                        protocol: response.protocol,
                     });
-                    probe.received(&response.body);
-                    probe.finish();
+                    probe.received(&response.body, response.response_end);
+                    probe.finish(response.encoded_body_length, response.response_end);
                 }
                 Err(e) => probe.failed(&e.to_string(), false),
                 Ok(None) => {}
@@ -339,10 +382,10 @@ pub(super) fn script_observer(
                         redirects: &r.redirects,
                         send_start: r.send_start,
                         headers_end: r.headers_end,
-                        length: r.expected_content_length,
+                        protocol: r.protocol,
                     });
-                    probe.received(&r.body);
-                    probe.finish();
+                    probe.received(&r.body, r.response_end);
+                    probe.finish(r.encoded_body_length, r.response_end);
                 }
                 Event::Stream(Stream::Response {
                     final_url,
@@ -352,7 +395,7 @@ pub(super) fn script_observer(
                     redirects,
                     send_start,
                     headers_end,
-                    expected_content_length,
+                    protocol,
                     ..
                 }) => {
                     probe.response(ResourceHead {
@@ -363,11 +406,11 @@ pub(super) fn script_observer(
                         redirects,
                         send_start: *send_start,
                         headers_end: *headers_end,
-                        length: *expected_content_length,
+                        protocol,
                     });
                 }
-                Event::Stream(Stream::Data(bytes)) => probe.received(bytes),
-                Event::Stream(Stream::Finished) => probe.finish(),
+                Event::Stream(Stream::Data(bytes, at)) => probe.received(bytes, Some(*at)),
+                Event::Stream(Stream::Finished(length, at)) => probe.finish(*length, Some(*at)),
                 Event::Failed(e) => probe.failed(&e.to_string(), false),
                 Event::Canceled => probe.failed("Canceled", true),
             }

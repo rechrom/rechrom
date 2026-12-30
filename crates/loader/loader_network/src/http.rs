@@ -209,6 +209,8 @@ impl URLLoadOperation for HTTPURLLoad {
             return Ok(None);
         };
         let mut result = URLResponse {
+            protocol: response.protocol,
+            encoded_body_length: response.encoded_body_length,
             headers_end: response.headers_end,
             send_start: response.send_start,
             response_end: response.response_end,
@@ -268,6 +270,7 @@ fn RefreshHeader(headers: &[(String, String)]) -> String {
 
 /// Main-document HTTP streams preserve headers-before-body delivery.
 pub(crate) struct HTTPURLStream {
+    body_progress: (Option<std::time::Instant>, Option<u64>),
     operation: Option<Box<dyn crate::http_transport::HTTPStreamOperation>>,
     pending_body: Option<PendingHTTPBody>,
     fallback_mime: String,
@@ -279,6 +282,7 @@ impl HTTPURLStream {
         accept: &crate::network_utils::AcceptHeaders,
     ) -> io::Result<Self> {
         let mut stream = Self {
+            body_progress: (None, None),
             operation: None,
             pending_body: Some(PendingHTTPBody::new(request, transport, accept)),
             fallback_mime: MimeTypeFor(request).to_owned(),
@@ -371,6 +375,9 @@ mod tests {
     }
 }
 impl crate::URLStreamOperation for HTTPURLStream {
+    fn BodyProgress(&self) -> (Option<std::time::Instant>, Option<u64>) {
+        self.body_progress
+    }
     fn Poll(&mut self, max_bytes: usize) -> io::Result<Option<crate::URLLoadEvent>> {
         use crate::{URLLoadEvent, URLResponseHead};
         use crate::http_transport::HTTPStreamEvent;
@@ -380,6 +387,7 @@ impl crate::URLStreamOperation for HTTPURLStream {
         };
         Ok(operation.Poll(max_bytes)?.map(|event| match event {
             HTTPStreamEvent::Response {
+                protocol,
                 redirects,
                 headers, send_start, headers_end,
                 expected_content_length,
@@ -401,6 +409,7 @@ impl crate::URLStreamOperation for HTTPURLStream {
                 require_document_policy,
             } => {
                 let mut head = URLResponseHead {
+                    protocol,
                     send_start, headers_end,
                     expected_content_length,
                     redirects,
@@ -429,8 +438,14 @@ impl crate::URLStreamOperation for HTTPURLStream {
                 }
                 URLLoadEvent::Response(head)
             }
-            HTTPStreamEvent::Data(data) => URLLoadEvent::Data(data),
-            HTTPStreamEvent::Finished => URLLoadEvent::Finished,
+            HTTPStreamEvent::Data(data, at) => {
+                self.body_progress = (Some(at), None);
+                URLLoadEvent::Data(data)
+            }
+            HTTPStreamEvent::Finished(length, at) => {
+                self.body_progress = (Some(at), length);
+                URLLoadEvent::Finished
+            }
         }))
     }
     fn SetWakeCallback(&mut self, callback: crate::URLWakeCallback) {

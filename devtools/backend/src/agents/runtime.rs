@@ -25,11 +25,36 @@ impl RemoteValue {
         json!({"result":self.encode()})
     }
 }
+/// The console delegate and Runtime.evaluate expose the same CDP ObjectPreview.
+pub fn attach_preview(
+    object: &mut Value,
+    array_length: Option<u32>,
+    properties: Vec<Value>,
+    overflow: bool,
+) {
+    if let Some(length) = array_length {
+        object["subtype"] = "array".into();
+        object["className"] = "Array".into();
+        object["description"] = format!("Array({length})").into();
+    }
+    let mut preview = json!({
+        "type": object["type"], "description": object["description"],
+        "properties": properties, "overflow": overflow
+    });
+    if let Some(subtype) = object.get("subtype") {
+        preview["subtype"] = subtype.clone();
+    }
+    object["preview"] = preview;
+}
+
 pub fn preview_property(name: String, value: Option<Value>) -> Value {
-    let Some(v) = value else {
+    let Some(mut v) = value else {
         return json!({"name":name,"type":"accessor"});
     };
     let mut property = json!({"name":name,"type":v["type"]});
+    if let Some(subtype) = v.get("subtype") {
+        property["subtype"] = subtype.clone();
+    }
     if let Some(text) = v
         .get("value")
         .or_else(|| v.get("unserializableValue"))
@@ -38,8 +63,14 @@ pub fn preview_property(name: String, value: Option<Value>) -> Value {
         property["value"] = text
             .as_str()
             .map(|s| s.chars().take(100).collect::<String>())
-            .unwrap_or_else(|| text.to_string())
+            .unwrap_or_else(|| match text.as_f64() {
+                Some(number) => number.to_string(),
+                None => text.to_string(),
+            })
             .into();
+    }
+    if let Some(preview) = v.get_mut("preview") {
+        property["valuePreview"] = preview.take();
     }
     property
 }
