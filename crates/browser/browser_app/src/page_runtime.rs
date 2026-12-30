@@ -2544,10 +2544,15 @@ fn compositor_sequence(
                 let _ = presentation.flush_frames()?;
             }
             ImplCommand::Gesture {
-                gesture,
+                mut gesture,
                 queued_at,
                 samples,
             } => {
+                // As for generated touch gestures, scale the anchor only after
+                // hit testing and translating from window to widget DIPs.
+                if gesture.IsTouchpadZoomEvent() {
+                    gesture.SetFrameScale(browser::page::InputWidgetScale(presentation.input_scale).recip());
+                }
                 if browser_tracing::enabled() {
                     browser_tracing::interval(
                         "input",
@@ -3624,7 +3629,10 @@ fn document_sequence(
             safe_area: insets.safe_area,
         }),
         preferences: browser::PagePreferences {
+            // The trusted UI never inherits the tab's pinch or mobile layout policy.
             touch_zoom: params.preferences.touch_zoom && !params.controls,
+            viewport_enabled: params.preferences.viewport_enabled && !params.controls,
+            viewport_meta_enabled: params.preferences.viewport_meta_enabled && !params.controls,
             main_frame_clips_content: params.controls || params.preferences.main_frame_clips_content,
             ..params.preferences
         },

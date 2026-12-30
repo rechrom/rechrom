@@ -54,8 +54,12 @@ impl ScriptConfig {
 pub struct PagePreferences {
     pub prefers_reduced_motion: bool,
     pub smooth_scrolling: bool,
-    /// Allow touch gestures to change the visual viewport scale.
+    /// Allow pinch gestures on web content, independently of the layout viewport.
     pub touch_zoom: bool,
+    /// Resolve a mobile layout viewport and fit wide content to the widget.
+    pub viewport_enabled: bool,
+    /// Honor the document's viewport meta tag when resolving that viewport.
+    pub viewport_meta_enabled: bool,
     /// Leave clipping to the embedding viewport for edge-to-edge content.
     pub main_frame_clips_content: bool,
     /// None preserves the scrollbar theme supplied by the platform.
@@ -67,7 +71,9 @@ impl Default for PagePreferences {
         Self {
             prefers_reduced_motion: false,
             smooth_scrolling: true,
-            touch_zoom: false,
+            touch_zoom: true,
+            viewport_enabled: false,
+            viewport_meta_enabled: false,
             main_frame_clips_content: true,
             overlay_scrollbars: None,
         }
@@ -190,14 +196,25 @@ impl Page {
         let interactive = interaction.is_some();
         let mut page = context.assemble_page(host, client, scripting, interaction, rendering)?;
         page.state.settings.main_frame_clips_content.set(preferences.main_frame_clips_content);
+        // Blink web_preferences.h:163-164,320-331 and web_view_impl.cc:
+        // 1783-1784,1874-1875,3166-3180. Only mobile layout resolves a
+        // separate CSS width. Desktop pinch uses the widget's layout size.
+        if preferences.viewport_enabled {
+            page.state.visual_viewport.constraints.borrow_mut().EnableViewport(
+                size, preferences.viewport_meta_enabled, preferences.touch_zoom,
+            );
+        }
         if preferences.touch_zoom {
-            // WebViewImpl::SetDefaultPageScaleLimits. Layout supplies the
-            // content-fit minimum once the document has a LayoutView.
-            page.state.visual_viewport.constraints.borrow_mut().Resize(size);
             let mut zoom = page.state.visual_viewport.zoom.borrow_mut();
             let mut settings = zoom.Settings();
-            settings.maximum_scale = 5.0;
-            settings.double_tap_to_zoom_enabled = true;
+            settings.maximum_scale = if preferences.viewport_enabled {
+                5.0
+            } else if cfg!(target_os = "macos") {
+                3.0
+            } else {
+                4.0
+            };
+            settings.double_tap_to_zoom_enabled = preferences.viewport_enabled;
             zoom.SetScaleAndSettings(1.0, settings);
             page.state.widget.UpdatePageScale(&zoom);
         }

@@ -23,6 +23,8 @@ impl Options {
             prefers_reduced_motion: self.prefers_reduced_motion,
             smooth_scrolling: self.smooth_scrolling,
             touch_zoom: self.touch_zoom,
+            viewport_enabled: self.viewport_enabled,
+            viewport_meta_enabled: self.viewport_meta_enabled,
             // A floating toolbar leaves the area behind it visible. The
             // embedding viewport clips the page, outside the visual pan.
             main_frame_clips_content: !self.bottom_navigation(),
@@ -84,8 +86,12 @@ pub struct Options {
     pub width: u32,
     pub height: u32,
     pub smooth_scrolling: bool,
-    /// Allow touch gestures to change the visual viewport scale.
+    /// Allow pinch gestures on web content, independently of the layout viewport.
     pub touch_zoom: bool,
+    /// Resolve a mobile layout viewport and fit wide content to the widget.
+    pub viewport_enabled: bool,
+    /// Honor the document's viewport meta tag when resolving that viewport.
+    pub viewport_meta_enabled: bool,
     pub device_scale_factor: f64,
     pub prefers_reduced_motion: bool,
     pub exit_after: Option<std::time::Duration>,
@@ -150,7 +156,9 @@ impl Options {
             width: 1280,
             height: 800,
             smooth_scrolling: true,
-            touch_zoom: false,
+            touch_zoom: true,
+            viewport_enabled: false,
+            viewport_meta_enabled: false,
             device_scale_factor: 1.0,
             prefers_reduced_motion: false,
             exit_after: None,

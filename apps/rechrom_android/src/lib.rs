@@ -35,7 +35,8 @@ pub fn create_application_with_allocator(
         Options {
             memory_allocator,
             layout: Some(BrowserLayout::MOBILE),
-            touch_zoom: true,
+            viewport_enabled: true,
+            viewport_meta_enabled: true,
             user_data_dir: Some(user_data_dir),
             ..Options::default()
         },

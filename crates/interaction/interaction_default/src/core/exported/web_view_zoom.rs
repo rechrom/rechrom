@@ -87,13 +87,12 @@ impl WebViewZoom {
     pub fn VisualOffset(&self) -> Vector2dF {
         self.visual_offset
     }
-    /// VisualViewport::MaximumScrollOffset, source visual_viewport.cc.
-    pub fn MaximumScrollOffset(&self, facts: &ViewportFacts) -> Vector2dF {
+    /// VisualViewport::MaximumScrollOffsetAtScale (visual_viewport.cc:854-889).
+    /// The inner scroll range depends on the two viewport sizes, not the document.
+    pub fn MaximumScrollOffset(&self, visible: Size, contents: Size) -> Vector2dF {
         Vector2dF::new(
-            (facts.layout_viewport_size.width() as f32 - facts.size.width() as f32 / self.scale)
-                .max(0.0),
-            (facts.layout_viewport_size.height() as f32 - facts.size.height() as f32 / self.scale)
-                .max(0.0),
+            (contents.width() as f32 - visible.width() as f32 / self.scale).max(0.0),
+            (contents.height() as f32 - visible.height() as f32 / self.scale).max(0.0),
         )
     }
     /// VisualViewport::VisibleRect, visual_viewport.cc:440-453.

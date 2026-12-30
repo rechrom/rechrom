@@ -1442,7 +1442,11 @@ impl PageState {
         if set.widget.is_none() {
             return false;
         }
-        let meta = doc.document.borrow().GetDocument().ViewportMetaContent();
+        let meta = if set.viewport_meta_enabled {
+            doc.document.borrow().GetDocument().ViewportMetaContent()
+        } else {
+            None
+        };
         let Some(size) = set.UpdatePageDefinedConstraints(frame.generation.get(), meta) else {
             return false;
         };
@@ -1465,12 +1469,17 @@ impl PageState {
     pub(super) fn RefreshPageScaleFactor(&self, doc: &FrameDocument) -> bool {
         let viewport = &self.visual_viewport;
         let Some(page) = viewport.constraints.borrow().resolved else {
+            // A narrower desktop window can leave the old pan outside the
+            // visible range, even though no page-defined constraints apply.
+            if viewport.zoom.borrow().VisualOffset() != gfx::Vector2dF::default() {
+                viewport.ClampToBoundaries(self.VisibleViewportSize(), self.MainFrameSize());
+            }
             return false;
         };
         let Some(mut geometry) = doc.view.layout_viewport.get() else {
             return false;
         };
-        let Some(mut facts) = viewport.ViewportFacts(self.MainFrame()) else {
+        let Some(facts) = viewport.ViewportFacts(self.MainFrame()) else {
             return false;
         };
         let widget = self.WidgetSize();
@@ -1485,6 +1494,8 @@ impl PageState {
         // DidChangeContentsSize: follow late growth only while still at
         // the old fit scale and the page requested a smaller or auto scale.
         let mut set = viewport.constraints.borrow_mut();
+        // A host may lock gestures while still fitting the mobile document.
+        let (minimum, maximum) = if set.touch_zoom { (minimum, maximum) } else { (initial, initial) };
         let grew = contents > std::mem::replace(&mut set.contents_width, contents);
         let reset = std::mem::take(&mut set.needs_reset)
             || (grew
@@ -1509,21 +1520,12 @@ impl PageState {
             width: (widget.width as f32 / minimum).ceil() as i32,
             height: (widget.height as f32 / minimum).ceil() as i32,
         };
-        facts.layout_viewport_size = self.ZoomedSize(layout::values::Size {
+        let frame_size = self.ZoomedSize(layout::values::Size {
             width: size.width.into(),
             height: size.height.into(),
         });
-        let max = zoom.MaximumScrollOffset(&facts);
-        let offset = zoom.VisualOffset();
-        let delta = gfx::Vector2dF::new(
-            offset.x().clamp(0., max.x()) - offset.x(),
-            offset.y().clamp(0., max.y()) - offset.y(),
-        );
-        if delta != gfx::Vector2dF::default() {
-            zoom.ApplyVisualOffsetDelta(delta);
-            viewport.scroll_pending.set(true);
-        }
         drop(zoom);
+        viewport.ClampToBoundaries(facts.size, frame_size);
         let expanded = (size != geometry.size).then_some(size);
         if geometry.root_scroller_visible_size == expanded {
             return false;

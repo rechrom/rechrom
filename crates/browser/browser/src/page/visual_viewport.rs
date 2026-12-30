@@ -34,6 +34,34 @@ impl VisualViewport {
         }
     }
 
+    // WebViewImpl::ResetScrollAndScaleState (web_view_impl.cc:3438-3444)
+    // and VisualViewport::Reset (visual_viewport.cc:422-424). A new main
+    // document must not inherit the previous document's pan or pinch.
+    pub(super) fn Reset(&self) {
+        let mut zoom = self.zoom.borrow_mut();
+        let settings = zoom.Settings();
+        *zoom = WebViewZoom::default();
+        let scale = 1.0_f32.clamp(settings.minimum_scale, settings.maximum_scale);
+        zoom.SetScaleAndSettings(scale, settings);
+        self.resize_pending.set(false);
+        self.scroll_pending.set(false);
+    }
+
+    // VisualViewport::MainFrameDidChangeSize (visual_viewport.cc:426-440).
+    pub(super) fn ClampToBoundaries(&self, visible: gfx::Size, contents: gfx::Size) {
+        let mut zoom = self.zoom.borrow_mut();
+        let max = zoom.MaximumScrollOffset(visible, contents);
+        let offset = zoom.VisualOffset();
+        let delta = gfx::Vector2dF::new(
+            offset.x().clamp(0., max.x()) - offset.x(),
+            offset.y().clamp(0., max.y()) - offset.y(),
+        );
+        if delta != gfx::Vector2dF::default() {
+            zoom.ApplyVisualOffsetDelta(delta);
+            self.scroll_pending.set(true);
+        }
+    }
+
     /// WebViewImpl::ApplyViewportChanges (web_view_impl.cc): the page scale
     /// delta and the inner viewport scroll of a commit
     /// (VisualViewport::SetScaleAndLocation).
@@ -214,15 +242,7 @@ impl VisualViewport {
         // are the entire frame view (visual_viewport.cc:249-252,951-959).
         let size = page.MainFrameSize();
         let zoom = self.zoom.borrow();
-        let facts = ViewportFacts {
-            size: page.VisibleViewportSize(),
-            document_size: size,
-            layout_scroll_offset: Default::default(),
-            visual_scroll_offset: zoom.VisualOffset(),
-            layout_viewport_size: size,
-            minimum_layout_scroll_offset: Default::default(),
-            maximum_layout_scroll_offset: Default::default(),
-        };
+        let visible = page.VisibleViewportSize();
         // Every caller either runs PrePaint next (the lifecycle and the
         // synchronous pointer-geometry update) or schedules the visual update
         // itself (page scale and compositor scale deltas set Page `dirty`),
@@ -236,10 +256,10 @@ impl VisualViewport {
                 origin_y: page.widget.ViewportInsets().get().top as i32,
                 bottom_inset: page.widget.ViewportInsets().get().bottom as i32,
                 scale: zoom.Scale(),
-                offset: facts.visual_scroll_offset,
-                size: facts.size,
-                contents_size: facts.layout_viewport_size,
-                maximum_scroll_offset: zoom.MaximumScrollOffset(&facts),
+                offset: zoom.VisualOffset(),
+                size: visible,
+                contents_size: size,
+                maximum_scroll_offset: zoom.MaximumScrollOffset(visible, size),
             },
         ));
     }

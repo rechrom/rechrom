@@ -224,12 +224,99 @@ fn external_run_loop_keeps_the_document_and_surface_across_suspension() {
     exercise_window(Options::default(), 0, 1);
 }
 
+fn viewport_window(
+    options: Options,
+) -> (
+    Application,
+    mpsc::Receiver<UserEvent>,
+    mpsc::Receiver<[u8; 3]>,
+) {
+    let (send, pixels) = mpsc::channel();
+    let target = Target {
+        format: PixelFormat::Rgba8888,
+        on_frame: Arc::new(move |buffer| {
+            let _ = send.send(Samples::read(buffer, 0).content);
+        }),
+    };
+    let host = attach_window(options, platform_system::options(), 2, 400, target);
+    (host.app, host.events, pixels)
+}
+
+#[test]
+fn desktop_pinch_keeps_widget_layout_and_the_touchpad_anchor() {
+    use input_events::{web::*, HostEventClock, InputEvent};
+    // At DPR 2 the sample at device x=200 is at CSS x=100. A 2x pinch
+    // about CSS x=200 moves it to x=150, inside the green band. A mobile
+    // viewport, a resized CSS layout or an unscaled anchor all fail here.
+    let options = Options {
+        address: concat!(
+            "data:text/html,<!doctype html>",
+            "<meta name=viewport content='width=640,initial-scale=2,user-scalable=no'>",
+            "<style>body{margin:0;background:red}",
+            "@media(width:390px){body{background:blue}",
+            "div{margin-left:125px;width:50px;height:400px;background:lime}}</style><div></div>"
+        )
+        .into(),
+        ..Options::default()
+    };
+    let (mut app, events, pixels) = viewport_window(options);
+    wait_for_frame(&mut app, &events, &pixels, "desktop layout", |p| {
+        *p == [0, 0, 255]
+    });
+    for (factor, expected) in [(2., [0, 255, 0]), (0.25, [0, 0, 255])] {
+        for kind in [
+            Type::kGesturePinchBegin,
+            Type::kGesturePinchUpdate,
+            Type::kGesturePinchEnd,
+        ] {
+            let mut gesture = WebGestureEvent::new(
+                kind,
+                0,
+                HostEventClock::TimeForInstant(Instant::now()),
+                GestureDevice::kTouchpad,
+            );
+            gesture.SetPositionInWidget(PointF::new(200., 150.));
+            gesture.data.pinch_update.scale = factor;
+            app.handle_event(&Window, WindowEvent::Input(InputEvent::Gesture(gesture)));
+        }
+        wait_for_frame(&mut app, &events, &pixels, "desktop pinch", |p| {
+            *p == expected
+        });
+    }
+    app.handle_event(&Window, WindowEvent::Exiting);
+    app.finish().unwrap();
+}
+
+#[test]
+fn mobile_without_viewport_meta_fits_the_wide_layout() {
+    // The 50 CSS px band around x=250 reaches the x=100 DIP sample only
+    // when the entire 980px layout is fitted to the 390 DIP widget.
+    let options = Options {
+        viewport_enabled: true,
+        viewport_meta_enabled: true,
+        address: concat!(
+            "data:text/html,<!doctype html><style>body{margin:0;background:red}",
+            "@media(width:980px){div{margin-left:225px;width:50px;height:980px;background:lime}}",
+            "</style><div></div>"
+        )
+        .into(),
+        ..Options::default()
+    };
+    let (mut app, events, pixels) = viewport_window(options);
+    wait_for_frame(&mut app, &events, &pixels, "mobile wide layout", |p| {
+        *p == [0, 255, 0]
+    });
+    app.handle_event(&Window, WindowEvent::Exiting);
+    app.finish().unwrap();
+}
+
 #[test]
 fn top_toolbar_touches_navigate_scroll_restore_tabs_and_pinch() {
     let layout = BrowserLayout::MOBILE_TOP;
     let options = Options {
         layout: Some(layout),
-        touch_zoom: true,
+        viewport_enabled: true,
+        viewport_meta_enabled: true,
         ..Options::default()
     };
     exercise_window(options, layout.top_height() as usize, 2);
@@ -239,7 +326,8 @@ fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
     // Only the original document can acquire the marker. Reopening this URL
     // after changing monitors would produce a red page instead of green.
     options.address = concat!(
-            "data:text/html,<!doctype html><style>body{background:red}",
+            "data:text/html,<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'>",
+            "<style>body{background:red}",
             "body.ready{background:blue}@media(device-width:700px){body.ready{background:lime}}",
             "</style><body><script>if(screen.width===1200&&innerHeight===HEIGHT)document.body.className='ready'</script>"
         ).replace("HEIGHT", &(400 - toolbar_height).to_string());
@@ -363,7 +451,8 @@ fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
         let before_navigation = client.cancellations.get();
         ime.send(ImeCommand::CommitText(
             concat!(
-                "data:text/html,<style>body{margin:0;background:cyan;height:3000px}",
+                "data:text/html,<meta name=viewport content='width=device-width,initial-scale=1'>",
+                "<style>body{margin:0;background:cyan;height:3000px}",
                 "@media(max-height:300px){body{background:yellow}}",
                 "div{height:80px;background:magenta}",
                 "input{position:relative;top:12px;left:12px;width:170px;height:48px}",
@@ -604,7 +693,8 @@ impl PanWindow {
         // UIKit comparison fixture §17.3. Encode the row in red and locate its
         // lower edge in the final BGRA column, in device pixels. Ignore empty elastic margins.
         let mut address = String::from(
-            "data:text/html,<!doctype html><style>body{margin:0}div{height:80px}</style>",
+            "data:text/html,<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'>\
+             <style>body{margin:0}div{height:80px}</style>",
         );
         for red in 32..64 {
             address.push_str(&format!("<div style='background:rgb({red},60,193)'></div>"));
@@ -613,7 +703,8 @@ impl PanWindow {
         let options = Options {
             address,
             layout: Some(layout),
-            touch_zoom: true,
+            viewport_enabled: true,
+            viewport_meta_enabled: true,
             ..Options::default()
         };
         // Both mobile hosts use this gesture and viewport policy.

@@ -95,8 +95,11 @@ The [iOS application](../../apps/rechrom_ios/README.md) creates one
 calls `rechrom_ios::create_application(services, user_data_dir, notify)`
 on the UI sequence. The native [platform_ios](platform_ios) adapter
 supplies the window binding, CADisplayLink, Core Animation output and
-UIKit text client. The mobile application enables `Options::touch_zoom`
-for web content. Browser controls keep their own fixed visual viewport.
+UIKit text client. Web content allows pinch by default (`Options::touch_zoom`).
+Desktop and canvas hosts keep the widget's CSS width at every pinch scale.
+The mobile applications also enable `viewport_enabled` (wide layout and
+fit-to-width) and `viewport_meta_enabled` (author viewport settings).
+Browser controls keep their own fixed visual viewport.
 
 The [Android application](../../apps/rechrom_android/README.md) creates the
 same mobile application once per Activity. The [Android adapter](platform_android)

@@ -921,6 +921,12 @@ sequence. The SDK sets `touch-action: none` on the canvas until disposal
 so the outer page does not take over scrolling. Pointer and hover media
 queries and the maximum touch count come from the host browser at startup.
 
+The canvas uses the desktop viewport policy, including on touch screens.
+Each tab starts at scale 1 with the layout width of its content area.
+A two-finger pinch changes the tab's visual viewport while preserving
+that CSS width and the size of the browser controls. Mobile layout hints
+in the guest's viewport meta tag do not change this policy.
+
 ### Text input
 
 The default `createTextInput` provider attaches a transparent native editor

@@ -169,6 +169,7 @@ pub struct InputState {
     native_touches: Vec<NativeTouchContact>,
     native_touch_devices: Vec<DeviceId>,
     next_touch_event_id: u32,
+    pinch_active: bool,
 }
 impl InputState {
     #[cfg(target_os = "macos")]
@@ -505,9 +506,41 @@ impl InputState {
             ..Default::default()
         })))
     }
+    // components/input/web_input_event_builders_mac.mm:251-265,623-640.
+    // winit delivers magnifyWithEvent after updating the cursor in DIPs.
+    fn pinch(&mut self, phase: TouchPhase, delta: f64) -> Option<Packet> {
+        use web::Type::{kGesturePinchBegin, kGesturePinchEnd, kGesturePinchUpdate};
+        let kind = match phase {
+            TouchPhase::Started if !self.pinch_active => kGesturePinchBegin,
+            TouchPhase::Moved if self.pinch_active => kGesturePinchUpdate,
+            TouchPhase::Ended | TouchPhase::Cancelled if self.pinch_active => kGesturePinchEnd,
+            _ => return None,
+        };
+        let mut gesture = WebGestureEvent::new(
+            kind,
+            self.modifiers().ToWebModifiers(),
+            HostEventClock::TimeForInstant(Instant::now()),
+            web::GestureDevice::kTouchpad,
+        );
+        if kind == kGesturePinchUpdate {
+            let factor = (1.0 + delta) as f32;
+            if !factor.is_finite() || factor <= 0. {
+                return None;
+            }
+            gesture.data.pinch_update.scale = factor;
+        }
+        self.pinch_active = kind != kGesturePinchEnd;
+        let anchor = web::PointF::new(self.cursor.x as f32, self.cursor.y as f32);
+        gesture.SetPositionInWidget(anchor);
+        gesture.SetPositionInScreen(anchor);
+        Some(Packet::Input(InputEvent::Gesture(gesture)))
+    }
     pub fn event(&mut self, event: &WindowEvent, scale: f64, composing: bool) -> Vec<Packet> {
         let mut result = Vec::new();
         match event {
+            WindowEvent::PinchGesture { delta, phase, .. } => {
+                result.extend(self.pinch(*phase, *delta));
+            }
             WindowEvent::Touch(touch) => {
                 if let Some(command) = self.native_touch(touch, scale, Instant::now()) {
                     result.push(command);
@@ -679,6 +712,7 @@ impl InputState {
                 }));
             }
             WindowEvent::Focused(false) => {
+                result.extend(self.pinch(TouchPhase::Cancelled, 0.));
                 if let Some(cancel) = self.cancel_native_touches(Instant::now()) {
                     result.push(cancel);
                 }
@@ -721,6 +755,45 @@ impl InputFixture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn touchpad_pinch_uses_cursor_dips_and_ends_on_focus_loss() {
+        let device_id = DeviceId::dummy();
+        let mut input = InputFixture::default();
+        input.event(
+            &WindowEvent::CursorMoved {
+                device_id,
+                position: winit::dpi::PhysicalPosition::new(280., 160.),
+            },
+            2.,
+        );
+        let pinch = |phase, delta| WindowEvent::PinchGesture {
+            device_id,
+            phase,
+            delta,
+        };
+        let packet = |commands: Vec<Packet>| {
+            assert_eq!(commands.len(), 1);
+            let Packet::Input(InputEvent::Gesture(event)) = commands.into_iter().next().unwrap()
+            else {
+                panic!("expected a pinch gesture")
+            };
+            assert_eq!(event.SourceDevice(), web::GestureDevice::kTouchpad);
+            assert_eq!(event.PositionInWidget(), web::PointF::new(140., 80.));
+            event
+        };
+        let begin = packet(input.event(&pinch(TouchPhase::Started, 0.), 2.));
+        assert_eq!(begin.GetType(), web::Type::kGesturePinchBegin);
+        assert!(input
+            .event(&pinch(TouchPhase::Moved, f64::NAN), 2.)
+            .is_empty());
+        let update = packet(input.event(&pinch(TouchPhase::Moved, 0.25), 2.));
+        assert_eq!(update.GetType(), web::Type::kGesturePinchUpdate);
+        assert_eq!(update.data.pinch_update.scale, 1.25);
+        let end = packet(input.event(&WindowEvent::Focused(false), 2.));
+        assert_eq!(end.GetType(), web::Type::kGesturePinchEnd);
+        assert!(input.event(&pinch(TouchPhase::Ended, 0.), 2.).is_empty());
+    }
 
     #[test]
     fn native_touch_retains_contacts_ids_and_css_coordinates() {

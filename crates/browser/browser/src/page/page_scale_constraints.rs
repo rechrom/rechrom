@@ -1,5 +1,5 @@
 //! Blink ViewportDescription::Resolve and PageScaleConstraintsSet for a
-//! touch-enabled WebView. Layout sizes are CSS pixels. The frame and scroll
+//! mobile layout viewport. Layout sizes are CSS pixels. The frame and scroll
 //! bounds use Layout's zoomed pixels, independent of the pinch scale.
 use super::*;
 use layout::values::Size;
@@ -119,7 +119,11 @@ impl PageScaleConstraints {
 
 #[derive(Default)]
 pub(super) struct PageScaleConstraintsSet {
+    // Only present when ViewportEnabled. A desktop widget is already
+    // represented by LocalFrameView's layout size.
     pub(super) widget: Option<Size>,
+    pub(super) viewport_meta_enabled: bool,
+    pub(super) touch_zoom: bool,
     pub(super) resolved: Option<PageScaleConstraints>,
     generation: Option<u64>,
     meta: Option<Rc<str>>,
@@ -128,6 +132,12 @@ pub(super) struct PageScaleConstraintsSet {
 }
 
 impl PageScaleConstraintsSet {
+    pub(super) fn EnableViewport(&mut self, widget: Size, meta: bool, touch_zoom: bool) {
+        self.viewport_meta_enabled = meta;
+        self.touch_zoom = touch_zoom;
+        self.Resize(widget);
+    }
+
     pub(super) fn Resize(&mut self, widget: Size) {
         if self.widget != Some(widget) {
             self.widget = Some(widget);

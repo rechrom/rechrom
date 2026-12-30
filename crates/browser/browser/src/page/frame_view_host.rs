@@ -101,14 +101,14 @@ fn PageView(frame: &LocalFrame) -> Option<PageViewState> {
             settings.minimum_scale != settings.maximum_scale,
         )
     };
-    // VisualViewport::Size is read only where the visible rect depends on it
-    // (a scalable page), as the cursor's VisibleContentRect did.
-    let visual_viewport_size = if page_scalable {
-        page.visual_viewport.ViewportFacts(page.MainFrame())
-            .map(|facts| facts.size)
-            .unwrap_or_default()
+    // A scalable desktop page also takes this path during hit testing. Read
+    // the widget and frame sizes without borrowing the document's LayoutView.
+    let visual_viewport_size = page.VisibleViewportSize();
+    let visual_viewport_max_scroll_offset = if page_scalable || page_scale != 1.0 {
+        page.visual_viewport.zoom.borrow()
+            .MaximumScrollOffset(visual_viewport_size, page.MainFrameSize())
     } else {
-        gfx::Size::default()
+        gfx::Vector2dF::default()
     };
     let accepts_load_drops = page
         .view_client
@@ -128,21 +128,6 @@ fn PageView(frame: &LocalFrame) -> Option<PageViewState> {
         .try_borrow()
         .ok()
         .and_then(|settings| settings.clone());
-    // VisualViewport::MaximumScrollOffset: zero while the visual viewport
-    // covers the layout viewport (an unscalable page at scale 1), which
-    // keeps the main Document's layout unread then, as the visible rect is.
-    let visual_viewport_max_scroll_offset = if page_scalable || page_scale != 1.0 {
-        page.visual_viewport.ViewportFacts(page.MainFrame())
-            .and_then(|facts| {
-                page.visual_viewport.zoom
-                    .try_borrow()
-                    .ok()
-                    .map(|zoom| zoom.MaximumScrollOffset(&facts))
-            })
-            .unwrap_or_default()
-    } else {
-        gfx::Vector2dF::default()
-    };
     Some(PageViewState {
         page_scale,
         visual_viewport_offset,

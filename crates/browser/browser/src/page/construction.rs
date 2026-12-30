@@ -478,6 +478,8 @@ impl PageState {
     /// StyleEngine binds the new main Document's CSSFontSelector.
     pub(super) fn DidCommitMainFrameDocument(&self) {
         self.SetTapHighlight(None);
+        self.visual_viewport.Reset();
+        self.widget.UpdatePageScale(&self.visual_viewport.zoom.borrow());
         // The new outermost Document's FontCache becomes the Page
         // environment's, which every frame's Layout reads.
         let main = self

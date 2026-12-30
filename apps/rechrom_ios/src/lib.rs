@@ -55,6 +55,8 @@ pub fn create_application_with_allocator(
         }),
         // Keep the probe's two viewport scales identical during handoffs.
         touch_zoom: !cfg!(feature = "scroll_probe"),
+        viewport_enabled: !cfg!(feature = "scroll_probe"),
+        viewport_meta_enabled: !cfg!(feature = "scroll_probe"),
         user_data_dir,
         prefers_reduced_motion,
         ..Options::default()

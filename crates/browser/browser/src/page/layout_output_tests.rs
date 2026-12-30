@@ -1097,7 +1097,9 @@ fn page_scale_constraints_resize_fixed_objects_without_resizing_css_layout() {
             <body style="margin:0">
             <div id="wide" style="width:640px;height:1000px"></div>
             <div id="fixed" style="position:fixed;inset:0 0 auto;height:30px"></div>"#);
-        page.visual_viewport.constraints.borrow_mut().Resize(Size { width: 320., height: 200. });
+        page.visual_viewport.constraints.borrow_mut().EnableViewport(
+            Size { width: 320., height: 200. }, true, true,
+        );
         let fixed = id(&page, "fixed");
         assert_eq!(geometry(&page, fixed)[0].width, 640.);
         assert_eq!(page.visual_viewport.zoom.borrow().Scale(), 1.);
