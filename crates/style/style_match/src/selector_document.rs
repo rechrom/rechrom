@@ -470,20 +470,17 @@ impl<'d> SelectorDocument<'d> {
         {
             return classes.clone();
         }
-        let mut names = self
-            .FastGetAttribute(index, "class")
-            .unwrap_or("")
-            .split_ascii_whitespace()
-            .peekable();
+        let names = self.FastGetAttribute(index, "class").unwrap_or("");
         let quirks = self.InQuirksMode(&index);
-        let classes: Rc<[AtomicString]> = if names.peek().is_none() {
+        let mut tokens = Vec::new();
+        for token in names.split_ascii_whitespace() {
+            let name = AtomicString::from_str(token);
+            tokens.push(if quirks { name.ToAsciiLower() } else { name });
+        }
+        let classes: Rc<[AtomicString]> = if tokens.is_empty() {
             self.element_data.borrow().empty_classes.clone()
         } else {
-            names
-                .map(AtomicString::from_str)
-                .map(|name| if quirks { name.ToAsciiLower() } else { name })
-                .collect::<Vec<_>>()
-                .into()
+            tokens.into()
         };
         NodeCacheInsert(
             &mut self.element_data.borrow_mut().classes,

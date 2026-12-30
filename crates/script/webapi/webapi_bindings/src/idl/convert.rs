@@ -783,14 +783,13 @@ pub fn DictionaryMember<'a>(value: &'a HostValue, name: &str) -> Option<&'a Host
 
 /// Materialize the dictionary branch of a union that crosses as a HostValue.
 pub fn WireDictionary(slots: &[HostValue], names: &[&str]) -> HostValue {
-    HostValue::Record(
-        names
-            .iter()
-            .zip(slots)
-            .filter(|(_, value)| !matches!(value, HostValue::Undefined(_)))
-            .map(|(name, value)| ((*name).to_owned(), value.clone()))
-            .collect(),
-    )
+    let mut entries = Vec::new();
+    for (&name, value) in names.iter().zip(slots) {
+        if !matches!(value, HostValue::Undefined(_)) {
+            entries.push((name.to_owned(), value.clone()));
+        }
+    }
+    HostValue::Record(entries)
 }
 
 /// A union with a dictionary member as the generated bootstrap passes it:

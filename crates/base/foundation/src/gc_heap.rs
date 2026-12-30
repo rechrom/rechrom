@@ -173,17 +173,16 @@ struct Allocation {
 // Owns raw storage until a completely initialized payload has been published
 // in HeapState.  This is the Rust RAII equivalent of cppgc's allocation guard;
 // it keeps unwind cleanup without putting catch_unwind on every allocation.
-struct PendingAllocation<T> {
+struct PendingAllocation {
     allocation: Option<Allocation>,
-    initialized: bool,
-    marker: std::marker::PhantomData<T>,
 }
 
-impl<T> Drop for PendingAllocation<T> {
+impl Drop for PendingAllocation {
     fn drop(&mut self) {
         if let Some(block) = &self.allocation {
-            if self.initialized {
-                unsafe { std::ptr::drop_in_place(block.address.as_ptr() as *mut T) };
+            // Only a fully initialized payload has a destructor installed.
+            if let Some(destroy) = block.destroy {
+                unsafe { destroy(block.address.as_ptr()) };
             }
             if let Some(pooled) = block.storage.pooled() {
                 HEAP.with(|heap| heap.borrow_mut().allocator.release(block.address, pooled));
@@ -445,14 +444,8 @@ struct WeakBacking {
     callback: fn(&LivenessBroker<'_>, *const ()),
 }
 
-trait RootSlot: Send + Sync {
-    fn get(&self) -> *const u8;
-    fn clear(&self) -> Option<usize>;
-    fn weak(&self) -> bool;
-}
-
 enum PersistentNode {
-    Used(Weak<dyn RootSlot>),
+    Used(Weak<RootCell>),
     Free(Option<usize>),
 }
 
@@ -478,7 +471,7 @@ struct IndexMergeState {
     pending_count: usize,
 }
 impl PersistentRegion {
-    fn allocate(&mut self, root: Weak<dyn RootSlot>) -> usize {
+    fn allocate(&mut self, root: Weak<RootCell>) -> usize {
         self.used += 1;
         if let Some(index) = self.free {
             let PersistentNode::Free(next) = self.nodes[index] else {
@@ -499,7 +492,7 @@ impl PersistentRegion {
         self.free = Some(index);
         self.used -= 1;
     }
-    fn live_roots(&mut self) -> Vec<Arc<dyn RootSlot>> {
+    fn live_roots(&mut self) -> Vec<Arc<RootCell>> {
         let mut roots = Vec::with_capacity(self.used);
         for index in 0..self.nodes.len() {
             if let PersistentNode::Used(root) = &self.nodes[index] {
@@ -515,7 +508,7 @@ impl PersistentRegion {
         }
         roots
     }
-    fn iter(&self) -> impl Iterator<Item = &Weak<dyn RootSlot>> {
+    fn iter(&self) -> impl Iterator<Item = &Weak<RootCell>> {
         self.nodes.iter().filter_map(|node| match node {
             PersistentNode::Used(root) => Some(root),
             PersistentNode::Free(_) => None,
@@ -564,7 +557,7 @@ struct HeapState {
     roots: PersistentRegion,
     worklist: Vec<TraceWorkItem, MemoryAllocator>,
     weak_slots: Vec<WeakSlot, MemoryAllocator>,
-    weak_roots: Vec<Arc<dyn RootSlot>, MemoryAllocator>,
+    weak_roots: Vec<Arc<RootCell>, MemoryAllocator>,
     weak_backings: Vec<WeakBacking, MemoryAllocator>,
     ephemerons: Vec<Ephemeron, MemoryAllocator>,
     sweep: Option<SweepState>,
@@ -771,15 +764,13 @@ impl HeapState {
                     end: self.sorted_object_ranges.len(),
                 });
             }
-            sources.extend(
-                self.pending_sorted_runs
-                    .iter()
-                    .map(|&(begin, end)| IndexMergeSource {
-                        pending: true,
-                        position: begin,
-                        end,
-                    }),
-            );
+            for &(begin, end) in &self.pending_sorted_runs {
+                sources.push(IndexMergeSource {
+                    pending: true,
+                    position: begin,
+                    end,
+                });
+            }
             let mut heap = BinaryHeap::with_capacity(sources.len());
             for (source_id, source) in sources.iter().enumerate() {
                 let (start, _, _) = self.indexed_range(source.pending, source.position);
@@ -822,17 +813,14 @@ impl HeapState {
         let consumed = state.pending_count;
         self.sorted_object_ranges = state.output;
         self.pending_object_ranges.drain(..consumed);
-        self.pending_sorted_runs = self
-            .pending_sorted_runs
-            .drain(..)
-            .filter_map(|(begin, end)| {
-                if end > consumed {
-                    Some((begin - consumed, end - consumed))
-                } else {
-                    None
-                }
-            })
-            .collect();
+        self.pending_sorted_runs.retain_mut(|(begin, end)| {
+            if *end <= consumed {
+                return false;
+            }
+            *begin -= consumed;
+            *end -= consumed;
+            true
+        });
         self.pending_sorted_count -= consumed;
         trace.set("complete", 1.0);
         self.pending_object_ranges.is_empty()
@@ -946,7 +934,7 @@ impl HeapState {
         let mut roots_trace = browser_tracing::span("gc", "LayoutHeap.MarkRoots");
         roots_trace.set("live_cells", roots.len() as f64);
         for root in roots {
-            if root.weak() {
+            if root.weak {
                 self.weak_roots.push(root);
             } else {
                 self.mark(root.get());
@@ -1009,13 +997,12 @@ impl HeapState {
         drop(weak_trace);
         let weak_done = profile.map(|start| start.elapsed());
         let dead_trace = browser_tracing::span("gc", "LayoutHeap.FindDead");
-        let dead: Vec<_> = visitor
-            .heap
-            .objects
-            .iter()
-            .filter_map(Option::as_ref)
-            .filter_map(|object| (!object.marked).then_some(object.address.as_ptr() as usize))
-            .collect();
+        let mut dead = Vec::new();
+        for object in visitor.heap.objects.iter().flatten() {
+            if !object.marked {
+                dead.push(object.address.as_ptr() as usize);
+            }
+        }
         drop(dead_trace);
         if let Some(start) = profile {
             let elapsed = start.elapsed();
@@ -1399,12 +1386,24 @@ pub unsafe fn MakeGarbageCollectedWithAdditionalBytes<T: Traceable + 'static>(
     unsafe fn destroy_object<T>(pointer: *mut u8) {
         std::ptr::drop_in_place(pointer as *mut T);
     }
-    let size = std::mem::size_of::<T>()
+    let (address, mut pending) = allocate_pending(Layout::new::<T>(), additional);
+    let pointer = address.as_ptr().cast::<T>();
+    // The initializer may allocate other managed objects. Never hold a heap
+    // borrow across it, or expose this object to tracing before it returns.
+    init(pointer);
+    publish_initialized(&mut pending, trace_object::<T>, destroy_object::<T>);
+    pointer
+}
+
+// Keep the allocator and heap accounting out of each placement constructor.
+#[inline(never)]
+fn allocate_pending(payload: Layout, additional: usize) -> (NonNull<u8>, PendingAllocation) {
+    let size = payload
+        .size()
         .checked_add(additional)
         .expect("layout allocation size overflow")
         .max(1);
-    let layout = Layout::from_size_align(size, std::mem::align_of::<T>())
-        .expect("invalid layout allocation");
+    let layout = Layout::from_size_align(size, payload.align()).expect("invalid layout allocation");
     #[cfg(debug_assertions)]
     HEAP.with(|heap| {
         let heap = heap.borrow();
@@ -1414,22 +1413,28 @@ pub unsafe fn MakeGarbageCollectedWithAdditionalBytes<T: Traceable + 'static>(
         );
     });
     let (address, storage) = HEAP.with(|heap| heap.borrow_mut().allocator.allocate(layout));
-    let pointer = address.as_ptr() as *mut T;
-    let mut pending = PendingAllocation::<T> {
+    let pending = PendingAllocation {
         allocation: Some(Allocation {
             address,
             layout,
             storage,
-            trace: Some(trace_object::<T>),
-            destroy: Some(destroy_object::<T>),
+            trace: None,
+            destroy: None,
             marked: false,
             strongly_marked: false,
         }),
-        initialized: false,
-        marker: std::marker::PhantomData,
     };
-    init(pointer);
-    pending.initialized = true;
+    (address, pending)
+}
+
+// Safety: the guard must contain a fully initialized object matching both callbacks.
+#[inline(never)]
+unsafe fn publish_initialized(pending: &mut PendingAllocation, trace: TraceFn, destroy: DestroyFn) {
+    let block = pending.allocation.as_mut().unwrap();
+    block.trace = Some(trace);
+    block.destroy = Some(destroy);
+    let address = block.address;
+    let layout = block.layout;
     HEAP.with(|heap| {
         let mut heap = heap.borrow_mut();
         // Registration follows complete initialization. Collection cannot run
@@ -1454,32 +1459,91 @@ pub unsafe fn MakeGarbageCollectedWithAdditionalBytes<T: Traceable + 'static>(
         );
         heap.heap_bytes = heap.heap_bytes.saturating_add(layout.size());
     });
-    pointer
 }
 
-struct RootCell<T> {
-    pointer: AtomicPtr<T>,
+// The collector only needs an address. Tracing is dispatched by the allocation,
+// so all typed handles can share one concrete registry entry.
+struct RootCell {
+    pointer: AtomicPtr<u8>,
     weak: bool,
     owner: std::thread::ThreadId,
     // Index + 1; zero means that this cleared cell owns no region slot.
     registration: AtomicUsize,
 }
-impl<T> RootSlot for RootCell<T> {
-    fn get(&self) -> *const u8 {
-        self.pointer.load(Ordering::Relaxed) as *const u8
+impl RootCell {
+    fn get(&self) -> *mut u8 {
+        self.pointer.load(Ordering::Relaxed)
     }
     fn clear(&self) -> Option<usize> {
         self.pointer.store(std::ptr::null_mut(), Ordering::Relaxed);
         self.registration.swap(0, Ordering::Relaxed).checked_sub(1)
     }
-    fn weak(&self) -> bool {
-        self.weak
+    fn check_thread(&self) {
+        assert_eq!(
+            self.owner,
+            std::thread::current().id(),
+            "Persistent belongs to another thread"
+        );
+    }
+    fn assign(self: &Arc<Self>, pointer: *mut u8) {
+        self.check_thread();
+        if pointer.is_null() {
+            self.clear_handle();
+            return;
+        }
+        assert!(
+            IsManagedLayoutAddress(pointer),
+            "Persistent requires a managed layout object"
+        );
+        // cppgc BasicPersistent::Assign reuses a non-null handle's node;
+        // assigning null/Clear/Drop returns it to the region's free list.
+        HEAP.with(|heap| {
+            let mut heap = heap.borrow_mut();
+            assert!(!heap.collecting);
+            if self.registration.load(Ordering::Relaxed) == 0 {
+                let index = heap.roots.allocate(Arc::downgrade(self));
+                self.registration.store(index + 1, Ordering::Relaxed);
+            }
+            if self.pointer.load(Ordering::Relaxed) != pointer {
+                heap.activity_since_collection = true;
+            }
+        });
+        self.pointer.store(pointer, Ordering::Relaxed);
+    }
+    fn clear_handle(&self) {
+        if self.get().is_null() && self.registration.load(Ordering::Relaxed) == 0 {
+            return;
+        }
+        HEAP.with(|heap| {
+            let mut heap = heap.borrow_mut();
+            if !self.get().is_null() {
+                heap.activity_since_collection = true;
+            }
+            if let Some(index) = self.clear() {
+                heap.roots.release(index);
+            }
+        });
+    }
+    fn release_on_drop(&self) {
+        if self.owner == std::thread::current().id()
+            && !self.pointer.load(Ordering::Relaxed).is_null()
+        {
+            let _ = HEAP.try_with(|heap| {
+                if let Ok(mut heap) = heap.try_borrow_mut() {
+                    heap.activity_since_collection = true;
+                    if let Some(index) = self.clear() {
+                        heap.roots.release(index);
+                    }
+                }
+            });
+        }
     }
 }
-
 // cpp: foundation/blink_base/heap/persistent.h:12-78
 pub struct BasicPersistent<T, const WEAK: bool> {
-    slot: Arc<RootCell<T>>,
+    slot: Arc<RootCell>,
+    // Keep T invariant like AtomicPtr<T>. Only the handle restores its type.
+    marker: std::marker::PhantomData<fn(T) -> T>,
 }
 impl<T, const WEAK: bool> std::fmt::Debug for BasicPersistent<T, WEAK> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1496,6 +1560,7 @@ pub type WeakPersistent<T> = BasicPersistent<T, true>;
 impl<T: 'static, const WEAK: bool> BasicPersistent<T, WEAK> {
     pub fn new() -> Self {
         Self {
+            marker: std::marker::PhantomData,
             slot: Arc::new(RootCell {
                 pointer: AtomicPtr::new(std::ptr::null_mut()),
                 weak: WEAK,
@@ -1509,20 +1574,13 @@ impl<T: 'static, const WEAK: bool> BasicPersistent<T, WEAK> {
         result.Assign(pointer);
         result
     }
-    fn check_thread(&self) {
-        assert_eq!(
-            self.slot.owner,
-            std::thread::current().id(),
-            "Persistent belongs to another thread"
-        );
-    }
     pub fn Get(&self) -> *mut T {
         debug_assert_eq!(
             self.slot.owner,
             std::thread::current().id(),
             "Persistent belongs to another thread"
         );
-        let pointer = self.slot.pointer.load(Ordering::Relaxed);
+        let pointer = self.slot.get().cast::<T>();
         debug_assert!(
             pointer.is_null() || IsManagedLayoutAddress(pointer),
             "Persistent refers to a reclaimed object"
@@ -1530,49 +1588,11 @@ impl<T: 'static, const WEAK: bool> BasicPersistent<T, WEAK> {
         pointer
     }
     pub fn Assign(&mut self, pointer: *mut T) {
-        self.check_thread();
-        if pointer.is_null() {
-            self.Clear();
-            return;
-        }
-        if !pointer.is_null() {
-            assert!(
-                IsManagedLayoutAddress(pointer),
-                "Persistent requires a managed layout object"
-            );
-        }
-        if !pointer.is_null() {
-            // cppgc BasicPersistent::Assign reuses a non-null handle's node;
-            // assigning null/Clear/Drop returns it to the region's free list.
-            HEAP.with(|heap| {
-                let mut heap = heap.borrow_mut();
-                assert!(!heap.collecting);
-                if self.slot.registration.load(Ordering::Relaxed) == 0 {
-                    let slot: Arc<dyn RootSlot> = self.slot.clone();
-                    let index = heap.roots.allocate(Arc::downgrade(&slot));
-                    self.slot.registration.store(index + 1, Ordering::Relaxed);
-                }
-            });
-        }
-        if self.slot.pointer.load(Ordering::Relaxed) != pointer {
-            HEAP.with(|heap| heap.borrow_mut().activity_since_collection = true);
-        }
-        self.slot.pointer.store(pointer, Ordering::Relaxed);
+        self.slot.assign(pointer.cast());
     }
     pub fn Clear(&mut self) {
-        self.check_thread();
-        if self.slot.get().is_null() && self.slot.registration.load(Ordering::Relaxed) == 0 {
-            return;
-        }
-        HEAP.with(|heap| {
-            let mut heap = heap.borrow_mut();
-            if !self.slot.get().is_null() {
-                heap.activity_since_collection = true;
-            }
-            if let Some(index) = self.slot.clear() {
-                heap.roots.release(index);
-            }
-        });
+        self.slot.check_thread();
+        self.slot.clear_handle();
     }
     pub fn Release(&mut self) -> *mut T {
         let pointer = self.Get();
@@ -1587,18 +1607,7 @@ impl<T: 'static, const WEAK: bool> BasicPersistent<T, WEAK> {
 }
 impl<T, const WEAK: bool> Drop for BasicPersistent<T, WEAK> {
     fn drop(&mut self) {
-        if self.slot.owner == std::thread::current().id()
-            && !self.slot.pointer.load(Ordering::Relaxed).is_null()
-        {
-            let _ = HEAP.try_with(|heap| {
-                if let Ok(mut heap) = heap.try_borrow_mut() {
-                    heap.activity_since_collection = true;
-                    if let Some(index) = self.slot.clear() {
-                        heap.roots.release(index);
-                    }
-                }
-            });
-        }
+        self.slot.release_on_drop();
     }
 }
 impl<T: 'static, const WEAK: bool> Default for BasicPersistent<T, WEAK> {
@@ -1616,7 +1625,11 @@ pub fn IsLayoutHeapSweepingOnOwningThread() -> bool {
     SWEEPING.get()
 }
 pub fn IsManagedLayoutAddress<T: ?Sized>(pointer: *const T) -> bool {
-    let address = pointer as *const u8 as usize;
+    is_managed_address(pointer as *const u8 as usize)
+}
+
+#[inline(never)]
+fn is_managed_address(address: usize) -> bool {
     let epoch = RECLAIM_EPOCH.get();
     let slot = live_address_cache_slot(address);
     if LIVE_ADDRESS_CACHE.with(|cache| cache.borrow()[slot] == (address, epoch)) {
@@ -2404,7 +2417,7 @@ pub fn LayoutHeapMemoryDiagnostics() -> LayoutHeapMemoryDiagnostics {
             worklist_capacity_bytes: h.worklist.capacity() * std::mem::size_of::<TraceWorkItem>(),
             weak_slots_capacity_bytes: h.weak_slots.capacity() * std::mem::size_of::<WeakSlot>(),
             weak_roots_capacity_bytes: h.weak_roots.capacity()
-                * std::mem::size_of::<Arc<dyn RootSlot>>(),
+                * std::mem::size_of::<Arc<RootCell>>(),
             weak_backings_capacity_bytes: h.weak_backings.capacity()
                 * std::mem::size_of::<WeakBacking>(),
             ephemerons_capacity_bytes: h.ephemerons.capacity() * std::mem::size_of::<Ephemeron>(),
@@ -2420,7 +2433,7 @@ pub fn LayoutHeapMemoryDiagnostics() -> LayoutHeapMemoryDiagnostics {
             match slot.upgrade() {
                 None => result.roots_expired += 1,
                 Some(root) if root.get().is_null() => result.roots_cleared += 1,
-                Some(root) if root.weak() => result.roots_weak_nonnull += 1,
+                Some(root) if root.weak => result.roots_weak_nonnull += 1,
                 Some(_) => result.roots_strong_nonnull += 1,
             }
         }
@@ -2455,7 +2468,7 @@ mod memory_diagnostic_tests {
             );
             assert!(
                 before.root_registry_capacity_bytes
-                    >= 4 * std::mem::size_of::<Weak<dyn RootSlot>>()
+                    >= 4 * std::mem::size_of::<Weak<RootCell>>()
             );
             for _ in 0..4 {
                 assert_eq!(before, LayoutHeapMemoryDiagnostics());

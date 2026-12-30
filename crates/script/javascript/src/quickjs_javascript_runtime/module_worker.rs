@@ -2,13 +2,14 @@
 use crate::code_cache::{
     self, CachedScriptKind, CodeCacheEvent, CodeCacheHost, RecordCodeCacheEvent,
 };
+use executor::completion::{self, Receiver, Sender};
 use memory_allocator::MemoryAllocator;
 use quickjs::{quickjs::*, quickjs_header::*};
 use std::{
     ffi::CString,
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, TryRecvError},
+        mpsc::TryRecvError,
         Arc, Mutex,
     },
 };
@@ -57,7 +58,7 @@ struct Request {
     code_cache: Option<CodeCacheSource>,
     trace_context: browser_tracing::Context,
     cancelled: Arc<AtomicBool>,
-    reply: mpsc::Sender<Outcome>,
+    reply: Sender<Outcome>,
 }
 pub(crate) struct Worker {
     allocator: MemoryAllocator,
@@ -128,7 +129,7 @@ impl Worker {
         code_cache: Option<CodeCacheSource>,
     ) -> Job {
         let source = Arc::new(source.to_owned());
-        let (reply, receiver) = mpsc::channel();
+        let (reply, mut receiver) = completion::channel();
         let cancelled = Arc::new(AtomicBool::new(false));
         let request = Request {
             allocator: self.allocator.clone(),
@@ -144,7 +145,6 @@ impl Worker {
         };
         let stopped = self.stopped.clone();
         let wake = self.wake.clone();
-        let failed = request.reply.clone();
         if self
             .executor
             .execute(Box::new(move || {
@@ -164,7 +164,7 @@ impl Worker {
             }))
             .is_err()
         {
-            let _ = failed.send(Outcome::MainFallback);
+            receiver = Receiver::ready(Outcome::MainFallback);
         }
         Job {
             source,
@@ -394,7 +394,7 @@ mod tests {
     fn background_module_worker_uses_injected_executor_and_discards_cancelled_jobs() {
         let executor = Arc::new(Queued::default());
         let mut worker = Worker::with_executor(executor.clone(), Default::default());
-        let (send, receive) = mpsc::channel();
+        let (send, receive) = std::sync::mpsc::channel();
         worker.set_wake(Some(Arc::new(move || {
             let _ = send.send(());
         })));

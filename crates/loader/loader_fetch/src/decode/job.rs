@@ -1,10 +1,7 @@
-use executor::Executor;
+use executor::{completion, Executor};
 use std::{
     io,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        mpsc, Arc, Mutex,
-    },
+    sync::{mpsc::TryRecvError, Arc, Mutex},
 };
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 /// One ResourceFetcher's completion wake: the job reads it when the work
@@ -13,13 +10,7 @@ pub type Wake = Arc<dyn Fn() + Send + Sync>;
 pub type DecodeWakeSlot = Arc<Mutex<Option<Wake>>>;
 pub(crate) type WakeSlot = DecodeWakeSlot;
 pub struct DecodeJob<T> {
-    receiver: mpsc::Receiver<std::thread::Result<io::Result<T>>>,
-    cancelled: Arc<AtomicBool>,
-}
-impl<T> Drop for DecodeJob<T> {
-    fn drop(&mut self) {
-        self.cancelled.store(true, Ordering::Release);
-    }
+    receiver: completion::Receiver<std::thread::Result<io::Result<T>>>,
 }
 impl<T: Send + 'static> DecodeJob<T> {
     pub(crate) fn start(
@@ -28,13 +19,10 @@ impl<T: Send + 'static> DecodeJob<T> {
         name: &'static str,
         work: impl FnOnce() -> io::Result<T> + Send + 'static,
     ) -> Self {
-        let (sender, receiver) = mpsc::channel();
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let cancel = cancelled.clone();
-        let failed = sender.clone();
+        let (sender, receiver) = completion::channel();
         let context = browser_tracing::context();
         let submit = executor.execute(Box::new(move || {
-            if cancel.load(Ordering::Acquire) {
+            if sender.is_closed() {
                 return;
             }
             let _context = browser_tracing::scope(context);
@@ -43,28 +31,26 @@ impl<T: Send + 'static> DecodeJob<T> {
             // Page owner reports them through its ordinary terminal error path;
             // they must not be relabeled as a broken network image/font.
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
-            if !cancel.load(Ordering::Acquire) && sender.send(result).is_ok() {
+            if sender.send(result).is_ok() {
                 let callback = wake.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 if let Some(callback) = callback {
                     callback();
                 }
             }
         }));
-        if let Err(error) = submit {
-            let _ = failed.send(Ok(Err(error)));
-        }
-        Self {
-            receiver,
-            cancelled,
-        }
+        let receiver = match submit {
+            Ok(()) => receiver,
+            Err(error) => completion::Receiver::ready(Ok(Err(error))),
+        };
+        Self { receiver }
     }
     /// A consumed job must be removed by its owner. Empty never blocks.
     pub fn poll(&mut self) -> Option<io::Result<T>> {
         match self.receiver.try_recv() {
             Ok(Ok(result)) => Some(result),
             Ok(Err(panic)) => std::panic::resume_unwind(panic),
-            Err(mpsc::TryRecvError::Empty) => None,
-            Err(mpsc::TryRecvError::Disconnected) => Some(Err(io::Error::other(
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(Err(io::Error::other(
                 "decode executor stopped before completion",
             ))),
         }
@@ -74,6 +60,7 @@ impl<T: Send + 'static> DecodeJob<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::Ordering;
     #[derive(Default)]
     struct Queued(Mutex<Vec<executor::Task>>);
     impl Executor for Queued {

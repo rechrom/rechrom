@@ -273,12 +273,16 @@ impl<Owner: Eq + Hash> CSSOM<Owner> {
     }
 
     pub fn GetAdoptedStyleSheets(&self, scope: &Owner) -> Vec<&CSSStyleSheet> {
-        self.adopted_style_sheet_ids
-            .get(scope)
-            .into_iter()
-            .flatten()
-            .filter_map(|identity| self.constructed_style_sheets.get(identity))
-            .collect()
+        let Some(ids) = self.adopted_style_sheet_ids.get(scope) else {
+            return Vec::new();
+        };
+        let mut sheets = Vec::with_capacity(ids.len());
+        for id in ids {
+            if let Some(sheet) = self.constructed_style_sheets.get(id) {
+                sheets.push(sheet);
+            }
+        }
+        sheets
     }
 
     pub fn IsStyleSheetAdoptedBy(&self, identity: u64, scope: &Owner) -> bool {

@@ -275,26 +275,28 @@ impl DOMJavaScriptBindings {
                     id: document.Node(index).Id(),
                 })
             };
-            let nodes: Vec<usize> = hits
-                .iter()
-                .flatten()
-                .filter_map(|&id| document.FindNodeById(id))
-                .collect();
             if list_based {
-                // ElementsFromPoint returns an empty list for a point
-                // outside the visible frame content.
+                // An absent hit list is outside the visible frame. An empty
+                // list inside it still needs TreeScope's root fallback.
                 HostValue::Array(match hits {
-                    Some(_) => document
-                        .TreeScopeElementsFromHitTestResult(scope, &nodes)
-                        .into_iter()
-                        .map(element)
-                        .collect(),
+                    Some(ids) => {
+                        let mut nodes = Vec::with_capacity(ids.len());
+                        for id in ids {
+                            if let Some(node) = document.FindNodeById(id) {
+                                nodes.push(node);
+                            }
+                        }
+                        document
+                            .TreeScopeElementsFromHitTestResult(scope, &nodes)
+                            .into_iter()
+                            .map(element)
+                            .collect()
+                    }
                     None => Vec::new(),
                 })
             } else {
-                nodes
-                    .first()
-                    .and_then(|&node| document.TreeScopeElementForHitTest(scope, node))
+                hits.and_then(|ids| ids.into_iter().find_map(|id| document.FindNodeById(id)))
+                    .and_then(|node| document.TreeScopeElementForHitTest(scope, node))
                     .map_or(HostValue::Null(JavaScriptNull), element)
             }
         };

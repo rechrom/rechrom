@@ -1,4 +1,6 @@
 //! Injectable execution of finite, owned work. No engine or Page dependencies.
+pub mod completion;
+
 use std::{
     io,
     sync::{
