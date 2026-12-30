@@ -116,26 +116,27 @@ impl Browser {
             _ => return Err(io::ErrorKind::InvalidInput.into()),
         };
         let mut context_options = platform_web::options(http, cores, navigator, pointers, maximum_pages);
-        // Only the selected preset is reachable from the Wasm entry point.
-        // The engine uses the same per-context registry in either build.
+        // The standard Web build keeps the selected IDL families, including
+        // HTML media. The full preset additionally installs guest services.
         let host_script = option_env!("RECHROM_HOST_SCRIPT").is_some();
         let quickjs = !host_script && option_env!("RECHROM_NO_SCRIPT").is_none();
         let minimal = option_env!("RECHROM_MINIMAL_WEB_API").is_some();
-        let features: fn(Option<&std::path::Path>) -> browser_app::WebFeatures = if minimal || host_script {
-            browser_app::web_modules::selected
-        } else {
+        let full = quickjs && !minimal && option_env!("RECHROM_FULL_WEB_API").is_some();
+        let features: fn(Option<&std::path::Path>) -> browser_app::WebFeatures = if full {
             browser_app::web_modules::full
+        } else {
+            browser_app::web_modules::selected
         };
         // Guest execution is independent of the outer WebAssembly host.
         let wasm = quickjs && match option_env!("RECHROM_GUEST_WASM") {
             Some("1") => true,
             Some("0") => false,
-            _ => !minimal,
+            _ => full,
         };
         let crypto = quickjs && match option_env!("RECHROM_WEB_CRYPTO") {
             Some("1") => true,
             Some("0") => false,
-            _ => !minimal,
+            _ => full,
         };
         let intl = if cfg!(feature = "full_intl") {
             Some(browser_app::IntlProvider::full())
@@ -212,7 +213,7 @@ impl Browser {
             }));
         }
         // Web Audio can render a graph even without HTML media decoders.
-        if audio || (!minimal && quickjs) {
+        if audio || full {
             context_options.media.audio = Some(Arc::new(platform_web::WebAudioDeviceFactory));
         }
         let (tx, messages) = mpsc::channel();

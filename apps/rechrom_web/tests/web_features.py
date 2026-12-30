@@ -98,6 +98,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("full", type=Path)
     parser.add_argument("minimal", type=Path)
+    parser.add_argument("--standard", type=Path, help="default Web SDK with guest services omitted")
     parser.add_argument("--no-guest-wasm", type=Path, help="full Web features without a Wasm provider")
     parser.add_argument("--minimal-with-guest-wasm", type=Path, help="core Web APIs with a Wasm provider")
     parser.add_argument("--no-web-crypto", type=Path, help="full Web features without a crypto provider")
@@ -113,8 +114,14 @@ if __name__ == "__main__":
     parser.add_argument("--minimal-no-script", type=Path, help="core preset without a JS runtime")
     parser.add_argument("--minimal-host-script", type=Path, help="core preset using the browser VM")
     args = parser.parse_args()
+    full = args.full.read_bytes()
+    if args.standard:
+        standard = args.standard.read_bytes()
+        check(standard, "standard", canvas=True, worker=False, svg_dom=True, guest_wasm=False, crypto=False, media="full", images=True)
+        for marker in (b"indexed_db/src/", b"webapi_webaudio/src/", b"WebGLRenderingContext", b"webapi_webgpu/src/"):
+            assert marker in full and marker not in standard, marker
     # The full build is the positive control for host providers.
-    check(args.full.read_bytes(), "full", canvas=True, worker=True, svg_dom=True, guest_wasm=True, crypto=True, media="full", images=True)
+    check(full, "full", canvas=True, worker=True, svg_dom=True, guest_wasm=True, crypto=True, media="full", images=True)
     check(args.minimal.read_bytes(), "minimal", canvas=False, worker=False, guest_wasm=False, crypto=False, media="none", images=False)
     if args.no_guest_wasm:
         check(args.no_guest_wasm.read_bytes(), "no-guest-wasm", worker=True, svg_dom=True, guest_wasm=False, crypto=True, media="full", images=True)

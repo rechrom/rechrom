@@ -1,5 +1,6 @@
-"""Check guest playback through the host output, plus Web Audio resampling."""
+"""Check host output and, in the full preset, guest Web Audio resampling."""
 
+import argparse
 import base64
 import os
 import subprocess
@@ -20,7 +21,9 @@ const fail = reason => report('failure', String(reason));
 audio.onerror = () => fail(audio.error.message);
 audio.onended = () => report('ended', audio.currentTime);
 document.querySelector('button').onclick = () => audio.play().catch(fail);
-(async () => {
+if (typeof OfflineAudioContext === 'undefined') {
+    report('playbackOnly', true);
+} else (async () => {
     const context = new OfflineAudioContext(1, 1, 32000);
     const data = await (await fetch('/tone')).arrayBuffer();
     const buffer = await context.decodeAudioData(data);
@@ -76,15 +79,18 @@ START = """async ([html, data]) => {
 }"""
 
 
-def check(page, base, data):
+def check(page, base, data, full):
     page.goto(base)
     page.evaluate(START, [GUEST, base64.b64encode(data).decode()])
-    page.wait_for_function("""() => window.failure || (window.invalid &&
+    page.wait_for_function("""() => window.failure || ((window.invalid || window.playbackOnly) &&
         document.querySelector('canvas').getContext('2d').getImageData(190,210,1,1).data[1] === 68)""")
     assert not page.evaluate("window.failure"), page.evaluate("window.failure")
-    rate, channels, duration, peak = page.evaluate("decoded")
-    assert rate == 32000 and channels == 2 and 0.8 < duration < 1 and peak > 0.01
-    assert page.evaluate("invalid") == "EncodingError"
+    if full:
+        rate, channels, duration, peak = page.evaluate("decoded")
+        assert rate == 32000 and channels == 2 and 0.8 < duration < 1 and peak > 0.01
+        assert page.evaluate("invalid") == "EncodingError"
+    else:
+        assert page.evaluate("window.playbackOnly")
     page.locator("canvas").click(position={"x": 190, "y": 210})
     page.wait_for_function("window.failure || (window.ended > 0.8 && window.audible)")
     assert not page.evaluate("window.failure"), page.evaluate("window.failure")
@@ -93,6 +99,9 @@ def check(page, base, data):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--full-web-api", action="store_true", help="require guest Web Audio")
+    args = parser.parse_args()
     with TemporaryDirectory() as directory, serve(SDK) as origin, sync_playwright() as pw:
         path = Path(directory) / "tone.m4a"
         browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM"))
@@ -102,7 +111,7 @@ if __name__ == "__main__":
                 "sine=frequency=530:sample_rate=48000:duration=0.85", "-ac", "2", "-c:a", codec, str(path),
             ], check=True)
             page = browser.new_page()
-            check(page, origin, path.read_bytes())
+            check(page, origin, path.read_bytes(), args.full_web_api)
             page.close()
-            print(f"Verified {codec} playback, host audio samples, resampling and cleanup.")
+            print(f"Verified {codec} playback, host audio samples and cleanup.")
         browser.close()

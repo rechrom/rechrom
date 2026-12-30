@@ -183,7 +183,7 @@ installed, subsequent opens work locally.
 
 ## CSS capability registry
 
-Both Web presets include all CSS capabilities by default. To measure the
+All Web presets include all CSS capabilities by default. To measure the
 base with the same Web APIs and post-link settings, compare these builds.
 Save the first `rechrom.wasm` before running the second command.
 
@@ -305,7 +305,7 @@ or append `--reduced` for the example with 16 property modules and `ua-styles` a
 
 ## Script runtime
 
-Both the standard and `--minimal-web-api` presets inject QuickJS.
+All three Web presets use QuickJS by default.
 For static content, omit the guest script runtime at the application entry point.
 
 ```sh
@@ -379,6 +379,16 @@ Wrappers and registered callbacks can stay alive until their document or
 realm is released. Use the default backend for general browsing.
 
 ## Web features
+
+The standard Web build keeps the document APIs, host-backed images and
+HTML audio and video playback. Guest pages get Canvas 2D, SVG, font
+loading, DOM geometry, animations, Intl and secure random values.
+The Web SDK runs on WebAssembly and Workers and uses host WebCodecs
+and AudioContext regardless of the corresponding guest bindings.
+
+Use `--full-web-api` with QuickJS to add guest DedicatedWorker, IndexedDB,
+WebAssembly, SubtleCrypto, Web Audio, WebGL and WebGPU. This is also the
+preset for `tests/http_response.py`, which exercises a guest Worker.
 
 `bash apps/rechrom_web/build.sh --minimal-web-api` selects the core preset
 in the Wasm entry point. It omits IndexedDB, WebGPU, WebGL, Web Audio,
@@ -561,12 +571,12 @@ independent of that selection.
 
 | Build flags | DedicatedWorker | Guest WebAssembly | SubtleCrypto |
 | --- | --- | --- | --- |
-| Default | Yes | Yes | Yes |
-| `--no-guest-wasm` | Yes | No | Yes |
-| `--no-web-crypto` | Yes | Yes | No |
-| `--minimal-web-api` | No | No | No |
-| `--minimal-web-api --guest-wasm` | No | Yes | No |
-| `--minimal-web-api --web-crypto` | No | No | Yes |
+| Default or `--minimal-web-api` | No | No | No |
+| `--guest-wasm` | No | Yes | No |
+| `--web-crypto` | No | No | Yes |
+| `--full-web-api` | Yes | Yes | Yes |
+| `--full-web-api --no-guest-wasm` | Yes | No | Yes |
+| `--full-web-api --no-web-crypto` | Yes | Yes | No |
 
 In Rust, `Options::with_features` takes the Intl selection and a Web feature
 factory. Wasm, crypto, media and image providers start disabled.
@@ -597,9 +607,9 @@ entropy. Internal operations such as CSP hashing are independent.
 
 ### Bitmap images
 
-The full app and `--minimal-web-api --images` use
-`platform_web::WebImageProvider`. The core preset omits bitmap decoders
-by default. Use `--no-images` to omit them from the full app.
+The standard and full builds use `platform_web::WebImageProvider`.
+Use `--images` to add this provider to the minimal preset, or
+`--no-images` to omit it from the other presets.
 
 The loader still checks file signatures, selects the ICO/CUR entry and
 retains cursor hotspots. A shared codec Worker decodes JPEG, PNG, GIF,
@@ -672,18 +682,22 @@ not receive a URL or a media element. Rechrom still handles loading,
 demuxing, timing, seeking and rendering.
 
 The audio Worker uses WebCodecs `AudioDecoder` for MP3, AAC, Opus, Vorbis
-and FLAC when supported. PCM and ALAC remain in Wasm. Web Audio
+and FLAC when supported. PCM and ALAC remain in Wasm. Playback uses one
+host `AudioContext` per browser. Host autoplay policy applies. When the
+context is suspended, interact with the canvas to resume sound. Disposing
+the browser closes its audio context.
+
+The full preset also exposes Web Audio to guest scripts. Its
 `decodeAudioData` uses the host's `OfflineAudioContext` for whole-file
-decoding and resampling. Playback and Web Audio graphs share one host
-`AudioContext` per browser for output. Host autoplay policy applies.
-When the context is suspended, interact with the canvas to resume sound.
-Disposing the browser closes its audio context. If the host rejects an audio
-file, the engine can still decode PCM and ALAC through its file reader.
+decoding and resampling, with the engine's file reader for PCM and ALAC
+if the host rejects the file.
 
 Run `python3 apps/rechrom_web/tests/video.py` with Playwright, an H.264-capable
 Chromium and FFmpeg with libx264 to check playback and seeking.
 Run `python3 apps/rechrom_web/tests/audio.py` with the same setup to verify
-AAC and ALAC output through a host analyser, resampling and cleanup.
+AAC and ALAC output through a host analyser and cleanup. Pass
+`--full-web-api` to both the build and the audio test to check guest
+Web Audio resampling and decode errors too.
 
 For custom profiles, register `browser_app::web_modules::HTMLMedia` in
 `features.web_api` for the playback API and set `Options.media` for the
@@ -708,16 +722,18 @@ Exporting all dependency C symbols would retain the AV1 decoder even when
 neither provider uses it.
 
 To check linker removal of Worker, guest WebAssembly, crypto, media and images,
-compare two compact builds from the repository root.
+compare the three compact presets from the repository root.
 
 ```sh
 bash apps/rechrom_web/build.sh --compact
+cp target/web/rechrom.wasm target/standard.wasm
+bash apps/rechrom_web/build.sh --compact --full-web-api
 cp target/web/rechrom.wasm target/full.wasm
 bash apps/rechrom_web/build.sh --compact --minimal-web-api
-python3 apps/rechrom_web/tests/web_features.py target/full.wasm target/web/rechrom.wasm
+python3 apps/rechrom_web/tests/web_features.py target/full.wasm target/web/rechrom.wasm --standard target/standard.wasm
 ```
 
-Pass additional compact builds to the same test via `--no-guest-wasm PATH`,
+Build the full variants with `--full-web-api`. Pass additional compact builds via `--no-guest-wasm PATH`,
 `--minimal-with-guest-wasm PATH`, `--no-web-crypto PATH` and
 `--minimal-with-web-crypto PATH` to check each provider independently.
 Use `--minimal-with-svg-dom PATH` and `--minimal-no-svg PATH` to check
