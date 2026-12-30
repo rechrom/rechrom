@@ -638,7 +638,7 @@ impl ParsedStyleSheet {
         &self,
         medium: &CachedMediaQueryEvaluator,
         name: &AtomicString,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         self.contents
             .ExtractMixins(medium)?
             .mixins
@@ -775,7 +775,7 @@ pub type StyleRuleFunctionRef = TypedRuleRef<FunctionRuleKind>;
 /// lookup uses ScopedFunctionRuleMap, which applies media and layer order
 /// through the translated RuleSet owner.
 pub struct ParsedFunctionRule {
-    pub rule: Rc<StyleRuleBase>,
+    pub rule: StyleRuleBaseRef,
     pub media: Vec<Rc<QuerySet>>,
     pub layers: Vec<LayerSegment>,
     pub source_order: u32,
@@ -786,7 +786,7 @@ pub struct ParsedFunctionRule {
 /// remains owned by StyleSheetContents::ExtractMixins, including its media
 /// dependency cache.
 pub struct ParsedMixinRule {
-    pub rule: Rc<StyleRuleBase>,
+    pub rule: StyleRuleBaseRef,
     pub media: Vec<Rc<QuerySet>>,
     pub source_order: u32,
     pub source_range: SourceRange,
@@ -884,7 +884,7 @@ pub struct ParsedScopeRule {
     pub source_order: u32,
 }
 pub struct ParsedSupportsRule {
-    pub rule: Rc<StyleRuleBase>,
+    pub rule: StyleRuleBaseRef,
     pub source_range: SourceRange,
     pub source_order: u32,
 }
@@ -1148,7 +1148,7 @@ fn TakeRange(ranges: &mut Vec<SourceRange>, rule_type: RuleType) -> Option<Sourc
         .map(|index| ranges.remove(index))
 }
 fn Flatten(
-    rule: &Rc<StyleRuleBase>,
+    rule: &StyleRuleBaseRef,
     source: &String,
     output: &mut ParsedStyleSheet,
     ranges: &mut Vec<SourceRange>,
@@ -1582,7 +1582,7 @@ impl CSSParserImpl<'_> {
         allowed_rules: AllowedRules,
         nesting_type: CSSNestingType,
         parent_rule_for_nesting: Option<StyleRuleRef>,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         if !allowed_rules.Has(id) {
             parser.ConsumeErroneousAtRule(stream, id);
             return None;
@@ -1622,7 +1622,7 @@ impl CSSParserImpl<'_> {
             | CSSAtRuleID::kCSSAtRuleOrnaments
             | CSSAtRuleID::kCSSAtRuleAnnotation => parser
                 .ConsumeFontFeatureRule(id, stream)
-                .map(|rule| Rc::new(StyleRuleBase::FontFeature(Rc::new(rule)))),
+                .map(|rule| parser.ShareRule(StyleRuleBase::FontFeature(Rc::new(rule)))),
             CSSAtRuleID::kCSSAtRuleKeyframes => parser.ConsumeKeyframesRule(false, stream),
             CSSAtRuleID::kCSSAtRuleWebkitKeyframes => parser.ConsumeKeyframesRule(true, stream),
             CSSAtRuleID::kCSSAtRuleFunction => parser.ConsumeFunctionRule(stream),
@@ -1642,7 +1642,7 @@ impl CSSParserImpl<'_> {
         allowed_rules: AllowedRules,
         nesting_type: CSSNestingType,
         parent_rule_for_nesting: Option<StyleRuleRef>,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         let start = stream.LookAheadOffset();
         let result = parser.ConsumeQualifiedRule(
             stream,
@@ -2163,7 +2163,7 @@ impl CSSParserImpl<'_> {
     pub fn SetImportPositionHint(rule: &StyleRuleBase, position: Unavailable) {
         unavailable("CSSParserImpl::SetImportPositionHint")
     }
-    pub fn ParserAppendRule(sheet: &mut Rc<StyleSheetContents>, rule: Rc<StyleRuleBase>) {
+    pub fn ParserAppendRule(sheet: &mut Rc<StyleSheetContents>, rule: StyleRuleBaseRef) {
         sheet.ParserAppendRule(rule)
     }
     pub fn SetHasSyntacticallyValidCSSHeader(sheet: &mut Rc<StyleSheetContents>, valid: bool) {
@@ -2323,7 +2323,7 @@ impl CSSParserImpl<'_> {
         stream: &mut CSSParserTokenStream<'_, T>,
         nesting: CSSNestingType,
         parent: StyleRuleRef,
-        rules: &mut Vec<Rc<StyleRuleBase>>,
+        rules: &mut Vec<StyleRuleBaseRef>,
     ) {
         // css_parser_impl.cc:2696-2731. The fake parent allocation must remain
         // alive because copied nested selectors retain its identity.

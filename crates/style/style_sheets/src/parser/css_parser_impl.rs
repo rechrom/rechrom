@@ -40,11 +40,11 @@ use crate::css_property_value_set::{
     MutableCSSPropertyValueSet, SetResult,
 };
 use crate::css_selector::{CSSSelector, MatchType, PseudoType, QualifiedName};
-use crate::css_selector_list::CSSSelectorList;
+use crate::css_selector_list::{CSSSelectorList, CSSSelectorListRef};
 use crate::css_value::CSSValuePayload;
 use crate::css_values::CSSVariableData;
 use crate::parsed_style_sheet::{Backend, QuerySet, SourceObserver, Unavailable};
-use crate::style_rule::{RuleType, StyleRule, StyleRuleBase, StyleRuleRef};
+use crate::style_rule::{RuleType, StyleRule, StyleRuleBase, StyleRuleBaseRef, StyleRuleRef};
 use crate::style_rule_import::CSSUrlRequestModifiers;
 use crate::style_rule_keyframe::KeyframeOffset;
 use crate::style_sheet_contents::StyleSheetContents;
@@ -426,6 +426,10 @@ impl<'a> CSSParserImpl<'a> {
         }
     }
 
+    pub(crate) fn ShareRule(&self, rule: StyleRuleBase) -> StyleRuleBaseRef {
+        Rc::new_in(rule, self.allocator.clone())
+    }
+
     // cpp: css_parser_impl.h:252-253
     pub fn GetContext(&self) -> Option<&CSSParserContext> {
         self.context_
@@ -482,7 +486,7 @@ impl<'a> CSSParserImpl<'a> {
         allow_cdo_cdc_tokens: bool,
         nesting_type: CSSNestingType,
         parent_rule_for_nesting: Option<StyleRuleRef>,
-        mut callback: impl FnMut(Rc<StyleRuleBase>, u32),
+        mut callback: impl FnMut(StyleRuleBaseRef, u32),
     ) -> bool {
         self.ConsumeRuleListWithParser(
             stream,
@@ -505,7 +509,7 @@ impl<'a> CSSParserImpl<'a> {
         allow_cdo_cdc_tokens: bool,
         nesting_type: CSSNestingType,
         parent_rule_for_nesting: Option<StyleRuleRef>,
-        mut callback: impl FnMut(&mut Self, Rc<StyleRuleBase>, u32, u32) -> bool,
+        mut callback: impl FnMut(&mut Self, StyleRuleBaseRef, u32, u32) -> bool,
     ) -> bool {
         let mut seen_rule = false;
         let mut seen_import_or_namespace_rule = false;
@@ -626,7 +630,7 @@ impl<'a> CSSParserImpl<'a> {
         allowed_rules: AllowedRules,
         nesting_type: CSSNestingType,
         parent_rule_for_nesting: Option<StyleRuleRef>,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         debug_assert_eq!(stream.Peek().GetType(), kAtKeywordToken);
         let name_token = stream.ConsumeIncludingWhitespace();
         let id = CssAtRuleID(&name_token.Value(), CSSParserImpl::AtRuleFeatures());
@@ -1034,7 +1038,7 @@ impl CSSParserImpl<'_> {
         nesting: CSSNestingType,
         parent: Option<StyleRuleRef>,
         text: StringView,
-    ) -> Option<Rc<StyleRuleBase>>
+    ) -> Option<StyleRuleBaseRef>
     {
         let mut parser = CSSParserImpl::new(context, None);
         let mut stream: CSSParserTokenStream<CSSTokenizer> = CSSParserTokenStream::new(text, 0);
@@ -1097,7 +1101,7 @@ impl CSSParserImpl<'_> {
         parent: Option<StyleRuleRef>,
         sheet: Option<&mut Rc<StyleSheetContents>>,
         allowed: AllowedRules,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         let mut parser = CSSParserImpl::new(context, sheet);
         let mut stream: CSSParserTokenStream<CSSTokenizer> =
             CSSParserTokenStream::new(StringView::from(text), 0);
@@ -1235,7 +1239,7 @@ impl CSSParserImpl<'_> {
         stream: &mut CSSParserTokenStream<'_, T>,
         _sheet: Option<&mut Rc<StyleSheetContents>>,
         context: &CSSParserContext,
-    ) -> Option<Rc<CSSSelectorList>> {
+    ) -> Option<CSSSelectorListRef> {
         stream.ConsumeWhitespace();
         let mut type_selector = AtomicString::default();
         if stream.Peek().GetType() == kIdentToken {
@@ -1473,7 +1477,7 @@ impl CSSParserImpl<'_> {
         nesting: CSSNestingType,
         parent: Option<StyleRuleRef>,
         mut declarations_start: Option<usize>,
-        mut children: Option<&mut Vec<Rc<StyleRuleBase>>>,
+        mut children: Option<&mut Vec<StyleRuleBaseRef>>,
         has_visited_pseudo: bool,
     ) {
         debug_assert!(self.parsed_properties_.is_empty());
@@ -1619,7 +1623,7 @@ impl CSSParserImpl<'_> {
         stream: &mut CSSParserTokenStream<'_, T>,
         nesting: CSSNestingType,
         parent: Option<StyleRuleRef>,
-        children: &mut Vec<Rc<StyleRuleBase>>,
+        children: &mut Vec<StyleRuleBaseRef>,
     ) {
         if matches!(
             nesting,
@@ -1654,7 +1658,7 @@ impl CSSParserImpl<'_> {
         nesting: CSSNestingType,
         parent: Option<StyleRuleRef>,
         invalid: &mut bool,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         let outer = std::mem::take(&mut self.parsed_properties_);
         let old_nested = self.in_nested_style_rule_;
         self.in_nested_style_rule_ = old_nested || parent_type == RuleType::kStyle;
@@ -1669,7 +1673,7 @@ impl CSSParserImpl<'_> {
             )
         } else {
             self.ConsumeStyleRule(stream, nesting, parent, true, invalid)
-                .map(|rule| Rc::new(crate::style_rule::StyleRuleBase::Style(rule)))
+                .map(|rule| self.ShareRule(StyleRuleBase::Style(rule)))
         };
         self.parsed_properties_ = outer;
         self.in_nested_style_rule_ = old_nested;
@@ -1710,7 +1714,7 @@ impl CSSParserImpl<'_> {
         allowed: AllowedRules,
         nesting: CSSNestingType,
         parent: Option<StyleRuleRef>,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         if !allowed.Has(id) {
             self.ConsumeErroneousAtRule(stream, id);
             return None;
@@ -1747,7 +1751,7 @@ impl CSSParserImpl<'_> {
             | kCSSAtRuleOrnaments
             | kCSSAtRuleAnnotation => {
                 return self.ConsumeFontFeatureRule(id, stream).map(|rule| {
-                    Rc::new(crate::style_rule::StyleRuleBase::FontFeature(Rc::new(rule)))
+                    self.ShareRule(StyleRuleBase::FontFeature(Rc::new(rule)))
                 });
             }
             kCSSAtRuleTopLeftCorner
@@ -1797,13 +1801,13 @@ impl CSSParserImpl<'_> {
         allowed: AllowedRules,
         nesting: CSSNestingType,
         parent: Option<StyleRuleRef>,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         use crate::style_rule::StyleRuleBase;
         if allowed.Has(QualifiedRuleType::kStyle) {
             let mut invalid_rule_error = false;
             return self
                 .ConsumeStyleRule(stream, nesting, parent, false, &mut invalid_rule_error)
-                .map(|rule| Rc::new(StyleRuleBase::Style(rule)));
+                .map(|rule| self.ShareRule(StyleRuleBase::Style(rule)));
         }
         if CSS_REGISTRY.Contains(CSSModule::Animations) && allowed.Has(QualifiedRuleType::kKeyframe) {
             stream.EnsureLookAhead();
@@ -1833,7 +1837,7 @@ impl CSSParserImpl<'_> {
         &mut self,
         id: CSSAtRuleID,
         stream: &mut CSSParserTokenStream<'_, T>,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         let start = stream.LookAheadOffset();
         if !self.ConsumeEndOfPreludeForAtRuleWithBlock(stream, id) {
             return None;
@@ -1852,7 +1856,7 @@ impl CSSParserImpl<'_> {
         );
         self.EndObservedRuleBody(guard.LookAheadOffset());
         let properties = self.TakePropertySet(self.GetMode());
-        Some(Rc::new(crate::style_rule::StyleRuleBase::PageMargin(
+        Some(self.ShareRule(StyleRuleBase::PageMargin(
             crate::style_rule::StyleRulePageMargin::new(
                 id,
                 CSSPropertyValueSetRuleHandle::FromImmutable(properties),
@@ -1865,7 +1869,7 @@ impl CSSParserImpl<'_> {
     pub fn ConsumeCharsetRule<T: TokenStreamTokenizer>(
         &mut self,
         stream: &mut CSSParserTokenStream<'_, T>,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         if stream.Peek().GetType() != kStringToken || !stream.AtEnd() {
             self.ConsumeErroneousAtRule(stream, CSSAtRuleID::kCSSAtRuleCharset);
             return None;
@@ -1874,7 +1878,7 @@ impl CSSParserImpl<'_> {
         if !self.ConsumeEndOfPreludeForAtRuleWithoutBlock(stream, CSSAtRuleID::kCSSAtRuleCharset) {
             return None;
         }
-        Some(Rc::new(crate::style_rule::StyleRuleBase::Charset(
+        Some(self.ShareRule(StyleRuleBase::Charset(
             crate::style_rule::StyleRuleCharset::new(),
         )))
     }
@@ -1885,7 +1889,7 @@ impl CSSParserImpl<'_> {
         uri: AtomicString,
         stream: &mut CSSParserTokenStream<'_, T>,
         modifiers: &CSSUrlRequestModifiers,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         let start = stream.LookAheadOffset();
         if uri.IsNull() {
             self.ConsumeErroneousAtRule(stream, CSSAtRuleID::kCSSAtRuleImport);
@@ -1946,7 +1950,7 @@ impl CSSParserImpl<'_> {
         }
         self.ObserveRuleHeaderAndBody(RuleType::kImport, start, end, end);
         self.EndObservedRuleBody(end);
-        Some(Rc::new(crate::style_rule::StyleRuleBase::Import(
+        Some(self.ShareRule(StyleRuleBase::Import(
             CSSParserImpl::NewImportRule(
                 uri,
                 layer,
@@ -1964,7 +1968,7 @@ impl CSSParserImpl<'_> {
     pub fn ConsumeNamespaceRule<T: TokenStreamTokenizer>(
         &mut self,
         stream: &mut CSSParserTokenStream<'_, T>,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         let mut prefix = AtomicString::default();
         if stream.Peek().GetType() == kIdentToken {
             prefix = AtomicString::from_utf16(stream.ConsumeIncludingWhitespace().Value().Span16());
@@ -1978,7 +1982,7 @@ impl CSSParserImpl<'_> {
         {
             return None;
         }
-        Some(Rc::new(crate::style_rule::StyleRuleBase::Namespace(
+        Some(self.ShareRule(StyleRuleBase::Namespace(
             CSSParserImpl::NewNamespaceRule(prefix, uri),
         )))
     }
@@ -1989,7 +1993,7 @@ impl CSSParserImpl<'_> {
         nesting: CSSNestingType,
         selectors: Option<&[CSSSelector]>,
         start: usize,
-    ) -> Rc<StyleRuleBase> {
+    ) -> StyleRuleBaseRef {
         let mut declarations = self.parsed_properties_[start..].to_vec();
         let context = self.context_.unwrap();
         use crate::style_rule::{StyleRule, StyleRuleBase};
@@ -1999,24 +2003,29 @@ impl CSSParserImpl<'_> {
             CSSNestingType::kScope => WhereScopeSelector(),
             CSSNestingType::kFunction | CSSNestingType::kMixin => {
                 let document = context.GetDocument();
-                return Rc::new(StyleRuleBase::FunctionDeclarations(
-                    CSSParserImpl::NewFunctionDeclarationsRule(CreateCSSPropertyValueSet(
+                return self.ShareRule(StyleRuleBase::FunctionDeclarations(
+                    CSSParserImpl::NewFunctionDeclarationsRule(CreateCSSPropertyValueSetIn(
                         &mut declarations,
                         CSSParserMode::kCSSFunctionDescriptorsMode,
                         document.as_ref(),
+                        &self.allocator,
                     )),
                 ));
             }
         };
         let document = context.GetDocument();
-        let properties =
-            CreateCSSPropertyValueSet(&mut declarations, context.Mode(), document.as_ref());
-        let list = CSSSelectorList::AdoptSelectorVector(selectors);
-        Rc::new(StyleRuleBase::NestedDeclarations(
+        let properties = CreateCSSPropertyValueSetIn(
+            &mut declarations,
+            context.Mode(),
+            document.as_ref(),
+            &self.allocator,
+        );
+        let list = CSSSelectorList::FromSelectorsIn(selectors, &self.allocator);
+        self.ShareRule(StyleRuleBase::NestedDeclarations(
             CSSParserImpl::NewNestedDeclarationsRule(
                 nesting,
                 StyleRule::Create(
-                    (*list).clone(),
+                    list,
                     CSSPropertyValueSetRuleHandle::FromImmutable(properties),
                     None,
                 ),
@@ -2031,7 +2040,7 @@ impl CSSParserImpl<'_> {
         nesting: CSSNestingType,
         parent: Option<&StyleRule>,
         start: Option<usize>,
-        children: &mut Vec<Rc<StyleRuleBase>>,
+        children: &mut Vec<StyleRuleBaseRef>,
     ) {
         if rule_type == RuleType::kPage {
             return;
@@ -2064,7 +2073,7 @@ impl CSSParserImpl<'_> {
         stream: &mut CSSParserTokenStream<'_, T>,
         nesting: CSSNestingType,
         parent: Option<StyleRuleRef>,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         let save = stream.Save();
         let start = stream.LookAheadOffset();
         stream.SkipUntilPeekedTypeIs(&[kLeftBraceToken, kSemicolonToken]);
@@ -2096,7 +2105,7 @@ impl CSSParserImpl<'_> {
         let mut rules = Vec::new();
         self.ConsumeRuleListOrNestedDeclarationList(&mut guard, nesting, parent, &mut rules);
         self.EndObservedRuleBody(guard.Offset());
-        Some(Rc::new(crate::style_rule::StyleRuleBase::Media(
+        Some(self.ShareRule(StyleRuleBase::Media(
             crate::style_rule::StyleRuleMedia::new(Some(media), rules),
         )))
     }
@@ -2107,7 +2116,7 @@ impl CSSParserImpl<'_> {
         stream: &mut CSSParserTokenStream<'_, T>,
         nesting: CSSNestingType,
         parent: Option<StyleRuleRef>,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         let start = stream.LookAheadOffset();
         let supported = CSSParserImpl::ConsumeSupportsCondition(self, stream);
         if supported == SupportsResult::kParseFailure {
@@ -2124,7 +2133,7 @@ impl CSSParserImpl<'_> {
         let mut rules = Vec::new();
         self.ConsumeRuleListOrNestedDeclarationList(&mut guard, nesting, parent, &mut rules);
         self.EndObservedRuleBody(guard.Offset());
-        Some(Rc::new(crate::style_rule::StyleRuleBase::Supports(
+        Some(self.ShareRule(StyleRuleBase::Supports(
             crate::style_rule::StyleRuleSupports::new(
                 text,
                 supported == SupportsResult::kSupported,
@@ -2139,7 +2148,7 @@ impl CSSParserImpl<'_> {
         stream: &mut CSSParserTokenStream<'_, T>,
         nesting: CSSNestingType,
         parent: Option<StyleRuleRef>,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         if !CSS_REGISTRY.Contains(CSSModule::Animations) {
             self.ConsumeErroneousAtRule(stream, CSSAtRuleID::kCSSAtRuleStartingStyle);
             return None;
@@ -2155,7 +2164,7 @@ impl CSSParserImpl<'_> {
         let mut rules = Vec::new();
         self.ConsumeRuleListOrNestedDeclarationList(&mut guard, nesting, parent, &mut rules);
         self.EndObservedRuleBody(guard.Offset());
-        Some(Rc::new(crate::style_rule::StyleRuleBase::StartingStyle(
+        Some(self.ShareRule(StyleRuleBase::StartingStyle(
             crate::style_rule::StyleRuleStartingStyle::new(rules),
         )))
     }
@@ -2164,7 +2173,7 @@ impl CSSParserImpl<'_> {
     pub fn ConsumeFontFaceRule<T: TokenStreamTokenizer>(
         &mut self,
         stream: &mut CSSParserTokenStream<'_, T>,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         if !CSS_REGISTRY.Contains(CSSModule::Fonts) {
             self.ConsumeErroneousAtRule(stream, CSSAtRuleID::kCSSAtRuleFontFace);
             return None;
@@ -2190,7 +2199,7 @@ impl CSSParserImpl<'_> {
         );
         self.EndObservedRuleBody(guard.LookAheadOffset());
         let properties = self.TakePropertySet(CSSParserMode::kCSSFontFaceRuleMode);
-        Some(Rc::new(crate::style_rule::StyleRuleBase::FontFace(
+        Some(self.ShareRule(StyleRuleBase::FontFace(
             crate::style_rule::StyleRuleFontFace::new(
                 CSSPropertyValueSetRuleHandle::FromImmutable(properties),
             ),
@@ -2202,7 +2211,7 @@ impl CSSParserImpl<'_> {
         &mut self,
         prefixed: bool,
         stream: &mut CSSParserTokenStream<'_, T>,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         if !CSS_REGISTRY.Contains(CSSModule::Animations) {
             let id = if prefixed {
                 CSSAtRuleID::kCSSAtRuleWebkitKeyframes
@@ -2247,7 +2256,7 @@ impl CSSParserImpl<'_> {
             },
         );
         self.EndObservedRuleBody(guard.Offset());
-        Some(Rc::new(crate::style_rule::StyleRuleBase::Keyframes(
+        Some(self.ShareRule(StyleRuleBase::Keyframes(
             CSSParserImpl::NewKeyframesRule(name, prefixed, keys),
         )))
     }
@@ -2354,7 +2363,7 @@ impl CSSParserImpl<'_> {
     pub fn ConsumeFontFeatureValuesRule<T: TokenStreamTokenizer>(
         &mut self,
         stream: &mut CSSParserTokenStream<'_, T>,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         if !CSS_REGISTRY.Contains(CSSModule::Fonts) {
             self.ConsumeErroneousAtRule(stream, CSSAtRuleID::kCSSAtRuleFontFeatureValues);
             return None;
@@ -2426,8 +2435,8 @@ impl CSSParserImpl<'_> {
             families, stylistic, styleset, variant, swash, ornaments, annotation,
         );
         self.EndObservedRuleBody(guard.Offset());
-        Some(Rc::new(
-            crate::style_rule::StyleRuleBase::FontFeatureValues(Rc::new(rule)),
+        Some(self.ShareRule(
+            StyleRuleBase::FontFeatureValues(Rc::new(rule)),
         ))
     }
 
@@ -2435,7 +2444,7 @@ impl CSSParserImpl<'_> {
     pub fn ConsumePageRule<T: TokenStreamTokenizer>(
         &mut self,
         stream: &mut CSSParserTokenStream<'_, T>,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         let start = stream.LookAheadOffset();
         let selectors = Self::ParsePageSelector(
             stream,
@@ -2467,7 +2476,7 @@ impl CSSParserImpl<'_> {
         );
         self.EndObservedRuleBody(guard.LookAheadOffset());
         let properties = self.TakePropertySet(self.GetMode());
-        Some(Rc::new(crate::style_rule::StyleRuleBase::Page(
+        Some(self.ShareRule(StyleRuleBase::Page(
             crate::style_rule::StyleRulePage::new(
                 selectors,
                 CSSPropertyValueSetRuleHandle::FromImmutable(properties),
@@ -2480,7 +2489,7 @@ impl CSSParserImpl<'_> {
     pub fn ConsumePropertyRule<T: TokenStreamTokenizer>(
         &mut self,
         stream: &mut CSSParserTokenStream<'_, T>,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         if !CSS_REGISTRY.Contains(CSSModule::PropertyRules) {
             self.ConsumeErroneousAtRule(stream, CSSAtRuleID::kCSSAtRuleProperty);
             return None;
@@ -2544,7 +2553,7 @@ impl CSSParserImpl<'_> {
             }
             return None;
         }
-        Some(Rc::new(crate::style_rule::StyleRuleBase::Property(rule)))
+        Some(self.ShareRule(StyleRuleBase::Property(rule)))
     }
 
     // cpp: css_parser_impl.cc:2016-2050
@@ -2553,7 +2562,7 @@ impl CSSParserImpl<'_> {
         stream: &mut CSSParserTokenStream<'_, T>,
         nesting: CSSNestingType,
         parent: Option<StyleRuleRef>,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         let start = stream.LookAheadOffset();
         let query = match CSSParserImpl::ParseNavigationQuery(stream) {
             Some(query) => query,
@@ -2571,7 +2580,7 @@ impl CSSParserImpl<'_> {
         let mut rules = Vec::new();
         self.ConsumeRuleListOrNestedDeclarationList(&mut guard, nesting, parent, &mut rules);
         self.EndObservedRuleBody(guard.Offset());
-        Some(Rc::new(crate::style_rule::StyleRuleBase::Navigation(
+        Some(self.ShareRule(StyleRuleBase::Navigation(
             crate::style_rule::StyleRuleNavigation::new(query, rules),
         )))
     }
@@ -2582,7 +2591,7 @@ impl CSSParserImpl<'_> {
         stream: &mut CSSParserTokenStream<'_, T>,
         nesting: CSSNestingType,
         parent: Option<StyleRuleRef>,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         let start = stream.LookAheadOffset();
         let scope = CSSParserImpl::ConsumeStyleScopeForRule(self, stream, nesting, parent);
         let end = stream.LookAheadOffset();
@@ -2604,7 +2613,7 @@ impl CSSParserImpl<'_> {
             false,
         );
         self.EndObservedRuleBody(guard.Offset());
-        Some(Rc::new(crate::style_rule::StyleRuleBase::Scope(
+        Some(self.ShareRule(StyleRuleBase::Scope(
             crate::style_rule::StyleRuleScope::new(scope, rules),
         )))
     }
@@ -2615,7 +2624,7 @@ impl CSSParserImpl<'_> {
         stream: &mut CSSParserTokenStream<'_, T>,
         nesting: CSSNestingType,
         parent: Option<StyleRuleRef>,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         if !CSS_REGISTRY.Contains(CSSModule::ContainerQueries) {
             self.ConsumeErroneousAtRule(stream, CSSAtRuleID::kCSSAtRuleContainer);
             return None;
@@ -2637,7 +2646,7 @@ impl CSSParserImpl<'_> {
         let mut rules = Vec::new();
         self.ConsumeRuleListOrNestedDeclarationList(&mut guard, nesting, parent, &mut rules);
         self.EndObservedRuleBody(guard.Offset());
-        Some(Rc::new(crate::style_rule::StyleRuleBase::Container(
+        Some(self.ShareRule(StyleRuleBase::Container(
             crate::style_rule::StyleRuleContainer::new(queries, rules),
         )))
     }
@@ -2648,7 +2657,7 @@ impl CSSParserImpl<'_> {
         stream: &mut CSSParserTokenStream<'_, T>,
         nesting: CSSNestingType,
         parent: Option<StyleRuleRef>,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         let start = stream.LookAheadOffset();
         let mut names = Vec::new();
         while !stream.AtEnd()
@@ -2681,7 +2690,7 @@ impl CSSParserImpl<'_> {
             }
             self.ObserveRuleHeaderAndBody(RuleType::kLayerStatement, start, end, end);
             self.EndObservedRuleBody(end);
-            return Some(Rc::new(crate::style_rule::StyleRuleBase::LayerStatement(
+            return Some(self.ShareRule(StyleRuleBase::LayerStatement(
                 crate::style_rule::StyleRuleLayerStatement::new(names),
             )));
         }
@@ -2702,7 +2711,7 @@ impl CSSParserImpl<'_> {
         let mut rules = Vec::new();
         self.ConsumeRuleListOrNestedDeclarationList(&mut guard, nesting, parent, &mut rules);
         self.EndObservedRuleBody(guard.Offset());
-        Some(Rc::new(crate::style_rule::StyleRuleBase::LayerBlock(
+        Some(self.ShareRule(StyleRuleBase::LayerBlock(
             crate::style_rule::StyleRuleLayerBlock::new(name, rules),
         )))
     }
@@ -2734,7 +2743,7 @@ impl CSSParserImpl<'_> {
     pub fn ConsumeFunctionRule<T: TokenStreamTokenizer>(
         &mut self,
         stream: &mut CSSParserTokenStream<'_, T>,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         if !CSS_REGISTRY.Contains(CSSModule::Functions) {
             self.ConsumeErroneousAtRule(stream, CSSAtRuleID::kCSSAtRuleFunction);
             return None;
@@ -2787,7 +2796,7 @@ impl CSSParserImpl<'_> {
             false,
         );
         self.EndObservedRuleBody(guard.LookAheadOffset());
-        Some(Rc::new(crate::style_rule::StyleRuleBase::Function(
+        Some(self.ShareRule(StyleRuleBase::Function(
             crate::style_rule::StyleRuleFunction::new(name, parameters, rules, return_type),
         )))
     }
@@ -2797,7 +2806,7 @@ impl CSSParserImpl<'_> {
     pub fn ConsumeMixinRule<T: TokenStreamTokenizer>(
         &mut self,
         stream: &mut CSSParserTokenStream<'_, T>,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         if !CSS_REGISTRY.Contains(CSSModule::Mixins) {
             self.ConsumeErroneousAtRule(stream, CSSAtRuleID::kCSSAtRuleMixin);
             return None;
@@ -2849,7 +2858,7 @@ impl CSSParserImpl<'_> {
                 false,
             );
             self.EndObservedRuleBody(guard.LookAheadOffset());
-            Some(Rc::new(crate::style_rule::StyleRuleBase::Mixin(
+            Some(self.ShareRule(StyleRuleBase::Mixin(
                 crate::style_rule::StyleRuleMixin::new(name, parameters, rules),
             )))
         })();
@@ -2861,7 +2870,7 @@ impl CSSParserImpl<'_> {
     pub fn ConsumeResultRule<T: TokenStreamTokenizer>(
         &mut self,
         stream: &mut CSSParserTokenStream<'_, T>,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         if !CSS_REGISTRY.Contains(CSSModule::Mixins) {
             self.ConsumeErroneousAtRule(stream, CSSAtRuleID::kCSSAtRuleResult);
             return None;
@@ -2879,7 +2888,7 @@ impl CSSParserImpl<'_> {
         let parent = self.ConsumeDeclarationListForMixins(stream);
         self.in_mixin_ = old_in_mixin;
         let rules = parent.TakeChildRules();
-        Some(Rc::new(crate::style_rule::StyleRuleBase::Result(
+        Some(self.ShareRule(StyleRuleBase::Result(
             crate::style_rule::StyleRuleResult::new(rules),
         )))
     }
@@ -2931,7 +2940,7 @@ impl CSSParserImpl<'_> {
     pub fn ConsumePrivateRule<T: TokenStreamTokenizer>(
         &mut self,
         stream: &mut CSSParserTokenStream<'_, T>,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         let start = stream.LookAheadOffset();
         if !self.ConsumeEndOfPreludeForAtRuleWithBlock(stream, CSSAtRuleID::kCSSAtRulePrivate) {
             return None;
@@ -2953,7 +2962,7 @@ impl CSSParserImpl<'_> {
             }
         }
         self.EndObservedRuleBody(guard.LookAheadOffset());
-        Some(Rc::new(crate::style_rule::StyleRuleBase::Private(
+        Some(self.ShareRule(StyleRuleBase::Private(
             crate::style_rule::StyleRulePrivate::new(variables),
         )))
     }
@@ -2999,7 +3008,7 @@ impl CSSParserImpl<'_> {
     pub fn ConsumeApplyMixinRule<T: TokenStreamTokenizer>(
         &mut self,
         stream: &mut CSSParserTokenStream<'_, T>,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         if !CSS_REGISTRY.Contains(CSSModule::Mixins) {
             self.ConsumeErroneousAtRule(stream, CSSAtRuleID::kCSSAtRuleApplyMixin);
             return None;
@@ -3032,7 +3041,7 @@ impl CSSParserImpl<'_> {
                 observer.StartRuleBody(stream.Offset());
                 observer.EndRuleBody(stream.Offset());
             }
-            return Some(Rc::new(crate::style_rule::StyleRuleBase::ApplyMixin(
+            return Some(self.ShareRule(StyleRuleBase::ApplyMixin(
                 crate::style_rule::StyleRuleApplyMixin::WithoutContents(name, arguments),
             )));
         }
@@ -3042,7 +3051,7 @@ impl CSSParserImpl<'_> {
         }
         let parent = self.ConsumeDeclarationListForMixins(stream);
         let rules = parent.TakeChildRules();
-        Some(Rc::new(crate::style_rule::StyleRuleBase::ApplyMixin(
+        Some(self.ShareRule(StyleRuleBase::ApplyMixin(
             crate::style_rule::StyleRuleApplyMixin::WithContents(name, arguments, rules),
         )))
     }
@@ -3051,7 +3060,7 @@ impl CSSParserImpl<'_> {
     pub fn ConsumeContentsRule<T: TokenStreamTokenizer>(
         &mut self,
         stream: &mut CSSParserTokenStream<'_, T>,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         if !CSS_REGISTRY.Contains(CSSModule::Mixins) {
             self.ConsumeErroneousAtRule(stream, CSSAtRuleID::kCSSAtRuleContents);
             return None;
@@ -3069,7 +3078,7 @@ impl CSSParserImpl<'_> {
             if !stream.AtEnd() {
                 stream.UncheckedConsume();
             }
-            return Some(Rc::new(crate::style_rule::StyleRuleBase::Contents(
+            return Some(self.ShareRule(StyleRuleBase::Contents(
                 crate::style_rule::StyleRuleContentsStatement::new(Vec::new()),
             )));
         }
@@ -3083,7 +3092,7 @@ impl CSSParserImpl<'_> {
         }
         let parent = self.ConsumeDeclarationListForMixins(stream);
         let rules = parent.TakeChildRules();
-        Some(Rc::new(crate::style_rule::StyleRuleBase::Contents(
+        Some(self.ShareRule(StyleRuleBase::Contents(
             crate::style_rule::StyleRuleContentsStatement::new(rules),
         )))
     }
@@ -3139,7 +3148,7 @@ impl CSSParserImpl<'_> {
     pub fn ConsumeCustomMediaRule<T: TokenStreamTokenizer>(
         &mut self,
         stream: &mut CSSParserTokenStream<'_, T>,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         if !IsDashedIdent(stream.Peek()) {
             self.ConsumeErroneousAtRule(stream, CSSAtRuleID::kCSSAtRuleCustomMedia);
             return None;
@@ -3153,7 +3162,7 @@ impl CSSParserImpl<'_> {
             ) {
                 return None;
             }
-            return Some(Rc::new(crate::style_rule::StyleRuleBase::CustomMedia(
+            return Some(self.ShareRule(StyleRuleBase::CustomMedia(
                 crate::style_rule::StyleRuleCustomMedia::FromBoolean(name, value),
             )));
         }
@@ -3169,7 +3178,7 @@ impl CSSParserImpl<'_> {
         {
             return None;
         }
-        Some(Rc::new(crate::style_rule::StyleRuleBase::CustomMedia(
+        Some(self.ShareRule(StyleRuleBase::CustomMedia(
             crate::style_rule::StyleRuleCustomMedia::FromMediaQuery(name, media),
         )))
     }
@@ -3177,7 +3186,7 @@ impl CSSParserImpl<'_> {
     pub fn ConsumeLocationRule<T: TokenStreamTokenizer>(
         &mut self,
         stream: &mut CSSParserTokenStream<'_, T>,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         let start = stream.LookAheadOffset();
         if !IsDashedIdent(stream.Peek()) {
             self.ConsumeErroneousAtRule(stream, CSSAtRuleID::kCSSAtRuleLocation);
@@ -3201,7 +3210,7 @@ impl CSSParserImpl<'_> {
         );
         self.EndObservedRuleBody(guard.LookAheadOffset());
         let properties = self.TakePropertySet(self.GetMode());
-        Some(Rc::new(crate::style_rule::StyleRuleBase::Location(
+        Some(self.ShareRule(StyleRuleBase::Location(
             CSSParserImpl::NewLocationRule(name, properties),
         )))
     }
@@ -3210,7 +3219,7 @@ impl CSSParserImpl<'_> {
     pub fn ConsumeCounterStyleRule<T: TokenStreamTokenizer>(
         &mut self,
         stream: &mut CSSParserTokenStream<'_, T>,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         let start = stream.LookAheadOffset();
         let name = CSSParserImpl::ConsumeCounterStyleNameInPrelude(stream, self.context_.unwrap());
         if name.IsNull() {
@@ -3235,7 +3244,7 @@ impl CSSParserImpl<'_> {
         );
         self.EndObservedRuleBody(guard.LookAheadOffset());
         let properties = self.TakePropertySet(CSSParserMode::kCSSCounterStyleRuleMode);
-        Some(Rc::new(crate::style_rule::StyleRuleBase::CounterStyle(
+        Some(self.ShareRule(StyleRuleBase::CounterStyle(
             CSSParserImpl::NewCounterStyleRule(name, properties),
         )))
     }
@@ -3244,7 +3253,7 @@ impl CSSParserImpl<'_> {
     pub fn ConsumeFontPaletteValuesRule<T: TokenStreamTokenizer>(
         &mut self,
         stream: &mut CSSParserTokenStream<'_, T>,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         let start = stream.LookAheadOffset();
         if !IsDashedIdent(stream.Peek()) {
             self.ConsumeErroneousAtRule(stream, CSSAtRuleID::kCSSAtRuleFontPaletteValues);
@@ -3270,8 +3279,8 @@ impl CSSParserImpl<'_> {
         );
         self.EndObservedRuleBody(guard.LookAheadOffset());
         let properties = self.TakePropertySet(CSSParserMode::kCSSFontPaletteValuesRuleMode);
-        Some(Rc::new(
-            crate::style_rule::StyleRuleBase::FontPaletteValues(CSSParserImpl::NewFontPaletteValuesRule(
+        Some(self.ShareRule(
+            StyleRuleBase::FontPaletteValues(CSSParserImpl::NewFontPaletteValuesRule(
                 name, properties,
             )),
         ))
@@ -3281,7 +3290,7 @@ impl CSSParserImpl<'_> {
     pub fn ConsumeViewTransitionRule<T: TokenStreamTokenizer>(
         &mut self,
         stream: &mut CSSParserTokenStream<'_, T>,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         let start = stream.LookAheadOffset();
         let end = stream.LookAheadOffset();
         if !self
@@ -3302,7 +3311,7 @@ impl CSSParserImpl<'_> {
         );
         self.EndObservedRuleBody(guard.LookAheadOffset());
         let properties = self.TakePropertySet(self.GetMode());
-        Some(Rc::new(crate::style_rule::StyleRuleBase::ViewTransition(
+        Some(self.ShareRule(StyleRuleBase::ViewTransition(
             CSSParserImpl::NewViewTransitionRule(properties),
         )))
     }
@@ -3311,7 +3320,7 @@ impl CSSParserImpl<'_> {
     pub fn ConsumePositionTryRule<T: TokenStreamTokenizer>(
         &mut self,
         stream: &mut CSSParserTokenStream<'_, T>,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         let start = stream.LookAheadOffset();
         if !(stream.Peek().GetType() == kIdentToken
             && (StartsWithAscii(&stream.Peek().Value(), b"--")
@@ -3339,7 +3348,7 @@ impl CSSParserImpl<'_> {
         );
         self.EndObservedRuleBody(guard.LookAheadOffset());
         let properties = self.TakePropertySet(CSSParserMode::kCSSPositionTryRuleMode);
-        Some(Rc::new(crate::style_rule::StyleRuleBase::PositionTry(
+        Some(self.ShareRule(StyleRuleBase::PositionTry(
             CSSParserImpl::NewPositionTryRule(name, properties),
         )))
     }
@@ -3350,7 +3359,7 @@ impl CSSParserImpl<'_> {
         keys: Option<Vec<KeyframeOffset>>,
         prelude: RangeOffset,
         block: &mut CSSParserTokenStream<'_, T>,
-    ) -> Option<Rc<StyleRuleBase>> {
+    ) -> Option<StyleRuleBaseRef> {
         let keys = keys?;
         self.ObserveRuleHeaderAndBody(
             RuleType::kKeyframe,
@@ -3369,7 +3378,7 @@ impl CSSParserImpl<'_> {
         );
         self.EndObservedRuleBody(block.LookAheadOffset());
         let properties = self.TakePropertySet(CSSParserMode::kCSSKeyframeRuleMode);
-        Some(Rc::new(crate::style_rule::StyleRuleBase::Keyframe(
+        Some(self.ShareRule(StyleRuleBase::Keyframe(
             CSSParserImpl::NewKeyframeRule(keys, properties),
         )))
     }

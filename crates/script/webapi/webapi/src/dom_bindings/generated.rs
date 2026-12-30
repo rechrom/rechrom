@@ -4,6 +4,25 @@
 //! the generated constructors (`__idlConstruct`).
 use super::*;
 use webapi_bindings::idl::IDLDeclaration;
+use memory_allocator::MemoryAllocator;
+
+type InterfaceMap<T> = std::collections::HashMap<
+    &'static str, T, foundation::TrustedIdentityBuildHasher, MemoryAllocator,
+>;
+
+static TABLE_OWNER: std::sync::OnceLock<MemoryAllocator> = std::sync::OnceLock::new();
+
+/// For hosts that own the entire runtime. Both immutable lookup tables are
+/// shared by all realms. The first access fixes their owner, even if untracked.
+pub fn set_binding_table_allocator(owner: MemoryAllocator) -> Result<(), MemoryAllocator> {
+    TABLE_OWNER.set(owner)
+}
+
+fn interface_map<T>() -> InterfaceMap<T> {
+    let owner = TABLE_OWNER.get_or_init(Default::default);
+    InterfaceMap::with_hasher_in(Default::default(), owner.clone())
+}
+
 
 /// The realm's WebIDL registry: every area's generated interface entries
 /// (crates/script/webapi/webidl_codegen; Blink's WrapperTypeInfo table).
@@ -42,7 +61,7 @@ impl IDLArea {
 pub(crate) struct GeneratedBindingTable {
     pub(crate) registry: IDLRegistry,
     // Probed by interface name on every host call: WTF-style string hashing.
-    areas: foundation::TrustedIdentityHashMap<&'static str, IDLArea>,
+    areas: InterfaceMap<IDLArea>,
 }
 
 impl GeneratedBindingTable {
@@ -55,8 +74,8 @@ pub(crate) fn GeneratedBindings() -> &'static GeneratedBindingTable {
     static TABLE: std::sync::OnceLock<GeneratedBindingTable> = std::sync::OnceLock::new();
     TABLE.get_or_init(|| {
         let mut table = GeneratedBindingTable {
-            registry: IDLRegistry::default(),
-            areas: foundation::TrustedIdentityHashMap::default(),
+            registry: IDLRegistry::new_in(TABLE_OWNER.get_or_init(Default::default).clone()),
+            areas: interface_map(),
         };
         for (area, entries) in [
             (IDLArea::Events, webapi_events::bindings::INTERFACES),
@@ -127,11 +146,11 @@ pub(crate) fn GeneratedBindings() -> &'static GeneratedBindingTable {
 /// `crate::DOMBootstrapSource`'s order; Blink's WrapperTypeInfo of a
 /// generated callback): the entry a member function names.
 pub(crate) fn RealmInterface(interface: &str) -> Option<&'static IDLInterfaceEntry> {
-    static TABLE: std::sync::OnceLock<foundation::TrustedIdentityHashMap<&'static str, &'static IDLInterfaceEntry>> =
+    static TABLE: std::sync::OnceLock<InterfaceMap<&'static IDLInterfaceEntry>> =
         std::sync::OnceLock::new();
     TABLE
         .get_or_init(|| {
-            let mut table = foundation::TrustedIdentityHashMap::default();
+            let mut table = interface_map();
             for entries in [
                 webapi_events::bindings::INTERFACES,
                 webapi_dom::bindings::INTERFACES,

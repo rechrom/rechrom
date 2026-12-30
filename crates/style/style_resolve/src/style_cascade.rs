@@ -55,6 +55,7 @@ pub use apply::{
 };
 pub use cascade_resolver::CascadeResolver;
 
+use style_sheets::style_rule::StyleRuleBaseRef;
 use style_model::css_registry::{CSSModule, CSS_REGISTRY};
 use super::cascade_filter::CascadeFilter;
 use super::cascade_map::CascadeMap;
@@ -71,7 +72,6 @@ use style_sheets::media_queries::conditional_exp_node::ConditionalExpNodeVisitor
 use style_sheets::media_queries::media_query_exp::MediaQueryExp;
 use style_sheets::parser::container_query_parser::ContainerSet;
 use style_sheets::parsed_style_sheet::{StyleRuleFunctionRef, QuerySet};
-use style_sheets::style_rule::StyleRuleBase;
 use crate::css_primitive_value::UnitType;
 use crate::css_property_name::CSSPropertyName;
 use crate::kleene_value::{KleeneAnd, KleeneNot, KleeneOr, KleeneValue};
@@ -2237,7 +2237,7 @@ impl<'a, 's> StyleCascade<'a, 's> {
     }
     fn FlattenFunctionBody(
         &mut self,
-        group: &Vec<Rc<StyleRuleBase>>,
+        group: &Vec<StyleRuleBaseRef>,
         scope: &Rc<dyn TreeScope>,
         result: &mut Option<Variable>,
         locals: &mut VariableMap,

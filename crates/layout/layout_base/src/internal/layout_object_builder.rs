@@ -15,7 +15,11 @@ use super::layout_text::LayoutText;
 use foundation::{DynamicTo, InitStringStatics, LayoutHeapScope, MakeGarbageCollected, Persistent, RuntimeEnabledFeatures, String as BlinkString};
 use foundation::{Length};
 use layout_style::style::computed_style::ComputedStyle as StyleComputedStyle;
+use memory_allocator::MemoryAllocator;
 use std::{collections::HashMap, sync::Arc};
+
+type ObjectMap<K, V> = HashMap<K, V, std::hash::RandomState, MemoryAllocator>;
+type InputKeys = Vec<InputKey, MemoryAllocator>;
 
 mod layout_algo_inline_collapsible_whitespace;
 mod layout_commit_output_node_lookup;
@@ -158,10 +162,10 @@ pub(crate) struct NodeInputUpdate {
 // Input identities and parent attachments are stable between attachment
 // transactions. This is the boundary equivalent of Node::GetLayoutObject;
 // local updates must not search every resident object for one DOM identity.
-#[derive(Default)]
 struct ManagedInputIndex {
-    by_id: HashMap<u64, Vec<InputKey>>,
-    children: HashMap<*mut LayoutObject, Vec<InputKey>>,
+    owner: MemoryAllocator,
+    by_id: ObjectMap<u64, InputKeys>,
+    children: ObjectMap<*mut LayoutObject, InputKeys>,
 }
 
 /// One attached object's position among the objects attached under the same
@@ -182,27 +186,28 @@ struct AttachmentChildren {
 }
 
 pub struct LayoutObjectTreeStorage {
+    owner: MemoryAllocator,
     detached_elements: std::rc::Rc<std::cell::RefCell<Vec<u64>>>,
     detached_parent: Option<crate::layout_detach::LayoutDetachedParent>,
     fonts: Box<dyn FontResolver>,
     factories: LayoutObjectFactorySet,
     // Canonical allocation roots, indexed for removal by the exact retired
     // object. Subtree updates must not census every live allocation to unpin one.
-    objects: HashMap<*mut LayoutObject, Persistent<LayoutObject>>,
+    objects: ObjectMap<*mut LayoutObject, Persistent<LayoutObject>>,
     retired: Vec<*mut LayoutObject>,
     root: Persistent<LayoutObject>,
     // The source objects and their input owners have stable storage. Hash
     // bucket updates move handles, never the large style/metadata descriptors.
-    managed: HashMap<InputKey, Box<ManagedObject>>,
+    managed: ObjectMap<InputKey, Box<ManagedObject, MemoryAllocator>>,
     input_index: std::cell::OnceCell<ManagedInputIndex>,
     partial_index: Option<ManagedInputIndex>,
-    attached_keys: Vec<InputKey>,
-    pending: HashMap<InputKey, Box<ManagedObject>>,
-    occurrences: HashMap<(u64, i32, bool, Arc<str>), usize>,
+    attached_keys: InputKeys,
+    pending: ObjectMap<InputKey, Box<ManagedObject, MemoryAllocator>>,
+    occurrences: ObjectMap<(u64, i32, bool, Arc<str>), usize>,
     // The object placed last under each parent in this transaction.
-    last_child: HashMap<*mut LayoutObject, *mut LayoutObject>,
-    attachment_links: HashMap<*mut LayoutObject, AttachmentLinks>,
-    attachment_children: HashMap<*mut LayoutObject, AttachmentChildren>,
+    last_child: ObjectMap<*mut LayoutObject, *mut LayoutObject>,
+    attachment_links: ObjectMap<*mut LayoutObject, AttachmentLinks>,
+    attachment_children: ObjectMap<*mut LayoutObject, AttachmentChildren>,
     updating: bool,
     reattach: std::collections::HashSet<u64>,
     stats: LayoutTreeUpdateStats,
@@ -218,23 +223,25 @@ impl LayoutObjectTreeStorage {
     fn new(space: &FrameLayoutState, factories: &LayoutObjectFactorySet) -> Self {
         let _heap_scope = LayoutHeapScope::new();
         let fonts = ConstructionFontResolver(space);
+        let owner = &space.object_tree_allocator;
         Self {
             detached_elements: std::rc::Rc::new(std::cell::RefCell::new(Vec::new())),
             detached_parent: None,
             fonts,
+            owner: owner.clone(),
             factories: *factories,
-            objects: HashMap::new(),
+            objects: HashMap::new_in(owner.clone()),
             retired: Vec::new(),
             root: Persistent::from_ptr(std::ptr::null_mut()),
-            managed: HashMap::new(),
+            managed: HashMap::new_in(owner.clone()),
             input_index: std::cell::OnceCell::new(),
             partial_index: None,
-            attached_keys: Vec::new(),
-            pending: HashMap::new(),
-            occurrences: HashMap::new(),
-            last_child: HashMap::new(),
-            attachment_links: HashMap::new(),
-            attachment_children: HashMap::new(),
+            attached_keys: Vec::new_in(owner.clone()),
+            pending: HashMap::new_in(owner.clone()),
+            occurrences: HashMap::new_in(owner.clone()),
+            last_child: HashMap::new_in(owner.clone()),
+            attachment_links: HashMap::new_in(owner.clone()),
+            attachment_children: HashMap::new_in(owner.clone()),
             updating: false,
             reattach: Default::default(),
             stats: LayoutTreeUpdateStats::default(),

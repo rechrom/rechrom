@@ -4,6 +4,7 @@
 //! clip, effect and scroll_paint_property_node.h files. These are paint trees,
 //! not compositor layer trees. Numeric IDs are dump-local labels; reference
 //! equality, as in Blink, determines whether states share property nodes.
+use memory_allocator::MemoryAllocator;
 use std::collections::BTreeMap;
 use std::fmt;
 use crate::property_cell::{
@@ -2528,7 +2529,7 @@ pub struct PaintPropertyKey {
 /// Deref; writes go through `insert` and `retain`.
 #[derive(Debug)]
 pub struct KeyedPropertyNodes<T> {
-    by_key: BTreeMap<PaintPropertyKey, Arc<T>>,
+    by_key: BTreeMap<PaintPropertyKey, Arc<T>, MemoryAllocator>,
 }
 impl<T> Clone for KeyedPropertyNodes<T> {
     /// Clones the slot map: the same live node `Arc`s.
@@ -2540,13 +2541,11 @@ impl<T> Clone for KeyedPropertyNodes<T> {
 }
 impl<T> Default for KeyedPropertyNodes<T> {
     fn default() -> Self {
-        Self {
-            by_key: BTreeMap::new(),
-        }
+        Self::new_in(Default::default())
     }
 }
 impl<T> std::ops::Deref for KeyedPropertyNodes<T> {
-    type Target = BTreeMap<PaintPropertyKey, Arc<T>>;
+    type Target = BTreeMap<PaintPropertyKey, Arc<T>, MemoryAllocator>;
     fn deref(&self) -> &Self::Target {
         &self.by_key
     }
@@ -2568,6 +2567,11 @@ impl<T> FromIterator<(PaintPropertyKey, Arc<T>)> for KeyedPropertyNodes<T> {
     }
 }
 impl<T> KeyedPropertyNodes<T> {
+    fn new_in(owner: MemoryAllocator) -> Self {
+        Self { by_key: BTreeMap::new_in(owner) }
+    }
+
+
     /// Store `node` in `key`'s slot.
     pub fn insert(&mut self, key: PaintPropertyKey, node: Arc<T>) -> Option<Arc<T>> {
         self.by_key.insert(key, node)
@@ -2635,13 +2639,18 @@ struct ViewportNodeInputs {
 }
 impl Default for PaintPropertyNodeStore {
     fn default() -> Self {
+        Self::new_in(Default::default())
+    }
+}
+impl PaintPropertyNodeStore {
+    pub fn new_in(owner: MemoryAllocator) -> Self {
         Self {
             next_id: 1,
             visual_viewport_unique_id: None,
-            transforms: Default::default(),
-            clips: Default::default(),
-            effects: Default::default(),
-            scrolls: Default::default(),
+            transforms: KeyedPropertyNodes::new_in(owner.clone()),
+            clips: KeyedPropertyNodes::new_in(owner.clone()),
+            effects: KeyedPropertyNodes::new_in(owner.clone()),
+            scrolls: KeyedPropertyNodes::new_in(owner.clone()),
             change_markers_cleared: true,
             changed: Default::default(),
             compositor_update_generation: NextCompositorUpdateGeneration(),

@@ -21,3 +21,4 @@ memory_allocator = { path = "../../crates/base/memory_allocator" }
 platform_web = { path = "../../crates/platform/platform_web" }
 browser_app = { path = "../../crates/browser/browser_app" }
 platform = { path = "../../crates/platform/platform" }
+webapi = { path = "../../crates/script/webapi/webapi" }

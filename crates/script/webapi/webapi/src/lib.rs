@@ -1,3 +1,4 @@
+#![feature(allocator_api)]
 #![allow(non_snake_case)]
 
 pub mod native;

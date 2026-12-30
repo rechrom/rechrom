@@ -1,6 +1,7 @@
 use std::cell::{Cell, UnsafeCell};
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
+use memory_allocator::MemoryAllocator;
 
 use crate::internal::paint_layer::PaintLayer;
 
@@ -102,12 +103,15 @@ pub struct FragmentPaintSidecar {
 
 #[allow(non_snake_case)]
 impl FragmentPaintSidecar {
-    pub fn New() -> Rc<Self> {
-        Rc::new(Self {
-            data: UnsafeCell::new(Default::default()),
-            binding: Cell::new(FragmentPaintBinding::default()),
-            pre_paint: Default::default(),
-        })
+    pub fn NewIn(owner: &MemoryAllocator) -> FragmentPaintSidecarRef {
+        Rc::new_in(
+            Self {
+                data: UnsafeCell::new(Default::default()),
+                binding: Cell::new(FragmentPaintBinding::default()),
+                pre_paint: crate::boundary_types::PrePaintSlot::new_in(owner.clone()),
+            },
+            owner.clone(),
+        )
     }
 
     /// The occurrence's PrePaint output slot (PaintFragmentCursor::
@@ -131,7 +135,10 @@ impl FragmentPaintSidecar {
     }
 }
 
-type KeyedPaintSidecars = foundation::TrustedIdentityHashMap<u64, Rc<FragmentPaintSidecar>>;
+pub type FragmentPaintSidecarRef = Rc<FragmentPaintSidecar, MemoryAllocator>;
+pub(crate) type KeyedPaintSidecars = std::collections::HashMap<
+    u64, FragmentPaintSidecarRef, foundation::TrustedIdentityBuildHasher, MemoryAllocator,
+>;
 
 // cpp: core/paint/fragment_data.h:28-30,239-244
 pub struct FragmentData {
@@ -139,7 +146,7 @@ pub struct FragmentData {
     pub(crate) rare_data_: Member<FragmentDataRareData>,
     // Rust-only: the Paint sidecar of the box fragment this entry belongs to
     // (on the first entry also that of a non-box fragment of the object).
-    paint_sidecar_: UnsafeCell<Option<Rc<FragmentPaintSidecar>>>,
+    paint_sidecar_: UnsafeCell<Option<FragmentPaintSidecarRef>>,
     // Rust-only, first entry only: the sidecars of the object's FragmentItem
     // occurrences and of the fragmentainers it establishes, keyed by the
     // occurrence's Chromium identity within the object ((DisplayItemClient,
@@ -149,7 +156,7 @@ pub struct FragmentData {
     // so the per-object table is exact without choosing a container entry.
     // The first entry is never removed by FragmentDataList::Shrink, so the
     // table lives exactly as long as the LayoutObject.
-    keyed_paint_sidecars_: UnsafeCell<Option<Box<KeyedPaintSidecars>>>,
+    keyed_paint_sidecars_: UnsafeCell<Option<Box<KeyedPaintSidecars, MemoryAllocator>>>,
     // Rust-only, first entry only: the Layout paint publication serial under
     // which this object's FragmentData list was last brought up to date with
     // its physical fragments (0: never). Chromium grows or shrinks the list
@@ -299,24 +306,28 @@ impl FragmentData {
 
     /// Rust-only: this entry's own fragment Paint sidecar, created on first
     /// access. The owning reference is stable for the FragmentData's life.
-    pub fn OwnPaintSidecar(&self) -> &Rc<FragmentPaintSidecar> {
-        unsafe { &mut *self.paint_sidecar_.get() }.get_or_insert_with(FragmentPaintSidecar::New)
+    pub fn OwnPaintSidecar(&self, owner: &MemoryAllocator) -> &FragmentPaintSidecarRef {
+        unsafe { &mut *self.paint_sidecar_.get() }
+            .get_or_insert_with(|| FragmentPaintSidecar::NewIn(owner))
     }
 
     /// Rust-only, first entry: the Paint sidecar of the object's occurrence
     /// `key` (see `keyed_paint_sidecars_`), created on first access. The
     /// returned reference is valid until the next insertion into this
     /// table; the sidecar it names stays put.
-    pub fn KeyedPaintSidecar(&self, key: u64) -> &Rc<FragmentPaintSidecar> {
+    pub fn KeyedPaintSidecar(&self, key: u64, owner: &MemoryAllocator) -> &FragmentPaintSidecarRef {
         unsafe { &mut *self.keyed_paint_sidecars_.get() }
-            .get_or_insert_with(Default::default)
+            .get_or_insert_with(|| {
+                let table = KeyedPaintSidecars::with_hasher_in(Default::default(), owner.clone());
+                Box::new_in(table, owner.clone())
+            })
             .entry(key)
-            .or_insert_with(FragmentPaintSidecar::New)
+            .or_insert_with(|| FragmentPaintSidecar::NewIn(owner))
     }
 
     /// Rust-only, first entry: every occurrence sidecar already keyed on this
     /// entry (see `keyed_paint_sidecars_`), without creating one.
-    pub fn VisitKeyedPaintSidecars(&self, mut visit: impl FnMut(&Rc<FragmentPaintSidecar>)) {
+    pub fn VisitKeyedPaintSidecars(&self, mut visit: impl FnMut(&FragmentPaintSidecarRef)) {
         if let Some(table) = unsafe { &*self.keyed_paint_sidecars_.get() } {
             for sidecar in table.values() {
                 visit(sidecar);
@@ -325,7 +336,7 @@ impl FragmentData {
     }
 
     /// Rust-only: this entry's own sidecar if one was created.
-    pub fn ExistingOwnPaintSidecar(&self) -> Option<&Rc<FragmentPaintSidecar>> {
+    pub fn ExistingOwnPaintSidecar(&self) -> Option<&FragmentPaintSidecarRef> {
         unsafe { &*self.paint_sidecar_.get() }.as_ref()
     }
 

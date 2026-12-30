@@ -156,7 +156,7 @@ fn create_managed_object(
             style_generated,
             Arc::<str>::from(debug_name),
         );
-        let occurrence = storage.occurrences.entry(base.clone()).or_default();
+        let occurrence = storage.occurrences.entry(base.clone()).or_insert(0);
         let key = InputKey(base.0, base.1, base.2, base.3, *occurrence);
         *occurrence += 1;
         key
@@ -502,7 +502,7 @@ fn create_managed_object(
         *previous = record;
         previous
     } else {
-        Box::new(record)
+        Box::new_in(record, storage.owner.clone())
     };
     if storage.partial_index.is_some() {
         storage.attached_keys.push(key.clone());

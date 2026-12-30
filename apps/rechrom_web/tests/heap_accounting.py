@@ -80,6 +80,7 @@ def check(browser, url):
                 source: owned(p, 'SourceMetadata'), rules: owned(p, 'ParsedRules'),
                 strings: owned(p, 'BlinkString'), projection: owned(p, 'CSSOM'),
                 fragments: owned(p, 'FragmentPaint'), bindings: owned(p, 'HostFunctions'),
+                objects: owned(p, 'ObjectTree'), prePaint: owned(p, 'PrePaint'),
                 html: owned(p, 'HTMLParser'), modules: owned(p, 'ModuleLoader'),
                 graph: owned(p, 'HostGraph'), paint: owned(p, 'Paint'),
                 attrs: owned(p, 'Attributes'), styles: owned(p, 'ResolvedStyle'),
@@ -89,6 +90,7 @@ def check(browser, url):
             return { owners, rust: heap.liveBytes, scoped: instance.liveBytes, pages: browser.children.filter(c => c.name === 'Page').map(c => c.id),
                 cache: bytes('CodeCache'), arena: bytes('LayoutHeap'), canvas: bytes('Canvas'),
                 callFrames: bytes('QuickJSCallFrames'), webIDL: bytes('WebIDL'),
+                registry: bytes('WebIDLRegistry'),
                 ua: bytes('UserAgentStyleSheets'), atoms: bytes('AtomicStrings'),
                 wasiHeap };
         };
@@ -104,7 +106,8 @@ def check(browser, url):
             last.owners.some(p => !ids.includes(p.id) && p.text >= 32768 * 3 &&
                 p.body >= 262144 && p.source >= 262144 &&
                 p.rules > 0 && p.strings > 0 && p.projection > 0 &&
-                p.fragments > 0 && p.bindings > 0 && p.html >= 32768 && p.modules >= 131072 &&
+                p.objects > 0 && p.prePaint > 0 && p.fragments > 0 &&
+                p.bindings > 0 && p.html >= 32768 && p.modules >= 131072 &&
                 p.graph > 0 && p.paint > 0 && p.attrs > 0 && p.styles > 0 && p.updates > 0 &&
                 p.selectors > 0 && p.events > 0)""", arg=before["pages"])
         page.wait_for_function("typeof window.runEdits === 'function'")
@@ -130,6 +133,7 @@ def check(browser, url):
         # Per-document indexes over shared UA sheets must disappear with their Page.
         assert loaded["ua"] == after["ua"] > 0
         assert loaded["webIDL"] == after["webIDL"] > 0
+        assert loaded["registry"] == after["registry"] > 0
         assert loaded["callFrames"] == after["callFrames"] >= 1024 * 1024
         for view in (before, loaded, after):
             assert view["atoms"] > 0, view

@@ -4,7 +4,6 @@
 // RuleSet accessors instead of its private bucket fields.
 // cpp: third_party/blink/renderer/core/css/rule_set.cc
 
-use style_sheets::style_rule::StyleRuleRef;
 use foundation::{AtomicString, String};
 use std::rc::Rc;
 use style_sheets::css_selector::LinkMatchMask;
@@ -13,7 +12,7 @@ use style_sheets::parsed_style_sheet::{
     ParseStyleSheet, CachedMediaQueryEvaluator, ParsedStyleSheet,
 };
 use style_sheets::rule_set::{RuleSet, StyleRuleIdentitySet};
-use style_sheets::style_rule::StyleRuleBase;
+use style_sheets::style_rule::{StyleRuleBase, StyleRuleBaseRef, StyleRuleRef};
 use style_sheets::style_sheet_contents::MixinMap;
 
 fn parse(css: &str) -> ParsedStyleSheet {
@@ -36,7 +35,7 @@ fn atom(value: &str) -> AtomicString {
     AtomicString::from_str(value)
 }
 
-fn style(rule: &Rc<StyleRuleBase>) -> StyleRuleRef {
+fn style(rule: &StyleRuleBaseRef) -> StyleRuleRef {
     rule.StyleRef().expect("style rule")
 }
 

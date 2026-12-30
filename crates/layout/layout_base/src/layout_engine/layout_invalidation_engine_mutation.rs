@@ -853,8 +853,13 @@ impl LayoutTreeUpdate<'_> {
         let autoscroll_controller = &engine.autoscroll_controller_;
         let objects = &engine.objects_;
         let tree = engine.tree_.get_or_insert_with(|| {
-            let mut tree =
-                LayoutObjectTree::new_with_factories(&FrameLayoutState::default(), objects);
+            // Keep the deferred font resolver while retaining this frame's
+            // allocator for the object tree and all future attachment updates.
+            let construction = FrameLayoutState {
+                object_tree_allocator: engine.frame_state_.object_tree_allocator.clone(),
+                ..Default::default()
+            };
+            let mut tree = LayoutObjectTree::new_with_factories(&construction, objects);
             if let Some(controller) = autoscroll_controller {
                 tree.SetAutoscrollController(controller);
             }

@@ -1773,7 +1773,7 @@ impl NavigationLocation {
 }
 
 use crate::css_nesting_type::CSSNestingType;
-use crate::css_selector_list::CSSSelectorList;
+use crate::css_selector_list::{CSSSelectorList, CSSSelectorListRef};
 use std::cell::{Ref, RefCell};
 use std::ops::Deref;
 use std::rc::Rc;
@@ -1813,7 +1813,7 @@ struct RareData {
     attribute_: QualifiedName,
     argument_: AtomicString,
     argument_list_: Option<Vec<AtomicString>>,
-    selector_list_: Option<Rc<CSSSelectorList>>,
+    selector_list_: Option<CSSSelectorListRef>,
     navigation_location_: Option<Rc<NavigationLocation>>,
     ident_list_: Option<Vec<AtomicString>>,
 }
@@ -1859,8 +1859,8 @@ enum DataUnion {
     // style_sheets; every read through it (css_selector.cc:257-344,603-635,
     // 2247-2259) is the parent rule's selector list, which StyleRule shares
     // as this Rc. Identity of that list stands for the parent rule identity.
-    ParentRule(Option<Rc<CSSSelectorList>>),
-    SelectorList(Option<Rc<CSSSelectorList>>),
+    ParentRule(Option<CSSSelectorListRef>),
+    SelectorList(Option<CSSSelectorListRef>),
 }
 #[derive(Clone)]
 pub struct CSSSelector {
@@ -1928,7 +1928,7 @@ impl CSSSelector {
         s
     }
     // cpp: css_selector.h:1072-1089
-    pub fn FromParent(parent: Option<Rc<CSSSelectorList>>, implicit: bool) -> Self {
+    pub fn FromParent(parent: Option<CSSSelectorListRef>, implicit: bool) -> Self {
         let mut s = Self::default();
         s.SetMatch(MatchType::kPseudoClass);
         s.SetPseudoType(PseudoType::kPseudoParent);
@@ -2012,7 +2012,7 @@ impl CSSSelector {
             _ => panic!("TagQName on a non-tag selector"),
         }
     }
-    pub fn ParentRule(&self) -> Option<&Rc<CSSSelectorList>> {
+    pub fn ParentRule(&self) -> Option<&CSSSelectorListRef> {
         match &self.data_ {
             DataUnion::ParentRule(p) => p.as_ref(),
             _ => panic!("ParentRule on a non-parent selector"),
@@ -2074,7 +2074,7 @@ impl CSSSelector {
             r.ident_list_.as_ref().expect("missing ident list")
         })
     }
-    pub fn SelectorList(&self) -> Option<Rc<CSSSelectorList>> {
+    pub fn SelectorList(&self) -> Option<CSSSelectorListRef> {
         match &self.data_ {
             DataUnion::RareData(r) => r.borrow().selector_list_.clone(),
             DataUnion::SelectorList(l) => l.clone(),
@@ -2160,7 +2160,7 @@ impl CSSSelector {
         self.CreateRareData();
         self.rare().borrow_mut().ident_list_ = list;
     }
-    pub fn SetSelectorList(&mut self, list: Option<Rc<CSSSelectorList>>) {
+    pub fn SetSelectorList(&mut self, list: Option<CSSSelectorListRef>) {
         if self.HasInlineSelectorList() {
             self.data_ = DataUnion::SelectorList(list);
             return;
@@ -2197,7 +2197,7 @@ impl CSSSelector {
         self.rare().borrow_mut().bits_.0[2] = 1;
     }
     // cpp: css_selector.cc:1815-1825
-    pub fn SetNth(&mut self, a: i32, b: i32, list: Option<Rc<CSSSelectorList>>) {
+    pub fn SetNth(&mut self, a: i32, b: i32, list: Option<CSSSelectorListRef>) {
         self.CreateRareData();
         let mut r = self.rare().borrow_mut();
         r.bits_.SetNth(a, b);
@@ -2227,7 +2227,7 @@ impl CSSSelector {
         self.GetPseudoType() == PseudoType::kPseudoUnparsed
             && self.GetNestingType() == CSSNestingType::kNone
     }
-    pub fn SetWhere(&mut self, list: Rc<CSSSelectorList>) {
+    pub fn SetWhere(&mut self, list: CSSSelectorListRef) {
         self.SetMatch(MatchType::kPseudoClass);
         self.SetPseudoType(PseudoType::kPseudoWhere);
         self.SetSelectorList(Some(list));
@@ -2243,7 +2243,7 @@ impl CSSSelector {
         }
     }
     // cpp: css_selector.cc:603-635,2215-2224. Unchanged lists/rules retain Rc identity.
-    pub fn Renest(&self, parent: Option<Rc<CSSSelectorList>>) -> Option<Self> {
+    pub fn Renest(&self, parent: Option<CSSSelectorListRef>) -> Option<Self> {
         if self.GetPseudoType() == PseudoType::kPseudoParent {
             let old = self.ParentRule();
             let same = match (old, parent.as_ref()) {
@@ -2261,7 +2261,7 @@ impl CSSSelector {
             if let Some(list) = &old.selector_list_ {
                 if let Some(new_list) = list.RenestChanged(parent) {
                     let mut r = old.CopyForRenest();
-                    r.selector_list_ = Some(Rc::new(new_list));
+                    r.selector_list_ = Some(new_list.IntoRef());
                     let mut s = self.clone();
                     s.data_ = DataUnion::RareData(Rc::new(RefCell::new(r)));
                     return Some(s);
@@ -2270,7 +2270,7 @@ impl CSSSelector {
         } else if let DataUnion::SelectorList(Some(list)) = &self.data_ {
             if let Some(new_list) = list.RenestChanged(parent) {
                 let mut s = self.clone();
-                s.data_ = DataUnion::SelectorList(Some(Rc::new(new_list)));
+                s.data_ = DataUnion::SelectorList(Some(new_list.IntoRef()));
                 return Some(s);
             }
         }
@@ -2841,7 +2841,7 @@ fn serialize_atom(atom: &AtomicString, output: &mut Vec<u16>) {
 }
 pub enum SelectorListRef<'a> {
     Parent(&'a CSSSelectorList),
-    Owned(Rc<CSSSelectorList>),
+    Owned(CSSSelectorListRef),
 }
 impl Deref for SelectorListRef<'_> {
     type Target = CSSSelectorList;
@@ -3168,7 +3168,7 @@ mod full_selector_tests {
         s.SetPseudoType(kind);
         s
     }
-    fn list(mut selectors: Vec<CSSSelector>) -> Rc<CSSSelectorList> {
+    fn list(mut selectors: Vec<CSSSelector>) -> CSSSelectorListRef {
         selectors.last_mut().unwrap().SetLastInComplexSelector(true);
         CSSSelectorList::AdoptSelectorVector(selectors)
     }
@@ -3331,14 +3331,14 @@ mod full_selector_tests {
         let mut before = simple(MatchType::kPseudoElement, "before");
         before.SetPseudoType(PseudoType::kPseudoBefore);
         before.SetLastInComplexSelector(true);
-        let parent: Rc<CSSSelectorList> = list(vec![
+        let parent: CSSSelectorListRef = list(vec![
             before,
             simple(MatchType::kClass, "parent"),
         ]);
         let nested = list(vec![CSSSelector::FromParent(Some(parent.clone()), false)]);
         assert_eq!(nested.MaximumSpecificity(), kClassLikeSpecificity);
         assert!(nested.RenestChanged(Some(parent.clone())).is_none());
-        let replacement: Rc<CSSSelectorList> = list(vec![simple(MatchType::kId, "replacement")]);
+        let replacement: CSSSelectorListRef = list(vec![simple(MatchType::kId, "replacement")]);
         let mut is = pseudo(PseudoType::kPseudoIs, "is");
         is.SetSelectorList(Some(nested.clone()));
         let old = list(vec![is]);

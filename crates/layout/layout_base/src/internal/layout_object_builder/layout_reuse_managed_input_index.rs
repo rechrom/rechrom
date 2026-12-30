@@ -30,29 +30,26 @@ fn remove_managed_input(index: &mut ManagedInputIndex, key: &InputKey, record: &
 
 #[inline(never)]
 fn insert_managed_input(index: &mut ManagedInputIndex, key: InputKey, record: &ManagedObject) {
+    // An input normally describes a single layout object.
+    let keys = || Vec::with_capacity_in(1, index.owner.clone());
     index
         .by_id
         .entry(record.input.id)
-        .or_default()
+        .or_insert_with(keys)
         .push(key.clone());
-    index.children.entry(record.parent).or_default().push(key);
+    index.children.entry(record.parent).or_insert_with(keys).push(key);
 }
 
 #[inline(never)]
 pub(super) fn BuildManagedInputIndex(storage: &LayoutObjectTreeStorage) -> &ManagedInputIndex {
     storage.input_index.get_or_init(|| {
-        let mut index = ManagedInputIndex::default();
+        let mut index = ManagedInputIndex {
+            owner: storage.owner.clone(),
+            by_id: HashMap::new_in(storage.owner.clone()),
+            children: HashMap::new_in(storage.owner.clone()),
+        };
         for (key, record) in &storage.managed {
-            index
-                .by_id
-                .entry(record.input.id)
-                .or_default()
-                .push(key.clone());
-            index
-                .children
-                .entry(record.parent)
-                .or_default()
-                .push(key.clone());
+            index.Insert(key.clone(), record);
         }
         index
     })

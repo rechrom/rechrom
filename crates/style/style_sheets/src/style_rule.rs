@@ -33,7 +33,7 @@ use crate::css_at_rule_id::CSSAtRuleID;
 use crate::css_markup::SerializeIdentifierTo;
 use crate::css_property_names::CSSPropertyID;
 use crate::css_selector::CSSSelector;
-use crate::css_selector_list::CSSSelectorList;
+use crate::css_selector_list::{CSSSelectorList, CSSSelectorListRef};
 use foundation::{AtomicString, String};
 use std::cell::{Ref, RefCell, RefMut};
 use std::rc::Rc;
@@ -165,6 +165,10 @@ impl MixinParameterBindings {
         (address as u32) ^ ((address as u64 >> 32) as u32)
     }
 }
+
+/// Shared across the parsed sheet, ruleset and CSSOM. Each rule keeps its
+/// original allocating sheet even when referenced through an imported sheet.
+pub type StyleRuleBaseRef = Rc<StyleRuleBase, memory_allocator::MemoryAllocator>;
 
 // cpp: style_rule.h:56-180 (tag is represented by the enum's real payload)
 pub enum StyleRuleBase {
@@ -452,11 +456,11 @@ pub fn LayerNameAsString(name_parts: &LayerName) -> String {
 }
 
 // cpp: style_rule.h:837-858
-pub fn ReplaceStyleRuleInVector<R>(
-    old_rule: &Rc<R>,
-    new_rule: Rc<R>,
+pub fn ReplaceStyleRuleInVector<R, A: std::alloc::Allocator>(
+    old_rule: &Rc<R, A>,
+    new_rule: Rc<R, A>,
     position_hint: usize,
-    child_rules: &mut [Rc<R>],
+    child_rules: &mut [Rc<R, A>],
 ) -> usize {
     if position_hint < child_rules.len() && Rc::ptr_eq(&child_rules[position_hint], old_rule) {
         child_rules[position_hint] = new_rule;
@@ -478,10 +482,10 @@ pub type StyleRuleRef = Rc<StyleRule, memory_allocator::MemoryAllocator>;
 pub struct StyleRule {
     // Shared with the `&` selectors of nested rules, which store this Rc as
     // their parent (CSSSelector::ParentRule, css_selector.h:975 parent_rule_).
-    selectors_: Rc<CSSSelectorList>,
+    selectors_: CSSSelectorListRef,
     properties_: RefCell<Option<Rc<CSSPropertyValueSet>>>,
     lazy_state_: RefCell<Option<Rc<CSSLazyParsingState>>>,
-    child_rules_: RefCell<Option<Vec<Rc<StyleRuleBase>>>>,
+    child_rules_: RefCell<Option<Vec<StyleRuleBaseRef>>>,
     mixin_parameter_bindings_: style_model::css_module_storage!(Mixins, Option<Rc<MixinParameterBindings>>),
     lazy_offset_: usize,
 }
@@ -499,7 +503,7 @@ impl StyleRule {
         mut mixin_parameter_bindings: Option<Rc<MixinParameterBindings>>,
     ) -> Self {
         Self {
-            selectors_: Rc::new(selectors),
+            selectors_: selectors.IntoRef(),
             properties_: RefCell::new(Some(properties)),
             lazy_state_: RefCell::new(None),
             child_rules_: RefCell::new(None),
@@ -513,7 +517,7 @@ impl StyleRule {
         lazy_offset: usize,
     ) -> Self {
         Self {
-            selectors_: Rc::new(selectors),
+            selectors_: selectors.IntoRef(),
             properties_: RefCell::new(None),
             lazy_state_: RefCell::new(Some(lazy_state)),
             child_rules_: RefCell::new(None),
@@ -524,7 +528,7 @@ impl StyleRule {
     // Source intentionally allows incomplete construction until SetProperties.
     pub fn CreateWithoutProperties(selectors: CSSSelectorList) -> Self {
         Self {
-            selectors_: Rc::new(selectors),
+            selectors_: selectors.IntoRef(),
             properties_: RefCell::new(None),
             lazy_state_: RefCell::new(None),
             child_rules_: RefCell::new(None),
@@ -535,7 +539,7 @@ impl StyleRule {
     // cpp: style_rule.cc:509-517: source does NOT transfer mixin bindings.
     pub fn CreateWithSelectors(selectors: CSSSelectorList, other: Self) -> Self {
         Self {
-            selectors_: Rc::new(selectors),
+            selectors_: selectors.IntoRef(),
             properties_: other.properties_,
             lazy_state_: other.lazy_state_,
             child_rules_: other.child_rules_,
@@ -552,7 +556,7 @@ impl StyleRule {
         &self.selectors_
     }
     /// The selector list a nested rule's `&` selector stores as its parent.
-    pub fn SelectorsHandle(&self) -> &Rc<CSSSelectorList> {
+    pub fn SelectorsHandle(&self) -> &CSSSelectorListRef {
         &self.selectors_
     }
     // cpp: style_rule.h:271-291
@@ -626,10 +630,10 @@ impl StyleRule {
         self.lazy_state_.borrow().is_none()
     }
     // cpp: style_rule.h:303-332
-    pub fn ChildRules(&self) -> Option<Ref<'_, Vec<Rc<StyleRuleBase>>>> {
+    pub fn ChildRules(&self) -> Option<Ref<'_, Vec<StyleRuleBaseRef>>> {
         Ref::filter_map(self.child_rules_.borrow(), |children| children.as_ref()).ok()
     }
-    pub fn ChildRulesMut(&mut self) -> Option<RefMut<'_, Vec<Rc<StyleRuleBase>>>> {
+    pub fn ChildRulesMut(&mut self) -> Option<RefMut<'_, Vec<StyleRuleBaseRef>>> {
         RefMut::filter_map(self.child_rules_.borrow_mut(), |children| children.as_mut()).ok()
     }
     pub fn GetMixinParameterBindings(&self) -> Option<&Rc<MixinParameterBindings>> {
@@ -640,7 +644,7 @@ impl StyleRule {
             *self.child_rules_.get_mut() = Some(Vec::new());
         }
     }
-    pub fn AddChildRule(&self, child: Rc<StyleRuleBase>) {
+    pub fn AddChildRule(&self, child: StyleRuleBaseRef) {
         self.child_rules_
             .borrow_mut()
             .get_or_insert_with(Vec::new)
@@ -650,14 +654,14 @@ impl StyleRule {
     /// Oilpan-owned fake parent after parsing @result/@apply/@contents. Taking
     /// the vector breaks the otherwise cyclic `Rc` edge while selectors keep
     /// the same parent allocation alive.
-    pub fn TakeChildRules(&self) -> Vec<Rc<StyleRuleBase>> {
+    pub fn TakeChildRules(&self) -> Vec<StyleRuleBaseRef> {
         self.child_rules_.borrow_mut().take().unwrap_or_default()
     }
     // cpp: style_rule.cc:550-558
     pub fn ReplaceChildRuleIfExists(
         &mut self,
-        old_rule: &Rc<StyleRuleBase>,
-        new_rule: Rc<StyleRuleBase>,
+        old_rule: &StyleRuleBaseRef,
+        new_rule: StyleRuleBaseRef,
         position_hint: usize,
     ) -> usize {
         match self.child_rules_.get_mut().as_mut() {
@@ -670,10 +674,10 @@ impl StyleRule {
 // cpp: style_rule.h:398-422; style_rule.cc:895-921
 pub struct StyleRuleGroup {
     type_: RuleType,
-    child_rules_: Vec<Rc<StyleRuleBase>>,
+    child_rules_: Vec<StyleRuleBaseRef>,
 }
 impl StyleRuleGroup {
-    fn new(type_: RuleType, rules: Vec<Rc<StyleRuleBase>>) -> Self {
+    fn new(type_: RuleType, rules: Vec<StyleRuleBaseRef>) -> Self {
         Self {
             type_,
             child_rules_: rules,
@@ -682,16 +686,16 @@ impl StyleRuleGroup {
     pub fn GetType(&self) -> RuleType {
         self.type_
     }
-    pub fn ChildRules(&self) -> &Vec<Rc<StyleRuleBase>> {
+    pub fn ChildRules(&self) -> &Vec<StyleRuleBaseRef> {
         &self.child_rules_
     }
-    pub fn ChildRulesMut(&mut self) -> &mut Vec<Rc<StyleRuleBase>> {
+    pub fn ChildRulesMut(&mut self) -> &mut Vec<StyleRuleBaseRef> {
         &mut self.child_rules_
     }
     pub fn ReplaceChildRuleIfExists(
         &mut self,
-        old_rule: &Rc<StyleRuleBase>,
-        new_rule: Rc<StyleRuleBase>,
+        old_rule: &StyleRuleBaseRef,
+        new_rule: StyleRuleBaseRef,
         position_hint: usize,
     ) -> usize {
         ReplaceStyleRuleInVector(old_rule, new_rule, position_hint, &mut self.child_rules_)
@@ -703,7 +707,7 @@ pub struct StyleRuleCondition {
     condition_text_: String,
 }
 impl StyleRuleCondition {
-    fn new(type_: RuleType, rules: Vec<Rc<StyleRuleBase>>) -> Self {
+    fn new(type_: RuleType, rules: Vec<StyleRuleBaseRef>) -> Self {
         Self {
             group_: StyleRuleGroup::new(type_, rules),
             condition_text_: String::default(),
@@ -712,7 +716,7 @@ impl StyleRuleCondition {
     fn with_text(
         type_: RuleType,
         condition_text: String,
-        rules: Vec<Rc<StyleRuleBase>>,
+        rules: Vec<StyleRuleBaseRef>,
     ) -> Self {
         Self {
             group_: StyleRuleGroup::new(type_, rules),
@@ -821,7 +825,7 @@ pub struct StyleRuleScope {
     style_scope_: Rc<StyleScope>,
 }
 impl StyleRuleScope {
-    pub fn new(style_scope: Rc<StyleScope>, rules: Vec<Rc<StyleRuleBase>>) -> Self {
+    pub fn new(style_scope: Rc<StyleScope>, rules: Vec<StyleRuleBaseRef>) -> Self {
         Self {
             group_: StyleRuleGroup::new(RuleType::kScope, rules),
             style_scope_: style_scope,
@@ -840,13 +844,13 @@ pub struct StyleRuleLayerBlock {
     name_: LayerName,
 }
 impl StyleRuleLayerBlock {
-    pub fn new(name: LayerName, rules: Vec<Rc<StyleRuleBase>>) -> Self {
+    pub fn new(name: LayerName, rules: Vec<StyleRuleBaseRef>) -> Self {
         Self {
             group_: StyleRuleGroup::new(RuleType::kLayerBlock, rules),
             name_: name,
         }
     }
-    pub fn CopyWithRules(other: &Self, rules: Vec<Rc<StyleRuleBase>>) -> Self {
+    pub fn CopyWithRules(other: &Self, rules: Vec<StyleRuleBaseRef>) -> Self {
         Self::new(other.name_.clone(), rules)
     }
     pub fn GetName(&self) -> &LayerName {
@@ -876,13 +880,13 @@ impl StyleRuleLayerStatement {
 pub struct StyleRulePage {
     group_: StyleRuleGroup,
     properties_: Rc<CSSPropertyValueSet>,
-    selector_list_: Rc<CSSSelectorList>,
+    selector_list_: CSSSelectorListRef,
 }
 impl StyleRulePage {
     pub fn new(
-        selector_list: Rc<CSSSelectorList>,
+        selector_list: CSSSelectorListRef,
         properties: Rc<CSSPropertyValueSet>,
-        child_rules: Vec<Rc<StyleRuleBase>>,
+        child_rules: Vec<StyleRuleBaseRef>,
     ) -> Self {
         Self {
             group_: StyleRuleGroup::new(RuleType::kPage, child_rules),
@@ -902,7 +906,7 @@ impl StyleRulePage {
     pub fn MutableProperties(&mut self) -> Rc<CSSPropertyValueSet> {
         EnsureMutable(&mut self.properties_)
     }
-    pub fn WrapperAdoptSelectorList(&mut self, selectors: Rc<CSSSelectorList>) {
+    pub fn WrapperAdoptSelectorList(&mut self, selectors: CSSSelectorListRef) {
         self.selector_list_ = selectors;
     }
 }
@@ -937,13 +941,13 @@ pub struct StyleRuleMedia {
     media_queries_: Option<Rc<MediaQuerySet>>,
 }
 impl StyleRuleMedia {
-    pub fn new(media: Option<Rc<MediaQuerySet>>, rules: Vec<Rc<StyleRuleBase>>) -> Self {
+    pub fn new(media: Option<Rc<MediaQuerySet>>, rules: Vec<StyleRuleBaseRef>) -> Self {
         Self {
             condition_: StyleRuleCondition::new(RuleType::kMedia, rules),
             media_queries_: media,
         }
     }
-    pub fn CopyWithRules(other: &Self, rules: Vec<Rc<StyleRuleBase>>) -> Self {
+    pub fn CopyWithRules(other: &Self, rules: Vec<StyleRuleBaseRef>) -> Self {
         Self::new(other.media_queries_.clone(), rules)
     }
     pub fn MediaQueries(&self) -> Option<&MediaQuerySet> {
@@ -962,14 +966,14 @@ impl StyleRuleSupports {
     pub fn new(
         condition_text: String,
         condition_is_supported: bool,
-        rules: Vec<Rc<StyleRuleBase>>,
+        rules: Vec<StyleRuleBaseRef>,
     ) -> Self {
         Self {
             condition_: StyleRuleCondition::with_text(RuleType::kSupports, condition_text, rules),
             condition_is_supported_: condition_is_supported,
         }
     }
-    pub fn CopyWithRules(other: &Self, rules: Vec<Rc<StyleRuleBase>>) -> Self {
+    pub fn CopyWithRules(other: &Self, rules: Vec<StyleRuleBaseRef>) -> Self {
         Self::new(
             other.condition_.condition_text_.clone(),
             other.condition_is_supported_,
@@ -988,7 +992,7 @@ pub struct StyleRuleContainer {
 impl StyleRuleContainer {
     pub fn new(
         container_query_set: Rc<ContainerQuerySet>,
-        rules: Vec<Rc<StyleRuleBase>>,
+        rules: Vec<StyleRuleBaseRef>,
     ) -> Self {
         Self {
             condition_: StyleRuleCondition::with_text(
@@ -999,7 +1003,7 @@ impl StyleRuleContainer {
             container_query_set_: container_query_set,
         }
     }
-    pub fn CopyWithRules(other: &Self, rules: Vec<Rc<StyleRuleBase>>) -> Self {
+    pub fn CopyWithRules(other: &Self, rules: Vec<StyleRuleBaseRef>) -> Self {
         Self::new(Rc::clone(&other.container_query_set_), rules)
     }
     pub fn GetContainerQuerySet(&self) -> &ContainerQuerySet {
@@ -1012,13 +1016,13 @@ pub struct StyleRuleNavigation {
     navigation_query_: Rc<NavigationQuery>,
 }
 impl StyleRuleNavigation {
-    pub fn new(query: Rc<NavigationQuery>, rules: Vec<Rc<StyleRuleBase>>) -> Self {
+    pub fn new(query: Rc<NavigationQuery>, rules: Vec<StyleRuleBaseRef>) -> Self {
         Self {
             condition_: StyleRuleCondition::new(RuleType::kNavigation, rules),
             navigation_query_: query,
         }
     }
-    pub fn CopyWithRules(other: &Self, rules: Vec<Rc<StyleRuleBase>>) -> Self {
+    pub fn CopyWithRules(other: &Self, rules: Vec<StyleRuleBaseRef>) -> Self {
         Self::new(Rc::clone(&other.navigation_query_), rules)
     }
     pub fn GetNavigationQuery(&self) -> &NavigationQuery {
@@ -1030,12 +1034,12 @@ pub struct StyleRuleStartingStyle {
     group_: StyleRuleGroup,
 }
 impl StyleRuleStartingStyle {
-    pub fn new(rules: Vec<Rc<StyleRuleBase>>) -> Self {
+    pub fn new(rules: Vec<StyleRuleBaseRef>) -> Self {
         Self {
             group_: StyleRuleGroup::new(RuleType::kStartingStyle, rules),
         }
     }
-    pub fn CopyWithRules(_other: &Self, rules: Vec<Rc<StyleRuleBase>>) -> Self {
+    pub fn CopyWithRules(_other: &Self, rules: Vec<StyleRuleBaseRef>) -> Self {
         Self::new(rules)
     }
 }
@@ -1073,7 +1077,7 @@ impl StyleRuleFunction {
     pub fn new(
         name: AtomicString,
         parameters: Vec<StyleRuleFunctionParameter>,
-        child_rules: Vec<Rc<StyleRuleBase>>,
+        child_rules: Vec<StyleRuleBaseRef>,
         return_type: CSSSyntaxDefinition,
     ) -> Self {
         Self {
@@ -1103,7 +1107,7 @@ impl StyleRuleMixin {
     pub fn new(
         name: AtomicString,
         parameters: Vec<StyleRuleFunctionParameter>,
-        child_rules: Vec<Rc<StyleRuleBase>>,
+        child_rules: Vec<StyleRuleBaseRef>,
     ) -> Self {
         Self {
             group_: StyleRuleGroup::new(RuleType::kMixin, child_rules),
@@ -1111,7 +1115,7 @@ impl StyleRuleMixin {
             parameters_: parameters,
         }
     }
-    pub fn CopyWithRules(other: &Self, child_rules: Vec<Rc<StyleRuleBase>>) -> Self {
+    pub fn CopyWithRules(other: &Self, child_rules: Vec<StyleRuleBaseRef>) -> Self {
         Self::new(other.name_.clone(), other.parameters_.clone(), child_rules)
     }
     pub fn GetName(&self) -> &AtomicString {
@@ -1126,12 +1130,12 @@ pub struct StyleRuleResult {
     group_: StyleRuleGroup,
 }
 impl StyleRuleResult {
-    pub fn new(child_rules: Vec<Rc<StyleRuleBase>>) -> Self {
+    pub fn new(child_rules: Vec<StyleRuleBaseRef>) -> Self {
         Self {
             group_: StyleRuleGroup::new(RuleType::kResult, child_rules),
         }
     }
-    pub fn CopyWithRules(_other: &Self, child_rules: Vec<Rc<StyleRuleBase>>) -> Self {
+    pub fn CopyWithRules(_other: &Self, child_rules: Vec<StyleRuleBaseRef>) -> Self {
         Self::new(child_rules)
     }
 }
@@ -1169,7 +1173,7 @@ impl StyleRuleApplyMixin {
     pub fn WithContents(
         name: AtomicString,
         arguments: Vec<Option<Rc<CSSVariableData>>>,
-        child_rules: Vec<Rc<StyleRuleBase>>,
+        child_rules: Vec<StyleRuleBaseRef>,
     ) -> Self {
         Self {
             group_: StyleRuleGroup::new(RuleType::kApplyMixin, child_rules),
@@ -1189,7 +1193,7 @@ impl StyleRuleApplyMixin {
             has_contents_block_: false,
         }
     }
-    pub fn CopyWithRules(other: &Self, child_rules: Vec<Rc<StyleRuleBase>>) -> Self {
+    pub fn CopyWithRules(other: &Self, child_rules: Vec<StyleRuleBaseRef>) -> Self {
         Self {
             group_: StyleRuleGroup::new(RuleType::kApplyMixin, child_rules),
             name_: other.name_.clone(),
@@ -1212,12 +1216,12 @@ pub struct StyleRuleContentsStatement {
     group_: StyleRuleGroup,
 }
 impl StyleRuleContentsStatement {
-    pub fn new(child_rules: Vec<Rc<StyleRuleBase>>) -> Self {
+    pub fn new(child_rules: Vec<StyleRuleBaseRef>) -> Self {
         Self {
             group_: StyleRuleGroup::new(RuleType::kContents, child_rules),
         }
     }
-    pub fn CopyWithRules(_other: &Self, child_rules: Vec<Rc<StyleRuleBase>>) -> Self {
+    pub fn CopyWithRules(_other: &Self, child_rules: Vec<StyleRuleBaseRef>) -> Self {
         Self::new(child_rules)
     }
 }

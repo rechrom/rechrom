@@ -351,8 +351,8 @@ fn StyleScopeWithImplicitRoots(
     implicit_roots: &[usize],
 ) -> Rc<SelectorStyleScope> {
     Rc::new(SelectorStyleScope {
-        from: scope.From().map(|selectors| Rc::new(selectors.clone())),
-        to: scope.To().map(|selectors| Rc::new(selectors.clone())),
+        from: scope.From().map(|selectors| selectors.clone().IntoRef()),
+        to: scope.To().map(|selectors| selectors.clone().IntoRef()),
         parent: scope
             .Parent()
             .map(|parent| StyleScopeWithImplicitRoots(parent, implicit_roots)),

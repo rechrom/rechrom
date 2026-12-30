@@ -47,7 +47,7 @@
 // External import/navigation/clone/container/scope/property/binding/inspector
 // bodies are mandatory typed operations; their source files are not claimed.
 
-use crate::style_rule::StyleRuleRef;
+use crate::style_rule::{StyleRuleBaseRef, StyleRuleRef};
 use crate::cascade_layer::CascadeLayer;
 use crate::cascade_layered::CascadeLayered;
 use crate::media_query_result::{MediaQueryResultFlags, MediaQuerySetResult};
@@ -200,11 +200,11 @@ pub trait TypedRuleKind {
     fn Get(rule: &StyleRuleBase) -> Option<&Self::Target>;
 }
 pub struct TypedRuleRef<K: TypedRuleKind> {
-    base: Rc<StyleRuleBase>,
+    base: StyleRuleBaseRef,
     kind: std::marker::PhantomData<K>,
 }
 impl<K: TypedRuleKind> TypedRuleRef<K> {
-    pub fn new(base: Rc<StyleRuleBase>) -> Self {
+    pub fn new(base: StyleRuleBaseRef) -> Self {
         assert!(
             K::Get(&base).is_some(),
             "typed rule projection requires its variant"
@@ -214,7 +214,7 @@ impl<K: TypedRuleKind> TypedRuleRef<K> {
             kind: std::marker::PhantomData,
         }
     }
-    pub fn Base(&self) -> &Rc<StyleRuleBase> {
+    pub fn Base(&self) -> &StyleRuleBaseRef {
         &self.base
     }
     pub fn PtrEq(&self, other: &Self) -> bool {
@@ -268,8 +268,8 @@ pub type RuleSetConditionalLocals = style_model::css_module_storage!(
 
 // cpp: rule_set.h:360-367,373-374. Rc identity is the cycle key, not mixin content.
 pub struct ApplyingMixin {
-    pub mixin: Rc<StyleRuleBase>,
-    pub invoking_apply_rule: Rc<StyleRuleBase>,
+    pub mixin: StyleRuleBaseRef,
+    pub invoking_apply_rule: StyleRuleBaseRef,
     pub mixin_parameter_bindings: Rc<MixinParameterBindings>,
 }
 pub type ApplyMixinsStack = Vec<ApplyingMixin>;
@@ -279,26 +279,27 @@ pub type ApplyMixinsStack = Vec<ApplyingMixin>;
 // children are re-nested under `parent` and carry the exact binding owner
 // into MatchResult.
 fn CloneRule(
-    rule: &StyleRuleBase,
+    rule: &StyleRuleBaseRef,
     parent: Option<StyleRuleRef>,
     bindings: Option<Rc<MixinParameterBindings>>,
-) -> Rc<StyleRuleBase> {
+) -> StyleRuleBaseRef {
     use crate::style_rule::{
         StyleRuleApplyMixin, StyleRuleContainer, StyleRuleContentsStatement, StyleRuleMedia,
         StyleRuleResult, StyleRuleSupports,
     };
     fn clone_child(
-        child: &StyleRuleBase,
+        child: &StyleRuleBaseRef,
         parent: Option<StyleRuleRef>,
         bindings: Option<Rc<MixinParameterBindings>>,
-    ) -> Rc<StyleRuleBase> {
-        let clone_children = |children: &[Rc<StyleRuleBase>]| {
+    ) -> StyleRuleBaseRef {
+        let clone_children = |children: &[StyleRuleBaseRef]| {
             children
                 .iter()
                 .map(|child| clone_child(child, parent.clone(), bindings.clone()))
                 .collect::<Vec<_>>()
         };
-        match child {
+        let share = |value| Rc::new_in(value, Rc::allocator(child).clone());
+        match child.as_ref() {
             StyleRuleBase::Style(style) => {
                 let parent_for_selector = parent
                     .clone()
@@ -318,7 +319,7 @@ fn CloneRule(
                         ));
                     }
                 }
-                Rc::new(StyleRuleBase::Style(cloned))
+                share(StyleRuleBase::Style(cloned))
             }
             StyleRuleBase::NestedDeclarations(nested) => {
                 let inner = nested.InnerStyleRule();
@@ -330,33 +331,33 @@ fn CloneRule(
                     inner.Properties().ImmutableCopyIfNeeded(),
                     bindings,
                 );
-                Rc::new(StyleRuleBase::NestedDeclarations(Rc::new(
+                share(StyleRuleBase::NestedDeclarations(Rc::new(
                     crate::style_rule_nested_declarations::StyleRuleNestedDeclarations::new(
                         nested.NestingType(),
                         cloned,
                     ),
                 )))
             }
-            StyleRuleBase::Result(group) => Rc::new(StyleRuleBase::Result(
+            StyleRuleBase::Result(group) => share(StyleRuleBase::Result(
                 StyleRuleResult::CopyWithRules(group, clone_children(group.ChildRules())),
             )),
-            StyleRuleBase::ApplyMixin(group) => Rc::new(StyleRuleBase::ApplyMixin(
+            StyleRuleBase::ApplyMixin(group) => share(StyleRuleBase::ApplyMixin(
                 StyleRuleApplyMixin::CopyWithRules(group, clone_children(group.ChildRules())),
             )),
-            StyleRuleBase::Contents(group) => Rc::new(StyleRuleBase::Contents(
+            StyleRuleBase::Contents(group) => share(StyleRuleBase::Contents(
                 StyleRuleContentsStatement::CopyWithRules(
                     group,
                     clone_children(group.ChildRules()),
                 ),
             )),
-            StyleRuleBase::Media(group) => Rc::new(StyleRuleBase::Media(
+            StyleRuleBase::Media(group) => share(StyleRuleBase::Media(
                 StyleRuleMedia::CopyWithRules(group, clone_children(group.ChildRules())),
             )),
-            StyleRuleBase::Supports(group) => Rc::new(StyleRuleBase::Supports(
+            StyleRuleBase::Supports(group) => share(StyleRuleBase::Supports(
                 StyleRuleSupports::CopyWithRules(group, clone_children(group.ChildRules())),
             )),
             StyleRuleBase::Container(group) if CSS_REGISTRY.Contains(CSSModule::ContainerQueries) => {
-                Rc::new(StyleRuleBase::Container(StyleRuleContainer::CopyWithRules(
+                share(StyleRuleBase::Container(StyleRuleContainer::CopyWithRules(
                     group, clone_children(group.ChildRules()),
                 )))
             }
@@ -364,8 +365,9 @@ fn CloneRule(
         }
     }
 
-    match rule {
-        StyleRuleBase::ApplyMixin(rule) => Rc::new(StyleRuleBase::ApplyMixin(
+    let share = |value| Rc::new_in(value, Rc::allocator(rule).clone());
+    match rule.as_ref() {
+        StyleRuleBase::ApplyMixin(rule) => share(StyleRuleBase::ApplyMixin(
             StyleRuleApplyMixin::CopyWithRules(
                 rule,
                 rule.ChildRules()
@@ -374,7 +376,7 @@ fn CloneRule(
                     .collect(),
             ),
         )),
-        StyleRuleBase::Contents(rule) => Rc::new(StyleRuleBase::Contents(
+        StyleRuleBase::Contents(rule) => share(StyleRuleBase::Contents(
             StyleRuleContentsStatement::CopyWithRules(
                 rule,
                 rule.ChildRules()
@@ -383,7 +385,7 @@ fn CloneRule(
                     .collect(),
             ),
         )),
-        StyleRuleBase::Result(rule) => Rc::new(StyleRuleBase::Result(
+        StyleRuleBase::Result(rule) => share(StyleRuleBase::Result(
             StyleRuleResult::CopyWithRules(
                 rule,
                 rule.ChildRules()
@@ -2243,7 +2245,7 @@ impl RuleSet {
     pub fn AddChildRules(
         &mut self,
         parent_rule: Option<StyleRuleRef>,
-        rules: &[Rc<StyleRuleBase>],
+        rules: &[StyleRuleBaseRef],
         medium: &MediaQueryEvaluator,
         mixins: Option<&MixinMap>,
         flags: AddRuleFlags,
@@ -2400,9 +2402,9 @@ impl RuleSet {
                         unreachable!()
                     };
                     let source = if apply.HasContentsBlock() {
-                        Some(applying.invoking_apply_rule.as_ref())
+                        Some(&applying.invoking_apply_rule)
                     } else if !rule.ChildRules().is_empty() {
-                        Some(base.as_ref())
+                        Some(base)
                     } else {
                         None
                     };
@@ -2472,7 +2474,7 @@ impl RuleSet {
     // cpp: rule_set.cc:1133-1198
     pub fn FlattenMixinLocals(
         &mut self,
-        rules: &[Rc<StyleRuleBase>],
+        rules: &[StyleRuleBaseRef],
         medium: &MediaQueryEvaluator,
         container_queries: Option<Rc<ContainerQuerySet>>,
         locals: &mut RuleSetMixinLocals,
@@ -2543,7 +2545,7 @@ impl RuleSet {
     pub fn ApplyMixin(
         &mut self,
         parent_rule: Option<StyleRuleRef>,
-        apply_base: Rc<StyleRuleBase>,
+        apply_base: StyleRuleBaseRef,
         medium: &MediaQueryEvaluator,
         mixins: Option<&MixinMap>,
         flags: AddRuleFlags,

@@ -12,6 +12,7 @@
 // cpp: third_party/blink/renderer/core/css/resolver/style_builder.cc
 #![allow(non_snake_case, dead_code, unused_variables)]
 
+use style_sheets::style_rule::StyleRuleBaseRef;
 use super::{ComputedStyleHandle, ElementResolveContext, ResolverValue, StyleResolverState};
 use crate::cascade_expansion;
 use crate::cascade_origin::CascadeOrigin;
@@ -1458,10 +1459,10 @@ impl<'a> StyleResolverState<'a> {
         }
         arguments
     }
-    pub(crate) fn FunctionAsGroup(&self, function: &StyleRuleFunctionRef) -> Rc<Vec<Rc<StyleRuleBase>>> {
+    pub(crate) fn FunctionAsGroup(&self, function: &StyleRuleFunctionRef) -> Rc<Vec<StyleRuleBaseRef>> {
         Rc::new(function.ChildRules().clone())
     }
-    pub(crate) fn RuleChildren(&self, group: &Vec<Rc<StyleRuleBase>>) -> Vec<Rc<StyleRuleBase>> {
+    pub(crate) fn RuleChildren(&self, group: &Vec<StyleRuleBaseRef>) -> Vec<StyleRuleBaseRef> {
         group.clone()
     }
     pub(crate) fn FunctionRuleKind(&self, rule: &StyleRuleBase) -> FunctionRuleKind {
@@ -1476,7 +1477,7 @@ impl<'a> StyleResolverState<'a> {
             _ => FunctionRuleKind::Other,
         }
     }
-    pub(crate) fn FunctionRuleGroup(&self, rule: &StyleRuleBase) -> Rc<Vec<Rc<StyleRuleBase>>> {
+    pub(crate) fn FunctionRuleGroup(&self, rule: &StyleRuleBase) -> Rc<Vec<StyleRuleBaseRef>> {
         let children = match rule {
             style_sheets::style_rule::StyleRuleBase::Supports(rule) => rule.ChildRules(),
             style_sheets::style_rule::StyleRuleBase::Media(rule) => rule.ChildRules(),

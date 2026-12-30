@@ -9,7 +9,10 @@ use crate::fragment_tree::{
     FragmentPaintData, LayoutResultHandle, PaintPropertiesHandle,
 };
 use crate::boundary_types::PrePaintSlot;
-use crate::fragment_data::{FragmentPaintBinding, FragmentPaintSidecar};
+use crate::fragment_data::{
+    FragmentPaintBinding, FragmentPaintSidecar, FragmentPaintSidecarRef, KeyedPaintSidecars,
+};
+use memory_allocator::MemoryAllocator;
 use crate::layout_result::LayoutResult;
 use crate::physical_box_fragment::PhysicalBoxFragment;
 use crate::physical_fragment::PhysicalFragment;
@@ -374,7 +377,7 @@ thread_local! {
 }
 
 pub(crate) struct LayoutPaintState {
-    fragment_paint_allocator: memory_allocator::MemoryAllocator,
+    fragment_paint_allocator: MemoryAllocator,
     /// The LayoutResult this state currently publishes, held for lifetime
     /// only (see the note above). Replaced in place by
     /// AdoptReplacementResult.
@@ -387,17 +390,16 @@ pub(crate) struct LayoutPaintState {
     /// immutable owner. A superseded state also keeps here the private
     /// sidecars of occurrences it first reaches after its replacement was
     /// published.
-    fallback:
-        UnsafeCell<foundation::TrustedIdentityHashMap<u64, std::rc::Rc<FragmentPaintSidecar>>>,
+    fallback: UnsafeCell<KeyedPaintSidecars>,
     /// Sidecars reached through a non-first FragmentData entry, keyed by the
     /// sidecar's address; lifetime only, never looked up by fragment.
-    pinned: UnsafeCell<HashMap<usize, std::rc::Rc<FragmentPaintSidecar>>>,
+    pinned: UnsafeCell<HashMap<usize, FragmentPaintSidecarRef, std::hash::RandomState, MemoryAllocator>>,
     /// A replacement LayoutResult's state was published after this one. Its
     /// handles stay readable but never rebind a shared sidecar.
     superseded: Cell<bool>,
     /// LayoutInline objects whose FragmentData list this publication already
     /// synchronized with their inline containers.
-    synchronized_inlines: UnsafeCell<std::collections::HashSet<usize>>,
+    synchronized_inlines: UnsafeCell<std::collections::HashSet<usize, std::hash::RandomState, MemoryAllocator>>,
     /// FragmentData list synchronization counts since the last report
     /// (TakeFragmentDataSyncCounts); the next publication traces them.
     fragment_data_sync: Cell<FragmentDataSyncCounts>,
@@ -418,17 +420,22 @@ pub(crate) struct LayoutPaintState {
 impl LayoutPaintState {
     pub(crate) fn New(
         result: &LayoutResult,
-        fragment_paint_allocator: memory_allocator::MemoryAllocator,
+        fragment_paint_allocator: MemoryAllocator,
     ) -> Arc<Self> {
         Arc::new(Self {
-            fragment_paint_allocator,
             result: UnsafeCell::new(foundation::Persistent::from_ptr(
                 result as *const LayoutResult as *mut LayoutResult as *mut (),
             )),
-            fallback: UnsafeCell::new(Default::default()),
-            pinned: UnsafeCell::new(Default::default()),
+            fallback: UnsafeCell::new(KeyedPaintSidecars::with_hasher_in(
+                Default::default(),
+                fragment_paint_allocator.clone(),
+            )),
+            pinned: UnsafeCell::new(HashMap::new_in(fragment_paint_allocator.clone())),
             superseded: Cell::new(false),
-            synchronized_inlines: UnsafeCell::new(Default::default()),
+            synchronized_inlines: UnsafeCell::new(std::collections::HashSet::new_in(
+                fragment_paint_allocator.clone(),
+            )),
+            fragment_paint_allocator,
             fragment_data_sync: Cell::new(FragmentDataSyncCounts::default()),
             publication: Cell::new(0),
             generation: Cell::new(1),
@@ -473,11 +480,15 @@ impl LayoutPaintState {
     pub(crate) fn InheritFrom(&self, previous: &Self) {
         let last = previous.publication.get();
         let fallback = unsafe { &*previous.fallback.get() };
-        let inherited: foundation::TrustedIdentityHashMap<_, _> = fallback
-            .iter()
-            .filter(|(_, sidecar)| sidecar.Binding().publication == last)
-            .map(|(instance, sidecar)| (*instance, std::rc::Rc::clone(sidecar)))
-            .collect();
+        let mut inherited = KeyedPaintSidecars::with_hasher_in(
+            Default::default(),
+            self.fragment_paint_allocator.clone(),
+        );
+        inherited.extend(
+            fallback.iter()
+                .filter(|(_, sidecar)| sidecar.Binding().publication == last)
+                .map(|(instance, sidecar)| (*instance, std::rc::Rc::clone(sidecar))),
+        );
         *unsafe { &mut *self.fallback.get() } = inherited;
         self.resource_epoch.set(previous.resource_epoch.get());
         *unsafe { &mut *self.document_resources.get() } = previous.DocumentResources().cloned();
@@ -622,13 +633,13 @@ impl LayoutPaintState {
     fn FallbackSidecar(&self, instance: u64) -> *const FragmentPaintSidecar {
         let sidecar = unsafe { &mut *self.fallback.get() }
             .entry(instance)
-            .or_insert_with(FragmentPaintSidecar::New);
+            .or_insert_with(|| FragmentPaintSidecar::NewIn(&self.fragment_paint_allocator));
         std::rc::Rc::as_ptr(sidecar)
     }
 
     /// Keep a sidecar reached through a FragmentData that
     /// FragmentDataList::Shrink may drop alive for this state's leases.
-    fn Pin(&self, sidecar: &std::rc::Rc<FragmentPaintSidecar>) -> *const FragmentPaintSidecar {
+    fn Pin(&self, sidecar: &FragmentPaintSidecarRef) -> *const FragmentPaintSidecar {
         let pointer = std::rc::Rc::as_ptr(sidecar);
         unsafe { &mut *self.pinned.get() }
             .entry(pointer as usize)
@@ -657,7 +668,9 @@ impl LayoutPaintState {
                     let context = fragment.layout_object_ptr();
                     if !context.is_null() && !box_fragment.GetBreakToken().is_null() {
                         let first = unsafe { &*context }.PaintSidecarFragments().front();
-                        return std::rc::Rc::as_ptr(first.KeyedPaintSidecar(instance));
+                        return std::rc::Rc::as_ptr(
+                            first.KeyedPaintSidecar(instance, &self.fragment_paint_allocator),
+                        );
                     }
                     return self.FallbackSidecar(instance);
                 }
@@ -684,7 +697,7 @@ impl LayoutPaintState {
                             None => list.front(),
                         }
                     };
-                let sidecar = fragment_data.OwnPaintSidecar();
+                let sidecar = fragment_data.OwnPaintSidecar(&self.fragment_paint_allocator);
                 if std::ptr::eq(fragment_data, list.front()) {
                     std::rc::Rc::as_ptr(sidecar)
                 } else {
@@ -700,7 +713,8 @@ impl LayoutPaintState {
                     .and_then(|item| unsafe { item.GetLayoutObject().as_ref() })
                 {
                     Some(object) => std::rc::Rc::as_ptr(
-                        object.PaintSidecarFragments().front().KeyedPaintSidecar(instance),
+                        object.PaintSidecarFragments().front()
+                            .KeyedPaintSidecar(instance, &self.fragment_paint_allocator),
                     ),
                     None => self.FallbackSidecar(instance),
                 }

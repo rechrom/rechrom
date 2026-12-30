@@ -957,6 +957,7 @@ LinearMemory                  current addressable capacity
 │   │   ├── Browser           injected owner tree
 │   │   │   ├── CodeCache     shared across Pages in the profile
 │   │   │   ├── WebIDL        profile's generated DOM bootstrap source
+│   │   │   ├── WebIDLRegistry  shared interface and member lookup tables
 │   │   │   ├── QuickJSCallFrames  shared bytecode call frame arenas
 │   │   │   ├── LayoutHeap    shared GC pages, large objects and metadata
 │   │   │   ├── UserAgentStyleSheets  shared default and media sheets
@@ -978,8 +979,11 @@ LinearMemory                  current addressable capacity
 │   │   │       │   ├── HTMLParser    token and attribute storage
 │   │   │       │   └── StyleSheets   ParsedRules, BlinkString and CSSOM
 │   │   │       ├── Resources ResourceRequests, ResponseBody, ModuleSource and ImagePixels
-│   │   │       ├── Layout    FragmentPaint payloads
+│   │   │       ├── Layout
+│   │   │       │   ├── ObjectTree      managed records and attachment indexes
+│   │   │       │   └── FragmentPaint   fragment sidecars, state and payloads
 │   │   │       ├── Paint     shared display item buffers
+│   │   │       │   └── PrePaint   client directory, walk buffers and property maps
 │   │   │       ├── QuickJS   VM allocations, HostFunctions, ModuleLoader
 │   │   │       │   ├── HostGraph       wrapper indexes and traced references
 │   │   │       │   └── SourceMetadata  diagnostic source and positions
@@ -996,7 +1000,8 @@ LinearMemory                  current addressable capacity
 - `AtomicStrings` is shared by all workers of one WASM memory. Its table
   can retain capacity after individual strings are dropped. `DecodedFonts`
   follows the lifetime of the decoded data, including cached faces.
-- A profile retains its generated WebIDL source. The renderer initializes
+- A profile retains its generated WebIDL source. The Web host binds the
+  shared WebIDL lookup tables before any realm accesses them. The renderer initializes
   its QuickJS call frame arena on first bytecode execution. Pages sharing
   that renderer reuse the same storage. This is Rust heap backing for VM
   calls. The WASM execution stack and WASI worker stacks are separate.

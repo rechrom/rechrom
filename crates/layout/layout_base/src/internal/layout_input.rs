@@ -982,6 +982,7 @@ pub struct BaseBackgroundFacts {
 #[derive(Clone)]
 pub struct FrameLayoutState {
     /// Retained across layout updates, independent of frame geometry.
+    pub(crate) object_tree_allocator: memory_allocator::MemoryAllocator,
     pub(crate) fragment_paint_allocator: memory_allocator::MemoryAllocator,
     /// The local root LocalFrameView's base background, once the embedder
     /// set it; None keeps the opaque white default.
@@ -1044,6 +1045,7 @@ pub struct FrameLayoutState {
 impl Default for FrameLayoutState {
     fn default() -> Self {
         Self {
+            object_tree_allocator: Default::default(),
             fragment_paint_allocator: Default::default(),
             base_background: None,
             available_size: Size::default(),

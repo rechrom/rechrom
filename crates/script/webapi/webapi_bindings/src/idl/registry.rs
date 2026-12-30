@@ -7,7 +7,10 @@
 // Consulted by name on every generated host call (Declaring, Interface):
 // WTF-style string hashing (foundation::identity_hash), as Blink's
 // AtomicString-keyed tables, not a keyed SipHash.
-use foundation::TrustedIdentityHashMap as HashMap;
+use memory_allocator::MemoryAllocator;
+type NameMap<T> = std::collections::HashMap<
+    &'static str, T, foundation::TrustedIdentityBuildHasher, MemoryAllocator,
+>;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum IDLConstantValue {
@@ -154,14 +157,29 @@ impl<'a> IDLDispatchKey<'a> {
 }
 
 /// All registered interfaces of one realm's bindings.
-#[derive(Default)]
 pub struct IDLRegistry {
-    interfaces: HashMap<&'static str, &'static IDLInterfaceEntry>,
+    owner: MemoryAllocator,
+    interfaces: NameMap<&'static IDLInterfaceEntry>,
     /// Member name -> the registered interfaces declaring it.
-    declaring: HashMap<&'static str, Vec<IDLDeclaration>>,
+    declaring: NameMap<Vec<IDLDeclaration, MemoryAllocator>>,
+}
+
+impl Default for IDLRegistry {
+    fn default() -> Self {
+        Self::new_in(Default::default())
+    }
 }
 
 impl IDLRegistry {
+    pub fn new_in(owner: MemoryAllocator) -> Self {
+        Self {
+            interfaces: NameMap::with_hasher_in(Default::default(), owner.clone()),
+            declaring: NameMap::with_hasher_in(Default::default(), owner.clone()),
+            owner,
+        }
+    }
+
+
     pub fn Register(&mut self, entries: &[&'static IDLInterfaceEntry]) {
         for entry in entries {
             let previous = self.interfaces.insert(entry.name, entry);
@@ -181,7 +199,9 @@ impl IDLRegistry {
             });
             let stringifier = entry.stringifier.then(|| IDLDispatchKey::Named("toString"));
             for member in members.chain(stringifier) {
-                let declaring = self.declaring.entry(member.name).or_default();
+                // Most names have a single declaring interface.
+                let declaring = self.declaring.entry(member.name)
+                    .or_insert_with(|| Vec::with_capacity_in(1, self.owner.clone()));
                 if let Some(existing) = declaring.iter_mut().find(|d| d.interface.name == entry.name) {
                     if existing.member.index.is_none() {
                         existing.member = member;

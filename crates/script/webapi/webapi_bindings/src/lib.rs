@@ -8,6 +8,7 @@
 //! embedding API and value roots,
 //! never a document engine (`dom`, `style`, `layout`, `paint`,
 //! `interaction`); guard: `tools/crate_ladder`.
+#![feature(allocator_api)]
 #![allow(non_snake_case)]
 
 pub mod arguments;

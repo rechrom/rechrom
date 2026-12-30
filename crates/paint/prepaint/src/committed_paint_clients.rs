@@ -26,7 +26,7 @@
 use std::collections::HashSet;
 use std::sync::{Arc, Weak};
 
-use foundation::TrustedIdentityHashMap as HashMap;
+use memory_allocator::MemoryAllocator;
 use layout::result::{FragmentPaintData, PaintFragmentCursor};
 
 use crate::fragment_data::PrePaintFragmentData;
@@ -72,15 +72,24 @@ struct CommittedClientOccurrence {
 
 /// DisplayItemClient id -> the occurrence the PrePaint walk last visited
 /// that carries it.
-#[derive(Default)]
 pub(crate) struct CommittedClientDirectory {
-    occurrences: HashMap<u64, CommittedClientOccurrence>,
+    occurrences: std::collections::HashMap<
+        u64, CommittedClientOccurrence, foundation::TrustedIdentityBuildHasher, MemoryAllocator,
+    >,
     /// Dead entries are swept once the directory has doubled since the last
     /// sweep (amortized O(1) per registration).
     prune_at: usize,
 }
 
 impl CommittedClientDirectory {
+    pub(crate) fn new_in(owner: MemoryAllocator) -> Self {
+        Self {
+            occurrences: std::collections::HashMap::with_hasher_in(Default::default(), owner),
+            prune_at: 0,
+        }
+    }
+
+
     /// The resident occurrence that carries `id`, if its FragmentData lives.
     fn Live(&self, id: u64) -> Option<PaintFragmentCursor<'static>> {
         self.occurrences

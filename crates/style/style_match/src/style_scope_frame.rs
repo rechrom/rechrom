@@ -9,7 +9,7 @@
 // only for one match request, so DOM mutation cannot leave stale activations.
 #![allow(non_snake_case)]
 
-use crate::css_selector_list::CSSSelectorList;
+use crate::css_selector_list::{CSSSelectorList, CSSSelectorListRef};
 use crate::match_flags::MatchFlags;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -18,8 +18,8 @@ use std::rc::Rc;
 /// The compiled `@scope (<from>) to (<to>)` boundaries and parent chain of a
 /// rule, as SelectorChecker reads Blink's StyleScope.
 pub struct StyleScope {
-    pub from: Option<Rc<CSSSelectorList>>,
-    pub to: Option<Rc<CSSSelectorList>>,
+    pub from: Option<CSSSelectorListRef>,
+    pub to: Option<CSSSelectorListRef>,
     pub parent: Option<Rc<StyleScope>>,
     // cpp: style_scope_data.h:20-45. A shared StyleSheetContents can back
     // multiple CSSStyleSheets, so one parser-owned StyleScope may be
@@ -30,10 +30,10 @@ impl StyleScope {
     pub fn Parent(&self) -> Option<&Rc<StyleScope>> {
         self.parent.as_ref()
     }
-    pub fn From(&self) -> Option<&Rc<CSSSelectorList>> {
+    pub fn From(&self) -> Option<&CSSSelectorListRef> {
         self.from.as_ref()
     }
-    pub fn To(&self) -> Option<&Rc<CSSSelectorList>> {
+    pub fn To(&self) -> Option<&CSSSelectorListRef> {
         self.to.as_ref()
     }
     // cpp: StyleScopeData::TriggersScope (style_scope_data.h:20-45).

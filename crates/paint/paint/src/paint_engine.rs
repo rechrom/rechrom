@@ -1238,7 +1238,11 @@ impl PaintEngine {
         Self::default()
     }
     pub fn new_in(allocator: memory_allocator::MemoryAllocator) -> Self {
-        Self { allocator, ..Self::default() }
+        Self {
+            pre_paint: PrePaintTreeWalk::new_in(allocator.child("PrePaint")),
+            allocator,
+            ..Self::default()
+        }
     }
     pub fn ResetForDocument(&mut self) {
         *self = Self::new_in(self.allocator.clone());

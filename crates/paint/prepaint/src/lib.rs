@@ -1,3 +1,4 @@
+#![feature(allocator_api, btreemap_alloc)]
 #![allow(non_snake_case)]
 
 //! PrePaint property, coordinate, cull, and invalidation lifecycle.

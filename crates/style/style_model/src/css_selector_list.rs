@@ -33,6 +33,7 @@ use foundation::String;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+pub type CSSSelectorListRef = Rc<CSSSelectorList, memory_allocator::MemoryAllocator>;
 
 // The storage is the same flat array of simple selectors as Blink. Traversal
 // reads end bits; Vec's length is solely the Rust memory ownership boundary.
@@ -40,35 +41,42 @@ use std::rc::Rc;
 pub struct CSSSelectorList {
     selectors_: Vec<CSSSelector, memory_allocator::MemoryAllocator>,
 }
-thread_local! { static EMPTY: RefCell<Option<Rc<CSSSelectorList>>> = const { RefCell::new(None) }; }
+thread_local! { static EMPTY: RefCell<Option<CSSSelectorListRef>> = const { RefCell::new(None) }; }
 impl CSSSelectorList {
+    pub fn IntoRef(self) -> CSSSelectorListRef {
+        let owner = self.allocator().clone();
+        Rc::new_in(self, owner)
+    }
+
     pub fn allocator(&self) -> &memory_allocator::MemoryAllocator {
         self.selectors_.allocator()
     }
 
     // cpp: css_selector_list.cc:42-55
-    pub fn Empty() -> Rc<Self> {
+    pub fn Empty() -> CSSSelectorListRef {
         EMPTY.with(|slot| {
             let mut slot = slot.borrow_mut();
             slot.get_or_insert_with(|| {
                 let mut first = CSSSelector::default();
                 first.SetMatch(MatchType::kInvalidList);
-                Rc::new(Self {
+                Self {
                     selectors_: memory_allocator::MemoryAllocator::default().adopt_vec(vec![first]),
-                })
+                }
+                .IntoRef()
             })
             .clone()
         })
     }
     // cpp: css_selector_list.cc:93-123; ownership move replaces memcpy/memset.
-    pub fn AdoptSelectorVector(mut selectors: Vec<CSSSelector>) -> Rc<Self> {
+    pub fn AdoptSelectorVector(mut selectors: Vec<CSSSelector>) -> CSSSelectorListRef {
         if selectors.is_empty() {
             return Self::Empty();
         }
         selectors.last_mut().unwrap().SetLastInSelectorList(true);
-        Rc::new(Self {
+        Self {
             selectors_: memory_allocator::MemoryAllocator::default().adopt_vec(selectors),
-        })
+        }
+        .IntoRef()
     }
     /// Keep only the accepted selectors, without retaining the parser's
     /// spare capacity or cloning its individual selector objects.
@@ -174,13 +182,14 @@ impl CSSSelectorList {
         }
     }
     // cpp: css_selector_list.cc:57-91
-    pub fn Copy(&self) -> Rc<Self> {
+    pub fn Copy(&self) -> CSSSelectorListRef {
         if self.IsInvalidWithoutUnparsed() {
             return Self::Empty();
         }
-        Rc::new(Self {
+        Self {
             selectors_: self.selectors_.allocator().adopt_vec(self.CopySelectors()),
-        })
+        }
+        .IntoRef()
     }
     pub fn CopySelectors(&self) -> Vec<CSSSelector> {
         Self::CopyFromSelectors(Some(&self.selectors_))
@@ -234,7 +243,7 @@ impl CSSSelectorList {
     }
     // cpp: css_selector_list.cc:146-174. Option is the source identity comparison:
     // None means return this; Some means adopt the actual re-nested vector.
-    pub fn RenestChanged(&self, parent: Option<Rc<CSSSelectorList>>) -> Option<Self> {
+    pub fn RenestChanged(&self, parent: Option<CSSSelectorListRef>) -> Option<Self> {
         if !self.IsValid() {
             return None;
         }
@@ -245,7 +254,7 @@ impl CSSSelectorList {
     }
     pub fn RenestSelectors(
         first: Option<CSSSelectorComplex<'_>>,
-        parent: Option<Rc<CSSSelectorList>>,
+        parent: Option<CSSSelectorListRef>,
         result: &mut Vec<CSSSelector>,
     ) -> bool {
         let Some(first) = first else {
@@ -275,9 +284,9 @@ impl CSSSelectorList {
             .map(|s| self.SelectorIndex(&s))?;
         Some(&mut self.selectors_[next])
     }
-    pub fn Renest(self: &Rc<Self>, parent: Option<Rc<CSSSelectorList>>) -> Rc<Self> {
+    pub fn Renest(self: &CSSSelectorListRef, parent: Option<CSSSelectorListRef>) -> CSSSelectorListRef {
         self.RenestChanged(parent)
-            .map_or_else(|| self.clone(), Rc::new)
+            .map_or_else(|| self.clone(), Self::IntoRef)
     }
     // cpp: css_selector_list.cc:176-187
     pub fn SelectorsText(&self) -> String {

@@ -279,8 +279,8 @@ creation. The document owns its matching indexes even when they refer
 to shared UA sheets. The shared cache keeps the parsed rules and any
 indexes retained by the sheets themselves. Each branch has three children.
 
-- `ParsedRules` owns style rule and immutable property set allocations,
-  the main selector arrays, typed property vectors,
+- `ParsedRules` owns the shared rule and selector list headers, style rules,
+  immutable property sets, the main selector arrays, typed property vectors,
   projected declaration snapshots, selector ranges, source extents,
   diagnostics and the buckets and backing arrays of the rule maps.
 - `BlinkString` owns shared string headers, UTF-16 units and projections for
@@ -308,11 +308,16 @@ into its own allocation. Temporary decoder storage, independent canvas and
 Skia conversions, CSS value objects and plain URL or script copies can
 still fall outside these branches.
 
-A frame's LayoutEngine receives the Page's `Layout` allocator. Its
-`FragmentPaint` child owns reference-counted paint properties. A new
-publication can share the payload. A copy-on-write edit charges only the
-new backing to the same owner. The Page supplies a separate `Paint`
-allocator for replay operations. Paint artifacts, moved records and
+A frame's LayoutEngine receives the Page's `Layout` allocator.
+`ObjectTree` covers managed records, attachment maps and input indexes.
+The renderer's GC arena remains under `LayoutHeap`. `FragmentPaint` owns the
+fragment sidecars, their pre-paint state and reference-counted paint
+properties. A new publication can share the payload. A copy-on-write edit
+charges only the new backing to the same owner.
+
+The Page supplies a separate `Paint` allocator for replay operations. Its
+`PrePaint` child tracks the client directory, property slot maps and walk
+buffers. Paint artifacts, moved records and
 compositor leases share the same operation buffer. The allocator survives
 a document reset and follows the actual buffer through copy-on-write.
 
@@ -327,8 +332,11 @@ owns the callback, its holder, constant captures, reusable callback arguments,
 host function handles and the context's weak registry. `HostGraph` owns the agent's wrapper indexes, retained graph
 edges, root sets and traced JS references. A traced cell keeps its allocator
 until QuickJS finalizes it, including after namespace adoption. The
-profile's generated DOM bootstrap source lives under `WebIDL`. Each
-renderer binds the existing shared QuickJS bytecode call frame arena to
+profile's generated DOM bootstrap source lives under `WebIDL`. Hosts
+owning the entire runtime can bind the shared interface and declaration
+indexes once through `webapi::dom_bindings::set_binding_table_allocator`
+before any realm uses them. The WASM host assigns them to `WebIDLRegistry`.
+Each renderer binds the existing shared QuickJS bytecode call frame arena to
 `QuickJSCallFrames` at startup. It reserves its buffer on first use and
 retains it between calls and across Pages. Oversize frames still use the
 fallible temporary allocation path.

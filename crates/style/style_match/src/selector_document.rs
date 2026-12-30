@@ -22,7 +22,7 @@
 use crate::css_selector::{
     CSSSelectorComplex, MatchType, PseudoType, QualifiedName, RelationType,
 };
-use crate::css_selector_list::CSSSelectorList;
+use crate::css_selector_list::{CSSSelectorList, CSSSelectorListRef};
 use crate::match_flags::MatchFlags;
 use crate::parser::css_selector_parser::{
     CSSSelectorParser, SelectorParserContext, SelectorParserOptions,
@@ -1925,7 +1925,7 @@ impl SelectorDocumentState {
         let mut parent = None;
         for record in scopes {
             let parse =
-                |text: &str, nesting| -> Result<Rc<CSSSelectorList>, SelectorQueryError> {
+                |text: &str, nesting| -> Result<CSSSelectorListRef, SelectorQueryError> {
                     let text = foundation::String::from(text);
                     let list = CSSSelectorList::AdoptSelectorVector(
                         CSSSelectorParser::ParseScopeBoundary(

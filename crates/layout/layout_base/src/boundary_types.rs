@@ -346,11 +346,17 @@ impl<Paint: Clone> std::ops::DerefMut for PaintPropertiesHandle<Paint> {
 /// single-writer discipline of `PaintFragmentCursor::PaintDataMut`.
 #[derive(Default)]
 pub struct PrePaintSlot {
-    value: std::cell::UnsafeCell<Option<Box<dyn std::any::Any>>>,
+    owner: memory_allocator::MemoryAllocator,
+    value: std::cell::UnsafeCell<Option<Box<dyn std::any::Any, memory_allocator::MemoryAllocator>>>,
 }
 
 #[allow(non_snake_case)]
 impl PrePaintSlot {
+    pub(crate) fn new_in(owner: memory_allocator::MemoryAllocator) -> Self {
+        Self { owner, value: Default::default() }
+    }
+
+
     /// Whether PrePaint has not written this occurrence yet (or cleared it).
     pub fn IsEmpty(&self) -> bool {
         unsafe { &*self.value.get() }.is_none()
@@ -384,7 +390,7 @@ impl PrePaintSlot {
     #[allow(clippy::mut_from_ref)]
     pub unsafe fn Ensure<T: std::any::Any + Default>(&self) -> &mut T {
         unsafe { &mut *self.value.get() }
-            .get_or_insert_with(|| Box::new(T::default()))
+            .get_or_insert_with(|| Box::new_in(T::default(), self.owner.clone()))
             .downcast_mut::<T>()
             .expect("PrePaint slot holds another state type")
     }
@@ -911,6 +917,25 @@ pub use paint_input_types::layout_input::{StickyAxisPaintData, StickyPositionPai
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pre_paint_slot_charges_once_and_releases_on_clear_or_drop() {
+        let owner = memory_allocator::MemoryAllocator::new("FragmentPaint");
+        let slot = PrePaintSlot::new_in(owner.clone());
+        let live = || owner.stats().unwrap().live_bytes;
+        assert_eq!(live(), 0);
+        unsafe {
+            slot.Ensure::<[u64; 8]>()[0] = 17;
+            assert_eq!(slot.Ensure::<[u64; 8]>()[0], 17);
+            assert_eq!(live(), 64);
+            slot.Clear();
+            assert_eq!(live(), 0);
+            slot.Ensure::<u32>();
+        }
+        assert_eq!(live(), 4);
+        drop(slot);
+        assert_eq!(live(), 0);
+    }
 
     #[test]
     fn fragment_paint_copy_on_write_keeps_the_original_allocator() {

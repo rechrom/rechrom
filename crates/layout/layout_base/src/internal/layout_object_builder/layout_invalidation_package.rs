@@ -432,7 +432,10 @@ pub(super) fn finish_update(tree: &mut LayoutObjectTree) {
     let mut retire_trace =
         crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::RetireObjects);
     retire_trace.set("objects", storage.pending.len() as f64);
-    let pending = std::mem::take(&mut storage.pending);
+    let pending = std::mem::replace(
+        &mut storage.pending,
+        HashMap::new_in(storage.owner.clone()),
+    );
     for old in pending.values() {
         if !unsafe { &*old.object }.WasDestroyedForTreeUpdate() {
             unsafe { &mut *old.object }.Destroy();

@@ -707,6 +707,7 @@ impl LayoutEngine {
             user_scroll_disposal_queues_: Default::default(),
             scrollbar_activity_queues_: Default::default(),
             frame_state_: Rc::new(FrameLayoutState {
+                object_tree_allocator: allocator.child("ObjectTree"),
                 fragment_paint_allocator: allocator.child("FragmentPaint"),
                 ..Default::default()
             }),

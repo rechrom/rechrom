@@ -4,6 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+memory_allocator = { path = "../../base/memory_allocator" }
 dom_values = { path = "../../base/dom_values" }
 style_values = { path = "../../base/style_values" }
 gfx = { path = "../../base/gfx" }

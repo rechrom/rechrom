@@ -23,7 +23,7 @@ use super::css_parser_token::{
 use super::css_parser_token_stream::{BlockGuard, CSSParserTokenStream, TokenStreamTokenizer};
 use super::css_tokenizer::CSSTokenizer;
 use crate::css_selector::*;
-use crate::css_selector_list::CSSSelectorList;
+use crate::css_selector_list::{CSSSelectorList, CSSSelectorListRef};
 use foundation::StringView;
 use foundation::{AtomicString, String};
 use style_values::{CSSValueID};
@@ -525,7 +525,7 @@ pub struct SelectorParserOptions<'a> {
     pub namespace_context: Option<&'a StyleSheetNamespaces>,
     // cpp: css_selector_parser.h:251 parent_rule_for_nesting_ (StyleRule*); the
     // selector list the parent StyleRule shares (see CSSSelector::ParentRule).
-    pub parent_rule_for_nesting: Option<Rc<CSSSelectorList>>,
+    pub parent_rule_for_nesting: Option<CSSSelectorListRef>,
     pub features: SelectorParserFeatures,
     pub ua_sheet_mode: bool,
     pub runtime_context: Option<&'a dyn CSSSelectorRuntime>,
@@ -715,7 +715,7 @@ impl<'c> Parser<'c> {
             disallow_pseudo,
         )
     }
-    fn adopt_range(&self, range: Range<usize>) -> Rc<CSSSelectorList> {
+    fn adopt_range(&self, range: Range<usize>) -> CSSSelectorListRef {
         let list =
             CSSSelectorList::AdoptSelectorVector(self.output.borrow()[range.clone()].to_vec());
         self.output.borrow_mut().truncate(range.start);
@@ -1003,7 +1003,7 @@ impl<'c> Parser<'c> {
         &mut self,
         s: &mut CSSParserTokenStream<'_, T>,
         flags: &mut ResultFlags,
-    ) -> Option<Rc<CSSSelectorList>> {
+    ) -> Option<CSSSelectorListRef> {
         if self.in_supports_parsing {
             let range = self.list(s, false, true, CSSNestingType::kNone, flags)?;
             let list = self.adopt_range(range);
@@ -1041,7 +1041,7 @@ impl<'c> Parser<'c> {
     fn nth_child_of_selectors<T: TokenStreamTokenizer>(
         &mut self,
         s: &mut CSSParserTokenStream<'_, T>,
-    ) -> Option<Rc<CSSSelectorList>> {
+    ) -> Option<CSSSelectorListRef> {
         if s.Peek().GetType() != kIdentToken
             || s.Peek().Value().ToAtomicString().ToAsciiLower() != AtomicString::from_str("of")
         {
@@ -2758,7 +2758,7 @@ impl CSSSelectorParser {
         stream: &mut CSSParserTokenStream<'_, T>,
         context: &SelectorParserContext,
         options: &SelectorParserOptions<'_>,
-    ) -> Option<Rc<CSSSelectorList>> {
+    ) -> Option<CSSSelectorListRef> {
         let mut parser = Parser::new(context, options, false);
         stream.ConsumeWhitespace();
         parser.forgiving_relative_list(stream, &mut ResultFlags::default())

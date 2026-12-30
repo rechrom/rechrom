@@ -2,6 +2,7 @@
 
 use foundation::StableSort;
 use std::cell::Cell;
+use memory_allocator::MemoryAllocator;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
@@ -967,7 +968,7 @@ pub struct PrePaintTreeWalk {
     visual_viewport_scroll_offset:
         Option<(foundation::CompositorElementId, gfx::Vector2dF)>,
     /// The slot keys `RegisterProperty` handed out in this pass.
-    property_keys: BTreeMap<u64, PaintPropertyKey>,
+    property_keys: BTreeMap<u64, PaintPropertyKey, MemoryAllocator>,
     /// The Layout result the last committed walk visited and the root of its
     /// fragment tree. Every value PrePaint produced lives in that result's
     /// FragmentData; the lease keeps the root cursor (and the occurrences the
@@ -1020,8 +1021,8 @@ pub struct PrePaintTreeWalk {
     /// The (slot id, key) of every property slot registered by the builds
     /// in progress (BuildNode drains its own range into NodeCache::own_keys),
     /// and the change each in-place slot update reported.
-    own_key_log: Vec<(u64, PaintPropertyKey)>,
-    own_change_log: Vec<PaintPropertyChangeType>,
+    own_key_log: Vec<(u64, PaintPropertyKey), MemoryAllocator>,
+    own_change_log: Vec<PaintPropertyChangeType, MemoryAllocator>,
     /// Decision D2: the logical out-of-flow effect parent is found in the
     /// builder context. Every visited paint-state occurrence of a
     /// LayoutObject (by node id) records the effect state its logical
@@ -1032,7 +1033,7 @@ pub struct PrePaintTreeWalk {
     logical_effects_changed: HashSet<u64>,
     /// Node ids of the paint-state-establishing physical ancestors of the
     /// object being visited (0 for one that establishes none).
-    physical_ancestor_ids: Vec<u64>,
+    physical_ancestor_ids: Vec<u64, MemoryAllocator>,
     /// DisplayItemClient ids of the objects on the walk's stack.
     walk_ancestors: Vec<u64>,
     /// Walk-scoped: objects the walk must reach even when no dirty bit leads
@@ -1077,7 +1078,7 @@ pub struct PrePaintTreeWalk {
     /// Slots a visited object no longer owns (ObjectPaintProperties::Clear*,
     /// object_paint_properties.h:86); released at the end of the walk unless
     /// another object registered the same key.
-    released_property_keys: Vec<PaintPropertyKey>,
+    released_property_keys: Vec<PaintPropertyKey, MemoryAllocator>,
     /// DisplayItemClient id -> the visited occurrence carrying it, kept by
     /// the walk for the committed paint's client validation
     /// (committed_paint_clients; paint_controller.cc:127-143).
@@ -1104,11 +1105,11 @@ pub struct PrePaintTreeWalk {
     layout_shift_subframes: HashMap<u64, crate::layout_shift_tracker::LayoutShiftFrame>,
     /// Walk-scoped: the owner clients of the embedded frames the walk is
     /// inside, innermost last (empty in the local root's document).
-    layout_shift_frame_stack: Vec<u64>,
+    layout_shift_frame_stack: Vec<u64, MemoryAllocator>,
     /// Walk-scoped: the layout shift context of each object on the walk's
     /// stack (PaintInvalidatorContext's parent_context and the tree
     /// builder's layout shift root deltas its children inherit).
-    layout_shift_parents: Vec<crate::layout_shift_tracker::LayoutShiftContext>,
+    layout_shift_parents: Vec<crate::layout_shift_tracker::LayoutShiftContext, MemoryAllocator>,
     /// Blink's device scale factor over Rechrom's DIPs for this walk.
     layout_shift_device_scale: f64,
     /// NotifyPrePaintFinished's reports of the walks since the paint engine
@@ -1118,12 +1119,18 @@ pub struct PrePaintTreeWalk {
 
 impl Default for PrePaintTreeWalk {
     fn default() -> Self {
+        Self::new_in(Default::default())
+    }
+}
+
+impl PrePaintTreeWalk {
+    pub fn new_in(owner: MemoryAllocator) -> Self {
         Self {
             next_property_id: 1,
-            property_node_store: Default::default(),
+            property_node_store: PaintPropertyNodeStore::new_in(owner.clone()),
             visual_viewport_state: None,
             visual_viewport_scroll_offset: None,
-            property_keys: BTreeMap::new(),
+            property_keys: BTreeMap::new_in(owner.clone()),
             retained_source_lease: None,
             retained_root: None,
             pending_source_lease: None,
@@ -1148,11 +1155,11 @@ impl Default for PrePaintTreeWalk {
             requires_main_thread_for_background_attachment_fixed: None,
             view_background_geometry_changed: false,
             view_background_rects: None,
-            own_key_log: Vec::new(),
-            own_change_log: Vec::new(),
+            own_key_log: Vec::new_in(owner.clone()),
+            own_change_log: Vec::new_in(owner.clone()),
             logical_effect_contexts: HashMap::default(),
             logical_effects_changed: HashSet::new(),
-            physical_ancestor_ids: Vec::new(),
+            physical_ancestor_ids: Vec::new_in(owner.clone()),
             walk_ancestors: Vec::new(),
             must_visit_clients: HashSet::new(),
             local_frame_ancestors: HashSet::new(),
@@ -1168,15 +1175,15 @@ impl Default for PrePaintTreeWalk {
             deferred_paint_flag_clears: Vec::new(),
             consuming_walks: 0,
             recorded_consuming_walks: 0,
-            released_property_keys: Vec::new(),
-            committed_clients: Default::default(),
+            released_property_keys: Vec::new_in(owner.clone()),
+            committed_clients: crate::committed_paint_clients::CommittedClientDirectory::new_in(owner.clone()),
             properties_changed_outside_walk: false,
             root_context_changed: true,
             must_build_clients: HashSet::new(),
             layout_shift: Default::default(),
             layout_shift_subframes: Default::default(),
-            layout_shift_frame_stack: Vec::new(),
-            layout_shift_parents: Vec::new(),
+            layout_shift_frame_stack: Vec::new_in(owner.clone()),
+            layout_shift_parents: Vec::new_in(owner.clone()),
             layout_shift_device_scale: 1.0,
             layout_shift_reports: Vec::new(),
         }

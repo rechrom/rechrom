@@ -18,7 +18,7 @@ use crate::{
         ParsedKeyframesRule, ParsedNestedDeclarationsRule, ParsedProjectionRule,
         ParsedStyleRule, ParsedStyleSheet,
     },
-    style_rule::{LayerNameAsString, StyleRuleBase},
+    style_rule::{LayerNameAsString, StyleRuleBase, StyleRuleBaseRef},
 };
 use memory_allocator::AllocatedString;
 use cssom::{
@@ -1324,7 +1324,7 @@ fn AppendUnique(names: &mut Vec<std::string::String>, name: std::string::String)
 // pre-order position agrees with ParsedStyleSheet's LayerSegment identity;
 // CSS text, braces and tokens are never consulted to rediscover rule structure.
 fn AppendLayerOrder(
-    rule: &Rc<StyleRuleBase>,
+    rule: &StyleRuleBaseRef,
     parent: &str,
     source_order: &mut u32,
     layers: &mut Vec<std::string::String>,

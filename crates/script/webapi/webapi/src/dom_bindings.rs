@@ -375,6 +375,7 @@ mod collection_table;
 mod dom_exception_records;
 mod embedder;
 mod generated;
+pub use generated::set_binding_table_allocator;
 mod host_properties;
 mod invocation;
 mod member_calls;

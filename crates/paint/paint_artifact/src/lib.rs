@@ -1,4 +1,4 @@
-#![feature(allocator_api)]
+#![feature(allocator_api, btreemap_alloc)]
 #![allow(non_camel_case_types, non_snake_case, non_upper_case_globals)]
 
 //! Blink platform/graphics/paint: the recorded PaintArtifact and everything

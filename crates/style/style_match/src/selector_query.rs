@@ -46,7 +46,7 @@ use crate::css_selector::{
     AttributeMatchType, CSSSelector, CSSSelectorComplex, MatchNth, MatchType, PseudoType,
     QualifiedName, RelationType,
 };
-use crate::css_selector_list::CSSSelectorList;
+use crate::css_selector_list::{CSSSelectorList, CSSSelectorListRef};
 use crate::selector_checker::{Mode, SelectorChecker, SelectorCheckingContext};
 use crate::selector_document::{AttributeMatches, SelectorDocument};
 use crate::selector_filter::{
@@ -138,7 +138,7 @@ impl Compound {
 }
 
 pub struct SelectorQuery {
-    selector_list_: Rc<CSSSelectorList>,
+    selector_list_: CSSSelectorListRef,
     selector_start_offsets_: Vec<usize>,
     compounds_: Vec<Compound>,
     need_full_check_: bool,
@@ -152,7 +152,7 @@ impl SelectorQuery {
     fn ResetStats() {
         QUERY_STATS.with(|s| *s.borrow_mut() = QueryStats::default());
     }
-    pub fn new(selector_list: Rc<CSSSelectorList>) -> Self {
+    pub fn new(selector_list: CSSSelectorListRef) -> Self {
         assert!(
             selector_list.IsValid(),
             "SelectorQuery requires a parsed valid selector list"

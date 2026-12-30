@@ -35,7 +35,7 @@ use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicU64, Ordering};
 use crate::style_rule::{
-    ReplaceStyleRuleInVector, StyleRule, StyleRuleBase, StyleRuleFontFace, StyleRuleMedia,
+    ReplaceStyleRuleInVector, StyleRule, StyleRuleBase, StyleRuleBaseRef, StyleRuleFontFace, StyleRuleMedia,
 };
 use style_parser::css_parser_context::{CSSParserContext, DocumentHandle};
 use style_parser::css_selector_parser::StyleSheetNamespaces;
@@ -122,7 +122,7 @@ fn CounterStyleHasFailedOrCanceledSubresources(rule: &StyleRuleCounterStyle) -> 
 // changes between StartMutation and the next active-style update.
 pub struct RuleSetDiff {
     pub old: RuleSetHandle,
-    pub changed_rules: Vec<Rc<StyleRuleBase>>,
+    pub changed_rules: Vec<StyleRuleBaseRef>,
     pub new_rules: Option<RuleSetHandle>,
     pub cleared: bool,
     pub unrepresentable: bool,
@@ -137,7 +137,7 @@ impl RuleSetDiff {
             unrepresentable: false,
         }
     }
-    pub fn AddDiff(&mut self, rule: Rc<StyleRuleBase>) {
+    pub fn AddDiff(&mut self, rule: StyleRuleBaseRef) {
         self.changed_rules.push(rule)
     }
     pub fn MarkUnrepresentable(&mut self) {
@@ -154,7 +154,7 @@ impl RuleSetDiff {
 // mixin_map.h:32-62. Values retain the original StyleRuleBase allocation;
 // every entry is a Mixin variant. This preserves rule identity without copying.
 pub struct MixinMap {
-    pub mixins: HashMap<AtomicString, Rc<StyleRuleBase>>,
+    pub mixins: HashMap<AtomicString, StyleRuleBaseRef>,
     pub media_query_result_flags: MediaQueryResultFlags,
     pub media_query_set_results: Vec<MediaQuerySetResult>,
     pub map_identifier: Option<u64>,
@@ -185,7 +185,7 @@ impl MixinMap {
             .extend(other.media_query_set_results.iter().cloned());
     }
     // mixin_map.h:27-60 accessors read by RuleSet::ApplyMixin (rule_set.cc:1200-1292).
-    pub fn Mixins(&self) -> &HashMap<AtomicString, Rc<StyleRuleBase>> {
+    pub fn Mixins(&self) -> &HashMap<AtomicString, StyleRuleBaseRef> {
         &self.mixins
     }
     pub fn MapIdentifier(&self) -> Option<u64> {
@@ -247,10 +247,10 @@ pub struct StyleSheetContents {
     pub(crate) allocator: memory_allocator::MemoryAllocator,
     owner_rule: RefCell<Option<Rc<StyleRuleImport>>>,
     original_url: String,
-    pre_import_layer_statement_rules: RefCell<Vec<Rc<StyleRuleBase>>>,
-    import_rules: RefCell<Vec<Rc<StyleRuleBase>>>,
-    namespace_rules: RefCell<Vec<Rc<StyleRuleBase>>>,
-    child_rules: RefCell<Vec<Rc<StyleRuleBase>>>,
+    pre_import_layer_statement_rules: RefCell<Vec<StyleRuleBaseRef>>,
+    import_rules: RefCell<Vec<StyleRuleBaseRef>>,
+    namespace_rules: RefCell<Vec<StyleRuleBaseRef>>,
+    child_rules: RefCell<Vec<StyleRuleBaseRef>>,
     // cpp: style_sheet_contents.h:299-300 namespaces_, default_namespace_.
     namespaces: StyleSheetNamespaces,
     referenced_from_resource: RefCell<Option<Weak<Resource>>>,
@@ -389,16 +389,16 @@ impl StyleSheetContents {
     pub fn ClearOwnerRule(&self) {
         self.owner_rule.borrow_mut().take();
     }
-    pub fn ChildRules(&self) -> Ref<'_, Vec<Rc<StyleRuleBase>>> {
+    pub fn ChildRules(&self) -> Ref<'_, Vec<StyleRuleBaseRef>> {
         self.child_rules.borrow()
     }
-    pub fn PreImportLayerStatementRules(&self) -> Ref<'_, Vec<Rc<StyleRuleBase>>> {
+    pub fn PreImportLayerStatementRules(&self) -> Ref<'_, Vec<StyleRuleBaseRef>> {
         self.pre_import_layer_statement_rules.borrow()
     }
-    pub fn ImportRules(&self) -> Ref<'_, Vec<Rc<StyleRuleBase>>> {
+    pub fn ImportRules(&self) -> Ref<'_, Vec<StyleRuleBaseRef>> {
         self.import_rules.borrow()
     }
-    pub fn NamespaceRules(&self) -> Ref<'_, Vec<Rc<StyleRuleBase>>> {
+    pub fn NamespaceRules(&self) -> Ref<'_, Vec<StyleRuleBaseRef>> {
         self.namespace_rules.borrow()
     }
 
@@ -419,7 +419,7 @@ impl StyleSheetContents {
         !self.IsMutable() && self.HasSyntacticallyValidCSSHeader()
     }
     // cc:183-216
-    pub fn ParserAppendRule(self: &Rc<Self>, rule: Rc<StyleRuleBase>) {
+    pub fn ParserAppendRule(self: &Rc<Self>, rule: StyleRuleBaseRef) {
         match rule.as_ref() {
             StyleRuleBase::LayerStatement(_)
                 if self.import_rules.borrow().is_empty()
@@ -464,7 +464,7 @@ impl StyleSheetContents {
             + self.namespace_rules.borrow().len()
             + self.child_rules.borrow().len()
     }
-    pub fn RuleAt(&self, mut index: usize) -> Rc<StyleRuleBase> {
+    pub fn RuleAt(&self, mut index: usize) -> StyleRuleBaseRef {
         for rules in [
             &self.pre_import_layer_statement_rules,
             &self.import_rules,
@@ -496,8 +496,8 @@ impl StyleSheetContents {
     // cc:270-276
     pub fn ReplaceChildRuleIfExists(
         &self,
-        old: &Rc<StyleRuleBase>,
-        new: Rc<StyleRuleBase>,
+        old: &StyleRuleBaseRef,
+        new: StyleRuleBaseRef,
         hint: usize,
     ) -> usize {
         if self.is_mutable.is_empty() {
@@ -508,7 +508,7 @@ impl StyleSheetContents {
     // cc:278-372
     pub fn WrapperInsertRule(
         self: &Rc<Self>,
-        rule: Rc<StyleRuleBase>,
+        rule: StyleRuleBaseRef,
         mut index: usize,
     ) -> bool {
         if self.is_mutable.is_empty() {
@@ -913,7 +913,7 @@ impl StyleSheetContents {
             operation(diff);
         }
     }
-    pub fn NotifyRuleChanged(&self, rule: Rc<StyleRuleBase>) {
+    pub fn NotifyRuleChanged(&self, rule: StyleRuleBaseRef) {
         self.with_diff(|diff| diff.AddDiff(rule));
     }
     pub fn NotifyDiffUnrepresentable(&self) {
@@ -997,7 +997,7 @@ impl StyleSheetContents {
 
 // cc:618-684. The source intentionally skips @supports and style-rule children.
 fn ChildRulesHaveFailedOrCanceledSubresources(
-    rules: &[Rc<StyleRuleBase>],
+    rules: &[StyleRuleBaseRef],
 ) -> bool {
     for rule in rules {
         match rule.as_ref() {
@@ -1053,7 +1053,7 @@ fn MatchMediaForMixins(
 }
 // cc:797-842
 fn ExtractMixinsFromRules(
-    rules: &[Rc<StyleRuleBase>],
+    rules: &[StyleRuleBaseRef],
     medium: &MediaQueryEvaluator,
     mut mixins: Option<&mut MixinMap>,
 ) -> bool {

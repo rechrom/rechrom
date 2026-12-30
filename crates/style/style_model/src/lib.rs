@@ -1,4 +1,4 @@
-#![feature(allocator_api)]
+#![feature(allocator_api, arbitrary_self_types)]
 #![allow(non_camel_case_types, non_snake_case, non_upper_case_globals)]
 
 //! Shared data types carried across the Style pipeline.

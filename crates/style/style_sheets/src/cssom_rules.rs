@@ -40,7 +40,7 @@ use crate::parser::css_nesting_type::CSSNestingType;
 use crate::parser::css_parser_impl::{kTopLevelRules, CSSParserImpl};
 use crate::parser::css_parser_token::{BlockType, CSSParserTokenType};
 use crate::parser::css_tokenizer::CSSTokenizer;
-use crate::style_rule::{LayerNameAsString, StyleRuleBase, StyleRuleRef};
+use crate::style_rule::{LayerNameAsString, StyleRuleBase, StyleRuleBaseRef, StyleRuleRef};
 use crate::style_rule_keyframe::StyleRuleKeyframe;
 /// The sheet a CSSStyleSheet wraps (CSSStyleSheet::Contents()).
 pub use crate::style_sheet_contents::StyleSheetContents;
@@ -148,7 +148,7 @@ impl CSSOMRuleKind {
 /// holds it: the parser's own allocation, never a copy.
 #[derive(Clone)]
 pub enum CSSOMRule {
-    Rule(Rc<StyleRuleBase>),
+    Rule(StyleRuleBaseRef),
     Keyframe(Rc<StyleRuleKeyframe>),
 }
 
@@ -1853,7 +1853,7 @@ fn TouchesResources(units: &[u16]) -> bool {
 fn ReplaceTopLevelRule(
     contents: &Rc<StyleSheetContents>,
     index: usize,
-    rule: Rc<StyleRuleBase>,
+    rule: StyleRuleBaseRef,
 ) -> Result<(), CSSOMRuleMutationError> {
     let old = contents.RuleAt(index);
     let first_child = contents.PreImportLayerStatementRules().len()

@@ -3,11 +3,12 @@
 //! invalidation, slot/tree-scope dirtiness and the retained rule-candidate
 //! index (Blink StyleInvalidator, PendingInvalidations, RuleFeatureSet).
 #![allow(non_snake_case)]
+use style_model::css_selector_list::CSSSelectorListRef;
 use foundation::StableSort;
 use super::*;
 
 pub(super) struct StyleSelector {
-    pub(super) compiled_subject: Rc<CSSSelectorList>,
+    pub(super) compiled_subject: CSSSelectorListRef,
     pub(super) pseudo: Option<PseudoStyleKind>,
     pub(super) specificity: u32,
     // cpp: rule_set.cc:506-548 ExtractBestBucketingValues, rule_set.cc:588-834
