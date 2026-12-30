@@ -1,4 +1,5 @@
 // Chromium identifiers keep their source spelling.
+#![feature(allocator_api)]
 #![allow(non_snake_case, non_upper_case_globals)]
 
 mod text_decoder;

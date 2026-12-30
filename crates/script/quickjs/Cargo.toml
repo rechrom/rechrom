@@ -8,6 +8,7 @@ license = "MIT"
 description = "File-by-file Rust translation of official Bellard QuickJS 2026-06-04"
 
 [dependencies]
+memory_allocator = { path = "../../base/memory_allocator" }
 browser_tracing = { path = "../../base/tracing" }
 
 [dev-dependencies]

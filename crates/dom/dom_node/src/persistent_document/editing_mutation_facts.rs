@@ -18,7 +18,7 @@ pub enum DocumentEditingMutation {
         offset: usize,
         old_length: usize,
         new_length: usize,
-        text: Rc<[u16]>,
+        text: CharacterData,
         marker_mutation: dom_values::editing_marker_scope::MarkerMutationKind,
     },
 }

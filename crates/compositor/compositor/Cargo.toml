@@ -9,6 +9,7 @@ default = []
 chromeos = ["compositor_values/chromeos", "compositor_trees/chromeos"]
 
 [dependencies]
+image_resource = { path = "../../base/image_resource" }
 browser_tracing = { path = "../../base/tracing" }
 gfx = { path = "../../base/gfx" }
 layerize_commit = { path = "../../layerize/layerize_commit" }

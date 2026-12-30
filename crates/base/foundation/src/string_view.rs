@@ -81,12 +81,12 @@ impl StringView {
     pub fn Is8Bit(&self) -> bool {
         self.storage
             .as_ref()
-            .is_some_and(|storage| storage.latin1.is_some())
+            .is_some_and(|storage| storage.latin1().is_some())
     }
     pub fn Span8(&self) -> Option<&[u8]> {
         self.storage
             .as_ref()
-            .and_then(|storage| storage.latin1.as_ref())
+            .and_then(|storage| storage.latin1())
             .map(|bytes| &bytes[self.offset..self.offset + self.length])
     }
     // Compatibility projection for consumers still expecting UTF-16.
@@ -169,12 +169,13 @@ impl StringView {
 
     // cpp: foundation/blink_base/wtf/text/string_view.cc:272-282
     pub fn ToString(&self) -> String {
-        if self.IsNull() {
-            String::default()
-        } else if let Some(bytes) = self.Span8() {
-            String::from_latin1(bytes)
+        let Some(storage) = &self.storage else {
+            return String::default();
+        };
+        if let Some(bytes) = self.Span8() {
+            String::from_latin1_in(bytes, storage.allocator())
         } else {
-            String::from_utf16(self.Span16())
+            String::from_utf16_in(self.Span16(), storage.allocator())
         }
     }
 
@@ -269,6 +270,26 @@ mod tests {
         let view = StringView::from(&text);
         assert_eq!(view.EncodeForDebugging().Utf8(), "\"A\\n\\uD83D\"");
         assert_eq!(view.ToString(), text);
+    }
+
+    #[test]
+    fn strings_and_views_keep_their_allocator_across_slicing_and_edits() {
+        let owner = memory_allocator::MemoryAllocator::new("BlinkString");
+        let text = String::from_latin1_in(&[b'a', 0xe9, b'z'], &owner);
+        let before = owner.stats().unwrap().live_bytes;
+        let view = StringView::from(&text).Substring(1, 1);
+        drop(text);
+        assert_eq!(view.Span8(), Some([0xe9].as_slice()));
+        assert_eq!(owner.stats().unwrap().live_bytes, before);
+        let mut substring = view.ToString();
+        assert_eq!(substring.as_str(), "é");
+        assert!(owner.stats().unwrap().live_bytes > before);
+        drop(view);
+        substring.push('😀');
+        assert_eq!(substring.as_str(), "é😀");
+        assert!(owner.stats().unwrap().live_bytes >= 6 + "é😀".len());
+        drop(substring);
+        assert_eq!(owner.stats().unwrap().live_bytes, 0);
     }
 
     #[test]

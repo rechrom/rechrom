@@ -980,7 +980,7 @@ pub struct Image<'a> {
     pub height: u32,
     pub alpha_type: ImageAlphaType,
     pub rgba8: &'a [u8],
-    rgba8_owner: Option<&'a std::sync::Arc<Vec<u8>>>,
+    rgba8_owner: Option<&'a std::sync::Arc<image_resource::PixelBuffer>>,
 }
 impl<'a> Image<'a> {
     pub fn borrowed(id: u64, width: u32, height: u32, rgba8: &'a [u8]) -> Self {
@@ -993,7 +993,7 @@ impl<'a> Image<'a> {
             rgba8_owner: None,
         }
     }
-    pub fn shared(id: u64, width: u32, height: u32, rgba8: &'a std::sync::Arc<Vec<u8>>) -> Self {
+    pub fn shared(id: u64, width: u32, height: u32, rgba8: &'a std::sync::Arc<image_resource::PixelBuffer>) -> Self {
         Self {
             id,
             width,
@@ -1008,7 +1008,7 @@ impl<'a> Image<'a> {
         width: u32,
         height: u32,
         alpha_type: ImageAlphaType,
-        rgba8: &'a std::sync::Arc<Vec<u8>>,
+        rgba8: &'a std::sync::Arc<image_resource::PixelBuffer>,
     ) -> Self {
         Self {
             id,
@@ -1020,7 +1020,7 @@ impl<'a> Image<'a> {
         }
     }
     #[doc(hidden)]
-    pub fn shared_pixels(&self) -> Option<&std::sync::Arc<Vec<u8>>> {
+    pub fn shared_pixels(&self) -> Option<&std::sync::Arc<image_resource::PixelBuffer>> {
         // Public byte views may be reassigned. Only the complete owner view
         // proves immutable identity; unrelated borrowed bytes use exact comparison.
         self.rgba8_owner.filter(|owner| {

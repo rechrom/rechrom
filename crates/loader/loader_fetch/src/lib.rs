@@ -1,3 +1,4 @@
+#![feature(allocator_api)]
 #![allow(non_snake_case, non_camel_case_types)]
 
 //! Page-independent resource loading, identity and decoding.

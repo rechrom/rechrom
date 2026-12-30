@@ -691,6 +691,10 @@ impl LayoutEngine {
 
     // cpp: layoutng/layout_engine.h:21-23
     pub fn new(registry: &LayoutRegistry) -> Self {
+        Self::new_in(registry, Default::default())
+    }
+
+    pub fn new_in(registry: &LayoutRegistry, allocator: memory_allocator::MemoryAllocator) -> Self {
         registry.algorithms.validate_performance_ownership();
         registry.objects.validate_virtual_overrides();
         Self {
@@ -702,7 +706,10 @@ impl LayoutEngine {
             detached_document_elements_: Vec::new(),
             user_scroll_disposal_queues_: Default::default(),
             scrollbar_activity_queues_: Default::default(),
-            frame_state_: Rc::new(FrameLayoutState::default()),
+            frame_state_: Rc::new(FrameLayoutState {
+                fragment_paint_allocator: allocator.child("FragmentPaint"),
+                ..Default::default()
+            }),
             scroll_paint_index_: None,
             scroll_paint_index_replay_pending_: false,
             scroll_paint_index_spare_: None,

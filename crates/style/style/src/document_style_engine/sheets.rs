@@ -371,10 +371,10 @@ impl DocumentStyleEngine {
                     continue;
                 }
                 self.typed_sheet_source_parses += 1;
-                let source = foundation::String::FromUtf8(sheet.SourceText().as_bytes());
-                Rc::new(crate::parsed_style_sheet::ParseStyleSheet(
-                    &source,
-                    expected_mode,
+                let owners = document.StyleSheetAllocators();
+                let source = foundation::String::FromUtf8In(sheet.SourceText().as_bytes(), &owners.strings);
+                Rc::new(crate::parsed_style_sheet::ParseStyleSheetIn(
+                    &source, expected_mode, owners,
                 ))
             };
             let parsed = if document
@@ -438,6 +438,7 @@ impl DocumentStyleEngine {
         &mut self,
         sheets: &[(Rc<CSSStyleSheet>, CascadeOrigin)],
         media: &MediaValuesCachedData,
+        owners: &cssom::StyleSheetAllocators,
     ) -> bool {
         self.InvalidateSynchronizedStyleSheets();
         let environment_changed = self.translated_rule_set_environment.as_ref() != Some(media);
@@ -550,7 +551,7 @@ impl DocumentStyleEngine {
             if changed {
                 if let Some(typed) = self.typed_sheets.get(&key) {
                     self.translated_forced_media_rule_sets
-                        .insert(key, Rc::new(typed.BuildRuleSet(&forced_colors_evaluator)));
+                        .insert(key, Rc::new(typed.BuildRuleSetIn(&forced_colors_evaluator, owners)));
                     self.translated_rule_shadow_stats.rule_sets_built += 1;
                 }
             }
@@ -581,7 +582,7 @@ impl DocumentStyleEngine {
             } else {
                 &evaluator
             };
-            let rule_set = Rc::new(typed.BuildRuleSet(medium));
+            let rule_set = Rc::new(typed.BuildRuleSetIn(medium, owners));
             self.shared_rule_sets
                 .insert(contents_key, (Rc::downgrade(typed), rule_set.clone()));
             self.translated_rule_sets.insert(key, rule_set);
@@ -1033,14 +1034,14 @@ impl DocumentStyleEngine {
                     let mut source_utf16 = Vec::new();
                     collect_utf16(document, index, &mut source_utf16);
                     self.ParseStyleElementSheet(document, index, &source_utf16)
-                        .unwrap_or_else(|| crate::ParseCSS(""))
+                        .unwrap_or_else(|| crate::ParseCSSIn("", document.StyleSheetAllocators()))
                 } else if let Some(contents) = cached {
                     let mut projection =
                         crate::style_sheet_projection::ProjectStyleSheet(&contents);
                     projection.AttachParsedBacking(source, contents);
                     projection
                 } else {
-                    let sheet = crate::ParseCSS(source);
+                    let sheet = crate::ParseCSSIn(source, document.StyleSheetAllocators());
                     if let Some(contents) =
                         sheet.ParsedBacking::<crate::parsed_style_sheet::ParsedStyleSheet>()
                     {

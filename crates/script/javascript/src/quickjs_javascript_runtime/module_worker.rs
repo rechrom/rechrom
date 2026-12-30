@@ -49,6 +49,7 @@ impl CodeCacheSource {
 }
 struct Request {
     allocator: MemoryAllocator,
+    metadata: MemoryAllocator,
     source: Arc<String>,
     name: String,
     stack: usize,
@@ -60,6 +61,7 @@ struct Request {
 }
 pub(crate) struct Worker {
     allocator: MemoryAllocator,
+    metadata: MemoryAllocator,
     executor: Arc<dyn executor::Executor>,
     stopped: Arc<AtomicBool>,
     wake: Arc<Mutex<Option<Wake>>>,
@@ -89,6 +91,7 @@ fn notify(wake: &Mutex<Option<Wake>>) {
 impl Worker {
     pub fn with_executor(executor: Arc<dyn executor::Executor>, allocator: MemoryAllocator) -> Self {
         Self {
+            metadata: allocator.child("SourceMetadata"),
             allocator,
             executor,
             stopped: Arc::new(AtomicBool::new(false)),
@@ -129,6 +132,7 @@ impl Worker {
         let cancelled = Arc::new(AtomicBool::new(false));
         let request = Request {
             allocator: self.allocator.clone(),
+            metadata: self.metadata.clone(),
             source: source.clone(),
             name: name.to_owned(),
             stack,
@@ -265,8 +269,9 @@ fn consume(
         trace.set("hit", 0.0);
         return None;
     };
-    let metadata =
-        JSCompiledSourceMetadata::FromCodeCache(request.source.as_str().to_owned(), entry.call_sites);
+    let metadata = JSCompiledSourceMetadata::FromCodeCacheIn(
+        request.source.as_str().to_owned(), entry.call_sites, request.metadata.clone(),
+    );
     let bytes = entry.bytecode.to_vec();
     RecordCodeCacheEvent(CodeCacheEvent::Hit { bytes: bytes.len() });
     trace.set("hit", 1.0);
@@ -316,7 +321,7 @@ unsafe fn compile_source(request: &Request) -> Outcome {
         ctx: std::ptr::null_mut(),
     };
     JS_SetMaxStackSize(rt, request.stack);
-    JS_EnableExceptionMetadata(rt, true);
+    JS_EnableExceptionMetadataIn(rt, true, request.metadata.clone());
     JS_SetExceptionMetadataStackReadPolicy(rt, true);
     JS_SetV8ErrorStack(rt, true);
     runtime.ctx = JS_NewContext(rt);

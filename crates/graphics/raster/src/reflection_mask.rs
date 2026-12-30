@@ -19,7 +19,7 @@ pub fn CompileReflectionMaskLayers(
         .map(|layer| {
             let (resource_id, width, height, rgba, source_scale_x, source_scale_y) =
                 match layer.image.as_ref() {
-                    None => (0, 0, 0, Arc::new(Vec::new()), 1.0, 1.0),
+                    None => (0, 0, 0, Arc::default(), 1.0, 1.0),
                     Some(image) => match &image.content {
                         image_resource::PaintImageContent::Bitmap(pixels) => (
                             image.id,
@@ -46,7 +46,7 @@ pub fn CompileReflectionMaskLayers(
                                 .or(image.document_container_key.as_ref())
                                 .and_then(|key| content.exact_record_for(key));
                             let Some(published) = published else {
-                                break 'document (0, 0, 0, Arc::new(Vec::new()), 1.0, 1.0);
+                                break 'document (0, 0, 0, Arc::default(), 1.0, 1.0);
                             };
                             let record = image_resource::downcast_document_paint_record::<
                                 cc_paint::DocumentImagePaintRecord,

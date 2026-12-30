@@ -2,6 +2,7 @@
 #![feature(allocator_api)]
 
 pub use memory_allocator::{CapturedHeap, HeapUsage, MemoryAllocator, MemoryStats};
+pub use style::InitializeUserAgentStyleSheets;
 
 use font_engine::description::FontFaceCatalog;
 use layout::values::{FrameEnvironment, OverscrollType, Size, ViewportGeometry};

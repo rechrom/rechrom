@@ -226,6 +226,7 @@ pub type ResponsiveImageSelector =
 // same document and constraint handles, not serialized/copied DOM data.
 // cpp: browser/browser.cc:1774-1798
 pub struct DocumentResourceFetcher {
+    style_sheet_allocators: cssom::StyleSheetAllocators,
     raw_fetch: raw_resource_fetcher::RawFetchContext,
     html_images: html_image_loader::HTMLImageFetchContext,
     archive: Option<Rc<dyn std::any::Any>>,
@@ -383,6 +384,10 @@ impl DocumentResourceFetcher {
     pub fn FontQueries(&self) -> Option<font_engine::system::FontQueryCollector> {
         self.font_queries.borrow().clone()
     }
+    pub(crate) fn ParseStyleSheet(&self, css: &str, base: &str) -> CSSStyleSheet {
+        style::ParseCSSWithBaseIn(css, base, &self.style_sheet_allocators)
+    }
+
     pub fn WithEngine(
         engine: Rc<ResourceFetcher>,
         document: Rc<RefCell<DOM>>,
@@ -393,7 +398,9 @@ impl DocumentResourceFetcher {
             document.borrow().GetDocument(),
             &engine,
         );
+        let style_sheet_allocators = document.borrow().GetDocument().StyleSheetAllocators().clone();
         let fetcher = Self {
+            style_sheet_allocators,
             allow_stale_resources: std::cell::Cell::new(false),
             raw_fetch,
             html_images: Default::default(),
@@ -1129,7 +1136,7 @@ impl DocumentResourceFetcher {
                     response.final_url.clone()
                 };
                 let css = DecodeText(&response)?;
-                let sheet = style::ParseCSSWithBase(&css, &base);
+                let sheet = self.ParseStyleSheet(&css, &base);
                 if !import.request.Attach(&sheet) {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
@@ -1194,7 +1201,7 @@ impl DocumentResourceFetcher {
                         response.final_url.clone()
                     };
                     let css = DecodeText(&response)?;
-                    let sheet = style::ParseCSSWithBase(&css, &base);
+                    let sheet = self.ParseStyleSheet(&css, &base);
                     let imports = self.StartStyleSheetImports(&sheet, &base)?;
                     Ok((sheet, base, imports))
                 });
@@ -1265,7 +1272,7 @@ impl DocumentResourceFetcher {
                         response.final_url.clone()
                     };
                     let css = DecodeText(&response)?;
-                    let sheet = style::ParseCSSWithBase(&css, &base);
+                    let sheet = self.ParseStyleSheet(&css, &base);
                     if !import.request.Attach(&sheet) {
                         return Err(io::Error::new(
                             io::ErrorKind::InvalidData,
@@ -1729,7 +1736,7 @@ impl DocumentResourceFetcher {
                                 .into_iter()
                                 .map(|frame| image_resource::PaintImageFrame {
                                     duration: frame.duration,
-                                    pixels: Arc::new(frame.rgba8),
+                                    pixels: self.engine.RetainImagePixels(frame.rgba8),
                                 })
                                 .collect(),
                         )
@@ -1764,7 +1771,7 @@ impl DocumentResourceFetcher {
                             // candidate when the codec cannot decode to scale.
                             is_lazy_generated: true,
                             encoded_data: Some(encoded_data),
-                            content: PaintImageContent::Bitmap(bitmap.rgba8.into()),
+                            content: PaintImageContent::Bitmap(self.engine.RetainImagePixels(bitmap.rgba8)),
                             animation_frames,
                             ..Default::default()
                         },
@@ -1877,7 +1884,7 @@ impl DocumentResourceFetcher {
                     orientation: bitmap.orientation,
                     hot_spot: bitmap.hot_spot,
                     alpha_type: bitmap.alpha_type,
-                    content: PaintImageContent::Bitmap(Arc::new(bitmap.rgba8)),
+                    content: PaintImageContent::Bitmap(self.engine.RetainImagePixels(bitmap.rgba8)),
                     ..Default::default()
                 };
                 let invalidation = dom::image_resource::SetCurrentVideoFrame(

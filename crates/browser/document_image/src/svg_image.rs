@@ -703,7 +703,7 @@ fn LoadStaticDataImage(
         alpha_type: decoded.alpha_type,
         is_lazy_generated: true,
         encoded_data: Some(Arc::from(body)),
-        content: image_resource::PaintImageContent::Bitmap(Arc::new(decoded.rgba8)),
+        content: image_resource::PaintImageContent::bitmap(decoded.rgba8),
         ..Default::default()
     })
 }
@@ -1479,7 +1479,11 @@ fn CollectAnimations(
                 {
                     continue;
                 }
-                declarations.extend(rule.declarations.iter().cloned());
+                declarations.extend(rule.declarations.iter().map(|item| CSSDeclaration {
+                    property: item.property.to_string(),
+                    value: item.value.to_string(),
+                    important: item.important,
+                }));
             }
         }
         // Inline declarations participate in the same cascade as author

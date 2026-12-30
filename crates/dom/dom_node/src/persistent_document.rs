@@ -11,8 +11,13 @@ use layout_style::style::computed_style::ComputedStyle as StyleComputedStyle;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
+use memory_allocator::{AllocatedString, MemoryAllocator};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
+
+/// Shared by the node, clones and pending editing records. The allocation
+/// stays with its original document until the last reference goes away.
+pub type CharacterData = Rc<[u16], MemoryAllocator>;
 
 mod svg_document_extensions;
 mod svg_use_instances;
@@ -685,7 +690,7 @@ pub struct DOMNode {
     serialization_attribute_values:
         RefCell<Option<serialization_attributes::SerializationAttributeValues>>,
     name: String,
-    data: String,
+    data: AllocatedString,
     attributes: Vec<DOMAttribute>,
     image_loader: RefCell<Option<Rc<HTMLImageLoader>>>,
     html_image_layout_disposition: Cell<html_image_element::HTMLImageLayoutDisposition>,
@@ -1504,7 +1509,7 @@ struct NodeCloneOriginal {
     is_value: Option<Rc<[u16]>>,
     is_cdata: bool,
     vtt: Option<Rc<dyn vtt_node::VTTElementSource>>,
-    character_data_utf16: Option<Rc<[u16]>>,
+    character_data_utf16: Option<CharacterData>,
     input_value_utf16: Option<Rc<[u16]>>,
     files: Option<Rc<fileapi::FileList>>,
     /// The template content's children of an HTML template with content.
@@ -1853,7 +1858,10 @@ pub struct PersistentDocument {
     scheduled_selectionchange_targets: HashSet<u64>,
     // CharacterData retains exact code units on the same canonical DOM node.
     // The existing DOMNode::data is the scalar rendering/parser projection.
-    character_data_utf16: HashMap<u64, Rc<[u16]>>,
+    character_data_utf16: HashMap<u64, CharacterData>,
+    character_data_allocator: MemoryAllocator,
+    html_parser_allocator: MemoryAllocator,
+    style_sheet_allocators: cssom::StyleSheetAllocators,
     text_control_last_change_was_user_edit: HashSet<u64>,
     // cpp: HTMLFormControlElement::autofill_state_. This is live form state,
     // separate from attributes and from the suggested text rendered in the UA
@@ -1916,9 +1924,20 @@ impl PersistentDocument {
         Self::new_in(Default::default())
     }
 
+    pub fn HTMLParserAllocator(&self) -> &MemoryAllocator {
+        &self.html_parser_allocator
+    }
+
+    pub fn StyleSheetAllocators(&self) -> &cssom::StyleSheetAllocators {
+        &self.style_sheet_allocators
+    }
+
     fn new_in(allocator: memory_allocator::MemoryAllocator) -> Self {
         let mut document = Self {
             form_state_drops_referenced_file_paths: Cell::new(false),
+            character_data_allocator: allocator.child("CharacterData"),
+            html_parser_allocator: allocator.child("HTMLParser"),
+            style_sheet_allocators: cssom::StyleSheetAllocators::new(allocator.child("StyleSheets")),
             arena: Vec::new_in(allocator),
             tree_scope_elements_by_id: HashMap::new(),
             named_item_counts: HashMap::new(),
@@ -3381,6 +3400,28 @@ impl PersistentDocument {
         data: String,
         attributes: Vec<DOMAttribute>,
     ) -> usize {
+        let units = self.ShareCharacterData(&data.encode_utf16().collect::<Vec<_>>());
+        self.AllocateWithData(node_type, namespace, name, data, attributes, units)
+    }
+
+    fn ShareCharacterData(&self, units: &[u16]) -> CharacterData {
+        let mut owned = Rc::<[u16], _>::new_uninit_slice_in(
+            units.len(), self.character_data_allocator.clone(),
+        );
+        Rc::get_mut(&mut owned).unwrap().write_copy_of_slice(units);
+        // SAFETY: the copy above initializes the entire unique slice.
+        unsafe { owned.assume_init() }
+    }
+
+    fn AllocateWithData(
+        &mut self,
+        node_type: DOMNodeType,
+        namespace: DOMNamespace,
+        name: String,
+        data: String,
+        attributes: Vec<DOMAttribute>,
+        units: CharacterData,
+    ) -> usize {
         self.BumpCollectionMembershipRevision();
         if foundation::WEB_MODULES.svg.is_some() && node_type == DOMNodeType::kElement
             && namespace == DOMNamespace::kSVG && name == "use"
@@ -3428,8 +3469,7 @@ impl PersistentDocument {
             .iter()
             .map(DOMAttributeUTF16::FromAttribute)
             .collect();
-        self.character_data_utf16
-            .insert(id, data.encode_utf16().collect::<Vec<_>>().into());
+        self.character_data_utf16.insert(id, units);
         self.arena.push(DOMNode {
             id,
             node_type,
@@ -3463,7 +3503,7 @@ impl PersistentDocument {
             is_value: None,
             serialization_attribute_values: RefCell::new(None),
             name,
-            data,
+            data: AllocatedString::new_in(data, &self.character_data_allocator),
             attributes,
             image_loader: RefCell::new(None),
             html_image_is_lcp_element: Cell::new(false),
@@ -3881,35 +3921,30 @@ impl PersistentDocument {
             .get(&self.arena[node].id)
             .map_or(&[], |units| units.as_ref())
     }
-    pub fn CharacterDataUTF16(&self, node: usize) -> Rc<[u16]> {
+    pub fn CharacterDataUTF16(&self, node: usize) -> CharacterData {
         self.character_data_utf16
             .get(&self.arena[node].id)
             .cloned()
-            .unwrap_or_else(|| Rc::from([]))
+            .unwrap_or_else(|| self.ShareCharacterData(&[]))
     }
     pub fn CreateTextUTF16(&mut self, units: &[u16]) -> usize {
-        let node = self.Allocate(
+        self.AllocateWithData(
             DOMNodeType::kText,
             DOMNamespace::kNone,
             "#text".into(),
             String::from_utf16_lossy(units),
             Vec::new(),
-        );
-        self.character_data_utf16
-            .insert(self.arena[node].id, Rc::from(units));
-        node
+            self.ShareCharacterData(units),
+        )
     }
     pub fn CreateText(&mut self, data: String) -> usize {
-        let units: Rc<[u16]> = data.encode_utf16().collect::<Vec<_>>().into();
-        let node = self.Allocate(
+        self.Allocate(
             DOMNodeType::kText,
             DOMNamespace::kNone,
             "#text".into(),
             data,
             Vec::new(),
-        );
-        self.character_data_utf16.insert(self.arena[node].id, units);
-        node
+        )
     }
     // CDATASection is a Text subclass, with its own retained dynamic class.
     pub fn CreateCDATASection(&mut self, data: String) -> usize {
@@ -3918,10 +3953,14 @@ impl PersistentDocument {
         node
     }
     pub fn CreateCommentUTF16(&mut self, units: &[u16]) -> usize {
-        let node = self.CreateComment(String::from_utf16_lossy(units));
-        self.character_data_utf16
-            .insert(self.arena[node].id, Rc::from(units));
-        node
+        self.AllocateWithData(
+            DOMNodeType::kComment,
+            DOMNamespace::kNone,
+            "#comment".into(),
+            String::from_utf16_lossy(units),
+            Vec::new(),
+            self.ShareCharacterData(units),
+        )
     }
     pub fn CreateCDATASectionUTF16(&mut self, units: &[u16]) -> usize {
         let node = self.CreateTextUTF16(units);
@@ -4014,7 +4053,7 @@ impl PersistentDocument {
             kind: original.node_type,
             namespace: original.namespace,
             name: original.name.clone(),
-            data: original.data.clone(),
+            data: original.data.to_string(),
             attributes: attributes.to_vec(),
             attribute_utf16: attribute_utf16.to_vec(),
             tag: original.tag_qname.clone(),
@@ -4093,7 +4132,8 @@ impl PersistentDocument {
             value_dirty,
             value_state,
         } = original;
-        let clone = self.Allocate(kind, namespace, name, data, attributes);
+        let units = original_units.unwrap_or_else(|| self.ShareCharacterData(&data.encode_utf16().collect::<Vec<_>>()));
+        let clone = self.AllocateWithData(kind, namespace, name, data, attributes, units);
         self.VTTElementCloned(vtt, clone);
         self.arena[clone].tag_qname = tag;
         self.arena[clone].tag_qname_utf16 = tag_utf16;
@@ -4116,10 +4156,6 @@ impl PersistentDocument {
         self.arena[clone].is_value = is_value;
         if is_cdata {
             self.arena[clone].class = DOMNodeClass::CDATASection;
-        }
-        if let Some(units) = original_units {
-            self.character_data_utf16
-                .insert(self.arena[clone].id, units);
         }
         if let Some(units) = input_value_utf16 {
             self.input_value_attribute_utf16
@@ -7493,7 +7529,7 @@ impl PersistentDocument {
                 let mut units = self.CharacterDataUTF16(last).to_vec();
                 units.extend(data.encode_utf16());
                 self.character_data_utf16
-                    .insert(self.arena[last].id, units.into());
+                    .insert(self.arena[last].id, self.ShareCharacterData(&units));
                 self.arena[last].data.push_str(data);
                 self.IncDOMTreeVersion();
                 self.RecordCharacterDataChange(parent, was_empty, self.arena[last].data.is_empty());
@@ -7522,7 +7558,7 @@ impl PersistentDocument {
                 let mut units = self.CharacterDataUTF16(previous).to_vec();
                 units.extend(data.encode_utf16());
                 self.character_data_utf16
-                    .insert(self.arena[previous].id, units.into());
+                    .insert(self.arena[previous].id, self.ShareCharacterData(&units));
                 self.arena[previous].data.push_str(data);
                 self.IncDOMTreeVersion();
                 self.RecordCharacterDataChange(
@@ -8834,9 +8870,11 @@ impl PersistentDocument {
         self.IncDOMTreeVersion();
         self.CaptureCharacterDataMutation(node);
         self.RangeCharacterDataReplaced(node, offset, count, inserted.len());
-        self.arena[node].data = String::from_utf16_lossy(&replacement);
+        self.arena[node].data = AllocatedString::new_in(
+            String::from_utf16_lossy(&replacement), &self.character_data_allocator,
+        );
         self.character_data_utf16
-            .insert(self.arena[node].id, replacement.into());
+            .insert(self.arena[node].id, self.ShareCharacterData(&replacement));
         // CharacterData::DidModifyData -> Document::NotifyUpdateCharacterData
         // (SynchronousMutationObserver::DidUpdateCharacterData, which
         // SelectionEditor implements), after Range::DidReplaceText above and
@@ -8900,9 +8938,11 @@ impl PersistentDocument {
         self.IncDOMTreeVersion();
         self.CaptureCharacterDataMutation(node);
         let was_empty = self.arena[node].data.is_empty();
-        self.arena[node].data = String::from_utf16_lossy(&old[..offset]);
+        self.arena[node].data = AllocatedString::new_in(
+            String::from_utf16_lossy(&old[..offset]), &self.character_data_allocator,
+        );
         self.character_data_utf16
-            .insert(self.arena[node].id, Rc::from(&old[..offset]));
+            .insert(self.arena[node].id, self.ShareCharacterData(&old[..offset]));
         if let Some(parent) = self.arena[node].parent {
             self.RecordCharacterDataChange(parent, was_empty, self.arena[node].data.is_empty());
             let position = self.arena[parent]

@@ -55,7 +55,7 @@ pub fn ResizeDragImageBitmap(
 fn ResizeAndOrientDragPixels(
     width: u32,
     height: u32,
-    pixels: &Arc<Vec<u8>>,
+    pixels: &Arc<image_resource::PixelBuffer>,
     alpha: image_resource::PaintImageAlphaType,
     orientation: image_resource::ImageOrientation,
     scale: (f32, f32),
@@ -188,7 +188,7 @@ fn ResizeAndOrientDragPixels(
         image_resource::ImmutableImageBitmap {
             width: w,
             height: h,
-            rgba8: Arc::new(output),
+            rgba8: Arc::new(output.into()),
         }
     }))
 }
@@ -242,7 +242,7 @@ fn StraightDragBitmap(
     Ok(image_resource::ImmutableImageBitmap {
         width: w,
         height: h,
-        rgba8: Arc::new(converted),
+        rgba8: Arc::new(converted.into()),
     })
 }
 
@@ -336,7 +336,7 @@ pub(super) fn RasterDragImage(
     ResizeAndOrientDragPixels(
         width,
         height,
-        &Arc::new(pixels),
+        &Arc::new(pixels.into()),
         image_resource::PaintImageAlphaType::Premultiplied,
         image_resource::ImageOrientation::kDefault,
         (1., 1.),
@@ -533,7 +533,7 @@ pub(super) fn ScaleDragPixels(
             image_resource::ImmutableImageBitmap {
                 width: width as u32,
                 height: height as u32,
-                rgba8: Arc::new(pixels),
+                rgba8: Arc::new(pixels.into()),
             }
         },
     ))

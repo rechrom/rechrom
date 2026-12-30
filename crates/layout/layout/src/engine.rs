@@ -30,8 +30,12 @@ impl LayoutEngine {
     /// [`crate::CreateLayoutRegistry`]).
     #[inline]
     pub fn new(registry: &LayoutRegistry) -> Self {
+        Self::new_in(registry, Default::default())
+    }
+
+    pub fn new_in(registry: &LayoutRegistry, allocator: memory_allocator::MemoryAllocator) -> Self {
         Self {
-            engine: CoreLayoutEngine::new(registry),
+            engine: CoreLayoutEngine::new_in(registry, allocator),
         }
     }
 

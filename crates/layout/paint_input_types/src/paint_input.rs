@@ -674,7 +674,7 @@ pub enum SvgFilterPrimitiveKind {
         width: u32,
         height: u32,
         orientation: image_resource::ImageOrientation,
-        pixels: Arc<Vec<u8>>,
+        pixels: Arc<image_resource::PixelBuffer>,
     },
     kConvolveMatrix {
         order_x: u32,

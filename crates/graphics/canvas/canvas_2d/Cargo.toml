@@ -4,6 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+image_resource = { path = "../../../base/image_resource" }
 gfx = { path = "../../../base/gfx" }
 canvas_record = { path = "../canvas_record" }
 canvas_resource = { path = "../canvas_resource" }

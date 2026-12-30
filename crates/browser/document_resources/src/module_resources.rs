@@ -8,6 +8,7 @@ use javascript::javascript_runtime::{
     JavaScriptModuleSource, JavaScriptRealm, JavaScriptRuntime, ScriptSourceLocationType,
 };
 use loader::fetch::ResourceFetcher;
+use memory_allocator::{AllocatedString, MemoryAllocator};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet, VecDeque},
@@ -27,11 +28,23 @@ enum ModuleKey {
     Inline(u64),
 }
 struct PreparedModule {
-    source: JavaScriptModuleSource,
+    url: String,
+    source: AllocatedString,
+    module: javascript::javascript_runtime::JavaScriptValue,
     dependencies: Vec<String>,
     base_url: String,
     resolved_imports: HashMap<String, String>,
 }
+impl PreparedModule {
+    fn source(&self) -> JavaScriptModuleSource {
+        JavaScriptModuleSource {
+            url: self.url.clone(),
+            source: self.source.to_string(),
+            module: Some(self.module.clone()),
+        }
+    }
+}
+
 enum ModuleState {
     Compiling,
     BackgroundCompiling {
@@ -52,6 +65,7 @@ enum ModuleState {
 }
 
 pub struct ModuleResources {
+    sources: MemoryAllocator,
     resources: Rc<ResourceFetcher>,
     entries: RefCell<HashMap<ModuleKey, ModuleState>>,
     work: RefCell<VecDeque<ModuleKey>>,
@@ -68,6 +82,7 @@ impl ModuleResources {
 
     pub fn WithResourceEngine(resources: Rc<ResourceFetcher>) -> Self {
         Self {
+            sources: resources.allocator().child("ModuleSource"),
             resources,
             entries: RefCell::new(HashMap::new()),
             work: RefCell::new(VecDeque::new()),
@@ -105,7 +120,7 @@ impl ModuleResources {
             let entries = self.entries.borrow();
             match entries.get(&key) {
                 Some(ModuleState::Prepared(module)) => {
-                    Some((module.source.url.clone(), module.dependencies.clone()))
+                    Some((module.url.clone(), module.dependencies.clone()))
                 }
                 _ => None,
             }
@@ -183,7 +198,7 @@ impl ModuleResources {
                 if let Some(ModuleState::Prepared(module)) = entries.get(&ModuleKey::Inline(id)) {
                     return Rc::new(InlineResolver {
                         resources: self.clone(),
-                        source_url: module.source.url.clone(),
+                        source_url: module.url.clone(),
                         base_url: module.base_url.clone(),
                         resolved_imports: module.resolved_imports.clone(),
                     });
@@ -278,11 +293,9 @@ impl ModuleResources {
             }
         }
         ModuleState::Prepared(PreparedModule {
-            source: JavaScriptModuleSource {
-                url,
-                source,
-                module: Some(compilation.module),
-            },
+            url,
+            source: AllocatedString::new_in(source, &self.sources),
+            module: compilation.module,
             dependencies,
             base_url,
             resolved_imports,
@@ -503,14 +516,14 @@ impl ModuleResources {
                 browser_tracing::instant_with_text(
                     "javascript",
                     "ModuleGraphReady",
-                    &module.source.url,
+                    &module.url,
                     &[
                         ("script_node", id as f64),
-                        ("source_bytes", module.source.source.len() as f64),
+                        ("source_bytes", module.source.len() as f64),
                         ("direct_dependencies", module.dependencies.len() as f64),
                     ],
                 );
-                Ok(module.source.clone())
+                Ok(module.source())
             }
             _ => unreachable!("a successful graph has a prepared root"),
         }
@@ -670,7 +683,7 @@ impl ModuleResources {
         let key = self.URLKey(&url);
         let entries = self.entries.borrow();
         match entries.get(&key) {
-            Some(ModuleState::Prepared(module)) => Ok(Some(module.source.clone())),
+            Some(ModuleState::Prepared(module)) => Ok(Some(module.source())),
             Some(ModuleState::Failed(ModuleLoadError::Resource { message, .. })) => {
                 Err(io::Error::other(message.clone()))
             }

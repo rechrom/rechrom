@@ -4,6 +4,7 @@
 pub use crate::dom_bindings::WindowWrapperStore;
 use crate::realm_global::WindowJavaScriptBindings;
 use javascript::javascript_runtime::{HostCall, HostContinuation, HostResult, HostValue};
+use memory_allocator::{AllocatedString, MemoryAllocator};
 use std::{
     collections::HashMap,
     rc::Rc,
@@ -42,11 +43,21 @@ impl WebApiFeatures {
         feature.install(registry);
     }
 
+    /// A profile owns its generated WebIDL source. Never charge the first
+    /// Window that happens to initialize the shared cache.
+    pub fn set_source_allocator(&mut self, owner: MemoryAllocator) {
+        let registry = Arc::make_mut(&mut self.registry);
+        registry.source.take();
+        registry.source_allocator = owner;
+    }
+
     pub fn dom_source(&self) -> &str {
         self.registry.source.get_or_init(|| {
             let mut sources: Vec<(&str, &str)> = self.registry.scripts.clone();
             sources.push(("partial interfaces", &self.registry.attributes));
-            crate::BuildDOMBootstrap(&sources).into()
+            let mut source = crate::BuildDOMBootstrap(&sources);
+            source.shrink_to_fit();
+            Arc::new(AllocatedString::new_in(source, &self.registry.source_allocator))
         })
     }
 
@@ -82,7 +93,8 @@ pub struct WebApiRegistry {
     pub(crate) window_constructors: Vec<&'static str>,
     scripts: Vec<(&'static str, &'static str)>,
     attributes: String,
-    source: OnceLock<Arc<str>>,
+    source_allocator: MemoryAllocator,
+    source: OnceLock<Arc<AllocatedString>>,
     pub(crate) supplements: Vec<WindowFactory>,
     pub(crate) canvas: Vec<CanvasFactory>,
     pub(crate) canvas_modules: webapi_bindings::bootstrap::CanvasModules,

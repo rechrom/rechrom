@@ -21,9 +21,13 @@ def check(browser, url):
             canvas, url: 'about:blank', mainThreadPolicy: 'shared',
             onError: e => errors.push(String(e)), onTitle: t => document.title = t,
             transport: { async start({url}) {
-                const js = url.endsWith('/script.js');
-                const body = js ? 'window.payload = "' + 'a'.repeat(256 * 1024) + '";' :
-                    '<!doctype html><script src="/script.js"></script><p>Heap accounting</p>';
+                const module = url.endsWith('/dependency.js');
+                const js = module || url.endsWith('/script.js');
+                const body = module ? '/*' + 'x'.repeat(128 * 1024) + '*/ export const ready = true;' :
+                    js ? 'window.payload = "' + 'a'.repeat(256 * 1024) + '";' :
+                    '<!doctype html><!--' + 't'.repeat(32768) + '--><style>p{color:navy}</style>' +
+                    '<script src="/script.js"></script><script type="module">import "/dependency.js"</script>' +
+                    '<p>Heap accounting</p>';
                 return {status:200, headers:[['content-type', js ? 'text/javascript' : 'text/html']],
                     body:new Response(body).body};
             }}
@@ -56,8 +60,19 @@ def check(browser, url):
                 const c = browser.children.find(c => c.name === name);
                 return c?.bytes ?? c?.totalBytes;
             };
-            return { rust: heap.liveBytes, scoped: instance.liveBytes, pages: browser.children.filter(c => c.name === 'Page').map(c => c.id),
+            const owned = (node, name) => node.name === name ? node.bytes ?? node.totalBytes :
+                (node.children ?? []).reduce((total, child) => total + owned(child, name), 0);
+            const owners = browser.children.filter(c => c.name === 'Page').map(p => ({
+                id: p.id, text: owned(p, 'CharacterData'), body: owned(p, 'ResponseBody'),
+                source: owned(p, 'SourceMetadata'), rules: owned(p, 'ParsedRules'),
+                strings: owned(p, 'BlinkString'), projection: owned(p, 'CSSOM'),
+                fragments: owned(p, 'FragmentPaint'), bindings: owned(p, 'HostFunctions'),
+                html: owned(p, 'HTMLParser'), modules: owned(p, 'ModuleLoader'),
+            }));
+            return { owners, rust: heap.liveBytes, scoped: instance.liveBytes, pages: browser.children.filter(c => c.name === 'Page').map(c => c.id),
                 cache: bytes('CodeCache'), arena: bytes('LayoutHeap'), canvas: bytes('Canvas'),
+                callFrames: bytes('QuickJSCallFrames'), webIDL: bytes('WebIDL'),
+                ua: bytes('UserAgentStyleSheets'),
                 wasiHeap };
         };
         window.poll = setInterval(async () => { window.last = await sample(); }, 100);
@@ -68,7 +83,11 @@ def check(browser, url):
         page.keyboard.press("Control+t")
         page.wait_for_function("document.title.endsWith('about:home')")
         page.evaluate("app.navigate('https://fixture.test/')")
-        page.wait_for_function("() => last.cache > 0 && last.pages.length === 3")
+        page.wait_for_function("""ids => last.cache > 0 && last.pages.length === 3 &&
+            last.owners.some(p => !ids.includes(p.id) && p.text >= 32768 * 3 &&
+                p.body >= 262144 && p.source >= 262144 &&
+                p.rules > 0 && p.strings > 0 && p.projection > 0 &&
+                p.fragments > 0 && p.bindings > 0 && p.html >= 32768 && p.modules >= 131072)""", arg=before["pages"])
         loaded = page.evaluate("sample()")
         page.locator("canvas").focus()
         page.keyboard.press("Control+w")
@@ -79,6 +98,10 @@ def check(browser, url):
         after = page.evaluate("sample()")
         assert before["cache"] == 0 and after["cache"] > 0, (before["cache"], after["cache"])
         assert after["arena"] > 0
+        # Per-document indexes over shared UA sheets must disappear with their Page.
+        assert loaded["ua"] == after["ua"] > 0
+        assert loaded["webIDL"] == after["webIDL"] > 0
+        assert loaded["callFrames"] == after["callFrames"] >= 1024 * 1024
         for view in (before, loaded, after):
             wasi = view["wasiHeap"]
             assert wasi["usableBytes"] >= view["rust"] >= view["scoped"] > 0

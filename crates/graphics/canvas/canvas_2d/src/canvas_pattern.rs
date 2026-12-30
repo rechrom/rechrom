@@ -31,7 +31,7 @@ pub struct Canvas2DImage {
     pub width: u32,
     pub height: u32,
     /// Tightly packed RGBA8 rows.
-    pub pixels: Arc<Vec<u8>>,
+    pub pixels: Arc<image_resource::PixelBuffer>,
     pub alpha: Canvas2DImageAlpha,
     /// CanvasImageSource::WouldTaintOrigin is false.
     pub origin_clean: bool,
@@ -43,7 +43,7 @@ impl Canvas2DImage {
     pub fn new(
         width: u32,
         height: u32,
-        pixels: Arc<Vec<u8>>,
+        pixels: Arc<image_resource::PixelBuffer>,
         alpha: Canvas2DImageAlpha,
         origin_clean: bool,
     ) -> Option<Self> {

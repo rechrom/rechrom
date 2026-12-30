@@ -955,12 +955,25 @@ LinearMemory                  current addressable capacity
 │   ├── Rust                  live Rust allocation requests
 │   │   ├── Browser           injected owner tree
 │   │   │   ├── CodeCache     shared across Pages in the profile
+│   │   │   ├── WebIDL        profile's generated DOM bootstrap source
+│   │   │   ├── QuickJSCallFrames  shared bytecode call frame arenas
 │   │   │   ├── LayoutHeap    shared GC pages, large objects and metadata
+│   │   │   ├── UserAgentStyleSheets  shared default and media sheets
 │   │   │   ├── Canvas        software output
 │   │   │   ├── Fetch         headers and response body buffers
 │   │   │   └── Page …        one branch per active Page owner
 │   │   │       ├── Self      direct Page allocations
-│   │   │       └── …         DOM, QuickJS, raster, compiler, event timing
+│   │   │       ├── DOM
+│   │   │       │   ├── Self          node arena
+│   │   │       │   ├── CharacterData shared text buffers
+│   │   │       │   ├── HTMLParser    token and attribute storage
+│   │   │       │   └── StyleSheets   ParsedRules, BlinkString and CSSOM
+│   │   │       ├── Resources ResponseBody, ModuleSource and ImagePixels
+│   │   │       ├── Layout    FragmentPaint payloads
+│   │   │       ├── QuickJS   VM allocations, HostFunctions, ModuleLoader
+│   │   │       │   └── SourceMetadata  diagnostic source and positions
+│   │   │       ├── ScriptCompiler  compilation and its SourceMetadata
+│   │   │       └── …         raster and event timing
 │   │   └── UnattributedRust  Rust requests outside the injected tree
 │   └── OtherWASI             remaining usable bytes, including rounding
 └── OutsideWASI               capacity outside those measured blocks
@@ -969,6 +982,16 @@ LinearMemory                  current addressable capacity
 - A node with children and direct allocations has a `Self` leaf. Allocator
   IDs distinguish identically named nodes within a browser. Pages can also
   host browser controls. Shared buffers stay with their allocating owner.
+- A profile retains its generated WebIDL source. The renderer initializes
+  its QuickJS call frame arena on first bytecode execution. Pages sharing
+  that renderer reuse the same storage. This is Rust heap backing for VM
+  calls. The WASM execution stack and WASI worker stacks are separate.
+- Both stylesheet branches account for the same kinds of storage. The
+  renderer shares its user-agent sheets across Pages on its document
+  sequence. Each Document owns the sheets it parses for the site.
+  `ImagePixels` covers retained decoded buffers, including animation frames.
+  Count the original allocation once even when a canvas or raster lease
+  holds it. The host decoder's temporary JS storage lies outside this ledger.
 - The Web host injects one enclosing Rust counter into each browser root.
   The browser computes the difference before serialization. The
   `UnattributedRust` leaf carries `source: 'host'` and appears once, outside

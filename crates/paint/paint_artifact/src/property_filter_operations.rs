@@ -1367,9 +1367,9 @@ mod tests {
             image: Some(image_resource::PaintImage {
                 width: 1,
                 height: 1,
-                content: image_resource::PaintImageContent::Bitmap(Arc::new(vec![
+                content: image_resource::PaintImageContent::bitmap(vec![
                     0xff, 0xff, 0xff, 0xff,
-                ])),
+                ]),
                 ..Default::default()
             }),
             ..Default::default()

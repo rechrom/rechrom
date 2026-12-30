@@ -279,17 +279,17 @@ impl PrePaintInvalidation {
 /// fragment owner can retain and share it without importing LayoutNG's
 /// concrete style and property graph.
 #[derive(Clone, PartialEq)]
-pub struct PaintPropertiesHandle<Paint>(Arc<Paint>);
+pub struct PaintPropertiesHandle<Paint>(Arc<Paint, memory_allocator::MemoryAllocator>);
 
 impl<Paint: Default> Default for PaintPropertiesHandle<Paint> {
     fn default() -> Self {
-        Self(Arc::new(Paint::default()))
+        Paint::default().into()
     }
 }
 
 impl<Paint> From<Paint> for PaintPropertiesHandle<Paint> {
     fn from(value: Paint) -> Self {
-        Self(Arc::new(value))
+        Self(Arc::new_in(value, Default::default()))
     }
 }
 
@@ -472,6 +472,10 @@ pub enum ResidentFragmentOwner {
 impl<Paint> FragmentPaintData<Paint> {
     pub fn new(paint: Paint) -> Self {
         Self::with_paint_handle(paint.into())
+    }
+
+    pub(crate) fn new_in(paint: Paint, owner: &memory_allocator::MemoryAllocator) -> Self {
+        Self::with_paint_handle(PaintPropertiesHandle(Arc::new_in(paint, owner.clone())))
     }
 
     pub fn with_paint_handle(paint: PaintPropertiesHandle<Paint>) -> Self {
@@ -907,6 +911,24 @@ pub use paint_input_types::layout_input::{StickyAxisPaintData, StickyPositionPai
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fragment_paint_copy_on_write_keeps_the_original_allocator() {
+        let owner = memory_allocator::MemoryAllocator::new("FragmentPaint");
+        let live = || owner.stats().unwrap().live_bytes;
+        let first = FragmentPaintData::new_in([0u8; 256], &owner);
+        let initial = live();
+        assert!(initial >= 256);
+        let mut second = first.clone();
+        assert_eq!(live(), initial);
+        second.paint[0] = 7;
+        assert_eq!(first.paint[0], 0);
+        assert_eq!(live(), initial * 2);
+        drop(first);
+        assert_eq!(live(), initial);
+        drop(second);
+        assert_eq!(live(), 0);
+    }
 
     #[test]
     fn boundary_defaults_match_source_fragment_semantics() {

@@ -1008,7 +1008,7 @@ impl LocalFrame {
         Ok(Rc::new(FrameDocument::new(
             document,
             style_engine,
-            layout::LayoutEngine::new(&crate::CreateLayoutRegistry()),
+            layout::LayoutEngine::new_in(&crate::CreateLayoutRegistry(), page.layout_allocator.clone()),
             view,
         )))
     }
@@ -1061,7 +1061,7 @@ impl LocalFrame {
                 ..FrameDocument::new(
                     document,
                     style,
-                    layout::LayoutEngine::new(&crate::CreateLayoutRegistry()),
+                    layout::LayoutEngine::new_in(&crate::CreateLayoutRegistry(), page.layout_allocator.clone()),
                     view,
                 )
             })

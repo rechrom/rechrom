@@ -1,5 +1,6 @@
 #![allow(non_snake_case)]
 
+use memory_allocator::{AllocatedString, MemoryAllocator};
 use std::{
     any::Any,
     fmt,
@@ -13,6 +14,26 @@ use css_parser::css_parser_token::{BlockType, CSSParserTokenType};
 use css_parser::css_tokenizer::CSSTokenizer;
 #[cfg(test)]
 use foundation::{InitStringStatics, String as BlinkString};
+
+/// Shared by a Document's parser, CSSOM and style engine. Cloning a
+/// projection allocates through the same owners, while the typed backing
+/// and immutable source remain shared. No per-sheet nodes are needed.
+#[derive(Clone, Default)]
+pub struct StyleSheetAllocators {
+    pub parsed: MemoryAllocator,
+    pub strings: MemoryAllocator,
+    pub projection: MemoryAllocator,
+}
+
+impl StyleSheetAllocators {
+    pub fn new(owner: MemoryAllocator) -> Self {
+        Self {
+            parsed: owner.child("ParsedRules"),
+            strings: owner.child("BlinkString"),
+            projection: owner.child("CSSOM"),
+        }
+    }
+}
 
 /// Parsed and projected rule data share the same slice interface. A
 /// disabled module contributes no vector header or element drop code.
@@ -63,25 +84,39 @@ pub type FontFaceRules<T> = ModuleRuleList<T, {
 
 // cpp: cssom/css_style_sheet.h:11-15
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct CSSDeclaration {
-    pub property: String,
-    pub value: String,
+pub struct CSSDeclaration<Text = String> {
+    pub property: Text,
+    pub value: Text,
     pub important: bool,
 }
 
 // cpp: cssom/css_style_sheet.h:17-25
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CSSStyleRule {
-    pub selector_text: String,
+    pub selector_text: AllocatedString,
     /// Exact source inside the rule block. Production Style parses this with
     /// the translated Blink declaration parser; `declarations` is retained
     /// only for the CSSOM-facing rule API during its ownership migration.
-    pub declaration_text: String,
-    pub declarations: Vec<CSSDeclaration>,
+    pub declaration_text: AllocatedString,
+    pub declarations: Vec<CSSDeclaration<AllocatedString>, MemoryAllocator>,
     pub media_conditions: Vec<String>,
     pub layer_name: String,
     pub scope_conditions: Vec<crate::CSSStyleScope>,
     pub container_conditions: crate::ContainerConditions<crate::CSSContainerQuerySet>,
+}
+
+impl Default for CSSStyleRule {
+    fn default() -> Self {
+        Self {
+            selector_text: "".into(),
+            declaration_text: "".into(),
+            declarations: Vec::new_in(MemoryAllocator::default()),
+            media_conditions: Vec::new(),
+            layer_name: String::new(),
+            scope_conditions: Vec::new(),
+            container_conditions: Default::default(),
+        }
+    }
 }
 
 /// One parsed @font-face descriptor owner. Like CSSStyleSheet's parsed backing,
@@ -179,9 +214,9 @@ pub enum CSSUserAgentStyleSheetRole {
 }
 
 // cpp: cssom/css_style_sheet.h:33-41
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct CSSStyleSheet {
-    pub rules: Vec<CSSStyleRule>,
+    pub rules: Vec<CSSStyleRule, MemoryAllocator>,
     pub font_faces: FontFaceRules<CSSFontFaceRule>,
     pub keyframes: Vec<CSSKeyframesRule>,
     pub scopes: Vec<crate::CSSScopeRule>,
@@ -214,7 +249,7 @@ pub struct CSSStyleSheet {
 struct CSSStyleSheetProvenance {
     identity: u64,
     revision: u64,
-    source_text: String,
+    source_text: Option<Rc<AllocatedString>>,
     source_is_current: bool,
     parsed_backing: Option<Rc<dyn Any>>,
     user_agent_role: Option<CSSUserAgentStyleSheetRole>,
@@ -245,7 +280,7 @@ impl fmt::Debug for CSSStyleSheet {
             .field("loading", &self.loading)
             .field("identity", &self.provenance.identity)
             .field("revision", &self.provenance.revision)
-            .field("source_text", &self.provenance.source_text)
+            .field("source_text", &self.SourceText())
             .field("source_is_current", &self.provenance.source_is_current)
             .field("user_agent_role", &self.provenance.user_agent_role)
             .finish()
@@ -272,7 +307,7 @@ impl PartialEq for CSSStyleSheet {
             && self.title == other.title
             && self.owner_media_conditions == other.owner_media_conditions
             && self.loading == other.loading
-            && self.provenance.source_text == other.provenance.source_text
+            && self.SourceText() == other.SourceText()
             && self.provenance.user_agent_role == other.provenance.user_agent_role
             && match (self.LiveEditOwner(), other.LiveEditOwner()) {
                 (None, None) => true,
@@ -284,7 +319,31 @@ impl PartialEq for CSSStyleSheet {
 
 impl Eq for CSSStyleSheet {}
 
+impl Default for CSSStyleSheet {
+    fn default() -> Self {
+        Self::new_in(MemoryAllocator::default())
+    }
+}
+
 impl CSSStyleSheet {
+    pub fn new_in(owner: MemoryAllocator) -> Self {
+        Self {
+            rules: Vec::new_in(owner),
+            font_faces: Default::default(),
+            keyframes: Vec::new(),
+            scopes: Vec::new(),
+            property_rules: Vec::new(),
+            layer_order: Vec::new(),
+            owner_node_id: 0,
+            disabled: false,
+            alternate: false,
+            title: String::new(),
+            owner_media_conditions: Vec::new(),
+            loading: false,
+            provenance: Default::default(),
+        }
+    }
+
     /// Attach the typed result which produced this CSSOM projection. CSSOM
     /// deliberately erases its type so the dependency remains Style -> CSSOM.
     pub fn AttachParsedBacking<T: Any>(&mut self, source_text: &str, parsed: Rc<T>) {
@@ -295,8 +354,9 @@ impl CSSStyleSheet {
         if self.provenance.revision == 0 {
             self.provenance.revision = 1;
         }
-        self.provenance.source_text.clear();
-        self.provenance.source_text.push_str(source_text);
+        self.provenance.source_text = Some(Rc::new(AllocatedString::copy_in(
+            source_text, self.rules.allocator(),
+        )));
         self.provenance.source_is_current = true;
         self.provenance.parsed_backing = Some(parsed);
     }
@@ -310,7 +370,7 @@ impl CSSStyleSheet {
     }
 
     pub fn SourceText(&self) -> &str {
-        &self.provenance.source_text
+        self.provenance.source_text.as_deref().map_or("", |text| &**text)
     }
 
     pub fn HasCurrentSource(&self) -> bool {
@@ -364,7 +424,7 @@ impl CSSStyleSheet {
             || self.scopes != previous.scopes
             || self.property_rules != previous.property_rules
             || self.layer_order != previous.layer_order
-            || self.provenance.source_text != previous.provenance.source_text;
+            || self.SourceText() != previous.SourceText();
         self.provenance.identity = previous.provenance.identity;
         self.provenance.user_agent_role = previous.provenance.user_agent_role;
         self.provenance.revision = previous
@@ -816,9 +876,14 @@ pub fn ParseCSS(input: &str) -> CSSStyleSheet {
         let declarations = ParseDeclarations(&declaration_text);
         if !selector_text.is_empty() {
             sheet.rules.push(CSSStyleRule {
-                selector_text,
-                declaration_text,
-                declarations,
+                selector_text: selector_text.as_str().into(),
+                declaration_text: declaration_text.as_str().into(),
+                declarations: sheet.rules.allocator().adopt_vec(declarations.into_iter()
+                    .map(|item| CSSDeclaration {
+                        property: item.property.as_str().into(),
+                        value: item.value.as_str().into(),
+                        important: item.important,
+                    }).collect()),
                 ..CSSStyleRule::default()
             });
         }

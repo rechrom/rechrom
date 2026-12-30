@@ -4,6 +4,7 @@
 //! the resource owner decides how to decode, apply and schedule those bytes.
 
 use std::sync::atomic::{AtomicU64, Ordering};
+use memory_allocator::MemoryAllocator;
 use std::thread;
 use std::time::Duration;
 use std::{
@@ -33,7 +34,10 @@ pub(crate) struct SharedResourceLoad {
     media_info: Option<Rc<crate::media_resource_info::MediaResourceInfo>>,
     request: Option<std::sync::Arc<URLRequest>>,
     operation: Option<Box<dyn URLLoadOperation>>,
+    // The shared resource owns the encoded bytes once. The result holds
+    // the response head. TakeResult gives clients independent body copies.
     result: ResourceLoadResult,
+    body: Vec<u8, MemoryAllocator>,
     status: ResourceLoadStatus,
     fetcher_membership: Option<crate::fetcher_lifecycle::LoaderMembership>,
     cancellation_clients: Vec<Weak<dyn crate::ResourceCancellationClient>>,
@@ -61,15 +65,16 @@ impl SharedResourceLoad {
     pub(crate) fn MemoryUsage(&self) -> (bool, usize) {
         (
             self.status == ResourceLoadStatus::kLoading,
-            self.result
-                .response
-                .as_ref()
-                .map_or(0, |response| response.body.capacity()),
+            self.body.capacity(),
         )
     }
 }
 impl ResourceLoader {
     pub(crate) fn Prepare(request: &URLRequest) -> Self {
+        Self::PrepareIn(request, MemoryAllocator::default())
+    }
+
+    pub(crate) fn PrepareIn(request: &URLRequest, owner: MemoryAllocator) -> Self {
         let request = std::sync::Arc::new(request.clone());
         let media_info = Rc::new(crate::media_resource_info::MediaResourceInfo::new(
             request.clone(),
@@ -79,6 +84,7 @@ impl ResourceLoader {
             media_info: Some(media_info),
             request: Some(request),
             operation: None,
+            body: Vec::new_in(owner),
             result: ResourceLoadResult::default(),
             status: ResourceLoadStatus::kNotStarted,
             fetcher_membership: None,
@@ -117,7 +123,7 @@ impl ResourceLoader {
         }
         let failed = shared.status == ResourceLoadStatus::kFailed;
         let response_facts = shared.result.response.as_ref().map(|response| {
-            (u16::try_from(response.status_code).unwrap_or(0), response.mime_type.to_string(), response.body.len() as u64)
+            (u16::try_from(response.status_code).unwrap_or(0), response.mime_type.to_string(), shared.body.len() as u64)
         });
         drop(shared);
         if failed {
@@ -159,6 +165,7 @@ impl ResourceLoader {
             media_info: None,
             request: None,
             operation: None,
+            body: Vec::new_in(MemoryAllocator::default()),
             result: ResourceLoadResult {
                 response: None,
                 error: error.to_string(),
@@ -370,7 +377,12 @@ impl ResourceLoader {
                 error: "resource load cancelled".into(),
             };
         }
-        self.shared.borrow().result.clone()
+        let shared = self.shared.borrow();
+        let mut result = shared.result.clone();
+        if let Some(response) = &mut result.response {
+            response.body = shared.body.to_vec();
+        }
+        result
     }
 
     pub fn Poll(&mut self) -> bool {
@@ -392,7 +404,7 @@ impl ResourceLoader {
             .Poll()
         {
             Ok(None) => return false,
-            Ok(Some(response)) => {
+            Ok(Some(mut response)) => {
                 if let Some(info) = &shared.media_info {
                     info.ResponseReceived(&response);
                 }
@@ -428,6 +440,7 @@ impl ResourceLoader {
                     ));
                     shared.status = ResourceLoadStatus::kFailed;
                 } else {
+                    shared.body = shared.body.allocator().adopt_vec(std::mem::take(&mut response.body));
                     shared.result.response = Some(response);
                     shared.status = ResourceLoadStatus::kComplete;
                 }
@@ -441,7 +454,7 @@ impl ResourceLoader {
         };
         let failed = shared.status == ResourceLoadStatus::kFailed;
         let response_facts = shared.result.response.as_ref().map(|response| {
-            (u16::try_from(response.status_code).unwrap_or(0), response.mime_type.to_string(), response.body.len() as u64)
+            (u16::try_from(response.status_code).unwrap_or(0), response.mime_type.to_string(), shared.body.len() as u64)
         }).or(http_error_facts);
         let timing = shared.timing.take().zip(shared.request.clone());
         let operation = shared.operation.take();

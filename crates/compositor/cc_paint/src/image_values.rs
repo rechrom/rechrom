@@ -225,7 +225,7 @@ impl CpuPaintImage {
 impl PaintImageLease {
     // cc/paint/paint_image.h FrameKey. A playback lease is transient, but
     // its immutable bitmap is shared across tile playbacks of this frame.
-    pub fn BitmapFrameBacking(&self, frame_index: usize) -> Option<(&Arc<Vec<u8>>, bool)> {
+    pub fn BitmapFrameBacking(&self, frame_index: usize) -> Option<(&Arc<image_resource::PixelBuffer>, bool)> {
         let input = self.image();
         Some((
             input.BitmapFramePixels(frame_index)?,

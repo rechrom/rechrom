@@ -9646,7 +9646,7 @@ mod background_attachment_tests {
                 width: 1,
                 height: 1,
                 is_cors_same_origin: false,
-                content: PaintImageContent::Bitmap(Arc::new(vec![0, 0, 0, 255])),
+                content: PaintImageContent::bitmap(vec![0, 0, 0, 255]),
                 ..Default::default()
             }].into(),
             ..Default::default()
@@ -10878,7 +10878,7 @@ mod background_attachment_tests {
             ..Default::default()
         };
         let bitmap = PaintImage {
-            content: PaintImageContent::Bitmap(Arc::new(Vec::new())),
+            content: PaintImageContent::bitmap(Vec::new()),
             ..Default::default()
         };
         let visual = crate::PaintRect {
@@ -10928,13 +10928,13 @@ mod background_attachment_tests {
         assert!(!IsPaintImageAvailable(&PaintImage {
             width: 1,
             height: 1,
-            content: PaintImageContent::Bitmap(Arc::new(vec![0; 3])),
+            content: PaintImageContent::bitmap(vec![0; 3]),
             ..Default::default()
         }));
         assert!(IsPaintImageAvailable(&PaintImage {
             width: 1,
             height: 1,
-            content: PaintImageContent::Bitmap(Arc::new(vec![0; 4])),
+            content: PaintImageContent::bitmap(vec![0; 4]),
             ..Default::default()
         }));
     }
@@ -10962,7 +10962,7 @@ mod background_attachment_tests {
                 id: 7,
                 width: 100,
                 height: 100,
-                content: PaintImageContent::Bitmap(Arc::new(vec![0; 100 * 100 * 4])),
+                content: PaintImageContent::bitmap(vec![0; 100 * 100 * 4]),
                 ..Default::default()
             }].into(),
             // 128 layout pixels become the 64 CSS-pixel icon threshold.
@@ -11041,7 +11041,7 @@ mod background_attachment_tests {
                 id: 7,
                 width: 1,
                 height: 1,
-                content: PaintImageContent::Bitmap(Arc::new(vec![0; 3])),
+                content: PaintImageContent::bitmap(vec![0; 3]),
                 ..Default::default()
             }].into(),
             canvases: Default::default(),
@@ -11138,7 +11138,7 @@ mod background_attachment_tests {
                     id: 7,
                     width: 1,
                     height: 1,
-                    content: PaintImageContent::Bitmap(Arc::new(vec![0, 0, 0, 255])),
+                    content: PaintImageContent::bitmap(vec![0, 0, 0, 255]),
                     ..Default::default()
                 }].into(),
                 canvases: Default::default(),
@@ -11251,7 +11251,7 @@ mod background_attachment_tests {
                     width: 1,
                     height: 1,
                     is_cors_same_origin,
-                    content: PaintImageContent::Bitmap(Arc::new(vec![0, 0, 0, 255])),
+                    content: PaintImageContent::bitmap(vec![0, 0, 0, 255]),
                     ..Default::default()
                 }].into(),
                 canvases: Default::default(),
@@ -11343,7 +11343,7 @@ mod background_attachment_tests {
                         completion_state: PaintImageCompletionState::Done,
                         is_multipart: false,
                     }),
-                    content: PaintImageContent::Bitmap(Arc::new(vec![0, 0, 0, 255])),
+                    content: PaintImageContent::bitmap(vec![0, 0, 0, 255]),
                     ..Default::default()
                 }].into(),
                 canvases: Default::default(),

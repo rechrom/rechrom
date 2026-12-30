@@ -64,10 +64,12 @@ impl DocumentStyleEngine {
             weborigin::referrer_policy::ReferrerPolicy::default(),
             None,
         );
-        let parsed = Rc::new(crate::parsed_style_sheet::ParseStyleSheetWithContext(
-            &String::from_utf16(text),
+        let owners = document.StyleSheetAllocators();
+        let parsed = Rc::new(crate::parsed_style_sheet::ParseStyleSheetWithContextIn(
+            &String::from_utf16_in(text, &owners.strings),
             context.ParserContext().clone(),
             false,
+            owners,
         ));
         let mut sheet = crate::style_sheet_projection::ProjectStyleSheet(&parsed);
         sheet.AttachParsedBacking(&parsed.source.Utf8(), parsed.clone());

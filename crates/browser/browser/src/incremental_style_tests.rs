@@ -870,7 +870,7 @@ fn image_completion_updates_intrinsic_size_and_keeps_unrelated_styles() {
                 resolution_scale: 2.0,
                 orientation: Default::default(),
                 document_container_key: None,
-                content: image_resource::PaintImageContent::Bitmap(vec![255; 128 * 64 * 4].into()),
+                content: image_resource::PaintImageContent::bitmap(vec![255; 128 * 64 * 4]),
                 ..Default::default()
             },
         );

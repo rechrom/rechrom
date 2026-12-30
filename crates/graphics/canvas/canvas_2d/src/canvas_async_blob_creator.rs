@@ -31,7 +31,7 @@ pub fn ToEncodingMimeType(mime_type: &str) -> &'static str {
 /// The frame's pixels as unpremultiplied RGBA8 (the encoders' input).
 fn UnpremultipliedRGBA(image: &Canvas2DImage) -> Vec<u8> {
     match image.alpha {
-        Canvas2DImageAlpha::Unpremultiplied => (*image.pixels).clone(),
+        Canvas2DImageAlpha::Unpremultiplied => image.pixels.to_vec(),
         Canvas2DImageAlpha::Premultiplied => image
             .pixels
             .chunks_exact(4)

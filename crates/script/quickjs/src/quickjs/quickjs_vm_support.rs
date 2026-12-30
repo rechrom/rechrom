@@ -45,18 +45,33 @@ pub(crate) unsafe fn vm_temp_allocate(
 // that exceeds the bounded arena keeps the existing fallible heap path.
 pub(crate) const VM_CALL_FRAME_ARENA_WORDS: usize = 1024 * 1024 / size_of::<u64>();
 pub(crate) struct VmCallFrameArena {
-    pub(crate) words: Box<[core::mem::MaybeUninit<u64>]>,
+    pub(crate) words: Box<[core::mem::MaybeUninit<u64>], memory_allocator::MemoryAllocator>,
     pub(crate) used: usize,
 }
 impl VmCallFrameArena {
     pub(crate) fn new() -> Self {
         Self {
-            words: vec![core::mem::MaybeUninit::uninit(); VM_CALL_FRAME_ARENA_WORDS].into_boxed_slice(),
+            words: VM_ARENA_OWNER.with(|owner| {
+                Box::<[u64], _>::new_uninit_slice_in(
+                    VM_CALL_FRAME_ARENA_WORDS, owner.get_or_init(Default::default).clone(),
+                )
+            }),
             used: 0,
         }
     }
 }
+/// Set once on the renderer's document sequence. All agents using this
+/// scratch arena share its storage, including calls nested across realms.
+/// No backing memory is requested until that sequence executes bytecode.
+pub fn InitializeCallFrameArena(owner: memory_allocator::MemoryAllocator) {
+    VM_ARENA_OWNER.with(|slot| {
+        assert!(slot.set(owner).is_ok(), "QuickJS call frame arena already initialized");
+    });
+}
+
 std::thread_local! {
+    static VM_ARENA_OWNER: std::cell::OnceCell<memory_allocator::MemoryAllocator> =
+        const { std::cell::OnceCell::new() };
     static VM_CALL_FRAME_ARENA: std::cell::RefCell<VmCallFrameArena> =
         std::cell::RefCell::new(VmCallFrameArena::new());
 }

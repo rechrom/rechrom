@@ -374,6 +374,7 @@ thread_local! {
 }
 
 pub(crate) struct LayoutPaintState {
+    fragment_paint_allocator: memory_allocator::MemoryAllocator,
     /// The LayoutResult this state currently publishes, held for lifetime
     /// only (see the note above). Replaced in place by
     /// AdoptReplacementResult.
@@ -415,8 +416,12 @@ pub(crate) struct LayoutPaintState {
 }
 
 impl LayoutPaintState {
-    pub(crate) fn New(result: &LayoutResult) -> Arc<Self> {
+    pub(crate) fn New(
+        result: &LayoutResult,
+        fragment_paint_allocator: memory_allocator::MemoryAllocator,
+    ) -> Arc<Self> {
         Arc::new(Self {
+            fragment_paint_allocator,
             result: UnsafeCell::new(foundation::Persistent::from_ptr(
                 result as *const LayoutResult as *mut LayoutResult as *mut (),
             )),
@@ -828,6 +833,7 @@ impl LayoutPaintState {
                     fragment as *const PhysicalFragment as usize,
                 );
                 crate::internal::boundary::layout_boundary::InitializePhysicalFragmentPaintData(
+                    &self.fragment_paint_allocator,
                     fragment,
                     output,
                     retained,
@@ -842,6 +848,7 @@ impl LayoutPaintState {
                         index,
                     };
                 crate::internal::boundary::layout_boundary::InitializeInlineItemPaintData(
+                    &self.fragment_paint_allocator,
                     unsafe { &*items },
                     index,
                     output,

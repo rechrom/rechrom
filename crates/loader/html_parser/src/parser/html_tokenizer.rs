@@ -340,6 +340,17 @@ impl HTMLTokenizer {
     // cpp: html/parser/html_tokenizer.h:41-50
     // cpp: html/parser/html_tokenizer.cc:151-157
     pub fn new(options: HTMLParserOptions) -> Pin<Box<Self>> {
+        Self::new_in(options, Default::default())
+    }
+
+    pub(crate) fn allocator(&self) -> &memory_allocator::MemoryAllocator {
+        self.token_.allocator()
+    }
+
+    pub(crate) fn new_in(
+        options: HTMLParserOptions,
+        owner: memory_allocator::MemoryAllocator,
+    ) -> Pin<Box<Self>> {
         let mut tokenizer = Box::pin(Self {
             state_: State::kDataState,
             force_null_character_replacement_: false,
@@ -349,11 +360,11 @@ impl HTMLTokenizer {
             options_: options,
             additional_allowed_character_: 0,
             input_stream_preprocessor_: None,
-            appropriate_end_tag_name_: UCharLiteralBuffer::default(),
+            appropriate_end_tag_name_: UCharLiteralBuffer::new_in(owner.clone()),
             temporary_buffer_: LCharLiteralBuffer::default(),
             buffered_end_tag_name_: LCharLiteralBuffer::default(),
             attributes_ranges_: HTMLAttributesRanges::default(),
-            token_: HTMLToken::default(),
+            token_: HTMLToken::new_in(owner),
             #[cfg(debug_assertions)]
             token_should_be_in_uninitialized_state_: true,
             _pin: PhantomPinned,

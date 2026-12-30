@@ -771,7 +771,7 @@ fn primitive(
                 width: resource.map_or(0, |v| v.natural_width.max(0.0) as u32),
                 height: resource.map_or(0, |v| v.natural_height.max(0.0) as u32),
                 orientation: resource.map_or(Default::default(), |v| v.orientation),
-                pixels: Arc::new(Vec::new()),
+                pixels: Arc::new(Vec::new().into()),
                 href,
             }
         }

@@ -162,7 +162,7 @@ fn ResolveSource<S: CanvasStore + ?Sized>(
         let image = Canvas2DImage::new(
             buffer.width,
             buffer.height,
-            Arc::new(buffer.data),
+            Arc::new(buffer.data.into()),
             Canvas2DImageAlpha::Unpremultiplied,
             true,
         );
@@ -200,7 +200,7 @@ fn ResolveSource<S: CanvasStore + ?Sized>(
                 Canvas2DImage::new(
                     frame.width,
                     frame.height,
-                    Arc::new(rgba),
+                    Arc::new(rgba.into()),
                     Canvas2DImageAlpha::Unpremultiplied,
                     origin_clean,
                 )
@@ -282,7 +282,7 @@ fn DecodeBlob(
     let image = Canvas2DImage::new(
         decoded.width,
         decoded.height,
-        Arc::new(decoded.rgba8),
+        Arc::new(decoded.rgba8.into()),
         alpha,
         // ResolvePromiseOnOriginalThread: image->SetOriginClean(true).
         true,

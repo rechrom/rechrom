@@ -242,7 +242,7 @@ pub fn Call(
             drop(owner);
             let mut owner = document_owner.borrow_mut();
             let document = owner.GetDocumentMut();
-            let sheet = style::ParseCSS("");
+            let sheet = style::ParseCSSIn("", document.StyleSheetAllocators());
             let identity = match document.RegisterConstructedStyleSheet(sheet) {
                 Ok(identity) => identity,
                 Err(_) => return type_error("Could not construct CSSStyleSheet"),
@@ -260,7 +260,9 @@ pub fn Call(
             if identity == 0 || identity as f64 != raw_identity {
                 return type_error("Invalid constructed stylesheet identity");
             }
-            let (replacement, _) = rules::ParseConstructedStyleSheet(text);
+            let (replacement, _) = rules::ParseConstructedStyleSheetIn(
+                text, owner.GetDocument().StyleSheetAllocators(),
+            );
             drop(owner);
             let mut owner = document_owner.borrow_mut();
             let changed = match owner
@@ -704,7 +706,9 @@ pub fn ReplaceSync(
         ));
     };
     // replaceSync drops @import rules (kDisallowImportRules).
-    let (sheet, _dropped_imports) = rules::ParseConstructedStyleSheet(text);
+    let (sheet, _dropped_imports) = rules::ParseConstructedStyleSheetIn(
+        text, document_owner.borrow().GetDocument().StyleSheetAllocators(),
+    );
     ReplaceConstructed(document_owner, identity, sheet, doors)
 }
 
@@ -723,7 +727,7 @@ pub fn Construct(
             "CSSStyleSheet constructor requires a Document".into(),
         ));
     }
-    let mut sheet = style::ParseCSS("");
+    let mut sheet = style::ParseCSSIn("", owner.GetDocument().StyleSheetAllocators());
     sheet.alternate = alternate;
     sheet.disabled = disabled;
     owner

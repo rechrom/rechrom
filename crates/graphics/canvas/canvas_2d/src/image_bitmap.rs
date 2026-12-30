@@ -325,7 +325,7 @@ fn ApplyOrientation(source: &Canvas2DImage, orientation: SourceOrientation) -> O
             pixels[to..to + 4].copy_from_slice(&source.pixels[from..from + 4]);
         }
     }
-    Canvas2DImage::new(width, height, Arc::new(pixels), source.alpha, source.origin_clean)
+    Canvas2DImage::new(width, height, Arc::new(pixels.into()), source.alpha, source.origin_clean)
 }
 
 /// image_bitmap.cc ApplyTransformsFromOptions (:223-241) over
@@ -392,7 +392,7 @@ fn ApplyTransformsFromOptions(source: &Canvas2DImage, options: &ParsedOptions) -
     } else {
         Canvas2DImageAlpha::Unpremultiplied
     };
-    Canvas2DImage::new(dw, dh, Arc::new(pixels), alpha, oriented.origin_clean)
+    Canvas2DImage::new(dw, dh, Arc::new(pixels.into()), alpha, oriented.origin_clean)
 }
 
 /// Bilinear sample at (`u`, `v`) (pixel centres at half-integers): a centre
@@ -432,7 +432,7 @@ pub fn MakeBlankImage(width: u32, height: u32) -> Option<Canvas2DImage> {
     Canvas2DImage::new(
         width,
         height,
-        Arc::new(vec![0u8; len]),
+        Arc::new(vec![0u8; len].into()),
         Canvas2DImageAlpha::Premultiplied,
         true,
     )

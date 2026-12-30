@@ -185,7 +185,7 @@ impl CanvasRenderingContext for ImageBitmapContextOwner {
     fn PaintRenderingResultsToCanvas(&mut self) -> Option<CanvasPixelSnapshot> {
         let image = self.0.GetImage()?;
         let pixels = match image.alpha {
-            Canvas2DImageAlpha::Premultiplied => (*image.pixels).clone(),
+            Canvas2DImageAlpha::Premultiplied => image.pixels.to_vec(),
             Canvas2DImageAlpha::Unpremultiplied => image
                 .pixels
                 .chunks_exact(4)

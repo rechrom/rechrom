@@ -60,10 +60,11 @@ impl Page {
             );
         }
         let decode_engine = Rc::new(decode_engine);
-        let resource_engine = Rc::new(ResourceFetcher::WithDecodeEngine(
+        let resource_engine = Rc::new(ResourceFetcher::WithDecodeEngineIn(
             loader.clone(),
             decode_engine,
             String::new(),
+            host.memory_allocator.child("Resources"),
         ));
         let compositor_executors = (
             if threads.raster {
@@ -198,6 +199,7 @@ impl PageState {
             )
         });
         let dom_allocator = memory_allocator.child("DOM");
+        let layout_allocator = memory_allocator.child("Layout");
         let timing_allocator = memory_allocator.child("EventTiming");
         let state = Rc::new_cyclic_in(|page: &frame_api::WeakPage| Self {
             plugins: Default::default(),
@@ -231,6 +233,7 @@ impl PageState {
             })),
             should_clear_document_background: Rc::new(Cell::new(true)),
             dom_allocator,
+            layout_allocator,
             event_timing_widget: Rc::new_in(Default::default(), timing_allocator),
             page_visible: Cell::new(true),
             performance_visibility_changed_at: Cell::new(None),

@@ -454,6 +454,7 @@ dependencies = [
  "foundation",
  "gfx",
  "image",
+ "image_resource",
  "skia",
 ]
 
@@ -468,6 +469,9 @@ dependencies = [
 [[package]]
 name = "canvas_resource"
 version = "0.0.1"
+dependencies = [
+ "image_resource",
+]
 
 [[package]]
 name = "cc"
@@ -600,6 +604,7 @@ dependencies = [
  "foundation",
  "getrandom 0.4.3",
  "gfx",
+ "image_resource",
  "layerize_commit",
  "paint_input_types",
  "skia",
@@ -903,6 +908,7 @@ version = "0.0.1"
 dependencies = [
  "css_parser",
  "foundation",
+ "memory_allocator",
  "style_values",
 ]
 
@@ -1086,6 +1092,7 @@ dependencies = [
  "javascript",
  "layout",
  "loader",
+ "memory_allocator",
  "resize_observer",
  "style",
  "style_parser",
@@ -1701,6 +1708,7 @@ dependencies = [
  "dom_values",
  "foundation",
  "layout",
+ "memory_allocator",
  "xml",
 ]
 
@@ -2291,6 +2299,9 @@ dependencies = [
 [[package]]
 name = "image_resource"
 version = "0.0.1"
+dependencies = [
+ "memory_allocator",
+]
 
 [[package]]
 name = "indexed_db"
@@ -2505,6 +2516,7 @@ dependencies = [
  "foundation",
  "gfx",
  "icu",
+ "image_resource",
  "url",
  "weborigin",
 ]
@@ -2783,6 +2795,7 @@ dependencies = [
  "layout_geometry",
  "layout_style",
  "layout_style_paint",
+ "memory_allocator",
  "paint_input_types",
  "scroll_snap",
 ]
@@ -2973,6 +2986,7 @@ dependencies = [
  "layout_geometry",
  "layout_style",
  "layout_style_paint",
+ "memory_allocator",
  "paint_input_types",
  "paint_skia",
  "resize_observer",
@@ -3127,6 +3141,7 @@ dependencies = [
  "image_decoders",
  "image_resource",
  "loader_network",
+ "memory_allocator",
  "web_font",
  "weborigin",
 ]
@@ -4448,6 +4463,7 @@ name = "quickjs"
 version = "2026.6.4"
 dependencies = [
  "browser_tracing",
+ "memory_allocator",
  "sha2",
 ]
 
@@ -5389,6 +5405,7 @@ dependencies = [
  "display_values",
  "foundation",
  "layout_style",
+ "memory_allocator",
  "style_values",
 ]
 
@@ -5401,6 +5418,7 @@ dependencies = [
  "gfx",
  "layout_base",
  "layout_style",
+ "memory_allocator",
  "style_model",
  "style_values",
  "url",
@@ -5446,6 +5464,7 @@ dependencies = [
  "dom_node",
  "foundation",
  "layout_style",
+ "memory_allocator",
  "style_invalidation",
  "style_model",
  "style_parser",
@@ -6313,6 +6332,7 @@ dependencies = [
  "layout_style",
  "loader",
  "media",
+ "memory_allocator",
  "navigation_history",
  "paint_skia",
  "skia",

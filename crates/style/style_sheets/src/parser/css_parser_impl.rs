@@ -304,11 +304,20 @@ pub fn CreateCSSPropertyValueSet(
     mode: CSSParserMode,
     document: Option<&DocumentHandle>,
 ) -> Rc<CSSPropertyValueSet> {
+    CreateCSSPropertyValueSetIn(properties, mode, document, &Default::default())
+}
+
+fn CreateCSSPropertyValueSetIn(
+    properties: &mut Vec<CSSPropertyValue>,
+    mode: CSSParserMode,
+    document: Option<&DocumentHandle>,
+    owner: &memory_allocator::MemoryAllocator,
+) -> Rc<CSSPropertyValueSet> {
     if mode != CSSParserMode::kHTMLQuirksMode
         && (properties.len() < 2
             || (properties.len() == 2 && properties[0].PropertyID() != properties[1].PropertyID()))
     {
-        let result = ImmutableCSSPropertyValueSet::Create(properties, mode, false);
+        let result = ImmutableCSSPropertyValueSet::CreateIn(properties, mode, false, owner);
         properties.truncate(0);
         return result;
     }
@@ -345,10 +354,11 @@ pub fn CreateCSSPropertyValueSet(
             }
         }
     }
-    let result = ImmutableCSSPropertyValueSet::Create(
+    let result = ImmutableCSSPropertyValueSet::CreateIn(
         &properties[unused_entries..],
         mode,
         count_cursor_hand,
+        owner,
     );
     properties.truncate(0);
     result
@@ -377,6 +387,7 @@ pub fn ParseCustomPropertyName(name_text: StringView) -> String {
 // types come from the actual backend. Member retains the source non-owning GC
 // edge for the query cache; shared rule results retain stable object identity.
 pub struct CSSParserImpl<'a> {
+    allocator: memory_allocator::MemoryAllocator,
     pub parsed_properties_: Vec<CSSPropertyValue>,
     pub context_: Option<&'a CSSParserContext>,
     pub style_sheet_: Option<&'a mut Rc<StyleSheetContents>>,
@@ -402,6 +413,7 @@ impl<'a> CSSParserImpl<'a> {
         style_sheet: Option<&'a mut Rc<StyleSheetContents>>,
     ) -> Self {
         Self {
+            allocator: style_sheet.as_ref().map(|s| s.allocator.clone()).unwrap_or_default(),
             parsed_properties_: Vec::new(),
             context_: context,
             style_sheet_: style_sheet,
@@ -1405,7 +1417,7 @@ impl CSSParserImpl<'_> {
                     let start = stream.Offset();
                     stream.SkipToEndOfBlock((len + 2) as u32);
                     return Some(Rc::new(crate::style_rule::StyleRule::CreateLazy(
-                        (*CSSSelectorList::AdoptSelectorVector(selectors)).clone(),
+                        CSSSelectorList::FromSelectorsIn(selectors, &self.allocator),
                         CSSParserImpl::LazyParsingStateHandle(self.lazy_state_.as_deref().unwrap()),
                         start as usize,
                     )));
@@ -1428,7 +1440,7 @@ impl CSSParserImpl<'_> {
         has_visited_pseudo: bool,
     ) -> Rc<StyleRule> {
         let rule = Rc::new(crate::style_rule::StyleRule::CreateWithoutProperties(
-            (*CSSSelectorList::AdoptSelectorVector(selectors)).clone(),
+            CSSSelectorList::FromSelectorsIn(selectors, &self.allocator),
         ));
         let mut children = Vec::new();
         if let Some(observer) = &mut self.observer_ {
@@ -1687,7 +1699,7 @@ impl CSSParserImpl<'_> {
     }
     fn TakePropertySet(&mut self, mode: CSSParserMode) -> Rc<CSSPropertyValueSet> {
         let document = self.context_.unwrap().GetDocument();
-        CreateCSSPropertyValueSet(&mut self.parsed_properties_, mode, document.as_ref())
+        CreateCSSPropertyValueSetIn(&mut self.parsed_properties_, mode, document.as_ref(), &self.allocator)
     }
 
     // cpp: css_parser_impl.cc:874-986

@@ -15,6 +15,22 @@ fn global_requests_are_counted_once_and_follow_their_original_owner() {
     let first = root.child("Page");
     let second = root.child("Page");
     let module = first.child("Module");
+    // Only the owner changes when attaching an existing Global buffer.
+    // Charge spare capacity too, with no second allocation or nested charge.
+    let mut incoming = Vec::with_capacity(128);
+    incoming.extend_from_slice(&[1u16, 2, 3]);
+    let raw = incoming.as_ptr();
+    let before = HEAP.usage().live_bytes;
+    let owned = module.adopt_vec(incoming);
+    assert_eq!(owned.as_ptr(), raw);
+    assert_eq!(HEAP.usage().live_bytes, before);
+    assert_eq!(module.stats().unwrap().live_bytes, 256);
+    drop(owned);
+    let zero = module.adopt_vec(vec![(); 8]);
+    assert_eq!(zero.len(), 8);
+    assert_eq!(module.stats().unwrap().live_bytes, 0);
+    drop(zero);
+
     let baseline = HEAP.usage().live_bytes;
     let mut bytes = Vec::<u8, _>::with_capacity_in(4096, module.clone());
     bytes.resize(4096, 7);
@@ -78,6 +94,15 @@ fn global_requests_are_counted_once_and_follow_their_original_owner() {
     assert!(root.stats().unwrap().children.is_empty());
 
     let isolated = root.child_with_backend("Browser", Limited);
+    // System cannot release a pointer transferred from an arbitrary host.
+    let incoming = vec![3u8; 48];
+    let old = incoming.as_ptr();
+    let moved = isolated.adopt_vec(incoming);
+    assert_ne!(old, moved.as_ptr());
+    assert_eq!(moved.as_slice(), &[3; 48]);
+    assert_eq!(isolated.stats().unwrap().live_bytes, 48);
+    drop(moved);
+    assert_eq!(isolated.stats().unwrap().live_bytes, 0);
     let unrestricted = root.child("Browser");
     let mut other = Vec::<u8, _>::with_capacity_in(64, unrestricted.child("Page"));
     let mut buffer = Vec::with_capacity_in(64, isolated.child("Page").child("Buffer"));

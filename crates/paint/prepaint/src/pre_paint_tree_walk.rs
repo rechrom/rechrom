@@ -10416,7 +10416,7 @@ mod tests {
                 width: 2,
                 height: 1,
                 orientation: image_resource::ImageOrientation::kRotate90,
-                content: image_resource::PaintImageContent::Bitmap(vec![255_u8; 2 * 1 * 4].into()),
+                content: image_resource::PaintImageContent::bitmap(vec![255_u8; 2 * 1 * 4]),
                 ..Default::default()
             }].into(),
             canvases: Default::default(),

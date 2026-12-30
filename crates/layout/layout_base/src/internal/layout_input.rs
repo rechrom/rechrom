@@ -981,6 +981,8 @@ pub struct BaseBackgroundFacts {
 /// `crates/layout` names it.
 #[derive(Clone)]
 pub struct FrameLayoutState {
+    /// Retained across layout updates, independent of frame geometry.
+    pub(crate) fragment_paint_allocator: memory_allocator::MemoryAllocator,
     /// The local root LocalFrameView's base background, once the embedder
     /// set it; None keeps the opaque white default.
     pub base_background: Option<BaseBackgroundFacts>,
@@ -1042,6 +1044,7 @@ pub struct FrameLayoutState {
 impl Default for FrameLayoutState {
     fn default() -> Self {
         Self {
+            fragment_paint_allocator: Default::default(),
             base_background: None,
             available_size: Size::default(),
             fragmentainer_block_size: None,
@@ -1270,7 +1273,7 @@ mod shared_image_pixels_tests {
             id: 1,
             width: 1,
             height: 1,
-            content: image_resource::PaintImageContent::Bitmap(bytes.into()),
+            content: image_resource::PaintImageContent::bitmap(bytes),
             ..Default::default()
         };
         let image_pixels = image.BitmapPixels().unwrap();

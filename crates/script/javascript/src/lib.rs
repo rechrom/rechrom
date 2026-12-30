@@ -10,6 +10,7 @@ pub mod script_engine;
 
 pub mod quickjs_javascript_runtime;
 pub use javascript_runtime::{HostTimeZone, JavaScriptRuntime, RuntimeOptions, ScriptRuntimeProvider};
+pub use quickjs::quickjs::InitializeCallFrameArena as InitializeQuickJsCallFrames;
 pub use quickjs_javascript_runtime::{QuickJsProvider, Wasm};
 pub use wasm_engine;
 

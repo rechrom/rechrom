@@ -900,17 +900,22 @@ fn UnmarkAsCoveredByBucketing(selector: CSSSelectorComplex<'_>) {
 // cpp: rule_set.h:214-338; rule_set.cc:1487-1595
 pub struct RuleMap {
     buckets: Option<RuleBucketTable>,
-    backing: Vec<RuleData>,
-    bucket_number: Vec<u32>,
+    backing: Vec<RuleData, memory_allocator::MemoryAllocator>,
+    bucket_number: Vec<u32, memory_allocator::MemoryAllocator>,
     num_buckets: u32,
     compacted: bool,
 }
 impl Default for RuleMap {
     fn default() -> Self {
+        Self::new_in(&Default::default())
+    }
+}
+impl RuleMap {
+    fn new_in(owner: &memory_allocator::MemoryAllocator) -> Self {
         Self {
             buckets: None,
-            backing: Vec::new(),
-            bucket_number: Vec::new(),
+            backing: Vec::new_in(owner.clone()),
+            bucket_number: Vec::new_in(owner.clone()),
             num_buckets: 0,
             compacted: false,
         }
@@ -1178,13 +1183,17 @@ pub struct RuleSet {
 impl RuleSet {
     // cpp: rule_set.cc:235; rule_set.h:792-833
     pub fn new() -> Self {
+        Self::new_in(&Default::default())
+    }
+
+    pub(crate) fn new_in(owner: &memory_allocator::MemoryAllocator) -> Self {
         Self {
-            id_rules: RuleMap::default(),
-            class_rules: RuleMap::default(),
-            attr_rules: RuleMap::default(),
-            tag_rules: RuleMap::default(),
-            ua_shadow_pseudo_element_rules: RuleMap::default(),
-            input_rules: RuleMap::default(),
+            id_rules: RuleMap::new_in(owner),
+            class_rules: RuleMap::new_in(owner),
+            attr_rules: RuleMap::new_in(owner),
+            tag_rules: RuleMap::new_in(owner),
+            ua_shadow_pseudo_element_rules: RuleMap::new_in(owner),
+            input_rules: RuleMap::new_in(owner),
             attr_substring_matchers: HashMap::new(),
             link_pseudo_class_rules: Vec::new(),
             cue_pseudo_rules: Vec::new(),

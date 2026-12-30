@@ -9,7 +9,7 @@ pub struct RenderReflectionMaskLayer {
     pub resource_id: u64,
     pub image_width: u32,
     pub image_height: u32,
-    pub image_rgba: std::sync::Arc<Vec<u8>>,
+    pub image_rgba: std::sync::Arc<image_resource::PixelBuffer>,
     pub image_interpolation_quality: crate::raster_commands::commands::ImageInterpolationQuality,
     pub dynamic_range_limit: crate::raster_commands::commands::DynamicRangeLimit,
     pub paint_shader: Option<crate::raster_commands::commands::PaintShader>,
@@ -123,7 +123,7 @@ pub enum RenderSvgFilterKind {
         width: u32,
         height: u32,
         orientation: crate::raster_commands::commands::ImageOrientation,
-        pixels: std::sync::Arc<Vec<u8>>,
+        pixels: std::sync::Arc<image_resource::PixelBuffer>,
     },
     Convolve {
         order_x: u32,

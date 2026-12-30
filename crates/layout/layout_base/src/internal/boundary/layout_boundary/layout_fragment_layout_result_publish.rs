@@ -60,7 +60,7 @@ pub(super) fn install_layout_result_paint_state(
         let _phase = crate::layout_commit::fragment_trace::span(
             crate::layout_commit::fragment_trace::TracePhase::NewPaintState,
         );
-        crate::layout_engine::LayoutPaintState::New(result)
+        crate::layout_engine::LayoutPaintState::New(result, space.fragment_paint_allocator.clone())
     };
     // A replacement LayoutResult normally keeps the publication state, as
     // Chromium keeps FragmentData on its LayoutObject while only the

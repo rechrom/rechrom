@@ -1460,7 +1460,7 @@ impl image_resource::DocumentImageDecoder for FixtureImageDecoder {
                         revision: 1,
                         width: decoded.width,
                         height: decoded.height,
-                        content: image_resource::PaintImageContent::Bitmap(decoded.rgba8.into()),
+                        content: image_resource::PaintImageContent::bitmap(decoded.rgba8),
                         ..Default::default()
                     }].into(),
                     ..Default::default()

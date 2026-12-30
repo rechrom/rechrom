@@ -568,7 +568,7 @@ impl ScriptValueSerializerDelegate for WindowScriptValueSerializer {
                 } else {
                     Canvas2DImageAlpha::Unpremultiplied
                 };
-                let image = Canvas2DImage::new(width, height, Arc::new(pixels), alpha, origin_clean)?;
+                let image = Canvas2DImage::new(width, height, Arc::new(pixels.into()), alpha, origin_clean)?;
                 let bitmap = canvas::image_bitmap::ImageBitmap::FromImage(image);
                 Some(wrap(Rc::new(ImageBitmapObject(bitmap)) as Rc<dyn ScriptNativeObject>))
             }

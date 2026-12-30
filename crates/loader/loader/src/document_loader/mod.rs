@@ -31,7 +31,7 @@ pub use resource_loader::{
     ResourceLoader, StartResource,
 };
 pub use text_decode::DecodeText;
-pub use url_reference::{ResolveCSSURLs, ResolveURLUTF16, ResolveUrl};
+pub use url_reference::{RebaseCSSURLs, ResolveCSSURLs, ResolveURLUTF16, ResolveUrl};
 
 pub fn ParseImportMap(
     source: &[u8],

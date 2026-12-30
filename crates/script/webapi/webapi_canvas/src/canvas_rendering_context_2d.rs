@@ -512,7 +512,7 @@ fn ResolveImageSource<S: Path2DStore + ?Sized>(
             return Ok(Canvas2DImage::new(
                 frame.width,
                 frame.height,
-                std::sync::Arc::new(rgba),
+                std::sync::Arc::new(rgba.into()),
                 Canvas2DImageAlpha::Unpremultiplied,
                 origin_clean,
             )
@@ -539,7 +539,7 @@ fn ResolveImageSource<S: Path2DStore + ?Sized>(
         return Ok(match snapshot {
             Some(image) => SourceImage::Image(image),
             None if pattern => {
-                let pixels = std::sync::Arc::new(vec![0u8; width as usize * height as usize * 4]);
+                let pixels = std::sync::Arc::new(vec![0u8; width as usize * height as usize * 4].into());
                 Canvas2DImage::new(width, height, pixels, Canvas2DImageAlpha::Premultiplied, true)
                     .map_or(SourceImage::NotReady, SourceImage::Image)
             }

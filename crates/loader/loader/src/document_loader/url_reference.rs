@@ -117,9 +117,20 @@ fn Unquote(text: &str) -> &str {
 // cpp: browser/browser.cc:525-573
 #[allow(non_snake_case)]
 pub fn ResolveCSSURLs(value: &mut String, base_url: &str) -> io::Result<Vec<String>> {
+    let (urls, replacement) = RebaseCSSURLs(value, base_url)?;
+    if let Some(text) = replacement {
+        *value = text;
+    }
+    Ok(urls)
+}
+
+/// Return the replacement only when a resource URL was found. This lets
+/// each caller keep the original backing store and its allocator otherwise.
+#[allow(non_snake_case)]
+pub fn RebaseCSSURLs(value: &str, base_url: &str) -> io::Result<(Vec<String>, Option<String>)> {
     let bytes = value.as_bytes();
     if !bytes.contains(&b'(') {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), None));
     }
     let mut urls = Vec::new();
     // Most declarations have no URL. Search the original bytes and allocate
@@ -184,11 +195,11 @@ pub fn ResolveCSSURLs(value: &mut String, base_url: &str) -> io::Result<Vec<Stri
         copied = end + 1;
         cursor = end + 1;
     }
-    if !urls.is_empty() {
+    let replacement = (!urls.is_empty()).then(|| {
         output.push_str(&value[copied..]);
-        *value = output;
-    }
-    Ok(urls)
+        output
+    });
+    Ok((urls, replacement))
 }
 
 #[cfg(test)]

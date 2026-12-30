@@ -89,6 +89,7 @@ fn RetainedProjectionIsCurrent(
 /// Rewrite `output` from its source object unless the retained binding is
 /// still current. Returns whether the retained payload was kept.
 fn InitializeProperties(
+    allocator: &memory_allocator::MemoryAllocator,
     object: *const LayoutObject,
     fragment_data: *mut crate::fragment_data::FragmentData,
     effective_style: *const StyleComputedStyle,
@@ -106,7 +107,7 @@ fn InitializeProperties(
         ExportProperties(object, fragment_data, effective_style, LayoutUpdateKind::Paint);
     // The binding recorded this slot's resident owner; a fresh payload keeps it.
     let resident_owner = output.resident_owner;
-    *output = FragmentPaintData::new(properties);
+    *output = FragmentPaintData::new_in(properties, allocator);
     output.resident_owner = resident_owner;
     output.pre_paint_invalidation = invalidation;
     false
@@ -206,6 +207,7 @@ pub(crate) fn SynchronizeInlineFragmentData(object: &LayoutObject) {
 /// BoxFragmentPainter ScopedDisplayItemFragment), when known.
 #[inline(never)]
 pub(crate) fn InitializePhysicalFragmentPaintData(
+    allocator: &memory_allocator::MemoryAllocator,
     fragment: &PhysicalFragment,
     output: &mut FragmentPaintData,
     retained: bool,
@@ -224,6 +226,7 @@ pub(crate) fn InitializePhysicalFragmentPaintData(
         std::ptr::null_mut()
     };
     let kept = InitializeProperties(
+        allocator,
         object,
         fragment_data,
         effective_style,
@@ -262,6 +265,7 @@ pub(crate) fn InitializePhysicalFragmentPaintData(
 /// current publication (see InitializePhysicalFragmentPaintData).
 #[inline(never)]
 pub(crate) fn InitializeInlineItemPaintData(
+    allocator: &memory_allocator::MemoryAllocator,
     items: &crate::fragment_items::FragmentItems,
     index: usize,
     output: &mut FragmentPaintData,
@@ -280,6 +284,7 @@ pub(crate) fn InitializeInlineItemPaintData(
         std::ptr::null()
     };
     let kept = InitializeProperties(
+        allocator,
         object,
         std::ptr::null_mut(),
         effective_style,

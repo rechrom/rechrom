@@ -226,7 +226,7 @@ struct ScaledImageKey {
 struct ScaledImage {
     // Reserve the address used by the key without retaining the original
     // bitmap's pixels when its owner retires the frame.
-    _source: std::sync::Weak<Vec<u8>>,
+    _source: std::sync::Weak<image_resource::PixelBuffer>,
     pixels: Arc<Vec<u8>>,
     size: Size,
     scale_adjustment: SizeF,
@@ -275,7 +275,7 @@ impl ScaledImageCache {
 
 // Source: cc/tiles/software_image_decode_cache_utils.cc:189-263.
 fn GenerateScaledImage(
-    backing: &Arc<Vec<u8>>,
+    backing: &Arc<image_resource::PixelBuffer>,
     source: &[u8],
     source_size: Size,
     source_rect: layerize_commit::geometry::Rect,
@@ -690,7 +690,7 @@ mod tests {
                 });
             }
         }
-        let source = Arc::new(source);
+        let source = Arc::new(image_resource::PixelBuffer::from(source));
         let image = GenerateScaledImage(
             &source,
             &source,

@@ -62,7 +62,7 @@ pub(super) fn install(
     provider: Arc<icu::intl::IntlProvider>,
 ) -> JsResult<()> {
     let service = Value::Object(ctx.new_host_function(
-        std::rc::Rc::new(LocaleService(provider.locale.clone())),
+        LocaleService(provider.locale.clone()),
         vec![],
         "locale",
         2,

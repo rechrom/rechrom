@@ -256,7 +256,7 @@ impl HTMLCanvasElementState {
             let pixels = match image.alpha {
                 crate::canvas_pattern::Canvas2DImageAlpha::Premultiplied => image.pixels,
                 crate::canvas_pattern::Canvas2DImageAlpha::Unpremultiplied => {
-                    std::sync::Arc::new(PremultipliedPixels(&image.pixels))
+                    std::sync::Arc::new(PremultipliedPixels(&image.pixels).into())
                 }
             };
             return Some(CanvasPaintResource {
@@ -527,7 +527,7 @@ mod tests {
             .is_some());
         let resource = canvas.SnapshotForPaint(42, true).unwrap();
         assert_eq!(resource.resource_id, id);
-        assert_eq!(&*resource.pixels, &[1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(resource.pixels.as_slice(), &[1, 2, 3, 4, 5, 6, 7, 8]);
         assert_eq!(resource.dom_node_id, 42);
         assert_eq!(resource.revision, 0);
         assert!(resource.is_clear);
@@ -614,10 +614,10 @@ mod tests {
             height: 1,
             origin_clean: true,
             is_clear: false,
-            pixels: vec![1, 2, 3, 4].into(),
+            pixels: std::sync::Arc::new(vec![1, 2, 3, 4].into()),
         };
         let mut same_revision = resource.clone();
-        same_revision.pixels = vec![9, 8, 7, 6].into();
+        same_revision.pixels = std::sync::Arc::new(vec![9, 8, 7, 6].into());
         assert_eq!(resource, same_revision);
 
         same_revision.revision += 1;

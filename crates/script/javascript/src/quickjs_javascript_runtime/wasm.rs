@@ -114,17 +114,17 @@ impl Default for Wasm {
 fn install(ctx: &mut Context, provider: Arc<dyn WasmProvider>) -> JsResult<()> {
     let state = Rc::new(RefCell::new(None::<Value>));
     let getter = ctx.new_host_function(
-        Rc::new(LazyNamespace {
+        LazyNamespace {
             state: state.clone(),
             provider: provider.clone(),
             set: false,
-        }),
+        },
         Vec::new(),
         "get WebAssembly",
         0,
     );
     let setter = ctx.new_host_function(
-        Rc::new(LazyNamespace { state, provider, set: true }),
+        LazyNamespace { state, provider, set: true },
         Vec::new(),
         "set WebAssembly",
         1,
@@ -196,10 +196,10 @@ fn materialize(ctx: &mut Context, provider: Arc<dyn WasmProvider>) -> JsResult<V
     let native = ctx.new_object();
     for (name, op, length) in OPERATIONS {
         let function = ctx.new_host_function(
-            Rc::new(Service {
+            Service {
                 realm: realm.clone(),
                 op: *op,
-            }),
+            },
             Vec::new(),
             name,
             *length,
@@ -480,10 +480,10 @@ impl WasmRealm {
             .upgrade()
             .ok_or_else(|| ctx.type_error("WebAssembly realm is gone"))?;
         let object = ctx.new_host_function(
-            Rc::new(ExportedFunction {
+            ExportedFunction {
                 realm,
                 func: handle,
-            }),
+            },
             Vec::new(),
             &handle.0.to_string(),
             ty.params.len() as u32,

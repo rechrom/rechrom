@@ -1,6 +1,7 @@
 #![allow(non_snake_case)]
 
 use foundation::{AtomicString, BlinkString};
+use memory_allocator::MemoryAllocator;
 use std::ops::Index;
 
 // cpp: html/parser/literal_buffer.h:41-79
@@ -9,7 +10,7 @@ use std::ops::Index;
 pub struct LiteralBufferBase<T: Copy + Default, const INLINE: usize> {
     inline_storage: [T; INLINE],
     inline_len: usize,
-    heap_storage: Option<Vec<T>>,
+    heap_storage: Vec<T, MemoryAllocator>,
     // C++ end_of_storage_ records the requested element capacity even when
     // PartitionAllocator reserves a larger quantized allocation underneath.
     heap_capacity: usize,
@@ -20,7 +21,7 @@ impl<T: Copy + Default, const INLINE: usize> Default for LiteralBufferBase<T, IN
         Self {
             inline_storage: std::array::from_fn(|_| T::default()),
             inline_len: 0,
-            heap_storage: None,
+            heap_storage: Vec::new_in(MemoryAllocator::default()),
             heap_capacity: 0,
         }
     }
@@ -28,7 +29,10 @@ impl<T: Copy + Default, const INLINE: usize> Default for LiteralBufferBase<T, IN
 
 impl<T: Copy + Default, const INLINE: usize> Clone for LiteralBufferBase<T, INLINE> {
     fn clone(&self) -> Self {
-        let mut copy = Self::default();
+        let mut copy = Self {
+            heap_storage: Vec::new_in(self.heap_storage.allocator().clone()),
+            ..Self::default()
+        };
         copy.Copy(self);
         copy
     }
@@ -51,18 +55,17 @@ impl<T: Copy + Default, const INLINE: usize> LiteralBufferBase<T, INLINE> {
         self.as_slice().is_empty()
     }
     pub fn as_slice(&self) -> &[T] {
-        match &self.heap_storage {
-            Some(heap) => heap.as_slice(),
-            None => &self.inline_storage[..self.inline_len],
+        if self.is_stored_inline() {
+            &self.inline_storage[..self.inline_len]
+        } else {
+            &self.heap_storage
         }
     }
 
     // cpp: html/parser/literal_buffer.h:82-84
     pub fn ClearImpl(&mut self) {
-        match &mut self.heap_storage {
-            Some(heap) => heap.clear(),
-            None => self.inline_len = 0,
-        }
+        self.heap_storage.clear();
+        self.inline_len = 0;
     }
 
     // cpp: html/parser/literal_buffer.h:86-96
@@ -70,12 +73,11 @@ impl<T: Copy + Default, const INLINE: usize> LiteralBufferBase<T, INLINE> {
         if self.as_slice().len() == self.capacity() {
             self.Grow(0);
         }
-        match &mut self.heap_storage {
-            Some(heap) => heap.push(value),
-            None => {
-                self.inline_storage[self.inline_len] = value;
-                self.inline_len += 1;
-            }
+        if self.is_stored_inline() {
+            self.inline_storage[self.inline_len] = value;
+            self.inline_len += 1;
+        } else {
+            self.heap_storage.push(value);
         }
     }
 
@@ -105,20 +107,19 @@ impl<T: Copy + Default, const INLINE: usize> LiteralBufferBase<T, INLINE> {
     pub fn Copy<const OTHER: usize>(&mut self, other: &LiteralBufferBase<T, OTHER>) {
         let other_size = other.as_slice().len();
         if self.capacity() < other_size {
-            let mut new_heap = Vec::with_capacity(other_size);
+            let mut new_heap = Vec::with_capacity_in(other_size, self.heap_storage.allocator().clone());
             new_heap.extend_from_slice(other.as_slice());
-            self.heap_storage = Some(new_heap);
+            self.heap_storage = new_heap;
             self.heap_capacity = other_size;
             self.inline_len = 0;
             return;
         }
         self.ClearImpl();
-        match &mut self.heap_storage {
-            Some(heap) => heap.extend_from_slice(other.as_slice()),
-            None => {
-                self.inline_storage[..other_size].copy_from_slice(other.as_slice());
-                self.inline_len = other_size;
-            }
+        if self.is_stored_inline() {
+            self.inline_storage[..other_size].copy_from_slice(other.as_slice());
+            self.inline_len = other_size;
+        } else {
+            self.heap_storage.extend_from_slice(other.as_slice());
         }
     }
 
@@ -126,7 +127,8 @@ impl<T: Copy + Default, const INLINE: usize> LiteralBufferBase<T, INLINE> {
     pub fn Move(&mut self, other: &mut Self) {
         debug_assert!(!std::ptr::eq(self, other));
         if !other.is_stored_inline() {
-            self.heap_storage = other.heap_storage.take();
+            let empty = Vec::new_in(other.heap_storage.allocator().clone());
+            self.heap_storage = std::mem::replace(&mut other.heap_storage, empty);
             self.heap_capacity = std::mem::take(&mut other.heap_capacity);
             self.inline_len = 0;
             other.inline_len = 0;
@@ -138,14 +140,14 @@ impl<T: Copy + Default, const INLINE: usize> LiteralBufferBase<T, INLINE> {
 
     // cpp: html/parser/literal_buffer.h:164-174
     pub fn capacity(&self) -> usize {
-        if self.heap_storage.is_some() {
+        if !self.is_stored_inline() {
             self.heap_capacity
         } else {
             INLINE
         }
     }
     pub fn is_stored_inline(&self) -> bool {
-        self.heap_storage.is_none()
+        self.heap_capacity == 0
     }
 
     // cpp: html/parser/literal_buffer.h:176-184
@@ -164,10 +166,10 @@ impl<T: Copy + Default, const INLINE: usize> LiteralBufferBase<T, INLINE> {
             .checked_mul(2)
             .expect("LiteralBufferBase capacity overflow");
         let new_capacity = Self::RoundUpToPowerOfTwo(min_capacity.max(doubled));
-        let mut new_heap = Vec::with_capacity(new_capacity);
+        let mut new_heap = Vec::with_capacity_in(new_capacity, self.heap_storage.allocator().clone());
         new_heap.extend_from_slice(self.as_slice());
         debug_assert!(in_use <= new_heap.capacity());
-        self.heap_storage = Some(new_heap);
+        self.heap_storage = new_heap;
         self.heap_capacity = new_capacity;
         self.inline_len = 0;
     }
@@ -258,6 +260,16 @@ impl<const INLINE: usize> Clone for UCharLiteralBuffer<INLINE> {
     }
 }
 impl<const INLINE: usize> UCharLiteralBuffer<INLINE> {
+    pub(crate) fn new_in(owner: MemoryAllocator) -> Self {
+        Self {
+            base: LiteralBufferBase {
+                heap_storage: Vec::new_in(owner),
+                ..Default::default()
+            },
+            bitwise_or_all_chars_: 0,
+        }
+    }
+
     pub fn data(&self) -> *const u16 {
         self.base.data()
     }

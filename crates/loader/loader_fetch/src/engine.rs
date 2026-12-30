@@ -1,6 +1,7 @@
 #![allow(non_snake_case)]
 
 use crate::ResourceLoader;
+use memory_allocator::MemoryAllocator;
 use crate::decode::{DecodeEffect, DecodeEngine, DecodedImageResource};
 use image_resource::{ContainerKey, DocumentImageMutation, ImageId};
 use std::{
@@ -56,6 +57,9 @@ impl From<&URLRequest> for ResourceRequestKey {
 /// belong to this engine instance. The engine intentionally has no DOM pointer:
 /// discovery and application belong to DocumentEngine and Page.
 pub struct ResourceFetcher {
+    allocator: MemoryAllocator,
+    pub(crate) response_bodies: MemoryAllocator,
+    pub(crate) image_pixels: MemoryAllocator,
     pub(crate) loader: Rc<RefCell<dyn URLLoader>>,
     decode: Rc<DecodeEngine>,
     document_url: RefCell<String>,
@@ -130,30 +134,7 @@ impl ResourceFetcher {
         usage
     }
     pub fn new(loader: Rc<RefCell<dyn URLLoader>>, document_url: String) -> Self {
-        let in_request_resource = Rc::new(Cell::new(false));
-        Self {
-            loader,
-            decode: Rc::new(DecodeEngine::new()),
-            document_url: RefCell::new(document_url),
-            document_referrer_policy: Rc::new(Cell::new(ReferrerPolicy::default())),
-            active: Cell::new(true),
-            context_detached: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            fetcher_loaders: Rc::new(Default::default()),
-            fetcher_task_runner: RefCell::new(None),
-            is_in_request_resource: in_request_resource,
-            wake_callback: RefCell::new(None),
-            decode_wake: Default::default(),
-            next_image_id: Rc::new(Cell::new(1)),
-            platform_images: Rc::new(RefCell::new(HashMap::new())),
-            raw_loads: RefCell::new(HashMap::new()),
-            text_track_resources: RefCell::new(HashMap::new()),
-            raw_inflight_bytes: Cell::new(0),
-            raw_metrics: Arc::new(Default::default()),
-            raw_observer: RefCell::new(None),
-            loads: RefCell::new(HashMap::new()),
-            resource_timing: Rc::new(Default::default()),
-            owned_document_images: RefCell::new(std::collections::BTreeSet::new()),
-        }
+        Self::WithDecodeEngine(loader, Rc::new(DecodeEngine::new()), document_url)
     }
 
     pub fn WithDecodeEngine(
@@ -161,8 +142,20 @@ impl ResourceFetcher {
         decode: Rc<DecodeEngine>,
         document_url: String,
     ) -> Self {
+        Self::WithDecodeEngineIn(loader, decode, document_url, MemoryAllocator::default())
+    }
+
+    pub fn WithDecodeEngineIn(
+        loader: Rc<RefCell<dyn URLLoader>>,
+        decode: Rc<DecodeEngine>,
+        document_url: String,
+        allocator: MemoryAllocator,
+    ) -> Self {
         let in_request_resource = Rc::new(Cell::new(false));
         Self {
+            response_bodies: allocator.child("ResponseBody"),
+            image_pixels: allocator.child("ImagePixels"),
+            allocator,
             loader,
             decode,
             document_url: RefCell::new(document_url),
@@ -187,6 +180,15 @@ impl ResourceFetcher {
         }
     }
 
+    /// Adopt the decoded buffer once, before publishing shared PaintImage leases.
+    pub fn RetainImagePixels(&self, bytes: Vec<u8>) -> Arc<image_resource::PixelBuffer> {
+        Arc::new(image_resource::PixelBuffer::new_in(bytes, &self.image_pixels))
+    }
+
+    pub fn allocator(&self) -> &MemoryAllocator {
+        &self.allocator
+    }
+
     pub fn DocumentURL(&self) -> String {
         self.document_url.borrow().clone()
     }
@@ -199,6 +201,9 @@ impl ResourceFetcher {
     pub fn ForDocument(&self, document_url: String) -> Rc<Self> {
         let in_request_resource = Rc::new(Cell::new(false));
         Rc::new(Self {
+            allocator: self.allocator.clone(),
+            response_bodies: self.response_bodies.clone(),
+            image_pixels: self.image_pixels.clone(),
             loader: self.loader.clone(),
             decode: self.decode.clone(),
             document_url: RefCell::new(document_url),
@@ -387,7 +392,7 @@ impl ResourceFetcher {
                 }
                 return resource;
             }
-            let mut resource = ResourceLoader::Prepare(&request);
+            let mut resource = ResourceLoader::PrepareIn(&request, self.response_bodies.clone());
             // ResourceFetcher::RequestResource's StorePerformanceTimingInitiatorInformation.
             resource.StorePerformanceTimingInitiatorInformation(&self.resource_timing, &request);
             if policy == crate::ResourceLoadEventPolicy::LinkPreload {
@@ -408,7 +413,7 @@ impl ResourceFetcher {
             self.loads.borrow_mut().insert(key, resource.Shared());
             return resource;
         }
-        let mut resource = ResourceLoader::Prepare(&request);
+        let mut resource = ResourceLoader::PrepareIn(&request, self.response_bodies.clone());
         // ResourceFetcher::RequestResource's StorePerformanceTimingInitiatorInformation.
         resource.StorePerformanceTimingInitiatorInformation(&self.resource_timing, &request);
         if policy == crate::ResourceLoadEventPolicy::LinkPreload {
@@ -654,7 +659,7 @@ impl ResourceFetcher {
             is_cors_same_origin: true,
             is_lazy_generated: true,
             encoded_data: Some(encoded_data),
-            content: image_resource::PaintImageContent::Bitmap(Arc::new(image.rgba8)),
+            content: image_resource::PaintImageContent::Bitmap(self.RetainImagePixels(image.rgba8)),
             ..Default::default()
         };
         let handle =

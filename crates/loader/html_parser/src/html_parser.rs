@@ -33,10 +33,10 @@ struct ParserPreloadScanning {
     stopped_for_csp: bool,
 }
 impl ParserPreloadScanning {
-    fn new(scripting: bool) -> Self {
+    fn new(scripting: bool, owner: memory_allocator::MemoryAllocator) -> Self {
         Self {
             scripting,
-            main: HTMLPreloadScanner::new(scripting, false),
+            main: HTMLPreloadScanner::new_in(scripting, false, owner),
             insertions: Vec::new(),
             active_insertion: None,
             stopped_for_csp: false,
@@ -50,7 +50,7 @@ impl ParserPreloadScanning {
             Some(index) => index,
             None => {
                 self.insertions
-                    .push(HTMLPreloadScanner::new(self.scripting, true));
+                    .push(HTMLPreloadScanner::new_in(self.scripting, true, self.main.allocator().clone()));
                 let index = self.insertions.len() - 1;
                 self.active_insertion = Some(index);
                 index
@@ -2606,11 +2606,12 @@ impl HTMLDocumentParserState {
             "enable scanning before first parser input"
         );
         storage.tree.scripting_flag_ = scripting;
-        storage.tokenizer = HTMLTokenizer::new(HTMLParserOptions {
+        let owner = storage.tokenizer.allocator().clone();
+        storage.tokenizer = HTMLTokenizer::new_in(HTMLParserOptions {
             scripting_flag: scripting,
             ..HTMLParserOptions::default()
-        });
-        storage.preload_scanning = Some(ParserPreloadScanning::new(scripting));
+        }, owner.clone());
+        storage.preload_scanning = Some(ParserPreloadScanning::new(scripting, owner));
     }
     pub fn ScanPreloads(&mut self, token_budget: usize) -> PreloadScanResult {
         if self.ObserveStoppedState() {
@@ -2756,6 +2757,9 @@ impl<'a> HTMLDocumentParserStorage<'a> {
                         == DeclarativeShadowRootAllowState::kAllow
                 }),
         };
+        let tokenizer = HTMLTokenizer::new_in(
+            HTMLParserOptions::default(), document.HTMLParserAllocator().clone(),
+        );
         let mut tree_builder = DocumentTreeBuilder::new(document, host, fragment_context);
         tree_builder.include_shadow_roots_ = include_shadow_roots;
         if let Some(node) = document_node {
@@ -2765,7 +2769,7 @@ impl<'a> HTMLDocumentParserStorage<'a> {
             lifecycle,
             tree_builder,
             input,
-            tokenizer: HTMLTokenizer::new(HTMLParserOptions::default()),
+            tokenizer,
             input_finished: false,
             finished: false,
             current_script: None,
@@ -2990,10 +2994,11 @@ impl<'a> HTMLDocumentParser<'a> {
         self.storage_.tree_builder.scripting_flag_ = scripting_flag;
         // Fragment parsing has no preload scanner or script execution host.
         assert!(self.storage_.input.IsEmpty());
-        self.storage_.tokenizer = HTMLTokenizer::new(HTMLParserOptions {
+        let owner = self.storage_.tokenizer.allocator().clone();
+        self.storage_.tokenizer = HTMLTokenizer::new_in(HTMLParserOptions {
             scripting_flag,
             ..HTMLParserOptions::default()
-        });
+        }, owner);
     }
     pub fn AppendUTF16(&mut self, html: &[u16]) {
         if self.storage_.lifecycle.IsStopped() {

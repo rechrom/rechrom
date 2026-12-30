@@ -109,7 +109,7 @@ impl ConnectedResourceDiscovery {
             };
             if let Some((owner_node_id, css)) = style {
                 let base = resources.BaseURL();
-                let mut sheet = style::ParseCSSWithBase(&css, &base);
+                let mut sheet = resources.ParseStyleSheet(&css, &base);
                 sheet.owner_node_id = owner_node_id;
                 style_sheet_changed = resources.AddParsedStyleSheetWithImports(sheet, &base)?;
             }

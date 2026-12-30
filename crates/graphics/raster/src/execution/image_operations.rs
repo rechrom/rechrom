@@ -239,5 +239,5 @@ pub fn ResizeImageBitmap(
             }
         }
     }
-    Ok(image_resource::ImmutableImageBitmap { width, height, rgba8: Arc::new(pixels) })
+    Ok(image_resource::ImmutableImageBitmap { width, height, rgba8: Arc::new(pixels.into()) })
 }

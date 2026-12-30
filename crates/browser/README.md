@@ -249,10 +249,59 @@ children, so sampling does not keep a closed Page alive.
 The app shares one Page node with the external compositor. `DOM` owns the
 node arena of the main frame and its children. Each new navigation creates
 fresh storage with that allocator, which moves with the Document when a
-parser hands it to script. `Raster` and
-`CompositorRaster` retain the allocator in their pixel storage, including
+parser hands it to script. Its `CharacterData` child accounts for the shared
+UTF-16 units (including earlier revisions held by editing records) and the
+rendering text. The document parser, fragment parsers and speculative
+scanners use its `HTMLParser` child for character and attribute buffers.
+Moving a token transfers its existing allocation. Reusing the tokenizer
+keeps the original allocator.
+
+Each Document supplies its `DOM / StyleSheets` allocators to
+the stylesheet parser, resource clients and CSSOM. The renderer injects
+`UserAgentStyleSheets` into its shared default sheet cache before Page
+creation. The document owns its matching indexes even when they refer
+to shared UA sheets. The shared cache keeps the parsed rules and any
+indexes retained by the sheets themselves. Each branch has three children.
+
+- `ParsedRules` owns the main selector arrays, typed property vectors,
+  projected declaration snapshots, selector ranges, source extents,
+  diagnostics and the backing arrays of the sheet's rule maps.
+- `BlinkString` owns the backing buffers of sheet source strings and their
+  materialized ranges. Views share those buffers.
+- `CSSOM` owns projected rule and declaration vectors, the selector and
+  declaration text of ordinary style rules, their property names and values
+  and retained UTF-8 source. Projection clones share the immutable source
+  and parsed backing.
+
+`Resources` owns the fetcher's cached response bodies and prepared module
+source text. Its `ImagePixels` child adopts decoded RGBA buffers at publication,
+including animation frames and video fallback images. The shared pixel
+buffer keeps the owner until its last lease is released. The default backend
+adopts the existing capacity in place. An injected backend moves the bytes
+into its own allocation. Temporary decoder storage, independent canvas and
+Skia conversions, CSS value objects and plain URL or script copies can
+still fall outside these branches.
+
+A frame's LayoutEngine receives the Page's `Layout` allocator. Its
+`FragmentPaint` child owns reference-counted paint properties. A new
+publication can share the payload. A copy-on-write edit charges only the
+new backing to the same owner.
+
+`QuickJS / ModuleLoader` owns source copies retained in the runtime's
+resolver, separately from the fetcher's prepared module. `HostFunctions`
+owns the callback, its holder and the context's weak registry. The
+profile's generated DOM bootstrap source lives under `WebIDL`. Each
+renderer binds the existing shared QuickJS bytecode call frame arena to
+`QuickJSCallFrames` at startup. It reserves its buffer on first use and
+retains it between calls and across Pages. Oversize frames still use the
+fallible temporary allocation path.
+
+`Raster` and `CompositorRaster` retain the allocator in their pixel storage, including
 scratch buffers and leases held by readers after publication. The script
-compiler takes a separate `ScriptCompiler` child. Its serialized cache
+compiler takes a separate `ScriptCompiler` child. The compiler and each
+`QuickJS` runtime inject a `SourceMetadata` child for diagnostic source
+buffers, positions and lookup tables. Metadata transfers across threads
+with its owner, including when rebuilt on a cache hit. Serialized cache
 entries use the profile's `CodeCache` allocator so a hit on another Page
 does not change the charged owner. The product injects this cache through
 `BrowserContext`. Standalone Pages can still use `InitializeCodeCache`.
@@ -266,7 +315,11 @@ object returns its allocation directly to the injected backend.
 The allocator handle is one pointer wide. An allocation, resize or free
 updates only that node's direct counters in O(1) with respect to tree depth.
 There is no per-block ownership header. The default path calls Rust Global
-directly. Only an injected backend needs dynamic dispatch.
+directly. Only an injected backend needs dynamic dispatch. Use
+`allocator.adopt_vec(buffer)` to retain an incoming Global vector. It moves
+the existing allocation into the owner and charges its capacity. A custom
+backend gets a new allocation and the incoming vector releases its own
+storage through Global.
 
 `application.memory_stats()` visits the injected subtree once. Each node's
 live bytes are its direct bytes plus the returned children's live bytes.

@@ -5,6 +5,7 @@
 //! does not exist at this revision).
 //! Source ranges come from the parser's SourceObserver calls, never a brace walker.
 #![allow(non_snake_case, unused_variables)]
+use memory_allocator::MemoryAllocator;
 use style_model::css_registry::{CSSModule, CSS_REGISTRY};
 use crate::{
     active_style_sheets::ActiveStyleSheet, cascade_layer_map::CascadeLayerMap,
@@ -239,21 +240,21 @@ pub struct SourceRange {
 pub struct SourceRuleExtent {
     pub start: u32,
     pub end: u32,
-    pub source: Option<Rc<SourceRuleNode>>,
+    pub source: Option<Rc<SourceRuleNode, MemoryAllocator>>,
 }
 /// One observed rule (InspectorCSSParserObserver's CSSRuleSourceData) with
 /// the extents of the child rules its rule list accepted, in order.
 #[derive(Debug)]
 pub struct SourceRuleNode {
     pub range: SourceRange,
-    pub children: Vec<SourceRuleExtent>,
+    pub children: Vec<SourceRuleExtent, MemoryAllocator>,
 }
 // Inspector ranges are also used by projection. Only rule editing needs
 // the additional tree of exact splice boundaries in CSSOM order.
 #[derive(Default)]
 struct RuleExtentList {
     children: Vec<SourceRuleExtent>,
-    ended_child: Option<Rc<SourceRuleNode>>,
+    ended_child: Option<Rc<SourceRuleNode, MemoryAllocator>>,
 }
 
 struct SourceFrame {
@@ -265,6 +266,7 @@ struct SourceFrame {
 }
 #[derive(Default)]
 pub struct SourceObserver {
+    allocator: MemoryAllocator,
     filtered_source: Option<Vec<u16>>,
     stack: Vec<SourceFrame>,
     source: String,
@@ -411,11 +413,14 @@ impl SourceObserver {
             } else {
                 offset
             };
-        if let (Some(list), Some(child)) = (self.OpenRuleList(), frame.extents.first_mut()) {
-            list.ended_child = Some(Rc::new(SourceRuleNode {
+        if let Some(child) = frame.extents.first_mut() {
+            let node = Rc::new_in(SourceRuleNode {
                 range: frame.range.clone(),
-                children: std::mem::take(&mut child.children),
-            }));
+                children: self.allocator.adopt_vec(std::mem::take(&mut child.children)),
+            }, self.allocator.clone());
+            if let Some(list) = self.OpenRuleList() {
+                list.ended_child = Some(node);
+            }
         }
         if let Some(parent) = self.stack.last_mut() {
             parent.children.push(frame.range.clone());
@@ -502,9 +507,10 @@ impl SourceObserver {
 /// Returned rules own the real translated selector and value allocations.
 /// Source indices are UTF-16 offsets, including comments and escapes verbatim.
 pub struct ParsedStyleSheet {
+    pub(crate) allocators: cssom::StyleSheetAllocators,
     pub contents: Rc<StyleSheetContents>,
     pub source: String,
-    pub rules: Vec<ParsedStyleRule>,
+    pub rules: Vec<ParsedStyleRule, MemoryAllocator>,
     pub layer_statements: Vec<LayerStatement>,
     pub font_faces: cssom::css_style_sheet::FontFaceRules<ParsedFontFaceRule>,
     pub imports: Vec<ParsedImportRule>,
@@ -518,22 +524,24 @@ pub struct ParsedStyleSheet {
     pub keyframes: Vec<ParsedKeyframesRule>,
     functions: style_model::css_module_storage!(Functions, Vec<ParsedFunctionRule>),
     mixins: style_model::css_module_storage!(Mixins, Vec<ParsedMixinRule>),
-    pub selector_ranges: Vec<std::ops::Range<u32>>,
-    pub diagnostics: Vec<Diagnostic>,
+    pub selector_ranges: Vec<std::ops::Range<u32>, MemoryAllocator>,
+    pub diagnostics: Vec<Diagnostic, MemoryAllocator>,
     /// The source extent of each top-level rule, in StyleSheetContents
     /// RuleAt order (charset rules are not kept), with each rule's own
     /// children below it: what CSSOM rule mutation splices (`cssom_rules`).
-    rule_extents: style_model::css_module_storage!(CSSOMEditing, Vec<SourceRuleExtent>),
-    projected_rule_declarations: Vec<ProjectedRuleDeclaration>,
+    rule_extents: style_model::css_module_storage!(CSSOMEditing, Vec<SourceRuleExtent, MemoryAllocator>),
+    projected_rule_declarations: Vec<ProjectedRuleDeclaration, MemoryAllocator>,
     projected_rule_indices: HashMap<usize, usize>,
 }
+
+pub type ProjectedProperties = Rc<Vec<PropertyValue, MemoryAllocator>, MemoryAllocator>;
 
 struct ProjectedRuleDeclaration {
     // ParsedProjectionRule::Identity: the retained StyleRule this projected
     // index stands for (Blink's RuleData::Rule()).
     identity: usize,
     retained: Rc<CSSPropertyValueSetRuleHandle>,
-    properties: Rc<Vec<PropertyValue>>,
+    properties: ProjectedProperties,
     source_range: SourceRange,
 }
 
@@ -542,7 +550,7 @@ struct ProjectedRuleDeclaration {
 /// declarations accepted in the same rule continue through the computed style cascade.
 #[derive(Clone)]
 pub enum ProjectedRuleDeclarations {
-    Typed(Rc<Vec<PropertyValue>>),
+    Typed(ProjectedProperties),
 }
 
 pub enum ParsedProjectionRule<'a> {
@@ -601,8 +609,18 @@ impl ParsedStyleSheet {
     /// Callers do not need to walk projected CSSOM rules or reconstruct media,
     /// layer, container, or scope context.
     pub fn BuildRuleSet(&self, medium: &CachedMediaQueryEvaluator) -> RuleSet {
+        self.BuildRuleSetIn(medium, &self.allocators)
+    }
+
+    /// A document can retain its own matching index over a shared UA sheet.
+    /// Charge the index to its consumer while keeping the parsed sheet shared.
+    pub fn BuildRuleSetIn(
+        &self,
+        medium: &CachedMediaQueryEvaluator,
+        owners: &cssom::StyleSheetAllocators,
+    ) -> RuleSet {
         let mixins = self.contents.ExtractMixins(medium);
-        self.contents.CreateUnconnectedRuleSet(medium, mixins.as_deref())
+        self.contents.CreateUnconnectedRuleSetIn(medium, mixins.as_deref(), &owners.parsed)
     }
 
     /// Returns the sheet-owned cached RuleSet, rebuilding it when media or
@@ -649,7 +667,7 @@ impl ParsedStyleSheet {
     pub fn TypedDeclarationsForProjectedRule(
         &self,
         rule_index: usize,
-    ) -> Option<Rc<Vec<PropertyValue>>> {
+    ) -> Option<ProjectedProperties> {
         match self.ProjectedRuleDeclarationsAt(rule_index)? {
             ProjectedRuleDeclarations::Typed(properties) => Some(properties),
         }
@@ -720,19 +738,17 @@ impl ParsedStyleSheet {
     fn BuildProjectedRuleDeclarations(&mut self) {
         let rules = self.ProjectionRulesInSourceOrder();
         let mut indices = HashMap::with_capacity(rules.len());
-        let mut declarations = Vec::with_capacity(rules.len());
+        let mut declarations = Vec::with_capacity_in(rules.len(), self.allocators.parsed.clone());
         for rule in rules {
             let retained = rule.Properties();
             let identity = rule.Identity();
             indices.insert(identity, declarations.len());
-            let properties = match retained.as_ref() {
-                CSSPropertyValueSetRuleHandle::Immutable(set) => set.Properties().to_vec(),
-                CSSPropertyValueSetRuleHandle::Mutable(set) => set.borrow().Properties().to_vec(),
-            };
+            let owner = &self.allocators.parsed;
+            let properties = retained.WithPropertySet(|set| set.Properties().to_vec_in(owner.clone()));
             declarations.push(ProjectedRuleDeclaration {
                 identity,
                 retained,
-                properties: Rc::new(properties),
+                properties: Rc::new_in(properties, owner.clone()),
                 source_range: rule.SourceRange().clone(),
             });
         }
@@ -925,6 +941,15 @@ pub fn ParseStyleSheetWithSelectorRuntime(
     mode: CSSParserMode,
     runtime: &crate::parser::css_selector_parser::SelectorRuntimeFeatures,
 ) -> ParsedStyleSheet {
+    ParseStyleSheetWithSelectorRuntimeIn(text, mode, runtime, &Default::default())
+}
+
+pub(crate) fn ParseStyleSheetWithSelectorRuntimeIn(
+    text: &String,
+    mode: CSSParserMode,
+    runtime: &crate::parser::css_selector_parser::SelectorRuntimeFeatures,
+    allocators: &cssom::StyleSheetAllocators,
+) -> ParsedStyleSheet {
     struct Restore(*const crate::parser::css_selector_parser::SelectorRuntimeFeatures);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -933,11 +958,20 @@ pub fn ParseStyleSheetWithSelectorRuntime(
     }
     let previous = SELECTOR_RUNTIME.with(|value| value.replace(runtime));
     let _restore = Restore(previous);
-    ParseStyleSheet(text, mode)
+    ParseStyleSheetIn(text, mode, allocators)
 }
 
 pub fn ParseStyleSheet(text: &String, mode: CSSParserMode) -> ParsedStyleSheet {
-    ParseStyleSheetWithURL(text, mode, SourceURL::Null)
+    ParseStyleSheetIn(text, mode, &Default::default())
+}
+
+pub fn ParseStyleSheetIn(
+    text: &String,
+    mode: CSSParserMode,
+    allocators: &cssom::StyleSheetAllocators,
+) -> ParsedStyleSheet {
+    let context = StyleSheetParserContext(mode, SourceURL::Null);
+    ParseStyleSheetWithContextIn(text, context, false, allocators)
 }
 
 /// Parses a stylesheet with the response/document URL installed on the same
@@ -948,7 +982,8 @@ pub fn ParseStyleSheetWithBase(
     mode: CSSParserMode,
     base_url: &str,
 ) -> ParsedStyleSheet {
-    ParseStyleSheetWithURL(text, mode, SourceURL::FromString(base_url))
+    let context = StyleSheetParserContext(mode, SourceURL::FromString(base_url));
+    ParseStyleSheetWithContext(text, context, false)
 }
 
 /// VTTParser::CollectStyleSheet, cc247-259. Null base, UTF-8, eager
@@ -974,7 +1009,7 @@ pub fn ParseVTTStyleSheet(document: &dom::Document, text: &String) -> Rc<cssom::
         None,
         crate::css_resource_fetch_restriction::ResourceFetchRestriction::kOnlyDataUrls,
     ));
-    let parsed = Rc::new(ParseStyleSheetWithContext(text, context, true));
+    let parsed = Rc::new(ParseStyleSheetWithContextIn(text, context, true, document.StyleSheetAllocators()));
     let mut sheet = crate::style_sheet_projection::ProjectStyleSheet(&parsed);
     sheet.AttachParsedBacking(&parsed.source.Utf8(), parsed.clone());
     Rc::new(sheet)
@@ -984,7 +1019,7 @@ pub fn InlineStyleSheetParserContext() -> Rc<CSSParserContext> {
     StyleSheetParserContext(CSSParserMode::kHTMLStandardMode, SourceURL::Null)
 }
 
-fn StyleSheetParserContext(
+pub(crate) fn StyleSheetParserContext(
     mode: CSSParserMode,
     base_url: SourceURL,
 ) -> Rc<CSSParserContext> {
@@ -1002,30 +1037,35 @@ fn StyleSheetParserContext(
     ))
 }
 
-fn ParseStyleSheetWithURL(
-    text: &String,
-    mode: CSSParserMode,
-    base_url: SourceURL,
-) -> ParsedStyleSheet {
-    let context = StyleSheetParserContext(mode, base_url);
-    ParseStyleSheetWithContext(text, context, false)
-}
 pub fn ParseStyleSheetWithContext(
     text: &String,
     context: Rc<CSSParserContext>,
     vtt: bool,
 ) -> ParsedStyleSheet {
-    ParseWithImportPolicy(text, context, !vtt).0
+    ParseStyleSheetWithContextIn(text, context, vtt, &Default::default())
+}
+
+pub fn ParseStyleSheetWithContextIn(
+    text: &String,
+    context: Rc<CSSParserContext>,
+    vtt: bool,
+    allocators: &cssom::StyleSheetAllocators,
+) -> ParsedStyleSheet {
+    ParseWithImportPolicy(text, context, !vtt, allocators).0
 }
 
 pub(crate) fn ParseWithImportPolicy(
     text: &String,
     context: Rc<CSSParserContext>,
     allow_import_rules: bool,
+    allocators: &cssom::StyleSheetAllocators,
 ) -> (ParsedStyleSheet, ParseSheetResult) {
     let _edges = MediaEdges::new();
-    let mut contents = StyleSheetContents::new(context.clone(), String::default(), None);
+    let mut contents = StyleSheetContents::new_in(
+        context.clone(), String::default(), None, allocators.parsed.clone(),
+    );
     let mut observer = SourceObserver {
+        allocator: allocators.parsed.clone(),
         source: text.clone(),
         ..SourceObserver::default()
     };
@@ -1051,16 +1091,17 @@ pub(crate) fn ParseWithImportPolicy(
         .diagnostics
         .extend(VALUE_DIAGNOSTICS.with(|values| std::mem::take(&mut *values.borrow_mut())));
     observer.ranges.sort_by_key(|range| range.header_start);
-    let mut rule_extents: style_model::css_module_storage!(CSSOMEditing, Vec<SourceRuleExtent>) =
-        Default::default();
+    let mut rule_extents: style_model::css_module_storage!(CSSOMEditing, Vec<SourceRuleExtent, MemoryAllocator>) =
+        std::array::from_fn(|_| Vec::new_in(allocators.parsed.clone()));
     if let (Some(dest), Some(list)) = (rule_extents.first_mut(), observer.extents.first_mut()) {
-        *dest = std::mem::take(&mut list.children);
+        *dest = allocators.parsed.adopt_vec(std::mem::take(&mut list.children));
     }
     let mut output = ParsedStyleSheet {
+        allocators: allocators.clone(),
         contents: contents.clone(),
-        source: observer.filtered_source.as_deref().map(String::from_utf16)
+        source: observer.filtered_source.as_deref().map(|units| String::from_utf16_in(units, &allocators.strings))
             .unwrap_or_else(|| text.clone()),
-        rules: Vec::new(),
+        rules: Vec::new_in(allocators.parsed.clone()),
         layer_statements: Vec::new(),
         font_faces: Default::default(),
         imports: Vec::new(),
@@ -1073,10 +1114,10 @@ pub(crate) fn ParseWithImportPolicy(
         keyframes: Vec::new(),
         functions: Default::default(),
         mixins: Default::default(),
-        selector_ranges: observer.selector_ranges,
-        diagnostics: observer.diagnostics,
+        selector_ranges: allocators.parsed.adopt_vec(observer.selector_ranges),
+        diagnostics: allocators.parsed.adopt_vec(observer.diagnostics),
         rule_extents,
-        projected_rule_declarations: Vec::new(),
+        projected_rule_declarations: Vec::new_in(allocators.parsed.clone()),
         projected_rule_indices: HashMap::new(),
     };
     let mut ranges = observer.ranges;
@@ -3366,7 +3407,7 @@ mod tests {
             .map(|rule| {
                 rule.declarations
                     .iter()
-                    .map(|declaration| declaration.value.clone())
+                    .map(|declaration| declaration.value.to_string())
                     .collect::<Vec<_>>()
             })
             .collect::<Vec<_>>();

@@ -23,7 +23,7 @@ impl CanvasPixelSnapshot {
     /// storage consumed by PaintImage/SkImage. Chromium's StaticBitmapImage
     /// boundary similarly owns a complete immutable frame rather than a live
     /// rendering-context pointer.
-    pub fn IntoTightlyPackedPixels(self) -> Option<Arc<Vec<u8>>> {
+    pub fn IntoTightlyPackedPixels(self) -> Option<Arc<image_resource::PixelBuffer>> {
         let tight_row_bytes = usize::try_from(self.width).ok()?.checked_mul(4)?;
         let rows = usize::try_from(self.height).ok()?;
         let required = self.row_bytes.checked_mul(rows)?;
@@ -31,13 +31,13 @@ impl CanvasPixelSnapshot {
             return None;
         }
         if self.row_bytes == tight_row_bytes && self.pixels.len() == required {
-            return Some(Arc::new(self.pixels));
+            return Some(Arc::new(self.pixels.into()));
         }
         let mut packed = Vec::with_capacity(tight_row_bytes.checked_mul(rows)?);
         for row in self.pixels[..required].chunks_exact(self.row_bytes) {
             packed.extend_from_slice(&row[..tight_row_bytes]);
         }
-        Some(Arc::new(packed))
+        Some(Arc::new(packed.into()))
     }
 }
 
@@ -53,7 +53,7 @@ pub struct CanvasPaintResource {
     pub height: u32,
     pub origin_clean: bool,
     pub is_clear: bool,
-    pub pixels: Arc<Vec<u8>>,
+    pub pixels: Arc<image_resource::PixelBuffer>,
 }
 
 impl PartialEq for CanvasPaintResource {

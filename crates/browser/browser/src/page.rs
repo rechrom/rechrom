@@ -944,6 +944,7 @@ struct PageState {
     base_background_color: Rc<Cell<Color>>,
     should_clear_document_background: Rc<Cell<bool>>,
     dom_allocator: crate::MemoryAllocator,
+    layout_allocator: crate::MemoryAllocator,
     event_timing_widget: Rc<event_timing::PageEventTimingWidget, crate::MemoryAllocator>,
     page_visible: Cell<bool>,
     performance_visibility_changed_at: Cell<Option<std::time::Instant>>,

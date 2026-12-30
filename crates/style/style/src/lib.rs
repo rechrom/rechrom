@@ -93,7 +93,7 @@ pub use style_sheet_projection::{
     CSSDeclarationMutation, CSSInlineDeclarationMutation, CSSStyleSheetImportRequest,
     CSSStyleSheetImportRequests, CSSStyleSheetRuleMutationError, DeleteCSSStyleSheetRule,
     GetInlineCSSDeclaration, InlineCSSPropertyIsIdentifier, InsertCSSStyleSheetRule, ParseCSS,
-    ParseCSSDeclarationList, ParseCSSWithBase, ParseUserAgentCSS, ParseUserAgentCSSWithRole,
+    ParseCSSDeclarationList, ParseCSSIn, ParseCSSWithBase, ParseCSSWithBaseIn, ParseUserAgentCSS, ParseUserAgentCSSWithRole,
     RemoveInlineCSSPropertyValue, SetCSSDeclaration, SetInlineCSSDeclaration, SetInlineCSSProperty,
     SetInlineCSSPropertyValue,
 };
@@ -112,6 +112,7 @@ pub mod queries;
 #[doc(hidden)]
 pub mod testing;
 use style_sheets::user_agent_style_sheets;
+pub use style_sheets::user_agent_style_sheets::InitializeUserAgentStyleSheets;
 #[cfg(test)]
 mod document_style_engine_test;
 #[cfg(test)]

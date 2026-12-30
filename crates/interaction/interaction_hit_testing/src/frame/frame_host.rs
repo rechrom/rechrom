@@ -108,7 +108,7 @@ pub struct PaintedDragImage {
     pub width: u32,
     pub height: u32,
     pub row_bytes: usize,
-    pub rgba8: Arc<Vec<u8>>,
+    pub rgba8: Arc<image_resource::PixelBuffer>,
 }
 
 /// The answer to a [`DragImageRequest`].

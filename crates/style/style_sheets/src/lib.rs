@@ -1,3 +1,4 @@
+#![feature(allocator_api)]
 #![allow(non_camel_case_types, non_snake_case, non_upper_case_globals)]
 
 //! Blink's style-sheet layer (core/css): StyleSheetContents and the StyleRule

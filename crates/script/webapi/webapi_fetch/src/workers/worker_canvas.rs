@@ -619,7 +619,7 @@ impl WorkerCanvases {
                 } else {
                     Canvas2DImageAlpha::Unpremultiplied
                 };
-                let image = Canvas2DImage::new(width, height, Arc::new(pixels), alpha, origin_clean).ok_or_else(unable)?;
+                let image = Canvas2DImage::new(width, height, Arc::new(pixels.into()), alpha, origin_clean).ok_or_else(unable)?;
                 Ok(self.BitmapValue(ImageBitmap::FromImage(image)))
             }
             // FinalizeTransfer: ImageBitmap::Transfer.
@@ -720,7 +720,7 @@ impl WorkerCanvases {
                 let (width, height) = (U32(args, 1), U32(args, 2));
                 check_size(width, height)?;
                 let bytes = Bytes(args, 3);
-                match Canvas2DImage::new(width, height, Arc::new(bytes.to_vec()), Canvas2DImageAlpha::Unpremultiplied, true) {
+                match Canvas2DImage::new(width, height, Arc::new(bytes.to_vec().into()), Canvas2DImageAlpha::Unpremultiplied, true) {
                     Some(image) => BitmapSource::Image(image, 1),
                     None => BitmapSource::Nothing,
                 }
@@ -1140,7 +1140,7 @@ fn DecodeBlob(
     };
     let orientation = decoded.orientation as u8;
     // ResolvePromiseOnOriginalThread: image->SetOriginClean(true).
-    let image = Canvas2DImage::new(decoded.width, decoded.height, Arc::new(decoded.rgba8), alpha, true)?;
+    let image = Canvas2DImage::new(decoded.width, decoded.height, Arc::new(decoded.rgba8.into()), alpha, true)?;
     Some((image, orientation))
 }
 

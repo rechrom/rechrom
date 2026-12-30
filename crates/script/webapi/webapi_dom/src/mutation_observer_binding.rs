@@ -236,8 +236,10 @@ impl MutationRecordImpl for MutationRecordBinding<'_> {
 
     fn oldValue(&self) -> IDLResult<Option<DOMString>> {
         Ok(match self.record.data.as_ref() {
-            CapturedMutationData::Attributes { old_value, .. }
-            | CapturedMutationData::CharacterData { old_value } => self.OldValue(old_value),
+            CapturedMutationData::Attributes { old_value, .. } => self.OldValue(old_value),
+            CapturedMutationData::CharacterData { old_value } => old_value.as_deref()
+                .filter(|_| self.record.old_value)
+                .map(|units| DOMString::Units(Rc::from(units))),
             CapturedMutationData::ChildList { .. } => None,
         })
     }

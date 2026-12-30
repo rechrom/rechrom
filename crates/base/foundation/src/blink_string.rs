@@ -1,6 +1,7 @@
 // C++: foundation/blink_base/wtf/text/wtf_string.h/.cc.
 // This is the owning UTF-16 and null/empty value boundary. Call surfaces that
 // depend on StringImpl, CString, and the rest of WTF String remain separate.
+use memory_allocator::{AllocatedString, MemoryAllocator};
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::ops::Deref;
@@ -13,35 +14,50 @@ use std::sync::{Arc, OnceLock};
 // source's separate 8-bit/16-bit accessors directly.
 #[derive(Debug)]
 pub(crate) struct BlinkStringStorage {
-    pub(crate) units: Box<[u16]>,
-    pub(crate) latin1: Option<Box<[u8]>>,
-    projection: Box<str>,
+    pub(crate) units: Box<[u16], MemoryAllocator>,
+    width: Width,
+    projection: AllocatedString,
 }
 
-fn empty_utf16_storage() -> Arc<BlinkStringStorage> {
-    static EMPTY: OnceLock<Arc<BlinkStringStorage>> = OnceLock::new();
-    EMPTY
-        .get_or_init(|| {
-            Arc::new(BlinkStringStorage {
-                units: Box::default(),
-                latin1: None,
-                projection: Box::default(),
-            })
-        })
-        .clone()
+#[derive(Debug)]
+enum Width {
+    Utf16,
+    // ASCII can lend its UTF-8 bytes directly as the 8-bit span.
+    Ascii,
+    Latin1(Box<[u8], MemoryAllocator>),
 }
 
-fn empty_latin1_storage() -> Arc<BlinkStringStorage> {
-    static EMPTY: OnceLock<Arc<BlinkStringStorage>> = OnceLock::new();
-    EMPTY
-        .get_or_init(|| {
-            Arc::new(BlinkStringStorage {
-                units: Box::default(),
-                latin1: Some(Box::default()),
-                projection: Box::default(),
+impl BlinkStringStorage {
+    pub(crate) fn latin1(&self) -> Option<&[u8]> {
+        match &self.width {
+            Width::Utf16 => None,
+            Width::Ascii => Some(self.projection.as_bytes()),
+            Width::Latin1(bytes) => Some(bytes),
+        }
+    }
+
+    pub(crate) fn allocator(&self) -> &MemoryAllocator {
+        Box::allocator(&self.units)
+    }
+
+    fn empty(eight_bit: bool) -> Arc<Self> {
+        static EMPTY_8: OnceLock<Arc<BlinkStringStorage>> = OnceLock::new();
+        static EMPTY_16: OnceLock<Arc<BlinkStringStorage>> = OnceLock::new();
+        let empty = if eight_bit { &EMPTY_8 } else { &EMPTY_16 };
+        empty
+            .get_or_init(|| {
+                Arc::new(Self {
+                    units: Vec::new_in(MemoryAllocator::default()).into_boxed_slice(),
+                    width: if eight_bit {
+                        Width::Ascii
+                    } else {
+                        Width::Utf16
+                    },
+                    projection: AllocatedString::copy_in("", &Default::default()),
+                })
             })
-        })
-        .clone()
+            .clone()
+    }
 }
 
 // cpp: foundation/blink_base/wtf/text/wtf_string.h:54-55,211-215
@@ -120,9 +136,12 @@ impl BlinkString {
         if to.len() == from.len() && !changed_to_space {
             self.clone()
         } else if self.Is8Bit() {
-            Self::from_latin1(&to.into_iter().map(|ch| ch as u8).collect::<Vec<_>>())
+            Self::from_latin1_in(
+                &to.into_iter().map(|ch| ch as u8).collect::<Vec<_>>(),
+                &self.allocator(),
+            )
         } else {
-            Self::from_utf16(&to)
+            Self::from_utf16_in(&to, &self.allocator())
         }
     }
     pub fn new() -> Self {
@@ -131,13 +150,21 @@ impl BlinkString {
 
     // cpp: foundation/blink_base/wtf/text/wtf_string.h:151-158
     pub fn from_utf16(units: &[u16]) -> Self {
-        let storage = if units.is_empty() {
-            empty_utf16_storage()
+        Self::from_utf16_in(units, &MemoryAllocator::default())
+    }
+
+    pub fn from_utf16_in(units: &[u16], owner: &MemoryAllocator) -> Self {
+        let storage = if units.is_empty() && !owner.is_enabled() {
+            BlinkStringStorage::empty(false)
         } else {
+            let projection = std::string::String::from_utf16_lossy(units);
             Arc::new(BlinkStringStorage {
-                units: units.into(),
-                latin1: None,
-                projection: std::string::String::from_utf16_lossy(units).into_boxed_str(),
+                units: units.to_vec_in(owner.clone()).into_boxed_slice(),
+                width: Width::Utf16,
+                projection: AllocatedString::new_in(
+                    projection.into_boxed_str().into_string(),
+                    owner,
+                ),
             })
         };
         Self {
@@ -148,20 +175,42 @@ impl BlinkString {
     // cpp: foundation/blink_base/wtf/text/wtf_string.h:168-170
     // cpp: foundation/blink_base/wtf/text/wtf_string.cc:70-71
     pub fn from_latin1(bytes: &[u8]) -> Self {
-        let units: Vec<u16> = bytes.iter().map(|&byte| u16::from(byte)).collect();
-        let projection: std::string::String = bytes.iter().map(|&byte| char::from(byte)).collect();
-        let storage = if bytes.is_empty() {
-            empty_latin1_storage()
+        Self::from_latin1_in(bytes, &MemoryAllocator::default())
+    }
+
+    pub fn from_latin1_in(bytes: &[u8], owner: &MemoryAllocator) -> Self {
+        let storage = if bytes.is_empty() && !owner.is_enabled() {
+            BlinkStringStorage::empty(true)
         } else {
+            let mut units = Vec::with_capacity_in(bytes.len(), owner.clone());
+            units.extend(bytes.iter().copied().map(u16::from));
+            let (width, projection) = if bytes.is_ascii() {
+                let text = std::str::from_utf8(bytes).expect("ASCII is valid UTF-8");
+                (Width::Ascii, AllocatedString::copy_in(text, owner))
+            } else {
+                let projection: std::string::String =
+                    bytes.iter().copied().map(char::from).collect();
+                (
+                    Width::Latin1(bytes.to_vec_in(owner.clone()).into_boxed_slice()),
+                    AllocatedString::new_in(projection.into_boxed_str().into_string(), owner),
+                )
+            };
             Arc::new(BlinkStringStorage {
                 units: units.into_boxed_slice(),
-                latin1: Some(bytes.into()),
-                projection: projection.into_boxed_str(),
+                width,
+                projection,
             })
         };
         Self {
             storage: Some(storage),
         }
+    }
+
+    fn allocator(&self) -> MemoryAllocator {
+        self.storage
+            .as_ref()
+            .map(|s| s.allocator().clone())
+            .unwrap_or_default()
     }
 
     // cpp: foundation/blink_base/wtf/text/wtf_string.cc:321-333
@@ -171,10 +220,17 @@ impl BlinkString {
 
     // cpp: foundation/blink_base/wtf/text/string_impl.cc:350-370
     pub fn Create8BitIfPossible(source: &[u16]) -> Self {
+        Self::create_narrowest_in(source, &MemoryAllocator::default())
+    }
+
+    fn create_narrowest_in(source: &[u16], owner: &MemoryAllocator) -> Self {
         if source.iter().all(|&unit| unit <= 0xff) {
-            Self::Make8BitFrom16BitSource(source)
+            Self::from_latin1_in(
+                &source.iter().map(|&unit| unit as u8).collect::<Vec<_>>(),
+                owner,
+            )
         } else {
-            Self::from_utf16(source)
+            Self::from_utf16_in(source, owner)
         }
     }
 
@@ -208,21 +264,23 @@ impl BlinkString {
     pub fn Is8Bit(&self) -> bool {
         self.storage
             .as_ref()
-            .is_some_and(|storage| storage.latin1.is_some())
+            .is_some_and(|storage| storage.latin1().is_some())
     }
 
     pub fn Span8(&self) -> Option<&[u8]> {
-        self.storage
-            .as_ref()
-            .and_then(|storage| storage.latin1.as_deref())
+        self.storage.as_ref().and_then(|storage| storage.latin1())
     }
 
     // cpp: foundation/blink_base/wtf/text/wtf_string.h:84-90
     // cpp: foundation/blink_base/wtf/text/wtf_string.cc:348-371
     pub fn FromUtf8(bytes: &[u8]) -> Self {
+        Self::FromUtf8In(bytes, &MemoryAllocator::default())
+    }
+
+    pub fn FromUtf8In(bytes: &[u8], owner: &MemoryAllocator) -> Self {
         match std::str::from_utf8(bytes) {
-            Ok(text) if text.is_ascii() => Self::from_latin1(bytes),
-            Ok(text) => Self::from_utf16(&text.encode_utf16().collect::<Vec<_>>()),
+            Ok(text) if text.is_ascii() => Self::from_latin1_in(bytes, owner),
+            Ok(text) => Self::from_utf16_in(&text.encode_utf16().collect::<Vec<_>>(), owner),
             Err(_) => Self::default(),
         }
     }
@@ -286,7 +344,7 @@ impl BlinkString {
         };
         assert!(status <= 0, "ICU case folding: {status}");
         assert_eq!(written, required);
-        Self::Create8BitIfPossible(&output)
+        Self::create_narrowest_in(&output, &self.allocator())
     }
 
     /// WTF String::DeprecatedLower / CaseMap::FastToLowerInvariant. ICU's
@@ -328,7 +386,7 @@ impl BlinkString {
         };
         assert!(status <= 0, "ICU lowercase: {status}");
         assert_eq!(written, required);
-        Self::Create8BitIfPossible(&output)
+        Self::create_narrowest_in(&output, &self.allocator())
     }
 
     /// StringImpl's UTF-16 DeprecatedEqualIgnoringCase first compares lengths,
@@ -341,15 +399,13 @@ impl BlinkString {
         }
         let length = i32::try_from(first.len()).expect("ICU string length overflow");
         // SAFETY: both borrowed UTF-16 spans have the explicit same length.
-        unsafe {
-            icu::ubidi_ffi::u_memcasecmp(first.as_ptr(), second.as_ptr(), length, 0) == 0
-        }
+        unsafe { icu::ubidi_ffi::u_memcasecmp(first.as_ptr(), second.as_ptr(), length, 0) == 0 }
     }
 
     pub fn as_str(&self) -> &str {
         self.storage
             .as_ref()
-            .map_or("", |storage| storage.projection.as_ref())
+            .map_or("", |storage| &*storage.projection)
     }
 
     /// Append one Unicode scalar to this same UTF-16 String owner. Existing
@@ -359,18 +415,18 @@ impl BlinkString {
         let appended = value.encode_utf16(&mut encoded);
         let mut units = self.Span16().unwrap_or_default().to_vec();
         units.extend_from_slice(appended);
-        *self = Self::from_utf16(&units);
+        *self = Self::from_utf16_in(&units, &self.allocator());
     }
     pub fn push_str(&mut self, value: &str) {
         let mut units = self.Span16().unwrap_or_default().to_vec();
         units.extend(value.encode_utf16());
-        *self = Self::from_utf16(&units);
+        *self = Self::from_utf16_in(&units, &self.allocator());
     }
 
     pub fn push_string(&mut self, value: &Self) {
         let mut units = self.Span16().unwrap_or_default().to_vec();
         units.extend(value.Span16().unwrap_or_default());
-        *self = Self::from_utf16(&units);
+        *self = Self::from_utf16_in(&units, &self.allocator());
     }
 
     pub fn Number(value: impl fmt::Display) -> Self {

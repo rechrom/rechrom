@@ -6,6 +6,7 @@
 //! js_is_standard_regexp fast paths (Symbol.replace) and no substring is
 //! built until a static is read.
 use super::adapter::*;
+#[cfg(test)]
 use std::rc::Rc;
 struct Accessor {
     index: usize,
@@ -71,13 +72,13 @@ pub(super) fn install(ctx: &mut Context) -> JsResult<()> {
     }
     for (name, index) in names {
         let get = Value::Object(ctx.new_host_function(
-            Rc::new(Accessor { index, set: false }),
+            Accessor { index, set: false },
             Vec::new(),
             &format!("get {name}"),
             0,
         ));
         let set = Value::Object(ctx.new_host_function(
-            Rc::new(Accessor { index, set: true }),
+            Accessor { index, set: true },
             Vec::new(),
             &format!("set {name}"),
             1,
@@ -95,7 +96,7 @@ pub(super) fn install(ctx: &mut Context) -> JsResult<()> {
     let key = PropKey::from_string(&ctx.intern("toString"));
     let original = ctx.get_property(&function_proto, &key)?;
     let source =
-        Value::Object(ctx.new_host_function(Rc::new(Source), vec![original, exec], "toString", 0));
+        Value::Object(ctx.new_host_function(Source, vec![original, exec], "toString", 0));
     ctx.define_value(
         function_proto.as_object().unwrap(),
         "toString",

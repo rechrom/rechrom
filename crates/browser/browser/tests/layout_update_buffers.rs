@@ -366,8 +366,8 @@ fn complete_dom_projection_matches_fresh_after_input_changes() {
                     id,
                     width,
                     height,
-                    content: image_resource::PaintImageContent::Bitmap(
-                        color.repeat((width * height) as usize).into(),
+                    content: image_resource::PaintImageContent::bitmap(
+                        color.repeat((width * height) as usize),
                     ),
                     ..Default::default()
                 });

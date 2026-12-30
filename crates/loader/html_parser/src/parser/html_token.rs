@@ -3,6 +3,7 @@
 use super::html_parser_idioms::{kAttributePrealloc, AttemptStaticStringCreationBuffer};
 use super::literal_buffer::{LCharLiteralBuffer, UCharLiteralBuffer};
 use foundation::{AtomicString, BlinkString};
+use memory_allocator::MemoryAllocator;
 
 // cpp: html/parser/html_token.h:42-58
 #[derive(Default)]
@@ -110,7 +111,7 @@ impl Attribute {
 // cpp: html/parser/html_token.h:87-89,126-137,406-426
 pub struct HTMLToken {
     data_: UCharLiteralBuffer<256>,
-    attributes_: Vec<Attribute>,
+    attributes_: Vec<Attribute, MemoryAllocator>,
     current_attribute_: Option<usize>,
     doctype_data_: Option<DoctypeData>,
     processing_instruction_target_: Option<UCharLiteralBuffer<256>>,
@@ -121,9 +122,15 @@ pub struct HTMLToken {
 
 impl Default for HTMLToken {
     fn default() -> Self {
+        Self::new_in(Default::default())
+    }
+}
+
+impl HTMLToken {
+    pub(crate) fn new_in(owner: MemoryAllocator) -> Self {
         Self {
-            data_: UCharLiteralBuffer::default(),
-            attributes_: Vec::with_capacity(kAttributePrealloc),
+            data_: UCharLiteralBuffer::new_in(owner.clone()),
+            attributes_: Vec::with_capacity_in(kAttributePrealloc, owner),
             current_attribute_: None,
             doctype_data_: None,
             processing_instruction_target_: None,
@@ -133,14 +140,16 @@ impl Default for HTMLToken {
             self_closing_: false,
         }
     }
-}
 
-impl HTMLToken {
+    pub(crate) fn allocator(&self) -> &MemoryAllocator {
+        self.attributes_.allocator()
+    }
+
     // cpp: html/parser/html_token.h:142-153
     pub fn Take(&mut self) -> Box<HTMLToken> {
-        let mut copy = Box::new(HTMLToken::default());
-        copy.data_ = std::mem::take(&mut self.data_);
-        copy.attributes_ = std::mem::take(&mut self.attributes_);
+        let mut copy = Box::new(Self::new_in(self.allocator().clone()));
+        std::mem::swap(&mut copy.data_, &mut self.data_);
+        std::mem::swap(&mut copy.attributes_, &mut self.attributes_);
         copy.doctype_data_ = self.doctype_data_.take();
         copy.type_ = self.type_;
         copy.self_closing_ = self.self_closing_;
@@ -329,7 +338,10 @@ impl HTMLToken {
             self.type_,
             TokenType::kStartTag | TokenType::kEndTag
         ));
-        self.attributes_.push(Attribute::default());
+        self.attributes_.push(Attribute {
+            name_: UCharLiteralBuffer::new_in(self.allocator().clone()),
+            value_: UCharLiteralBuffer::new_in(self.allocator().clone()),
+        });
         self.current_attribute_ = Some(self.attributes_.len() - 1);
         self.attributes_.last_mut().unwrap().AppendToName(character);
     }
@@ -419,6 +431,33 @@ impl HTMLToken {
     pub fn BeginProcessingInstruction(&mut self) {
         debug_assert_eq!(self.type_, TokenType::kUninitialized);
         self.type_ = TokenType::kProcessingInstruction;
-        self.processing_instruction_target_ = Some(UCharLiteralBuffer::default());
+        self.processing_instruction_target_ = Some(UCharLiteralBuffer::new_in(self.allocator().clone()));
+    }
+}
+
+#[cfg(test)]
+mod allocation_tests {
+    use super::*;
+
+    #[test]
+    fn token_transfer_and_reuse_preserve_the_parser_allocator() {
+        let owner = MemoryAllocator::new("HTMLParser");
+        let live = || owner.stats().unwrap().live_bytes;
+        let mut token = HTMLToken::new_in(owner.clone());
+        let baseline = live();
+        for _ in 0..2 {
+            token.EnsureIsCharacterToken();
+            for _ in 0..257 {
+                token.AppendToCharacter(0x4e2d);
+            }
+            assert_eq!(live(), baseline + 512 * size_of::<u16>());
+            let pending = token.Take();
+            assert_eq!(pending.Characters().as_slice(), &[0x4e2d; 257]);
+            assert_eq!(live(), 2 * baseline + 512 * size_of::<u16>());
+            drop(pending);
+            assert_eq!(live(), baseline);
+        }
+        drop(token);
+        assert_eq!(live(), 0);
     }
 }

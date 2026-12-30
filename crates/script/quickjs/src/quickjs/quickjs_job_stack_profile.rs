@@ -145,9 +145,7 @@ unsafe fn trace_frame(
         let mut column = 0;
         let line = find_line_num(ctx, b, offset, &mut column);
         if let Some(source) = source.as_ref().filter(|_| line > 0 && column > 0) {
-            let index = source
-                .positions
-                .get_or_init(|| DiagnosticSourceIndex::new(source));
+            let index = source.index();
             let raw = index.raw_source_offset(source, line, column);
             let raw = if offset == u32::MAX { raw.max(source.mapped_offset(raw)) } else { raw };
             let point = index.point_at_offset(source, raw);

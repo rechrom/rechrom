@@ -129,6 +129,7 @@ impl StyleSheetOwnerMetadata {
     }
 }
 struct ParserResources {
+    style_sheet_allocators: cssom::StyleSheetAllocators,
     render_blocking_manager:
         Option<Rc<RefCell<dom::render_blocking_resource_manager::RenderBlockingResourceManager>>>,
     resources: Rc<ResourceFetcher>,
@@ -167,6 +168,10 @@ struct ParserResources {
 }
 
 impl ParserResources {
+    fn ParseStyleSheet(&self, css: &str, base: &str) -> cssom::CSSStyleSheet {
+        style::ParseCSSWithBaseIn(css, base, &self.style_sheet_allocators)
+    }
+
     fn RegisterRenderBlockingStylesheet(
         &self,
         node: u64,
@@ -390,7 +395,7 @@ impl HTMLParserHost for ParserHost {
             let mut trace = browser_tracing::span("loading", "ParseInlineStyleSheet");
             trace.set("owner_node", document.Node(element).Id() as f64);
             trace.set("bytes", css.len() as f64);
-            let mut sheet = style::ParseCSSWithBase(&css, &base);
+            let mut sheet = style::ParseCSSWithBaseIn(&css, &base, document.StyleSheetAllocators());
             sheet.owner_node_id = document.Node(element).Id();
             Some(sheet)
         } else {
@@ -554,7 +559,7 @@ fn PollParserStyleSheets(
                     let mut css = String::new();
                     let i = d.FindNodeById(node).expect("style node retained in arena");
                     AppendText(d, i, &mut css);
-                    let mut sheet = style::ParseCSSWithBase(&css, &base);
+                    let mut sheet = style::ParseCSSWithBaseIn(&css, &base, d.StyleSheetAllocators());
                     sheet.owner_node_id = node;
                     sheet
                 };
@@ -632,7 +637,7 @@ fn PollParserStyleSheets(
                         trace.set("owner_node", owner_node as f64);
                         trace.set("bytes", response.body.len() as f64);
                         let css = DecodeText(&response)?;
-                        let sheet = style::ParseCSSWithBase(&css, &base);
+                        let sheet = resources.borrow().ParseStyleSheet(&css, &base);
                         resources
                             .borrow_mut()
                             .parsed_styles
@@ -784,6 +789,7 @@ impl ScriptScheduler {
             tasks.SetPendingHostErrors(source);
         }
         let current_url = resources.DocumentURL();
+        let style_sheet_allocators = document.borrow().GetDocument().StyleSheetAllocators().clone();
         let modules = Rc::new(document_resources::ModuleResources::WithResourceEngine(
             resources.clone(),
         ));
@@ -792,6 +798,7 @@ impl ScriptScheduler {
             document,
             bindings,
             resources: Rc::new(RefCell::new(ParserResources {
+                style_sheet_allocators,
                 render_blocking_manager: None,
                 resources,
                 base_url: current_url.clone(),
@@ -1222,7 +1229,7 @@ impl ScriptScheduler {
                             .expect("inline style node retained in arena");
                         let mut css = String::new();
                         AppendText(tree, index, &mut css);
-                        let mut sheet = style::ParseCSSWithBase(&css, &base);
+                        let mut sheet = style::ParseCSSWithBaseIn(&css, &base, tree.StyleSheetAllocators());
                         sheet.owner_node_id = node;
                         sheet
                     };
@@ -1253,7 +1260,7 @@ impl ScriptScheduler {
                             response.final_url.clone()
                         };
                         let css = DecodeText(&response)?;
-                        let mut sheet = style::ParseCSSWithBase(&css, &base);
+                        let mut sheet = self.resources.borrow().ParseStyleSheet(&css, &base);
                         metadata.Apply(&mut sheet);
                         Ok((sheet, base, false))
                     }) {
@@ -2066,9 +2073,11 @@ impl ParserResourceDiscovery {
             resources.clone(),
         ));
         let current_url = resources.DocumentURL();
+        let style_sheet_allocators = document.borrow().GetDocument().StyleSheetAllocators().clone();
         Self {
             document,
             resources: Rc::new(RefCell::new(ParserResources {
+                style_sheet_allocators,
                 render_blocking_manager: None,
                 resources,
                 current_url: current_url.clone(),
@@ -2301,7 +2310,7 @@ impl ParserResourceDiscovery {
                         let i = d.FindNodeById(node).expect("style remains in arena");
                         let mut css = String::new();
                         AppendText(d, i, &mut css);
-                        let mut sheet = style::ParseCSSWithBase(&css, &base);
+                        let mut sheet = style::ParseCSSWithBaseIn(&css, &base, d.StyleSheetAllocators());
                         sheet.owner_node_id = node;
                         sheet
                     });
@@ -2324,7 +2333,7 @@ impl ParserResourceDiscovery {
                             r.final_url.clone()
                         };
                         let css = DecodeText(&r)?;
-                        let mut sheet = style::ParseCSSWithBase(&css, &base);
+                        let mut sheet = self.resources.borrow().ParseStyleSheet(&css, &base);
                         metadata.Apply(&mut sheet);
                         Ok((sheet, base))
                     });

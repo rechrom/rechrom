@@ -187,6 +187,22 @@ impl MemoryAllocator {
         Self(Some(node))
     }
 
+    /// Move a Global-backed buffer into this owner. Its capacity is already
+    /// in the host heap, so only the new owner needs a charge. Never pass a
+    /// Global pointer to a different backend, even on later growth or drop.
+    pub fn adopt_vec<T>(&self, buffer: Vec<T>) -> Vec<T, Self> {
+        if self.custom_backend().is_some() {
+            let mut owned = Vec::with_capacity_in(buffer.len(), self.clone());
+            owned.extend(buffer);
+            return owned;
+        }
+        let (ptr, len, cap) = buffer.into_raw_parts();
+        self.resize(0, cap * size_of::<T>());
+        // SAFETY: this handle forwards every operation to Global. The
+        // original Vec supplies the identical pointer, layout and length.
+        unsafe { Vec::from_raw_parts_in(ptr, len, cap, self.clone()) }
+    }
+
     pub fn is_enabled(&self) -> bool {
         self.0.is_some()
     }
@@ -346,5 +362,52 @@ unsafe impl Allocator for MemoryAllocator {
         }?;
         self.resize(old.size(), new.size());
         Ok(NonNull::slice_from_raw_parts(block.cast(), new.size()))
+    }
+}
+
+/// UTF-8 storage for retained strings. String itself cannot take an Allocator.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AllocatedString(Vec<u8, MemoryAllocator>);
+
+impl From<&str> for AllocatedString {
+    fn from(value: &str) -> Self {
+        Self::copy_in(value, &MemoryAllocator::default())
+    }
+}
+
+impl PartialEq<&str> for AllocatedString {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+impl AllocatedString {
+    pub fn as_str(&self) -> &str {
+        self
+    }
+
+    pub fn copy_in(text: &str, owner: &MemoryAllocator) -> Self {
+        Self(text.as_bytes().to_vec_in(owner.clone()))
+    }
+
+    pub fn new_in(text: String, owner: &MemoryAllocator) -> Self {
+        Self(owner.adopt_vec(text.into_bytes()))
+    }
+
+    pub fn allocator(&self) -> &MemoryAllocator {
+        self.0.allocator()
+    }
+
+    pub fn push_str(&mut self, text: &str) {
+        self.0.extend_from_slice(text.as_bytes());
+    }
+}
+
+impl std::ops::Deref for AllocatedString {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        // SAFETY: only String and str can supply bytes, always in full.
+        unsafe { std::str::from_utf8_unchecked(&self.0) }
     }
 }

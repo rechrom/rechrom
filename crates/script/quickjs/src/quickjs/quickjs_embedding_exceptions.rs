@@ -1,6 +1,7 @@
 // Optional exception diagnostics. C values, layouts, language behavior, and
 // Error.stack remain untouched. Host-owned sidecars are disabled by default.
 use super::*;
+use memory_allocator::{AllocatedString, MemoryAllocator};
 
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -13,10 +14,10 @@ pub struct JSExceptionLocation {
 }
 pub(crate) struct DiagnosticSource {
     pub(crate) script_id: std::sync::OnceLock<u64>,
-    pub(crate) text: String,
+    pub(crate) text: AllocatedString,
     // Call tokens map back to the expression start. Function declarations
     // map forward to their parameter list. These are disjoint token offsets.
-    pub(crate) call_sites: Mutex<DiagnosticMap<usize, usize>>,
+    pub(crate) call_sites: Mutex<DiagnosticMap<usize, usize, MemoryAllocator>>,
     pub(crate) positions: std::sync::OnceLock<DiagnosticSourceIndex>,
 }
 // The optional embedding diagnostics must not rescan a minified bundle for
@@ -69,15 +70,16 @@ impl DiagnosticCheckpoint {
     }
 }
 pub(crate) struct DiagnosticSourceIndex {
-    pub(crate) checkpoints: Vec<DiagnosticCheckpoint>,
-    pub(crate) separators: Vec<usize>,
+    pub(crate) checkpoints: Vec<DiagnosticCheckpoint, MemoryAllocator>,
+    pub(crate) separators: Vec<usize, MemoryAllocator>,
 }
 impl DiagnosticSourceIndex {
-    pub(crate) fn new(source: &str) -> Self {
+    fn new_in(source: &str, owner: &MemoryAllocator) -> Self {
         let mut point = DiagnosticCheckpoint { offset: 0, raw_line: 1, raw_column: 1,
             line: 1, column: 0, line_start: 0, last_cr: false };
-        let mut checkpoints = vec![point];
-        let mut separators = Vec::new();
+        let mut checkpoints = Vec::with_capacity_in(1, owner.clone());
+        checkpoints.push(point);
+        let mut separators = Vec::new_in(owner.clone());
         for (count, (offset, ch)) in source.char_indices().enumerate() {
             if count != 0 && count % 256 == 0 { checkpoints.push(point); }
             if matches!(ch, '\r' | '\n' | '\u{2028}' | '\u{2029}') {
@@ -118,16 +120,19 @@ impl DiagnosticSourceIndex {
     }
 }
 impl DiagnosticSource {
+    pub(crate) fn index(&self) -> &DiagnosticSourceIndex {
+        self.positions.get_or_init(|| DiagnosticSourceIndex::new_in(&self.text, self.text.allocator()))
+    }
     pub(crate) fn mapped_offset(&self, offset: usize) -> usize {
         self.call_sites.lock().unwrap_or_else(|e| e.into_inner())
             .get(&offset).copied().unwrap_or(offset)
     }
     pub(crate) fn raw_source_offset(&self, line: i32, column: i32) -> usize {
-        self.positions.get_or_init(|| DiagnosticSourceIndex::new(&self.text))
+        self.index()
             .raw_source_offset(&self.text, line, column)
     }
     pub(crate) fn position_at_offset(&self, filename: String, index: usize) -> JSExceptionLocation {
-        self.positions.get_or_init(|| DiagnosticSourceIndex::new(&self.text))
+        self.index()
             .position_at_offset(filename, &self.text, index)
     }
 }
@@ -174,14 +179,14 @@ impl DiagnosticLocation {
     }
 }
 
-#[derive(Default)]
 pub(crate) struct ExceptionDiagnostics {
+    owner: MemoryAllocator,
     pub(crate) captured: bool,
     pub(crate) consume_creation_on_stack_read: bool,
     pub(crate) pending: Option<DiagnosticLocation>,
-    pub(crate) sources: DiagnosticMap<usize, DiagnosticArc<DiagnosticSource>>,
+    pub(crate) sources: DiagnosticMap<usize, DiagnosticArc<DiagnosticSource>, MemoryAllocator>,
     pub(crate) compiling: Vec<DiagnosticArc<DiagnosticSource>>,
-    pub(crate) creations: DiagnosticMap<usize, DiagnosticLocation>,
+    pub(crate) creations: DiagnosticMap<usize, DiagnosticLocation, MemoryAllocator>,
     pub(crate) suspended: DiagnosticMap<(usize, usize), Option<DiagnosticLocation>>,
 }
 // The registry owns lifetime only. Runtime operations never hold its lock:
@@ -243,10 +248,25 @@ pub(crate) fn with_exception_diagnostics<R>(
 /// Opt into independent diagnostics; false discards all sidecar state. This
 /// neither edits Error properties nor changes the official exception value.
 pub unsafe fn JS_EnableExceptionMetadata(rt: *mut JSRuntime, enabled: bool) {
+    JS_EnableExceptionMetadataIn(rt, enabled, MemoryAllocator::default());
+}
+
+/// Source metadata can outlive the compiling runtime and move into a
+/// different realm. Each shared source retains its own allocation handle.
+pub unsafe fn JS_EnableExceptionMetadataIn(rt: *mut JSRuntime, enabled: bool, owner: MemoryAllocator) {
     let mut states = EXCEPTION_DIAGNOSTICS.lock().unwrap_or_else(|e| e.into_inner());
     let (changed, retired) = if enabled {
         if let std::collections::btree_map::Entry::Vacant(entry) = states.entry(rt as usize) {
-            entry.insert(DiagnosticArc::new(Mutex::new(ExceptionDiagnostics::default())));
+            entry.insert(DiagnosticArc::new(Mutex::new(ExceptionDiagnostics {
+                sources: DiagnosticMap::new_in(owner.clone()),
+                creations: DiagnosticMap::new_in(owner.clone()),
+                captured: false,
+                consume_creation_on_stack_read: false,
+                pending: None,
+                compiling: Vec::new(),
+                suspended: DiagnosticMap::new(),
+                owner,
+            })));
             (true, None)
         } else { (false, None) }
     } else {
@@ -351,9 +371,11 @@ impl JSHostSourceScope {
         let runtime = (*ctx).rt;
         let enabled = with_exception_diagnostics(runtime, |state| {
             state.compiling.push(DiagnosticArc::new(DiagnosticSource {
-                text: String::from_utf8_lossy(core::slice::from_raw_parts(input.cast::<u8>(), len))
-                    .into_owned(),
-                call_sites: Mutex::new(DiagnosticMap::new()),
+                text: AllocatedString::new_in(
+                    String::from_utf8_lossy(core::slice::from_raw_parts(input.cast::<u8>(), len)).into_owned(),
+                    &state.owner,
+                ),
+                call_sites: Mutex::new(DiagnosticMap::new_in(state.owner.clone())),
                 script_id: Default::default(),
                 positions: std::sync::OnceLock::new(),
             }));
@@ -416,17 +438,22 @@ impl JSCompiledSourceMetadata {
     /// the call sites recorded at that compile. The source index is prewarmed
     /// as JS_ExportCompiledSourceMetadata does. Owns no JS value.
     pub fn FromCodeCache(text: String, call_sites: impl IntoIterator<Item = (usize, usize)>) -> Self {
+        Self::FromCodeCacheIn(text, call_sites, MemoryAllocator::default())
+    }
+
+    pub fn FromCodeCacheIn(
+        text: String, call_sites: impl IntoIterator<Item = (usize, usize)>, owner: MemoryAllocator,
+    ) -> Self {
         let len = text.len();
-        let call_sites = call_sites.into_iter()
-            .filter(|&(call, start)| call <= len && start <= len)
-            .collect::<DiagnosticMap<usize, usize>>();
+        let mut sites = DiagnosticMap::new_in(owner.clone());
+        sites.extend(call_sites.into_iter().filter(|&(call, start)| call <= len && start <= len));
         let source = DiagnosticArc::new(DiagnosticSource {
-            text,
-            call_sites: Mutex::new(call_sites),
+            text: AllocatedString::new_in(text, &owner),
+            call_sites: Mutex::new(sites),
             script_id: Default::default(),
             positions: std::sync::OnceLock::new(),
         });
-        source.positions.get_or_init(|| DiagnosticSourceIndex::new(&source.text));
+        source.index();
         Self { source }
     }
 }
@@ -453,7 +480,7 @@ pub unsafe fn JS_ExportCompiledSourceMetadata(
     let source = with_exception_diagnostics((*ctx).rt, |state| {
         state.sources.get(&(root as usize)).cloned()
     }).flatten()?;
-    source.positions.get_or_init(|| DiagnosticSourceIndex::new(&source.text));
+    source.index();
     Some(JSCompiledSourceMetadata { source })
 }
 /// Register metadata only after a successful trusted JS_ReadObject on the
@@ -798,7 +825,8 @@ mod diagnostic_source_index_tests {
             {
                 let _held_a = state_a.lock().unwrap();
                 let source = DiagnosticArc::new(DiagnosticSource {
-                    text: "\n\nthrow 1".into(), call_sites: Mutex::new(DiagnosticMap::new()),
+                    text: AllocatedString::new_in("\n\nthrow 1".into(), &Default::default()),
+                    call_sites: Mutex::new(DiagnosticMap::new_in(MemoryAllocator::default())),
                     script_id: Default::default(),
                     positions: std::sync::OnceLock::new(),
                 });
@@ -842,7 +870,7 @@ mod diagnostic_source_index_tests {
         let sources = [String::new(), "A😀B\r\n漢\u{2028}字\u{2029}x\ry\nz".into(),
             format!("{}\r\n😀{}\u{2028}end", "a".repeat(255), "漢x".repeat(300))];
         for source in sources {
-            let index = DiagnosticSourceIndex::new(&source);
+            let index = DiagnosticSourceIndex::new_in(&source, &Default::default());
             for offset in source.char_indices().map(|(offset,_)|offset).chain(std::iter::once(source.len())) {
                 assert_eq!(index.position_at_offset("source.js".into(),&source,offset),
                     js_host_source_position_at_offset("source.js".into(),&source,offset),"offset {offset}");
@@ -856,7 +884,7 @@ mod diagnostic_source_index_tests {
             assert!(index.checkpoints.len() <= source.chars().count()/256+2);
         }
         let source = "A😀B\r\n漢\u{2028}字\u{2029}end";
-        let index = DiagnosticSourceIndex::new(source);
+        let index = DiagnosticSourceIndex::new_in(source, &Default::default());
         let location = index.position_at_offset("unicode.js".into(),source,5);
         assert_eq!((location.line,location.column,location.source_line.as_str()),(1,3,"A😀B"));
     }

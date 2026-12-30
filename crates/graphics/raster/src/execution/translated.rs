@@ -3913,12 +3913,12 @@ fn translated_reference_filter(
                     // always applies encoded orientation before querying the
                     // source size and constructing the image filter.
                     let (oriented_pixels, oriented_width, oriented_height) = orient_image_pixels(
-                        pixels.as_ref().clone(),
+                        pixels.to_vec(),
                         *width as usize,
                         *height as usize,
                         *orientation,
                     )?;
-                    let oriented_pixels = Arc::new(oriented_pixels);
+                    let oriented_pixels = Arc::new(oriented_pixels.into());
                     let resources = ResourceContext {
                         resources: Some(command::ResourceCatalog {
                             fonts: Vec::new(),
@@ -8530,7 +8530,7 @@ mod tests {
                         width: 1,
                         height: 1,
                         orientation: Default::default(),
-                        pixels: Arc::new(vec![255, 0, 0, 255]),
+                        pixels: Arc::new(vec![255, 0, 0, 255].into()),
                     },
                 }],
                 fill_paint: None,
@@ -8916,7 +8916,7 @@ mod tests {
                 width: 2,
                 height: 1,
                 orientation: Default::default(),
-                pixels: Arc::new(vec![0xff, 0x00, 0x00, 0xff, 0x00, 0x00, 0xff, 0xff]),
+                pixels: Arc::new(vec![0xff, 0x00, 0x00, 0xff, 0x00, 0x00, 0xff, 0xff].into()),
             },
             SvgFilterPrimitiveKind::kConvolveMatrix {
                 order_x: 1,
@@ -9127,9 +9127,9 @@ mod tests {
                 id: 42,
                 width: 1,
                 height: 1,
-                content: image_resource::PaintImageContent::Bitmap(Arc::new(vec![
+                content: image_resource::PaintImageContent::bitmap(vec![
                     0xff, 0xff, 0xff, 0xff,
-                ])),
+                ]),
                 ..Default::default()
             }),
             clip_origin: Offset { x: 2.0, y: 2.0 },
@@ -9775,7 +9775,7 @@ pub fn ImageBitmapRespectingOrientation(
         }
         pixels
     } else {
-        source.as_ref().clone()
+        source.to_vec()
     };
     let orientation = match image.orientation {
         SourceOrientation::kDefault => ImageOrientation::kDefault,
@@ -9796,7 +9796,7 @@ pub fn ImageBitmapRespectingOrientation(
     Ok(image_resource::ImmutableImageBitmap {
         width: width as u32,
         height: height as u32,
-        rgba8: Arc::new(pixels),
+        rgba8: Arc::new(pixels.into()),
     })
 }
 
@@ -9836,7 +9836,7 @@ pub fn RasterizeDocumentImageBitmap(
         width,
         height,
         alpha_type: image_resource::PaintImageAlphaType::Premultiplied,
-        content: image_resource::PaintImageContent::Bitmap(Arc::new(pixels)),
+        content: image_resource::PaintImageContent::bitmap(pixels),
         ..Default::default()
     })
 }
@@ -9875,7 +9875,7 @@ pub fn RasterizeDocumentDragImage(
             width,
             height,
             alpha_type: image_resource::PaintImageAlphaType::Premultiplied,
-            content: image_resource::PaintImageContent::Bitmap(Arc::new(pixels)),
+            content: image_resource::PaintImageContent::bitmap(pixels),
             ..Default::default()
         },
         true,
@@ -9911,7 +9911,7 @@ pub fn ScaleDocumentDragImage(
         &image_resource::ImmutableImageBitmap {
             width: size.0,
             height: size.1,
-            rgba8: Arc::new(pixels),
+            rgba8: Arc::new(pixels.into()),
         },
         image_resource::PaintImageAlphaType::Premultiplied,
         scale,

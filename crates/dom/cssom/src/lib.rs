@@ -1,3 +1,4 @@
+#![feature(allocator_api)]
 // Chromium identifiers keep their source spelling.
 #![allow(non_camel_case_types)]
 
@@ -11,7 +12,7 @@ pub mod cssom;
 pub mod editing_style;
 pub use css_style_sheet::{
     CSSDeclaration, CSSFontFaceDescriptorBacking, CSSFontFaceRule, CSSKeyframeRule,
-    CSSKeyframesRule, CSSStyleRule, CSSStyleSheet, CSSUserAgentStyleSheetRole,
+    CSSKeyframesRule, CSSStyleRule, CSSStyleSheet, CSSUserAgentStyleSheetRole, StyleSheetAllocators,
 };
 #[cfg(test)]
 pub use css_style_sheet::{ParseCSS, ParseCSSDeclarationList};

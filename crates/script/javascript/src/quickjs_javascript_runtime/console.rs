@@ -1,7 +1,6 @@
 //! V8 console formatter behavior implemented over QuickJS's host callables.
 use super::adapter::*;
 use crate::javascript_runtime::{ConsoleArgument, ConsoleSink};
-use std::rc::Rc;
 
 struct Method {
     sink: Option<ConsoleSink>,
@@ -270,13 +269,13 @@ fn new_console(
             _ => None,
         };
         let function = ctx.new_host_function(
-            Rc::new(Method {
+            Method {
                 name,
                 sink: sink.cloned(),
                 start,
                 fast_assert: !nested && name == "assert",
                 context: false,
-            }),
+            },
             intrinsics.to_vec(),
             name,
             u32::from(nested),
@@ -285,13 +284,13 @@ fn new_console(
     }
     if !nested {
         let function = ctx.new_host_function(
-            Rc::new(Method {
+            Method {
                 name: "context",
                 sink: sink.cloned(),
                 start: None,
                 fast_assert: false,
                 context: true,
-            }),
+            },
             intrinsics.to_vec(),
             "context",
             1,

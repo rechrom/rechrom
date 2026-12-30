@@ -337,7 +337,7 @@ pub(super) fn install(
     provider: std::sync::Arc<IntlProvider>,
 ) -> JsResult<()> {
     let service = Value::Object(ctx.new_host_function(
-        std::rc::Rc::new(Service(provider)),
+        Service(provider),
         vec![],
         "intl",
         11,

@@ -72,11 +72,23 @@ struct TokenPreloadContext {
 
 impl HTMLPreloadScanner {
     pub fn new(scripting: bool, from_insertion: bool) -> Self {
+        Self::new_in(scripting, from_insertion, Default::default())
+    }
+
+    pub(crate) fn allocator(&self) -> &memory_allocator::MemoryAllocator {
+        self.tokenizer.allocator()
+    }
+
+    pub(crate) fn new_in(
+        scripting: bool,
+        from_insertion: bool,
+        owner: memory_allocator::MemoryAllocator,
+    ) -> Self {
         Self {
-            tokenizer: HTMLTokenizer::new(HTMLParserOptions {
+            tokenizer: HTMLTokenizer::new_in(HTMLParserOptions {
                 scripting_flag: scripting,
                 ..HTMLParserOptions::default()
-            }),
+            }, owner),
             input: SegmentedString::default(),
             decoded_utf16: 0,
             work_pending: false,

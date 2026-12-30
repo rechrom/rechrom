@@ -214,7 +214,7 @@ impl ResourceFetcher {
             Err(resource) => return resource,
         };
         let fetch = request.fetch.as_ref().unwrap().clone();
-        let mut loader = ResourceLoader::Prepare(&request);
+        let mut loader = ResourceLoader::PrepareIn(&request, self.response_bodies.clone());
         let identity = loader.Identity();
         browser_tracing::instant_with_text(
             "resource",

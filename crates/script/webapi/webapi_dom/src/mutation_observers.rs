@@ -429,7 +429,7 @@ impl DOMNativeMutationObservers {
                                     NativeMutationData::CharacterData {
                                         old_value: record
                                             .old_value
-                                            .then(|| old_value.clone())
+                                            .then(|| old_value.as_deref().map(Rc::from))
                                             .flatten(),
                                     }
                                 }
@@ -543,8 +543,8 @@ impl DOMNativeMutationObservers {
                         null(),
                         if record.old_value {
                             old_value
-                                .clone()
-                                .map(HostValue::String16)
+                                .as_deref()
+                                .map(|units| HostValue::String16(Rc::from(units)))
                                 .unwrap_or_else(null)
                         } else {
                             null()

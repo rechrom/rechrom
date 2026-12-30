@@ -330,7 +330,7 @@ impl PropertyKey<'_> {
 #[allow(non_snake_case)]
 pub struct CSSPropertyValueSet {
     state: CSSPropertyValueSetState,
-    properties: Vec<CSSPropertyValue>,
+    properties: Vec<CSSPropertyValue, memory_allocator::MemoryAllocator>,
 }
 // Source derived classes own their storage; Rust separates mutable APIs from
 // the base view, and Rc retains the original GC references without fake values.
@@ -591,7 +591,7 @@ impl CSSPropertyValueSet {
         if !self.IsMutable() {
             return self.clone();
         }
-        ImmutableCSSPropertyValueSet::Create(self.Properties(), self.CssParserMode(), false)
+        ImmutableCSSPropertyValueSet::CreateIn(self.Properties(), self.CssParserMode(), false, self.properties.allocator())
     }
     // cpp: third_party/blink/renderer/core/css/css_property_value_set.cc:938-945. Allocator representation differs
     // in Rust; sizeof is evaluated on the translated storage representation.
@@ -608,13 +608,21 @@ impl ImmutableCSSPropertyValueSet {
         mode: CSSParserMode,
         contains_cursor_hand: bool,
     ) -> Rc<CSSPropertyValueSet> {
-        Self::CreateFromVector(properties.to_vec(), mode, contains_cursor_hand)
+        Self::CreateIn(properties, mode, contains_cursor_hand, &Default::default())
+    }
+    pub fn CreateIn(
+        properties: &[CSSPropertyValue],
+        mode: CSSParserMode,
+        contains_cursor_hand: bool,
+        owner: &memory_allocator::MemoryAllocator,
+    ) -> Rc<CSSPropertyValueSet> {
+        Self::CreateFromVector(properties.to_vec_in(owner.clone()), mode, contains_cursor_hand)
     }
     /// Create over an already-owned property vector (the finished mutable
     /// set of a CSSOM write), adopting its storage instead of copying every
     /// CSSPropertyValue a second time.
     pub fn CreateFromVector(
-        properties: Vec<CSSPropertyValue>,
+        properties: Vec<CSSPropertyValue, memory_allocator::MemoryAllocator>,
         mode: CSSParserMode,
         contains_cursor_hand: bool,
     ) -> Rc<CSSPropertyValueSet> {
@@ -650,7 +658,7 @@ impl MutableCSSPropertyValueSet {
         Self {
             set: CSSPropertyValueSet {
                 state: CSSPropertyValueSetState::MutableBase(mode),
-                properties: Vec::new(),
+                properties: Vec::new_in(Default::default()),
             },
             cssom_wrapper_: None,
         }
@@ -1074,7 +1082,7 @@ impl MutableCSSPropertyValueSet {
     pub fn IntoBase(self) -> CSSPropertyValueSet {
         self.set
     }
-    pub fn IntoProperties(self) -> Vec<CSSPropertyValue> {
+    pub fn IntoProperties(self) -> Vec<CSSPropertyValue, memory_allocator::MemoryAllocator> {
         self.set.properties
     }
 }

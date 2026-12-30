@@ -19,6 +19,7 @@ use crate::{
     },
     style_rule::{LayerNameAsString, StyleRuleBase},
 };
+use memory_allocator::AllocatedString;
 use cssom::{
     CSSDeclaration, CSSFontFaceRule, CSSKeyframeRule, CSSKeyframesRule, CSSStyleRule, CSSStyleSheet,
 };
@@ -94,9 +95,12 @@ pub fn CSSStyleSheetImportRequests(sheet: &CSSStyleSheet) -> Vec<CSSStyleSheetIm
 /// resulting typed rule ownership into the DOM's retained stylesheet storage.
 /// UTF-8 decoding happens exactly once at this public boundary.
 pub fn ParseCSS(text: &str) -> CSSStyleSheet {
+    ParseCSSIn(text, &Default::default())
+}
+
+pub fn ParseCSSIn(text: &str, allocators: &cssom::StyleSheetAllocators) -> CSSStyleSheet {
     ParseCSSWithMode(
-        text,
-        crate::parser::css_parser_mode::CSSParserMode::kHTMLStandardMode,
+        text, crate::parser::css_parser_mode::CSSParserMode::kHTMLStandardMode, None, allocators,
     )
 }
 
@@ -105,10 +109,16 @@ pub fn ParseCSS(text: &str) -> CSSStyleSheet {
 /// consumed and retain their author spelling separately; the source itself is
 /// never rewritten.
 pub fn ParseCSSWithBase(text: &str, base_url: &str) -> CSSStyleSheet {
-    ParseCSSWithModeAndBase(
-        text,
-        crate::parser::css_parser_mode::CSSParserMode::kHTMLStandardMode,
-        base_url,
+    ParseCSSWithBaseIn(text, base_url, &Default::default())
+}
+
+pub fn ParseCSSWithBaseIn(
+    text: &str,
+    base_url: &str,
+    allocators: &cssom::StyleSheetAllocators,
+) -> CSSStyleSheet {
+    ParseCSSWithMode(
+        text, crate::parser::css_parser_mode::CSSParserMode::kHTMLStandardMode, Some(base_url), allocators,
     )
 }
 
@@ -129,10 +139,8 @@ pub enum CSSStyleSheetRuleMutationError {
 
 pub(crate) fn ParseCSSLikeOwner(text: &str, owner: &ParsedStyleSheet) -> CSSStyleSheet {
     let context = owner.contents.ParserContext();
-    match context.BaseURL().AsString() {
-        Some(base_url) => ParseCSSWithModeAndBase(text, context.Mode(), &base_url.Utf8()),
-        None => ParseCSSWithMode(text, context.Mode()),
-    }
+    let base = context.BaseURL().AsString();
+    ParseCSSWithMode(text, context.Mode(), base.as_ref().map(|url| url.as_str()), &owner.allocators)
 }
 
 fn PreserveStyleSheetOwnerMetadata(source: &CSSStyleSheet, target: &mut CSSStyleSheet) {
@@ -301,6 +309,14 @@ pub fn ParseUserAgentCSSWithRole(
     text: &str,
     role: cssom::CSSUserAgentStyleSheetRole,
 ) -> CSSStyleSheet {
+    ParseUserAgentCSSIn(text, role, &Default::default())
+}
+
+pub(crate) fn ParseUserAgentCSSIn(
+    text: &str,
+    role: cssom::CSSUserAgentStyleSheetRole,
+    allocators: &cssom::StyleSheetAllocators,
+) -> CSSStyleSheet {
     let mut sheet = if role == cssom::CSSUserAgentStyleSheetRole::kOverscroll {
         // CSSDefaultStyleSheets requests this resource only for the admitted
         // internal pseudo. Keep the selector's runtime gate with this parse.
@@ -309,10 +325,11 @@ pub fn ParseUserAgentCSSWithRole(
             ..Default::default()
         };
         let parsed = Rc::new(
-            crate::parsed_style_sheet::ParseStyleSheetWithSelectorRuntime(
-                &foundation::String::FromUtf8(text.as_bytes()),
+            crate::parsed_style_sheet::ParseStyleSheetWithSelectorRuntimeIn(
+                &foundation::String::FromUtf8In(text.as_bytes(), &allocators.strings),
                 crate::parser::css_parser_mode::CSSParserMode::kUASheetMode,
                 &features,
+                allocators,
             ),
         );
         let mut sheet = ProjectStyleSheet(&parsed);
@@ -322,6 +339,7 @@ pub fn ParseUserAgentCSSWithRole(
         ParseCSSWithMode(
             text,
             crate::parser::css_parser_mode::CSSParserMode::kUASheetMode,
+            None, allocators,
         )
     };
     sheet.SetUserAgentStyleSheetRole(role);
@@ -331,25 +349,14 @@ pub fn ParseUserAgentCSSWithRole(
 fn ParseCSSWithMode(
     text: &str,
     mode: crate::parser::css_parser_mode::CSSParserMode,
+    base_url: Option<&str>,
+    allocators: &cssom::StyleSheetAllocators,
 ) -> CSSStyleSheet {
-    let source = foundation::String::FromUtf8(text.as_bytes());
-    let parsed = Rc::new(crate::parsed_style_sheet::ParseStyleSheet(
-        &source, mode,
-    ));
-    let mut projection = ProjectStyleSheet(&parsed);
-    projection.AttachParsedBacking(text, parsed);
-    projection
-}
-
-fn ParseCSSWithModeAndBase(
-    text: &str,
-    mode: crate::parser::css_parser_mode::CSSParserMode,
-    base_url: &str,
-) -> CSSStyleSheet {
-    let source = foundation::String::FromUtf8(text.as_bytes());
-    let parsed = Rc::new(crate::parsed_style_sheet::ParseStyleSheetWithBase(
-        &source, mode, base_url,
-    ));
+    use crate::parsed_style_sheet::{ParseStyleSheetWithContextIn, SourceURL, StyleSheetParserContext};
+    let source = foundation::String::FromUtf8In(text.as_bytes(), &allocators.strings);
+    let base = base_url.map_or(SourceURL::Null, SourceURL::FromString);
+    let context = StyleSheetParserContext(mode, base);
+    let parsed = Rc::new(ParseStyleSheetWithContextIn(&source, context, false, allocators));
     let mut projection = ProjectStyleSheet(&parsed);
     projection.AttachParsedBacking(text, parsed);
     projection
@@ -1028,17 +1035,17 @@ pub fn SetCSSDeclaration(
 /// declaration list; unsupported declarations remain in `declaration_text`.
 /// DOM sets `owner_node_id` when attaching this projection to an owner node.
 pub fn ProjectStyleSheet(sheet: &ParsedStyleSheet) -> CSSStyleSheet {
-    let mut output = CSSStyleSheet::default();
-    output.rules = sheet
+    let owner = &sheet.allocators.projection;
+    let mut output = CSSStyleSheet::new_in(owner.clone());
+    output.rules.extend(sheet
         .ProjectionRulesInSourceOrder()
         .into_iter()
         .map(|rule| match rule {
-            ParsedProjectionRule::Style(rule) => ProjectStyleRule(rule),
+            ParsedProjectionRule::Style(rule) => ProjectStyleRule(rule, owner),
             ParsedProjectionRule::NestedDeclarations(rule) => {
-                ProjectNestedDeclarationsRule(rule)
+                ProjectNestedDeclarationsRule(rule, owner)
             }
-        })
-        .collect();
+        }));
     if CSS_REGISTRY.Contains(CSSModule::Fonts) {
         output.font_faces = sheet.font_faces.iter().map(ProjectFontFaceRule).collect();
     }
@@ -1074,15 +1081,30 @@ pub fn ProjectStyleSheet(sheet: &ParsedStyleSheet) -> CSSStyleSheet {
     output
 }
 
-fn ProjectStyleRule(rule: &ParsedStyleRule) -> CSSStyleRule {
+fn ProjectRuleDeclarations(
+    properties: &CSSPropertyValueSetRuleHandle,
+    owner: &memory_allocator::MemoryAllocator,
+) -> Vec<CSSDeclaration<AllocatedString>, memory_allocator::MemoryAllocator> {
+    properties.WithPropertySet(|set| {
+        let mut declarations = Vec::with_capacity_in(set.PropertyCount(), owner.clone());
+        declarations.extend(set.Properties().iter().map(|property| CSSDeclaration {
+            property: AllocatedString::new_in(property.Name().RegisteredName().Utf8(), owner),
+            value: AllocatedString::copy_in(property.Value().CssText().as_str(), owner),
+            important: property.IsImportant(),
+        }));
+        declarations
+    })
+}
+
+fn ProjectStyleRule(rule: &ParsedStyleRule, owner: &memory_allocator::MemoryAllocator) -> CSSStyleRule {
     CSSStyleRule {
         selector_text: if rule.parent_rule_for_nesting.is_some() {
-            rule.rule.Selectors().SelectorsTextInternal(true, 0).Utf8()
+            AllocatedString::copy_in(rule.rule.Selectors().SelectorsTextInternal(true, 0).as_str(), owner)
         } else {
-            rule.selector_source.Utf8()
+            AllocatedString::copy_in(rule.selector_source.as_str(), owner)
         },
-        declaration_text: rule.declaration_source.Utf8(),
-        declarations: ProjectDeclarations(rule.rule.Properties().as_ref()),
+        declaration_text: AllocatedString::copy_in(rule.declaration_source.as_str(), owner),
+        declarations: ProjectRuleDeclarations(rule.rule.Properties().as_ref(), owner),
         media_conditions: rule
             .media
             .iter()
@@ -1102,16 +1124,14 @@ fn ProjectStyleRule(rule: &ParsedStyleRule) -> CSSStyleRule {
     }
 }
 
-fn ProjectNestedDeclarationsRule(rule: &ParsedNestedDeclarationsRule) -> CSSStyleRule {
+fn ProjectNestedDeclarationsRule(rule: &ParsedNestedDeclarationsRule, owner: &memory_allocator::MemoryAllocator) -> CSSStyleRule {
     CSSStyleRule {
-        selector_text: rule
-            .rule
-            .InnerStyleRule()
-            .Selectors()
-            .SelectorsTextInternal(true, 0)
-            .Utf8(),
-        declaration_text: rule.declaration_source.Utf8(),
-        declarations: ProjectDeclarations(rule.rule.Properties().as_ref()),
+        selector_text: AllocatedString::copy_in(
+            rule.rule.InnerStyleRule().Selectors().SelectorsTextInternal(true, 0).as_str(),
+            owner,
+        ),
+        declaration_text: AllocatedString::copy_in(rule.declaration_source.as_str(), owner),
+        declarations: ProjectRuleDeclarations(rule.rule.Properties().as_ref(), owner),
         media_conditions: rule
             .media
             .iter()
@@ -1408,6 +1428,53 @@ mod tests {
                 .expect("clones retain the same typed owner")
         ));
         assert!(!format!("{sheet:?}").contains("parsed_backing"));
+    }
+
+    #[test]
+    fn document_matching_index_does_not_grow_shared_sheet_owner() {
+        let shared = cssom::StyleSheetAllocators::new(
+            memory_allocator::MemoryAllocator::new("UserAgentStyleSheets"),
+        );
+        let page = cssom::StyleSheetAllocators::new(memory_allocator::MemoryAllocator::new("Page"));
+        let sheet = ParseUserAgentCSSIn(
+            ".example { color: red }",
+            cssom::CSSUserAgentStyleSheetRole::kHTML,
+            &shared,
+        );
+        let parsed = sheet.ParsedBacking::<ParsedStyleSheet>().unwrap();
+        let medium = crate::parsed_style_sheet::CachedMediaQueryEvaluator::Screen(800.0, 600.0);
+        let before = shared.parsed.stats().unwrap().live_bytes;
+        let rules = parsed.BuildRuleSetIn(&medium, &page);
+        assert_eq!(shared.parsed.stats().unwrap().live_bytes, before);
+        assert!(page.parsed.stats().unwrap().live_bytes > 0);
+        drop(rules);
+        assert_eq!(page.parsed.stats().unwrap().live_bytes, 0);
+    }
+
+    #[test]
+    fn sheet_clones_share_source_and_charge_only_their_own_projection() {
+        let root = memory_allocator::MemoryAllocator::new("StyleSheets");
+        let owners = cssom::StyleSheetAllocators::new(root.clone());
+        let css = ".示例 { color: red }";
+        let sheet = ParseCSSWithBaseIn(css, "https://example.org/", &owners);
+        let parsed = owners.parsed.stats().unwrap().live_bytes;
+        let strings = owners.strings.stats().unwrap().live_bytes;
+        let projection = owners.projection.stats().unwrap().live_bytes;
+        assert!(parsed > 0 && strings > css.len() && projection > css.len());
+        let rule = &sheet.rules[0];
+        let declaration = &rule.declarations[0];
+        for text in [&rule.selector_text, &rule.declaration_text, &declaration.property, &declaration.value] {
+            assert_eq!(text.allocator().id(), owners.projection.id());
+        }
+        let other = sheet.clone();
+        assert_eq!(sheet.SourceText().as_ptr(), other.SourceText().as_ptr());
+        assert_eq!(owners.parsed.stats().unwrap().live_bytes, parsed);
+        assert_eq!(owners.strings.stats().unwrap().live_bytes, strings);
+        assert!(owners.projection.stats().unwrap().live_bytes > projection);
+        drop(other);
+        assert_eq!(root.stats().unwrap().live_bytes, parsed + strings + projection);
+        drop(sheet);
+        assert_eq!(root.stats().unwrap().live_bytes, 0);
     }
 
     #[test]

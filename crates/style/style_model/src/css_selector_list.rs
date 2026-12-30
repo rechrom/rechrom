@@ -38,7 +38,7 @@ use std::rc::Rc;
 // reads end bits; Vec's length is solely the Rust memory ownership boundary.
 #[derive(Clone)]
 pub struct CSSSelectorList {
-    selectors_: Vec<CSSSelector>,
+    selectors_: Vec<CSSSelector, memory_allocator::MemoryAllocator>,
 }
 thread_local! { static EMPTY: RefCell<Option<Rc<CSSSelectorList>>> = const { RefCell::new(None) }; }
 impl CSSSelectorList {
@@ -50,7 +50,7 @@ impl CSSSelectorList {
                 let mut first = CSSSelector::default();
                 first.SetMatch(MatchType::kInvalidList);
                 Rc::new(Self {
-                    selectors_: vec![first],
+                    selectors_: memory_allocator::MemoryAllocator::default().adopt_vec(vec![first]),
                 })
             })
             .clone()
@@ -63,9 +63,24 @@ impl CSSSelectorList {
         }
         selectors.last_mut().unwrap().SetLastInSelectorList(true);
         Rc::new(Self {
-            selectors_: selectors,
+            selectors_: memory_allocator::MemoryAllocator::default().adopt_vec(selectors),
         })
     }
+    /// Keep only the accepted selectors, without retaining the parser's
+    /// spare capacity or cloning its individual selector objects.
+    pub fn FromSelectorsIn(
+        mut selectors: Vec<CSSSelector>,
+        owner: &memory_allocator::MemoryAllocator,
+    ) -> Self {
+        if let Some(last) = selectors.last_mut() {
+            last.SetLastInSelectorList(true);
+        } else {
+            selectors = Self::Empty().selectors_.to_vec();
+        }
+        selectors.shrink_to_fit();
+        Self { selectors_: owner.adopt_vec(selectors) }
+    }
+
     pub fn AdoptSelectorVectorInto(mut selectors: Vec<CSSSelector>, array: &mut Vec<CSSSelector>) {
         assert!(!selectors.is_empty());
         selectors.last_mut().unwrap().SetLastInSelectorList(true);
@@ -160,7 +175,7 @@ impl CSSSelectorList {
             return Self::Empty();
         }
         Rc::new(Self {
-            selectors_: self.CopySelectors(),
+            selectors_: self.selectors_.allocator().adopt_vec(self.CopySelectors()),
         })
     }
     pub fn CopySelectors(&self) -> Vec<CSSSelector> {
@@ -221,7 +236,7 @@ impl CSSSelectorList {
         }
         let mut selectors = Vec::new();
         Self::RenestSelectors(self.First(), parent, &mut selectors).then(|| Self {
-            selectors_: selectors,
+            selectors_: self.selectors_.allocator().adopt_vec(selectors),
         })
     }
     pub fn RenestSelectors(

@@ -461,7 +461,7 @@ impl PersistentDocument {
             kind: node.node_type,
             namespace: node.namespace,
             name: node.name.clone(),
-            data: node.data.clone(),
+            data: node.data.to_string(),
             // SVGElement::CloneAttributesFrom reads synchronized attributes.
             attributes: node.Attributes().to_vec(),
             children,

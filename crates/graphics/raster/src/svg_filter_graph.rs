@@ -684,7 +684,7 @@ mod tests {
                 width: 2,
                 height: 1,
                 orientation: image_resource::ImageOrientation::kRotate90,
-                pixels: Arc::new(vec![0; 8]),
+                pixels: Arc::new(vec![0; 8].into()),
             },
         });
         let translated = TranslateSvgFilterGraph(
@@ -725,7 +725,7 @@ mod tests {
                 width: 0,
                 height: 0,
                 orientation: Default::default(),
-                pixels: Arc::new(Vec::new()),
+                pixels: Arc::new(Vec::new().into()),
             },
         });
         let translated = TranslateSvgFilterGraph(

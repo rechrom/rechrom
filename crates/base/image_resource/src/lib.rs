@@ -1,3 +1,4 @@
+#![feature(allocator_api)]
 //! Renderer-neutral image identities and immutable content snapshots.
 //! This crate owns no DOM, layout, paint engine, raster backend or scheduler.
 
@@ -565,10 +566,62 @@ impl PartialEq for DocumentPaintContent {
     }
 }
 
+/// Immutable RGBA backing shared by the producer and downstream leases.
+/// Keep the allocator on the buffer, not on the PaintImage or its cache
+/// entry: the last frame, canvas or raster lease releases the bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PixelBuffer(Vec<u8, memory_allocator::MemoryAllocator>);
+
+impl PixelBuffer {
+    pub fn new_in(bytes: Vec<u8>, owner: &memory_allocator::MemoryAllocator) -> Self {
+        Self(owner.adopt_vec(bytes))
+    }
+
+    pub fn as_slice(&self) -> &[u8] {
+        &self.0
+    }
+
+    pub fn capacity(&self) -> usize {
+        self.0.capacity()
+    }
+}
+
+impl From<Vec<u8>> for PixelBuffer {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self::new_in(bytes, &Default::default())
+    }
+}
+
+impl Default for PixelBuffer {
+    fn default() -> Self {
+        Vec::new().into()
+    }
+}
+
+impl std::ops::Deref for PixelBuffer {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        self.as_slice()
+    }
+}
+
+impl std::ops::DerefMut for PixelBuffer {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        &mut self.0
+    }
+}
+
 #[derive(Clone)]
 pub enum PaintImageContent {
-    Bitmap(Arc<Vec<u8>>),
+    Bitmap(Arc<PixelBuffer>),
     Document(Arc<DocumentPaintContent>),
+}
+
+impl PaintImageContent {
+    pub fn bitmap(bytes: Vec<u8>) -> Self {
+        Self::Bitmap(Arc::new(bytes.into()))
+    }
 }
 
 /// One completely composited bitmap frame retained by the image producer.
@@ -577,12 +630,12 @@ pub enum PaintImageContent {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PaintImageFrame {
     pub duration: Duration,
-    pub pixels: Arc<Vec<u8>>,
+    pub pixels: Arc<PixelBuffer>,
 }
 
 impl Default for PaintImageContent {
     fn default() -> Self {
-        Self::Bitmap(Arc::new(Vec::new()))
+        Self::Bitmap(Arc::default())
     }
 }
 
@@ -748,14 +801,14 @@ impl PaintImage {
     pub fn ForceOrientationIfNecessary(&self, requested: bool) -> bool {
         !self.is_cors_same_origin || requested
     }
-    pub fn BitmapPixels(&self) -> Option<&Arc<Vec<u8>>> {
+    pub fn BitmapPixels(&self) -> Option<&Arc<PixelBuffer>> {
         match &self.content {
             PaintImageContent::Bitmap(pixels) => Some(pixels),
             PaintImageContent::Document(_) => None,
         }
     }
 
-    pub fn BitmapFramePixels(&self, frame_index: usize) -> Option<&Arc<Vec<u8>>> {
+    pub fn BitmapFramePixels(&self, frame_index: usize) -> Option<&Arc<PixelBuffer>> {
         match &self.animation_frames {
             Some(frames) => frames.get(frame_index).map(|frame| &frame.pixels),
             None if frame_index == 0 => self.BitmapPixels(),
@@ -815,9 +868,33 @@ mod paint_image_animation_tests {
     }
 
     #[test]
+    fn pixel_capacity_stays_charged_until_the_last_lease() {
+        let owner = memory_allocator::MemoryAllocator::new("ImagePixels");
+        let mut data = Vec::with_capacity(80);
+        data.resize(16, 255);
+        let capacity = data.capacity();
+        let ptr = data.as_ptr();
+        let image = PaintImage {
+            content: PaintImageContent::Bitmap(Arc::new(PixelBuffer::new_in(data, &owner))),
+            ..Default::default()
+        };
+        let mut lease = image.BitmapPixels().unwrap().clone();
+        assert_eq!(lease.as_ptr(), ptr);
+        assert_eq!(owner.stats().unwrap().live_bytes, capacity);
+        // A consumer mutating a shared frame owns an independent allocation.
+        Arc::make_mut(&mut lease)[0] = 0;
+        assert_eq!(image.BitmapPixels().unwrap()[0], 255);
+        assert_eq!(owner.stats().unwrap().live_bytes, capacity + lease.capacity());
+        drop(image);
+        assert_eq!(owner.stats().unwrap().live_bytes, lease.capacity());
+        std::thread::spawn(move || drop(lease)).join().unwrap();
+        assert_eq!(owner.stats().unwrap().live_bytes, 0);
+    }
+
+    #[test]
     fn lazy_generation_is_a_producer_fact_for_bitmap_content() {
         let eager = PaintImage {
-            content: PaintImageContent::Bitmap(Arc::new(vec![0; 4])),
+            content: PaintImageContent::bitmap(vec![0; 4]),
             ..Default::default()
         };
         assert!(!eager.IsLazyGenerated());
@@ -957,7 +1034,7 @@ mod tests {
 pub struct ImmutableImageBitmap {
     pub width: u32,
     pub height: u32,
-    pub rgba8: Arc<Vec<u8>>,
+    pub rgba8: Arc<PixelBuffer>,
 }
 
 /// SVGImageForContainer::Create arguments from EventHandler::SelectCursor.

@@ -1203,7 +1203,7 @@ mod canvas_resource_tests {
 
     #[test]
     fn canvas_snapshot_enters_raster_catalog_as_premultiplied_image() {
-        let pixels = Arc::new(vec![10, 20, 30, 40]);
+        let pixels = Arc::new(image_resource::PixelBuffer::from(vec![10, 20, 30, 40]));
         let artifact = PaintArtifact {
             resources: Some(Arc::new(PaintResources {
                 canvases: vec![CanvasPaintResource {

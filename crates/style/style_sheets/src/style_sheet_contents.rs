@@ -244,6 +244,7 @@ struct MixinCache {
 
 // style_sheet_contents.h:290-339
 pub struct StyleSheetContents {
+    pub(crate) allocator: memory_allocator::MemoryAllocator,
     owner_rule: RefCell<Option<Rc<StyleRuleImport>>>,
     original_url: String,
     pre_import_layer_statement_rules: RefCell<Vec<Rc<StyleRuleBase>>>,
@@ -277,7 +278,17 @@ impl StyleSheetContents {
         original_url: String,
         owner_rule: Option<Rc<StyleRuleImport>>,
     ) -> Rc<Self> {
+        Self::new_in(context, original_url, owner_rule, Default::default())
+    }
+
+    pub(crate) fn new_in(
+        context: Rc<CSSParserContext>,
+        original_url: String,
+        owner_rule: Option<Rc<StyleRuleImport>>,
+        allocator: memory_allocator::MemoryAllocator,
+    ) -> Rc<Self> {
         Rc::new(Self {
+            allocator,
             owner_rule: RefCell::new(owner_rule),
             original_url,
             pre_import_layer_statement_rules: RefCell::new(vec![]),
@@ -866,7 +877,7 @@ impl StyleSheetContents {
         }
         self.with_diff(RuleSetDiff::NewRuleSetCleared);
         if !self.HasRuleSet() {
-            let rules = Rc::new(RefCell::new(RuleSet::new()));
+            let rules = Rc::new(RefCell::new(RuleSet::new_in(&self.allocator)));
             *self.rule_set.borrow_mut() = Some(rules.clone());
             rules
                 .borrow_mut()
@@ -881,7 +892,16 @@ impl StyleSheetContents {
         medium: &MediaQueryEvaluator,
         mixins: Option<&MixinMap>,
     ) -> RuleSet {
-        let mut rules = RuleSet::new();
+        self.CreateUnconnectedRuleSetIn(medium, mixins, &self.allocator)
+    }
+
+    pub(crate) fn CreateUnconnectedRuleSetIn(
+        &self,
+        medium: &MediaQueryEvaluator,
+        mixins: Option<&MixinMap>,
+        allocator: &memory_allocator::MemoryAllocator,
+    ) -> RuleSet {
+        let mut rules = RuleSet::new_in(allocator);
         rules.AddRulesFromSheet(self, medium, mixins, None, None);
         rules.CompactRulesIfNeeded();
         rules

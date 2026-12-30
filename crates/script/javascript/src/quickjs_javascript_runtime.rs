@@ -1611,10 +1611,10 @@ fn function(
     length: u32,
 ) -> Value {
     Value::Object(ctx.new_host_function(
-        Rc::new(HostFunction {
+        HostFunction {
             state: state.clone(),
             action,
-        }),
+        },
         Vec::new(),
         name,
         length,
@@ -1781,10 +1781,10 @@ fn to_js_value(
                     .get(&m.receiver)
                     .and_then(|wrapper| wrapper.object.get());
                 let function = Value::Object(ctx.new_host_function(
-                    Rc::new(HostFunction {
+                    HostFunction {
                         state: state.clone(),
                         action: Action::Method(m.clone()),
-                    }),
+                    },
                     capture
                         .map(|object| vec![Value::Object(object)])
                         .unwrap_or_default(),
@@ -1893,10 +1893,38 @@ fn to_js_value(
 
 struct Loader {
     host: Option<Rc<dyn JavaScriptModuleResolver>>,
-    sources: HashMap<String, String>,
+    sources: HashMap<String, memory_allocator::AllocatedString>,
+    source_allocator: memory_allocator::MemoryAllocator,
     resolutions: HashMap<(String, String), String>,
     compiled: HashMap<String, Value>,
 }
+impl Loader {
+    fn new(host: Option<Rc<dyn JavaScriptModuleResolver>>, ctx: &Context) -> Self {
+        Self {
+            host,
+            sources: HashMap::new(),
+            source_allocator: ctx.module_source_allocator().clone(),
+            resolutions: HashMap::new(),
+            compiled: HashMap::new(),
+        }
+    }
+
+    fn retain(&mut self, source: JavaScriptModuleSource) -> Result<String, String> {
+        if let Some(module) = source.module {
+            let value = module
+                .Implementation::<Value>()
+                .cloned()
+                .ok_or_else(|| "Module belongs to another engine".to_owned())?;
+            self.compiled.insert(source.url.clone(), value);
+        }
+        self.sources.insert(
+            source.url.clone(),
+            memory_allocator::AllocatedString::new_in(source.source, &self.source_allocator),
+        );
+        Ok(source.url)
+    }
+}
+
 impl ModuleLoader for Loader {
     fn resolve(&mut self, base: &str, specifier: &str) -> Result<String, String> {
         let key = (base.to_owned(), specifier.to_owned());
@@ -1910,21 +1938,14 @@ impl ModuleLoader for Loader {
             .ResolveModule(specifier, base)
             .map_err(|e| format!("Failed to load module {specifier} from {base}: {e}"))?
             .ok_or_else(|| format!("Unresolved module import: {specifier} from {base}"))?;
-        if let Some(module) = source.module {
-            let value = module
-                .Implementation::<Value>()
-                .cloned()
-                .ok_or_else(|| "Module belongs to another engine".to_owned())?;
-            self.compiled.insert(source.url.clone(), value);
-        }
-        self.sources.insert(source.url.clone(), source.source);
-        self.resolutions.insert(key, source.url.clone());
-        Ok(source.url)
+        let url = self.retain(source)?;
+        self.resolutions.insert(key, url.clone());
+        Ok(url)
     }
     fn load(&mut self, specifier: &str) -> Result<String, String> {
         self.sources
             .get(specifier)
-            .cloned()
+            .map(|source| source.to_string())
             .ok_or_else(|| format!("Unresolved module import: {specifier}"))
     }
     fn compiled(&self, specifier: &str) -> Option<Value> {
@@ -1947,14 +1968,7 @@ impl ModuleLoader for Loader {
         else {
             return Ok(None);
         };
-        if let Some(module) = source.module {
-            let value = module
-                .Implementation::<Value>()
-                .cloned()
-                .ok_or_else(|| "Module belongs to another engine".to_owned())?;
-            self.compiled.insert(source.url.clone(), value);
-        }
-        self.sources.insert(source.url.clone(), source.source);
+        self.retain(source)?;
         Ok(Some(()))
     }
 }
@@ -2065,7 +2079,7 @@ fn create_realm(
         let native = host.borrow().GlobalNativeNumberOperation(&name);
         if let Some((operation, native)) = native {
             let function = context.new_host_function(
-                Rc::new(NativeNumberOperation { callback: native }),
+                NativeNumberOperation { callback: native },
                 Vec::new(),
                 operation,
                 0,
@@ -2144,10 +2158,10 @@ fn create_realm(
     // RegisterBindingFunction (`BindingRegistration`).
     for (name, function) in [("__idlInstall", false), ("__idlRegister", true)] {
         let registration = context.new_host_function(
-            Rc::new(BindingRegistration {
+            BindingRegistration {
                 host: Rc::downgrade(&host),
                 function,
-            }),
+            },
             Vec::new(),
             name,
             2,
@@ -2163,9 +2177,9 @@ fn create_realm(
     // per-member native functions (`BindingMemberFunction`).
     {
         let factory = context.new_host_function(
-            Rc::new(BindingMemberFunction {
+            BindingMemberFunction {
                 state: Rc::downgrade(&state),
-            }),
+            },
             Vec::new(),
             "__idlMember",
             3,
@@ -2182,9 +2196,9 @@ fn create_realm(
     // in script (`ScriptCloneHook`); the bootstrap removes the function.
     {
         let registration = context.new_host_function(
-            Rc::new(CloneHookRegistration {
+            CloneHookRegistration {
                 state: Rc::downgrade(&state),
-            }),
+            },
             Vec::new(),
             "__structuredCloneHooks",
             3,
@@ -2673,14 +2687,8 @@ impl JavaScriptRuntime for QuickJsJavaScriptRuntime {
         }
         realm
             .WithImplementation::<QuickJsRealm, _>(|r| {
-                r.context.ensure_module_loader(|| {
-                    Box::new(Loader {
-                        host: Some(resolver),
-                        sources: HashMap::new(),
-                        resolutions: HashMap::new(),
-                        compiled: HashMap::new(),
-                    })
-                })
+                let loader = Loader::new(Some(resolver), &r.context);
+                r.context.ensure_module_loader(|| Box::new(loader))
             })
             .expect("invalid QuickJS realm")
     }
@@ -2718,12 +2726,7 @@ impl JavaScriptRuntime for QuickJsJavaScriptRuntime {
                 };
                 let ctx = &mut r.context;
                 let value = ctx.with_module_loader(
-                    Box::new(Loader {
-                        host: resolver,
-                        sources: HashMap::new(),
-                        resolutions: HashMap::new(),
-                        compiled: HashMap::new(),
-                    }),
+                    Box::new(Loader::new(resolver, ctx)),
                     |ctx| {
                         let prepared = ctx.prepare_module_graph(name, &module)?;
                         ctx.resolve_module(&module)?;
@@ -2761,12 +2764,7 @@ impl JavaScriptRuntime for QuickJsJavaScriptRuntime {
                     Err(error) => return result(&mut r.context, Err(error), name),
                 };
                 let ctx = &mut r.context;
-                let loader = Loader {
-                    host: loader,
-                    sources: HashMap::new(),
-                    resolutions: HashMap::new(),
-                    compiled: HashMap::new(),
-                };
+                let loader = Loader::new(loader, ctx);
                 let value = ctx.with_module_loader(Box::new(loader), |ctx| {
                     let module = match ctx.lookup_module(name) {
                         Some(module) => module,
@@ -3903,10 +3901,10 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
             }
         };
         let function = self.context.new_host_function(
-            Rc::new(NativeFunction {
+            NativeFunction {
                 state: Rc::downgrade(self.state),
                 callback,
-            }),
+            },
             data,
             "",
             1,
@@ -4126,7 +4124,7 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
                 );
             }
             Ok(self.context.new_host_function(
-                Rc::new(HostFunction {
+                HostFunction {
                     state: state.clone(),
                     action: Action::Callback(
                         binding.callback.clone(),
@@ -4134,7 +4132,7 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
                         binding.exception_context,
                         constant_data,
                     ),
-                }),
+                },
                 data,
                 &binding.name,
                 binding.length,

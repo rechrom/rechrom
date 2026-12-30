@@ -1794,7 +1794,7 @@ pub fn AdjustResidentPointPosition(
 }
 
 impl EditingPositionContext<'_> {
-    pub(crate) fn CharacterDataUTF16ForDeletion(&self, node: &u64) -> std::rc::Rc<[u16]> {
+    pub(crate) fn CharacterDataUTF16ForDeletion(&self, node: &u64) -> dom::persistent_document::CharacterData {
         self.document.CharacterDataUTF16(self.Index(node).expect("live CharacterData deletion node"))
     }
 }

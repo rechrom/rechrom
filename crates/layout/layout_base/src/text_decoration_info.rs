@@ -1011,6 +1011,7 @@ use foundation::{Length};
             1.0,
             TextDecorationFragmentContext::default(),
             true,
+            LayoutTheme::default(),
         );
         let resolved = info.ResolveDecorationAt(0);
         assert!(resolved.HasUnderline());

@@ -238,7 +238,7 @@ mod tests {
                     height: 1,
                     origin_clean: true,
                     is_clear: false,
-                    pixels: Arc::new(vec![0, 0, 0, 0]),
+                    pixels: Arc::new(vec![0, 0, 0, 0].into()),
                 }].into(),
                 ..Default::default()
             })),

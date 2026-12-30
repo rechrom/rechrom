@@ -1,6 +1,7 @@
 //! CSSOM half of the stylesheet URL rebasing in `loader::document_loader::ResolveCSSURLs`.
 //! It names `cssom`, so it sits with the document-side stylesheet clients.
-use loader::document_loader::ResolveCSSURLs;
+use loader::document_loader::{RebaseCSSURLs, ResolveCSSURLs};
+use memory_allocator::AllocatedString;
 use std::io;
 
 /// Resolves stylesheet URLs in both the authoritative declaration source and
@@ -23,8 +24,17 @@ pub fn ResolveCSSStyleSheetURLs(
         Ok(())
     }
 
+    let resolve_text = |text: &mut AllocatedString| -> io::Result<()> {
+        if let (_, Some(replacement)) = RebaseCSSURLs(text, base_url)? {
+            *text = AllocatedString::new_in(replacement, text.allocator());
+        }
+        Ok(())
+    };
     for rule in &mut sheet.rules {
-        resolve_block(&mut rule.declaration_text, &mut rule.declarations, base_url)?;
+        resolve_text(&mut rule.declaration_text)?;
+        for declaration in &mut rule.declarations {
+            resolve_text(&mut declaration.value)?;
+        }
     }
     for rule in sheet.font_faces.iter_mut() {
         resolve_block(&mut rule.declaration_text, &mut rule.declarations, base_url)?;

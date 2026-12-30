@@ -271,7 +271,7 @@ struct State {
     has_pending_draws: bool,
     origin_clean: bool,
     /// The premultiplied front buffer of `revision`, once taken.
-    snapshot: Option<(u64, Arc<Vec<u8>>)>,
+    snapshot: Option<(u64, Arc<image_resource::PixelBuffer>)>,
 }
 
 impl State {

@@ -203,6 +203,7 @@ impl DecodeEngine {
         &self,
         image: DecodedImageResource,
         size: u32,
+        pixels: &memory_allocator::MemoryAllocator,
     ) -> io::Result<image_resource::ImmutableImageBitmap> {
         use image_resource::{DocumentImageBitmapFrame, PaintImage, PaintImageContent};
         let service = self.bitmap_rasterizer.as_ref()
@@ -217,7 +218,7 @@ impl DecodeEngine {
                 height: image.height,
                 orientation: image.orientation,
                 alpha_type: image.alpha_type,
-                content: PaintImageContent::Bitmap(Arc::new(image.rgba8)),
+                content: PaintImageContent::Bitmap(Arc::new(image_resource::PixelBuffer::new_in(image.rgba8, pixels))),
                 ..Default::default()
             }),
         }

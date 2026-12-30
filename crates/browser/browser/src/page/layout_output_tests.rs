@@ -336,7 +336,7 @@ fn changed_scroll_animation_viewport_font_and_image_invalidate_layout() {
                 width: 2,
                 height: 3,
                 resolution_scale: 1.,
-                content: image_resource::PaintImageContent::Bitmap(vec![255; 24].into()),
+                content: image_resource::PaintImageContent::bitmap(vec![255; 24]),
                 ..Default::default()
             },
             None,

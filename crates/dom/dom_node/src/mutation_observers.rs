@@ -377,7 +377,7 @@ pub enum CapturedMutationData {
         old_value: Option<std::rc::Rc<[u16]>>,
     },
     CharacterData {
-        old_value: Option<std::rc::Rc<[u16]>>,
+        old_value: Option<crate::persistent_document::CharacterData>,
     },
     ChildList {
         added_nodes: Vec<u64>,

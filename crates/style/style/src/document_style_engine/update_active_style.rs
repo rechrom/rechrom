@@ -140,7 +140,11 @@ impl DocumentStyleEngine {
             // consume these retained RuleSets below. Rebuild only when the sheet
             // revision or media environment changes; advanced recalc contexts
             // remain explicit compatibility-collector fallbacks.
-            let retained = self.SynchronizeTranslatedRuleSets(&active_sheets, media);
+            let retained = self.SynchronizeTranslatedRuleSets(
+                &active_sheets,
+                media,
+                document.StyleSheetAllocators(),
+            );
             self.synchronized_style_sheets = Some((
                 active_sheets.clone(),
                 active_sheet_scopes.clone(),

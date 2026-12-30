@@ -1,5 +1,6 @@
 //! Browser-side ownership and callback adapter over official public QuickJS APIs.
 //! This module owns references; it neither reads engine layouts nor implements JS.
+use memory_allocator::MemoryAllocator;
 use quickjs::quickjs_atom::{JS_ATOM_Symbol_iterator, JS_ATOM_Symbol_toStringTag};
 use quickjs::{quickjs::*, quickjs_header::*};
 use std::{
@@ -82,8 +83,9 @@ struct PendingDynamicImport {
     specifier: String,
     url: String,
 }
+type HostFunctionHolder = Rc<Holder, MemoryAllocator>;
 struct Holder {
-    callable: RefCell<Option<Rc<dyn HostCallable>>>,
+    callable: RefCell<Option<Rc<dyn HostCallable, MemoryAllocator>>>,
     data_count: usize,
     /// The Context that created the function: its realm. A host function
     /// runs in its own realm whichever realm calls it, as QuickJS's
@@ -102,7 +104,7 @@ fn holder_class() -> JSClassID {
     })
 }
 unsafe fn holder_finalizer(_: *mut JSRuntime, value: JSValue) {
-    let opaque = JS_GetOpaque(value, holder_class()).cast::<Rc<Holder>>();
+    let opaque = JS_GetOpaque(value, holder_class()).cast::<HostFunctionHolder>();
     if !opaque.is_null() {
         drop(Box::from_raw(opaque));
     }
@@ -599,7 +601,7 @@ type JobExceptionHandler = Rc<dyn Fn(&mut Context, &Value) -> bool>;
 struct CallbackState {
     job_exception_handler: std::cell::OnceCell<JobExceptionHandler>,
     owner: Weak<EngineOwner>,
-    functions: RefCell<Vec<Weak<Holder>>>,
+    functions: RefCell<Vec<Weak<Holder, MemoryAllocator>, MemoryAllocator>>,
     native_jobs: RefCell<HashMap<u64, Rc<dyn HostCallable>>>,
     next_native_job: Cell<u64>,
     function_sweep_threshold: Cell<usize>,
@@ -620,6 +622,8 @@ struct CallbackState {
 // Values may cross those Contexts by identity; unrelated Agents stay isolated.
 pub(super) mod heap;
 struct AgentOwner {
+    host_functions: MemoryAllocator,
+    module_sources: MemoryAllocator,
     // Stable JSMallocState::opaque through the last free in JS_FreeRuntime.
     _heap: Option<Rc<memory_allocator::MemoryAllocator>>,
     rt: *mut JSRuntime,
@@ -1282,7 +1286,8 @@ impl Context {
             };
             assert!(!rt.is_null(), "QuickJS runtime allocation");
             JS_SetMaxStackSize(rt, bytes);
-            JS_EnableExceptionMetadata(rt, true);
+            let metadata = heap.as_ref().map(|a| a.child("SourceMetadata")).unwrap_or_default();
+            JS_EnableExceptionMetadataIn(rt, true, metadata);
             JS_SetExceptionMetadataStackReadPolicy(rt, true);
             // Pages read `error.stack` as V8 formats it: String(error), then
             // the frames; Error.captureStackTrace exists.
@@ -1331,6 +1336,8 @@ impl Context {
             JS_SetGlobalObjectExoticMethods(rt, ptr::addr_of!(GLOBAL_OBJECT_EXOTIC));
             let slot = Rc::new(RefCell::new(None));
             let agent = Rc::new(AgentOwner {
+                host_functions: heap.as_ref().map(|a| a.child("HostFunctions")).unwrap_or_default(),
+                module_sources: heap.as_ref().map(|a| a.child("ModuleLoader")).unwrap_or_default(),
                 _heap: heap,
                 rt,
                 task_tracker: dom_values::task_attribution::TaskAttributionTracker::new(slot),
@@ -1363,7 +1370,7 @@ impl Context {
         JS_SetClassProto(ctx, traced_object_class(), object_prototype);
         let callbacks = Box::into_raw(Box::new(CallbackState {
             owner: Weak::new(),
-            functions: RefCell::new(Vec::new()),
+            functions: RefCell::new(Vec::new_in(agent.host_functions.clone())),
             native_jobs: RefCell::new(HashMap::new()),
             next_native_job: Cell::new(1),
             function_sweep_threshold: Cell::new(64),
@@ -2543,9 +2550,24 @@ impl Context {
         }
     }
 
+    pub(super) fn module_source_allocator(&self) -> &MemoryAllocator {
+        &self.owner.agent.module_sources
+    }
+
     pub fn new_host_function(
         &mut self,
-        callable: Rc<dyn HostCallable>,
+        callable: impl HostCallable + 'static,
+        data: Vec<Value>,
+        name: &str,
+        length: u32,
+    ) -> JsObject {
+        let callable = Rc::new_in(callable, self.owner.agent.host_functions.clone());
+        self.register_host_function(callable, data, name, length)
+    }
+
+    fn register_host_function(
+        &mut self,
+        callable: Rc<dyn HostCallable, MemoryAllocator>,
         data: Vec<Value>,
         name: &str,
         length: u32,
@@ -2553,11 +2575,11 @@ impl Context {
         for value in &data {
             value.checked(self).expect("host capture realm");
         }
-        let holder = Rc::new(Holder {
+        let holder = Rc::new_in(Holder {
             callable: RefCell::new(Some(callable)),
             data_count: data.len(),
             realm: Rc::downgrade(&self.owner),
-        });
+        }, self.owner.agent.host_functions.clone());
         {
             let mut registry = self.data().functions.borrow_mut();
             let threshold = &self.data().function_sweep_threshold;
@@ -2609,7 +2631,7 @@ impl Context {
         magic: i32,
     ) -> JsObject {
         self.new_host_function(
-            Rc::new(Callback { callback, magic }),
+            Callback { callback, magic },
             Vec::new(),
             name,
             length,
@@ -3098,7 +3120,7 @@ unsafe fn dispatch(
     _magic: i32,
     data: *mut JSValue,
 ) -> JSValue {
-    let opaque = JS_GetOpaque(*data, holder_class()).cast::<Rc<Holder>>();
+    let opaque = JS_GetOpaque(*data, holder_class()).cast::<HostFunctionHolder>();
     if opaque.is_null() {
         return JS_ThrowTypeError(ctx, c"Invalid host capture".as_ptr());
     }
@@ -3584,12 +3606,29 @@ mod tests {
         }
     }
     #[test]
+    fn host_function_allocations_are_isolated_and_released_with_the_agent() {
+        let root = MemoryAllocator::new("QuickJS");
+        let mut context = Context::with_allocator(1024 * 1024, root.clone());
+        let owner = context.owner.agent.host_functions.clone();
+        let before = owner.stats().unwrap().live_bytes;
+        let function = context.new_host_function(
+            DropTracked(Rc::new(std::cell::Cell::new(0))), vec![], "owned", 0,
+        );
+        let active = owner.stats().unwrap().live_bytes;
+        assert!(active > before);
+        drop(function);
+        assert!(owner.stats().unwrap().live_bytes < active);
+        drop(context);
+        assert_eq!(root.stats().unwrap().live_bytes, 0);
+    }
+
+    #[test]
     fn collected_host_functions_release_their_host_captures_before_realm_teardown() {
         let count = Rc::new(std::cell::Cell::new(0));
         let mut context = Context::new();
         for _ in 0..1000 {
             let function = context.new_host_function(
-                Rc::new(DropTracked(count.clone())),
+                DropTracked(count.clone()),
                 vec![],
                 "temporary",
                 0,
@@ -3608,7 +3647,7 @@ mod tests {
         let retained: Vec<_> = (0..1024)
             .map(|_| {
                 context.new_host_function(
-                    Rc::new(DropTracked(count.clone())),
+                    DropTracked(count.clone()),
                     vec![],
                     "retained",
                     0,
@@ -3617,7 +3656,7 @@ mod tests {
             .collect();
         for _ in 0..10000 {
             drop(context.new_host_function(
-                Rc::new(DropTracked(count.clone())),
+                DropTracked(count.clone()),
                 vec![],
                 "temporary",
                 0,
@@ -3631,7 +3670,7 @@ mod tests {
         drop(retained);
         for _ in 0..3000 {
             drop(context.new_host_function(
-                Rc::new(DropTracked(count.clone())),
+                DropTracked(count.clone()),
                 vec![],
                 "retire",
                 0,
@@ -3662,7 +3701,7 @@ mod tests {
             assert_eq!(weak.identity(), object.identity());
             assert!(weak.upgrade().as_ref() == Some(&object));
             let function = context.new_host_function(
-                Rc::new(DropTracked(count.clone())),
+                DropTracked(count.clone()),
                 vec![Value::Object(object.clone())],
                 "cyclic",
                 0,
@@ -3792,7 +3831,7 @@ mod tests {
             )
             .unwrap();
         let forward =
-            Value::Object(ctx.new_host_function(Rc::new(Forward(callback)), vec![], "forward", 0));
+            Value::Object(ctx.new_host_function(Forward(callback), vec![], "forward", 0));
         for len in [0, 8, 9] {
             let args: Vec<_> = (0..len)
                 .map(|i| ctx.eval(&format!("({{marker:{i}}})")).unwrap())
@@ -3830,7 +3869,7 @@ mod tests {
         let foreign = source.eval("({secret: 17})").unwrap();
         let mut target = Context::new();
         let callback =
-            target.new_host_function(Rc::new(ForeignReturn(foreign)), Vec::new(), "foreign", 0);
+            target.new_host_function(ForeignReturn(foreign), Vec::new(), "foreign", 0);
         let global = target.global();
         target.define_value(
             &global,

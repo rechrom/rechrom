@@ -33,6 +33,10 @@ pub(crate) fn create(
         headless,
         app.user_agent.as_deref(),
     )?;
+    let mut features = (app.features)(profile.path.as_deref());
+    if app.memory_allocator.is_enabled() {
+        features.web_api.set_source_allocator(app.memory_allocator.child("WebIDL"));
+    }
     Ok(Arc::new(browser::BrowserContext {
         memory_allocator: app.memory_allocator.clone(),
         code_cache: Some(Arc::new(browser::page::GeneratedCodeCache::new(
@@ -45,7 +49,7 @@ pub(crate) fn create(
         crypto: app.crypto.clone(),
         media: app.media.clone(),
         images: app.images.clone(),
-        features: (app.features)(profile.path.as_deref()),
+        features,
         network: options,
         threads: page_threads(&context_options)?,
         options: context_options,
