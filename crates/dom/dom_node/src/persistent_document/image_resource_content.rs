@@ -31,7 +31,7 @@ struct DecodedMediaFacts {
 /// ImageResourceContent::ResourceBuffer and response metadata retain the
 /// original immutable encoded response, shared with its resource producer.
 pub struct ImageEncodedResource {
-    pub bytes: std::sync::Arc<[u8]>,
+    pub bytes: image_resource::EncodedImageData,
     pub content_disposition: String,
 }
 pub struct DOMImageResourceContent {
@@ -95,7 +95,7 @@ impl DOMImageResourceContent {
         facts.encoded_size = size;
         self.decoded_media.set(facts);
     }
-    pub fn SetEncodedResource(&self, bytes: std::sync::Arc<[u8]>, content_disposition: String) {
+    pub fn SetEncodedResource(&self, bytes: image_resource::EncodedImageData, content_disposition: String) {
         self.SetEncodedResourceDataSize(bytes.len() as u64);
         self.resource_buffer
             .replace(Some(std::sync::Arc::new(ImageEncodedResource {

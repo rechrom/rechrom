@@ -182,6 +182,8 @@ pub(crate) enum Event {
 }
 #[derive(Clone)]
 pub(crate) enum Patch {
+    /// The preceding patches retired a subtree in a long-lived document.
+    SubtreeRetired,
     InstallHost(crate::mount::Action),
     Panel(Arc<crate::views::Panel>),
     WebContents {
@@ -3319,6 +3321,7 @@ fn apply_patch(
     patch: &Patch,
 ) -> io::Result<bool> {
     let id: &str = match patch {
+        Patch::SubtreeRetired => return Ok(true),
         Patch::InstallHost(host) => {
             // This capability comes exclusively from the mount request. A
             // matching HTML tag in a tab or subframe cannot acquire it.
@@ -3447,8 +3450,8 @@ fn apply_patch(
             name.clone(),
             value.clone().unwrap_or_default(),
         ),
-        Patch::InstallHost(_) | Patch::Panel(_) | Patch::WebContents { .. } | Patch::Embed { .. }
-        | Patch::MountedSurface { .. } => unreachable!(),
+        Patch::SubtreeRetired | Patch::InstallHost(_) | Patch::Panel(_)
+        | Patch::WebContents { .. } | Patch::Embed { .. } | Patch::MountedSurface { .. } => unreachable!(),
         Patch::Image { source, bitmap, .. } => {
             page.SetEmbeddedImage(source, bitmap)?;
             return Ok(true);
@@ -3699,6 +3702,7 @@ fn document_sequence(
     let mut completed_patch_revisions = std::collections::BTreeSet::new();
     let mut ready_embedder_revision = 0u64;
     let mut applied_embedder_revision = 0u64;
+    let mut retire_revision = None;
     let mut validation_bubble_size = None;
     // ProxyMain::BeginMainFrame count, the main-frame identity of
     // ContentFrameProvenance (Display waits for a fresh main frame).
@@ -3912,6 +3916,13 @@ fn document_sequence(
                     result,
                     browser::page::MainFrameResult::ReadyToCommit { .. }
                 );
+                // The tab's document teardown collects on a different owner.
+                // Wait for this document to drop the retired layout roots, then
+                // let the existing low-priority queue service the request.
+                if committed && retire_revision.is_some_and(|r| r <= applied_embedder_revision) {
+                    retire_revision = None;
+                    foundation::RequestLayoutHeapCollection();
+                }
                 let _finish_trace = browser_tracing::span("frame", "MainFrameCycle.Finish");
                 if let Some(current) = page.CurrentFrame() {
                     let content = ContentFrameProvenance {
@@ -4296,6 +4307,9 @@ fn document_sequence(
             let (revision, patch) = patches.pop_front().unwrap();
             if apply_patch(&mut page, &mut controls, params, &patch)? {
                 if let Some(revision) = revision {
+                    if matches!(patch, Patch::SubtreeRetired) {
+                        retire_revision = retire_revision.max(Some(revision));
+                    }
                     completed_patch_revisions.insert(revision);
                 } else {
                     visual_change = true;

@@ -532,7 +532,7 @@ pub struct ParsedStyleSheet {
     /// children below it: what CSSOM rule mutation splices (`cssom_rules`).
     rule_extents: style_model::css_module_storage!(CSSOMEditing, Vec<SourceRuleExtent, MemoryAllocator>),
     projected_rule_declarations: Vec<ProjectedRuleDeclaration, MemoryAllocator>,
-    projected_rule_indices: HashMap<usize, usize>,
+    projected_rule_indices: HashMap<usize, usize, std::hash::RandomState, MemoryAllocator>,
 }
 
 pub type ProjectedProperties = Rc<Vec<PropertyValue, MemoryAllocator>, MemoryAllocator>;
@@ -738,7 +738,7 @@ impl ParsedStyleSheet {
 
     fn BuildProjectedRuleDeclarations(&mut self) {
         let rules = self.ProjectionRulesInSourceOrder();
-        let mut indices = HashMap::with_capacity(rules.len());
+        let mut indices = HashMap::with_capacity_in(rules.len(), self.allocators.parsed.clone());
         let mut declarations = Vec::with_capacity_in(rules.len(), self.allocators.parsed.clone());
         for rule in rules {
             let retained = rule.Properties();
@@ -1119,7 +1119,7 @@ pub(crate) fn ParseWithImportPolicy(
         diagnostics: allocators.parsed.adopt_vec(observer.diagnostics),
         rule_extents,
         projected_rule_declarations: Vec::new_in(allocators.parsed.clone()),
-        projected_rule_indices: HashMap::new(),
+        projected_rule_indices: HashMap::new_in(allocators.parsed.clone()),
     };
     let mut ranges = observer.ranges;
     let mut order = 0;

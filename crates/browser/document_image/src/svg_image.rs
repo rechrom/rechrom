@@ -702,7 +702,7 @@ fn LoadStaticDataImage(
         hot_spot: decoded.hot_spot,
         alpha_type: decoded.alpha_type,
         is_lazy_generated: true,
-        encoded_data: Some(Arc::from(body)),
+        encoded_data: Some(body.into()),
         content: image_resource::PaintImageContent::bitmap(decoded.rgba8),
         ..Default::default()
     })
@@ -1175,7 +1175,7 @@ impl image_resource::DocumentImageDecoder for SVGImageDecoder {
     fn create(
         &mut self,
         resource_id: ImageId,
-        bytes: Arc<[u8]>,
+        bytes: &[u8],
         mime_type: &str,
         container: &ContainerKey,
     ) -> io::Result<CreatedDocumentImage> {
@@ -1208,7 +1208,7 @@ impl SVGImageDecoder {
     fn CreateDocumentImage(
         &mut self,
         resource_id: ImageId,
-        bytes: Arc<[u8]>,
+        bytes: &[u8],
         mime_type: &str,
         container: &ContainerKey,
     ) -> io::Result<CreatedDocumentImage> {
@@ -1216,7 +1216,7 @@ impl SVGImageDecoder {
         // later animation mutations and may allocate native ComputedStyle.
         let mut heap_scope = foundation::LayoutHeapScope::new();
         heap_scope.DeferCollection();
-        let mut image = self.PrepareDocumentImage(resource_id, &bytes, mime_type, container)?;
+        let mut image = self.PrepareDocumentImage(resource_id, bytes, mime_type, container)?;
         let initial_frame = image.RenderAt(Duration::ZERO)?;
         // SVGImage::DataChanged returns kSizeAvailableAndLoadingAsynchronously
         // while the document host waits (svg_image.cc:925-928); the posted

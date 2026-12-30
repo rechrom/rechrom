@@ -5,7 +5,7 @@ use memory_allocator::MemoryAllocator;
 use std::collections::{HashMap, HashSet};
 
 pub(super) type GraphMap<K, V> = HashMap<K, V, std::hash::RandomState, MemoryAllocator>;
-type GraphSet<K> = HashSet<K, std::hash::RandomState, MemoryAllocator>;
+pub(super) type GraphSet<K> = HashSet<K, std::hash::RandomState, MemoryAllocator>;
 pub(super) const WRAPPER_SLOT: u64 = u64::MAX;
 pub(super) struct HostCell {
     weak: WeakObject,
@@ -108,9 +108,10 @@ impl HostGraph {
         self.next_generation += 1;
         let generation = self.next_generation;
         let released = self.released.clone();
-        let object = ctx.new_traced_object(Some(Box::new(move || {
-            released.borrow_mut().push((id, generation))
-        })))?;
+        let object = ctx.new_traced_object(Some(Box::new_in(
+            move || released.borrow_mut().push((id, generation)),
+            self.owner.clone(),
+        )))?;
         self.cells.insert(
             id,
             HostCell {

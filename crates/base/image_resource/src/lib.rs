@@ -566,6 +566,33 @@ impl PartialEq for DocumentPaintContent {
     }
 }
 
+/// The response body shared by ImageResourceContent, the decode job and
+/// PaintImage. The resource allocator follows the last immutable reference.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EncodedImageData(
+    Arc<Vec<u8, memory_allocator::MemoryAllocator>, memory_allocator::MemoryAllocator>,
+);
+
+impl EncodedImageData {
+    pub fn new_in(bytes: Vec<u8>, owner: &memory_allocator::MemoryAllocator) -> Self {
+        Self(Arc::new_in(owner.adopt_vec(bytes), owner.clone()))
+    }
+}
+
+impl From<Vec<u8>> for EncodedImageData {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self::new_in(bytes, &Default::default())
+    }
+}
+
+impl std::ops::Deref for EncodedImageData {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        self.0.as_slice()
+    }
+}
+
 /// Immutable RGBA backing shared by the producer and downstream leases.
 /// Keep the allocator on the buffer, not on the PaintImage or its cache
 /// entry: the last frame, canvas or raster lease releases the bytes.
@@ -719,7 +746,7 @@ pub struct PaintImage {
     /// Original immutable encoded bytes retained by BitmapImage's generator.
     /// The software decode cache may ask the codec for a supported reduced
     /// allocation before falling back to scaling the full decoded frame.
-    pub encoded_data: Option<Arc<[u8]>>,
+    pub encoded_data: Option<EncodedImageData>,
     pub document_container_key: Option<ContainerKey>,
     pub content: PaintImageContent,
     /// Present only for multi-frame bitmap images. The storage belongs to the
@@ -1005,7 +1032,7 @@ pub trait DocumentImageDecoder {
     fn create(
         &mut self,
         resource_id: ImageId,
-        bytes: Arc<[u8]>,
+        bytes: &[u8],
         mime_type: &str,
         container: &ContainerKey,
     ) -> io::Result<CreatedDocumentImage>;

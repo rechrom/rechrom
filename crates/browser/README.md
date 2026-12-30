@@ -281,7 +281,7 @@ indexes retained by the sheets themselves. Each branch has three children.
 
 - `ParsedRules` owns the shared rule and selector list headers, style rules,
   immutable property sets, the main selector arrays, typed property vectors,
-  projected declaration snapshots, selector ranges, source extents,
+  sheet rule lists, projection indexes, declaration snapshots, selector ranges, source extents,
   diagnostics and the buckets and backing arrays of the rule maps.
 - `BlinkString` owns shared string headers, UTF-16 units and projections for
   sheet source strings and materialized ranges. CSS variable token vectors
@@ -299,7 +299,9 @@ indexes retained by the sheets themselves. Each branch has three children.
 
 `Resources` owns the fetcher's cached response bodies and prepared module
 source text. `ResourceRequests` accounts for pending lists and resource lookup
-tables. `ImagePixels` adopts decoded RGBA buffers at publication,
+tables. `EncodedImages` owns the retained response buffer shared by the
+image resource, decode job and paint generator until their last reference
+drops. `ImagePixels` adopts decoded RGBA buffers at publication,
 including animation frames and video fallback images. Converted software
 frames and scaled bitmaps inherit the original pixel allocator. The shared pixel
 buffer keeps the owner until its last lease is released. The default backend
@@ -313,7 +315,9 @@ A frame's LayoutEngine receives the Page's `Layout` allocator.
 The renderer's GC arena remains under `LayoutHeap`. `FragmentPaint` owns the
 fragment sidecars, their pre-paint state and reference-counted paint
 properties. A new publication can share the payload. A copy-on-write edit
-charges only the new backing to the same owner.
+charges only the new backing to the same owner. Retiring a tab also schedules
+low-priority collection on the controls document's own layout heap once
+the corresponding frame commits. Its reusable DOM shell stays mounted.
 
 The Page supplies a separate `Paint` allocator for replay operations. Its
 `PrePaint` child tracks the client directory, property slot maps and walk
@@ -329,7 +333,8 @@ uses `WindowRaster` separately from individual Page rasters.
 `QuickJS / ModuleLoader` owns source copies retained in the runtime's
 resolver, separately from the fetcher's prepared module. `HostFunctions`
 owns the callback, its holder, constant captures, reusable callback arguments,
-host function handles and the context's weak registry. `HostGraph` owns the agent's wrapper indexes, retained graph
+host function handles and the context's weak registry. `HostGraph` owns the
+agent's wrapper and namespace indexes, release callbacks, retained graph
 edges, root sets and traced JS references. A traced cell keeps its allocator
 until QuickJS finalizes it, including after namespace adoption. The
 profile's generated DOM bootstrap source lives under `WebIDL`. Hosts

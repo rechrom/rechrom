@@ -641,7 +641,8 @@ impl DragController {
             let extension = content.FilenameExtension()?;
             Some(
                 interaction_event_dispatch::core::clipboard::data_transfer::DragDataFile::FromImageResource(
-                    buffer.bytes.clone(),
+                    // A drag file can outlive the resource and its Page.
+                    std::sync::Arc::from(&buffer.bytes[..]),
                     content.Metadata().is_some_and(|m| m.is_cors_same_origin),
                     image.GetString().to_owned(),
                     extension.to_owned(),

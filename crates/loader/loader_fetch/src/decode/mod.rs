@@ -20,7 +20,7 @@ pub enum DecodedImageResource {
     Bitmap {
         resource_id: ImageId,
         image: DecodedImage,
-        encoded_data: Arc<[u8]>,
+        encoded_data: image_resource::EncodedImageData,
     },
     Document {
         resource_id: ImageId,
@@ -37,7 +37,7 @@ pub struct DecodedVideoFrame {
 pub enum DecodeMutation {
     DecodeImage {
         resource_id: ImageId,
-        bytes: Arc<[u8]>,
+        bytes: image_resource::EncodedImageData,
         mime_type: String,
         container: ContainerKey,
     },
@@ -78,7 +78,7 @@ pub enum ImageDecodeJob {
     Ready(Option<io::Result<DecodedImageResource>>),
     Bitmap {
         resource_id: ImageId,
-        encoded_data: Option<Arc<[u8]>>,
+        encoded_data: Option<image_resource::EncodedImageData>,
         job: DecodeJob<DecodedImage>,
     },
 }
@@ -257,7 +257,7 @@ impl DecodeEngine {
         &self,
         wake: DecodeWakeSlot,
         resource_id: ImageId,
-        bytes: Arc<[u8]>,
+        bytes: image_resource::EncodedImageData,
         mime_type: &str,
         container: &ContainerKey,
     ) -> ImageDecodeJob {
@@ -374,7 +374,7 @@ impl DecodeEngine {
     pub fn DecodeImage(
         &self,
         resource_id: ImageId,
-        bytes: Arc<[u8]>,
+        bytes: image_resource::EncodedImageData,
         mime_type: &str,
         container: &ContainerKey,
     ) -> io::Result<DecodedImageResource> {
@@ -387,7 +387,7 @@ impl DecodeEngine {
             let created =
                 document_decoder
                     .borrow_mut()
-                    .create(resource_id, bytes, mime_type, container)?;
+                    .create(resource_id, &bytes, mime_type, container)?;
             if created.initial_frame.resource_id != resource_id {
                 return Err(io::Error::other(
                     "document image changed resource identity during creation",
@@ -702,7 +702,7 @@ mod tests {
         fn create(
             &mut self,
             resource_id: ImageId,
-            _: Arc<[u8]>,
+            _: &[u8],
             _: &str,
             container: &ContainerKey,
         ) -> io::Result<image_resource::CreatedDocumentImage> {
@@ -739,7 +739,7 @@ mod tests {
         let image = engine
             .DecodeImage(
                 7,
-                Arc::from(&b"<svg/>"[..]),
+                b"<svg/>".to_vec().into(),
                 "image/svg+xml",
                 &ContainerKey::new(10, 20, 1.0, 1.0),
             )

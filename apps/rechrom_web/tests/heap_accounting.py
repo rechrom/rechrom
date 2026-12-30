@@ -85,7 +85,7 @@ def check(browser, url):
                 graph: owned(p, 'HostGraph'), paint: owned(p, 'Paint'),
                 attrs: owned(p, 'Attributes'), styles: owned(p, 'ResolvedStyle'),
                 updates: owned(p, 'StyleUpdates'), selectors: owned(p, 'SelectorCache'),
-                events: owned(p, 'EventLoop'),
+                events: owned(p, 'EventLoop'), script: owned(p, 'QuickJS'),
             }));
             return { owners, rust: heap.liveBytes, scoped: instance.liveBytes, pages: browser.children.filter(c => c.name === 'Page').map(c => c.id),
                 cache: bytes('CodeCache'), arena: bytes('LayoutHeap'), canvas: bytes('Canvas'),
@@ -97,7 +97,9 @@ def check(browser, url):
         window.poll = setInterval(async () => { window.last = await sample(); }, 100);
     }""")
     try:
-        page.wait_for_function("() => document.title.endsWith('about:blank') && window.last?.canvas > 0 && last.pages.length === 2 && last.wasiHeap.skiaNetUsableBytes > 0")
+        page.wait_for_function("""() => document.title.endsWith('about:blank') &&
+            window.last?.canvas > 0 && last.pages.length === 2 && last.wasiHeap.skiaNetUsableBytes > 0 &&
+            last.owners.some(p => p.script > 0) && last.owners.every(p => p.fragments > 0)""")
         before = page.evaluate("sample()")
         page.keyboard.press("Control+t")
         page.wait_for_function("document.title.endsWith('about:home')")
@@ -140,6 +142,26 @@ def check(browser, url):
             wasi = view["wasiHeap"]
             assert wasi["usableBytes"] >= view["rust"] >= view["scoped"] > 0
             assert 0 < wasi["skiaNetUsableBytes"] < wasi["usableBytes"], view
+        # Closing the content document must also release obsolete fragments
+        # in the long-lived, scriptless controls document. Allow the cost of
+        # one additional visible tab for warm-up and asynchronous collection.
+        controls, = [p for p in before["owners"] if not p["script"]]
+        assert controls["fragments"] > 0
+        for lap in range(8):
+            page.locator("canvas").focus()
+            page.keyboard.press("Control+t")
+            page.wait_for_function("document.title.endsWith('about:home')")
+            page.evaluate("app.navigate('about:blank')")
+            page.wait_for_function("""() => document.title.endsWith('about:blank') &&
+                last.pages.length === 3 && last.owners.filter(p => p.script > 0).length === 2""")
+            if lap == 0:
+                mounted, = [p for p in page.evaluate("sample()")["owners"] if p["id"] == controls["id"]]
+            page.keyboard.press("Control+w")
+            page.wait_for_function("ids => String(ids) === String(last.pages)", arg=before["pages"])
+        page.wait_for_function("""mounted => {
+            const p = last.owners.find(p => p.id === mounted.id);
+            return p && p.fragments > 0 && p.fragments <= mounted.fragments;
+        }""", arg=mounted)
         assert not page.evaluate("errors")
     finally:
         page.evaluate("clearInterval(poll); app.dispose()")

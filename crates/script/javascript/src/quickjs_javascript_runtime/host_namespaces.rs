@@ -4,24 +4,33 @@
 use super::*;
 use std::rc::Weak;
 
-pub(super) type WrapperOrigins = HashMap<(usize, usize), (Weak<RefCell<State>>, HostObjectId)>;
-#[derive(Default)]
+pub(super) type WrapperOrigins = host_graph::GraphMap<(usize, usize), (Weak<RefCell<State>>, HostObjectId)>;
 pub(super) struct NamespaceRegistry {
     root: RefCell<Weak<RefCell<State>>>,
-    states: RefCell<Vec<Rc<RefCell<State>>>>,
+    states: RefCell<Vec<Rc<RefCell<State>>, MemoryAllocator>>,
     wrappers: Rc<RefCell<WrapperOrigins>>,
     active: RefCell<Option<Weak<RefCell<State>>>>,
-    global_objects: RefCell<std::collections::HashSet<HostObjectId>>,
+    global_objects: RefCell<host_graph::GraphSet<HostObjectId>>,
     window_host: Cell<bool>,
     document_namespaces_bound: Cell<bool>,
     current_document: RefCell<Weak<RefCell<State>>>,
-    owners: RefCell<HashMap<HostObjectOwnerIdentity, Weak<RefCell<State>>>>,
+    owners: RefCell<host_graph::GraphMap<HostObjectOwnerIdentity, Weak<RefCell<State>>>>,
 }
 impl NamespaceRegistry {
-    pub(super) fn WithWrappers(wrappers: Rc<RefCell<WrapperOrigins>>) -> Self {
+    pub(super) fn WithWrappers(
+        wrappers: Rc<RefCell<WrapperOrigins>>,
+        owner: &MemoryAllocator,
+    ) -> Self {
         Self {
+            root: Default::default(),
+            states: RefCell::new(Vec::new_in(owner.clone())),
             wrappers,
-            ..Default::default()
+            active: Default::default(),
+            global_objects: RefCell::new(std::collections::HashSet::new_in(owner.clone())),
+            window_host: Cell::new(false),
+            document_namespaces_bound: Cell::new(false),
+            current_document: Default::default(),
+            owners: RefCell::new(HashMap::new_in(owner.clone())),
         }
     }
     pub(super) fn RemoveWrapperIdentity(&self, identity: (usize, usize)) {
@@ -170,9 +179,9 @@ pub(super) fn Create(
         wrappers: HashMap::new_in(root.host_graph.owner.clone()),
         host_graph: HostGraph::new(host.borrow().ObjectTraceSource(), &root.host_graph.owner),
         wrapper_ids: HashMap::new_in(root.host_graph.owner.clone()),
-        fallbacks: HashMap::new(),
-        methods: HashMap::new(),
-        same_object_attributes: HashMap::new(),
+        fallbacks: HashMap::new_in(root.host_graph.owner.clone()),
+        methods: HashMap::new_in(root.host_graph.owner.clone()),
+        same_object_attributes: HashMap::new_in(root.host_graph.owner.clone()),
         reflect_get: root.reflect_get.clone(),
         reflect_set: root.reflect_set.clone(),
         hooks: root.hooks.clone(),

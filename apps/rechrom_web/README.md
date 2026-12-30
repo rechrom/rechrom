@@ -978,14 +978,14 @@ LinearMemory                  current addressable capacity
 │   │   │       │   ├── CharacterData shared text buffers
 │   │   │       │   ├── HTMLParser    token and attribute storage
 │   │   │       │   └── StyleSheets   ParsedRules, BlinkString and CSSOM
-│   │   │       ├── Resources ResourceRequests, ResponseBody, ModuleSource and ImagePixels
+│   │   │       ├── Resources ResourceRequests, ResponseBody, ModuleSource, EncodedImages and ImagePixels
 │   │   │       ├── Layout
 │   │   │       │   ├── ObjectTree      managed records and attachment indexes
 │   │   │       │   └── FragmentPaint   fragment sidecars, state and payloads
 │   │   │       ├── Paint     shared display item buffers
 │   │   │       │   └── PrePaint   client directory, walk buffers and property maps
 │   │   │       ├── QuickJS   VM allocations, HostFunctions, ModuleLoader
-│   │   │       │   ├── HostGraph       wrapper indexes and traced references
+│   │   │       │   ├── HostGraph       wrapper indexes, release callbacks and traced references
 │   │   │       │   └── SourceMetadata  diagnostic source and positions
 │   │   │       ├── ScriptCompiler  compilation and its SourceMetadata
 │   │   │       └── …         raster and event timing
@@ -1008,7 +1008,8 @@ LinearMemory                  current addressable capacity
 - Both stylesheet branches account for the same kinds of storage. The
   renderer shares its user-agent sheets across Pages on its document
   sequence. Each Document owns the sheets it parses for the site.
-  `ImagePixels` covers retained decoded buffers, including animation frames,
+  `EncodedImages` covers retained encoded data shared by image resources,
+  decoding and painting. `ImagePixels` covers retained decoded buffers, including animation frames,
   converted software frames and the scaled image cache.
   Count the original allocation once even when a canvas or raster lease
   holds it. The host decoder's temporary JS storage lies outside this ledger.

@@ -1415,12 +1415,12 @@ impl image_resource::DocumentImageDecoder for FixtureImageDecoder {
     fn create(
         &mut self,
         resource_id: image_resource::ImageId,
-        bytes: std::sync::Arc<[u8]>,
+        bytes: &[u8],
         mime_type: &str,
         container: &image_resource::ContainerKey,
     ) -> io::Result<image_resource::CreatedDocumentImage> {
         let decoded = decode_image_fixture(&image_decoders::image_decoder::ImageDecodeInput {
-            bytes: &bytes,
+            bytes,
             mime_type,
         })?;
         let expected = (decoded.width as usize)

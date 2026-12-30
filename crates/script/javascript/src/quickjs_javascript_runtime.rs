@@ -135,14 +135,14 @@ struct State {
     // Realm-local identity. Weak slots retain tombstones until removal, so
     // a collected wrapper's address cannot alias a new object in this index.
     wrapper_ids: host_graph::GraphMap<(usize, usize), HostObjectId>,
-    fallbacks: HashMap<String, Value>,
+    fallbacks: host_graph::GraphMap<String, Value>,
     // V8PerContextData's per-context function cache for operations of the
     // Window and its realm-lifetime singletons (receiver 0 and global host
     // objects): one function per (receiver, operation) in this context.
-    methods: HashMap<HostObjectId, HashMap<String, Value>>,
+    methods: host_graph::GraphMap<HostObjectId, host_graph::GraphMap<String, Value>>,
     // The one wrapper returned by each IsGlobalSameObjectAttribute getter
     // (the DOMDataStore entry of the LocalDOMWindow member it reads).
-    same_object_attributes: HashMap<String, Value>,
+    same_object_attributes: host_graph::GraphMap<String, Value>,
     reflect_get: Value,
     reflect_set: Value,
     hooks: Rc<Hooks>,
@@ -1809,11 +1809,11 @@ fn to_js_value(
                     0,
                 ));
                 if cacheable {
-                    state
-                        .borrow_mut()
-                        .methods
+                    let mut state = state.borrow_mut();
+                    let State { methods, host_graph, .. } = &mut *state;
+                    methods
                         .entry(m.receiver)
-                        .or_default()
+                        .or_insert_with(|| HashMap::new_in(host_graph.owner.clone()))
                         .insert(m.name.clone(), function.clone());
                 }
                 function
@@ -2014,7 +2014,9 @@ fn create_realm(
             // Construct with the agent's services. A default Hooks would
             // instantiate a second set of locale providers for every realm.
             environment,
-            wrappers: Default::default(),
+            wrappers: Rc::new(RefCell::new(HashMap::new_in(
+                context.host_graph_allocator().clone(),
+            ))),
             script_tool_invocation: Default::default(),
             checkpoint_running: Default::default(),
             checkpoint_suppression: Default::default(),
@@ -2067,14 +2069,15 @@ fn create_realm(
         clone_hooks: Default::default(),
         namespaces: Rc::new(host_namespaces::NamespaceRegistry::WithWrappers(
             hooks.wrappers.clone(),
+            context.host_graph_allocator(),
         )),
         global: Value::Object(global.clone()),
         wrappers: HashMap::new_in(context.host_graph_allocator().clone()),
         host_graph: HostGraph::new(host.borrow().ObjectTraceSource(), context.host_graph_allocator()),
         wrapper_ids: HashMap::new_in(context.host_graph_allocator().clone()),
-        fallbacks: HashMap::new(),
-        methods: HashMap::new(),
-        same_object_attributes: HashMap::new(),
+        fallbacks: HashMap::new_in(context.host_graph_allocator().clone()),
+        methods: HashMap::new_in(context.host_graph_allocator().clone()),
+        same_object_attributes: HashMap::new_in(context.host_graph_allocator().clone()),
         reflect_get,
         reflect_set,
         hooks,

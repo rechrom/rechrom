@@ -112,7 +112,10 @@ impl CommittedClientDirectory {
         }
         self.occurrences
             .retain(|_, entry| entry.alive.strong_count() > 0);
-        self.prune_at = (self.occurrences.len() * 2).max(1024);
+        // Small persistent documents (e.g. the tab strip) replace clients
+        // repeatedly. Let the live set drive the next sweep there too, with
+        // a small floor to avoid rescanning on every tiny paint.
+        self.prune_at = (self.occurrences.len() * 2).max(64);
     }
 }
 

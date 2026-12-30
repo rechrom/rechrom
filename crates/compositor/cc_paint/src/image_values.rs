@@ -274,7 +274,7 @@ impl PaintImageLease {
             .clone())
     }
 
-    pub fn GetEncodedData(&self) -> Option<Arc<[u8]>> {
+    pub fn GetEncodedData(&self) -> Option<image_resource::EncodedImageData> {
         self.image().encoded_data.clone()
     }
 

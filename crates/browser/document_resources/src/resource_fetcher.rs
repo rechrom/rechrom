@@ -85,7 +85,7 @@ pub struct ImageResourceRequestFacts {
     pub response: Option<Rc<ImageResourceResponseFacts>>,
 }
 pub struct ImageResourceResponseFacts {
-    pub bytes: Arc<[u8]>,
+    pub bytes: image_resource::EncodedImageData,
     pub mime_type: String,
     pub content_disposition: String,
 }
@@ -449,7 +449,7 @@ impl DocumentResourceFetcher {
         &self,
         source: &str,
         url: &str,
-        bytes: Arc<[u8]>,
+        bytes: image_resource::EncodedImageData,
         mime_type: String,
         content_disposition: String,
     ) {
@@ -1624,7 +1624,7 @@ impl DocumentResourceFetcher {
                 .trim()
                 .eq_ignore_ascii_case("multipart/x-mixed-replace"),
         );
-        let encoded_data: Arc<[u8]> = Arc::from(response.body);
+        let encoded_data = self.engine.RetainEncodedImage(response.body);
         image
             .content
             .SetEncodedResource(encoded_data.clone(), response.content_disposition.clone());

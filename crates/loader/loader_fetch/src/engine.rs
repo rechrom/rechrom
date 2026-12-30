@@ -60,6 +60,7 @@ pub struct ResourceFetcher {
     allocator: MemoryAllocator,
     decoded_fonts: MemoryAllocator,
     pub(crate) response_bodies: MemoryAllocator,
+    encoded_images: MemoryAllocator,
     pub(crate) image_pixels: MemoryAllocator,
     pub(crate) loader: Rc<RefCell<dyn URLLoader>>,
     decode: Rc<DecodeEngine>,
@@ -155,6 +156,7 @@ impl ResourceFetcher {
         let in_request_resource = Rc::new(Cell::new(false));
         Self {
             response_bodies: allocator.child("ResponseBody"),
+            encoded_images: allocator.child("EncodedImages"),
             image_pixels: allocator.child("ImagePixels"),
             decoded_fonts: Default::default(),
             allocator,
@@ -180,6 +182,10 @@ impl ResourceFetcher {
             resource_timing: Rc::new(Default::default()),
             owned_document_images: RefCell::new(std::collections::BTreeSet::new()),
         }
+    }
+
+    pub fn RetainEncodedImage(&self, bytes: Vec<u8>) -> image_resource::EncodedImageData {
+        image_resource::EncodedImageData::new_in(bytes, &self.encoded_images)
     }
 
     /// Adopt the decoded buffer once, before publishing shared PaintImage leases.
@@ -214,6 +220,7 @@ impl ResourceFetcher {
         Rc::new(Self {
             allocator: self.allocator.clone(),
             response_bodies: self.response_bodies.clone(),
+            encoded_images: self.encoded_images.clone(),
             image_pixels: self.image_pixels.clone(),
             decoded_fonts: self.decoded_fonts.clone(),
             loader: self.loader.clone(),
@@ -536,7 +543,7 @@ impl ResourceFetcher {
 
     pub fn BeginImageDecode(
         &self,
-        bytes: Arc<[u8]>,
+        bytes: image_resource::EncodedImageData,
         mime_type: &str,
         container: &ContainerKey,
     ) -> io::Result<crate::decode::ImageDecodeJob> {
@@ -607,7 +614,7 @@ impl ResourceFetcher {
 
     pub fn DecodeImage(
         &self,
-        bytes: Arc<[u8]>,
+        bytes: image_resource::EncodedImageData,
         mime_type: &str,
         container: &ContainerKey,
     ) -> io::Result<DecodedImageResource> {
@@ -631,9 +638,8 @@ impl ResourceFetcher {
         if let Some(image) = self.platform_images.borrow().get(&variant) {
             return Ok(image.clone());
         }
-        let bytes: Arc<[u8]> = Arc::from(variant.EncodedBytes());
         let decoded = self.DecodeImage(
-            bytes.clone(),
+            self.RetainEncodedImage(variant.EncodedBytes().to_vec()),
             "image/png",
             &ContainerKey::new(0, 0, 1.0, 1.0),
         )?;
@@ -879,7 +885,7 @@ mod tests {
         fn create(
             &mut self,
             _: ImageId,
-            _: Arc<[u8]>,
+            _: &[u8],
             _: &str,
             _: &ContainerKey,
         ) -> io::Result<CreatedDocumentImage> {
@@ -894,10 +900,11 @@ mod tests {
             Rc::new(RefCell::new(BitmapDecoder)),
             Rc::new(RefCell::new(DocumentDecoder)),
         ));
-        let engine = Rc::new(ResourceFetcher::WithDecodeEngine(
+        let engine = Rc::new(ResourceFetcher::WithDecodeEngineIn(
             Rc::new(RefCell::new(Loader(requests.clone()))),
             decode,
             "https://example.test/page".into(),
+            MemoryAllocator::new("Resources"),
         ));
 
         let _pending = engine.Start(URLRequest {
@@ -907,16 +914,30 @@ mod tests {
         assert_eq!(requests.borrow()[0].referrer, "https://example.test/page");
 
         let container = ContainerKey::new(1, 1, 1.0, 1.0);
+        let mut data = Vec::with_capacity(256);
+        data.push(b'a');
+        let ptr = data.as_ptr();
+        let bytes = engine.RetainEncodedImage(data);
+        assert_eq!(bytes.as_ptr(), ptr);
+        let live = || engine.encoded_images.stats().unwrap().live_bytes;
+        let retained = live();
+        assert!(retained >= 256);
         let first = engine
-            .DecodeImage(Arc::from(&b"a"[..]), "image/png", &container)
+            .DecodeImage(bytes.clone(), "image/png", &container)
             .unwrap();
         assert!(matches!(
             first,
             DecodedImageResource::Bitmap { resource_id: 1, .. }
         ));
+        assert_eq!(live(), retained);
+        drop(bytes);
+        assert_eq!(live(), retained);
+        drop(first);
+        assert_eq!(live(), 0);
+
         engine.ObserveImageId(8);
         let next = engine
-            .DecodeImage(Arc::from(&b"b"[..]), "image/png", &container)
+            .DecodeImage(b"b".to_vec().into(), "image/png", &container)
             .unwrap();
         assert!(matches!(
             next,
@@ -926,7 +947,7 @@ mod tests {
         engine.Cancel();
         assert!(!engine.IsActive());
         assert!(engine
-            .DecodeImage(Arc::from(&b"c"[..]), "image/png", &container)
+            .DecodeImage(b"c".to_vec().into(), "image/png", &container)
             .is_err());
     }
 

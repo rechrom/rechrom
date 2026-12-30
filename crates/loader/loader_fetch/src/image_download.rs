@@ -106,7 +106,7 @@ impl Download {
                     return Err(io::Error::other("image download failed"));
                 }
                 fetcher.BeginImageDecode(
-                    response.body.into(),
+                    fetcher.RetainEncodedImage(response.body),
                     &response.mime_type,
                     &ContainerKey::new(self.size, self.size, 1., 1.),
                 )

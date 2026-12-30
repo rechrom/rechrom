@@ -58,6 +58,7 @@ pub enum MIMETypeCheck {
 }
 
 pub type RuleSetHandle = Rc<RefCell<RuleSet>>;
+pub type SheetRules = Vec<StyleRuleBaseRef, memory_allocator::MemoryAllocator>;
 
 // The CSSStyleSheet client, its owner Node and TreeScope, the fetched
 // Resource and @counter-style are Blink classes that Rechrom's
@@ -247,10 +248,10 @@ pub struct StyleSheetContents {
     pub(crate) allocator: memory_allocator::MemoryAllocator,
     owner_rule: RefCell<Option<Rc<StyleRuleImport>>>,
     original_url: String,
-    pre_import_layer_statement_rules: RefCell<Vec<StyleRuleBaseRef>>,
-    import_rules: RefCell<Vec<StyleRuleBaseRef>>,
-    namespace_rules: RefCell<Vec<StyleRuleBaseRef>>,
-    child_rules: RefCell<Vec<StyleRuleBaseRef>>,
+    pre_import_layer_statement_rules: RefCell<SheetRules>,
+    import_rules: RefCell<SheetRules>,
+    namespace_rules: RefCell<SheetRules>,
+    child_rules: RefCell<SheetRules>,
     // cpp: style_sheet_contents.h:299-300 namespaces_, default_namespace_.
     namespaces: StyleSheetNamespaces,
     referenced_from_resource: RefCell<Option<Weak<Resource>>>,
@@ -288,13 +289,13 @@ impl StyleSheetContents {
         allocator: memory_allocator::MemoryAllocator,
     ) -> Rc<Self> {
         Rc::new(Self {
-            allocator,
             owner_rule: RefCell::new(owner_rule),
             original_url,
-            pre_import_layer_statement_rules: RefCell::new(vec![]),
-            import_rules: RefCell::new(vec![]),
-            namespace_rules: RefCell::new(vec![]),
-            child_rules: RefCell::new(vec![]),
+            pre_import_layer_statement_rules: RefCell::new(Vec::new_in(allocator.clone())),
+            import_rules: RefCell::new(Vec::new_in(allocator.clone())),
+            namespace_rules: RefCell::new(Vec::new_in(allocator.clone())),
+            child_rules: RefCell::new(Vec::new_in(allocator.clone())),
+            allocator,
             namespaces: StyleSheetNamespaces::default(),
             referenced_from_resource: RefCell::new(None),
             has_syntactically_valid_css_header: Cell::new(true),
@@ -389,16 +390,16 @@ impl StyleSheetContents {
     pub fn ClearOwnerRule(&self) {
         self.owner_rule.borrow_mut().take();
     }
-    pub fn ChildRules(&self) -> Ref<'_, Vec<StyleRuleBaseRef>> {
+    pub fn ChildRules(&self) -> Ref<'_, SheetRules> {
         self.child_rules.borrow()
     }
-    pub fn PreImportLayerStatementRules(&self) -> Ref<'_, Vec<StyleRuleBaseRef>> {
+    pub fn PreImportLayerStatementRules(&self) -> Ref<'_, SheetRules> {
         self.pre_import_layer_statement_rules.borrow()
     }
-    pub fn ImportRules(&self) -> Ref<'_, Vec<StyleRuleBaseRef>> {
+    pub fn ImportRules(&self) -> Ref<'_, SheetRules> {
         self.import_rules.borrow()
     }
-    pub fn NamespaceRules(&self) -> Ref<'_, Vec<StyleRuleBaseRef>> {
+    pub fn NamespaceRules(&self) -> Ref<'_, SheetRules> {
         self.namespace_rules.borrow()
     }
 

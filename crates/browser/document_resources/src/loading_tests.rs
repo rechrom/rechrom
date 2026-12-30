@@ -93,7 +93,7 @@ impl image_resource::DocumentImageDecoder for DocumentImages {
     fn create(
         &mut self,
         _: image_resource::ImageId,
-        _: std::sync::Arc<[u8]>,
+        _: &[u8],
         _: &str,
         _: &image_resource::ContainerKey,
     ) -> io::Result<image_resource::CreatedDocumentImage> {
@@ -147,25 +147,7 @@ impl DocumentResourceFetcherClient for Client {
     }
 }
 fn fetcher(backend: Rc<RefCell<dyn URLLoader>>) -> DocumentResourceFetcher {
-    fetcher_with_environment(backend)
-}
-fn fetcher_with_environment(
-    backend: Rc<RefCell<dyn URLLoader>>,
-) -> DocumentResourceFetcher {
-    let decode = Rc::new(loader::fetch::decode::DecodeEngine::WithDecoders(
-        Rc::new(RefCell::new(Images)),
-        Rc::new(RefCell::new(DocumentImages)),
-    ));
-    let resources = Rc::new(loader::fetch::ResourceFetcher::WithDecodeEngine(
-        backend,
-        decode,
-        "https://page.test/root/entry".into(),
-    ));
-    DocumentResourceFetcher::WithEngine(
-        resources,
-        Rc::new(RefCell::new(DOM::new())),
-        &layout::values::FrameEnvironment::default(),
-    )
+    fetcher_with_document(backend).0
 }
 
 fn fetcher_with_document(
@@ -180,7 +162,10 @@ fn fetcher_with_document(
         decode,
         "https://page.test/root/entry".into(),
     ));
-    let document = Rc::new(RefCell::new(DOM::new()));
+    // Relative subresources resolve against the committed Document's base.
+    let mut document = DOM::new();
+    document.GetDocumentMut().SetDocumentURL(resources.DocumentURL());
+    let document = Rc::new(RefCell::new(document));
     (
         DocumentResourceFetcher::WithEngine(
             resources,
@@ -270,7 +255,7 @@ fn fetcher_deduplicates_image_requests_and_delivers_only_completed_mutations() {
         }),
         1,
     );
-    let fetcher = fetcher_with_environment(backend.clone());
+    let fetcher = fetcher(backend.clone());
     let mut client = Client::default();
     fetcher.QueueImage("image.png", None).unwrap();
     fetcher.QueueImage("image.png", None).unwrap();
@@ -324,7 +309,7 @@ fn redirected_cross_origin_image_retains_tainted_origin_provenance() {
         }),
         0,
     );
-    let fetcher = fetcher_with_environment(backend);
+    let fetcher = fetcher(backend);
     let mut client = Client::default();
     fetcher.QueueImage("image.png", None).unwrap();
     assert_eq!(fetcher.PollPendingImages(&mut client), 1);

@@ -120,7 +120,7 @@ struct TracedObjectData {
     references: super::host_graph::GraphMap<u64, JSValue>,
     list: Vec<JSValue, MemoryAllocator>,
     ephemerons: super::host_graph::GraphMap<u64, JSValue>,
-    on_release: Option<Box<dyn FnOnce()>>,
+    on_release: Option<Box<dyn FnOnce(), MemoryAllocator>>,
 }
 static TRACED_OBJECT_CLASS: OnceLock<JSClassID> = OnceLock::new();
 fn traced_object_class() -> JSClassID {
@@ -2410,7 +2410,7 @@ impl Context {
     }
     pub(super) fn new_traced_object(
         &mut self,
-        on_release: Option<Box<dyn FnOnce()>>,
+        on_release: Option<Box<dyn FnOnce(), MemoryAllocator>>,
     ) -> JsResult<JsObject> {
         unsafe {
             let raw = JS_NewObjectClass(self.owner.ctx, traced_object_class() as i32);
@@ -3773,7 +3773,7 @@ mod tests {
         let first = context.new_traced_object(None).unwrap();
         let count = released.clone();
         let second = context
-            .new_traced_object(Some(Box::new(move || count.set(count.get() + 1))))
+            .new_traced_object(Some(Box::new_in(move || count.set(count.get() + 1), MemoryAllocator::default())))
             .unwrap();
         let weak_first = WeakObject::new(&first);
         let weak_second = WeakObject::new(&second);

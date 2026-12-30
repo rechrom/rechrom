@@ -404,6 +404,8 @@ impl Changes {
             id: format!("title-{id}"),
             value: String::new(),
         });
+        // The shell is reused, but its old layout and paint objects can go.
+        self.0.push(Patch::SubtreeRetired);
     }
 
     pub fn append_tab(&mut self, slot: usize, tab: &TabView, spare: Option<u64>) {
