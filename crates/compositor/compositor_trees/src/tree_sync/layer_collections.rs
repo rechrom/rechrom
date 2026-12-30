@@ -299,11 +299,13 @@ impl OwnedLayerImplList {
                 picture_layer_indices_vector.push((layer_id, index));
             }
         }
-        layer_indices_vector.sort_unstable_by_key(|(id, _)| *id);
-        picture_layer_indices_vector.sort_unstable_by_key(|(id, _)| *id);
+        // BTreeMap::from_iter already orders the pairs by layer ID. Build both
+        // indices before taking the write lock so readers only wait for publication.
+        let layer_map = layer_indices_vector.into_iter().collect();
+        let picture_layer_map = picture_layer_indices_vector.into_iter().collect();
         let mut maps = maps.write().expect("layer map lock poisoned");
-        maps.layer_map = layer_indices_vector.into_iter().collect();
-        maps.picture_layer_map = picture_layer_indices_vector.into_iter().collect();
+        maps.layer_map = layer_map;
+        maps.picture_layer_map = picture_layer_map;
         maps.layer_maps_need_rebuild = false;
     }
 }

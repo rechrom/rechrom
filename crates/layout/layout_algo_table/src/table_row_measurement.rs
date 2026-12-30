@@ -1,4 +1,5 @@
 #![allow(non_snake_case)]
+use foundation::StableSort;
 use crate::table_layout_utils::{
     ColspanCellTabulator, DistributeRowspanCellToRows, DistributeSectionFixedBlockSizeToRows,
     RowBaselineTabulator, SetupTableCellConstraintSpaceBuilder,
@@ -245,7 +246,7 @@ pub fn ComputeSectionMinimumRowBlockSizes(
         tabulator.EndRow();
         row = BlockNode::from(row.NextSibling());
     }
-    rowspans.sort_by(|a, b| {
+    rowspans.stable_sort_by(|a, b| {
         if a.LessThan(b) {
             std::cmp::Ordering::Less
         } else if b.LessThan(a) {

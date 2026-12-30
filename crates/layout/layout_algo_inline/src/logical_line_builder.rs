@@ -2,6 +2,7 @@
 // integration awaits completion of the layoutng_inline package.
 #![allow(non_snake_case)]
 
+use foundation::StableSort;
 use font_engine::shaping::ShapeResultView;
 use text_break::bidi_paragraph::BidiParagraph;
 use font_engine::description::FontBaseline;
@@ -768,7 +769,7 @@ impl LogicalLineBuilder {
                 let end = column.EndIndex() as usize;
                 column.start_index = *logical_to_visual[start..end].iter().min().unwrap();
             }
-            column_list.sort_by(|left, right| {
+            column_list.stable_sort_by(|left, right| {
                 let left = unsafe { &*left.Get() };
                 let right = unsafe { &*right.Get() };
                 left.start_index

@@ -5,6 +5,7 @@
 //! core/dom/scroll_marker_group_data.h:17-191; .cc:127-448,616-695;
 //! core/dom/scroll_marker_group_pseudo_element.cc:47-52,145-219;
 //! core/dom/scroll_marker_pseudo_element.cc:116-164.
+use foundation::StableSort;
 use super::*;
 use layout_style::style::computed_style_constants::PseudoId;
 
@@ -157,7 +158,7 @@ pub fn ChooseScrollMarkers(
     }
     // ChooseInternal, cc:204-296.
     let nonnegative_range = max_position > 0.0;
-    positions.sort_by(|a, b| {
+    positions.stable_sort_by(|a, b| {
         let order = a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal);
         if nonnegative_range {
             order

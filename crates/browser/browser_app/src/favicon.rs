@@ -1,6 +1,7 @@
 //! Desktop ContentFaviconDriver / FaviconHandler. The per-document endpoint
 //! uses only the Page's candidate and image download ports. BrowserWindow routes
 //! the resulting bitmap with the same (tab, generation) envelope as the title.
+use foundation::StableSort;
 use crate::engine::Viewport;
 use browser::page::{IconURL, ImageDownload, Page};
 use image_resource::ImmutableImageBitmap;
@@ -59,7 +60,7 @@ impl FaviconHandler {
             self.version = Some(key);
             let mut candidates = page.IconURLs();
             candidates
-                .sort_by(|a, b| candidate_score(b, size).total_cmp(&candidate_score(a, size)));
+                .stable_sort_by(|a, b| candidate_score(b, size).total_cmp(&candidate_score(a, size)));
             if !same_document || candidates != self.candidates {
                 self.candidates = candidates;
                 self.download = None;

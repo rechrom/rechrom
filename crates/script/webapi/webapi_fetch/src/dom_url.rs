@@ -15,6 +15,7 @@
 //!
 //! Routed through `body_bindings::DispatchBody`.
 
+use foundation::StableSort;
 use crate::blob;
 use crate::idl::{URLImpl, URLSearchParamsImpl};
 use crate::wrapper_store::FetchBindingsHost;
@@ -538,7 +539,7 @@ impl URLSearchParamsImpl for URLBinding<'_> {
         params
             .params
             .borrow_mut()
-            .sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
+            .stable_sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
         params.RunUpdateSteps();
         Ok(())
     }

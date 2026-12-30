@@ -1,3 +1,4 @@
+use foundation::StableSort;
 use foundation::{kIndefiniteSize, DynamicTo, GCedHeapVector, HeapHashMap, HeapVector, LayoutUnit, MakeGarbageCollected, MarginStrut, Member, PhysicalOffset, RuntimeEnabledFeatures, String, StringBuilder, TextDirection, To, TransformState, WritingDirectionMode, WritingMode};
 use style_values::{EPosition, EScrollInitialTarget};
 use crate::internal::anchor_map::{AnchorMap, AnchorMapSetOptions};
@@ -903,7 +904,7 @@ impl FragmentBuilder {
         if self.oof_candidates_may_have_anchors_ {
             let mut index_cache =
                 (self.oof_positioned_candidates_.len() > 32).then(IndexCache::default);
-            self.oof_positioned_candidates_.sort_by(|a, b| {
+            self.oof_positioned_candidates_.stable_sort_by(|a, b| {
                 let a_inline = a.InlineContainer();
                 let b_inline = b.InlineContainer();
                 if a_inline != b_inline {
@@ -974,7 +975,7 @@ impl FragmentBuilder {
         debug_assert!(descendants.is_empty());
         if self.oof_fragmentainer_descendants_may_have_anchors_ {
             self.oof_positioned_fragmentainer_descendants_
-                .sort_by(|a, b| {
+                .stable_sort_by(|a, b| {
                     let a_box = a.Node().GetLayoutBox();
                     let b_box = b.Node().GetLayoutBox();
                     if a_box == b_box {

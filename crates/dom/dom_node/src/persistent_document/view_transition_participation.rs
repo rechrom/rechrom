@@ -8,6 +8,7 @@
 //! Snapshot capture, CSS paint-order discovery and pseudo generation are not
 //! implemented here. Their original source commit points admit identities via
 //! the methods below; a CSS name alone never admits an active participant.
+use foundation::StableSort;
 use super::*;
 mod css_discovery;
 pub use css_discovery::{
@@ -115,7 +116,7 @@ impl ViewTransitionStyleTracker {
                     .map(move |(name, order)| (*order, name.clone(), *element))
             })
             .collect();
-        flat.sort_by_key(|entry| entry.0);
+        flat.stable_sort_by_key(|entry| entry.0);
         flat.into_iter()
             .map(|(_, name, element)| (name, element))
             .collect()

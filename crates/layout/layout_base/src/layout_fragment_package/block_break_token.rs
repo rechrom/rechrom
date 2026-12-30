@@ -1,3 +1,4 @@
+use foundation::StableSort;
 use std::cell::UnsafeCell;
 use std::ops::Deref;
 
@@ -141,7 +142,7 @@ impl BlockBreakToken {
                 // C++ stable_sort comparator orders by !is_oof; sort_by_key
                 // is stable and uses the same key.
                 if RuntimeEnabledFeatures::FragmentedOofInCbEnabled() {
-                    builder.child_break_tokens_.sort_by_key(|token| {
+                    builder.child_break_tokens_.stable_sort_by_key(|token| {
                         let token_ptr = token.Get();
                         let is_oof = !token_ptr.is_null()
                             && (&*token_ptr)

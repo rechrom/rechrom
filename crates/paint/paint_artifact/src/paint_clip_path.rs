@@ -505,12 +505,16 @@ impl ContainmentEdge {
         if let Some((a, b, c)) = coefficients {
             for t in quadratic_roots(a, b, c).into_iter().flatten() {
                 if t > 0.0 && t < 1.0 {
-                    cuts[count] = t;
+                    // Leave 0 and 1 at the endpoints. A quadratic derivative
+                    // has at most two interior roots.
+                    cuts[count - 1] = t;
                     count += 1;
                 }
             }
         }
-        cuts[..count].sort_by(f64::total_cmp);
+        if count == 4 && cuts[1] > cuts[2] {
+            cuts.swap(1, 2);
+        }
         (cuts, count)
     }
     fn at_y(self, y: f64, start: f64, end: f64) -> f64 {

@@ -6,6 +6,7 @@
 // JSON shape and pixel comparison remain here; rasterizing a PaintRecord into
 // pixels is the injected raster-diagnostics service.
 
+use foundation::StableSort;
 use crate::{
     commit::geometry::Rect,
     cc::{base::region::Region, layers::layer::LayerDebugInfo},
@@ -205,7 +206,7 @@ impl RasterInvalidationTracking {
     pub fn AsJSON(&self, json: &mut serde_json::Value, detailed: bool) {
         if !self.invalidations_.is_empty() {
             let mut sorted = self.invalidations_.clone();
-            sorted.sort_by(Self::CompareRasterInvalidationInfo);
+            sorted.stable_sort_by(Self::CompareRasterInvalidationInfo);
             let values = if detailed {
                 sorted
             } else {

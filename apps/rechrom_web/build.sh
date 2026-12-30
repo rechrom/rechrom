@@ -185,7 +185,8 @@ if [[ -z $mode || $mode == --dedup ]]; then
   # Cache the two post-link modes independently of Cargo and of each other.
   if [[ $mode == --dedup ]]; then
     optimized="${wasm%.wasm}.dedup.wasm"
-    flags=(--duplicate-function-elimination)
+    # Merging identical callees can make their callers identical too.
+    flags=(--duplicate-function-elimination --converge)
   else
     optimized="${wasm%.wasm}.oz.wasm"
     flags=(-Oz)

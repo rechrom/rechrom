@@ -16,6 +16,7 @@
 //! response charset (the text is decoded as UTF-8) and the
 //! XMLHttpRequestProgressEventThrottle (events are not throttled).
 
+use foundation::StableSort;
 use crate::doors::{XMLHttpRequestEventDispatcher, XMLHttpRequestLoaderHost, XMLHttpRequestProgress};
 use crate::idl::{XMLHttpRequestImpl, XMLHttpRequestResponseType};
 use crate::wrapper_store::FetchBindingsHost;
@@ -1033,7 +1034,7 @@ impl XMLHttpRequestImpl for XMLHttpRequestBinding<'_> {
                 (name.to_ascii_uppercase(), value)
             })
             .collect();
-        headers.sort_by(|a, b| a.0.cmp(&b.0));
+        headers.stable_sort_by(|a, b| a.0.cmp(&b.0));
         let mut text = String::new();
         for (name, value) in headers {
             text.push_str(&name.to_ascii_lowercase());

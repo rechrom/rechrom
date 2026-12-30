@@ -1,6 +1,7 @@
 //! DOM box geometry does not need clips, display items, outlines or effects.
 //! Keep physical coordinate mapping separate from logical paint traversal order.
 #![allow(non_snake_case)]
+use foundation::StableSort;
 use crate::pre_paint_tree_walk::{
     CanPropagateSubpixelAccumulation, NeedsIsolationNodes, NeedsPaintOffsetTranslation,
     SnapToPixel, SourceStyle, SvgViewBoxTransform, TextCombineTransform,
@@ -749,7 +750,7 @@ fn RestoreLogicalSiblingOrder(nodes: &mut [GeometryNode<'_>]) {
             child = nodes[child].next_sibling;
         }
         // Preserve anonymous zero-order slots, as the paint tree does.
-        ordered.sort_by_key(|&child| orders[child]);
+        ordered.stable_sort_by_key(|&child| orders[child]);
         let mut ordered = ordered.iter();
         for child in &mut siblings {
             if orders[*child] != 0 {

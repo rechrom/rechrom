@@ -13,6 +13,7 @@
 
 #![allow(non_snake_case)]
 
+use foundation::StableSort;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::panic::Location;
@@ -87,7 +88,7 @@ pub fn Take() -> Option<S7PaintEvidence> {
         .into_iter()
         .map(|(_, (site, count))| (site, count))
         .collect();
-    sites.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| (a.0.file(), a.0.line()).cmp(&(b.0.file(), b.0.line()))));
+    sites.stable_sort_by(|a, b| b.1.cmp(&a.1).then_with(|| (a.0.file(), a.0.line()).cmp(&(b.0.file(), b.0.line()))));
     Some(S7PaintEvidence {
         non_drawing_appends: counters.non_drawing,
         non_drawing_append_sites: sites,

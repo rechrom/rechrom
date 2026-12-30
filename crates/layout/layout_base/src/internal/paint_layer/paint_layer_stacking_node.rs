@@ -14,6 +14,7 @@
 //! layer tree or snapshot is retained. Paint (PaintLayerPainter through
 //! PaintLayerPaintOrderIterator) and hit testing read these same lists.
 
+use foundation::StableSort;
 use foundation::{DynamicTo, HeapHashMap, HeapVector, Member, Traceable, Visitor};
 use style_values::{EPosition};
 use layout_style::style::computed_style::ComputedStyle;
@@ -404,8 +405,8 @@ impl PaintLayerStackingNode {
             self.CollectLayers(child, None, &mut overscroll_area_parents);
         });
 
-        // Sort the two lists. Effective z-index is a total order, so the std
-        // stable sort is exactly std::stable_sort(ZIndexLessThan) (cc:297-301).
+        // Sort the two lists. Keep equal z-indices in tree order, matching
+        // std::stable_sort(ZIndexLessThan) (cc:297-301).
         let z_index = |layer: &Member<PaintLayer>| {
             debug_assert!(unsafe { &*layer.Get() }.GetLayoutObject().IsStacked());
             unsafe { &*layer.Get() }
@@ -413,8 +414,8 @@ impl PaintLayerStackingNode {
                 .StyleRef()
                 .EffectiveZIndex()
         };
-        self.pos_z_order_list_.sort_by_key(z_index);
-        self.neg_z_order_list_.sort_by_key(z_index);
+        self.pos_z_order_list_.stable_sort_by_key(z_index);
+        self.neg_z_order_list_.stable_sort_by_key(z_index);
 
         // Append overscroll area parent layers after all normal layers in this
         // stacking context. Note that these are appended in reverse order to

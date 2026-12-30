@@ -1,5 +1,6 @@
 #![allow(non_snake_case)]
 
+use foundation::StableSort;
 use style_values::style_constants::EPositionTryOrder;
 use foundation::{kIndefiniteSize, ClearCollectionScope, DynamicTo, GCedHeapHashSet, HeapHashMap, HeapVector, IsParallelWritingMode, LayoutUnit, Member, PhysicalSize, RuntimeEnabledFeatures, TextDirection, To, Visitor, WritingDirectionMode, WritingMode};
 use style_values::{EPosition};
@@ -250,7 +251,7 @@ fn SortNonOverflowingCandidates(
     if physical_position_try_order == EPositionTryOrder::kNormal {
         return;
     }
-    candidates.sort_by(|a, b| match physical_position_try_order {
+    candidates.stable_sort_by(|a, b| match physical_position_try_order {
         EPositionTryOrder::kMostWidth => b
             .offset_info
             .imcb_size_for_try_order

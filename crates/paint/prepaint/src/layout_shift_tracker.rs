@@ -28,6 +28,7 @@
 //! node layout shift root (Rechrom builds no isolation slots), the HUD rects.
 #![allow(non_upper_case_globals, non_snake_case)]
 
+use foundation::StableSort;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -627,7 +628,7 @@ impl LayoutShiftTracker {
         let score = impact_fraction * move_distance_factor;
         let weighted_score = score * subframe_weighting_factor();
         // std::stable_sort by MoreImpactfulThan.
-        attributions.sort_by(|a, b| b.Area().cmp(&a.Area()));
+        attributions.stable_sort_by(|a, b| b.Area().cmp(&a.Area()));
         for attribution in &mut attributions {
             attribution.old_visual_rect = Scaled(&attribution.old_visual_rect, 1.0 / scale);
             attribution.new_visual_rect = Scaled(&attribution.new_visual_rect, 1.0 / scale);

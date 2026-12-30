@@ -1,3 +1,4 @@
+use foundation::StableSort;
 use crate::{grid_data::GridPlacementData, grid_placement::GridPlacement};
 use foundation::{
     IsParallelWritingMode, LayoutUnit, LogicalToLogical, LogicalToPhysical, PhysicalToLogical,
@@ -442,6 +443,6 @@ pub fn GridItemsAppendProvider(items: &mut GridItems, other: *mut GridItems) {
 pub fn GridItemsSortByOrderPropertyProvider(items: &mut GridItems) {
     items
         .GridPackageItemsMut()
-        .sort_by_key(|item| unsafe { &*item.Get() }.node.Style().Order());
+        .stable_sort_by_key(|item| unsafe { &*item.Get() }.node.Style().Order());
 }
 

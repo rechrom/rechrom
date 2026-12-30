@@ -2,6 +2,7 @@
 // inline_box_state.cc are pending in this same package.
 #![allow(non_snake_case)]
 
+use foundation::StableSort;
 use font_engine::description::FontBaseline;
 use font_engine::description::FontHeight;
 use font_engine::shaping::ShapeResultView;
@@ -1413,7 +1414,7 @@ impl InlineLayoutStateStack {
         // cpp: layoutng_inline/inline_box_state.cc:786-827
         let fragmented = unsafe { &mut *fragmented };
         debug_assert!(!fragmented.is_empty());
-        fragmented.sort_by(|a, b| {
+        fragmented.stable_sort_by(|a, b| {
             a.fragmented_box_data_index
                 .cmp(&b.fragmented_box_data_index)
                 .then_with(|| {

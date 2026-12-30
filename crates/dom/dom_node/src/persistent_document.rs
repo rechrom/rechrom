@@ -4,7 +4,7 @@ use crate::error::{invalid_argument, logic_error};
 use crate::{ImageResourceMetadata, VideoFrameMetadata};
 use cssom::{CSSDeclaration, CSSOMAdoptionError, CSSOMEvent, CSSOMMutation, CSSStyleSheet, CSSOM};
 use text_break::bidi_paragraph::BidiParagraph;
-use foundation::Persistent;
+use foundation::{Persistent, TrustedIdentityHashMap, TrustedIdentityHashSet};
 use foundation::{StringView, TextDirection};
 use paint_input_types::layout_input::TrackedElementSubRect;
 use layout_style::style::computed_style::ComputedStyle as StyleComputedStyle;
@@ -1554,15 +1554,18 @@ pub struct PersistentDocument {
     // Parsing arena handoff transfers this SAME lifecycle owner with Document.
     lifecycle: Rc<crate::document_lifecycle::DocumentLifecycle>,
     view_transitions: RefCell<Option<Rc<ViewTransitionSupplement>>>,
-    media_elements: RefCell<HashMap<u64, Rc<HTMLMediaElementState>>>,
+    // Arena indices, Node handles and node IDs are allocated by the document.
+    // Keep randomized hashing for author-controlled keys, including names in
+    // nested tables such as tree_scope_elements_by_id and slots_by_name.
+    media_elements: RefCell<TrustedIdentityHashMap<u64, Rc<HTMLMediaElementState>>>,
     media_source_attachments: RefCell<HashMap<String, Rc<dyn DOMMediaSourceAttachment>>>,
     load_event_delay_counts:
-        RefCell<HashMap<crate::Node, Rc<crate::load_event_delay_count::LoadEventDelayCounter>>>,
+        RefCell<TrustedIdentityHashMap<crate::Node, Rc<crate::load_event_delay_count::LoadEventDelayCounter>>>,
     picture_in_picture_state: std::cell::OnceCell<Rc<DOMPictureInPictureState>>,
-    canvas_elements: RefCell<HashMap<u64, Rc<RefCell<canvas::HTMLCanvasElementState>>>>,
-    canvas_transforms: HashMap<u64, gfx::Transform>,
+    canvas_elements: RefCell<TrustedIdentityHashMap<u64, Rc<RefCell<canvas::HTMLCanvasElementState>>>>,
+    canvas_transforms: TrustedIdentityHashMap<u64, gfx::Transform>,
     canvas_runtime_features: std::cell::Cell<(bool, bool)>,
-    canvas_document_owner_state: HashMap<crate::Node, bool>,
+    canvas_document_owner_state: TrustedIdentityHashMap<crate::Node, bool>,
     drag_js_file_objects: std::cell::Cell<bool>,
     // Document::EnqueueScrollEventForNode (core/dom/document.cc): the
     // scroll event targets pending for the next animation frame, each once.
@@ -1588,8 +1591,8 @@ pub struct PersistentDocument {
     scroll_target_group_roots: std::collections::BTreeSet<usize>,
     // HTMLAnchorElement::cached_scroll_target_ of each <a> in a
     // scroll-target-group focus group (html_anchor_element.cc:665-666).
-    scroll_target_group_anchor_targets: HashMap<usize, usize>,
-    date_time_custom_styles: HashMap<u64, date_time_custom_style::DateTimeCustomStyleEntry>,
+    scroll_target_group_anchor_targets: TrustedIdentityHashMap<usize, usize>,
+    date_time_custom_styles: TrustedIdentityHashMap<u64, date_time_custom_style::DateTimeCustomStyleEntry>,
     canvas_child_records: RefCell<Option<std::sync::Arc<canvas::CanvasChildRecordPublication>>>,
     display_lock_document_state: RefCell<DisplayLockDocumentState>,
     focusgroup_features: dom_values::focusgroup_flags::FocusgroupFeatures,
@@ -1599,7 +1602,7 @@ pub struct PersistentDocument {
     // scopes own the live ID membership. Duplicate IDs remain an unordered
     // set here; the uncommon ordered query walks only to order those matches,
     // as Blink's TreeOrderedMap does lazily.
-    tree_scope_elements_by_id: HashMap<usize, HashMap<String, HashSet<usize>>>,
+    tree_scope_elements_by_id: TrustedIdentityHashMap<usize, HashMap<String, HashSet<usize>>>,
     // cpp: HTMLDocument::named_item_counts_ (html_document.h; AddNamedItem /
     // RemoveNamedItem from Element::UpdateNamedItemRegistration). The
     // non-empty name attributes of the document tree's named-item elements
@@ -1607,7 +1610,7 @@ pub struct PersistentDocument {
     named_item_counts: HashMap<String, usize>,
     // SlotAssignment's native named-slot membership; the same owner answers
     // AssignedSlot and drives canvas flat-tree lifecycle, not a second tree.
-    slots_by_name: HashMap<usize, HashMap<Rc<[u16]>, HashSet<usize>>>,
+    slots_by_name: TrustedIdentityHashMap<usize, HashMap<Rc<[u16]>, HashSet<usize>>>,
     image_map_state: RefCell<html_image_map::ImageMapDocumentState>,
     node_reference_observers: crate::node_references::NodeReferenceObservers,
     node_removal_observer:
@@ -1662,38 +1665,38 @@ pub struct PersistentDocument {
     default_font_size: f32,
     default_fixed_font_size: f32,
     editing_font_settings: editing_font_settings::EditingFontSettings,
-    document_types: HashMap<u64, DOMDocumentType>,
+    document_types: TrustedIdentityHashMap<u64, DOMDocumentType>,
     pub(crate) content_security_policy:
         std::sync::Arc<crate::content_security_policy::DocumentContentSecurityPolicy>,
-    pub(crate) document_metadata: HashMap<u64, crate::document_metadata::DocumentMetadata>,
+    pub(crate) document_metadata: TrustedIdentityHashMap<u64, crate::document_metadata::DocumentMetadata>,
     pub(crate) navigation_lifecycle:
         Rc<crate::document_parser_lifecycle::DocumentNavigationLifecycle>,
     // Document::design_mode_ is off at construction. The JS setter is not
     // exposed until its Style/permissions lifecycle has a translated owner.
-    document_design_mode: HashSet<u64>,
-    template_contents: HashMap<u64, usize>,
+    document_design_mode: TrustedIdentityHashSet<u64>,
+    template_contents: TrustedIdentityHashMap<u64, usize>,
     // Document::template_document_ (document.h): a Document's lazily created
     // inert template document, by the host Document's node id.
-    template_documents: HashMap<u64, usize>,
+    template_documents: TrustedIdentityHashMap<u64, usize>,
     // Document::template_document_host_ (document.h): the host Document's
     // node id, by the template document's node id (IsTemplateDocument).
-    template_document_hosts: HashMap<u64, u64>,
+    template_document_hosts: TrustedIdentityHashMap<u64, u64>,
     // cpp: element.h:1129-1132; shadow_root.h:97-110.  Shadow roots are not
     // ordinary children of their hosts.  These two maps retain the two sides
     // of Blink's Element/ShadowRoot ownership without changing Parent().
-    shadow_roots: foundation::TrustedIdentityHashMap<usize, (usize, DOMShadowRootMode, DOMSlotAssignmentMode)>,
-    shadow_roots_delegating_focus: HashSet<usize>,
-    shadow_hosts: foundation::TrustedIdentityHashMap<usize, usize>,
-    shadow_reference_targets: HashMap<usize, String>,
+    shadow_roots: TrustedIdentityHashMap<usize, (usize, DOMShadowRootMode, DOMSlotAssignmentMode)>,
+    shadow_roots_delegating_focus: TrustedIdentityHashSet<usize>,
+    shadow_hosts: TrustedIdentityHashMap<usize, usize>,
+    shadow_reference_targets: TrustedIdentityHashMap<usize, String>,
     // cpp: shadow_root.h is_declarative_shadow_root_, serializable_,
     // clonable_ (declarative_shadow_root.rs).
-    declarative_shadow_roots: HashSet<usize>,
-    serializable_shadow_roots: HashSet<usize>,
-    clonable_shadow_roots: HashSet<usize>,
+    declarative_shadow_roots: TrustedIdentityHashSet<usize>,
+    serializable_shadow_roots: TrustedIdentityHashSet<usize>,
+    clonable_shadow_roots: TrustedIdentityHashSet<usize>,
     // cpp: html_template_element.h override_insertion_target_.
-    template_override_insertion_targets: HashMap<usize, usize>,
+    template_override_insertion_targets: TrustedIdentityHashMap<usize, usize>,
     // cpp: document.h declarative_shadow_root_allow_state_, per Document node.
-    declarative_shadow_root_allow_states: HashMap<u64, DeclarativeShadowRootAllowState>,
+    declarative_shadow_root_allow_states: TrustedIdentityHashMap<u64, DeclarativeShadowRootAllowState>,
     /// Element::RareData's ExplicitlySetAttrElementsMap: per (element,
     /// attribute) the ordered explicitly set attr-elements (one for an
     /// Element? reflection, any number for a FrozenArray<Element>? one).
@@ -1707,70 +1710,70 @@ pub struct PersistentDocument {
     // flat_tree_node_data.h manually_assigned_slot_. The forward sequence
     // preserves assign() order; the reverse owner survives disconnection and
     // is validated against the current manual ShadowRoot on lookup.
-    manually_assigned_nodes: HashMap<usize, Vec<usize>>,
-    manually_assigned_slots: HashMap<usize, usize>,
+    manually_assigned_nodes: TrustedIdentityHashMap<usize, Vec<usize>>,
+    manually_assigned_slots: TrustedIdentityHashMap<usize, usize>,
     // cpp: html/forms/text_control_inner_elements.h; input_type.cc.
     // Text controls retain their UA-shadow implementation element separately
     // from the light-DOM child list. CSS ::placeholder addresses this actual
     // element through its ShadowPseudoId, rather than a virtual pseudo node.
-    shadow_pseudo_ids: foundation::TrustedIdentityHashMap<usize, String>,
-    ultimate_originating_elements: foundation::TrustedIdentityHashMap<usize, usize>,
-    ua_shadow_pseudo_elements: HashMap<usize, HashMap<String, usize>>,
+    shadow_pseudo_ids: TrustedIdentityHashMap<usize, String>,
+    ultimate_originating_elements: TrustedIdentityHashMap<usize, usize>,
+    ua_shadow_pseudo_elements: TrustedIdentityHashMap<usize, HashMap<String, usize>>,
     generated_pseudo_elements:
-        HashMap<usize, HashMap<layout_style::style::computed_style_constants::PseudoId, usize>>,
-    generated_pseudo_facts: foundation::TrustedIdentityHashMap<usize, DOMPseudoElementFacts>,
-    range_slider_shadow_parts: HashMap<usize, (usize, DOMRangeShadowPart)>,
-    text_field_spin_button_hosts: HashMap<usize, usize>,
+        TrustedIdentityHashMap<usize, HashMap<layout_style::style::computed_style_constants::PseudoId, usize>>,
+    generated_pseudo_facts: TrustedIdentityHashMap<usize, DOMPseudoElementFacts>,
+    range_slider_shadow_parts: TrustedIdentityHashMap<usize, (usize, DOMRangeShadowPart)>,
+    text_field_spin_button_hosts: TrustedIdentityHashMap<usize, usize>,
     /// SpinButtonElement::up_down_state_ == kUp (spin_button_element.h:100);
     /// absent is kDown, the constructor's value (spin_button_element.cc:48).
-    text_field_spin_buttons_up: HashSet<usize>,
-    text_control_placeholders: HashMap<usize, usize>,
-    text_control_inner_editors: HashMap<usize, usize>,
-    text_control_inner_editor_hosts: HashMap<usize, usize>,
-    text_control_containers: HashMap<usize, usize>,
-    email_verification_indicator_hosts: HashMap<usize, usize>,
+    text_field_spin_buttons_up: TrustedIdentityHashSet<usize>,
+    text_control_placeholders: TrustedIdentityHashMap<usize, usize>,
+    text_control_inner_editors: TrustedIdentityHashMap<usize, usize>,
+    text_control_inner_editor_hosts: TrustedIdentityHashMap<usize, usize>,
+    text_control_containers: TrustedIdentityHashMap<usize, usize>,
+    email_verification_indicator_hosts: TrustedIdentityHashMap<usize, usize>,
     // cpp: SearchInputType::CreateShadowSubtree. SearchFieldCancelButtonElement
     // is a retained implementation element placed after the editing viewport.
-    search_cancel_buttons: HashMap<usize, usize>,
+    search_cancel_buttons: TrustedIdentityHashMap<usize, usize>,
     // cpp: ColorInputType::CreateShadowSubtree/UpdateView. The wrapper and
     // swatch are retained implementation elements; the swatch owns the
     // sanitized control value as its inline background color.
-    color_swatch_wrappers: HashMap<usize, usize>,
-    color_swatches: HashMap<usize, usize>,
+    color_swatch_wrappers: TrustedIdentityHashMap<usize, usize>,
+    color_swatches: TrustedIdentityHashMap<usize, usize>,
     // cpp: MultipleFieldsTemporalInputTypeView::CreateShadowSubtree. The
     // date/time UA nodes per temporal input, and each field element's pseudo id.
-    date_time_edits: HashMap<usize, date_time_edit::DateTimeEditNodes>,
-    date_time_fields: HashMap<usize, date_time_edit::FieldKind>,
+    date_time_edits: TrustedIdentityHashMap<usize, date_time_edit::DateTimeEditNodes>,
+    date_time_fields: TrustedIdentityHashMap<usize, date_time_edit::FieldKind>,
     // cpp: FileInputType::CreateShadowSubtree. File controls retain the real
     // input[type=button] and status span used by html.css and layout. The
     // platform FileList/chooser remains outside this DOM projection.
-    file_upload_buttons: HashMap<usize, usize>,
-    file_status_elements: HashMap<usize, usize>,
-    suggested_value_state: HashMap<u64, String>,
+    file_upload_buttons: TrustedIdentityHashMap<usize, usize>,
+    file_status_elements: TrustedIdentityHashMap<usize, usize>,
+    suggested_value_state: TrustedIdentityHashMap<u64, String>,
     // cpp: HTMLSelectElement::suggested_option_. Retain option identity so
     // removal and reassociation clear preview state by owner, not by value.
-    select_suggested_options: HashMap<u64, u64>,
+    select_suggested_options: TrustedIdentityHashMap<u64, u64>,
     // cpp: HTMLMeterElement::DidAddUserAgentShadowRoot/UpdateValueAppearance.
     // The three implementation divs are real retained nodes. Their changing
     // ShadowPseudoId selects the corresponding typed html.css rule.
-    meter_value_elements: HashMap<usize, usize>,
+    meter_value_elements: TrustedIdentityHashMap<usize, usize>,
     // cpp: HTMLProgressElement::DidAddUserAgentShadowRoot. The retained value
     // implementation element owns the value/max-derived inline-size while
     // :indeterminate remains a state of the host.
-    progress_value_elements: HashMap<usize, usize>,
+    progress_value_elements: TrustedIdentityHashMap<usize, usize>,
     // cpp: Element::CachedDirectionality. Directionality is DOM-owned state:
     // selectors and StyleResolver consume it without rescanning text.
-    cached_directionality: HashMap<usize, TextDirection>,
+    cached_directionality: TrustedIdentityHashMap<usize, TextDirection>,
     // cpp: element.cc:3809; node_rare_data.cc:376-382. Parsed exportparts
     // mappings are element-owned retained state, not a style-time string
     // projection.
-    part_names_maps: HashMap<usize, DOMPartNamesMap>,
+    part_names_maps: TrustedIdentityHashMap<usize, DOMPartNamesMap>,
     // cpp: css_animation_update.h:318-332. Sampled animations and sampled
     // transitions are distinct retained cascade buckets even when an effect
     // producer publishes the same declaration representation for both.
-    animated_styles: HashMap<u64, BTreeMap<u64, Vec<CSSDeclaration>>>,
-    animation_property_flags: HashMap<u64, (bool, bool)>,
-    transitioned_styles: HashMap<u64, BTreeMap<u64, Vec<CSSDeclaration>>>,
+    animated_styles: TrustedIdentityHashMap<u64, BTreeMap<u64, Vec<CSSDeclaration>>>,
+    animation_property_flags: TrustedIdentityHashMap<u64, (bool, bool)>,
+    transitioned_styles: TrustedIdentityHashMap<u64, BTreeMap<u64, Vec<CSSDeclaration>>>,
     cssom: CSSOM<crate::Node>,
     // Ownerless sheets appended through Document are explicitly attached to
     // the document TreeScope here. Constructed sheets use CSSOM's separate
@@ -1781,7 +1784,7 @@ pub struct PersistentDocument {
         RefCell<Option<image_resource::platform_resources::BrokenImageResourceVariants>>,
     // HTMLVideoElement owns current-frame identity and natural dimensions;
     // pixels remain in the immutable PaintImage resource catalog.
-    video_frames: HashMap<u64, VideoFrameMetadata>,
+    video_frames: TrustedIdentityHashMap<u64, VideoFrameMetadata>,
     // SVGImage/ImageResourceContent type is resource-owned metadata. Style
     // needs it to apply image-set resolution only to bitmap images, matching
     // StyleFetchedImage::ApplyImageResolution without depending on Decode.
@@ -1794,14 +1797,14 @@ pub struct PersistentDocument {
     // core/frame/UseCounter is sticky document state. LayoutImage reports the
     // two image features through exact resource-client and paint facts below.
     use_counter: crate::use_counter::UseCounter,
-    responsive_image_selections: HashMap<usize, ResponsiveImageSelection>,
+    responsive_image_selections: TrustedIdentityHashMap<usize, ResponsiveImageSelection>,
     // HTMLImageLoader/ImageResourceContent client relation. Attribute and
     // responsive candidate changes retain the exact <img> consumers so
     // completion does not rediscover them by scanning the DOM.
     replaced_image_consumers: HashMap<String, BTreeSet<usize>>,
     // HTMLImageElement::last_auto_sizes_width_. Kept on the DOM/image-loader
     // owner because it survives source reselection but is reset by removal.
-    responsive_image_auto_sizes: HashMap<usize, f64>,
+    responsive_image_auto_sizes: TrustedIdentityHashMap<usize, f64>,
     // Document::ObserveForLazyLoadedAutoSizedImg /
     // UnobserveForLazyLoadedAutoSizedImg (document.cc): the targets of the
     // Document's lazily created auto-sizes ResizeObserver. Only these images
@@ -1818,63 +1821,63 @@ pub struct PersistentDocument {
     // needs a document-wide rediscovery to find them.
     style_image_reference_revision: u64,
     style_state: crate::style_state::StyleState,
-    control_checked_state: HashMap<u64, bool>,
+    control_checked_state: TrustedIdentityHashMap<u64, bool>,
     radio_groups: HashMap<(DOMRadioGroupScope, String), radio_button_group_scope::RadioButtonGroup>,
-    radio_memberships: HashMap<usize, (DOMRadioGroupScope, String)>,
-    input_type_lifecycle_owners: HashSet<u64>,
-    input_file_no_file_labels: HashMap<u64, String>,
-    input_file_lists: RefCell<HashMap<u64, Rc<fileapi::FileList>>>,
-    input_image_click_locations: RefCell<HashMap<u64, Rc<std::cell::Cell<(i32, i32)>>>>,
-    input_image_fallback_states: RefCell<HashMap<u64, Rc<std::cell::Cell<bool>>>>,
-    input_image_locales: RefCell<HashMap<u64, Rc<dyn InputAltTextLocale>>>,
+    radio_memberships: TrustedIdentityHashMap<usize, (DOMRadioGroupScope, String)>,
+    input_type_lifecycle_owners: TrustedIdentityHashSet<u64>,
+    input_file_no_file_labels: TrustedIdentityHashMap<u64, String>,
+    input_file_lists: RefCell<TrustedIdentityHashMap<u64, Rc<fileapi::FileList>>>,
+    input_image_click_locations: RefCell<TrustedIdentityHashMap<u64, Rc<std::cell::Cell<(i32, i32)>>>>,
+    input_image_fallback_states: RefCell<TrustedIdentityHashMap<u64, Rc<std::cell::Cell<bool>>>>,
+    input_image_locales: RefCell<TrustedIdentityHashMap<u64, Rc<dyn InputAltTextLocale>>>,
     // cpp: HTMLOptionElement::is_selected_/is_dirty_. Selectedness is live
     // state; the selected content attribute is only defaultSelected and stops
     // driving selectedness after the IDL selection has become dirty.
-    option_selected_state: HashMap<u64, bool>,
-    option_dirty_state: HashSet<u64>,
+    option_selected_state: TrustedIdentityHashMap<u64, bool>,
+    option_dirty_state: TrustedIdentityHashSet<u64>,
     // cpp: html_input_element.h is_indeterminate_. This is live IDL state,
     // independent of the checked content attribute and retained across input
     // type changes.
-    control_indeterminate_state: HashMap<u64, bool>,
+    control_indeterminate_state: TrustedIdentityHashMap<u64, bool>,
     // Canonical WTF-16 value; UTF-8 ControlValue is only a display projection.
-    control_value_state: HashMap<u64, foundation::NullableUTF16String>,
+    control_value_state: TrustedIdentityHashMap<u64, foundation::NullableUTF16String>,
     // cpp: text_control_element.h value_before_first_user_edit_ (null when
     // absent): the value a text control had before the user's first edit
     // since the last change event.
-    value_before_first_user_edit: HashMap<u64, Rc<[u16]>>,
+    value_before_first_user_edit: TrustedIdentityHashMap<u64, Rc<[u16]>>,
     // cpp: color_input_type.h chooser_ (non-null while the color input's
     // ColorChooser is open): the color inputs whose chooser is open.
-    color_chooser_open: HashSet<u64>,
-    control_value_dirty: HashSet<u64>,
-    input_value_attribute_utf16: HashMap<u64, Rc<[u16]>>,
+    color_chooser_open: TrustedIdentityHashSet<u64>,
+    control_value_dirty: TrustedIdentityHashSet<u64>,
+    input_value_attribute_utf16: TrustedIdentityHashMap<u64, Rc<[u16]>>,
     input_value_sanitizer: Option<Rc<dyn crate::input_value::DOMInputValueSanitizer>>,
-    text_control_runtime: HashMap<u64, DOMTextControlRuntimeState>,
+    text_control_runtime: TrustedIdentityHashMap<u64, DOMTextControlRuntimeState>,
     // TextControlElement::cached_selection_start_/end_/direction_ of each
     // text control, keyed by element id. Interior-mutable like the other
     // element caches the editing classes write through a shared Document
     // borrow (text_control_element.cc CacheSelection).
-    text_control_selections: RefCell<HashMap<u64, crate::text_control_selection::TextControlSelection>>,
+    text_control_selections: RefCell<TrustedIdentityHashMap<u64, crate::text_control_selection::TextControlSelection>>,
     should_update_selection_after_layout: bool,
-    scheduled_selectionchange_targets: HashSet<u64>,
+    scheduled_selectionchange_targets: TrustedIdentityHashSet<u64>,
     // CharacterData retains exact code units on the same canonical DOM node.
     // The existing DOMNode::data is the scalar rendering/parser projection.
-    character_data_utf16: HashMap<u64, CharacterData>,
+    character_data_utf16: TrustedIdentityHashMap<u64, CharacterData>,
     character_data_allocator: MemoryAllocator,
     html_parser_allocator: MemoryAllocator,
     style_sheet_allocators: cssom::StyleSheetAllocators,
-    text_control_last_change_was_user_edit: HashSet<u64>,
+    text_control_last_change_was_user_edit: TrustedIdentityHashSet<u64>,
     // cpp: HTMLFormControlElement::autofill_state_. This is live form state,
     // separate from attributes and from the suggested text rendered in the UA
     // shadow tree.
-    control_autofill_state: HashMap<u64, DOMAutofillState>,
+    control_autofill_state: TrustedIdentityHashMap<u64, DOMAutofillState>,
     // cpp: document.h TopLayerElements; html_dialog_element.h is_modal_;
     //      popover_data.h visibility_state_. Attribute `open` is deliberately
     // not used as modal or top-layer state.
     top_layer_elements: Vec<u64>,
     pub(crate) state_preserving_atomic_move_in_progress: Rc<Cell<bool>>,
     popup_lifecycle_state: crate::popup_state::PopupLifecycleState,
-    open_popovers: HashSet<u64>,
-    invoked_popovers: HashMap<usize, usize>,
+    open_popovers: TrustedIdentityHashSet<u64>,
+    invoked_popovers: TrustedIdentityHashMap<usize, usize>,
     // Document::PopoverPickerPointerdownInfo, retained across the input pair.
     popover_picker_pointerdown: Option<(crate::Node, (f32, f32))>,
     // cpp: fullscreen/fullscreen.cc FullscreenParamsMap plus Document's top
@@ -1888,15 +1891,15 @@ pub struct PersistentDocument {
     // writes this state, immediately before its Style/Layout/Paint lifecycle.
     viewport_style: Option<Persistent<StyleComputedStyle>>,
     svg_pan_translate: [f32; 2],
-    svg_user_transforms: HashMap<usize, [f32; 2]>,
+    svg_user_transforms: TrustedIdentityHashMap<usize, [f32; 2]>,
     svg_image_view_root: Option<u64>,
     svg_image_view_spec: Option<SVGImageViewSpec>,
     // cpp: svg/svg_element_rare_data.h corresponding_element_. SVG <use>
     // instance-tree construction owns this relation; selector matching only
     // observes it. Ordinary SVG elements have no corresponding element.
-    corresponding_svg_elements: foundation::TrustedIdentityHashMap<u64, u64>,
-    svg_use_instances: HashMap<usize, svg_use_instances::SVGUseInstancePlan>,
-    svg_use_instance_status: HashMap<usize, SVGUseInstanceStatus>,
+    corresponding_svg_elements: TrustedIdentityHashMap<u64, u64>,
+    svg_use_instances: TrustedIdentityHashMap<usize, svg_use_instances::SVGUseInstancePlan>,
+    svg_use_instance_status: TrustedIdentityHashMap<usize, SVGUseInstanceStatus>,
     // The SVGResourceDocumentContent of each external <use> document URL
     // and the fetches not yet handed to the resource fetcher.
     svg_resource_documents: HashMap<String, svg_use_instances::SVGResourceDocumentState>,
@@ -1939,9 +1942,9 @@ impl PersistentDocument {
             html_parser_allocator: allocator.child("HTMLParser"),
             style_sheet_allocators: cssom::StyleSheetAllocators::new(allocator.child("StyleSheets")),
             arena: Vec::new_in(allocator),
-            tree_scope_elements_by_id: HashMap::new(),
+            tree_scope_elements_by_id: Default::default(),
             named_item_counts: HashMap::new(),
-            slots_by_name: HashMap::new(),
+            slots_by_name: Default::default(),
             image_map_state: RefCell::new(Default::default()),
             node_reference_observers: Vec::new(),
             node_removal_observer: None,
@@ -1975,14 +1978,14 @@ impl PersistentDocument {
             )),
             lifecycle: Rc::new(crate::document_lifecycle::DocumentLifecycle::Inactive()),
             view_transitions: RefCell::new(None),
-            media_elements: RefCell::new(HashMap::new()),
+            media_elements: RefCell::default(),
             media_source_attachments: RefCell::new(HashMap::new()),
-            load_event_delay_counts: RefCell::new(HashMap::new()),
+            load_event_delay_counts: RefCell::default(),
             picture_in_picture_state: std::cell::OnceCell::new(),
-            canvas_elements: RefCell::new(HashMap::new()),
-            canvas_transforms: HashMap::new(),
+            canvas_elements: RefCell::default(),
+            canvas_transforms: Default::default(),
             canvas_runtime_features: std::cell::Cell::new((false, false)),
-            canvas_document_owner_state: HashMap::new(),
+            canvas_document_owner_state: Default::default(),
             // RuntimeEnabledFeatures.json5:2518-2523: test-only at fixed revision.
             drag_js_file_objects: std::cell::Cell::new(false),
             scroll_event_targets: RefCell::new(Vec::new()),
@@ -1990,8 +1993,8 @@ impl PersistentDocument {
             scroll_marker_group_populations: RefCell::new(Vec::new()),
             pending_scroll_marker_selection_updates: Vec::new(),
             scroll_target_group_roots: std::collections::BTreeSet::new(),
-            scroll_target_group_anchor_targets: HashMap::new(),
-            date_time_custom_styles: HashMap::new(),
+            scroll_target_group_anchor_targets: Default::default(),
+            date_time_custom_styles: Default::default(),
             canvas_child_records: RefCell::new(None),
             display_lock_document_state: RefCell::new(DisplayLockDocumentState::default()),
             focusgroup_features: Default::default(),
@@ -2029,23 +2032,23 @@ impl PersistentDocument {
             default_font_size: 16.0,
             default_fixed_font_size: 13.0,
             editing_font_settings: editing_font_settings::EditingFontSettings::new(),
-            document_types: HashMap::new(),
+            document_types: Default::default(),
             content_security_policy: Default::default(),
-            document_metadata: HashMap::new(),
+            document_metadata: Default::default(),
             navigation_lifecycle: Rc::new(Default::default()),
-            document_design_mode: HashSet::new(),
-            template_contents: HashMap::new(),
-            template_documents: HashMap::new(),
-            template_document_hosts: HashMap::new(),
+            document_design_mode: Default::default(),
+            template_contents: Default::default(),
+            template_documents: Default::default(),
+            template_document_hosts: Default::default(),
             shadow_roots: Default::default(),
-            shadow_roots_delegating_focus: HashSet::new(),
+            shadow_roots_delegating_focus: Default::default(),
             shadow_hosts: Default::default(),
-            shadow_reference_targets: HashMap::new(),
-            declarative_shadow_roots: HashSet::new(),
-            serializable_shadow_roots: HashSet::new(),
-            clonable_shadow_roots: HashSet::new(),
-            template_override_insertion_targets: HashMap::new(),
-            declarative_shadow_root_allow_states: HashMap::new(),
+            shadow_reference_targets: Default::default(),
+            declarative_shadow_roots: Default::default(),
+            serializable_shadow_roots: Default::default(),
+            clonable_shadow_roots: Default::default(),
+            template_override_insertion_targets: Default::default(),
+            declarative_shadow_root_allow_states: Default::default(),
             explicitly_set_element_attributes: HashMap::new(),
             // runtime_enabled_features.json5:5685-5687: stable.
             shadow_root_reference_target_enabled: true,
@@ -2053,94 +2056,94 @@ impl PersistentDocument {
             select_elements_allocated: 0,
             details_summary_label: None,
             details_toggle_during_parsing: false,
-            manually_assigned_nodes: HashMap::new(),
-            manually_assigned_slots: HashMap::new(),
+            manually_assigned_nodes: Default::default(),
+            manually_assigned_slots: Default::default(),
             shadow_pseudo_ids: Default::default(),
             ultimate_originating_elements: Default::default(),
-            ua_shadow_pseudo_elements: HashMap::new(),
-            generated_pseudo_elements: HashMap::new(),
+            ua_shadow_pseudo_elements: Default::default(),
+            generated_pseudo_elements: Default::default(),
             generated_pseudo_facts: Default::default(),
-            range_slider_shadow_parts: HashMap::new(),
-            text_field_spin_button_hosts: HashMap::new(),
-            text_field_spin_buttons_up: HashSet::new(),
-            text_control_placeholders: HashMap::new(),
-            text_control_inner_editors: HashMap::new(),
-            text_control_inner_editor_hosts: HashMap::new(),
-            text_control_containers: HashMap::new(),
-            email_verification_indicator_hosts: HashMap::new(),
-            search_cancel_buttons: HashMap::new(),
-            color_swatch_wrappers: HashMap::new(),
-            color_swatches: HashMap::new(),
-            date_time_edits: HashMap::new(),
-            date_time_fields: HashMap::new(),
-            file_upload_buttons: HashMap::new(),
-            file_status_elements: HashMap::new(),
-            suggested_value_state: HashMap::new(),
-            select_suggested_options: HashMap::new(),
-            meter_value_elements: HashMap::new(),
-            progress_value_elements: HashMap::new(),
-            cached_directionality: HashMap::new(),
-            part_names_maps: HashMap::new(),
-            animated_styles: HashMap::new(),
-            animation_property_flags: HashMap::new(),
-            transitioned_styles: HashMap::new(),
+            range_slider_shadow_parts: Default::default(),
+            text_field_spin_button_hosts: Default::default(),
+            text_field_spin_buttons_up: Default::default(),
+            text_control_placeholders: Default::default(),
+            text_control_inner_editors: Default::default(),
+            text_control_inner_editor_hosts: Default::default(),
+            text_control_containers: Default::default(),
+            email_verification_indicator_hosts: Default::default(),
+            search_cancel_buttons: Default::default(),
+            color_swatch_wrappers: Default::default(),
+            color_swatches: Default::default(),
+            date_time_edits: Default::default(),
+            date_time_fields: Default::default(),
+            file_upload_buttons: Default::default(),
+            file_status_elements: Default::default(),
+            suggested_value_state: Default::default(),
+            select_suggested_options: Default::default(),
+            meter_value_elements: Default::default(),
+            progress_value_elements: Default::default(),
+            cached_directionality: Default::default(),
+            part_names_maps: Default::default(),
+            animated_styles: Default::default(),
+            animation_property_flags: Default::default(),
+            transitioned_styles: Default::default(),
             cssom: CSSOM::default(),
             ownerless_style_sheet_scopes: HashMap::new(),
             image_resources: HashMap::new(),
             broken_image_resources: RefCell::new(None),
-            video_frames: HashMap::new(),
+            video_frames: Default::default(),
             document_image_resource_ids: HashSet::new(),
             maybe_animated_image_resource_ids: HashSet::new(),
             content_dpr_by_image_resource_id: HashMap::new(),
             use_counter: Default::default(),
-            responsive_image_selections: HashMap::new(),
+            responsive_image_selections: Default::default(),
             replaced_image_consumers: HashMap::new(),
-            responsive_image_auto_sizes: HashMap::new(),
+            responsive_image_auto_sizes: Default::default(),
             lazy_loaded_auto_sized_images: BTreeSet::new(),
             style_image_consumers: HashMap::new(),
             style_image_reference_revision: 0,
             style_state: Default::default(),
-            control_checked_state: HashMap::new(),
+            control_checked_state: Default::default(),
             radio_groups: HashMap::new(),
-            radio_memberships: HashMap::new(),
-            input_type_lifecycle_owners: HashSet::new(),
-            input_file_no_file_labels: HashMap::new(),
-            input_file_lists: RefCell::new(HashMap::new()),
-            input_image_click_locations: RefCell::new(HashMap::new()),
-            input_image_fallback_states: RefCell::new(HashMap::new()),
-            input_image_locales: RefCell::new(HashMap::new()),
-            option_selected_state: HashMap::new(),
-            option_dirty_state: HashSet::new(),
-            control_indeterminate_state: HashMap::new(),
-            control_value_state: HashMap::new(),
-            value_before_first_user_edit: HashMap::new(),
-            color_chooser_open: HashSet::new(),
-            control_value_dirty: HashSet::new(),
-            input_value_attribute_utf16: HashMap::new(),
+            radio_memberships: Default::default(),
+            input_type_lifecycle_owners: Default::default(),
+            input_file_no_file_labels: Default::default(),
+            input_file_lists: RefCell::default(),
+            input_image_click_locations: RefCell::default(),
+            input_image_fallback_states: RefCell::default(),
+            input_image_locales: RefCell::default(),
+            option_selected_state: Default::default(),
+            option_dirty_state: Default::default(),
+            control_indeterminate_state: Default::default(),
+            control_value_state: Default::default(),
+            value_before_first_user_edit: Default::default(),
+            color_chooser_open: Default::default(),
+            control_value_dirty: Default::default(),
+            input_value_attribute_utf16: Default::default(),
             input_value_sanitizer: None,
-            text_control_runtime: HashMap::new(),
-            text_control_selections: RefCell::new(HashMap::new()),
+            text_control_runtime: Default::default(),
+            text_control_selections: RefCell::default(),
             should_update_selection_after_layout: false,
-            scheduled_selectionchange_targets: HashSet::new(),
-            character_data_utf16: HashMap::new(),
-            text_control_last_change_was_user_edit: HashSet::new(),
-            control_autofill_state: HashMap::new(),
+            scheduled_selectionchange_targets: Default::default(),
+            character_data_utf16: Default::default(),
+            text_control_last_change_was_user_edit: Default::default(),
+            control_autofill_state: Default::default(),
             top_layer_elements: Vec::new(),
             state_preserving_atomic_move_in_progress: Default::default(),
             popup_lifecycle_state: Default::default(),
-            open_popovers: HashSet::new(),
-            invoked_popovers: HashMap::new(),
+            open_popovers: Default::default(),
+            invoked_popovers: Default::default(),
             popover_picker_pointerdown: None,
             fullscreen_element_stack: Vec::new(),
             css_target: None,
             viewport_style: None,
             svg_pan_translate: [0.; 2],
-            svg_user_transforms: HashMap::new(),
+            svg_user_transforms: Default::default(),
             svg_image_view_root: None,
             svg_image_view_spec: None,
             corresponding_svg_elements: Default::default(),
-            svg_use_instances: HashMap::new(),
-            svg_use_instance_status: HashMap::new(),
+            svg_use_instances: Default::default(),
+            svg_use_instance_status: Default::default(),
             svg_resource_documents: HashMap::new(),
             pending_svg_resource_document_fetches: Vec::new(),
             svg_use_inputs_revision: None,
@@ -6817,7 +6820,7 @@ impl PersistentDocument {
     fn ContainedTextDirectionality(
         &self,
         root: usize,
-        cache: &HashMap<usize, TextDirection>,
+        cache: &TrustedIdentityHashMap<usize, TextDirection>,
     ) -> Option<TextDirection> {
         for &child in self.arena[root].Children() {
             if self.arena[child].Type() == DOMNodeType::kText {
@@ -6846,7 +6849,7 @@ impl PersistentDocument {
     fn ResolveAutoDirectionality(
         &self,
         element: usize,
-        cache: &HashMap<usize, TextDirection>,
+        cache: &TrustedIdentityHashMap<usize, TextDirection>,
     ) -> Option<TextDirection> {
         if self.AutoDirectionalityUsesControlValue(element) {
             return Self::TextDirection(&self.ControlValue(element)).or(Some(TextDirection::kLtr));
@@ -11339,7 +11342,7 @@ impl PersistentDocument {
         }
     }
     fn SetSampledStyle(
-        styles: &mut HashMap<u64, BTreeMap<u64, Vec<CSSDeclaration>>>,
+        styles: &mut TrustedIdentityHashMap<u64, BTreeMap<u64, Vec<CSSDeclaration>>>,
         node: u64,
         effect: u64,
         declarations: Vec<CSSDeclaration>,
@@ -11369,7 +11372,7 @@ impl PersistentDocument {
             .filter_map(|(node_id, transform, opacity)| {
                 (transform || opacity).then_some((node_id, (transform, opacity)))
             })
-            .collect::<HashMap<_, _>>();
+            .collect::<TrustedIdentityHashMap<_, _>>();
         for (&node_id, &(transform, opacity)) in &next {
             browser_tracing::instant(
                 "style",
@@ -11770,17 +11773,11 @@ impl PersistentDocument {
         if self.arena[node].Type() != DOMNodeType::kElement {
             invalid_argument("tracked element target must be an element");
         }
-        if self.arena[node]
-            .tracked_element_sub_rects
-            .iter()
-            .any(|current| current.feature == tracked.feature)
-        {
-            invalid_argument("tracked element feature is already installed");
+        let rects = &mut self.arena[node].tracked_element_sub_rects;
+        match rects.binary_search_by_key(&tracked.feature, |current| current.feature) {
+            Ok(_) => invalid_argument("tracked element feature is already installed"),
+            Err(index) => rects.insert(index, tracked),
         }
-        self.arena[node].tracked_element_sub_rects.push(tracked);
-        self.arena[node]
-            .tracked_element_sub_rects
-            .sort_by_key(|current| current.feature);
         self.ScheduleElementTrackingUpdate(node_id);
         true
     }

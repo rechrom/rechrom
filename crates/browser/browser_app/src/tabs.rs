@@ -1,5 +1,6 @@
 //! Tab-strip state belongs to the embedding. The WebContents it holds can
 //! also be used independently of browser chrome.
+use foundation::StableSort;
 use browser::{web_contents::PageStatus, WebContents};
 
 pub struct Tab<P> {
@@ -131,7 +132,7 @@ impl<P> Tabs<P> {
             .iter()
             .chain(std::iter::once(&self.active))
             .collect();
-        tabs.sort_by_key(|tab| tab.id);
+        tabs.stable_sort_by_key(|tab| tab.id);
         tabs
     }
 }

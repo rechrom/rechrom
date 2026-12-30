@@ -11,6 +11,7 @@
 //! Window area's `WindowGlobalScope` with the fetch area's loader, so it
 //! stays in the facade.
 
+use foundation::StableSort;
 use crate::realm_global::WindowJavaScriptBindings;
 use javascript::javascript_runtime::*;
 use std::cell::RefCell;
@@ -130,7 +131,7 @@ impl WindowJavaScriptBindings {
         if due.is_empty() {
             return;
         }
-        due.sort_by_key(|(at, _)| *at);
+        due.stable_sort_by_key(|(at, _)| *at);
         for (_, entry) in due {
             let order = NextEnqueueOrder();
             match entry {

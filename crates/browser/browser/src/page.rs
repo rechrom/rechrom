@@ -5,6 +5,7 @@
 //! Page connects DOM mutation notifications and the style/layout/paint lifecycle;
 //! each engine owns its state and invalidation, like LocalFrameView lifecycle wiring.
 pub(crate) mod canvas_2d;
+use foundation::StableSort;
 use paint::artifact::DocumentImageContainerRecords as _;
 use dom::DOMLayoutMutations as _;
 pub(crate) mod lifecycle;
@@ -171,7 +172,7 @@ impl PageCompositorExecutor {
             *pending = waiting;
             due
         };
-        due.sort_by_key(|(at, _)| *at);
+        due.stable_sort_by_key(|(at, _)| *at);
         for (_, task) in due {
             let _ = self.executor.execute(task);
         }

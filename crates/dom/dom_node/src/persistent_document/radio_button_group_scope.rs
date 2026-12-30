@@ -22,6 +22,7 @@
 //! Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 //! Source: core/html/forms/radio_button_group_scope.cc:32-317;
 //! html_input_element.cc:899-908,1204-1255,1897-2023,2336-2364,2754-2766.
+use foundation::StableSort;
 use super::*;
 
 /// A form owns its own scope; connected unowned radios use their TreeScope.
@@ -101,7 +102,7 @@ impl PersistentDocument {
         if inputs.is_empty() {
             return;
         }
-        inputs.sort_by(|a, b| {
+        inputs.stable_sort_by(|a, b| {
             // TreeScope survives detachment, while boundary-point ordering
             // requires both nodes to be in the same current ordinary tree.
             let root_a = self.TreeRoot(*a);

@@ -2,6 +2,7 @@
 //! policy_value.cc:18-159; core/permissions_policy/document_policy_parser.cc:
 //! 35-258 and document_policy_features.json5:54-109. This policy is distinct
 //! from PermissionsPolicy's origin allowlists and is shared with its Loader.
+use foundation::StableSort;
 use std::{collections::BTreeMap, rc::Rc};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(u8)]
@@ -423,7 +424,7 @@ impl crate::persistent_document::PersistentDocument {
 /// source feature descriptors contain only booleans and the profiler enum.
 pub fn SerializeDocumentPolicy(state: &DocumentPolicyFeatureState) -> Option<String> {
     let mut entries = state.iter().collect::<Vec<_>>();
-    entries.sort_by_key(|(feature, _)| feature.Name());
+    entries.stable_sort_by_key(|(feature, _)| feature.Name());
     let mut result = Vec::with_capacity(entries.len());
     for (feature, value) in entries {
         let value = match value {

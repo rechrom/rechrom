@@ -5,6 +5,7 @@
 // cpp: third_party/blink/renderer/core/css/active_style_sheets.h:16-37
 // cpp: third_party/blink/renderer/core/css/active_style_sheets.cc:22-345
 
+use foundation::StableSort;
 use crate::media_value_change::MediaValueChange;
 use crate::rule_set::RuleSet;
 use foundation::TrustedIdentityHashSet;
@@ -245,7 +246,7 @@ pub fn CompareActiveStyleSheets(
     // order is immaterial, but their multiplicity matters for the diff.
     fn sorted_entries<S>(entries: &[ActiveStyleSheet<S>]) -> Vec<&ActiveStyleSheet<S>> {
         let mut sorted: Vec<_> = entries.iter().collect();
-        sorted.sort_unstable_by_key(|entry| entry.key());
+        sorted.stable_sort_by_key(|entry| entry.key());
         sorted
     }
     let old_sorted = sorted_entries(old_middle);

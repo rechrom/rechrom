@@ -1,4 +1,5 @@
 #![allow(non_snake_case)]
+use foundation::StableSort;
 use foundation::{kIndefiniteSize, LayoutUnit, Vector};
 use layout_base::internal::table_layout_algorithm_types::{
     CellBlockConstraint, ColspanCell, ColspanCells, Column, Columns, Row, Rows, RowspanCell,
@@ -50,7 +51,7 @@ pub fn ApplyCellConstraintsToColumnConstraints(
         column.Encompass(cell);
     }
     // Rust slice sort_by_key is stable, as required by std::stable_sort here.
-    colspan.sort_by_key(|cell| (cell.span, cell.start_column));
+    colspan.stable_sort_by_key(|cell| (cell.span, cell.start_column));
     DistributeColspanCellsToColumns(colspan, spacing, fixed, columns);
     let mut total = 0f32;
     for column in &mut columns.data {

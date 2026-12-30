@@ -160,6 +160,8 @@ pub mod threading_traits;
 pub mod touch_action;
 pub mod unicode;
 pub mod values_equivalent;
+mod stable_sort;
+pub use stable_sort::StableSort;
 pub mod vector_ext;
 pub mod wtf_size_t;
 pub mod wtf_uchar;

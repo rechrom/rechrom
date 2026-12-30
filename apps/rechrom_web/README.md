@@ -32,11 +32,12 @@ and runs `wasm-opt -Oz`. It caches the optimized module beside Cargo's
 output and reuses it while the linked bytes, optimizer version and flags
 stay the same.
 
-For Brotli delivery, both build scripts also support `--dedup`. This runs
-only Binaryen's duplicate function elimination and metadata stripping after
-the compact link. It can produce a smaller download even when the raw module
-is larger than with `-Oz`. Compare compressed sizes for the features you ship.
-The two modes have separate caches.
+For Brotli delivery, both build scripts also support `--dedup`. After the
+compact link, Binaryen strips metadata and repeats duplicate function
+elimination while the module shrinks. Merging identical callees can expose
+another set of identical callers. This costs extra time on a cache miss.
+The two modes have separate caches. Compare compressed sizes for the
+features you ship, since a larger module can compress better than `-Oz`.
 
 ```sh
 bash examples/browser-in-browser/build.sh --dedup --minimal-web-api --images

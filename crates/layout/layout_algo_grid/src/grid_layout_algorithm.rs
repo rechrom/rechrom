@@ -1,3 +1,4 @@
+use foundation::StableSort;
 use crate::{
     grid_baseline_accumulator::GridBaselineAccumulator,
     grid_break_token_data::{GridBreakTokenData, GridItemPlacementData},
@@ -2360,7 +2361,7 @@ impl GridLayoutAlgorithm {
             } else {
                 (kForRows, kForColumns)
             };
-            reordered.sort_by_key(|p| {
+            reordered.stable_sort_by_key(|p| {
                 let item = unsafe { &**p };
                 (item.SetIndices(first).begin, item.SetIndices(second).begin)
             });

@@ -1,6 +1,7 @@
 //! One independent Page domain. Document tasks and Page rendering execute only
 //! on its document owner. Frame delivery merely enqueues rendering opportunities;
 //! move-only CompositorFrames cross into the window-owned Viz domain.
+use foundation::StableSort;
 use crate::{
     begin_frame_source::BeginFrame,
     chrome::web_contents,
@@ -2104,7 +2105,7 @@ fn compositor_sequence(
                 .into_iter()
                 .partition(|(due, _)| *due <= ready_at);
             delayed_tasks = waiting;
-            due.sort_by_key(|(due, _)| *due);
+            due.stable_sort_by_key(|(due, _)| *due);
             queued_commands.extend(
                 due.into_iter()
                     .map(|(_, task)| ImplCommand::RunTask { due: None, task }),

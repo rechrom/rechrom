@@ -39,6 +39,7 @@
 //! a task already running runs to completion (no forcible V8-style
 //! TerminateExecution yet).
 
+use foundation::StableSort;
 use crate::workers::cross_thread_port::CrossThreadPortMessage;
 use crate::workers::messaging_proxy::{
     CrossThreadSourceLocation, DedicatedWorkerObjectProxy, WorkerChannels, WorkerTask,
@@ -450,7 +451,7 @@ impl WorkerEventLoop<'_> {
                 .into_iter()
                 .map(|(at, id)| (at, Due::WebScheduling(id))),
         );
-        due.sort_by_key(|(at, _)| *at);
+        due.stable_sort_by_key(|(at, _)| *at);
         for (_, entry) in due {
             let order = tasks.NextEnqueueOrder();
             match entry {

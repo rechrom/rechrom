@@ -1,5 +1,6 @@
 #![allow(non_snake_case)]
 
+use foundation::StableSort;
 use foundation::{HeapVector, Traceable, Visitor, WtfSizeT};
 use layout_base::internal::block_node::BlockNode;
 use layout_style::style::computed_style_initial_values::ComputedStyleInitialValues;
@@ -58,7 +59,7 @@ impl FlexChildIterator {
             child = child.NextSibling();
         }
         if needs_sort {
-            children.sort_by_key(|entry| entry.order);
+            children.stable_sort_by_key(|entry| entry.order);
         }
         Self {
             children_: children,

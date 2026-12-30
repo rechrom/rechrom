@@ -3,6 +3,7 @@
 //! core/dom/element.cc:5725-5752,14166-14199.
 //! The Element rare-data owner retains membership. Layout supplies only the
 //! original pseudo scroll area's small snap/geometry facts, never a new tree.
+use foundation::StableSort;
 use super::{DOMNodeType, PersistentDocument};
 pub use foundation::overscroll::{
     OverscrollAction as DOMOverscrollAction, OverscrollGeometry as DOMOverscrollGeometry,
@@ -401,7 +402,7 @@ impl PersistentDocument {
             if tracker.needs_dom_sort {
                 tracker
                     .members
-                    .sort_by(|&a, &b| self.CompareOverscrollDOMOrder(a, b));
+                    .stable_sort_by(|&a, &b| self.CompareOverscrollDOMOrder(a, b));
                 tracker.needs_dom_sort = false;
             }
         }

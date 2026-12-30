@@ -5,6 +5,7 @@
 //! does not exist at this revision).
 //! Source ranges come from the parser's SourceObserver calls, never a brace walker.
 #![allow(non_snake_case, unused_variables)]
+use foundation::StableSort;
 use memory_allocator::MemoryAllocator;
 use style_model::css_registry::{CSSModule, CSS_REGISTRY};
 use crate::{
@@ -1090,7 +1091,7 @@ pub(crate) fn ParseWithImportPolicy(
     observer
         .diagnostics
         .extend(VALUE_DIAGNOSTICS.with(|values| std::mem::take(&mut *values.borrow_mut())));
-    observer.ranges.sort_by_key(|range| range.header_start);
+    observer.ranges.stable_sort_by_key(|range| range.header_start);
     let mut rule_extents: style_model::css_module_storage!(CSSOMEditing, Vec<SourceRuleExtent, MemoryAllocator>) =
         std::array::from_fn(|_| Vec::new_in(allocators.parsed.clone()));
     if let (Some(dest), Some(list)) = (rule_extents.first_mut(), observer.extents.first_mut()) {

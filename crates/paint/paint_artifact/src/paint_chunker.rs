@@ -330,11 +330,9 @@ impl PaintChunker {
         let data = metadata
             .region_capture_data
             .get_or_insert_with(|| Box::new(Vec::new()));
-        if let Some(entry) = data.iter_mut().find(|(old_id, _)| *old_id == crop_id) {
-            entry.1 = rect;
-        } else {
-            data.push((crop_id, rect));
-            data.sort_by_key(|(id, _)| *id);
+        match data.binary_search_by_key(&crop_id, |(id, _)| *id) {
+            Ok(index) => data[index].1 = rect,
+            Err(index) => data.insert(index, (crop_id, rect)),
         }
         created
     }
