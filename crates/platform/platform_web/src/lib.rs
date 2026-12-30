@@ -11,6 +11,8 @@ mod fonts;
 pub use fonts::WebFontProvider;
 mod images;
 pub use images::WebImageProvider;
+mod audio;
+pub use audio::{WebAudioDecoders, WebAudioDeviceFactory, WebMediaProvider};
 mod video;
 pub use video::WebVideoDecoderService;
 mod intl;

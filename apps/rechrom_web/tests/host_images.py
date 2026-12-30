@@ -1,4 +1,4 @@
-"""Exercise the minimal WebImageProvider through Rechrom's rendered pixels."""
+"""Exercise WebImageProvider through Rechrom's rendered pixels."""
 
 import argparse
 import base64

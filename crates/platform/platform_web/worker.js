@@ -96,7 +96,7 @@ const rechrom = {
   fetch_cancel(id) { send({ type: 'cancel', id }); },
 };
 
-// Keep the synchronous image and video decoder ABIs. Only the calling Wasm Worker
+// Keep the synchronous codec ABIs. Only the calling Wasm Worker
 // waits. The codec Worker replies directly, without a task on this loop.
 function codecChannel(type) {
   let port;
@@ -135,6 +135,64 @@ function imageImports() {
       return call('copy', { index, bytes }) ? state[1] >>> 0 : -1;
     },
     discard,
+  };
+}
+
+function audioImports() {
+  const probe = codecChannel('audio');
+  const file = codecChannel('audioFile');
+  let audible = false;
+  const decoders = new Map();
+  let nextId = 1;
+  const info = ptr => new Float64Array(memory.buffer, ptr, 4);
+  return {
+    supports(ptr, length) {
+      return probe.call('supports', { codec: read(ptr, length), sampleRate: 48000, numberOfChannels: 2 });
+    },
+    configure(ptr, length, sampleRate, numberOfChannels, extra, size) {
+      const channel = codecChannel('audio');
+      if (!channel.call('configure', {
+        codec: read(ptr, length), sampleRate, numberOfChannels,
+        extra: new Uint8Array(memory.buffer, extra, size),
+      })) {
+        channel.discard();
+        return 0;
+      }
+      const id = nextId++;
+      decoders.set(id, channel);
+      return id;
+    },
+    decode(id, ptr, length, timestamp, trimStart, trimEnd, out) {
+      return decoders.get(id).call('decode', {
+        bytes: new Uint8Array(memory.buffer, ptr, length), timestamp, trimStart, trimEnd, info: info(out),
+      });
+    },
+    drain(id, out) { return decoders.get(id).call('drain', { info: info(out) }); },
+    copy_plane(id, index, ptr, length) {
+      return (id ? decoders.get(id) : file).call('copy', {
+        index, samples: new Float32Array(memory.buffer, ptr, length),
+      });
+    },
+    reset(id) { return decoders.get(id).call('reset'); },
+    close_decoder(id) {
+      decoders.get(id).discard();
+      decoders.delete(id);
+    },
+    decode_file(ptr, length, rate, out) {
+      return file.call('decode', {
+        bytes: new Uint8Array(memory.buffer, ptr, length), rate, info: new Uint32Array(memory.buffer, out, 2),
+      });
+    },
+    release_file: file.discard,
+    output(ptr, length, rate) {
+      // The render thread owns the borrowed slice for this call only.
+      const view = new Float32Array(memory.buffer, ptr, length);
+      // Skip silent video clocks, preserve all gaps once sound starts.
+      audible ||= view.some(value => value !== 0);
+      if (!audible) return;
+      const samples = view.slice();
+      send({ type: 'audioOutput', samples, rate, time: performance.timeOrigin + performance.now() }, [samples.buffer]);
+    },
   };
 }
 
@@ -190,6 +248,7 @@ self.onmessage = async ({ data: msg }) => {
         imports.fonts = fontImports(memory, msg.fonts);
         const modules = new Set(WebAssembly.Module.imports(msg.module).map(i => i.module));
         if (modules.has('images')) imports.images = imageImports();
+        if (modules.has('audio')) imports.audio = audioImports();
         if (modules.has('video')) imports.video = videoImports();
         if (modules.has('intl') || modules.has('scriptruntime')) {
           loading = Promise.all([

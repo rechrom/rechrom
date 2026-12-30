@@ -190,25 +190,30 @@ impl Browser {
         }
         let images = option_env!("RECHROM_WEB_IMAGES").map_or(!minimal, |flag| flag == "1");
         if images {
-            if minimal && option_env!("RECHROM_BUILTIN_AVIF").is_none() {
+            if option_env!("RECHROM_BUILTIN_AVIF").is_none() {
                 options.images = Some(Arc::new(platform_web::WebImageProvider));
             } else {
                 options.images = Some(Arc::new(browser_app::DefaultImageProvider));
             }
         }
-        // Keep each concrete service reachable only from its selected preset.
-        match option_env!("RECHROM_WEB_MEDIA") {
-            Some("audio") => options.media = Some(Arc::new(browser_app::DefaultMediaProvider::audio_only())),
-            Some("none") => {}
-            None if minimal => {}
-            mode => {
-                context_options.media.video = Some(Arc::new(platform_web::WebVideoDecoderService));
-                options.media = Some(Arc::new(if mode == Some("video") {
-                    browser_app::DefaultMediaProvider::video_only()
-                } else {
-                    browser_app::DefaultMediaProvider::default()
-                }));
-            }
+        let (audio, video) = match option_env!("RECHROM_WEB_MEDIA") {
+            Some("audio") => (true, false),
+            Some("video") => (false, true),
+            Some("none") => (false, false),
+            None if minimal => (false, false),
+            _ => (true, true),
+        };
+        if video {
+            context_options.media.video = Some(Arc::new(platform_web::WebVideoDecoderService));
+        }
+        if audio || video {
+            options.media = Some(Arc::new(platform_web::WebMediaProvider {
+                audio: if audio { Some(Arc::new(platform_web::WebAudioDecoders)) } else { None },
+            }));
+        }
+        // Web Audio can render a graph even without HTML media decoders.
+        if audio || (!minimal && quickjs) {
+            context_options.media.audio = Some(Arc::new(platform_web::WebAudioDeviceFactory));
         }
         let (tx, messages) = mpsc::channel();
         let mut app = Application::new(

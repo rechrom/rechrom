@@ -63,6 +63,36 @@ function touchHistory(event, x, y) {
   if (n) return new Uint8Array(data.buffer, 0, n * Float64Array.BYTES_PER_ELEMENT);
 }
 
+// OfflineAudioContext is a Window API. Each decodeAudioData call already
+// owns a separate WASI worker, so only that thread waits for its result.
+function decodeAudioFile(port) {
+  let buffer;
+  port.onmessage = async ({ data: request }) => {
+    const { op, rate, state, samples, index } = request;
+    if (op === 'discard') {
+      buffer = undefined;
+      port.close();
+      return;
+    }
+    let ok = false;
+    try {
+      if (op === 'decode') {
+        const context = new OfflineAudioContext(1, 1, rate);
+        buffer = await context.decodeAudioData(request.bytes.slice().buffer);
+        request.info.set([buffer.length, buffer.numberOfChannels]);
+      } else {
+        samples.set(buffer.getChannelData(index));
+      }
+      ok = true;
+    } catch {
+      buffer = undefined;
+    } finally {
+      Atomics.store(state, 0, ok ? 1 : -1);
+      Atomics.notify(state, 0, 1);
+    }
+  };
+}
+
 export async function createBrowser({ canvas, url = 'about:home', transport = localFetch, textInput = createTextInput, fonts = true,
   initialHeapMiB = 672, mainThreadPolicy, userAgent,
   wasm = new URL('./rechrom.wasm', import.meta.url), onFirstFrame, onTitle, onBrowserMessage, onMemoryUsage, onError = console.error }) {
@@ -258,7 +288,8 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
     try {
       let worker = codecs.get(type);
       if (!worker) {
-        const url = type === 'images' ? new URL('./images.js', import.meta.url) : new URL('./video.js', import.meta.url);
+        const url = type === 'images' ? new URL('./images.js', import.meta.url)
+          : type === 'audio' ? new URL('./audio.js', import.meta.url) : new URL('./video.js', import.meta.url);
         worker = new Worker(url, { type: 'module' });
         workers.add(worker);
         codecs.set(type, worker);
@@ -269,7 +300,38 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
       fail(error);
     }
   }
+  // One mixer per browser, one schedule per engine output thread. Keep a
+  // short lead for message jitter and never replay a background tab's backlog.
+  let audioContext;
+  function resumeAudio() {
+    if (audioContext && audioContext.state !== 'running') audioContext.resume().catch(() => {});
+  }
+  for (const event of ['pointerup', 'keydown']) canvas.addEventListener(event, resumeAudio, { signal });
+  signal.addEventListener('abort', () => audioContext?.close().catch(() => {}));
+  function playAudio({ samples, rate, time }, next) {
+    if (performance.timeOrigin + performance.now() - time > 150) return 0;
+    try {
+      const ctx = audioContext ??= new AudioContext();
+      if (ctx.state !== 'running') return 0;
+      if (next > ctx.currentTime + 0.15) return next;
+      const buffer = ctx.createBuffer(2, samples.length / 2, rate);
+      for (let i = 0; i < 2; i++) {
+        const plane = buffer.getChannelData(i);
+        for (let j = 0; j < plane.length; j++) plane[j] = samples[2 * j + i];
+      }
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(ctx.destination);
+      const when = next > ctx.currentTime ? next : ctx.currentTime + 0.04;
+      source.start(when);
+      return when + buffer.duration;
+    } catch {
+      // The output device is optional. Keep the media clock running.
+      return 0;
+    }
+  }
   function startWorker(options) {
+    let nextAudioTime = 0;
     // Rust writes the panic header to stderr before trapping. fd_write
     // can split a line. Only expose the thread name and source location.
     let fragment = '', diagnostic;
@@ -330,7 +392,9 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
             }).catch(error => { if (!signal.aborted) onError(error); });
           }
           break;
-        case 'images': case 'video': connectCodec(m.type, m.port); break;
+        case 'audioFile': decodeAudioFile(m.port); break;
+        case 'audioOutput': nextAudioTime = playAudio(m, nextAudioTime); break;
+        case 'images': case 'video': case 'audio': connectCodec(m.type, m.port); break;
         case 'spawn': startWorker({ tid: m.tid, arg: m.arg }); break;
         case 'finished': workers.delete(worker); break;
         case 'wake': post('wake'); break;

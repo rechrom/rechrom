@@ -13,6 +13,8 @@ platform = { path = "../platform" }
 network_transport = { path = "../../base/network_transport" }
 interaction = { path = "../../interaction/interaction" }
 media = { path = "../../media/media" }
+webaudio = { path = "../../media/webaudio" }
+symphonia = { version = "0.6.1", default-features = false, features = ["pcm", "alac"] }
 memory_allocator = { path = "../../base/memory_allocator" }
 foundation = { path = "../../base/foundation" }
 fileapi = { path = "../../script/webapi/fileapi" }

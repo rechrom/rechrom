@@ -17,7 +17,7 @@ rustup target add wasm32-wasip1-threads
 bash apps/rechrom_web/build.sh
 ```
 
-The build writes `rechrom.js`, `fonts.js`, `images.js`, `memory.js`, `text_codec.js`,
+The build writes `rechrom.js`, `audio.js`, `fonts.js`, `images.js`, `memory.js`, `text_codec.js`,
 `text_input.js`, `video.js`, `worker.js`, `wasi.js` and `rechrom.wasm`
 in `target/web/`. The default build also writes `intl.js`. Deploy the files
 from the same build together.
@@ -597,10 +597,10 @@ entropy. Internal operations such as CSP hashing are independent.
 
 ### Bitmap images
 
-The full app injects `DefaultImageProvider`. The core preset omits bitmap
-decoders. Use `--no-images` to omit them from the full app.
+The full app and `--minimal-web-api --images` use
+`platform_web::WebImageProvider`. The core preset omits bitmap decoders
+by default. Use `--no-images` to omit them from the full app.
 
-`--minimal-web-api --images` injects `platform_web::WebImageProvider`.
 The loader still checks file signatures, selects the ICO/CUR entry and
 retains cursor hotspots. A shared codec Worker decodes JPEG, PNG, GIF,
 WebP, BMP and AVIF using WebCodecs `ImageDecoder`. It returns the original
@@ -615,9 +615,9 @@ provider tests a small AVIF bitmap before advertising it to HTTP and
 typed picture sources. A host with neither AVIF path can use PNG fallback
 sources. Direct unsupported image URLs fail through the normal loader.
 
-Use `--minimal-web-api --builtin-avif` for the same built-in bitmap codecs
-as the full app, independent of host support. Video playback is separate.
-With the `--minimal-web-api --images` example running, use
+Use `--builtin-avif` to select the built-in bitmap codecs independently
+of host support in either preset. Video playback is separate.
+With the browser-in-browser example served by `serve.py`, use
 `python3 apps/rechrom_web/tests/host_images.py` in Chromium to verify
 WebCodecs, Canvas snapshots, icon selection and picture fallback.
 
@@ -666,19 +666,30 @@ image provider. Use `--images` for bitmap posters in a minimal build.
 When video decoding is enabled, the Web platform probes the host's
 WebCodecs `VideoDecoder` in a Worker. Supported H.264, HEVC, VP8, VP9
 and AV1 streams use that service. H.264 and HEVC use Annex B. The adapter
-copies 8-bit I420 or NV12 pictures into the player's NV12 planes. The
-existing software AV1 decoder remains available when the host cannot
-configure a decoder. The host does not receive a URL or a media element.
-Rechrom still handles loading, demuxing, timing, seeking and rendering.
-Audio decoding uses the existing silent output device on Web.
+copies 8-bit I420 or NV12 pictures into the player's NV12 planes. The Web
+build only advertises video codecs supported by the host. The host does
+not receive a URL or a media element. Rechrom still handles loading,
+demuxing, timing, seeking and rendering.
+
+The audio Worker uses WebCodecs `AudioDecoder` for MP3, AAC, Opus, Vorbis
+and FLAC when supported. PCM and ALAC remain in Wasm. Web Audio
+`decodeAudioData` uses the host's `OfflineAudioContext` for whole-file
+decoding and resampling. Playback and Web Audio graphs share one host
+`AudioContext` per browser for output. Host autoplay policy applies.
+When the context is suspended, interact with the canvas to resume sound.
+Disposing the browser closes its audio context. If the host rejects an audio
+file, the engine can still decode PCM and ALAC through its file reader.
 
 Run `python3 apps/rechrom_web/tests/video.py` with Playwright, an H.264-capable
 Chromium and FFmpeg with libx264 to check playback and seeking.
+Run `python3 apps/rechrom_web/tests/audio.py` with the same setup to verify
+AAC and ALAC output through a host analyser, resampling and cleanup.
 
 For custom profiles, register `browser_app::web_modules::HTMLMedia` in
 `features.web_api` for the playback API and set `Options.media` for the
 decoder provider. For example, `--minimal-web-api --video-only` selects
-HTMLMedia with `Some(Arc::new(browser_app::DefaultMediaProvider::video_only()))`.
+HTMLMedia with `platform_web::WebMediaProvider { audio: None }` and the
+platform video service.
 Video runs with a silent clock. An audio-only provider can play the audio
 track of a video. Untyped sources can require a request to identify tracks.
 Leave `media` unset and omit HTMLMedia to exclude both. Constructing a
@@ -716,9 +727,9 @@ For media, pass `--no-media PATH` for a full build without playback, or
 single-stream builds using `--minimal-web-api`. Supply `--no-images PATH`
 and `--minimal-with-images PATH` for the two bitmap overrides. Pass
 `--minimal-no-script PATH` for a core build with `--no-script` and
-`--minimal-host-script PATH` for the core host VM build. The AV1
-decoder is shared by AVIF and video and should disappear only when both
-are omitted.
+`--minimal-host-script PATH` for the core host VM build. Only the optional
+`--builtin-avif` image provider should retain the software AV1 decoder.
+Use `--minimal-builtin-avif PATH` to check that build.
 
 ## Internationalization
 

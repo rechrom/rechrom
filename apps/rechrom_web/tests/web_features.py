@@ -6,7 +6,7 @@ from pathlib import Path
 
 def check(
     module: bytes, name: str, *, worker: bool, guest_wasm: bool,
-    crypto: bool, media: str, images: bool, runtime: str = 'quickjs', host_images: bool = False,
+    crypto: bool, media: str, images: bool, runtime: str = 'quickjs', builtin_images: bool = False,
     html_media: bool | None = None, svg: bool = True, svg_dom: bool = False,
     canvas: bool | None = None,
 ) -> None:
@@ -52,10 +52,11 @@ def check(
     playback = root / "crates/script/webapi/webapi_html/src/media_element.js"
     expect("HTML media bootstrap", playback.read_bytes(), html_media)
     expect("HTML media element algorithms", b"webapi_html/src/html_media_element.rs", html_media)
-    # AVIF images also use rav1d. Only the video adapter is specific to playback.
     expect("HTML media pipeline", b"media-pipeline", media != "none")
-    expect("Opus audio decoder", b"opus-decoder-", media in ("full", "audio"))
-    expect("AV1 video decoder", b"media/media/src/dav1d_video_decoder.rs", media in ("full", "video"))
+    expect("host audio decoder", b"\x05audio\x0bdecode_file", media in ("full", "audio"))
+    expect("host video decoder", b"\x05video\x09copy_nv12", media in ("full", "video"))
+    expect("software Opus decoder", b"opus-decoder-", False)
+    expect("software AV1 video decoder", b"media/media/src/dav1d_video_decoder.rs", False)
     # SVG has a document decoder, separate from bitmap providers. Minimal
     # builds keep the renderer unless the entire capability is excluded.
     expect("SVG DOM bootstrap", b"class SVGSVGElement extends SVGGraphicsElement", svg_dom)
@@ -73,7 +74,7 @@ def check(
         expect("bitmap factory", b"idlOperation(globalThis, 'createImageBitmap',", canvas)
         expect("canvas encoder", b"canvas_async_blob_creator.rs", canvas)
     # Probe decoder-specific paths only.
-    builtin = images and not host_images
+    builtin = images and builtin_images
     expect("bitmap decoder", b"image_decoders/src/skia_image_decoder.rs", builtin)
     # Both providers use the same icon directory selection and AVIF signature parser.
     expect("ICO directory", b"ICO image overlaps directory", images)
@@ -82,9 +83,9 @@ def check(
     expect("GIF decoder", b"/src/codecs/gif.rs", builtin)
     expect("WebP decoder", b"/src/codecs/webp/decoder.rs", builtin)
     expect("JPEG decoder", b"zune-jpeg/src", builtin)
-    expect("host image decoder", b"\x06images\x09copy_rgba", host_images)
+    expect("host image decoder", b"\x06images\x09copy_rgba", images and not builtin)
     expect("built-in AVIF decoder", b"container and decoded alpha presence disagree", builtin)
-    expect("shared AV1 decoder", b"rav1d/src", builtin or media in ("full", "video"))
+    expect("shared AV1 decoder", b"rav1d/src", builtin)
     expect("EXR codec", b"/exr-", False)
     expect("TIFF codec", b"/tiff-", False)
     print(
@@ -112,8 +113,7 @@ if __name__ == "__main__":
     parser.add_argument("--minimal-no-script", type=Path, help="core preset without a JS runtime")
     parser.add_argument("--minimal-host-script", type=Path, help="core preset using the browser VM")
     args = parser.parse_args()
-    # The full build is a positive control for every probe. An encoding
-    # change must never look like a successful removal.
+    # The full build is the positive control for host providers.
     check(args.full.read_bytes(), "full", canvas=True, worker=True, svg_dom=True, guest_wasm=True, crypto=True, media="full", images=True)
     check(args.minimal.read_bytes(), "minimal", canvas=False, worker=False, guest_wasm=False, crypto=False, media="none", images=False)
     if args.no_guest_wasm:
@@ -133,12 +133,12 @@ if __name__ == "__main__":
         check(args.no_images.read_bytes(), "no-images", worker=True, svg_dom=True, guest_wasm=True, crypto=True, media="full", images=False)
     if args.minimal_with_images:
         check(
-            args.minimal_with_images.read_bytes(), "minimal-with-images", host_images=True,
+            args.minimal_with_images.read_bytes(), "minimal-with-images",
             worker=False, guest_wasm=False, crypto=False, media="none", images=True,
         )
     if args.minimal_builtin_avif:
         check(
-            args.minimal_builtin_avif.read_bytes(), "minimal-builtin-avif",
+            args.minimal_builtin_avif.read_bytes(), "minimal-builtin-avif", builtin_images=True,
             worker=False, guest_wasm=False, crypto=False, media="none", images=True,
         )
     for name, path, enabled in [

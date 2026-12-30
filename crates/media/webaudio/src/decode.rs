@@ -25,6 +25,7 @@ mod opus;
 use std::io::Cursor;
 use std::sync::{Arc, OnceLock};
 
+use symphonia::core::audio::GenericAudioBufferRef;
 use symphonia::core::codecs::audio::{AudioCodecParameters, AudioDecoder, AudioDecoderOptions};
 use symphonia::core::codecs::registry::CodecRegistry;
 use symphonia::core::codecs::CodecParameters;
@@ -32,6 +33,7 @@ use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::FormatOptions;
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
+use symphonia::core::packet::Packet;
 
 use crate::nodes::AudioBufferData;
 use crate::renderer::{Notification, NotificationQueue};
@@ -70,7 +72,36 @@ pub trait AudioDecoderProvider: Send + Sync {
     /// MediaClient::IsDecoderSupportedAudioType. Does not create a decoder.
     fn supports_codec(&self, codec: AudioCodec) -> bool;
     fn create_decoder(&self, params: &AudioCodecParameters) -> Option<Box<dyn AudioDecoder>>;
+    fn create_stream_decoder(&self, params: &AudioCodecParameters) -> Option<Box<dyn AudioStreamDecoder>> {
+        Some(Box::new(self.create_decoder(params)?))
+    }
     fn decode_file(&self, bytes: &[u8], sample_rate: f32) -> Result<AudioBufferData, String>;
+}
+
+/// media/base/audio_decoder.h: AudioDecoder::Decode can return output for
+/// an earlier input. Preserve its timestamp and drain delayed output at EOS.
+/// A synchronous Symphonia decoder completes the current packet immediately.
+pub trait AudioStreamDecoder: Send {
+    fn reset(&mut self);
+    /// None input drains one more buffer. None output while draining means EOS.
+    fn decode_packet(
+        &mut self,
+        input: Option<(&Packet, f64)>,
+    ) -> symphonia::core::errors::Result<Option<(GenericAudioBufferRef<'_>, f64)>>;
+}
+
+impl AudioStreamDecoder for Box<dyn AudioDecoder> {
+    fn reset(&mut self) {
+        self.as_mut().reset();
+    }
+
+    fn decode_packet(
+        &mut self,
+        input: Option<(&Packet, f64)>,
+    ) -> symphonia::core::errors::Result<Option<(GenericAudioBufferRef<'_>, f64)>> {
+        let Some((packet, timestamp)) = input else { return Ok(None) };
+        Ok(Some((self.decode(packet)?, timestamp)))
+    }
 }
 
 pub struct BuiltinAudioDecoders;
@@ -141,7 +172,17 @@ pub fn DecodeAudioData(
 // Source: third_party/blink/renderer/platform/audio/audio_bus.cc:815-832
 // (AudioBus::CreateBusFromInMemoryAudioFile with mix_to_mono = false).
 pub fn DecodeAudioFile(bytes: &[u8], sample_rate: f32) -> Result<AudioBufferData, String> {
-    let decoded = DecodeAudioFileData(bytes).ok_or_else(|| DECODE_ERROR_MESSAGE.to_owned())?;
+    DecodeAudioFileWith(&BuiltinAudioDecoders, bytes, sample_rate)
+}
+
+/// Use only the selected packet decoders. A platform file reader can defer
+/// unsupported files here without pulling in the full software registry.
+pub fn DecodeAudioFileWith(
+    provider: &dyn AudioDecoderProvider,
+    bytes: &[u8],
+    sample_rate: f32,
+) -> Result<AudioBufferData, String> {
+    let decoded = DecodeAudioFileData(provider, bytes).ok_or_else(|| DECODE_ERROR_MESSAGE.to_owned())?;
     if (decoded.sample_rate - sample_rate).abs() < f32::EPSILON || sample_rate <= 0.0 {
         return Ok(decoded);
     }
@@ -174,7 +215,7 @@ pub fn FileReaderCodecs() -> &'static CodecRegistry {
 // Source: content/renderer/media/audio_decoder.cc:36-114 (DecodeAudioFileData)
 // over media/filters/audio_file_reader.cc:55-215 (Open, Read) and :316-344
 // (OnOutput).
-fn DecodeAudioFileData(bytes: &[u8]) -> Option<AudioBufferData> {
+fn DecodeAudioFileData(provider: &dyn AudioDecoderProvider, bytes: &[u8]) -> Option<AudioBufferData> {
     // AudioFileReader::OpenDemuxer: probe the container by content (no MIME
     // type or extension hint; FFmpegGlue::OpenContext probes the bytes),
     // then take the first audio stream.
@@ -188,7 +229,7 @@ fn DecodeAudioFileData(bytes: &[u8]) -> Option<AudioBufferData> {
     })?;
 
     // AudioFileReader::OpenDecoder.
-    let mut decoder = BuiltinAudioDecoders.create_decoder(&codec_params)?;
+    let mut decoder = provider.create_decoder(&codec_params)?;
 
     // AudioFileReader::Read: decode every packet of the stream. The end of
     // the stream, a demuxer error, a decode error, or (OnOutput) a midstream

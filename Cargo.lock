@@ -4325,6 +4325,8 @@ dependencies = [
  "platform",
  "raster",
  "skia",
+ "symphonia",
+ "webaudio",
 ]
 
 [[package]]

@@ -46,8 +46,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use symphonia::core::codecs::audio::AudioDecoder;
-use webaudio::decode::AudioDecoderProvider;
+use webaudio::decode::{AudioDecoderProvider, AudioStreamDecoder};
 use symphonia::core::codecs::video::well_known::extra_data::{
     VIDEO_EXTRA_DATA_ID_AV1_DECODER_CONFIG, VIDEO_EXTRA_DATA_ID_AVC_DECODER_CONFIG,
     VIDEO_EXTRA_DATA_ID_HEVC_DECODER_CONFIG, VIDEO_EXTRA_DATA_ID_VP9_DECODER_CONFIG,
@@ -248,7 +247,7 @@ struct Demuxer {
     format: Box<dyn FormatReader>,
     /// None for a video-only resource, whose time source is a silent
     /// stream (Chromium's WallClockTimeSource when no audio renders).
-    decoder: Option<Box<dyn AudioDecoder>>,
+    decoder: Option<Box<dyn AudioStreamDecoder>>,
     /// The container has a video stream.
     has_video: bool,
     /// The video stream's natural size from its config.
@@ -544,7 +543,7 @@ impl Demuxer {
                 format_ended: false,
             });
         };
-        let decoder = provider.create_decoder(&params).ok_or(PipelineStatus::DecoderErrorNotSupported)?;
+        let decoder = provider.create_stream_decoder(&params).ok_or(PipelineStatus::DecoderErrorNotSupported)?;
         let sample_rate = params.sample_rate.unwrap_or(0);
         let channels = params.channels.as_ref().map_or(0, |channels| channels.count());
         // FFmpegDemuxer's duration: the stream's, else unknown (infinite
@@ -749,20 +748,23 @@ impl Demuxer {
             return self.ReadSilence();
         }
         let packet = match self.NextPacket(self.track_id) {
-            PacketRead::Packet(packet) => packet,
-            PacketRead::EndOfStream => return ReadResult::EndOfStream,
+            PacketRead::Packet(packet) => Some(packet),
+            PacketRead::EndOfStream => None,
             PacketRead::Error(status) => return ReadResult::Error(status),
             PacketRead::Aborted => return ReadResult::Aborted,
         };
-        let timestamp = self
-            .time_base
-            .and_then(|time_base| time_base.calc_time(packet.pts))
-            .map(|time| time.as_secs_f64());
+        let input = packet.as_ref().map(|packet| {
+            let timestamp = self.time_base.and_then(|base| base.calc_time(packet.pts))
+                .map_or(self.next_timestamp, |time| time.as_secs_f64());
+            (packet, timestamp)
+        });
         let Some(decoder) = self.decoder.as_mut() else {
             return ReadResult::EndOfStream;
         };
-        let buffer = match decoder.decode(&packet) {
-            Ok(buffer) => buffer,
+        let (buffer, timestamp) = match decoder.decode_packet(input) {
+            Ok(Some(output)) => output,
+            Ok(None) if input.is_none() => return ReadResult::EndOfStream,
+            Ok(None) => return ReadResult::Nothing,
             Err(SymphoniaError::DecodeError(_)) | Err(SymphoniaError::IoError(_)) => return ReadResult::Nothing,
             Err(_) => return ReadResult::Error(PipelineStatus::PipelineErrorDecode),
         };
@@ -783,7 +785,6 @@ impl Demuxer {
             }
         }
         buffer.copy_to_vecs_planar::<f32>(&mut self.planes);
-        let timestamp = timestamp.unwrap_or(self.next_timestamp);
         self.next_timestamp = timestamp + frames as f64 / rate.max(1) as f64;
         let channels = self.planes.iter().take(channels).map(|plane| plane[..frames.min(plane.len())].to_vec()).collect();
         ReadResult::Buffer(AudioBuffer {
