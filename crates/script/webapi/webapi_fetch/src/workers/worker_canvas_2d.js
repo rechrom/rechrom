@@ -404,7 +404,8 @@
 
   context2DPrototype = OffscreenCanvasRenderingContext2D.prototype;
   for (const [name, value] of Object.entries({
-    OffscreenCanvasRenderingContext2D, Path2D, CanvasGradient, CanvasPattern, TextMetrics,
+    ...(hasOffscreen ? { OffscreenCanvasRenderingContext2D } : {}),
+    Path2D, CanvasGradient, CanvasPattern, TextMetrics,
   })) {
     exposeGlobal(name, value);
   }

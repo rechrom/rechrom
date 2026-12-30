@@ -91,10 +91,6 @@ fn main() {
                 // WindowOrWorkerGlobalScopeScheduler::scheduler): the Window
                 // store's DOMScheduler (webapi_fetch `scheduler`).
                 "scheduler",
-                // createImageBitmap (image_bitmap_factories.idl,
-                // ImageBitmapFactories): the canvas area's
-                // `image_bitmap::CreateImageBitmap` in the Window's store.
-                "createImageBitmap",
             ],
         },
         Binding {
@@ -424,6 +420,13 @@ fn main() {
     webidl_codegen::GenerateBindingsWithPartials(
         core,
         &[("PERFORMANCE_TIMELINE", entries)],
-        &[("PERFORMANCE_MEMBERS", timeline)],
+        &[
+            ("PERFORMANCE_MEMBERS", timeline),
+            ("IMAGE_BITMAP_FACTORY", &[Binding {
+                interface: "Window",
+                native: &[],
+                host: &["createImageBitmap"],
+            }]),
+        ],
     );
 }

@@ -54,6 +54,7 @@ type Records = RefCell<HashMap<HostObjectId, HashMap<String, HostValue>>>;
 /// V8ScriptValueSerializer / V8ScriptValueDeserializer over one Document
 /// namespace of the Window.
 pub(super) struct WindowScriptValueSerializer {
+    canvas: webapi_bindings::bootstrap::CanvasModules,
     dom_geometry: bool,
     svg_dom: bool,
     native_store: Weak<Store>,
@@ -127,6 +128,7 @@ fn ReadDoubles<const N: usize>(reader: &mut ScriptValueReader<'_>) -> Option<[f6
 impl WindowScriptValueSerializer {
     pub(super) fn new(bindings: &DOMJavaScriptBindings) -> Self {
         Self {
+            canvas: bindings.canvas_modules,
             svg_dom: bindings.svg_properties.is_some(),
             dom_geometry: crate::modules::DOMGeometry::installed(&bindings.services.host.web_api),
             native_store: Rc::downgrade(&bindings.native_store),
@@ -137,6 +139,30 @@ impl WindowScriptValueSerializer {
             next_id: Rc::downgrade(&bindings.next_collection_id),
             host_graph: Rc::downgrade(&bindings.host_graph),
             events: Rc::downgrade(&bindings.services.events),
+        }
+    }
+
+    fn ImageDataObject<'a>(&self, object: &'a dyn std::any::Any) -> Option<&'a ImageDataObject> {
+        if crate::modules::ImageData::AVAILABLE && self.canvas.image_data {
+            object.downcast_ref()
+        } else {
+            None
+        }
+    }
+
+    fn ImageBitmapObject<'a>(&self, object: &'a dyn std::any::Any) -> Option<&'a ImageBitmapObject> {
+        if crate::modules::ImageBitmap::AVAILABLE && self.canvas.image_bitmap {
+            object.downcast_ref()
+        } else {
+            None
+        }
+    }
+
+    fn OffscreenCanvasObject<'a>(&self, object: &'a dyn std::any::Any) -> Option<&'a OffscreenCanvasObject> {
+        if crate::modules::OffscreenCanvas::AVAILABLE && self.canvas.offscreen {
+            object.downcast_ref()
+        } else {
+            None
         }
     }
 
@@ -378,7 +404,7 @@ impl ScriptValueSerializerDelegate for WindowScriptValueSerializer {
         if any.is::<MessagePort>() {
             return ExtractTransferableResult::Transferable("MessagePort");
         }
-        if let Some(bitmap) = any.downcast_ref::<ImageBitmapObject>() {
+        if let Some(bitmap) = self.ImageBitmapObject(any) {
             if bitmap.0.IsNeutered() {
                 return ExtractTransferableResult::Error(format!(
                     "ImageBitmap at index {index} is already detached."
@@ -386,7 +412,7 @@ impl ScriptValueSerializerDelegate for WindowScriptValueSerializer {
             }
             return ExtractTransferableResult::Transferable("ImageBitmap");
         }
-        if any.is::<OffscreenCanvasObject>() {
+        if self.OffscreenCanvasObject(any).is_some() {
             return ExtractTransferableResult::Transferable("OffscreenCanvas");
         }
         ExtractTransferableResult::NotTransferable
@@ -420,10 +446,10 @@ impl ScriptValueSerializerDelegate for WindowScriptValueSerializer {
                 return WriteFileList(&list, writer);
             }
         }
-        if let Some(bitmap) = any.downcast_ref::<ImageBitmapObject>() {
+        if let Some(bitmap) = self.ImageBitmapObject(any) {
             return Self::WriteImageBitmap(bitmap, transfer_index, writer);
         }
-        if let Some(image_data) = any.downcast_ref::<ImageDataObject>() {
+        if let Some(image_data) = self.ImageDataObject(any) {
             let (width, height, data) = image_data.SerializedPixels(&mut |array: &HostValue| writer.ReadTypedArray(array));
             writer.WriteTag(tag::kImageDataTag);
             writer.WriteUint32(width);
@@ -442,7 +468,7 @@ impl ScriptValueSerializerDelegate for WindowScriptValueSerializer {
             writer.WriteUint32(index);
             return WriteDOMObjectResult::Written;
         }
-        if let Some(canvas) = any.downcast_ref::<OffscreenCanvasObject>() {
+        if let Some(canvas) = self.OffscreenCanvasObject(any) {
             if transfer_index.is_none() {
                 return CloneError("An OffscreenCanvas could not be cloned because it was not transferred.");
             }
@@ -482,9 +508,9 @@ impl ScriptValueSerializerDelegate for WindowScriptValueSerializer {
             let Some((_, native)) = self.Native(id) else {
                 continue;
             };
-            if let Some(bitmap) = native.AsAny().downcast_ref::<ImageBitmapObject>() {
+            if let Some(bitmap) = self.ImageBitmapObject(native.AsAny()) {
                 let _ = bitmap.0.Transfer();
-            } else if let Some(canvas) = native.AsAny().downcast_ref::<OffscreenCanvasObject>() {
+            } else if let Some(canvas) = self.OffscreenCanvasObject(native.AsAny()) {
                 canvas.canvas.SetNeutered();
             }
         }
@@ -519,7 +545,7 @@ impl ScriptValueSerializerDelegate for WindowScriptValueSerializer {
                 }
                 Some(store.InputTransferFilesValue(list))
             }
-            tag::kImageDataTag => {
+            tag::kImageDataTag if crate::modules::ImageData::AVAILABLE && self.canvas.image_data => {
                 let width = reader.ReadUint32()?;
                 let height = reader.ReadUint32()?;
                 let mut data = reader.ReadRawBytes()?.to_vec();
@@ -530,7 +556,7 @@ impl ScriptValueSerializerDelegate for WindowScriptValueSerializer {
                 let image_data = ImageDataObject::FromSerializedPixels(width, height, data)?;
                 Some(wrap(Rc::new(image_data) as Rc<dyn ScriptNativeObject>))
             }
-            tag::kImageBitmapTag | tag::kImageBitmapTransferTag => {
+            tag::kImageBitmapTag | tag::kImageBitmapTransferTag if crate::modules::ImageBitmap::AVAILABLE && self.canvas.image_bitmap => {
                 use canvas::canvas_pattern::{Canvas2DImage, Canvas2DImageAlpha};
                 let premultiplied = reader.ReadUint32()? != 0;
                 let origin_clean = reader.ReadUint32()? != 0;
@@ -552,7 +578,7 @@ impl ScriptValueSerializerDelegate for WindowScriptValueSerializer {
             // worker's canvas pushes frames from off this thread; one that
             // moved between this thread's Windows has no DOM id for the
             // Page's DidDraw door.
-            tag::kOffscreenCanvasTransferTag => {
+            tag::kOffscreenCanvasTransferTag if crate::modules::OffscreenCanvas::AVAILABLE && self.canvas.offscreen => {
                 let width = reader.ReadUint32()?;
                 let height = reader.ReadUint32()?;
                 let placeholder = canvas::offscreen_canvas_placeholder::OffscreenCanvasPlaceholder::FromId(

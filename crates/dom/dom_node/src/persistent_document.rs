@@ -3509,9 +3509,6 @@ impl PersistentDocument {
                 elements.push(index);
             }
         }
-        if self.arena[index].IsHTMLElement("canvas") {
-            self.CanvasElementState(index);
-        }
         if self.IsMediaElement(index) {
             self.ConstructMediaElementState(index);
             self.AttributeLifecycle().RecordMediaInitialized(id);

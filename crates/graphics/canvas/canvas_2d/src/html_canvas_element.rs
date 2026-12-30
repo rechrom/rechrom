@@ -3,11 +3,15 @@
 
 #![allow(non_snake_case)]
 
+use crate::offscreen_canvas::{OffscreenCanvas, OffscreenCanvasFrame};
+use crate::offscreen_canvas_placeholder::OffscreenCanvasPlaceholder;
 use crate::{
     CanvasContextCreationAttributesCore, CanvasContextFactory, CanvasContextType,
     CanvasPaintResource, CanvasRenderingContext,
 };
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 // Canvas snapshots and decoded image resources share Raster's image catalog.
 // Keep the source-like stable identity in a disjoint allocation domain until
@@ -43,9 +47,32 @@ fn PremultipliedPixels(pixels: &[u8]) -> Vec<u8> {
                 let product = c as u32 * a + 128;
                 ((product + (product >> 8)) >> 8) as u8
             };
-            [premultiply(p[0]), premultiply(p[1]), premultiply(p[2]), p[3]]
+            [
+                premultiply(p[0]),
+                premultiply(p[1]),
+                premultiply(p[2]),
+                p[3],
+            ]
         })
         .collect()
+}
+
+/// Installed only on transfer. Ordinary canvases need neither the frame
+/// dispatcher nor the placeholder registry's teardown code.
+trait PlaceholderSource {
+    fn Frame(&self) -> Option<OffscreenCanvasFrame>;
+    fn Slot(&self) -> Option<Arc<OffscreenCanvasPlaceholder>>;
+}
+
+impl PlaceholderSource for OffscreenCanvas {
+    fn Frame(&self) -> Option<OffscreenCanvasFrame> {
+        self.PushFrameIfNeeded(false);
+        self.Placeholder()?.OffscreenCanvasFrame()
+    }
+
+    fn Slot(&self) -> Option<Arc<OffscreenCanvasPlaceholder>> {
+        self.Placeholder()
+    }
 }
 
 /// State owned by one `HTMLCanvasElement` DOM node.
@@ -67,15 +94,9 @@ pub struct HTMLCanvasElementState {
     origin_clean: bool,
     // HTMLCanvasElement.h:478; changed only by the owning context transition.
     needs_unbuffered_input: bool,
-    /// The OffscreenCanvas transferControlToOffscreen created, while it is
-    /// on this canvas's thread: the placeholder pushes its frame at paint
-    /// (a canvas transferred to a worker is neutered here and pushes from
-    /// the worker thread).
-    placeholder: Option<std::rc::Rc<crate::offscreen_canvas::OffscreenCanvas>>,
-    /// OffscreenCanvasPlaceholder: the frame slot this placeholder canvas
-    /// shows, after transferControlToOffscreen.
-    placeholder_frames:
-        Option<std::sync::Arc<crate::offscreen_canvas_placeholder::OffscreenCanvasPlaceholder>>,
+    /// The original OffscreenCanvas retains the slot even after transfer
+    /// to a worker, when the local canvas is neutered.
+    placeholder: Option<Rc<dyn PlaceholderSource>>,
 }
 
 impl Default for HTMLCanvasElementState {
@@ -96,7 +117,6 @@ impl HTMLCanvasElementState {
             origin_clean: true,
             needs_unbuffered_input: false,
             placeholder: None,
-            placeholder_frames: None,
         }
     }
 
@@ -104,16 +124,14 @@ impl HTMLCanvasElementState {
     /// (HTMLCanvasElement::IsOffscreenCanvasRegistered /
     /// OffscreenCanvasPlaceholder).
     pub fn IsPlaceholder(&self) -> bool {
-        self.placeholder_frames.is_some()
+        self.placeholder.is_some()
     }
 
     /// The placeholder's frame slot (OffscreenCanvasPlaceholder), after
     /// transferControlToOffscreen: the embedding binds its thread wake for
     /// frames pushed from a worker.
-    pub fn OffscreenCanvasPlaceholder(
-        &self,
-    ) -> Option<std::sync::Arc<crate::offscreen_canvas_placeholder::OffscreenCanvasPlaceholder>> {
-        self.placeholder_frames.clone()
+    pub fn OffscreenCanvasPlaceholder(&self) -> Option<Arc<OffscreenCanvasPlaceholder>> {
+        self.placeholder.as_ref()?.Slot()
     }
 
     /// HTMLCanvasElementModule::TransferControlToOffscreenInternal
@@ -124,38 +142,34 @@ impl HTMLCanvasElementState {
     pub fn TransferControlToOffscreen(
         &mut self,
         canvas_id: u64,
-    ) -> Result<std::rc::Rc<crate::offscreen_canvas::OffscreenCanvas>, crate::CanvasException> {
+    ) -> Result<Rc<OffscreenCanvas>, crate::CanvasException> {
         if self.context.is_some() {
             return Err(crate::CanvasException::InvalidStateError(
                 "Cannot transfer control from a canvas that has a rendering context.".into(),
             ));
         }
-        if self.placeholder_frames.is_some() {
+        if self.placeholder.is_some() {
             return Err(crate::CanvasException::InvalidStateError(
                 "Cannot transfer control from a canvas for more than one time.".into(),
             ));
         }
         // HTMLCanvasElement::RegisterPlaceholderCanvas.
-        let frames = crate::offscreen_canvas_placeholder::OffscreenCanvasPlaceholder::Register();
-        let offscreen = crate::offscreen_canvas::OffscreenCanvas::WithPlaceholder(
+        let frames = OffscreenCanvasPlaceholder::Register();
+        let offscreen = OffscreenCanvas::WithPlaceholder(
             self.width,
             self.height,
             Some(canvas_id),
-            Some(frames.clone()),
+            Some(frames),
         );
         self.placeholder = Some(offscreen.clone());
-        self.placeholder_frames = Some(frames);
         Ok(offscreen)
     }
 
     /// The placeholder's current frame (OffscreenCanvasPlaceholder::
     /// OffscreenCanvasFrame), pushing the same-thread OffscreenCanvas's new
     /// frame first; a worker's canvas pushed its frames already.
-    fn PlaceholderFrame(&self) -> Option<crate::offscreen_canvas::OffscreenCanvasFrame> {
-        if let Some(offscreen) = self.placeholder.as_ref() {
-            offscreen.PushFrameIfNeeded(false);
-        }
-        self.placeholder_frames.as_ref()?.OffscreenCanvasFrame()
+    fn PlaceholderFrame(&self) -> Option<OffscreenCanvasFrame> {
+        self.placeholder.as_ref()?.Frame()
     }
 
     // Source html_canvas_element.h:342-346; cc:586-591.
@@ -299,7 +313,7 @@ impl HTMLCanvasElementState {
         // A placeholder canvas's source image is its OffscreenCanvas's
         // pushed frame (HTMLCanvasElement::GetSourceImageForCanvas ->
         // OffscreenCanvasFrame).
-        if self.placeholder_frames.is_some() {
+        if self.placeholder.is_some() {
             let mut image = self.PlaceholderFrame()?.image;
             image.origin_clean &= self.origin_clean;
             return Some(image);

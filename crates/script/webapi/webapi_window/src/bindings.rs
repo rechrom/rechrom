@@ -28,7 +28,7 @@ use crate::window_objects::{
     SCROLLBARS, STATUSBAR, TOOLBAR,
 };
 
-pub use crate::idl::{BOOTSTRAP_SOURCE, INTERFACES};
+pub use crate::idl::{BOOTSTRAP_SOURCE, IMAGE_BITMAP_FACTORY_BOOTSTRAP_SOURCE, INTERFACES};
 
 /// The Window-owned objects that are receivers of generated interfaces.
 pub const GENERATED_RECEIVERS: [HostObjectId; 17] = [

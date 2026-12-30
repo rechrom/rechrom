@@ -341,7 +341,7 @@ impl WebApiEngine {
             navigator_platform: window.scope.navigator_platform.clone(),
             stream_pipes: crate::modules::StreamPipes::installed(&self.features),
             dom_geometry: crate::modules::DOMGeometry::installed(&self.features),
-            canvas_2d: crate::modules::Canvas2D::installed(&self.features),
+            canvas_modules: self.features.modules().canvas_modules,
             url_pattern: crate::modules::URLPattern::installed(&self.features),
             crypto: self.features.crypto.clone(),
             images: self.features.images.clone(),

@@ -9,6 +9,34 @@ pub const DOM_GEOMETRY_AVAILABLE: bool = foundation::WEB_MODULES.api.dom_geometr
 
 pub const CANVAS_2D_AVAILABLE: bool = foundation::WEB_MODULES.api.canvas_2d;
 
+/// Canvas interfaces installed in a Window and inherited by dedicated workers.
+/// The linked upper bound stays visible at each native dispatch site.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct CanvasModules {
+    pub drawing: bool,
+    pub image_data: bool,
+    pub image_bitmap: bool,
+    pub offscreen: bool,
+    pub encoding: bool,
+}
+
+impl CanvasModules {
+    pub const AVAILABLE: Self = Self {
+        drawing: CANVAS_2D_AVAILABLE,
+        image_data: foundation::WEB_MODULES.api.image_data,
+        image_bitmap: foundation::WEB_MODULES.api.image_bitmap,
+        offscreen: foundation::WEB_MODULES.api.offscreen_canvas,
+        encoding: foundation::WEB_MODULES.api.canvas_encoding,
+    };
+
+    #[inline]
+    pub fn any(self) -> bool {
+        // Drawing requires ImageData, offscreen canvases require ImageBitmap.
+        (Self::AVAILABLE.image_data && self.image_data)
+            || (Self::AVAILABLE.image_bitmap && self.image_bitmap)
+    }
+}
+
 /// The Web IDL runtime the generated bindings call (receiver brand checks,
 /// member installers, ECMAScript-to-IDL conversions), at the top of the DOM
 /// bootstrap's scope (`ComposeDOMBootstrap`).

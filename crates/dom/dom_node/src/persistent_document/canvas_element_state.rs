@@ -174,6 +174,8 @@ impl PersistentDocument {
         assert_eq!(self.Node(node).Type(), DOMNodeType::kElement);
         canvas::CanvasElementIdentity(self.NodeHandle(node).Identity())
     }
+    /// Allocate a paint owner only when a context, transfer or snapshot
+    /// needs one. Until then the content attributes are authoritative.
     pub fn CanvasElementState(&self, node: usize) -> Rc<RefCell<canvas::HTMLCanvasElementState>> {
         assert!(self.Node(node).IsHTMLElement("canvas"));
         let dimensions = self.CanvasDimensions(node);

@@ -55,11 +55,6 @@ pub const CLASSED_INTERFACES: &[&str] = &[
     "WebSocket", "EventSource",
     "IdleDeadline", "Performance",
     "CustomElementRegistry", "NamedNodeMap", "Attr",
-    "ImageData",
-    // core/offscreencanvas, core/imagebitmap and modules/canvas's
-    // OffscreenCanvas contexts (webapi_canvas).
-    "OffscreenCanvas", "ImageBitmap",
-    "ImageBitmapRenderingContext",
     "ReadableStream", "ReadableStreamDefaultController", "ReadableStreamDefaultReader",
     "CountQueuingStrategy", "ByteLengthQueuingStrategy",
     "ReadableByteStreamController", "ReadableStreamBYOBReader", "ReadableStreamBYOBRequest",

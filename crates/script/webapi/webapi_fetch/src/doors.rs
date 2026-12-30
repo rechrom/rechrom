@@ -13,7 +13,7 @@ pub struct WorkerEnvironment {
     pub images: Option<std::sync::Arc<dyn image_decoders::ImageProvider>>,
     pub stream_pipes: bool,
     pub dom_geometry: bool,
-    pub canvas_2d: bool,
+    pub canvas_modules: webapi_bindings::bootstrap::CanvasModules,
     pub url_pattern: bool,
     pub crypto: Option<std::sync::Arc<dyn webapi_bindings::webcrypto::CryptoProvider>>,
     pub host: std::sync::Arc<dyn WorkerThreadHost>,

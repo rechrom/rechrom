@@ -32,9 +32,11 @@ fn main() {
     let core = &[
         Binding {
             interface: "HTMLCanvasElement",
-            native: &["width", "height", "getContext", "transferControlToOffscreen"],
+            native: &["width", "height", "getContext"],
             host: &[],
         },
+    ];
+    let offscreen = &[
         // OffscreenCanvas (offscreen_canvas.idl, offscreen_canvas_module.idl)
         // is bound natively by `offscreen_canvas::OffscreenCanvasBinding`
         // over the engine's OffscreenCanvas; its EventHandler attributes are
@@ -42,11 +44,13 @@ fn main() {
         Binding {
             interface: "OffscreenCanvas",
             native: &[
-                "constructor", "width", "height", "transferToImageBitmap", "convertToBlob",
+                "constructor", "width", "height", "transferToImageBitmap",
                 "getContext",
             ],
             host: &[],
         },
+    ];
+    let bitmap = &[
         // ImageBitmap (image_bitmap.idl): `image_bitmap::ImageBitmapBinding`.
         Binding {
             interface: "ImageBitmap",
@@ -60,13 +64,15 @@ fn main() {
             native: &["canvas", "transferFromImageBitmap"],
             host: &[],
         },
+    ];
+    let image_data = &[
         Binding {
             interface: "ImageData",
             native: &["constructor", "width", "height", "colorSpace", "data"],
             host: &[],
         },
     ];
-    let context_2d = &[
+    let offscreen_2d = &[
         // OffscreenCanvasRenderingContext2D shares the 2D members (and
         // their native binding, `Canvas2DBinding`) with
         // CanvasRenderingContext2D, as Blink's BaseRenderingContext2D.
@@ -75,6 +81,8 @@ fn main() {
             native: CONTEXT_2D_NATIVE,
             host: &[],
         },
+    ];
+    let context_2d = &[
         Binding {
             interface: "Path2D",
             native: &[
@@ -109,7 +117,28 @@ fn main() {
             host: &[],
         },
     ];
-    webidl_codegen::GenerateBindingsWithModules(core, &[("CANVAS_2D", context_2d)]);
+    webidl_codegen::GenerateBindingsWithPartials(
+        core,
+        &[
+            ("IMAGE_DATA", image_data),
+            ("IMAGE_BITMAP", bitmap),
+            ("OFFSCREEN", offscreen),
+            ("OFFSCREEN_2D", offscreen_2d),
+            ("CANVAS_2D", context_2d),
+        ],
+        &[
+            ("OFFSCREEN_TRANSFER", &[Binding {
+                interface: "HTMLCanvasElement",
+                native: &["transferControlToOffscreen"],
+                host: &[],
+            }]),
+            ("CANVAS_ENCODING", &[Binding {
+                interface: "OffscreenCanvas",
+                native: &["convertToBlob"],
+                host: &[],
+            }]),
+        ],
+    );
 }
 
 /// The CanvasRenderingContext2D members `canvas_rendering_context_2d::

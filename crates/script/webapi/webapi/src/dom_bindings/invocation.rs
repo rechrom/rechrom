@@ -264,12 +264,15 @@ impl DOMJavaScriptBindings {
             .or_else(|| self.PrepareAnimationMember(call, &local))
             .or_else(|| self.PrepareSupplement(call))
             .or_else(|| {
-                if !crate::modules::Canvas2D::AVAILABLE || !self.canvas_2d {
+                if !crate::modules::Canvas2D::AVAILABLE || !self.canvas_modules.drawing {
                     return None;
                 }
                 webapi_canvas::path_2d::PreparePath2DMember(&*self.native_store, call, &local)
             })
             .or_else(|| {
+                if !self.canvas_modules.any() {
+                    return None;
+                }
                 webapi_canvas::canvas_rendering_context_2d::PrepareCanvas2DMember(
                     &self.native_store,
                     &self.document,
@@ -326,7 +329,9 @@ impl DOMJavaScriptBindings {
             // ImageBitmapFactories::createImageBitmap
             // (image_bitmap_factories.idl): the canvas area's factory in the
             // Window's store, once the bindings borrow is released.
-            if member == "createImageBitmap" {
+            if crate::modules::ImageBitmap::AVAILABLE && self.canvas_modules.image_bitmap
+                && member == "createImageBitmap"
+            {
                 return Some(self.PrepareCreateImageBitmap(arguments));
             }
             // DOMWindow::postMessage (`window_post_message`): serialize in

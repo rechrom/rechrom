@@ -59,9 +59,10 @@ let queries = WebFeatures::new().with(WebApiModules {
 
 For direct Cargo builds, `RECHROM_WEB_MODULES` accepts a comma-separated
 allowlist. Its names are `svg`, `svg-dom`, `performance-timeline`,
-`stream-pipes`, `dom-geometry`, `canvas-2d`, `html-media`, `xpath`,
+`stream-pipes`, `dom-geometry`, `image-data`, `image-bitmap`, `canvas-2d`,
+`offscreen-canvas`, `canvas-encoding`, `html-media`, `xpath`,
 `url-pattern`, `web-animations` and `font-loading`. An empty string omits
-all eleven. Include `svg` when selecting `svg-dom`. A supplied list takes
+all modules. Include `svg` when selecting `svg-dom`. A supplied list takes
 precedence over the individual Cargo overrides below. With no list or
 overrides, all modules are available. The Web build script produces the
 list from its command-line options.
@@ -82,8 +83,9 @@ document wake can use the same features. Low-level callers can provide
 `PageHostEnvironment.web_api` and `PageThreads.workers` directly.
 
 - `WebFeatures::new()` keeps the core DOM, events, HTML, CSS, Window, fetch,
-  MessageChannel, BroadcastChannel, DOMRect and bitmap rendering.
-  The full preset adds DOMGeometry, Canvas2D, HTMLMedia, PerformanceTimeline, StreamPipes,
+  MessageChannel, BroadcastChannel, DOMRect and HTMLCanvasElement.
+  The full preset adds DOMGeometry, Canvas2D, ImageData, ImageBitmap,
+  OffscreenCanvas, CanvasEncoding, HTMLMedia, PerformanceTimeline, StreamPipes,
   XPath, URLPattern, WebAnimations,
   FontLoading, IndexedDB, WebGPU, WebGL, Web Audio and DedicatedWorker. Registering WebGL preserves context availability checks.
 - `WebFeature::install` is a browser assembly step. The browser hands each
@@ -108,10 +110,18 @@ document wake can use the same features. Low-level callers can provide
   their namespaces. `RECHROM_WEB_SVG_DOM=0` excludes just these bindings.
   `RECHROM_SVG=0` also excludes SVG layout, painting, style support and
   document images. Parsing and serialization remain independent.
-- `web_modules::Canvas2D` installs both 2D contexts, CanvasGradient,
-  CanvasPattern, TextMetrics and Path2D. Set `RECHROM_WEB_CANVAS_2D=0` to
-  omit their bindings and backend factories. ImageData, ImageBitmap and
-  bitmaprenderer remain available. Workers inherit both module selections.
+- The core HTMLCanvasElement reflects dimensions and asks registered
+  factories for contexts. Canvas owners are allocated on first use.
+  `ImageData` adds pixel buffers and `ImageBitmap` adds bitmap creation,
+  transfer and the bitmaprenderer context. `Canvas2D` installs ImageData,
+  CanvasRenderingContext2D, CanvasGradient, CanvasPattern, TextMetrics and
+  Path2D. `OffscreenCanvas` installs ImageBitmap and canvas transfer.
+  The offscreen 2D context needs both drawing and offscreen registration.
+  `CanvasEncoding` adds OffscreenCanvas and its convertToBlob method.
+  Dedicated workers inherit the same registrations and clone tags.
+  Native build overrides are `RECHROM_WEB_IMAGE_DATA`, `RECHROM_WEB_IMAGE_BITMAP`,
+  `RECHROM_WEB_CANVAS_2D`, `RECHROM_WEB_OFFSCREEN_CANVAS` and
+  `RECHROM_WEB_CANVAS_ENCODING`. Setting one to zero also omits its dependents.
 - `web_modules::HTMLMedia` installs HTMLMediaElement playback, TextTrackList,
   MediaError, TimeRanges, video playback quality and video frame callbacks.
   The Window owns the player task source and rebinds it on Document reuse.

@@ -8,6 +8,7 @@ def check(
     module: bytes, name: str, *, worker: bool, guest_wasm: bool,
     crypto: bool, media: str, images: bool, runtime: str = 'quickjs', host_images: bool = False,
     html_media: bool | None = None, svg: bool = True, svg_dom: bool = False,
+    canvas: bool | None = None,
 ) -> None:
     if not module.startswith(b"\0asm\x01\0\0\0"):
         raise AssertionError(f"Expected a Wasm module for {name}")
@@ -63,7 +64,15 @@ def check(
     expect("SVG paint", b"paint_painter_svg/src/", svg)
     expect("SVG image decoder", b"document_image/src/svg_image.rs", svg)
     expect("SVG image Accept header", b"image/svg+xml,", svg)
-    # Canvas can still encode images. Probe decoder-specific paths only.
+    # Check the two presets independently of the image decoder. Interface
+    # names alone also occur in WebIDL argument types and exception strings.
+    if canvas is not None:
+        expect("canvas element", b"idlInterface(HTMLCanvasElement,", True)
+        for interface in ("ImageData", "ImageBitmap", "ImageBitmapRenderingContext", "OffscreenCanvas"):
+            expect(interface, f"idlInterface({interface},".encode(), canvas)
+        expect("bitmap factory", b"idlOperation(globalThis, 'createImageBitmap',", canvas)
+        expect("canvas encoder", b"canvas_async_blob_creator.rs", canvas)
+    # Probe decoder-specific paths only.
     builtin = images and not host_images
     expect("bitmap decoder", b"image_decoders/src/skia_image_decoder.rs", builtin)
     # Both providers use the same icon directory selection and AVIF signature parser.
@@ -105,8 +114,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     # The full build is a positive control for every probe. An encoding
     # change must never look like a successful removal.
-    check(args.full.read_bytes(), "full", worker=True, svg_dom=True, guest_wasm=True, crypto=True, media="full", images=True)
-    check(args.minimal.read_bytes(), "minimal", worker=False, guest_wasm=False, crypto=False, media="none", images=False)
+    check(args.full.read_bytes(), "full", canvas=True, worker=True, svg_dom=True, guest_wasm=True, crypto=True, media="full", images=True)
+    check(args.minimal.read_bytes(), "minimal", canvas=False, worker=False, guest_wasm=False, crypto=False, media="none", images=False)
     if args.no_guest_wasm:
         check(args.no_guest_wasm.read_bytes(), "no-guest-wasm", worker=True, svg_dom=True, guest_wasm=False, crypto=True, media="full", images=True)
     if args.minimal_with_guest_wasm:

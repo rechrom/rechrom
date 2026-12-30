@@ -245,7 +245,7 @@ impl DOMJavaScriptBindings {
             native_mutation_observers,
             native_document_owner: None,
             object_namespace: Default::default(),
-            canvas_2d: crate::modules::Canvas2D::installed(&services.host.web_api),
+            canvas_modules: modules.canvas_modules,
             services,
             document,
             emit_mutation,
@@ -493,8 +493,9 @@ impl DOMJavaScriptBindings {
     /// 2D factory and HTMLCanvasElement::DidDraw (the canvas dirty handler).
     pub(crate) fn CanvasServices(&self) -> webapi_canvas::CanvasServices {
         webapi_canvas::CanvasServices {
+            modules: self.canvas_modules,
             create_offscreen_canvas_2d: self.services.host.create_offscreen_canvas_2d.clone()
-                .filter(|_| self.canvas_2d),
+                .filter(|_| self.canvas_modules.drawing && self.canvas_modules.offscreen),
             did_draw: self
                 .canvas_dirty
                 .clone()

@@ -27,6 +27,9 @@ macro_rules! modules {
                     $($field: enabled(option_env!($env)),)+
                 };
                 api.svg_dom &= svg;
+                api.canvas_2d &= api.image_data;
+                api.offscreen_canvas &= api.image_bitmap;
+                api.canvas_encoding &= api.offscreen_canvas;
                 Self { svg: if svg { Some(SvgRendering(())) } else { None }, api }
             }
 
@@ -53,6 +56,11 @@ macro_rules! modules {
                     rest = tail.split_at(1).1;
                 }
                 assert!(!modules.api.svg_dom || modules.svg.is_some(), "svg-dom requires svg");
+                // Dependencies of the generated IDL signatures. A custom
+                // list gets the same closure as direct registry injection.
+                modules.api.image_data |= modules.api.canvas_2d;
+                modules.api.offscreen_canvas |= modules.api.canvas_encoding;
+                modules.api.image_bitmap |= modules.api.offscreen_canvas;
                 modules
             }
         }
@@ -75,6 +83,10 @@ modules! {
     stream_pipes: b"stream-pipes", "RECHROM_WEB_STREAM_PIPES";
     dom_geometry: b"dom-geometry", "RECHROM_WEB_DOM_GEOMETRY";
     svg_dom: b"svg-dom", "RECHROM_WEB_SVG_DOM";
+    image_data: b"image-data", "RECHROM_WEB_IMAGE_DATA";
+    image_bitmap: b"image-bitmap", "RECHROM_WEB_IMAGE_BITMAP";
+    offscreen_canvas: b"offscreen-canvas", "RECHROM_WEB_OFFSCREEN_CANVAS";
+    canvas_encoding: b"canvas-encoding", "RECHROM_WEB_CANVAS_ENCODING";
     canvas_2d: b"canvas-2d", "RECHROM_WEB_CANVAS_2D";
     html_media: b"html-media", "RECHROM_WEB_HTML_MEDIA";
     xpath: b"xpath", "RECHROM_WEB_XPATH";

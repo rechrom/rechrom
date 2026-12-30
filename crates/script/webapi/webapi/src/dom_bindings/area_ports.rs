@@ -455,7 +455,7 @@ impl webapi_canvas::bindings::CanvasRenderingContextFactories for DOMJavaScriptB
         // `create_canvas_2d` door. The element and its returned wrappers
         // share the Document namespace, even when the Window is reused.
         if request.context_type == ::canvas::CanvasContextType::Canvas2D {
-            if !crate::modules::Canvas2D::AVAILABLE || !self.canvas_2d {
+            if !crate::modules::Canvas2D::AVAILABLE || !self.canvas_modules.drawing {
                 return webapi_bindings::host_result::value(
                     HostValue::Null(javascript::javascript_runtime::JavaScriptNull),
                 );
@@ -475,7 +475,9 @@ impl webapi_canvas::bindings::CanvasRenderingContextFactories for DOMJavaScriptB
         // The "bitmaprenderer" factory modules/canvas registers
         // (ImageBitmapRenderingContext::Factory); its DidDraw is the
         // Page's canvas dirty handler.
-        if request.context_type == ::canvas::CanvasContextType::BitmapRenderer {
+        if crate::modules::ImageBitmap::AVAILABLE && self.canvas_modules.image_bitmap
+            && request.context_type == ::canvas::CanvasContextType::BitmapRenderer
+        {
             let did_draw = self.canvas_dirty.clone().map(|handler| {
                 let node = document.Node(index).Id();
                 std::rc::Rc::new(move || handler(node)) as std::rc::Rc<dyn Fn()>
@@ -509,6 +511,9 @@ impl webapi_canvas::bindings::CanvasRenderingContextFactories for DOMJavaScriptB
         document: &dom::Document,
         index: usize,
     ) -> webapi_bindings::idl::IDLResult<javascript::javascript_runtime::HostObjectRef> {
+        if !crate::modules::OffscreenCanvas::AVAILABLE || !self.canvas_modules.offscreen {
+            return Err(webapi_bindings::idl::IDLException::NotImplemented);
+        }
         let owner = document.CanvasElementState(index);
         let node = document.Node(index).Id();
         let offscreen = webapi_canvas::offscreen_canvas::TransferControlToOffscreen(

@@ -496,7 +496,7 @@ impl DOMJavaScriptBindings {
             return implements;
         }
         // The Document's Path2D objects (webapi_canvas path_2d.idl).
-        if crate::modules::Canvas2D::AVAILABLE {
+        if crate::modules::Canvas2D::AVAILABLE && self.canvas_modules.drawing {
             if let Some(implements) =
                 webapi_canvas::path_2d::Implements(&*self.native_store, receiver, interface)
             {
@@ -505,12 +505,14 @@ impl DOMJavaScriptBindings {
         }
         // The Document's 2D contexts, gradients, patterns, TextMetrics and
         // ImageData (webapi_canvas canvas_rendering_context_2d.idl ...).
-        if let Some(implements) = webapi_canvas::canvas_rendering_context_2d::Implements(
-            &*self.native_store,
-            receiver,
-            interface,
-        ) {
-            return implements;
+        if self.canvas_modules.any() {
+            if let Some(implements) = webapi_canvas::canvas_rendering_context_2d::Implements(
+                &*self.native_store,
+                receiver,
+                interface,
+            ) {
+                return implements;
+            }
         }
         // The Window's Storage areas (webapi_window storage.idl).
         if interface == "Storage" {

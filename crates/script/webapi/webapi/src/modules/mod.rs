@@ -9,6 +9,7 @@ use std::rc::Rc;
 use webapi_bindings::wrapper_store::{NativeObjectStore, WrapperStore};
 
 mod audio;
+mod canvas_api;
 mod database;
 mod gpu;
 mod html_media;
@@ -17,6 +18,7 @@ mod worker;
 
 pub use crate::{WebApiFeature, WebApiFeatures, WebApiRegistry};
 pub use audio::WebAudio;
+pub use canvas_api::{Canvas2D, CanvasEncoding, ImageBitmap, ImageData, OffscreenCanvas};
 pub use database::IndexedDB;
 pub use gpu::WebGPU;
 pub use html_media::HTMLMedia;
@@ -43,6 +45,10 @@ impl WebApiFeature for WebApiModules {
             stream_pipes => StreamPipes,
             dom_geometry => DOMGeometry,
             svg_dom => SVGDOM,
+            image_data => ImageData,
+            image_bitmap => ImageBitmap,
+            offscreen_canvas => OffscreenCanvas,
+            canvas_encoding => CanvasEncoding,
             canvas_2d => Canvas2D,
             html_media => HTMLMedia,
             xpath => XPath,
@@ -138,27 +144,6 @@ impl WebApiFeature for DOMGeometry {
         registry.bindings(
             webapi_dom::idl::DOM_GEOMETRY_INTERFACES,
             webapi_dom::idl::DOM_GEOMETRY_BOOTSTRAP_SOURCE,
-        );
-    }
-}
-
-/// The 2D contexts and their drawing objects, including Path2D.
-pub struct Canvas2D;
-
-impl Canvas2D {
-    pub const AVAILABLE: bool = webapi_canvas::canvas_rendering_context_2d::AVAILABLE;
-
-    pub fn installed(features: &WebApiFeatures) -> bool {
-        Self::AVAILABLE && features.modules().interfaces.contains_key("CanvasRenderingContext2D")
-    }
-}
-
-impl WebApiFeature for Canvas2D {
-    fn install(self, registry: &mut WebApiRegistry) {
-        assert!(Self::AVAILABLE, "Canvas2D is disabled in this build");
-        registry.bindings(
-            webapi_canvas::idl::CANVAS_2D_INTERFACES,
-            webapi_canvas::idl::CANVAS_2D_BOOTSTRAP_SOURCE,
         );
     }
 }

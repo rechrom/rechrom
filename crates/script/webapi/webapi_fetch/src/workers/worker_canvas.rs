@@ -61,7 +61,7 @@ use canvas::{
 use javascript::javascript_runtime::{HostResult, HostValue, JavaScriptExceptionKind, JavaScriptNull};
 
 use crate::doors::WorkerCanvasServices;
-use webapi_bindings::bootstrap::CANVAS_2D_AVAILABLE;
+use webapi_bindings::bootstrap::{CanvasModules, CANVAS_2D_AVAILABLE};
 
 /// One failure of a canvas operation: a DOMException the part throws, or
 /// a TypeError / RangeError thrown here.
@@ -216,7 +216,7 @@ enum CanvasObject {
 /// The worker global scope's canvas objects by id.
 #[derive(Default)]
 pub struct WorkerCanvases {
-    canvas_2d: bool,
+    modules: CanvasModules,
     images: Option<Arc<dyn image_decoders::ImageProvider>>,
     services: RefCell<Option<WorkerCanvasServices>>,
     host: RefCell<Option<Rc<dyn Canvas2DHost>>>,
@@ -231,8 +231,8 @@ enum BitmapSource {
 }
 
 impl WorkerCanvases {
-    pub(super) fn new(images: Option<Arc<dyn image_decoders::ImageProvider>>, canvas_2d: bool) -> Self {
-        Self { images, canvas_2d, ..Default::default() }
+    pub(super) fn new(images: Option<Arc<dyn image_decoders::ImageProvider>>, modules: CanvasModules) -> Self {
+        Self { images, modules, ..Default::default() }
     }
 
     /// The worker thread's canvas services (WorkerThreadHost::
@@ -313,6 +313,9 @@ impl WorkerCanvases {
     /// (CanvasRenderingContext::DidProcessTask / the BeginFrame's
     /// FinalizeFrame): each new frame moves to its placeholder.
     pub fn PushFrames(&self) {
+        if !CanvasModules::AVAILABLE.offscreen || !self.modules.offscreen {
+            return;
+        }
         let canvases: Vec<Rc<OffscreenCanvas>> = self
             .objects
             .borrow()
@@ -350,10 +353,10 @@ impl WorkerCanvases {
                 drop(removed);
                 Ok(Undefined())
             }
-            operation if operation.starts_with("canvas") => self.CanvasOperation(operation, args),
-            operation if operation.starts_with("bitmap") => self.BitmapOperation(operation, args),
-            "createImageBitmap" => self.CreateImageBitmap(args),
-            _ if !CANVAS_2D_AVAILABLE || !self.canvas_2d => Err(Illegal()),
+            operation if CanvasModules::AVAILABLE.offscreen && self.modules.offscreen && operation.starts_with("canvas") => self.CanvasOperation(operation, args),
+            operation if CanvasModules::AVAILABLE.image_bitmap && self.modules.image_bitmap && operation.starts_with("bitmap") => self.BitmapOperation(operation, args),
+            "createImageBitmap" if CanvasModules::AVAILABLE.image_bitmap && self.modules.image_bitmap => self.CreateImageBitmap(args),
+            _ if !CANVAS_2D_AVAILABLE || !self.modules.drawing => Err(Illegal()),
             "ctx" => self.ContextOperation(args),
             "gradientAddColorStop" => self.GradientAddColorStop(args),
             "patternSetTransform" => match self.objects.borrow().get(&Id(args, 0)) {
@@ -443,7 +446,7 @@ impl WorkerCanvases {
             }
             // OffscreenCanvas::convertToBlob's checks and readback, then
             // CanvasAsyncBlobCreator's encoding: `[bytes, type]`.
-            "canvasConvertToBlob" => {
+            "canvasConvertToBlob" if CanvasModules::AVAILABLE.encoding && self.modules.encoding => {
                 let canvas = self.Canvas(Id(args, 0))?;
                 let image = canvas.canvas.ConvertToBlobImage().map_err(FromException)?;
                 let mime_type = canvas::canvas_async_blob_creator::ToEncodingMimeType(&Text(args, 1));
@@ -514,7 +517,7 @@ impl WorkerCanvases {
             ..Default::default()
         };
         let object = match context_type {
-            CanvasContextType::Canvas2D if CANVAS_2D_AVAILABLE && self.canvas_2d => {
+            CanvasContextType::Canvas2D if CANVAS_2D_AVAILABLE && self.modules.drawing => {
                 let (Some(host), Some(backend)) = (
                     self.host.borrow().clone(),
                     self.services.borrow().as_ref().map(|services| services.backend.clone()),

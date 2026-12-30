@@ -359,7 +359,7 @@ impl<S: WindowFetchStore> WorkerImpl for WorkerBinding<'_, S> {
                 params: WorkerGlobalScopeParams {
                     stream_pipes: environment.stream_pipes,
                     dom_geometry: environment.dom_geometry,
-                    canvas_2d: environment.canvas_2d,
+                    canvas_modules: environment.canvas_modules,
                     url_pattern: environment.url_pattern,
                     crypto: environment.crypto.clone(),
                     images: environment.images.clone(),

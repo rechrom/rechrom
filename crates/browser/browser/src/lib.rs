@@ -27,7 +27,7 @@ pub use image_decoders::{DefaultImageProvider, ImageProvider, image_decoder};
 pub use webcrypto::{CryptoCompletion, CryptoError, CryptoOperation, CryptoProvider, DefaultCryptoProvider};
 pub mod web_modules {
     pub use crate::web_features::DedicatedWorker;
-    pub use webapi::modules::{WebApiModules, Canvas2D, DOMGeometry, FontLoading, HTMLMedia, IndexedDB, PerformanceTimeline, StreamPipes, SVGDOM, URLPattern, WebAnimations, WebAudio, WebGL, WebGPU, XPath};
+    pub use webapi::modules::{WebApiModules, Canvas2D, CanvasEncoding, ImageBitmap, ImageData, OffscreenCanvas, DOMGeometry, FontLoading, HTMLMedia, IndexedDB, PerformanceTimeline, StreamPipes, SVGDOM, URLPattern, WebAnimations, WebAudio, WebGL, WebGPU, XPath};
 }
 pub mod dom_mutation;
 mod form_submission;

@@ -193,6 +193,7 @@ pub(super) fn FrameWindowDOMHost(
     event_handler_registry: Option<Rc<interaction::events::EventHandlerRegistryTargets>>,
 ) -> DOMBindingsHost {
     let canvas_2d = webapi::modules::Canvas2D::installed(agent.Factory().WebApiFeatures());
+    let offscreen = webapi::modules::OffscreenCanvas::installed(agent.Factory().WebApiFeatures());
     let focus_domain = domain.clone();
     // The Window's bindings update the frame's EventHandlerRegistry (the
     // local root's, LocalFrame::GetEventHandlerRegistry) directly
@@ -310,7 +311,7 @@ pub(super) fn FrameWindowDOMHost(
         // OffscreenCanvas::GetCanvasRenderingContext's "2d" factory for the
         // Window's OffscreenCanvases (OffscreenCanvasRenderingContext2D::
         // Factory), with the placeholder canvas's node id when it has one.
-        create_offscreen_canvas_2d: canvas_2d.then(|| {
+        create_offscreen_canvas_2d: (canvas_2d && offscreen).then(|| {
             let doc = Rc::downgrade(&doc);
             Rc::new(move |placeholder: Option<u64>| {
                 doc.upgrade()?.CreateOffscreenCanvas2DContextFactory(placeholder)

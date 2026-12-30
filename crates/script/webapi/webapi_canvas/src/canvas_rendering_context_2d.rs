@@ -19,6 +19,7 @@
 //! `ctx.fillStyle === gradient`); the context's identity is its canvas
 //! element's context owner (getContext('2d') returns the same object).
 
+use webapi_bindings::bootstrap::CanvasModules;
 pub use webapi_bindings::bootstrap::CANVAS_2D_AVAILABLE as AVAILABLE;
 
 use std::any::Any;
@@ -317,13 +318,13 @@ pub fn Implements<S: Path2DStore + ?Sized>(store: &S, id: u64, interface: &str) 
             ObjectOf::<CanvasRenderingContext2DObject, S>(store, id)
                 .is_some_and(|object| object.ScriptInterfaceName() == interface)
         }
-        OFFSCREEN_CANVAS_INTERFACE => {
+        OFFSCREEN_CANVAS_INTERFACE if CanvasModules::AVAILABLE.offscreen => {
             ObjectOf::<crate::offscreen_canvas::OffscreenCanvasObject, S>(store, id).is_some()
         }
-        IMAGE_BITMAP_INTERFACE => {
+        IMAGE_BITMAP_INTERFACE if CanvasModules::AVAILABLE.image_bitmap => {
             ObjectOf::<crate::image_bitmap::ImageBitmapObject, S>(store, id).is_some()
         }
-        BITMAP_RENDERER_INTERFACE => ObjectOf::<
+        BITMAP_RENDERER_INTERFACE if CanvasModules::AVAILABLE.image_bitmap => ObjectOf::<
             crate::image_bitmap_rendering_context::ImageBitmapRenderingContextObject,
             S,
         >(store, id)
@@ -331,7 +332,7 @@ pub fn Implements<S: Path2DStore + ?Sized>(store: &S, id: u64, interface: &str) 
         GRADIENT_INTERFACE if AVAILABLE => ObjectOf::<CanvasGradientObject, S>(store, id).is_some(),
         PATTERN_INTERFACE if AVAILABLE => ObjectOf::<CanvasPatternObject, S>(store, id).is_some(),
         TEXT_METRICS_INTERFACE if AVAILABLE => ObjectOf::<TextMetricsObject, S>(store, id).is_some(),
-        IMAGE_DATA_INTERFACE => ObjectOf::<ImageDataObject, S>(store, id).is_some(),
+        IMAGE_DATA_INTERFACE if CanvasModules::AVAILABLE.image_data => ObjectOf::<ImageDataObject, S>(store, id).is_some(),
         _ => return None,
     })
 }
@@ -1399,13 +1400,13 @@ fn DeclaresMember(interface: &str, member: &str) -> bool {
         GRADIENT_INTERFACE if AVAILABLE => crate::idl::CanvasGradient_INTERFACE.Member(member).is_some(),
         PATTERN_INTERFACE if AVAILABLE => crate::idl::CanvasPattern_INTERFACE.Member(member).is_some(),
         TEXT_METRICS_INTERFACE if AVAILABLE => crate::idl::TextMetrics_INTERFACE.Member(member).is_some(),
-        IMAGE_DATA_INTERFACE => crate::idl::ImageData_INTERFACE.Member(member).is_some(),
+        IMAGE_DATA_INTERFACE if CanvasModules::AVAILABLE.image_data => crate::idl::ImageData_INTERFACE.Member(member).is_some(),
         OFFSCREEN_CONTEXT_2D_INTERFACE if AVAILABLE => crate::idl::OffscreenCanvasRenderingContext2D_INTERFACE
             .Member(member)
             .is_some(),
-        OFFSCREEN_CANVAS_INTERFACE => crate::idl::OffscreenCanvas_INTERFACE.Member(member).is_some(),
-        IMAGE_BITMAP_INTERFACE => crate::idl::ImageBitmap_INTERFACE.Member(member).is_some(),
-        BITMAP_RENDERER_INTERFACE => {
+        OFFSCREEN_CANVAS_INTERFACE if CanvasModules::AVAILABLE.offscreen => crate::idl::OffscreenCanvas_INTERFACE.Member(member).is_some(),
+        IMAGE_BITMAP_INTERFACE if CanvasModules::AVAILABLE.image_bitmap => crate::idl::ImageBitmap_INTERFACE.Member(member).is_some(),
+        BITMAP_RENDERER_INTERFACE if CanvasModules::AVAILABLE.image_bitmap => {
             crate::idl::ImageBitmapRenderingContext_INTERFACE.Member(member).is_some()
         }
         _ => false,
@@ -1476,7 +1477,7 @@ fn Run<S: crate::CanvasStore + ?Sized>(
             };
             crate::idl::DispatchTextMetrics(&mut TextMetricsBinding(object), operation, member, arguments)
         }
-        IMAGE_DATA_INTERFACE => {
+        IMAGE_DATA_INTERFACE if CanvasModules::AVAILABLE.image_data => {
             let object = ObjectOf::<ImageDataObject, S>(store, receiver);
             if operation != IDLOperation::Construct {
                 let Some(object) = object.as_ref() else {
@@ -1491,10 +1492,10 @@ fn Run<S: crate::CanvasStore + ?Sized>(
             let mut binding = ImageDataBinding { store, object };
             crate::idl::DispatchImageData(&mut binding, operation, member, arguments)
         }
-        OFFSCREEN_CANVAS_INTERFACE => crate::offscreen_canvas::Run(
+        OFFSCREEN_CANVAS_INTERFACE if CanvasModules::AVAILABLE.offscreen => crate::offscreen_canvas::Run(
             store, services, receiver, operation, member, arguments, runtime,
         ),
-        IMAGE_BITMAP_INTERFACE => {
+        IMAGE_BITMAP_INTERFACE if CanvasModules::AVAILABLE.image_bitmap => {
             let Some(object) = ObjectOf::<crate::image_bitmap::ImageBitmapObject, S>(store, receiver) else {
                 return IllegalInvocation();
             };
@@ -1505,7 +1506,7 @@ fn Run<S: crate::CanvasStore + ?Sized>(
                 arguments,
             )
         }
-        BITMAP_RENDERER_INTERFACE => {
+        BITMAP_RENDERER_INTERFACE if CanvasModules::AVAILABLE.image_bitmap => {
             let Some(object) = ObjectOf::<
                 crate::image_bitmap_rendering_context::ImageBitmapRenderingContextObject,
                 S,
@@ -1608,6 +1609,16 @@ pub fn PrepareCanvas2DMember<S: crate::CanvasStore>(
         }
         _ => return None,
     };
+    let enabled = match interface {
+        IMAGE_DATA_INTERFACE => services.modules.image_data,
+        IMAGE_BITMAP_INTERFACE | BITMAP_RENDERER_INTERFACE => services.modules.image_bitmap,
+        OFFSCREEN_CANVAS_INTERFACE => services.modules.offscreen,
+        OFFSCREEN_CONTEXT_2D_INTERFACE => services.modules.drawing && services.modules.offscreen,
+        _ => services.modules.drawing,
+    };
+    if !enabled {
+        return None;
+    }
     let store = store.clone();
     let document = document.clone();
     let services = services.clone();

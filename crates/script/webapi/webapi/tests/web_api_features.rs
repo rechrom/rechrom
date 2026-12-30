@@ -64,7 +64,12 @@ fn check(runtime: &mut QuickJsJavaScriptRuntime, realm: &JavaScriptRealm, code: 
 }
 
 const CORE: &str = r#"
-    check(document.querySelector('canvas').getContext('webgl') === null, 'disabled context');
+    const canvas = document.querySelector('canvas');
+    check(canvas.getContext('webgl') === null && canvas.getContext('bitmaprenderer') === null, 'disabled context');
+    check(canvas.width === 300 && canvas.height === 150 && !('transferControlToOffscreen' in canvas), 'canvas element');
+    for (const name of ['ImageData', 'OffscreenCanvas', 'ImageBitmap', 'ImageBitmapRenderingContext', 'createImageBitmap']) {
+        check(!(name in window), name + ' unexpectedly installed');
+    }
     check(document.createElement('div') instanceof HTMLElement,'DOM');
     check(typeof MessageChannel === 'function', 'core events');
     check(!('Worker' in window), 'worker');
@@ -85,6 +90,8 @@ fn features_are_scoped_to_the_embedding_and_survive_initial_document_replacement
     check(&mut runtime, &a, CORE);
     // Extend a configuration whose bootstrap has already been cached.
     let db = core.clone().with(IndexedDB::new(None));
+    let db = if ImageData::AVAILABLE { db.with(ImageData) } else { db };
+    let db = if ImageBitmap::AVAILABLE { db.with(ImageBitmap) } else { db };
     let db = if Canvas2D::AVAILABLE { db.with(Canvas2D) } else { db };
     let (first, b) = window(&mut runtime, db.clone());
     check(
@@ -97,6 +104,7 @@ fn features_are_scoped_to_the_embedding_and_survive_initial_document_replacement
         window.savedDB = indexedDB;
     "#,
     );
+    let db = if CanvasEncoding::AVAILABLE { db.with(CanvasEncoding) } else { db };
     let full = db.with(WebGPU).with(WebGL).with(WebAudio).with(Worker);
     let (_other, c) = window(&mut runtime, full.clone());
     check(
@@ -113,6 +121,23 @@ fn features_are_scoped_to_the_embedding_and_survive_initial_document_replacement
         check(audio.sampleRate === 44100, 'audio native');
     "#,
     );
+    if CanvasEncoding::AVAILABLE {
+        check(&mut runtime, &c, r#"
+            const off = new OffscreenCanvas(4, 3);
+            check(off.width === 4 && typeof off.convertToBlob === 'function', 'encoder');
+            check(typeof createImageBitmap === 'function', 'bitmap factory');
+            const el = document.querySelector('canvas');
+            el.width = 42;
+            check(el.transferControlToOffscreen().width === 42, 'transfer uses reflected size');
+        "#);
+        check(&mut runtime, &b, "check(!('OffscreenCanvas' in window), 'profile isolation')");
+    }
+    if ImageData::AVAILABLE {
+        check(&mut runtime, &b, "check(structuredClone(new ImageData(2, 1)).width === 2, 'clone pixels')");
+    }
+    if ImageBitmap::AVAILABLE {
+        check(&mut runtime, &b, "check(typeof createImageBitmap === 'function', 'bitmap factory')");
+    }
     if Canvas2D::AVAILABLE {
         check(&mut runtime, &b, "window.savedPath = Path2D");
     }
@@ -133,11 +158,12 @@ fn features_are_scoped_to_the_embedding_and_survive_initial_document_replacement
         &mut runtime,
         &b,
         r#"
-        check(new ImageData(1, 1).width === 1, 'ImageData in replacement Document');
+        if ('ImageData' in window) check(new ImageData(1, 1).width === 1, 'ImageData in replacement Document');
         if ('savedPath' in window) check(new Path2D() instanceof savedPath, 'Path2D in replacement Document');
         const canvas = document.querySelector('canvas');
         const ctx = canvas.getContext('bitmaprenderer');
-        check(ctx instanceof ImageBitmapRenderingContext && ctx.canvas === canvas, 'canvas owner');
+        if ('ImageBitmap' in window) check(ctx instanceof ImageBitmapRenderingContext && ctx.canvas === canvas, 'canvas owner');
+        else check(ctx === null, 'bitmaprenderer omitted');
         check(!('Worker' in window), 'replacement does not install new features');
         check(savedDB === indexedDB && indexedDB.cmp(2,1) === 1,'reused Window');
         check(!('gpu' in navigator) && !('AudioContext' in window),'feature isolation');

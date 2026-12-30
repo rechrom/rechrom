@@ -80,54 +80,73 @@ const BOOTSTRAP_AFTER_STREAMS: &str = concat!(
     "\n",
     include_str!("worker_platform.js"),
     "\n",
-    "(() => {\n",
-    include_str!("worker_canvas.js"),
-    "\n",
+    "(() => {\n'use strict';\n",
 );
 
 /// The bootstrap: its parts, SubtleCrypto and CryptoKey (modules/crypto,
 /// [Exposed=(Window,Worker)], `webapi_bindings::web_crypto`) over the
 /// `__workerWebCrypto` native, and the end part. Crypto.subtle is
 /// [SecureContext]: it follows the scope's isSecureContext.
-pub(super) fn BootstrapSource(params: &WorkerGlobalScopeParams) -> &'static str {
-    // Only source text is cached. Capabilities belong to the creating profile.
-    use webapi_bindings::bootstrap::{CANVAS_2D_AVAILABLE, DOM_GEOMETRY_AVAILABLE};
-    static SOURCES: [std::sync::OnceLock<String>; 32] =
-        [const { std::sync::OnceLock::new() }; 32];
+pub(super) fn BootstrapSource(params: &WorkerGlobalScopeParams) -> Arc<str> {
+    use webapi_bindings::bootstrap::{CanvasModules, DOM_GEOMETRY_AVAILABLE};
+    use std::sync::{Mutex, OnceLock};
+    // Cache only combinations that have actually been requested. A worker
+    // must never inherit another profile's exposed constructors or clone tags.
+    type Key = (CanvasModules, bool, bool, bool, bool);
+    static SOURCES: OnceLock<Mutex<HashMap<Key, Arc<str>>>> = OnceLock::new();
     let pattern = crate::url_pattern::AVAILABLE && params.url_pattern;
     let crypto = params.crypto.is_some();
     let pipes = crate::streams::PIPES_AVAILABLE && params.stream_pipes;
     let geometry = DOM_GEOMETRY_AVAILABLE && params.dom_geometry;
-    let drawing = CANVAS_2D_AVAILABLE && params.canvas_2d;
-    let index = (geometry as usize) << 4 | (drawing as usize) << 3
-        | (pipes as usize) << 2 | (pattern as usize) << 1 | crypto as usize;
-    SOURCES[index].get_or_init(|| {
-        let mut source = String::from(BOOTSTRAP_START);
-        #[cfg(rechrom_stream_pipes)]
-        if pipes {
-            source.push_str(include_str!("worker_stream_pipes.js"));
-        }
-        source.push_str(BOOTSTRAP_AFTER_STREAMS);
-        if geometry {
-            source.push_str(include_str!("worker_dom_geometry.js"));
-        }
-        if drawing {
-            source.push_str(include_str!("worker_canvas_2d.js"));
-        }
-        source.push_str("})();\n");
-        if crate::url_pattern::AVAILABLE && pattern {
-            source.push_str(include_str!("worker_url_pattern.js"));
-            source.push('\n');
-        }
-        if crypto {
-            source.push_str(&format!(
-                "(() => {{\n'use strict';\nconst native = globalThis.__workerWebCrypto;\ndelete globalThis.__workerWebCrypto;\nconst secure = globalThis.isSecureContext === true;\n({source})(globalThis, native, () => secure);\n}})();\n",
-                source = webapi_bindings::web_crypto::SUBTLE_CRYPTO_SOURCE,
-            ));
-        }
-        source.push_str(include_str!("worker_parts_end.js"));
-        source
-    })
+    let canvas = params.canvas_modules;
+    let key = (canvas, geometry, pipes, pattern, crypto);
+    let sources = SOURCES.get_or_init(Default::default);
+    if let Some(source) = sources.lock().unwrap().get(&key) {
+        return source.clone();
+    }
+    let mut source = String::from(BOOTSTRAP_START);
+    #[cfg(rechrom_stream_pipes)]
+    if pipes {
+        source.push_str(include_str!("worker_stream_pipes.js"));
+    }
+    source.push_str(BOOTSTRAP_AFTER_STREAMS);
+    source.push_str(&format!(
+        "const hasImageData = {}, hasImageBitmap = {}, hasOffscreen = {};\n",
+        canvas.image_data, canvas.image_bitmap, canvas.offscreen,
+    ));
+    source.push_str(include_str!("worker_canvas.js"));
+    if CanvasModules::AVAILABLE.image_data && canvas.image_data {
+        source.push_str(include_str!("worker_image_data.js"));
+    }
+    if CanvasModules::AVAILABLE.image_bitmap && canvas.image_bitmap {
+        source.push_str(include_str!("worker_image_bitmap.js"));
+    }
+    if CanvasModules::AVAILABLE.offscreen && canvas.offscreen {
+        source.push_str(include_str!("worker_offscreen_canvas.js"));
+    }
+    if CanvasModules::AVAILABLE.encoding && canvas.encoding {
+        source.push_str(include_str!("worker_canvas_encoding.js"));
+    }
+    source.push_str(include_str!("worker_canvas_bindings.js"));
+    if geometry {
+        source.push_str(include_str!("worker_dom_geometry.js"));
+    }
+    if CanvasModules::AVAILABLE.drawing && canvas.drawing {
+        source.push_str(include_str!("worker_canvas_2d.js"));
+    }
+    source.push_str("})();\n");
+    if crate::url_pattern::AVAILABLE && pattern {
+        source.push_str(include_str!("worker_url_pattern.js"));
+        source.push('\n');
+    }
+    if crypto {
+        source.push_str(&format!(
+            "(() => {{\n'use strict';\nconst native = globalThis.__workerWebCrypto;\ndelete globalThis.__workerWebCrypto;\nconst secure = globalThis.isSecureContext === true;\n({source})(globalThis, native, () => secure);\n}})();\n",
+            source = webapi_bindings::web_crypto::SUBTLE_CRYPTO_SOURCE,
+        ));
+    }
+    source.push_str(include_str!("worker_parts_end.js"));
+    sources.lock().unwrap().entry(key).or_insert_with(|| source.into()).clone()
 }
 
 #[cfg(rechrom_stream_pipes)]
@@ -509,7 +528,7 @@ pub struct FetchCompletion {
 pub struct WorkerGlobalScopeParams {
     pub(super) stream_pipes: bool,
     pub(super) dom_geometry: bool,
-    pub(super) canvas_2d: bool,
+    pub(super) canvas_modules: webapi_bindings::bootstrap::CanvasModules,
     pub(super) url_pattern: bool,
     pub(super) crypto: Option<Arc<dyn CryptoProvider>>,
     pub(super) images: Option<Arc<dyn image_decoders::ImageProvider>>,
@@ -704,7 +723,7 @@ impl WorkerGlobalScopeState {
             locks: WorkerLockClient::default(),
             url_patterns: (crate::url_pattern::AVAILABLE && params.url_pattern)
                 .then(WorkerURLPatterns::default),
-            canvas: WorkerCanvases::new(params.images, params.canvas_2d),
+            canvas: WorkerCanvases::new(params.images, params.canvas_modules),
         })
     }
     /// The first SubtleCrypto operation whose result arrived, removed from

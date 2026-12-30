@@ -322,6 +322,9 @@ impl<S: CanvasStore + ?Sized> OffscreenCanvasImpl for OffscreenCanvasBinding<'_,
     /// CanvasAsyncBlobCreator's encoding (in the call: the frame is CPU
     /// pixels) resolving the promise with a Blob of the encoded bytes.
     fn convertToBlob(&mut self, options: ImageEncodeOptions) -> IDLResult<HostValue> {
+        if !webapi_bindings::bootstrap::CanvasModules::AVAILABLE.encoding || !self.services.modules.encoding {
+            return Err(IDLException::NotImplemented);
+        }
         const PREFIX: &str = "Failed to execute 'convertToBlob' on 'OffscreenCanvas'";
         let image = match self.Canvas()?.ConvertToBlobImage() {
             Ok(image) => image,

@@ -142,7 +142,7 @@ pub fn Run(
     let transport = host.CreateWorkerTransport();
     let script_url = startup.params.url.clone();
     let source = BootstrapSource(&startup.params);
-    let canvas_2d = startup.params.canvas_2d;
+    let canvas = startup.params.canvas_modules;
     let state = WorkerGlobalScopeState::new(startup.params, proxy.clone(), transport);
     // The parent already resolved a blob token, so this root bypasses StartLoad.
     if matches!(startup.main_script, WorkerMainScript::Blob { .. }) {
@@ -155,7 +155,7 @@ pub fn Run(
     }
     // The worker's canvas resource provider factory and FontCache, made on
     // this thread (OffscreenCanvas in a WorkerGlobalScope).
-    if webapi_bindings::bootstrap::CANVAS_2D_AVAILABLE && canvas_2d {
+    if webapi_bindings::bootstrap::CANVAS_2D_AVAILABLE && canvas.drawing && canvas.offscreen {
         state.Canvas().BindServices(host.CreateWorkerCanvasServices());
     }
     let bindings: Rc<RefCell<dyn JavaScriptHostBindings>> =
@@ -163,7 +163,7 @@ pub fn Run(
     // WorkerThread::InitializeOnWorkerThread -> WorkerOrWorkletScript
     // Controller::Initialize: the global scope's realm and its bindings.
     let realm = runtime.CreateRealm(bindings);
-    let bootstrap = runtime.EvaluateBootstrap(&realm, source, "browser:worker-webidl");
+    let bootstrap = runtime.EvaluateBootstrap(&realm, &source, "browser:worker-webidl");
     if let Some(exception) = bootstrap.exception {
         eprintln!(
             "rechrom-worker-error\tbootstrap failed: {} ({}:{})",

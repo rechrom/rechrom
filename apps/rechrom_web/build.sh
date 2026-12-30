@@ -10,7 +10,7 @@ intl=host
 unset RECHROM_SKIA_RUNTIME_EFFECTS RECHROM_HOST_SCRIPT RECHROM_NO_SCRIPT RECHROM_MINIMAL_WEB_API RECHROM_GUEST_WASM RECHROM_WEB_CRYPTO RECHROM_WEB_MEDIA RECHROM_WEB_IMAGES RECHROM_BUILTIN_AVIF RECHROM_CSS_CORE RECHROM_CSS_MODULES
 # One selection for Window, worker IDL and the renderer. Keep module names
 # in a stable order regardless of command line order.
-modules=(performance-timeline stream-pipes svg svg-dom dom-geometry canvas-2d html-media xpath url-pattern web-animations font-loading)
+modules=(performance-timeline stream-pipes svg svg-dom dom-geometry image-data image-bitmap offscreen-canvas canvas-encoding canvas-2d html-media xpath url-pattern web-animations font-loading)
 include=,
 exclude=,
 features=()
@@ -78,7 +78,7 @@ for flag in "$@"; do
       if [[ $intl == host ]]; then intl=$flag; continue; fi ;;
     --compact|--dedup|--with-names) if [[ -z $mode ]]; then mode=$flag; continue; fi ;;
   esac
-  echo "Usage: bash apps/rechrom_web/build.sh [--compact | --dedup | --with-names] [--scroll-probe] [--no-intl | --full-intl] [--minimal-web-api] [--font-loading | --no-font-loading] [--performance-timeline | --no-performance-timeline] [--stream-pipes | --no-stream-pipes] [--runtime-effects | --no-runtime-effects] [--svg | --no-svg] [--svg-dom | --no-svg-dom] [--dom-geometry | --no-dom-geometry] [--canvas-2d | --no-canvas-2d] [--xpath | --no-xpath] [--url-pattern | --no-url-pattern] [--web-animations | --no-web-animations] [--no-script | --host-script] [--guest-wasm | --no-guest-wasm] [--web-crypto | --no-web-crypto] [--html-media | --no-html-media] [--media | --no-media | --audio-only | --video-only] [--images | --no-images] [--builtin-avif] [--css-core | --css-modules=NAME,...]" >&2
+  echo "Usage: bash apps/rechrom_web/build.sh [--compact | --dedup | --with-names] [--scroll-probe] [--no-intl | --full-intl] [--minimal-web-api] [--font-loading | --no-font-loading] [--performance-timeline | --no-performance-timeline] [--stream-pipes | --no-stream-pipes] [--runtime-effects | --no-runtime-effects] [--svg | --no-svg] [--svg-dom | --no-svg-dom] [--dom-geometry | --no-dom-geometry] [--image-data | --no-image-data] [--image-bitmap | --no-image-bitmap] [--offscreen-canvas | --no-offscreen-canvas] [--canvas-encoding | --no-canvas-encoding] [--canvas-2d | --no-canvas-2d] [--xpath | --no-xpath] [--url-pattern | --no-url-pattern] [--web-animations | --no-web-animations] [--no-script | --host-script] [--guest-wasm | --no-guest-wasm] [--web-crypto | --no-web-crypto] [--html-media | --no-html-media] [--media | --no-media | --audio-only | --video-only] [--images | --no-images] [--builtin-avif] [--css-core | --css-modules=NAME,...]" >&2
   exit 2
 done
 # SVG documents and image decoding are independent of script bindings.
@@ -86,6 +86,22 @@ if [[ $exclude == *,svg,* && ( $include == *,svg-dom,* || ,${RECHROM_CSS_MODULES
   echo "--no-svg conflicts with --svg-dom and the svg CSS module" >&2
   exit 2
 fi
+# Include required IDL types, and omit implicit dependents of disabled ones.
+# Process leaves first so an explicit request propagates to every dependency.
+for pair in canvas-encoding:offscreen-canvas offscreen-canvas:image-bitmap canvas-2d:image-data; do
+  module=${pair%:*}
+  dependency=${pair#*:}
+  if [[ $include == *",$module,"* ]]; then
+    if [[ $exclude == *",$dependency,"* ]]; then
+      echo "--$module requires --$dependency" >&2
+      exit 2
+    fi
+    include+="$dependency,"
+  fi
+done
+if [[ $exclude == *,image-data,* ]]; then exclude+="canvas-2d,"; fi
+if [[ $exclude == *,image-bitmap,* ]]; then exclude+="offscreen-canvas,"; fi
+if [[ $exclude == *,offscreen-canvas,* ]]; then exclude+="canvas-encoding,"; fi
 RECHROM_WEB_MODULES=
 for module in "${modules[@]}"; do
   if [[ $exclude == *",$module,"* ]]; then continue; fi

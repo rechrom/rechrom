@@ -248,14 +248,14 @@ realm is released. Use the default backend for general browsing.
 
 `bash apps/rechrom_web/build.sh --minimal-web-api` selects the core preset
 in the Wasm entry point. It omits IndexedDB, WebGPU, WebGL, Web Audio,
-DedicatedWorker, Performance Timeline, stream pipes, DOM Geometry, Canvas 2D,
+DedicatedWorker, Performance Timeline, stream pipes, DOM Geometry, Canvas APIs,
 SVG DOM bindings, XPath, URLPattern,
 Web Animations, the CSS Font Loading API, guest WebAssembly, SubtleCrypto,
 media playback and bitmap decoding. The core keeps DOM, fetch, MessageChannel,
-BroadcastChannel, bitmap rendering and secure random values. Rechrom itself still runs as Wasm and uses `worker.js` for its own
+BroadcastChannel, HTMLCanvasElement and secure random values. Rechrom itself still runs as Wasm and uses `worker.js` for its own
 threads. Select `--no-intl` independently to omit the Intl provider.
 
-The build script resolves SVG rendering and the ten optional Web API
+The build script resolves SVG rendering and the optional Web API
 families into one module list. The WebIDL generator and engine use that
 list to determine what can be linked. Hosts can inject a smaller set per
 profile through [WebApiModules](../../crates/script/webapi/README.md).
@@ -278,18 +278,28 @@ streams. Dedicated workers inherit the selection. Both presets keep
 readable streams, BYOB readers, queuing strategies, Request and Response
 bodies, `Blob.stream()`, `TextEncoder` and `TextDecoder`.
 
-DOM Geometry and Canvas 2D are independent. Both are enabled in the
-standard preset and disabled by default with `--minimal-web-api` or
-`--no-script`. Dedicated workers inherit the page's selection.
+### DOM Geometry and Canvas
 
-- `--dom-geometry` / `--no-dom-geometry` controls DOMMatrix, DOMPoint,
-  their read-only variants, WebKitCSSMatrix and DOMQuad. DOMRect,
-  client rectangles and CSS transforms remain independent.
-- `--canvas-2d` / `--no-canvas-2d` controls the 2D contexts, Path2D,
-  gradients, patterns and TextMetrics. When disabled, requesting a 2D
-  context returns null. HTMLCanvasElement, OffscreenCanvas, ImageData,
-  ImageBitmap, createImageBitmap and bitmaprenderer remain in core.
-  Other context factories and Rechrom's own display canvas are independent.
+The standard preset enables these modules. The minimal and scriptless
+presets omit them unless requested. Dedicated workers inherit the Window's
+selection. Use the corresponding `--no-...` option to omit a module.
+
+| Build option | Exposed functionality | Also selects |
+|---|---|---|
+| `--dom-geometry` | DOMMatrix, DOMPoint, their read-only variants, WebKitCSSMatrix and DOMQuad | |
+| `--image-data` | ImageData and pixel cloning | |
+| `--image-bitmap` | ImageBitmap, createImageBitmap, bitmaprenderer and bitmap transfer | |
+| `--canvas-2d` | 2D drawing, Path2D, gradients, patterns and TextMetrics | `--image-data` |
+| `--offscreen-canvas` | OffscreenCanvas, canvas transfer and transferToImageBitmap | `--image-bitmap` |
+| `--canvas-encoding` | OffscreenCanvas.convertToBlob with PNG, JPEG and WebP encoding | `--offscreen-canvas` |
+
+Select both `--canvas-2d` and `--offscreen-canvas` for the offscreen 2D
+context. Removing a dependency also removes its implicit dependents.
+Conflicting explicit selections fail before compilation.
+
+HTMLCanvasElement retains its width, height and getContext method.
+Unregistered contexts return null. DOMRect, CSS transforms, other context
+factories, the image decoder and the host display canvas remain independent.
 
 ### SVG
 
@@ -448,11 +458,11 @@ let options = Options {
 A custom `ImageProvider` creates a local `image_decoder::ImageDecoder`.
 The decoder's `SupportedTypes` drives typed picture sources, preloads and
 the browser's preferred HTTP image formats. Without a provider, encoded
-bitmap resources fail through ordinary image errors and
+bitmap resources fail through ordinary image errors. When installed,
 `createImageBitmap(blob)` rejects with `InvalidStateError`. Unless disabled by
 `--no-svg`, SVG documents still render, including a picture fallback to SVG. Their embedded bitmaps
-use the same provider. Drawing, ImageData and Canvas encoding remain
-available. Untyped URLs may still be fetched to identify their contents.
+use the same provider. Drawing, ImageData and Canvas encoding have
+independent registrations. Untyped URLs may still be fetched to identify their contents.
 
 ### Media
 
