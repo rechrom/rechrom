@@ -312,6 +312,17 @@ impl DOMJavaScriptBindings {
         runtime: &mut dyn JavaScriptHostRuntime,
         report_error: &mut dyn FnMut(&JavaScriptException),
     ) -> EventListenerResult {
+        // Release the bindings borrow before a listener can re-enter.
+        let dispatch = bindings.borrow().operations.dispatch_listeners;
+        dispatch(bindings, invocation, runtime, report_error)
+    }
+
+    pub(super) fn InvokeListeners(
+        bindings: &Rc<RefCell<Self>>,
+        invocation: &EventListenerInvocation<'_>,
+        runtime: &mut dyn JavaScriptHostRuntime,
+        report_error: &mut dyn FnMut(&JavaScriptException),
+    ) -> EventListenerResult {
         let (namespace, attributes) = {
             let this = bindings.borrow();
             (this.HostObjectNamespace(), this.event_handler_attributes.clone())

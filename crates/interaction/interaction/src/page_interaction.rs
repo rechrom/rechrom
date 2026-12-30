@@ -9,6 +9,7 @@ use crate::interaction_contract::{InteractionDocument, InteractionResult};
 use crate::event_handling_unit::event_handler_binding::PageEventHandlerSource;
 use crate::frame::{Interaction, InteractionFragmentSource};
 
+use crate::embedder::popup::PointerDomError;
 use crate::event_dispatcher::EventDispatcher;
 use crate::frame::TextInputState;
 use crate::input_type::{InputTypeContext, PendingFormEntryList};
@@ -22,6 +23,7 @@ use interaction_hit_testing::resident::editing_positions::ResidentEditingPositio
 /// through these entries. Keep one immutable table for all frames. The
 /// frame and listener turn are borrowed at the call, never stored here.
 pub(crate) struct FrameOperations {
+    bind: fn(&Interaction<'_>, InteractionBinding) -> bool,
     pub(crate) apply: fn(
         &Interaction<'_>, InteractionMutation<'_>, TurnScope<'_>,
     ) -> Result<InteractionResult, InteractionError>,
@@ -31,6 +33,11 @@ pub(crate) struct FrameOperations {
     pub(crate) default_actions: for<'frame> fn(
         &EventDispatcher<'_, 'frame>,
     ) -> InputTypeContext<'frame>,
+    pub(crate) apply_popup: fn(
+        &Interaction<'_>, &InteractionDocument, &dom::dom_mutation::DOMMutation,
+    ) -> Result<bool, PointerDomError>,
+    pub(crate) drain_popups: fn(&Interaction<'_>, &InteractionDocument) -> Result<(), PointerDomError>,
+    pub(crate) complete_forms: fn(&Interaction<'_>, &InteractionDocument),
     pub(crate) finish_form: fn(
         &Interaction<'_>, &InteractionDocument, PendingFormEntryList, FormSubmissionParameters,
     ),
@@ -44,9 +51,17 @@ pub(crate) struct FrameOperations {
 
 impl FrameOperations {
     pub(crate) const FULL: Self = Self {
+        bind: |frame, binding| frame.BindService(binding),
         apply: |frame, mutation, turn| frame.DispatchMutation(mutation, turn),
         dispatch: |frame, event, target, document| frame.DispatchBindingEvent(event, target, document),
         default_actions: |dispatcher| dispatcher.DefaultActionContext(),
+        apply_popup: |frame, document, mutation| {
+            frame.Dispatcher(document, None).PopupLifecycle().ApplyPopupMutation(mutation)
+        },
+        drain_popups: |frame, document| {
+            frame.Dispatcher(document, None).PopupLifecycle().DrainPopupLifecycle()
+        },
+        complete_forms: |frame, document| frame.ResumePendingSubmissions(document),
         finish_form: |frame, document, pending, parameters| {
             frame.SubmitEntryList(document, pending, parameters)
         },
@@ -382,6 +397,10 @@ impl<'listener> Interaction<'listener> {
     /// LocalFrameView or LocalDOMWindow hands this frame when it is created
     /// (see [`InteractionBinding`]). Answers whether the binding took.
     pub fn Bind(&self, binding: InteractionBinding) -> bool {
+        (self.units.operations.bind)(self, binding)
+    }
+
+    fn BindService(&self, binding: InteractionBinding) -> bool {
         match binding {
             InteractionBinding::ValidationPatternEngine(patterns) => {
                 self.FormControlState().SetValidationPatternEngine(patterns)

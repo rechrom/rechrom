@@ -171,7 +171,27 @@ pub type ScopedDOMMutationEmitter = Rc<
 pub trait NativeDOMDocumentOwner {
     fn DocumentIdentity(&self) -> dom::Node;
 }
+// Shared Document tasks and drop glue can reference an empty bindings
+// slot. Only creating bindings installs the realm's listeners and teardown.
+struct BindingOperations {
+    destroy_context: fn(&DOMJavaScriptBindings),
+    dispatch_listeners: fn(
+        &Rc<RefCell<DOMJavaScriptBindings>>,
+        &EventListenerInvocation<'_>,
+        &mut dyn JavaScriptHostRuntime,
+        &mut dyn FnMut(&javascript::javascript_runtime::JavaScriptException),
+    ) -> EventListenerResult,
+}
+
+impl BindingOperations {
+    const SCRIPTED: Self = Self {
+        destroy_context: DOMJavaScriptBindings::DestroyContext,
+        dispatch_listeners: DOMJavaScriptBindings::InvokeListeners,
+    };
+}
+
 pub struct DOMJavaScriptBindings {
+    operations: &'static BindingOperations,
     document: Rc<RefCell<DOM>>,
     form_validation_state: interaction::forms::FormValidation,
     native_document_owner: Option<Rc<dyn NativeDOMDocumentOwner>>,
@@ -397,6 +417,12 @@ use host_properties::{
 
 impl Drop for DOMJavaScriptBindings {
     fn drop(&mut self) {
+        (self.operations.destroy_context)(self);
+    }
+}
+
+impl DOMJavaScriptBindings {
+    fn DestroyContext(&self) {
         let modules = if Rc::ptr_eq(&self.native_store, &self.window_store) {
             &*self.supplements
         } else {

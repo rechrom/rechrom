@@ -104,11 +104,32 @@ fn LocationNavigator(
     })
 }
 
+// Page lifecycle code updates the environment and pumps tasks even when
+// no realm was installed. Only a constructed Window supplies these entries.
+struct WindowOperations {
+    apply: fn(&WebApiEngine, WebApiMutation),
+    run_task_turn: fn(
+        &Rc<RefCell<WindowJavaScriptBindings>>,
+        &mut dyn JavaScriptRuntime,
+        &JavaScriptRealm,
+        f64,
+        &mut dyn FnMut(&JavaScriptException),
+    ),
+}
+
+impl WindowOperations {
+    const SCRIPTED: Self = Self {
+        apply: WebApiEngine::DispatchMutation,
+        run_task_turn: WindowJavaScriptBindings::RunTaskTurn,
+    };
+}
+
 /// Owns the document's DOM and Window host objects.
 ///
 /// Runtime execution is injected for each operation. The engine therefore has
 /// no thread, clock loop, Page reference or renderer dependency.
 pub struct WebApiEngine {
+    operations: &'static WindowOperations,
     features: crate::WebApiFeatures,
     performance_timeline: bool,
     media_features_changed: Rc<dyn Fn(webapi_window::viewport::WindowViewport)>,
@@ -242,6 +263,7 @@ impl WebApiEngine {
         let media_features_changed = dom.borrow().MediaFeaturesChangeNotifier();
         let viewport = window.borrow().ViewportCell();
         Self {
+            operations: &WindowOperations::SCRIPTED,
             features,
             performance_timeline,
             media_features_changed,
@@ -276,6 +298,7 @@ impl WebApiEngine {
         }
         Self::ConnectAbortTaskRunner(&dom, &previous.window);
         Self {
+            operations: previous.operations,
             features: previous.features.clone(),
             performance_timeline: previous.performance_timeline,
             media_features_changed: previous.media_features_changed.clone(),
@@ -600,6 +623,10 @@ impl WebApiEngine {
     }
 
     pub fn ApplyMutation(&self, mutation: WebApiMutation) {
+        (self.operations.apply)(self, mutation)
+    }
+
+    fn DispatchMutation(&self, mutation: WebApiMutation) {
         match mutation {
             WebApiMutation::SetURL(url) => self.window.borrow_mut().SetURL(url),
             WebApiMutation::SetViewport {
@@ -806,7 +833,7 @@ impl WebApiEngine {
         milliseconds: f64,
         report_error: &mut dyn FnMut(&JavaScriptException),
     ) {
-        WindowJavaScriptBindings::RunTaskTurn(
+        (self.operations.run_task_turn)(
             &self.window,
             runtime,
             realm,

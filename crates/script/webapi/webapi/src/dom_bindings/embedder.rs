@@ -240,6 +240,7 @@ impl DOMJavaScriptBindings {
             capture.borrow_mut().push(m.clone());
         });
         Self {
+            operations: &BindingOperations::SCRIPTED,
             captured_mutation,
             capturing_emit_mutation: Rc::new(RefCell::new(capturing_emit_mutation)),
             cssom_world_value: None,

@@ -1577,16 +1577,14 @@ impl<'a> Interaction<'a> {
         document: &InteractionDocument,
         mutation: &dom::dom_mutation::DOMMutation,
     ) -> Result<bool, interaction_default::default_actions_unit::popup_lifecycle::PointerDomError> {
-        self.Dispatcher(document, None).PopupLifecycle().ApplyPopupMutation(
-            mutation,
-        )
+        (self.units.operations.apply_popup)(self, document, mutation)
     }
 
     pub fn DrainPopupLifecycle(
         &self,
         document: &InteractionDocument,
     ) -> Result<(), interaction_default::default_actions_unit::popup_lifecycle::PointerDomError> {
-        self.Dispatcher(document, None).PopupLifecycle().DrainPopupLifecycle()
+        (self.units.operations.drain_popups)(self, document)
     }
 
     pub(crate) fn SaveFormControlState(
@@ -1691,6 +1689,12 @@ impl<'a> Interaction<'a> {
     /// layout (no layout borrow survives into script) and schedules its
     /// navigation, in this scope's listener turn.
     pub fn CompleteFormSubmissions(&self, document: &InteractionDocument) {
+        if self.HasPendingFormSubmissions() {
+            (self.units.operations.complete_forms)(self, document);
+        }
+    }
+
+    pub(crate) fn ResumePendingSubmissions(&self, document: &InteractionDocument) {
         loop {
             let Some(submission) = self.units.pending_form_submissions.borrow_mut().pop_front()
             else {
@@ -1698,7 +1702,7 @@ impl<'a> Interaction<'a> {
             };
             match self.ResumeEntryListAfterLifecycle(document, submission.token) {
                 Ok(Some(crate::input_type::PrepareFormEntryListResult::Ready(pending))) => {
-                    self.FinishFormSubmission(document, pending, submission.parameters)
+                    self.SubmitEntryList(document, pending, submission.parameters)
                 }
                 Ok(Some(crate::input_type::PrepareFormEntryListResult::NeedsLifecycle(_)))
                 | Ok(None) => {}

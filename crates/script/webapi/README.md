@@ -77,6 +77,13 @@ compiled function to an inert script element through
 shares its EventTarget table with Rust listeners. A scriptless Document
 creates the same kind of table on demand without callback tracing or a VM.
 
+Creating a scripted Window installs the task and environment operations on
+`WebApiEngine`. Its DOM bindings install listener invocation and context
+teardown. Shared Page code can drive the lifecycle and release an empty
+Window slot without linking those implementations into a preview-only
+binary. A reused Window keeps its operations and each Document binding
+still tears down its own native store.
+
 The first argument of `Options::with_features` selects Intl. A browser host sets
 `BrowserContext.features`. A standalone Page using this context and a
 document wake can use the same features. Low-level callers can provide

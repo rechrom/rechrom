@@ -12,9 +12,11 @@ coalescing. Page selects the rendering opportunity and compositor route.
 `InteractionModule::FULL` registers Document attachment, widget dispatch
 and the post-frame visual hit test. The engine and its frames each borrow
 an immutable table of operations installed at construction. Shared Window
-and lifecycle code calls the facade through the registered entries. The
-units own the editor, default actions and cursor controller. The table
-holds no references to a Page, a Document or a listener turn.
+and lifecycle code calls the facade through the registered entries. This
+includes binding frame services, applying and draining popup mutations,
+and resuming form submissions after layout. The units own the editor,
+default actions and cursor controller. The table holds no references to
+a Page, a Document or a listener turn.
 
 A preview-only embedder lets the linker discard those implementations.
 A binary that can also create interactive Pages retains them even when
