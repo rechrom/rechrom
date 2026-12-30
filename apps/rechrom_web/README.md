@@ -538,7 +538,7 @@ Choose one configuration when building the package or browser-in-browser example
 
 | Build option | Guest JavaScript | WebAssembly imports from `intl` |
 | --- | --- | --- |
-| Default | Host locale services when available | 7 |
+| Default | Host locale services when available | 8 |
 | `--no-intl` | QuickJS built-ins only | 0 |
 | `--full-intl` | Bundled ICU4X | 0 |
 
@@ -566,27 +566,32 @@ and options. The date formatting provider takes these values and returns
 localized parts. No guest JavaScript object crosses the boundary.
 
 The default Web build injects `platform_web::intl()` at application creation.
-The outer worker supplies six synchronous services via its own ECMA-402
+The outer worker supplies seven synchronous services via its own ECMA-402
 intrinsics. The browser passes the same providers to each Page and dedicated
 worker. No call has to wait for the UI thread. Rechrom still validates page
-options, computes IANA offsets and daylight saving transitions, and owns the
-page's JavaScript and rendering.
+options, canonicalizes zone identifiers and handles UTC and fixed offsets.
+For named zones, `IntlProvider::time_zone_offset` supplies seconds east of
+UTC at the requested instant. The Web provider uses the host's time zone
+rules, including daylight saving and historical offsets. If the host cannot
+resolve a named zone even after alias lookup, formatting raises `RangeError`.
 
 | Service | Web host |
 | --- | --- |
 | Word boundaries | `Intl.Segmenter` with a portable Unicode fallback |
 | Collation and form type-ahead | `Intl.Collator` |
-| Date and time fields | `Intl.DateTimeFormat` with Rechrom's offset |
+| Time zone offsets | Numeric day and clock fields from `Intl.DateTimeFormat.formatToParts` |
+| Date and time fields | `Intl.DateTimeFormat` with the selected offset |
 | Relative time | `Intl.RelativeTimeFormat` |
 | Localized names | `Intl.DisplayNames` with the requested code or undefined fallback |
 | Time zone names | `Intl.DateTimeFormat` with a GMT offset fallback |
 
-Locale data can vary across hosts. To bundle ICU4X for these operations, run
+Locale data and time zone rules can vary across hosts. To bundle ICU4X
+and Jiff's IANA database, run
 `bash apps/rechrom_web/build.sh --full-intl`. This also works with the
 browser-in-browser script and either link mode. Native apps keep the full
 preset. No additional locale downloads are needed.
 
-Rust embedders can pass `Options::with_intl(None)` to omit all six services
+Rust embedders can pass `Options::with_intl(None)` to omit all seven services
 or replace individual providers. For example, this uses
 bundled dictionary word segmentation and the host for the other services.
 
@@ -600,6 +605,9 @@ let options = Options::with_intl(IntlProvider {
 });
 ```
 
+Both `IntlProvider::full()` and `IntlProvider::minimal()` use
+`intl::JiffTimeZoneOffsetProvider` for named zones. An embedder can replace
+just that service by implementing `intl::TimeZoneOffsetProvider`.
 For a standalone Rust host, `IntlProvider::minimal()` keeps ICU4X date,
 relative time and collation services, uses Unicode word boundaries without
 a dictionary or neural model, and omits localized display and zone names.

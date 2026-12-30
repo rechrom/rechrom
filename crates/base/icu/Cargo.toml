@@ -29,3 +29,5 @@ idna = "1.1"
 regex = "1"
 unicode-bidi = "0.3.18"
 writeable = "0.6"
+# Bundled named-zone offsets for the standalone Intl providers.
+jiff = { version = "1.1", default-features = false, features = ["std", "tzdb-bundle-always"] }

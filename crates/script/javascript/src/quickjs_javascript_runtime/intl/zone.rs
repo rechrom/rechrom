@@ -3,14 +3,12 @@
 //! V8 delegates both to ICU (src/objects/js-date-time-format.cc:
 //! JSDateTimeFormat::CanonicalizeTimeZoneID, Intl::IsValidTimeZoneName,
 //! TimeZoneIdToString; ICU icu::TimeZone::getCanonicalID / getOffset). Here
-//! ICU4X (icu_time) supplies the CLDR identity, canonical id and display-name
-//! identity, and jiff's bundled IANA database supplies the transition rules
-//! ICU keeps in zoneinfo64. Neither reads the host: the embedding's default
-//! zone arrives as a typed `HostTimeZone` value.
+//! ICU4X supplies the CLDR identity. The context's offset provider resolves
+//! named-zone transitions. The default zone still arrives as a HostTimeZone.
 use super::super::HostTimeZone;
+use icu::intl::TimeZoneOffsetProvider;
 use icu_time::zone::iana::IanaParserExtended;
 use icu_time::zone::{TimeZone, WindowsParser};
-use std::sync::OnceLock;
 
 /// ICU's canonical ids are CLDR's "first alias" ids (bcp47/timezone.xml),
 /// which keep the pre-rename spelling of a few IANA zones;
@@ -143,38 +141,24 @@ pub(super) fn Supported() -> Vec<String> {
     zones
 }
 
-fn database() -> &'static jiff::tz::TimeZoneDatabase {
-    // Immutable bundled IANA data (jiff-tzdb), never the host zoneinfo.
-    static DATABASE: OnceLock<jiff::tz::TimeZoneDatabase> = OnceLock::new();
-    DATABASE.get_or_init(jiff::tz::TimeZoneDatabase::bundled)
-}
-
-/// ICU TimeZone::getOffset(date, local=false): the UTC offset in seconds of
-/// a canonical id (as returned by `Canonicalize`) at `epoch_ms`.
-pub(super) fn OffsetSeconds(canonical: &str, epoch_ms: f64) -> i32 {
+/// ICU TimeZone::getOffset(date, local=false). UTC and fixed offsets do
+/// not depend on the provider's version of the IANA database.
+pub(super) fn OffsetSeconds(
+    provider: &dyn TimeZoneOffsetProvider,
+    canonical: &str,
+    epoch_ms: i64,
+) -> Option<i32> {
     if canonical == "UTC" {
-        return 0;
+        return Some(0);
     }
     if let Some(offset) = parse_offset(canonical) {
-        return offset;
+        return Some(offset);
     }
-    let zone = database().get(canonical).or_else(|_| {
-        // A CLDR legacy spelling the bundled database lacks as a link.
-        let current = CLDR_LEGACY_CANONICAL
+    provider.offset_seconds(canonical, epoch_ms).or_else(|| {
+        // A provider may know only the current spelling of a CLDR legacy id.
+        let (current, _) = CLDR_LEGACY_CANONICAL
             .iter()
-            .find(|(_, cldr)| *cldr == canonical)
-            .map_or(canonical, |(iana, _)| iana);
-        database().get(current)
-    });
-    let Ok(zone) = zone else {
-        return 0;
-    };
-    // ECMA-262 time values reach +-8.64e15 ms; jiff's range is years
-    // -9999..=9999. Outside it the zone's rule at the range end applies.
-    let min = jiff::Timestamp::MIN.as_millisecond() as f64;
-    let max = jiff::Timestamp::MAX.as_millisecond() as f64;
-    let clamped = epoch_ms.clamp(min, max) as i64;
-    jiff::Timestamp::from_millisecond(clamped)
-        .map(|timestamp| zone.to_offset(timestamp).seconds())
-        .unwrap_or(0)
+            .find(|(_, cldr)| *cldr == canonical)?;
+        provider.offset_seconds(current, epoch_ms)
+    })
 }

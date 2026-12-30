@@ -5,6 +5,8 @@ use std::{ffi::CString, sync::Arc};
 mod collation;
 mod date;
 mod offset_data;
+mod time_zone_offset;
+pub use time_zone_offset::{JiffTimeZoneOffsetProvider, TimeZoneOffsetProvider};
 pub mod parts;
 mod relative;
 pub use collation::{CollationProvider, CollationRequest, IcuCollationProvider};
@@ -22,6 +24,7 @@ pub struct IntlProvider {
     pub date_time: Arc<dyn DateTimeProvider>,
     pub relative_time: Arc<dyn RelativeTimeProvider>,
     pub display_names: Arc<dyn DisplayNamesProvider>,
+    pub time_zone_offset: Arc<dyn TimeZoneOffsetProvider>,
     pub time_zone_names: Arc<dyn TimeZoneNamesProvider>,
 }
 
@@ -34,6 +37,7 @@ impl IntlProvider {
             date_time: Arc::new(IcuDateTimeProvider),
             relative_time: Arc::new(IcuRelativeTimeProvider),
             display_names: Arc::new(NoNames),
+            time_zone_offset: Arc::new(JiffTimeZoneOffsetProvider),
             time_zone_names: Arc::new(NoNames),
         }
     }
@@ -45,6 +49,7 @@ impl IntlProvider {
             date_time: Arc::new(IcuDateTimeProvider),
             relative_time: Arc::new(IcuRelativeTimeProvider),
             display_names: Arc::new(IcuDisplayNamesProvider),
+            time_zone_offset: Arc::new(JiffTimeZoneOffsetProvider),
             time_zone_names: Arc::new(IcuTimeZoneNamesProvider),
         }
     }

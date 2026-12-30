@@ -14,6 +14,7 @@ pub fn intl() -> IntlProvider {
         date_time: host.clone(),
         relative_time: host.clone(),
         display_names: host.clone(),
+        time_zone_offset: host.clone(),
         time_zone_names: host,
     }
 }
@@ -68,6 +69,7 @@ extern "C" {
         out: *mut u8,
         cap: usize,
     ) -> usize;
+    fn zone_offset(zone: *const u8, len: usize, ms: f64) -> i32;
     fn zone_name(
         tag: *const u8,
         n: usize,
@@ -272,6 +274,13 @@ impl DisplayNamesProvider for WebIntl {
                 cap,
             )
         })
+    }
+}
+
+impl TimeZoneOffsetProvider for WebIntl {
+    fn offset_seconds(&self, zone: &str, epoch_ms: i64) -> Option<i32> {
+        let seconds = unsafe { zone_offset(zone.as_ptr(), zone.len(), epoch_ms as f64) };
+        (seconds != i32::MIN).then_some(seconds)
     }
 }
 

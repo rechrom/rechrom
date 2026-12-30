@@ -109,6 +109,36 @@ export function intlImports(memory) {
         style: ['long', 'short', 'narrow'][style], fallback: 'none',
       }).of(read(c, cn)));
     },
+    zone_offset(z, zn, ms) {
+      // Compare numeric wall-clock fields, never localized GMT labels.
+      // Include seconds for historical offsets and use UTC getters for
+      // negative timestamps and years 0..99 (Date.UTC remaps those years).
+      const unavailable = -2147483648; // i32::MIN, distinct from UTC
+      try {
+        const fmt = formatter(Intl.DateTimeFormat, 'en-GB', {
+          timeZone: read(z, zn), calendar: 'gregory', numberingSystem: 'latn',
+          day: 'numeric', hourCycle: 'h23', hour: 'numeric', minute: 'numeric', second: 'numeric',
+        });
+        let day, hour, minute, second;
+        for (const part of fmt.formatToParts(ms)) {
+          if (part.type === 'day') day = Number(part.value);
+          if (part.type === 'hour') hour = Number(part.value);
+          if (part.type === 'minute') minute = Number(part.value);
+          if (part.type === 'second') second = Number(part.value);
+        }
+        const utc = new Date(ms);
+        // IANA offsets are less than one day. A larger day-number gap
+        // crosses a month boundary (31 -> 1 or 1 -> 31).
+        const delta = day - utc.getUTCDate();
+        const days = delta > 1 ? -1 : delta < -1 ? 1 : delta;
+        const hours = days * 24 + hour - utc.getUTCHours();
+        const offset = (hours * 60 + minute - utc.getUTCMinutes()) * 60 + second - utc.getUTCSeconds();
+        return Number.isInteger(offset) ? offset : unavailable;
+      } catch (error) {
+        if (error instanceof RangeError || error instanceof TypeError) return unavailable;
+        throw error;
+      }
+    },
     zone_name(p, n, z, zn, ms, style, out, cap) {
       return write(out, cap, () => formatter(Intl.DateTimeFormat, tag(p, n), {
         timeZone: read(z, zn), timeZoneName: ['short', 'long', 'shortGeneric', 'longGeneric'][style],

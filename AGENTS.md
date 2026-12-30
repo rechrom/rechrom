@@ -1048,7 +1048,9 @@ swap/present are host responsibilities.
   thread reuses a text iterator. Construct directly with the supplied
   services to keep unused tables out of hosted builds. The platform supplies
   the host locale and default time zone independently. QuickJS Date uses
-  its localtime boundary. ECMA-402 uses bundled IANA transition rules.
+  its localtime boundary. ECMA-402 obtains named-zone offsets from the
+  context's IntlProvider. Standalone presets use bundled IANA rules and
+  the Web host preset uses the outer worker's Intl.DateTimeFormat.
   Each Page and worker creates its own system font provider on its owning
   sequence. Pass only the relevant services or values to each engine.
   Each Page binds its own loader, script runtime and wake callbacks.

@@ -326,10 +326,12 @@ fn format_date(
     args: &[Value],
     ctx: &mut Context,
 ) -> JsResult<Parts> {
-    let epoch_ms = number(args, 2);
+    let epoch_ms = number(args, 2) as i64;
     let zone_id = text(ctx, args, 3)?;
     let fields = text(ctx, args, 4)?;
-    let offset_seconds = zone::OffsetSeconds(&zone_id, epoch_ms);
+    let offset_seconds = zone::OffsetSeconds(intl.time_zone_offset.as_ref(), &zone_id, epoch_ms)
+        .filter(|seconds| seconds.unsigned_abs() < 86_400)
+        .ok_or_else(|| ctx.range_error("Unsupported time zone offset"))?;
     let style = number(args, 8) as u8;
     let name_style = match style {
         1 => Some(TimeZoneNameStyle::Short),
@@ -342,7 +344,7 @@ fn format_date(
         .date_time
         .format(DateTimeRequest {
             locale: tag,
-            epoch_ms: epoch_ms as i64,
+            epoch_ms,
             offset_seconds,
             fields: &fields,
             length: number(args, 5) as u8,
@@ -355,7 +357,7 @@ fn format_date(
         if let Some(name) = intl.time_zone_names.name(TimeZoneNameRequest {
             locale: tag,
             zone: &zone_id,
-            epoch_ms: epoch_ms as i64,
+            epoch_ms,
             offset_seconds,
             style,
         }) {

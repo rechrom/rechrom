@@ -5093,6 +5093,17 @@ mod tests {
             assert!(result.Succeeded(), "{:?}", result.exception);
             result.value.Implementation::<JsValue>().unwrap().as_string().unwrap().to_string_lossy().to_string()
         };
+        // A host can supply transition rules independently of localized names.
+        struct FixedZone;
+        impl icu::intl::TimeZoneOffsetProvider for FixedZone {
+            fn offset_seconds(&self, zone: &str, _: i64) -> Option<i32> {
+                (zone == "America/New_York").then_some(20_700)
+            }
+        }
+        assert_eq!(evaluate(IntlProvider {
+            time_zone_offset: std::sync::Arc::new(FixedZone),
+            ..IntlProvider::minimal()
+        }), r#"["US",null,"你","GMT+05:45","GMT+05:45","GMT+5:45"]"#);
         assert_eq!(evaluate(IntlProvider::minimal()),
             r#"["US",null,"你","GMT-05:00","GMT-04:00","GMT-4"]"#);
         assert_eq!(evaluate(IntlProvider::full()),
