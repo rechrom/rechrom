@@ -19,7 +19,7 @@ pub use interaction_input::host::input_event::{
 };
 pub use interaction_input::platform::widget::input::frame_aligned_input_queue::{
     BorrowedInputPacket, DispatchedFrameInput, FrameAlignedInputQueue, MainThreadEventAck,
-    OwnedInputPacket, QueuedFrameInput, TouchDisposition, TouchInputRouter,
+    OwnedInputPacket, QueuedFrameInput, TouchDisposition, TouchInputRouter, WidgetInput,
 };
 
 pub use interaction_input::ui::base::ime::ime_text_span::{

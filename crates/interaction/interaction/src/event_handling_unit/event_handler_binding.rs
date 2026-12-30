@@ -16,7 +16,7 @@ use interaction_input::public::common::input::web_input_event::WebInputEventPayl
 /// An opaque retained source handle: the frame's Interaction and Document
 /// owners and the frame's upward doors. A binding lends the current listener
 /// scope rather than retaining a runtime or a Layout loan here.
-pub struct PageEventHandlerSource {
+pub(crate) struct PageEventHandlerSource {
     pub(crate) interaction: crate::frame::Interaction<'static>,
     pub(crate) document: crate::InteractionDocument,
     /// The LocalFrame's identity in its Page's frame tree.

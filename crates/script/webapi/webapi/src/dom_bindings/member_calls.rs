@@ -135,10 +135,7 @@ impl DOMJavaScriptBindings {
             member,
             "querySelector" | "querySelectorAll" | "matches" | "closest"
         ) {
-            if let Err(error) = interaction::forms::RefreshControlValidity(
-                &self.document,
-                &self.form_validation_state,
-            ) {
+            if let Err(error) = self.form_validation_state.RefreshControlValidity(&self.document) {
                 return Self::type_error(&format!("Form validation service required: {error:?}"));
             }
         }

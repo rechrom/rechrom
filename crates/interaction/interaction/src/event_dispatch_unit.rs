@@ -92,7 +92,7 @@ impl FrameEventDispatch {
 }
 
 #[derive(Default)]
-pub struct EventDispatchUnit {
+pub(crate) struct EventDispatchUnit {
     frames: RefCell<HashMap<InteractionFrameId, Rc<FrameEventDispatch>>>,
 }
 

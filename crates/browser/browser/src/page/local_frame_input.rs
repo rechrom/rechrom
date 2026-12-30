@@ -75,24 +75,6 @@ impl FrameTree {
             false
         }
     }
-    /// One turn of `token`'s Interaction with the frame Window's listeners
-    /// in scope (`PageState::WithFrameTurn`): `run` gets the frame's
-    /// Interaction scoped to the Window's ScriptState.
-    pub(super) fn WithInputListeners<T>(
-        &self,
-        token: u64,
-        run: impl FnOnce(&interaction::Interaction<'_>, &interaction::mutation::InteractionDocument) -> T,
-    ) -> Option<T> {
-        let page = self.main_frame.Page()?;
-        page.WithFrameTurn(token, |engine, document, script| {
-            let delegate = engine.Frame(&token)?;
-            Some(match script {
-                Some(script) => run(&delegate.WithScriptInvocation(script), document),
-                None => run(&delegate, document),
-            })
-        })
-        .flatten()
-    }
     /// Runs one engine turn for `token` with that frame's listeners in scope.
     pub(super) fn AdvanceInteraction(
         &self,
@@ -122,7 +104,7 @@ impl FrameTree {
         };
         let frames: Vec<u64> = self.frames.borrow().keys().copied().collect();
         for token in frames {
-            if !page.interaction_engine.HasPendingFormSubmissions(token) {
+            if !page.InteractionEngine().is_some_and(|engine| engine.HasPendingFormSubmissions(token)) {
                 continue;
             }
             page.WithFrameTurn(token, |engine, document, script| {

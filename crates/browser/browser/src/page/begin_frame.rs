@@ -2,21 +2,18 @@
 //! interaction owns coalescing, and Page owns dispatch and lifecycle ordering.
 use super::*;
 use foundation::begin_frame::BeginFrameArgs;
-use interaction::input_events::{FrameAlignedInputQueue, InputEvent};
+use interaction::input_events::{WidgetInput, InputEvent};
 use std::time::Instant;
 
 impl Page {
     /// The widget's MainThreadEventQueue: WidgetInputHandlerManager's
     /// `input_event_queue_` (widget_input_handler_manager.cc:307-312), owned
     /// by the EventHandlingUnit; the Page only routes its inputs through it.
-    pub(super) fn MainThreadEventQueue(&self) -> &FrameAlignedInputQueue {
-        self.state
-            .interaction_engine
-            .EventHandling()
-            .MainThreadEventQueue()
+    pub(super) fn MainThreadEventQueue(&self) -> Option<WidgetInput<'_>> {
+        Some(self.state.InteractionEngine()?.WidgetInput())
     }
     pub fn InputDocumentGeneration(&self) -> u64 {
-        self.MainThreadEventQueue().InputDocumentGeneration()
+        self.MainThreadEventQueue().map_or(0, |input| input.InputDocumentGeneration())
     }
     pub fn DiscardWheelForDetachedDocument(
         &mut self,
@@ -24,7 +21,7 @@ impl Page {
     ) -> io::Result<()> {
         for acknowledgement in interaction::output::WheelDOMAcknowledgements(wheel, false) {
             self.Lifecycle()
-                .Input()
+                .Input()?
                 .RouteImplInput(InputToImpl::WheelDOMAcknowledgement {
                     request: acknowledgement.request,
                     default_prevented: false,
@@ -32,17 +29,17 @@ impl Page {
         }
         Ok(())
     }
-    pub fn TouchInputRouter(&self) -> interaction::input_events::TouchInputRouter {
-        let mut router = self.MainThreadEventQueue().TouchRouter();
+    /// Both compositor handles belong to the same widget stream.
+    pub fn TouchInput(&self) -> Option<(
+        interaction::input_events::TouchInputRouter,
+        interaction::input_events::web::GestureTouchActionFilterHandle,
+    )> {
+        let input = self.MainThreadEventQueue()?;
+        let mut router = input.TouchRouter();
         if let Some(registry) = self.state.MainFrame().GetEventHandlerRegistry() {
             router.BindTouchConsumers(registry.TouchConsumers());
         }
-        router
-    }
-    pub fn GestureTouchActionFilterHandle(
-        &self,
-    ) -> interaction::input_events::web::GestureTouchActionFilterHandle {
-        self.MainThreadEventQueue().TouchActionFilterHandle()
+        Some((router, input.TouchActionFilterHandle()))
     }
     /// LayerTreeHost::RequestedMainFramePending, which WidgetBaseInputHandler
     /// hands MainThreadScheduler::DidHandleInputEventOnMainThread as
@@ -58,7 +55,7 @@ impl Page {
         samples: usize,
     ) -> io::Result<()> {
         self.Lifecycle()
-            .Input()
+            .Input()?
             .QueueFrameInputWithPacket(input, None, queued_at, samples, None)
     }
     pub fn QueueCanonicalFrameInput(
@@ -68,7 +65,7 @@ impl Page {
         queued_at: Instant,
         samples: usize,
     ) -> io::Result<()> {
-        self.Lifecycle().Input().QueueFrameInputWithPacket(
+        self.Lifecycle().Input()?.QueueFrameInputWithPacket(
             input,
             Some(packet),
             queued_at,
@@ -85,7 +82,7 @@ impl Page {
         let packet = interaction::input_events::OwnedInputPacket::FromCanonical(
             interaction::input_events::ConvertedWebInputEvent::Gesture(gesture.clone()),
         );
-        self.Lifecycle().Input().QueueFrameInputWithPacket(
+        self.Lifecycle().Input()?.QueueFrameInputWithPacket(
             InputEvent::Gesture(gesture),
             Some(packet),
             queued_at,
@@ -94,7 +91,7 @@ impl Page {
         )
     }
     pub(crate) fn HasPendingWheelFrameInput(&self) -> bool {
-        self.MainThreadEventQueue().HasWheel()
+        self.MainThreadEventQueue().is_some_and(|input| input.HasWheel())
     }
     pub fn TakeDispatchedFrameInputs(&mut self) -> Vec<DispatchedFrameInput> {
         std::mem::take(&mut self.begin_frame.dispatched)
@@ -154,7 +151,9 @@ impl Page {
             // UpdateLifecycleToPrePaintClean through the frame view).
             animator.SampleAnimatedImages()?;
             let initial_done = profile.map(|start| start.elapsed());
-            cycle.Input().DispatchFrameInput()?;
+            if let Some(mut input) = cycle.OptionalInput() {
+                input.DispatchFrameInput()?;
+            }
             let now = animator.AnimateScrolls()?;
             let frames = animator.DispatchScrollEvents()?;
             let input_done = profile.map(|start| start.elapsed());
@@ -264,21 +263,16 @@ impl super::input::WidgetInputHandler<'_, '_> {
         samples: usize,
         browser_gesture_dispatch_id: Option<u64>,
     ) -> io::Result<()> {
-        self.queue
-            .SetWidgetScale(self.lifecycle.state.FrameEnvironment().layout_zoom_factor as f32);
-        self.queue.SetHasPointerRawUpdateEventHandlers(
+        if !self.queue.PrepareInput(
+            &input,
+            self.lifecycle.state.FrameEnvironment().layout_zoom_factor as f32,
             self.lifecycle
                 .state
                 .MainFrame()
                 .DomWindow()
                 .is_some_and(|scripts| scripts.HasPointerRawUpdateEventHandlers()),
-        );
-        // The impl CursorControlHandler is the sole browser exception that
-        // forwards scroll gestures to MainThreadEventQueue. Its source owner
-        // validates the cursor-control sequence before accepting the packet.
-        let browser_cursor_control = browser_gesture_dispatch_id.is_some()
-            && matches!(&input, InputEvent::Gesture(event) if event.IsGestureScroll());
-        if !FrameAlignedInputQueue::IsQueueInput(&input) && !browser_cursor_control {
+            browser_gesture_dispatch_id,
+        ) {
             self.FlushFrameInputs()?;
             let dispatch_started = Instant::now();
             let result = self.Dispatch(&input);
@@ -296,16 +290,7 @@ impl super::input::WidgetInputHandler<'_, '_> {
                 });
             return result.map(|_| ());
         }
-        if let Some(packet) = packet {
-            if let Some(id) = browser_gesture_dispatch_id {
-                self.queue
-                    .PushBrowserGesturePacket(input, packet, queued_at, samples, id);
-            } else {
-                self.queue.PushPacket(input, packet, queued_at, samples);
-            }
-        } else {
-            self.queue.Push(input, queued_at, samples);
-        }
+        self.queue.Enqueue(input, packet, queued_at, samples, browser_gesture_dispatch_id);
         if self.lifecycle.begin_frame.source.is_none() {
             self.FlushFrameInputs()
         } else if self.queue.NeedsDispatchTask() {
@@ -341,18 +326,10 @@ impl super::input::WidgetInputHandler<'_, '_> {
         // kDeferMainFrameUpdates window), so Chromium runs no
         // BeginMainFrame hover recompute: the dirty bit waits for the
         // first frame instead of hit testing a Document with none.
-        let hover_dirty = self
-            .lifecycle
-            .state
-            .interaction_engine
-            .HoverStateDirty(root)
+        let hover_dirty = self.engine.HoverStateDirty(root)
             && self.lifecycle.presentation.CurrentSequence().is_some();
         if hover_dirty {
-            if let Some(point) = self
-                .lifecycle
-                .state
-                .interaction_engine
-                .LastKnownMousePosition(root)
+            if let Some(point) = self.engine.LastKnownMousePosition(root)
             {
                 // The synthetic move hit tests MouseEventManager's last
                 // known position, which a DevTools-intercepted drag
@@ -395,7 +372,7 @@ impl super::input::WidgetInputHandler<'_, '_> {
             if cycle.presentation.CurrentSequence().is_none() {
                 cycle.UpdateFrameAndStartVisibleDeferredImages()?;
             }
-            cycle.Input().DrainFrameInputsWith(raf_aligned)?;
+            cycle.Input()?.DrainFrameInputsWith(raf_aligned)?;
             for frame in cycle.state.FrameTree().FramesInTreeOrder() {
                 if let Some(window) = frame.DomWindow() {
                     window.DispatchScrollEvents();

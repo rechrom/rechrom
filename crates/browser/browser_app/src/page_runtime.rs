@@ -3588,6 +3588,7 @@ fn document_sequence(
         browser::ScriptConfig::Disabled
     };
     let config = browser::PageConfig {
+        interaction: Some(browser::InteractionModule::FULL),
         context: &params.context,
         platform: Some(&params.page_services),
         size: layout_size(viewport, insets),
@@ -3630,11 +3631,10 @@ fn document_sequence(
     // ordinary WebContents keep Page's default opaque white base.
     page.Apply(browser::page::PageHostInput::ShouldPaintBaseBackgroundColor(!params.transparent)).expect("page host input");
     page.Apply(browser::page::PageHostInput::ExternalCompositor(true)).expect("page host input");
-    impl_sender
-        .send(ImplCommand::BindTouchInput(
-            page.TouchInputRouter(), page.GestureTouchActionFilterHandle(),
-        ))
-        .map_err(|_| io::Error::other("Page input executor stopped"))?;
+    if let Some((router, filter)) = page.TouchInput() {
+        impl_sender.send(ImplCommand::BindTouchInput(router, filter))
+            .map_err(|_| io::Error::other("Page input executor stopped"))?;
+    }
     // The main compositor half lives on this thread; ProxyMain posts its
     // tasks to the compositor thread and Start waits for ProxyImpl
     // (proxy_main.cc:898-914). Never wait here while holding a lock the

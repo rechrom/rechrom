@@ -113,6 +113,59 @@ fn held(state: &PageState) -> u64 {
     main_document(&state).view.revision.get()
 }
 #[test]
+fn preview_paints_without_installing_input_on_document_replacement() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::default();
+        let mut config = PageConfig::preview(&context, 320., 200.);
+        config.scripts = ScriptConfig::Enabled;
+        assert!(matches!(Page::new(config), Err(e) if e.kind() == io::ErrorKind::InvalidInput));
+
+        let mut preview = Page::new(PageConfig::preview(&context, 320., 200.)).unwrap();
+        assert!(preview.state.InteractionEngine().is_none());
+        assert!(preview.MainFrame().GetEventHandlerRegistry().is_none());
+        assert!(preview.TouchInput().is_none());
+        assert!(preview.state.RootInteraction().is_none());
+        let mut ordinary = PageConfig::standalone(&context, 320., 200.);
+        ordinary.scripts = ScriptConfig::Disabled;
+        let mut reference = Page::new(ordinary).unwrap();
+        assert!(reference.TouchInput().is_some());
+
+        let mut last_png = None;
+        for (sequence, color) in [(1, "red"), (2, "blue")] {
+            let html = format!("<!doctype html><body style='margin:0'><div id=b style='width:80px;height:20px;background:{color}'></div>");
+            preview.ParseDocumentSource(&html).unwrap();
+            reference.ParseDocumentSource(&html).unwrap();
+            let now = std::time::Instant::now();
+            let interval = std::time::Duration::from_millis(16);
+            for page in [&mut preview, &mut reference] {
+                page.RunTask().unwrap();
+                page.UpdateRendering(foundation::begin_frame::BeginFrameArgs {
+                    source_id: 1,
+                    sequence_number: sequence,
+                    frame_time: now,
+                    deadline: now + interval,
+                    interval,
+                }).unwrap();
+            }
+            assert!(preview.MainWindow().is_none());
+            assert!(preview.state.RootInteraction().is_none());
+            assert!(preview.MainDocument().form_controller.get().is_none());
+            assert!(reference.state.RootInteraction().is_some());
+            assert_eq!(geometry(&preview.state, id(&preview.state, "b"))[0].width, 80.);
+            let wheel = interaction::input_events::InputEvent::Wheel(Default::default());
+            assert_eq!(preview.Dispatch(&wheel).unwrap_err().kind(), io::ErrorKind::Unsupported);
+            assert_eq!(preview.QueueFrameInput(wheel, std::time::Instant::now(), 1)
+                .unwrap_err().kind(), io::ErrorKind::Unsupported);
+            assert!(preview.TakeDispatchedFrameInputs().is_empty());
+            let png = crate::RenderPagePng(&mut preview, 320, 200).unwrap();
+            assert!(png == crate::RenderPagePng(&mut reference, 320, 200).unwrap());
+            assert_ne!(last_png.as_ref(), Some(&png), "replacement Document must repaint");
+            last_png = Some(png);
+        }
+    });
+}
+
+#[test]
 fn closing_page_releases_initial_document_and_scroll_controllers() {
     crate::test_thread::run(|| {
         let mut page = Page::ForTesting(constraints());
@@ -120,19 +173,17 @@ fn closing_page_releases_initial_document_and_scroll_controllers() {
         page.ParseDocumentSource("<!doctype html><div style='height:2000px'></div>")
             .unwrap();
         page.EnsureInteractionScrollOwners();
-        let interaction = &page.state.interaction_engine;
-        let inputs = Rc::downgrade(interaction.EventHandling().Page());
-        let animators = Rc::downgrade(
-            &interaction
-                .Scrolling()
-                .UserScrollAnimators(page.state.FrameTree().root)
-                .expect("the scrollable document has a layout viewport"),
-        );
+        let interaction = page.state.InteractionEngine().unwrap();
+        let alive = interaction.Query()
+            .ControllerLivenessForTesting(page.state.FrameTree().root)
+            .expect("the scrollable document has a layout viewport");
+        assert_eq!(alive(), (true, true));
 
         drop(page);
         assert!(initial_dom.upgrade().is_none(), "select callbacks retained the initial DOM");
-        assert!(inputs.upgrade().is_none(), "autoscroll retained the page inputs");
-        assert!(animators.upgrade().is_none(), "the root viewport retained the scroll owner");
+        let (inputs, animators) = alive();
+        assert!(!inputs, "autoscroll retained the page inputs");
+        assert!(!animators, "the root viewport retained the scroll owner");
     });
 }
 
@@ -535,7 +586,7 @@ fn scroll_target_follows_the_visual_viewport_over_a_short_horizontal_scroller() 
         let page = state(r#"<!doctype html><body style="margin:0;height:800px">
             <pre id="code" style="margin:40px 0 0 80px;width:120px;height:32px;overflow:auto"><span style="display:block;width:600px">code</span></pre>"#);
         let root = frame_view_host::FrameViewHost::Binding(page.MainFrame()).unwrap();
-        let hit = |x, y| page.interaction_engine.HitTesting()
+        let hit = |x, y| page.InteractionEngine().unwrap().Query()
             .ScrollableContainerAt(&root, gfx::PointF::new(x, y)).unwrap();
         let outer = hit(100., 110.);
         let code = hit(100., 56.);

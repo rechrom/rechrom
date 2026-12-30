@@ -2569,6 +2569,40 @@ fn interaction_three_doors() {
             violations.push(format!("{}: no `adapter` module in crates/interaction", file.display()));
         }
         let text = std::fs::read_to_string(&file).expect("read Rust source");
+        // Checking only interaction:: paths misses method chains and
+        // implicit deref. Restrict the actual owner types and signatures
+        // inside the facade, including impl blocks in the unit files.
+        if relative.starts_with("interaction/src/") {
+            let code: String = text.lines().map(strip_rust_line_comment).collect::<Vec<_>>().join(" ");
+            let words: Vec<_> = code.split(|c: char| !is_ident_char(c))
+                .filter(|word| !word.is_empty()).collect();
+            for item in words.windows(3) {
+                if matches!(item, ["pub", "struct", "EventHandlingUnit" | "EventDispatchUnit"
+                    | "EditingUnit" | "ScrollingUnit" | "FocusUnit" | "HitTestingUnit"
+                    | "PageEventHandlerSource" | "PageInputControllers"]) {
+                    violations.push(format!("{relative}: {} must remain crate-private", item[2]));
+                }
+            }
+            let compact: String = code.split_whitespace().collect();
+            if compact.contains("DerefforInteraction<") || compact.contains("DerefMutforInteraction<") {
+                violations.push(format!("{relative}: Interaction cannot dereference to its implementation"));
+            }
+            let normalized = code.split_whitespace().collect::<Vec<_>>().join(" ");
+            for function in normalized.split("pub fn ").skip(1) {
+                let signature = function.split(['{', ';']).next().unwrap_or_default();
+                let Some((_, result)) = signature.split_once("->") else { continue };
+                if let Some(owner) = result.split(|c: char| !is_ident_char(c)).find(|name| {
+                    matches!(*name, "EventHandlingUnit" | "EventDispatchUnit" | "EditingUnit"
+                        | "FocusUnit" | "HitTestingUnit" | "ScrollingUnit" | "OutputUnit"
+                        | "PageEventHandlerSource" | "PageInputControllers" | "ResidentCursorOwners"
+                        | "DefaultActionState" | "PageFrameSelection" | "FocusController"
+                        | "ValidationMessageClient" | "FrameAlignedInputQueue" | "LocalFrameScrollOwners"
+                        | "UserScrollAnimatorRegistry" | "ProgrammaticScrollAnimatorRegistry")
+                }) {
+                    violations.push(format!("{relative}: public method exposes {owner}"));
+                }
+            }
+        }
         for (number, line) in text.lines().enumerate() {
             let code = line.split("//").next().unwrap_or("");
             let tokens: Vec<&str> =

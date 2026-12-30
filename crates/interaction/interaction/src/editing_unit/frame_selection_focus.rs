@@ -228,7 +228,7 @@ impl FrameSelectionFocus {
     fn FrameInteraction(
         &self,
         frame: crate::InteractionFrameId,
-    ) -> Option<crate::page_interaction::Interaction<'static>> {
+    ) -> Option<crate::frame::Interaction<'static>> {
         let units = self.units.upgrade()?;
         let frames = units.focus.PageFrames().upgrade()?;
         let interaction = frames

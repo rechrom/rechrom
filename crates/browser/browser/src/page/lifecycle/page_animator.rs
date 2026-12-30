@@ -73,7 +73,7 @@ impl PageAnimator<'_> {
         // same resident LayoutBox autoscroll on each rendering opportunity,
         // in the frame of the autoscrolling LayoutObject. Script listeners
         // borrow that frame's runtime only for this call.
-        let autoscroll_frame = self.state.interaction_engine.AutoscrollAnimationFrame();
+        let autoscroll_frame = self.state.InteractionEngine().and_then(|engine| engine.AutoscrollAnimationFrame());
         let autoscroll_active = autoscroll_frame.is_some();
         if let Some(frame) = autoscroll_frame {
             // Preserve the compositor clock origin while crossing into
@@ -159,7 +159,7 @@ impl PageAnimator<'_> {
         // requestAnimationFrame (step 14) observes the new offset.
         {
             let _trace = browser_tracing::span("lifecycle", "Page.ServiceScrollAnimations");
-            if self.state.interaction_engine.TickAnimations(compositor_now) {
+            if self.state.InteractionEngine().is_some_and(|engine| engine.TickAnimations(compositor_now)) {
                 self.state.animation_begin_frame_requested.set(true);
             }
         }

@@ -83,6 +83,8 @@ pub struct PageConfig<'a> {
     pub platform: Option<&'a PageServices>,
     pub display: Option<platform::display::DisplayProperties>,
     pub preferences: PagePreferences,
+    /// Scripted Windows require the Document's interaction services.
+    pub interaction: Option<InteractionModule>,
     pub scripts: ScriptConfig,
     pub client: Option<Rc<RefCell<dyn PageClient>>>,
     pub session_storage: Option<Arc<SessionStorageNamespace>>,
@@ -106,13 +108,24 @@ impl<'a> PageConfig<'a> {
     /// Use the shared context without any window services.
     pub fn standalone(context: &'a crate::BrowserContext, width: f64, height: f64) -> Self {
         Self {
+            interaction: Some(InteractionModule::FULL),
+            scripts: ScriptConfig::default(),
+            ..Self::preview(context, width, height)
+        }
+    }
+
+    /// A passive document. Load, animate and paint through the normal Page
+    /// lifecycle without creating a script realm or widget input controllers.
+    pub fn preview(context: &'a crate::BrowserContext, width: f64, height: f64) -> Self {
+        Self {
             context,
             size: layout::values::Size { width, height },
             scale: 1.0,
             platform: None,
             display: None,
             preferences: PagePreferences::default(),
-            scripts: ScriptConfig::default(),
+            interaction: None,
+            scripts: ScriptConfig::Disabled,
             client: None,
             session_storage: None,
             wake: None,
@@ -137,6 +150,7 @@ impl Page {
             platform,
             display,
             preferences,
+            interaction,
             scripts,
             client,
             session_storage,
@@ -154,6 +168,12 @@ impl Page {
             ));
         }
 
+        if interaction.is_none() && !matches!(scripts, ScriptConfig::Disabled) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "scripted Windows require an interaction module",
+            ));
+        }
         let mut host = context.page_environment_in(size, allocator);
         // WebFrameWidgetImpl::SetZoomInternal projects the CSS viewport into
         // LayoutUnits once. The initial browser zoom is one.
@@ -172,7 +192,7 @@ impl Page {
 
         let console = client.as_ref().and_then(|client| client.borrow().ConsoleSink());
         let scripting = scripts.create(context, &host.memory_allocator, platform, wake.as_ref(), console);
-        let mut page = context.create_page(host, client, scripting)?;
+        let mut page = context.assemble_page(host, client, scripting, interaction)?;
         page.state.settings.main_frame_clips_content.set(preferences.main_frame_clips_content);
         if preferences.touch_zoom {
             // WebViewImpl::SetDefaultPageScaleLimits. Layout supplies the
@@ -185,7 +205,7 @@ impl Page {
             zoom.SetScaleAndSettings(1.0, settings);
             page.state.widget.layer_tree.UpdatePageScale(&zoom);
         }
-        if let Some(services) = platform {
+        if let Some(services) = platform.filter(|_| interaction.is_some()) {
             page.Apply(PageHostInput::NativeFileReader(
                 services.files.create_reader()?,
             ))?;

@@ -288,6 +288,128 @@ fn create_page(
     page
 }
 
+// Focus dispatch requires the LocalFrame's DocumentFocus and FrameSelection.
+// Exercise the real Page and observe its WebLocalFrameClient error boundary.
+fn reported_script_errors(trace: &RefCell<Vec<String>>) -> Vec<String> {
+    trace.borrow().iter()
+        .filter_map(|entry| entry.strip_prefix("script-error\t").map(str::to_owned))
+        .collect()
+}
+
+#[test]
+fn connected_inline_script_current_script_jobs_and_timer_follow_source_order() {
+    crate::test_thread::run(|| {
+        let trace = Default::default();
+        let mut page = create_page(&std::env::temp_dir(), &trace, &Default::default());
+        page.ParseDocumentSource(r#"<html><head><script id='parser'>
+        globalThis.order=['parser'];globalThis.once=0;
+        const detached=document.createElement('div');const s=document.createElement('script');s.id='dynamic';
+        s.textContent="once++;order.push('script');if(document.currentScript.id!=='dynamic')throw Error('currentScript');Promise.resolve().then(()=>order.push(document.currentScript&&document.currentScript.id==='parser'?'job':'bad-job'));";
+        s.onload=()=>order.push('load');detached.appendChild(s);
+        if(once!==0)throw Error('detached executed');document.head.appendChild(detached);
+        s.setAttribute('data-again','yes');document.head.appendChild(detached);
+        setTimeout(()=>order.push('timer'),0);
+        if(document.currentScript.id!=='parser')throw Error('parser rerun');
+    </script></head></html>"#).unwrap();
+        page.RunTask().unwrap();
+        // PendingScript::ExecuteScriptBlockInternal (pending_script.cc:312-338)
+        // restores the parser script before the outer checkpoint. Inline
+        // scripts have no load event. Keep the listener to catch one.
+        let check = page.Evaluate(r#"
+            if (once !== 1 || JSON.stringify(order) !== '["parser","script","job","timer"]')
+                throw Error(JSON.stringify(order));
+        "#, "fixture:insertion-order").unwrap();
+        assert!(check.Succeeded(), "{:?}", check.exception);
+        assert!(reported_script_errors(&trace).is_empty());
+        assert!(!trace.borrow().iter().any(|entry| entry.starts_with("request\t")));
+    });
+}
+
+#[test]
+fn parser_reports_focus_listener_error_before_enclosing_script_error() {
+    crate::test_thread::run(|| {
+        let trace = Default::default();
+        let mut page = create_page(&std::env::temp_dir(), &trace, &Default::default());
+        page.ParseDocumentSource(r#"<input id=a><input id=b><script>
+            var a=document.getElementById('a');
+            a.focus();
+            a.addEventListener('blur',()=>{throw Error('listener-first')});
+            document.getElementById('b').focus();
+            throw Error('script-second')
+        </script>"#).unwrap();
+        let errors = reported_script_errors(&trace);
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert!(errors[0].contains("listener-first"));
+        assert!(errors[1].contains("script-second"));
+    });
+}
+
+#[test]
+fn source_window_document_order_and_listener_exception_reporting_survive_reentry() {
+    crate::test_thread::run(|| {
+        let trace = Default::default();
+        let mut page = create_page(&std::env::temp_dir(), &trace, &Default::default());
+        page.ParseDocumentSource("<input id=a><input id=b>").unwrap();
+        let result = page.Evaluate(r#"
+            var log=[],a=document.getElementById('a'),b=document.getElementById('b');
+            window.addEventListener('focusin',()=>log.push('wc'),true);
+            document.addEventListener('focusin',()=>log.push('dc'),true);
+            a.addEventListener('focusin',()=>log.push('a'));
+            document.addEventListener('focusin',()=>log.push('db'));
+            window.addEventListener('focusin',()=>log.push('wb'));
+            a.focus();
+            if(log.join(',')!=='wc,dc,a,db,wb')throw Error('window/document focus order '+log);
+            a.addEventListener('blur',()=>{b.setAttribute('data-blur','yes');throw Error('reported listener')});
+            b.focus();
+            if(document.activeElement!==b||b.getAttribute('data-blur')!=='yes')throw Error('focus failed after listener exception');
+        "#, "focus-events").unwrap();
+        assert!(result.Succeeded(), "{:?}", result.exception);
+        let errors = reported_script_errors(&trace);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("reported listener"));
+        page.RunTask().unwrap();
+        assert_eq!(reported_script_errors(&trace), errors);
+    });
+}
+
+#[test]
+fn dynamic_focus_listener_errors_are_reported_at_the_owning_checkpoint() {
+    crate::test_thread::run(|| {
+        // PendingScript fires load on external scripts. Use the fixture
+        // loader so that the final focus really comes from that event.
+        let root = std::env::temp_dir().join(format!("rechrom-focus-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("page.html"), r#"<html><head></head><body>
+            <input id='first'><input id='second'><script>
+            document.getElementById('first').onfocus=()=>{throw Error('first-focus')};
+            document.getElementById('second').onfocus=()=>{throw Error('second-focus')};
+            const s=document.createElement('script');
+            s.src='focus.js';
+            s.onload=()=>document.getElementById('first').focus();
+            document.head.appendChild(s);
+        </script></body></html>"#).unwrap();
+        std::fs::write(root.join("focus.js"), r#"
+            document.getElementById('first').focus();
+            Promise.resolve().then(()=>document.getElementById('second').focus());
+            throw Error('dynamic-evaluate');
+        "#).unwrap();
+        let trace = Default::default();
+        let mut page = create_page(&root, &trace, &Default::default());
+        page.OpenSynchronously("https://page.test/page.html", 16384, 4096).unwrap();
+        for _ in 0..8 {
+            page.RunTask().unwrap();
+        }
+        std::fs::remove_dir_all(root).unwrap();
+        let errors = reported_script_errors(&trace);
+        assert_eq!(errors.len(), 4, "{errors:?}");
+        for (actual, expected) in errors.iter().zip([
+            "first-focus", "dynamic-evaluate", "second-focus", "first-focus",
+        ]) {
+            assert!(actual.contains(expected), "{actual} != {expected}");
+        }
+    });
+}
+
 #[test]
 fn computed_style_background_decorations_reach_paint_artifact() {
     crate::test_thread::run(|| {

@@ -87,7 +87,7 @@ impl EventBindingHost for DOMJavaScriptBindings {
     const WEB_ANIMATIONS: bool = crate::modules::WebAnimations::AVAILABLE;
 
     fn UsesMetaAccelerator(&self) -> bool {
-        self.form_validation_state.input_preferences.get().keyboard.meta_accelerator
+        self.form_validation_state.MetaAccelerator()
     }
     fn BoundEvents(&self) -> &RefCell<webapi_events::bound_events::BoundEvents> {
         &self.services.events

@@ -70,7 +70,7 @@ use crate::InteractionFrameId;
 /// Core input reaches them through the turn
 /// (`LocalFramePage::GetDragController` / `GetAutoscrollController`).
 #[derive(Default)]
-pub struct PageInputControllers {
+pub(crate) struct PageInputControllers {
     pub(crate) preferences: crate::embedder::InputPreferences,
     /// Page::GetDragController() (drag_controller.h).
     pub drag_controller: Rc<interaction_default::core::page::drag_controller::DragController>,
@@ -198,6 +198,16 @@ impl PageInputControllers {
                 }
             },
         );
+    }
+
+    /// A same-document navigation stops the active controller. Release
+    /// the service borrow before calling back into the frame.
+    pub(crate) fn StopAutoscroll(&self) {
+        use crate::embedder::scroll::ScrollAutoscrollController;
+        let controller = self.autoscroll_services.borrow().clone();
+        if let Some(controller) = controller {
+            controller.StopAutoscroll();
+        }
     }
 
     /// LocalFrame::ConsumeHistoryUserActivation (local_frame.cc:3083-3092):
@@ -625,7 +635,7 @@ impl FrameEventHandling {
 }
 
 #[derive(Default)]
-pub struct EventHandlingUnit {
+pub(crate) struct EventHandlingUnit {
     frames: RefCell<HashMap<InteractionFrameId, Rc<FrameEventHandling>>>,
     /// The Page's DragController and AutoscrollController, constructed once
     /// with the Page (page.cc Page::Page).
@@ -660,7 +670,7 @@ impl EventHandlingUnit {
 
     /// The widget's MainThreadEventQueue (WidgetInputHandlerManager::
     /// input_event_queue_); host input is admitted and dispatched through it.
-    pub fn MainThreadEventQueue(&self) -> &frame_aligned_input_queue::FrameAlignedInputQueue {
+    pub(crate) fn MainThreadEventQueue(&self) -> &frame_aligned_input_queue::FrameAlignedInputQueue {
         &self.main_thread_event_queue
     }
 
@@ -699,7 +709,7 @@ impl EventHandlingUnit {
     }
 
     /// The Page's input controllers.
-    pub fn Page(&self) -> &Rc<PageInputControllers> {
+    pub(crate) fn Page(&self) -> &Rc<PageInputControllers> {
         &self.page
     }
 }
@@ -731,18 +741,4 @@ pub(crate) fn AttachEventHandler(
     // (`PageInputControllers::Source`).
     handling.SetSource(&source);
     source
-}
-
-impl crate::engine::InteractionEngine {
-    /// MouseEventManager::LastKnownMousePositionInViewport of `frame`'s
-    /// EventHandler (mouse_event_manager.cc:659-665), None while
-    /// IsMousePositionUnknown: no mouse event reached the frame yet or the
-    /// last one was a mouseleave. The embedder asks it instead of keeping
-    /// its own copy of the native cursor position.
-    pub fn LastKnownMousePosition(&self, frame: InteractionFrameId) -> Option<gfx::PointF> {
-        let handling = self.EventHandling().Page().Frame(frame)?;
-        let mouse = &handling.source_input.mouse;
-        (!mouse.IsMousePositionUnknown()).then(|| mouse.LastKnownMousePositionInViewport())
-    }
-
 }

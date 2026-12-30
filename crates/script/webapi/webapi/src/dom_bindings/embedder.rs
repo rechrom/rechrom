@@ -122,6 +122,7 @@ impl DOMJavaScriptBindings {
             .borrow()
             .GetDocument()
             .SetReadyState(dom::document_parser_lifecycle::DocumentReadyState::Loading);
+        let frame_validation = host.form_validation.take();
         let svg_dom = crate::modules::SVGDOM::installed(&host.web_api);
         let html_media = crate::modules::HTMLMedia::installed(&host.web_api);
         document.borrow().GetDocument().AttributeLifecycle().SetMediaLifecycleEnabled(html_media);
@@ -196,13 +197,12 @@ impl DOMJavaScriptBindings {
                 store: native_store.clone(),
             });
         native_mutation_observers.BindScriptObserverHost(&mutation_observer_host);
-        let form_validation_state = Rc::new(interaction::forms::DefaultActionState::default());
-        form_validation_state
-            .SetValidationPatternEngine(crate::form_validation::CreateValidationPatternEngine());
-        interaction::forms::InstallStandaloneInputValueSanitizer(
-            &document,
-            form_validation_state.clone(),
-        );
+        let form_validation_state = frame_validation.unwrap_or_else(|| {
+            interaction::forms::FormValidation::Standalone(
+                &document,
+                crate::form_validation::CreateValidationPatternEngine(),
+            )
+        });
         let callback_context = Rc::new(RefCell::new(None));
         let next_listener_slot = Rc::new(Cell::new(1 << 61));
         let event_handler_attributes = event_handler_attributes::EventHandlerAttributes::new(
@@ -326,11 +326,9 @@ impl DOMJavaScriptBindings {
     /// selection, execCommand, pointer capture, the CloseWatcher stack,
     /// script-dispatched events), each call lending its own runtime as the
     /// turn's script; ListedElement's constraint validation reads its
-    /// DefaultActionState.
+    /// frame's live form validation service.
     pub fn BindInteraction(&mut self, engine: interaction::Interaction<'static>) {
-        let state = engine.FormControlState();
-        state.SetValidationPatternEngine(crate::form_validation::CreateValidationPatternEngine());
-        self.form_validation_state = state;
+        self.form_validation_state = engine.Query().FormValidation();
         self.native_store.BindFrameInteraction(window_store::FrameInteraction {
             engine,
             document: self.document.clone(),

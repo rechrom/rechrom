@@ -25,6 +25,35 @@ use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
 };
+/// ListedElement services shared by style and the Window. The caller
+/// cannot reach input managers or mutate the underlying default actions.
+pub struct FormValidation(Rc<DefaultActionState>);
+
+impl FormValidation {
+    pub fn Standalone(document: &InteractionDocument, patterns: Rc<dyn ScriptRegexpFactory>) -> Self {
+        let state = Rc::new(DefaultActionState::default());
+        state.SetValidationPatternEngine(patterns);
+        InstallStandaloneInputValueSanitizer(document, state.clone());
+        Self(state)
+    }
+
+    pub fn ForFrame(state: Rc<DefaultActionState>) -> Self {
+        Self(state)
+    }
+
+    pub fn RefreshControlValidity(&self, document: &InteractionDocument) -> Result<(), ValidationRequired> {
+        RefreshControlValidity(document, &self.0)
+    }
+
+    pub fn ControlValidity(&self, document: &InteractionDocument, id: u64) -> Result<ControlValidation, ValidationRequired> {
+        ControlValidity(document, &self.0, id)
+    }
+
+    pub fn MetaAccelerator(&self) -> bool {
+        self.0.input_preferences.get().keyboard.meta_accelerator
+    }
+}
+
 pub struct FormValidationState {
     locale: ConstraintValidationLocale,
     temporal_locale: RefCell<Option<Rc<super::temporal_input_locale::TemporalInputLocaleData>>>,

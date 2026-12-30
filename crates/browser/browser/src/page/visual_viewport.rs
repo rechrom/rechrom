@@ -95,7 +95,7 @@ impl Page {
                     x: f64::from((origin.x() + width * 0.5) / zoom),
                     y: f64::from(origin.y() / zoom) + 4.0,
                 };
-                let hit = page.interaction_engine.HitTesting().VisualNodeAtPoint(view, point).ok()?;
+                let hit = page.InteractionEngine()?.Query().VisualNodeAtPoint(view, point).ok()?;
                 Some(hit.and_then(|id| {
                     let (node, color) = layout.Node(id)?.ViewportConstrainedBackground()?;
                     // Absolute quads include sticky offsets and fixed containers.

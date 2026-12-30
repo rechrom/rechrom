@@ -153,7 +153,7 @@ impl FrameEditing {
 }
 
 #[derive(Default)]
-pub struct EditingUnit {
+pub(crate) struct EditingUnit {
     frames: RefCell<HashMap<InteractionFrameId, Rc<FrameEditing>>>,
     /// The Page's StyledMarkupSerializer and markup-sanitization staging
     /// owner, installed by the embedder with the Page.
@@ -191,12 +191,6 @@ impl EditingUnit {
         if let Some(editing) = editing {
             editing.DidBindDocument();
         }
-    }
-
-    /// LocalFrame::Selection() of an attached frame (hit testing asks
-    /// whether a point is inside it).
-    pub fn FrameSelection(&self, frame: InteractionFrameId) -> Option<Rc<PageFrameSelection>> {
-        self.frames.borrow().get(&frame)?.FrameSelection()
     }
 }
 

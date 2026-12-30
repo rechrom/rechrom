@@ -106,7 +106,7 @@ fn LayoutViewHitTestBarrier(
 }
 
 #[derive(Default)]
-pub struct HitTestingUnit {
+pub(crate) struct HitTestingUnit {
     cursor: RefCell<Cursor>,
     sink: RefCell<Option<CursorSink>>,
 }
@@ -170,7 +170,9 @@ impl HitTestingUnit {
         }
         Ok(selected)
     }
+}
 
+impl crate::queries::PageQuery<'_> {
     /// WebFrameWidgetImpl::GetScrollableContainerIdAt (widget_input_handler_
     /// manager.cc FindScrollTargetOnMainThread, the compositor's main-thread
     /// hit test): the read-only hit of the local root `root` at `point` into
@@ -329,7 +331,9 @@ impl HitTestingUnit {
         })
         .map_err(|_| ResidentCursorError::MissingFrameGeometry)?
     }
+}
 
+impl HitTestingUnit {
     /// EventHandler::UpdateCursor's selection for the hit EventHandler already
     /// made (MouseEventManager's hover result): the same result, no second hit
     /// test. The frame's own ScrollManager answers the resize/autoscroll

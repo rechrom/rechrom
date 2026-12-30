@@ -41,12 +41,14 @@ impl local_frame::LocalFrame {
         trace.set("node", node as f64);
         trace.set("requested_y", offset.y);
         trace.set("smooth", (behavior == ViewportScrollBehavior::Smooth) as u8 as f64);
-        page.interaction_engine.Scrolling().SetProgrammaticScrollOffset(
-            self.state.Identity(),
-            node,
-            gfx::Vector2dF::new(offset.x as f32, offset.y as f32),
-            behavior == ViewportScrollBehavior::Smooth,
-            source_type,
+        page.ApplyPageInteraction(
+            interaction::mutation::PageInteractionMutation::SetProgrammaticScrollOffset {
+                frame: self.state.Identity(),
+                node,
+                offset: gfx::Vector2dF::new(offset.x as f32, offset.y as f32),
+                smooth: behavior == ViewportScrollBehavior::Smooth,
+                source_type,
+            },
         );
     }
 }

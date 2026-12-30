@@ -214,3 +214,27 @@ impl<'q, 'a> InteractionQuery<'q, 'a> {
         self.frame.ResolveDOMEventTarget(document, target)
     }
 }
+
+/// Borrowed Page queries. Frame-specific hit tests use the caller's
+/// FrameHostBinding or FrameView and return values, never unit owners.
+pub struct PageQuery<'a>(pub(crate) &'a crate::InteractionEngine);
+
+impl InteractionQuery<'_, '_> {
+    /// The Window and style lifecycle consult the same validation state.
+    pub fn FormValidation(&self) -> crate::forms::FormValidation {
+        crate::forms::FormValidation::ForFrame(self.frame.FormControlState())
+    }
+
+    /// Native drag completion can arrive without one or both coordinates.
+    pub fn LastKnownMousePositionInViewport(&self) -> gfx::PointF {
+        self.frame.units.event_handling.source_input.mouse.LastKnownMousePositionInViewport()
+    }
+
+    pub fn LastKnownMouseScreenPosition(&self) -> gfx::PointF {
+        self.frame.units.event_handling.source_input.mouse.LastKnownMouseScreenPosition()
+    }
+
+    pub fn AbsoluteSelectionBounds(&self) -> Option<gfx::Rect> {
+        Some(self.frame.FrameSelectionOwner()?.AbsoluteSelectionBounds())
+    }
+}

@@ -61,7 +61,7 @@ struct FrameScrollState {
 type FrameScrolls = Rc<RefCell<HashMap<InteractionFrameId, Rc<FrameScrollState>>>>;
 
 #[derive(Default)]
-pub struct ScrollingUnit {
+pub(crate) struct ScrollingUnit {
     frames: FrameScrolls,
 }
 
@@ -91,14 +91,6 @@ impl ScrollingUnit {
 
     fn State(&self, frame: InteractionFrameId) -> Option<Rc<FrameScrollState>> {
         self.frames.borrow().get(&frame).cloned()
-    }
-
-    /// The frame view's ProgrammaticScrollAnimators.
-    pub fn FrameAnimators(
-        &self,
-        frame: InteractionFrameId,
-    ) -> Option<Rc<ProgrammaticScrollAnimatorRegistry>> {
-        Some(self.State(frame)?.animators.clone())
     }
 
     pub(crate) fn DetachFrame(&self, frame: InteractionFrameId) {
@@ -224,12 +216,12 @@ impl ScrollingUnit {
     }
 
     /// The frame's scroll owners, if its EventHandler has been assembled.
-    pub fn FrameScroll(&self, frame: InteractionFrameId) -> Option<Rc<LocalFrameScrollOwners>> {
+    pub(crate) fn FrameScroll(&self, frame: InteractionFrameId) -> Option<Rc<LocalFrameScrollOwners>> {
         self.State(frame)?.scroll.borrow().clone()
     }
 
     /// The frame's user ScrollAnimators (ScrollableArea::GetScrollAnimator).
-    pub fn UserScrollAnimators(
+    pub(crate) fn UserScrollAnimators(
         &self,
         frame: InteractionFrameId,
     ) -> Option<Rc<UserScrollAnimatorRegistry>> {

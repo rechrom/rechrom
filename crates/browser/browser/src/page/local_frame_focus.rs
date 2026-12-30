@@ -136,9 +136,7 @@ impl LocalFrame {
     /// Page's Interaction.
     pub(super) fn DetachFocus(&self) {
         if let Some(page) = self.Page() {
-            page.interaction_engine
-                .Focus()
-                .DetachFrame(self.state.Identity());
+            page.ApplyPageInteraction(interaction::mutation::PageInteractionMutation::DetachFocus(self.state.Identity()));
         }
     }
 }

@@ -32,8 +32,8 @@ use crate::validity_state::{NativeValidityState, ValidityStates};
 pub struct InternalsServices<'a> {
     /// The element's live LabelsNodeList (the facade's collection table).
     pub labels: &'a dyn Fn(u64) -> HostObjectRef,
-    /// Form validation's default-action state.
-    pub form_validation_state: &'a interaction::forms::DefaultActionState,
+    /// The frame's live form validation service.
+    pub form_validation_state: &'a interaction::forms::FormValidation,
     /// The realm's mutation emitter.
     pub emit: &'a mut dyn FnMut(&DOMMutation),
     /// A DOM engine exception thrown to script.

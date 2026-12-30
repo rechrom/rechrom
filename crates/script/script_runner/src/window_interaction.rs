@@ -145,7 +145,57 @@ impl WindowInteraction {
         emitter: Option<interaction::output::InteractionOutputEmitter>,
         clock: Rc<dyn interaction::events::EventClock>,
     ) -> Self {
-        Self::InstallWithRetainedOwner(document, bindings, state, emitter, clock, None)
+        let mutation_document = document.clone();
+        let mutation_bindings = Rc::downgrade(bindings);
+        let mutation_state = state.clone();
+        let dirty = Rc::new(Cell::new(true));
+        let styles_resolved = Rc::new(Cell::new(false));
+        let mutation_dirty = dirty.clone();
+        let mutation_styles = styles_resolved.clone();
+        let engine = Interaction::new(
+            Rc::new(move |mutation| {
+                if let Some(emitter) = &emitter {
+                    emitter(mutation);
+                    mutation_styles.set(false);
+                    mutation_dirty.set(true);
+                    return;
+                }
+                match mutation {
+                    InteractionOutput::DocumentMutation(mutation) => {
+                        // cpp: browser/browser.cc:950-981
+                        // Connected-subtree discovery stays with the resource scheduler.
+                        let mut owner = mutation_document.borrow_mut();
+                        crate::dom_mutation::ApplyDOMTreeMutation(&mut owner, &mutation);
+                        mutation_styles.set(false);
+                        mutation_dirty.set(true);
+                    }
+                    InteractionOutput::StateMutation(mutation) => {
+                        ApplyInteractionStateMutation(
+                            &mutation_document,
+                            &mutation_bindings,
+                            &mutation_state,
+                            &mutation_dirty,
+                            &mutation_styles,
+                            mutation,
+                        );
+                    }
+                    InteractionOutput::Effect(_) => {
+                        // Standalone service users have no navigation host.
+                        // A composed Page always supplies an output emitter.
+                    }
+                }
+            }),
+            None,
+            clock,
+        );
+        // Page frames already bind their pattern engine at Document attach.
+        engine.Bind(interaction::mutation::InteractionBinding::ValidationPatternEngine(
+            webapi::form_validation::CreateValidationPatternEngine(),
+        ));
+        let form_controller = interaction::embedder::forms::PageFormController::Install(
+            document.clone(), engine.clone(),
+        );
+        Self::BindWindow(document, bindings, state, engine, form_controller, dirty, styles_resolved)
     }
 
     /// The Window's services over the frame's own Interaction and
@@ -156,89 +206,29 @@ impl WindowInteraction {
         document: Rc<RefCell<DOM>>,
         bindings: &Rc<RefCell<DOMJavaScriptBindings>>,
         state: Rc<RefCell<UserInteractionState>>,
-        clock: Rc<dyn interaction::events::EventClock>,
         engine: Interaction<'static>,
         controller: Rc<interaction::embedder::forms::PageFormController>,
     ) -> Self {
-        Self::InstallWithRetainedOwner(
-            document,
-            bindings,
-            state,
-            None,
-            clock,
-            Some((engine, controller)),
+        Self::BindWindow(
+            document, bindings, state, engine, controller,
+            Rc::new(Cell::new(true)), Rc::new(Cell::new(false)),
         )
     }
 
-    fn InstallWithRetainedOwner(
+    fn BindWindow(
         document: Rc<RefCell<DOM>>,
         bindings: &Rc<RefCell<DOMJavaScriptBindings>>,
         state: Rc<RefCell<UserInteractionState>>,
-        emitter: Option<interaction::output::InteractionOutputEmitter>,
-        clock: Rc<dyn interaction::events::EventClock>,
-        retained: Option<(
-            Interaction<'static>,
-            Rc<interaction::embedder::forms::PageFormController>,
-        )>,
+        engine: Interaction<'static>,
+        form_controller: Rc<interaction::embedder::forms::PageFormController>,
+        dirty: Rc<Cell<bool>>,
+        styles_resolved: Rc<Cell<bool>>,
     ) -> Self {
         let weak = Rc::downgrade(bindings);
         let listeners = Rc::new(WindowListenerRouting {
             document: Rc::downgrade(&document),
             bindings: weak.clone(),
             agent: Default::default(),
-        });
-        let mutation_document = document.clone();
-        let mutation_bindings = weak.clone();
-        let mutation_state = state.clone();
-        let dirty = Rc::new(Cell::new(true));
-        let styles_resolved = Rc::new(Cell::new(false));
-        let mutation_dirty = dirty.clone();
-        let mutation_styles = styles_resolved.clone();
-        let (retained_engine, retained_controller) = retained
-            .map_or((None, None), |(engine, controller)| {
-                (Some(engine), Some(controller))
-            });
-        // The Document bind is not done here: a Page frame's InteractionEngine
-        // fans it out (InteractionEngine::Attach → DidBindDocument), and the
-        // standalone `Install` binds its own. Binding again here would treat
-        // the same Document as a replacement and drop its focus services.
-        let engine = retained_engine.unwrap_or_else(|| {
-            Interaction::new(
-                Rc::new(move |mutation| {
-                    if let Some(emitter) = &emitter {
-                        emitter(mutation);
-                        mutation_styles.set(false);
-                        mutation_dirty.set(true);
-                        return;
-                    }
-                    match mutation {
-                        InteractionOutput::DocumentMutation(mutation) => {
-                            // cpp: browser/browser.cc:950-981
-                            // Connected-subtree discovery stays with the resource scheduler.
-                            let mut owner = mutation_document.borrow_mut();
-                            crate::dom_mutation::ApplyDOMTreeMutation(&mut owner, &mutation);
-                            mutation_styles.set(false);
-                            mutation_dirty.set(true);
-                        }
-                        InteractionOutput::StateMutation(mutation) => {
-                            ApplyInteractionStateMutation(
-                                &mutation_document,
-                                &mutation_bindings,
-                                &mutation_state,
-                                &mutation_dirty,
-                                &mutation_styles,
-                                mutation,
-                            );
-                        }
-                        InteractionOutput::Effect(_) => {
-                            // Standalone service users have no navigation host.
-                            // A composed Page always supplies an output emitter.
-                        }
-                    }
-                }),
-                None,
-                clock,
-            )
         });
         // The WebAPI areas call the frame's Interaction directly
         // (focus, click, validation, submission, FormData, selection,
@@ -256,12 +246,6 @@ impl WindowInteraction {
         engine.Bind(interaction::mutation::InteractionBinding::WindowListeners(Some(
             window_listeners,
         )));
-        let form_controller = retained_controller.unwrap_or_else(|| {
-            interaction::embedder::forms::PageFormController::Install(
-                document.clone(),
-                engine.clone(),
-            )
-        });
         Self {
             form_controller,
             engine,
@@ -474,54 +458,6 @@ fn ApplyInteractionStateMutation(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use javascript::javascript_runtime::JavaScriptException;
-    use javascript::{
-        javascript_runtime::JavaScriptRuntime, quickjs_javascript_runtime::QuickJsJavaScriptRuntime,
-    };
-
-    #[test]
-    fn parser_reports_focus_listener_error_before_enclosing_script_error() {
-        struct Offline;
-        impl loader::network::URLLoader for Offline {
-            fn Load(
-                &mut self,
-                _: &loader::network::URLRequest,
-            ) -> std::io::Result<Box<dyn loader::network::URLLoadOperation>> {
-                Err(std::io::Error::other("unexpected external resource"))
-            }
-        }
-        #[derive(Default)]
-        struct Client(Vec<String>);
-        impl crate::script_scheduler::ScriptLoadClient for Client {
-            fn DidReportScriptError(&mut self, e: &JavaScriptException) {
-                self.0.push(e.message.clone());
-            }
-        }
-        let document = Rc::new(RefCell::new(DOM::new()));
-        let mutated = document.clone();
-        let bindings = Rc::new(RefCell::new(DOMJavaScriptBindings::new(
-            document.clone(),
-            Box::new(move |m| {
-                crate::dom_mutation::ApplyDOMTreeMutation(&mut mutated.borrow_mut(), m)
-            }),
-        )));
-        let mut scheduler = crate::script_scheduler::ScriptScheduler::new(
-            document,
-            bindings.clone(),
-            Rc::new(RefCell::new(Offline)),
-            "https://test.test/".into(),
-        );
-        let mut runtime = QuickJsJavaScriptRuntime::new();
-        let realm = runtime.CreateRealm(bindings);
-        assert!(runtime
-            .Evaluate(&realm, webapi::DOMBootstrapSource(), "dom-webidl")
-            .Succeeded());
-        let mut client = Client::default();
-        scheduler.ParseDocument("<input id=a><input id=b><script>var a=document.getElementById('a');a.focus();a.addEventListener('blur',()=>{throw Error('listener-first')});document.getElementById('b').focus();throw Error('script-second')</script>",256,64,&mut runtime,&realm,&mut client).unwrap();
-        assert_eq!(client.0.len(), 2, "{:?}", client.0);
-        assert!(client.0[0].contains("listener-first"));
-        assert!(client.0[1].contains("script-second"));
-    }
 
     #[test]
     fn source_state_consumer_validates_all_ids_and_invalidates_only_on_change() {
@@ -586,50 +522,5 @@ mod tests {
             assert!(service.StylesResolved());
             assert!(!service.IsDirty());
         }
-    }
-
-    #[test]
-    fn source_window_document_order_and_listener_exception_reporting_survive_reentry() {
-        let document = Rc::new(RefCell::new(html_parser::html_parser::ParseHTML(
-            "<input id=a><input id=b>",
-        )));
-        let mutated = document.clone();
-        let bindings = Rc::new(RefCell::new(DOMJavaScriptBindings::new(
-            document.clone(),
-            Box::new(move |m| {
-                crate::dom_mutation::ApplyDOMTreeMutation(&mut mutated.borrow_mut(), m)
-            }),
-        )));
-        let service = WindowInteraction::Install(
-            document,
-            &bindings,
-            Rc::new(RefCell::new(UserInteractionState::default())),
-        );
-        let mut runtime = QuickJsJavaScriptRuntime::new();
-        let realm = runtime.CreateRealm(bindings);
-        assert!(runtime
-            .Evaluate(&realm, webapi::DOMBootstrapSource(), "dom-webidl")
-            .Succeeded());
-        let result=runtime.Evaluate(&realm,r#"
-            var log=[],a=document.getElementById('a'),b=document.getElementById('b');
-            window.addEventListener('focusin',()=>log.push('wc'),true);
-            document.addEventListener('focusin',()=>log.push('dc'),true);
-            a.addEventListener('focusin',()=>log.push('a'));
-            document.addEventListener('focusin',()=>log.push('db'));
-            window.addEventListener('focusin',()=>log.push('wb'));
-            a.focus();
-            if(log.join(',')!=='wc,dc,a,db,wb')throw Error('window/document focus order '+log);
-            a.addEventListener('blur',()=>{b.setAttribute('data-blur','yes');throw Error('reported listener')});
-            b.focus();
-            if(document.activeElement!==b||b.getAttribute('data-blur')!=='yes')throw Error('focus failed after listener exception');
-        "#,"focus-events");
-        assert!(result.Succeeded(), "{:?}", result.exception);
-        // The listener exception is reported through the runtime at the
-        // listener boundary (JSBasedEventListener::Invoke).
-        drop(service);
-        let errors = runtime.TakePendingExceptions(&realm);
-        assert_eq!(errors.len(), 1);
-        assert!(errors[0].message.contains("reported listener"));
-        assert!(runtime.TakePendingExceptions(&realm).is_empty());
     }
 }

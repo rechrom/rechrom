@@ -126,6 +126,16 @@ impl BrowserContext {
         client: Option<Rc<RefCell<dyn PageClient>>>,
         scripting: Option<PageScripting>,
     ) -> io::Result<Page> {
+        self.assemble_page(host, client, scripting, Some(crate::InteractionModule::FULL))
+    }
+
+    pub(crate) fn assemble_page(
+        &self,
+        host: crate::PageHostEnvironment,
+        client: Option<Rc<RefCell<dyn PageClient>>>,
+        scripting: Option<PageScripting>,
+        interaction: Option<crate::InteractionModule>,
+    ) -> io::Result<Page> {
         let images = host.web_api.images.as_ref().map(|p| p.create_decoder());
         let loader = loader::network::DefaultURLLoader::new(self.network.clone())?
             .with_image_types(images.as_ref().map_or(&[], |d| d.borrow().SupportedTypes()));
@@ -147,7 +157,7 @@ impl BrowserContext {
         } else {
             None
         };
-        Ok(Page::CreateWithThreads(
+        Ok(Page::Assemble(
             loader,
             images,
             document_images,
@@ -155,6 +165,7 @@ impl BrowserContext {
             environment,
             client,
             threads,
+            interaction,
         ))
     }
 }

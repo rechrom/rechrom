@@ -79,7 +79,7 @@ const FOCUS_NAVIGATION_POLICY: FocusNavigationPolicy = FocusNavigationPolicy {
 };
 
 #[derive(Default)]
-pub struct FocusUnit {
+pub(crate) struct FocusUnit {
     /// The Page as focus code reads it: its frame tree, ChromeClient and
     /// FocusController (page.h focus_controller_), created when the Page's
     /// first frame attaches.
@@ -90,17 +90,12 @@ pub struct FocusUnit {
 
 impl FocusUnit {
     /// Page::GetFocusController, once the Page has a frame.
-    pub fn Controller(&self) -> Option<Rc<FocusController>> {
+    pub(crate) fn Controller(&self) -> Option<Rc<FocusController>> {
         Some(self.page.borrow().as_ref()?.Controller())
     }
 
-    /// The Page's focus view of its frame tree, once the Page has a frame.
-    pub fn Page(&self) -> Option<Rc<FocusPage>> {
-        self.page.borrow().clone()
-    }
-
     /// Page::GetValidationMessageClient.
-    pub fn ValidationMessageClient(&self) -> &Rc<ValidationMessageClient> {
+    pub(crate) fn ValidationMessageClient(&self) -> &Rc<ValidationMessageClient> {
         &self.validation
     }
 
@@ -453,7 +448,7 @@ impl<'a> crate::frame::Interaction<'a> {
 /// frame's Document through them (FocusController dispatching focus or blur
 /// into another frame's Document).
 pub(crate) type PageFrames =
-    std::rc::Weak<RefCell<Vec<(crate::InteractionFrameId, crate::page_interaction::Interaction<'static>)>>>;
+    std::rc::Weak<RefCell<Vec<(crate::InteractionFrameId, crate::frame::Interaction<'static>)>>>;
 
 /// The Page's Document with this dom::Node identity, as a focus event
 /// destination: the attached frame whose current Document it is.

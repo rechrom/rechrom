@@ -347,7 +347,7 @@ impl PageLifecycle<'_> {
         let deferred = self.LifecycleDeferredForBeginFrame();
         let mut windows = None;
         loop {
-            self.Input().RunInProcessCompositorTasks()?;
+            self.RunInProcessCompositorTasks()?;
             if !self.Update(deferred, &mut windows)? {
                 return Ok(());
             }
@@ -522,7 +522,9 @@ impl PageLifecycle<'_> {
             let _trace = browser_tracing::span("lifecycle", "Page.UpdateCaret");
             self.UpdateFramesAppearance(false);
             // ValidationMessageClientImpl::UpdatePrePaint.
-            self.state.interaction_engine.DidUpdateLifecycle(self.state.FrameTree().root);
+            if let Some(engine) = self.state.InteractionEngine() {
+            engine.DidUpdateLifecycle(self.state.FrameTree().root);
+        }
         }
         // WidgetBase's needs_begin_main_frame.
         if self.DeferLifecycleForBeginFrame() || !self.state.widget.NeedsBeginMainFrame() {

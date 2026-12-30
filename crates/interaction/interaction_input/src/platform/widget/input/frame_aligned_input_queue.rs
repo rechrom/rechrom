@@ -223,6 +223,108 @@ pub struct FrameAlignedInputQueue {
     ports: Arc<HostPorts>,
 }
 
+/// WidgetBaseInputHandler's borrow of the widget input stream. The owner
+/// keeps the queue and its gesture generation across synchronous re-entry.
+/// No queue clone, locks or additional allocation at this boundary.
+#[derive(Clone, Copy)]
+pub struct WidgetInput<'a>(&'a FrameAlignedInputQueue);
+
+impl FrameAlignedInputQueue {
+    pub fn WidgetInput(&self) -> WidgetInput<'_> {
+        WidgetInput(self)
+    }
+}
+
+impl WidgetInput<'_> {
+    /// Apply current widget facts before deciding whether to queue. The
+    /// impl CursorControlHandler can also forward gesture scroll packets.
+    pub fn PrepareInput(
+        self,
+        input: &InputEvent,
+        scale: f32,
+        has_raw_handlers: bool,
+        browser_gesture_dispatch_id: Option<u64>,
+    ) -> bool {
+        self.0.SetWidgetScale(scale);
+        self.0.SetHasPointerRawUpdateEventHandlers(has_raw_handlers);
+        FrameAlignedInputQueue::IsQueueInput(input)
+            || (browser_gesture_dispatch_id.is_some()
+                && matches!(input, InputEvent::Gesture(event) if event.IsGestureScroll()))
+    }
+
+    pub fn Enqueue(
+        self,
+        input: InputEvent,
+        packet: Option<OwnedInputPacket>,
+        queued_at: Instant,
+        samples: usize,
+        browser_gesture_dispatch_id: Option<u64>,
+    ) {
+        match (packet, browser_gesture_dispatch_id) {
+            (Some(packet), Some(id)) => self.0.PushBrowserGesturePacket(input, packet, queued_at, samples, id),
+            (Some(packet), None) => self.0.PushPacket(input, packet, queued_at, samples),
+            (None, _) => self.0.Push(input, queued_at, samples),
+        }
+    }
+
+    pub fn TryDispatchPacket<E>(
+        self,
+        raf_aligned: bool,
+        dispatch: impl FnMut(QueuedFrameInput, BorrowedInputPacket<'_>) -> Result<bool, E>,
+    ) -> Result<(), E> {
+        self.0.TryDispatchPacket(raf_aligned, dispatch)
+    }
+
+    pub fn SetGestureDisplaySize(self, width: i32, height: i32) {
+        self.0.SetGestureDisplaySize(width, height)
+    }
+    pub fn SetDidHandleInputEventSentToMain(self, post: DidHandleInputEventSentToMain) {
+        self.0.SetDidHandleInputEventSentToMain(post)
+    }
+    pub fn InputDocumentGeneration(self) -> u64 {
+        self.0.InputDocumentGeneration()
+    }
+    pub fn SetTouchAction(self, action: TouchAction) {
+        self.0.SetTouchAction(action)
+    }
+    pub fn TouchRouter(self) -> TouchInputRouter {
+        self.0.TouchRouter()
+    }
+    pub fn TouchActionFilterHandle(self) -> GestureTouchActionFilterHandle {
+        self.0.TouchActionFilterHandle()
+    }
+    pub fn RunGestureTimeouts(self) {
+        self.0.RunGestureTimeouts()
+    }
+    pub fn TakeGeneratedGestures(self) -> Vec<WebGestureEvent> {
+        self.0.TakeGeneratedGestures()
+    }
+    pub fn ResetGestureDetectionForDocumentCommit(self) -> u64 {
+        self.0.ResetGestureDetectionForDocumentCommit()
+    }
+    pub fn NextGestureDeadlineDelay(self) -> Option<Duration> {
+        self.0.NextGestureDeadlineDelay()
+    }
+    pub fn RequestUnbufferedInputEvents(self) {
+        self.0.RequestUnbufferedInputEvents()
+    }
+    pub fn DidDispatchImmediateInput(self, input: &InputEvent) {
+        self.0.DidDispatchImmediateInput(input)
+    }
+    pub fn IsEmpty(self) -> bool {
+        self.0.IsEmpty()
+    }
+    pub fn HasWheel(self) -> bool {
+        self.0.HasWheel()
+    }
+    pub fn NeedsBeginFrame(self) -> bool {
+        self.0.NeedsBeginFrame()
+    }
+    pub fn NeedsDispatchTask(self) -> bool {
+        self.0.NeedsDispatchTask()
+    }
+}
+
 impl Default for FrameAlignedInputQueue {
     fn default() -> Self {
         Self::new(Arc::new(crate::host::host_event_clock::HostEventClock))
@@ -1340,6 +1442,43 @@ mod tests {
     use super::*;
     use crate::host::input_event::{MouseEvent, WheelEvent};
     use std::time::Duration;
+
+    #[test]
+    fn widget_input_admits_only_browser_routed_scroll_and_defers_reentrant_input() {
+        use crate::public::common::input::web_gesture_event::GestureDevice;
+        let queue = FrameAlignedInputQueue::default();
+        let stream = queue.WidgetInput();
+        let gesture = InputEvent::Gesture(WebGestureEvent::new(
+            Type::kGestureScrollUpdate,
+            0,
+            TimeTicks::default(),
+            GestureDevice::kTouchscreen,
+        ));
+        assert!(!stream.PrepareInput(&gesture, 1.0, false, None));
+        assert!(stream.PrepareInput(&gesture, 1.0, false, Some(7)));
+        assert!(stream.IsEmpty());
+
+        let wheel = || InputEvent::Wheel(WheelEvent {
+            phase: WheelPhase::kChanged,
+            delta: crate::host::input_event::Offset { x: 0.0, y: 1.0 },
+            ..Default::default()
+        });
+        let now = Instant::now();
+        assert!(stream.PrepareInput(&wheel(), 1.0, false, None));
+        stream.Enqueue(wheel(), None, now, 1, None);
+        let mut batches = Vec::new();
+        for turn in 0..2 {
+            stream.TryDispatchPacket::<()>(true, |entry, _| {
+                batches.push((turn, entry.samples));
+                if batches.len() == 1 {
+                    stream.Enqueue(wheel(), None, now + Duration::from_millis(1), 2, None);
+                }
+                Ok(false)
+            }).unwrap();
+        }
+        assert_eq!(batches, [(0, 1), (1, 2)]);
+        assert!(stream.IsEmpty());
+    }
 
     #[test]
     fn touch_batch_preserves_timing_and_requires_scroll_ack_before_async_dispatch() {

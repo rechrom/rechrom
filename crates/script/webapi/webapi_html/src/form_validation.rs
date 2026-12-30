@@ -12,7 +12,7 @@ use std::{cell::OnceCell, cell::RefCell, rc::Rc};
 
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use dom::DOM;
-use interaction::forms::DefaultActionState;
+use interaction::forms::FormValidation;
 use interaction::forms::{ScriptRegexp, ScriptRegexpFactory};
 use javascript::javascript_runtime::{HostResult, HostValue};
 use javascript::script_regexp::{RegexpCaseSensitivity, RegexpUnicodeMode, ScriptRegexp as Pattern};
@@ -82,7 +82,7 @@ pub fn IsFormValidationMember(member: &str) -> bool {
 /// released.
 pub fn CallFormValidation(
     document: &Rc<RefCell<DOM>>,
-    state: &DefaultActionState,
+    state: &FormValidation,
     emit: &mut dyn FnMut(&DOMMutation),
     receiver: u64,
     member: &str,
@@ -127,9 +127,7 @@ pub fn CallFormValidation(
         return HostResult::default();
     }
     let validation =
-        match interaction::forms::ControlValidity(
-            document, state, receiver,
-        ) {
+        match state.ControlValidity(document, receiver) {
             Ok(validation) => validation,
             Err(error) => {
                 return type_error(&format!("Form validation service required: {error:?}"))

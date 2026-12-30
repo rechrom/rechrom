@@ -14,6 +14,27 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use webapi::dom_bindings::DOMJavaScriptBindings;
 
+/// JSBasedEventListener::Invoke reports a synchronous listener exception
+/// before control returns to the enclosing classic script. The runtime has
+/// queued those reports by the time evaluation returns. Preserve their
+/// order relative to an escaping exception without running microtasks early.
+pub(crate) fn ReportScriptException(
+    result: &JavaScriptResult,
+    runtime: &mut dyn JavaScriptRuntime,
+    realm: &JavaScriptRealm,
+    report: &mut dyn FnMut(&JavaScriptException),
+) {
+    if result.Succeeded() {
+        return;
+    }
+    for error in runtime.TakePendingExceptions(realm) {
+        report(&error);
+    }
+    if let Some(error) = result.UncaughtException(runtime, realm) {
+        report(error);
+    }
+}
+
 /// Browser-owned state for classic parser-blocking script tasks. Resource
 /// loading and script classification remain with the browser scheduler.
 pub struct ParserScriptTasks {
@@ -234,9 +255,7 @@ impl ParserScriptTasks {
                 // Source listener exceptions are reported before an exception
                 // escaping the enclosing script evaluation.
                 self.ReportHostErrors(report_error);
-                if let Some(error) = result.UncaughtException(runtime, realm) {
-                    report_error(error);
-                }
+                ReportScriptException(&result, runtime, realm, report_error);
                 // V8ScriptRunner::RunCompiledScript (v8_script_runner.cc:497)
                 // runs the script inside a V8RunMicrotasksScope, so the
                 // microtask checkpoint happens inside ClassicScript::RunScript,
@@ -359,9 +378,7 @@ impl ParserScriptTasks {
                 runtime.Evaluate(realm, source, source_name)
             };
             self.ReportHostErrors(report_error);
-            if let Some(error) = result.UncaughtException(runtime, realm) {
-                report_error(error);
-            }
+            ReportScriptException(&result, runtime, realm, report_error);
             // The microtask checkpoint runs inside RunScript's
             // V8RunMicrotasksScope (v8_script_runner.cc:497), before
             // PopCurrentScript (pending_script.cc:316).

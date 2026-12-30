@@ -11,6 +11,7 @@ impl super::lifecycle::PageLifecycle<'_> {
     /// (FrameCaret::ResetBlinking after a key, text, composition, focus or
     /// mouse-down input).
     pub(super) fn UpdateFramesAppearance(&mut self, restart: bool) {
+        let Some(engine) = self.state.InteractionEngine() else { return };
         let frames: Vec<u64> = self
             .state
             .FrameTree()
@@ -20,7 +21,7 @@ impl super::lifecycle::PageLifecycle<'_> {
             .collect();
         let mut changed = false;
         for frame in frames {
-            changed |= self.state.interaction_engine.UpdateAppearance(frame, restart);
+            changed |= engine.UpdateAppearance(frame, restart);
         }
         if changed {
             // UpdateCursorFeedback runs after the immediate input
@@ -37,14 +38,11 @@ impl super::lifecycle::PageLifecycle<'_> {
     /// element or drag caret moved): only then does a deferred task turn
     /// update the carets; every other update belongs to the BeginMainFrame.
     pub(super) fn FramesNeedAppearanceUpdate(&self) -> bool {
+        let Some(engine) = self.state.InteractionEngine() else { return false };
         self.state
             .FrameTree()
             .FramesInTreeOrder()
             .iter()
-            .any(|frame| {
-                self.state
-                    .interaction_engine
-                    .NeedsAppearanceUpdate(frame.state.Identity())
-            })
+            .any(|frame| engine.NeedsAppearanceUpdate(frame.state.Identity()))
     }
 }

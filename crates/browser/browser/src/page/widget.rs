@@ -1292,9 +1292,7 @@ impl LayerTreeHostClient for WidgetClient<'_> {
         completion: scroll_animation::compositor_mutation::ScrollAnimationCompletion,
     ) {
         if let Some(page) = self.widget.Page() {
-            page.interaction_engine
-                .Scrolling()
-                .NotifyScrollAnimationFinished(completion);
+            page.ApplyPageInteraction(interaction::mutation::PageInteractionMutation::NotifyScrollAnimationFinished(completion));
         }
     }
 
@@ -1506,7 +1504,7 @@ impl WebFrameWidget {
         // LocalFrameView::RunPaintLifecyclePhase (local_frame_view.cc:2975-2987)
         // updates scroll animations after PAC has installed this frame's nodes.
         if let Some(page) = self.Page() {
-            page.interaction_engine.Scrolling().UpdateCompositorScrollAnimations();
+            page.ApplyPageInteraction(interaction::mutation::PageInteractionMutation::UpdateCompositorScrollAnimations);
         }
         Ok(())
     }
@@ -1848,7 +1846,7 @@ impl super::lifecycle::PageLifecycle<'_> {
         // recomputes it (web_frame_widget_impl.cc:3050-3055).
         let demand = compositor_demand
             || (self.presentation.IsRenderingReady(self.state)
-                && (self.state.interaction_engine.EventHandling().MainThreadEventQueue().NeedsBeginFrame()
+                && (self.state.InteractionEngine().is_some_and(|engine| engine.WidgetInput().NeedsBeginFrame())
                     || self.state.widget.NeedsBeginMainFrame()
                     || (self.state.MainFrame().DomWindow().is_some()
                         && self.state.HasPendingScrollEvents())))
@@ -1906,8 +1904,9 @@ impl WebFrameWidget {
     pub(super) fn TakeScrollFinishedHoverDirty(&self) {
         if self.scroll_finished_hover_dirty.take() {
             let Some(page) = self.Page() else { return };
-            page.interaction_engine
-                .MayUpdateHoverWhenContentUnderMouseChanged(page.FrameTree().root);
+            if let Some(engine) = page.InteractionEngine() {
+                engine.MayUpdateHoverWhenContentUnderMouseChanged(page.FrameTree().root);
+            }
         }
     }
 
@@ -1927,7 +1926,7 @@ impl WebFrameWidget {
     }
 }
 
-impl super::input::WidgetInputHandler<'_, '_> {
+impl super::lifecycle::PageLifecycle<'_> {
     /// Single-thread compositing: the tasks posted to the in-process
     /// compositor task runner run as main-thread tasks
     /// (widget_input_handler_manager.cc:1257-1258), then the test presenter
@@ -1935,18 +1934,18 @@ impl super::input::WidgetInputHandler<'_, '_> {
     /// changed by scrollbar animations outside the Page's own tasks
     /// included). The external runtime's compositor thread runs both.
     pub(super) fn RunInProcessCompositorTasks(&mut self) -> io::Result<()> {
-        if self.lifecycle.state.widget.IsExternal() {
+        if self.state.widget.IsExternal() {
             return Ok(());
         }
         loop {
-            let task = self.lifecycle.state.widget.task_runner.borrow().TakeTask();
+            let task = self.state.widget.task_runner.borrow().TakeTask();
             match task {
-                Some(CompositorThreadTask::ImplInput(input)) => self.RouteImplInput(input)?,
+                Some(CompositorThreadTask::ImplInput(input)) => self.Input()?.RouteImplInput(input)?,
                 Some(_) => unreachable!("only input-handler requests run in process"),
                 None => break,
             }
         }
-        self.lifecycle.state.widget.DidMutateMainCompositor()
+        self.state.widget.DidMutateMainCompositor()
     }
 }
 
@@ -1993,11 +1992,12 @@ impl Page {
         // WidgetInputHandlerManager posts each main-thread acknowledgement
         // from the event's callback (DidHandleInputEventSentToMain,
         // widget_input_handler_manager.cc:1171-1230).
-        let acks = compositor_task_runner.clone();
-        self.MainThreadEventQueue()
-            .SetDidHandleInputEventSentToMain(Arc::new(move |ack| {
+        if let Some(input) = self.MainThreadEventQueue() {
+            let acks = compositor_task_runner.clone();
+            input.SetDidHandleInputEventSentToMain(Arc::new(move |ack| {
                 PostMainThreadEventAck(&acks, ack)
             }));
+        }
         let in_process = std::mem::replace(&mut *widget.task_runner.borrow_mut(), compositor_task_runner);
         while let Some(task) = in_process.TakeTask() {
             widget.PostCompositorTask(task);

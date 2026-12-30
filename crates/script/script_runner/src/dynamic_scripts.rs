@@ -507,9 +507,9 @@ impl DynamicScriptTasks {
             );
         }
         self.ReportHostErrors(client);
-        if let Some(error) = result.UncaughtException(runtime, realm) {
+        crate::script_execution::ReportScriptException(&result, runtime, realm, &mut |error| {
             client.borrow_mut().DidReportScriptError(error);
-        }
+        });
         // The microtask checkpoint runs inside RunScript's
         // V8RunMicrotasksScope (v8_script_runner.cc:497), before
         // PendingScript::ExecuteScriptBlockInternal pops currentScript

@@ -816,7 +816,15 @@ swap/present are host responsibilities.
   Blink call), `Bind(InteractionBinding)` for the services the Page's
   LocalFrame, LocalFrameView and LocalDOMWindow hand it at creation, and
   `Query()` (an `interaction::queries::InteractionQuery` view);
-  `InteractionEngine::Advance` runs `Apply` inside the frame's script realm.
+  `InteractionEngine::Apply` runs the turn with the frame's script realm.
+  `ApplyInTurn` delivers a callback within an existing turn without flushing
+  its outer form submissions. Page-wide bindings, changes and reads use `Bind(PageBinding)`,
+  `ApplyPage(PageInteractionMutation)` and `Query()`. The scheduler borrows
+  `WidgetInput` from the engine to admit and dispatch frame-aligned events.
+  Only `interaction_input` selects the admission and packet path. Do not
+  return units or mutable manager owners, or add a deref to an inner frame.
+  The attached document retains the EventHandler source. Frame views and
+  listener scopes share frame state and hold only a weak link to that source.
   Outputs leave synchronously through the frame's emitter as
   `InteractionOutput`. Outside `crates/interaction` code names only
   `Interaction`, `InteractionEngine`, the Page topics
@@ -1058,7 +1066,11 @@ swap/present are host responsibilities.
   The config borrows its context and optional platform services. A window
   host may capture `WindowServices::page_services()` on the UI sequence
   and pass that value to `PageConfig::new`. `PageConfig::standalone` works
-  without window services. Keep display properties and the frame source
+  without window services. Both register `InteractionModule::FULL`.
+  `PageConfig::preview` omits interaction and script. Keep the Document's
+  lifecycle and the compositor independent of widget input. Scripted
+  Windows bind the frame's existing interaction and form services.
+  Keep display properties and the frame source
   per view. The embedder supplies `PagePreferences` as a unit.
 - `browser::WebContents<P>` holds the primary and optional pending Page
   handles, a `NavigationController` and session storage across replacements.

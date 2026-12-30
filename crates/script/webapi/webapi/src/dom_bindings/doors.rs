@@ -160,6 +160,8 @@ pub struct DocumentFocusState {
 
 #[derive(Default)]
 pub struct DOMBindingsHost {
+    /// Supplied by WindowAgent for a Document already attached to a frame.
+    pub form_validation: Option<interaction::forms::FormValidation>,
     /// Existing LocalFrame Window/proxy bindings supply cross-realm conversion
     /// and projection. No WebAPI-owned Window or Frame identity table is made.
     pub convert_window_view: Option<DOMWindowViewConverter>,

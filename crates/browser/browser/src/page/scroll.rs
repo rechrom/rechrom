@@ -14,11 +14,11 @@ impl Page {
     /// TreeScope::HitTestPoint (tree_scope.cc:246-261). Resolve a widget's
     /// target before dispatch can transfer focus and report a blur target.
     pub fn HitTestNode(&mut self, point: Offset) -> io::Result<Option<u64>> {
-        let binding = self.Lifecycle().Input().LocalRootHitTestBinding()?;
-        let nodes = self
-            .state
-            .interaction_engine
-            .HitTesting()
+        let mut lifecycle = self.Lifecycle();
+        let Some(mut input) = lifecycle.OptionalInput() else { return Ok(None) };
+        let binding = input.LocalRootHitTestBinding()?;
+        let nodes = input.engine
+            .Query()
             .NodesAtPoint(&binding, point, false)
             .map_err(|error| io::Error::other(format!("widget hit test: {error:?}")))?;
         Ok(nodes.into_iter().next())
@@ -28,7 +28,7 @@ impl Page {
         &mut self,
         requests: Vec<FindScrollTargetRequest>,
     ) -> io::Result<()> {
-        self.Lifecycle().Input().FindScrollTargetsOnMainThread(requests)
+        self.Lifecycle().Input()?.FindScrollTargetsOnMainThread(requests)
     }
 }
 
@@ -55,9 +55,8 @@ impl super::input::WidgetInputHandler<'_, '_> {
         point: gfx::PointF,
     ) -> io::Result<Option<compositor_values::input_types::ElementId>> {
         let binding = self.LocalRootHitTestBinding()?;
-        let id = self.lifecycle.state
-            .interaction_engine
-            .HitTesting()
+        let id = self.engine
+            .Query()
             .ScrollableContainerAt(&binding, point)
             .map_err(|error| io::Error::other(format!("widget hit test: {error:?}")))?;
         Ok(id.map(|id| compositor_values::input_types::ElementId::new(id.GetInternalValue())))
@@ -66,9 +65,8 @@ impl super::input::WidgetInputHandler<'_, '_> {
     /// WebFrameWidgetImpl::ComputeBlockBound for double-tap zoom.
     pub(super) fn BlockBoundsAt(&mut self, point: Offset) -> io::Result<gfx::Rect> {
         let binding = self.LocalRootHitTestBinding()?;
-        self.lifecycle.state
-            .interaction_engine
-            .HitTesting()
+        self.engine
+            .Query()
             .BlockBoundsAt(&binding, point)
             .map_err(|error| io::Error::other(format!("widget hit test: {error:?}")))
     }

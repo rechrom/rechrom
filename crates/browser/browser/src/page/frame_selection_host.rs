@@ -62,8 +62,7 @@ pub(super) fn InstallMarkupSerializer(
     tree: &Rc<super::local_frame::FrameTree>,
 ) {
     engine
-        .Editing()
-        .SetMarkupSerializer(Rc::new(PageMarkupSerializer {
+        .Bind(interaction::mutation::PageBinding::MarkupSerializer(Rc::new(PageMarkupSerializer {
             tree: Rc::downgrade(tree),
-        }));
+        })));
 }

@@ -34,6 +34,7 @@ mod tasks;
 mod loading;
 mod construction;
 mod config;
+pub use construction::InteractionModule;
 pub use config::{PageConfig, PagePreferences, ScriptConfig};
 mod routing;
 mod input;
@@ -830,6 +831,8 @@ pub trait PageClient: WebViewClient + WebLocalFrameClient {}
 impl<T: WebViewClient + WebLocalFrameClient + ?Sized> PageClient for T {}
 
 #[cfg(test)]
+mod form_history_tests;
+#[cfg(test)]
 mod layout_output_tests;
 
 #[derive(Clone, Copy, Default)]
@@ -959,7 +962,7 @@ struct PageState {
     /// DragController, AutoscrollController and ChromeClient do; the main
     /// frame's current Document is `FrameTree().main_frame`'s
     /// (`LocalFrame::CurrentDocument`).
-    interaction_engine: interaction::InteractionEngine,
+    interaction: Option<Box<construction::InstalledInteraction>>,
     /// The root LocalFrameView's PaintController and PaintArtifactCompositor
     /// inputs; a main-frame commit starts a new one.
     paint_engine: RefCell<paint::PaintEngine>,
@@ -1239,23 +1242,17 @@ impl PageState {
     /// activation as the host last applied it. Until the host applies one
     /// (`Page::SetActive`), a standalone Page counts as active.
     pub(super) fn IsPageActive(&self) -> bool {
-        !self.widget.FocusPublished()
-            || self
-                .interaction_engine
-                .Focus()
-                .Controller()
-                .is_some_and(|controller| controller.IsActive())
+        self.InteractionEngine().is_some_and(|engine| {
+            !self.widget.FocusPublished() || engine.Query().IsActive()
+        })
     }
     /// FocusController::IsFocused (focus_controller.h:125), the Page's focus
     /// as the host last applied it. Until the host applies one, a standalone
     /// Page counts as focused, so it paints its caret.
     pub(super) fn IsPageFocused(&self) -> bool {
-        !self.widget.FocusPublished()
-            || self
-                .interaction_engine
-                .Focus()
-                .Controller()
-                .is_some_and(|controller| controller.IsFocused())
+        self.InteractionEngine().is_some_and(|engine| {
+            !self.widget.FocusPublished() || engine.Query().IsFocused()
+        })
     }
     /// The Page compositor clock (the injected executor's TimeTicks domain).
     pub(super) fn CompositorClock(&self) -> PageCompositorClockMapping {
@@ -1729,7 +1726,9 @@ impl Page {
     /// ScrollManager for its current layout viewport before the input turn
     /// borrows the frames' fragments.
     fn EnsureInteractionScrollOwners(&mut self) {
-        self.state.interaction_engine.EnsureScrollOwners();
+        if let Some(engine) = self.state.InteractionEngine() {
+            engine.EnsureScrollOwners();
+        }
     }
     /// Select whether ViewPainter records the main-frame base background.
     ///
@@ -1882,7 +1881,9 @@ impl Page {
         if self.state.FrameEnvironment().screen_info == Some(info) {
             return Ok(());
         }
-        self.MainThreadEventQueue().SetGestureDisplaySize(info.rect.width, info.rect.height);
+        if let Some(input) = self.MainThreadEventQueue() {
+            input.SetGestureDisplaySize(info.rect.width, info.rect.height);
+        }
         self.state.UpdateFrameEnvironment(|environment| environment.screen_info = Some(info));
         for frame in self.state.FrameTree().FramesInTreeOrder() {
             if let Some(window) = frame.DomWindow() {
@@ -2173,11 +2174,7 @@ impl Page {
 }
 impl Drop for Page {
     fn drop(&mut self) {
-        self.state
-            .interaction_engine
-            .Focus()
-            .ValidationMessageClient()
-            .HideValidationMessageImmediately();
+        self.state.ApplyPageInteraction(interaction::mutation::PageInteractionMutation::HideValidationMessageImmediately);
         self.state.FrameTree().DetachChildren();
         // The main frame's loads stop (FrameLoader::StopAllLoaders) and its
         // Document shuts down (Document::Shutdown), as a detached child's.

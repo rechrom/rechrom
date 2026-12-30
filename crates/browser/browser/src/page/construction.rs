@@ -3,6 +3,44 @@
 //! LocalFrame path every frame takes (local_frame.rs).
 use super::*;
 
+type AttachInteraction = fn(
+    &Rc<local_frame::LocalFrame>,
+    &Rc<FrameDocument>,
+    &interaction::InteractionEngine,
+);
+
+/// Register the Page controllers and the per-Document interaction services
+/// together. A preview retains neither constructor. The input, focus and
+/// editing implementations stay in their respective interaction packages.
+#[derive(Clone, Copy)]
+pub struct InteractionModule {
+    create: fn(Arc<PageCompositorExecutor>, platform::InputPreferences)
+        -> interaction::InteractionEngine,
+    bind: fn(&Rc<PageState, crate::MemoryAllocator>, &interaction::InteractionEngine),
+    attach: AttachInteraction,
+}
+
+impl InteractionModule {
+    pub const FULL: Self = Self {
+        create: |clock, preferences| interaction::InteractionEngine::ForWidget(clock, preferences),
+        bind: PageState::BindInteraction,
+        attach: local_frame::LocalFrame::AttachInteraction,
+    };
+}
+
+/// Store only the attachment entry needed after creation. Child frames
+/// and later navigations share the same Page engine.
+pub(super) struct InstalledInteraction {
+    engine: interaction::InteractionEngine,
+    attach: AttachInteraction,
+}
+
+impl InstalledInteraction {
+    pub(super) fn Attach(&self, frame: &Rc<local_frame::LocalFrame>, doc: &Rc<FrameDocument>) {
+        (self.attach)(frame, doc, &self.engine);
+    }
+}
+
 /// Page construction.
 impl Page {
     // cpp: browser/browser.cc:610-737,1834-1856
@@ -30,9 +68,23 @@ impl Page {
         images: Option<Rc<RefCell<dyn ImageDecoder>>>,
         document_images: Option<Rc<RefCell<dyn DocumentImageDecoder>>>,
         host: crate::PageHostEnvironment,
+        scripting: Option<ScriptEnvironment>,
+        client: Option<Rc<RefCell<dyn PageClient>>>,
+        threads: PageThreads,
+    ) -> Self {
+        Self::Assemble(loader, images, document_images, host, scripting, client, threads,
+            Some(InteractionModule::FULL))
+    }
+
+    pub(crate) fn Assemble(
+        loader: Rc<RefCell<dyn URLLoader>>,
+        images: Option<Rc<RefCell<dyn ImageDecoder>>>,
+        document_images: Option<Rc<RefCell<dyn DocumentImageDecoder>>>,
+        host: crate::PageHostEnvironment,
         mut scripting: Option<ScriptEnvironment>,
         client: Option<Rc<RefCell<dyn PageClient>>>,
         threads: PageThreads,
+        interaction: Option<InteractionModule>,
     ) -> Self {
         // Keep the complete Page dependency graph visible in this one
         // composition root. The individual services remain independent and
@@ -89,6 +141,7 @@ impl Page {
             client,
             scripting,
             threads.workers.clone(),
+            interaction,
         );
         let begin_frame = widget::PageBeginFrame::default();
         Self {
@@ -102,6 +155,53 @@ impl Page {
 /// PageState construction and the local root's resets at a main-frame
 /// commit.
 impl PageState {
+    pub(super) fn InteractionEngine(&self) -> Option<&interaction::InteractionEngine> {
+        self.interaction.as_ref().map(|registered| &registered.engine)
+    }
+
+    pub(super) fn ApplyPageInteraction(&self, mutation: interaction::mutation::PageInteractionMutation<'_>) {
+        if let Some(engine) = self.InteractionEngine() {
+            engine.ApplyPage(mutation);
+        }
+    }
+
+    pub(super) fn BindInteraction(
+        state: &Rc<Self, crate::MemoryAllocator>,
+        engine: &interaction::InteractionEngine,
+    ) {
+        // WebFrameWidgetImpl::SetCursor: cursor changes reach the embedder.
+        let cursor_state = Rc::downgrade(state);
+        engine
+            .Bind(interaction::mutation::PageBinding::Cursor(Rc::new(move |cursor| {
+                if let Some(state) = cursor_state.upgrade() {
+                    state.view_client.borrow_mut().DidChangeCursor(cursor);
+                }
+            })));
+        // ChromeClientImpl: the engine's ChromeClient effects reach the
+        // embedder's ChromeClient as they are emitted.
+        let chrome_state = Rc::downgrade(state);
+        engine
+            .Bind(interaction::mutation::PageBinding::Chrome(Rc::new(move |effect| {
+                if let Some(state) = chrome_state.upgrade() {
+                    state.ApplyChromeOutput(effect);
+                }
+            })));
+        // The Page's one Interaction output sink: each frame's EventHandler
+        // and Editor outputs reach the frame that produced them.
+        let output_state = Rc::downgrade(state);
+        engine.SetOutput(Rc::new(
+            move |frame: u64, output: interaction::output::InteractionOutput| {
+                if let Some(state) = output_state.upgrade() {
+                    state.ApplyInteractionOutput(frame, output);
+                }
+            },
+        ));
+        // The Page's ValidationMessageClient host and StyledMarkupSerializer,
+        // before the first frame attaches.
+        Self::InstallValidationMessageSink(state, engine);
+        frame_selection_host::InstallMarkupSerializer(engine, state.FrameTree());
+    }
+
     /// Page::Page: the Page's owners and its main LocalFrame, initialized as
     /// FrameTree::Create initializes a child (LocalFrame::InitMainFrame:
     /// FrameLoader::Init on the frame's initial empty Document, the
@@ -118,6 +218,7 @@ impl PageState {
         client: Rc<RefCell<dyn PageClient>>,
         scripting: Option<ScriptEnvironment>,
         workers: Option<Arc<dyn WorkerThreadHost>>,
+        module: Option<InteractionModule>,
     ) -> Rc<Self, crate::MemoryAllocator> {
         let crate::PageHostEnvironment {
             memory_allocator,
@@ -165,12 +266,13 @@ impl PageState {
         // the embedding's input clock (WidgetBase::InitializeCompositing,
         // widget_base.cc:264-269). Every frame's Interaction attaches to it
         // at its Document's install (InteractionEngine::Attach).
-        let interaction_engine =
-            interaction::InteractionEngine::ForWidget(compositor_executor.clone(), input);
-        if let Some(screen) = frame_environment.screen_info {
-            interaction_engine.EventHandling().MainThreadEventQueue()
-                .SetGestureDisplaySize(screen.rect.width, screen.rect.height);
-        }
+        let interaction = module.map(|module| {
+            let engine = (module.create)(compositor_executor.clone(), input);
+            if let Some(screen) = frame_environment.screen_info {
+                engine.WidgetInput().SetGestureDisplaySize(screen.rect.width, screen.rect.height);
+            }
+            Box::new(InstalledInteraction { engine, attach: module.attach })
+        });
         // The Page's CodeCacheHost (CodeCacheHostImpl, bound for the
         // Page's frames): its scripts consume and produce through it.
         let code_cache_host = scripting
@@ -204,12 +306,17 @@ impl PageState {
         let dom_allocator = memory_allocator.child("DOM");
         let layout_allocator = memory_allocator.child("Layout");
         let timing_allocator = memory_allocator.child("EventTiming");
+        // LocalFrame::LocalFrame creates one EventHandlerRegistry per
+        // interactive local root. All child frames consult that root.
+        let registry = interaction.as_ref().map(|_| Rc::new(
+            interaction::events::EventHandlerRegistryTargets::default(),
+        ));
         let state = Rc::new_cyclic_in(|page: &frame_api::WeakPage| Self {
             plugins: Default::default(),
             system_cursor_size_dip: Cell::new(None),
             // The Frame tree lives for the Page; navigations replace only a
             // frame's Document.
-            local_frames: local_frame::FrameTree::new(page.clone()),
+            local_frames: local_frame::FrameTree::new(page.clone(), registry),
             window_agent,
             code_cache_host,
             widget: widget::WebFrameWidget::new(
@@ -260,7 +367,7 @@ impl PageState {
                 // hover types and touch points.
                 pointer_device: Cell::new(pointer_device),
             },
-            interaction_engine,
+            interaction,
             paint_engine: RefCell::new(paint_engine),
             link_highlight: Default::default(),
             system_fonts: RefCell::new((font_services.create_provider)()),
@@ -275,41 +382,9 @@ impl PageState {
         }, memory_allocator);
         // The local root's WebFrameWidget (WebFrameWidgetImpl::BindLocalRoot).
         state.widget.BindLocalRoot(state.MainFrame());
-        // WebFrameWidgetImpl::SetCursor: cursor changes reach the embedder.
-        let cursor_state = Rc::downgrade(&state);
-        state
-            .interaction_engine
-            .HitTesting()
-            .SetCursorSink(Rc::new(move |cursor| {
-                if let Some(state) = cursor_state.upgrade() {
-                    state.view_client.borrow_mut().DidChangeCursor(cursor);
-                }
-            }));
-        // ChromeClientImpl: the engine's ChromeClient effects reach the
-        // embedder's ChromeClient as they are emitted.
-        let chrome_state = Rc::downgrade(&state);
-        state
-            .interaction_engine
-            .Output()
-            .SetChromeEffectSink(Rc::new(move |effect| {
-                if let Some(state) = chrome_state.upgrade() {
-                    state.ApplyChromeOutput(effect);
-                }
-            }));
-        // The Page's one Interaction output sink: each frame's EventHandler
-        // and Editor outputs reach the frame that produced them.
-        let output_state = Rc::downgrade(&state);
-        state.interaction_engine.SetOutput(Rc::new(
-            move |frame: u64, output: interaction::output::InteractionOutput| {
-                if let Some(state) = output_state.upgrade() {
-                    state.ApplyInteractionOutput(frame, output);
-                }
-            },
-        ));
-        // The Page's ValidationMessageClient host and StyledMarkupSerializer,
-        // before the first frame attaches.
-        Self::InstallValidationMessageSink(&state);
-        frame_selection_host::InstallMarkupSerializer(&state.interaction_engine, state.FrameTree());
+        if let Some((module, engine)) = module.zip(state.InteractionEngine()) {
+            (module.bind)(&state, engine);
+        }
         // The main LocalFrame: FrameLoader::Init with the host binding, then
         // its initial empty Document installed as a child frame's is.
         let main_frame = state.MainFrame().clone();
@@ -355,10 +430,7 @@ impl PageState {
             code_cache_host
                 .DidCommitMainFrameDocument(main.document.borrow().GetDocument().DocumentURL());
         }
-        self.interaction_engine
-            .Focus()
-            .ValidationMessageClient()
-            .HideValidationMessageImmediately();
+        self.ApplyPageInteraction(interaction::mutation::PageInteractionMutation::HideValidationMessageImmediately);
         self.paint_engine.borrow_mut().ResetForDocument();
         self.widget.SetNeedsBeginMainFrame();
         self.paint_resources_dirty.set(false);
@@ -366,15 +438,13 @@ impl PageState {
         // Commit owns the document-token transition. Cancel the old detection
         // and ACK/timer state on the same source queue; a provisional request
         // must leave the current document's active gesture intact.
-        let generation = self
-            .interaction_engine
-            .EventHandling()
-            .MainThreadEventQueue()
-            .ResetGestureDetectionForDocumentCommit();
+        let generation = self.InteractionEngine().map(|engine| {
+            engine.WidgetInput().ResetGestureDetectionForDocumentCommit()
+        });
         // Posted behind every earlier compositor-thread task of the old
         // document; the input router stamps the gestures it forwards with the
         // old generation, which the replacement document discards.
-        if self.widget.IsExternal() {
+        if let Some(generation) = generation.filter(|_| self.widget.IsExternal()) {
             self.widget.PostCompositorTask(CompositorThreadTask::DocumentDetached { generation });
         }
         self.FrameTree().AttachStyleEnvironment();
@@ -410,6 +480,7 @@ impl PageState {
             client,
             None,
             None,
+            Some(InteractionModule::FULL),
         )
     }
 }

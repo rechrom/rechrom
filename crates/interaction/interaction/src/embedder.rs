@@ -100,7 +100,6 @@ pub mod editing {
     /// EventHandler managers call (core/input, core/frame, core/events input
     /// conversion; AutoscrollController).
 pub mod event_handler {
-    pub use crate::event_handling_unit::event_handler_binding::PageEventHandlerSource;
     pub use crate::event_handling_unit::event_handler_frame::PageEventHandlerSubframe;
     pub use crate::event_handling_unit::event_handler_services::EventHandlerTimerKind;
     /// What EventHandler::UpdateCursor did (`PageInputControllers::UpdateCursor`).

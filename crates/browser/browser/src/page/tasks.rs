@@ -168,9 +168,12 @@ impl Page {
                 None => domain.RunIntersectionTask(),
             }
         }
-        self.Lifecycle().Input().RunGestureTimeouts()?;
-        if self.begin_frame.source.is_none() {
-            self.Lifecycle().Input().FlushFrameInputs()?;
+        let flush = self.begin_frame.source.is_none();
+        if let Some(mut input) = self.Lifecycle().OptionalInput() {
+            input.RunGestureTimeouts()?;
+            if flush {
+                input.FlushFrameInputs()?;
+            }
         }
         main_loader.BeginTaskTurn(milliseconds);
         drop(prologue_trace);
@@ -260,7 +263,7 @@ impl Page {
 /// and loader retains its own queue. A turn borrows them in frame-tree order.
 pub(super) struct PageScheduler<'a> {
     pub(super) frames: &'a Rc<local_frame::FrameTree>,
-    input: &'a interaction::input_events::FrameAlignedInputQueue,
+    input: Option<interaction::input_events::WidgetInput<'a>>,
     pub(super) popup_tasks: &'a super::popup_tasks::PagePopupTasks,
 }
 
@@ -394,7 +397,7 @@ impl PageScheduler<'_> {
             script_deadline,
             animation_deadline,
             self.input
-                .NextGestureDeadlineDelay()
+                .and_then(|input| input.NextGestureDeadlineDelay())
                 .and_then(|delay| now.checked_add(delay)),
             render_blocking_deadline,
             caret_deadline,

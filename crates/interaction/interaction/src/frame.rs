@@ -48,6 +48,8 @@ pub struct Interaction<'a> {
 
 /// The frame's persistent interaction state, by unit.
 pub(crate) struct FrameUnits {
+    /// FrameScheduler task bodies are shared by all listener scopes.
+    pub(crate) tasks: Rc<crate::frame_tasks::FrameTaskQueue>,
     pub(crate) emit: InteractionOutputEmitter,
     pub(crate) state: Rc<RefCell<InteractionState>>,
     pub(crate) event_handling: Rc<crate::event_handling_unit::FrameEventHandling>,
@@ -286,14 +288,14 @@ impl Drop for EmitStateMutationAtExit {
 impl<'a> Interaction<'a> {
     // cpp: interaction/interaction_engine.cc:122-144
     // Rust's nonnullable Rc callback enforces the source required mutation output.
-    pub(crate) fn new(
+    pub fn new(
         emit: InteractionOutputEmitter,
         listeners: Option<EventListenerDispatcher<'a>>,
         clock: Rc<dyn interaction_event_dispatch::core::dom::events::event::EventClock>,
     ) -> Self {
         Self::WithSelectionState(emit, listeners, Rc::new(Default::default()), clock)
     }
-    pub(crate) fn WithSelectionState(
+    pub fn WithSelectionState(
         emit: InteractionOutputEmitter,
         listeners: Option<EventListenerDispatcher<'a>>,
         selections: Rc<layout::values::SelectionState>,
@@ -301,6 +303,7 @@ impl<'a> Interaction<'a> {
     ) -> Self {
         Self {
             units: Rc::new(FrameUnits {
+                tasks: Default::default(),
                 emit,
                 state: Rc::new(RefCell::new(InteractionState::default())),
                 event_handling: Rc::new(crate::event_handling_unit::FrameEventHandling::new()),
@@ -323,7 +326,7 @@ impl<'a> Interaction<'a> {
             listeners: Rc::new(RefCell::new(listeners)),
         }
     }
-    pub(crate) fn WithDOMMutationEmitter(
+    pub fn WithDOMMutationEmitter(
         emit: InteractionDOMMutationEmitter,
         listeners: Option<EventListenerDispatcher<'a>>,
         clock: Rc<dyn interaction_event_dispatch::core::dom::events::event::EventClock>,
@@ -584,12 +587,6 @@ impl<'a> Interaction<'a> {
         )
     }
 
-    pub(crate) fn WithScopedListeners<'b>(&self, listeners: EventListenerDispatcher<'b>) -> Interaction<'b>
-    where
-        'a: 'b,
-    {
-        self.WithOptionalScopedListeners(Some(listeners))
-    }
     pub(crate) fn WithOptionalScopedListeners<'b>(
         &self,
         listeners: Option<EventListenerDispatcher<'b>>,
@@ -642,7 +639,7 @@ impl<'a> Interaction<'a> {
     /// (event_handler.cc:327-347), which LocalFrame::DidAttachDocument runs
     /// (local_frame.cc:1029). A press, drag, capture or gesture of the
     /// previous Document stops before the new one receives input.
-    pub(crate) fn ClearEventHandler(&self) {
+    pub(crate) fn ClearEventHandlerState(&self) {
         self.CaptureMouseEventsToWidget(false);
         // LocalFrame navigation clears PointerEventManager/Factory capture and
         // target state before the replacement Document starts receiving input.
@@ -834,7 +831,7 @@ impl<'a> Interaction<'a> {
             .as_ref()
             .is_some_and(|owner| owner.DocumentHasFocus(page_active, page_focused))
     }
-    pub fn FocusControllerOwner(
+    pub(crate) fn FocusControllerOwner(
         &self,
     ) -> Option<Rc<interaction_focus::core::page::focus_controller::FocusController>> {
         Some(self.units.focus.focus_navigation.borrow().as_ref()?.ControllerOwner())
@@ -858,7 +855,7 @@ impl<'a> Interaction<'a> {
         }
         true
     }
-    pub fn FrameSelectionOwner(
+    pub(crate) fn FrameSelectionOwner(
         &self,
     ) -> Option<Rc<crate::editing_unit::frame_selection::PageFrameSelection>> {
         self.units.editing.FrameSelection()
@@ -1064,13 +1061,7 @@ impl<'a> Interaction<'a> {
         );
         true
     }
-    /// Native owners shared with full translated managers and cursor reads.
-    /// LocalFrame::GetPage()'s DragController and AutoscrollController (the
-    /// Page's EventHandlingUnit once the frame is attached).
-    pub fn PageInputControllers(&self) -> Rc<crate::event_handling_unit::PageInputControllers> {
-        self.units.event_handling.Page()
-    }
-    pub fn SourceInputOwners(&self) -> &crate::event_handling_unit::source_input_managers::ResidentCursorOwners {
+    pub(crate) fn SourceInputOwners(&self) -> &crate::event_handling_unit::source_input_managers::ResidentCursorOwners {
         &self.units.event_handling.source_input
     }
 
@@ -1567,7 +1558,7 @@ impl<'a> Interaction<'a> {
             watcher,
         );
     }
-    pub fn SignalCloseWatchers(
+    pub(crate) fn SignalCloseWatchers(
         &self,
         document: &InteractionDocument,
     ) -> Result<(), interaction_default::default_actions_unit::popup_lifecycle::PointerDomError> {
@@ -1860,7 +1851,7 @@ impl<'a> Interaction<'a> {
             select,
         );
     }
-    pub fn FormControlState(&self) -> Rc<crate::input_type::DefaultActionState> {
+    pub(crate) fn FormControlState(&self) -> Rc<crate::input_type::DefaultActionState> {
         self.units.default_actions.default_action_state.clone()
     }
     pub fn CheckValidity(

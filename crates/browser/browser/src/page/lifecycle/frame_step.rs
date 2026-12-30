@@ -79,11 +79,9 @@ impl PageState {
         // HTMLInputElement::InitializeTypeInParsing before the first recalc.
         dom::attribute_lifecycle::DrainAttributeLifecycle(&doc.document.Handle());
         if let Some(interaction) = self.FrameTree().FocusInteraction(frame.state.Identity()) {
-            interaction::forms::RefreshControlValidity(
-                &doc.document.Handle(),
-                &interaction.FormControlState(),
-            )
-            .expect("Page installs native constraint-validation collaborators before Style");
+            interaction.Query().FormValidation()
+                .RefreshControlValidity(&doc.document.Handle())
+                .expect("Page installs native constraint-validation collaborators before Style");
         }
         // Element::PseudoStateChanged; StyleEngine dirties only on change.
         let interaction = *doc.interaction_state.borrow();
@@ -500,10 +498,9 @@ impl PageState {
                 // (local_frame_view.cc:3517-3523), forced layouts included:
                 // the local root's hover state is dirty for the next
                 // BeginMainFrame (MouseEventManager::MarkHoverStateDirty).
-                if self
-                    .interaction_engine
-                    .MayUpdateHoverWhenContentUnderMouseChanged(self.FrameTree().root)
-                {
+                if self.InteractionEngine().is_some_and(|engine| {
+                    engine.MayUpdateHoverWhenContentUnderMouseChanged(self.FrameTree().root)
+                }) {
                     browser_tracing::instant("input", "Page.HoverDirtyAfterLayout", &[]);
                 }
                 // PaintLayerScrollableArea::UpdateAfterLayout ->
@@ -718,8 +715,9 @@ impl PageState {
     /// element": Document::ClearFocusedElementIfNeeded of `frame`'s
     /// Document, which Interaction's Document focus owner answers.
     fn ClearFocusedElementIfNeeded(&self, frame: &LocalFrame) {
-        self.interaction_engine
-            .ClearFocusedElementIfNeeded(frame.state.Identity());
+        if let Some(engine) = self.InteractionEngine() {
+            engine.ClearFocusedElementIfNeeded(frame.state.Identity());
+        }
     }
 
     /// LocalFrameView::UpdateStyleAndLayoutIfNeededRecursive from the local

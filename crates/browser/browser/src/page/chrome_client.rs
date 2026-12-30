@@ -501,7 +501,7 @@ impl Page {
             return Ok(());
         };
         self.state.chrome_client.page_popup.borrow_mut().take();
-        self.Lifecycle().Input().ApplyPopupMenuClose(popup, close)?;
+        self.Lifecycle().Input()?.ApplyPopupMenuClose(popup, close)?;
         self.Lifecycle().UpdateFrameAndStartVisibleDeferredImages()
     }
 
@@ -608,16 +608,13 @@ impl PageState {
                 anchor,
                 message,
                 sub_message,
-            } => self
-                .interaction_engine
-                .Focus()
-                .ValidationMessageClient()
-                .ShowValidationMessage(document, anchor, &message, &sub_message),
-            ChromeEffect::HideValidationMessage { document, anchor } => self
-                .interaction_engine
-                .Focus()
-                .ValidationMessageClient()
-                .HideValidationMessage(document, anchor),
+            } => self.ApplyPageInteraction(interaction::mutation::PageInteractionMutation::ShowValidationMessage {
+                    document,
+                    anchor,
+                    message: &message,
+                    sub_message: &sub_message,
+                }),
+            ChromeEffect::HideValidationMessage { document, anchor } => self.ApplyPageInteraction(interaction::mutation::PageInteractionMutation::HideValidationMessage { document, anchor }),
             // ChromeClientImpl::AutoscrollStart / AutoscrollFling /
             // AutoscrollEnd and WebFrameWidgetImpl::
             // NotifyAutoscrollForSelectionInMainFrame: the widget host runs
@@ -645,12 +642,12 @@ impl PageState {
     /// The Page's ValidationMessageClient overlay reaches the embedder's
     /// validation bubble and AXObjectCache notification (ChromeClient's
     /// validation-message popup).
-    pub(super) fn InstallValidationMessageSink(page: &Rc<Self, crate::MemoryAllocator>) {
+    pub(super) fn InstallValidationMessageSink(
+        page: &Rc<Self, crate::MemoryAllocator>,
+        engine: &interaction::InteractionEngine,
+    ) {
         let state = Rc::downgrade(page);
-        page.interaction_engine
-            .Focus()
-            .ValidationMessageClient()
-            .SetSink(Rc::new(move |output: interaction::embedder::focus::ValidationMessageOutput| {
+        engine.Bind(interaction::mutation::PageBinding::Validation(Rc::new(move |output: interaction::embedder::focus::ValidationMessageOutput| {
                 let Some(state) = state.upgrade() else {
                     return;
                 };
@@ -665,6 +662,6 @@ impl PageState {
                             .DidChangeValidationMessageVisibility(event)
                     }
                 }
-            }));
+            })));
     }
 }

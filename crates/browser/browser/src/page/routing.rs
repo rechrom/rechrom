@@ -273,14 +273,11 @@ impl LocalFrame {
             // frame Window's realm.
             O::Effect(E::SignalCloseWatchers) => {
                 self.WithFrameTurn(|engine, document, script| {
-                    let Some(delegate) = engine.Frame(&frame) else {
-                        return;
-                    };
-                    let result = match script {
-                        Some(script) => delegate.WithScriptInvocation(script).SignalCloseWatchers(document),
-                        None => delegate.SignalCloseWatchers(document),
-                    };
-                    result.unwrap_or_else(|error| std::panic::panic_any(error))
+                    engine.ApplyInTurn(
+                        frame,
+                        interaction::mutation::InteractionMutation::SignalCloseWatchers,
+                        interaction::mutation::TurnScope::Document(document).WithScript(script),
+                    ).unwrap_or_else(|error| std::panic::panic_any(error))
                 });
             }
             // LayoutShiftTracker::NotifyInput's release of the pointerdown
@@ -290,16 +287,10 @@ impl LocalFrame {
                 doc.ReportBufferedLayoutShift(start_time);
             }
             O::Effect(E::NotifyHistoryUserActivation(now)) => {
-                page.interaction_engine
-                    .EventHandling()
-                    .Page()
-                    .NotifyHistoryUserActivation(frame, now);
+                page.ApplyPageInteraction(interaction::mutation::PageInteractionMutation::NotifyHistoryUserActivation(frame, now));
             }
             O::Effect(E::ConsumeHistoryUserActivation) => {
-                page.interaction_engine
-                    .EventHandling()
-                    .Page()
-                    .ConsumeHistoryUserActivation(frame);
+                page.ApplyPageInteraction(interaction::mutation::PageInteractionMutation::ConsumeHistoryUserActivation(frame));
             }
             // FrameSelection's selectionchange task on the frame's Document
             // (Document::EnqueueSelectionchangeEvent).
@@ -395,7 +386,7 @@ impl LocalFrame {
         let page = self.Page()?;
         let doc = self.CurrentDocument()?;
         let document = doc.document.Handle();
-        let engine = &page.interaction_engine;
+        let engine = page.InteractionEngine()?;
         match self.DomWindow() {
             Some(window) => window
                 .RunInteractionTurn(|script| run(engine, &document, Some(script)))

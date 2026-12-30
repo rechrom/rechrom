@@ -7,33 +7,29 @@ use super::*;
 /// opportunity for hit testing and invalidation, never the embedding Page.
 pub(super) struct WidgetInputHandler<'turn, 'page> {
     pub(super) lifecycle: &'turn mut lifecycle::PageLifecycle<'page>,
-    pub(super) queue: &'page interaction::input_events::FrameAlignedInputQueue,
+    pub(super) engine: &'page interaction::InteractionEngine,
+    pub(super) queue: interaction::input_events::WidgetInput<'page>,
 }
 
 impl<'page> lifecycle::PageLifecycle<'page> {
-    pub(super) fn Input(&mut self) -> WidgetInputHandler<'_, 'page> {
-        let queue = self
-            .state
-            .interaction_engine
-            .EventHandling()
-            .MainThreadEventQueue();
-        WidgetInputHandler {
+    pub(super) fn OptionalInput(&mut self) -> Option<WidgetInputHandler<'_, 'page>> {
+        let engine = self.state.InteractionEngine()?;
+        Some(WidgetInputHandler {
             lifecycle: self,
-            queue,
-        }
+            engine,
+            queue: engine.WidgetInput(),
+        })
+    }
+
+    pub(super) fn Input(&mut self) -> io::Result<WidgetInputHandler<'_, 'page>> {
+        self.OptionalInput().ok_or_else(|| io::Error::new(
+            io::ErrorKind::Unsupported, "this Page has no interaction module",
+        ))
     }
 }
 
 /// Host input dispatch, caret and cursor.
 impl Page {
-    /// The local root's Interaction (Page::MainFrame's EventHandler,
-    /// FrameSelection and Editor), held by its current FrameDocument as
-    /// every frame's is.
-    pub(super) fn Interaction(&self) -> interaction::Interaction<'static> {
-        self.state
-            .RootInteraction()
-            .expect("the main frame's Document is attached")
-    }
     /// The main frame's LocalDOMWindow (LocalFrame::DomWindow); None for a
     /// scriptless Page.
     pub(super) fn MainWindow(&self) -> Option<Rc<LocalDOMWindow>> {
@@ -63,13 +59,14 @@ impl Page {
         &mut self,
         input: &::interaction::input_events::InputEvent,
     ) -> io::Result<::interaction::output::InteractionResult> {
-        self.Lifecycle().Input().Dispatch(input)
+        self.Lifecycle().Input()?.Dispatch(input)
     }
 
     /// Host view activation is independent of the DOM's focused element.
     /// WebFrameWidgetImpl::SetFocus -> WebViewImpl::SetPageFocus: the Page's
     /// FocusController takes the activation and focus.
     pub(crate) fn SetActive(&mut self, active: bool) -> io::Result<()> {
+        let Some(interaction) = self.state.RootInteraction() else { return Ok(()) };
         // The local root's Document receives the widget's input.
         let document = self
             .state
@@ -80,7 +77,7 @@ impl Page {
             .Handle();
         if !active {
             self.state.widget.CancelVirtualKeyboardRequest();
-            self.Interaction()
+            interaction
                 .Apply(
                     interaction::mutation::InteractionMutation::CaptureMouseEventsToWidget(false),
                     interaction::mutation::TurnScope::Document(&document),
@@ -89,18 +86,14 @@ impl Page {
         }
         if self.state.IsPageActive() != active || !self.state.widget.FocusPublished() {
             self.state.widget.DidPublishFocus();
-            self.Interaction()
+            interaction
                 .Apply(
                     interaction::mutation::InteractionMutation::SetPageActive(active),
                     interaction::mutation::TurnScope::Document(&document),
                 )
                 .unwrap_or_else(|error| panic!("{error}"));
             if !active {
-                self.state
-                    .interaction_engine
-                    .Focus()
-                    .ValidationMessageClient()
-                    .HideValidationMessageImmediately();
+                self.state.ApplyPageInteraction(interaction::mutation::PageInteractionMutation::HideValidationMessageImmediately);
             }
             self.Lifecycle().UpdateFramesAppearance(true);
             self.Lifecycle()
@@ -161,7 +154,7 @@ impl Page {
     ) -> Option<interaction::queries::TextInputTarget> {
         let hit = self.HitTestNode(point).ok()??;
         let document = self.state.MainFrame().CurrentDocument()?.document.Handle();
-        self.Interaction().Query().TextInputTarget(&document, hit)
+        self.state.RootInteraction()?.Query().TextInputTarget(&document, hit)
     }
 
     pub fn TextInputState(&self) -> Option<interaction::queries::TextInputState> {
@@ -178,7 +171,7 @@ impl Page {
         id: u64,
     ) -> Option<interaction::queries::TextControlSelectionSnapshot> {
         let document = self.state.MainFrame().CurrentDocument()?.document.Handle();
-        self.Interaction()
+        self.state.RootInteraction()?
             .Query()
             .TextControlSelectionSnapshot(&document, id)
     }
@@ -193,7 +186,8 @@ impl Page {
             return Ok(());
         };
         let document = main.document.Handle();
-        if self.Interaction().SetTextControlSelectionRange(
+        let Some(interaction) = main.Interaction() else { return Ok(()) };
+        if interaction.SetTextControlSelectionRange(
             &document,
             id,
             selection.start,
@@ -206,7 +200,7 @@ impl Page {
         Ok(())
     }
     pub fn Cursor(&self) -> Cursor {
-        self.state.interaction_engine.HitTesting().CurrentCursor()
+        self.state.InteractionEngine().map(|engine| engine.Query().CurrentCursor()).unwrap_or_default()
     }
     /// Platform/default-locale and WebPreferences inputs for the frame's
     /// editing behavior. Neither value is derived from author document state.
@@ -233,8 +227,9 @@ impl Page {
         ring: Rc<dyn interaction::embedder::editing::KillRingPlatform>,
     ) {
         *self.state.chrome_client.kill_ring.borrow_mut() = Some(ring.clone());
-        self.Interaction()
-            .Bind(interaction::mutation::InteractionBinding::KillRing(ring));
+        if let Some(interaction) = self.state.RootInteraction() {
+            interaction.Bind(interaction::mutation::InteractionBinding::KillRing(ring));
+        }
     }
     pub(crate) fn SetInteractionTextSettings(
         &mut self,
@@ -276,9 +271,9 @@ impl Page {
         }));
         let locale = Rc::new(locale);
         *self.state.settings.temporal_input_locale.borrow_mut() = Some(locale.clone());
-        self.Interaction()
-            .FormControlState()
-            .SetTemporalInputLocale(locale);
+        if let Some(interaction) = self.state.RootInteraction() {
+            interaction.Bind(interaction::mutation::InteractionBinding::TemporalInputLocale(locale));
+        }
     }
     /// Native widget ViewRect origin and original device scale, supplied by
     /// the host on moves, display-scale changes and visual-properties updates.
@@ -342,16 +337,9 @@ impl super::lifecycle::PageLifecycle<'_> {
     /// unchanged point). A lifecycle that is not clean yet keeps the
     /// synthetic hover armed, so the next clean BeginFrame retries.
     pub(super) fn UpdateCursorFeedback(&mut self, force: bool) {
-        // SelectCursor's resize and autoscroll branches read the frame's
-        // ScrollManager.
-        self.state.interaction_engine.EnsureScrollOwners();
+        let Some(engine) = self.state.InteractionEngine() else { return };
         let mut image_failures = Vec::new();
-        let update = self
-            .state
-            .interaction_engine
-            .EventHandling()
-            .Page()
-            .UpdateCursor(self.state.FrameTree().root, force, &mut image_failures);
+        let update = engine.UpdateCursor(self.state.FrameTree().root, force, &mut image_failures);
         for failure in image_failures {
             eprintln!(
                 "rechrom-cursor-image-error\t{}",
@@ -481,7 +469,7 @@ impl WidgetInputHandler<'_, '_> {
             .unwrap_or(Err(interaction::output::InteractionError::DetachedFrame))
     }
     pub(super) fn RecomputeMouseHoverStateWithoutLifecycle(&mut self) -> io::Result<()> {
-        self.lifecycle.state.interaction_engine.EnsureScrollOwners();
+        self.engine.EnsureScrollOwners();
         let frame = self
             .lifecycle
             .presentation
@@ -635,7 +623,7 @@ impl WidgetInputHandler<'_, '_> {
         }
         let compositor_done = dispatch_profile.map(|start| start.elapsed());
 
-        self.lifecycle.state.interaction_engine.EnsureScrollOwners();
+        self.engine.EnsureScrollOwners();
         // WebFrameWidgetImpl::HandleMouseDown (web_frame_widget_impl.cc:
         // 1154-1161): a primary-button press on the page closes the open
         // popup before the press is handled, remembered so a press that

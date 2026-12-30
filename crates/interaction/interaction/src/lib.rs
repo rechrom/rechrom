@@ -1,7 +1,7 @@
 //! Page-facing facade for the staged Chromium interaction translation.
 //!
-//! Page retains the existing source state owners and binds translated native
-//! EventHandler/managers for each synchronous raw-input transaction.
+//! The engine owns the frame controllers. Page supplies services, chooses
+//! rendering opportunities and receives synchronous outputs.
 //!
 //! Doors (AGENTS.md 1.4 `interaction`): the frame's [`Interaction`] takes
 //! every outside input through `Apply(InteractionMutation, TurnScope)`, every
@@ -9,8 +9,8 @@
 //! reads through `Query()`; [`InteractionEngine`] owns the Page's frames and
 //! applies one turn of a frame (`Apply`, with the script runtime the
 //! `TurnScope` lends) and emits every frame's outputs through the Page's one
-//! sink. Outside code
-//! names only these owners and the topics below.
+//! sink. `ApplyInTurn` preserves the outer turn's form submission barrier.
+//! Outside code names only these owners and the topics below.
 
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
 
@@ -32,8 +32,6 @@ pub(crate) mod interaction_contract;
 pub(crate) mod native_interaction;
 pub(crate) mod page_interaction;
 pub(crate) mod scrolling_unit;
-#[cfg(test)]
-pub(crate) mod testing;
 
 // Page topics: the doors' values (`mutation`, `queries`, `output`), the host
 // input values (`input_events`) and the embedder services the Page
@@ -60,7 +58,7 @@ pub mod script;
 
 /// The Page's interaction entity and the frame owner it holds.
 pub use engine::InteractionEngine;
-pub use page_interaction::Interaction;
+pub use frame::Interaction;
 
 // Crate-internal names the units reach through the crate root.
 pub(crate) use engine::InteractionFrameId;

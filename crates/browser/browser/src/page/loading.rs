@@ -159,9 +159,9 @@ impl Page {
     /// Interaction.
     pub(super) fn DidInstallNewDocument(&mut self) {
         self.presentation.DidCommitDocument();
-        self.state
-            .interaction_engine
-            .MayUpdateHoverWhenContentUnderMouseChanged(self.state.FrameTree().root);
+        if let Some(engine) = self.state.InteractionEngine() {
+            engine.MayUpdateHoverWhenContentUnderMouseChanged(self.state.FrameTree().root);
+        }
         self.state.widget.DidCommitNavigation();
     }
 }

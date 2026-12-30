@@ -469,17 +469,7 @@ impl DOMWindowFrame for LocalFrame {
         let Some(page) = self.Page() else {
             return;
         };
-        let autoscroll = page
-            .interaction_engine
-            .EventHandling()
-            .Page()
-            .autoscroll_services
-            .borrow()
-            .clone();
-        if let Some(autoscroll) = autoscroll {
-            use interaction::embedder::scroll::ScrollAutoscrollController;
-            autoscroll.StopAutoscroll();
-        }
+        page.ApplyPageInteraction(interaction::mutation::PageInteractionMutation::StopAutoscroll);
     }
     /// Document::SetURL: the Document's fetch context follows its URL and
     /// the frame schedules its rendering update (:target, fragment anchor).

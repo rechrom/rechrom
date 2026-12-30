@@ -57,6 +57,8 @@ pub enum SelectionEdit {
 /// synchronously through the frame's `InteractionOutputEmitter`; the call
 /// returns the input's dispatch result.
 pub enum InteractionMutation<'m> {
+    /// CloseWatcherManager::HandleCloseRequest in the target Window.
+    SignalCloseWatchers,
     /// A host input event: WebFrameWidgetImpl::HandleInputEvent
     /// (web_frame_widget_impl.cc:3459), with the coalesced/predicted packet
     /// when it came through MainThreadEventQueue. Needs the turn's fragments.
@@ -244,6 +246,8 @@ pub trait WindowEventListeners {
 /// are created (Blink passes them as constructor members of the owners named
 /// in each variant). Applied by `Interaction::Bind`.
 pub enum InteractionBinding {
+    ValidationPatternEngine(Rc<dyn crate::forms::ScriptRegexpFactory>),
+    TemporalInputLocale(Rc<crate::embedder::forms::TemporalInputLocaleData>),
 
     /// LocalDOMWindow::performance_ (local_dom_window.h), the event-timing
     /// owner EventTiming reports to (core/timing/event_timing.cc).
@@ -277,3 +281,40 @@ pub enum InteractionBinding {
     FrameClients(FrameClients),
 }
 
+
+/// Services shared by all LocalFrames in a Page. Install these before
+/// attaching the initial document. A frame's own services use InteractionBinding.
+pub enum PageBinding {
+    Cursor(crate::hit_testing_unit::CursorSink),
+    Chrome(interaction_output::ChromeEffectSink),
+    Validation(crate::embedder::focus::ValidationMessageSink),
+    MarkupSerializer(Rc<dyn crate::embedder::editing::EditingMarkupSerializer>),
+}
+
+/// Page-level operations that do not enter a frame's listener scope.
+/// Input and script turns still use InteractionMutation with a TurnScope.
+pub enum PageInteractionMutation<'a> {
+    DetachFocus(InteractionFrameId),
+    ShowValidationMessage {
+        document: u128,
+        anchor: u64,
+        message: &'a [u16],
+        sub_message: &'a [u16],
+    },
+    HideValidationMessage { document: u128, anchor: u64 },
+    HideValidationMessageImmediately,
+    NotifyHistoryUserActivation(InteractionFrameId, TimeTicks),
+    ConsumeHistoryUserActivation(InteractionFrameId),
+    StopAutoscroll,
+    SetProgrammaticScrollOffset {
+        frame: InteractionFrameId,
+        node: u64,
+        offset: gfx::Vector2dF,
+        smooth: bool,
+        source_type: crate::embedder::scroll::ScrollSourceType,
+    },
+    UpdateCompositorScrollAnimations,
+    NotifyScrollAnimationFinished(
+        interaction_scrolling::core::scroll::programmatic_scroll_animator::ScrollAnimationCompletion,
+    ),
+}

@@ -18,13 +18,13 @@ impl Page {
     ) -> io::Result<()> {
         let mut heap_scope = foundation::LayoutHeapScope::new();
         heap_scope.DeferCollection();
-        self.Lifecycle().Input().FlushFrameInputs()?;
+        self.Lifecycle().Input()?.FlushFrameInputs()?;
         self.state.UpdateStyleAndLayoutForFrame(self.state.FrameTree().root)?;
         // wl_data_source does not disclose final local/global drop coordinates.
         // Preserve the live MouseEventManager's last observed positions when
         // the native host explicitly reports those values as unavailable.
-        let interaction = self.Interaction();
-        let mouse = &interaction.SourceInputOwners().mouse;
+        let interaction = self.state.RootInteraction().ok_or_else(|| io::Error::other("detached drag source"))?;
+        let mouse = interaction.Query();
         let position = position
             .map(|(x, y)| PointF::new(x, y))
             .unwrap_or_else(|| mouse.LastKnownMousePositionInViewport());
@@ -78,7 +78,7 @@ impl Page {
     ) -> io::Result<interaction::mutation::DragTargetOperation> {
         let mut heap_scope = foundation::LayoutHeapScope::new();
         heap_scope.DeferCollection();
-        self.Lifecycle().Input().FlushFrameInputs()?;
+        self.Lifecycle().Input()?.FlushFrameInputs()?;
         self.state.UpdateStyleAndLayoutForFrame(self.state.FrameTree().root)?;
         self.EnsureInteractionScrollOwners();
         let result = {
@@ -108,12 +108,10 @@ impl Page {
         observed_at: std::time::Instant,
     ) -> io::Result<interaction::mutation::DragTargetOperation> {
         let point = PointF::new(position.0, position.1);
-        let screen = screen.map(|p| PointF::new(p.0, p.1)).unwrap_or_else(|| {
-            self.Interaction()
-                .SourceInputOwners()
-                .mouse
-                .LastKnownMouseScreenPosition()
-        });
+        let screen = match screen {
+            Some((x, y)) => PointF::new(x, y),
+            None => self.Lifecycle().Input()?.Interaction().Query().LastKnownMouseScreenPosition(),
+        };
         let mut event = WebMouseEvent::new(
             Type::kMouseMove,
             point,
@@ -166,14 +164,15 @@ impl Page {
             .remove(&request.target);
         if token != domain.root {
             // The child frame's turn, with its Window's listeners in scope.
-            domain
-                .WithInputListeners(token, |engine, document| {
-                    engine.Apply(
+            self.state
+                .WithFrameTurn(token, |engine, document, script| {
+                    engine.ApplyInTurn(
+                        token,
                         interaction::mutation::InteractionMutation::DirectoryFilesChosen {
                             node: request.target,
                             files: result.files,
                         },
-                        interaction::mutation::TurnScope::Document(document),
+                        interaction::mutation::TurnScope::Document(document).WithScript(script),
                     )
                 })
                 .transpose()

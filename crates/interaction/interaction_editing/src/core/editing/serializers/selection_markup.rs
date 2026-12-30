@@ -214,6 +214,7 @@ pub fn CreateMarkup(
 
 /// A call-scoped Style engine leaf. The retained result shares the compiled
 /// declaration owner; Interaction neither reparses style text nor owns a resolver.
+// Kept: FrameSelection::SelectedHtmlForClipboard borrows the document’s editing style through browser::markup_sanitization::MarkupStyles.
 pub trait MarkupStyleQueries {
     fn Query(
         &self,

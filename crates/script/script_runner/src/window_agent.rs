@@ -366,7 +366,7 @@ impl WindowAgent {
         frame: &Weak<dyn DOMWindowFrame>,
         frame_loader: Rc<loader::FrameLoader>,
         document: &Rc<DocumentEngine>,
-        host: DOMBindingsHost,
+        mut host: DOMBindingsHost,
         reuse: Option<&Rc<LocalDOMWindow>>,
         init: WindowInit,
     ) -> PreparedWindow {
@@ -388,6 +388,9 @@ impl WindowAgent {
         } = init;
         let navigation_slot: NavigationSlot = Rc::new(OnceCell::new());
         let effects = WindowEffects(frame, document, navigation_slot.clone());
+        // The Document already installed its input sanitizer at frame
+        // attachment. A new or reused Window must share that same state.
+        host.form_validation = Some(engine.Query().FormValidation());
         let (web_api, timing) = match reuse {
             Some(previous) => (
                 self.factory
@@ -413,7 +416,6 @@ impl WindowAgent {
             document.Handle(),
             web_api.DOMBindings(),
             interaction_state,
-            clock.clone(),
             engine,
             form_controller,
         ));

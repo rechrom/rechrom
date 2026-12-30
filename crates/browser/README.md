@@ -133,6 +133,24 @@ value to the document sequence. The config borrows both the context and the
 platform value for construction. The returned Page owns its bindings. Use
 `PageConfig::standalone(context, 800.0, 600.0)` without window services.
 
+For passive rendering, supply a preview configuration.
+
+```rust
+let mut page = browser::Page::new(browser::PageConfig::preview(context, 800.0, 600.0))?;
+page.Navigate(url)?;
+```
+
+Drive loading, task turns and rendering as for other Pages. A preview has
+no script Window, widget input queue or frame interaction controllers.
+`TouchInput()` returns `None`, hit testing returns no target, and direct
+and queued input return `io::ErrorKind::Unsupported`. Pages that rely on
+script or form validation to determine their appearance may render differently.
+
+`PageConfig::new` and `standalone` register `InteractionModule::FULL`.
+Set only `scripts` to `ScriptConfig::Disabled` to keep native interaction
+without JavaScript. Scripted Windows require the attached frame's interaction
+and form services, so `Page::new` rejects a script request without a module.
+
 The viewport uses CSS pixels. A host can supply complete groups at creation
 time, as `browser_app` does for both desktop and mobile layouts.
 
@@ -152,6 +170,7 @@ let mut page = browser::Page::new(config)?;
 | `context` | `browser::BrowserContext` | Shared profile, network, executors and platform providers |
 | `platform` | `platform::host::PageServices` | Window services for locale, input and native factories |
 | `display` | `platform::display::DisplayProperties` | View's screen and content safe area |
+| `interaction` | `Option<browser::InteractionModule>` | Per-Page registration, shared by all its frames |
 | `preferences` | `browser::PagePreferences` | Host policy for reduced motion, smooth scrolling and scrollbar overrides |
 
 `browser_app` also provides its worker host, session storage, Page client and

@@ -58,8 +58,8 @@ pub(super) fn HitTestPoint(doc:&Rc<FrameDocument>, x:f64, y:f64, list_based:bool
     }
     let page = frame.Page()?;
     let binding = super::frame_view_host::FrameViewHost::Binding(&frame)?;
-    page.interaction_engine
-        .HitTesting()
+    page.InteractionEngine()?
+        .Query()
         .NodesAtPoint(&binding, layout::values::Offset { x, y }, list_based)
         .ok()
 }
@@ -647,8 +647,8 @@ pub(super) fn FrameWindowDOMHost(
                 }
                 let page = frame.Page()?;
                 let binding = super::frame_view_host::FrameViewHost::Binding(&frame)?;
-                page.interaction_engine
-                    .HitTesting()
+                page.InteractionEngine()?
+                    .Query()
                     .CaretPositionAtPoint(&binding, layout::values::Offset { x, y })
                     .ok()
                     .flatten()

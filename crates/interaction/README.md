@@ -1,103 +1,72 @@
 # `interaction`: InteractionEngine
 
-`interaction` is the Page-facing interaction engine. Each Page owns one
-`InteractionEngine`. Host input and script commands go in as
-`InteractionMutation`. The one injected service is `DispatchHost`, which
-carries everything Blink does synchronously outside interaction in the middle
-of a turn:
+`interaction` is the Page-facing interaction engine. Each interactive
+Page owns one `InteractionEngine`. `PageConfig::preview` omits the module.
+The Document still installs its frame lifecycle host and compositor work
+runs independently of input dispatch. The Page supplies shared services through
+`Bind(PageBinding)`, sends page-wide changes through `ApplyPage` and reads
+focus, cursor and hit-test values through `Query()`. The scheduler borrows
+`WidgetInput` from the engine. The input package admits packets and owns
+coalescing. Page selects the rendering opportunity and compositor route.
 
-- DOM event listeners (V8);
-- the document lifecycle (`Document::UpdateStyleAndLayout`, before hit testing
-  and focus navigation);
-- every output (`InteractionOutput`: `DOMMutation`, `InteractionStateMutation`,
-  effects), delivered the moment it is emitted, in emission order.
+`Attach` binds a Document to one frame. A frame's `Interaction` shares its
+units and task queue across listener scopes. The attachment retains the
+EventHandler source and the frame references that source weakly. Detaching
+releases it even if a script still holds the old frame. The frame takes
+`InteractionBinding`, `InteractionMutation` with its `TurnScope`, and
+`InteractionQuery` reads. Web API form checks use the same live validation
+service as style. No caller needs the units or the default action state.
 
-Outputs are not collected for the end of the turn. A listener that runs next
-must see the DOM change the previous step made, and some effects
-(`SignalCloseWatchers`) re-enter the engine; buffering would break Chromium's
-order (AGENTS.md: never buffer synchronous DOM effects past listener
-reentry).
+The frame host supplies the lifecycle barrier before a hit test. Script
+listeners run in the borrowed Window scope. Deliver `InteractionOutput`
+synchronously in emission order so reentrant listeners observe each DOM
+mutation and effect before the next step.
 
-Inside, the engine is made of eight **units**. A unit is a real entity, not a
-folder:
-
-- it owns private state and guarantees invariants over it;
-- it keeps those invariants true while the DOM changes under it
-  (`◇ SynchronousMutationObserver` lifecycle);
-- it has one input trait (`…UnitInput`) whose methods are Chromium method
-  names, and it may call only the units its layer allows.
-
-Each unit holds translated Chromium classes. Those classes are unchanged
-translations at their Blink paths and call each other directly inside the unit.
+The facade coordinates eight units across nine subcrates. The extra
+package, `interaction_input`, owns the widget input stream used by event
+handling. Units keep their state across turns and receive document lifecycle
+notifications from the facade.
 
 ## Ownership and call graph
 
 ```text
-LEGEND  ◆ Rechrom unit / class: owns and wires, no algorithms
-        ○ Chromium class: translated 1:1 at its Blink path
-        ◇ Chromium virtual interface or engine edge
-        ──▶ call through cx.units.<unit>.<method>    ┄┄▶ Chromium observer / virtual (upward)
-
-                         InteractionMutation                 InteractionOutput (sync)
-                                 │                                      ▲
-╔════════════════════════ ◆ InteractionEngine (crate interaction) ══════╪═════════════════════════╗
-║   owns units by value · cx per call · fans DOM lifecycle out to all units                       ║
-║                                 │                                      │                         ║
-║  L1  ┌─────────────────── ◆ EventHandlingUnit ────────────────────┐   │                         ║
-║      │ queue · mouse · pointer capture · hover · touch · drag ·   │   │                         ║
-║      │ autoscroll                                                 │   │                         ║
-║      └───┬──────────────┬────────────┬──────────────┬─────────────┘   │                         ║
-║  L2  ┌───▼──────────┐ ┌─▼────────────┐ ┌──────────┐ ┌▼─────────────┐   │                         ║
-║      │◆DefaultActions│▶│ ◆ Editing    │▶│ ◆ Focus  │ │ ◆ Scrolling  │   │                         ║
-║      │ popup·activ.· │ │ selection·   │ │ focused· │ │ latch·chain· │   │                         ║
-║      │ validation·   │ │ editor·IME   │◀┄│ window·  │ │ registry     │   │                         ║
-║      │ submission    │ │ (◇FocusChangedObserver)    │ │              │   │                         ║
-║      └───┬───────────┘ └─┬────────────┘ └────┬─────┘ └──┬───────────┘   │                         ║
-║  L3  ┌───▼─────────────┐ ┌▼──────────────────▼┐ ┌───────▼──────────┐    │                         ║
-║      │ ◆ HitTesting    │ │ ◆ EventDispatch    │ │ ◆ Output         │────┘                         ║
-║      │ cache·generation│ │ in-flight stack    │ │ chrome/frame     │                              ║
-║      │ (leaf)          │ │ ─▶ ◇ DispatchHost  │ │ client · sink    │                              ║
-║      └─────────────────┘ │ ┄▶ DefaultActions  │ │ (leaf)           │                              ║
-║                          └────────────────────┘ └──────────────────┘                              ║
-║   all units ◇ SynchronousMutationObserver ◀── DOM lifecycle fan-out                              ║
-╚═══════════════════════════════════════════════════════════════════════════════════════════════════╝
-        ║ borrowed for one Advance only: DOM, Layout fragments, DispatchHost
+Page
+ ├─ InteractionEngine
+ │   ├─ Page units and output sink
+ │   ├─ attached documents (services and EventHandler sources)
+ │   └─ frame handles ──► shared FrameUnits and task queue
+ └─ rendering opportunity and compositor routing
+          │
+          ▼
+      WidgetInput (borrowed) ──► frame-aligned input queue
+          │ dispatch
+          ▼
+      Apply(frame, mutation, TurnScope) ──► synchronous InteractionOutput
+          └─ window listener ──► ApplyInTurn (nested frame callback)
 ```
 
-Rules:
-
-1. `InteractionEngine` owns every unit by value; units never hold each other.
-2. A unit reaches another only through `cx.units` during a call.
-   `cx: &InteractionCx { units, turn: TurnScope { dom, layout, host } }`;
-   `TurnScope` is never stored.
-3. Layer 1 → 2 → 3. Inside layer 2 only DefaultActions → Editing → Focus;
-   Scrolling stands alone.
-4. Nothing calls up, except through a Chromium interface:
-   EventDispatch ┄▶ DefaultActions (`Node::DefaultEventHandler`, a Blink
-   virtual) and Focus ┄▶ Editing (`FocusChangedObserver`).
-5. Nothing leaves the engine except through `OutputUnit` → `DispatchHost`, synchronously.
-6. Inside a unit, Chromium classes hold concrete `Rc<Class>` members (Blink's
-   `Member<>`). `dyn` appears only at unit inputs and at Chromium's own virtual
-   families (`InputType`, `SelectType`, `ScrollableArea`, `ChromeClient`,
-   `LocalFrameClient`, `GranularityStrategy`). No port traits, no closures, no
-   matching on tag strings.
+The engine clones the frame handle before dispatch. A listener can detach
+a frame or replace its Document. Never keep a frame table borrow, fragment
+view or queue borrow across a callback. `TurnScope` lends the Document,
+optional fragments and script invocation for one call. Only the outer turn
+completes pending form submissions.
 
 ## Units
 
 | Unit (crate) | Layer | Owns | Guarantees | Input (Chromium names) | May call |
 |---|---|---|---|---|---|
 | `EventHandlingUnit` (`interaction_event_handling`) | L1 | `MainThreadEventQueue`; `EventHandlerRegistry` (core/frame); mouse state (position, button, click count, click node); pointer capture; hover node; touch and gesture sequence; `DragController`; `AutoscrollController` | one input event in flight; every press ends in release or cancel; hover and capture nodes are connected or None | `HandleInputEvent`, `QueueInputEvent`, `DispatchRafAlignedInput`, `DragEnded`, `AutoscrollTick` | all units |
-| `DefaultActionsUnit` (`interaction_default_actions`) | L2 | open `<select>` popup; activation in progress; shown validation message; form submission in progress (`FormController`) | at most one open popup; `PopupClosed` matches it; pre/run activation paired | `HasActivationBehavior`, `LegacyPreActivationBehavior`, `RunActivationBehavior`, `DefaultEventHandler`, `DidSelectPopupOption` | Editing, Focus, EventDispatch, Output |
+| `DefaultActionsUnit` (`interaction_default`) | L2 | open `<select>` popup; activation in progress; shown validation message; form submission in progress (`FormController`) | at most one open popup; `PopupClosed` matches it; pre/run activation paired | `HasActivationBehavior`, `LegacyPreActivationBehavior`, `RunActivationBehavior`, `DefaultEventHandler`, `DidSelectPopupOption` | Editing, Focus, EventDispatch, Output |
 | `EditingUnit` (`interaction_editing`) | L2 | `FrameSelection`, `SelectionController`, `Editor` (undo, typing style), `InputMethodController` (composition) | selection is a valid range in the bound document; composition stays inside editable content; every edit leaves as `DOMMutation` with beforeinput/input | `HandleMousePress/Dragged/ReleaseEvent`, `HandleKeyboardEvent`, `InsertText`, `ExecuteCommand`, `SetComposition`, `CommitText`, `◇ FocusChangedObserver` | Focus, HitTesting, EventDispatch, Output |
 | `FocusUnit` (`interaction_focus`) | L2 | `FocusController`: focused element and frame, window active/focused, sequential navigation start, last focus type | focused element is focusable, connected and in the bound document, or None; blur precedes focus | `SetFocusedElement`, `AdvanceFocus`, `FocusedElement`, `SetActive`, `SetFocused` | EventDispatch, Output, `┄▶ FocusChangedObserver` |
 | `ScrollingUnit` (`interaction_scrolling`) | L2 | wheel latch; gesture scroll chain; `ScrollManager`, `MouseWheelEventManager` | at most one active gesture scroll; registry counts match live listeners; one ack per compositor wheel | `HandleWheelEvent`, `HandleGestureScrollEvent`, `LogicalScroll`, `HasBlockingWheelListener` | HitTesting, EventDispatch, Output |
-| `EventDispatchUnit` (`interaction_event_dispatch`) | L3 | in-flight event stack and per-event dispatch flags (listener lists live on DOM EventTargets) | an event is never dispatched twice at once; listeners run only via `DispatchHost`; defaults run after listeners, in path order | `DispatchEvent`, `DispatchSimulatedClick` | `◇ DispatchHost`, `┄▶ DefaultActions` |
+| `EventDispatchUnit` (`interaction_event_dispatch`) | L3 | in-flight event stack and per-event dispatch flags (listener lists live on DOM EventTargets) | an event is never dispatched twice at once; author listeners run in their Window realm; defaults run after listeners, in path order | `DispatchEvent`, `DispatchSimulatedClick` | Window listeners, DefaultActions |
 | `HitTestingUnit` (`interaction_hit_testing`) | L3 | `HitTestCache` and its layout generation | read-only over Layout; results valid only for the current layout generation | `HitTestResultAtLocation`, `SelectCursor`, `PositionForPoint`, `AdjustTouchTarget` | none (leaf) |
-| `OutputUnit` (`interaction_output`) | L3 | `InteractionChromeClient` (◇ ChromeClient), `InteractionFrameClient` (◇ LocalFrameClient), `OutputSink` | emits each output to `DispatchHost` immediately, in order; holds none across a call | `SetCursor`, `OpenPopupMenu`, `ShowValidationMessage`, `StartDragging`, `StartAutoscroll`, `BeginNavigation`, `SubmitForm`, `PushDOMMutation`, `PushStateMutation`, `PostToCompositor` | none (leaf) |
+| `OutputUnit` (`interaction_output`) | L3 | `InteractionChromeClient` (◇ ChromeClient), `InteractionFrameClient` (◇ LocalFrameClient), `OutputSink` | emits each output to the bound sink immediately, in order; holds none across a call | `SetCursor`, `OpenPopupMenu`, `ShowValidationMessage`, `StartDragging`, `StartAutoscroll`, `BeginNavigation`, `SubmitForm`, `PushDOMMutation`, `PushStateMutation`, `PostToCompositor` | none (leaf) |
 
-`interaction_input` holds values only (the WebInputEvent family, `TimeTicks`,
-`MainThreadEventQueue` tasks) and the `OutputUnitInput` trait, so every unit
-can push output without depending on a higher crate.
+`interaction_input` owns the input event and packet types, gesture
+detection, touch routing and frame-aligned coalescing. `interaction_output`
+owns the output emitter and chrome client types. Both are leaf packages.
 
 ## Lifecycle
 
@@ -129,24 +98,26 @@ what is not yet covered.
 
 ## Crates
 
-```text
-                          browser::Page
-                                │
-                         interaction (engine, mutation, outputs)
-                                │
-                  interaction_event_handling                                   L1
-          ┌──────────────┬──────┴────────┬────────────────┐
- interaction_default_actions ─▶ interaction_editing ─▶ interaction_focus   interaction_scrolling   L2
-          └──────────────┴──────┬────────┴────────────────┴───────┘
-        ┌───────────────────────┼─────────────────────────┐
- interaction_hit_testing  interaction_event_dispatch  interaction_output       L3
-        └───────────────────────┼─────────────────────────┘
-                         interaction_input                                   values
-```
+Browser and WebAPI depend on `interaction` alone within this family.
+The facade coordinates the following subcrates. Each row lists its direct
+dependencies inside this family, with the `interaction_` prefix omitted.
 
-The crate edges are the call rules: an upward call does not compile.
+| Package | Depends on |
+|---|---|
+| `input`, `output` | none |
+| `hit_testing`, `event_dispatch` | input, output |
+| `focus` | event_dispatch, hit_testing |
+| `scrolling` | event_dispatch, hit_testing, input |
+| `editing` | scrolling, event_dispatch, input, output, hit_testing, focus |
+| `default` | event_dispatch, focus, input, editing, hit_testing, output |
+| `event_handling` | input, output, hit_testing, event_dispatch, focus, editing, default, scrolling |
+
+`tools/crate_ladder` checks the allowed dependency directions and the public
+facade in `interaction_three_doors`.
 
 ## Plan
+
+Historical migration notes follow. The sections above describe the current interfaces.
 
 The refactor is a re-wiring. Today the Chromium objects are rebuilt for every
 call: state lives in loose `Rc<…State>` bags (some on the Page side), and the

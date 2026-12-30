@@ -273,8 +273,7 @@ impl local_frame::LocalFrame {
         // FrameSelection::AbsoluteSelectionBounds of the frame's selection.
         let bounds = doc
             .Interaction()
-            .and_then(|interaction| interaction.FrameSelectionOwner())
-            .map(|selection| selection.AbsoluteSelectionBounds())
+            .and_then(|interaction| interaction.Query().AbsoluteSelectionBounds())
             .unwrap_or_default();
         // VisualViewport::VisibleRect of the Page (the main frame's
         // LocalFrameView layout size), into the frame by LocalFrameView::

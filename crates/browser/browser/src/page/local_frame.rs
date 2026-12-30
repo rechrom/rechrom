@@ -445,11 +445,15 @@ impl FrameTree {
     /// The Page's frame tree with its main frame (Page::Page creates the
     /// main LocalFrame; the Page then initializes it, FrameLoader::Init on
     /// its initial empty Document, as FrameTree::Create does for a child).
-    pub(super) fn new(page: super::frame_api::WeakPage) -> Rc<Self> {
+    pub(super) fn new(
+        page: super::frame_api::WeakPage,
+        registry: Option<Rc<interaction::events::EventHandlerRegistryTargets>>,
+    ) -> Rc<Self> {
         let root = NewFrameToken();
         Rc::new_cyclic(|domain| Self {
             main_frame: LocalFrame::new(
                 ContentFrameState::new(root, None),
+                registry,
                 domain.clone(),
                 0,
                 Weak::new(),
@@ -655,6 +659,7 @@ impl FrameTree {
         };
         let frame = LocalFrame::new(
             ContentFrameState::new(NewFrameToken(), Some(owner)),
+            None,
             Rc::downgrade(self),
             parent,
             Rc::downgrade(&parent_document.document),
@@ -721,17 +726,13 @@ impl FrameTree {
         frame.next.set(None);
         self.frames.borrow_mut().remove(&frame.state.Identity());
         if let Some(page) = self.main_frame.Page() {
-            page.interaction_engine.DetachFrame(&frame.state.Identity());
+            if let Some(engine) = page.InteractionEngine() {
+                engine.DetachFrame(&frame.state.Identity());
+            }
         }
     }
 }
 impl FrameTree {
-    /// The Page's FocusController, owned by the interaction engine's FocusUnit.
-    pub(super) fn FocusControllerOwner(
-        &self,
-    ) -> Option<Rc<interaction::embedder::focus::FocusController>> {
-        self.main_frame.Page()?.interaction_engine.Focus().Controller()
-    }
     /// Every local frame, the main frame first, in frame-tree order
     /// (FrameTree::TraverseNext from Page::MainFrame).
     pub(super) fn FramesInTreeOrder(&self) -> Vec<Rc<LocalFrame>> {
@@ -796,6 +797,7 @@ impl LocalFrame {
     /// `InitLoader` once the frame is shared.
     fn new(
         state: ContentFrameState,
+        event_handler_registry: Option<Rc<interaction::events::EventHandlerRegistryTargets>>,
         domain: Weak<FrameTree>,
         parent: u64,
         owner_document: Weak<DocumentEngine>,
@@ -803,13 +805,6 @@ impl LocalFrame {
         unique_name: navigation_history::unique_name::UniqueNameHelper,
         pending_policy: Option<FrameOwnerPolicy>,
     ) -> Rc<Self> {
-        // Blink: LocalFrame::LocalFrame creates event_handler_registry_ only
-        // when IsLocalRoot() (core/frame/local_frame.cc); Rechrom's local
-        // root is the frame without an owner element (`IsLocalRoot`).
-        let event_handler_registry = state
-            .Owner()
-            .is_none()
-            .then(|| Rc::new(interaction::events::EventHandlerRegistryTargets::default()));
         Rc::new(Self {
             event_handler_registry,
             state,
@@ -1145,7 +1140,9 @@ impl LocalFrame {
                 // Document: its frame entry leaves the Page's
                 // InteractionEngine; the new Document attaches
                 // (DidAttachDocument).
-                page.interaction_engine.DetachFrame(&self.state.Identity());
+                if let Some(engine) = page.InteractionEngine() {
+                    engine.DetachFrame(&self.state.Identity());
+                }
             }
             old.Shutdown();
             // Document::View() is null once the Document leaves its frame
@@ -1207,6 +1204,26 @@ impl LocalFrame {
     /// It runs before the Document's Window (WindowInit takes the frame's
     /// Interaction and FormController).
     pub(super) fn DidAttachDocument(self: &Rc<Self>, runtime: &Rc<FrameDocument>) {
+        let Some(page) = self.Page() else { return };
+        if let Some(registered) = &page.interaction {
+            registered.Attach(self, runtime);
+        } else {
+            Self::InstallDocumentLifecycle(runtime);
+        }
+    }
+
+    fn InstallDocumentLifecycle(runtime: &Rc<FrameDocument>) {
+        // LocalFrame::SetView: the frame's LocalFrameView serves the
+        // Document's lifecycle requests (Document::UpdateStyleAndLayout*).
+        let lifecycle = runtime.document.borrow().GetDocument().Lifecycle().clone();
+        super::lifecycle::FrameLifecycleHost::Install(Rc::downgrade(runtime), &lifecycle);
+    }
+
+    pub(super) fn AttachInteraction(
+        self: &Rc<Self>,
+        runtime: &Rc<FrameDocument>,
+        interaction: &interaction::InteractionEngine,
+    ) {
         // LocalFrame::GetEventHandlerRegistry: the local root's registry,
         // the one every frame of the Page attaches with.
         let (Some(page), Some(tree), Some(event_handler_registry)) =
@@ -1219,7 +1236,7 @@ impl LocalFrame {
         // LocalFrame::GetFrameScheduler (the frame's task runners and
         // clocks).
         let scheduler = super::frame_scheduler::LocalFrameScheduler::For(self);
-        let engine = page.interaction_engine.Attach(
+        let engine = interaction.Attach(
             token,
             &document,
             interaction::embedder::frame::doors::FrameAttachment {
@@ -1237,18 +1254,15 @@ impl LocalFrame {
         engine.Bind(interaction::mutation::InteractionBinding::WindowPerformance(
             self.window_performance_timing.borrow().EventTimingSource(),
         ));
-        engine
-            .FormControlState()
-            .SetValidationPatternEngine(webapi::form_validation::CreateValidationPatternEngine());
+        engine.Bind(interaction::mutation::InteractionBinding::ValidationPatternEngine(
+            webapi::form_validation::CreateValidationPatternEngine(),
+        ));
         // Locale::DefaultLocale is process-wide: each Document's DateTimeEdit
         // owner uses the platform locale the embedder installed on the Page.
         if let Some(locale) = page.settings.temporal_input_locale.borrow().clone() {
-            engine.FormControlState().SetTemporalInputLocale(locale);
+            engine.Bind(interaction::mutation::InteractionBinding::TemporalInputLocale(locale));
         }
-        // LocalFrame::SetView: the frame's LocalFrameView serves the
-        // Document's lifecycle requests (Document::UpdateStyleAndLayout*).
-        let lifecycle = runtime.document.borrow().GetDocument().Lifecycle().clone();
-        super::lifecycle::FrameLifecycleHost::Install(Rc::downgrade(runtime), &lifecycle);
+        Self::InstallDocumentLifecycle(runtime);
         // The Document's FormController (Document::GetFormController); its
         // restore tasks post to the Window's task runner once it exists.
         let controller =

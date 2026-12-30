@@ -170,7 +170,7 @@ pub trait NativeDOMDocumentOwner {
 }
 pub struct DOMJavaScriptBindings {
     document: Rc<RefCell<DOM>>,
-    form_validation_state: Rc<interaction::forms::DefaultActionState>,
+    form_validation_state: interaction::forms::FormValidation,
     native_document_owner: Option<Rc<dyn NativeDOMDocumentOwner>>,
     object_namespace: WeakJavaScriptHostObjectNamespace,
     services: doors::DOMServices,

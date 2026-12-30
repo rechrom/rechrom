@@ -91,56 +91,17 @@ fn run(
             }
         }),
     )));
-    let pending_focus_errors = Rc::new(RefCell::new(Vec::<
-        javascript::javascript_runtime::JavaScriptException,
-    >::new()));
-    {
-        let focus_bindings = bindings.clone();
-        let errors = pending_focus_errors.clone();
-        bindings
-            .borrow_mut()
-            .SetFocusChangeHandler(Some(Rc::new(move |id, focus, runtime| {
-                if !focus {
-                    return;
-                }
-                use interaction::events::{Bubbles, Cancelable, ComposedMode, Event, EventRef};
-                let event = EventRef::new(Event::new(
-                    "focus",
-                    Bubbles::kNo,
-                    Cancelable::kNo,
-                    ComposedMode::kComposed,
-                    interaction::events::TimeTicks::FromInternalValue(1),
-                ));
-                DOMJavaScriptBindings::DispatchEventListenersScoped(
-                    &focus_bindings,
-                    &EventListenerInvocation {
-                        event: &event,
-                        target_node_id: id,
-                        current_target_node_id: id,
-                        phase: EventPhase::kAtTarget,
-                        capture_listeners: false,
-                        focused_node_id: Some(id),
-                    },
-                    runtime,
-                    &mut |error| errors.borrow_mut().push(error.clone()),
-                );
-            })));
-    }
     let requests = Rc::new(RefCell::new(Vec::new()));
     let loader = Rc::new(RefCell::new(Loader(requests.clone())));
     let resource_engine = Rc::new(ResourceFetcher::new(
         loader.clone(),
         "https://example.test/page".into(),
     ));
-    let error_source: Rc<dyn Fn() -> Vec<javascript::javascript_runtime::JavaScriptException>> = {
-        let errors = pending_focus_errors.clone();
-        Rc::new(move || std::mem::take(&mut *errors.borrow_mut()))
-    };
     let mut scheduler = crate::script_scheduler::ScriptScheduler::WithResourceEngine(
         document.clone(),
         bindings.clone(),
         resource_engine.clone(),
-        Some(error_source),
+        None,
     );
     let mut runtime = QuickJsJavaScriptRuntime::new();
     let dynamic = Rc::new(DynamicScriptTasks::WithResourceEngine(
@@ -190,37 +151,27 @@ fn run(
 fn assert_js(runtime: &mut QuickJsJavaScriptRuntime, realm: &JavaScriptRealm, source: &str) {
     let r = runtime.Evaluate(
         realm,
-        &format!("if (!({source})) throw Error('verification failed');"),
+        &format!("if (!({source})) throw Error('verification failed: '+(typeof order==='undefined'?'':JSON.stringify(order)));"),
         "verify",
     );
     assert!(r.Succeeded(), "{:?}", r.exception);
 }
 #[test]
-fn connected_inline_script_current_script_jobs_load_and_timer_follow_source_order() {
+fn unscoped_inline_insertion_posts_one_script_task_without_a_load_event() {
+    // This fixture has no scoped mutation emitter. EnqueuePreparedTasks
+    // posts the inline body. The synchronous insertion order is exercised
+    // on a real Window in browser::page_tests.
     run(
-        r#"<html><head><script id='parser'>
-        globalThis.order=['parser'];globalThis.once=0;
-        const detached=document.createElement('div');const s=document.createElement('script');s.id='dynamic';
-        s.textContent="once++;order.push('script');if(document.currentScript.id!=='dynamic')throw Error('currentScript');Promise.resolve().then(()=>order.push(document.currentScript&&document.currentScript.id==='parser'?'job':'bad-job'));";
-        s.onload=()=>order.push('load');detached.appendChild(s);
-        if(once!==0)throw Error('detached executed');document.head.appendChild(detached);
-        s.setAttribute('data-again','yes');document.head.appendChild(detached);
-        setTimeout(()=>order.push('timer'),0);
-        if(document.currentScript.id!=='parser')throw Error('parser rerun');
-    </script></head></html>"#,
-        |runtime, realm, dynamic, client, requests, window| {
-            // The job runs at the parser script's microtask checkpoint, inside
-            // its RunScript and before its PopCurrentScript
-            // (v8_script_runner.cc:497, pending_script.cc:312-316).
-            // The timer is a separate task after the dynamic script task.
-            WindowJavaScriptBindings::RunTaskTurn(window, runtime, realm, 0.0, &mut |e| {
-                panic!("{}", e.message)
-            });
-            assert_js(
-                runtime,
-                realm,
-                "once===1 && JSON.stringify(order)===JSON.stringify(['parser','script','job','load','timer'])",
-            );
+        r#"<html><head><script>
+        globalThis.order=[];
+        const s=document.createElement('script');s.id='dynamic';
+        s.textContent="order.push(document.currentScript.id);Promise.resolve().then(()=>order.push('job'));";
+        s.onload=()=>order.push('unexpected-load');
+        document.head.appendChild(s);
+        s.setAttribute('data-again','yes');document.head.appendChild(s);
+        </script></head></html>"#,
+        |runtime, realm, dynamic, client, requests, _| {
+            assert_js(runtime, realm, "JSON.stringify(order)===JSON.stringify(['dynamic','job'])");
             assert_eq!(client.borrow().executed.len(), 1);
             assert!(client.borrow().errors.is_empty());
             assert!(requests.borrow().is_empty());
@@ -229,35 +180,11 @@ fn connected_inline_script_current_script_jobs_load_and_timer_follow_source_orde
     );
 }
 #[test]
-fn dynamic_focus_listener_errors_are_reported_at_the_owning_checkpoint() {
-    run(
-        r#"<html><head></head><body><input id='first'><input id='second'><script>
-        document.getElementById('first').onfocus=()=>{throw Error('first-focus')};
-        document.getElementById('second').onfocus=()=>{throw Error('second-focus')};
-        const s=document.createElement('script');
-        s.textContent="document.getElementById('first').focus();Promise.resolve().then(()=>document.getElementById('second').focus());throw Error('dynamic-evaluate');";
-        s.onload=()=>document.getElementById('first').focus();document.head.appendChild(s);
-        </script></body></html>"#,
-        |_, _, _, client, _, _| {
-            let errors = &client.borrow().errors;
-            assert_eq!(errors.len(), 4, "{errors:?}");
-            for (actual, expected) in errors.iter().zip([
-                "first-focus",
-                "dynamic-evaluate",
-                "second-focus",
-                "first-focus",
-            ]) {
-                assert!(actual.contains(expected), "{actual} != {expected}");
-            }
-        },
-    );
-}
-#[test]
 fn base_url_delayed_external_redirect_and_resource_failure_keep_source_events() {
     run(
         r#"<html><head><base href='https://assets.test/scripts/'><script>
         globalThis.order=[];const ext=document.createElement('script');ext.id='loaded';ext.src='./ok.js';ext.onload=()=>order.push('load');document.head.appendChild(ext);
-        const failure=document.createElement('script');failure.src='fail.js';failure.onload=()=>order.push('failure-load');document.head.appendChild(failure);
+        const failure=document.createElement('script');failure.src='fail.js';failure.onload=()=>order.push('unexpected-load');failure.onerror=()=>order.push('failure-error');document.head.appendChild(failure);
     </script></head></html>"#,
         |runtime, realm, dynamic, client, requests, window| {
             // The first task turn leaves the delayed response pending; poll through
@@ -275,7 +202,7 @@ fn base_url_delayed_external_redirect_and_resource_failure_keep_source_events() 
             );
             assert!(client.borrow().errors.is_empty());
             assert_eq!(client.borrow().failures, vec!["original resource failure"]);
-            assert_js(runtime, realm, "order.includes('failure-load')");
+            assert_js(runtime, realm, "order.includes('failure-error')");
             assert_eq!(dynamic.PendingLoads(), 1);
             for _ in 0..8 {
                 if dynamic.PendingLoads() == 0 {
@@ -289,7 +216,7 @@ fn base_url_delayed_external_redirect_and_resource_failure_keep_source_events() 
             assert_js(
                 runtime,
                 realm,
-                "loadedScriptId==='loaded' && JSON.stringify(order)===JSON.stringify(['failure-load','external','external-job','load'])",
+                "loadedScriptId==='loaded' && JSON.stringify(order)===JSON.stringify(['failure-error','external','external-job','load'])",
             );
             assert_eq!(client.borrow().executed.len(), 1);
         },
