@@ -107,11 +107,20 @@ impl OpenTypeFont {
         size: f64,
         variations: &[OpenTypeVariation],
     ) -> Self {
-        let bytes = bytes.into();
-        assert!(
-            bytes.has_face() && bytes.len() <= u32::MAX as usize,
-            "invalid OpenType font request"
-        );
+        Self::try_new_shared(bytes.into(), face_index, size, variations)
+            .expect("invalid OpenType font or face index")
+    }
+
+    /// A clip-text fallback candidate may be unavailable or have no glyphs.
+    pub(crate) fn try_new_shared(
+        bytes: SharedFontBytes,
+        face_index: u32,
+        size: f64,
+        variations: &[OpenTypeVariation],
+    ) -> Option<Self> {
+        if !bytes.has_face() || bytes.len() > u32::MAX as usize {
+            return None;
+        }
         check_size(size);
         let face = if bytes.platform_font().is_some() {
             // HarfBuzzFace uses a table callback for a non-streaming typeface
@@ -124,9 +133,10 @@ impl OpenTypeFont {
             Font::new(tables, 0)
         } else {
             Font::new(Blob::Shared(Arc::new(bytes.clone())), face_index & 0xffff)
+        }?;
+        if face.num_glyphs() == 0 {
+            return None;
         }
-        .expect("invalid OpenType font or face index");
-        assert!(face.num_glyphs() != 0, "font contains no glyphs");
         let has_table = |tag: &[u8; 4]| {
             face.tables()
                 .data_for_tag(Tag::new(tag))
@@ -135,7 +145,7 @@ impl OpenTypeFont {
         let uses_open_type_horizontal_advances = has_table(b"trak") && !has_table(b"sbix");
         let variations = check_variations(variations);
         let font = create_instance(&face, face_index, &variations);
-        Self {
+        Some(Self {
             source_bytes: bytes,
             face_index,
             size,
@@ -144,7 +154,7 @@ impl OpenTypeFont {
             variations,
             uses_open_type_horizontal_advances,
             identity: next_face_identity(),
-        }
+        })
     }
 
     pub fn FaceIdentity(&self) -> u32 {

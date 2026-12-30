@@ -1430,7 +1430,6 @@ dependencies = [
  "icu_properties",
  "read-fonts 0.47.0",
  "text_break",
- "ttf-parser",
 ]
 
 [[package]]

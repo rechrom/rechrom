@@ -1067,6 +1067,7 @@ mod tests {
             crate::FontFamilyType::kFamilyName,
             None,
         ));
+        resolve_standard_family(&mut engine, &description);
         let ready = engine.Prepare(&description, version).unwrap();
         assert!(ready.system_queries.is_empty());
         assert!(ready.resource_ids.is_empty());
@@ -1105,21 +1106,7 @@ mod tests {
     }
 
     fn cjk_face(family: &str) -> FontFace {
-        let mut bytes = crate::minimal_font::Build(false, 0, 0x6f22, false, false);
-        let parsed = ttf_parser::Face::parse(&bytes, 0).unwrap();
-        let cmap = parsed
-            .raw_face()
-            .table(ttf_parser::Tag::from_bytes(b"cmap"))
-            .unwrap();
-        let offset = cmap.as_ptr() as usize - bytes.as_ptr() as usize;
-        let mut groups: Vec<_> = bytes[offset + 28..offset + cmap.len()]
-            .chunks_exact(12)
-            .map(|group| group.to_vec())
-            .collect();
-        groups.sort();
-        for (index, group) in groups.iter().enumerate() {
-            bytes[offset + 28 + index * 12..offset + 40 + index * 12].copy_from_slice(group);
-        }
+        let bytes = crate::tests::MinimalFontBytes('漢');
         FontFace {
             family: family.into(),
             bytes: bytes.into(),
@@ -1134,6 +1121,17 @@ mod tests {
                 answer,
             }))
             .unwrap();
+    }
+    // FontFallbackList also looks up the standard family for each locale.
+    // Resolve that query before testing per-character fallback.
+    fn resolve_standard_family(engine: &mut FontEngine, description: &FontDescription) {
+        let pending = engine.Prepare(description, engine.context_version).unwrap();
+        let [request] = pending.system_queries.as_slice() else {
+            panic!("expected only the standard family lookup");
+        };
+        assert!(matches!(&request.query, SystemFontQuery::MatchGeneric { generic, .. }
+            if generic == crate::resolver::STANDARD_FONT_FAMILY));
+        reply(engine, request.clone(), SystemFontAnswer::Unavailable);
     }
     fn descriptor(id: &str, face: &FontFace) -> SystemFontFace {
         let mut metadata = face.clone();
@@ -1183,6 +1181,7 @@ mod tests {
         description.SetLocale(crate::LayoutLocale::GetShared(&AtomicString::FromUtf8(
             b"ja",
         )));
+        resolve_standard_family(&mut engine, &description);
         let request = shape_request(&description, &text);
         let query = pending(engine.Shape(&request)).system_queries.remove(0);
         assert!(
@@ -1206,6 +1205,7 @@ mod tests {
         description.SetLocale(crate::LayoutLocale::GetShared(&AtomicString::FromUtf8(
             b"ja-JP",
         )));
+        resolve_standard_family(&mut engine, &description);
         let request = shape_request(&description, &text);
         let query = pending(engine.Shape(&request)).system_queries.remove(0);
         reply(
@@ -1222,6 +1222,7 @@ mod tests {
         description.SetLocale(crate::LayoutLocale::GetShared(&AtomicString::FromUtf8(
             b"zh-CN",
         )));
+        resolve_standard_family(&mut engine, &description);
         let request = shape_request(&description, &text);
         let query = pending(engine.Shape(&request)).system_queries.remove(0);
         assert!(
@@ -1246,6 +1247,7 @@ mod tests {
         description.SetLocale(crate::LayoutLocale::GetShared(&AtomicString::FromUtf8(
             b"ko",
         )));
+        resolve_standard_family(&mut engine, &description);
         let request = shape_request(&description, &text);
         let query = pending(engine.Shape(&request)).system_queries.remove(0);
         reply(&mut engine, query, SystemFontAnswer::Faces(reversed));
@@ -1264,6 +1266,7 @@ mod tests {
             .Apply(FontMutation::SetFaces(vec![face()]))
             .unwrap();
         let description = description();
+        resolve_standard_family(&mut engine, &description);
         let text: Vec<_> = "office".encode_utf16().collect();
         assert!(matches!(
             engine.Shape(&shape_request(&description, &text)),
@@ -1280,6 +1283,7 @@ mod tests {
             .Apply(FontMutation::SetFaces(vec![face()]))
             .unwrap();
         let description = description();
+        resolve_standard_family(&mut engine, &description);
         let text = [0x6f22];
         let request = shape_request(&description, &text);
         let mut wrong = face();
@@ -1319,18 +1323,24 @@ mod tests {
             context_version: FontContextVersion(7),
         };
         let first = pending(engine.Shape(&request));
-        assert_eq!(first.system_queries.len(), 1);
+        let [query, standard] = first.system_queries.as_slice() else {
+            panic!("expected the named and standard family lookups");
+        };
+        assert!(matches!(&query.query, SystemFontQuery::MatchFamily { family, .. }
+            if family == "test-face"));
+        assert!(matches!(&standard.query, SystemFontQuery::MatchGeneric { generic, .. }
+            if generic == crate::resolver::STANDARD_FONT_FAMILY));
         assert_eq!(
             pending(engine.Shape(&request)),
             first,
             "retry deduplicates cache misses"
         );
-        let query = first.system_queries[0].clone();
+        reply(&mut engine, standard.clone(), SystemFontAnswer::Unavailable);
         let mut descriptor = face();
         descriptor.bytes = Default::default();
         engine
             .Apply(FontMutation::SystemFontResponse(SystemFontResponse {
-                request: query,
+                request: query.clone(),
                 answer: SystemFontAnswer::Faces(vec![SystemFontFace {
                     id: SystemFontFaceId("exact-file#0".into()),
                     face: descriptor,
@@ -1490,6 +1500,7 @@ mod tests {
             .Apply(FontMutation::SetFaces(vec![face()]))
             .unwrap();
         let description = description();
+        resolve_standard_family(&mut engine, &description);
         let text = vec![0x30, 0xfe00];
         let request = FontShapeRequest {
             text: &text,

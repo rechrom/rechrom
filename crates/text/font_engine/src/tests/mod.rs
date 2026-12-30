@@ -78,15 +78,19 @@ pub(super) fn Roboto() -> *const SimpleFontData {
     CreateFace(kRoboto)
 }
 
+pub(super) fn Cmap(bytes: &[u8]) -> &[u8] {
+    read_fonts::FontRef::new(bytes)
+        .unwrap()
+        .table_data(harfrust::Tag::new(b"cmap"))
+        .unwrap()
+        .as_bytes()
+}
+
 /// minimal_font with `rectangle` mapped to glyph 3. Format 12 cmap groups
 /// must be sorted; the builder emits the rectangle before U+05D0.
 pub(super) fn MinimalFontBytes(rectangle: char) -> Vec<u8> {
     let mut bytes = crate::minimal_font::Build(false, 0, rectangle as u32, false, false);
-    let parsed = ttf_parser::Face::parse(&bytes, 0).unwrap();
-    let cmap = parsed
-        .raw_face()
-        .table(ttf_parser::Tag::from_bytes(b"cmap"))
-        .unwrap();
+    let cmap = Cmap(&bytes);
     let offset = cmap.as_ptr() as usize - bytes.as_ptr() as usize;
     let length = cmap.len();
     let mut groups: Vec<_> = bytes[offset + 28..offset + length]

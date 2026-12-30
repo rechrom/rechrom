@@ -179,7 +179,8 @@ fn UnmatchedVariationSequence(
     if font.PlatformFont().is_some() {
         return false;
     }
-    let mut face = None;
+    let face = font.HarfRustFont();
+    let map = face.charmap();
     let mut index = start;
     while index < end {
         let (base, next) = DecodeCodepoint(units, index, end);
@@ -187,26 +188,19 @@ fn UnmatchedVariationSequence(
         if let Some(selector) = mode.Selector(base, explicit) {
             // Blink's font callback emits kUnmatchedVSGlyphId only if the
             // base is present but its requested variation is unsupported.
-            let face = face.get_or_insert_with(|| {
-                ttf_parser::Face::parse(font.SourceBytes(), font.FaceIndex()).expect("valid font")
-            });
-            if let (Some(base), Some(selector)) = (char::from_u32(base), char::from_u32(selector)) {
-                if face.glyph_index(base).is_some()
-                    && face.glyph_variation_index(base, selector).is_none()
-                {
-                    let has_color = [*b"COLR", *b"CBDT", *b"sbix"].iter().any(|tag| {
-                        face.raw_face()
-                            .table(ttf_parser::Tag::from_bytes(tag))
-                            .is_some()
-                    });
-                    let wrong_presentation = match selector as u32 {
-                        0xfe0e => has_color,
-                        0xfe0f => !has_color,
-                        _ => true,
-                    };
-                    if wrong_presentation {
-                        return true;
-                    }
+            if map.map_unicode(base).is_some() && map.map_unicode_variant(base, selector).is_none() {
+                use read_fonts::TableProvider;
+                let tables = face.tables();
+                let has_color = [b"COLR", b"CBDT", b"sbix"]
+                    .iter()
+                    .any(|tag| tables.data_for_tag(harfrust::Tag::new(tag)).is_some());
+                let wrong_presentation = match selector {
+                    0xfe0e => has_color,
+                    0xfe0f => !has_color,
+                    _ => true,
+                };
+                if wrong_presentation {
+                    return true;
                 }
             }
         }
@@ -1392,12 +1386,7 @@ mod tests {
         use crate::text::implementation::opentype_font::OpenTypeFont;
         use std::sync::Arc;
         let mut bytes = Build(false, 0, 0x41, false, false);
-        let parsed = ttf_parser::Face::parse(&bytes, 0).unwrap();
-        let old_cmap = parsed
-            .raw_face()
-            .table(ttf_parser::Tag::from_bytes(b"cmap"))
-            .unwrap();
-        let base_cmap = old_cmap[12..].to_vec();
+        let base_cmap = crate::tests::Cmap(&bytes)[12..].to_vec();
         let variation_offset = 20 + base_cmap.len();
         let mut cmap = vec![0; variation_offset + 30];
         Put16(&mut cmap, 2, 2);

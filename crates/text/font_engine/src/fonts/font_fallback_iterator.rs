@@ -505,23 +505,7 @@ pub(crate) mod tests {
     use std::sync::Arc;
 
     pub(crate) fn face(character: u32, ranges: Vec<(u32, u32)>) -> *const SimpleFontData {
-        let mut bytes = crate::minimal_font::Build(false, 0, character, false, false);
-        // The minimal builder emits its caller's character before Hebrew.
-        // Format 12 groups must be sorted, including supplementary test input.
-        let parsed = ttf_parser::Face::parse(&bytes, 0).unwrap();
-        let cmap = parsed
-            .raw_face()
-            .table(ttf_parser::Tag::from_bytes(b"cmap"))
-            .unwrap();
-        let offset = cmap.as_ptr() as usize - bytes.as_ptr() as usize;
-        let mut groups: Vec<_> = bytes[offset + 28..offset + cmap.len()]
-            .chunks_exact(12)
-            .map(|group| group.to_vec())
-            .collect();
-        groups.sort();
-        for (index, group) in groups.iter().enumerate() {
-            bytes[offset + 28 + index * 12..offset + 40 + index * 12].copy_from_slice(group);
-        }
+        let bytes = crate::tests::MinimalFontBytes(char::from_u32(character).unwrap());
         let raw = Arc::new(OpenTypeFont::new(&bytes, 0, 16.0, &[]));
         let platform = MakeGarbageCollected(FontPlatformData::new(
             raw,
