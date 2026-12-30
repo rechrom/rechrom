@@ -35,6 +35,10 @@ mod loading;
 mod construction;
 mod config;
 pub use construction::InteractionModule;
+pub(crate) use local_frame_window::WindowBindings;
+/// A script runtime or agent travels with the Window operations selected by
+/// its caller. A scriptless Page never registers those operations.
+pub(crate) type Scripted<T> = (T, &'static WindowBindings);
 pub use config::{PageConfig, PagePreferences, ScriptConfig};
 mod routing;
 mod input;
@@ -917,7 +921,7 @@ struct PageState {
     local_frames: Rc<local_frame::FrameTree>,
     /// The Agent every Window of the Page runs in (WindowAgent with the
     /// Agent's ScriptController); None for a scriptless Page.
-    window_agent: Option<Rc<script_runner::window_agent::WindowAgent>>,
+    window_agent: Option<Scripted<Rc<script_runner::window_agent::WindowAgent>>>,
     /// The Page's CodeCacheHost over the process's script code cache,
     /// partitioned by the main frame's site; None for a scriptless Page.
     code_cache_host: Option<Arc<code_cache_host::PageCodeCacheHost>>,

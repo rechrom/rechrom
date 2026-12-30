@@ -154,6 +154,15 @@ Set only `scripts` to `ScriptConfig::Disabled` to keep native interaction
 without JavaScript. Scripted Windows require the attached frame's interaction
 and form services, so `Page::new` rejects a script request without a module.
 
+For a binary that only needs native interaction, use
+`BrowserContext::with_script_provider(None)` and set
+`config.interaction = Some(browser::InteractionModule::FULL)` on a
+`PageConfig::preview`. The script configuration supplies the Window
+bindings alongside the runtime. Each Document receives them after its
+interaction and form services are attached. This lets the linker omit
+Window initialization when the caller always disables scripting. A host
+that can also create scripted Pages retains those entry points.
+
 The viewport uses CSS pixels. A host can supply complete groups at creation
 time, as `browser_app` does for both desktop and mobile layouts.
 

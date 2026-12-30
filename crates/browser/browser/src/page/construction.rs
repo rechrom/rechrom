@@ -88,6 +88,7 @@ impl Page {
         )
     }
 
+    #[inline]
     pub fn CreateWithThreads(
         loader: Rc<RefCell<dyn URLLoader>>,
         images: Option<Rc<RefCell<dyn ImageDecoder>>>,
@@ -97,6 +98,7 @@ impl Page {
         client: Option<Rc<RefCell<dyn PageClient>>>,
         threads: PageThreads,
     ) -> Self {
+        let scripting = scripting.map(|environment| (environment, &WindowBindings::SCRIPTED));
         Self::Assemble(loader, images, document_images, host, scripting, client, threads,
             Some(InteractionModule::FULL))
     }
@@ -106,7 +108,7 @@ impl Page {
         images: Option<Rc<RefCell<dyn ImageDecoder>>>,
         document_images: Option<Rc<RefCell<dyn DocumentImageDecoder>>>,
         host: crate::PageHostEnvironment,
-        mut scripting: Option<ScriptEnvironment>,
+        mut scripting: Option<Scripted<ScriptEnvironment>>,
         client: Option<Rc<RefCell<dyn PageClient>>>,
         threads: PageThreads,
         interaction: Option<InteractionModule>,
@@ -126,7 +128,7 @@ impl Page {
         if threads.decode {
             decode_engine.SetExecutor(threads.executor.clone());
         }
-        if let Some(scripting) = &mut scripting {
+        if let Some((scripting, _)) = &mut scripting {
             // Source: third_party/blink/renderer/bindings/core/v8/
             // script_streamer.cc:1104-1109. Streaming compilation is posted
             // to Chromium's worker pool independently of resource decoding.
@@ -241,7 +243,7 @@ impl PageState {
         compositor_executors: (Arc<dyn executor::Executor>, Arc<dyn executor::Executor>),
         host: crate::PageHostEnvironment,
         client: Rc<RefCell<dyn PageClient>>,
-        scripting: Option<ScriptEnvironment>,
+        scripting: Option<Scripted<ScriptEnvironment>>,
         workers: Option<Arc<dyn WorkerThreadHost>>,
         module: Option<InteractionModule>,
     ) -> Rc<Self, crate::MemoryAllocator> {
@@ -304,7 +306,7 @@ impl PageState {
             .as_ref()
             .map(|_| Arc::new(code_cache_host::PageCodeCacheHost::new(code_cache)));
         // WindowAgent: the Agent's ScriptController and Window factory.
-        let window_agent = scripting.map(|environment| {
+        let window_agent = scripting.map(|(environment, bindings)| {
             let ScriptEnvironment {
                 mut runtime,
                 xhr,
@@ -314,7 +316,7 @@ impl PageState {
             runtime.SetCodeCacheHost(code_cache_host.clone().map(
                 |host| -> Arc<dyn javascript::code_cache::CodeCacheHost> { host },
             ));
-            script_runner::window_agent::WindowAgent::new(
+            let agent = script_runner::window_agent::WindowAgent::new(
                 runtime,
                 script_runner::local_dom_window::WindowScriptFactory::new(
                     xhr,
@@ -326,7 +328,8 @@ impl PageState {
                 .WithWebApi(web_api)
                 // Dedicated workers' threads (PageThreads::workers).
                 .WithWorkerThreadHost(workers),
-            )
+            );
+            (agent, bindings)
         });
         let dom_allocator = memory_allocator.child("DOM");
         let layout_allocator = memory_allocator.child("Layout");

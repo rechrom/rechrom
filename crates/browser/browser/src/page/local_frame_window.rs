@@ -27,7 +27,7 @@ use webapi::dom_bindings::{
 /// The script entries of an attached Document. The loader and
 /// WindowProxy may ask for a Window before or after a navigation commit.
 /// Neither the scriptless loader nor a passive frame constructs DOM bindings.
-pub(super) struct WindowBindings {
+pub(crate) struct WindowBindings {
     initialize: fn(
         &Rc<LocalFrame>,
         &Rc<WindowAgent>,
@@ -48,7 +48,7 @@ pub(super) struct WindowBindings {
 }
 
 impl WindowBindings {
-    pub(super) const SCRIPTED: Self = Self {
+    pub(crate) const SCRIPTED: Self = Self {
         initialize: |frame, agent, doc, previous, disposition| {
             agent.InitializeWindow(
                 Rc::downgrade(frame) as Weak<dyn DOMWindowFrame>,

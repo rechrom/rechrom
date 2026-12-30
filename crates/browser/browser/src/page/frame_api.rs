@@ -170,7 +170,7 @@ impl PageState {
     /// The Page's WindowAgent (the Agent every Window of the Page runs in);
     /// None for a scriptless Page.
     pub(crate) fn WindowAgent(&self) -> Option<&Rc<script_runner::window_agent::WindowAgent>> {
-        self.window_agent.as_ref()
+        self.window_agent.as_ref().map(|(agent, _)| agent)
     }
     /// Whether `document` is the main frame's current Document.
     pub(crate) fn IsMainDocument(&self, document: &FrameDocument) -> bool {

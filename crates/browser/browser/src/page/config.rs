@@ -116,6 +116,7 @@ impl<'a> PageConfig<'a> {
 
     /// A passive document. Load, animate and paint through the normal Page
     /// lifecycle without creating a script realm or widget input controllers.
+    #[inline(always)]
     pub fn preview(context: &'a crate::BrowserContext, width: f64, height: f64) -> Self {
         Self {
             context,
@@ -136,13 +137,29 @@ impl<'a> PageConfig<'a> {
 impl Page {
     /// Assemble a standalone or hosted Page using one profile's services.
     /// The caller drives task turns and supplies any external compositor.
+    #[inline(always)]
     pub fn new(config: PageConfig<'_>) -> io::Result<Self> {
         let allocator = config.context.memory_allocator.child("Page");
         Self::new_in(config, allocator)
     }
 
     /// Share one Page owner with an external compositor created before the Page.
+    #[inline(always)]
     pub fn new_in(config: PageConfig<'_>, allocator: crate::MemoryAllocator) -> io::Result<Self> {
+        // Select the Window entry points at the embedding call site. Keep
+        // the shared assembly path free of references to scripted Windows.
+        let bindings = match config.scripts {
+            ScriptConfig::Disabled => None,
+            _ => Some(&WindowBindings::SCRIPTED),
+        };
+        Self::AssembleConfig(config, allocator, bindings)
+    }
+
+    fn AssembleConfig(
+        config: PageConfig<'_>,
+        allocator: crate::MemoryAllocator,
+        bindings: Option<&'static WindowBindings>,
+    ) -> io::Result<Self> {
         let PageConfig {
             context,
             size,
@@ -168,7 +185,7 @@ impl Page {
             ));
         }
 
-        if interaction.is_none() && !matches!(scripts, ScriptConfig::Disabled) {
+        if interaction.is_none() && bindings.is_some() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "scripted Windows require an interaction module",
@@ -191,7 +208,8 @@ impl Page {
         crate::UpdateWebNativeThemeScrollbarPartSizes(&mut host.environment);
 
         let console = client.as_ref().and_then(|client| client.borrow().ConsoleSink());
-        let scripting = scripts.create(context, &host.memory_allocator, platform, wake.as_ref(), console);
+        let scripting = scripts.create(context, &host.memory_allocator, platform, wake.as_ref(), console)
+            .zip(bindings);
         let mut page = context.assemble_page(host, client, scripting, interaction)?;
         page.state.settings.main_frame_clips_content.set(preferences.main_frame_clips_content);
         if preferences.touch_zoom {

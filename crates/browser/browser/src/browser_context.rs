@@ -8,7 +8,7 @@
 mod network;
 pub use network::{ResourceObserver,ResourceRequest,ResourceHead};
 
-use crate::page::{Page, PageClient, ScriptEnvironment, WorkerThreadHost};
+use crate::page::{Page, PageClient, ScriptEnvironment, Scripted, WindowBindings, WorkerThreadHost};
 use javascript::javascript_runtime::JavaScriptRuntime;
 use std::{cell::RefCell, io, rc::Rc, sync::Arc};
 
@@ -128,12 +128,14 @@ impl BrowserContext {
     /// The embedder supplies its view settings, client and optional script
     /// runtime. Page::CreateWithThreads remains available for custom loaders
     /// and decoders. Both paths use the same engine graph.
+    #[inline]
     pub fn create_page(
         &self,
         host: crate::PageHostEnvironment,
         client: Option<Rc<RefCell<dyn PageClient>>>,
         scripting: Option<PageScripting>,
     ) -> io::Result<Page> {
+        let scripting = scripting.map(|runtime| (runtime, &WindowBindings::SCRIPTED));
         self.assemble_page(host, client, scripting, Some(crate::InteractionModule::FULL))
     }
 
@@ -141,7 +143,7 @@ impl BrowserContext {
         &self,
         host: crate::PageHostEnvironment,
         client: Option<Rc<RefCell<dyn PageClient>>>,
-        scripting: Option<PageScripting>,
+        scripting: Option<Scripted<PageScripting>>,
         interaction: Option<crate::InteractionModule>,
     ) -> io::Result<Page> {
         let images = host.web_api.images.as_ref().map(|p| p.create_decoder());
@@ -152,16 +154,17 @@ impl BrowserContext {
             Rc::new(RefCell::new(network::InstrumentedLoader {inner:loader,observer:observer.clone()}));
         let document_images = crate::document_image_decoder(foundation::SVG_DOCUMENTS, &host);
         let mut threads = self.threads.clone();
-        let environment = if let Some(scripting) = scripting {
+        let environment = if let Some((scripting, bindings)) = scripting {
             threads.workers = scripting.workers;
-            Some(ScriptEnvironment {
+            let environment = ScriptEnvironment {
                 runtime: scripting.runtime,
                 xhr: loader::fetch::xhr_transport::CreateObservedHTTPTransport(
                     &self.network, Some(network::script_observer(observer)),
                 )?,
                 user_agent_metadata: self.network.user_agent_metadata.clone().unwrap_or_default(),
                 user_agent: self.network.user_agent.clone(),
-            })
+            };
+            Some((environment, bindings))
         } else {
             None
         };
