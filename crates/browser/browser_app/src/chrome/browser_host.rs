@@ -20,7 +20,7 @@ pub(crate) struct Window<'a> {
 pub(crate) enum Input {
     Message(BrowserMessage),
     #[cfg(feature = "devtools-panel")]
-    RequestDevTools(u64),
+    Send(BrowserMessage),
 }
 
 pub(crate) struct BrowserHost {

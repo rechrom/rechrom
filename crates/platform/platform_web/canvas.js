@@ -371,7 +371,9 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
           if (m.showImeIfNeeded) client?.activate?.();
           break;
         case 'cursor':
-          canvas.style.cursor = m.value.includes('kHand') ? 'pointer' : m.value.includes('kIBeam') ? 'text' : 'auto';
+          canvas.style.cursor = m.value.includes('kColumnResize') ? 'col-resize' :
+            m.value.includes('kRowResize') ? 'row-resize' :
+            m.value.includes('kHand') ? 'pointer' : m.value.includes('kIBeam') ? 'text' : 'auto';
           break;
         case 'error': workerFailed(m.phase, m.message, m.stack); break;
         case 'log':

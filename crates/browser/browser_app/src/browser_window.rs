@@ -21,6 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 mod mounted_pages;
+mod sidebar;
 
 enum Message {
     Window(Command),
@@ -296,6 +297,7 @@ enum HandleCapture {
 pub(crate) struct BrowserWindow {
     mounted: FlatMap<crate::PageId, mounted_pages::Entry>,
     mounted_focus: Option<crate::PageId>,
+    sidebar: sidebar::Divider,
     #[cfg(feature = "devtools-panel")]
     devtools: crate::tools_page::Panel,
     #[cfg(feature = "cdp")]
@@ -738,6 +740,7 @@ impl BrowserWindow {
                 let window = Self {
                     mounted: FlatMap::new(),
                     mounted_focus: None,
+                    sidebar: Default::default(),
                     #[cfg(feature = "devtools-panel")]
                     devtools: Default::default(),
                     #[cfg(feature = "cdp")]
@@ -1054,6 +1057,10 @@ impl BrowserWindow {
             chrome.surfaces.retain(|doc, _| live_documents.contains(doc));
             chrome.thumbnails.retain(|doc, _| live_documents.contains(doc));
             root_revision = chrome.embed(children, &mut self.mounted, &self.tabs, viewport, dock_bottom);
+            #[cfg(feature = "devtools-panel")]
+            self.devtools.sync_loading(&chrome.page, |id| {
+                self.mounted.get(&id).is_some_and(|entry| entry.surface.is_some())
+            });
             embedded.extend(self.mounted.values().filter_map(|entry| {
                 entry.layout?;
                 Some((entry.page.document, entry.surface?))
@@ -1988,13 +1995,13 @@ impl BrowserWindow {
             Command::ToggleDevTools => {
                 if self.panel_open() || self.popup.is_some() || self.select_popup.is_some() {
                     self.dismiss_popup();
-                    self.scene();
                 }
                 if let Some(root) = &self.toolbar {
                     if let Err(error) = self.devtools.toggle(&self.cdp, &root.page) {
                         (self.output.notify)(UserEvent::Message(error.to_string()));
                     }
                 }
+                self.scene();
                 Ok(())
             }
             Command::Page(request) => {
@@ -2094,6 +2101,7 @@ impl BrowserWindow {
                 }
                 self.active = active;
                 if !active {
+                    self.reset_divider();
                     self.input_surfaces.ReleaseMouseCapture();
                     if self.in_toolbar {
                         // Button::OnMouseCaptureLost (button.cc:527-537).
@@ -2967,6 +2975,9 @@ impl BrowserWindow {
     }
 
     fn input(&mut self, mut input: InputEvent, queued_at: Instant, samples: usize) -> io::Result<()> {
+        if self.divider_input(&input) {
+            return Ok(());
+        }
         let point = self.input_surfaces.HitTestPoint(&input);
         if let InputEvent::Touch(touch) = &input {
             if self.handle_selection_touch(touch, point) {
@@ -3785,6 +3796,7 @@ impl BrowserWindow {
                 if let Err(error) = self.devtools.reply(request, ready, &self.cdp) {
                     (self.output.notify)(UserEvent::Message(error.to_string()));
                 }
+                self.scene();
             }
             Event::WebContents(owner, command) if toolbar => {
                 use crate::chrome::web_contents::Command;

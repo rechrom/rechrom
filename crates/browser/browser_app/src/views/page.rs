@@ -98,7 +98,7 @@ input{{flex:1;min-width:8px;width:100%;height:{input}px;padding:0 10px 0 {left}p
         ).unwrap();
         // The parent layout owns the child widgets' geometry. The main
         // content fills all remaining space when no page is displayed.
-        html.push_str("#workspace{display:flex}#workspace>.embedded-view{position:relative;top:auto;bottom:auto;left:auto;right:auto;min-width:0}#content{flex:1 1 0}#sidebar{display:none}#sidebar[page]{display:block;flex:0 0 460px;max-width:50%;pointer-events:auto}");
+        html.push_str("#workspace{display:flex}#workspace>.embedded-view{position:relative;top:auto;bottom:auto;left:auto;right:auto;min-width:0}#content{flex:1 1 0}#sidebar{display:none}#sidebar[page]{display:block;flex:0 0 50%;max-width:50%;pointer-events:auto}@media(min-width:800px){#sidebar[page]{max-width:66.6667%}}");
         if nav.at_bottom {
             html.push_str(include_str!("bottom.css"));
             write!(

@@ -85,13 +85,10 @@ impl crate::chrome::browser_host::BrowserHost {
         match input {
             Input::Message(message) => self.receive(&message),
             #[cfg(feature = "devtools-panel")]
-            Input::RequestDevTools(request) => {
+            Input::Send(message) => {
                 use crate::chrome::idl::BrowserHostImpl;
-                self.send(
-                    DOMString::Text("devtools.open".into()),
-                    DOMString::Text(request.to_string()),
-                )
-                .expect("infallible browser message");
+                self.send(DOMString::Text(message.kind), DOMString::Text(message.payload))
+                    .expect("infallible browser message");
             }
         }
     }

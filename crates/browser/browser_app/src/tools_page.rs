@@ -1,8 +1,10 @@
 //! The embedded DevTools client uses the same window mounts and local CDP
 //! channels as a host. Its inspected target is independent of its own PageId.
 use crate::{
-    engine::Command, mount::Request, Application, CdpEndpoint, CdpError, CdpEvent, CdpTarget,
-    MountedPage, PageId, PageOptions,
+    chrome::browser_host::{BrowserMessage, Input},
+    engine::Command,
+    mount::Request,
+    Application, CdpEndpoint, CdpError, CdpEvent, CdpTarget, MountedPage, PageId, PageOptions,
 };
 use std::sync::Arc;
 
@@ -13,10 +15,34 @@ pub(crate) struct Panel {
     page: Option<MountedPage>,
     client: Option<Arc<str>>,
     pending: Option<u64>,
+    loading: bool,
     serial: u64,
 }
 
+fn notify(toolbar: &crate::page_runtime::Handle, kind: &str, payload: String) {
+    toolbar.send(crate::page_runtime::Command::BrowserHost(Input::Send(
+        BrowserMessage {
+            kind: kind.into(),
+            payload,
+        },
+    )));
+}
+
 impl Panel {
+    // Asset installation can finish well before the first embedded frame.
+    pub fn sync_loading(
+        &mut self,
+        toolbar: &crate::page_runtime::Handle,
+        visible: impl FnOnce(PageId) -> bool,
+    ) {
+        let loading =
+            self.pending.is_some() || self.page.as_ref().is_some_and(|page| !visible(page.id()));
+        if self.loading != loading {
+            self.loading = loading;
+            notify(toolbar, "devtools.loading", loading.to_string());
+        }
+    }
+
     pub fn close(&mut self) {
         self.pending = None;
         self.page = None;
@@ -45,14 +71,13 @@ impl Panel {
         if self.pending != Some(request) {
             return Ok(());
         }
+        self.pending = None;
         if !ready {
-            self.pending = None;
             return Ok(());
         }
         if !self.installed(endpoint) {
-            return Ok(());
+            return Err(CdpError::NotReady);
         }
-        self.pending = None;
         self.open(endpoint)
     }
 
@@ -61,16 +86,17 @@ impl Panel {
         endpoint: &CdpEndpoint,
         toolbar: &crate::page_runtime::Handle,
     ) -> Result<(), CdpError> {
-        if self.page.is_some() || self.pending.is_some() {
+        if self.loading {
+            return Ok(());
+        }
+        if self.page.is_some() {
             self.close();
             return Ok(());
         }
         if !self.installed(endpoint) {
             self.serial += 1;
             self.pending = Some(self.serial);
-            toolbar.send(crate::page_runtime::Command::BrowserHost(
-                crate::chrome::browser_host::Input::RequestDevTools(self.serial),
-            ));
+            notify(toolbar, "devtools.open", self.serial.to_string());
             return Ok(());
         }
         self.open(endpoint)

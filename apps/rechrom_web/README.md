@@ -100,12 +100,17 @@ With `--devtools-ui`, a host button can call
 canvas lacks focus. This runs the same command as F12 and the browser menu.
 The SDK handles the resulting `devtools.open` by default. Providing a
 handler takes over that responsibility. Send the original payload back
-unchanged to identify the request. The following handler shows the sequence.
+unchanged to identify the request. A host can disable its toggle during
+`devtools.loading` until the client supplies its first frame or loading ends.
 
 ```js
 const browser = await createBrowser({
   canvas,
   async onBrowserMessage({ type, payload }, browser) {
+    if (type === 'devtools.loading') {
+      document.querySelector('#devtools').disabled = payload === 'true';
+      return;
+    }
     if (type !== 'devtools.open') return;
     try {
       await browser.installDevTools();
@@ -121,7 +126,8 @@ const browser = await createBrowser({
 Only builds with `--devtools-ui` provide `installDevTools()`. It verifies
 the paired assets and registers the backend and trusted client. Concurrent
 requests share one installation. The pending panel waits for a matching
-reply. Cancelled requests cannot open a panel on a different tab. Once
+reply. Repeated toggles during startup are ignored. Cancelled requests
+cannot open a panel on a different tab. Once
 installed, subsequent opens work locally.
 
 ## CSS capability registry

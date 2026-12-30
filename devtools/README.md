@@ -90,8 +90,10 @@ it calls `app.set_cdp_backend(Some(CDPBackend::default))` and
 `app.set_devtools_client(html)` with trusted HTML, then replies with
 `BrowserMessage { kind: "devtools.ready".into(), payload: message.payload }`.
 On failure reply with `devtools.error` and the same payload to allow retry.
-A stale reply cannot reopen the panel after a toggle or tab switch. The
-[Web SDK](../apps/rechrom_web/README.md#browser-ui-messages) supplies a default handler.
+The toolbar reports `devtools.loading` with a string payload of `true` until
+the first embedded frame, an error or cancellation, then `false`. Additional
+toggles during startup are ignored. Switching tabs invalidates the request.
+The [Web SDK](../apps/rechrom_web/README.md#browser-ui-messages) supplies a default handler.
 The desktop build opens its embedded panel directly when both resources are available.
 
 ## Desktop features
