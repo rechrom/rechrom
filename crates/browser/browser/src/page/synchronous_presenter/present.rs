@@ -1,6 +1,6 @@
 //! The test embedder of the impl half for a Page without an external
 //! compositor runtime (headless `PaintInto`, `RenderHtml` and the browser
-//! tests). It holds the impl `compositor::CompositorEngine` directly with the
+//! tests). It drives the supplied `IImplCompositorEngine` with the
 //! Viz/Renderer it presents into, on the document thread; the main half
 //! stays the widget's (`widget::LayerTreeView`). The halves are independent
 //! instances connected only by the in-process Proxy queues, which this
@@ -12,13 +12,12 @@ use super::super::widget::{FrameSink, ImplToMainQueue, LayerTreeView, MainToImpl
 use super::super::*;
 use compositor::{
     input::CompositorInput, mutation::CompositorMutation,
-    output::CompositorOutput, CompositorEngine,
+    output::CompositorOutput,
 };
 use compositor_values::begin_frame::{BeginFrameArgs, BeginFrameArgsType};
-use renderer_skia::RendererSkiaBackend;
 
 pub(in crate::page) struct SynchronousPresenter {
-    compositor: CompositorEngine,
+    compositor: Box<dyn crate::IImplCompositorEngine>,
     // ProxyMain -> ProxyImpl and ProxyImpl -> ProxyMain queues of the
     // in-process transport.
     to_impl: MainToImplQueue,
@@ -26,8 +25,8 @@ pub(in crate::page) struct SynchronousPresenter {
     draining_proxy_tasks: bool,
     // The impl task runner's clock (the Page compositor executor).
     clock: Arc<PageCompositorExecutor>,
-    viz: viz::adapter::VizEngine,
-    renderer: renderer::Renderer<RendererSkiaBackend>,
+    viz: Box<dyn viz::adapter::engine::IVizEngine>,
+    renderer: crate::DisplayRenderer,
     surface: viz::adapter::SurfaceId,
     next_surface: u64,
     local_surface_id: Option<compositor::frame::LocalSurfaceId>,
@@ -69,10 +68,11 @@ impl SynchronousPresenter {
         to_main: ImplToMainQueue,
         executor: Arc<PageCompositorExecutor>,
         raster_executor: Arc<PageCompositorExecutor>,
-        raster_engine: &RasterEngine,
-        font_render: raster::FontRenderSettings,
+        raster_engine: &Arc<dyn IRasterEngine>,
+        presentation: crate::SynchronousEngines,
     ) -> io::Result<Self> {
-        let compositor = CompositorEngine::new(
+        let crate::SynchronousEngines { mut compositor, display: engines } = presentation;
+        compositor.Initialize(
             compositor_input::CompositorServicesFor(executor.clone(), raster_executor, raster_engine),
             init,
             to_main.clone(),
@@ -84,12 +84,8 @@ impl SynchronousPresenter {
             to_main,
             draining_proxy_tasks: false,
             clock: executor,
-            viz: viz::adapter::VizEngine::New(),
-            renderer: renderer::Renderer::new(
-                RendererSkiaBackend::default().WithFontRenderSettings(
-                    font_render,
-                ),
-            ),
+            viz: engines.viz,
+            renderer: engines.renderer,
             surface: viz::adapter::SurfaceId(1),
             next_surface: 2,
             local_surface_id: None,
@@ -642,5 +638,128 @@ impl FrameSink for SynchronousPresenter {
             .map_err(|error| io::Error::other(error.to_string()))?;
         returned.extend(accepted.returned_resources);
         Ok((true, returned))
+    }
+}
+
+#[cfg(test)]
+mod injection_tests {
+    use super::*;
+
+    // The presenter must initialize and drive the exact impl instance supplied
+    // by the caller, with the same raster service for tiles and UI images.
+    struct ObservedImpl {
+        native: crate::ImplCompositorEngine,
+        raster: Arc<dyn crate::IRasterEngine>,
+        starts: Rc<Cell<u32>>,
+        frames: Rc<Cell<u32>>,
+    }
+
+    use compositor::output::{CompositorError, CompositorOutput};
+    use compositor_values::begin_frame::{BeginFrameArgs, BeginFrameId};
+
+    impl crate::IImplCompositorEngine for ObservedImpl {
+        fn Initialize(
+            &mut self,
+            services: compositor::CompositorServices,
+            init: Box<compositor::ProxyImplInit>,
+            to_main: crate::page::ImplToMainQueue,
+        ) -> Result<(), CompositorError> {
+            let identity = Arc::as_ptr(&self.raster).cast::<()>();
+            assert_eq!(
+                identity,
+                Arc::as_ptr(&services.raster_provider).cast::<()>()
+            );
+            assert_eq!(identity, Arc::as_ptr(&services.ui_raster).cast::<()>());
+            self.starts.set(self.starts.get() + 1);
+            self.native.Initialize(services, init, to_main)
+        }
+        fn Shutdown(&mut self) {
+            self.native.Shutdown()
+        }
+        fn NoTouchHandlerAt(&mut self, x: f64, y: f64) -> bool {
+            self.native.NoTouchHandlerAt(x, y)
+        }
+        fn RunMainThreadTask(
+            &mut self,
+            task: compositor::MainToImplTask,
+        ) -> Result<CompositorOutput, CompositorError> {
+            self.native.RunMainThreadTask(task)
+        }
+        fn BeginFrame(&mut self, args: BeginFrameArgs) -> Result<CompositorOutput, CompositorError> {
+            self.frames.set(self.frames.get() + 1);
+            self.native.BeginFrame(args)
+        }
+        fn HasLateDeadline(&self, id: BeginFrameId) -> bool {
+            self.native.HasLateDeadline(id)
+        }
+        fn Apply(
+            &mut self,
+            mutation: compositor::mutation::CompositorMutation,
+        ) -> Result<CompositorOutput, CompositorError> {
+            self.native.Apply(mutation)
+        }
+        fn Poll(&mut self) -> Result<CompositorOutput, CompositorError> {
+            self.native.Poll()
+        }
+    }
+
+    #[test]
+    fn synchronous_display_uses_supplied_renderer_across_commits() {
+        use renderer_skia::RenderTarget;
+        struct Draws(crate::DisplayRenderer, Rc<Cell<u32>>);
+        impl renderer::IRendererEngine<RenderTarget> for Draws {
+            fn Render(
+                &mut self,
+                input: &mut viz::adapter::VizOutput,
+                target: RenderTarget,
+            ) -> io::Result<(renderer::RenderUpdate, RenderTarget)> {
+                self.1.set(self.1.get() + 1);
+                self.0.Render(input, target)
+            }
+        }
+        crate::test_thread::run(|| {
+            let context = crate::BrowserContext::with_script_provider(None);
+            let mut display = crate::DisplayEngines::new(context.options.fonts.render);
+            let draws = Rc::new(Cell::new(0));
+            display.renderer = Box::new(Draws(display.renderer, draws.clone()));
+            let layerize: Rc<RefCell<dyn crate::ILayerizeEngine>> =
+                Rc::new(RefCell::new(crate::LayerizeEngine::default()));
+            let raster = crate::NewPageRasterEngine(context.options.fonts.render, Default::default());
+            let starts = Rc::new(Cell::new(0));
+            let frames = Rc::new(Cell::new(0));
+            let presentation = crate::SynchronousEngines {
+                compositor: Box::new(ObservedImpl {
+                    native: Default::default(),
+                    raster: raster.clone(),
+                    starts: starts.clone(),
+                    frames: frames.clone(),
+                }),
+                display,
+            };
+            let rendering =
+                crate::MainCompositor::new(layerize.clone(), raster.clone(), Some(presentation))
+                    .into_rendering(&context.memory_allocator);
+            let mut page = Page::new(PageConfig::new(&context, 96., 64., rendering)).unwrap();
+            let mut pixels = vec![0; 96 * 64];
+            for (color, expected) in [("red", 0xff0000ff), ("blue", 0xffff0000)] {
+                let before = draws.get();
+                let before_frames = frames.get();
+                page.ParseDocumentSource(&format!(
+                    "<!doctype html><body style='margin:0;background:{color}'>"
+                ))
+                .unwrap();
+                page.PaintInto(96, 64, 1., &mut pixels, PixelFormat::Rgba8888, 96)
+                    .unwrap();
+                assert_eq!(pixels[0], expected);
+                assert!(draws.get() > before);
+                assert_eq!(starts.get(), 1);
+                assert!(frames.get() > before_frames);
+                assert!(layerize.borrow().Query().HasResidentPaintArtifact());
+                assert!(Arc::ptr_eq(
+                    &raster,
+                    page.state.widget.RasterEngine().unwrap()
+                ));
+            }
+        });
     }
 }

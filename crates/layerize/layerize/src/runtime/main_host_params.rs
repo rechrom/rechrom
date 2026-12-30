@@ -121,7 +121,6 @@ fn DefaultPaintDiagnostics() -> SkiaPaintDiagnostics {
 /// layer_tree_view.cc). The impl half is not part of it: `init` is what
 /// ProxyMain::Start posts with Initialize (proxy_main.cc:80-89,898-914).
 pub struct ThreadedLayerTreeHost {
-    pub layerize: crate::LayerizeEngine,
     pub proxy: super::proxy_main::ProxyMain,
     /// The feature values LayerTreeHost::UpdateLayers reads
     /// (`ProxyMain::BeginMainFrame`'s `features`).
@@ -142,15 +141,8 @@ pub struct ThreadedLayerTreeHost {
 /// protected-sequence waits return immediately (layer_tree_host.cc:
 /// 521-522). `main_task_runner` is the main thread's task runner
 /// (copy-output results, view-transition callbacks).
-pub fn CreateThreaded(
-    config: &CompositorConfig,
-    to_impl: crate::commit::proxy::ProxyTaskQueue<crate::commit::proxy::MainToImpl>,
-    main_task_runner: crate::commit::main_callbacks::TaskRunner,
-) -> std::io::Result<ThreadedLayerTreeHost> {
-    CreateThreadedIn(config, to_impl, main_task_runner, Default::default())
-}
-
-pub fn CreateThreadedIn(
+pub(crate) fn CreateThreaded(
+    engine: &mut Option<crate::LayerizeEngine>,
     config: &CompositorConfig,
     to_impl: crate::commit::proxy::ProxyTaskQueue<crate::commit::proxy::MainToImpl>,
     main_task_runner: crate::commit::main_callbacks::TaskRunner,
@@ -188,8 +180,8 @@ pub fn CreateThreadedIn(
         &params.animation_host,
         layerize.Query().PaintValues(),
     ));
+    *engine = Some(layerize);
     Ok(ThreadedLayerTreeHost {
-        layerize,
         proxy,
         property_tree_features: params.property_tree_features,
         local_surface_id: crate::commit::main_effects::NewParentLocalSurfaceId(),

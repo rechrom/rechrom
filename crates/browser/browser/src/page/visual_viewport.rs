@@ -69,7 +69,7 @@ impl Page {
     /// WebKit LocalFrameView::fixedContainerEdges, for a solid top edge.
     /// Reuse Blink's prepared hit test and client geometry in a single view
     /// borrow. Only a changed color crosses the WebViewClient boundary.
-    pub(super) fn UpdateTopFixedColor(&self, engine: &interaction::InteractionEngine) -> io::Result<()> {
+    pub(super) fn UpdateTopFixedColor(&self, engine: &dyn interaction::embedder::IInteractionEngine) -> io::Result<()> {
         let page = &self.state;
         if !page.widget.LayerTree().is_some_and(|tree| tree.HasHost()) {
             return Ok(());
@@ -178,7 +178,7 @@ impl VisualViewport {
     pub(super) fn ViewportFacts(&self, main_frame: &local_frame::LocalFrame) -> Option<ViewportFacts> {
         let page = main_frame.Page()?;
         let main = main_frame.CurrentDocument()?;
-        let layout = main.layout.borrow();
+        let layout = main.layout.as_ref()?.layout().borrow();
         let native = {
             let _document_lease = super::LeaseLayoutDocument(&main.document);
             layout.Query().PageScaleGeometry()?

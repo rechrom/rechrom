@@ -161,40 +161,8 @@ pub struct FrameLoader {
 /// The borrowed read view of a FrameLoader's DocumentLoader. Not available
 /// while the frame's own parser runs a script; the cached owners
 /// (`GetDocumentLoader`, `LifecycleState`, `InitialScrollState`) are.
-pub struct FrameLoaderQuery<'a>(Ref<'a, LoaderEngine>);
-
-impl FrameLoaderQuery<'_> {
-    pub fn IsLoading(&self) -> bool {
-        self.0.Query().IsLoading()
-    }
-    pub fn Status(&self) -> LoaderStatus {
-        self.0.Query().Status()
-    }
-    pub fn BodyProgress(&self) -> f64 {
-        self.0.Query().BodyProgress()
-    }
-    pub fn LoaderStatus(&self) -> DocumentLoaderStatus {
-        self.0.Query().LoaderStatus()
-    }
-    pub fn HasCommittedDocument(&self) -> bool {
-        self.0.Query().HasCommittedDocument()
-    }
-    pub fn LoadingFailure(&self) -> Option<&str> {
-        self.0.Query().LoadingFailure()
-    }
-    pub fn CurrentURL(&self) -> &str {
-        self.0.Query().CurrentURL()
-    }
-    pub fn ImageDownloadResult(&self, id: &crate::ImageDownloadId) -> crate::ImageDownloadResult {
-        self.0.Query().ImageDownloadResult(id)
-    }
-    pub fn Resources(&self) -> Rc<ResourceFetcher> {
-        self.0.Query().Resources()
-    }
-    pub fn HasPendingRenderBlockingStyleSheets(&self) -> bool {
-        self.0.Query().HasPendingRenderBlockingStyleSheets()
-    }
-}
+mod loading;
+pub use loading::{FrameLoaderQueries, FrameLoaderQuery, IFrameLoaderEngine};
 
 impl FrameLoader {
     /// FrameLoader::Init (frame_loader.cc): the frame's loader over its
@@ -483,7 +451,7 @@ impl FrameLoader {
 
     /// The borrowed read view of the DocumentLoader (status, failure, URL).
     pub fn Query(&self) -> FrameLoaderQuery<'_> {
-        FrameLoaderQuery(self.engine.borrow())
+        Ref::map(self.engine.borrow(), |engine| engine as &dyn FrameLoaderQueries)
     }
 
     /// Whether this host task turn may still deliver a resource completion

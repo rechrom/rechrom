@@ -15,7 +15,13 @@ impl LocalFrame {
     /// LocalFrame is created for its owner element (FrameTree::Create); the
     /// main frame alone has none.
     pub(crate) fn IsMainFrame(&self) -> bool {
-        self.state.Owner().is_none()
+        self.ParentId().is_none()
+    }
+
+    /// The parent identity is available even while the tree is detaching.
+    /// For the root, the raw parent slot has no associated frame.
+    pub(crate) fn ParentId(&self) -> Option<u64> {
+        self.state.Owner().map(|_| self.parent)
     }
     /// LocalFrame::IsLocalRoot. Rechrom's Page is the one local root: the
     /// frame without a parent owns the widget, the PaintController and the
@@ -46,8 +52,8 @@ impl LocalFrame {
     }
     /// Frame::Parent (None for the main frame, which has no owner element).
     pub(crate) fn Parent(&self) -> Option<Rc<LocalFrame>> {
-        self.state.Owner()?;
-        self.Tree()?.FrameOrMain(self.parent)
+        let parent = self.ParentId()?;
+        self.Tree()?.FrameOrMain(parent)
     }
     /// LocalFrame::GetDocument: the frame's current Document.
     pub(crate) fn CurrentDocument(&self) -> Option<Rc<FrameDocument>> {
@@ -63,7 +69,7 @@ impl LocalFrame {
     /// LocalFrame::Loader (core/frame/local_frame.h): the frame's
     /// FrameLoader, created with the frame (FrameTree::Create, FrameLoader::
     /// Init) and living as long as it.
-    pub(crate) fn Loader(&self) -> &Rc<loader::FrameLoader> {
+    pub(crate) fn Loader(&self) -> &Rc<dyn loader::IFrameLoaderEngine> {
         self.loader
             .get()
             .expect("FrameLoader::Init runs when the LocalFrame is created")
@@ -164,7 +170,7 @@ impl PageState {
         &self.local_frames.main_frame
     }
     /// The main frame's FrameLoader (Page::MainFrame()->Loader()).
-    pub(crate) fn MainFrameLoader(&self) -> &Rc<loader::FrameLoader> {
+    pub(crate) fn MainFrameLoader(&self) -> &Rc<dyn loader::IFrameLoaderEngine> {
         self.MainFrame().Loader()
     }
     /// The Page's WindowAgent (the Agent every Window of the Page runs in);

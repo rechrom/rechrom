@@ -217,7 +217,7 @@ pub trait FrameHost {
     fn WithLayout(
         &self,
         frame: InteractionFrameId,
-        read: &mut dyn FnMut(&InteractionDocument, &layout::LayoutEngine),
+        read: &mut dyn FnMut(&InteractionDocument, &dyn layout::lifecycle::ILayoutEngine),
     ) -> Result<(), FrameViewError>;
     /// Layout's mutation door for `frame` (scroll offsets, pointer and
     /// resizer state, form controls, scrollbar fades: PaintLayerScrollableArea
@@ -241,7 +241,7 @@ pub trait FrameHost {
     fn WithLayoutMut(
         &self,
         frame: InteractionFrameId,
-        write: &mut dyn FnMut(&mut layout::LayoutEngine),
+        write: &mut dyn FnMut(&mut dyn layout::lifecycle::ILayoutEngine),
     ) -> bool;
     /// StyleEngine's mutation door for `frame` (StyleEngine::Apply: the page
     /// focus and activation state SelectorChecker reads,
@@ -342,7 +342,7 @@ impl dyn FrameHost + '_ {
     pub fn ReadLayout<T>(
         &self,
         frame: InteractionFrameId,
-        read: impl FnOnce(&InteractionDocument, &layout::LayoutEngine) -> T,
+        read: impl FnOnce(&InteractionDocument, &dyn layout::lifecycle::ILayoutEngine) -> T,
     ) -> Result<T, FrameViewError> {
         let mut read = Some(read);
         let mut value = None;
@@ -358,7 +358,7 @@ impl dyn FrameHost + '_ {
     pub fn MutateLayout<T>(
         &self,
         frame: InteractionFrameId,
-        write: impl FnOnce(&mut layout::LayoutEngine) -> T,
+        write: impl FnOnce(&mut dyn layout::lifecycle::ILayoutEngine) -> T,
     ) -> Option<T> {
         super::AssertNoFrameViewOpen("FrameHost::WithLayoutMut");
         let mut write = Some(write);

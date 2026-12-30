@@ -109,7 +109,7 @@ impl Page {
             .GetDocument()
             .StandardizedBrowserZoomEnabled();
         let _lease = super::LeaseLayoutDocument(&doc.document);
-        let layout = doc.layout.borrow();
+        let layout = doc.layout.as_ref().ok_or("No layout")?.layout().borrow();
         let output = layout.Query().Output().ok_or("No layout")?;
         let item = output.Node(node.Id()).ok_or("No layout box for node")?;
         Ok(item.BoxModelQuads(zoom).map(|quads| {
@@ -160,22 +160,15 @@ impl Page {
         &self,
         node: dom::Node,
     ) -> Result<Vec<(&'static str, String)>, String> {
+        self.RequireStyle().map_err(|e| e.to_string())?;
         let index = self.InspectorElement(node)?;
         let doc = self.MainDocument();
         let owner = doc.document.Handle();
         let mut metric = frame_dom_host::ReadMetric(doc);
         // Use the active CSS registry and the same used-value path as
         // getComputedStyle. Reduced builds omit unregistered longhands.
-        use style::css_property_names::{CSSPropertyIDList, RegisteredPropertyName};
-        use style::properties::css_property::CSSProperty;
-        Ok(CSSPropertyIDList
-            .into_iter()
-            .filter_map(|id| {
-                let name = RegisteredPropertyName(id)?;
-                let property = CSSProperty::Get(id);
-                if !property.IsLonghand() || property.IsInternal() || property.IsVisited() {
-                    return None;
-                }
+        Ok(style::queries::InspectorLonghands()
+            .filter_map(|name| {
                 let result = GetPropertyValue(
                     &owner,
                     index,
@@ -210,7 +203,7 @@ impl Page {
         range: [u32; 4],
         text: &str,
     ) -> Result<(Vec<CSSDeclaration>, Option<(u64, [u32; 4], String)>), String> {
-        use style::document_style_engine::DocumentStyleEngine as Style;
+        self.RequireStyle().map_err(|e| e.to_string())?;
         let doc = self.MainDocument();
         let frame = doc.Frame().ok_or("Detached frame")?;
         let (position, index) = {
@@ -223,16 +216,7 @@ impl Page {
                 .enumerate()
                 .find(|(_, s)| s.Identity() == id)
                 .ok_or("Unknown style sheet")?;
-            let contents =
-                style::cssom_rules::SheetContents(sheet, &[]).ok_or("Sheet not loaded")?;
-            let i = (0..contents.RuleCount())
-                .find(|&i| {
-                    matches!(
-                        contents.RuleAt(i).as_ref(),
-                        style::style_rule::StyleRuleBase::Style(_)
-                    ) && Style::InspectorRuleSource(sheet, i).is_some_and(|(_, r, _)| r == range)
-                })
-                .ok_or("Stale or unsupported declaration range")?;
+            let i = style::queries::InspectorDeclarationIndex(sheet, range)?;
             let edit = style::cssom_rules::SetDeclarations(sheet, &[i as u32], text)
                 .map_err(|_| "Could not edit declarations")?;
             if edit.changed {
@@ -257,42 +241,27 @@ impl Page {
             .StyleSheets(None)
             .get(position)
             .ok_or("Sheet removed")?;
-        let contents = style::cssom_rules::SheetContents(sheet, &[]).ok_or("Sheet not loaded")?;
-        if index >= contents.RuleCount() {
-            return Err("Rule removed".into());
-        }
-        let rule = contents.RuleAt(index);
-        let style::style_rule::StyleRuleBase::Style(rule) = rule.as_ref() else {
-            return Err("Missing style rule".into());
-        };
         Ok((
-            style::style_sheet_projection::ProjectDeclarations(&rule.Properties()),
-            Style::InspectorRuleSource(sheet, index),
+            style::queries::InspectorDeclarations(sheet, index)?,
+            style::queries::InspectorRuleSource(sheet, index),
         ))
     }
     pub fn InspectorMatchedStyles(&self, node: dom::Node) -> Result<MatchedStyles, String> {
-        use style::parser::css_parser_mode::CSSParserMode;
-        use style::style_sheet_projection::{ProjectDeclarations, ResolveInlineStyle};
         let index = self.InspectorElement(node)?;
         let doc = self.MainDocument();
         let owner = doc.document.borrow();
         let tree = owner.GetDocument();
-        let element = tree.Node(index);
-        let mode = if element.Namespace() == dom::DOMNamespace::kHTML
-            && tree.GetCompatibilityMode() != dom::persistent_document::CompatibilityMode::kQuirks
-        {
-            CSSParserMode::kHTMLStandardMode
-        } else {
-            CSSParserMode::kHTMLQuirksMode
-        };
-        let inline = ResolveInlineStyle(&element.InlineStyle(), mode);
+        let inline = style::queries::InspectorInlineDeclarations(tree, index);
         let rules = doc
             .style
+            .as_ref()
+            .ok_or("Page has no style engine")?
+            .style()
             .borrow_mut()
             .InspectorRulesForElement(tree, index)
             .map_err(|e| format!("Matching author styles failed: {e:?}"))?;
         Ok(MatchedStyles {
-            inline: ProjectDeclarations(&inline.Declarations()),
+            inline,
             rules,
         })
     }

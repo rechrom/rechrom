@@ -90,7 +90,7 @@ impl DraggedNode {
             // This is a live DOM traversal and stores no duplicate document
             // tree.
             let mut current = Some(root);
-            let layout = self.doc.layout.borrow();
+            let layout = self.doc.Layout().borrow();
             while let Some(node) = current {
                 tree.SetNodeDragged(
                     node,
@@ -150,7 +150,7 @@ impl local_frame::LocalFrame {
             .ok_or_else(|| {
                 io::Error::other("drag image requires the Page compositor's Paint services")
             })?,
-            page.raster_engine.clone(),
+            page.widget.RasterEngine()?.clone(),
         );
         let snapshots = doc.SnapshotCanvasCustomData(|visitor| record.VisitCustomData(visitor));
         // Page's VisualViewport scale is currently 1; device scale is already
@@ -214,7 +214,7 @@ impl local_frame::LocalFrame {
         guard.Set(true);
         PrepareDragLifecycle(self)?;
         let geometry = {
-            let layout = doc.layout.borrow();
+            let layout = doc.Layout().borrow();
             layout
                 .Pointer()
                 .MouseCoordinateLayout(node)
@@ -227,7 +227,7 @@ impl local_frame::LocalFrame {
         // LocalFrameView::PaintOutsideOfLifecycle still paints on the
         // document's sequence (LayoutObject::GetNode).
         let document_lease = super::LeaseLayoutDocument(&doc.document);
-        let recording = page.paint_engine.borrow_mut().RecordNodeDragImage(
+        let recording = page.PaintEngine().borrow_mut().RecordNodeDragImage(
             geometry.layer_client_id,
             paint::artifact::PaintRect {
                 x: f64::from(b.x()),
@@ -292,7 +292,7 @@ impl local_frame::LocalFrame {
         };
         let binding = super::frame_view_host::FrameViewHost::Binding(frame);
         let scroll = doc
-            .layout
+            .Layout()
             .borrow()
             .Pointer()
             .MouseLayoutViewportScrollOffsetInt()
@@ -313,7 +313,7 @@ impl local_frame::LocalFrame {
             )
         });
         let document_lease = super::LeaseLayoutDocument(&doc.document);
-        let recording = page.paint_engine.borrow_mut().RecordSelectionDragImage(
+        let recording = page.PaintEngine().borrow_mut().RecordSelectionDragImage(
             paint::artifact::PaintRect {
                 x: f64::from(rect.x()),
                 y: f64::from(rect.y()),
@@ -340,7 +340,7 @@ impl local_frame::LocalFrame {
         size: (i32, i32),
     ) -> io::Result<Option<Arc<DragImageBitmap>>> {
         let Some(facts) = doc
-            .layout
+            .Layout()
             .borrow()
             .Pointer()
             .MouseCoordinateLayout(node)
@@ -441,7 +441,7 @@ impl local_frame::LocalFrame {
                     .map_err(|error| io::Error::other(format!("drag label font: {error:?}")))?,
             }
         };
-        page.raster_engine
+        page.widget.RasterEngine()?
             .RasterizeLinkDragImage(image.size, scale, &image.text)
             .map(|image| image.map(Packet))
     }

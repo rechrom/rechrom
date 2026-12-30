@@ -39,7 +39,6 @@ pub struct ResidentLayerSelection {
 /// PaintLayerStackingNode vectors read in place; each listed PaintLayer
 /// resolves to its committed FragmentData owner by LayoutObject identity.
 pub struct ResidentPaintLayerOrderCursor<'a> {
-    walk: &'a PrePaintTreeWalk,
     root: PaintFragmentCursor<'a>,
     first: &'a [Member<PaintLayer>],
     last: &'a [Member<PaintLayer>],
@@ -70,7 +69,6 @@ fn NormalFlowChild(
 
 impl<'a> ResidentPaintLayerOrderCursor<'a> {
     fn new(
-        walk: &'a PrePaintTreeWalk,
         root: PaintFragmentCursor<'a>,
         first: &'a [Member<PaintLayer>],
         normal_flow_parent: Option<&'a PaintLayer>,
@@ -92,7 +90,6 @@ impl<'a> ResidentPaintLayerOrderCursor<'a> {
             None => (std::ptr::null(), std::ptr::null(), 0),
         };
         Self {
-            walk,
             root,
             first,
             last,
@@ -149,11 +146,10 @@ impl<'a> ResidentPaintLayerOrderCursor<'a> {
             };
             // A PaintLayer whose object has no committed resident owner (no
             // fragment PrePaint reached) has nothing to hit test.
-            let (walk, root): (&'a PrePaintTreeWalk, PaintFragmentCursor<'a>) =
-                (self.walk, self.root);
+            let root = self.root;
             if let Some(resident) = root
                 .ForLayoutObject(layer.GetLayoutObject())
-                .and_then(|cursor| walk.ResidentLayerHitTest(cursor))
+                .and_then(ResidentPaintHitTest::from_layer)
             {
                 return Some(resident);
             }
@@ -179,13 +175,6 @@ impl DoubleEndedIterator for ResidentPaintLayerOrderCursor<'_> {
 pub struct ResidentPaintHitTest<'a> {
     cursor: PaintFragmentCursor<'a>,
     data: &'a PrePaintFragmentData,
-}
-
-/// A query cursor at the lifetime of the PrePaint borrow. The committed
-/// walk's Layout lease keeps every FragmentData a lookup reaches alive while
-/// PrePaint is borrowed, as it kept the nodes of the former retained tree.
-unsafe fn AtWalkLifetime<'a>(cursor: PaintFragmentCursor<'_>) -> PaintFragmentCursor<'a> {
-    unsafe { std::mem::transmute::<PaintFragmentCursor<'_>, PaintFragmentCursor<'a>>(cursor) }
 }
 
 /// Whether the occurrence's FragmentData was walked for exactly the live
@@ -228,13 +217,29 @@ fn ChangedSinceWalk(fragment: &FragmentPaintData) -> bool {
 }
 
 impl PrePaintTreeWalk {
+    pub fn ResidentHitTest<'a>(&'a self, source: PaintFragmentCursor<'a>) -> Option<ResidentPaintHitTest<'a>> {
+        ResidentPaintHitTest::from_fragment(source)
+    }
+
+    pub fn ResidentLayerHitTest<'a>(&'a self, source: PaintFragmentCursor<'a>) -> Option<ResidentPaintHitTest<'a>> {
+        ResidentPaintHitTest::from_layer(source)
+    }
+
+    pub fn ResidentLayerOrder<'a>(
+        &'a self,
+        source: PaintFragmentCursor<'a>,
+        selection: ResidentLayerSelection,
+        controls_after: Option<PaintFragmentCursor<'_>>,
+        reverse: bool,
+    ) -> Option<ResidentPaintLayerOrderCursor<'a>> {
+        ResidentPaintLayerOrderCursor::from_layer(source, selection, controls_after, reverse)
+    }
+}
+
+impl<'a> ResidentPaintHitTest<'a> {
     /// The committed FragmentData of the occurrence `source` names, read in
     /// place through the fragment cursor (no client directory).
-    pub fn ResidentHitTest(
-        &self,
-        source: PaintFragmentCursor<'_>,
-    ) -> Option<ResidentPaintHitTest<'_>> {
-        let source = unsafe { AtWalkLifetime(source) };
+    pub fn from_fragment(source: PaintFragmentCursor<'a>) -> Option<Self> {
         let data = source
             .PrePaintData::<PrePaintFragmentData>()
             .filter(|data| data.WasWalked() && data.HasLocalBorderBoxProperties())?;
@@ -249,12 +254,8 @@ impl PrePaintTreeWalk {
     /// reached through its FragmentItem cursor resolves, through Layout's
     /// LayoutObject lookup (ForPaintObject), to the layer's box fragment,
     /// which shares the item's FragmentData.
-    pub fn ResidentLayerHitTest(
-        &self,
-        source: PaintFragmentCursor<'_>,
-    ) -> Option<ResidentPaintHitTest<'_>> {
-        let source = unsafe { AtWalkLifetime(source) };
-        if let Some(exact) = self.ResidentHitTest(source) {
+    pub fn from_layer(source: PaintFragmentCursor<'a>) -> Option<Self> {
+        if let Some(exact) = ResidentPaintHitTest::from_fragment(source) {
             if exact.data.WalkRecord().is_paint_layer {
                 return Some(exact);
             }
@@ -279,7 +280,7 @@ impl PrePaintTreeWalk {
     }
 }
 
-impl PrePaintTreeWalk {
+impl<'a> ResidentPaintLayerOrderCursor<'a> {
     /// PaintLayerPaintOrderIterator over the PaintLayer `source` names
     /// (paint_layer_paint_order_iterator.cc:39-79), or, with
     /// `controls_after`, PaintLayerStackingNode::
@@ -290,18 +291,17 @@ impl PrePaintTreeWalk {
     /// it, so an inline-level layer reached through its FragmentItem cursor
     /// names its own PaintLayer. None when `source` (or `controls_after`)
     /// has no committed resident layer.
-    pub fn ResidentLayerOrder<'a>(
-        &'a self,
+    pub fn from_layer(
         source: PaintFragmentCursor<'a>,
         selection: ResidentLayerSelection,
         controls_after: Option<PaintFragmentCursor<'_>>,
         reverse: bool,
     ) -> Option<ResidentPaintLayerOrderCursor<'a>> {
-        self.ResidentLayerHitTest(source)?;
+        ResidentPaintHitTest::from_layer(source)?;
         let layer = source.LayerForPaintObject(source.PaintData().paint.LayoutObjectIdentity()?)?;
         let stacking_node = layer.StackingNode();
         if let Some(child) = controls_after {
-            self.ResidentLayerHitTest(child)?;
+            ResidentPaintHitTest::from_layer(child)?;
             let child_layer =
                 child.LayerForPaintObject(child.PaintData().paint.LayoutObjectIdentity()?)?;
             let list = stacking_node
@@ -310,7 +310,7 @@ impl PrePaintTreeWalk {
                 })
                 .map_or(&[][..], |list| &list[..]);
             return Some(ResidentPaintLayerOrderCursor::new(
-                self, source, list, None, &[], reverse,
+                source, list, None, &[], reverse,
             ));
         }
         // Source paint_layer_paint_order_iterator.cc:39-79: the stacking
@@ -324,7 +324,6 @@ impl PrePaintTreeWalk {
             .map_or(&[][..], |node| &node.PosZOrderList()[..]);
         let normal_flow = selection.normal_flow.then_some(layer);
         Some(ResidentPaintLayerOrderCursor::new(
-            self,
             source,
             negative,
             normal_flow,

@@ -24,6 +24,12 @@ impl DocumentStyleEngine {
             }
         };
         match mutation {
+            StyleMutation::AttachFontEngine(fonts) => {
+                if self.font_selector.is_none() {
+                    self.AttachFontEngine(fonts);
+                }
+                LifecycleInvalidation::NONE
+            }
             // cpp: style_engine.cc:636-646 StyleEngine::MediaQueryAffectingValueChanged
             // marks the active sheets dirty; the next UpdateActiveStyle compares
             // the RuleSets' media results (UpdateForStyleRequest) and Document::
@@ -260,7 +266,7 @@ impl DocumentStyleEngine {
 
     /// The read door: a borrowed view over this live owner.
     pub fn Query(&self) -> crate::queries::StyleQuery<'_> {
-        StyleQuery { engine: self }
+        self
     }
 
     /// cpp: css_default_style_sheets.cc:76-81 CSSDefaultStyleSheets::Instance():
@@ -280,11 +286,14 @@ impl DocumentStyleEngine {
     /// rebinds it.
     pub fn WithFontEngine(owner: &DOM, font_engine: font_engine::FontEngineHandle) -> Self {
         let mut engine = Self::new(owner);
-        let selector = Rc::new(crate::css_font_selector::CSSFontSelector::new(font_engine));
-        let metrics: Rc<dyn style_builder::FontMetricsResolver> = selector.clone();
-        engine.font_metrics = Some(metrics);
-        engine.font_selector = Some(selector);
+        engine.AttachFontEngine(font_engine);
         engine
+    }
+
+    fn AttachFontEngine(&mut self, font_engine: font_engine::FontEngineHandle) {
+        let selector = Rc::new(crate::css_font_selector::CSSFontSelector::new(font_engine));
+        self.font_metrics = Some(selector.clone());
+        self.font_selector = Some(selector);
     }
 
     /// Whether the last Update consumed a provisional font metric (a

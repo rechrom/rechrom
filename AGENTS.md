@@ -113,7 +113,19 @@ routes their mutations and effects in this order, and passes each engine's
 typed resident output to the next boundary. Page contains lifecycle
 orchestration only, never copied Style/Layout/Paint/tile/raster algorithms.
 The rendering lifecycle has one home in `page/lifecycle.rs` and its step
-modules. `WidgetInputHandler` borrows the widget input queue for dispatch.
+modules. `PageConfig::rendering` supplies the loader and the initial
+DocumentEngine, StyleEngine, LayoutEngine, PaintEngine and CompositorEngine
+instances. The browser crate exports each engine interface as `I…Engine`
+and its built-in implementation as `…Engine` (for example, `ILayoutEngine`
+and `LayoutEngine`). Each LocalFrame owns its `IFrameLoaderEngine`.
+Style and layout create independent instances for each new Document through `for_document`.
+Paint resets on the retained local root. Standalone HTML parsing needs no live Page. Loader turns
+advance registered style resources even without a frame clock. The layout
+target selects geometry or published fragments. The root PaintEngine owns
+PrePaint and may record an artifact without a compositor. Layerize and
+ProxyMain are installed together by the layered widget. The application's
+Display shares Viz and Renderer across its Pages.
+`WidgetInputHandler` borrows the widget input queue for dispatch.
 `PageScheduler` selects per-Window tasks and deadlines. `PageAnimator` runs
 the frame tree's animation steps. `PageLifecycle` borrows the
 Page's state, frame scheduling and presentation for a pass and coordinates
@@ -137,7 +149,7 @@ each frame (`LocalFrame`:
 the main frame `FrameTree::main_frame` or an iframe; identity, tree links,
 owner element, its `FrameLoader`, its one `LocalFrameClientImpl` and its
 session-history match state) and each frame's current Document state
-(`FrameDocument`: DOM, style, layout, resources, Window, view). The main
+(`FrameDocument`: DOM, optional style and layout, resources, Window, view). The main
 frame and an iframe install every Document through the same
 `LocalFrame::PrepareDocument` / `InstallPreparedDocument` path; a
 navigation, in the main frame as in an iframe, replaces only that frame's
@@ -484,7 +496,7 @@ Painters are registered like the Layout algorithms (`layout_algo_*`): each
 painter family crate exposes only `registration::Register(&mut
 PainterRegistry)` (a plain table of fn pointers whose unregistered entries
 panic with their name), filling only its own entries;
-`paint::CreatePainterRegistry` calls them once, in a fixed order (box,
+the default `paint::CreatePainterRegistry` calls them once, in a fixed order (box,
 inline, table, svg, forms, replaced, mathml), when the `PaintEngine` is
 built and binds the table into every recording's `PaintContext`. The walk,
 and a painter family calling another family, dispatch through it; calls
@@ -529,8 +541,10 @@ returns direct-update outcomes in the result. Outputs are borrowed reads:
 `Artifact()` (the committed `PaintArtifact`, for Layerize) and `Query()`
 (a `paint::queries::PaintQuery` view over the live PaintLayers, for
 Interaction hit testing). Outside `crates/paint` code names only these
-doors and the `paint::{mutation, artifact, queries}` topics
-(`paint::testing` in tests); `tools/crate_ladder` (`paint_three_doors`)
+doors and the `paint::{registry, mutation, artifact, queries}` topics.
+The assembly root can supply a restricted table through `paint::registry`.
+Document resets preserve the selected table and clear per-document state.
+Tests may also name `paint::testing`. `tools/crate_ladder` (`paint_three_doors`)
 enforces it.
 Trace categories: `prepaint`, `paint_walk`, and for the recording counters
 and spans `paint_reuse` (cache hits), `paint_record` (ops and items),
@@ -1079,9 +1093,9 @@ swap/present are host responsibilities.
   `Page::new(config)` consumes a `PageConfig` on the document sequence.
   The config borrows its context and optional platform services. A window
   host may capture `WindowServices::page_services()` on the UI sequence
-  and pass that value to `PageConfig::new`. `PageConfig::standalone` works
-  without window services. Both register `InteractionModule::FULL`.
-  `PageConfig::preview` omits interaction and script. Keep the Document's
+  and supply it in `PageConfig::platform`. `PageConfig::new` takes the context,
+  CSS size and live rendering instances. Set interaction and scripts explicitly.
+  Keep the Document's
   lifecycle and the compositor independent of widget input. The module
   registers scheduled widget dispatch for task turns, BeginFrame and
   in-process impl requests, plus visual hit testing after a frame. The

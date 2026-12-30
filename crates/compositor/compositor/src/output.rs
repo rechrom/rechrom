@@ -4,5 +4,6 @@
 
 pub use compositor_input::input_handler::TouchPanEnd;
 pub use crate::engine::{
+    IImplCompositorEngine,
     CompositorError, CompositorInputEffect, CompositorOutput, CompositorPaintInputKind,
 };

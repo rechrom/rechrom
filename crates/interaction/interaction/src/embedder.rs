@@ -203,7 +203,7 @@ pub mod hit_test {
     pub use crate::hit_testing_unit::cursor::{
         CursorScreenInfo, PreparedResidentCursorQuery, QueryPreparedResidentBlockBounds,
         QueryPreparedResidentScrollContainer, ResidentCursorError, ResidentCursorHostMetrics,
-        ResidentDOMNodes,
+        ResidentCursorImageFailure, ResidentDOMNodes,
     };
     pub use crate::hit_testing_unit::pointer_hit_test::{
         FramePointerFrame, FramePointerGeometry, InteractionTextSettings, PointerGeometryError,
@@ -317,3 +317,6 @@ pub mod timing {
         PresentationTimeRequest, PresentationTimingDetails,
     };
 }
+
+pub use crate::engine::lifecycle::{IInteractionEngine, PageInteractionQueries};
+pub use interaction_scrolling::core::frame::local_frame_scroll::TimeTicks as InteractionTimeTicks;

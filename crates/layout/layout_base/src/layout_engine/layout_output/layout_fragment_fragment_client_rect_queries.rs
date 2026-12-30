@@ -67,7 +67,7 @@ fn find_path<'a>(
         false
     }
 
-    let root = DynamicTo::<LayoutBox>(output.engine.tree_.as_ref()?.Root() as *const _);
+    let root = DynamicTo::<LayoutBox>(output.engine.GetLayoutTree()?.Root() as *const _);
     let root = unsafe { root.as_ref() }?;
     let mut path = Vec::new();
     for fragment in root.PhysicalFragments() {
@@ -106,7 +106,7 @@ pub(super) fn transform_to_root(
         let mut svg_viewport = None;
         let mut svg_local = None;
         if let Some(object) = object.filter(|o| o.IsSVG()) {
-            if let Some(query) = output.engine.algorithms_.svg_support.paint_geometry {
+            if let Some(query) = output.engine.LayoutTables().0.svg_support.paint_geometry {
                 (svg_local, svg_viewport, _) = query(object);
             }
         }
@@ -183,10 +183,7 @@ pub(super) fn svg_client_quads(node: &LayoutNode<'_>) -> Option<Vec<gfx::QuadF>>
     if !object.IsSVGChild() || object.IsSVGForeignObject() || object.IsText() {
         return None;
     }
-    let _scope = LayoutPassScope::new(
-        &node.output.engine.algorithms_,
-        &node.output.engine.objects_,
-    );
+    let _scope = node.output.engine.NativeScrollPassScope();
     let mut quads = Vec::new();
     // DynamicTo<SVGGraphicsElement>(this). Every SVG object class that is
     // not a graphics element's (resources, gradient stops) is a hidden
@@ -221,10 +218,7 @@ pub(super) fn client_rects(node: &LayoutNode<'_>) -> Vec<LayoutRect> {
             })
             .collect();
     }
-    let _scope = LayoutPassScope::new(
-        &node.output.engine.algorithms_,
-        &node.output.engine.objects_,
-    );
+    let _scope = node.output.engine.NativeScrollPassScope();
     let mut trace = crate::layout_commit::fragment_trace::client_rects();
     let mut rects = Vec::new();
     if node.object.IsLayoutInline() && !node.object.IsSVG() {

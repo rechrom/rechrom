@@ -8,7 +8,7 @@ impl DocumentResourceFetcher {
     // document's slot on replacement, with new PaintImage pixels and revision.
     pub fn SetEmbeddedImage(
         &self,
-        loader: &loader::FrameLoader,
+        loader: &dyn loader::IFrameLoaderEngine,
         source: &str,
         bitmap: &image_resource::ImmutableImageBitmap,
         client: &mut dyn DocumentResourceFetcherClient,

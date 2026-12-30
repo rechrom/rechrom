@@ -21,7 +21,7 @@ pub(super) fn StyleClean(document: &Document) -> bool {
 
 /// PrePaint can walk `doc`'s resident LayoutView result.
 pub(super) fn HasPaintReadyLayoutResult(doc: &FrameDocument) -> bool {
-    doc.layout
+    doc.Layout()
         .borrow()
         .GetLayoutResult()
         .is_some_and(|result| PaintFragmentCursor::TryFromHandle(result.Handle()).is_some())
@@ -33,7 +33,7 @@ impl PageState {
     /// (post_style_update_scope.Apply());` (document.cc:2646-2662). A recalc
     /// that consumed a provisional font metric runs again once FontCache
     /// answered (CSSFontSelector::FontsNeedUpdate).
-    pub(crate) fn UpdateFrameStyle(&self, frame: &LocalFrame, doc: &FrameDocument) {
+    pub(super) fn ResolveFrameStyle(&self, frame: &LocalFrame, doc: &FrameDocument) {
         loop {
             if !self.UpdateFrameStyleOnce(frame, doc) {
                 return;
@@ -84,7 +84,7 @@ impl PageState {
         }
         // Element::PseudoStateChanged; StyleEngine dirties only on change.
         let interaction = *doc.interaction_state.borrow();
-        let _ = doc.style.borrow_mut().Apply(
+        let _ = doc.Style().borrow_mut().Apply(
             &mut doc.document.borrow_mut(),
             style::mutation::StyleMutation::InteractionStateChanged(interaction),
         );
@@ -100,7 +100,7 @@ impl PageState {
         lifecycle.AdvanceTo(LifecycleState::InStyleRecalc);
         loop {
             let style_complete = {
-                let mut style_engine = doc.style.borrow_mut();
+                let mut style_engine = doc.Style().borrow_mut();
                 let mut document = doc.document.borrow_mut();
                 document.GetDocumentMut().UpdateSVGUseInstances();
                 let mut heap_scope = foundation::LayoutHeapScope::new();
@@ -139,7 +139,7 @@ impl PageState {
             }
             // CSSFontSelector::WillUseFontData: only a consumed metric (ex,
             // ch, a measured width) needs another pass.
-            let metrics_pending = doc.style.borrow_mut().TakeFontMetricsPending();
+            let metrics_pending = doc.Style().borrow_mut().TakeFontMetricsPending();
             let font_completion = self.CompleteSystemFontQueries(doc);
             if !style_complete && !font_completion.changed {
                 panic!("native custom style has no usable font after completing its source queries");
@@ -148,7 +148,7 @@ impl PageState {
                 break;
             }
             // CSSFontSelector::FontsNeedUpdate -> StyleEngine::FontsNeedUpdate.
-            let _ = doc.style.borrow_mut().Apply(
+            let _ = doc.Style().borrow_mut().Apply(
                 &mut doc.document.borrow_mut(),
                 style::mutation::StyleMutation::FontsNeedUpdate,
             );
@@ -164,7 +164,7 @@ impl PageState {
     /// CSSAnimations::MaybeApplyPendingUpdate (css_animations.cc) and its
     /// compositor half. Returns whether the animated style changed.
     fn ApplyPendingCSSAnimationUpdate(&self, frame: &LocalFrame, doc: &FrameDocument) -> bool {
-        let update = doc.style.borrow_mut().TakePendingAnimationUpdate();
+        let update = doc.Style().borrow_mut().TakePendingAnimationUpdate();
         if update.IsEmpty() {
             return false;
         }
@@ -221,7 +221,7 @@ impl PageState {
             height: f64::from(size.height()) / zoom,
         };
         let changed = doc.view.size.replace(size) != size || doc.view.layout_size.get() != css_size;
-        if !changed && doc.layout.borrow().Query().Output().is_some() {
+        if !changed && doc.Layout().borrow().Query().Output().is_some() {
             return Some(false);
         }
         let width = css_size.width.round() as i32;
@@ -237,7 +237,7 @@ impl PageState {
             window.ResizeViewport(f64::from(width), f64::from(height), environment.device_pixel_ratio);
         }
         let media = doc.MediaFacts(self);
-        let invalidation = doc.style.borrow_mut().Apply(
+        let invalidation = doc.Style().borrow_mut().Apply(
             &mut doc.document.borrow_mut(),
             style::mutation::StyleMutation::FrameMediaChanged(&media),
         );
@@ -259,22 +259,22 @@ impl PageState {
         }
         let mut trace = browser_tracing::span("lifecycle", "Page.UpdateFrameScrollOffsets");
         trace.set("pending_scrolls", doc.document.PendingScrollUpdateCount() as f64);
-        let document::PendingScrollUpdates { updates, compositor_owned } = doc.document.TakePendingScrollUpdates();
-        let scrollers: Vec<u64> = updates.iter().map(|update| update.node_id).collect();
+        let document::PendingScrollUpdates { updates: scrollers, compositor_owned } =
+            doc.document.TakePendingScrollUpdates();
         let style_impact = doc.document.borrow().GetStyleImpact();
         // The offsets sit on their areas: a layout covers them.
         let relayout = || {
             doc.document.borrow_mut().InvalidateLayoutGeometry();
             doc.document.borrow().GetDocument().Lifecycle().ScheduleLayout();
         };
-        if style_impact.layout || style_impact.reattach || !HasPaintReadyLayoutResult(doc) {
+        if self.paint.is_none() || style_impact.layout || style_impact.reattach || !HasPaintReadyLayoutResult(doc) {
             return relayout();
         }
         // CullRect::HasScrolledEnough (cull_rect_updater.cc) per scroller.
         let admission = {
             let owner = doc.document.borrow();
-            self.paint_engine.borrow().ScrollCullRectAdmission(
-                &doc.layout.borrow(),
+            self.PaintEngine().borrow().ScrollCullRectAdmission(
+                &*doc.Layout().borrow(),
                 owner.GetDocument(),
                 &scrollers,
             )
@@ -290,7 +290,7 @@ impl PageState {
             heap_scope.DeferCollection();
             let owner = doc.document.borrow();
             let until = Until::Scroll { offset_only: true, refresh_cull_rect: admission.refresh_cull_rect };
-            doc.layout.borrow_mut().Update(owner.GetDocument(), until).scroll.expect("Until::Scroll reports its outcome")
+            doc.Layout().borrow_mut().Update(owner.GetDocument(), until).scroll.expect("Until::Scroll reports its outcome")
         };
         lifecycle.AdvanceTo(LifecycleState::AfterPerformLayout);
         lifecycle.AdvanceTo(LifecycleState::LayoutClean);
@@ -339,7 +339,7 @@ impl PageState {
             return false;
         }
         match purpose {
-            LayoutUpdateKind::Layout => doc.layout.borrow().Query().Output().is_some(),
+            LayoutUpdateKind::Layout => doc.Layout().borrow().Query().Output().is_some(),
             LayoutUpdateKind::Paint => {
                 owner.GetStyleImpact().IsEmpty() && HasPaintReadyLayoutResult(doc)
             }
@@ -391,7 +391,7 @@ impl PageState {
                     // LayoutObjectTreeBuilder::Attach, then the attachment
                     // callbacks with the borrows released.
                     let _trace = browser_tracing::span("layout", "Page.SynchronizeLayoutTree");
-                    let mut layout = doc.layout.borrow_mut();
+                    let mut layout = doc.Layout().borrow_mut();
                     let mut document = doc.document.borrow_mut();
                     layout.Apply(
                         document.GetDocument(),
@@ -408,7 +408,7 @@ impl PageState {
                             LayoutMutation::ImagesChanged(resources.Images()),
                         );
                     }
-                    document.UpdateLayoutTree(&mut layout, &doc.interaction_state.borrow());
+                    document.UpdateLayoutTree(&mut *layout, &doc.interaction_state.borrow());
                 }
                 dom::attribute_lifecycle::DrainAttributeLifecycle(&doc.document.Handle());
                 lifecycle.AdvanceTo(LifecycleState::InPerformLayout);
@@ -420,7 +420,7 @@ impl PageState {
                         let mut heap_scope = foundation::LayoutHeapScope::new();
                         heap_scope.DeferCollection();
                         let owner = doc.document.borrow();
-                        doc.layout
+                        doc.Layout()
                             .borrow_mut()
                             .Update(owner.GetDocument(), Until::Settled(purpose))
                     };
@@ -437,7 +437,7 @@ impl PageState {
                         let completion = self.CompleteSystemFontQueries(doc);
                         if completion.changed {
                             let owner = doc.document.borrow();
-                            let mut layout = doc.layout.borrow_mut();
+                            let mut layout = doc.Layout().borrow_mut();
                             layout.Apply(owner.GetDocument(), LayoutMutation::FontFallbackChanged);
                             if completion.bindings_changed {
                                 layout.Apply(owner.GetDocument(), LayoutMutation::FontCatalogChanged);
@@ -481,7 +481,7 @@ impl PageState {
                 if completed == 0 {
                     break;
                 }
-                let _relayout = doc.layout.borrow_mut().Apply(
+                let _relayout = doc.Layout().borrow_mut().Apply(
                     doc.document.borrow().GetDocument(),
                     LayoutMutation::InvalidateLayoutForFontUpdates,
                 );
@@ -513,18 +513,18 @@ impl PageState {
                 }
             }
             self.EnqueueFrameLayoutScrollEvents(doc);
-            if !doc.style.borrow().Query().NeedsContainerSizes() {
+            if !doc.Style().borrow().Query().NeedsContainerSizes() {
                 return (updated, laid_out);
             }
             let sizes = {
                 let _document_lease = LeaseLayoutDocument(&doc.document);
-                doc.layout.borrow().Query().ContainerQuerySizes()
+                doc.Layout().borrow().Query().ContainerQuerySizes()
             };
             // The cited gap (style_engine.cc:3865): Blink calls
             // UpdateStyleAndLayoutTreeForContainer from layout.
             let mut published = sizes.iter().map(|size| (size.node_id, size.width, size.height));
             let changed = !doc
-                .style
+                .Style()
                 .borrow_mut()
                 .Apply(
                     &mut doc.document.borrow_mut(),
@@ -561,7 +561,7 @@ impl PageState {
     fn UpdateCustomScrollbarStyles(&self, doc: &FrameDocument) -> bool {
         let requests = {
             let _document_lease = LeaseLayoutDocument(&doc.document);
-            doc.layout.borrow().Query().PendingCustomScrollbarStyleRequests()
+            doc.Layout().borrow().Query().PendingCustomScrollbarStyleRequests()
         };
         if requests.is_empty() {
             return false;
@@ -574,7 +574,7 @@ impl PageState {
         let mut heap_scope = foundation::LayoutHeapScope::new();
         for request in requests {
             let resolved = {
-                let mut style_engine = doc.style.borrow_mut();
+                let mut style_engine = doc.Style().borrow_mut();
                 let mut document = doc.document.borrow_mut();
                 let node = request.style_source_node_id;
                 match request.scrollbar {
@@ -604,7 +604,7 @@ impl PageState {
                 .collect::<Vec<_>>();
             let invalidation = {
                 let owner = doc.document.borrow();
-                doc.layout.borrow_mut().Apply(
+                doc.Layout().borrow_mut().Apply(
                     owner.GetDocument(),
                     LayoutMutation::CustomScrollbarStyles { request, styles: &styles },
                 )
@@ -628,7 +628,7 @@ impl PageState {
         // (paint_layer_scrollable_area.cc:478-482); forward them now that
         // the layout which moved the areas returned.
         doc.UpdateCompositorScrollOffsets();
-        let moved = doc.layout.borrow().Scroll().TakeScrollEventTargets();
+        let moved = doc.Layout().borrow().Scroll().TakeScrollEventTargets();
         for node_id in moved {
             let is_element = {
                 let owner = doc.document.borrow();
@@ -655,12 +655,14 @@ impl PageState {
         if !impact.paint || impact.layout || impact.reattach {
             return false;
         }
-        let nodes = self.paint_engine.borrow().AnimationTargetedNodes().to_vec();
+        let Some(paint) = &self.paint else { return false };
+        let paint = paint.paint().borrow();
+        let nodes = paint.AnimationTargetedNodes();
         if nodes.is_empty() {
             return false;
         }
         let owner = doc.document.borrow();
-        owner.UpdateAnimatedPaintInputs(&mut doc.layout.borrow_mut(), &nodes)
+        owner.UpdateAnimatedPaintInputs(&mut *doc.Layout().borrow_mut(), nodes)
     }
 
     /// Document::UpdateStyleAndLayout's body for `frame`'s Document `doc`:
@@ -745,7 +747,16 @@ impl PageState {
         if self.UpdateFrameStyleAndLayout(frame, &doc, purpose).is_none() {
             return Ok(());
         }
-        if doc.layout.borrow().GetLayoutResult().is_none() {
+        // Measurements read the resident LayoutView. Only fragment consumers
+        // require publication of the borrowed LayoutPaintOutput.
+        let ready = {
+            let layout = doc.Layout().borrow();
+            match purpose {
+                LayoutUpdateKind::Layout => layout.Query().Output().is_some(),
+                LayoutUpdateKind::Paint => layout.GetLayoutResult().is_some(),
+            }
+        };
+        if !ready {
             return Err(io::Error::other("a laid-out LocalFrameView has no LayoutView result"));
         }
         for child in tree.Children(frame.state.Identity()) {
@@ -759,7 +770,7 @@ impl PageState {
 // ScrollableArea reads of ScrollMarkerGroupData::ChooseMarkerRecursively
 // (scroll_marker_group_data.cc:83-125,450-614); impl here over the frame's
 // LayoutEngine, whose scroll view answers by node id.
-struct FrameScrollMarkerLayout<'a>(&'a layout::LayoutEngine);
+struct FrameScrollMarkerLayout<'a>(&'a dyn layout::lifecycle::ILayoutEngine);
 
 impl dom::persistent_document::ScrollMarkerLayout for FrameScrollMarkerLayout<'_> {
     fn IsScrollContainer(&self, node_id: u64) -> bool {
@@ -814,10 +825,10 @@ impl PageState {
         let choices = {
             let _document_lease = LeaseLayoutDocument(&doc.document);
             let owner = doc.document.borrow();
-            let layout = doc.layout.borrow();
+            let layout = doc.Layout().borrow();
             owner
                 .GetDocument()
-                .ChooseScrollMarkerSnapshots(&FrameScrollMarkerLayout(&layout))
+                .ChooseScrollMarkerSnapshots(&FrameScrollMarkerLayout(&*layout))
         };
         doc.document
             .borrow_mut()
@@ -838,7 +849,7 @@ impl PageState {
             if !frame.IsLocalRoot() && doc.view.ShouldSkipLifecycle(&doc) {
                 continue;
             }
-            if doc.layout.borrow().GetLayoutResult().is_none() {
+            if doc.Layout().borrow().GetLayoutResult().is_none() {
                 continue;
             }
             re_run_lifecycles |= self.UpdateFrameScrollMarkerSnapshots(&doc);
@@ -872,7 +883,7 @@ impl PageState {
             for (group, marker, apply_snap_alignment) in updates {
                 let result = {
                     let _document_lease = LeaseLayoutDocument(&doc.document);
-                    doc.layout
+                    doc.Layout()
                         .borrow_mut()
                         .ScrollMut()
                         .ScrollSelectedScrollMarkerIntoView(group, marker, apply_snap_alignment)

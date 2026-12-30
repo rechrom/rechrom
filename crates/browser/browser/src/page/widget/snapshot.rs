@@ -22,35 +22,50 @@ type RootPass = CompositorRenderPass<
     >,
 >;
 
-#[derive(Default)]
-pub(super) struct SnapshotCompositor {
-    insets: Cell<ViewportInsets>,
-}
+/// A full-damage root picture for the synchronous frame sink.
+pub type SnapshotFrame = SubmittedFrame<RootPass>;
 
-impl PageCompositor for SnapshotCompositor {
-    fn ViewportInsets(&self) -> &Cell<ViewportInsets> {
-        &self.insets
-    }
-
-    fn Composite(
-        &self,
-        _widget: &WebFrameWidget,
-        artifact: &Arc<paint::artifact::PaintArtifact>,
-        mut target: FrameTarget<'_>,
-    ) -> io::Result<RenderUpdate> {
-        let frame = self.BuildFrame(artifact, target.width, target.height, target.scale)?;
-        target.SubmitFrame((), frame)
-    }
-}
-
-impl SnapshotCompositor {
-    fn BuildFrame(
+/// Build a single root picture for the requested physical viewport.
+/// The widget submits the frame to the same sink as the built-in compositor.
+pub trait SnapshotFrameBuilder {
+    fn build_frame(
         &self,
         artifact: &Arc<paint::artifact::PaintArtifact>,
         width: u32,
         height: u32,
         scale: f64,
-    ) -> io::Result<SubmittedFrame<RootPass>> {
+    ) -> io::Result<SnapshotFrame>;
+}
+
+#[derive(Default)]
+pub struct SnapshotCompositor;
+
+impl FrameTarget<'_> {
+    pub fn submit(mut self, frame: SnapshotFrame) -> io::Result<RenderUpdate> {
+        self.SubmitFrame((), frame)
+    }
+}
+
+impl<T: SnapshotFrameBuilder> ICompositorEngine for T {
+    fn Composite(
+        &self,
+        _widget: &WebFrameWidget,
+        artifact: &Arc<paint::artifact::PaintArtifact>,
+        target: FrameTarget<'_>,
+    ) -> io::Result<RenderUpdate> {
+        let frame = self.build_frame(artifact, target.width, target.height, target.scale)?;
+        target.submit(frame)
+    }
+}
+
+impl SnapshotFrameBuilder for SnapshotCompositor {
+    fn build_frame(
+        &self,
+        artifact: &Arc<paint::artifact::PaintArtifact>,
+        width: u32,
+        height: u32,
+        scale: f64,
+    ) -> io::Result<SnapshotFrame> {
         let viewport = InitialCompositorViewport(width, height, scale, true)?;
         let output = Rect::FromXYWH(0, 0, viewport.size.width(), viewport.size.height());
         // Layout already applied its zoom to the recorded coordinates.

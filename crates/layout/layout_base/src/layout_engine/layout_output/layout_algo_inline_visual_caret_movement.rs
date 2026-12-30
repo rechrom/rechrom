@@ -400,10 +400,7 @@ impl LayoutNode<'_> {
         position: &PositionWithAffinity,
         options: crate::EditingPositionOptions,
     ) -> Option<EditingCaretDirections> {
-        let _scope = crate::internal::layout_pass_scope::LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let caret = crate::layout_algo_inline_editing_caret::ResolveForObject(
             self.object,
             position,
@@ -425,10 +422,7 @@ impl LayoutNode<'_> {
         bar_width: f64,
     ) -> Option<foundation::LayoutUnit> {
         use crate::internal::map_coordinates_flags::{MapCoordinatesFlags, MapCoordinatesMode};
-        let _scope = crate::internal::layout_pass_scope::LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let caret = crate::layout_algo_inline_editing_caret::ResolveForObject(
             self.object,
             position,
@@ -468,10 +462,7 @@ impl LayoutNode<'_> {
         entered_bidi_run: bool,
         direction: VisualCaretMoveDirection,
     ) -> VisualCaretMoveResult {
-        let _scope = crate::internal::layout_pass_scope::LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let right = direction == VisualCaretMoveDirection::Right;
         let state = ResolveStartState(self.object, position, input_bidi_level);
         if state.fragment.IsNull() {

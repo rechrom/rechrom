@@ -4,6 +4,7 @@
 //! connected after their owning source files have been translated.
 
 use std::sync::Arc;
+pub(crate) mod engine_lifecycle;
 pub mod drag_image;
 
 // Immutable resource catalog retained by compositor PaintRecord leases.
@@ -1056,7 +1057,6 @@ fn RecordPaint(
 /// and PaintControllerPersistentData in Blink. Completed nodes retain local
 /// geometry plus the shared immutable Layout paint payload; no layout-root
 /// owner or borrowed snapshot is retained.
-#[derive(Default)]
 pub struct PaintEngine {
     allocator: memory_allocator::MemoryAllocator,
     pre_paint: PrePaintTreeWalk,
@@ -1102,14 +1102,14 @@ pub struct PaintEngine {
     /// `PaintMutation::CompositorScrollOffsetChanged`: the scrollers whose
     /// offsets cc already applied. The next Update updates their scroll
     /// translations directly. Consumed by that Update.
-    compositor_scrollers: Vec<u64>,
+    compositor_scrollers: Vec<layout::values::PendingScrollUpdate>,
     /// LocalFrameView's base background facts
     /// (`PaintMutation::SetBaseBackgroundColor`) applied to the document
     /// resources each recording publishes.
     frame_resources: FrameResourceOverride,
     /// The painter entry points (`CreatePainterRegistry`), filled once when
     /// the engine is built and bound into every recording's PaintContext.
-    painters: RegisteredPainters,
+    painters: crate::registry::PainterRegistry,
     /// FrameCaret::effect_, the caret's persistent effect node, lent to each
     /// recording (frame_caret.cc:67-72).
     caret_effect: paint_painter_base::paint_context::CaretEffectNode,
@@ -1223,13 +1223,9 @@ fn SameEditingPaintInputs(last: &EditingPaintState, editing: &EditingPaintState)
     &normalized == last
 }
 
-/// The PaintEngine's painter table, registered once at construction.
-struct RegisteredPainters(paint_painter_base::PainterRegistry);
-
-impl Default for RegisteredPainters {
+impl Default for PaintEngine {
     fn default() -> Self {
-        let svg = foundation::WEB_MODULES.svg.map(|_| paint_painter_svg::registration::Register as _);
-        Self(crate::CreatePainterRegistry(svg))
+        Self::new_in(Default::default())
     }
 }
 
@@ -1237,16 +1233,47 @@ impl PaintEngine {
     pub fn new() -> Self {
         Self::default()
     }
+
     pub fn new_in(allocator: memory_allocator::MemoryAllocator) -> Self {
+        Self::with_registry_in(allocator, crate::registry::Full())
+    }
+
+    /// Bind the selected families for the lifetime of the engine. Construct
+    /// directly so a restricted registry never references the full factory.
+    pub fn with_registry_in(
+        allocator: memory_allocator::MemoryAllocator,
+        painters: crate::registry::PainterRegistry,
+    ) -> Self {
         Self {
             pre_paint: PrePaintTreeWalk::new_in(allocator.child("PrePaint")),
             allocator,
-            ..Self::default()
+            painters,
+            retained_scroll_state: None,
+            retained_scroll_state_initialized: false,
+            persistent_data: Default::default(),
+            performance: Default::default(),
+            animation_targeted_nodes: Vec::new(),
+            foreign_layers: Default::default(),
+            changed_foreign_layers: Vec::new(),
+            link_highlight: None,
+            link_highlight_changed: false,
+            recorded_since_commit: false,
+            repainted_since_commit: false,
+            published_property_epoch: 0,
+            last_editing: None,
+            retained_pre_paint: None,
+            pending_updates_executed: false,
+            scroll_offset_changed: false,
+            compositor_scrollers: Vec::new(),
+            frame_resources: Default::default(),
+            caret_effect: Default::default(),
         }
     }
+
     pub fn ResetForDocument(&mut self) {
-        *self = Self::new_in(self.allocator.clone());
+        *self = Self::with_registry_in(self.allocator.clone(), self.painters);
     }
+
     fn PaintInternal(
         &mut self,
         layout_output: &layout::result::LayoutPaintOutput<'_>,
@@ -1291,7 +1318,7 @@ impl PaintEngine {
             prepared,
             reuse_admissible,
             &mut self.frame_resources,
-            &self.painters.0,
+            &self.painters,
             layout_output,
             self.link_highlight.as_mut(),
             &self.caret_effect,
@@ -1456,7 +1483,7 @@ impl PaintEngine {
 
     /// Interaction's borrowed hit-test view of the live PrePaint state.
     pub fn Query(&self) -> crate::queries::PaintQuery<'_> {
-        crate::queries::PaintQuery::new(&self.pre_paint, &self.caret_effect)
+        self
     }
 
     /// CullRectUpdater's decision for a scroll-only update of `scrollers`,
@@ -1470,16 +1497,18 @@ impl PaintEngine {
     /// LayoutView result. `document` is leased for the read.
     pub fn ScrollCullRectAdmission(
         &self,
-        layout: &layout::LayoutEngine,
+        layout: &dyn layout::lifecycle::ILayoutEngine,
         document: &layout::lifecycle::LayoutDocument,
-        scrollers: &[u64],
+        scrollers: &[layout::values::PendingScrollUpdate],
     ) -> Option<ScrollCullRectAdmission> {
         let mut trace = browser_tracing::span("prepaint", "CullRectUpdater.ScrollAdmission");
         let _document_lease = layout::lifecycle::DocumentLease::new(document);
         let result = layout.GetLayoutResult()?;
-        let refresh_cull_rect = scrollers.iter().any(|&id| {
+        let scroll = layout.Scroll();
+        let refresh_cull_rect = scrollers.iter().any(|update| {
+            let id = update.node_id;
             let (Some(scroller), Some(offset)) =
-                (result.ScrollerPaintCursor(id), layout.Scroll().ScrollOffset(id))
+                (result.ScrollerPaintCursor(id), scroll.ScrollOffset(id))
             else {
                 return false;
             };
@@ -1489,7 +1518,7 @@ impl PaintEngine {
                 offset,
             )
         });
-        let all_resident = scrollers.iter().all(|&id| result.HasLayoutObjectForNode(id));
+        let all_resident = scrollers.iter().all(|update| result.HasLayoutObjectForNode(update.node_id));
         trace.set("scrollers", scrollers.len() as f64);
         trace.set("changed_enough", refresh_cull_rect as u8 as f64);
         trace.set("all_resident", all_resident as u8 as f64);
@@ -1542,6 +1571,11 @@ impl PaintEngine {
     /// (LocalFrameView::UpdateLifecyclePhases, local_frame_view.cc:2315-2430;
     /// RunPrePaintLifecyclePhase 2884-2937; PaintTree 3137-3242).
     pub fn Update(&mut self, input: PaintUpdateInput<'_, '_>, until: Until) -> PaintUpdateResult {
+        // PrePaint can allocate LayoutBoxRareData while saving previous
+        // geometry. A caller painting a resident result directly may have
+        // already left Layout's heap scope.
+        let mut paint_scope = foundation::LayoutHeapScope::new();
+        paint_scope.AllowUnchangedReuse();
         let PaintUpdateInput {
             layout,
             dom,
@@ -1693,7 +1727,7 @@ impl PaintEngine {
         document: Option<canvas::CanvasDocumentIdentity>,
         retained: Option<PreparedPrePaint>,
         scroll_offset_changed: bool,
-        compositor_scrollers: &[u64],
+        compositor_scrollers: &[layout::values::PendingScrollUpdate],
         holds_cycle: bool,
         result: &mut PaintUpdateResult,
     ) -> bool {
@@ -1904,7 +1938,7 @@ impl PaintEngine {
             &mut self.pre_paint,
             &mut self.retained_scroll_state,
             &mut self.retained_scroll_state_initialized,
-            &self.painters.0,
+            &self.painters,
         );
         trace.set("records_reused", result.is_ok() as u8 as f64);
         if result.is_ok() {
@@ -1945,7 +1979,7 @@ impl PaintEngine {
     fn DirectlyUpdateCompositorScrollOffsets(
         &mut self,
         layout_output: &layout::result::LayoutPaintOutput<'_>,
-        scrollers: &[u64],
+        scrollers: &[layout::values::PendingScrollUpdate],
     ) -> Result<
         crate::scroll_paint_update::ScrollPropertyUpdate,
         crate::scroll_paint_update::ScrollPaintInvalidation,
@@ -2206,9 +2240,16 @@ impl PaintEngine {
                 // The same SetNeedsPaintPropertyUpdate for an offset cc
                 // already applied; the next Update updates the translations
                 // directly.
-                for scroller in scrollers {
-                    if !self.compositor_scrollers.contains(&scroller) {
-                        self.compositor_scrollers.push(scroller);
+                // Document already coalesced each batch by node. Move its
+                // allocation across the boundary. Only a second batch before
+                // Paint needs merging, keeping the first origin for each node.
+                if self.compositor_scrollers.is_empty() {
+                    self.compositor_scrollers = scrollers;
+                } else {
+                    for update in scrollers {
+                        if !self.compositor_scrollers.iter().any(|s| s.node_id == update.node_id) {
+                            self.compositor_scrollers.push(update);
+                        }
                     }
                 }
                 LifecycleInvalidation::PAINT

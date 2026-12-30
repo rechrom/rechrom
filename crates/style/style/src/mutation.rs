@@ -10,7 +10,13 @@ use layout_style::style::menu_list_inner_style::MenuListNativeThemeMetrics;
 
 use dom::UserInteractionState;
 
+/// The process-wide default sheets and newly parsed document sheets enter
+/// through the same style inputs as sheets supplied by an embedder.
+pub use crate::{InitializeUserAgentStyleSheets, ParseCSSIn, ParseCSSWithBaseIn};
+
 pub enum StyleMutation<'a> {
+    /// Complete initial attachment of an injected engine using the Page's FontCache.
+    AttachFontEngine(font_engine::FontEngineHandle),
     /// The media environment (viewport, DPR, preferred/forced color scheme,
     /// pointer/hover, ...) the Page computed for this Document.
     /// cpp: style_engine.cc:636-646 StyleEngine::MediaQueryAffectingValueChanged;

@@ -170,10 +170,7 @@ impl LayoutNode<'_> {
         absolute_line_direction_point: LayoutUnit,
         only_editable_leaves: bool,
     ) -> EditingLinePositionResult {
-        let _scope = crate::internal::layout_pass_scope::LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let Some(caret) = crate::layout_algo_inline_editing_caret::ResolveForObject(
             self.object,
             position,
@@ -204,10 +201,7 @@ impl LayoutNode<'_> {
         next: bool,
         only_editable_leaves: bool,
     ) -> EditingLinePositionResult {
-        let _scope = crate::internal::layout_pass_scope::LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let Some(caret) = crate::layout_algo_inline_editing_caret::ResolveForObject(
             self.object,
             position,

@@ -294,16 +294,13 @@ impl LayoutNode<'_> {
     /// the canonical DOM facts supplied with this node, including non-control
     /// UA roots; the text-control-specific native control_host_ is not reused.
     pub fn EditingInlineContentsBlockIdentity(&self) -> Option<EditingInlineContentsBlockIdentity> {
-        let _scope = crate::layout_engine::LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let node = self.object.NonPseudoDOMNode()?;
         let object = unsafe { LayoutObjectFromNode(node).as_ref() }?;
         let flow = ComputeInlineContentsAsBlockFlow(object)?;
         if flow.IsAnonymous() {
             if let Some(host_id) = node.EditingNodeFacts().user_agent_shadow_host_id {
-                let host = self.output.engine.tree_.as_ref()?.OutputNode(host_id)?;
+                let host = self.output.engine.GetLayoutTree()?.OutputNode(host_id)?;
                 return CreateInlineContentsFromBlockFlow(flow, host);
             }
         }

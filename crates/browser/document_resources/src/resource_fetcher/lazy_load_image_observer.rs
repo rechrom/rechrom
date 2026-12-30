@@ -69,7 +69,7 @@ impl DocumentResourceFetcher {
     /// Returns the number of image loads started or reprioritised.
     pub fn UpdateLazyLoadIntersections(
         &self,
-        layout: &layout::LayoutEngine,
+        layout: &dyn layout::lifecycle::ILayoutEngine,
         viewport: (f64, f64),
         load_event_finished: bool,
     ) -> io::Result<usize> {

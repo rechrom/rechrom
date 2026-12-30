@@ -26,10 +26,7 @@ impl LayoutNode<'_> {
         quads
     }
     pub fn SpatialNodeRectInRootFrame(&self) -> PhysicalRect {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let object = self.object;
         let local = if object.IsSVGText() {
             object.DecoratedBoundingBox()
@@ -58,10 +55,7 @@ impl LayoutNode<'_> {
         rect
     }
     pub fn SpatialLineBoxes(&self) -> i32 {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         if !self.object.IsNonAtomicInline() {
             return 1;
         }
@@ -76,10 +70,7 @@ impl LayoutNode<'_> {
         mut rect: PhysicalRect,
         line_boxes: Option<i32>,
     ) -> PhysicalRect {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let object = self.object;
         if !object.IsInline() || object.IsLayoutReplaced() || object.IsButtonOrInputButton() {
             return rect;
@@ -123,10 +114,7 @@ impl LayoutNode<'_> {
         visible: PhysicalRect,
         direction: SpatialNavigationDirection,
     ) -> PhysicalRect {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let quads = self.SpatialAbsoluteQuads(true);
         let first = |quad: &gfx::QuadF| {
             let mut rect = PhysicalRect::EnclosingRect(&quad.BoundingBox());
@@ -144,10 +132,7 @@ impl LayoutNode<'_> {
         }
     }
     pub fn SpatialBothOnTopmostPaintLayer(&self, other: &LayoutNode<'_>) -> bool {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let layer = self.object.PaintingLayer(-1);
         let Some(focused) = (unsafe { layer.as_ref() }) else {
             return false;
@@ -161,10 +146,7 @@ impl LayoutNode<'_> {
     /// HTMLAreaElement::ComputeAbsoluteRect cc96-108 uses the image origin
     /// with IgnoreTransforms, followed by its original cached area Path.
     pub fn SpatialImageMapOrigin(&self) -> gfx::PointF {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let point = self.object.LocalToAbsolutePointPhysical(
             &foundation::PhysicalOffset::default(),
             MapCoordinatesFlags::from_mode(MapCoordinatesMode::kIgnoreTransforms),

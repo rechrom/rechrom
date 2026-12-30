@@ -512,7 +512,7 @@ impl FrameDocument {
                 return;
             }
             let attached = self
-                .layout
+                .Layout()
                 .borrow()
                 .Pointer()
                 .HasLayoutObjectForNode(u64::from(id));

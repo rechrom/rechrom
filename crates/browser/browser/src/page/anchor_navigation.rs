@@ -123,7 +123,7 @@ impl FrameNavigationClient {
         self.Document()?;
         Some(self.Token())
     }
-    fn DocumentEngine(&self) -> Rc<DocumentEngine> {
+    fn DocumentEngine(&self) -> Rc<dyn document::engine::IDocumentEngine> {
         self.Document()
             .map(|document| document.document.clone())
             .expect("live Frame Document")
@@ -456,7 +456,7 @@ impl interaction::embedder::frame::doors::LocalFrameClient for FrameNavigationCl
 type TargetContinuation = Box<dyn FnOnce(Option<Rc<dyn AnchorNavigationTarget>>)>;
 pub(super) struct PendingAuxiliaryNavigation {
     source: Weak<FrameNavigationClient>,
-    document: Weak<DocumentEngine>,
+    document: Weak<dyn document::engine::IDocumentEngine>,
     document_token: [u64; 2],
     id: u64,
     request: NavigationRequest,
@@ -530,7 +530,7 @@ impl AnchorNavigationTarget for AuxiliaryNavigationTarget {
 struct LocalNavigationTarget {
     source: Weak<FrameNavigationClient>,
     destination: Rc<FrameNavigationClient>,
-    document: Weak<DocumentEngine>,
+    document: Weak<dyn document::engine::IDocumentEngine>,
     current: bool,
 }
 impl AnchorNavigationTarget for LocalNavigationTarget {

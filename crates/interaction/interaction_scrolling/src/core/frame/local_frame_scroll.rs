@@ -36,7 +36,6 @@ use layout::{
     values::{NativeLayoutSnapPlan, NativeLogicalScrollBoxFacts, NativeLogicalScrollNodeFacts, NativeScrollCompletionMode, NativeScrollFinishedPlan, NativeSnapAnimationState, NativeUserScrollAnimationRequest, NativeUserScrollAnimationState, NativeUserScrollAreaFacts, NativeUserScrollGranularity, NativeUserScrollPlan},
 };
 use interaction_hit_testing::frame::{FrameHost, FrameScheduler, InteractionFrameId};
-use layout::LayoutEngine;
 /// base::TimeTicks in the compositor clock domain the user ScrollAnimators
 /// tick in (scroll_animation::TimeTicks).
 pub use scroll_animation::TimeTicks;
@@ -81,12 +80,12 @@ pub struct FrameScrollDoors {
 impl FrameScrollDoors {
     /// A read of the frame's LayoutView through its FrameView. None while
     /// the frame has no view to lend.
-    fn Layout<T>(&self, query: impl FnOnce(&LayoutEngine) -> T) -> Option<T> {
+    fn Layout<T>(&self, query: impl FnOnce(&dyn layout::lifecycle::ILayoutEngine) -> T) -> Option<T> {
         (*self.host).ReadFrameView(self.frame, |view| query(view.layout)).ok()
     }
 
     /// The frame's LayoutEngine lent mutably (scroll sources).
-    fn LayoutMut<T>(&self, query: impl FnOnce(&mut LayoutEngine) -> T) -> Option<T> {
+    fn LayoutMut<T>(&self, query: impl FnOnce(&mut dyn layout::lifecycle::ILayoutEngine) -> T) -> Option<T> {
         (*self.host).MutateLayout(self.frame, query)
     }
 
@@ -221,11 +220,11 @@ struct FrameScrollOwner {
 }
 
 impl FrameScrollOwner {
-    fn Layout<T>(&self, query: impl FnOnce(&LayoutEngine) -> T) -> Option<T> {
+    fn Layout<T>(&self, query: impl FnOnce(&dyn layout::lifecycle::ILayoutEngine) -> T) -> Option<T> {
         self.doors.Layout(query)
     }
 
-    fn LayoutMut<T>(&self, query: impl FnOnce(&mut LayoutEngine) -> T) -> Option<T> {
+    fn LayoutMut<T>(&self, query: impl FnOnce(&mut dyn layout::lifecycle::ILayoutEngine) -> T) -> Option<T> {
         self.doors.LayoutMut(query)
     }
 

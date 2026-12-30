@@ -15,7 +15,7 @@ impl FrameDocument {
     /// Page's media preferences, `LocalFrame::MediaValues`).
     pub(super) fn CreateFetcher(
         frame: &Rc<LocalFrame>,
-        document: &Rc<DocumentEngine>,
+        document: &Rc<dyn document::engine::IDocumentEngine>,
         fetcher: Rc<ResourceFetcher>,
     ) -> Rc<DocumentResourceFetcher> {
         let environment = frame
@@ -32,6 +32,9 @@ impl FrameDocument {
             &resources,
             document.Handle(),
         );
+        if !frame.Page().is_some_and(|page| page.has_style) {
+            return resources;
+        }
         let media_frame = Rc::downgrade(frame);
         resources.SetResponsiveImageSelector(Rc::new(move |document, node, is_loaded| {
             let media = media_frame.upgrade()?.MediaValues()?;
@@ -82,6 +85,10 @@ impl FrameDocument {
         resources.SetResourceTimingContext(Some(Rc::new(FrameResourceTimingContext {
             document: Rc::downgrade(self),
         })));
+        let Some(style) = &self.style else {
+            *self.resources.borrow_mut() = Some(resources);
+            return;
+        };
         let receiver = Rc::downgrade(self);
         resources.SetStyleSheetReceiver(Rc::new(move |document, sheet| {
             let effects = DocumentEngine::AppendStyleSheetTo(document, sheet);
@@ -94,6 +101,19 @@ impl FrameDocument {
                 frame.ApplyInvalidation(effects.invalidation);
             }
         }));
+        if let Some(layout) = &self.layout {
+            layout.ConnectImages(self, &resources);
+        }
+        style.style()
+            .borrow()
+            .Query()
+            .CSSOMSource()
+            .BindReferrerPolicy(resources.ReferrerPolicyReadHandle());
+        self.connected_resources.SetResources(resources.clone());
+        *self.resources.borrow_mut() = Some(resources);
+    }
+
+    pub(super) fn ConnectLayoutImages(self: &Rc<Self>, resources: &DocumentResourceFetcher) {
         let lazy = Rc::downgrade(self);
         resources.SetHTMLImageLazyMonitoring(Rc::new(move |node, monitored| {
             let Some(doc) = lazy.upgrade() else {
@@ -117,8 +137,7 @@ impl FrameDocument {
             let Some(frame) = doc.CurrentFrame() else {
                 return;
             };
-            let Some(result) = doc
-                .layout
+            let Some(result) = doc.Layout()
                 .borrow_mut()
                 .Resources()
                 .UpdateHTMLImageResource(node, update)
@@ -132,13 +151,6 @@ impl FrameDocument {
             });
             frame.ScheduleVisualUpdate();
         }));
-        self.style
-            .borrow()
-            .Query()
-            .CSSOMSource()
-            .BindReferrerPolicy(resources.ReferrerPolicyReadHandle());
-        self.connected_resources.SetResources(resources.clone());
-        *self.resources.borrow_mut() = Some(resources);
     }
 
     /// The Document's resource client (ImageLoader / HTMLLinkElement event
@@ -173,6 +185,16 @@ impl FrameDocument {
     /// requests a resolved style's images from that element's recalc).
     /// Returns the number of completions delivered.
     pub(super) fn LoadResources(
+        self: &Rc<Self>,
+        allowance: usize,
+        rendering_opportunity: bool,
+        drain_render_blocking_styles: bool,
+    ) -> io::Result<usize> {
+        let Some(style) = &self.style else { return Ok(0) };
+        style.LoadResources(self, allowance, rendering_opportunity, drain_render_blocking_styles)
+    }
+
+    pub(super) fn LoadStyleResources(
         self: &Rc<Self>,
         allowance: usize,
         rendering_opportunity: bool,
@@ -235,7 +257,7 @@ impl FrameDocument {
                 return Err(error);
             }
         }
-        if discovery.Contains(super::ResourceReferenceDirty::IMAGES) {
+        if self.layout.is_some() && discovery.Contains(super::ResourceReferenceDirty::IMAGES) {
             let _discovery = browser_tracing::span("lifecycle", "Page.DiscoverImages");
             if let Err(error) = resources.QueueReferencedImages() {
                 self.MarkResourceReferencesDirty(super::ResourceReferenceDirty(
@@ -247,7 +269,7 @@ impl FrameDocument {
         // SVGUseElement::UpdateTargetReference requests a structurally
         // external use element's resource document from the style update
         // that built its instance plan (Document::UpdateUseShadowTreesIfNeeded).
-        resources.QueueSVGResourceDocuments();
+        if self.layout.is_some() { resources.QueueSVGResourceDocuments(); }
         // Web font admission (FontFaceSetDocument / CSSFontSelector demand)
         // runs in PollPendingFontsWithBudget below on every pass. Raw
         // keepalive fetches share the completion turn without entering

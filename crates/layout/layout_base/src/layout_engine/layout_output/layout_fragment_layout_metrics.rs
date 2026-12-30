@@ -21,10 +21,7 @@ pub(super) fn ScrollMetricsBox<'a>(object: &'a LayoutObject) -> Option<&'a Layou
 
 #[inline(never)]
 pub(super) fn scroll_range(node: &LayoutNode<'_>) -> LayoutScrollRange {
-    let _scope = LayoutPassScope::new(
-        &node.output.engine.algorithms_,
-        &node.output.engine.objects_,
-    );
+    let _scope = node.output.engine.NativeScrollPassScope();
     let Some(box_) = ScrollMetricsBox(node.object) else {
         return LayoutScrollRange::default();
     };
@@ -56,10 +53,7 @@ pub(super) fn scroll_range(node: &LayoutNode<'_>) -> LayoutScrollRange {
 #[inline(never)]
 pub(super) fn metric(node: &LayoutNode<'_>, metric: LayoutMetric) -> Option<f64> {
     use LayoutMetric::*;
-    let _scope = LayoutPassScope::new(
-        &node.output.engine.algorithms_,
-        &node.output.engine.objects_,
-    );
+    let _scope = node.output.engine.NativeScrollPassScope();
     let zoom = node.object.StyleRef().EffectiveZoom();
     let unzoom = |v: f64| {
         if zoom == 1. {
@@ -486,10 +480,7 @@ fn OffsetParent<'a>(
 /// UpdateStyleAndLayoutForNode: LayoutObject::OffsetParent(this), the
 /// element's node id.
 pub(super) fn offset_parent(node: &LayoutNode<'_>) -> Option<u64> {
-    let _scope = LayoutPassScope::new(
-        &node.output.engine.algorithms_,
-        &node.output.engine.objects_,
-    );
+    let _scope = node.output.engine.NativeScrollPassScope();
     let base = node.object.GetNode();
     OffsetParent(node.object, base)?.GetNode().map(|parent| parent.Id())
 }
@@ -560,10 +551,7 @@ fn AdjustedPositionRelativeTo(
 }
 
 pub(super) fn native_offset_width(node: &LayoutNode<'_>) -> Option<foundation::LayoutUnit> {
-    let _scope = LayoutPassScope::new(
-        &node.output.engine.algorithms_,
-        &node.output.engine.objects_,
-    );
+    let _scope = node.output.engine.NativeScrollPassScope();
     if node.object.IsLayoutInline() && !node.object.IsSVG() {
         let inline = unsafe { &*DynamicTo::<LayoutInline>(node.object as *const _) };
         return Some(inline.ClientRectsInContainers().bounds.size.width);

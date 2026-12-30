@@ -15,7 +15,7 @@ use crate::script_scheduler::{LifecycleEventType, ScriptLoadClient, ScriptSchedu
 use crate::window_agent::WindowAgent;
 use crate::window_interaction::{HostRuntimeFocusTurn, WindowInteraction};
 use crate::window_proxy::WindowProxyManager;
-use document::DocumentEngine;
+use document::engine::IDocumentEngine;
 use javascript::javascript_runtime::{
     JavaScriptException, JavaScriptHostRuntime, JavaScriptRealm, JavaScriptResult,
     JavaScriptRuntime, WeakJavaScriptRealm,
@@ -120,7 +120,7 @@ pub struct LocalDOMWindow {
     pub web_api: WebApiEngine,
     pub executor: ScriptExecutorHandle,
     pub(crate) realm: WindowRealm,
-    pub document: Rc<DocumentEngine>,
+    pub document: Rc<dyn IDocumentEngine>,
     pub credentialless: bool,
     pub interaction: Rc<WindowInteraction>,
     pub navigation: Rc<NavigationWindowEnvironment>,
@@ -996,7 +996,7 @@ impl WindowScriptFactory {
     /// timeline.
     pub fn CreateWindow(
         &self,
-        document: &DocumentEngine,
+        document: &Rc<dyn IDocumentEngine>,
         host: DOMBindingsHost,
         effects: Rc<dyn Fn(WebApiEffect)>,
         timing: Rc<WindowPerformanceTiming>,
@@ -1028,7 +1028,7 @@ impl WindowScriptFactory {
     /// Window services as `previous`, fresh Document bindings.
     pub fn CreateWindowForReuse(
         &self,
-        document: &DocumentEngine,
+        document: &Rc<dyn IDocumentEngine>,
         host: DOMBindingsHost,
         previous: &WebApiEngine,
         effects: Rc<dyn Fn(WebApiEffect)>,
@@ -1080,7 +1080,7 @@ pub(crate) fn ApplyWindowEnvironment(web_api: &WebApiEngine, environment: Window
 }
 
 /// LocalDOMWindow's URL: the Document's URL.
-pub(crate) fn ApplyDocumentURL(web_api: &WebApiEngine, document: &DocumentEngine) {
+pub(crate) fn ApplyDocumentURL(web_api: &WebApiEngine, document: &Rc<dyn IDocumentEngine>) {
     web_api.ApplyMutation(WebApiMutation::SetURL(
         document.borrow().GetDocument().DocumentURL().to_owned(),
     ));
@@ -1177,7 +1177,7 @@ pub(crate) fn CreateMainScriptController(
 /// clients (render-blocking processing, ImageLoader updates and connected
 /// subtree discovery, as HTMLImageElement / Node::InsertedInto do).
 pub fn ApplyWindowDOMMutation(
-    document: &DocumentEngine,
+    document: &Rc<dyn IDocumentEngine>,
     discovery: &document_resources::ConnectedResourceDiscovery,
     resources: &document_resources::DocumentResourceFetcher,
     mutation: &dom::dom_mutation::DOMMutation,
@@ -1234,7 +1234,7 @@ pub fn ApplyWindowDOMMutation(
 /// element's load event in the parent (FrameOwner::DispatchLoad) and
 /// LocalFrameClient::DispatchDidFinishLoad stay with each frame's client.
 pub fn DispatchWindowLoadEvent(
-    document: &DocumentEngine,
+    document: &Rc<dyn IDocumentEngine>,
     window: &WebApiEngine,
     dispatch: &mut dyn FnMut(LifecycleEventType),
 ) -> bool {

@@ -4,31 +4,9 @@
 //! submits its CompositorFrame to the sink for its render pass type.
 use super::*;
 
-/// Selects the compositor at Page assembly. Neither constructor needs a
-/// running widget or a surface until the Page actually presents.
-#[derive(Clone, Copy)]
-pub struct PageOutput {
-    pub(super) create: fn(bool) -> Box<dyn PageCompositor>,
-    pub(in crate::page) supports_interaction: bool,
-}
-
-impl PageOutput {
-    /// The normal widget, with an external or in-process compositor.
-    pub const COMPOSITED: Self = Self {
-        create: |lcd_enabled| Box::new(MainCompositor::new(lcd_enabled)),
-        supports_interaction: true,
-    };
-
-    /// Direct root recording replay for a passive Page.
-    pub const SNAPSHOT: Self = Self {
-        create: |_| Box::new(snapshot::SnapshotCompositor::default()),
-        supports_interaction: false,
-    };
-}
-
 /// Physical pixel dimensions and row stride. The compositor cannot retain
 /// the embedder's storage after Composite returns.
-pub(super) struct FrameTarget<'a> {
+pub struct FrameTarget<'a> {
     pub width: u32,
     pub height: u32,
     pub scale: f64,
@@ -47,18 +25,29 @@ pub(super) fn NoLayers() -> io::Error {
     )
 }
 
-pub(super) trait PageCompositor {
+/// Owns the output lifecycle for one local root. Implement Composite for a
+/// standalone sink, or expose a shared cc host for layered input and updates.
+pub trait ICompositorEngine {
+    fn supports_interaction(&self) -> bool {
+        self.Layers().is_some()
+    }
+    fn Attach(
+        &mut self,
+        _lcd: bool,
+        _fonts: raster::FontRenderSettings,
+        _allocator: crate::MemoryAllocator,
+    ) {
+    }
     fn Composite(
         &self,
         widget: &WebFrameWidget,
         artifact: &Artifact,
         target: FrameTarget<'_>,
     ) -> io::Result<RenderUpdate>;
-    fn ViewportInsets(&self) -> &Cell<ViewportInsets>;
 
     // The external runtime, input bridge and resident layer queries need the
     // concrete cc protocol. Lifecycle updates dispatch through this trait.
-    fn Layers(&self) -> Option<&MainCompositor> {
+    fn Layers(&self) -> Option<&CompositorHost> {
         None
     }
 
@@ -99,7 +88,17 @@ pub(super) trait PageCompositor {
     }
 }
 
-pub(super) struct MainCompositor {
+pub struct MainCompositor {
+    host: CompositorHost,
+}
+
+/// Shared cc state used by input, the presenter and external frame sinks.
+/// A standalone compositor never needs to allocate a host.
+pub struct CompositorHost {
+    // Shared by the presenter, video resources and drag images. The snapshot
+    // sink replays its own recording directly into the borrowed target.
+    raster: Option<Arc<dyn IRasterEngine>>,
+    presentation: RefCell<Option<crate::SynchronousEngines>>,
     pub(super) layer_tree: LayerTreeView,
     pub(super) presenter: RefCell<Option<SynchronousPresenter>>,
     pub(super) external: Cell<bool>,
@@ -107,10 +106,54 @@ pub(super) struct MainCompositor {
     pub(super) outbound_child_frames: RefCell<std::collections::VecDeque<PageChildCompositorFrame>>,
 }
 
-impl MainCompositor {
-    fn new(lcd_enabled: bool) -> Self {
+impl Default for MainCompositor {
+    fn default() -> Self {
         Self {
-            layer_tree: LayerTreeView::new(lcd_enabled),
+            host: CompositorHost::new(
+                Rc::new(RefCell::new(crate::LayerizeEngine::default())),
+                None,
+                None,
+            ),
+        }
+    }
+}
+
+impl CompositorHost {
+    /// Called by the owning CompositorEngine once the widget has its font settings.
+    pub fn Attach(
+        &mut self,
+        lcd: bool,
+        fonts: raster::FontRenderSettings,
+        allocator: crate::MemoryAllocator,
+    ) {
+        self.layer_tree.lcd_enabled = lcd;
+        self.raster
+            .get_or_insert_with(|| compositor_input::NewPageRasterEngine(fonts, allocator));
+    }
+
+    pub fn Shutdown(&self) {
+        // ProxyMain::Stop follows impl shutdown (proxy_main.cc:916-946).
+        if let Some(mut presenter) = self.presenter.borrow_mut().take() {
+            presenter.Shutdown();
+        }
+        self.layer_tree.Shutdown();
+    }
+
+    pub(super) fn Raster(&self) -> &Arc<dyn IRasterEngine> {
+        self.raster
+            .as_ref()
+            .expect("widget attached before rendering")
+    }
+
+    pub fn new(
+        layerize: Rc<RefCell<dyn crate::ILayerizeEngine>>,
+        raster: Option<Arc<dyn IRasterEngine>>,
+        presentation: Option<crate::SynchronousEngines>,
+    ) -> Self {
+        Self {
+            presentation: RefCell::new(presentation),
+            raster,
+            layer_tree: LayerTreeView::new(layerize, false),
             presenter: RefCell::new(None),
             external: Cell::new(false),
             videos: Default::default(),
@@ -119,66 +162,88 @@ impl MainCompositor {
     }
 }
 
-impl PageCompositor for MainCompositor {
-    fn ViewportInsets(&self) -> &Cell<ViewportInsets> {
-        &self.layer_tree.viewport_insets
+impl MainCompositor {
+    /// External windows own their own impl and display sequences. Pass their
+    /// engines here only for synchronous rendering on the document thread.
+    pub fn new(
+        layerize: Rc<RefCell<dyn crate::ILayerizeEngine>>,
+        raster: Arc<dyn IRasterEngine>,
+        presentation: Option<crate::SynchronousEngines>,
+    ) -> Self {
+        Self {
+            host: CompositorHost::new(layerize, Some(raster), presentation),
+        }
     }
-    fn Layers(&self) -> Option<&MainCompositor> {
-        Some(self)
+}
+
+impl ICompositorEngine for MainCompositor {
+    fn Attach(
+        &mut self,
+        lcd: bool,
+        fonts: raster::FontRenderSettings,
+        allocator: crate::MemoryAllocator,
+    ) {
+        self.host.Attach(lcd, fonts, allocator);
+    }
+
+    fn Layers(&self) -> Option<&CompositorHost> {
+        Some(&self.host)
     }
 
     fn Shutdown(&self) {
-        // ProxyMain::Stop follows impl shutdown (proxy_main.cc:916-946).
-        if let Some(mut presenter) = self.presenter.borrow_mut().take() {
-            presenter.Shutdown();
-        }
-        self.layer_tree.Shutdown();
+        self.host.Shutdown();
     }
 
     fn SetVisible(&self, visible: bool) {
-        self.layer_tree.SetVisible(visible);
+        self.host.layer_tree.SetVisible(visible);
     }
 
     fn UpdateProperties(
         &self,
         update: &paint::artifact::CompositedAnimationPropertyUpdate,
     ) -> bool {
-        self.layer_tree
+        self.host
+            .layer_tree
             .DirectlyUpdateCompositedAnimationProperties(update)
     }
 
     fn SetScrollOffset(&self, element: foundation::CompositorElementId, position: Offset) {
-        self.layer_tree.DirectlySetScrollOffset(element, position);
+        self.host
+            .layer_tree
+            .DirectlySetScrollOffset(element, position);
     }
 
     fn Mutate(&self, widget: &WebFrameWidget, mutation: LayerizeMutation<'_>) -> io::Result<()> {
-        self.EnsureCompositor(widget)?;
-        self.layer_tree.Mutate(mutation)
+        self.host.EnsureCompositor(widget)?;
+        self.host.layer_tree.Mutate(mutation)
     }
 
     fn Drain(&self, widget: &WebFrameWidget) -> io::Result<()> {
         // A presenter call in progress drains the queues itself.
         let idle_presenter = self
+            .host
             .presenter
             .try_borrow()
             .is_ok_and(|presenter| presenter.is_some());
-        if self.external.get() || !idle_presenter {
+        if self.host.external.get() || !idle_presenter {
             return Ok(());
         }
-        self.WithPresenter(widget, false, |presenter, host, client| {
-            presenter.RunInProcessProxyTasks(host, client)
-        })
+        self.host
+            .WithPresenter(widget, false, |presenter, host, client| {
+                presenter.RunInProcessProxyTasks(host, client)
+            })
     }
 
     fn AfterPaint(&self, widget: &WebFrameWidget, artifact: &Artifact) -> io::Result<()> {
-        let layer_tree = &self.layer_tree;
+        let layer_tree = &self.host.layer_tree;
         if layer_tree.in_main_frame.get() || !layer_tree.HasHost() {
             return Ok(());
         }
         let Some((width, height, scale)) = layer_tree.PushedViewport() else {
             return Ok(());
         };
-        self.PushPaintArtifactToCompositor(widget, artifact, width, height, scale)
+        self.host
+            .PushPaintArtifactToCompositor(widget, artifact, width, height, scale)
     }
 
     /// A KeyframeModel change on the main AnimationHost (`LayerTreeView::
@@ -190,14 +255,14 @@ impl PageCompositor for MainCompositor {
         widget: &WebFrameWidget,
         mutation: layerize::commit::animation::PropertyAnimationMutation,
     ) -> io::Result<bool> {
-        if self.external.get() {
-            if !self.layer_tree.HasHost() {
+        if self.host.external.get() {
+            if !self.host.layer_tree.HasHost() {
                 return Ok(false);
             }
         } else {
-            self.EnsureCompositor(widget)?;
+            self.host.EnsureCompositor(widget)?;
         }
-        self.layer_tree.ApplyPropertyAnimation(mutation);
+        self.host.layer_tree.ApplyPropertyAnimation(mutation);
         Ok(true)
     }
 
@@ -210,16 +275,16 @@ impl PageCompositor for MainCompositor {
         node_id: u64,
         video: &image_resource::VideoFrameResource,
     ) -> io::Result<Arc<dyn paint::artifact::ForeignLayer>> {
-        self.EnsureCompositor(widget)?;
-        let page = widget
+        self.host.EnsureCompositor(widget)?;
+        let _page = widget
             .Page()
             .ok_or_else(|| io::Error::other("the widget's Page is gone"))?;
-        self.videos.PublishVideoFrame(
+        self.host.videos.PublishVideoFrame(
             node_id,
             video,
             &WidgetVideoClient {
-                layers: self,
-                raster: &page.raster_engine,
+                layers: &self.host,
+                raster: self.host.Raster().as_ref(),
             },
         )
     }
@@ -239,9 +304,10 @@ impl PageCompositor for MainCompositor {
             stride,
         } = target;
         let profile_started = browser_tracing::profile_input().then(std::time::Instant::now);
-        self.CommitArtifact(widget, artifact, width, height, scale)?;
+        self.host
+            .CommitArtifact(widget, artifact, width, height, scale)?;
         let committed_at = profile_started.map(|_| std::time::Instant::now());
-        let mut presenter = self.presenter.borrow_mut();
+        let mut presenter = self.host.presenter.borrow_mut();
         presenter
             .as_mut()
             .ok_or_else(|| io::Error::other("Page compositor is externally presented"))?
@@ -257,7 +323,7 @@ impl PageCompositor for MainCompositor {
     }
 }
 
-impl MainCompositor {
+impl CompositorHost {
     /// The test presenter creates both halves on this thread over the
     /// in-process Proxy queues (decision D1). The external runtime creates
     /// its halves on their own threads (`Page::StartExternalCompositor` and
@@ -311,8 +377,11 @@ impl MainCompositor {
             to_main,
             widget.compositor_executor.clone(),
             widget.compositor_raster_executor.clone(),
-            &page.raster_engine,
-            page.font_render,
+            self.Raster(),
+            self.presentation
+                .borrow_mut()
+                .take()
+                .unwrap_or_else(|| crate::SynchronousEngines::new(page.font_render)),
         )
     }
 
@@ -428,8 +497,8 @@ impl MainCompositor {
 /// CompositorFrameSink: the presenter's Viz, or the embedding's window-owned
 /// Viz through the outbound queue).
 struct WidgetVideoClient<'a> {
-    layers: &'a MainCompositor,
-    raster: &'a RasterEngine,
+    layers: &'a CompositorHost,
+    raster: &'a dyn IRasterEngine,
 }
 
 impl VideoFrameSubmitterClient for WidgetVideoClient<'_> {

@@ -1,6 +1,6 @@
 //! Window-local ownership of saved tab frames and independent card images.
 use super::{Display, Document, Scene, SurfaceUpdate, Thumbnail};
-use renderer_skia::{PixelFormat, PixelStorage, RenderTarget, RendererSkiaBackend};
+use renderer_skia::{PixelFormat, PixelStorage, RenderTarget};
 use std::{
     collections::{BTreeSet, VecDeque},
     io,
@@ -99,7 +99,7 @@ impl Display {
             if live.contains(doc) {
                 return true;
             }
-            self.window.release_thumbnail(&mut self.viz, image.surface);
+            self.window.release_thumbnail(&mut *self.viz, image.surface);
             false
         });
     }
@@ -127,13 +127,13 @@ impl Display {
         };
         if self
             .window
-            .submit_thumbnail(&mut self.viz, image, &pixels)
+            .submit_thumbnail(&mut *self.viz, image, &pixels)
             .is_err()
         {
             return;
         }
         if let Some(old) = self.thumbnails.insert(doc, image) {
-            self.window.release_thumbnail(&mut self.viz, old.surface);
+            self.window.release_thumbnail(&mut *self.viz, old.surface);
         }
         (page.surface_changed)(SurfaceUpdate::Thumbnail(image));
     }
@@ -151,7 +151,7 @@ impl Display {
             .map_err(io::Error::other)?;
         // Pass backings and draw receipts are private to this copy. They
         // must not displace the retained window passes or pin source tiles.
-        let mut renderer = renderer::Renderer::new(RendererSkiaBackend::default());
+        let mut renderer = (self.create_copy_renderer)();
         let (_, output) = renderer.Render(
             &mut copy,
             RenderTarget {

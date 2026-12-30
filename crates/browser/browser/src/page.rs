@@ -10,6 +10,7 @@ use paint::artifact::DocumentImageContainerRecords as _;
 use dom::DOMLayoutMutations as _;
 pub(crate) mod lifecycle;
 mod frame_document;
+use frame_document::DocumentEngines;
 mod frame_api;
 mod chrome_client;
 mod image_downloader;
@@ -35,7 +36,13 @@ mod loading;
 mod construction;
 mod config;
 pub use construction::InteractionModule;
-pub use widget::PageOutput;
+pub use widget::{
+    CompositorHost, FrameTarget, MainCompositor, ICompositorEngine, SnapshotCompositor, SnapshotFrame,
+    SnapshotFrameBuilder, WebFrameWidget,
+};
+use lifecycle::rendering;
+pub use rendering::{PageLayout, PagePaint};
+pub use lifecycle::assembly::{parse_html, BrowserLoader, PageLoader, PageRendering, PageStyle};
 pub(crate) use local_frame_window::WindowBindings;
 /// A script runtime or agent travels with the Window operations selected by
 /// its caller. A scriptless Page never registers those operations.
@@ -86,11 +93,9 @@ use layout::{
 pub use loader::LoaderStatus;
 use script_runner::{script_scheduler::ScriptLoadClient, LoaderScriptHost};
 pub use paint::artifact::{CaretGeometry, PaintArtifact, PaintRect as CaretRect};
-use raster::RasterEngine;
+use crate::IRasterEngine;
 use renderer::RenderUpdate;
 pub use renderer_skia::PixelFormat;
-#[cfg(any(test, feature = "synchronous_presenter"))]
-use renderer_skia::RendererSkiaBackend;
 use loader::fetch::ResourceFetcher;
 use std::{
     cell::{Cell, RefCell},
@@ -879,7 +884,7 @@ struct PagePaintLifecycle(Rc<dom::document_lifecycle::DocumentLifecycle>);
 /// document's sequence. None while a caller up the stack is changing the DOM.
 /// Keep the returned lease for the read only: the DOM stays borrowed.
 pub(crate) fn LeaseLayoutDocument(
-    document: &DocumentEngine,
+    document: &Rc<dyn document::engine::IDocumentEngine>,
 ) -> Option<layout::lifecycle::HeldDocumentLease<'_>> {
     layout::lifecycle::HeldDocumentLease::TryNew(document.Cell())
 }
@@ -926,13 +931,9 @@ struct PageState {
     /// The Page's CodeCacheHost over the process's script code cache,
     /// partitioned by the main frame's site; None for a scriptless Page.
     code_cache_host: Option<Arc<code_cache_host::PageCodeCacheHost>>,
-    // The Page's compositor clock and task runners (cc's injected
-    // executors), and the RasterEngine of the document sequence (drag
-    // images, VideoFrameSubmitter resources; the internal presenter's impl
-    // half is given the same engine).
+    // The Page's compositor clock and task runners (cc's injected executors).
     compositor_executor: Arc<PageCompositorExecutor>,
     compositor_raster_executor: Arc<PageCompositorExecutor>,
-    raster_engine: RasterEngine,
     /// The local root's WebFrameWidget (WebFrameWidgetImpl / WidgetBase) and
     /// its LayerTreeView.
     widget: widget::WebFrameWidget,
@@ -953,7 +954,10 @@ struct PageState {
     base_background_color: Rc<Cell<Color>>,
     should_clear_document_background: Rc<Cell<bool>>,
     dom_allocator: crate::MemoryAllocator,
+    has_style: bool,
+    loader: Rc<dyn PageLoader>,
     layout_allocator: crate::MemoryAllocator,
+    paint: Option<Rc<dyn PagePaint>>,
     event_timing_widget: Rc<event_timing::PageEventTimingWidget, crate::MemoryAllocator>,
     page_visible: Cell<bool>,
     performance_visibility_changed_at: Cell<Option<std::time::Instant>>,
@@ -970,7 +974,6 @@ struct PageState {
     interaction: Option<Box<construction::InstalledInteraction>>,
     /// The root LocalFrameView's PaintController and PaintArtifactCompositor
     /// inputs; a main-frame commit starts a new one.
-    paint_engine: RefCell<paint::PaintEngine>,
     link_highlight: std::cell::Cell<Option<lifecycle::link_highlight::LinkHighlight>>,
     /// The Page's platform font service (FontCache's platform half), lent to
     /// a Document's FontEngine when its recorded system-font misses are
@@ -1371,11 +1374,9 @@ impl PageState {
             };
             // The frame's media facts carry LayoutTheme's platform inputs;
             // StyleEngine restyles only on a real change.
+            let Some(style) = &doc.style else { continue };
             let facts = doc.MediaFacts(self);
-            let invalidation = doc.style.borrow_mut().Apply(
-                &mut doc.document.borrow_mut(),
-                style::mutation::StyleMutation::FrameMediaChanged(&facts),
-            );
+            let invalidation = style.MediaChanged(&doc.document, &facts);
             if invalidation.style {
                 doc.document.borrow().GetDocument().Lifecycle().ScheduleVisualUpdate();
             }
@@ -1442,7 +1443,7 @@ impl PageState {
         &self,
         frame: interaction::embedder::frame::InteractionFrameId,
         run: impl FnOnce(
-            &interaction::InteractionEngine,
+            &dyn interaction::embedder::IInteractionEngine,
             &interaction::mutation::InteractionDocument,
             Option<&dyn interaction::mutation::ScriptInvocation>,
         ) -> R,
@@ -1520,7 +1521,7 @@ pub(crate) mod compositor_input;
 pub use compositor_input::{
     CanonicalFlingWheelInput, CompositorWheelResult, GestureCompositorInput,
     GestureCompositorInputWithDispatchId, InputWidgetScale, ScaleGestureForRenderer,
-    NewCompositorServices, NewCompositorServicesIn, NewWindowFrameSink, NewWindowFrameSinkIn, PageCompositorFrame,
+    NewPageRasterEngine, CompositorServices, NewCompositorServices, NewCompositorServicesIn, NewWindowFrameSink, NewWindowFrameSinkIn, PageCompositorFrame,
     ImplInput, PresentationFeedbackDetails, WheelCompositorInput, FindScrollTargetRequest,
 };
 
@@ -1700,7 +1701,7 @@ impl Page {
         let diagnostics = PageMemoryDiagnostics {
             loading: self.IsLoading(),
             dirty: self.state.widget.NeedsBeginMainFrame(),
-            styles_resolved: self.state.FrameStyleAndImpactClean(&main),
+            styles_resolved: main.style.is_some() && self.state.FrameStyleAndImpactClean(&main),
             pending_scroll_updates: main.document.PendingScrollUpdateCount(),
             frame_sequence: self.presentation.CurrentSequence(),
             recording_revision: self
@@ -1710,10 +1711,9 @@ impl Page {
                 .borrow()
                 .GetDocument()
                 .MemoryDiagnostics(),
-            custom_properties: main.style
-                .borrow()
-                .Query()
-                .CustomPropertyMemoryDiagnostics(),
+            custom_properties: main.style.as_ref()
+                .map(|style| style.style().borrow().Query().CustomPropertyMemoryDiagnostics())
+                .unwrap_or_default(),
             javascript,
             host,
             resources: main
@@ -1927,8 +1927,8 @@ impl Page {
                     .Resources()
                     .map(|resources| resources.Images())
                     .unwrap_or_else(|| Arc::from(Vec::new()));
-                let invalidated = doc
-                    .layout
+                let Some(layout) = &doc.layout else { continue };
+                let invalidated = layout.layout()
                     .borrow_mut()
                     .Resources()
                     .NotifyDocumentImageEnvironmentChanged(&images);
@@ -1971,6 +1971,7 @@ impl Page {
         &mut self,
         mutation: dom::InteractionStateMutation,
     ) -> io::Result<()> {
+        if !self.HasRendering() { return Err(rendering::NoRendering()); }
         self.state.MainFrame().ApplyUserInteractionState(mutation);
         self.FinishInputTask()
     }
@@ -1979,11 +1980,13 @@ impl Page {
         &mut self,
         mutation: document_resources::CSSOMMutation,
     ) -> io::Result<()> {
+        self.RequireStyle()?;
         self.state.MainFrame().AddParsedStyleSheet(mutation);
         self.FinishInputTask()
     }
     /// ScrollableArea::SetScrollOffset for `mutation.target_node_id`.
     pub(crate) fn SetScrollOffset(&mut self, mutation: document::ScrollMutation) -> io::Result<()> {
+        if !self.HasRendering() { return Err(rendering::NoRendering()); }
         self.state.MainFrame().SetScrollOffset(mutation);
         self.FinishInputTask()
     }
@@ -2103,7 +2106,7 @@ impl Page {
     pub(crate) fn WindowOwnersForTesting(
         &self,
     ) -> (
-        Rc<DocumentEngine>,
+        Rc<dyn document::engine::IDocumentEngine>,
         Rc<RefCell<WindowJavaScriptBindings>>,
         Rc<webapi::realm_global::WindowPerformanceTiming>,
     ) {
@@ -2119,10 +2122,15 @@ impl Page {
             self.state.MainWindowPerformanceTiming(),
         )
     }
-    /// Read-only access to resident native state for diagnostics.
+    /// Read-only access to resident layout state when rendering is installed.
+    pub fn TryGetLayoutEngine(&self) -> Option<MainFrameRef<'_, std::cell::Ref<'_, dyn layout::lifecycle::ILayoutEngine>>> {
+        MainFrameRef::New(self, |main| main.layout.as_ref().map(|engine| engine.layout().borrow())).Transpose()
+    }
+
+    /// For diagnostics with layout installed. Use TryGetLayoutEngine for optional layout.
     #[doc(hidden)]
-    pub fn GetLayoutEngine(&self) -> MainFrameRef<'_, std::cell::Ref<'_, layout::LayoutEngine>> {
-        MainFrameRef::New(self, |main| main.layout.borrow())
+    pub fn GetLayoutEngine(&self) -> MainFrameRef<'_, std::cell::Ref<'_, dyn layout::lifecycle::ILayoutEngine>> {
+        self.TryGetLayoutEngine().expect("Page has no layout engine")
     }
     /// The Document lease a host read over [`Self::GetLayoutEngine`] holds
     /// so the LayoutObjects it reads resolve their nodes
@@ -2130,6 +2138,7 @@ impl Page {
     pub fn LeaseLayoutDocument(
         &self,
     ) -> Option<MainFrameRef<'_, layout::lifecycle::HeldDocumentLease<'_>>> {
+        self.MainDocument().layout.as_ref()?;
         MainFrameRef::New(self, |main| LeaseLayoutDocument(&main.document)).Transpose()
     }
     /// The presented frame (`PresentedFrame`), built from the lifecycle's
@@ -2158,6 +2167,7 @@ impl Page {
     // Explicit complete-source mutation/fixture callers retain their synchronous
     // resource-completion contract. Network navigation never enters this adapter.
     fn FinishSuppliedDocumentResources(&mut self) -> io::Result<()> {
+        if !self.HasStyle() { return Ok(()) }
         let main = self.MainDocument();
         let resources = main
             .Resources()
@@ -2297,6 +2307,7 @@ impl Page {
         format: PixelFormat,
         stride: usize,
     ) -> io::Result<RenderUpdate> {
+        if !self.HasRendering() { return Err(rendering::NoRendering()); }
         // Composited output pushes the artifact to Layerize, which retains the
         // PaintController's Arc (local_frame_view.cc:3348-3351); release the
         // PaintEngine borrow before rendering.

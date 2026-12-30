@@ -36,7 +36,7 @@ use crate::{
         },
         swap_promise::SwapPromise,
     },
-    layerize_engine::LayerizeEngine,
+    host::ILayerizeEngine,
 };
 use scroll_animation::TimeTicks;
 use std::{cell::RefCell, sync::Arc};
@@ -160,7 +160,7 @@ impl ProxyMain {
     pub fn SetDeferMainFrameUpdate(
         &mut self,
         defer_main_frame_update: bool,
-        layerize: &mut LayerizeEngine,
+        layerize: &mut dyn ILayerizeEngine,
         client: &mut dyn LayerTreeHostClient,
     ) -> bool {
         if !layerize
@@ -183,7 +183,7 @@ impl ProxyMain {
         now: TimeTicks,
         timeout: std::time::Duration,
         reason: PaintHoldingReason,
-        layerize: &mut LayerizeEngine,
+        layerize: &mut dyn ILayerizeEngine,
         client: &mut dyn LayerTreeHostClient,
     ) -> bool {
         if !layerize
@@ -199,7 +199,7 @@ impl ProxyMain {
     /// Source: cc/trees/proxy_main.cc:867-878.
     pub fn StopDeferringCommits(
         &mut self,
-        layerize: &mut LayerizeEngine,
+        layerize: &mut dyn ILayerizeEngine,
         client: &mut dyn LayerTreeHostClient,
     ) {
         if let Some(reason) = layerize.MainFrameLifecycleMut().StopDeferringCommits() {
@@ -214,7 +214,7 @@ impl ProxyMain {
     pub fn RunImplTask(
         &mut self,
         task: ImplToMain,
-        layerize: &RefCell<LayerizeEngine>,
+        layerize: &RefCell<dyn ILayerizeEngine>,
         client: &mut dyn LayerTreeHostClient,
     ) {
         // Each arm borrows the engine only for its LayerTreeHost call; the
@@ -330,7 +330,7 @@ impl ProxyMain {
     pub fn BeginMainFrame(
         &mut self,
         state: Box<BeginMainFrameAndCommitState>,
-        layerize: &RefCell<LayerizeEngine>,
+        layerize: &RefCell<dyn ILayerizeEngine>,
         features: &dyn PropertyTreeFeatures,
         client: &mut dyn LayerTreeHostClient,
     ) -> MainFrameResult {
@@ -386,7 +386,7 @@ impl ProxyMain {
     fn RunBeginMainFrame(
         &mut self,
         state: Box<BeginMainFrameAndCommitState>,
-        layerize: &RefCell<LayerizeEngine>,
+        layerize: &RefCell<dyn ILayerizeEngine>,
         features: &dyn PropertyTreeFeatures,
         client: &mut dyn LayerTreeHostClient,
         commit: &mut Option<browser_tracing::Span>,
@@ -629,7 +629,7 @@ fn NotifyCommitComplete(
 /// The cc::ScrollCallbacks PAC installed (and LayerTreeHostClient::
 /// UpdateCompositorScrollState) for the scroll-tree changes just applied,
 /// each a direct client call. The engine borrow ends before each call.
-fn DeliverScrollEffects(layerize: &RefCell<LayerizeEngine>, client: &mut dyn LayerTreeHostClient) {
+fn DeliverScrollEffects(layerize: &RefCell<dyn ILayerizeEngine>, client: &mut dyn LayerTreeHostClient) {
     loop {
         let effect = layerize.borrow().PopScrollEffect();
         let Some(effect) = effect else {

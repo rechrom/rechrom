@@ -10,7 +10,7 @@
 
 use crate::local_dom_window::DOMWindowFrame;
 use crate::window_interaction::WindowInteraction;
-use document::DocumentEngine;
+use document::engine::IDocumentEngine;
 use interaction::{
     embedder::{
         navigation::{
@@ -53,10 +53,10 @@ pub struct NavigationWindowEnvironment {
     /// LocalFrame owns its loader (core/frame/local_frame.h:1118,1299).
     /// Like GetFrame(), this is a back-reference. The loader's document
     /// and script pipeline can themselves retain the Window's navigation API.
-    frame_loader: RefCell<Weak<loader::FrameLoader>>,
+    frame_loader: RefCell<Weak<dyn loader::IFrameLoaderEngine>>,
     /// The Window's performance timeline (WindowPerformance's owner).
     timing: Rc<webapi::realm_global::WindowPerformanceTiming>,
-    document: RefCell<Weak<DocumentEngine>>,
+    document: RefCell<Weak<dyn IDocumentEngine>>,
     bindings: RefCell<Weak<RefCell<DOMJavaScriptBindings>>>,
     window: Weak<RefCell<WindowJavaScriptBindings>>,
     /// The Window's task runner (ExecutionContext::GetTaskRunner), held
@@ -200,9 +200,9 @@ impl NavigationWindowEnvironment {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         frame: Weak<dyn DOMWindowFrame>,
-        frame_loader: Rc<loader::FrameLoader>,
+        frame_loader: Rc<dyn loader::IFrameLoaderEngine>,
         clock: Rc<dyn EventClock>,
-        document: &Rc<DocumentEngine>,
+        document: &Rc<dyn IDocumentEngine>,
         web_api: &WebApiEngine,
         interaction: &Rc<WindowInteraction>,
         timing: Rc<webapi::realm_global::WindowPerformanceTiming>,
@@ -285,8 +285,8 @@ impl NavigationWindowEnvironment {
     pub fn Rebind(
         &self,
         frame: Weak<dyn DOMWindowFrame>,
-        frame_loader: Rc<loader::FrameLoader>,
-        document: &Rc<DocumentEngine>,
+        frame_loader: Rc<dyn loader::IFrameLoaderEngine>,
+        document: &Rc<dyn IDocumentEngine>,
         web_api: &WebApiEngine,
         interaction: &Rc<WindowInteraction>,
         performance: Option<Rc<WindowPerformance>>,
@@ -489,7 +489,7 @@ impl NavigationWindowEnvironment {
             .and_then(Weak::upgrade)
             .expect("Window owns Navigation")
     }
-    pub fn Document(&self) -> Rc<DocumentEngine> {
+    pub fn Document(&self) -> Rc<dyn IDocumentEngine> {
         self.document
             .borrow()
             .upgrade()
@@ -503,7 +503,7 @@ impl NavigationWindowEnvironment {
             .expect("live Window DocumentLoader")
     }
     /// LocalFrame::Loader.
-    fn FrameLoader(&self) -> Option<Rc<loader::FrameLoader>> {
+    fn FrameLoader(&self) -> Option<Rc<dyn loader::IFrameLoaderEngine>> {
         self.frame_loader.borrow().upgrade()
     }
     /// LocalDOMWindow::GetFrame, while the frame lives.

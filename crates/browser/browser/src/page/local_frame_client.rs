@@ -199,7 +199,7 @@ impl loader::LocalFrameClient for LocalFrameClientImpl {
         #[cfg(feature = "inspector")]
         if let Some(tree) = frame.Tree() {
             tree.main_frame.Client().WebClient().borrow_mut().DidInstallFrame(
-                frame.state.Identity(), (!frame.IsMainFrame()).then_some(frame.parent),
+                frame.state.Identity(), frame.ParentId(),
                 url, &frame.name.borrow(), loader.MimeType(), loader.LoadTiming().navigation_start.get(),
             );
         }
@@ -474,7 +474,9 @@ impl ScriptLoadClient for FrameScriptLoadClient {
     #[cfg(feature = "inspector")]
     fn DidDispatchLifecycleEvent(&mut self, name: &str) {
         if name == "DOMContentLoaded" {
-            if let Some(frame) = self.0.upgrade().filter(|frame| frame.IsMainFrame()) {
+            // Each frame notifies its own client. SubframeWebClient leaves
+            // the window's DOMContentLoaded notification unimplemented.
+            if let Some(frame) = self.0.upgrade() {
                 frame.Client().WebClient().borrow_mut().DidDOMContentLoaded();
             }
         }
@@ -774,7 +776,7 @@ impl FrameTree {
             let navigating = loader.HasProvisionalNavigation() || loader.IsLoading();
             let active = navigating || loader.Query().HasCommittedDocument();
             if active {
-                let result = loader.RunTaskTurn(milliseconds, |pipeline, limit| {
+                let result = loader.RunTaskTurn(milliseconds, &mut |pipeline, limit| {
                     script_runner::DocumentPipeline::PumpModuleScripts(pipeline, limit)
                 });
                 if let Err(error) = result {
@@ -952,22 +954,27 @@ impl LocalFrame {
         let previous = self
             .CurrentDocument()
             .ok_or_else(|| io::Error::other("a LocalFrame always has a Document"))?;
-        let document = Rc::new(DocumentEngine::FromHandle(created.document.clone()));
+        let page = self.Page().ok_or_else(|| io::Error::other("detached frame"))?;
+        let document = previous.document.for_document(created.document.clone());
+        if !Rc::ptr_eq(&created.document, &document.Handle()) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "document must adopt the loader arena"));
+        }
         // NavigationPolicyContainerBuilder::ComputeInheritedPolicies
         // (navigation_policy_container_builder.cc:264-276) clones the parent
         // policies for srcdoc, including the referrer policy
         // (policy_container_host.cc:215-220). Install that value before parsing.
         // The iframe attribute governs its navigation, not the new document.
-        if commit.url == "about:srcdoc" && !self.IsMainFrame() {
+        if let ("about:srcdoc", Some(id)) = (commit.url.as_str(), self.ParentId()) {
             let parent = self
                 .Tree()
-                .and_then(|tree| tree.Resources(self.parent))
+                .and_then(|tree| tree.Resources(id))
                 .ok_or_else(|| io::Error::other("detached srcdoc parent"))?;
             commit.resources.SetReferrerPolicy(parent.ReferrerPolicy());
         }
         let resources = FrameDocument::CreateFetcher(self, &document, commit.resources.clone());
+        let engines = previous.EnginesForDocument(document, page.layout_allocator.clone());
         let runtime = self
-            .PrepareDocument(document, resources, created.credentialless)
+            .PrepareDocument(engines, resources, created.credentialless)
             .map_err(|error| io::Error::other(format!("{error:?}")))?;
         // The previous Document's EventHandler releases the widget's mouse
         // capture before it leaves.
@@ -1025,6 +1032,12 @@ impl LocalFrame {
             layout: true,
             ..Default::default()
         });
+        if runtime.style.is_none() {
+            return LoaderDocumentServices {
+                document: runtime.document.Handle(),
+                parser: Box::new(script_runner::document_pipeline::HTMLParserServices),
+            };
+        }
         FrameDocumentServices(
             runtime.document.Handle(),
             runtime.Resources().expect("a committed Document has its fetcher"),

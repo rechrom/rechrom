@@ -18,10 +18,7 @@ impl LayoutNode<'_> {
     /// transform its center through the resident coordinate mapper, and retain
     /// the same ComputedStyle's absolute zoom. No axis-aligned bbox substitute.
     pub fn SimulatedClickRootFrameCenter(&self) -> Option<(gfx::Point, f32)> {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let box_ = unsafe {
             foundation::DynamicTo::<crate::internal::layout_box::LayoutBox>(self.object).as_ref()
         }?;
@@ -45,10 +42,7 @@ impl LayoutNode<'_> {
         position: &crate::EditingPositionWithAffinity,
         options: crate::EditingPositionOptions,
     ) -> Option<crate::EditingPositionWithAffinity> {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let caret = crate::layout_algo_inline_editing_caret::ResolveForObject(
             self.object,
             position,
@@ -156,10 +150,7 @@ impl LayoutNode<'_> {
         &self,
         position: &crate::EditingPosition,
     ) -> Option<(u64, bool)> {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let node = self.object.NonPseudoDOMNode()?;
         let container = OffsetMapping::GetInlineFormattingContextForNode(node, position);
         let container = unsafe { container.as_ref() }?;
@@ -196,10 +187,7 @@ impl LayoutNode<'_> {
         point: &PhysicalOffset,
         options: crate::EditingPositionOptions,
     ) -> Option<crate::EditingPositionWithAffinity> {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let result =
             crate::layout_algo_inline_editing_caret::PositionForPoint(self.object, point, options);
         (!result.position.IsNull()).then_some(result)
@@ -222,10 +210,7 @@ impl LayoutNode<'_> {
         position: &crate::EditingPositionWithAffinity,
         options: crate::EditingPositionOptions,
     ) -> Option<u64> {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let caret = crate::layout_algo_inline_editing_caret::ResolveForObject(
             self.object,
             position,
@@ -240,10 +225,7 @@ impl LayoutNode<'_> {
         position: &crate::EditingPositionWithAffinity,
         options: crate::EditingPositionOptions,
     ) -> Option<crate::EditingPositionWithAffinity> {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let caret = crate::layout_algo_inline_editing_caret::ResolveForObject(
             self.object,
             position,
@@ -459,10 +441,7 @@ impl LayoutNode<'_> {
         offset_in_node: usize,
         first_letter_if_on_boundary: bool,
     ) -> Option<crate::EditingTextFacts> {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let node = self.object.NonPseudoDOMNode()?;
         if !node.IsTextNode() {
             return None;
@@ -552,10 +531,7 @@ impl LayoutNode<'_> {
             .is_some_and(|box_| box_.LogicalHeight() != foundation::LayoutUnit::default())
     }
     pub fn HasRenderedNonAnonymousDescendantsWithHeight(&self) -> bool {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         HasRenderedDescendants(self.object)
     }
     /// Source: core/editing/visible_units.cc:561-581. DOM identity facts stay
@@ -566,10 +542,7 @@ impl LayoutNode<'_> {
         is_html_table: bool,
         is_html_marquee: bool,
     ) -> bool {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         if !self.object.IsInline() {
             return true;
         }
@@ -640,10 +613,7 @@ impl LayoutNode<'_> {
         bar_width: f64,
         composing: bool,
     ) -> Option<(u64, crate::caret::NativeCaretGeometry)> {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         // FrameCaret::GetCaretShape and CaretDisplayItemClient::UpdateStyleAndLayout
         // use the anchor's style, independently of the eventual painter block.
         let style = self.object.StyleRef();
@@ -795,10 +765,7 @@ impl LayoutNode<'_> {
         bar_width: f64,
         shape: crate::internal::caret_rect::CaretShape,
     ) -> (gfx::QuadF, bool, bool) {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         if let Some(caret) = inline_position
             .position
             .node_id

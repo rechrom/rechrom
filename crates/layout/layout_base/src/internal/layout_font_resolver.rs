@@ -111,10 +111,10 @@ impl FontResolver for font_engine::FontEngine {
     }
 
     fn FaceIndex(&self, font_data: *const SimpleFontData) -> usize {
-        font_engine::FontEngine::FaceIndex(self, font_data)
+        self.Query().FaceIndex(font_data)
     }
 
     fn Variations(&self, font_data: *const SimpleFontData) -> &[FontVariation] {
-        font_engine::FontEngine::Variations(self, font_data)
+        self.Query().Variations(font_data)
     }
 }

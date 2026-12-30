@@ -122,7 +122,8 @@ impl PageState {
     /// commits, style_engine.cc:251-286).
     pub(crate) fn EnvironmentForDocument(&self, doc: &FrameDocument) -> Arc<FrameEnvironment> {
         let page = self.FrameEnvironment();
-        let style = doc.style.borrow();
+        let Some(style) = &doc.style else { return page };
+        let style = style.style().borrow();
         let Some(engine) = style.Query().FontEngine() else {
             return page;
         };
@@ -159,12 +160,12 @@ impl FrameDocument {
         let Ok(owner) = self.document.Cell().try_borrow() else {
             return foundation::LifecycleInvalidation::NONE;
         };
-        let mut layout = self.layout.borrow_mut();
-        let invalidation = layout.Apply(
-            owner.GetDocument(),
+        let Some(engine) = &self.layout else { return foundation::LifecycleInvalidation::NONE };
+        let invalidation = engine.Apply(
+            &owner,
             LayoutMutation::SetFrameEnvironment(environment.clone()),
         );
-        invalidation | layout.Apply(owner.GetDocument(), LayoutMutation::FontCatalogChanged)
+        invalidation | engine.Apply(&owner, LayoutMutation::FontCatalogChanged)
     }
     /// LocalFrameView::SetLayoutSizeInternal (core/frame/local_frame_view.cc:
     /// 4075-4085) for this Document's view: the layout size and viewport
@@ -174,9 +175,10 @@ impl FrameDocument {
     pub(crate) fn SetLayoutSize(&self, size: Size, viewport: Option<ViewportGeometry>) -> bool {
         let size_changed = self.view.layout_size.replace(size) != size;
         let viewport_changed = self.view.layout_viewport.replace(viewport) != viewport;
+        let Some(engine) = &self.layout else { return size_changed || viewport_changed };
         let owner = self.document.borrow();
-        self.layout.borrow_mut().Apply(
-            owner.GetDocument(),
+        engine.Apply(
+            &owner,
             LayoutMutation::SetLayoutSize {
                 available_size: size,
                 viewport,
@@ -249,7 +251,7 @@ impl FrameDocument {
     /// The FontCache this Document's CSSFontSelector asks (its own for the
     /// outermost Document, the outermost Document's for a child).
     pub(crate) fn FontEngine(&self) -> Option<font_engine::FontEngineHandle> {
-        self.style.borrow().Query().FontEngine().cloned()
+        self.style.as_ref()?.style().borrow().Query().FontEngine().cloned()
     }
 }
 

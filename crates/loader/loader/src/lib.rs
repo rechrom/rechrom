@@ -60,7 +60,7 @@ pub use navigation_document::{
     ChildFrameOwner, CreateChildFrameDocument, FrameCredentialless, NavigationDocument,
 };
 pub use frame_loader::{
-    DecodeJavaScriptURL, FrameLoader, FrameLoaderQuery, LocalFrameClient, ProvisionalFrameOwner, ProvisionalNavigation,
+    DecodeJavaScriptURL, FrameLoader, FrameLoaderQuery, FrameLoaderQueries, IFrameLoaderEngine, LocalFrameClient, ProvisionalFrameOwner, ProvisionalNavigation,
 };
 pub use static_document_commit::{
     LoaderDocumentOwners, PreparedStaticDocumentCommit, StaticDocumentCommitResult,

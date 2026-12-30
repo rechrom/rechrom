@@ -989,7 +989,7 @@ fn state_cache_key(state: &PropertyTreeState) -> (usize, usize, usize) {
 /// cull and coverage checks (paint_property_tree_builder.cc:917-1037).
 pub fn DirectlyUpdateCompositorScrollTranslations(
     layout: &layout::result::LayoutPaintOutput<'_>,
-    scrollers: &[u64],
+    scrollers: &[layout::values::PendingScrollUpdate],
     prepaint: &mut PrePaintTreeWalk,
 ) -> Result<ScrollPropertyUpdate, ScrollPaintInvalidation> {
     use ScrollPaintInvalidation::*;
@@ -997,7 +997,8 @@ pub fn DirectlyUpdateCompositorScrollTranslations(
     let sticky = store.sticky_offsets();
     let mut offsets = store.scroll_offsets();
     let mut changed = false;
-    for &scroller in scrollers {
+    for update in scrollers {
+        let scroller = update.node_id;
         // GetScrollerObjectForNode: the document element's area is the
         // LayoutView's.
         let Some(cursor) = layout.ScrollerPaintCursor(scroller) else {

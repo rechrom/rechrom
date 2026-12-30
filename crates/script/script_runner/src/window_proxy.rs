@@ -17,7 +17,7 @@
 //! (ShouldAllowAccessTo 172-214).
 #![allow(non_snake_case)]
 
-use document::DocumentEngine;
+use document::engine::IDocumentEngine;
 use javascript::javascript_runtime::{
     HostResult, HostValue, JavaScriptExceptionKind, JavaScriptHostRuntime,
     JavaScriptNativeFunction, JavaScriptRealm,
@@ -42,7 +42,7 @@ pub enum RelatedWindow {
 pub trait WindowProxyTarget {
     /// The current Window, or the failure message a detached proxy or a
     /// frame without a Window reports.
-    fn CurrentWindow(&self) -> Result<(Rc<DocumentEngine>, JavaScriptRealm), &'static str>;
+    fn CurrentWindow(&self) -> Result<(Rc<dyn IDocumentEngine>, JavaScriptRealm), &'static str>;
     /// `relation`'s Window (dom_window.cc:347-362, 408-427, 462-472) as the
     /// Window whose Document is `observer` sees it: its own global when it
     /// may access it, else that frame's WindowProxy; null when the frame
@@ -50,18 +50,18 @@ pub trait WindowProxyTarget {
     fn RelatedWindow(
         &self,
         host: &mut dyn JavaScriptHostRuntime,
-        observer: &Rc<DocumentEngine>,
+        observer: &Rc<dyn IDocumentEngine>,
         relation: RelatedWindow,
     ) -> HostResult;
     /// DOMWindow::length (dom_window.cc:311-315): Tree().ScopedChildCount().
     fn ChildCount(&self) -> u32;
     /// LocalFrame::CanNavigate(target = this frame, `url`) of the frame whose
     /// Document is `observer` (location.cc:293-302).
-    fn CanBeNavigatedBy(&self, observer: &Rc<DocumentEngine>, url: &str) -> bool;
+    fn CanBeNavigatedBy(&self, observer: &Rc<dyn IDocumentEngine>, url: &str) -> bool;
 }
 
 /// SecurityOrigin::CanAccess between two Documents.
-pub fn CanAccess(observer: &DocumentEngine, target: &DocumentEngine) -> bool {
+pub fn CanAccess(observer: &Rc<dyn IDocumentEngine>, target: &Rc<dyn IDocumentEngine>) -> bool {
     observer
         .borrow()
         .GetDocument()
@@ -137,7 +137,7 @@ fn SecurityError(host: &mut dyn JavaScriptHostRuntime, message: &str) -> HostRes
 
 /// DOMWindow::SanitizedCrossDomainAccessErrorMessage (dom_window.cc:486-512)
 /// for the Window whose Document is `observer`.
-fn CrossOriginAccessMessage(observer: &DocumentEngine) -> String {
+fn CrossOriginAccessMessage(observer: &Rc<dyn IDocumentEngine>) -> String {
     let origin = observer
         .borrow()
         .GetDocument()
@@ -180,7 +180,7 @@ pub struct WindowProxyAccess {
     // WindowProxy::ClearForClose (window_proxy.cc:64-70), but the native
     // function behind that proxy must not keep the frame alive.
     target: Weak<dyn WindowProxyTarget>,
-    pub observer: Weak<DocumentEngine>,
+    pub observer: Weak<dyn IDocumentEngine>,
 }
 
 impl WindowProxyAccess {
@@ -192,7 +192,7 @@ impl WindowProxyAccess {
     fn CrossOriginAttribute(
         target: &dyn WindowProxyTarget,
         host: &mut dyn JavaScriptHostRuntime,
-        observer: &Rc<DocumentEngine>,
+        observer: &Rc<dyn IDocumentEngine>,
         key: &str,
     ) -> Option<HostResult> {
         let relation = match key {
@@ -229,7 +229,7 @@ impl WindowProxyAccess {
     fn SetLocation(
         target: &dyn WindowProxyTarget,
         host: &mut dyn JavaScriptHostRuntime,
-        observer: &Rc<DocumentEngine>,
+        observer: &Rc<dyn IDocumentEngine>,
         realm: &JavaScriptRealm,
         value: &HostValue,
         replace: bool,
@@ -486,7 +486,7 @@ const WINDOW_PROXY_FACTORY: &str = "(read => {
 pub fn CreateWindowProxy(
     host: &mut dyn JavaScriptHostRuntime,
     target: Rc<dyn WindowProxyTarget>,
-    observer: Weak<DocumentEngine>,
+    observer: Weak<dyn IDocumentEngine>,
 ) -> HostResult {
     let native = host.CreateNativeFunction(Rc::new(WindowProxyAccess {
         target: Rc::downgrade(&target),
@@ -516,7 +516,7 @@ pub fn CreateWindowProxy(
 /// a proxy as the Window's view (DOMWindow::Wrap).
 #[derive(Default)]
 pub struct WindowProxyManager {
-    proxies: std::cell::RefCell<Vec<(Weak<DocumentEngine>, HostValue)>>,
+    proxies: std::cell::RefCell<Vec<(Weak<dyn IDocumentEngine>, HostValue)>>,
 }
 
 impl WindowProxyManager {
@@ -550,7 +550,7 @@ impl WindowProxyManager {
         &self,
         host: &mut dyn JavaScriptHostRuntime,
         target: Rc<dyn WindowProxyTarget>,
-        observer: Weak<DocumentEngine>,
+        observer: Weak<dyn IDocumentEngine>,
     ) -> HostResult {
         let existing = {
             let mut proxies = self.proxies.borrow_mut();
@@ -587,8 +587,8 @@ impl WindowProxyManager {
 /// null otherwise.
 pub fn ContentDocument(
     host: &mut dyn JavaScriptHostRuntime,
-    observer: &DocumentEngine,
-    document: &DocumentEngine,
+    observer: &Rc<dyn IDocumentEngine>,
+    document: &Rc<dyn IDocumentEngine>,
     realm: &JavaScriptRealm,
 ) -> HostResult {
     if !CanAccess(observer, document) {

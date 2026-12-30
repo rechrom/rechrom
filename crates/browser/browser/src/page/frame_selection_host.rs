@@ -31,7 +31,7 @@ impl interaction::embedder::editing::EditingMarkupSerializer for PageMarkupSeria
         // Document::UpdateStyleAndLayout of the frame (its ancestors' first).
         page.UpdateStyleAndLayoutForFrameOrFail(frame);
         let doc = tree.FrameDocument(frame).ok_or(SerializationError::MissingLayout)?;
-        let layout = doc.layout.borrow();
+        let layout = doc.Layout().borrow();
         let output = layout.Query().Output().ok_or(SerializationError::MissingLayout)?;
         let owner = doc.document.borrow();
         let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
@@ -39,7 +39,7 @@ impl interaction::embedder::editing::EditingMarkupSerializer for PageMarkupSeria
             owner.GetDocument(),
             output,
             &crate::markup_sanitization::MarkupStyles {
-                style: &doc.style,
+                style: doc.Style(),
                 document: owner.GetDocument(),
             },
             selection,
@@ -58,7 +58,7 @@ impl interaction::embedder::editing::EditingMarkupSerializer for PageMarkupSeria
 /// The Page's StyledMarkupSerializer over its frame tree, installed on
 /// the Page's Interaction engine once, before its first frame attaches.
 pub(super) fn InstallMarkupSerializer(
-    engine: &interaction::InteractionEngine,
+    engine: &dyn interaction::embedder::IInteractionEngine,
     tree: &Rc<super::local_frame::FrameTree>,
 ) {
     engine

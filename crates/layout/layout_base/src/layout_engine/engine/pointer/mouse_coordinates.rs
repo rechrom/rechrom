@@ -216,13 +216,14 @@ impl LayoutEngine {
 /// (drag_controller.cc DraggableNode, DragImageForNode / bounding boxes).
 impl crate::layout_engine::LayoutOutput<'_> {
     pub fn MouseCoordinateLayout(&self, id: u64) -> Option<NativeMouseCoordinateLayout> {
-        self.engine.MouseCoordinateLayout(id)
+        NativeMouseCoordinateLayout::new(self.engine.GetLayoutTree()?.OutputNode(id)? as *const _ as *mut LayoutObject)
     }
     pub fn AbsoluteBoundingBoxIncludingDescendants(
         &self,
         object: &NativeMouseCoordinateLayout,
     ) -> gfx::Rect {
-        object.AbsoluteBoundingBoxIncludingDescendants(self.engine)
+        let _scope = self.engine.NativeScrollPassScope();
+        object.object().AbsoluteBoundingBoxRectIncludingDescendants()
     }
 }
 

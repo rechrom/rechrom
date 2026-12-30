@@ -1268,7 +1268,7 @@ const PAINT_DOORS: &[&str] = &[
 ];
 
 /// Topic modules of the `paint` facade other engines may name.
-const PAINT_TOPICS: &[&str] = &["mutation", "artifact", "queries"];
+const PAINT_TOPICS: &[&str] = &["registry", "mutation", "artifact", "queries"];
 
 fn is_ident_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
@@ -3586,6 +3586,9 @@ fn browser_main_frame_branches_are_cited() {
         // (WebViewImpl::ResizeAfterLayout) runs for the main frame only
         // (document.cc:3183-3185).
         ("page/lifecycle/frame_step.rs", 1),
+        // DOMVisualViewport: only the main frame's Window resize can
+        // enqueue a resize for the Page's VisualViewport.
+        ("page/lifecycle/page_animator.rs", 1),
         // LocalFrameView::GetScrollableArea: the RootFrameViewport is the
         // main frame's alone.
         ("page/frame_view_host.rs", 1),

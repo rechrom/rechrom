@@ -127,6 +127,9 @@ impl PageAnimator<'_> {
         let frames = self.state.FrameTree().FramesInTreeOrder();
         for frame in &frames {
             if let Some(window) = frame.DomWindow() {
+                // Blink: DOMVisualViewport (dom_visual_viewport.cc) uses the Page's
+                // VisualViewport only for the main frame. Subframes use their
+                // own LocalFrameView, so their resizes cannot resize the Page.
                 if window.DispatchResizeEvent() && frame.IsMainFrame() {
                     self.state.visual_viewport.resize_pending.set(true);
                 }

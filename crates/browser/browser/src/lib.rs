@@ -2,13 +2,24 @@
 #![feature(allocator_api)]
 
 pub use memory_allocator::{CapturedHeap, HeapUsage, MemoryAllocator, MemoryStats};
-pub use style::InitializeUserAgentStyleSheets;
+pub use style::mutation::InitializeUserAgentStyleSheets;
 
 use font_engine::description::FontFaceCatalog;
 use layout::values::{FrameEnvironment, OverscrollType, Size, ViewportGeometry};
 use layout::values::{ControlThemeMetrics, IntSize, ScrollbarThemeMetrics};
 use layout::LayoutRegistry;
-pub use layout::LayoutEngine;
+pub use document::{engine::IDocumentEngine, DocumentEngine};
+pub use loader::{FrameLoader as FrameLoaderEngine, FrameLoaderQueries, IFrameLoaderEngine};
+pub use interaction::{embedder::{IInteractionEngine, PageInteractionQueries}, InteractionEngine};
+pub use style::{queries::IStyleEngine, StyleEngine};
+pub use layout::{lifecycle::ILayoutEngine, LayoutEngine};
+pub use paint::{queries::IPaintEngine, PaintEngine};
+pub use layerize::host::{ILayerizeEngine, LayerizeEngine};
+pub use compositor::{output::IImplCompositorEngine, CompositorEngine as ImplCompositorEngine};
+pub use raster::{execution::engine::IRasterEngine, RasterEngine};
+pub use page::{MainCompositor as CompositorEngine, NewPageRasterEngine};
+pub use viz::adapter::{engine::IVizEngine, VizEngine};
+pub use renderer::{IRendererEngine, Renderer as RendererEngine};
 use std::cell::RefCell;
 use std::io;
 #[cfg(any(test, feature = "synchronous_presenter"))]
@@ -37,8 +48,15 @@ mod image_bitmap_service;
 mod incremental_style_tests;
 mod markup_sanitization;
 pub mod mouse_wheel_phase_handler;
+mod display_engines;
+pub use display_engines::{DisplayEngines, DisplayRenderer, SynchronousEngines};
 pub mod page;
-pub use page::{InteractionModule, Page, PageConfig, PageOutput, PagePreferences, ScriptConfig};
+pub use page::{
+    parse_html, BrowserLoader, MainCompositor, CompositorHost, FrameTarget, WebFrameWidget,
+    InteractionModule, Page, PageConfig, PageLayout, PageLoader, ICompositorEngine,
+    PagePaint, PagePreferences, PageRendering, PageStyle, ScriptConfig,
+    SnapshotCompositor, SnapshotFrame, SnapshotFrameBuilder,
+};
 pub mod navigation_controller;
 pub mod web_contents;
 pub use web_contents::WebContents;
@@ -171,6 +189,7 @@ fn installed_layout_algorithms_keep_their_performance_owner() {
 
 /// The document decoder is independent of the bitmap provider. Delay all
 /// environment and layout construction until the embedding requests SVG.
+#[inline(always)]
 pub(crate) fn document_image_decoder(
     svg: Option<foundation::SvgRendering>,
     host: &PageHostEnvironment,

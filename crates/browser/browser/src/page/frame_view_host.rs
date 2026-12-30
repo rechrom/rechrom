@@ -53,6 +53,7 @@ impl FrameViewHost {
         if !local.IsCurrentRuntime(&doc) || local.Page().is_none() {
             return Err(FrameViewError::Detached);
         }
+        if doc.layout.is_none() { return Err(FrameViewError::NoLayout); }
         Ok((tree, local, doc))
     }
 }
@@ -71,7 +72,7 @@ fn InvalidateCompositedScrollbarPaint(frame: &LocalFrame, element: foundation::C
         || local_root.is_some_and(|main| {
         let target = {
             let _document_lease = super::LeaseLayoutDocument(&main.document);
-            let target = main.layout.borrow().Query().CompositorScrollbarOwner(element);
+            let target = main.Layout().borrow().Query().CompositorScrollbarOwner(element);
             target
         };
         let invalidated =
@@ -171,12 +172,13 @@ fn PageView(frame: &LocalFrame) -> Option<PageViewState> {
 #[allow(non_snake_case)]
 pub(super) fn PreparePrePaintClean(frame: &LocalFrame) -> Result<(), FrameViewError> {
     let state = frame.Page().ok_or(FrameViewError::Detached)?;
+    if state.paint.is_none() { return Err(FrameViewError::NoLayout); }
     let has_layout = state
         .FrameTree()
         .main_frame
         .CurrentDocument()
         .ok_or(FrameViewError::Detached)?
-        .layout
+        .Layout()
         .borrow()
         .Query()
         .HasCompletedLayoutForHitTest();
@@ -316,9 +318,9 @@ impl FrameHost for FrameViewHost {
         let lease = layout::lifecycle::HeldDocumentLease::TryNew(doc.document.Cell())
             .ok_or(FrameViewError::Busy)?;
         let dom_ref = doc.document.Cell().try_borrow().map_err(|_| FrameViewError::Busy)?;
-        let layout = doc.layout.try_borrow().map_err(|_| FrameViewError::Busy)?;
-        let paint = page.paint_engine.try_borrow().map_err(|_| FrameViewError::Busy)?;
-        let style = doc.style.try_borrow().map_err(|_| FrameViewError::Busy)?;
+        let layout = doc.Layout().try_borrow().map_err(|_| FrameViewError::Busy)?;
+        let paint = page.PaintEngine().try_borrow().map_err(|_| FrameViewError::Busy)?;
+        let style = doc.Style().try_borrow().map_err(|_| FrameViewError::Busy)?;
         let document = doc.document.Handle();
         // When the local root's cursor update re-selects the cursor: Blink
         // runs EventHandler::UpdateCursor only from its cursor update timer,
@@ -336,7 +338,7 @@ impl FrameHost for FrameViewHost {
             .filter_map(|frame| frame.CurrentDocument())
             .map(|frame_doc| {
                 frame_doc
-                    .layout
+                    .Layout()
                     .try_borrow()
                     .map_or(0, |layout| layout.Pointer().CursorStyleGeneration())
             })
@@ -395,7 +397,7 @@ impl FrameHost for FrameViewHost {
             frame,
             document: &document,
             dom: &dom_ref,
-            layout: &layout,
+            layout: &*layout,
             paint: paint.Query(),
             style: style.Query(),
             hit_test: &doc.hit_test,
@@ -417,17 +419,17 @@ impl FrameHost for FrameViewHost {
     fn WithLayout(
         &self,
         frame: InteractionFrameId,
-        read: &mut dyn FnMut(&std::rc::Rc<std::cell::RefCell<dom::DOM>>, &layout::LayoutEngine),
+        read: &mut dyn FnMut(&std::rc::Rc<std::cell::RefCell<dom::DOM>>, &dyn layout::lifecycle::ILayoutEngine),
     ) -> Result<(), FrameViewError> {
         let (_, _, doc) = self.Owners(frame)?;
         // LayoutObject::GetNode reads the live node for the call.
         let _lease = layout::lifecycle::HeldDocumentLease::TryNew(doc.document.Cell())
             .ok_or(FrameViewError::Busy)?;
-        let layout = doc.layout.try_borrow().map_err(|_| FrameViewError::Busy)?;
+        let layout = doc.Layout().try_borrow().map_err(|_| FrameViewError::Busy)?;
         let document = doc.document.Handle();
         // A read only: no owner door may be entered inside it.
         let _scope = FrameViewScope::Enter();
-        read(&document, &layout);
+        read(&document, &*layout);
         Ok(())
     }
 
@@ -482,7 +484,7 @@ impl FrameHost for FrameViewHost {
         };
         let invalidation = {
             let owner = doc.document.borrow();
-            let invalidation = doc.layout.borrow_mut().Apply(owner.GetDocument(), mutation);
+            let invalidation = doc.Layout().borrow_mut().Apply(owner.GetDocument(), mutation);
             invalidation
         };
         // The owner already marked its dirty state; the frame only schedules
@@ -498,7 +500,7 @@ impl FrameHost for FrameViewHost {
     fn WithLayoutMut(
         &self,
         frame: InteractionFrameId,
-        write: &mut dyn FnMut(&mut layout::LayoutEngine),
+        write: &mut dyn FnMut(&mut dyn layout::lifecycle::ILayoutEngine),
     ) -> bool {
         AssertNoFrameViewOpen("FrameHost::WithLayoutMut");
         let Ok((_, _, doc)) = self.Owners(frame) else {
@@ -507,7 +509,7 @@ impl FrameHost for FrameViewHost {
         // LayoutObject::GetNode reads the live node for the call, when the
         // Document is not borrowed mutably up the stack.
         let _document_lease = super::LeaseLayoutDocument(&doc.document);
-        let mut layout = doc.layout.borrow_mut();
+        let mut layout = doc.Layout().borrow_mut();
         write(&mut *layout);
         true
     }
@@ -524,7 +526,7 @@ impl FrameHost for FrameViewHost {
             return foundation::LifecycleInvalidation::NONE;
         };
         let invalidation = doc
-            .style
+            .Style()
             .borrow_mut()
             .Apply(&mut doc.document.borrow_mut(), mutation);
         if invalidation.needs_lifecycle() {
@@ -721,10 +723,8 @@ impl FrameHost for FrameViewHost {
             } => style::editing_style::QueryEditingStyleApplication(document, declaration, originals)
                 .map(EditingStyleAnswer::Application),
             EditingStyleQuery::Replacement(operation) => {
-                let mut style = doc.style.borrow_mut();
-                let result = style::editing_style::QueryReplacementEditingStyle(
-                    &mut style, document, operation, None,
-                )
+                let mut style = doc.Style().borrow_mut();
+                let result = style.ReplacementStyle(document, operation)
                 .map(EditingStyleAnswer::Replacement);
                 result
             }
@@ -734,10 +734,8 @@ impl FrameHost for FrameViewHost {
             }
             // StyledMarkupSerializer's inline styles (styled_markup_serializer.cc).
             EditingStyleQuery::Serialization(operation) => {
-                let mut style = doc.style.borrow_mut();
-                let result = style::editing_style::QuerySerializationEditingStyle(
-                    &mut style, document, operation, None,
-                )
+                let mut style = doc.Style().borrow_mut();
+                let result = style.SerializationStyle(document, operation)
                 .map(EditingStyleAnswer::Serialization);
                 result
             }

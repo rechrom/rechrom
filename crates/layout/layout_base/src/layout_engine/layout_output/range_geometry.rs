@@ -6,7 +6,7 @@ use crate::internal::{layout_object::AssociatedLayoutObjectOfDefault, layout_tex
 fn AdjustQuads(
     quads: &mut [gfx::QuadF],
     object: &LayoutObject,
-    engine: &LayoutEngine,
+    engine: &dyn LayoutGeometry,
     has_frame_view: bool,
     standardized_browser_zoom: bool,
 ) {
@@ -14,7 +14,7 @@ fn AdjustQuads(
         return;
     }
     let zoom = if standardized_browser_zoom {
-        engine.frame_state_.layout_zoom_factor as f32
+        engine.LayoutZoomFactor() as f32
     } else {
         object.StyleRef().EffectiveZoom()
     };
@@ -32,7 +32,7 @@ fn ComputeTextQuads(
     text: &LayoutText,
     start: u32,
     end: u32,
-    engine: &LayoutEngine,
+    engine: &dyn LayoutGeometry,
     has_frame_view: bool,
     standardized_browser_zoom: bool,
 ) -> Vec<gfx::QuadF> {
@@ -62,10 +62,7 @@ impl LayoutNode<'_> {
     }
     fn ElementQuads(&self, has_frame_view:bool, standardized_browser_zoom:bool,
         kind:crate::internal::layout_object::BoxQuadType) -> Vec<gfx::QuadF> {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let mut quads = Vec::new();
         self.object.AbsoluteQuads(
             &mut quads,
@@ -88,10 +85,7 @@ impl LayoutNode<'_> {
         has_frame_view: bool,
         standardized_browser_zoom: bool,
     ) -> Vec<gfx::QuadF> {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let Some(text) =
             (unsafe { foundation::DynamicTo::<LayoutText>(self.object as *const _).as_ref() })
         else {

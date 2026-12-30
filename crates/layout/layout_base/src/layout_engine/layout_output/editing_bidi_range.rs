@@ -113,7 +113,7 @@ impl LayoutOutput<'_> {
         extent: &crate::EditingPositionWithAffinity,
         options: crate::EditingPositionOptions,
     ) -> EditingBidiRangeAdjustment {
-        let _scope = LayoutPassScope::new(&self.engine.algorithms_, &self.engine.objects_);
+        let _scope = self.engine.NativeScrollPassScope();
         let resolve = |position: &crate::EditingPositionWithAffinity| {
             let anchor = self.Node(position.position.node_id?)?;
             ResolveForObject(anchor.object, position, options).map(RenderedPosition::Create)
@@ -144,7 +144,7 @@ impl LayoutOutput<'_> {
         if std::ptr::eq(anchor.object, target.object) {
             return true;
         }
-        let _scope = LayoutPassScope::new(&self.engine.algorithms_, &self.engine.objects_);
+        let _scope = self.engine.NativeScrollPassScope();
         let nearest = |mut object: *const LayoutObject| {
             while let Some(current) = unsafe { object.as_ref() } {
                 if current.IsOutOfFlowPositioned() {
@@ -177,7 +177,7 @@ impl LayoutOutput<'_> {
         if !editable.object.VisibleToHitTesting() {
             return None;
         }
-        let _scope = LayoutPassScope::new(&self.engine.algorithms_, &self.engine.objects_);
+        let _scope = self.engine.NativeScrollPassScope();
         let flags = MapCoordinatesFlags::from_mode(MapCoordinatesMode::kIgnoreTransforms);
         let absolute = target
             .object

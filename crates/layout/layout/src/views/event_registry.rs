@@ -8,28 +8,26 @@
 pub use layout_base::engine::event_registry::event_registry_source::{
     EventRegistryMutation, NativeEventRegistryLayout,
 };
-use layout_base::layout_engine::LayoutEngine as CoreLayoutEngine;
 
 use crate::LayoutEngine;
 
 /// Borrowed event-registry queries over the resident LayoutObject tree.
-pub struct EventRegistryQueries<'a> {
-    engine: &'a CoreLayoutEngine,
+// Kept: embedders implement this query surface for their own resident state.
+pub trait EventRegistryQueries {
+    /// None names Window::ContentLayoutObject (the same native LayoutView).
+    fn EventRegistryLayout(&self, node: Option<u64>) -> Option<NativeEventRegistryLayout>;
 }
 
 impl LayoutEngine {
     #[inline]
-    pub fn EventRegistry(&self) -> EventRegistryQueries<'_> {
-        EventRegistryQueries {
-            engine: &self.engine,
-        }
+    pub fn EventRegistry(&self) -> &dyn EventRegistryQueries {
+        self
     }
 }
 
-impl EventRegistryQueries<'_> {
-    /// None names Window::ContentLayoutObject (the same native LayoutView).
+impl EventRegistryQueries for LayoutEngine {
     #[inline]
-    pub fn EventRegistryLayout(&self, node: Option<u64>) -> Option<NativeEventRegistryLayout> {
+    fn EventRegistryLayout(&self, node: Option<u64>) -> Option<NativeEventRegistryLayout> {
         self.engine.EventRegistryLayout(node)
     }
 }

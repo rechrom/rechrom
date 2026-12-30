@@ -1263,7 +1263,7 @@ pub fn NotifyDisplayLockForSelectionChangeForFocus(
 /// while the node iterator borrows only the live document traversal.
 pub fn CommitLayoutSelectionForFocus(
     document: &Document,
-    engine: &mut layout::LayoutEngine,
+    engine: &mut dyn layout::lifecycle::ILayoutEngine,
     selection: Option<DOMSelection>,
     hidden: bool,
 ) -> bool {

@@ -57,94 +57,144 @@ pub(super) fn OrdinarySignatureElement(document: &Document, index: usize) -> boo
 /// The Style engine's read door: a borrowed, read-only view over the live
 /// StyleEngine owner (Blink callers read `GetDocument().GetStyleEngine()`
 /// directly). Nothing here mutates or snapshots engine state.
-#[derive(Clone, Copy)]
-pub struct StyleQuery<'a> {
-    pub(super) engine: &'a DocumentStyleEngine,
-}
+pub type StyleQuery<'a> = &'a dyn StyleQueries;
 
-impl<'a> StyleQuery<'a> {
+// Kept: embedders implement this query surface for their own resident state.
+pub trait StyleQueries {
+    /// A StyleEngine can only be attached to its original Document.
+    fn BelongsTo(&self, document: &Document) -> bool;
+
     /// The engine released its resolvers in StyleEngine::DidDetach
     /// (style_engine.cc:1041-1081).
-    pub fn IsDetached(self) -> bool {
-        self.engine.detached
-    }
+    fn IsDetached(&self) -> bool;
 
     /// The Document's CSSOM parser/execution context owner (Document::
     /// elem_sheet_ and the CSSParserContext inputs, style_element.cc:190-283). The
     /// fetcher binds its referrer-policy slot into it.
-    pub fn CSSOMSource(self) -> Rc<crate::cssom_execution_context::DocumentCSSOMSource> {
-        self.engine.cssom_document.clone()
-    }
+    fn CSSOMSource(&self) -> Rc<crate::cssom_execution_context::DocumentCSSOMSource>;
 
     /// Typed diagnostics retained by the last Update: unsupported declarations
     /// are skipped by the cascade and recorded here.
-    pub fn Diagnostics(self) -> &'a [DocumentStyleError] {
-        &self.engine.diagnostics
-    }
+    fn Diagnostics(&self) -> &[DocumentStyleError];
 
     /// cpp: document.h:1928-1930 Document::GetPropertyRegistry (property_registry.h).
-    pub fn PropertyRegistry(self) -> &'a crate::property_registry::PropertyRegistry {
-        &self.engine.property_registry
-    }
+    fn PropertyRegistry(&self) -> &crate::property_registry::PropertyRegistry;
 
     /// Source Element flags read by touch_adjustment.cc:112-114. The same
     /// compiled selector owner records these flags during element matching.
-    pub fn ChildrenOrSiblingsAffectedByActiveOrHover(self, document: &Document, id: u64) -> bool {
-        use crate::selector_checker::ElementInvalidationFlag as F;
-        let Some(index) = document.FindNodeById(id) else {
-            return false;
-        };
-        let selectors = self.engine.selectors.borrow();
-        selectors.ElementHasInvalidationFlag(index, F::ChildrenOrSiblingsAffectedByActive)
-            || selectors.ElementHasInvalidationFlag(index, F::ChildrenOrSiblingsAffectedByHover)
-    }
+    fn ChildrenOrSiblingsAffectedByActiveOrHover(&self, document: &Document, id: u64) -> bool;
 
     // Source: StyleEngine::UsesWindowInactiveSelector, style_engine.h:381-385.
     // The active production RuleSets retain this metadata; no CSSOM projection
     // is reparsed at focus/activation time.
-    pub fn UsesWindowInactiveSelector(self) -> bool {
-        self.engine
-            .translated_rule_sets
-            .values()
-            .any(|rules| rules.Features().uses_window_inactive_selector)
-    }
+    fn UsesWindowInactiveSelector(&self) -> bool;
 
     /// StyleEngine::GetFontSelector (style_engine.h): the FontCache the
     /// Document's CSSFontSelector was created over (the Page's FontEngine,
     /// css_font_selector.cc). None for an engine built without a selector.
-    pub fn FontEngine(self) -> Option<&'a font_engine::FontEngineHandle> {
-        self.engine
-            .font_selector
-            .as_ref()
-            .map(|selector| selector.FontEngine())
-    }
+    fn FontEngine(&self) -> Option<&font_engine::FontEngineHandle>;
 
     /// Whether any active sheet carries an @container rule (the
     /// RuleFeatureSet container-query metadata StyleEngine consults before
     /// UpdateStyleAndLayoutTreeForContainer).
-    pub fn HasContainerQueries(self) -> bool {
+    fn HasContainerQueries(&self) -> bool;
+
+    /// Layout also publishes sizes for container-relative units when
+    /// styles use them outside @container rules.
+    fn NeedsContainerSizes(&self) -> bool;
+
+    /// Source style_engine.cc:4659-4671. The Page supplies its live preferred
+    /// setting; the canonical LayoutObject style is borrowed without projection.
+    fn ResolveColorSchemeForEmbedding(
+        &self,
+        style: Option<&ComputedStyle>,
+        preferred: crate::PreferredColorScheme,
+    ) -> crate::PreferredColorScheme;
+
+    /// CustomProperty::CSSValueFromComputedStyleInternal
+    /// (core/css/properties/longhands/custom_property.cc): the computed value
+    /// of custom property `name` on the element `id`, serialized as
+    /// getComputedStyle returns it: a registered property's typed value, else
+    /// the substituted token stream (CSSUnparsedDeclarationValue over
+    /// CSSVariableData::Serialize). `None`: the property has no value.
+    /// Blink reads ComputedStyle's StyleVariables; this engine keeps that
+    /// owner per element beside the style, with the inherited values shared.
+    fn ComputedCustomPropertyValue(
+        &self,
+        document: &Document,
+        id: u64,
+        name: &str,
+    ) -> Option<std::string::String>;
+
+    fn CustomPropertyMemoryDiagnostics(&self) -> CustomPropertyMemoryDiagnostics;
+}
+
+impl StyleQueries for DocumentStyleEngine {
+    #[inline]
+    fn BelongsTo(&self, document: &Document) -> bool {
+        self.document == document.RootHandle() && !self.detached
+    }
+    #[inline]
+    fn IsDetached(&self) -> bool {
+        self.detached
+    }
+    #[inline]
+    fn CSSOMSource(&self) -> Rc<crate::cssom_execution_context::DocumentCSSOMSource> {
+        self.cssom_document.clone()
+    }
+    #[inline]
+    fn Diagnostics(&self) -> &[DocumentStyleError] {
+        &self.diagnostics
+    }
+    #[inline]
+    fn PropertyRegistry(&self) -> &crate::property_registry::PropertyRegistry {
+        &self.property_registry
+    }
+    #[inline]
+    fn ChildrenOrSiblingsAffectedByActiveOrHover(&self, document: &Document, id: u64) -> bool {
+        use crate::selector_checker::ElementInvalidationFlag as F;
+        let Some(index) = document.FindNodeById(id) else {
+            return false;
+        };
+        let selectors = self.selectors.borrow();
+        selectors.ElementHasInvalidationFlag(index, F::ChildrenOrSiblingsAffectedByActive)
+            || selectors.ElementHasInvalidationFlag(index, F::ChildrenOrSiblingsAffectedByHover)
+    }
+    #[inline]
+    fn UsesWindowInactiveSelector(&self) -> bool {
+        self.translated_rule_sets
+            .values()
+            .any(|rules| rules.Features().uses_window_inactive_selector)
+    }
+    #[inline]
+    fn FontEngine(&self) -> Option<&font_engine::FontEngineHandle> {
+        self.font_selector
+            .as_ref()
+            .map(|selector| selector.FontEngine())
+    }
+    #[inline]
+    fn HasContainerQueries(&self) -> bool {
         if !CSS_REGISTRY.Contains(CSSModule::ContainerQueries) {
             return false;
         }
-        self.engine.active_sheets.iter().any(|(sheet, _)| {
+        self.active_sheets.iter().any(|(sheet, _)| {
             sheet
                 .rules
                 .iter()
                 .any(|rule| !rule.container_conditions.is_empty())
         })
     }
-
-    /// Layout also publishes sizes for container-relative units when
-    /// styles use them outside @container rules.
-    pub fn NeedsContainerSizes(self) -> bool {
+    #[inline]
+    fn NeedsContainerSizes(&self) -> bool {
         self.HasContainerQueries()
-            || self.engine.container_dependencies.first().is_some_and(|deps| !deps.elements.is_empty())
+            || self
+                .container_dependencies
+                .first()
+                .is_some_and(|deps| !deps.elements.is_empty())
     }
-
-    /// Source style_engine.cc:4659-4671. The Page supplies its live preferred
-    /// setting; the canonical LayoutObject style is borrowed without projection.
-    pub fn ResolveColorSchemeForEmbedding(
-        self,
+    #[inline]
+    fn ResolveColorSchemeForEmbedding(
+        &self,
         style: Option<&ComputedStyle>,
         preferred: crate::PreferredColorScheme,
     ) -> crate::PreferredColorScheme {
@@ -157,24 +207,16 @@ impl<'a> StyleQuery<'a> {
             crate::PreferredColorScheme::kLight
         }
     }
-
-    /// CustomProperty::CSSValueFromComputedStyleInternal
-    /// (core/css/properties/longhands/custom_property.cc): the computed value
-    /// of custom property `name` on the element `id`, serialized as
-    /// getComputedStyle returns it: a registered property's typed value, else
-    /// the substituted token stream (CSSUnparsedDeclarationValue over
-    /// CSSVariableData::Serialize). `None`: the property has no value.
-    /// Blink reads ComputedStyle's StyleVariables; this engine keeps that
-    /// owner per element beside the style, with the inherited values shared.
-    pub fn ComputedCustomPropertyValue(
-        self,
+    #[inline]
+    fn ComputedCustomPropertyValue(
+        &self,
         document: &Document,
         id: u64,
         name: &str,
     ) -> Option<std::string::String> {
         let mut index = document.FindNodeById(id)?;
         let custom = loop {
-            if let Some(custom) = self.engine.custom_properties.get(&index) {
+            if let Some(custom) = self.custom_properties.get(&index) {
                 break custom;
             }
             index = FlatTreeStyleParentElement(document, index)?;
@@ -184,10 +226,10 @@ impl<'a> StyleQuery<'a> {
         }
         custom.Get(name).map(|data| data.Serialize().Utf8())
     }
-
-    pub fn CustomPropertyMemoryDiagnostics(self) -> CustomPropertyMemoryDiagnostics {
+    #[inline]
+    fn CustomPropertyMemoryDiagnostics(&self) -> CustomPropertyMemoryDiagnostics {
         let mut stats = CustomPropertyMemoryDiagnostics {
-            node_entries: self.engine.custom_properties.len(),
+            node_entries: self.custom_properties.len(),
             ..Default::default()
         };
         // All four sets track live allocation identities only. Keep separate
@@ -198,7 +240,7 @@ impl<'a> StyleQuery<'a> {
             HashSet::new(),
             HashSet::new(),
         );
-        for custom in self.engine.custom_properties.values() {
+        for custom in self.custom_properties.values() {
             if !records.insert(Rc::as_ptr(custom) as usize) {
                 continue;
             }

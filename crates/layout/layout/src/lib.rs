@@ -28,6 +28,7 @@
 //! | [`object`] | resident LayoutObject-side types that Chromium code outside `core/layout` reads directly, each with its citation |
 //! | `testing` | hidden: Layout internals for `#[cfg(test)]` code and integration tests only |
 
+mod engine_lifecycle;
 mod engine;
 // The `Query()` door's borrowed view, published as `queries::LayoutQuery`.
 mod query;
@@ -50,8 +51,26 @@ pub use layout_base::layout_registry::LayoutRegistry;
 /// The registry Layout packages register algorithms and LayoutObject
 /// factories into.
 pub mod registry {
-    // Read by the crate root, browser and rechrom_app.
     pub use layout_base::layout_registry::LayoutRegistry;
+    pub use layout_algo_block::registration::Register as RegisterBlock;
+    pub use layout_algo_multicol::registration::Register as RegisterMulticol;
+    pub use layout_algo_flex::registration::Register as RegisterFlex;
+    pub use layout_algo_grid::registration::Register as RegisterGrid;
+    pub use layout_algo_table::registration::Register as RegisterTable;
+    pub use layout_algo_float::registration::Register as RegisterFloat;
+    pub use layout_algo_forms::registration::Register as RegisterForms;
+    pub use layout_algo_replaced::registration::Register as RegisterReplaced;
+    pub use layout_algo_list::registration::Register as RegisterList;
+
+    /// Inline layout also needs the block algorithm's inline child bridge.
+    #[cfg(feature = "inline_layout")]
+    pub fn RegisterInline(registry: &mut LayoutRegistry) {
+        layout_algo_inline::registration::Register(registry);
+        layout_algo_block::block_inline_layout::RegisterInlineSupport(registry);
+    }
+
+    #[cfg(feature = "inline_layout")]
+    pub use layout_algo_out_of_flow::registration::Register as RegisterOutOfFlow;
 }
 
 /// The `Apply` inputs: boundary-3 mutations and the family commands they carry.
@@ -74,6 +93,7 @@ pub mod mutation {
 
 /// Lifecycle results and errors.
 pub mod lifecycle {
+    pub use crate::engine_lifecycle::ILayoutEngine;
     // The `Update` door: its target and result. Read by browser, dom,
     // document_image and tests.
     pub use crate::engine::{LayoutUpdateResult, Until};
@@ -102,6 +122,10 @@ pub mod lifecycle {
 /// and the borrowed cursors that walk it, and the fragment-local Paint
 /// sidecars those cursors lend out. Nothing here copies the tree.
 pub mod result {
+    pub use layout_base::internal::layout_algorithm_set::LayoutAlgorithmSet;
+    pub use layout_base::internal::layout_object_factory_set::LayoutObjectFactorySet;
+    pub use layout_base::internal::layout_object_builder::LayoutObjectTree;
+    pub use layout_base::layout_engine::LayoutGeometry;
     pub use layout_base::boundary_types::PrePaintSlot;
     // Fragment walkers the interaction hit-test core reads directly
     // (core/layout/hit_testing over PhysicalFragment and InlineCursor).
@@ -199,7 +223,12 @@ pub mod result {
 /// LayoutObject-backed handles and sources they lend.
 pub mod queries {
     // The `Query()` door view. Read by browser, interaction and webapi.
-    pub use crate::query::LayoutQuery;
+    pub use crate::query::{LayoutQueries, LayoutQuery};
+    pub use layout_base::engine::scroll::page_scale_geometry::NativePageScaleGeometry;
+    pub use layout_base::engine::scroll::scroll_source::NativeCompositorScrollArea;
+    pub use layout_base::engine::scroll::wheel_scrollable_traversal::NativeWheelScrollableAreaTraversal;
+    pub use paint_input_types::paint_resources::CanvasPaintResource;
+    pub use crate::engine_lifecycle::{ScrollView, ScrollViewMut, SelectionView, SelectionViewMut};
     pub use crate::views::{
         event_registry, form_control, hit_test, paint_layer, pointer, resource, scroll, selection,
     };
@@ -288,6 +317,8 @@ pub mod values {
         EditingTextIteratorBehavior, VisualCaretMoveDirection,
     };
     pub use layout_base::layout_selection::LayoutSelectionRange;
+
+    pub use crate::views::scroll::PendingScrollUpdate;
 
     // Scroll and scrollbar values. Read by browser, interaction,
     // interaction_event_handling, interaction_focus and interaction_scrolling.
@@ -406,6 +437,11 @@ pub mod testing {
     pub use layout_base::internal::layout_block_flow::text_overflow_members::LayoutBlockFlowShouldTruncateOverflowingTextFromInline;
     pub use layout_base::style_projection::ProjectListMarkerImage;
 
+    /// Borrow the built-in engine's state for hand-run layout passes.
+    pub fn FrameState(engine: &crate::LayoutEngine) -> &FrameLayoutState {
+        engine.engine.FrameState()
+    }
+
     /// Install a LayoutObjectTree a fixture built directly, without a DOM
     /// (the former `LayoutMutation::ReplaceTree`, which only tests sent).
     pub fn ReplaceLayoutTree(engine: &mut crate::LayoutEngine, tree: LayoutObjectTree) {
@@ -467,24 +503,23 @@ impl LayoutOptions {
 /// result publication) is base code that `layout_base` calls directly.
 pub fn CreateLayoutRegistry(options: LayoutOptions) -> LayoutRegistry {
     let mut registry = LayoutRegistry::default();
-    layout_algo_block::registration::Register(&mut registry);
-    layout_algo_multicol::registration::Register(&mut registry);
-    layout_algo_flex::registration::Register(&mut registry);
-    layout_algo_grid::registration::Register(&mut registry);
-    layout_algo_table::registration::Register(&mut registry);
-    layout_algo_float::registration::Register(&mut registry);
-    layout_algo_forms::registration::Register(&mut registry);
-    layout_algo_replaced::registration::Register(&mut registry);
-    layout_algo_list::registration::Register(&mut registry);
+    registry::RegisterBlock(&mut registry);
+    registry::RegisterMulticol(&mut registry);
+    registry::RegisterFlex(&mut registry);
+    registry::RegisterGrid(&mut registry);
+    registry::RegisterTable(&mut registry);
+    registry::RegisterFloat(&mut registry);
+    registry::RegisterForms(&mut registry);
+    registry::RegisterReplaced(&mut registry);
+    registry::RegisterList(&mut registry);
     if let Some(register) = options.svg {
         register(&mut registry);
     }
     registry.shape_coverage = options.shape_coverage;
     #[cfg(feature = "inline_layout")]
     {
-        layout_algo_inline::registration::Register(&mut registry);
-        layout_algo_block::block_inline_layout::RegisterInlineSupport(&mut registry);
-        layout_algo_out_of_flow::registration::Register(&mut registry);
+        registry::RegisterInline(&mut registry);
+        registry::RegisterOutOfFlow(&mut registry);
     }
     registry
 }

@@ -1,4 +1,5 @@
 use super::*;
+mod engine_lifecycle;
 use crate::page::{Page, WebViewClient, WebLocalFrameClient, PageState};
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use layout::values::{Offset, PaintImage, Size};
@@ -90,7 +91,7 @@ fn styles_resolved(state: &PageState) -> bool {
 fn geometry(state: &PageState, id: u64) -> Vec<PaintRect> {
     update_style_and_layout(state);
     main_document(state)
-        .layout
+        .Layout()
         .borrow()
         .Query().Output()
         .unwrap()
@@ -117,19 +118,22 @@ fn preview_paints_without_installing_input_on_document_replacement() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
         assert!(context.script.is_none());
-        let mut config = PageConfig::preview(&context, 320., 200.);
+        let mut config = PageConfig::new(&context, 320., 200., PageRendering::new(&context.memory_allocator));
         config.scripts = ScriptConfig::Enabled;
         assert!(matches!(Page::new(config), Err(e) if e.kind() == io::ErrorKind::InvalidInput));
 
-        let mut preview = Page::new(PageConfig::preview(&context, 320., 200.)).unwrap();
+        let mut preview = Page::new(PageConfig::new(&context, 320., 200., PageRendering::new(&context.memory_allocator))).unwrap();
         assert!(preview.state.InteractionEngine().is_none());
         assert!(preview.MainDocument().window_bindings.get().is_none());
         assert!(preview.MainFrame().GetEventHandlerRegistry().is_none());
         assert!(preview.TouchInput().is_none());
         assert!(preview.state.RootInteraction().is_none());
-        let mut ordinary = PageConfig::standalone(&context, 320., 200.);
-        ordinary.scripts = ScriptConfig::Disabled;
+        let mut ordinary = PageConfig::new(&context, 320., 200., PageRendering::new(&context.memory_allocator));
+        let engine = Box::new(interaction::InteractionEngine::default());
+        let identity = std::ptr::from_ref(engine.as_ref()).cast::<()>();
+        ordinary.interaction = Some(InteractionModule::new(engine));
         let mut reference = Page::new(ordinary).unwrap();
+        assert_eq!(identity, std::ptr::from_ref(reference.state.InteractionEngine().unwrap()).cast::<()>());
         assert!(reference.TouchInput().is_some());
 
         let mut last_png = None;
@@ -169,6 +173,482 @@ fn preview_paints_without_installing_input_on_document_replacement() {
     });
 }
 
+fn navigation_engines() -> PageRendering {
+    PageRendering {
+        document: Rc::new(DocumentEngine::new()),
+        loader: Rc::new(BrowserLoader),
+        style: None, layout: None, paint: None, compositor: None,
+    }
+}
+
+fn styled_engines() -> PageRendering {
+    let mut rendering = navigation_engines();
+    let style = style::StyleEngine::new(&rendering.document.borrow());
+    rendering.style = Some(Rc::new(RefCell::new(style)));
+    rendering
+}
+
+fn layout_engines() -> PageRendering {
+    let layout = layout::LayoutEngine::new(&crate::CreateLayoutRegistry());
+    PageRendering { layout: Some(Rc::new(RefCell::new(layout))), ..styled_engines() }
+}
+
+#[test]
+fn page_rendering_keeps_standalone_parsing_independent_and_checks_dependencies() {
+    crate::test_thread::run(|| {
+        let doc = parse_html("<title>standalone</title><p>body");
+        assert_eq!(doc.borrow().GetDocument().Title(), "standalone");
+
+        let context = crate::BrowserContext::with_script_provider(None);
+        for rendering in [
+            PageRendering { layout: None, ..PageRendering::new(&context.memory_allocator) },
+            PageRendering { paint: None, ..PageRendering::new(&context.memory_allocator) },
+            PageRendering {
+                style: None,
+                ..PageRendering::new(&context.memory_allocator)
+            },
+        ] {
+            let config = PageConfig::new(&context, 320., 200., rendering);
+            assert!(
+                matches!(Page::new(config), Err(e) if e.kind() == io::ErrorKind::InvalidInput)
+            );
+        }
+    });
+}
+
+#[test]
+fn navigation_shares_the_loader_dom_without_visual_services() {
+    crate::test_thread::run(|| {
+        struct MainRequestsOnly(loader::network::DefaultURLLoader);
+        impl URLLoader for MainRequestsOnly {
+            fn Load(
+                &mut self,
+                req: &URLRequest,
+            ) -> io::Result<Box<dyn loader::network::URLLoadOperation>> {
+                assert!(
+                    req.url.starts_with("data:text/html,"),
+                    "unexpected request {}",
+                    req.url
+                );
+                self.0.Load(req)
+            }
+        }
+        let context = crate::BrowserContext::with_script_provider(None);
+        let transport = Rc::new(RefCell::new(MainRequestsOnly(
+            loader::network::DefaultURLLoader::new(context.network.clone()).unwrap(),
+        )));
+        let rendering = PageRendering {
+            loader: transport.clone(),
+            ..navigation_engines()
+        };
+        let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
+        assert!(page.MainDocument().style.is_none());
+        assert!(!page.HasStyle() && !page.HasRendering());
+        assert_eq!(
+            page.UpdateStyle().unwrap_err().kind(),
+            io::ErrorKind::Unsupported
+        );
+        for title in ["first", "second"] {
+            let previous = page.MainDocument();
+            let url = format!("data:text/html,%3Ctitle%3E{title}%3C/title%3E%3Clink%20rel=stylesheet%20href='https://example.invalid/a.css'%3E%3Cscript%3Eignored()%3C/script%3E%3Cdiv%20id=target%20style='width:30px'%3E%3C/div%3E");
+            page.Navigate(&url).unwrap();
+            for _ in 0..100 {
+                page.RunTask().unwrap();
+                if !page.IsLoading() {
+                    break;
+                }
+            }
+            assert!(page.HasCommittedDocument() && !page.IsLoading());
+            assert!(!Rc::ptr_eq(&previous, &page.MainDocument()));
+            assert_eq!(page.Title(), title);
+            page.ResizeViewport(480., 300., 1.).unwrap();
+            assert!(page.MainDocument().FontEngine().is_none());
+            assert!(page.MainDocument().style.is_none() && page.MainDocument().layout.is_none());
+            assert!(!page.MemoryDiagnostics().styles_resolved);
+            let handle = id(&page.state, "target");
+            let doc = page.Document();
+            let tree = doc.GetDocument();
+            assert!(tree
+                .ResolvedStyleFor(tree.FindNodeById(handle).unwrap())
+                .is_none());
+        }
+        page.ParseDocument("<title>中</title><script>ignored()</script><img src='https://example.invalid/a.png'><p id=after>", 2, 1).unwrap();
+        assert_eq!(page.Title(), "中");
+        id(&page.state, "after");
+    });
+}
+
+#[test]
+fn initial_engines_are_the_supplied_instances_and_commits_replace_them() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let document = Rc::new(DocumentEngine::new());
+        let style = Rc::new(RefCell::new(style::StyleEngine::new(&document.borrow())));
+        let layout = Rc::new(RefCell::new(layout::LayoutEngine::new(&crate::CreateLayoutRegistry())));
+        let rendering = PageRendering {
+            document: document.clone(),
+            loader: Rc::new(BrowserLoader),
+            style: Some(style.clone()),
+            layout: Some(layout.clone()),
+            paint: None,
+            compositor: None,
+        };
+        let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
+        let first = page.MainDocument();
+        assert!(std::ptr::addr_eq(first.document.as_ref(), document.as_ref()));
+        assert!(std::ptr::addr_eq(first.Style(), style.as_ref()));
+        assert!(std::ptr::addr_eq(first.Layout(), layout.as_ref()));
+        assert!(style.borrow().Query().FontEngine().is_some());
+        for title in ["first", "second"] {
+            let previous = page.MainDocument();
+            page.ParseDocumentSource(&format!("<title>{title}</title>")).unwrap();
+            assert_eq!(page.Title(), title);
+            let current = page.MainDocument();
+            assert!(!Rc::ptr_eq(&previous.document, &current.document));
+            assert!(!std::ptr::eq(previous.Style(), current.Style()));
+            assert!(!Rc::ptr_eq(previous.layout.as_ref().unwrap(), current.layout.as_ref().unwrap()));
+            assert!(current.Style().borrow().Query().BelongsTo(current.document.borrow().GetDocument()));
+            assert!(previous.Style().borrow().Query().IsDetached());
+        }
+    });
+}
+
+#[test]
+fn rejected_style_owner_is_not_silently_replaced() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut rendering = styled_engines();
+        rendering.document = Rc::new(DocumentEngine::new());
+        let result = Page::new(PageConfig::new(&context, 320., 200., rendering));
+        assert!(matches!(result, Err(e) if e.kind() == io::ErrorKind::InvalidInput));
+    });
+}
+
+#[test]
+fn navigation_reaches_child_frames() {
+    crate::test_thread::run(|| {
+        struct CountingLoader(Cell<usize>);
+        impl PageLoader for CountingLoader {
+            fn attach(&self, fetcher: Rc<ResourceFetcher>, owner: Rc<RefCell<DOM>>,
+                client: Rc<dyn loader::LocalFrameClient>) -> Rc<dyn loader::IFrameLoaderEngine> {
+                self.0.set(self.0.get() + 1);
+                loader::FrameLoader::Init(fetcher, owner, client)
+            }
+        }
+        let loader = Rc::new(CountingLoader(Cell::new(0)));
+        let context = crate::BrowserContext::with_script_provider(None);
+        let rendering = PageRendering { loader: loader.clone(), ..navigation_engines() };
+        let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
+        assert_eq!(loader.0.get(), 1);
+        page.Navigate(
+            "data:text/html,%3Ciframe%20srcdoc=%22%3Ctitle%3Echild%3C/title%3E%22%3E%3C/iframe%3E",
+        )
+        .unwrap();
+        for _ in 0..100 {
+            page.RunTask().unwrap();
+            if !page.IsLoading() && page.state.FrameTree().FramesInTreeOrder().len() == 2 {
+                break;
+            }
+        }
+        let frames = page.state.FrameTree().FramesInTreeOrder();
+        assert_eq!(frames.len(), 2);
+        assert_eq!(loader.0.get(), 2);
+        let child = frames[1].CurrentDocument().unwrap();
+        assert!(child.style.is_none() && child.layout.is_none());
+        assert_eq!(child.document.borrow().GetDocument().Title(), "child");
+    });
+}
+
+#[test]
+fn layout_publishes_measurements_and_fragments_without_paint() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = Page::new(PageConfig::new(&context, 320., 200., layout_engines())).unwrap();
+        assert!(page.HasStyle() && page.HasLayout());
+        assert!(!page.HasPaint() && !page.HasRendering());
+        for width in [43, 78] {
+            page.ParseDocumentSource(&format!(
+                "<!doctype html><div id=target style='width:{width}px;height:20px'></div>"
+            ))
+            .unwrap();
+            let target = id(&page.state, "target");
+            page.UpdateLayout(LayoutUpdateKind::Layout).unwrap();
+            {
+                let _lease = page.LeaseLayoutDocument().unwrap();
+                let engine = page.TryGetLayoutEngine().unwrap();
+                let query = engine.Query();
+                let output = query.Output().unwrap();
+                assert_eq!(
+                    output.Node(target).unwrap().ClientRects()[0].width,
+                    width as f64
+                );
+                assert!(engine.GetLayoutResult().is_none());
+            }
+            let count = page.FullLayoutLifecycleCount();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            assert_eq!(page.FullLayoutLifecycleCount(), count);
+            assert!(page
+                .TryGetLayoutEngine()
+                .unwrap()
+                .GetLayoutResult()
+                .is_some());
+            assert!(page.CurrentPaintArtifact().is_none());
+            assert!(page.CurrentFrame().is_none());
+            assert!(!page.RequestedMainFramePending());
+        }
+    });
+}
+
+#[test]
+fn paint_records_without_a_compositor_and_reuses_the_page_engine() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let paint = Rc::new(RefCell::new(paint::PaintEngine::new()));
+        let rendering = PageRendering {
+            paint: Some(paint.clone()),
+            ..layout_engines()
+        };
+        let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
+        assert!(page.HasPaint() && !page.HasRendering());
+        let mut previous = None;
+        for color in ["red", "blue"] {
+            page.ParseDocumentSource(&format!("<!doctype html><body style='background:{color}'>"))
+                .unwrap();
+            assert!(std::ptr::addr_eq(page.state.PaintEngine(), paint.as_ref()));
+            let artifact = Arc::clone(&page.CurrentPaintArtifact().unwrap());
+            if let Some(old) = previous.replace(artifact.clone()) {
+                assert!(!Arc::ptr_eq(&old, &artifact));
+            }
+            assert!(!page.HasPresentedFrame() && page.CurrentFrame().is_none());
+            let mut pixels = [42];
+            assert_eq!(
+                page.PaintInto(1, 1, 1., &mut pixels, PixelFormat::Rgba8888, 1)
+                    .err()
+                    .unwrap()
+                    .kind(),
+                io::ErrorKind::Unsupported
+            );
+            assert_eq!(pixels, [42]);
+        }
+    });
+}
+
+#[test]
+fn document_page_navigates_and_resolves_styles_without_rendering() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut active = PageConfig::new(&context, 320., 200., styled_engines());
+        active.interaction = Some(InteractionModule::FULL);
+        assert!(
+            matches!(Page::new(active), Err(e) if e.kind() == io::ErrorKind::InvalidInput)
+        );
+        let mut page = Page::new(PageConfig::new(&context, 320., 200., styled_engines())).unwrap();
+        assert!(!page.HasRendering());
+        assert!(page.TryGetLayoutEngine().is_none());
+        let width = |page: &Page| {
+            let handle = id(&page.state, "target");
+            let owner = page.Document();
+            let tree = owner.GetDocument();
+            let style = tree
+                .ResolvedStyleFor(tree.FindNodeById(handle).unwrap())
+                .and_then(|resolved| resolved.ComputedStyle())
+                .unwrap();
+            assert!(style.Width().IsFixed());
+            style.Width().Pixels() as f64
+        };
+        for (title, px) in [("first", 42), ("second", 67)] {
+            let url = format!("data:text/html,%3C!doctype%20html%3E%3Ctitle%3E{title}%3C/title%3E%3Cstyle%3Ediv%7Bwidth:{px}px%7D%40media(min-width:500px)%7Bdiv%7Bwidth:99px%7D%7D%3C/style%3E%3Cdiv%20id=target%3Etext%3C/div%3E");
+            page.Navigate(&url).unwrap();
+            for _ in 0..100 {
+                page.RunTask().unwrap();
+                if !page.IsLoading() {
+                    break;
+                }
+            }
+            assert!(page.HasCommittedDocument() && !page.IsLoading());
+            assert_eq!(page.Title(), title);
+            assert_eq!(width(&page), px as f64);
+            page.ResizeViewport(640., 200., 1.).unwrap();
+            page.UpdateStyle().unwrap();
+            assert_eq!(width(&page), 99.);
+            page.ResizeViewport(320., 200., 1.).unwrap();
+            assert_eq!(width(&page), px as f64);
+            assert!(frame_dom_host::HitTestPoint(&page.MainDocument(), 0., 0., false).is_none());
+            #[cfg(feature = "inspector")]
+            {
+                let node = {
+                    let handle = id(&page.state, "target");
+                    let doc = page.Document();
+                    let tree = doc.GetDocument();
+                    tree.NodeHandle(tree.FindNodeById(handle).unwrap())
+                };
+                assert!(page
+                    .InspectorComputedStyle(node)
+                    .unwrap()
+                    .iter()
+                    .any(|(name, value)| *name == "width" && *value == format!("{px}px")));
+                assert!(page.InspectorQuads(node).is_err());
+                assert!(page.InspectorHitTest(0., 0.).is_none());
+            }
+            assert!(page.TryGetLayoutEngine().is_none());
+            assert!(page.CurrentFrame().is_none() && page.CurrentPaintArtifact().is_none());
+            assert!(!page.IsRenderingReady() && !page.RequestedMainFramePending());
+            assert_eq!(page.FullLayoutLifecycleCount(), 0);
+        }
+        let now = std::time::Instant::now();
+        let interval = std::time::Duration::from_millis(16);
+        let args = foundation::begin_frame::BeginFrameArgs {
+            source_id: 1,
+            sequence_number: 1,
+            frame_time: now,
+            deadline: now + interval,
+            interval,
+        };
+        assert_eq!(
+            page.UpdateRendering(args).unwrap_err().kind(),
+            io::ErrorKind::Unsupported
+        );
+        let mut pixels = [42];
+        assert!(
+            matches!(page.PaintInto(1, 1, 1., &mut pixels, PixelFormat::Rgba8888, 1),
+            Err(e) if e.kind() == io::ErrorKind::Unsupported)
+        );
+        assert_eq!(pixels, [42]);
+    });
+}
+
+#[test]
+fn document_page_loads_linked_style_without_a_frame_clock() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = Page::new(PageConfig::new(&context, 320., 200., styled_engines())).unwrap();
+        page.Navigate("data:text/html,%3C!doctype%20html%3E%3Clink%20rel=stylesheet%20href='data:text/css,div%257Bwidth:37px%257D'%3E%3Cdiv%20id=target%3E%3C/div%3E").unwrap();
+        for _ in 0..100 {
+            page.RunTask().unwrap();
+            if !page.IsLoading() {
+                break;
+            }
+        }
+        assert!(!page.IsLoading());
+        let handle = id(&page.state, "target");
+        let doc = page.Document();
+        let tree = doc.GetDocument();
+        let style = tree
+            .ResolvedStyleFor(tree.FindNodeById(handle).unwrap())
+            .and_then(|resolved| resolved.ComputedStyle())
+            .unwrap();
+        assert!(style.Width().IsFixed());
+        assert_eq!(style.Width().Pixels(), 37.);
+    });
+}
+
+#[test]
+fn child_engines_share_fonts_but_own_their_trees() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = Page::new(PageConfig::new(&context, 320., 200., layout_engines())).unwrap();
+        page.Navigate("data:text/html,%3Ciframe%20srcdoc=%22%3Cp%3Echild%3C/p%3E%22%3E%3C/iframe%3E").unwrap();
+        for _ in 0..100 {
+            page.RunTask().unwrap();
+            if !page.IsLoading() && page.state.FrameTree().FramesInTreeOrder().len() == 2 {
+                break;
+            }
+        }
+        let frames = page.state.FrameTree().FramesInTreeOrder();
+        assert_eq!(frames.len(), 2);
+        let main = page.MainDocument();
+        let child = frames[1].CurrentDocument().unwrap();
+        assert!(!Rc::ptr_eq(&main.document, &child.document));
+        assert!(!std::ptr::eq(main.Style(), child.Style()));
+        assert!(!std::ptr::eq(main.Layout(), child.Layout()));
+        let main_style = main.Style().borrow();
+        let child_style = child.Style().borrow();
+        assert!(child_style.Query().FontEngine().unwrap().ptr_eq(main_style.Query().FontEngine().unwrap()));
+    });
+}
+
+#[test]
+fn document_page_styles_child_frames_without_begin_frames() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = Page::new(PageConfig::new(&context, 320., 200., styled_engines())).unwrap();
+        page.Navigate("data:text/html,%3C!doctype%20html%3E%3Ciframe%20srcdoc=%22%3Ctitle%3Echild%3C/title%3E%3Cbody%20style='width:48px'%3E%22%3E%3C/iframe%3E").unwrap();
+        for _ in 0..100 {
+            page.RunTask().unwrap();
+            if !page.IsLoading() && page.state.FrameTree().FramesInTreeOrder().len() == 2 {
+                break;
+            }
+        }
+        assert!(!page.IsLoading());
+        let frames = page.state.FrameTree().FramesInTreeOrder();
+        assert_eq!(frames.len(), 2);
+        let child = frames[1].CurrentDocument().unwrap();
+        assert!(child.layout.is_none());
+        let owner = child.document.borrow();
+        let tree = owner.GetDocument();
+        assert_eq!(tree.Title(), "child");
+        let body = (0..tree.NodeCount()).find(|&i| tree.Node(i).IsHTMLElement("body")).unwrap();
+        let style = tree.ResolvedStyleFor(body).and_then(|s| s.ComputedStyle()).unwrap();
+        assert!(style.Width().IsFixed());
+        assert_eq!(style.Width().Pixels(), 48.);
+    });
+}
+
+#[cfg(feature = "inline_layout")]
+#[test]
+fn snapshot_keeps_selected_layout_and_painters_across_documents() {
+    crate::test_thread::run(|| {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static BOXES: AtomicUsize = AtomicUsize::new(0);
+        struct CustomSnapshot(Rc<Cell<usize>>);
+        impl SnapshotFrameBuilder for CustomSnapshot {
+            fn build_frame(
+                &self,
+                artifact: &Arc<PaintArtifact>,
+                width: u32,
+                height: u32,
+                scale: f64,
+            ) -> io::Result<SnapshotFrame> {
+                assert_eq!((width, height, scale), (96, 64, 1.));
+                self.0.set(self.0.get() + 1);
+                SnapshotCompositor.build_frame(artifact, width, height, scale)
+            }
+        }
+
+        let context = crate::BrowserContext::with_script_provider(None);
+        let frames = Rc::new(Cell::new(0));
+        let mut layout = layout::LayoutRegistry::default();
+        layout::registry::RegisterBlock(&mut layout);
+        layout::registry::RegisterInline(&mut layout);
+        let mut painters = paint::registry::PainterRegistry::default();
+        paint::registry::RegisterBox(&mut painters);
+        painters.paint_box_fragment = |node, info| {
+            BOXES.fetch_add(1, Ordering::Relaxed);
+            let mut original = paint::registry::PainterRegistry::default();
+            paint::registry::RegisterBox(&mut original);
+            (original.paint_box_fragment)(node, info);
+        };
+        let paint = paint::PaintEngine::with_registry_in(Default::default(), painters);
+        let rendering = PageRendering {
+            layout: Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&layout)))),
+            paint: Some(Rc::new(RefCell::new(paint))),
+            compositor: Some(Box::new(CustomSnapshot(frames.clone()))),
+            ..styled_engines()
+        };
+        let mut page = Page::new(PageConfig::new(&context, 96., 64., rendering)).unwrap();
+        for (color, expected) in [("red", 0xff0000ff), ("blue", 0xffff0000)] {
+            let boxes = BOXES.load(Ordering::Relaxed);
+            let html = format!("<!doctype html><body style='margin:0;background:{color}'>");
+            page.ParseDocumentSource(&html).unwrap();
+            let mut pixels = vec![0u32; 96 * 64];
+            page.PaintInto(96, 64, 1., &mut pixels, PixelFormat::Rgba8888, 96).unwrap();
+            assert_eq!(pixels[0], expected);
+            assert!(BOXES.load(Ordering::Relaxed) > boxes);
+        }
+        assert_eq!(frames.get(), 2);
+    });
+}
+
 #[test]
 fn scriptless_page_dispatches_registered_input_on_frame_or_task() {
     use foundation::begin_frame::{BeginFrameArgs, BeginFrameSource};
@@ -182,7 +662,7 @@ fn scriptless_page_dispatches_registered_input_on_frame_or_task() {
 
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::default();
-        let mut config = PageConfig::preview(&context, 320., 200.);
+        let mut config = PageConfig::new(&context, 320., 200., PageRendering::new(&context.memory_allocator));
         config.interaction = Some(InteractionModule::FULL);
         let mut page = Page::new(config).unwrap();
         page.SetSystemCursorSize(0., 0.).unwrap();
@@ -472,7 +952,7 @@ fn completed_frame_retains_layout_output_without_a_second_measurement_layout() {
             None,
         );
         assert!(page.HasPresentedFrame(), "completed frame");
-        assert!(main_document(&page.state).layout.borrow().Query().Output().is_some());
+        assert!(main_document(&page.state).Layout().borrow().Query().Output().is_some());
         let node = id(&page.state, "b");
         assert_eq!(geometry(&page.state, node)[0].width, 40.);
         // An effective CSSOM change must still invalidate the shared frame.

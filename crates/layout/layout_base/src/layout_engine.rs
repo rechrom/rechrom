@@ -70,7 +70,7 @@ pub use layout_output::{
 pub use layout_output::{EditingTextIteratorBehavior, EditingTextRun, EditingTextRunCursor};
 pub use layout_output::{
     FragmentCursor, LayoutFocusNavigationFacts, LayoutHitTestFacts, LayoutMetric, LayoutNode,
-    LayoutOutput, LayoutRect, LayoutScrollRange, NativeHitTestChildren, NativeHitTestCursor,
+    LayoutGeometry, LayoutOutput, LayoutRect, LayoutScrollRange, NativeHitTestChildren, NativeHitTestCursor,
     NativeHitTestInlineItem, NativeHitTestInlineItems, NativeHitTestTarget, PaintFragmentCursor,
     PaintFragmentLease, PaintLayerClipGeometry, PaintLayoutObjectIdentity,
     PaintObjectFragmentCursors, TableFocusgroupCursor,
@@ -428,6 +428,16 @@ impl std::ops::Deref for LayoutPaintOutput<'_> {
 }
 
 impl<'a> LayoutPaintOutput<'a> {
+    /// Borrow the published fragments with their owning tree and active factory
+    /// tables. The scope cannot outlive any of the three loans.
+    pub fn from_resident(
+        fragments: &'a LayoutResultHandle,
+        geometry: &'a dyn LayoutGeometry,
+    ) -> Option<Self> {
+        let tree = geometry.GetLayoutTree()?;
+        Some(Self { fragments, tree, _scope: geometry.NativeScrollPassScope() })
+    }
+
     /// The resident result's lifetime handle.
     pub fn Handle(&self) -> &'a LayoutResultHandle {
         self.fragments
@@ -690,6 +700,15 @@ impl LayoutEngine {
     }
 
     // cpp: layoutng/layout_engine.h:21-23
+    /// The selected algorithms, independent of resident document state.
+    pub fn Registry(&self) -> LayoutRegistry {
+        LayoutRegistry {
+            algorithms: self.algorithms_,
+            objects: self.objects_,
+            shape_coverage: self.shape_coverage_,
+        }
+    }
+
     pub fn new(registry: &LayoutRegistry) -> Self {
         Self::new_in(registry, Default::default())
     }
@@ -1195,14 +1214,7 @@ impl LayoutEngine {
     /// A borrow of resident output. Consumers receive values and scoped
     /// fragment access, never the engine's source object ownership.
     pub fn Output(&self) -> Option<LayoutOutput<'_>> {
-        let tree = self.tree_.as_ref()?;
-        let root = tree.Root();
-        if root.NeedsLayout() {
-            return None;
-        }
-        let box_ = DynamicTo::<LayoutBox>(root as *const _);
-        let box_ = unsafe { box_.as_ref() }?;
-        (!box_.GetLayoutResults().is_empty()).then_some(LayoutOutput { engine: self })
+        LayoutOutput::from_resident(self)
     }
 
     fn UpdateLayoutOutput(&mut self, purpose: LayoutUpdateKind) -> bool {
@@ -1236,6 +1248,11 @@ impl LayoutEngine {
             trace.set("clean_output_reused", 1.0);
             return false;
         }
+        // Publishing the scroll property index lazily allocates FragmentData
+        // for the newly laid out fragments. Keep the heap active through
+        // publication, including when an embedder calls Layout directly.
+        let mut publication_scope = LayoutHeapScope::new();
+        publication_scope.AllowUnchangedReuse();
         let preparation = layout_commit_engine_layout_publish::begin_layout_output(self, purpose);
         trace.set(
             "measurement",
@@ -1407,13 +1424,7 @@ impl LayoutEngine {
     /// layout, or after a measurement-only layout replaced the result, until
     /// the next paint lifecycle publishes it.
     pub fn GetLayoutResult(&self) -> Option<LayoutPaintOutput<'_>> {
-        let fragments = self.fragments.as_ref()?;
-        let tree = self.tree_.as_ref()?;
-        Some(LayoutPaintOutput {
-            fragments,
-            tree,
-            _scope: LayoutPassScope::new(&self.algorithms_, &self.objects_),
-        })
+        LayoutPaintOutput::from_resident(self.fragments.as_ref()?, self)
     }
 
     /// Internal retained-scroll path. The caller must already own fragments and
@@ -1722,11 +1733,7 @@ impl LayoutEngine {
         }
         let before = unsafe { &*box_ptr }.GetLayoutResult(0);
         trace.set("needs_layout", unsafe { &*root }.NeedsLayout() as u8 as f64);
-        let registry = LayoutRegistry {
-            algorithms: self.algorithms_,
-            objects: self.objects_,
-            shape_coverage: self.shape_coverage_,
-        };
+        let registry = self.Registry();
         // LocalFrame runs snapshot post-layout state steps after reaching a
         // clean layout.  A retained scroll has no pending layout pass, so
         // service its resident clean tree before admitting the geometry-only

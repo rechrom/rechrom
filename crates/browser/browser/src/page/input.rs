@@ -17,7 +17,7 @@ pub(super) type ServiceInput = fn(&mut WidgetInputHandler<'_, '_>, ScheduledInpu
 /// opportunity for hit testing and invalidation, never the embedding Page.
 pub(super) struct WidgetInputHandler<'turn, 'page> {
     pub(super) lifecycle: &'turn mut lifecycle::PageLifecycle<'page>,
-    pub(super) engine: &'page interaction::InteractionEngine,
+    pub(super) engine: &'page dyn interaction::embedder::IInteractionEngine,
     pub(super) service: ServiceInput,
     pub(super) queue: interaction::input_events::WidgetInput<'page>,
 }

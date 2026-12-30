@@ -19,15 +19,15 @@ fn size(inline: foundation::LayoutUnit, block: foundation::LayoutUnit) -> Resize
 }
 struct ResizeObserverLayoutGeometry<'a> {
     object: &'a crate::internal::layout_object::LayoutObject,
-    engine: &'a LayoutEngine,
+    engine: &'a dyn LayoutGeometry,
 }
 impl ResizeObserverLayoutGeometry<'_> {
     pub(crate) fn ResizeObserverIsNonAtomicInline(&self) -> bool {
-        let _scope = LayoutPassScope::new(&self.engine.algorithms_, &self.engine.objects_);
+        let _scope = self.engine.NativeScrollPassScope();
         self.object.IsNonAtomicInline()
     }
     pub(crate) fn ResizeObserverLayoutBoxGeometry(&self) -> Option<ResizeObserverGeometry> {
-        let _scope = LayoutPassScope::new(&self.engine.algorithms_, &self.engine.objects_);
+        let _scope = self.engine.NativeScrollPassScope();
         let box_ = unsafe { DynamicTo::<LayoutBox>(self.object as *const _).as_ref() }?;
         let style = self.object.StyleRef();
         let zoom = style.EffectiveZoom();
@@ -83,7 +83,7 @@ impl ResizeObserverLayoutGeometry<'_> {
         &self,
         is_svg_graphics: bool,
     ) -> (ResizeObserverGeometry, bool, bool) {
-        let _scope = LayoutPassScope::new(&self.engine.algorithms_, &self.engine.objects_);
+        let _scope = self.engine.NativeScrollPassScope();
         if !self.object.IsSVGChild() {
             return (
                 self.ResizeObserverLayoutBoxGeometry().unwrap_or_default(),
@@ -99,7 +99,7 @@ impl ResizeObserverLayoutGeometry<'_> {
         let mut bounds = self.object.ObjectBoundingBox();
         let diagnostics = self
             .engine
-            .algorithms_
+            .LayoutTables().0
             .svg_support
             .resize_observer_bbox_diagnostics
             .expect("native SVG GetBBox diagnostic owner")(self.object);

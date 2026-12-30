@@ -47,9 +47,14 @@ pub(crate) mod runtime;
 /// Send + Sync request state (ProxyMainState), and the cc::LayerTreeHostClient
 /// ProxyMain calls directly.
 pub mod host {
+    pub use crate::layerize_engine::{
+        lifecycle::{ILayerizeEngine, LayerTreeCommit, LayerizeEngine, LayerizeQueries},
+        ImageDecodeCallback,
+    };
+    pub use crate::runtime::main_frame_lifecycle::MainFrameLifecycle;
     pub use crate::runtime::layer_tree_host_client::LayerTreeHostClient;
     pub use crate::runtime::main_host_params::{
-        CreateMainHostParams, CreateThreaded, CreateThreadedIn, MainHostParams, ThreadedLayerTreeHost,
+        CreateMainHostParams, MainHostParams, ThreadedLayerTreeHost,
     };
     pub use crate::runtime::proxy_main::{MainFrameResult, ProxyMain, ProxyMainState};
 }

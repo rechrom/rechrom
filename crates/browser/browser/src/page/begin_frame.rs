@@ -100,6 +100,7 @@ impl Page {
     /// The platform only delivers the frame; Page owns input, animation,
     /// style/layout/paint ordering and the resulting immutable frame state.
     pub fn UpdateRendering(&mut self, args: BeginFrameArgs) -> io::Result<()> {
+        if !self.HasRendering() { return Err(rendering::NoRendering()); }
         // WebFrameWidgetImpl::BeginMainFrame keeps Blink's Oilpan allocation
         // scope live for the complete rendering opportunity.  Work before the
         // ordinary lifecycle update can still allocate: synthetic hover

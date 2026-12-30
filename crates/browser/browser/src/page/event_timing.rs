@@ -39,14 +39,14 @@ struct WindowEventTimingEnvironment {
     artificial_pointer_event_fallback: bool,
     /// The frame tree of the Window's frame (LocalDOMWindow::GetFrame).
     domain: Weak<super::local_frame::FrameTree>,
-    document: Weak<DocumentEngine>,
+    document: Weak<dyn document::engine::IDocumentEngine>,
     identity: dom::Node,
     frame: u64,
     clock: PageCompositorClockMapping,
     widget: Weak<PageEventTimingWidget, crate::MemoryAllocator>,
 }
 impl WindowEventTimingEnvironment {
-    fn Document(&self) -> Option<Rc<DocumentEngine>> {
+    fn Document(&self) -> Option<Rc<dyn document::engine::IDocumentEngine>> {
         self.document
             .upgrade()
             .filter(|document| document.borrow().GetDocument().RootHandle() == self.identity)
@@ -110,7 +110,7 @@ impl super::local_frame::LocalFrame {
     /// Window, the main frame's as an iframe's).
     pub(super) fn BindWindowEventTiming(
         &self,
-        document: &Rc<DocumentEngine>,
+        document: &Rc<dyn document::engine::IDocumentEngine>,
         timing: &webapi::realm_global::WindowPerformanceTiming,
     ) {
         let (Some(page), Some(tree)) = (self.Page(), self.Tree()) else {

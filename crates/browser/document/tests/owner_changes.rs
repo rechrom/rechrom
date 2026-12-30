@@ -58,7 +58,10 @@ fn compositor_scroll_is_always_queued_as_compositor_owned() {
         LifecycleInvalidation::SCROLL_OFFSET
     );
     let pending = engine.TakePendingScrollUpdates();
-    assert_eq!(pending.updates.len(), 1);
+    assert_eq!(
+        pending.updates,
+        [document::PendingScrollUpdate { node_id, before: Offset::default() }]
+    );
     assert!(pending.compositor_owned);
 }
 

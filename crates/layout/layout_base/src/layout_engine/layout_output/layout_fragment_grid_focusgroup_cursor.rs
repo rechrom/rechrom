@@ -18,10 +18,7 @@ impl<'a> TableFocusgroupCursor<'a> {
         self.object.DOMNodeHandle().map(dom_node::Node::Id)
     }
     pub fn Facts(self) -> Option<TableFocusgroupFacts<Self>> {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let virtuals = unsafe { self.object.FactorySet().as_ref() }?.table_virtuals?;
         (virtuals.focusgroup_facts)(self.object).map(|facts| {
             facts.Map(|pointer| Self {

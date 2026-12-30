@@ -173,3 +173,15 @@ impl<B: DirectRendererBackend> Renderer<B> {
         Ok(output)
     }
 }
+
+/// The target is returned to its owner after drawing. The renderer may
+/// update the aggregate in place but cannot keep it after the draw.
+pub trait IRendererEngine<T> {
+    fn Render(&mut self, input: &mut VizOutput, target: T) -> io::Result<(RenderUpdate, T)>;
+}
+
+impl<B: DirectRendererBackend> IRendererEngine<B::Target> for Renderer<B> {
+    fn Render(&mut self, input: &mut VizOutput, target: B::Target) -> io::Result<(RenderUpdate, B::Target)> {
+        Renderer::Render(self, input, target)
+    }
+}

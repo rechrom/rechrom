@@ -4,54 +4,55 @@
 //! `LayoutMutation::Selection(SelectionMutation)`; the calls below return
 //! data and stay synchronous queries over the same resident engine.
 
-use std::ops::{Deref, DerefMut};
-
-use layout_base::layout_engine::LayoutEngine as CoreLayoutEngine;
-use layout_base::layout_selection::SelectionStyleAndPaintInvalidation;
+pub use layout_base::layout_selection::SelectionStyleAndPaintInvalidation;
 
 pub use layout_base::layout_selection::{LayoutSelectionNodes, SelectionMutation};
 
 use crate::LayoutEngine;
 
-/// Borrowed selection query view. `LayoutEngine::Selection` lends it shared
-/// (read-only queries), `LayoutEngine::SelectionMut` exclusively (queries that
-/// also update resident selection state and return its effects).
-pub struct SelectionQueries<E> {
-    engine: E,
+// Kept: embedders implement this query surface for their own resident state.
+pub trait SelectionQueries {
+    /// Call-scoped identity of the node's ContainingBlockForTextOverflow.
+    fn SelectionTextOverflowOwnerIdentity(&self, node_id: u64) -> Option<usize>;
+}
+
+// Kept: embedders implement this query surface for their own resident state.
+pub trait SelectionQueriesMut: SelectionQueries {
+    fn InvalidateStyleAndPaintForSelection(&mut self) -> SelectionStyleAndPaintInvalidation;
+
+    fn SetContainsSelectionFocusByIdentity(
+        &mut self,
+        owner_identity: usize,
+        contains_focus: bool,
+    ) -> Option<u64>;
 }
 
 impl LayoutEngine {
     #[inline]
-    pub fn Selection(&self) -> SelectionQueries<&'_ CoreLayoutEngine> {
-        SelectionQueries {
-            engine: &self.engine,
-        }
+    pub fn Selection(&self) -> &dyn SelectionQueries {
+        self
     }
 
     #[inline]
-    pub fn SelectionMut(&mut self) -> SelectionQueries<&'_ mut CoreLayoutEngine> {
-        SelectionQueries {
-            engine: &mut self.engine,
-        }
+    pub fn SelectionMut(&mut self) -> &mut dyn SelectionQueriesMut {
+        self
     }
 }
 
-impl<E: Deref<Target = CoreLayoutEngine>> SelectionQueries<E> {
-    /// Call-scoped identity of the node's ContainingBlockForTextOverflow.
+impl SelectionQueries for LayoutEngine {
     #[inline]
-    pub fn SelectionTextOverflowOwnerIdentity(&self, node_id: u64) -> Option<usize> {
+    fn SelectionTextOverflowOwnerIdentity(&self, node_id: u64) -> Option<usize> {
         self.engine.SelectionTextOverflowOwnerIdentity(node_id)
     }
 }
 
-impl<E: DerefMut<Target = CoreLayoutEngine>> SelectionQueries<E> {
+impl SelectionQueriesMut for LayoutEngine {
     #[inline]
-    pub fn InvalidateStyleAndPaintForSelection(&mut self) -> SelectionStyleAndPaintInvalidation {
+    fn InvalidateStyleAndPaintForSelection(&mut self) -> SelectionStyleAndPaintInvalidation {
         self.engine.InvalidateStyleAndPaintForSelection()
     }
-
     #[inline]
-    pub fn SetContainsSelectionFocusByIdentity(
+    fn SetContainsSelectionFocusByIdentity(
         &mut self,
         owner_identity: usize,
         contains_focus: bool,

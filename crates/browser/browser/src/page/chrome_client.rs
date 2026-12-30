@@ -644,7 +644,7 @@ impl PageState {
     /// validation-message popup).
     pub(super) fn InstallValidationMessageSink(
         page: &Rc<Self, crate::MemoryAllocator>,
-        engine: &interaction::InteractionEngine,
+        engine: &dyn interaction::embedder::IInteractionEngine,
     ) {
         let state = Rc::downgrade(page);
         engine.Bind(interaction::mutation::PageBinding::Validation(Rc::new(move |output: interaction::embedder::focus::ValidationMessageOutput| {

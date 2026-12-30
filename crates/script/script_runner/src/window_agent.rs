@@ -23,7 +23,7 @@ use crate::navigation_window::NavigationWindowEnvironment;
 use crate::script_scheduler::ScriptLoadClient;
 use crate::window_interaction::{HostRuntimeFocusTurn, WindowInteraction};
 use crate::window_proxy::WindowProxyManager;
-use document::DocumentEngine;
+use document::engine::IDocumentEngine;
 use javascript::javascript_runtime::{
     HostObjectRef, HostValue, JavaScriptException, JavaScriptHostRuntime, JavaScriptRealm,
     JavaScriptRuntime,
@@ -94,7 +94,7 @@ struct PreparedWindow {
     credentialless: bool,
     proxy: Rc<WindowProxyManager>,
     script_client: Rc<RefCell<dyn ScriptLoadClient>>,
-    frame_loader: Rc<loader::FrameLoader>,
+    frame_loader: Rc<dyn loader::IFrameLoaderEngine>,
     did_create_window: Option<Box<dyn FnOnce(&Rc<LocalDOMWindow>)>>,
     /// The Window's navigation owner, set once FinishWindow creates (or
     /// rebinds) it; the Window's effect route navigates through it.
@@ -108,7 +108,7 @@ type NavigationSlot = Rc<OnceCell<Weak<NavigationWindowEnvironment>>>;
 /// owners (the Document, its interaction services and its executor), so a
 /// binding of a retired Document still reaches them; it owns no realm.
 struct WindowDocumentOwners {
-    document: Rc<DocumentEngine>,
+    document: Rc<dyn IDocumentEngine>,
     _interaction: Rc<WindowInteraction>,
     _executor: ScriptExecutorHandle,
 }
@@ -208,8 +208,8 @@ impl WindowAgent {
     pub fn InitializeWindow(
         &self,
         frame: Weak<dyn DOMWindowFrame>,
-        loader: Rc<loader::FrameLoader>,
-        document: &Rc<DocumentEngine>,
+        loader: Rc<dyn loader::IFrameLoaderEngine>,
+        document: &Rc<dyn IDocumentEngine>,
         host: DOMBindingsHost,
         previous: Option<Rc<LocalDOMWindow>>,
         disposition: StaticDocumentWindowDisposition,
@@ -336,8 +336,8 @@ impl WindowAgent {
     pub fn EnsureWindowInHost(
         &self,
         frame: Weak<dyn DOMWindowFrame>,
-        loader: Rc<loader::FrameLoader>,
-        document: &Rc<DocumentEngine>,
+        loader: Rc<dyn loader::IFrameLoaderEngine>,
+        document: &Rc<dyn IDocumentEngine>,
         host: DOMBindingsHost,
         init: WindowInit,
         runtime: &mut dyn JavaScriptHostRuntime,
@@ -364,8 +364,8 @@ impl WindowAgent {
     fn PrepareWindow(
         &self,
         frame: &Weak<dyn DOMWindowFrame>,
-        frame_loader: Rc<loader::FrameLoader>,
-        document: &Rc<DocumentEngine>,
+        frame_loader: Rc<dyn loader::IFrameLoaderEngine>,
+        document: &Rc<dyn IDocumentEngine>,
         mut host: DOMBindingsHost,
         reuse: Option<&Rc<LocalDOMWindow>>,
         init: WindowInit,
@@ -449,7 +449,7 @@ impl WindowAgent {
         &self,
         prepared: PreparedWindow,
         frame: Weak<dyn DOMWindowFrame>,
-        document: &Rc<DocumentEngine>,
+        document: &Rc<dyn IDocumentEngine>,
         script: &Rc<RefCell<ScriptEngine>>,
         realm: JavaScriptRealm,
         main: bool,
@@ -706,7 +706,7 @@ impl WindowAgent {
 /// dropped (a detached Window navigates nothing).
 fn WindowEffects(
     frame: &Weak<dyn DOMWindowFrame>,
-    document: &Rc<DocumentEngine>,
+    document: &Rc<dyn IDocumentEngine>,
     navigation_slot: NavigationSlot,
 ) -> Rc<dyn Fn(WebApiEffect)> {
     let frame = frame.clone();

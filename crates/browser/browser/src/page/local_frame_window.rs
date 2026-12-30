@@ -357,7 +357,8 @@ impl DOMWindowFrame for LocalFrame {
         // a throwing compound mutation already changed part of the DOM.
         let effect = result?;
         #[cfg(feature = "inspector")]
-        if self.IsMainFrame() {
+        {
+            // Only the embedding client installs a DOM inspector probe.
             let client = self.WebClient();
             if let Ok(probe) = client.try_borrow() {
                 probe.DidChangeDOM(doc.document.borrow().GetDocument(), mutation);
@@ -492,7 +493,7 @@ impl DOMWindowFrame for LocalFrame {
         let lifecycle = document.document.borrow().GetDocument().Lifecycle().clone();
         lifecycle.UpdateStyleAndLayoutForNode(target);
         let result = document
-            .layout
+            .Layout()
             .borrow_mut()
             .ScrollMut()
             .NativeScrollSource(target)
@@ -541,7 +542,7 @@ impl DOMWindowFrame for LocalFrame {
 /// WindowProxy's target: the frame's current Window and the frame-tree
 /// facts of its [CrossOrigin] members.
 impl script_runner::window_proxy::WindowProxyTarget for LocalFrame {
-    fn CurrentWindow(&self) -> Result<(Rc<DocumentEngine>, JavaScriptRealm), &'static str> {
+    fn CurrentWindow(&self) -> Result<(Rc<dyn document::engine::IDocumentEngine>, JavaScriptRealm), &'static str> {
         let window = self.DomWindow().ok_or("WindowProxy has no current Window")?;
         let realm = window.Realm().ok_or("WindowProxy's Window realm is gone")?;
         Ok((window.document.clone(), realm))
@@ -551,7 +552,7 @@ impl script_runner::window_proxy::WindowProxyTarget for LocalFrame {
     fn RelatedWindow(
         &self,
         host: &mut dyn JavaScriptHostRuntime,
-        observer: &Rc<DocumentEngine>,
+        observer: &Rc<dyn document::engine::IDocumentEngine>,
         relation: script_runner::window_proxy::RelatedWindow,
     ) -> HostResult {
         use script_runner::window_proxy::RelatedWindow;
@@ -602,7 +603,7 @@ impl script_runner::window_proxy::WindowProxyTarget for LocalFrame {
     }
     /// LocalFrame::CanNavigate (location.cc:293-302) of the frame whose
     /// current Document is `observer`, toward this frame.
-    fn CanBeNavigatedBy(&self, observer: &Rc<DocumentEngine>, url: &str) -> bool {
+    fn CanBeNavigatedBy(&self, observer: &Rc<dyn document::engine::IDocumentEngine>, url: &str) -> bool {
         let Some(tree) = self.Tree() else {
             return false;
         };
@@ -625,7 +626,7 @@ impl script_runner::window_proxy::WindowProxyTarget for LocalFrame {
 /// same-origin about:blank. Recheck access on each proxy operation.
 fn WindowValueFor(
     frame: &Rc<LocalFrame>,
-    observer: &Rc<DocumentEngine>,
+    observer: &Rc<dyn document::engine::IDocumentEngine>,
     host: &mut dyn JavaScriptHostRuntime,
 ) -> HostResult {
     let window = match frame.EnsureWindowInHost(host) {
@@ -655,7 +656,7 @@ fn WindowValueFor(
 /// initialize a new Window when the source frame has been detached.
 fn PostMessageSourceValue(
     frame: &Rc<LocalFrame>,
-    observer: &Rc<DocumentEngine>,
+    observer: &Rc<dyn document::engine::IDocumentEngine>,
     host: &mut dyn JavaScriptHostRuntime,
 ) -> HostResult {
     if frame.DomWindow().is_none() {
@@ -692,7 +693,7 @@ fn IncumbentFrame(
 /// Window.
 pub(super) fn PostMessageSourceReader(
     domain: Weak<FrameTree>,
-    document: Rc<DocumentEngine>,
+    document: Rc<dyn document::engine::IDocumentEngine>,
 ) -> ReadPostMessageSource {
     let observer = Rc::downgrade(&document);
     Rc::new(move |host: &mut dyn JavaScriptHostRuntime| {
@@ -732,7 +733,7 @@ pub(super) fn PostMessageSourceReader(
 pub(super) fn FrameReader(
     domain: Weak<FrameTree>,
     frame: u64,
-    document: Rc<DocumentEngine>,
+    document: Rc<dyn document::engine::IDocumentEngine>,
 ) -> FramePropertyGetter {
     Rc::new(move |id, property, host| {
         let null = || HostResult {
@@ -937,7 +938,7 @@ pub(super) fn FrameReader(
 pub(super) fn NamedChildFrameReader(
     domain: Weak<FrameTree>,
     frame: u64,
-    document: Rc<DocumentEngine>,
+    document: Rc<dyn document::engine::IDocumentEngine>,
 ) -> webapi::dom_bindings::NamedChildFrameGetter {
     Rc::new(move |name, host| {
         if name.is_empty() {

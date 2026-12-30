@@ -1258,3 +1258,5 @@ mod video_tests {
         assert_eq!(image.RasterReadLease().unwrap().color_space(), color_space);
     }
 }
+
+pub mod engine;

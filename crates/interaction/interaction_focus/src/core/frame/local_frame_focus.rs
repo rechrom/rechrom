@@ -22,7 +22,7 @@
 use std::rc::Rc;
 
 use interaction_hit_testing::frame::{FrameHost, FrameView};
-use layout::{LayoutEngine, result::LayoutFocusNavigationFacts};
+use layout::result::LayoutFocusNavigationFacts;
 
 use crate::core::dom::{
     document::DOMOwner, element::FocusWithinSnapUpdate, element_focusability::ElementFocusLayout,
@@ -129,7 +129,7 @@ impl LocalFrameFocus {
     /// LocalFrameView's LayoutView, for one read (Element::GetLayoutObject):
     /// the frame host's lean Layout door, not a whole FrameView. Sequential
     /// focus navigation reads it per candidate element.
-    fn Read<T>(&self, read: impl FnOnce(&LayoutEngine) -> T) -> Option<T> {
+    fn Read<T>(&self, read: impl FnOnce(&dyn layout::lifecycle::ILayoutEngine) -> T) -> Option<T> {
         FocusNavigationCounts::NoteLayoutRead();
         let host = self.Host()?;
         (*host)
@@ -142,7 +142,7 @@ impl LocalFrameFocus {
 
     /// LocalFrameView's LayoutView lent mutably for one change, through the
     /// frame's FrameHost Layout door.
-    fn Write<T>(&self, write: impl FnOnce(&mut LayoutEngine) -> T) -> Option<T> {
+    fn Write<T>(&self, write: impl FnOnce(&mut dyn layout::lifecycle::ILayoutEngine) -> T) -> Option<T> {
         let host = self.Host()?;
         (*host).MutateLayout(self.frame.Id(), write)
     }

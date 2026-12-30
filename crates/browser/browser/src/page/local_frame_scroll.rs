@@ -34,7 +34,7 @@ impl FrameDocument {
                 let node = node.filter(|node| *node != document_root);
                 {
                     let owner = doc.document.borrow();
-                    let mut layout = doc.layout.borrow_mut();
+                    let mut layout = doc.Layout().borrow_mut();
                     let target = layout.EventRegistry().EventRegistryLayout(node);
                     if let Some(target) = target {
                         layout.Apply(
@@ -102,7 +102,7 @@ impl FrameTree {
             // resolved child Layout owner and must not be scaled a second time.
             let update =
                 runtime
-                    .layout
+                    .Layout()
                     .borrow_mut()
                     .ScrollMut()
                     .DidCompositorScroll(element, offset, source_type);
@@ -152,7 +152,7 @@ impl FrameTree {
             let target = {
                 let _document_lease = super::LeaseLayoutDocument(&runtime.document);
                 let target = runtime
-                    .layout
+                    .Layout()
                     .borrow()
                     .Query().CompositorScrollArea(element)
                     .map(|area| area.target_node_id);
@@ -162,7 +162,7 @@ impl FrameTree {
                 continue;
             };
             let changed = !runtime
-                .layout
+                .Layout()
                 .borrow_mut()
                 .Apply(runtime.document.borrow().GetDocument(), layout::mutation::LayoutMutation::Scroll(
                     layout::mutation::ScrollMutation::UpdateScrollbarsHiddenIfOverlay {
@@ -190,7 +190,7 @@ impl FrameTree {
             };
             let target = {
                 let _document_lease = super::LeaseLayoutDocument(&runtime.document);
-                let target = runtime.layout.borrow().Query().CompositorScrollbarOwner(element);
+                let target = runtime.Layout().borrow().Query().CompositorScrollbarOwner(element);
                 target
             };
             let Some(target) = target else {

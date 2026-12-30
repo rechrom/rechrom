@@ -91,6 +91,26 @@ pub mod testing {
     pub use prepaint::CullRectUpdater;
 }
 
+/// Painter families for embedders that supply a restricted document vocabulary.
+/// An unregistered entry is a missing capability and retains its named panic.
+pub mod registry {
+    pub use paint_painter_base::PainterRegistry;
+
+    /// All painter families enabled in this build, in the normal dispatch order.
+    pub fn Full() -> PainterRegistry {
+        let svg = foundation::WEB_MODULES.svg.map(|_| RegisterSVG as _);
+        super::CreatePainterRegistry(svg)
+    }
+
+    pub use paint_painter_box::registration::Register as RegisterBox;
+    pub use paint_painter_inline::registration::Register as RegisterInline;
+    pub use paint_painter_table::registration::Register as RegisterTable;
+    pub use paint_painter_svg::registration::Register as RegisterSVG;
+    pub use paint_painter_forms::registration::Register as RegisterForms;
+    pub use paint_painter_replaced::registration::Register as RegisterReplaced;
+    pub use paint_painter_mathml::registration::Register as RegisterMathML;
+}
+
 /// The painter table every recording dispatches through: each painter
 /// family crate's `registration::Register`, called once in a fixed order
 /// (box, inline, table, svg, forms, replaced, mathml), as
@@ -102,14 +122,14 @@ pub(crate) fn CreatePainterRegistry(
     svg: Option<fn(&mut paint_painter_base::PainterRegistry)>,
 ) -> paint_painter_base::PainterRegistry {
     let mut registry = paint_painter_base::PainterRegistry::default();
-    paint_painter_box::registration::Register(&mut registry);
-    paint_painter_inline::registration::Register(&mut registry);
-    paint_painter_table::registration::Register(&mut registry);
+    registry::RegisterBox(&mut registry);
+    registry::RegisterInline(&mut registry);
+    registry::RegisterTable(&mut registry);
     if let Some(register) = svg {
         register(&mut registry);
     }
-    paint_painter_forms::registration::Register(&mut registry);
-    paint_painter_replaced::registration::Register(&mut registry);
-    paint_painter_mathml::registration::Register(&mut registry);
+    registry::RegisterForms(&mut registry);
+    registry::RegisterReplaced(&mut registry);
+    registry::RegisterMathML(&mut registry);
     registry
 }

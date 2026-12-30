@@ -64,7 +64,7 @@ impl super::local_frame::LocalFrame {
                 let _trace = browser_tracing::span("lifecycle", "Page.CollectResponsiveAutoSizes");
                 let owner = doc.document.borrow();
                 let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
-                let layout = doc.layout.borrow();
+                let layout = doc.Layout().borrow();
                 let Some(output) = layout.GetLayoutResult() else {
                     break;
                 };
@@ -201,7 +201,7 @@ impl super::lifecycle::PageLifecycle<'_> {
             // (SVGImageForContainer); without one the walk finds nothing.
             if images.iter().any(|image| image.IsDocumentImage()) {
                 let _document_lease = LeaseLayoutDocument(&main.document);
-                let layout = main.layout.borrow();
+                let layout = main.Layout().borrow();
                 let output = layout
                     .GetLayoutResult()
                     .expect("document image containers need the resident layout result");
@@ -305,7 +305,7 @@ fn DocumentImageVariantPublished(
 fn ImagesChangedOnLayout(main: &FrameDocument, resources: &DocumentResourceFetcher) -> bool {
     let images = resources.Images();
     let (previous, next) = {
-        let layout = main.layout.borrow();
+        let layout = main.Layout().borrow();
         let Some(output) = layout.GetLayoutResult() else {
             return false;
         };
@@ -323,7 +323,7 @@ fn ImagesChangedOnLayout(main: &FrameDocument, resources: &DocumentResourceFetch
         }
         (previous, next)
     };
-    main.layout
+    main.Layout()
         .borrow_mut()
         .Resources()
         .NotifyPaintResourcesChanged(&[previous], &next);
@@ -388,7 +388,7 @@ impl local_frame::LocalFrame {
             let owner = doc.document.borrow();
             let document = owner.GetDocument();
             let _document_lease = layout::lifecycle::DocumentLease::new(document);
-            let layout = doc.layout.borrow();
+            let layout = doc.Layout().borrow();
             let Some(output) = layout.Query().Output() else {
                 return Ok(0);
             };

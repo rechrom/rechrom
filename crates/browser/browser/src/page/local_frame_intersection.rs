@@ -14,7 +14,7 @@ use std::{
 struct FrameIntersectionEnvironment {
     domain: Weak<FrameTree>,
     frame: u64,
-    document: Weak<DocumentEngine>,
+    document: Weak<dyn document::engine::IDocumentEngine>,
     identity: u128,
     clock: Rc<webapi::realm_global::WindowPerformanceTiming>,
     controller: OnceCell<Weak<IntersectionObserverController>>,
@@ -76,7 +76,7 @@ impl IntersectionObserverEnvironment for FrameIntersectionEnvironment {
     }
 }
 struct FrameIntersectionTarget {
-    document: Weak<DocumentEngine>,
+    document: Weak<dyn document::engine::IDocumentEngine>,
     domain: Weak<FrameTree>,
     frame: u64,
     owner: dom::Node,
@@ -322,19 +322,19 @@ impl FrameTree {
     pub(super) fn WithLayout<T>(
         &self,
         frame: u64,
-        read: impl FnOnce(&layout::LayoutEngine) -> T,
+        read: impl FnOnce(&dyn layout::lifecycle::ILayoutEngine) -> T,
     ) -> Option<T> {
         // The frame's LayoutObjects read their nodes on its document's
         // sequence (LayoutObject::GetNode).
         let frame = self.FrameDocument(frame)?;
         let _document_lease = super::LeaseLayoutDocument(&frame.document);
-        let result = read(&frame.layout.borrow());
+        let result = read(&*frame.layout.as_ref()?.layout().borrow());
         Some(result)
     }
     pub(super) fn EnsureIntersectionTarget(
         self: &Rc<Self>,
         frame: u64,
-        document: &Rc<DocumentEngine>,
+        document: &Rc<dyn document::engine::IDocumentEngine>,
         doc: &dom::Document,
         owner: dom::Node,
     ) -> Result<Rc<dyn IntersectionObserverTarget>, FrameOwnerLoadError> {
@@ -364,7 +364,7 @@ impl FrameTree {
     pub(super) fn EnsureIntersectionController(
         self: &Rc<Self>,
         frame: u64,
-        document: &Rc<DocumentEngine>,
+        document: &Rc<dyn document::engine::IDocumentEngine>,
         doc: &dom::Document,
     ) -> Result<Rc<IntersectionObserverController>, FrameOwnerLoadError> {
         if let Some(controller) = doc.IntersectionController(doc.RootHandle()) {
@@ -705,7 +705,7 @@ impl FrameObserverTargets {
         &self,
         node: dom::Node,
         document_root: bool,
-    ) -> Option<(Rc<FrameTree>, Rc<DocumentEngine>, usize)> {
+    ) -> Option<(Rc<FrameTree>, Rc<dyn document::engine::IDocumentEngine>, usize)> {
         let domain = self.domain.upgrade()?;
         let document = domain.Document(self.frame)?;
         let index = {
@@ -765,7 +765,7 @@ impl webapi::dom_bindings::ObserverTargets for FrameObserverTargets {
 /// resident LayoutObject (resize_observer_utilities.cc through
 /// `LayoutNode::ResizeObserverGeometry`).
 struct FrameResizeTarget {
-    document: Weak<DocumentEngine>,
+    document: Weak<dyn document::engine::IDocumentEngine>,
     domain: Weak<FrameTree>,
     frame: u64,
     owner: dom::Node,

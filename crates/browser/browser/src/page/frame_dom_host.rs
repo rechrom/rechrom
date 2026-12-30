@@ -31,6 +31,7 @@ pub(super) fn UpdateStyleAndLayoutForNode(doc: &FrameDocument, id: u64) -> bool 
 }
 
 pub(super) fn HitTestPoint(doc:&Rc<FrameDocument>, x:f64, y:f64, list_based:bool)->Option<Vec<u64>> {
+    doc.layout.as_ref()?;
     let lifecycle = {
         let owner = doc.document.borrow();
         let tree = owner.GetDocument();
@@ -46,7 +47,7 @@ pub(super) fn HitTestPoint(doc:&Rc<FrameDocument>, x:f64, y:f64, list_based:bool
     let zoom = FrameLayoutZoomFactor(doc).max(f64::MIN_POSITIVE);
     let (width, height) = {
         let _document_lease = LeaseLayoutDocument(&doc.document);
-        doc.layout.borrow().Scroll().LayoutViewportVisibleContentSize()?
+        doc.Layout().borrow().Scroll().LayoutViewportVisibleContentSize()?
     };
     // gfx::ScaleToRoundedRect(visible, 1 / zoom).Contains(
     // gfx::ToRoundedPoint(point)).
@@ -67,13 +68,14 @@ pub(super) fn HitTestPoint(doc:&Rc<FrameDocument>, x:f64, y:f64, list_based:bool
 /// Used-value reads shared by CSSOM and the inspector.
 pub(super) fn ReadMetric(doc: Rc<FrameDocument>) -> Box<dyn FnMut(dom::Element, &str) -> Option<f64>> {
     Box::new(move |element: dom::Element, name: &str| {
+        doc.layout.as_ref()?;
         let id = element.Id();
         if !UpdateStyleAndLayoutForNode(&doc, id) {
             return None;
         }
         let query = layout::result::LayoutMetric::try_from(name).ok()?;
         let _document_lease = LeaseLayoutDocument(&doc.document);
-        let layout = doc.layout.borrow();
+        let layout = doc.Layout().borrow();
         // Element::scrollLeft / scrollTop / setScrollLeft /
         // setScrollTop / ScrollLayoutBoxTo / ScrollLayoutBoxBy
         // (element.cc:2657, 2706, 2750, 2807, 3000, 3032) read the
@@ -279,7 +281,7 @@ pub(super) fn FrameWindowDOMHost(
         event_clock: Some(event_clock),
         cssom_document: doc.Resources().map(|resources| {
             (
-                doc.style.borrow().Query().CSSOMSource(),
+                doc.Style().borrow().Query().CSSOMSource(),
                 resources.ReferrerPolicyReadHandle(),
             )
         }),
@@ -345,7 +347,7 @@ pub(super) fn FrameWindowDOMHost(
             // editor (html_input_element.cc:2613-2617); no box, no scroll.
             let target = {
                 let _document_lease = LeaseLayoutDocument(&doc.document);
-                let layout = doc.layout.borrow();
+                let layout = doc.Layout().borrow();
                 layout.Scroll().LayoutBoxForScrollingNode(element.Id())
             };
             let Some(target) = target else {
@@ -390,7 +392,7 @@ pub(super) fn FrameWindowDOMHost(
                     return;
                 };
                 let mut heap_scope = foundation::LayoutHeapScope::new();
-                match doc.style.borrow_mut().UpdateForElement(&mut document, element) {
+                match doc.Style().borrow_mut().UpdateForElement(&mut document, element) {
                     Ok(_) => {}
                     // Element::EnsureComputedStyle returns no style outside an
                     // active document (element.cc: !InActiveDocument()), and
@@ -409,7 +411,7 @@ pub(super) fn FrameWindowDOMHost(
             let doc = doc.clone();
             Box::new(move |element: dom::Element, name: &str| {
                 let document = doc.document.borrow();
-                let style = doc.style.borrow();
+                let style = doc.Style().borrow();
                 let value = style.Query().ComputedCustomPropertyValue(
                     document.GetDocument(),
                     element.Id(),
@@ -458,7 +460,7 @@ pub(super) fn FrameWindowDOMHost(
                 let lifecycle = doc.document.borrow().GetDocument().Lifecycle().clone();
                 lifecycle.UpdateStyleAndLayout();
                 let _document_lease = LeaseLayoutDocument(&doc.document);
-                let layout = doc.layout.borrow();
+                let layout = doc.Layout().borrow();
                 let range = layout.Query().Output()?.Root().ScrollRange();
                 let owner = doc.document.borrow();
                 let tree = owner.GetDocument();
@@ -492,7 +494,7 @@ pub(super) fn FrameWindowDOMHost(
                     return None;
                 }
                 let _document_lease = LeaseLayoutDocument(&doc.document);
-                let layout = doc.layout.borrow();
+                let layout = doc.Layout().borrow();
                 let output = layout.Query().Output()?;
                 let parent = output.Node(id).and_then(|node| node.OffsetParent());
                 parent
@@ -504,7 +506,7 @@ pub(super) fn FrameWindowDOMHost(
             let doc = doc.clone();
             Box::new(move |element: dom::Element| {
                 UpdateStyleAndLayoutForNode(&doc, element.Id());
-                let layout = doc.layout.borrow();
+                let layout = doc.Layout().borrow();
                 let owner = doc.document.borrow();
                 let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
                 local_frame_window::ElementInnerTextFromLayout(
@@ -531,7 +533,7 @@ pub(super) fn FrameWindowDOMHost(
                     .GetDocument()
                     .StandardizedBrowserZoomEnabled();
                 let _document_lease = LeaseLayoutDocument(&doc.document);
-                let layout = doc.layout.borrow();
+                let layout = doc.Layout().borrow();
                 let Some(output) = layout.Query().Output() else {
                     return Vec::new();
                 };
@@ -580,7 +582,7 @@ pub(super) fn FrameWindowDOMHost(
                     return;
                 }
                 let result = doc
-                    .layout
+                    .Layout()
                     .borrow_mut()
                     .ScrollMut()
                     .NativeScrollSource(id)
@@ -637,7 +639,7 @@ pub(super) fn FrameWindowDOMHost(
                 let zoom = FrameLayoutZoomFactor(&doc).max(f64::MIN_POSITIVE);
                 let (width, height) = {
                     let _document_lease = LeaseLayoutDocument(&doc.document);
-                    doc.layout.borrow().Scroll().LayoutViewportVisibleContentSize()?
+                    doc.Layout().borrow().Scroll().LayoutViewportVisibleContentSize()?
                 };
                 let (visible_width, visible_height) =
                     ((width as f64 / zoom).round(), (height as f64 / zoom).round());
@@ -712,7 +714,7 @@ pub(super) fn FrameWindowDOMHost(
                 .StandardizedBrowserZoomEnabled();
             let _document_lease = LeaseLayoutDocument(&doc.document);
             let rects = doc
-                .layout
+                .Layout()
                 .borrow()
                 .Query()
                 .Output()

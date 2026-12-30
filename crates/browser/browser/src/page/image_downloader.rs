@@ -70,7 +70,7 @@ impl Page {
             .Resources()
             .ok_or_else(|| io::Error::other("missing document resources"))?;
         resources.SetEmbeddedImage(
-            self.state.MainFrameLoader(),
+            self.state.MainFrameLoader().as_ref(),
             source,
             bitmap,
             &mut main.ResourceClient(),

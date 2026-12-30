@@ -295,6 +295,7 @@ enum HandleCapture {
 /// Lives on the browser sequence. The UI loop owns the corresponding
 /// WindowHandle and keeps the native PlatformWindow on the UI sequence.
 pub(crate) struct BrowserWindow {
+    compositor: crate::CompositorFactories,
     mounted: FlatMap<crate::PageId, mounted_pages::Entry>,
     mounted_focus: Option<crate::PageId>,
     sidebar: sidebar::Divider,
@@ -697,6 +698,7 @@ impl BrowserWindow {
                 screen: display.screen,
                 insets: PageInsets { safe_area: display.safe_area, ..Default::default() },
                 page_services: services.page_services()?,
+                compositor: config.compositor,
                 context: context.clone(),
                 services: services.clone(),
                 session_storage: None,
@@ -738,6 +740,7 @@ impl BrowserWindow {
                     ..Default::default()
                 });
                 let window = Self {
+                    compositor: config.compositor,
                     mounted: FlatMap::new(),
                     mounted_focus: None,
                     sidebar: Default::default(),
@@ -986,6 +989,7 @@ impl BrowserWindow {
             screen: self.display.screen,
             insets: if controls { self.overlay_insets() } else { self.tab_insets(viewport) },
             page_services: self.services.page_services()?,
+            compositor: self.compositor,
             context: self.context.clone(),
             services: self.services.clone(),
             controls,

@@ -6,41 +6,60 @@ use super::*;
 type AttachInteraction = fn(
     &Rc<local_frame::LocalFrame>,
     &Rc<FrameDocument>,
-    &interaction::InteractionEngine,
+    &dyn interaction::embedder::IInteractionEngine,
 );
 
 /// Register the Page controllers and the per-Document interaction services
 /// together. A preview retains neither constructor. The input, focus and
 /// editing implementations stay in their respective interaction packages.
-#[derive(Clone, Copy)]
 pub struct InteractionModule {
+    source: InteractionSource,
     entries: &'static InteractionEntries,
 }
 
+type CreateInteraction = fn(
+    Arc<PageCompositorExecutor>,
+    platform::InputPreferences,
+) -> Box<dyn interaction::embedder::IInteractionEngine>;
+
+enum InteractionSource {
+    Widget(CreateInteraction),
+    Instance(Box<dyn interaction::embedder::IInteractionEngine>),
+}
+
 struct InteractionEntries {
-    create: fn(Arc<PageCompositorExecutor>, platform::InputPreferences)
-        -> interaction::InteractionEngine,
-    bind: fn(&Rc<PageState, crate::MemoryAllocator>, &interaction::InteractionEngine),
+    bind: fn(&Rc<PageState, crate::MemoryAllocator>, &dyn interaction::embedder::IInteractionEngine),
     attach: AttachInteraction,
     service: input::ServiceInput,
-    sample_top_edge: fn(&Page, &interaction::InteractionEngine) -> io::Result<()>,
+    sample_top_edge: fn(&Page, &dyn interaction::embedder::IInteractionEngine) -> io::Result<()>,
 }
 
 impl InteractionModule {
+    pub fn new(engine: Box<dyn interaction::embedder::IInteractionEngine>) -> Self {
+        Self {
+            source: InteractionSource::Instance(engine),
+            entries: &Self::ENTRIES,
+        }
+    }
+
     pub const FULL: Self = Self {
-        entries: &InteractionEntries {
-            create: |clock, preferences| interaction::InteractionEngine::ForWidget(clock, preferences),
-            bind: PageState::BindInteraction,
-            attach: local_frame::LocalFrame::AttachInteraction,
-            service: |handler, input| handler.DispatchScheduledInput(input),
-            sample_top_edge: Page::UpdateTopFixedColor,
-        },
+        source: InteractionSource::Widget(|clock, preferences| {
+            Box::new(interaction::InteractionEngine::ForWidget(clock, preferences))
+        }),
+        entries: &Self::ENTRIES,
+    };
+
+    const ENTRIES: InteractionEntries = InteractionEntries {
+        bind: PageState::BindInteraction,
+        attach: local_frame::LocalFrame::AttachInteraction,
+        service: |handler, input| handler.DispatchScheduledInput(input),
+        sample_top_edge: Page::UpdateTopFixedColor,
     };
 }
 
 /// Child frames and later navigations share the Page engine and its entries.
 pub(super) struct InstalledInteraction {
-    engine: interaction::InteractionEngine,
+    engine: Box<dyn interaction::embedder::IInteractionEngine>,
     entries: &'static InteractionEntries,
 }
 
@@ -51,18 +70,18 @@ impl InstalledInteraction {
     ) -> input::WidgetInputHandler<'turn, 'page> {
         input::WidgetInputHandler {
             lifecycle,
-            engine: &self.engine,
+            engine: self.engine.as_ref(),
             queue: self.engine.WidgetInput(),
             service: self.entries.service,
         }
     }
 
     pub(super) fn Attach(&self, frame: &Rc<local_frame::LocalFrame>, doc: &Rc<FrameDocument>) {
-        (self.entries.attach)(frame, doc, &self.engine);
+        (self.entries.attach)(frame, doc, self.engine.as_ref());
     }
 
     pub(super) fn SampleTopEdge(&self, page: &Page) -> io::Result<()> {
-        (self.entries.sample_top_edge)(page, &self.engine)
+        (self.entries.sample_top_edge)(page, self.engine.as_ref())
     }
 }
 
@@ -99,8 +118,9 @@ impl Page {
         threads: PageThreads,
     ) -> Self {
         let scripting = scripting.map(|environment| (environment, &WindowBindings::SCRIPTED));
+        let rendering = PageRendering::new(&host.memory_allocator);
         Self::Assemble(loader, images, document_images, host, scripting, client, threads,
-            Some(InteractionModule::FULL), PageOutput::COMPOSITED)
+            Some(InteractionModule::FULL), rendering)
     }
 
     pub(crate) fn Assemble(
@@ -112,7 +132,7 @@ impl Page {
         client: Option<Rc<RefCell<dyn PageClient>>>,
         threads: PageThreads,
         interaction: Option<InteractionModule>,
-        output: PageOutput,
+        rendering: PageRendering,
     ) -> Self {
         // Keep the complete Page dependency graph visible in this one
         // composition root. The individual services remain independent and
@@ -123,9 +143,9 @@ impl Page {
         if host.web_api.media.has_video() {
             decode_engine.SetVideoFrameDecoder(host.media.first_frame.clone());
         }
-        decode_engine.SetImageBitmapRasterizer(Rc::new(
-            crate::image_bitmap_service::RasterImageBitmapService,
-        ));
+        if let Some(r) = &rendering.paint {
+            r.configure_decode(&mut decode_engine);
+        }
         if threads.decode {
             decode_engine.SetExecutor(threads.executor.clone());
         }
@@ -163,14 +183,13 @@ impl Page {
         );
         let state = PageState::WithEngines(
             resource_engine,
-            paint::PaintEngine::new_in(host.memory_allocator.child("Paint")),
             compositor_executors,
             host,
             client,
             scripting,
             threads.workers.clone(),
             interaction,
-            output,
+            rendering,
         );
         let begin_frame = widget::PageBeginFrame::default();
         Self {
@@ -184,8 +203,8 @@ impl Page {
 /// PageState construction and the local root's resets at a main-frame
 /// commit.
 impl PageState {
-    pub(super) fn InteractionEngine(&self) -> Option<&interaction::InteractionEngine> {
-        self.interaction.as_ref().map(|registered| &registered.engine)
+    pub(super) fn InteractionEngine(&self) -> Option<&dyn interaction::embedder::IInteractionEngine> {
+        self.interaction.as_ref().map(|registered| registered.engine.as_ref())
     }
 
     pub(super) fn ApplyPageInteraction(&self, mutation: interaction::mutation::PageInteractionMutation<'_>) {
@@ -196,7 +215,7 @@ impl PageState {
 
     pub(super) fn BindInteraction(
         state: &Rc<Self, crate::MemoryAllocator>,
-        engine: &interaction::InteractionEngine,
+        engine: &dyn interaction::embedder::IInteractionEngine,
     ) {
         // WebFrameWidgetImpl::SetCursor: cursor changes reach the embedder.
         let cursor_state = Rc::downgrade(state);
@@ -241,14 +260,13 @@ impl PageState {
     /// (LocalFrame::EnsureDomWindow) or by the first commit.
     pub(super) fn WithEngines(
         resource_engine: Rc<ResourceFetcher>,
-        paint_engine: paint::PaintEngine,
         compositor_executors: (Arc<dyn executor::Executor>, Arc<dyn executor::Executor>),
         host: crate::PageHostEnvironment,
         client: Rc<RefCell<dyn PageClient>>,
         scripting: Option<Scripted<ScriptEnvironment>>,
         workers: Option<Arc<dyn WorkerThreadHost>>,
         module: Option<InteractionModule>,
-        output: PageOutput,
+        rendering: PageRendering,
     ) -> Rc<Self, crate::MemoryAllocator> {
         let crate::PageHostEnvironment {
             memory_allocator,
@@ -279,9 +297,7 @@ impl PageState {
         let compositor_raster_executor = Arc::new(PageCompositorExecutor::new(
             compositor_executors.1.clone(),
         ));
-        let raster_engine = compositor_input::NewPageRasterEngine(
-            font_services.render, memory_allocator.child("Raster"),
-        );
+        let raster_allocator = memory_allocator.child("Raster");
         // The host's initial values: the Page's environment (one Arc every
         // frame's Layout holds) and the main LocalFrameView's widget size.
         let frame_environment = Arc::new(layout::values::FrameEnvironment {
@@ -297,7 +313,10 @@ impl PageState {
         // widget_base.cc:264-269). Every frame's Interaction attaches to it
         // at its Document's install (InteractionEngine::Attach).
         let interaction = module.map(|module| {
-            let engine = (module.entries.create)(compositor_executor.clone(), input);
+            let engine = match module.source {
+                InteractionSource::Widget(create) => create(compositor_executor.clone(), input),
+                InteractionSource::Instance(engine) => engine,
+            };
             if let Some(screen) = frame_environment.screen_info {
                 engine.WidgetInput().SetGestureDisplaySize(screen.rect.width, screen.rect.height);
             }
@@ -336,6 +355,12 @@ impl PageState {
         });
         let dom_allocator = memory_allocator.child("DOM");
         let layout_allocator = memory_allocator.child("Layout");
+        let engines = DocumentEngines {
+            document: rendering.document,
+            style: rendering.style,
+            layout: rendering.layout,
+        };
+        let has_style = engines.style.is_some();
         let timing_allocator = memory_allocator.child("EventTiming");
         // LocalFrame::LocalFrame creates one EventHandlerRegistry per
         // interactive local root. All child frames consult that root.
@@ -354,11 +379,12 @@ impl PageState {
                 compositor_executor.clone(),
                 compositor_raster_executor.clone(),
                 font_services.settings.LcdTextEnabled(),
-                output,
+                font_services.render,
+                raster_allocator,
+                rendering.compositor,
             ),
             compositor_executor,
             compositor_raster_executor,
-            raster_engine,
             visual_viewport: visual_viewport::VisualViewport::new(),
             frame_environment: RefCell::new(frame_environment),
             platform_fonts,
@@ -375,7 +401,10 @@ impl PageState {
             })),
             should_clear_document_background: Rc::new(Cell::new(true)),
             dom_allocator,
+            has_style,
+            loader: rendering.loader,
             layout_allocator,
+            paint: rendering.paint,
             event_timing_widget: Rc::new_in(Default::default(), timing_allocator),
             page_visible: Cell::new(true),
             performance_visibility_changed_at: Cell::new(None),
@@ -400,7 +429,6 @@ impl PageState {
                 pointer_device: Cell::new(pointer_device),
             },
             interaction,
-            paint_engine: RefCell::new(paint_engine),
             link_highlight: Default::default(),
             system_fonts: RefCell::new((font_services.create_provider)()),
             font_data_factory: font_services.create_from_data,
@@ -414,8 +442,8 @@ impl PageState {
         }, memory_allocator);
         // The local root's WebFrameWidget (WebFrameWidgetImpl::BindLocalRoot).
         state.widget.BindLocalRoot(state.MainFrame());
-        if let Some((module, engine)) = module.zip(state.InteractionEngine()) {
-            (module.entries.bind)(&state, engine);
+        if let Some(installed) = &state.interaction {
+            (installed.entries.bind)(&state, installed.engine.as_ref());
         }
         // The main LocalFrame: FrameLoader::Init with the host binding, then
         // its initial empty Document installed as a child frame's is.
@@ -437,7 +465,7 @@ impl PageState {
         // a javascript: URL) creates its Window through
         // LocalFrame::EnsureDomWindow.
         main_frame
-            .InitMainFrame(resource_engine, web_client)
+            .InitMainFrame(engines, resource_engine, web_client)
             .unwrap_or_else(|error| panic!("main LocalFrame initialization: {error:?}"));
         state
     }
@@ -463,8 +491,8 @@ impl PageState {
                 .DidCommitMainFrameDocument(main.document.borrow().GetDocument().DocumentURL());
         }
         self.ApplyPageInteraction(interaction::mutation::PageInteractionMutation::HideValidationMessageImmediately);
-        self.paint_engine.borrow_mut().ResetForDocument();
-        self.widget.SetNeedsBeginMainFrame();
+        if let Some(paint) = &self.paint { paint.ResetForDocument(); }
+        self.ScheduleFrame();
         self.paint_resources_dirty.set(false);
         self.animation_begin_frame_requested.set(false);
         // Commit owns the document-token transition. Cancel the old detection
@@ -501,19 +529,19 @@ impl PageState {
                 Err(io::Error::other("unexpected fixture network request"))
             }
         }
+        let rendering = PageRendering::new(&host.memory_allocator);
         Self::WithEngines(
             Rc::new(ResourceFetcher::new(
                 Rc::new(RefCell::new(NoNetwork)),
                 String::new(),
             )),
-            paint::PaintEngine::new_in(host.memory_allocator.child("Paint")),
             (executor::inline(), executor::inline()),
             host,
             client,
             None,
             None,
             Some(InteractionModule::FULL),
-            PageOutput::COMPOSITED,
+            rendering,
         )
     }
 }

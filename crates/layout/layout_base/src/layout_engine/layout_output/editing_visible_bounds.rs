@@ -8,10 +8,7 @@ use foundation::graphics_types::graphics::visual_rect_flags::VisualRectFlags;
 use foundation::{DynamicTo, LayoutUnit};
 impl LayoutNode<'_> {
     pub fn ElementVisibleBoundsInLocalRoot(&self) -> gfx::Rect {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let bounding = self.object.AbsoluteBoundingBoxRectFDefault();
         // ui/gfx/geometry/rect_conversions.cc:113-121 (ClampRound endpoints).
         let left = bounding.x().round() as i32;
@@ -26,9 +23,7 @@ impl LayoutNode<'_> {
         );
         let root = self
             .output
-            .engine
-            .tree_
-            .as_ref()
+            .engine.GetLayoutTree()
             .expect("resident tree")
             .Root();
         let view = unsafe { DynamicTo::<LayoutView>(root as *const _).as_ref() }
@@ -51,10 +46,7 @@ impl LayoutNode<'_> {
     /// Element::OutlineRectsInWidget cc3244-3268, before the existing
     /// FrameView::FrameToViewport boundary. Source layout is prepared by caller.
     pub fn ElementOutlineRectsInRootFrame(&self) -> Vec<gfx::Rect> {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         if !self.object.IsBoxModelObject() {
             return Vec::new();
         }
@@ -80,10 +72,7 @@ impl LayoutNode<'_> {
 impl LayoutNode<'_> {
     /// Node::BoundingBox/PixelSnappedBoundingBox, node.cc1406-1414.
     pub fn PixelSnappedBoundingBox(&self) -> gfx::Rect {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let rect = self.object.AbsoluteBoundingBoxRectDefault();
         foundation::ToPixelSnappedRect(PhysicalRect::from_units(
             LayoutUnit::from_signed(rect.x()),

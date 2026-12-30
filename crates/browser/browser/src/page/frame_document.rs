@@ -5,13 +5,33 @@
 //! frame's DocumentLoader state is its FrameLoader's, never the Document's.
 use super::*;
 
+/// Move the supplied engines into the first Document. Replacement Documents
+/// inherit the implementation choices without sharing live document state.
+pub(super) struct DocumentEngines {
+    pub document: Rc<dyn document::engine::IDocumentEngine>,
+    pub style: Option<Rc<dyn PageStyle>>,
+    pub layout: Option<Rc<dyn PageLayout>>,
+}
+
+impl FrameDocument {
+    pub(super) fn EnginesForDocument(
+        &self,
+        document: Rc<dyn document::engine::IDocumentEngine>,
+        allocator: crate::MemoryAllocator,
+    ) -> DocumentEngines {
+        let style = self.style.as_ref().map(|s| s.for_document(&document.borrow()));
+        let layout = self.layout.as_ref().map(|l| l.for_document(allocator));
+        DocumentEngines { document, style, layout }
+    }
+}
+
 pub(crate) struct FrameDocument {
     /// The frame's Document (and its DOM arena).
-    pub(crate) document: Rc<DocumentEngine>,
+    pub(crate) document: Rc<dyn document::engine::IDocumentEngine>,
     /// Document::GetStyleEngine.
-    pub(crate) style: RefCell<style::StyleEngine>,
+    pub(super) style: Option<Rc<dyn PageStyle>>,
     /// LocalFrameView's LayoutView and the resident LayoutObject tree.
-    pub(crate) layout: RefCell<layout::LayoutEngine>,
+    pub(super) layout: Option<Rc<dyn PageLayout>>,
     /// FrameSelection / FrameCaret state Layout paints.
     pub(crate) editing: Rc<layout::values::LayoutEditingState>,
     /// Document hover, active and focus state.
@@ -105,10 +125,10 @@ pub(crate) struct FrameDocument {
 pub(crate) use script_runner::local_dom_window::LocalDOMWindow;
 
 impl FrameDocument {
-    pub(crate) fn new(
-        document: Rc<DocumentEngine>,
-        style: style::StyleEngine,
-        layout: layout::LayoutEngine,
+    pub(super) fn new(
+        document: Rc<dyn document::engine::IDocumentEngine>,
+        style: Option<Rc<dyn PageStyle>>,
+        layout: Option<Rc<dyn PageLayout>>,
         view: Rc<super::local_frame::LocalFrameView>,
     ) -> Self {
         let connected_resources =
@@ -124,8 +144,8 @@ impl FrameDocument {
             pending_property_animation_replacements: Default::default(),
             pending_property_animation_removals: Default::default(),
             document,
-            style: RefCell::new(style),
-            layout: RefCell::new(layout),
+            style,
+            layout,
             editing: Rc::new(Default::default()),
             interaction_state: Default::default(),
             view,
@@ -149,6 +169,11 @@ impl FrameDocument {
             paint_timing: Default::default(),
         }
     }
+    /// For render phases and interaction, which require an installed renderer.
+    pub(super) fn Layout(&self) -> &RefCell<dyn layout::lifecycle::ILayoutEngine> {
+        self.layout.as_ref().expect("geometry requires a rendering lifecycle").layout()
+    }
+
     /// The frame's Interaction for this Document, once attached.
     pub(super) fn Interaction(&self) -> Option<interaction::Interaction<'static>> {
         self.interaction.borrow().clone()
@@ -187,7 +212,7 @@ impl FrameDocument {
         if let Some(registry) = self.Frame().and_then(|frame| frame.GetEventHandlerRegistry()) {
             registry.DocumentDetached(self.document.borrow().GetDocument().RootHandle());
         }
-        if self.style.borrow().Query().IsDetached() {
+        if self.style.as_ref().is_some_and(|s| s.style().borrow().Query().IsDetached()) {
             return;
         }
         // Each destroyed LayoutObject stops the Page's AutoscrollController
@@ -196,17 +221,14 @@ impl FrameDocument {
         {
             let mut heap = foundation::LayoutHeapScope::new();
             heap.DeferCollection();
-            {
-                let document = self.document.borrow();
-                let mut layout = self.layout.borrow_mut();
-                dom::DOMLayoutMutations::DetachLayoutTreeFromEngine(&*document, &mut layout);
+            if let Some(engine) = &self.layout {
+                engine.Detach(&self.document.borrow());
             }
             // StyleEngine::DidDetach (core/css/style_engine.cc:1058-1081).
             // The Document is retired; no lifecycle follows.
-            let _ = self.style.borrow_mut().Apply(
-                &mut self.document.borrow_mut(),
-                style::mutation::StyleMutation::Detach,
-            );
+            if let Some(style) = &self.style {
+                style.Detach(&self.document);
+            }
         }
         // Retiring a whole Document is the explicit cppgc scheduling point:
         // enqueue a low-priority owner turn after the non-nestable detach
@@ -233,7 +255,7 @@ impl FrameDocument {
     /// The caller applies the returned invalidation to its frame.
     pub(crate) fn SetScrollOffset(&self, m: document::ScrollMutation) -> LifecycleInvalidation {
         let before = self
-            .layout
+            .Layout()
             .borrow_mut()
             .ScrollMut()
             .SetScrollOffset(m.target_node_id, m.offset, m.scroll_type)
@@ -262,7 +284,7 @@ impl FrameDocument {
     /// user scroll, a compositor scroll reflection, and the clamping and
     /// anchoring adjustments of a layout.
     pub(crate) fn UpdateCompositorScrollOffsets(&self) {
-        let updates = self.layout.borrow().Scroll().TakeCompositorScrollOffsetUpdates();
+        let updates = self.Layout().borrow().Scroll().TakeCompositorScrollOffsetUpdates();
         if updates.is_empty() {
             return;
         }

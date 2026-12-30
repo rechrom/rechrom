@@ -55,10 +55,10 @@ describes nested browsing contexts in that Page.
 Page / PageState
 ├─ FrameTree
 │  └─ main LocalFrame
-│     ├─ current FrameDocument → DOM, style, layout, LocalDOMWindow
+│     ├─ current FrameDocument → DOM, optional style, layout and Window
 │     └─ child LocalFrame per local iframe, recursively
-│        └─ current FrameDocument → its own document and script window
-└─ WebFrameWidget → PageCompositor
+│        └─ current FrameDocument → shared Page services, separate Document
+└─ WebFrameWidget → optional ICompositorEngine
    ├─ MainCompositor → LayerTreeView → cc main side
    └─ SnapshotCompositor → root picture → borrowed raster target
 ```
@@ -114,8 +114,8 @@ The window can reuse its root frame when only a child Surface changes.
 
 Use `Page::new` on the document sequence. A shared `BrowserContext` supplies
 network, platform and thread services. `BrowserContext::default()` selects
-portable defaults. Each Page gets its own loader, image decoders and, by
-default, a QuickJS runtime.
+portable defaults. Each Page gets its own loader and image decoders.
+Select scripting and interaction explicitly for a live browser.
 
 ```rust
 fn open(
@@ -123,7 +123,15 @@ fn open(
     platform: &platform::host::PageServices,
     url: &str,
 ) -> std::io::Result<browser::Page> {
-    let config = browser::PageConfig::new(context, 800.0, 600.0, platform);
+    let allocator = context.memory_allocator.child("Page");
+    let rendering = browser::PageRendering::new(&allocator);
+    let config = browser::PageConfig {
+        platform: Some(platform),
+        allocator: Some(allocator),
+        interaction: Some(browser::InteractionModule::FULL),
+        scripts: browser::ScriptConfig::Enabled,
+        ..browser::PageConfig::new(context, 800.0, 600.0, rendering)
+    };
     let mut page = browser::Page::new(config)?;
     page.Navigate(url)?;
     Ok(page)
@@ -132,8 +140,8 @@ fn open(
 
 Capture `window_services.page_services()?` on the UI sequence and send that
 value to the document sequence. The config borrows both the context and the
-platform value for construction. The returned Page owns its bindings. Use
-`PageConfig::standalone(context, 800.0, 600.0)` without window services.
+platform value for construction. The returned Page owns its bindings. Omit
+`platform` when the host has no window services.
 
 For a preview-only embedder, select the script provider when creating the
 profile. This lets the linker discard QuickJS if no other code references
@@ -141,7 +149,8 @@ it. A mixed host can use its existing context with the same preview config.
 
 ```rust
 let context = browser::BrowserContext::with_script_provider(None);
-let mut page = browser::Page::new(browser::PageConfig::preview(&context, 800.0, 600.0))?;
+let rendering = browser::PageRendering::new(&context.memory_allocator);
+let mut page = browser::Page::new(browser::PageConfig::new(&context, 800.0, 600.0, rendering))?;
 page.Navigate(url)?;
 ```
 
@@ -151,15 +160,236 @@ no script Window, widget input queue or frame interaction controllers.
 and queued input return `io::ErrorKind::Unsupported`. Pages that rely on
 script or form validation to determine their appearance may render differently.
 
-For static image export, choose the output when constructing the Page.
-`Page::new` keeps `PageOutput::COMPOSITED` even for a preview. A binary
-that only constructs snapshot Pages can discard the in-process compositor
-and the layer tree commit path at link time.
+### Assembling the engines
+
+Pass [`PageRendering`](browser/src/page/lifecycle/assembly.rs) in
+`PageConfig` to `Page::new`. Its fields hold live implementations of the
+[pipeline boundaries](../../README.md#rendering-pipeline). The initial main
+frame uses the supplied document, style and layout instances directly. Bind
+style to the same DOM as the document. A mismatch returns `InvalidInput`.
+Each navigation and child frame receives separate document state before the
+previous document detaches. Paint and output survive commits. Release mutable
+borrows of shared engines before calling Page methods.
+
+| Field | Instance and lifetime |
+| --- | --- |
+| `loader` | `PageLoader::attach` returns one `Rc<dyn IFrameLoaderEngine>` per local frame. The frame borrows its status through `FrameLoaderQueries`. Supply an `Rc<RefCell<T>>` implementing URLLoader to replace only the transport. |
+| `document` | `Rc<dyn IDocumentEngine>` owns the initial DOM. The result of `for_document` must adopt the exact arena committed by the loader. |
+| `style` | `Rc<RefCell<T>>` holds the style engine. The Page supplies its FontCache at attachment if the engine has no font selector. |
+| `layout` | `Rc<RefCell<T>>` holds the layout engine and its resident tree. Each document gets an independent tree. |
+| `paint` | The supplied engine records the local root and its descendants into a PaintArtifact. Its document state resets on navigation. |
+| `compositor` | The widget owns a `Box<dyn ICompositorEngine>`. MainCompositor, SnapshotCompositor and custom outputs implement this interface. |
+
+The `browser` crate pairs each engine interface with its built-in implementation.
+The names below refer to the public exports of `browser`.
+
+| Interface | Default implementation |
+| --- | --- |
+| `IFrameLoaderEngine` | `FrameLoaderEngine` |
+| `IDocumentEngine` | `DocumentEngine` |
+| `IStyleEngine` | `StyleEngine` |
+| `ILayoutEngine` | `LayoutEngine` |
+| `IPaintEngine` | `PaintEngine` |
+| `IInteractionEngine` | `InteractionEngine` |
+| `ICompositorEngine` | `CompositorEngine` (also exported as `MainCompositor`) |
+| `ILayerizeEngine` | `LayerizeEngine` |
+| `IImplCompositorEngine` | `ImplCompositorEngine` |
+| `IRasterEngine` | `RasterEngine` |
+| `IVizEngine` | `VizEngine` |
+| `IRendererEngine<T>` | `RendererEngine<B>` for a backend with target `T` |
+
+To supply a different engine, implement `browser::IStyleEngine`,
+`browser::ILayoutEngine` or `browser::IPaintEngine` and pass the instance
+in `Rc<RefCell<T>>` in the corresponding field. Page adapts it to the
+frame lifecycle. Style and layout implement `for_document` to create new
+state for each commit or child frame. Paint receives `ResetForDocument`
+on the existing instance.
+
+Changes enter through `Apply`. The lifecycle calls `Update`, then consumes
+borrowed views through `Query`, layout fragments through `GetLayoutResult`,
+and the current painting through `Artifact`. The three read interfaces are
+`style::queries::StyleQueries`, `layout::queries::LayoutQueries` and
+`paint::queries::PaintQueries`. Each `Query()` returns a shared reference.
+An engine can lend itself or a separate object. Layout also lends focused
+interfaces for scrolling, selection, pointer input, forms, resources and
+the event registry. Exclusive access uses `&mut` for the duration of the call.
+
+A custom backend can publish a borrowed tree through
+`layout::result::LayoutGeometry` and the `from_resident` constructors.
+`ResidentPaintHitTest::from_fragment` and `from_layer` borrow committed
+fragment data for the lifetime of the cursor. A stale fragment yields `None`.
+
+The [engine lifecycle test](browser/src/page/layout_output_tests/engine_lifecycle.rs)
+supplies its own event registry and delegates the other reads. It checks
+that Paint sees the resident layout handle and that Page returns the same
+`Arc<PaintArtifact>` as the supplied engine across two document commits.
+Implementations still have to supply compatible fragments, cursors and
+other result types. Queries that compute lists can allocate, and mutating
+an artifact shared with an older frame can trigger copy-on-write.
+
+Implement `ICompositorEngine::Composite` to consume the current artifact and the
+borrowed `FrameTarget`. A picture compositor can call `target.submit(frame)`
+or implement `SnapshotFrameBuilder` directly. Layered outputs expose their
+`CompositorHost` through `Layers` for the widget's cc input and external frame
+protocol. Attach and shut down this host with its owning output.
+
+`MainCompositor::new(layerize, raster, presentation)` accepts live instances.
+The widget attaches its queue and task runner to the supplied layerizer
+when the viewport becomes available. ProxyMain drives the same instance
+through `LayerTreeCommit` and releases borrows before calling the client.
+Tile raster, UI resources, drag images and video share a single raster
+engine for the synchronous presenter.
+
+```rust
+use std::{cell::RefCell, rc::Rc};
+let fonts = context.options.fonts.render;
+let raster = browser::NewPageRasterEngine(fonts, context.memory_allocator.child("Raster"));
+let output = browser::MainCompositor::new(
+    Rc::new(RefCell::new(browser::LayerizeEngine::default())),
+    raster,
+    Some(browser::SynchronousEngines {
+        compositor: Box::new(browser::ImplCompositorEngine::default()),
+        display: browser::DisplayEngines::new(fonts),
+    }),
+);
+let rendering = output.into_rendering(&context.memory_allocator);
+```
+
+Pass `None` for an externally driven window. Set
+`browser_app::Options::compositor` to choose the layerizer, impl and
+raster services. These factories run on the corresponding owner threads.
+Each thread can have its own command buffer. The impl instance receives
+its queues through `IImplCompositorEngine::Initialize` and can be initialized
+again after shutdown.
+
+Each window shares its display across Pages. Set `browser_app::Options::display`
+to create a `DisplayEngines` on the display thread. Supply a
+`browser::IVizEngine` and a `browser::IRendererEngine<RenderTarget>`.
+A separate copy renderer keeps thumbnail draws from evicting visible passes.
+The host owns the OutputDevice. The default engines use Viz and Skia.
+
+Construct only the instances needed by the binary so the linker can discard
+unused implementations. A struct update that eagerly constructs a full browser
+can retain all those dependencies.
+
+A live Page requires a loader. Layout requires style, paint requires layout,
+and a compositor requires paint. Interaction requires an output that supports input,
+and scripted Windows require interaction. Invalid combinations return
+`InvalidInput`. `PageRendering::new(&allocator)` creates the full engine set.
+
+```rust
+let document = browser::parse_html("<title>Example</title>");
+assert_eq!(document.borrow().GetDocument().Title(), "Example");
+
+let context = browser::BrowserContext::with_script_provider(None);
+use std::{cell::RefCell, rc::Rc};
+let document = Rc::new(browser::DocumentEngine::new());
+let style = browser::StyleEngine::new(&document.borrow());
+let layout = browser::LayoutEngine::new(&browser::CreateLayoutRegistry());
+let rendering = browser::PageRendering {
+    document,
+    loader: Rc::new(browser::BrowserLoader),
+    style: Some(Rc::new(RefCell::new(style))),
+    layout: Some(Rc::new(RefCell::new(layout))),
+    paint: None,
+    compositor: None,
+};
+let config = browser::PageConfig::new(&context, 800.0, 600.0, rendering);
+let mut page = browser::Page::new(config)?;
+page.Navigate("data:text/html,<title>Next</title><div>Hello</div>")?;
+while page.IsLoading() {
+    page.RunTask()?;
+}
+page.UpdateLayout(layout::lifecycle::LayoutUpdateKind::Layout)?;
+let _lease = page.LeaseLayoutDocument().unwrap();
+let engine = page.TryGetLayoutEngine().unwrap();
+assert!(engine.Query().Output().is_some());
+```
+
+Pass
+`LayoutUpdateKind::Paint` to `UpdateLayout` to publish fragments for
+`GetLayoutResult()`. Both targets stop before PrePaint. Keep the document
+lease alive during reads and release the borrows before the next update.
+
+Supply a PaintEngine in the `paint` field to read
+`CurrentPaintArtifact()` without creating a compositor. In this configuration
+`CurrentFrame()` is empty and `PaintInto` requires a compositor.
+
+For parsing alone, `browser::parse_html` creates no BrowserContext
+or frame tree. A Page with only `document` and `loader` keeps the streaming DocumentLoader,
+history and child frames, skips parser subresource discovery, and returns
+`Unsupported` for style and layout requests. Hosts with a shared Page
+allocation owner can pass it in `PageConfig::allocator`.
+
+### Loading a document without visual output
+
+Providing StyleEngine adds CSS and font selection to navigation. The viewport
+still supplies media query inputs.
 
 ```rust
 let context = browser::BrowserContext::with_script_provider(None);
-let config = browser::PageConfig::preview(&context, 800.0, 600.0);
-let mut page = browser::Page::with_output(config, browser::PageOutput::SNAPSHOT)?;
+use std::{cell::RefCell, rc::Rc};
+let document = Rc::new(browser::DocumentEngine::new());
+let style = browser::StyleEngine::new(&document.borrow());
+let rendering = browser::PageRendering {
+    document,
+    loader: Rc::new(browser::BrowserLoader),
+    style: Some(Rc::new(RefCell::new(style))),
+    layout: None,
+    paint: None,
+    compositor: None,
+};
+let config = browser::PageConfig::new(&context, 800.0, 600.0, rendering);
+let mut page = browser::Page::new(config)?;
+page.Navigate("data:text/html,<title>Example</title><style>body{width:42px}</style>")?;
+while page.IsLoading() {
+    page.RunTask()?;
+}
+page.UpdateStyle()?;
+let document = page.Document();
+assert_eq!(document.GetDocument().Title(), "Example");
+```
+
+Use the host event loop for asynchronous transports. Loader turns advance
+stylesheets and style resolution across local frames without a frame clock.
+`UpdateStyle` flushes the main document's pending style changes synchronously.
+Read resolved styles from `page.Document()` via `ResolvedStyleFor`. CSS values
+that require layout geometry have no used-value measurements in this mode.
+
+This mode requires scripts and interaction to be disabled. It omits each
+document's LayoutEngine, the page PaintEngine, image rasterization and the
+compositor. `TryGetLayoutEngine`, `CurrentFrame` and `CurrentPaintArtifact`
+return `None`. `UpdateRendering` and `PaintInto` return
+`io::ErrorKind::Unsupported`. Empty algorithm tables are still a rendering
+configuration and can fail on unsupported content.
+
+### Rendering a passive Page
+
+For a custom synchronous compositor, implement `SnapshotFrameBuilder` and
+move the instance into `compositor: Some(Box::new(my_compositor))`. Its
+frame must contain a single full-damage root picture for the synchronous
+sink. The instance may hold host state and needs no `Default` implementation.
+
+A binary that only constructs snapshot Pages can discard the in-process
+compositor and layer tree commit path at link time.
+
+```rust
+let context = browser::BrowserContext::with_script_provider(None);
+use std::{cell::RefCell, rc::Rc};
+let document = Rc::new(browser::DocumentEngine::new());
+let style = browser::StyleEngine::new(&document.borrow());
+let layout = browser::LayoutEngine::new(&browser::CreateLayoutRegistry());
+let paint = browser::PaintEngine::new();
+let rendering = browser::PageRendering {
+    document,
+    loader: Rc::new(browser::BrowserLoader),
+    style: Some(Rc::new(RefCell::new(style))),
+    layout: Some(Rc::new(RefCell::new(layout))),
+    paint: Some(Rc::new(RefCell::new(paint))),
+    compositor: Some(Box::new(browser::SnapshotCompositor)),
+};
+let config = browser::PageConfig::new(&context, 800.0, 600.0, rendering);
+let mut page = browser::Page::new(config)?;
 page.Navigate(url)?;
 // Drive the usual loading and task loop, then publish a frame.
 page.UpdateRendering(begin_frame_args)?;
@@ -174,6 +404,46 @@ for text on Web. Snapshots require a passive Page without interaction or
 scripts and cannot use an external compositor or delegated video surfaces.
 Use composited output for incremental presentation.
 
+### Restricting layout and paint for known documents
+
+`PageRendering::new` uses the full layout and paint registries.
+An embedder with a fixed input vocabulary can select smaller tables when
+assembling the Page. For example, this snapshot configuration can paint
+a plain background on an empty body.
+
+```rust
+let context = browser::BrowserContext::with_script_provider(None);
+let mut layout = layout::LayoutRegistry::default();
+layout::registry::RegisterBlock(&mut layout);
+layout::registry::RegisterInline(&mut layout);
+let mut painters = paint::registry::PainterRegistry::default();
+paint::registry::RegisterBox(&mut painters);
+let paint = paint::PaintEngine::with_registry_in(context.memory_allocator.child("Paint"), painters);
+use std::{cell::RefCell, rc::Rc};
+let document = Rc::new(browser::DocumentEngine::new());
+let style = browser::StyleEngine::new(&document.borrow());
+let layout = browser::LayoutEngine::new(&layout);
+let rendering = browser::PageRendering {
+    document,
+    loader: Rc::new(browser::BrowserLoader),
+    style: Some(Rc::new(RefCell::new(style))),
+    layout: Some(Rc::new(RefCell::new(layout))),
+    paint: Some(Rc::new(RefCell::new(paint))),
+    compositor: Some(Box::new(browser::SnapshotCompositor)),
+};
+let page = browser::Page::new(browser::PageConfig::new(&context, 96.0, 64.0, rendering))?;
+```
+
+Inline layout includes the block algorithm's inline child bridge and
+requires the existing `inline_layout` feature. Text painting needs additional
+entries. Each local document binds a fresh layout tree using the supplied
+registry. The paint engine retains its table across document resets. Isolated
+SVG image documents have their own assembly. A missing entry can panic when
+used, so keep the full tables for arbitrary HTML. Only families unreachable
+from every entry point in the binary can be eliminated by the linker.
+
+### Frame submission
+
 Both in-process paths submit a move-only `CompositorFrame` through
 [`FrameSink`](browser/src/page/widget.rs). The pass type binds the frame to
 its consumer. The layered presenter forwards the cc frame and surface
@@ -183,15 +453,14 @@ generation to Viz and returns resources to cc. The
 transferable resources or surface generation. The snapshot pass and the
 Viz pass use different picture types, so Rust rejects swapping the sinks.
 
-`PageConfig::new` and `standalone` register `InteractionModule::FULL`.
-Set only `scripts` to `ScriptConfig::Disabled` to keep native interaction
-without JavaScript. Scripted Windows require the attached frame's interaction
-and form services, so `Page::new` rejects a script request without a module.
-
-For a binary that only needs native interaction, use
-`BrowserContext::with_script_provider(None)` and set
-`config.interaction = Some(browser::InteractionModule::FULL)` on a
-`PageConfig::preview`. The script configuration supplies the Window
+`PageConfig::new` leaves interaction and script disabled. Set
+`config.interaction = Some(browser::InteractionModule::FULL)` to enable
+native interaction. To supply a live engine, use
+`Some(browser::InteractionModule::new(Box::new(engine)))`. The engine
+implements `InteractionEngine` and lends `PageInteractionQueries` across
+frames and navigation. Set `config.scripts = browser::ScriptConfig::Enabled`
+to run scripts. Scripted Windows require the attached frame's interaction
+and form services. The script configuration supplies the Window
 bindings alongside the runtime. Each Document receives them after its
 interaction and form services are attached. This lets the linker omit
 Window initialization when the caller always disables scripting. A host
@@ -206,13 +475,15 @@ let config = browser::PageConfig {
     display: Some(display),
     preferences,
     platform: Some(platform),
-    ..browser::PageConfig::standalone(context, 800.0, 600.0)
+    ..browser::PageConfig::new(context, 800.0, 600.0, rendering)
 };
 let mut page = browser::Page::new(config)?;
 ```
 
 | Property | Value | Supplied by |
 | --- | --- | --- |
+| `rendering` | `browser::PageRendering` | Engine instances supplied by the host |
+| `allocator` | `Option<browser::MemoryAllocator>` | Shared Page owner or a new child of the context |
 | `context` | `browser::BrowserContext` | Shared profile, network, executors and platform providers |
 | `platform` | `platform::host::PageServices` | Window services for locale, input and native factories |
 | `display` | `platform::display::DisplayProperties` | View's screen and content safe area |

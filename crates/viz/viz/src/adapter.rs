@@ -135,9 +135,9 @@ pub struct FrameSubmission {
 pub(crate) struct DrawReceipt(pub(crate) Vec<(SurfaceId, u64)>);
 
 #[derive(Clone, Copy)]
-pub(crate) struct RootPresentation {
-    pub(crate) pass_id: u64,
-    pub(crate) destination: DeviceRect,
+pub struct RootPresentation {
+    pub pass_id: u64,
+    pub destination: DeviceRect,
 }
 
 /// The sole Viz-to-Renderer interface. Chromium's AggregatedFrame remains a
@@ -157,12 +157,28 @@ pub struct VizOutput {
 /// it immediately to CPU pixels (display_resource_provider.h:250-300). The
 /// optional immutable lease pins the current software snapshot; a GPU-backed
 /// SharedImage remains present even when no host mapping exists.
-pub(crate) struct DisplayResource {
-    pub(crate) transferable: RasterTransferableResource,
-    pub(crate) read_lease: Option<Arc<dyn RasterResourceLease>>,
+pub struct DisplayResource {
+    pub transferable: RasterTransferableResource,
+    pub read_lease: Option<Arc<dyn RasterResourceLease>>,
 }
 
 impl VizOutput {
+    /// Build the draw transaction without copying resource leases or passes.
+    pub fn from_parts(
+        frame: AggregatedFrame,
+        resources: BTreeMap<u32, DisplayResource>,
+        submissions: Vec<(SurfaceId, u64)>,
+        roots: Vec<RootPresentation>,
+        output_rect: DeviceRect,
+        output_damage_rects: Vec<DeviceRect>,
+    ) -> Self {
+        Self { frame, resources, receipt: DrawReceipt(submissions), roots, output_rect, output_damage_rects }
+    }
+
+    pub fn submissions(&self) -> &[(SurfaceId, u64)] {
+        &self.receipt.0
+    }
+
     pub fn Frame(&self) -> &AggregatedFrame {
         &self.frame
     }
@@ -214,6 +230,9 @@ impl VizOutput {
         &self.output_damage_rects
     }
 }
+
+#[path = "adapter/lifecycle.rs"]
+pub mod engine;
 
 pub struct VizEngine {
     manager: SurfaceManager,

@@ -66,7 +66,7 @@ struct StagingLifecycle {
 /// Both the live selection and the sanitization document lend their own
 /// StyleEngine to the serializer. Check the module before borrowing either.
 pub(crate) struct MarkupStyles<'a> {
-    pub(crate) style: &'a RefCell<style::StyleEngine>,
+    pub(crate) style: &'a RefCell<dyn style::queries::IStyleEngine>,
     pub(crate) document: &'a Document,
 }
 impl MarkupStyleQueries for MarkupStyles<'_> {
@@ -75,12 +75,7 @@ impl MarkupStyleQueries for MarkupStyles<'_> {
         operation: cssom::editing_style::SerializationStyleOperation,
     ) -> Result<cssom::CSSInlineStyle, cssom::editing_style::EditingStyleError> {
         style::editing_style::RequireEnabled()?;
-        style::editing_style::QuerySerializationEditingStyle(
-            &mut self.style.borrow_mut(),
-            self.document,
-            operation,
-            None,
-        )
+        self.style.borrow_mut().SerializationStyle(self.document, operation)
     }
 }
 impl MarkupSanitizationLifecycle for StagingLifecycle {

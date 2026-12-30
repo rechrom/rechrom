@@ -217,16 +217,16 @@ pub fn PlaybackDirectionEnum(direction: CSSPlaybackDirection) -> idl::PlaybackDi
 /// function as CSSToStyleMap::MapAnimationTimingFunction does
 /// (css_to_style_map.cc). Anything else throws a TypeError.
 pub fn ParseTimingFunction(easing: &str) -> IDLResult<ScriptTimingFunction> {
-    style::ParseEasingFunction(easing)
+    style::queries::ParseEasingFunction(easing)
         .and_then(MapTimingFunction)
         .ok_or_else(|| IDLException::TypeError(format!("'{easing}' is not a valid value for easing")))
 }
 
 /// CSSToStyleMap::MapAnimationTimingFunction over the same parsed easing
 /// used by stylesheets. No CSS serialization or second parsing pass.
-fn MapTimingFunction(value: style::ParsedEasingFunction) -> Option<ScriptTimingFunction> {
-    use style::css_value_keywords::CSSValueID::*;
-    use style::ParsedEasingFunction::*;
+fn MapTimingFunction(value: style::queries::ParsedEasingFunction) -> Option<ScriptTimingFunction> {
+    use style::queries::CSSValueID::*;
+    use style::queries::ParsedEasingFunction::*;
     let cubic = |x1, y1, x2, y2, preset| ScriptTimingFunction::CubicBezier {
         x1,
         y1,

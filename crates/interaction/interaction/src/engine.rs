@@ -7,6 +7,7 @@
 //! of the frame with the script runtime its [`TurnScope`] lends. Every
 //! frame's outputs leave through the Page's one sink with the frame's id.
 
+pub(crate) mod lifecycle;
 use std::cell::RefCell;
 
 use crate::frame::Interaction;

@@ -3,8 +3,6 @@
 mod support;
 use support::test_thread;
 
-use std::sync::Arc;
-
 use image_resource::{ContainerKey, DocumentImageDecoder};
 
 const ROOT_BACKGROUND_SVG: &[u8] = br#"
@@ -23,7 +21,7 @@ fn svg_document_root_background_is_not_transferred_to_the_html_canvas() {
         let created = decoder
             .create(
                 29,
-                Arc::from(ROOT_BACKGROUND_SVG),
+                ROOT_BACKGROUND_SVG,
                 "image/svg+xml",
                 &container,
             )

@@ -802,6 +802,7 @@ impl Drop for Handle {
     }
 }
 pub(crate) struct Params {
+    pub compositor: crate::CompositorFactories,
     #[cfg(feature = "cdp")]
     pub inspector: Arc<crate::inspection::Inspector>,
     pub document: Document,
@@ -883,6 +884,7 @@ pub(crate) fn spawn(renderer: &RendererRuntime, params: Params) -> io::Result<Ha
     let raster_allocator = page_allocator.child("CompositorRaster");
     let impl_viewport = params.viewport;
     let panic_reporter = reporter.clone();
+    let engines = params.compositor;
     let font_render = params.context.options.fonts.render;
     let scroll = params.context.options.input.scroll;
     let target_id = match document.0 {
@@ -895,6 +897,7 @@ pub(crate) fn spawn(renderer: &RendererRuntime, params: Params) -> io::Result<Ha
             target_id,
             move |impl_receiver, impl_self| {
                 let mut turn = compositor_sequence(
+                    engines,
                     raster_allocator,
                     scroll,
                     font_render,
@@ -1103,7 +1106,8 @@ struct ImplPresentation {
     /// The impl compositor half (cc ProxyImpl, LayerTreeHostImpl,
     /// Scheduler), created by ProxyMain's posted Initialize
     /// (proxy_main.cc:80-89) from `services`.
-    compositor: Option<compositor::CompositorEngine>,
+    compositor: Option<Box<dyn browser::IImplCompositorEngine>>,
+    detached: Option<Box<dyn browser::IImplCompositorEngine>>,
     services: compositor::CompositorServices,
     /// The injected impl task runner's TimeTicks domain.
     clock: browser::page::PageCompositorClockMapping,
@@ -1154,6 +1158,7 @@ struct ImplPresentation {
 impl ImplPresentation {
     fn new(
         scroll: platform::ScrollPreferences,
+        engine: Box<dyn browser::IImplCompositorEngine>,
         services: compositor::CompositorServices,
         clock: browser::page::PageCompositorClockMapping,
         frames: mpsc::Sender<window_runtime::Command>,
@@ -1175,6 +1180,7 @@ impl ImplPresentation {
             gesture_touch_action: None,
             presentation_feedback,
             compositor: None,
+            detached: Some(engine),
             services,
             clock,
             outbound_frames: VecDeque::new(),
@@ -1221,10 +1227,10 @@ impl ImplPresentation {
         to_main: browser::page::ImplToMainQueue,
     ) -> io::Result<()> {
         assert!(self.compositor.is_none());
-        let compositor =
-            compositor::CompositorEngine::new(self.services.clone(), init, to_main)
-                .map_err(|error| io::Error::other(error.to_string()))?;
-        self.compositor = Some(compositor);
+        let engine = self.detached.as_mut().expect("detached impl engine");
+        engine.Initialize(self.services.clone(), init, to_main)
+            .map_err(|error| io::Error::other(error.to_string()))?;
+        self.compositor = self.detached.take();
         Ok(())
     }
 
@@ -1232,6 +1238,7 @@ impl ImplPresentation {
     fn stop_impl(&mut self) {
         if let Some(mut compositor) = self.compositor.take() {
             compositor.Shutdown();
+            self.detached = Some(compositor);
         }
     }
 
@@ -1972,6 +1979,7 @@ fn merge_resize(target: &mut Option<ResizeProvenance>, incoming: Option<ResizePr
 // move-only frame output crosses the Page FrameSink queue to the
 // window-owned Viz sequence.
 fn compositor_sequence(
+    engines: crate::CompositorFactories,
     raster_allocator: browser::MemoryAllocator,
     scroll: platform::ScrollPreferences,
     font_render: platform::font::FontRenderSettings,
@@ -2011,11 +2019,11 @@ fn compositor_sequence(
         pump_generation.clone(),
         "RasterExecutor.Task",
     ));
-    // The services CompositorEngine::new is constructed with when
+    // The services passed to IImplCompositorEngine::Initialize when
     // ProxyMain's Initialize arrives; external Pages stop at
     // CompositorFrame and submit into the window-owned shared Viz service.
     let (services, clock) =
-        browser::page::NewCompositorServicesIn(compositor_executor, raster_executor, font_render, raster_allocator);
+        browser::page::CompositorServices(compositor_executor, raster_executor, (engines.raster)(font_render, raster_allocator));
     let _ = main.send(Command::BindCompositorPresentationClock(clock));
     // ProxyImpl -> ProxyMain: the posted tasks reach the document queue; a
     // BeginMainFrame becomes its rendering opportunity with the physical
@@ -2057,6 +2065,7 @@ fn compositor_sequence(
     });
     let mut presentation = ImplPresentation::new(
         scroll,
+        (engines.compositor)(),
         services,
         clock,
         frames,
@@ -3597,7 +3606,14 @@ fn document_sequence(
     } else {
         browser::ScriptConfig::Disabled
     };
+    let event_loop_owner = page_allocator.child("EventLoop");
     let config = browser::PageConfig {
+        rendering: browser::MainCompositor::new(
+            (params.compositor.layerize)(),
+            (params.compositor.raster)(params.context.options.fonts.render, page_allocator.child("PageRaster")),
+            None,
+        ).into_rendering(&page_allocator),
+        allocator: Some(page_allocator),
         interaction: Some(browser::InteractionModule::FULL),
         context: &params.context,
         platform: Some(&params.page_services),
@@ -3617,8 +3633,7 @@ fn document_sequence(
         session_storage: params.session_storage.clone(),
         wake: Some(document_wake),
     };
-    let event_loop_owner = page_allocator.child("EventLoop");
-    let mut page = Page::new_in(config, page_allocator)?;
+    let mut page = Page::new(config)?;
     let _initial_frame = page.TraceFrameScope();
     // A top-level navigation may allocate a new document sequence after
     // Tracing.start enumerated the previous renderer.

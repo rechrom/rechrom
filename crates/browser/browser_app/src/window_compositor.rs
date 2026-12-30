@@ -38,10 +38,10 @@ pub(crate) struct WindowCompositor {
 }
 
 impl WindowCompositor {
-    pub fn new(fonts: platform::font::FontRenderSettings, raster: crate::MemoryAllocator) -> Self {
+    pub fn new(raster: std::sync::Arc<dyn browser::IRasterEngine>) -> Self {
         Self {
             tree: LayerTree::default(),
-            sink: browser::page::NewWindowFrameSinkIn(fonts, raster),
+            sink: compositor::slim::FrameSink::new(raster),
             root: None,
             background: BrowserRootFrame::default(),
             background_changed: true,
@@ -106,7 +106,7 @@ impl WindowCompositor {
         Ok(())
     }
 
-    pub fn release_thumbnail(&mut self, viz: &mut VizEngine, surface: SurfaceId) {
+    pub fn release_thumbnail(&mut self, viz: &mut dyn viz::adapter::engine::IVizEngine, surface: SurfaceId) {
         if let Some(resources) = viz.DestroySurface(surface) {
             self.sink.reclaim(resources);
         }
@@ -116,7 +116,7 @@ impl WindowCompositor {
     /// tree references the tab surface or its frame sink.
     pub fn submit_thumbnail(
         &mut self,
-        viz: &mut VizEngine,
+        viz: &mut dyn viz::adapter::engine::IVizEngine,
         thumbnail: crate::page_presentation::Thumbnail,
         pixels: &[u32],
     ) -> io::Result<()> {
@@ -132,7 +132,7 @@ impl WindowCompositor {
         Ok(())
     }
 
-    pub fn release(&mut self, viz: &mut VizEngine) {
+    pub fn release(&mut self, viz: &mut dyn viz::adapter::engine::IVizEngine) {
         if let Some((root, _)) = self.root.take() {
             if let Some(resources) = viz.DestroySurface(root.surface_id) {
                 self.sink.reclaim(resources);
@@ -142,7 +142,7 @@ impl WindowCompositor {
 
     pub fn submit(
         &mut self,
-        viz: &mut VizEngine,
+        viz: &mut dyn viz::adapter::engine::IVizEngine,
         next_surface: &mut u64,
         output: DeviceRect,
         viewport: Viewport,

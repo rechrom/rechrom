@@ -14,7 +14,6 @@ use browser::page::PageReturnedResource;
 mod tab_frames;
 use tab_frames::FrameEvictionManager;
 use platform::host::output::{FrameRequest, OutputSize, SoftwareFrame};
-use renderer_skia::RendererSkiaBackend;
 use std::{
     collections::VecDeque,
     io,
@@ -88,9 +87,10 @@ struct PendingCopyOutput {
 pub(crate) struct Display {
     target: DisplayTarget,
     visible: bool,
-    viz: viz::adapter::VizEngine,
+    viz: Box<dyn viz::adapter::engine::IVizEngine>,
     window: crate::window_compositor::WindowCompositor,
-    renderer: renderer::Renderer<RendererSkiaBackend>,
+    renderer: browser::DisplayRenderer,
+    create_copy_renderer: fn() -> browser::DisplayRenderer,
     pages: FlatMap<Document, PageSurface>,
     frames: FrameEvictionManager,
     thumbnails: FlatMap<Document, Thumbnail>,
@@ -116,14 +116,14 @@ impl Display {
         font_render: platform::font::FontRenderSettings,
         raster: crate::MemoryAllocator,
     ) -> Self {
+        let engines = config.display.unwrap_or(browser::DisplayEngines::new)(font_render);
         Self {
             target,
             visible: true,
-            viz: viz::adapter::VizEngine::New(),
-            window: crate::window_compositor::WindowCompositor::new(font_render, raster),
-            renderer: renderer::Renderer::new(
-                RendererSkiaBackend::default().WithFontRenderSettings(font_render),
-            ),
+            viz: engines.viz,
+            window: crate::window_compositor::WindowCompositor::new((config.compositor.raster)(font_render, raster)),
+            renderer: engines.renderer,
+            create_copy_renderer: engines.create_copy_renderer,
             pages: FlatMap::new(),
             frames: FrameEvictionManager::new(config.max_saved_frames),
             thumbnails: FlatMap::new(),
@@ -155,7 +155,7 @@ impl Display {
         let effects = match message {
             Message::Stop => {
                 self.ReleaseThumbnails(&[]);
-                self.window.release(&mut self.viz);
+                self.window.release(&mut *self.viz);
                 for request in self.pending_copy_outputs.drain(..) {
                     let _ = request.reply.send(Err("Display stopped".into()));
                 }
@@ -771,7 +771,7 @@ impl Display {
         });
         let previous = self.window.selection;
         let root = self.window.submit(
-            &mut self.viz,
+            &mut *self.viz,
             &mut self.next_surface,
             output_rect,
             viewport,

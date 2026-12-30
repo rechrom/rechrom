@@ -84,10 +84,7 @@ impl LayoutNode<'_> {
         first_letter: bool,
     ) -> Option<EditingBackwardsTextFacts> {
         use crate::{internal::layout_text::LayoutText, layout_text_fragment::LayoutTextFragment};
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let original = unsafe { DynamicTo::<LayoutText>(self.object).as_ref() }?;
         let fragment = unsafe { DynamicTo::<LayoutTextFragment>(original as *const _).as_ref() };
         let text = if first_letter {
@@ -123,10 +120,7 @@ impl LayoutNode<'_> {
     /// original mapping offsets; the iterator owns their subtraction/fallback.
     pub fn EditingSecureTextContentOffsets(&self, offset: usize) -> Option<(usize, usize)> {
         use crate::{internal::layout_text::LayoutText, offset_mapping::OffsetMapping};
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let node = self.object.NonPseudoDOMNode()?;
         let text = unsafe { DynamicTo::<LayoutText>(self.object).as_ref() }?;
         if !node.IsTextNode() || !text.IsSecure() {
@@ -160,10 +154,7 @@ impl LayoutNode<'_> {
     }
     pub fn EditingParagraphLayoutFacts(&self) -> EditingParagraphLayoutFacts {
         use crate::internal::layout_text::LayoutText;
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let object = self.object;
         let text = unsafe { DynamicTo::<LayoutText>(object as *const _).as_ref() }.map(|text| {
             EditingParagraphTextFacts {
@@ -208,10 +199,7 @@ impl LayoutNode<'_> {
     // Source: text_iterator.cc:628-741,742-811;
     // fully_clipped_state_stack.cc:18-36.
     pub fn EditingTextIteratorObjectFacts(&self) -> EditingTextIteratorObjectFacts {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let object = self.object;
         let box_ = unsafe { DynamicTo::<LayoutBox>(object as *const _).as_ref() };
         let (table_exists, table_first_cell, table_inline) =
@@ -260,10 +248,7 @@ pub struct EditingMovePageFacts {
 }
 impl LayoutNode<'_> {
     pub fn EditingMovePageFacts(&self) -> Option<EditingMovePageFacts> {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let box_ = unsafe { DynamicTo::<LayoutBox>(self.object as *const _).as_ref() }?;
         Some(EditingMovePageFacts {
             padding_box_height: box_.PhysicalPaddingBoxRect().size.height.ToInt(),
@@ -282,10 +267,7 @@ pub struct EditingBlockFlowPlaceholderFacts {
 }
 impl LayoutNode<'_> {
     pub fn EditingBlockFlowPlaceholderFacts(&self) -> Option<EditingBlockFlowPlaceholderFacts> {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let block = unsafe {
             DynamicTo::<crate::internal::layout_block_flow::LayoutBlockFlow>(
                 self.object as *const _,
@@ -310,10 +292,7 @@ pub struct EditingAnonymousPlaceholderFacts {
 }
 impl LayoutNode<'_> {
     pub fn EditingAnonymousPlaceholderFacts(&self) -> EditingAnonymousPlaceholderFacts {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let object = self.object;
         let parent = unsafe { object.Parent().as_ref() };
         let previous = parent.and_then(|parent| unsafe { parent.PreviousSibling().as_ref() });

@@ -77,6 +77,9 @@ impl Default for PagePreferences {
 /// Creation inputs for a single view. The initial size is in CSS pixels.
 /// Page borrows the context and platform only while assembling its engines.
 pub struct PageConfig<'a> {
+    pub rendering: PageRendering,
+    /// Share the allocation owner with an external compositor, if supplied.
+    pub allocator: Option<crate::MemoryAllocator>,
     pub context: &'a crate::BrowserContext,
     pub size: layout::values::Size,
     pub scale: f64,
@@ -92,34 +95,19 @@ pub struct PageConfig<'a> {
 }
 
 impl<'a> PageConfig<'a> {
-    /// Pass the value captured by WindowServices::page_services on the UI sequence.
+    /// Supply the live engines. Interaction, scripting and platform services
+    /// are independent inputs and default to absent.
+    #[inline(always)]
     pub fn new(
         context: &'a crate::BrowserContext,
         width: f64,
         height: f64,
-        platform: &'a PageServices,
+        rendering: PageRendering,
     ) -> Self {
         Self {
-            platform: Some(platform),
-            ..Self::standalone(context, width, height)
-        }
-    }
-
-    /// Use the shared context without any window services.
-    pub fn standalone(context: &'a crate::BrowserContext, width: f64, height: f64) -> Self {
-        Self {
-            interaction: Some(InteractionModule::FULL),
-            scripts: ScriptConfig::default(),
-            ..Self::preview(context, width, height)
-        }
-    }
-
-    /// A passive document. Load, animate and paint through the normal Page
-    /// lifecycle without creating a script realm or widget input controllers.
-    #[inline(always)]
-    pub fn preview(context: &'a crate::BrowserContext, width: f64, height: f64) -> Self {
-        Self {
             context,
+            rendering,
+            allocator: None,
             size: layout::values::Size { width, height },
             scale: 1.0,
             platform: None,
@@ -135,50 +123,25 @@ impl<'a> PageConfig<'a> {
 }
 
 impl Page {
-    /// Assemble a standalone or hosted Page using one profile's services.
-    /// The caller drives task turns and supplies any external compositor.
+    /// Assemble the selected engines once, before the first frame is created.
     #[inline(always)]
     pub fn new(config: PageConfig<'_>) -> io::Result<Self> {
-        let allocator = config.context.memory_allocator.child("Page");
-        Self::new_in(config, allocator)
-    }
-
-    /// Share one Page owner with an external compositor created before the Page.
-    #[inline(always)]
-    pub fn new_in(config: PageConfig<'_>, allocator: crate::MemoryAllocator) -> io::Result<Self> {
-        Self::WithOutputIn(config, allocator, PageOutput::COMPOSITED)
-    }
-
-    /// Select how this Page publishes its paint artifact. Existing constructors
-    /// use the composited path, including Pages driven by an external compositor.
-    #[inline(always)]
-    pub fn with_output(config: PageConfig<'_>, output: PageOutput) -> io::Result<Self> {
-        let allocator = config.context.memory_allocator.child("Page");
-        Self::WithOutputIn(config, allocator, output)
-    }
-
-    #[inline(always)]
-    fn WithOutputIn(
-        config: PageConfig<'_>,
-        allocator: crate::MemoryAllocator,
-        output: PageOutput,
-    ) -> io::Result<Self> {
         // Select the Window entry points at the embedding call site. Keep
         // the shared assembly path free of references to scripted Windows.
         let bindings = match config.scripts {
             ScriptConfig::Disabled => None,
             _ => Some(&WindowBindings::SCRIPTED),
         };
-        Self::AssembleConfig(config, allocator, bindings, output)
+        Self::AssembleConfig(config, bindings)
     }
 
     fn AssembleConfig(
         config: PageConfig<'_>,
-        allocator: crate::MemoryAllocator,
         bindings: Option<&'static WindowBindings>,
-        output: PageOutput,
     ) -> io::Result<Self> {
         let PageConfig {
+            rendering,
+            allocator,
             context,
             size,
             scale,
@@ -203,18 +166,8 @@ impl Page {
             ));
         }
 
-        if !output.supports_interaction && interaction.is_some() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "snapshot output requires a passive Page",
-            ));
-        }
-        if interaction.is_none() && bindings.is_some() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "scripted Windows require an interaction module",
-            ));
-        }
+        rendering.validate_page(interaction.is_some(), bindings.is_some())?;
+        let allocator = allocator.unwrap_or_else(|| context.memory_allocator.child("Page"));
         let mut host = context.page_environment_in(size, allocator);
         // WebFrameWidgetImpl::SetZoomInternal projects the CSS viewport into
         // LayoutUnits once. The initial browser zoom is one.
@@ -234,7 +187,8 @@ impl Page {
         let console = client.as_ref().and_then(|client| client.borrow().ConsoleSink());
         let scripting = scripts.create(context, &host.memory_allocator, platform, wake.as_ref(), console)
             .zip(bindings);
-        let mut page = context.assemble_page(host, client, scripting, interaction, output)?;
+        let interactive = interaction.is_some();
+        let mut page = context.assemble_page(host, client, scripting, interaction, rendering)?;
         page.state.settings.main_frame_clips_content.set(preferences.main_frame_clips_content);
         if preferences.touch_zoom {
             // WebViewImpl::SetDefaultPageScaleLimits. Layout supplies the
@@ -247,7 +201,7 @@ impl Page {
             zoom.SetScaleAndSettings(1.0, settings);
             page.state.widget.UpdatePageScale(&zoom);
         }
-        if let Some(services) = platform.filter(|_| interaction.is_some()) {
+        if let Some(services) = platform.filter(|_| interactive) {
             page.Apply(PageHostInput::NativeFileReader(
                 services.files.create_reader()?,
             ))?;

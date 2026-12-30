@@ -5,7 +5,6 @@ use layout::values::LayoutEditingState;
 use layout::values::{CompatibilityMode as LayoutCompatibilityMode, Offset};
 use layout::lifecycle::{PrePaintInputUpdate, Until};
 use layout::mutation::LayoutMutation;
-use layout::LayoutEngine;
 use std::rc::Rc;
 
 // DOM owns style/input state. Chromium tree ownership and application of these
@@ -61,10 +60,10 @@ pub trait DOMLayoutMutations {
     /// Element::RebuildLayoutTree / AttachLayoutTree through
     /// LayoutTreeBuilder): the document mode Layout reads, then the
     /// element-local style inputs and attachment, then the detach effects.
-    fn UpdateLayoutTree(&mut self, engine: &mut LayoutEngine, interaction: &UserInteractionState);
+    fn UpdateLayoutTree(&mut self, engine: &mut dyn layout::lifecycle::ILayoutEngine, interaction: &UserInteractionState);
     /// Document::Shutdown -> Document::DetachLayoutTree on the frame's
     /// LayoutEngine, with the detach effects recorded on the Document.
-    fn DetachLayoutTreeFromEngine(&self, engine: &mut LayoutEngine);
+    fn DetachLayoutTreeFromEngine(&self, engine: &mut dyn layout::lifecycle::ILayoutEngine);
     /// The paint-only style lifecycle (LocalFrameView::UpdateLifecyclePhases
     /// without layout): Element::RecalcOwnStyle's paint-only
     /// LayoutObject::SetStyle (diff.NeedsPaintInvalidationOnly ->
@@ -73,13 +72,13 @@ pub trait DOMLayoutMutations {
     /// the layout-tree stage and the document-wide paint-input export.
     /// Returns whether the resident result is current for PrePaint; false
     /// means the caller must run layout.
-    fn UpdatePaintInputs(&mut self, engine: &mut LayoutEngine, interaction: &UserInteractionState) -> bool;
+    fn UpdatePaintInputs(&mut self, engine: &mut dyn layout::lifecycle::ILayoutEngine, interaction: &UserInteractionState) -> bool;
     /// Compositor-friendly animated paint styles (`LayoutMutation::
     /// PaintStyle`) for `nodes`, sampled this animation batch, on the
     /// resident result. Any missing or geometry-dirty object rejects the
     /// whole update. Returns whether the resident result is current for
     /// PrePaint.
-    fn UpdateAnimatedPaintInputs(&self, engine: &mut LayoutEngine, nodes: &[u64]) -> bool;
+    fn UpdateAnimatedPaintInputs(&self, engine: &mut dyn layout::lifecycle::ILayoutEngine, nodes: &[u64]) -> bool;
 }
 
 impl DOMLayoutMutations for DOM {
@@ -402,7 +401,7 @@ impl DOMLayoutMutations for DOM {
         receive(self.GetDocument(), LayoutMutation::EditingState(state));
     }
 
-    fn UpdateLayoutTree(&mut self, engine: &mut LayoutEngine, interaction: &UserInteractionState) {
+    fn UpdateLayoutTree(&mut self, engine: &mut dyn layout::lifecycle::ILayoutEngine, interaction: &UserInteractionState) {
         let _trace = browser_tracing::span("layout", "Document.UpdateLayoutTree");
         // Attachment is part of the synchronous style/layout lifecycle,
         // including forced layout from script. Its per-node LayoutHeapScopes
@@ -434,14 +433,14 @@ impl DOMLayoutMutations for DOM {
         RecordLayoutDetachEffects(engine, self);
     }
 
-    fn DetachLayoutTreeFromEngine(&self, engine: &mut LayoutEngine) {
+    fn DetachLayoutTreeFromEngine(&self, engine: &mut dyn layout::lifecycle::ILayoutEngine) {
         self.DetachLayoutTree(|document, mutation| {
             engine.Apply(document, mutation);
         });
         RecordLayoutDetachEffects(engine, self);
     }
 
-    fn UpdatePaintInputs(&mut self, engine: &mut LayoutEngine, interaction: &UserInteractionState) -> bool {
+    fn UpdatePaintInputs(&mut self, engine: &mut dyn layout::lifecycle::ILayoutEngine, interaction: &UserInteractionState) -> bool {
         let mut trace = browser_tracing::span("layout", "Document.UpdatePaintInputs");
         let mut heap_scope = foundation::LayoutHeapScope::new();
         heap_scope.DeferCollection();
@@ -496,7 +495,7 @@ impl DOMLayoutMutations for DOM {
             .updated
     }
 
-    fn UpdateAnimatedPaintInputs(&self, engine: &mut LayoutEngine, nodes: &[u64]) -> bool {
+    fn UpdateAnimatedPaintInputs(&self, engine: &mut dyn layout::lifecycle::ILayoutEngine, nodes: &[u64]) -> bool {
         let _trace = browser_tracing::span("layout", "Document.UpdateAnimatedPaintInputs");
         if nodes.is_empty() {
             return false;
@@ -531,7 +530,7 @@ fn LayoutCompatibilityModeOf(document: &Document) -> LayoutCompatibilityMode {
 /// The elements whose layout subtree a tree update or detach destroyed are
 /// recorded on the Document's attribute lifecycle
 /// (Element::DetachLayoutTree's effects).
-fn RecordLayoutDetachEffects(engine: &mut LayoutEngine, owner: &DOM) {
+fn RecordLayoutDetachEffects(engine: &mut dyn layout::lifecycle::ILayoutEngine, owner: &DOM) {
     let queue = owner.GetDocument().AttributeLifecycle();
     for id in engine.TakeDetachedElements() {
         queue.RecordElementLayoutDetached(id);

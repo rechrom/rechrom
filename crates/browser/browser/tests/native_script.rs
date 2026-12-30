@@ -1,7 +1,7 @@
 //! A trusted host binds the script, not a page with a matching ID.
 #[path = "support/test_thread.rs"]
 mod test_thread;
-use browser::{BrowserContext, Page, PageConfig};
+use browser::{BrowserContext, Page};
 use std::{cell::Cell, rc::Rc, time::Duration};
 
 fn open(page: &mut Page, value: &str) {
@@ -28,7 +28,12 @@ fn native_entry_is_typed_once_per_document_and_independent_of_the_vm() {
             script: None,
             ..Default::default()
         };
-        let mut page = Page::new(PageConfig::standalone(&context, 320., 240.)).unwrap();
+        let allocator = context.memory_allocator.child("Page");
+        let mut config = browser::PageConfig::new(&context, 320., 240., browser::PageRendering::new(&allocator));
+        config.allocator = Some(allocator);
+        config.scripts = browser::ScriptConfig::Enabled;
+        config.interaction = Some(browser::InteractionModule::FULL);
+        let mut page = Page::new(config).unwrap();
         for value in ["first", "second"] {
             open(&mut page, value);
             assert!(!page.Evaluate("1", "probe").unwrap().Succeeded());
@@ -57,7 +62,12 @@ fn native_entry_is_typed_once_per_document_and_independent_of_the_vm() {
 fn js_and_rust_listeners_share_one_event_and_registration_order() {
     test_thread::run(|| {
         let context = BrowserContext::default();
-        let mut page = Page::new(PageConfig::standalone(&context, 320., 240.)).unwrap();
+        let allocator = context.memory_allocator.child("Page");
+        let mut config = browser::PageConfig::new(&context, 320., 240., browser::PageRendering::new(&allocator));
+        config.allocator = Some(allocator);
+        config.scripts = browser::ScriptConfig::Enabled;
+        config.interaction = Some(browser::InteractionModule::FULL);
+        let mut page = Page::new(config).unwrap();
         open(&mut page, "initial");
         assert!(page.Evaluate(
             "const field = document.getElementById('field'); field.addEventListener('click', () => { field.value = 'before'; });",

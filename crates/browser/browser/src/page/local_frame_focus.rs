@@ -122,7 +122,7 @@ impl LocalFrame {
         }
         let owner_id = owner.Id();
         let result = parent_document
-            .layout
+            .Layout()
             .borrow_mut()
             .ScrollMut()
             .NativeScrollSource(owner_id)
@@ -148,6 +148,7 @@ impl FrameDocument {
     /// the Page's color-scheme and forced-colors preferences. The Document's
     /// own CSSFontSelector is kept (its StyleEngine created it).
     fn ApplyFrameMediaFacts(&self, environment: &super::frame_api::FrameStyleEnvironment) {
+        let Some(style) = &self.style else { return };
         let facts = crate::page::lifecycle::FrameMediaFactsFor(
             &self.view,
             &environment.frame_environment,
@@ -155,10 +156,7 @@ impl FrameDocument {
             environment.forced_colors,
             environment.pointer_device,
         );
-        let invalidation = self.style.borrow_mut().Apply(
-            &mut self.document.borrow_mut(),
-            style::mutation::StyleMutation::FrameMediaChanged(&facts),
-        );
+        let invalidation = style.MediaChanged(&self.document, &facts);
         // The frame's next style update recalcs.
         if invalidation.style {
             self.document.borrow().GetDocument().Lifecycle().ScheduleVisualUpdate();

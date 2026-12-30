@@ -48,6 +48,19 @@ fn ExecutorHandle(executor: &loader::ScriptExecutor) -> ScriptExecutorHandle {
         .clone()
 }
 
+/// A live navigation without script or subresource discovery. The loader
+/// still owns the streaming parser and the frame receives parser progress.
+pub struct HTMLParserServices;
+
+impl loader::LoaderParserServices for HTMLParserServices {
+    fn HasScripts(&self) -> bool { false }
+    fn IntoAny(self: Box<Self>) -> Box<dyn std::any::Any> { self }
+}
+
+impl html_parser::HTMLParserHost for HTMLParserServices {
+    fn HandleParserElement(&mut self, _: html_parser::ParserElementEvent<'_>) {}
+}
+
 /// The embedding document's parser services: its resource clients
 /// (LinkStyle, ImageLoader, FontFace), its script bindings when scripting is
 /// enabled, and the media evaluator style resolution uses.
@@ -83,6 +96,7 @@ pub enum DocumentPipeline {
         executor: ScriptExecutorHandle,
     },
     Resource(script_scheduler::ParserResourceDiscovery),
+    HTML(Rc<RefCell<DOM>>),
 }
 
 impl DocumentPipeline {
@@ -97,7 +111,7 @@ impl DocumentPipeline {
     pub fn Scheduler(&self) -> Option<&script_scheduler::ScriptScheduler> {
         match self {
             Self::Script { scheduler, .. } => Some(scheduler),
-            Self::Resource(_) => None,
+            Self::Resource(_) | Self::HTML(_) => None,
         }
     }
 
@@ -111,7 +125,7 @@ impl DocumentPipeline {
                 scheduler,
                 executor,
             } => Some((scheduler, &**executor)),
-            Self::Resource(_) => None,
+            Self::Resource(_) | Self::HTML(_) => None,
         }
     }
 
@@ -156,6 +170,7 @@ impl loader::LoaderDocumentPipeline for DocumentPipeline {
                 result.expect("ScriptExecutor must invoke the task")
             }
             Self::Resource(parser) => parser.BeginDocumentLoader(loader),
+            Self::HTML(document) => BeginHTML(document, loader),
         }
     }
 
@@ -191,6 +206,7 @@ impl loader::LoaderDocumentPipeline for DocumentPipeline {
         match self {
             Self::Script { scheduler, .. } => scheduler.HasPendingRenderBlockingStyleSheets(),
             Self::Resource(parser) => parser.HasPendingRenderBlockingStyleSheets(),
+            Self::HTML(_) => false,
         }
     }
 
@@ -198,6 +214,7 @@ impl loader::LoaderDocumentPipeline for DocumentPipeline {
         match self {
             Self::Script { scheduler, .. } => scheduler.DidBeginRendering(),
             Self::Resource(parser) => parser.DidBeginRendering(),
+            Self::HTML(_) => {}
         }
     }
 }
@@ -239,6 +256,30 @@ impl LoaderScriptHost<'_> {
     }
 }
 
+fn BeginHTML(document: &RefCell<DOM>, loader: &mut DocumentLoader) -> io::Result<()> {
+    loader.EnablePreloadScanning(false);
+    loader.BeginParsing(document.borrow_mut().GetDocumentMut(), &mut HTMLParserServices)
+}
+
+fn PumpHTML(
+    document: &RefCell<DOM>,
+    loader: &mut DocumentLoader,
+    budget: DocumentLoadBudget,
+    client: &mut dyn script_scheduler::ScriptLoadClient,
+) -> io::Result<DocumentLoadProgress> {
+    let mut host = HTMLParserServices;
+    let progress = loader.Pump(document.borrow_mut().GetDocumentMut(), &mut host, budget)?;
+    if progress.parser_made_progress {
+        client.DidPumpParser();
+    }
+    if progress.parser.status == html_parser::html_parser::HTMLParserStatus::kWaitingForScript {
+        loader.WithParser(document.borrow_mut().GetDocumentMut(), &mut host, |parser| {
+            parser.ResumeAfterScript();
+        })?;
+    }
+    Ok(progress)
+}
+
 impl loader::ScriptHost for LoaderScriptHost<'_> {
     fn CreateDocumentPipeline(
         &mut self,
@@ -248,9 +289,15 @@ impl loader::ScriptHost for LoaderScriptHost<'_> {
         executor: Option<loader::ScriptExecutor>,
         url: &str,
     ) -> io::Result<Box<dyn loader::LoaderDocumentPipeline>> {
-        let services = *services
-            .IntoAny()
-            .downcast::<ParserServices>()
+        let services = services.IntoAny();
+        if services.is::<HTMLParserServices>() {
+            if executor.is_some() {
+                return Err(io::Error::other("HTML-only parser cannot run a Window"));
+            }
+            resources.SetDocumentURL(url.to_owned());
+            return Ok(Box::new(DocumentPipeline::HTML(document)));
+        }
+        let services = *services.downcast::<ParserServices>()
             .expect("the Loader holds this crate's parser services");
         let executor = executor.as_ref().map(ExecutorHandle);
         let render_blocking_media_matches = services.render_blocking_media_matches.clone();
@@ -312,6 +359,7 @@ impl loader::ScriptHost for LoaderScriptHost<'_> {
                 result.expect("ScriptExecutor must invoke the task")
             }
             DocumentPipeline::Resource(parser) => parser.PumpDocumentLoader(loader, budget, client),
+            DocumentPipeline::HTML(document) => PumpHTML(document, loader, budget, client),
         })
     }
 
@@ -329,6 +377,7 @@ impl loader::ScriptHost for LoaderScriptHost<'_> {
                 result.expect("ScriptExecutor must invoke the task")
             }
             DocumentPipeline::Resource(parser) => parser.PollStyleSheets(client),
+            DocumentPipeline::HTML(_) => Ok(true),
         })
     }
 
@@ -360,6 +409,13 @@ impl loader::ScriptHost for LoaderScriptHost<'_> {
                 });
                 result.expect("ScriptExecutor must invoke the task")
             }
+            DocumentPipeline::HTML(document) => {
+                let budget = script_scheduler::SuppliedBudget(chunk_size, token_budget)?;
+                BeginHTML(document, loader)?;
+                script_scheduler::PumpSuppliedHTML(loader, source, budget, &mut |loader, budget| {
+                    PumpHTML(document, loader, budget, client)
+                })
+            }
             DocumentPipeline::Resource(parser) => {
                 parser.ParseDocument(loader, source, chunk_size, token_budget, client)
             }
@@ -380,6 +436,7 @@ impl loader::ScriptHost for LoaderScriptHost<'_> {
                 result.expect("ScriptExecutor must invoke the task")
             }
             DocumentPipeline::Resource(parser) => parser.FinishStyleSheets(client),
+            DocumentPipeline::HTML(_) => Ok(()),
         })
     }
 

@@ -157,7 +157,9 @@ impl Page {
         if self.state.LinkHighlightDeadline().is_some_and(|end| end <= std::time::Instant::now()) {
             self.state.SetTapHighlight(None);
         }
-        self.state.RunTextOverflowLayoutInvalidationTasks();
+        if let Some(layout) = &self.MainDocument().layout {
+            layout.run_tasks(&self.state);
+        }
         {
             // IntersectionObserverController::DeliverNotifications posted on
             // kInternalIntersectionObserver: the root Window's callbacks run
@@ -284,7 +286,7 @@ impl PageScheduler<'_> {
         let main_window = self.frames.main_frame.DomWindow();
         let module_turn_open = match (&main_window, ran_popup_task) {
             (Some(window), false) => {
-                main_loader.RunScriptTaskTurn(milliseconds, |pipeline, limit| {
+                main_loader.RunScriptTaskTurn(milliseconds, &mut |pipeline, limit| {
                     let (scheduler, executor) = script_runner::DocumentPipeline::Of(pipeline)
                         .SchedulerMut()
                         .expect("RunScriptTaskTurn runs a script pipeline");

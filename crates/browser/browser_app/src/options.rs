@@ -47,6 +47,9 @@ pub enum MainThreadPolicy {
 /// Application settings supplied by the host. Defaults require neither a
 /// writable working directory nor a listening socket.
 pub struct Options {
+    pub compositor: CompositorFactories,
+    /// Called once per window, on its display thread.
+    pub display: fn(platform::font::FontRenderSettings) -> browser::DisplayEngines,
     /// This application's allocator. Pass a fresh root or a child of a host group.
     pub memory_allocator: browser::MemoryAllocator,
     /// Shared factory, never a shared VM. None runs pages without scripts.
@@ -126,6 +129,8 @@ impl Options {
     /// Construct directly without linking QuickJS or optional web modules.
     pub fn without_script(intl: impl Into<Option<browser::IntlProvider>>) -> Self {
         Self {
+            compositor: Default::default(),
+            display: browser::DisplayEngines::new,
             memory_allocator: Default::default(),
             script: None,
             features: crate::web_modules::minimal,
@@ -208,5 +213,24 @@ mod tests {
         );
         assert_eq!(normalize_address("about:blank").unwrap(), "about:blank");
         assert!(normalize_address("javascript://anything").is_err());
+    }
+}
+
+/// Factories cross threads. Each engine is created on its owning sequence,
+/// then passed to the page, impl runner or display as a live instance.
+#[derive(Clone, Copy, Debug)]
+pub struct CompositorFactories {
+    pub layerize: fn() -> std::rc::Rc<std::cell::RefCell<dyn browser::ILayerizeEngine>>,
+    pub compositor: fn() -> Box<dyn browser::IImplCompositorEngine>,
+    pub raster: fn(platform::font::FontRenderSettings, browser::MemoryAllocator) -> std::sync::Arc<dyn browser::IRasterEngine>,
+}
+
+impl Default for CompositorFactories {
+    fn default() -> Self {
+        Self {
+            layerize: || std::rc::Rc::new(std::cell::RefCell::new(browser::LayerizeEngine::default())),
+            compositor: || Box::new(browser::ImplCompositorEngine::default()),
+            raster: browser::NewPageRasterEngine,
+        }
     }
 }

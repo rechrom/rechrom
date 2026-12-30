@@ -244,7 +244,7 @@ impl LocalFrame {
             // invalidation; the geometry stays a stale-paint candidate.
             O::StateMutation(mutation) => {
                 let invalidation = {
-                    let layout = doc.layout.borrow();
+                    let layout = doc.Layout().borrow();
                     doc.document.borrow_mut().SetUserInteractionState(
                         &mut doc.interaction_state.borrow_mut(),
                         mutation.state,
@@ -378,7 +378,7 @@ impl LocalFrame {
     pub(super) fn WithFrameTurn<R>(
         &self,
         run: impl FnOnce(
-            &interaction::InteractionEngine,
+            &dyn interaction::embedder::IInteractionEngine,
             &interaction::mutation::InteractionDocument,
             Option<&dyn interaction::mutation::ScriptInvocation>,
         ) -> R,

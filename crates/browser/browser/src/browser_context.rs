@@ -136,8 +136,8 @@ impl BrowserContext {
         scripting: Option<PageScripting>,
     ) -> io::Result<Page> {
         let scripting = scripting.map(|runtime| (runtime, &WindowBindings::SCRIPTED));
-        self.assemble_page(host, client, scripting, Some(crate::InteractionModule::FULL),
-            crate::PageOutput::COMPOSITED)
+        let rendering = crate::PageRendering::new(&host.memory_allocator);
+        self.assemble_page(host, client, scripting, Some(crate::InteractionModule::FULL), rendering)
     }
 
     pub(crate) fn assemble_page(
@@ -146,15 +146,18 @@ impl BrowserContext {
         client: Option<Rc<RefCell<dyn PageClient>>>,
         scripting: Option<Scripted<PageScripting>>,
         interaction: Option<crate::InteractionModule>,
-        output: crate::PageOutput,
+        rendering: crate::PageRendering,
     ) -> io::Result<Page> {
-        let images = host.web_api.images.as_ref().map(|p| p.create_decoder());
-        let loader = loader::network::DefaultURLLoader::new(self.network.clone())?
-            .with_image_types(images.as_ref().map_or(&[], |d| d.borrow().SupportedTypes()));
+        let images = rendering.layout.as_ref().and_then(|_| host.web_api.images.as_ref()).map(|p| p.create_decoder());
         let observer = client.as_ref().and_then(|client| client.borrow().ResourceObserver());
-        let loader: Rc<RefCell<dyn loader::network::URLLoader>> =
-            Rc::new(RefCell::new(network::InstrumentedLoader {inner:loader,observer:observer.clone()}));
-        let document_images = crate::document_image_decoder(foundation::SVG_DOCUMENTS, &host);
+        let loader = match rendering.loader.clone().transport() {
+            Some(loader) => loader,
+            None => self.default_page_loader(
+                images.as_ref().map_or(&[], |d| d.borrow().SupportedTypes()),
+                observer.clone(),
+            )?,
+        };
+        let document_images = rendering.paint.as_ref().and_then(|r| r.document_images(&host));
         let mut threads = self.threads.clone();
         let environment = if let Some((scripting, bindings)) = scripting {
             threads.workers = scripting.workers;
@@ -179,8 +182,18 @@ impl BrowserContext {
             client,
             threads,
             interaction,
-            output,
+            rendering,
         ))
+    }
+
+    pub(crate) fn default_page_loader(
+        &self,
+        image_types: &[&str],
+        observer: Option<Rc<dyn ResourceObserver>>,
+    ) -> io::Result<Rc<RefCell<dyn loader::network::URLLoader>>> {
+        let inner = loader::network::DefaultURLLoader::new(self.network.clone())?
+            .with_image_types(image_types);
+        Ok(Rc::new(RefCell::new(network::InstrumentedLoader { inner, observer })))
     }
 }
 
@@ -193,7 +206,12 @@ mod tests {
         crate::test_thread::run(|| {
             let context = BrowserContext::default();
             let open = |title: &str| {
-                let mut page = Page::new(crate::PageConfig::standalone(&context, 320.5, 240.0)).unwrap();
+                let allocator = context.memory_allocator.child("Page");
+                let mut config = crate::PageConfig::new(&context, 320.5, 240.0, crate::PageRendering::new(&allocator));
+                config.allocator = Some(allocator);
+                config.scripts = crate::ScriptConfig::Enabled;
+                config.interaction = Some(crate::InteractionModule::FULL);
+                let mut page = Page::new(config).unwrap();
                 page.Navigate(&format!("data:text/html,%3Ctitle%3E{title}%3C/title%3E")).unwrap();
                 let limit = std::time::Instant::now() + std::time::Duration::from_secs(5);
                 while page.IsLoading() {
@@ -247,6 +265,9 @@ mod tests {
 
             let called = Arc::new(AtomicBool::new(false));
             let mut context = BrowserContext::default();
+            // Exercise HTMLMediaElement with its Web IDL installed but no
+            // playback provider. A bare context only has core HTML bindings.
+            context.features.web_api.register(crate::web_modules::HTMLMedia);
             context.options.media.first_frame = Some(Arc::new({
                 let called = called.clone();
                 move |_, _| {
@@ -254,7 +275,12 @@ mod tests {
                     Err(io::Error::other("unexpected video decode"))
                 }
             }));
-            let mut page = Page::new(crate::PageConfig::standalone(&context, 320., 240.)).unwrap();
+            let allocator = context.memory_allocator.child("Page");
+            let mut config = crate::PageConfig::new(&context, 320., 240., crate::PageRendering::new(&allocator));
+            config.allocator = Some(allocator);
+            config.scripts = crate::ScriptConfig::Enabled;
+            config.interaction = Some(crate::InteractionModule::FULL);
+            let mut page = Page::new(config).unwrap();
             page.Navigate("data:text/html,%3Cvideo%20src='data:video/webm;base64,AA=='%3E%3C/video%3E").unwrap();
             let limit = std::time::Instant::now() + Duration::from_secs(5);
             while page.IsLoading() {

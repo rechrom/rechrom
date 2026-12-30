@@ -90,7 +90,7 @@ pub struct ResolvedFont {
 /// family list, weight (bolder / lighter relative to the default normal
 /// weight) and style.
 pub fn ResolveFontStyle(font: &str) -> Option<ResolvedFont> {
-    let parsed = style::ParseFontForMatching(font)?;
+    let parsed = style::queries::ParseFontForMatching(font)?;
     let families = ParseFamilyList(&parsed.family.Utf8());
     let weight = match parsed.weight.Utf8()
         .trim()

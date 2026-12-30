@@ -97,7 +97,7 @@ impl webapi::AnimationHost for FrameAnimationHost {
             return;
         };
         let mut heap_scope = foundation::LayoutHeapScope::new();
-        doc.style
+        doc.Style()
             .borrow_mut()
             .UpdateForElement(&mut document, element)
             .unwrap_or_else(|error| panic!("computed style ensure failed: {error}"));

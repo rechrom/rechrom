@@ -169,7 +169,7 @@ struct ParserResources {
 
 impl ParserResources {
     fn ParseStyleSheet(&self, css: &str, base: &str) -> cssom::CSSStyleSheet {
-        style::ParseCSSWithBaseIn(css, base, &self.style_sheet_allocators)
+        style::mutation::ParseCSSWithBaseIn(css, base, &self.style_sheet_allocators)
     }
 
     fn RegisterRenderBlockingStylesheet(
@@ -395,7 +395,7 @@ impl HTMLParserHost for ParserHost {
             let mut trace = browser_tracing::span("loading", "ParseInlineStyleSheet");
             trace.set("owner_node", document.Node(element).Id() as f64);
             trace.set("bytes", css.len() as f64);
-            let mut sheet = style::ParseCSSWithBaseIn(&css, &base, document.StyleSheetAllocators());
+            let mut sheet = style::mutation::ParseCSSWithBaseIn(&css, &base, document.StyleSheetAllocators());
             sheet.owner_node_id = document.Node(element).Id();
             Some(sheet)
         } else {
@@ -559,7 +559,7 @@ fn PollParserStyleSheets(
                     let mut css = String::new();
                     let i = d.FindNodeById(node).expect("style node retained in arena");
                     AppendText(d, i, &mut css);
-                    let mut sheet = style::ParseCSSWithBaseIn(&css, &base, d.StyleSheetAllocators());
+                    let mut sheet = style::mutation::ParseCSSWithBaseIn(&css, &base, d.StyleSheetAllocators());
                     sheet.owner_node_id = node;
                     sheet
                 };
@@ -1229,7 +1229,7 @@ impl ScriptScheduler {
                             .expect("inline style node retained in arena");
                         let mut css = String::new();
                         AppendText(tree, index, &mut css);
-                        let mut sheet = style::ParseCSSWithBaseIn(&css, &base, tree.StyleSheetAllocators());
+                        let mut sheet = style::mutation::ParseCSSWithBaseIn(&css, &base, tree.StyleSheetAllocators());
                         sheet.owner_node_id = node;
                         sheet
                     };
@@ -2046,6 +2046,61 @@ impl ScriptScheduler {
     }
 }
 
+pub(super) fn SuppliedBudget(
+    chunk_size: usize,
+    token_budget: usize,
+) -> io::Result<loader::document_loader::DocumentLoadBudget> {
+    if token_budget == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "parser budgets must be positive",
+        ));
+    }
+    if chunk_size == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "input chunk size must be positive",
+        ));
+    }
+    Ok(loader::document_loader::DocumentLoadBudget {
+        body_bytes: chunk_size,
+        parser_tokens: token_budget,
+    })
+}
+
+/// Keep the same UTF-8 chunk boundaries and EOF protocol for both scriptless hosts.
+pub(super) fn PumpSuppliedHTML(
+    document_loader: &mut DocumentLoader,
+    source: &str,
+    budget: loader::document_loader::DocumentLoadBudget,
+    pump: &mut dyn FnMut(
+        &mut DocumentLoader,
+        loader::document_loader::DocumentLoadBudget,
+    ) -> io::Result<loader::document_loader::DocumentLoadProgress>,
+) -> io::Result<()> {
+    let mut offset = 0;
+    while offset < source.len() {
+        let end = UTF8ChunkEnd(source, offset, budget.body_bytes);
+        document_loader.Append(&source[offset..end])?;
+        offset = end;
+        loop {
+            let result = pump(document_loader, budget)?;
+            if matches!(
+                result.parser.status,
+                HTMLParserStatus::kNeedMoreInput | HTMLParserStatus::kFinished
+            ) {
+                break;
+            }
+        }
+    }
+    document_loader.FinishInput()?;
+    while document_loader.Status() != loader::document_loader::DocumentLoaderStatus::kFinished {
+        pump(document_loader, budget)?;
+    }
+
+    Ok(())
+}
+
 /// HTML resource discovery and stylesheet application when script execution
 /// is disabled. Parsing itself stays in the resident DocumentLoader.
 // cpp: browser/browser.cc:852-892,1533-1580,1646-1727
@@ -2225,44 +2280,11 @@ impl ParserResourceDiscovery {
         token_budget: usize,
         client: &mut dyn ScriptLoadClient,
     ) -> io::Result<()> {
-        if token_budget == 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "parser budgets must be positive",
-            ));
-        }
-        if chunk_size == 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "input chunk size must be positive",
-            ));
-        }
+        let budget = SuppliedBudget(chunk_size, token_budget)?;
         self.BeginDocumentLoader(document_loader)?;
-        let budget = loader::document_loader::DocumentLoadBudget {
-            body_bytes: chunk_size,
-            parser_tokens: token_budget,
-        };
-        let mut offset = 0;
-        while offset < source.len() {
-            let end = UTF8ChunkEnd(source, offset, chunk_size);
-            document_loader.Append(&source[offset..end])?;
-            offset = end;
-            loop {
-                let result = self.PumpDocumentLoader(document_loader, budget, client)?;
-                if matches!(
-                    result.parser.status,
-                    HTMLParserStatus::kNeedMoreInput | HTMLParserStatus::kFinished
-                ) {
-                    break;
-                }
-            }
-        }
-        document_loader.FinishInput()?;
-        while document_loader.Status() != loader::document_loader::DocumentLoaderStatus::kFinished {
-            self.PumpDocumentLoader(document_loader, budget, client)?;
-        }
-
-        Ok(())
+        PumpSuppliedHTML(document_loader, source, budget, &mut |loader, budget| {
+            self.PumpDocumentLoader(loader, budget, client)
+        })
     }
     // cpp: browser/browser.cc:1321-1354
     pub fn FinishStyleSheets(&mut self, client: &mut dyn ScriptLoadClient) -> io::Result<()> {
@@ -2310,7 +2332,7 @@ impl ParserResourceDiscovery {
                         let i = d.FindNodeById(node).expect("style remains in arena");
                         let mut css = String::new();
                         AppendText(d, i, &mut css);
-                        let mut sheet = style::ParseCSSWithBaseIn(&css, &base, d.StyleSheetAllocators());
+                        let mut sheet = style::mutation::ParseCSSWithBaseIn(&css, &base, d.StyleSheetAllocators());
                         sheet.owner_node_id = node;
                         sheet
                     });

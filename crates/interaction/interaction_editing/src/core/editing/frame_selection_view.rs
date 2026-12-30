@@ -82,7 +82,7 @@ impl FrameHostRef {
     }
     /// The frame's LayoutView lent mutably for one change returning a value
     /// (scroll into view, LayoutSelection commit, scroll-anchor scope).
-    pub fn MutateLayout<T>(&self, write: impl FnOnce(&mut layout::LayoutEngine) -> T) -> Option<T> {
+    pub fn MutateLayout<T>(&self, write: impl FnOnce(&mut dyn layout::lifecycle::ILayoutEngine) -> T) -> Option<T> {
         (*self.host).MutateLayout(self.frame, write)
     }
     /// A native scroll result of the frame's Layout, routed by its scroll

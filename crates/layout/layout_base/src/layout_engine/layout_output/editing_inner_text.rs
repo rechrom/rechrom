@@ -28,10 +28,7 @@ pub struct InnerTextLayoutFacts {
 }
 impl LayoutNode<'_> {
     pub fn InnerTextLayoutFacts(&self) -> InnerTextLayoutFacts {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let object = self.object;
         InnerTextLayoutFacts {
             visible: object.StyleRef().Visibility() == EVisibility::kVisible,
@@ -46,10 +43,7 @@ impl LayoutNode<'_> {
     /// Each callback is the source Result::EmitText(StringView). String clones
     /// retain native immutable text storage; emitted slices preserve UTF-16.
     pub fn ForEachInnerTextRun(&self, emit: &mut dyn FnMut(&String, u32, u32)) {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let Some(text) = (unsafe { DynamicTo::<LayoutText>(self.object as *const _).as_ref() })
         else {
             return;

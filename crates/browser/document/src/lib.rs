@@ -5,6 +5,9 @@
 //! `DocumentEngine` owns the mutable document arena. It does not resolve
 //! style, run layout, fetch resources, execute scripts or schedule frames.
 
+#[path = "page_document.rs"]
+pub mod engine;
+
 use cssom::CSSStyleSheet;
 use dom::{
     dom_mutation::{DOMMutation, DOMMutationError},
@@ -46,20 +49,7 @@ pub struct ViewportMutation {
     pub size: Size,
 }
 
-/// One scroller whose resident PaintLayerScrollableArea took a new offset
-/// since the last lifecycle. The offset itself lives only on that area
-/// (paint_layer_scrollable_area.h `scroll_offset_`), which already holds it;
-/// this entry is the lifecycle's "scroller is dirty" fact
-/// (SetNeedsPaintPropertyUpdate) and is never replayed into the area.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PendingScrollUpdate {
-    pub node_id: u64,
-    /// The area's offset before the first change in this batch, the origin
-    /// LocalFrameView keeps for its scroll events
-    /// (LocalFrameView::SetNeedsEnqueueScrollEvent,
-    /// core/frame/local_frame_view.cc).
-    pub before: Offset,
-}
+pub use layout::values::PendingScrollUpdate;
 
 /// The scrollers this document's ScrollableAreas moved since the last
 /// lifecycle refreshed their paint properties.

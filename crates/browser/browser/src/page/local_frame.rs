@@ -30,7 +30,7 @@ pub(crate) struct FrameTree {
     pub(super) session_history_state: Cell<navigation_history::SessionHistoryState>,
     pub(super) dirty: Cell<bool>,
     pub(super) intersection_tasks:
-        RefCell<std::collections::VecDeque<(Weak<DocumentEngine>, Box<dyn FnOnce()>)>>,
+        RefCell<std::collections::VecDeque<(Weak<dyn document::engine::IDocumentEngine>, Box<dyn FnOnce()>)>>,
     pub(super) intersection_error: RefCell<Option<FrameOwnerLoadError>>,
     pub(super) intersection_deadline: Cell<Option<std::time::Instant>>,
     pub(super) effective_connection_type:
@@ -58,7 +58,7 @@ pub(super) struct LocalFrame {
     pub(super) navigation_lifecycle: Rc<
         interaction::embedder::navigation::FrameNavigationLifecycle,
     >,
-    pub(super) owner_document: Weak<DocumentEngine>,
+    pub(super) owner_document: Weak<dyn document::engine::IDocumentEngine>,
     previous: Cell<Option<u64>>,
     next: Cell<Option<u64>>,
     first_child: Cell<Option<u64>>,
@@ -73,7 +73,7 @@ pub(super) struct LocalFrame {
     /// LocalFrame::Loader (core/loader/frame_loader.h): the frame's
     /// FrameLoader (its DocumentLoader, provisional navigation, parent
     /// load-event delay and loading state), set by FrameLoader::Init.
-    pub(super) loader: std::cell::OnceCell<Rc<loader::FrameLoader>>,
+    pub(super) loader: std::cell::OnceCell<Rc<dyn loader::IFrameLoaderEngine>>,
     /// LocalFrame::Client: the frame's one LocalFrameClientImpl.
     pub(super) client: std::cell::OnceCell<Rc<super::local_frame_client::LocalFrameClientImpl>>,
     /// LocalFrame's WindowProxyManager.
@@ -221,13 +221,13 @@ impl FrameTree {
     pub(super) fn WithParentLayout<T>(
         &self,
         frame: &LocalFrame,
-        read: impl FnOnce(&layout::LayoutEngine) -> T,
+        read: impl FnOnce(&dyn layout::lifecycle::ILayoutEngine) -> T,
     ) -> T {
         // The parent LayoutView's objects read their nodes on the parent
         // document's sequence (LayoutObject::GetNode).
         let parent = self.FrameDocument(frame.parent).expect("native frame parent Document");
         let _document_lease = super::LeaseLayoutDocument(&parent.document);
-        let value = read(&parent.layout.borrow());
+        let value = read(&*parent.Layout().borrow());
         value
     }
     /// The non-throttled child LocalFrameViews the local-root Paint walks
@@ -260,7 +260,7 @@ impl FrameTree {
         let parent_runtime = self
             .FrameDocument(parent)
             .ok_or_else(|| io::Error::other("child parent Document detached"))?;
-        let parent_layout = parent_runtime.layout.borrow();
+        let parent_layout = parent_runtime.Layout().borrow();
         for frame in children {
             let Some(runtime) = frame.runtime.borrow().clone() else {
                 continue;
@@ -332,7 +332,7 @@ impl FrameTree {
             // borrows it (PaintInputs). The blocking wheel registry marked
             // its LayoutObjects through LayoutMutation::EventRegistry, which
             // PrePaint reads at each visit.
-            if runtime.layout.borrow().GetLayoutResult().is_none() {
+            if runtime.Layout().borrow().GetLayoutResult().is_none() {
                 return Err(io::Error::other("child LayoutView result required"));
             }
             let is_cross_origin = !parent_runtime
@@ -367,7 +367,7 @@ impl FrameTree {
     /// The prepared child LayoutViews' borrowed root fragments, in
     /// `prepared` order (LayoutView::GetPhysicalFragment(0) of each child).
     pub fn ChildLayoutResults<'a>(
-        layouts: &'a [std::cell::Ref<'_, layout::LayoutEngine>],
+        layouts: &'a [std::cell::Ref<'_, dyn layout::lifecycle::ILayoutEngine>],
     ) -> Vec<LayoutPaintOutput<'a>> {
         layouts
             .iter()
@@ -389,9 +389,9 @@ impl FrameTree {
     }
     pub fn PaintInputs<'a>(
         root: &'a LayoutPaintOutput<'a>,
-        root_layout: &'a layout::LayoutEngine,
+        root_layout: &'a dyn layout::lifecycle::ILayoutEngine,
         prepared: &'a [LocalFramePaint],
-        layouts: &'a [std::cell::Ref<'_, layout::LayoutEngine>],
+        layouts: &'a [std::cell::Ref<'_, dyn layout::lifecycle::ILayoutEngine>],
         outputs: &'a [LayoutPaintOutput<'a>],
         documents: &'a [std::cell::Ref<'_, dom::DOM>],
     ) -> Vec<paint::LocalFrameViewPaintInput<'a>> {
@@ -456,7 +456,7 @@ impl FrameTree {
                 registry,
                 domain.clone(),
                 0,
-                Weak::new(),
+                Weak::<DocumentEngine>::new(),
                 Rc::from(&[][..]),
                 Default::default(),
                 None,
@@ -608,7 +608,7 @@ impl FrameTree {
     pub(crate) fn FrameDocument(&self, token: u64) -> Option<Rc<FrameDocument>> {
         self.FrameOrMain(token)?.CurrentDocument()
     }
-    pub fn Document(&self, token: u64) -> Option<Rc<DocumentEngine>> {
+    pub fn Document(&self, token: u64) -> Option<Rc<dyn document::engine::IDocumentEngine>> {
         Some(self.FrameDocument(token)?.document.clone())
     }
     pub fn Resources(&self, token: u64) -> Option<Rc<DocumentResourceFetcher>> {
@@ -764,15 +764,18 @@ impl LocalFrame {
     // content/browser/devtools/protocol/tracing_handler.cc:FillFrameData.
     pub(super) fn TraceFrameData(&self, url: &str) -> browser_tracing::timeline::Value {
         use browser_tracing::timeline::json;
+        let parent = self.ParentId();
         let mut data = json!({
             "frame": self.state.Identity().to_string(),
             "name": String::from_utf16_lossy(&self.name.borrow()),
             "processId": browser_tracing::trace_process_id(),
             "url": url.split('#').next().unwrap_or_default(),
-            "isInPrimaryMainFrame": self.IsMainFrame(),
-            "isOutermostMainFrame": self.IsMainFrame()
+            "isInPrimaryMainFrame": parent.is_none(),
+            "isOutermostMainFrame": parent.is_none()
         });
-        if !self.IsMainFrame() { data["parent"] = self.parent.to_string().into(); }
+        if let Some(parent) = parent {
+            data["parent"] = parent.to_string().into();
+        }
         data
     }
 
@@ -800,7 +803,7 @@ impl LocalFrame {
         event_handler_registry: Option<Rc<interaction::events::EventHandlerRegistryTargets>>,
         domain: Weak<FrameTree>,
         parent: u64,
-        owner_document: Weak<DocumentEngine>,
+        owner_document: Weak<dyn document::engine::IDocumentEngine>,
         name: Rc<[u16]>,
         unique_name: navigation_history::unique_name::UniqueNameHelper,
         pending_policy: Option<FrameOwnerPolicy>,
@@ -839,13 +842,14 @@ impl LocalFrame {
     pub(super) fn InitLoader(
         self: &Rc<Self>,
         fetcher: Rc<ResourceFetcher>,
-        document: &DocumentEngine,
+        document: &Rc<dyn document::engine::IDocumentEngine>,
         web_client: Rc<RefCell<dyn WebLocalFrameClient>>,
     ) {
         let client = Rc::new(super::local_frame_client::LocalFrameClientImpl::new(
             self, web_client,
         ));
-        let loader = loader::FrameLoader::Init(
+        let page = self.Page().expect("a frame initializes its loader while attached");
+        let loader = page.loader.attach(
             fetcher,
             document.Handle(),
             client.clone() as Rc<dyn loader::LocalFrameClient>,
@@ -868,9 +872,14 @@ impl LocalFrame {
         let parent_resources = parent
             .Resources()
             .ok_or(FrameOwnerLoadError::CreateLocalFrame)?;
-        let document = Rc::new(DocumentEngine::FromDOM(
-            dom::DOM::new_in(page.dom_allocator.clone()).WithoutEditingMutationQueue(),
+        let arena = Rc::new(RefCell::new(
+            DOM::new_in(page.dom_allocator.clone()).WithoutEditingMutationQueue(),
         ));
+        let document = parent.document.for_document(arena.clone());
+        if !Rc::ptr_eq(&arena, &document.Handle()) {
+            return Err(FrameOwnerLoadError::CreateLocalFrame);
+        }
+        let engines = parent.EnginesForDocument(document.clone(), page.layout_allocator.clone());
         document
             .borrow_mut()
             .GetDocumentMut()
@@ -895,7 +904,7 @@ impl LocalFrame {
         let web_client: Rc<RefCell<dyn WebLocalFrameClient>> = Rc::new(RefCell::new(
             super::local_frame_client::SubframeWebClient::new(self),
         ));
-        self.InstallInitialDocument(document, fetcher, resources, web_client)?;
+        self.InstallInitialDocument(engines, fetcher, resources, web_client)?;
         Ok(())
     }
     /// Frame::Init for the main frame (Page::Page creates it): its initial
@@ -904,13 +913,11 @@ impl LocalFrame {
     /// the child frame's (`InstallInitialDocument`).
     pub(super) fn InitMainFrame(
         self: &Rc<Self>,
+        engines: DocumentEngines,
         fetcher: Rc<ResourceFetcher>,
         web_client: Rc<RefCell<dyn WebLocalFrameClient>>,
     ) -> Result<Rc<FrameDocument>, FrameOwnerLoadError> {
-        let page = self.Page().ok_or(FrameOwnerLoadError::MissingClient)?;
-        let document = Rc::new(DocumentEngine::FromDOM(
-            dom::DOM::new_in(page.dom_allocator.clone()).WithoutEditingMutationQueue(),
-        ));
+        let document = &engines.document;
         {
             let mut owner = document.borrow_mut();
             let document = owner.GetDocumentMut();
@@ -919,8 +926,8 @@ impl LocalFrame {
             let origin = document.SecurityContext().Origin().clone();
             document.InitializeSecurityContextForNavigation(origin, false);
         }
-        let resources = FrameDocument::CreateFetcher(self, &document, fetcher.clone());
-        self.InstallInitialDocument(document, fetcher, resources, web_client)
+        let resources = FrameDocument::CreateFetcher(self, document, fetcher.clone());
+        self.InstallInitialDocument(engines, fetcher, resources, web_client)
     }
     /// FrameLoader::Init's install of the frame's initial empty Document, one
     /// path for the main frame and every child frame: the frame's FrameLoader
@@ -929,87 +936,16 @@ impl LocalFrame {
     /// frame's Interaction attach (DidAttachDocument).
     fn InstallInitialDocument(
         self: &Rc<Self>,
-        document: Rc<DocumentEngine>,
+        engines: DocumentEngines,
         fetcher: Rc<ResourceFetcher>,
         resources: Rc<DocumentResourceFetcher>,
         web_client: Rc<RefCell<dyn WebLocalFrameClient>>,
     ) -> Result<Rc<FrameDocument>, FrameOwnerLoadError> {
-        self.InitLoader(fetcher, &document, web_client);
-        let runtime = self.PrepareDocument(document, resources, false)?;
+        self.InitLoader(fetcher, &engines.document, web_client);
+        let runtime = self.PrepareDocument(engines, resources, false)?;
         self.InstallPreparedDocument(runtime.clone(), true);
         self.DidAttachDocument(&runtime);
         Ok(runtime)
-    }
-    /// The outermost Document's own font owners (StyleEngine::StyleEngine,
-    /// style_engine.cc:251-286; WebViewImpl::
-    /// UpdateFontRenderingFromRendererPrefs, web_view_impl.cc:3647-3668):
-    /// its FontEngine in the Page's FontCache session (the previous
-    /// Document's context, the Page's platform faces and environment), and
-    /// the CSSFontSelector over it, which becomes the Page environment's
-    /// FontCache when the Document commits (PageState::
-    /// DidCommitMainFrameDocument). A navigation replaces the
-    /// document-owned AnimationEngine while the Page's compositor survives:
-    /// the previous Document's KeyframeModel identities reach the new
-    /// Document's first transaction, so no animation keeps ticking against a
-    /// retired property-tree element id.
-    fn PrepareOutermostDocument(
-        &self,
-        document: Rc<DocumentEngine>,
-        view: Rc<LocalFrameView>,
-    ) -> Result<Rc<FrameDocument>, FrameOwnerLoadError> {
-        let page = self.Page().ok_or(FrameOwnerLoadError::MissingClient)?;
-        let environment = page.FrameEnvironment();
-        document
-            .borrow()
-            .GetDocument()
-            .InitializeCanvasRuntimeFeatures(
-                environment.canvas_draw_element_enabled,
-                foundation::RuntimeEnabledFeatures::ElementCanvasTransformEnabled(),
-            );
-        document.borrow_mut().GetDocumentMut().BindDOMWindow();
-        document.borrow().GetDocument().SetLifecycleActive(true);
-        // The platform provider's context (FontCache::Invalidate advances
-        // both together); the replaced Document's FontEngine holds it.
-        let font_context = environment
-            .font_engine
-            .as_ref()
-            .map(|engine| engine.with_mut(|engine| engine.Query().ContextVersion()))
-            .unwrap_or_default();
-        let mut font_engine = font_engine::FontEngine::new(
-            font_context,
-            environment.font_backend_factory.clone(),
-        );
-        font_engine
-            .Apply(font_engine::mutation::FontMutation::DeviceScaleFactorChanged(
-                (environment.device_pixel_ratio
-                    / environment.layout_zoom_factor.max(f64::MIN_POSITIVE)) as f32,
-            ))
-            .expect("device scale factor mutation");
-        font_engine
-            .Apply(font_engine::mutation::FontMutation::SetFaces(
-                page.platform_fonts.iter().cloned().collect(),
-            ))
-            .expect("initial font catalog mutation");
-        font_engine
-            .Apply(font_engine::mutation::FontMutation::SystemSettingsChanged(
-                page.font_settings.clone(),
-            ))
-            .expect("system font settings mutation");
-        font_engine
-            .Apply(font_engine::mutation::FontMutation::BindQueryCollector(Some(
-                font_engine::system::FontQueryCollector::default(),
-            )))
-            .expect("query collector binding");
-        let font_engine = font_engine::FontEngineHandle::new(font_engine);
-        // StyleEngine::StyleEngine creates the Document's CSSFontSelector
-        // over the FontCache (style_engine.cc:251-286).
-        let style_engine = style::StyleEngine::WithFontEngine(&document.borrow(), font_engine);
-        Ok(Rc::new(FrameDocument::new(
-            document,
-            style_engine,
-            layout::LayoutEngine::new_in(&crate::CreateLayoutRegistry(), page.layout_allocator.clone()),
-            view,
-        )))
     }
     /// DocumentLoader::CommitNavigation's new Document for this frame,
     /// built while the previous Document is still current: its StyleEngine
@@ -1020,51 +956,35 @@ impl LocalFrame {
     /// Documents.
     pub(super) fn PrepareDocument(
         self: &Rc<Self>,
-        document: Rc<DocumentEngine>,
+        engines: DocumentEngines,
         resources: Rc<DocumentResourceFetcher>,
         credentialless: bool,
     ) -> Result<Rc<FrameDocument>, FrameOwnerLoadError> {
         let page = self.Page().ok_or(FrameOwnerLoadError::MissingClient)?;
+        let DocumentEngines { document, style, layout } = engines;
         let view = self.View();
-        // Blink: the outermost Document's StyleEngine creates the Page's
-        // CSSFontSelector over its own FontCache session
-        // (StyleEngine::StyleEngine, style_engine.cc:251-286); every child
-        // Document binds that one.
-        let runtime = if self.IsMainFrame() {
-            self.PrepareOutermostDocument(document, view)?
-        } else {
-            // StyleEngine::StyleEngine: the child Document's StyleEngine
-            // binds the Page's CSSFontSelector (over the outermost
-            // Document's FontEngine) and reads this frame's MediaValues and
-            // LayoutTheme. Later changes arrive at their writers.
+        // Blink: the outermost Document creates the CSSFontSelector for
+        // this Page. Child StyleEngines share it (style_engine.cc:251-286).
+        let main = self.IsMainFrame();
+        if main {
             let environment = page.FrameEnvironment();
-            let mut style = match environment.font_engine.clone() {
-                Some(fonts) => style::StyleEngine::WithFontEngine(&document.borrow(), fonts),
-                None => style::StyleEngine::new(&document.borrow()),
-            };
-            {
-                let facts = crate::page::lifecycle::FrameMediaFactsFor(
-                    &view,
-                    &environment,
-                    page.settings.preferred_color_scheme.get(),
-                    page.settings.forced_colors.get(),
-                    page.settings.pointer_device.get(),
+            document
+                .borrow()
+                .GetDocument()
+                .InitializeCanvasRuntimeFeatures(
+                    environment.canvas_draw_element_enabled,
+                    foundation::RuntimeEnabledFeatures::ElementCanvasTransformEnabled(),
                 );
-                let _ = style.Apply(
-                    &mut document.borrow_mut(),
-                    style::mutation::StyleMutation::FrameMediaChanged(&facts),
-                );
-            }
-            Rc::new(FrameDocument {
-                window_credentialless: credentialless,
-                ..FrameDocument::new(
-                    document,
-                    style,
-                    layout::LayoutEngine::new_in(&crate::CreateLayoutRegistry(), page.layout_allocator.clone()),
-                    view,
-                )
-            })
-        };
+            document.borrow_mut().GetDocumentMut().BindDOMWindow();
+            document.borrow().GetDocument().SetLifecycleActive(true);
+        }
+        if let Some(engine) = &style {
+            engine.Attach(&page, &document, &view, main);
+        }
+        let runtime = Rc::new(FrameDocument {
+            window_credentialless: !main && credentialless,
+            ..FrameDocument::new(document, style, layout, view)
+        });
         // A navigation replaces this frame's document timeline, while the
         // local root's compositor survives.
         if let Some(previous) = self.CurrentDocument() {
@@ -1227,7 +1147,7 @@ impl LocalFrame {
     pub(super) fn AttachInteraction(
         self: &Rc<Self>,
         runtime: &Rc<FrameDocument>,
-        interaction: &interaction::InteractionEngine,
+        interaction: &dyn interaction::embedder::IInteractionEngine,
     ) {
         // LocalFrame::GetEventHandlerRegistry: the local root's registry,
         // the one every frame of the Page attaches with.
@@ -1283,7 +1203,7 @@ impl LocalFrame {
         mutation: dom::InteractionStateMutation,
     ) {
         let invalidation = {
-            let layout = runtime.layout.borrow();
+            let layout = runtime.Layout().borrow();
             runtime.document.borrow_mut().SetUserInteractionState(
                 &mut runtime.interaction_state.borrow_mut(),
                 mutation.state,

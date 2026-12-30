@@ -4,7 +4,7 @@
 //! core/paint/paint_layer.cc, paint_layer_clipper.cc). `PaintQuery` borrows
 //! the engine's live PrePaint state; it copies and caches nothing.
 
-use crate::pre_paint_tree_walk::PrePaintTreeWalk;
+pub use crate::paint_engine::engine_lifecycle::IPaintEngine;
 use layout::result::PaintFragmentCursor;
 
 pub use prepaint::paint_order::{ClassifyFragmentPaintLayer, PaintLayerClassification};
@@ -27,99 +27,53 @@ pub mod clip_path_clipper {
 /// Read-only PaintLayer queries for hit testing and cursor selection, returned
 /// by `PaintEngine::Query`. The borrow prevents a paint lifecycle mutation
 /// while a query runs.
-#[derive(Clone, Copy)]
-pub struct PaintQuery<'a> {
-    pre_paint: &'a PrePaintTreeWalk,
-    caret_effect: &'a paint_painter_base::paint_context::CaretEffectNode,
-}
+pub type PaintQuery<'a> = &'a dyn PaintQueries;
 
-impl<'a> PaintQuery<'a> {
-    pub(crate) fn new(
-        pre_paint: &'a PrePaintTreeWalk,
-        caret_effect: &'a paint_painter_base::paint_context::CaretEffectNode,
-    ) -> Self {
-        Self {
-            pre_paint,
-            caret_effect,
-        }
-    }
-
+// Kept: embedders implement this query surface for their own resident state.
+pub trait PaintQueries {
     /// FrameCaret::effect_ once a caret has been painted: the node
     /// FrameCaret::SetVisibleIfActive hands PaintArtifactCompositor::
     /// DirectlyUpdateCompositedOpacityValue (frame_caret.cc:254-279).
-    pub fn CaretEffectNode(
+    fn CaretEffectNode(
         &self,
-    ) -> Option<std::sync::Arc<paint_artifact::paint_property_tree::EffectPaintPropertyNode>> {
-        self.caret_effect.Node()
-    }
+    ) -> Option<std::sync::Arc<paint_artifact::paint_property_tree::EffectPaintPropertyNode>>;
 
     /// The PaintLayer `source` names, iterated over Layout's own PaintLayer
     /// children and PaintLayerStackingNode lists
     /// (paint_layer_paint_order_iterator.cc:39-79), which Paint shares.
-    pub fn ReverseResidentLayerOrder(
-        &self,
+    fn ReverseResidentLayerOrder<'a>(
+        &'a self,
         source: PaintFragmentCursor<'a>,
         selection: ResidentLayerSelection,
-    ) -> Option<ResidentPaintLayerOrderCursor<'a>> {
-        self.ResidentLayerOrder(source, selection, true)
-    }
+    ) -> Option<ResidentPaintLayerOrderCursor<'a>>;
 
-    pub fn ResidentLayerOrder(
-        &self,
+    fn ResidentLayerOrder<'a>(
+        &'a self,
         source: PaintFragmentCursor<'a>,
         selection: ResidentLayerSelection,
         reverse: bool,
-    ) -> Option<ResidentPaintLayerOrderCursor<'a>> {
-        // The query names a PaintLayer, which belongs to its LayoutObject:
-        // it is resolved by object identity, so an inline-level layer
-        // reached through its FragmentItem cursor names its own PaintLayer.
-        // Layout keeps the stacking node's lists current before PrePaint
-        // (PaintLayer::UpdateDescendantDependentFlags), so no Paint-side
-        // list preparation precedes the query.
-        self.pre_paint
-            .ResidentLayerOrder(source, selection, None, reverse)
-    }
+    ) -> Option<ResidentPaintLayerOrderCursor<'a>>;
 
-    pub fn ResidentOverlayControlsAfter(
-        &self,
+    fn ResidentOverlayControlsAfter<'a>(
+        &'a self,
         source: PaintFragmentCursor<'a>,
         child: PaintFragmentCursor<'_>,
-    ) -> Option<ResidentPaintLayerOrderCursor<'a>> {
-        // Both cursors name PaintLayers; resolve them by object identity
-        // like ResidentLayerOrder.
-        let all = ResidentLayerSelection {
-            negative_z: true,
-            normal_flow: true,
-            positive_z: true,
-        };
-        self.pre_paint
-            .ResidentLayerOrder(source, all, Some(child), false)
-    }
+    ) -> Option<ResidentPaintLayerOrderCursor<'a>>;
 
     /// Borrow committed PrePaint data for this exact resident Layout fragment.
-    pub fn ResidentHitTest(
-        &self,
-        source: PaintFragmentCursor<'_>,
-    ) -> Option<ResidentPaintHitTest<'a>> {
-        self.pre_paint.ResidentHitTest(source)
-    }
+    fn ResidentHitTest<'a>(&'a self, source: PaintFragmentCursor<'a>) -> Option<ResidentPaintHitTest<'a>>;
 
-    pub fn ResidentLayerHitTest(
-        &self,
-        source: PaintFragmentCursor<'_>,
-    ) -> Option<ResidentPaintHitTest<'a>> {
-        self.pre_paint.ResidentLayerHitTest(source)
-    }
+    fn ResidentLayerHitTest<'a>(
+        &'a self,
+        source: PaintFragmentCursor<'a>,
+    ) -> Option<ResidentPaintHitTest<'a>>;
 
-    pub fn CalculateResidentLayerClipRects(
+    fn CalculateResidentLayerClipRects(
         &self,
         source: PaintFragmentCursor<'_>,
         layer: ResidentPaintHitTest<'_>,
         root: ResidentPaintHitTest<'_>,
         fragment: ResidentPaintHitTest<'_>,
         options: ResidentLayerClipOptions,
-    ) -> ResidentLayerClipRects {
-        self.pre_paint
-            .CalculateResidentLayerClipRects(source, layer, root, fragment, options)
-    }
+    ) -> ResidentLayerClipRects;
 }

@@ -67,7 +67,7 @@ impl PaintEngine {
         lifecycle: &dyn PaintLifecycleObserver,
     ) -> Option<DragImageRecording> {
         let foreign_layers = &self.foreign_layers;
-        let painters = &self.painters.0;
+        let painters = &self.painters;
         let next_property_id = self.pre_paint.next_property_id;
         self.pre_paint.WithSpecialPaint(
             layer_client_id,

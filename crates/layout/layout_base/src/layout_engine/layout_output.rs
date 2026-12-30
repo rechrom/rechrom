@@ -122,9 +122,12 @@ pub use editing_inner_text::InnerTextLayoutFacts;
 #[cfg(feature = "translation_in_progress")]
 mod editing_visible_bounds;
 
+mod geometry;
+pub use geometry::LayoutGeometry;
+
 #[derive(Clone, Copy)]
 pub struct LayoutOutput<'a> {
-    pub(super) engine: &'a LayoutEngine,
+    pub(super) engine: &'a dyn LayoutGeometry,
 }
 pub struct LayoutNode<'a> {
     output: LayoutOutput<'a>,
@@ -141,10 +144,7 @@ impl LayoutEngine {
     /// Node::GetLayoutObject reads the resident attachment registry, including
     /// synchronous detach. This does not require/publish a fragment result.
     pub fn CurrentLayoutNode(&self, id: u64) -> Option<LayoutNode<'_>> {
-        Some(LayoutNode {
-            output: LayoutOutput { engine: self },
-            object: self.tree_.as_ref()?.GetLayoutObjectForNode(id)?,
-        })
+        LayoutNode::from_resident(self, id)
     }
 }
 
@@ -152,14 +152,11 @@ impl LayoutNode<'_> {
     /// MoveCommands::VerticalScrollDistance reads the focused native LayoutBox
     /// and the real layout viewport scroll area, move_commands.cc:65-91.
     pub fn EditingPageMovementFacts(&self) -> Option<(bool, i32, i32)> {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let box_ = unsafe {
             foundation::DynamicTo::<crate::internal::layout_box::LayoutBox>(self.object).as_ref()
         }?;
-        let root = self.output.engine.tree_.as_ref()?.Root();
+        let root = self.output.engine.GetLayoutTree()?.Root();
         let viewport = unsafe {
             foundation::DynamicTo::<crate::internal::layout_box::LayoutBox>(root).as_ref()
         }?;
@@ -181,10 +178,7 @@ impl LayoutNode<'_> {
     /// Snap both edges at the fragment's paint offset, as in
     /// PaintLayerScrollableArea::PixelSnappedBorderBoxSize.
     pub fn PixelSnappedBorderBoxSize(&self) -> Option<gfx::Size> {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let box_ = unsafe { DynamicTo::<LayoutBox>(self.object as *const _).as_ref() }?;
         let mut rect = box_.PhysicalBorderBoxRect();
         rect.offset = box_.FirstFragment().PaintOffset();
@@ -195,10 +189,7 @@ impl LayoutNode<'_> {
     /// the pixel-snapped replaced rect, including its absolute subpixel origin.
     /// Transform/scroll mapping stays on the original native LayoutObject.
     pub fn EmbeddedChildFrameSize(&self) -> Option<gfx::Size> {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let replaced = unsafe {
             DynamicTo::<crate::internal::layout_replaced::LayoutReplaced>(self.object).as_ref()
         }?;
@@ -2511,7 +2502,7 @@ impl<'a> LayoutOutput<'a> {
     }
 
     pub fn FragmentRoot(self) -> Option<FragmentCursor<'a>> {
-        let root = DynamicTo::<LayoutBox>(self.engine.tree_.as_ref()?.Root() as *const _);
+        let root = DynamicTo::<LayoutBox>(self.engine.GetLayoutTree()?.Root() as *const _);
         let root = unsafe { root.as_ref() }?;
         let result = root.GetLayoutResult(0);
         let result = unsafe { result.as_ref() }?;
@@ -2537,13 +2528,13 @@ impl<'a> LayoutOutput<'a> {
 
     pub fn Node(self, id: u64) -> Option<LayoutNode<'a>> {
         Some(LayoutNode {
-            object: self.engine.tree_.as_ref()?.OutputNode(id)?,
+            object: self.engine.GetLayoutTree()?.OutputNode(id)?,
             output: self,
         })
     }
     pub fn Root(self) -> LayoutNode<'a> {
         LayoutNode {
-            object: self.engine.tree_.as_ref().unwrap().Root(),
+            object: self.engine.GetLayoutTree().unwrap().Root(),
             output: self,
         }
     }
@@ -2554,9 +2545,7 @@ impl<'a> LayoutOutput<'a> {
         use crate::internal::map_coordinates_flags::{MapCoordinatesFlags, MapCoordinatesMode};
         let _scope = self.engine.NativeScrollPassScope();
         let root = self
-            .engine
-            .tree_
-            .as_ref()
+            .engine.GetLayoutTree()
             .expect("resident frame tree")
             .Root();
         root.LocalToAncestorPoint(
@@ -2572,9 +2561,7 @@ impl<'a> LayoutOutput<'a> {
     pub fn CursorMapContentRectToRootAncestorSpace(self, rect: gfx::RectF) -> gfx::RectF {
         let _scope = self.engine.NativeScrollPassScope();
         let root = self
-            .engine
-            .tree_
-            .as_ref()
+            .engine.GetLayoutTree()
             .expect("resident frame tree")
             .Root();
         let mut rect = PhysicalRect::EnclosingRect(&rect);
@@ -2591,7 +2578,7 @@ impl<'a> LayoutOutput<'a> {
     /// host size is returned at origin, even for kExcludeScrollbars. Do not
     /// substitute PaintLayerScrollableArea::VisibleContentRect's scroll offset.
     pub fn CursorVisibleContentRectExcludingScrollbars(self) -> Option<gfx::RectF> {
-        let root = self.engine.tree_.as_ref()?.Root();
+        let root = self.engine.GetLayoutTree()?.Root();
         let viewport = root.DocumentLayoutFacts().viewport.as_ref()?;
         assert!(
             !viewport.visual_viewport_is_active,
@@ -2615,7 +2602,7 @@ impl<'a> LayoutOutput<'a> {
         point: &PhysicalOffset,
         options: crate::EditingPositionOptions,
     ) -> Option<crate::EditingPositionWithAffinity> {
-        let root = self.engine.tree_.as_ref()?.Root();
+        let root = self.engine.GetLayoutTree()?.Root();
         // Node::GetLayoutObject (node.h), accepted only inside this engine's
         // LayoutView.
         let object =
@@ -2641,10 +2628,7 @@ impl<'a> LayoutNode<'a> {
     /// Source: context_menu_controller.cc:317-321. Read the original box's
     /// background opacity proof for exactly the hit-test point rectangle.
     pub fn BackgroundIsKnownToBeOpaqueInRect(&self, rect: &PhysicalRect) -> bool {
-        let _scope = crate::internal::layout_pass_scope::LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         unsafe {
             foundation::DynamicTo::<crate::internal::layout_box::LayoutBox>(self.object).as_ref()
         }
@@ -2705,12 +2689,7 @@ impl<'a> LayoutNode<'a> {
     /// Read the same resident document-order index used by fragment selection
     /// paint. Editing never reconstructs a parallel DOM/Layout tree order.
     pub fn LogicalTreeOrder(&self) -> Option<u64> {
-        self.output
-            .engine
-            .boundary_cache_
-            .sources
-            .get(&(self.object as *const LayoutObject))
-            .map(|source| source.logical_tree_order)
+        self.output.engine.LogicalTreeOrder(self.object)
     }
     pub fn PaintClientId(&self) -> u64 {
         // LayoutObject's base-first representation retains DisplayItemClient.
@@ -2718,20 +2697,14 @@ impl<'a> LayoutNode<'a> {
     }
     /// Source: LayoutObject::CanBeSelectionLeaf, layout_object.cc:5582-5588.
     pub fn CanBeSelectionLeaf(&self) -> bool {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         self.object.CanBeSelectionLeaf()
     }
 
     /// Source: LayoutObject::AbsoluteToLocalPoint. Coordinate mapping keeps
     /// the canonical object and its installed virtual providers in this scope.
     pub fn AbsoluteToLocalPoint(&self, point: &PhysicalOffset) -> PhysicalOffset {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         self.object.AbsoluteToLocalPointPhysical(
             point,
             crate::internal::map_coordinates_flags::MapCoordinatesFlags::default(),
@@ -2747,10 +2720,7 @@ impl<'a> LayoutNode<'a> {
         &self,
         absolute: gfx::PointF,
     ) -> Option<(gfx::Point, PhysicalSize)> {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let box_ = unsafe { DynamicTo::<LayoutBox>(self.object as *const _).as_ref() }?;
         let local = box_.AbsoluteToLocalPointF(
             &absolute,
@@ -2765,10 +2735,7 @@ impl<'a> LayoutNode<'a> {
     /// html_anchor_element.cc:149-165. Borrow the image's native LayoutBox;
     /// preserve transformed coordinates, content origin and effective zoom.
     pub fn ServerMapContentPoint(&self, absolute: &gfx::PointF) -> Option<(f32, f32, f32)> {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let box_ = unsafe { DynamicTo::<LayoutBox>(self.object as *const _).as_ref() }?;
         let point = self.object.AbsoluteToLocalPointF(
             absolute,
@@ -2785,10 +2752,7 @@ impl<'a> LayoutNode<'a> {
     /// Source: LayoutObject::AbsoluteQuads. Enumerate native fragments with
     /// the object's installed virtual owner, never an enclosing client rect.
     pub fn AbsoluteQuads(&self) -> Vec<gfx::QuadF> {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let mut quads = Vec::new();
         self.object.AbsoluteQuads(
             &mut quads,
@@ -2801,10 +2765,7 @@ impl<'a> LayoutNode<'a> {
     /// Source: LayoutText::AbsoluteQuadsForRange. The UTF-16 range uses the
     /// canonical OffsetMapping and shaped resident FragmentItems.
     pub fn AbsoluteQuadsForRange(&self, range: std::ops::Range<u32>) -> Vec<gfx::QuadF> {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let mut quads = Vec::new();
         let text = unsafe {
             foundation::DynamicTo::<crate::internal::layout_text::LayoutText>(
@@ -2960,7 +2921,7 @@ impl<'a> LayoutNode<'a> {
         if self.object.HasLockedAncestorPreventingPaint() || rect.IsEmpty() {
             return None;
         }
-        let root = self.output.engine.tree_.as_ref()?.Root();
+        let root = self.output.engine.GetLayoutTree()?.Root();
         let root_box = unsafe { foundation::DynamicTo::<LayoutBox>(root).as_ref() }?;
         if !self.object.MapToVisualRectInAncestorSpaceFloat(
             root as *const _ as *const LayoutBoxModelObject,
@@ -3025,10 +2986,7 @@ pub struct LayoutFocusNavigationFacts {
 }
 impl LayoutNode<'_> {
     pub fn FocusNavigationFacts(&self) -> LayoutFocusNavigationFacts {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let box_ = unsafe { DynamicTo::<LayoutBox>(self.object as *const _).as_ref() };
         LayoutFocusNavigationFacts {
             is_box: box_.is_some(),
@@ -3043,10 +3001,7 @@ impl LayoutNode<'_> {
         }
     }
     pub fn ReadingFlowNodes(&self) -> Vec<u64> {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let Some(box_) = (unsafe { DynamicTo::<LayoutBox>(self.object as *const _).as_ref() })
         else {
             return Vec::new();
@@ -3107,10 +3062,7 @@ impl LayoutNode<'_> {
         }
     }
     pub fn AbsoluteContentQuadForHitTest(&self) -> gfx::QuadF {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let box_ = unsafe {
             foundation::DynamicTo::<crate::internal::layout_box::LayoutBox>(self.object).as_ref()
         }
@@ -3124,10 +3076,7 @@ impl LayoutNode<'_> {
         point: PhysicalOffset,
         document_element: Option<u64>,
     ) -> Option<(u64, PhysicalOffset)> {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         if self.object.IsLayoutView() {
             let node = document_element?;
             let mut point = point;
@@ -3167,20 +3116,14 @@ impl LayoutNode<'_> {
         Some((node, point))
     }
     pub fn IsSelected(&self) -> bool {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         self.object.IsSelected()
     }
 }
 
 impl LayoutNode<'_> {
     pub fn LayoutSelectionRange(&self) -> std::ops::Range<u32> {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let text = unsafe {
             foundation::DynamicTo::<crate::internal::layout_text::LayoutText>(self.object).as_ref()
         }
@@ -3199,10 +3142,7 @@ impl LayoutNode<'_> {
         range
     }
     pub fn ImageMapContainer(&self) -> foundation::native_path::ImageMapContainer {
-        let _scope = LayoutPassScope::new(
-            &self.output.engine.algorithms_,
-            &self.output.engine.objects_,
-        );
+        let _scope = self.output.engine.NativeScrollPassScope();
         let box_ = unsafe {
             foundation::DynamicTo::<crate::internal::layout_box::LayoutBox>(self.object).as_ref()
         };
@@ -3237,7 +3177,7 @@ mod editing_apply_style_facts;
 
 impl LayoutOutput<'_> {
     pub fn BlockZoomBoundsForNode(self, node: u64) -> Option<(bool, gfx::Rect)> {
-        crate::engine::scroll::page_scale_geometry::BlockZoomBoundsForNode(self.engine, node)
+        self.engine.BlockZoomBoundsForNode(node)
     }
     pub fn PageScaleGeometry(
         self,

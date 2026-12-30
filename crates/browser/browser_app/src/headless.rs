@@ -74,7 +74,7 @@ fn run_inner(
         output,
         target: DisplayTarget::Offscreen(Default::default()),
         frame_source,
-        config: crate::app::presentation_config(true, options.max_saved_frames),
+        config: crate::app::presentation_config(true, &options),
     };
     let renderer = RendererRuntime::new(&context, options.main_thread_policy)?;
     let window = BrowserWindow::spawn(

@@ -199,7 +199,7 @@ pub struct FrameView<'v> {
     /// LocalFrameView's LayoutView and resident LayoutObjects
     /// (`Query()`, `Pointer()`, `EventRegistry()`, `GetLayoutResult()`).
     /// Mutation goes through `FrameHost::ApplyLayout`, never through this.
-    pub layout: &'v ::layout::LayoutEngine,
+    pub layout: &'v dyn ::layout::lifecycle::ILayoutEngine,
     /// The Page's PaintLayers and committed FragmentData (one PaintEngine for
     /// every frame of the local root).
     pub paint: ::paint::queries::PaintQuery<'v>,

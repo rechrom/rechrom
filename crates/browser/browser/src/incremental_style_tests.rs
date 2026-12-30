@@ -56,6 +56,9 @@ fn update_with_environment(
     owner: &mut DOM,
     environment: &media_queries::media_values_cached::MediaValuesCachedData,
 ) {
+    // These fixtures run the style step directly, outside PageLifecycle.
+    let mut heap = foundation::LayoutHeapScope::new();
+    heap.DeferCollection();
     // The Document's one StyleEngine, kept across its updates: a new engine
     // has no active sheets or RuleSets and recalculates every element.
     let document: &DOM = owner;

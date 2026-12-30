@@ -50,6 +50,7 @@ use std::{collections::HashMap, ptr::NonNull, sync::Arc};
 pub type ImageDecodeCallback = Box<dyn FnOnce(bool)>;
 
 mod doors;
+pub(crate) mod lifecycle;
 #[cfg(test)]
 mod paint_artifact_compositor_tests;
 

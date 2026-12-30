@@ -102,7 +102,9 @@ pub fn MenuListInnerCustomStyle(
     theme: &MenuListPopupTheme,
     metrics: MenuListNativeThemeMetrics,
 ) -> *const ComputedStyle {
-    let decorations = parent.AppliedTextDecorations() as *const _ as *mut _;
+    // BaseTextDecorationData stores a nullable owner. The empty vector
+    // returned by AppliedTextDecorations is only a read-only fallback.
+    let decorations = parent.AppliedTextDecorationData();
     let mut b = CreateAnonymousStyleBuilderWithDisplay(parent, EDisplay::kBlock, decorations);
     b.SetFlexGrow(1.0);
     b.SetFlexShrink(1.0);

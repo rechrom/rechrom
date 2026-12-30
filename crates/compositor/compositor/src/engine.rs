@@ -364,27 +364,70 @@ const _: () = {
 /// ProxyImpl) on the compositor thread. It receives the main thread's
 /// commits only as `CommitState` values with their protected lease; its
 /// outputs carry the ProxyImpl -> ProxyMain tasks.
+#[derive(Default)]
 pub struct CompositorEngine {
-    assembly: crate::runtime::engine_assembly::EngineAssembly,
+    assembly: Option<crate::runtime::engine_assembly::EngineAssembly>,
 }
-impl CompositorEngine {
-    /// ProxyMain::InitializeOnImplThread -> ProxyImpl construction
-    /// (proxy_main.cc:80-89) from the values ProxyMain::Start posted.
-    pub fn new(
+
+/// Impl-sequence owner of the scheduler, input handler and submitted frames.
+// Kept: cc::ProxyImpl, the embedding supplies one engine per compositor sequence.
+pub trait IImplCompositorEngine {
+    fn Initialize(
+        &mut self,
         services: CompositorServices,
         init: Box<ProxyImplInit>,
         to_main: layerize_commit::proxy::ProxyTaskQueue<ImplToMainTask>,
-    ) -> Result<Self, CompositorError> {
-        crate::runtime::engine_factory::CreateImpl(services, init, to_main)
-            .map(|assembly| Self { assembly })
+    ) -> Result<(), CompositorError>;
+    fn NoTouchHandlerAt(&mut self, x: f64, y: f64) -> bool;
+    fn Shutdown(&mut self);
+    fn RunMainThreadTask(
+        &mut self,
+        task: MainToImplTask,
+    ) -> Result<CompositorOutput, CompositorError>;
+    fn BeginFrame(&mut self, args: BeginFrameArgs) -> Result<CompositorOutput, CompositorError>;
+    fn HasLateDeadline(&self, id: BeginFrameId) -> bool;
+    fn Apply(&mut self, mutation: CompositorMutation) -> Result<CompositorOutput, CompositorError>;
+    fn Poll(&mut self) -> Result<CompositorOutput, CompositorError>;
+}
+
+impl CompositorEngine {
+    fn active(
+        &mut self,
+    ) -> Result<&mut crate::runtime::engine_assembly::EngineAssembly, CompositorError> {
+        self.assembly.as_mut().ok_or(CompositorError::NotReady {
+            stage: "impl not initialized",
+        })
+    }
+}
+
+impl IImplCompositorEngine for CompositorEngine {
+    fn Initialize(
+        &mut self,
+        services: CompositorServices,
+        init: Box<ProxyImplInit>,
+        to_main: layerize_commit::proxy::ProxyTaskQueue<ImplToMainTask>,
+    ) -> Result<(), CompositorError> {
+        if self.assembly.is_some() {
+            return Err(CompositorError::NotReady {
+                stage: "impl already initialized",
+            });
+        }
+        self.assembly = Some(crate::runtime::engine_factory::CreateImpl(
+            services, init, to_main,
+        )?);
+        Ok(())
     }
     /// InputHandlerProxy::HitTestTouchEvent on the impl sequence.
-    pub fn NoTouchHandlerAt(&mut self, x: f64, y: f64) -> bool {
-        self.assembly.NoTouchHandlerAt(x, y)
+    fn NoTouchHandlerAt(&mut self, x: f64, y: f64) -> bool {
+        self.assembly
+            .as_mut()
+            .is_some_and(|a| a.NoTouchHandlerAt(x, y))
     }
     /// ProxyMain::Stop -> DestroyProxyImplOnImplThread.
-    pub fn Shutdown(&mut self) {
-        self.assembly.Shutdown()
+    fn Shutdown(&mut self) {
+        if let Some(mut assembly) = self.assembly.take() {
+            assembly.Shutdown();
+        }
     }
     /// The ProxyMain -> ProxyImpl tasks (boundary 6). ProxyMain posts each
     /// ProxyImpl::*OnImpl method as a bound task on the impl task runner
@@ -396,29 +439,28 @@ impl CompositorEngine {
     /// (proxy_impl.cc:288-292), SetVisibleOnImpl (proxy_impl.cc:325-335),
     /// SetDeferBeginMainFrameFromMain (proxy_impl.cc:232-243), ...
     /// Initialize and Stop belong to the embedder that owns this engine's
-    /// lifetime (`new`, `Shutdown`).
-    pub fn RunMainThreadTask(
+    /// lifetime (`Initialize`, `Shutdown`).
+    fn RunMainThreadTask(
         &mut self,
         task: MainToImplTask,
     ) -> Result<CompositorOutput, CompositorError> {
-        self.assembly.RunMainThreadTask(task)
+        self.active()?.RunMainThreadTask(task)
     }
     /// viz::BeginFrameObserver::OnBeginFrame on the impl Scheduler:
     /// Scheduler::OnBeginFrameDerivedImpl (cc/scheduler/scheduler.cc:450-531).
-    pub fn BeginFrame(&mut self, args: BeginFrameArgs) -> Result<CompositorOutput, CompositorError> {
-        self.assembly.BeginFrame(args)
+    fn BeginFrame(&mut self, args: BeginFrameArgs) -> Result<CompositorOutput, CompositorError> {
+        self.active()?.BeginFrame(args)
     }
     /// The current active tree has no draw scheduled for this frame.
     /// A later main-thread commit may still produce a submission.
-    pub fn HasLateDeadline(&self, id: BeginFrameId) -> bool {
-        self.assembly.HasLateDeadline(id)
+    fn HasLateDeadline(&self, id: BeginFrameId) -> bool {
+        self.assembly
+            .as_ref()
+            .is_some_and(|a| a.HasLateDeadline(id))
     }
     /// Every other outside input (see `CompositorMutation`; each variant
     /// cites its Chromium call).
-    pub fn Apply(
-        &mut self,
-        mutation: CompositorMutation,
-    ) -> Result<CompositorOutput, CompositorError> {
+    fn Apply(&mut self, mutation: CompositorMutation) -> Result<CompositorOutput, CompositorError> {
         match mutation {
             CompositorMutation::Input(input) => {
                 if mutation_is_main_input(&input) {
@@ -426,24 +468,24 @@ impl CompositorEngine {
                         stage: "main-thread compositor mutation reached the impl half",
                     });
                 }
-                self.assembly.Input(input)
+                self.active()?.Input(input)
             }
-            CompositorMutation::DidReceiveCompositorFrameAck => self.assembly.DidReceiveFrameAck(),
+            CompositorMutation::DidReceiveCompositorFrameAck => self.active()?.DidReceiveFrameAck(),
             CompositorMutation::DidPresentCompositorFrame {
                 frame_token,
                 details,
-            } => self.assembly.DidPresentFrame(frame_token, details),
+            } => self.active()?.DidPresentFrame(frame_token, details),
             CompositorMutation::ReclaimResources(resources) => {
-                self.assembly.ReclaimResources(resources)
+                self.active()?.ReclaimResources(resources)
             }
-            CompositorMutation::SetNeedsRedraw => self.assembly.RequestRedraw(),
+            CompositorMutation::SetNeedsRedraw => self.active()?.RequestRedraw(),
         }
     }
     /// One owner-sequence turn of the work cc posted to its injected impl
     /// task runner (`CompositorExecutor`); `CompositorOutput::work_pending`
     /// asks the embedding for another turn.
-    pub fn Poll(&mut self) -> Result<CompositorOutput, CompositorError> {
-        self.assembly.Poll()
+    fn Poll(&mut self) -> Result<CompositorOutput, CompositorError> {
+        self.active()?.Poll()
     }
 }
 
