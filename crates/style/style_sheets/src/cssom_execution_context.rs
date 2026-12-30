@@ -283,7 +283,10 @@ impl DocumentCSSOMSource {
             };
             let snapshot = DocumentSnapshot {
                 document: owner.document.clone(),
-                base_url: SourceURL::Value(String::from(document.BaseURL().AsStr())),
+                base_url: SourceURL::Value(String::from_latin1_in(
+                    document.BaseURL().AsStr().as_bytes(),
+                    &document.StyleSheetAllocators().strings,
+                )),
                 in_quirks_mode,
                 is_html_document: document.DocumentType(document.Root())
                     == dom::persistent_document::DOMDocumentType::kHTML,
@@ -297,7 +300,12 @@ impl DocumentCSSOMSource {
             let current = Rc::new(CSSParserContext::FromDocument(&snapshot));
             owner.element_sheet = Some((
                 revision,
-                StyleSheetContents::new(current, String::new(), None),
+                StyleSheetContents::new_in(
+                    current,
+                    String::new(),
+                    None,
+                    document.StyleSheetAllocators().parsed.clone(),
+                ),
             ));
         }
         DocumentCSSOMContext {

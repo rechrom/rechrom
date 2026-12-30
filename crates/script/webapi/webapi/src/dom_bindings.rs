@@ -7,6 +7,7 @@ use std::rc::Rc;
 use dom::dom_mutation::{DOMMutation, DOMMutationEmitter, DOMMutationType};
 use dom::persistent_document::{DOMNamespace, DOMNodeType};
 use dom::DOM;
+use memory_allocator::MemoryAllocator;
 use javascript::javascript_runtime::{
     HostBindingKind, HostBindingMember, HostCall, HostContinuation, HostFunctionBinding,
     HostMethodRef, HostObjectId, HostObjectRef,
@@ -43,6 +44,8 @@ mod area_ports;
 mod window_document;
 pub(crate) use window_document::WindowDocumentHandle;
 use host_graph::{DOMHostGraph, LiveCollectionIds};
+
+type BindingMap<K, V> = HashMap<K, V, std::hash::RandomState, MemoryAllocator>;
 mod window_store;
 pub use window_store::WindowWrapperStore;
 use window_store::{WindowDataTransfer, WindowFetch, WindowMembers};
@@ -187,8 +190,9 @@ pub struct DOMJavaScriptBindings {
     // The current main-world CSSOM world value, reused while the realm and
     // world are unchanged instead of reallocated per host call.
     cssom_world_value: Option<Rc<style::DOMWrapperWorld>>,
-    prototypes: HashMap<String, JavaScriptValue>,
-    method_wrappers: HashMap<String, JavaScriptFunction>,
+    binding_allocator: MemoryAllocator,
+    prototypes: BindingMap<String, JavaScriptValue>,
+    method_wrappers: BindingMap<String, JavaScriptFunction>,
     runtime_realm: WeakJavaScriptRealm,
     current_event: Rc<RefCell<Option<HostValue>>>,
     callback_context:

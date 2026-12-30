@@ -153,15 +153,20 @@ fn ResolveURL(base: &KURL, input: &String) -> KURL {
     if input.empty() {
         return KURL::Value(String::from(""));
     }
-    let input_utf8 = input.Utf8();
-    let resolved = base
+    let text = input.as_str();
+    let url = base
         .AsString()
-        .and_then(|base| url::Url::parse(&base.Utf8()).ok())
-        .and_then(|base| base.join(&input_utf8).ok())
-        .or_else(|| url::Url::parse(&input_utf8).ok())
-        .map(|url| url.to_string())
-        .unwrap_or(input_utf8);
-    KURL::Value(String::FromUtf8(resolved.as_bytes()))
+        .and_then(|base| url::Url::parse(base.as_str()).ok())
+        .and_then(|base| base.join(text).ok())
+        .or_else(|| url::Url::parse(text).ok());
+    let resolved = url.as_ref().map_or(text, url::Url::as_str);
+    let mut owner = input.allocator();
+    if !owner.is_enabled() {
+        if let Some(base) = base.AsString() {
+            owner = base.allocator();
+        }
+    }
+    KURL::Value(String::FromUtf8In(resolved.as_bytes(), &owner))
 }
 
 // RuntimeEnabledFeatures::CSSParserIgnoreCharsetForURLsEnabled() (stable).

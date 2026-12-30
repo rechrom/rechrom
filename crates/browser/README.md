@@ -290,6 +290,12 @@ The document also provides these owners.
   after another document is bound.
 - `ResolvedStyle` owns shared element and pseudo-element style snapshots.
   Readers can retain a snapshot across invalidation until their last drop.
+- `Bindings` owns the document's prototype and method tables, live collection
+  indexes, and DOM-side queues and indexes for publishing changes to the
+  collector. The engine's own copy of the graph lives in `QuickJS / HostGraph`.
+  A mutation record roots its nodes only while the document graph exists.
+  Neither a record in the Window store nor a queued port message keeps its
+  owning execution context alive.
 
 Each Document supplies its `DOM / StyleSheets` allocators to
 the stylesheet parser, resource clients and CSSOM. The renderer injects
@@ -303,7 +309,9 @@ indexes retained by the sheets themselves. Each branch has three children.
   sheet rule lists, projection indexes, declaration snapshots, selector ranges, source extents,
   diagnostics and the buckets and backing arrays of the rule maps.
 - `BlinkString` owns shared string headers, UTF-16 units and projections for
-  sheet source strings and materialized ranges. CSS variable token vectors
+  sheet sources, materialized ranges, and parser base URLs. Resolved URLs
+  inherit the input string owner or fall back to the base URL owner.
+  CSS variable token vectors
   inherit the source owner. Views share one string allocation even across
   threads. The process-wide AtomicString table has no individual Page owner.
 

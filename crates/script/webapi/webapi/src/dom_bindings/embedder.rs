@@ -127,7 +127,8 @@ impl DOMJavaScriptBindings {
         let html_media = crate::modules::HTMLMedia::installed(&host.web_api);
         document.borrow().GetDocument().AttributeLifecycle().SetMediaLifecycleEnabled(html_media);
         let collections = Rc::new(RefCell::new(foundation::IdMap::new()));
-        let live_collection_ids = Rc::new(RefCell::new(HashMap::new()));
+        let binding_allocator = document.borrow().GetDocument().BindingsAllocator();
+        let live_collection_ids = Rc::new(RefCell::new(HashMap::new_in(binding_allocator.clone())));
         let records = Rc::new(RefCell::new(foundation::IdMap::new()));
         let listeners = Rc::new(RefCell::new(HashMap::new()));
         if host.event_clock.is_none() {
@@ -143,6 +144,7 @@ impl DOMJavaScriptBindings {
         let services = doors::DOMServices::new(host);
         let native_record_classes = Rc::new(RefCell::new(HashMap::new()));
         let host_graph = Rc::new(DOMHostGraph::new(
+            &binding_allocator,
             document.clone(),
             collections.clone(),
             live_collection_ids.clone(),
@@ -250,8 +252,9 @@ impl DOMJavaScriptBindings {
             document,
             emit_mutation,
             scoped_emit_mutation: None,
-            prototypes: HashMap::new(),
-            method_wrappers: HashMap::new(),
+            prototypes: HashMap::new_in(binding_allocator.clone()),
+            method_wrappers: HashMap::new_in(binding_allocator.clone()),
+            binding_allocator,
             runtime_realm: WeakJavaScriptRealm::default(),
             current_event,
             callback_context,
@@ -772,8 +775,10 @@ impl DOMJavaScriptBindings {
             }
         }
         assert!(self.prototypes.is_empty() && self.method_wrappers.is_empty());
-        self.prototypes = previous.prototypes.clone();
-        self.method_wrappers = previous.method_wrappers.clone();
+        self.prototypes
+            .extend(previous.prototypes.iter().map(|(k, v)| (k.clone(), v.clone())));
+        self.method_wrappers
+            .extend(previous.method_wrappers.iter().map(|(k, v)| (k.clone(), v.clone())));
         if let Some(delivery) = self.method_wrappers.get("__deliverMutationObserver") {
             // The retained IDL wrapper table owns this callback. The observer
             // keeps only its weak identity, as in the initial installation.

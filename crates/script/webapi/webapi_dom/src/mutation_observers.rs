@@ -74,7 +74,10 @@ pub trait NativeMutationObserverFactory {
 
 const MUTATION_RECORD_ROOT: u64 = 6;
 struct MutationRoots {
-    graph: Option<Rc<dyn HostObjectRooting>>,
+    // A delivered record can itself live in the graph's Window wrapper
+    // store. Keep its nodes rooted while that graph exists, without making
+    // the record lease own the entire execution context.
+    graph: Option<Weak<dyn HostObjectRooting>>,
     counts: RefCell<HashMap<u64, usize>>,
 }
 struct RecordRootLease {
@@ -89,7 +92,7 @@ impl Drop for RecordRootLease {
             *count -= 1;
             if *count == 0 {
                 counts.remove(&node);
-                if let Some(graph) = &self.roots.graph {
+                if let Some(graph) = self.roots.graph.as_ref().and_then(Weak::upgrade) {
                     graph.SetRoot(node, MUTATION_RECORD_ROOT, false);
                 }
             }
@@ -117,7 +120,7 @@ impl MutationRoots {
         for &node in &nodes {
             let count = counts.entry(node).or_default();
             if *count == 0 {
-                if let Some(graph) = &self.graph {
+                if let Some(graph) = self.graph.as_ref().and_then(Weak::upgrade) {
                     graph.SetRoot(node, MUTATION_RECORD_ROOT, true);
                 }
             }
@@ -245,7 +248,7 @@ impl DOMNativeMutationObservers {
             script_observers: RefCell::new(HashMap::new()),
             script_host: RefCell::new(None),
             roots: Rc::new(MutationRoots {
-                graph,
+                graph: graph.as_ref().map(Rc::downgrade),
                 counts: RefCell::new(HashMap::new()),
             }),
         });

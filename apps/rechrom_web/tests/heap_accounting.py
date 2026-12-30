@@ -36,9 +36,22 @@ def check(browser, url):
                     '<!doctype html><!--' + 't'.repeat(32768) + '--><style>p{color:navy}</style>' +
                     '<script src="/script.js"></script><script type="module">import "/dependency.js"</script>' +
                     '<p id="target">Heap accounting</p><script>' +
-                    '(async () => { await fetch("/begin-edits");' +
-                    'const text = document.getElementById("target").firstChild;' +
+                    '(async () => { const el = document.getElementById("target");' +
+                    'const record = await new Promise(resolve => {' +
+                    '  const observer = new MutationObserver(records => resolve(records[0]));' +
+                    '  observer.observe(el, {attributes: true}); el.setAttribute("data-ready", "yes");' +
+                    '}); window.keptRecord = record;' +
+                    'const channel = window.channel = new MessageChannel();' +
+                    'const value = await new Promise(resolve => {' +
+                    '  channel.port1.onmessage = event => resolve(event.data);' +
+                    '  channel.port2.postMessage(record.target.getAttribute("data-ready"));' +
+                    '}); if (value !== "yes") throw new Error("message delivery");' +
+                    'await fetch("/begin-edits");' +
+                    'const text = el.firstChild;' +
                     'for (let i = 0; i < 256; ++i) text.replaceData(0, text.length, "a".repeat(4092) + String(1000+i));' +
+                    'let remaining = 4096; channel.port1.onmessage = () => {' +
+                    '  if (--remaining > 0) channel.port2.postMessage(1);' +
+                    '}; channel.port2.postMessage(1);' +
                     'await fetch("/edits-complete/" + text.length + "/" + text.data.slice(-4));' +
                     '})();</script>';
                 return {status:200, headers:[['content-type', js ? 'text/javascript' : 'text/html']],
@@ -82,7 +95,7 @@ def check(browser, url):
                 fragments: owned(p, 'FragmentPaint'), bindings: owned(p, 'HostFunctions'),
                 objects: owned(p, 'ObjectTree'), prePaint: owned(p, 'PrePaint'),
                 html: owned(p, 'HTMLParser'), modules: owned(p, 'ModuleLoader'),
-                graph: owned(p, 'HostGraph'), paint: owned(p, 'Paint'),
+                graph: owned(p, 'HostGraph'), domBindings: owned(p, 'Bindings'), paint: owned(p, 'Paint'),
                 attrs: owned(p, 'Attributes'), styles: owned(p, 'ResolvedStyle'),
                 updates: owned(p, 'StyleUpdates'), selectors: owned(p, 'SelectorCache'),
                 events: owned(p, 'EventLoop'), script: owned(p, 'QuickJS'),
@@ -110,8 +123,10 @@ def check(browser, url):
                 p.rules > 0 && p.strings > 0 && p.projection > 0 &&
                 p.objects > 0 && p.prePaint > 0 && p.fragments > 0 &&
                 p.bindings > 0 && p.html >= 32768 && p.modules >= 131072 &&
-                p.graph > 0 && p.paint > 0 && p.attrs > 0 && p.styles > 0 && p.updates > 0 &&
+                p.graph > 0 && p.domBindings > 0 && p.paint > 0 && p.attrs > 0 && p.styles > 0 && p.updates > 0 &&
                 p.selectors > 0 && p.events > 0)""", arg=before["pages"])
+        # A retained mutation record and its target have crossed the observer
+        # callback, and a MessagePort delivered the attribute value.
         page.wait_for_function("typeof window.runEdits === 'function'")
         loaded = page.evaluate("sample()")
         content, = [p for p in loaded["owners"] if p["id"] not in before["pages"]]
@@ -123,6 +138,8 @@ def check(browser, url):
         # One 4096-unit replacement needs 8 KiB of UTF-16 and its rendering
         # text. Keeping all 256 revisions would retain more than 2 MiB.
         assert 0 < current["text"] - content["text"] < 64 * 1024, (content, current)
+        # Close during a bounded message chain. Each delivery schedules only
+        # one more task, keeping the port busy without growing its queue.
         page.locator("canvas").focus()
         page.keyboard.press("Control+w")
         page.wait_for_function("""ids => {

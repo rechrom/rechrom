@@ -355,7 +355,9 @@ fn ParseCSSWithMode(
 ) -> CSSStyleSheet {
     use crate::parsed_style_sheet::{ParseStyleSheetWithContextIn, SourceURL, StyleSheetParserContext};
     let source = foundation::String::FromUtf8In(text.as_bytes(), &allocators.strings);
-    let base = base_url.map_or(SourceURL::Null, SourceURL::FromString);
+    let base = base_url.map_or(SourceURL::Null, |url| {
+        SourceURL::Value(foundation::String::FromUtf8In(url.as_bytes(), &allocators.strings))
+    });
     let context = StyleSheetParserContext(mode, base);
     let parsed = Rc::new(ParseStyleSheetWithContextIn(&source, context, false, allocators));
     let mut projection = ProjectStyleSheet(&parsed);

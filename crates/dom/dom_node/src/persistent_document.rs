@@ -1933,6 +1933,10 @@ impl PersistentDocument {
         Self::new_in(Default::default())
     }
 
+    pub fn BindingsAllocator(&self) -> MemoryAllocator {
+        self.arena.allocator().child("Bindings")
+    }
+
     pub fn HTMLParserAllocator(&self) -> &MemoryAllocator {
         &self.html_parser_allocator
     }

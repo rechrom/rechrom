@@ -80,9 +80,9 @@ impl DOMJavaScriptBindings {
             self.live_collection_ids
                 .borrow_mut()
                 .entry(root)
-                .or_default()
+                .or_insert_with(|| HashMap::new_in(self.binding_allocator.clone()))
                 .entry(kind.to_owned())
-                .or_default()
+                .or_insert_with(|| HashMap::new_in(self.binding_allocator.clone()))
                 .insert(query.to_owned(), id);
         }
         HostObjectRef { id }

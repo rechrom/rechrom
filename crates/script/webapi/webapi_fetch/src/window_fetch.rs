@@ -1928,9 +1928,14 @@ pub trait WindowFetch: WindowFetchStore + Sized {
     /// its accept and connection-error tasks here, whichever Window posted
     /// to its peer.
     fn MessagePortTaskRunner(&self) -> Option<PortTaskRunner> {
-        let post = self.FetchState().posted_message.get().cloned()?;
+        // A queued accept task owns its port. The port must not keep that
+        // same queue alive through its poster after the Window store dies.
+        let post = Rc::downgrade(self.FetchState().posted_message.get()?);
         let owner = self.WeakSelf();
         Some(Rc::new(move |task: PortTask| {
+            let Some(post) = post.upgrade() else {
+                return;
+            };
             let owner = owner.clone();
             post(Box::new(move |runtime| {
                 let Some(owner) = owner.upgrade() else {

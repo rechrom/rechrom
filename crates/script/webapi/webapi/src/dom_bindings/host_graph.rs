@@ -22,15 +22,10 @@ const ACTIVE_SCRIPT_WRAPPABLE_ROOT: u64 = 14;
 /// as Blink's would at its next GC.
 const ACTIVE_SCRIPT_WRAPPABLE_REPOLL_INTERVAL: u32 = 256;
 pub(super) type LiveCollectionIds =
-    HashMap<HostObjectId, HashMap<String, HashMap<String, HostObjectId>>>;
+    BindingMap<HostObjectId, BindingMap<String, BindingMap<String, HostObjectId>>>;
 pub(super) struct DOMHostGraph {
     document: Rc<RefCell<DOM>>,
-    streams: RefCell<
-        HashMap<
-            dom::Node,
-            Rc<dom::node_references::NodeReferenceQueue>,
-        >,
-    >,
+    streams: RefCell<BindingMap<dom::Node, Rc<dom::node_references::NodeReferenceQueue>>>,
     /// The values of `streams`, for HasChanges' `any` probe only (whose
     /// answer does not depend on visiting order; TakeChanges still drains in
     /// the map's order). Invariant: the same set of queues as
@@ -38,7 +33,7 @@ pub(super) struct DOMHostGraph {
     /// of a key IsSubscribed just reported absent, so never a replacement)
     /// pushes the same `Rc` here, and nothing removes from either. Probing a
     /// Vec avoids a hash-table iterator at every synchronization.
-    stream_queues: RefCell<Vec<Rc<dom::node_references::NodeReferenceQueue>>>,
+    stream_queues: RefCell<Vec<Rc<dom::node_references::NodeReferenceQueue>, MemoryAllocator>>,
     /// The last Document root found in, or inserted into, `streams`.
     /// Invariant: `streams` only ever gains entries (TakeChanges inserts;
     /// nothing removes), so a key recorded here stays a key of `streams`,
@@ -56,20 +51,20 @@ pub(super) struct DOMHostGraph {
     /// the retired owner's edges, the anchor edge included. Blink traces
     /// these edges in ElementRareData::Trace during GC, at no per-call cost.
     published_anchors: Cell<Option<(dom::Node, u64)>>,
-    pending: RefCell<Vec<C>>,
+    pending: RefCell<Vec<C, MemoryAllocator>>,
     collections: Rc<RefCell<foundation::IdMap<HostObjectId, NodeCollection>>>,
     live_ids: Rc<RefCell<LiveCollectionIds>>,
     records: Rc<RefCell<foundation::IdMap<HostObjectId, HashMap<String, HostValue>>>>,
     native_record_classes: Rc<RefCell<HashMap<HostObjectId, &'static str>>>,
     listeners: ListenerTargets,
     events: Rc<RefCell<doors::BoundEvents>>,
-    retire: RefCell<Vec<HostObjectId>>,
+    retire: RefCell<Vec<HostObjectId, MemoryAllocator>>,
     reaction_roots: RefCell<std::collections::HashSet<HostObjectId>>,
-    listener_roots: RefCell<HashMap<HostObjectId, usize>>,
+    listener_roots: RefCell<BindingMap<HostObjectId, usize>>,
     /// The Window store's [ActiveScriptWrappable] objects by wrapper id, each
     /// with whether its wrapper is currently rooted for pending activity
     /// (Blink's ActiveScriptWrappableManager).
-    active_wrappables: RefCell<HashMap<HostObjectId, bool>>,
+    active_wrappables: RefCell<BindingMap<HostObjectId, bool>>,
     /// When the registry was last asked: the pending-activity epoch
     /// (interaction::script::PendingActivityEpoch) it saw, whether an object
     /// registered since, and the synchronizations since (the periodic
@@ -81,6 +76,7 @@ pub(super) struct DOMHostGraph {
 }
 impl DOMHostGraph {
     pub(super) fn new(
+        owner: &MemoryAllocator,
         document: Rc<RefCell<DOM>>,
         collections: Rc<RefCell<foundation::IdMap<HostObjectId, NodeCollection>>>,
         live_ids: Rc<RefCell<LiveCollectionIds>>,
@@ -97,15 +93,15 @@ impl DOMHostGraph {
             native_record_classes,
             listeners,
             events,
-            streams: Default::default(),
-            stream_queues: Default::default(),
+            streams: RefCell::new(HashMap::new_in(owner.clone())),
+            stream_queues: RefCell::new(Vec::new_in(owner.clone())),
             subscribed_root: Cell::new(None),
             published_anchors: Cell::new(None),
-            pending: Default::default(),
-            retire: Default::default(),
+            pending: RefCell::new(Vec::new_in(owner.clone())),
+            retire: RefCell::new(Vec::new_in(owner.clone())),
             reaction_roots: Default::default(),
-            listener_roots: Default::default(),
-            active_wrappables: Default::default(),
+            listener_roots: RefCell::new(HashMap::new_in(owner.clone())),
+            active_wrappables: RefCell::new(HashMap::new_in(owner.clone())),
             active_wrappables_epoch: Cell::new(interaction::script::PendingActivityEpoch()),
             active_wrappables_registered: Cell::new(false),
             syncs_since_active_poll: Cell::new(0),
@@ -264,7 +260,7 @@ impl DOMHostGraph {
     pub(super) fn KeepListenerCells(self: &Rc<Self>, cells: Vec<u64>) -> ListenerCellRoots {
         let mut counts = self.listener_roots.borrow_mut();
         for &id in &cells {
-            let count = counts.entry(id).or_default();
+            let count = counts.entry(id).or_insert(0);
             if *count == 0 {
                 self.pending.borrow_mut().push(C::Root {
                     id,

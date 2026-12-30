@@ -1049,6 +1049,7 @@ LinearMemory                  current addressable capacity
 │   │   │       │   ├── ResolvedStyle element and pseudo-element snapshots
 │   │   │       │   ├── CharacterData shared text buffers
 │   │   │       │   ├── HTMLParser    token and attribute storage
+│   │   │       │   ├── Bindings      DOM wrapper tables, live collection indexes and trace queues
 │   │   │       │   └── StyleSheets   ParsedRules, BlinkString and CSSOM
 │   │   │       ├── Resources ResourceRequests, ResponseBody, ModuleSource, EncodedImages and ImagePixels
 │   │   │       ├── Layout
