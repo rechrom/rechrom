@@ -15,7 +15,7 @@ pub use translated::{
     ScaleCachedDragImage, ScaleDocumentDragImage,
 };
 pub use translated::{
-    RasterizePaintOps, RasterizePaintOpsTransparent, RasterizePaintOpsWithScale,
+    RasterizePaintOps, RasterizePaintOpsToTarget, RasterizePaintOpsTransparent, RasterizePaintOpsWithScale,
 };
 mod ui_translated;
 use memory_allocator::MemoryAllocator;

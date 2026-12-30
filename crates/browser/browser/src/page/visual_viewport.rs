@@ -71,10 +71,10 @@ impl Page {
     /// borrow. Only a changed color crosses the WebViewClient boundary.
     pub(super) fn UpdateTopFixedColor(&self, engine: &interaction::InteractionEngine) -> io::Result<()> {
         let page = &self.state;
-        if !page.widget.layer_tree.HasHost() {
+        if !page.widget.LayerTree().is_some_and(|tree| tree.HasHost()) {
             return Ok(());
         }
-        let next = if page.widget.layer_tree.viewport_insets.get().top == 0 {
+        let next = if page.widget.ViewportInsets().get().top == 0 {
             None
         } else {
             let _trace = browser_tracing::span("lifecycle", "Page.TopFixedColor");
@@ -115,7 +115,7 @@ impl Page {
                 let (red, green, blue) = color.ToSRGB();
                 CompositorColor4f { red, green, blue, alpha: 1.0 }
             });
-            page.widget.layer_tree.Mutate(
+            page.widget.Mutate(
                 layerize::mutation::LayerizeMutation::SetTopOverscrollColor(color),
             )?;
             page.visual_viewport.top_fixed_color.set(next);
@@ -140,7 +140,7 @@ impl Page {
     /// viewport without resizing the layout viewport or output surface.
     pub(super) fn SetViewportInsets(&self, insets: ViewportInsets) {
         let page = &self.state;
-        if page.widget.layer_tree.viewport_insets.replace(insets) == insets {
+        if page.widget.ViewportInsets().replace(insets) == insets {
             return;
         }
         let frame = page.MainFrameSize();
@@ -233,8 +233,8 @@ impl VisualViewport {
             paint::mutation::PaintVisualViewportState {
                 unique_id: self.identity,
                 main_frame_clips_content: page.settings.main_frame_clips_content.get(),
-                origin_y: page.widget.layer_tree.viewport_insets.get().top as i32,
-                bottom_inset: page.widget.layer_tree.viewport_insets.get().bottom as i32,
+                origin_y: page.widget.ViewportInsets().get().top as i32,
+                bottom_inset: page.widget.ViewportInsets().get().bottom as i32,
                 scale: zoom.Scale(),
                 offset: facts.visual_scroll_offset,
                 size: facts.size,
@@ -255,7 +255,7 @@ impl super::input::WidgetInputHandler<'_, '_> {
             return Ok(());
         }
         let position = event.PositionInRootFrame();
-        let top = self.lifecycle.state.widget.layer_tree.viewport_insets.get().top;
+        let top = self.lifecycle.state.widget.ViewportInsets().get().top;
         let point = self.lifecycle.state
             .visual_viewport
             .zoom

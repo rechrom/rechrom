@@ -146,19 +146,37 @@ impl Page {
     /// Share one Page owner with an external compositor created before the Page.
     #[inline(always)]
     pub fn new_in(config: PageConfig<'_>, allocator: crate::MemoryAllocator) -> io::Result<Self> {
+        Self::WithOutputIn(config, allocator, PageOutput::COMPOSITED)
+    }
+
+    /// Select how this Page publishes its paint artifact. Existing constructors
+    /// use the composited path, including Pages driven by an external compositor.
+    #[inline(always)]
+    pub fn with_output(config: PageConfig<'_>, output: PageOutput) -> io::Result<Self> {
+        let allocator = config.context.memory_allocator.child("Page");
+        Self::WithOutputIn(config, allocator, output)
+    }
+
+    #[inline(always)]
+    fn WithOutputIn(
+        config: PageConfig<'_>,
+        allocator: crate::MemoryAllocator,
+        output: PageOutput,
+    ) -> io::Result<Self> {
         // Select the Window entry points at the embedding call site. Keep
         // the shared assembly path free of references to scripted Windows.
         let bindings = match config.scripts {
             ScriptConfig::Disabled => None,
             _ => Some(&WindowBindings::SCRIPTED),
         };
-        Self::AssembleConfig(config, allocator, bindings)
+        Self::AssembleConfig(config, allocator, bindings, output)
     }
 
     fn AssembleConfig(
         config: PageConfig<'_>,
         allocator: crate::MemoryAllocator,
         bindings: Option<&'static WindowBindings>,
+        output: PageOutput,
     ) -> io::Result<Self> {
         let PageConfig {
             context,
@@ -185,6 +203,12 @@ impl Page {
             ));
         }
 
+        if !output.supports_interaction && interaction.is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "snapshot output requires a passive Page",
+            ));
+        }
         if interaction.is_none() && bindings.is_some() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -210,7 +234,7 @@ impl Page {
         let console = client.as_ref().and_then(|client| client.borrow().ConsoleSink());
         let scripting = scripts.create(context, &host.memory_allocator, platform, wake.as_ref(), console)
             .zip(bindings);
-        let mut page = context.assemble_page(host, client, scripting, interaction)?;
+        let mut page = context.assemble_page(host, client, scripting, interaction, output)?;
         page.state.settings.main_frame_clips_content.set(preferences.main_frame_clips_content);
         if preferences.touch_zoom {
             // WebViewImpl::SetDefaultPageScaleLimits. Layout supplies the
@@ -221,7 +245,7 @@ impl Page {
             settings.maximum_scale = 5.0;
             settings.double_tap_to_zoom_enabled = true;
             zoom.SetScaleAndSettings(1.0, settings);
-            page.state.widget.layer_tree.UpdatePageScale(&zoom);
+            page.state.widget.UpdatePageScale(&zoom);
         }
         if let Some(services) = platform.filter(|_| interaction.is_some()) {
             page.Apply(PageHostInput::NativeFileReader(

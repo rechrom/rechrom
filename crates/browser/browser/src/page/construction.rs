@@ -100,7 +100,7 @@ impl Page {
     ) -> Self {
         let scripting = scripting.map(|environment| (environment, &WindowBindings::SCRIPTED));
         Self::Assemble(loader, images, document_images, host, scripting, client, threads,
-            Some(InteractionModule::FULL))
+            Some(InteractionModule::FULL), PageOutput::COMPOSITED)
     }
 
     pub(crate) fn Assemble(
@@ -112,6 +112,7 @@ impl Page {
         client: Option<Rc<RefCell<dyn PageClient>>>,
         threads: PageThreads,
         interaction: Option<InteractionModule>,
+        output: PageOutput,
     ) -> Self {
         // Keep the complete Page dependency graph visible in this one
         // composition root. The individual services remain independent and
@@ -169,6 +170,7 @@ impl Page {
             scripting,
             threads.workers.clone(),
             interaction,
+            output,
         );
         let begin_frame = widget::PageBeginFrame::default();
         Self {
@@ -246,6 +248,7 @@ impl PageState {
         scripting: Option<Scripted<ScriptEnvironment>>,
         workers: Option<Arc<dyn WorkerThreadHost>>,
         module: Option<InteractionModule>,
+        output: PageOutput,
     ) -> Rc<Self, crate::MemoryAllocator> {
         let crate::PageHostEnvironment {
             memory_allocator,
@@ -351,6 +354,7 @@ impl PageState {
                 compositor_executor.clone(),
                 compositor_raster_executor.clone(),
                 font_services.settings.LcdTextEnabled(),
+                output,
             ),
             compositor_executor,
             compositor_raster_executor,
@@ -509,6 +513,7 @@ impl PageState {
             None,
             None,
             Some(InteractionModule::FULL),
+            PageOutput::COMPOSITED,
         )
     }
 }

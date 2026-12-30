@@ -58,7 +58,9 @@ Page / PageState
 │     ├─ current FrameDocument → DOM, style, layout, LocalDOMWindow
 │     └─ child LocalFrame per local iframe, recursively
 │        └─ current FrameDocument → its own document and script window
-└─ WebFrameWidget → LayerTreeView → cc main side
+└─ WebFrameWidget → PageCompositor
+   ├─ MainCompositor → LayerTreeView → cc main side
+   └─ SnapshotCompositor → root picture → borrowed raster target
 ```
 
 The DOM `window` belongs to a frame's script environment. A child frame
@@ -148,6 +150,38 @@ no script Window, widget input queue or frame interaction controllers.
 `TouchInput()` returns `None`, hit testing returns no target, and direct
 and queued input return `io::ErrorKind::Unsupported`. Pages that rely on
 script or form validation to determine their appearance may render differently.
+
+For static image export, choose the output when constructing the Page.
+`Page::new` keeps `PageOutput::COMPOSITED` even for a preview. A binary
+that only constructs snapshot Pages can discard the in-process compositor
+and the layer tree commit path at link time.
+
+```rust
+let context = browser::BrowserContext::with_script_provider(None);
+let config = browser::PageConfig::preview(&context, 800.0, 600.0);
+let mut page = browser::Page::with_output(config, browser::PageOutput::SNAPSHOT)?;
+page.Navigate(url)?;
+// Drive the usual loading and task loop, then publish a frame.
+page.UpdateRendering(begin_frame_args)?;
+let mut pixels = vec![0u32; 800 * 600];
+page.PaintInto(800, 600, 1.0, &mut pixels, browser::page::PixelFormat::Rgba8888, 800)?;
+```
+
+Each `PaintInto` replays the root paint record over opaque white in the
+caller's buffer and reports the whole target as damaged. Width, height
+and stride are in physical pixels. Supply the usual host font provider
+for text on Web. Snapshots require a passive Page without interaction or
+scripts and cannot use an external compositor or delegated video surfaces.
+Use composited output for incremental presentation.
+
+Both in-process paths submit a move-only `CompositorFrame` through
+[`FrameSink`](browser/src/page/widget.rs). The pass type binds the frame to
+its consumer. The layered presenter forwards the cc frame and surface
+generation to Viz and returns resources to cc. The
+[`snapshot sink`](browser/src/page/widget/snapshot.rs) consumes one root
+`PictureDrawQuad` carrying the document's `PaintRecord`. It needs no
+transferable resources or surface generation. The snapshot pass and the
+Viz pass use different picture types, so Rust rejects swapping the sinks.
 
 `PageConfig::new` and `standalone` register `InteractionModule::FULL`.
 Set only `scripts` to `ScriptConfig::Disabled` to keep native interaction

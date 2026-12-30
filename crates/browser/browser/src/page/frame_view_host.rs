@@ -145,7 +145,7 @@ fn PageView(frame: &LocalFrame) -> Option<PageViewState> {
     Some(PageViewState {
         page_scale,
         visual_viewport_offset,
-        visual_viewport_origin_y: page.widget.layer_tree.viewport_insets.get().top as f32,
+        visual_viewport_origin_y: page.widget.ViewportInsets().get().top as f32,
         page_scalable,
         visual_viewport_size,
         page_focused: page.IsPageFocused(),
@@ -664,14 +664,14 @@ impl FrameHost for FrameViewHost {
         let Some(page) = local.Page() else {
             return;
         };
-        let composited = page.widget.layer_tree.ApplyScrollbarPaint(
+        let composited = page.widget.LayerTree().is_some_and(|tree| tree.ApplyScrollbarPaint(
             compositor_values::input_types::ElementId::new(
                 update.compositor_element_id.GetInternalValue(),
             ),
             update.painted_opacity,
             update.painted_thumb_width,
             update.needs_repaint,
-        );
+        ));
         if !composited {
             InvalidateCompositedScrollbarPaint(&local, update.compositor_element_id);
         }

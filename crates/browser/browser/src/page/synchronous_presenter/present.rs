@@ -8,10 +8,10 @@
 //! SingleThreadProxy::CompositeImmediately shape). It holds no Page state:
 //! every main-side call goes through the LayerTreeView it is handed, with
 //! the widget as LayerTreeHostClient.
-use super::super::widget::{ImplToMainQueue, LayerTreeView, MainToImplQueue, WidgetClient};
+use super::super::widget::{FrameSink, ImplToMainQueue, LayerTreeView, MainToImplQueue, WidgetClient};
 use super::super::*;
 use compositor::{
-    frame::CompositorFrameSubmission, input::CompositorInput, mutation::CompositorMutation,
+    input::CompositorInput, mutation::CompositorMutation,
     output::CompositorOutput, CompositorEngine,
 };
 use compositor_values::begin_frame::{BeginFrameArgs, BeginFrameArgsType};
@@ -283,7 +283,7 @@ impl SynchronousPresenter {
                 let Some(frame) = output.frame else {
                     continue;
                 };
-                let (accepted, returned_resources) = self.SubmitFrame(frame)?;
+                let (accepted, returned_resources) = self.SubmitFrame(frame.local_surface_id, frame.frame)?;
                 submitted |= accepted;
                 submitted_latest_commit |= accepted && frame_matches_latest_commit;
                 pending.push_back(
@@ -334,66 +334,6 @@ impl SynchronousPresenter {
             needs_begin_frames,
             main_commit_pending,
         ))
-    }
-
-    /// The in-process CPU target has no native presentation clock: a
-    /// submitted frame reports no presentation feedback.
-    fn SubmitFrame(
-        &mut self,
-        submission: CompositorFrameSubmission,
-    ) -> io::Result<(
-        bool,
-        Vec<compositor::resources::RasterReturnedResource>,
-    )> {
-        let local_surface_id = submission.local_surface_id;
-        let frame = submission.frame;
-        let root = frame
-            .render_pass_list
-            .last()
-            .ok_or_else(|| io::Error::other("compositor frame has no root render pass"))?;
-        let parameters = (
-            root.output_rect.width().max(0) as u32,
-            root.output_rect.height().max(0) as u32,
-            frame.metadata.device_scale_factor.to_bits(),
-        );
-        let mut returned = Vec::new();
-        if let Some(current) = self.local_surface_id {
-            let same_embed = current.embed_token == local_surface_id.embed_token;
-            if same_embed && !local_surface_id.IsSameOrNewerThan(&current) {
-                returned.extend(frame.resource_list.iter().map(
-                    compositor::resources::RasterTransferableResource::ToReturnedResource,
-                ));
-                return Ok((false, returned));
-            }
-        }
-        let generation_changed = self
-            .local_surface_id
-            .is_some_and(|current| current != local_surface_id);
-        if !generation_changed
-            && self
-                .surface_parameters
-                .is_some_and(|current| current != parameters)
-        {
-            return Err(io::Error::other(
-                "CompositorFrame dimensions changed without a new LocalSurfaceId",
-            ));
-        }
-        if generation_changed {
-            if let Some(resources) = self.viz.DestroySurface(self.surface) {
-                returned.extend(resources);
-            }
-            self.surface = viz::adapter::SurfaceId(self.next_surface);
-            self.next_surface = self.next_surface.wrapping_add(1).max(1);
-            self.rendered_surface = None;
-        }
-        self.local_surface_id = Some(local_surface_id);
-        self.surface_parameters = Some(parameters);
-        let accepted = self
-            .viz
-            .SubmitFrame(self.surface, frame)
-            .map_err(|error| io::Error::other(error.to_string()))?;
-        returned.extend(accepted.returned_resources);
-        Ok((true, returned))
     }
 
     /// A delegated video child Surface frame, submitted into this
@@ -641,4 +581,66 @@ fn compositor_work_pending_runs_the_owner_turn_before_returning() {
         Ok(())
     })
     .unwrap();
+}
+
+// Surface generation and frame resources travel together. The in-process
+// target has no native presentation clock or presentation feedback.
+impl FrameSink for SynchronousPresenter {
+    type Surface = compositor::frame::LocalSurfaceId;
+    type Pass = viz_common::CompositorRenderPass;
+    type Ack = (bool, Vec<compositor::resources::RasterReturnedResource>);
+
+    fn SubmitFrame(
+        &mut self,
+        local_surface_id: Self::Surface,
+        frame: viz_common::CompositorFrame,
+    ) -> io::Result<Self::Ack> {
+        let root = frame
+            .render_pass_list
+            .last()
+            .ok_or_else(|| io::Error::other("compositor frame has no root render pass"))?;
+        let parameters = (
+            root.output_rect.width().max(0) as u32,
+            root.output_rect.height().max(0) as u32,
+            frame.metadata.device_scale_factor.to_bits(),
+        );
+        let mut returned = Vec::new();
+        if let Some(current) = self.local_surface_id {
+            let same_embed = current.embed_token == local_surface_id.embed_token;
+            if same_embed && !local_surface_id.IsSameOrNewerThan(&current) {
+                returned.extend(frame.resource_list.iter().map(
+                    compositor::resources::RasterTransferableResource::ToReturnedResource,
+                ));
+                return Ok((false, returned));
+            }
+        }
+        let generation_changed = self
+            .local_surface_id
+            .is_some_and(|current| current != local_surface_id);
+        if !generation_changed
+            && self
+                .surface_parameters
+                .is_some_and(|current| current != parameters)
+        {
+            return Err(io::Error::other(
+                "CompositorFrame dimensions changed without a new LocalSurfaceId",
+            ));
+        }
+        if generation_changed {
+            if let Some(resources) = self.viz.DestroySurface(self.surface) {
+                returned.extend(resources);
+            }
+            self.surface = viz::adapter::SurfaceId(self.next_surface);
+            self.next_surface = self.next_surface.wrapping_add(1).max(1);
+            self.rendered_surface = None;
+        }
+        self.local_surface_id = Some(local_surface_id);
+        self.surface_parameters = Some(parameters);
+        let accepted = self
+            .viz
+            .SubmitFrame(self.surface, frame)
+            .map_err(|error| io::Error::other(error.to_string()))?;
+        returned.extend(accepted.returned_resources);
+        Ok((true, returned))
+    }
 }

@@ -136,7 +136,8 @@ impl BrowserContext {
         scripting: Option<PageScripting>,
     ) -> io::Result<Page> {
         let scripting = scripting.map(|runtime| (runtime, &WindowBindings::SCRIPTED));
-        self.assemble_page(host, client, scripting, Some(crate::InteractionModule::FULL))
+        self.assemble_page(host, client, scripting, Some(crate::InteractionModule::FULL),
+            crate::PageOutput::COMPOSITED)
     }
 
     pub(crate) fn assemble_page(
@@ -145,6 +146,7 @@ impl BrowserContext {
         client: Option<Rc<RefCell<dyn PageClient>>>,
         scripting: Option<Scripted<PageScripting>>,
         interaction: Option<crate::InteractionModule>,
+        output: crate::PageOutput,
     ) -> io::Result<Page> {
         let images = host.web_api.images.as_ref().map(|p| p.create_decoder());
         let loader = loader::network::DefaultURLLoader::new(self.network.clone())?
@@ -177,6 +179,7 @@ impl BrowserContext {
             client,
             threads,
             interaction,
+            output,
         ))
     }
 }

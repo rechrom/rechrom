@@ -23,9 +23,12 @@ pub(crate) fn DocumentPaintRecord(
 /// inspection raster replays it. Cloning a published recording shares its
 /// backing.
 fn RootPaintRecord(artifact: &PaintArtifact) -> cc_paint::PaintRecord {
-    let artifact = Arc::new(artifact.clone());
+    SharedRootPaintRecord(&Arc::new(artifact.clone()))
+}
+
+pub(crate) fn SharedRootPaintRecord(artifact: &Arc<PaintArtifact>) -> cc_paint::PaintRecord {
     paint::artifact::paint_property_tree::PropertyTreeState::WithRoot(|root| {
-        paint::artifact::PaintRecordForArtifact(&artifact, root)
+        paint::artifact::PaintRecordForArtifact(artifact, root)
     })
 }
 

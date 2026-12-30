@@ -7724,6 +7724,57 @@ fn rasterize_paint_ops_into(
     if picture_layer_tile {
         target.set_raster_phase_origin(0, 0);
     }
+    replay_paint_ops(target, ops, resources, scale, transparent)?;
+    if swap_to_rgba {
+        for pixel in pixels.chunks_exact_mut(4) {
+            pixel.swap(0, 2);
+        }
+    }
+    Ok(pixels)
+}
+
+/// Replay a complete recording into the caller's N32 storage. Stride is in
+/// pixels. The canvas borrows the storage only for this synchronous call.
+#[allow(clippy::too_many_arguments)]
+pub fn RasterizePaintOpsToTarget(
+    ops: &[paint_artifact::display_item::DisplayItem],
+    resources: Option<&paint_input_types::PaintResources>,
+    width: u32,
+    height: u32,
+    scale: f64,
+    pixels: &mut [u32],
+    format: SharedImageFormat,
+    stride: usize,
+) -> io::Result<()> {
+    let invalid = || io::Error::new(io::ErrorKind::InvalidInput, "invalid paint recording target");
+    let row_bytes = stride.checked_mul(4).ok_or_else(invalid)?;
+    if width == 0 || height == 0 || width > i32::MAX as u32 || height > i32::MAX as u32
+        || stride < width as usize || stride.checked_mul(height as usize).is_none_or(|n| n > pixels.len())
+        || !(scale as f32).is_finite() || scale as f32 <= 0.0
+    {
+        return Err(invalid());
+    }
+    let surface_props = raster_surface_props(false, &FontRenderSettings::default());
+    let mut target = RasterTarget::new_with_color_space(
+        bytemuck::cast_slice_mut(pixels),
+        width as i32,
+        height as i32,
+        row_bytes,
+        pixel_format(format)?,
+        Some(SkColorSpace::MakeSRGB()),
+        Some(&surface_props),
+    ).map_err(|error| raster_error("paint recording target creation failed", error))?;
+    target.set_raster_phase_origin(0, 0);
+    replay_paint_ops(target, ops, resources, (scale, scale), false)
+}
+
+fn replay_paint_ops(
+    mut target: RasterTarget<'_>,
+    ops: &[paint_artifact::display_item::DisplayItem],
+    resources: Option<&paint_input_types::PaintResources>,
+    scale: (f64, f64),
+    transparent: bool,
+) -> io::Result<()> {
     if !transparent {
         target
             .draw_color(
@@ -7750,13 +7801,7 @@ fn rasterize_paint_ops_into(
     let finish_result = target
         .finish()
         .map_err(|error| raster_error("translated paint artifact finish failed", error));
-    replay_result.and(finish_result)?;
-    if swap_to_rgba {
-        for pixel in pixels.chunks_exact_mut(4) {
-            pixel.swap(0, 2);
-        }
-    }
-    Ok(pixels)
+    replay_result.and(finish_result)
 }
 
 /// Rasterize one Paint recording's ops onto an opaque white RGBA target. This

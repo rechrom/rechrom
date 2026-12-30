@@ -270,7 +270,7 @@ impl FrameDocument {
             return;
         };
         for (element, position) in updates {
-            page.widget.layer_tree.DirectlySetScrollOffset(element, position);
+            page.widget.SetScrollOffset(element, position);
         }
     }
 }

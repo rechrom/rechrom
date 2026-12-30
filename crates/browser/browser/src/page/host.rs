@@ -121,7 +121,7 @@ impl Page {
             PageHostInput::SystemFontProvider(provider) => self.SetSystemFontProvider(provider),
             PageHostInput::PreferredColorScheme(scheme) => self.SetPreferredColorScheme(scheme),
             PageHostInput::ForcedColors(forced) => self.SetForcedColors(forced),
-            PageHostInput::ExternalCompositor(external) => self.SetExternalCompositor(external),
+            PageHostInput::ExternalCompositor(external) => self.SetExternalCompositor(external)?,
             PageHostInput::LoadingWakeCallback(callback) => self.SetLoadingWakeCallback(callback),
             PageHostInput::UserInteractionState(mutation) => {
                 return self.SetUserInteractionState(mutation);

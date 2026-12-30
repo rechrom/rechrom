@@ -185,15 +185,12 @@ impl super::input::WidgetInputHandler<'_, '_> {
         &mut self,
         mutation: layerize::mutation::LayerizeMutation<'_>,
     ) -> io::Result<()> {
-        if self.lifecycle.state.widget.IsExternal() {
-            if !self.lifecycle.state.widget.layer_tree.HasHost() {
-                return Err(io::Error::other("external compositor is not started"));
-            }
-            return self.lifecycle.state.widget.layer_tree.Mutate(mutation);
+        let widget = &self.lifecycle.state.widget;
+        widget.Mutate(mutation)?;
+        if widget.IsExternal() {
+            return Ok(());
         }
-        self.lifecycle.state.widget.EnsureCompositor()?;
-        self.lifecycle.state.widget.layer_tree.Mutate(mutation)?;
-        self.lifecycle.state.widget.DidMutateMainCompositor()
+        widget.DidMutateMainCompositor()
     }
 
     /// Ends a test-presenter call of a continued input (main-thread hit-test

@@ -640,7 +640,7 @@ impl PageLifecycle<'_> {
         let direct_compositor_ready = !main_laid_out
             && !self.state.paint_resources_dirty.get()
             && !self.state.paint_engine.borrow().AnimationTargetedNodes().is_empty()
-            && self.state.widget.layer_tree.HasResidentPaintArtifact();
+            && self.state.widget.LayerTree().is_some_and(|tree| tree.HasResidentPaintArtifact());
         if !direct_compositor_ready {
             let _ = self.state.ApplyPaintMutation(paint::PaintMutation::CancelDeferredPropertyUpdates);
         }
@@ -668,7 +668,7 @@ impl PageLifecycle<'_> {
             // PaintArtifactCompositor::DirectlyUpdate*; a rejected node gets
             // this update's full Paint (local_frame_view.cc:2965-2975,3348).
             let directly_updated =
-                self.state.widget.layer_tree.DirectlyUpdateCompositedAnimationProperties(&update);
+                self.state.widget.UpdateProperties(&update);
             self.state.widget.DidMutateMainCompositor()?;
             if directly_updated {
                 // The directly updated cc property values reach the impl
@@ -1133,7 +1133,7 @@ impl PageState {
             effects: vec![effect],
             ..Default::default()
         };
-        let directly_updated = self.widget.layer_tree.DirectlyUpdateCompositedAnimationProperties(&update);
+        let directly_updated = self.widget.UpdateProperties(&update);
         if directly_updated {
             // The value reaches the impl tree through the commit the update
             // requested; the test presenter must not reuse its last frame.
@@ -1158,7 +1158,7 @@ impl PageState {
     ) -> paint::PaintUpdateResult {
         let records = matches!(until, paint::Until::PaintRecorded);
         if !records && browser_tracing::enabled() {
-            self.widget.layer_tree.TraceLayerTree();
+            if let Some(tree) = self.widget.LayerTree() { tree.TraceLayerTree(); }
         }
         if !matches!(until, paint::Until::Paint) {
             self.visual_viewport.UpdatePaintPropertyNodesIfNeeded(self.MainFrame());
@@ -1467,7 +1467,7 @@ impl PageState {
         settings.minimum_scale = minimum;
         settings.maximum_scale = maximum;
         zoom.SetScaleAndSettings(scale, settings);
-        self.widget.layer_tree.UpdatePageScale(&zoom);
+        self.widget.UpdatePageScale(&zoom);
         // WebViewImpl::MainFrameSize: at minimum scale the entire visual
         // viewport must fit inside the scrollable frame.
         let size = layout::values::IntSize {

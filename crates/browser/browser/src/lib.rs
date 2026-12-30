@@ -38,7 +38,7 @@ mod incremental_style_tests;
 mod markup_sanitization;
 pub mod mouse_wheel_phase_handler;
 pub mod page;
-pub use page::{InteractionModule, Page, PageConfig, PagePreferences, ScriptConfig};
+pub use page::{InteractionModule, Page, PageConfig, PageOutput, PagePreferences, ScriptConfig};
 pub mod navigation_controller;
 pub mod web_contents;
 pub use web_contents::WebContents;

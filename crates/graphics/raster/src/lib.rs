@@ -31,5 +31,5 @@ pub use execution::{
     ResizeDragImageBitmap, ResizeImageBitmap, ScaleCachedDragImage, ScaleDocumentDragImage,
 };
 pub use execution::{
-    RasterizePaintOps, RasterizePaintOpsTransparent, RasterizePaintOpsWithScale,
+    RasterizePaintOps, RasterizePaintOpsToTarget, RasterizePaintOpsTransparent, RasterizePaintOpsWithScale,
 };

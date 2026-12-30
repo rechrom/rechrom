@@ -143,10 +143,10 @@ impl local_frame::LocalFrame {
         // The recording conversion is main-side (the LayerizeEngine's Paint
         // services); the raster engine is the document sequence's.
         let (record, raster) = (
-            page.widget.layer_tree.ConvertPaintArtifactSubsetToRecord(
+            page.widget.LayerTree().and_then(|tree| tree.ConvertPaintArtifactSubsetToRecord(
                 recording.artifact,
                 &recording.border_box_properties,
-            )
+            ))
             .ok_or_else(|| {
                 io::Error::other("drag image requires the Page compositor's Paint services")
             })?,

@@ -4,6 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+bytemuck = "1.24"
 style_values = { path = "../../base/style_values" }
 browser_tracing = { path = "../../base/tracing" }
 canvas = { path = "../canvas/canvas" }

@@ -35,6 +35,7 @@ mod loading;
 mod construction;
 mod config;
 pub use construction::InteractionModule;
+pub use widget::PageOutput;
 pub(crate) use local_frame_window::WindowBindings;
 /// A script runtime or agent travels with the Window operations selected by
 /// its caller. A scriptless Page never registers those operations.
@@ -87,7 +88,7 @@ use script_runner::{script_scheduler::ScriptLoadClient, LoaderScriptHost};
 pub use paint::artifact::{CaretGeometry, PaintArtifact, PaintRect as CaretRect};
 use raster::RasterEngine;
 use renderer::RenderUpdate;
-use renderer_skia::PixelFormat;
+pub use renderer_skia::PixelFormat;
 #[cfg(any(test, feature = "synchronous_presenter"))]
 use renderer_skia::RendererSkiaBackend;
 use loader::fetch::ResourceFetcher;
@@ -2285,7 +2286,8 @@ impl WebViewClient for NullPageClient {
 }
 impl WebLocalFrameClient for NullPageClient {}
 impl Page {
-    /// Plan and raster the current Page artifact into the host's borrowed target.
+    /// Raster the current Page artifact into the host's borrowed target.
+    /// Stride is in pixels. Snapshot output repaints the entire target.
     pub fn PaintInto(
         &self,
         width: u32,
@@ -2295,7 +2297,7 @@ impl Page {
         format: PixelFormat,
         stride: usize,
     ) -> io::Result<RenderUpdate> {
-        // The render path pushes the artifact to Layerize, which retains the
+        // Composited output pushes the artifact to Layerize, which retains the
         // PaintController's Arc (local_frame_view.cc:3348-3351); release the
         // PaintEngine borrow before rendering.
         let artifact = self
@@ -2306,8 +2308,7 @@ impl Page {
     }
 
     /// The host may append transient chrome content to this Page's recording.
-    /// Both paths use the same Page-owned Compositor, Viz and Renderer instances,
-    /// so retained identities stay coherent.
+    /// The supplied artifact uses the same output as the Page's own frame.
     pub fn PaintArtifactInto(
         &self,
         artifact: &Arc<paint::artifact::PaintArtifact>,
