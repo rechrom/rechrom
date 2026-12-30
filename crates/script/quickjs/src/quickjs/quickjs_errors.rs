@@ -576,10 +576,6 @@ pub(crate) unsafe fn JS_ThrowInterrupted(ctx: *mut JSContext) {
     JS_SetUncatchableException(ctx, 1);
 }
 #[inline(never)]
-pub(crate) unsafe fn __js_poll_interrupts(ctx: *mut JSContext) -> i32 {
-    __js_poll_interrupts_at(ctx, ptr::null())
-}
-#[inline(never)]
 pub(crate) unsafe fn __js_poll_interrupts_at(ctx: *mut JSContext, current_pc: *const u8) -> i32 {
     let rt = (*ctx).rt;
     (*ctx).interrupt_counter = JS_INTERRUPT_COUNTER_INIT;
@@ -594,19 +590,19 @@ pub(crate) unsafe fn __js_poll_interrupts_at(ctx: *mut JSContext, current_pc: *c
 }
 #[inline]
 pub(crate) unsafe fn js_poll_interrupts(ctx: *mut JSContext) -> i32 {
-    (*ctx).interrupt_counter -= 1;
-    if (*ctx).interrupt_counter <= 0 {
-        __js_poll_interrupts(ctx)
-    } else {
-        0
-    }
+    js_poll_interrupts_at(ctx, ptr::null())
 }
-// Same interrupt countdown and handler as js_poll_interrupts. The optional
-// diagnostic receives the current VM PC without changing the saved frame PC.
+// Keep the VM's interrupt handler and slow-job diagnostics on their original
+// 10,000-poll countdown. Give the time-based CPU profiler more opportunities
+// to observe live bytecode during calls and loops, without advancing that clock.
 #[inline]
 pub(crate) unsafe fn js_poll_interrupts_at(ctx: *mut JSContext, current_pc: *const u8) -> i32 {
     (*ctx).interrupt_counter -= 1;
-    if (*ctx).interrupt_counter <= 0 {
+    let remaining = (*ctx).interrupt_counter;
+    if remaining & 255 == 0 {
+        js_trace_stack_poll(ctx, current_pc);
+    }
+    if remaining <= 0 {
         __js_poll_interrupts_at(ctx, current_pc)
     } else {
         0

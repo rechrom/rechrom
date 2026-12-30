@@ -218,8 +218,12 @@ unsafe fn capture_trace_stack(
     leaf
 }
 
-pub(crate) unsafe fn js_job_stack_profile_poll(ctx: *mut JSContext, current_pc: *const u8) {
+#[inline]
+pub(crate) unsafe fn js_trace_stack_poll(ctx: *mut JSContext, current_pc: *const u8) {
     browser_tracing::js_profile::sample(&|stack| capture_trace_stack(ctx, current_pc, stack));
+}
+
+pub(crate) unsafe fn js_job_stack_profile_poll(ctx: *mut JSContext, current_pc: *const u8) {
     if !js_job_stack_profile_enabled() {
         return;
     }

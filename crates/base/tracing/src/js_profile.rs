@@ -4,13 +4,16 @@ use super::{attach, next_id, timestamp, write, Context, RecordedSpan};
 use serde_json::json;
 use std::{
     collections::HashMap,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::atomic::{AtomicU8, Ordering},
     time::Instant,
 };
 
 pub const CATEGORY: &str = "disabled-by-default-v8.cpu_profiler";
 pub const HIRES: &str = "disabled-by-default-v8.cpu_profiler.hires";
-static PERIOD_NS: AtomicU64 = AtomicU64::new(0);
+// cpp: v8/src/profiler/tracing-cpu-profiler.cc:87-99. Tracing sets the
+// profiler clock to 100 us even without the legacy hires category.
+const INTERVAL_NS: u64 = 100_000;
+static MODE: AtomicU8 = AtomicU8::new(0);
 
 pub(super) fn configure(include: &[String]) {
     let includes = |name: &str| {
@@ -20,16 +23,14 @@ pub(super) fn configure(include: &[String]) {
                     .map_or(name == p, |prefix| name.starts_with(prefix))
         })
     };
-    PERIOD_NS.store(
-        if includes(HIRES) {
-            100_000
-        } else if includes(CATEGORY) {
-            1_000_000
-        } else {
-            0
-        },
-        Ordering::Relaxed,
-    );
+    let mode = if includes(CATEGORY) {
+        1
+    } else if includes(HIRES) {
+        2
+    } else {
+        0
+    };
+    MODE.store(mode, Ordering::Relaxed);
 }
 
 /// One-based script coordinates, as in inspector_function_call_event::Data.
@@ -60,14 +61,15 @@ pub(super) struct Profile {
 
 #[inline]
 pub fn sample(capture: &dyn Fn(&mut Vec<CallFrame>) -> (i32, i32)) {
-    let period = PERIOD_NS.load(Ordering::Relaxed);
-    if period != 0 {
-        record(period, capture);
-    }
+    let category = match MODE.load(Ordering::Relaxed) {
+        1 => CATEGORY,
+        2 => HIRES,
+        _ => return,
+    };
+    record(category, capture);
 }
 
-fn record(period: u64, capture: &dyn Fn(&mut Vec<CallFrame>) -> (i32, i32)) {
-    let category = if period == 100_000 { HIRES } else { CATEGORY };
+fn record(category: &str, capture: &dyn Fn(&mut Vec<CallFrame>) -> (i32, i32)) {
     let Some((r, buffer, context, _, thread)) = attach(category) else {
         return;
     };
@@ -81,7 +83,7 @@ fn record(period: u64, capture: &dyn Fn(&mut Vec<CallFrame>) -> (i32, i32)) {
             ..Default::default()
         })
     });
-    if p.samples.last().is_some_and(|s| ns < s.ns + period) {
+    if p.samples.last().is_some_and(|s| ns < s.ns + INTERVAL_NS) {
         return;
     }
     let (line, column) = capture(&mut p.stack);
