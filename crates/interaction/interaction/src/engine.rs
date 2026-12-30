@@ -15,10 +15,11 @@ use crate::frame_attachment::{
     AttachedFrameClients, FrameAttachment, PageOutputSink, SchedulerEventClock,
 };
 use crate::frame_host::{FrameClients, FrameHostBinding};
-use crate::interaction_contract::{InteractionDocument, InteractionOutputEmitter, InteractionResult};
+use crate::interaction_contract::{
+    InteractionDocument, InteractionOutputEmitter, InteractionResult,
+};
 use crate::mutation::InteractionBinding;
 use crate::native_interaction::InteractionError;
-use interaction_hit_testing::frame::{FrameTreeChildFrames, LifecycleTarget};
 
 pub use crate::mutation::{InteractionFrameId, InteractionMutation, TurnScope};
 
@@ -27,51 +28,28 @@ pub use crate::mutation::{InteractionFrameId, InteractionMutation, TurnScope};
 /// holds a frame, so scoped Interaction handles never form an Rc cycle.
 struct AttachedDocument {
     services: FrameAttachment,
-    _source: std::rc::Rc<crate::event_handling_unit::event_handler_binding::PageEventHandlerSource>,
+    _source: Option<components::HandlerRegistration>,
+    focus_attached: bool,
 }
 
-/// Entry points used by a shared Page even when it has no input queue.
-/// Constructing the engine installs the unit implementations together.
-/// No callback owns a Page, a Document or a frame borrow.
-struct PageOperations {
-    apply: fn(&InteractionEngine, crate::mutation::PageInteractionMutation<'_>),
-    detach: fn(&InteractionEngine, &InteractionFrameId),
-    clear_focus: fn(&InteractionEngine, InteractionFrameId),
-    after_layout: fn(&InteractionEngine, InteractionFrameId),
-    cursor: fn(
-        &InteractionEngine, InteractionFrameId, bool,
-        &mut Vec<crate::hit_testing_unit::cursor::ResidentCursorImageFailure>,
-    ) -> crate::event_handling_unit::CursorUpdate,
-}
+pub mod components;
+use components::{AttachedFrame, InteractionComponents};
+use std::rc::Rc;
 
-impl PageOperations {
-    const FULL: Self = Self {
-        apply: InteractionEngine::DispatchPageMutation,
-        detach: InteractionEngine::DetachFrameUnits,
-        clear_focus: |engine, frame| {
-            if let Some(interaction) = engine.Frame(&frame) {
-                interaction.ClearFocusedElementIfNeeded();
-            }
-        },
-        after_layout: |engine, _| engine.focus.ValidationMessageClient().UpdatePrePaint(),
-        cursor: |engine, root, force, failures| {
-            engine.EnsureScrollOwners();
-            engine.event_handling.Page().UpdateCursor(root, force, failures)
-        },
-    };
-}
+// Scroll and focus callbacks can detach or attach a frame reentrantly.
+// Readers pin membership for a turn. Only a concurrent membership change
+// needs a separate list, and the entries still share the same frame units.
+pub(crate) type AttachedFrames = RefCell<Rc<Vec<(InteractionFrameId, Interaction<'static>)>>>;
 
 pub struct InteractionEngine {
-    operations: &'static PageOperations,
+    pub(crate) components: Rc<InteractionComponents>,
+    markup_host: RefCell<Option<Rc<dyn crate::embedder::editing::EditingMarkupHost>>>,
     /// The attached frames; each frame's focus owners hold it weakly to reach
     /// another frame's Document (Page::MainFrame and its FrameTree).
-    frames: std::rc::Rc<RefCell<Vec<(InteractionFrameId, Interaction<'static>)>>>,
+    frames: Rc<AttachedFrames>,
     output: interaction_output::OutputUnit,
     event_handling: crate::event_handling_unit::EventHandlingUnit,
     event_dispatch: crate::event_dispatch_unit::EventDispatchUnit,
-    focus: crate::focus_unit::FocusUnit,
-    editing: crate::editing_unit::EditingUnit,
-    scrolling: crate::scrolling_unit::ScrollingUnit,
     /// The Page's one InteractionOutput sink; every frame attached through
     /// [`InteractionEngine::Attach`] emits through it with its frame id.
     page_output: std::rc::Rc<RefCell<Option<PageOutputSink>>>,
@@ -82,21 +60,14 @@ pub struct InteractionEngine {
 
 impl Default for InteractionEngine {
     fn default() -> Self {
-        Self::WithEventHandling(Default::default())
+        Self::new(InteractionComponents::default())
     }
 }
 
 impl InteractionEngine {
-    /// The Page's engine with its one output sink (WebViewImpl's Page owns
-    /// one set of page-level controllers for every LocalFrame).
-    pub fn new(output: PageOutputSink) -> Self {
-        Self::default().WithOutput(output)
-    }
-
-    /// This engine with the Page's one output sink installed.
-    pub fn WithOutput(self, output: PageOutputSink) -> Self {
-        self.SetOutput(output);
-        self
+    /// Install a single graph before any document or listener scope exists.
+    pub fn new(components: InteractionComponents) -> Self {
+        Self::assemble(components, Default::default())
     }
 
     /// Installs the Page's one output sink. Frames attached before keep
@@ -111,21 +82,31 @@ impl InteractionEngine {
         input_clock: std::sync::Arc<dyn crate::host_event_clock::HostInputClock>,
         preferences: crate::embedder::InputPreferences,
     ) -> Self {
-        Self::WithEventHandling(crate::event_handling_unit::EventHandlingUnit::new(
-            input_clock, preferences,
-        ))
+        Self::new_for_widget(InteractionComponents::default(), input_clock, preferences)
     }
 
-    fn WithEventHandling(event_handling: crate::event_handling_unit::EventHandlingUnit) -> Self {
+    pub fn new_for_widget(
+        components: InteractionComponents,
+        input_clock: std::sync::Arc<dyn crate::host_event_clock::HostInputClock>,
+        preferences: crate::embedder::InputPreferences,
+    ) -> Self {
+        Self::assemble(
+            components,
+            crate::event_handling_unit::EventHandlingUnit::new(input_clock, preferences),
+        )
+    }
+
+    fn assemble(
+        components: InteractionComponents,
+        event_handling: crate::event_handling_unit::EventHandlingUnit,
+    ) -> Self {
         Self {
-            operations: &PageOperations::FULL,
+            components: Rc::new(components),
+            markup_host: Default::default(),
             frames: Default::default(),
             output: Default::default(),
             event_handling,
             event_dispatch: Default::default(),
-            focus: Default::default(),
-            editing: Default::default(),
-            scrolling: Default::default(),
             page_output: Default::default(),
             attachments: Default::default(),
         }
@@ -140,42 +121,72 @@ impl InteractionEngine {
         match binding {
             Cursor(sink) => self.event_handling.Page().hit_testing.SetCursorSink(sink),
             Chrome(sink) => self.output.SetChromeEffectSink(sink),
-            Validation(sink) => self.focus.ValidationMessageClient().SetSink(sink),
-            MarkupSerializer(serializer) => self.editing.SetMarkupSerializer(serializer),
+            Validation(sink) => {
+                if let Some(actions) = &self.components.default_actions {
+                    actions.BindValidation(sink);
+                }
+            }
+            MarkupHost(markup_host) => *self.markup_host.borrow_mut() = Some(markup_host),
         }
     }
 
     pub fn ApplyPage(&self, mutation: crate::mutation::PageInteractionMutation<'_>) {
-        (self.operations.apply)(self, mutation)
-    }
-
-    fn DispatchPageMutation(&self, mutation: crate::mutation::PageInteractionMutation<'_>) {
         use crate::mutation::PageInteractionMutation::*;
         match mutation {
-            DetachFocus(frame) => self.focus.DetachFrame(frame),
-            ShowValidationMessage { document, anchor, message, sub_message } => {
-                self.focus.ValidationMessageClient()
-                    .ShowValidationMessage(document, anchor, message, sub_message);
+            DetachFocus(frame) => {
+                self.DetachFocus(frame);
+            }
+            ShowValidationMessage {
+                document,
+                anchor,
+                message,
+                sub_message,
+            } => {
+                if let Some(actions) = &self.components.default_actions {
+                    actions.ShowValidation(document, anchor, message, sub_message);
+                }
             }
             HideValidationMessage { document, anchor } => {
-                self.focus.ValidationMessageClient().HideValidationMessage(document, anchor);
+                if let Some(actions) = &self.components.default_actions {
+                    actions.HideValidation(document, anchor);
+                }
             }
             HideValidationMessageImmediately => {
-                self.focus.ValidationMessageClient().HideValidationMessageImmediately();
+                if let Some(actions) = &self.components.default_actions {
+                    actions.HideValidationImmediately();
+                }
             }
             NotifyHistoryUserActivation(frame, now) => {
-                self.event_handling.Page().NotifyHistoryUserActivation(frame, now);
+                self.event_handling
+                    .Page()
+                    .NotifyHistoryUserActivation(frame, now);
             }
             ConsumeHistoryUserActivation(frame) => {
-                self.event_handling.Page().ConsumeHistoryUserActivation(frame);
+                self.event_handling
+                    .Page()
+                    .ConsumeHistoryUserActivation(frame);
             }
             StopAutoscroll => self.event_handling.Page().StopAutoscroll(),
-            SetProgrammaticScrollOffset { frame, node, offset, smooth, source_type } => {
-                self.scrolling.SetProgrammaticScrollOffset(frame, node, offset, smooth, source_type);
+            SetProgrammaticScrollOffset {
+                frame,
+                node,
+                offset,
+                smooth,
+                source_type,
+            } => {
+                if let Some(scroll) = &self.components.scrolling {
+                    scroll.SetProgrammaticScrollOffset(frame, node, offset, smooth, source_type);
+                }
             }
-            UpdateCompositorScrollAnimations => self.scrolling.UpdateCompositorScrollAnimations(),
+            UpdateCompositorScrollAnimations => {
+                if let Some(scroll) = &self.components.scrolling {
+                    scroll.UpdateCompositorScrollAnimations();
+                }
+            }
             NotifyScrollAnimationFinished(completion) => {
-                self.scrolling.NotifyScrollAnimationFinished(completion);
+                if let Some(scroll) = &self.components.scrolling {
+                    scroll.NotifyScrollAnimationFinished(completion);
+                }
             }
         }
     }
@@ -192,7 +203,10 @@ impl InteractionEngine {
         force: bool,
         failures: &mut Vec<crate::hit_testing_unit::cursor::ResidentCursorImageFailure>,
     ) -> crate::event_handling_unit::CursorUpdate {
-        (self.operations.cursor)(self, root, force, failures)
+        self.components.handling.as_ref().map_or(
+            crate::event_handling_unit::CursorUpdate::NotReady,
+            |handler| handler.UpdateCursor(self, root, force, failures),
+        )
     }
 
     /// MouseEventManager::LastKnownMousePositionInViewport of `frame`'s
@@ -212,15 +226,14 @@ impl InteractionEngine {
         // LocalFrame::DidAttachDocument. A replacement Document inherits
         // the owning widget's settings, including in child frames.
         let preferences = self.event_handling.Page().preferences;
-        let editing = interaction.FrameEditing();
-        editing.editor.keyboard_preferences.set(preferences.keyboard);
-        editing.editor.page_overlap_limit.set(preferences.scroll.page_overlap_limit);
-        interaction.FormControlState().input_preferences.set(preferences);
+        interaction
+            .FormControlState()
+            .input_preferences
+            .set(preferences);
         self.event_handling
             .AttachFrame(frame, interaction.FrameEventHandling());
         self.event_dispatch
             .AttachFrame(frame, interaction.FrameEventDispatch());
-        self.editing.AttachFrame(frame, editing);
         interaction.SetOutput(self.output.Emitter());
         // The frame's focus owners reach the Page's other frames' Documents
         // (FocusController dispatching into another frame).
@@ -229,6 +242,7 @@ impl InteractionEngine {
             .focus
             .BindPageFrames(std::rc::Rc::downgrade(&self.frames));
         let mut frames = self.frames.borrow_mut();
+        let frames = Rc::make_mut(&mut frames);
         frames.retain(|(id, _)| *id != frame);
         frames.push((frame, interaction));
     }
@@ -245,19 +259,19 @@ impl InteractionEngine {
     /// Call it once per Document, after `AttachFrame` and before the
     /// Document's focus navigation, pointer input and EventHandler embedding
     /// bind: those bind over the dispatch state this installs.
-    fn DidBindDocument(
-        &self,
-        frame: InteractionFrameId,
-        document: &InteractionDocument,
-    ) {
-        let Some(delegate) = self.Frame(&frame) else {
-            return;
-        };
+    fn DidBindDocument(&self, ctx: AttachedFrame<'_>) {
+        let delegate = ctx.frame;
+        let document = ctx.document;
         // GetEditor().Clear() (local_frame.cc:1024) and
         // Selection().DidAttachDocument (local_frame.cc:1030), with
         // InputMethodController::DidAttachDocument: ◆ EditingUnit resets the
         // frame's Editor typing state, FrameSelection and composition.
-        self.editing.DidBindDocument(frame);
+        if let Some(editing) = &self.components.editing {
+            editing.Attach(ctx);
+        }
+        if let Some(selection) = &self.components.selection {
+            selection.Attach(ctx);
+        }
         // GetEventHandler().Clear() (local_frame.cc:1029,
         // event_handler.cc:327-347): ◆ EventHandlingUnit's managers and
         // timers ...
@@ -270,7 +284,9 @@ impl InteractionEngine {
         // ◆ FocusUnit: the previous Document's focus owner and navigation.
         delegate.DidBindDocumentFocus();
         // ◆ DefaultActionsUnit: input value sanitizing for the new Document.
-        delegate.BindDocumentDefaultActions(document);
+        if let Some(actions) = &self.components.default_actions {
+            actions.BindDocument(delegate, document);
+        }
         // ◆ OutputUnit: the Document's close signal leaves as an output.
         delegate.BindDocumentOutput(document);
         // ◇ SynchronousMutationObserver::SetDocument: last, once every unit
@@ -278,27 +294,42 @@ impl InteractionEngine {
         delegate.ObserveDocument(document);
     }
 
+    // LocalFrame can detach focus before the rest of the frame. Release
+    // the attachment borrow before the engine can dispatch a listener.
+    fn DetachFocus(&self, frame: InteractionFrameId) {
+        let attached = self.attachments.borrow_mut().iter_mut()
+            .find(|(id, _)| *id == frame)
+            .is_some_and(|(_, doc)| std::mem::take(&mut doc.focus_attached));
+        if attached {
+            if let Some(focus) = &self.components.focus {
+                focus.Detach(frame);
+            }
+            // ValidationMessageClient::DocumentDetached runs at the same
+            // early detach point, including in a Page without FocusController.
+            if let Some(actions) = &self.components.default_actions {
+                actions.DetachValidation(frame);
+            }
+        }
+    }
+
     /// LocalFrame::Detach. ◇ SynchronousMutationObserver fan-out,
     /// WillDetachDocument: the frame's observer leaves its Document first,
     /// then every unit drops the frame.
     pub fn DetachFrame(&self, frame: &InteractionFrameId) {
-        (self.operations.detach)(self, frame)
-    }
-
-    fn DetachFrameUnits(&self, frame: &InteractionFrameId) {
         if let Some(delegate) = self.Frame(frame) {
             delegate.StopObservingDocument();
             // A detached frame's posted task bodies die with it; their
             // handles run nothing afterwards.
             delegate.Tasks().Clear();
+        } else {
+            return;
         }
+        self.DetachFocus(*frame);
         self.attachments.borrow_mut().retain(|(id, _)| id != frame);
-        self.frames.borrow_mut().retain(|(id, _)| id != frame);
-        self.focus.DetachFrame(*frame);
+        Rc::make_mut(&mut self.frames.borrow_mut()).retain(|(id, _)| id != frame);
+        self.components.Detach(*frame);
         self.event_handling.DetachFrame(*frame);
         self.event_dispatch.DetachFrame(*frame);
-        self.editing.DetachFrame(*frame);
-        self.scrolling.DetachFrame(*frame);
     }
 
     /// Clone before dispatch. A listener may synchronously replace the
@@ -310,7 +341,6 @@ impl InteractionEngine {
             .find(|(id, _)| id == frame)
             .map(|(_, interaction)| interaction.clone())
     }
-
 
     /// LocalFrame::LocalFrame and LocalFrame::DidAttachDocument
     /// (local_frame.cc:1021-1030): constructs `frame`'s Interaction from its
@@ -336,7 +366,8 @@ impl InteractionEngine {
                 sink(frame, output);
             }
         });
-        let interaction = Interaction::WithSelectionState(
+        let interaction = Interaction::from_components(
+            self.components.clone(),
             output,
             None,
             attachment.editing.selections.clone(),
@@ -345,7 +376,15 @@ impl InteractionEngine {
         // LocalFrame::DidAttachDocument: attach, then the Document fans out
         // to every unit before anything binds over it.
         self.AttachFrame(frame, interaction.clone());
-        self.DidBindDocument(frame, document);
+        let markup_host = self.markup_host.borrow().clone();
+        let ctx = AttachedFrame {
+            markup_host: markup_host.as_ref(),
+            id: frame,
+            frame: &interaction,
+            document,
+            services: &attachment,
+        };
+        self.DidBindDocument(ctx);
         // The LocalFrame's identity and its tree's owner doors.
         interaction.Bind(InteractionBinding::FrameHost(FrameHostBinding {
             frame,
@@ -365,50 +404,38 @@ impl InteractionEngine {
         // LocalFrame::Client(): anchors and form submission navigate through
         // the frame's LocalFrameClient.
         interaction.SetLocalFrameClient(attachment.client.clone());
-        // The frame view's ProgrammaticScrollAnimators over the frame's doors
-        // (its ScrollManager assembles with its first layout viewport,
-        // `EnsureScrollOwners`), and the ScrollableArea scrollbar controls
-        // the pointer managers drive.
-        self.scrolling.InstallFrame(
-            interaction_scrolling::core::frame::local_frame_scroll::FrameScrollDoors {
-                frame,
-                host: attachment.host.clone(),
-                scheduler: attachment.scheduler.clone(),
-            },
-            document.borrow().GetDocument().RootHandle(),
-        );
-        interaction.BindPointerInput();
-        // Element's popover / dialog task runner (kMiscPlatformAPI) is the
-        // frame's FrameScheduler.
-        interaction_default::default_actions_unit::popup_lifecycle::InstallPopupLifecycleServices(
-            document,
-            frame,
-            attachment.host.clone(),
-            attachment.scheduler.clone(),
-        );
-        // The frame's EventHandler (its timers on the FrameScheduler, the
-        // managers' LocalFrameView) over the new Document.
-        let source = crate::event_handling_unit::AttachEventHandler(&interaction, frame, document, &attachment);
-        // SelectType's frame services (LocalFrame / LocalFrameView of the
-        // Document).
-        interaction.BindSelectControls(
-            document,
-            FrameHostBinding {
-                frame,
-                host: attachment.host.clone(),
-            },
-        );
-        // FocusController::FrameAttached, the frame's FrameSelection /
-        // FrameCaret and the Page's ValidationMessageClient.
-        let serializer = self
-            .editing
-            .MarkupSerializer()
-            .expect("InstallMarkupSerializer runs before the first frame attaches");
-        self.focus
-            .AttachFrame(frame, &interaction, document, &attachment, serializer);
+        self.components.events.Attach(ctx);
+        if let Some(hit) = &self.components.hit_testing {
+            hit.Attach(ctx);
+        }
+        if let Some(scroll) = &self.components.scrolling {
+            scroll.Attach(ctx);
+        }
+        if let Some(actions) = &self.components.default_actions {
+            actions.Attach(ctx);
+        }
+        let source = self
+            .components
+            .handling
+            .as_ref()
+            .and_then(|handler| handler.Attach(ctx));
+        if let Some(actions) = &self.components.default_actions {
+            actions.AttachControls(ctx);
+        }
+        if let Some(focus) = &self.components.focus {
+            focus.Attach(ctx);
+        }
         let mut attachments = self.attachments.borrow_mut();
         attachments.retain(|(id, _)| *id != frame);
-        attachments.push((frame, AttachedDocument { services: attachment, _source: source }));
+        attachments.push((
+            frame,
+            AttachedDocument {
+                services: attachment,
+                _source: source,
+                focus_attached: self.components.focus.is_some()
+                    || self.components.default_actions.is_some(),
+            },
+        ));
         drop(attachments);
         interaction
     }
@@ -493,8 +520,12 @@ impl InteractionEngine {
     /// paint changed (its paint is invalidated and a visual update was
     /// scheduled).
     pub fn UpdateAppearance(&self, frame: InteractionFrameId, restart_blink: bool) -> bool {
-        self.Frame(&frame)
-            .is_some_and(|frame| (frame.units.operations.update_appearance)(&frame, restart_blink))
+        self.Frame(&frame).is_some_and(|frame| {
+            self.components
+                .editing
+                .as_ref()
+                .is_some_and(|editor| editor.UpdateAppearance(&frame, restart_blink))
+        })
     }
 
     /// The Page's per-BeginFrame animation tick of the ProgrammaticScroll-
@@ -507,7 +538,10 @@ impl InteractionEngine {
         &self,
         now: interaction_scrolling::core::frame::local_frame_scroll::TimeTicks,
     ) -> bool {
-        self.scrolling.TickAnimations(now)
+        self.components
+            .scrolling
+            .as_ref()
+            .is_some_and(|scroll| scroll.TickAnimations(now))
     }
 
     /// EventHandler construction for each attached frame's current layout
@@ -517,14 +551,8 @@ impl InteractionEngine {
     /// The embedder calls it before an input turn borrows the frames'
     /// fragments.
     pub fn EnsureScrollOwners(&self) {
-        let Some(autoscroll) = self.EnsureAutoscrollController() else {
-            return;
-        };
-        let frames: Vec<(InteractionFrameId, Interaction<'static>)> =
-            self.frames.borrow().iter().cloned().collect();
-        for (frame, interaction) in frames {
-            self.scrolling
-                .EnsureFrameScroll(frame, &interaction, &autoscroll);
+        if let Some(scroll) = &self.components.scrolling {
+            scroll.EnsureScrollOwners(self);
         }
     }
 
@@ -534,7 +562,8 @@ impl InteractionEngine {
     /// root is attached.
     fn EnsureAutoscrollController(
         &self,
-    ) -> Option<std::rc::Rc<crate::event_handling_unit::mouse_autoscroll::PageMouseAutoscroll>> {
+    ) -> Option<std::rc::Rc<crate::event_handling_unit::mouse_autoscroll::PageMouseAutoscroll>>
+    {
         let page = self.event_handling.Page().clone();
         if let Some(existing) = page.autoscroll_services.borrow().clone() {
             return Some(existing);
@@ -620,7 +649,9 @@ impl InteractionEngine {
     /// focusable starts the Document's clear-focused-element timer, whose
     /// task blurs it (`InteractionMutation::RunTask`).
     pub fn ClearFocusedElementIfNeeded(&self, frame: InteractionFrameId) {
-        (self.operations.clear_focus)(self, frame)
+        if let (Some(focus), Some(interaction)) = (&self.components.focus, self.Frame(&frame)) {
+            focus.ClearIfNeeded(&interaction);
+        }
     }
 
     /// MouseEventManager::IsMousePositionUnknown of `frame`
@@ -630,7 +661,9 @@ impl InteractionEngine {
         self.event_handling
             .Page()
             .Frame(frame)
-            .map_or(true, |handling| handling.source_input.mouse.IsMousePositionUnknown())
+            .map_or(true, |handling| {
+                handling.source_input.mouse.IsMousePositionUnknown()
+            })
     }
 
     /// WidgetInputHandlerManager's main-thread hit test for the compositor's
@@ -643,43 +676,13 @@ impl InteractionEngine {
         frame: InteractionFrameId,
         point: layout::values::Offset,
     ) -> Result<Option<foundation::CompositorElementId>, InteractionError> {
-        use crate::hit_testing_unit::cursor::{
-            PreparedResidentCursorQuery, QueryPreparedResidentScrollContainer,
-        };
         let binding = self
             .Frame(&frame)
             .and_then(|delegate| delegate.FrameHost())
             .ok_or(InteractionError::DetachedFrame)?;
-        binding
-            .UpdateLifecycle(LifecycleTarget::PrePaintClean)
-            .map_err(|_| InteractionError::LifecycleNotReady)?;
-        let result = binding
-            .ReadView(|view| {
-                let output = view.LayoutOutput()?;
-                let retained = view.LayoutResult()?;
-                let fragments =
-                    layout::result::PaintFragmentCursor::TryFromHandle(retained.Handle())?;
-                let child_frames = FrameTreeChildFrames { tree: view.tree };
-                let query = PreparedResidentCursorQuery {
-                    frame_size: view.view.physical_size,
-                    layout: output,
-                    fragments,
-                    paint: view.paint,
-                    paths: view.paths,
-                    lifecycle_clean: view.IsPrePaintClean(),
-                    child_frames: &child_frames,
-                    native_paths: view.native_paths.clone(),
-                    editing_positions: view.editing_positions.clone(),
-                };
-                Some(QueryPreparedResidentScrollContainer(view.document, point, query))
-            })
-            .map_err(|_| InteractionError::DetachedFrame)?;
-        match result {
-            Some(Ok(container)) => Ok(container),
-            Some(Err(error)) => Err(InteractionError::SourceInput(format!(
-                "scroll container hit test: {error:?}"
-            ))),
-            None => Err(InteractionError::LifecycleNotReady),
+        match &self.components.hit_testing {
+            Some(engine) => engine.FrameScrollContainer(&binding, point),
+            None => Ok(None),
         }
     }
 
@@ -689,17 +692,27 @@ impl InteractionEngine {
     /// and LayoutOverlay). The Page's one bubble follows its anchor in
     /// whichever frame owns it.
     pub fn DidUpdateLifecycle(&self, frame: InteractionFrameId) {
-        (self.operations.after_layout)(self, frame)
+        if let Some(actions) = &self.components.default_actions {
+            actions.DidUpdateLifecycle(frame);
+        }
     }
 }
 
 impl crate::queries::PageQuery<'_> {
     pub fn IsActive(&self) -> bool {
-        self.0.focus.Controller().is_some_and(|controller| controller.IsActive())
+        self.0
+            .components
+            .focus
+            .as_ref()
+            .is_some_and(|focus| focus.IsActive())
     }
 
     pub fn IsFocused(&self) -> bool {
-        self.0.focus.Controller().is_some_and(|controller| controller.IsFocused())
+        self.0
+            .components
+            .focus
+            .as_ref()
+            .is_some_and(|focus| focus.IsFocused())
     }
 
     pub fn CurrentCursor(&self) -> crate::cursor::Cursor {
@@ -714,7 +727,12 @@ impl crate::queries::PageQuery<'_> {
         frame: InteractionFrameId,
     ) -> Option<impl Fn() -> (bool, bool) + 'static> {
         let inputs = std::rc::Rc::downgrade(self.0.event_handling.Page());
-        let scroll = std::rc::Rc::downgrade(&self.0.scrolling.UserScrollAnimators(frame)?);
-        Some(move || (inputs.strong_count() != 0, scroll.strong_count() != 0))
+        let scroll = self
+            .0
+            .components
+            .scrolling
+            .as_ref()?
+            .AnimatorLiveness(frame)?;
+        Some(move || (inputs.strong_count() != 0, scroll()))
     }
 }

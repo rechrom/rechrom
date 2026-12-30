@@ -23,7 +23,6 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use interaction_editing::core::editing::local_frame_selection::PageFrameSelection;
 
 use interaction_event_dispatch::core::dom::events::event::{
     EventClock, EventRef, EventTargetKind, EventTargetRef,
@@ -270,8 +269,6 @@ pub type MouseDataTransferRef = Rc<MouseDataTransfer>;
 /// DragState and DataTransfer, which remain the canonical source owners.
 pub struct MouseDragTransactionPorts<'a, 'd, 'scope> {
     pub drag: &'a FrameMouseDrag<'d, 'scope>,
-    /// frame_->Selection() (LocalFrame::Selection()).
-    pub frame_selection: Rc<PageFrameSelection>,
     pub suppress_pointer_stream_after_drag: bool,
 }
 // Source: mouse_event_manager.h:224-267
@@ -924,7 +921,7 @@ impl MouseEventManager {
     // Source: mouse_event_manager.cc:541-639.
     pub fn HandleMouseFocusWithPorts(
         &self,
-        focus: &FrameMouseFocus<'_>,
+        focus: &FrameMouseFocus<'_, '_>,
         hit: &MouseFocusScrollbarHit,
         capabilities: Option<&InputDeviceCapabilitiesRef>,
     ) -> WebInputEventResult {
@@ -992,9 +989,9 @@ impl MouseEventManager {
     pub(crate) fn HandleMousePressEventWithDefaultPorts(
         &self,
         frame: &FrameMousePress<'_, '_>,
-        ports: &FrameMouseDefaults<'_, '_>,
         document: &DomEventTargets,
         event: &MouseDefaultEvent<'_>,
+        select: impl FnOnce() -> (bool, bool),
     ) -> WebInputEventResult {
         // TODO: TRACE_EVENT instrumentation (cc:686).
         frame.ResetDragSource();
@@ -1011,7 +1008,7 @@ impl MouseEventManager {
             self.svg_pan_.set(true);
             StartSVGPan(
                 document,
-                ports.ConvertFromRootFrame(Floored(event.DefaultEvent().PositionInRootFrame())),
+                frame.ConvertFromRootFrame(Floored(event.DefaultEvent().PositionInRootFrame())),
             );
             return WebInputEventResult::kHandledSystem;
         }
@@ -1020,18 +1017,12 @@ impl MouseEventManager {
         }
         let inner = event.DefaultInnerNode();
         self.mouse_press_node_.replace(inner.clone());
-        ports.SetSequentialFocusNavigationStartingPoint(inner.as_ref());
+        frame.SetSequentialFocusNavigationStartingPoint(inner.as_ref());
         self.drag_start_pos_in_root_frame_
             .set(Floored(event.DefaultEvent().PositionInRootFrame()));
         self.mouse_pressed_.set(true);
-        let swallowed = ports.HandleSelectionMousePress(event);
-        let press = self.MousePressNode();
-        self.mouse_down_may_start_autoscroll_.set(
-            ports.MouseDownMayStartSelect()
-                || press
-                    .as_ref()
-                    .is_some_and(|node| ports.HasUserScrollableLayoutBox(node)),
-        );
+        let (swallowed, may_autoscroll) = select();
+        self.mouse_down_may_start_autoscroll_.set(may_autoscroll);
         if swallowed {
             WebInputEventResult::kHandledSystem
         } else {
@@ -1309,7 +1300,7 @@ impl MouseEventManager {
         if !ports.drag.HasPage() || ports.drag.DragSource().is_none() {
             return false;
         }
-        if ports.drag.DragTypeIsSelection() && ports.frame_selection.IsInPasswordField() {
+        if ports.drag.DragTypeIsSelection() && ports.drag.IsInPasswordField() {
             return false;
         }
         ports

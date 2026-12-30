@@ -58,11 +58,11 @@ struct FrameScrollState {
 /// Every attached frame's scroll owners, shared weakly with each frame's
 /// ScrollManager facts (LocalFrame::BubbleLogicalScrollInParentFrame reaches
 /// the parent frame's ScrollManager).
-type FrameScrolls = Rc<RefCell<HashMap<InteractionFrameId, Rc<FrameScrollState>>>>;
+type FrameScrolls = RefCell<Rc<HashMap<InteractionFrameId, Rc<FrameScrollState>>>>;
 
 #[derive(Default)]
 pub(crate) struct ScrollingUnit {
-    frames: FrameScrolls,
+    frames: Rc<FrameScrolls>,
 }
 
 impl ScrollingUnit {
@@ -79,7 +79,7 @@ impl ScrollingUnit {
             doors.clone(),
             document,
         ));
-        self.frames.borrow_mut().insert(
+        Rc::make_mut(&mut self.frames.borrow_mut()).insert(
             frame,
             Rc::new(FrameScrollState {
                 doors,
@@ -94,7 +94,7 @@ impl ScrollingUnit {
     }
 
     pub(crate) fn DetachFrame(&self, frame: InteractionFrameId) {
-        self.frames.borrow_mut().remove(&frame);
+        Rc::make_mut(&mut self.frames.borrow_mut()).remove(&frame);
     }
 
     /// ScrollableArea::SetScrollOffset(offset, kProgrammaticScroll, behavior)
@@ -230,16 +230,16 @@ impl ScrollingUnit {
 
     /// LocalFrameView::UpdateCompositorScrollAnimations, after PaintClean.
     pub fn UpdateCompositorScrollAnimations(&self) {
-        let frames: Vec<_> = self.frames.borrow().values().cloned().collect();
-        for frame in frames {
+        let frames = Rc::clone(&self.frames.borrow());
+        for frame in frames.values() {
             frame.animators.UpdateCompositorAnimations();
         }
     }
 
     pub fn NotifyScrollAnimationFinished(&self, completion: ScrollAnimationCompletion) {
         // The delegate may detach its frame during the completion callback.
-        let frames: Vec<_> = self.frames.borrow().values().cloned().collect();
-        for frame in frames {
+        let frames = Rc::clone(&self.frames.borrow());
+        for frame in frames.values() {
             if frame.animators.NotifyCompositorAnimation(completion) {
                 break;
             }
@@ -252,13 +252,14 @@ impl ScrollingUnit {
     /// scroll_animator.cc:248-277). True while any animation still runs and
     /// asks for the next frame.
     pub(crate) fn TickAnimations(&self, now: TimeTicks) -> bool {
-        // Snapshot the frames: an animator's offset may detach a frame.
-        let frames: Vec<Rc<FrameScrollState>> = self.frames.borrow().values().cloned().collect();
+        // Pin the same membership for both passes without holding a RefCell
+        // borrow across callbacks. A reentrant detach copies only the map.
+        let frames = Rc::clone(&self.frames.borrow());
         let mut running = false;
-        for state in &frames {
+        for state in frames.values() {
             running |= state.animators.TickAnimations(now);
         }
-        for state in &frames {
+        for state in frames.values() {
             let owners = state.scroll.borrow().clone();
             if let Some(owners) = owners {
                 running |= owners.TickAnimations(now);
@@ -278,7 +279,7 @@ struct FrameScrollFrame {
     frame: InteractionFrameId,
     units: Weak<crate::frame::FrameUnits>,
     /// Every frame's scroll owners (the unit owns them; held weakly).
-    scrolls: Weak<RefCell<HashMap<InteractionFrameId, Rc<FrameScrollState>>>>,
+    scrolls: Weak<FrameScrolls>,
     doors: FrameScrollDoors,
 }
 

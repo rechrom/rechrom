@@ -1013,10 +1013,9 @@ pub trait LocalFrameDOMDispatch {
     fn Selection(
         &self,
     ) -> Rc<interaction_editing::core::editing::local_frame_selection::PageFrameSelection>;
-    /// The frame Document's focus owner (`interaction_focus` DocumentFocus:
-    /// the Document's focused element, its FocusController and its
-    /// AXObjectCache queries).
-    fn GetDocumentFocus(&self) -> Rc<interaction_focus::core::dom::document_focus::DocumentFocus>;
+    /// The active document's focused element, shared by menu placement and
+    /// text-control selection restoration.
+    fn FocusedNodeId(&self) -> Option<u64>;
     /// The EventTarget a node of the frame's Document is dispatched as
     /// (Blink's Node is its own EventTarget); None for another Document's
     /// node. Seam to the hit-testing `dom::Node` until round B2 makes it
@@ -1053,6 +1052,7 @@ pub trait LocalFrameDOMDispatch {
 /// the input.
 // Kept: upward facet (managers -> the frame's event dispatcher in the facade). The one facet of its implementing type, over LocalFrameDOMDispatch (two impls).
 pub trait LocalFrameEventDispatch<'scope>: LocalFrameDOMDispatch {
+    fn PointerSelection(&self) -> Option<&dyn super::event_handler_managers::IPointerSelection<'scope>>;
     /// The frame's interfaces KeyboardEventManager is constructed over for
     /// this call (keyboard_event_manager.cc:193-201).
     fn KeyboardFrame(
@@ -1078,11 +1078,9 @@ pub trait LocalFrameEventDispatch<'scope>: LocalFrameDOMDispatch {
     /// geometry or serialization could not answer); the input fails at its
     /// end.
     fn InputFailed(&self, failure: String);
-    /// MouseEventManager::HandleMouseFocus's frame owners
-    /// (mouse_event_manager.cc:541-639: the Document, its focus owner and
-    /// FocusController, the frame's editing owners and focus event
-    /// dispatch); None (failing the input) without the FocusController.
-    fn MouseFocus(&self) -> Option<super::mouse_focus::FrameMouseFocus<'_>>;
+    /// Borrow focus operations for this turn only, when installed.
+    fn InputFocus(&self) -> Option<&dyn super::input_focus::IInputFocus>;
+    fn HasMousePage(&self) -> bool;
     /// The frame Document's AnchorElementInteractionTracker::
     /// OnMouseMoveEvent (event_handler.cc:1002-1006).
     fn AnchorTrackerOnMouseMove(&self, event: &WebMouseEvent);
@@ -1096,15 +1094,6 @@ pub trait LocalFrameEventDispatch<'scope>: LocalFrameDOMDispatch {
     /// DragController observes while it holds this frame's drag state
     /// (drag_controller.cc ExecutionContextLifecycleObserver).
     fn ExecutionContextIdentity(&self) -> usize;
-    /// LocalFrame::Selection().Contains(point) (frame_selection.cc) over the
-    /// frame's selection geometry; `point` is in the frame's contents.
-    fn FrameSelectionContains(
-        &self,
-        point: interaction_input::public::common::input::web_pointer_properties::PointF,
-    ) -> bool;
-    /// Node::CanStartSelection (node.cc) of one of the frame Document's
-    /// Nodes, over the frame's selection positions.
-    fn CanStartSelection(&self, node: &EventTargetRef) -> bool;
     /// LocalFrame::ContentLayoutObject() is not null.
     fn HasContentLayoutObject(&self) -> bool;
     /// LocalFrame::NotifyUserActivation(kInteraction) (local_frame.cc), as
@@ -1129,10 +1118,6 @@ pub trait LocalFrameEventDispatch<'scope>: LocalFrameDOMDispatch {
     ) -> Option<
         Rc<dyn interaction_default::core::html::forms::file_input_type::FileInputDropOperations + '_>,
     >;
-    /// The frame's editing dispatch (Editor, TextEvent) a drop edits through.
-    fn EditingDispatch(
-        &self,
-    ) -> &dyn interaction_editing::core::editing::editing_event_dispatch::EditingEventDispatch;
     /// Node::StopAutoscroll() of the frame Document's node `node`
     /// (HTMLSelectElement's listbox autoscroll; Node's own is empty).
     fn StopNodeAutoscroll(&self, node: u64);

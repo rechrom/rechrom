@@ -34,13 +34,13 @@ impl EditingEventDispatch for EventDispatcher<'_, '_> {
         &self.document
     }
     fn FrameSelection(&self) -> &Rc<PageFrameSelection> {
-        &self.frame_selection
+        EventDispatcher::FrameSelection(self)
     }
     fn EditingSelectionState(&self) -> Rc<SelectionState> {
         self.units.editing.selections.clone()
     }
     fn EditingOwners(&self) -> Rc<PageEditingOwners> {
-        self.units.editing.editor.clone()
+        self.units.Editor().clone()
     }
     fn InputMethodState(&self) -> Option<Rc<InputMethodControllerState>> {
         EventDispatcher::InputMethodState(self)
@@ -142,7 +142,9 @@ impl EditingEventDispatch for EventDispatcher<'_, '_> {
     }
 
     fn SelectAllSelectControl(&self, node: u64) -> bool {
-        crate::default_actions_unit::input_type::SelectAllSelectControl(&self.Context(), node)
+        self.units.components.default_actions.as_ref().is_some_and(|actions| {
+            actions.SelectAllSelectControl(&crate::engine::components::DispatchContext(self), node)
+        })
     }
     fn ShowSelectionContextMenu(&self) {
         use interaction_input::ui::base::mojom::menu_source_type::MenuSourceType;
@@ -193,7 +195,7 @@ impl EditingEventDispatch for EventDispatcher<'_, '_> {
             _ => return None,
         };
         Some((|| {
-            self.frame_selection.PrepareEditing();
+            self.FrameSelection().PrepareEditing();
             let scroll = self
                 .EditorScroll()
                 .ok_or(EditorCommandError::RequiredPort(

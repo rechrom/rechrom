@@ -1,70 +1,25 @@
 //! The frame owners MouseEventManager::HandleMouseFocus runs over.
 //!
 //! Chromium source: core/input/mouse_event_manager.cc:541-639. The Element
-//! focus queries are the Document's focus owner's (`interaction_focus`
-//! element_mouse_focus: IsMouseFocusable, GetFocusableArea, ...), the
-//! selection reads are the frame's editing owners (`interaction_editing`
-//! editing_owners) and the selection containment is editing's
-//! IsNodeFullyContained, all over the live Document; each EventTarget names
-//! its Node in the frame's Document (Blink's Node is its own EventTarget) and
-//! no tree is retained.
+//! focus queries borrow the current turn's IInputFocus. The
+//! selection queries borrow the current turn's IPointerSelection. Each
+//! EventTarget names its Node in the live Document (Blink's Node is its
+//! own EventTarget) and no tree is retained.
 
-use interaction_editing::core::editing::editing_owners::PageEditingOwners;
+use super::{event_handler_managers::IPointerSelection, input_focus::IInputFocus};
 use interaction_event_dispatch::core::{
     dom::events::{event::EventTargetRef, node_event_targets::DomEventTargets},
     events::ui_event::InputDeviceCapabilitiesRef,
-    input::event_handling_util::WebInputEventResult,
 };
-use interaction_focus::core::{
-    dom::{document_focus::DocumentFocus, element::SelectionBehaviorOnFocus, focus_params::FocusTrigger},
-    page::{focus_controller::FocusEventDispatch, focus_navigation_owner::PageFocusNavigation},
-};
-use layout::values::SelectionState;
-use std::rc::Rc;
 
-use super::mouse_event_manager::{MouseEventManager, MouseEventManagerState};
-
-pub struct FrameMouseFocus<'a> {
-    /// frame_->GetDocument(): the frame's live Document and its Nodes'
-    /// EventTargets.
-    document: Rc<DomEventTargets>,
-    /// The frame's editing owners (Editor and FrameSelection state).
-    editor: Rc<PageEditingOwners>,
-    selections: Rc<SelectionState>,
-    /// The Document's one focus owner, the frame's FocusController and this
-    /// turn's focus event dispatcher.
-    focus: Rc<DocumentFocus>,
-    navigation: Rc<PageFocusNavigation>,
-    focus_dispatch: Rc<dyn FocusEventDispatch + 'a>,
-    /// frame_->GetPage() is not null.
-    has_page: bool,
-    /// frame_->GetPage()->GetFocusController().FocusDocumentView(frame_).
-    focus_document_view: Rc<dyn Fn() + 'a>,
+pub struct FrameMouseFocus<'a, 'scope> {
+    pub document: &'a DomEventTargets,
+    pub selection: Option<&'a dyn IPointerSelection<'scope>>,
+    pub focus: &'a dyn IInputFocus,
+    pub has_page: bool,
 }
 
-impl<'a> FrameMouseFocus<'a> {
-    pub fn new(
-        document: Rc<DomEventTargets>,
-        editor: Rc<PageEditingOwners>,
-        selections: Rc<SelectionState>,
-        has_page: bool,
-        focus: Rc<DocumentFocus>,
-        navigation: Rc<PageFocusNavigation>,
-        focus_document_view: Rc<dyn Fn() + 'a>,
-        focus_dispatch: Rc<dyn FocusEventDispatch + 'a>,
-    ) -> Self {
-        Self {
-            document,
-            editor,
-            selections,
-            focus,
-            navigation,
-            focus_dispatch,
-            has_page,
-            focus_document_view,
-        }
-    }
-
+impl FrameMouseFocus<'_, '_> {
     /// The Document node id of the Element `target` names.
     fn Id(&self, target: &EventTargetRef) -> Option<u64> {
         interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(target)
@@ -75,37 +30,25 @@ impl<'a> FrameMouseFocus<'a> {
         self.document.ResolveTarget(id)
     }
 
-    /// MouseEventManager::HandleMouseFocus over the member's retained state
-    /// (mouse_event_manager.cc:541-639).
-    pub fn HandleMouseFocus(
-        &self,
-        mouse: &Rc<MouseEventManagerState>,
-        hit: &MouseFocusScrollbarHit,
-        capabilities: Option<&InputDeviceCapabilitiesRef>,
-    ) -> WebInputEventResult {
-        MouseEventManager::WithState(mouse.clone()).HandleMouseFocusWithPorts(
-            self,
-            hit,
-            capabilities,
-        )
-    }
-
     // frame_->GetPage() (mouse_event_manager.cc:541-639).
     pub fn HasPage(&self) -> bool {
         self.has_page
     }
     // frame_->Selection() IsRange() / Clear() (mouse_event_manager.cc:541-639).
     pub fn IsRange(&self) -> bool {
-        self.editor.DocumentSelectionIsRange(&self.document.DocumentOwner())
+        self.selection.is_some_and(|selection| selection.IsRange())
     }
     pub fn Clear(&self) {
-        self.selections.Clear()
+        if let Some(selection) = self.selection {
+            selection.ClearSelection();
+        }
     }
     pub fn PseudoElementsFocusableEnabled(&self) -> bool {
         foundation::RuntimeEnabledFeatures::PseudoElementsFocusableEnabled()
     }
     pub fn IsMouseFocusable(&self, element: &EventTargetRef) -> bool {
-        self.Id(element).is_some_and(|id| self.focus.IsMouseFocusable(id))
+        self.Id(element)
+            .is_some_and(|id| self.focus.IsMouseFocusable(id))
     }
 
     pub fn IsFocusedElementInDocument(&self, element: &EventTargetRef) -> bool {
@@ -129,16 +72,8 @@ impl<'a> FrameMouseFocus<'a> {
     }
 
     pub fn IsNodeFullyContainedInSelection(&self, element: &EventTargetRef) -> bool {
-        let Some(selection) = self.selections.DOMSelection() else {
-            return false;
-        };
-        self.document
-            .ReadNode(element, |document, index| {
-                interaction_editing::core::editing::editing_utilities::IsNodeFullyContainedInDOMSelection(
-                    document, &selection, index,
-                )
-            })
-            .unwrap_or(false)
+        self.selection
+            .is_some_and(|selection| selection.IsNodeFullyContainedInSelection(element))
     }
 
     pub fn IsDescendantOfFocusedElement(&self, element: &EventTargetRef) -> bool {
@@ -147,19 +82,14 @@ impl<'a> FrameMouseFocus<'a> {
     }
 
     pub fn GetFocusableArea(&self, element: &EventTargetRef) -> Option<EventTargetRef> {
-        let area = self.focus.GetFocusableArea(self.Id(element)?, &self.navigation)?;
+        let area = self.focus.GetFocusableArea(self.Id(element)?)?;
         self.Target(area)
     }
 
     pub fn FocusDelegatedTargetWithMouseAndResetSelection(&self, element: &EventTargetRef) {
         if let Some(id) = self.Id(element) {
-            self.focus.SetFocusedElementWithMouse(
-                Some(id),
-                SelectionBehaviorOnFocus::kReset,
-                None,
-                FocusTrigger::kUserGesture,
-                self.focus_dispatch.as_ref(),
-            );
+            self.focus
+                .FocusDelegatedTargetWithMouseAndResetSelection(id);
         }
     }
 
@@ -183,27 +113,8 @@ impl<'a> FrameMouseFocus<'a> {
     ) -> bool {
         self.focus.SetFocusedElementWithMouse(
             element.and_then(|element| self.Id(element)),
-            SelectionBehaviorOnFocus::kNone,
-            source_capabilities.cloned(),
-            FocusTrigger::kScript,
-            self.focus_dispatch.as_ref(),
+            source_capabilities,
         )
-    }
-
-    pub fn FocusDocumentView(&self) {
-        (self.focus_document_view)();
-    }
-
-    // Source: mouse_event_manager.cc:724-727; document.cc:6232-6247.
-    // Keep Chromium's live Range owner on PersistentDocument. The target is
-    // resolved again under the mutation borrow because focus listeners may
-    // have synchronously detached it before this stage of the transaction.
-    pub fn SetSequentialFocusNavigationStartingPoint(&self, element: Option<&EventTargetRef>) {
-        let id = element.and_then(|element| self.Id(element));
-        interaction_focus::core::dom::document_focus::SetSequentialFocusNavigationStartingPoint(
-            &self.document.DocumentOwner(),
-            id,
-        );
     }
 }
 

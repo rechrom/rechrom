@@ -17,6 +17,9 @@
 
 use std::rc::Rc;
 
+mod pointer_selection;
+pub use pointer_selection::IPointerSelection;
+
 use super::event_handler::{
     gesture::UnboundedGestureTarget, EventHandlerFrame, EventHandlerTurn, HitTestResult as Hit,
     MouseEventWithHitTestResults, };
@@ -43,7 +46,6 @@ use interaction_editing::core::editing::selection_controller::{
 };
 use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
 use interaction_event_dispatch::core::dom::events::node_event_targets::DomEventTargets;
-use interaction_focus::core::page::focus_controller::FocusDispatchScope;
 use interaction_scrolling::core::input::scroll_manager::ScrollManager;
 use super::pointer_event_manager::{
     PointerEventFeatures, PointerEventManager,
@@ -193,8 +195,6 @@ pub trait KeyboardEventManagerFrame<'f> {
     fn ScrollManager(&self) -> Rc<ScrollManager>;
     /// ui::KeycodeConverter for the input's current key.
     fn KeycodeConverter(&self) -> Rc<KeycodeConverter>;
-    /// The frame's focus event dispatch, which focus navigation runs in.
-    fn FocusScope(&self) -> FocusDispatchScope<'_>;
     /// Sets the Editor's pending edit commands of the key being handled
     /// (WebFrameWidgetImpl::edit_commands_, web_frame_widget_impl.cc:
     /// 4164-4185), consumed once by Editor::HandleKeyboardEvent.
@@ -658,9 +658,9 @@ impl<'t, 'scope> GestureLocalFrame<'t, 'scope> {
     // (annotation_agent_impl.cc), the marker query of the frame's selection
     // geometry.
     pub(crate) fn IsOverSharedHighlight(&self, result: &FrameGestureHit) -> bool {
-        use interaction_editing::core::editing::selection_hit_test::MarkerAnnotationType;
-        super::mouse_selection_frame::AnnotationAtHit(self.turn, self.frame, &*self.dispatcher, &result.result)
-            == Some(MarkerAnnotationType::SharedHighlight)
+        self.dispatcher.PointerSelection().is_some_and(|selection| {
+            selection.IsOverSharedHighlight(self.turn, self.frame, &result.result)
+        })
     }
     // Source: gesture_manager.cc:137-138: event_target->GetDocument().
     // domWindow() of a node of this frame's Document.
@@ -771,9 +771,8 @@ impl<'t, 'scope> GestureLocalFrame<'t, 'scope> {
     // Document (interaction_focus ax_object_cache).
     pub(crate) fn IsInsideFocusableElementOrARIAWidget(&self, node: &EventTargetRef) -> bool {
         interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(node).is_some_and(|id| {
-            self.dispatcher
-                .GetDocumentFocus()
-                .IsInsideFocusableElementOrARIAWidget(id)
+            self.dispatcher.InputFocus()
+                .is_some_and(|focus| focus.IsInsideFocusableElementOrARIAWidget(id))
         })
     }
     // Source: gesture_manager.cc:455: frame_->GetPage()->GetVisualViewport().
@@ -804,80 +803,68 @@ impl FrameSelectionController {
     fn With<'scope>(
         &self,
         turn: &dyn EventHandlerTurn<'scope>,
+        dispatcher: &dyn LocalFrameEventDispatch<'scope>,
         run: &mut dyn FnMut(&SelectionController<'_>, &dyn PreparedSelectionGeometry),
     ) {
-        let dispatcher = turn.Dispatcher(&self.frame_);
-        super::mouse_selection_frame::WithMouseSelection(turn, &self.frame_, &*dispatcher, |selection| {
+        super::mouse_selection_frame::WithMouseSelection(turn, &self.frame_, dispatcher, |selection| {
             run(&selection.Controller(), selection.as_ref())
         })
     }
     // Source: selection_controller.cc SelectionController::InitializeSelectionState
     pub fn InitializeSelectionState<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
-        self.With(turn, &mut |controller, _| controller.InitializeSelectionState())
+        let dispatcher = turn.Dispatcher(&self.frame_);
+        if let Some(selection) = dispatcher.PointerSelection() {
+            selection.InitializeSelectionState(self, turn);
+        }
     }
     // Source: selection_controller.cc SelectionController::NotifySelectionChanged
     pub fn NotifySelectionChanged<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
-        self.With(turn, &mut |controller, _| controller.NotifySelectionChanged())
+        let dispatcher = turn.Dispatcher(&self.frame_);
+        if let Some(selection) = dispatcher.PointerSelection() {
+            selection.NotifySelectionChanged(self, turn);
+        }
     }
     // Source: selection_controller.h:79-81
     pub fn HasExtendedSelection<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> bool {
-        let mut extended = false;
-        self.With(turn, &mut |controller, _| extended = controller.HasExtendedSelection());
-        extended
+        let dispatcher = turn.Dispatcher(&self.frame_);
+        dispatcher.PointerSelection().is_some_and(|selection| {
+            selection.HasExtendedSelection(self, turn)
+        })
     }
     // Source: selection_controller.cc:1142-1181 SelectionController::HandleMousePressEvent
     // (gesture_manager.cc:213-215: the repeated tap-down's mouse press).
     pub fn HandleMousePressEvent<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &WebMouseEvent, result: &Hit) -> bool {
-        let mut handled = false;
-        self.With(turn, &mut |controller, prepared| {
-            handled = controller.HandleMousePressEvent(
-                &MouseEventWithSelectionHit { event, hit: result },
-                prepared,
-            )
-        });
-        super::mouse_selection_frame::ActivateFocusedTextControlSelection(
-            &*turn.Dispatcher(&self.frame_),
-        );
-        handled
+        let dispatcher = turn.Dispatcher(&self.frame_);
+        dispatcher.PointerSelection().is_some_and(|selection| {
+            selection.HandleRepeatedTapDown(self, turn, event, result)
+        })
     }
     // Source: selection_controller.cc:1321-1349
     // SelectionController::HandleGestureLongPress.
     pub fn HandleGestureLongPress<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, result: &Hit) -> bool {
-        let mut handled = false;
-        self.With(turn, &mut |controller, prepared| {
-            handled = controller.HandleGestureLongPress(
-                result,
-                foundation::RuntimeEnabledFeatures::LongPressLinkSelectTextEnabled(),
-                prepared,
-            )
-        });
-        handled
+        let dispatcher = turn.Dispatcher(&self.frame_);
+        dispatcher.PointerSelection().is_some_and(|selection| {
+            selection.HandleGestureLongPress(self, turn, result)
+        })
     }
     // Source: selection_controller.cc:1351-1356
     // SelectionController::HandleGestureTwoFingerTap.
     // (targeted_event.GetHitTestResult() is the only part it reads).
     pub fn HandleGestureTwoFingerTap<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, result: &Hit) {
-        self.With(turn, &mut |controller, prepared| {
-            controller.HandleGestureTwoFingerTap(result, prepared)
-        })
+        let dispatcher = turn.Dispatcher(&self.frame_);
+        if let Some(selection) = dispatcher.PointerSelection() {
+            selection.HandleGestureTwoFingerTap(self, turn, result);
+        }
     }
     pub fn IsSelectionOverLink<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>, result: &Hit, event: &WebMouseEvent) -> bool {
         interaction_editing::core::editing::selection_controller::IsSelectionOverLink(event, result.IsOverLink())
     }
     // Source: selection_controller.cc SelectionController::PassMousePressEventToSubframe
     pub fn PassMousePressEventToSubframe<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &MouseEventWithHitTestResults) {
-        self.With(turn, &mut |controller, prepared| {
-            controller.PassMousePressEventToSubframe(
-                &MouseEventWithSelectionHit {
-                    event: &event.event,
-                    hit: &event.result,
-                },
-                prepared,
-            )
-        });
-        super::mouse_selection_frame::ActivateFocusedTextControlSelection(
-            &*turn.Dispatcher(&self.frame_),
-        );
+        let dispatcher = turn.Dispatcher(&self.frame_);
+        if let Some(selection) = dispatcher.PointerSelection() {
+            selection.PassMousePressEventToSubframe(self, turn, event);
+        }
     }
     /// The member's retained state (SelectionController's fields).
     pub fn State(&self) -> &Rc<SelectionControllerState> {
@@ -894,6 +881,16 @@ pub(crate) struct FrameMousePress<'d, 'scope> {
     drag: FrameMouseDrag<'d, 'scope>,
 }
 impl FrameMousePress<'_, '_> {
+    pub(crate) fn ConvertFromRootFrame(&self, point: PointF) -> PointF {
+        FrameMouseView::new(self.dispatcher).ConvertFromRootFrame(point)
+    }
+    // Document::SetSequentialFocusNavigationStartingPoint (document.cc).
+    pub fn SetSequentialFocusNavigationStartingPoint(&self, n: Option<&EventTargetRef>) {
+        if let Some(focus) = self.dispatcher.InputFocus() {
+            let id = n.and_then(interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId);
+            focus.SetSequentialFocusNavigationStartingPoint(id);
+        }
+    }
     pub(crate) fn ResetDragSource(&self) {
         MouseEventManager::ResetDragSourceWithDragPorts(&self.drag.Ports());
     }
@@ -914,11 +911,11 @@ impl FrameMouseEventManager {
         &self,
         turn: &dyn EventHandlerTurn<'scope>,
         event: &MouseEventWithHitTestResults,
+        dispatcher: &dyn LocalFrameEventDispatch<'scope>,
         run: impl Fn(&MouseEventManager, &FrameMouseDefaults<'_, 'scope>, &MouseDefaultEvent<'_>) -> WebInputEventResult,
     ) -> WebInputEventResult {
-        let dispatcher = turn.Dispatcher(&self.frame_);
         let manager = self.Manager();
-        super::mouse_selection_frame::WithMouseDefaults(turn, &self.frame_, &*dispatcher, |ports| {
+        super::mouse_selection_frame::WithMouseDefaults(turn, &self.frame_, dispatcher, |ports| {
             let hit = MouseDefaultEvent {
                 event: &event.event,
                 result: &event.result,
@@ -970,14 +967,9 @@ impl FrameMouseEventManager {
         pointer_id: i32,
     ) -> DragHandlingResult {
         let dispatcher = turn.Dispatcher(&self.frame_);
-        let manager = self.Manager();
-        let event = manager.PrepareDragDropMouseEvent(dispatcher.Clock(), &gesture.event, pointer_id);
-        let drag = self.Drag(turn, &*dispatcher);
-        manager.HandleDragDropIfPossibleWithPorts(
-            &drag.Ports(),
-            &DragHit { event: &event },
-            gesture.event.primary_pointer_type,
-        )
+        dispatcher.PointerSelection().map_or(DragHandlingResult::kNotHandled, |selection| {
+            selection.HandleDragDropIfPossible(self, turn, gesture, pointer_id)
+        })
     }
     // Source: mouse_event_manager.cc:541-546 SetElementUnderMouse, over the
     // frame's mouse boundary dispatch.
@@ -1027,15 +1019,9 @@ impl FrameMouseEventManager {
     // SelectionController at the last known mouse position).
     pub fn UpdateSelectionForMouseDrag<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
         let dispatcher = turn.Dispatcher(&self.frame_);
-        let has_view = dispatcher.View().is_some();
-        let point = self.state_.LastKnownMousePositionInRootFrame();
-        super::mouse_selection_frame::WithMouseSelection(turn, &self.frame_, &*dispatcher, |selection| {
-            selection.Controller().UpdateSelectionForMouseDragInRootFrame(
-                (point.x() as f64, point.y() as f64),
-                has_view,
-                selection.as_ref(),
-            )
-        });
+        if let Some(selection) = dispatcher.PointerSelection() {
+            selection.UpdateSelectionForMouseDrag(self, turn);
+        }
     }
     // Source: mouse_event_manager.cc HandleMousePressEventUpdateStates: the
     // mouse-down position is frame_->View()->ConvertFromRootFrame(
@@ -1082,7 +1068,7 @@ impl FrameMouseEventManager {
     pub fn HandleMouseFocus<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, result: &Hit, capabilities: &InputDeviceCapabilitiesRef) -> WebInputEventResult {
         let dispatcher = turn.Dispatcher(&self.frame_);
         let manager = self.Manager();
-        let Some(ports) = dispatcher.MouseFocus() else {
+        let Some(focus) = dispatcher.InputFocus() else {
             return WebInputEventResult::kNotHandled;
         };
         // The hit's Scrollbar and whether it is the frame view's
@@ -1106,6 +1092,13 @@ impl FrameMouseEventManager {
             over_scrollbar: result.GetScrollbar().is_some(),
             frame_view_scrollbar,
         };
+        let document = dispatcher.GetDocument();
+        let ports = super::mouse_focus::FrameMouseFocus {
+            document: &document,
+            selection: dispatcher.PointerSelection(),
+            has_page: dispatcher.HasMousePage(),
+            focus,
+        };
         manager.HandleMouseFocusWithPorts(&ports, &hit, Some(capabilities))
     }
     // Source: autoscroll_controller.cc AutoscrollController::Animate, which
@@ -1118,14 +1111,22 @@ impl FrameMouseEventManager {
     // Source: mouse_event_manager.cc:684-769
     pub fn HandleMousePressEvent<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &MouseEventWithHitTestResults) -> WebInputEventResult {
         let dispatcher = turn.Dispatcher(&self.frame_);
+        if let Some(selection) = dispatcher.PointerSelection() {
+            return selection.HandleMousePressEvent(self, turn, event);
+        }
+        // Mouse state, focus navigation and SVG pan also apply to non-selectable frames.
         let document = dispatcher.GetDocument();
         let frame = FrameMousePress {
             dispatcher: &*dispatcher,
             drag: self.Drag(turn, &*dispatcher),
         };
-        self.RunDefault(turn, event, |manager, ports, hit| {
-            manager.HandleMousePressEventWithDefaultPorts(&frame, ports, &document, hit)
-        })
+        let hit = MouseDefaultEvent {
+            event: &event.event,
+            result: &event.result,
+            inner_node: event.result.InnerNode().and_then(|node| document.LiveTarget(*node)),
+            draggable: false,
+        };
+        self.Manager().HandleMousePressEventWithDefaultPorts(&frame, &document, &hit, || (false, false))
     }
     // Source: mouse_event_manager.cc:671-678
     pub fn SetLastKnownMousePosition<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>, event: &WebMouseEvent) {
@@ -1147,14 +1148,8 @@ impl FrameMouseEventManager {
     // Source: mouse_event_manager.cc:818-939
     pub fn HandleMouseDraggedEvent<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &MouseEventWithHitTestResults) -> WebInputEventResult {
         let dispatcher = turn.Dispatcher(&self.frame_);
-        let drag = self.Drag(turn, &*dispatcher);
-        self.RunDefault(turn, event, |manager, ports, hit| {
-            // MouseEventManager::HandleDrag over the frame's drag
-            // transaction (mouse_event_manager.cc:936-1031).
-            let handle_drag = |hit: &MouseDefaultEvent<'_>, initiator| {
-                manager.HandleDragWithPorts(&drag.Ports(), &DragHit { event: hit.event }, initiator)
-            };
-            manager.HandleMouseDraggedEventWithDefaultPorts(ports, &handle_drag, hit)
+        dispatcher.PointerSelection().map_or(WebInputEventResult::kNotHandled, |selection| {
+            selection.HandleMouseDraggedEvent(self, turn, event)
         })
     }
     // Source: mouse_event_manager.cc:1274-1276
@@ -1163,8 +1158,9 @@ impl FrameMouseEventManager {
     }
     // Source: mouse_event_manager.cc:1205-1230
     pub fn HandleMouseReleaseEvent<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &MouseEventWithHitTestResults) -> WebInputEventResult {
-        self.RunDefault(turn, event, |manager, ports, hit| {
-            manager.HandleMouseReleaseEventWithDefaultPorts(ports, hit)
+        let dispatcher = turn.Dispatcher(&self.frame_);
+        dispatcher.PointerSelection().map_or(WebInputEventResult::kNotHandled, |selection| {
+            selection.HandleMouseReleaseEvent(self, turn, event)
         })
     }
     // Source: mouse_event_manager.cc:1256-1263
@@ -1300,18 +1296,12 @@ impl FrameKeyboardEventManager {
             .and_then(|node| turn.Dispatcher(&self.frame_).EventTargetForNode(&node));
         self.With(turn, |manager, frame| {
             let possible = target.and_then(|target| frame.Frame().GetDocument().Node(target));
-            manager.DefaultKeyboardEventHandlerWithFocusScope(
-                event,
-                possible.as_deref(),
-                &frame.FocusScope(),
-            )
+            manager.DefaultKeyboardEventHandler(event, possible.as_deref())
         })
     }
     // Source: keyboard_event_manager.cc DefaultTabEventHandler
     pub fn DefaultTabEventHandler<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &KeyboardEventRef) -> bool {
-        self.With(turn, |manager, frame| {
-            manager.DefaultTabEventHandlerWithFocusScope(event, &frame.FocusScope())
-        })
+        self.With(turn, |manager, _| manager.DefaultTabEventHandler(event))
     }
     // Source: keyboard_event_manager.cc:419-424
     pub fn CapsLockStateMayHaveChanged<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {

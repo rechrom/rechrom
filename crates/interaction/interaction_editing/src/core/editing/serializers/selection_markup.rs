@@ -222,6 +222,15 @@ pub trait MarkupStyleQueries {
     ) -> Result<cssom::CSSInlineStyle, cssom::editing_style::EditingStyleError>;
 }
 
+/// A synchronous walk over one live or staging document. The host holds the
+/// layout lease and the style query for the duration of the walk. Only the
+/// completed UTF-16 markup leaves the borrow.
+pub type MarkupWriter<'a, E> = dyn Fn(
+    &dom::Document,
+    layout::result::LayoutOutput<'_>,
+    &dyn MarkupStyleQueries,
+) -> Result<Vec<u16>, E> + 'a;
+
 pub use crate::core::editing::editing_position_context::{
     SerializeMarkupBody, SerializeMarkupRange, SerializeMarkupRangeWithAncestor,
 };

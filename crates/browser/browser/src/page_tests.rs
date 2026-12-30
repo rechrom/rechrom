@@ -915,6 +915,47 @@ fn viewport_scroll_reaches_window_and_updates_client_rects() {
 }
 
 #[test]
+fn blocking_wheel_reaches_dom_once_and_propagates_cancellation() {
+    crate::test_thread::run(|| {
+        use interaction::input_events::{InputEvent, Offset, WheelEvent, WheelPhase};
+        let root = std::env::temp_dir().join(format!("layoutng-blocking-wheel-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("page.html"),
+            r#"<!doctype html><div id="box" style="height:2000px">scroll</div>
+            <script>
+            var calls = 0;
+            document.getElementById("box").addEventListener("wheel", e => {
+                calls++;
+                e.preventDefault();
+            }, {passive:false});
+            </script>"#,
+        )
+        .unwrap();
+        let trace = Rc::new(RefCell::new(Vec::new()));
+        let frames = Rc::new(RefCell::new(Vec::new()));
+        let mut page = create_page(&root, &trace, &frames);
+        page.OpenSynchronously("https://page.test/page.html", 16384, 4096)
+            .unwrap();
+        let result = page
+            .Dispatch(&InputEvent::Wheel(WheelEvent {
+                compositor_owned: true,
+                phase: WheelPhase::kBegan,
+                position: Offset { x: 16., y: 16. },
+                delta: Offset { x: 0., y: -64. },
+                ..Default::default()
+            }))
+            .unwrap();
+        let check = page
+            .Evaluate("if (calls !== 1) throw Error(calls)", "fixture:wheel")
+            .unwrap();
+        assert!(check.Succeeded(), "{:?}", check.exception);
+        assert!(result.default_prevented);
+        std::fs::remove_dir_all(root).unwrap();
+    });
+}
+
+#[test]
 fn mouse_move_dispatches_dom_boundary_events_in_chromium_order() {
     crate::test_thread::run(|| {
         let root =

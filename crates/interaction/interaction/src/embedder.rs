@@ -82,7 +82,7 @@ pub mod editing {
     pub use interaction_editing::core::editing::local_frame_selection::{
         CompositionTextQuery, CompositionTextResult,
         CurrentDOMSelectionForFocus, DragCaretForSelection, FrameSelectionEffect,
-        EditingMarkupSerializer, FrameSelectionHost, FrameSelectionSettings, FrameSelectionValue,
+        EditingMarkupHost, FrameSelectionHost, FrameSelectionSettings, FrameSelectionValue,
         SelectionTextOverflowOwner,
     };
     pub use interaction_editing::core::editing::serializers::markup_formatter::ResolveUrls;
@@ -90,7 +90,7 @@ pub mod editing {
         MarkupSanitizationHost, MarkupSanitizationLifecycle,
     };
     pub use interaction_editing::core::editing::serializers::selection_markup::{
-        FragmentError, MarkupStyleQueries, SerializeMarkupBody, SerializeMarkupRangeWithAncestor,
+        FragmentError, MarkupStyleQueries, MarkupWriter,
     };
     pub use interaction_editing::core::editing::serializers::styled_markup_accumulator::CreateMarkupOptions;
     pub use interaction_editing::core::editing::serializers::styled_markup_serializer::SerializationError;
@@ -320,3 +320,6 @@ pub mod timing {
 
 pub use crate::engine::lifecycle::{IInteractionEngine, PageInteractionQueries};
 pub use interaction_scrolling::core::frame::local_frame_scroll::TimeTicks as InteractionTimeTicks;
+
+/// Per-Page interaction engines and their borrowed frame context.
+pub use crate::engine::components;

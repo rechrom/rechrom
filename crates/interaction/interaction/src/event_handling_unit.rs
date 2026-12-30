@@ -240,6 +240,31 @@ impl PageInputControllers {
         self.cursor_overridden.get()
     }
 
+    pub(crate) fn FlushScrollbarActivities(&self, root: InteractionFrameId) {
+        let Some(source) = self.Source(root) else { return };
+        let Some(host) = source.interaction.FrameHost() else { return };
+        Self::DispatchScrollbarActivities(&source.interaction, &host, root);
+    }
+
+    fn DispatchScrollbarActivities(
+        frame: &crate::Interaction<'_>,
+        host: &crate::frame_host::FrameHostBinding,
+        root: InteractionFrameId,
+    ) {
+        // Scrollbar::MouseDown / MouseUp / MouseMoved activity the Layout
+        // ScrollableArea recorded (scrollbar.cc) reaches the frame's
+        // scrollbar controls first.
+        if let Some(activities) = (*host.host).MutateLayout(root, |layout| {
+            layout.ScrollMut().TakeNativeScrollbarActivities()
+        }) {
+            if let Some(scroll) = &frame.units.components.scrolling {
+                if let Err(error) = scroll.Activities(frame, activities) {
+                    std::panic::panic_any(error);
+                }
+            }
+        }
+    }
+
     /// EventHandler::UpdateCursor of the local root `root` (event_handler.cc:
     /// 2184-2223), run after each lifecycle and input: the scrollbar
     /// activity Layout recorded reaches the frame's scrollbar controls, then,
@@ -266,18 +291,7 @@ impl PageInputControllers {
         let Some(host) = source.interaction.units.frame_host.borrow().clone() else {
             return CursorUpdate::Failed(ResidentCursorError::MissingFrameGeometry);
         };
-        // Scrollbar::MouseDown / MouseUp / MouseMoved activity the Layout
-        // ScrollableArea recorded (scrollbar.cc) reaches the frame's
-        // scrollbar controls first.
-        if let Some(activities) = (*host.host).MutateLayout(root, |layout| {
-            layout.ScrollMut().TakeNativeScrollbarActivities()
-        }) {
-            if let Err(error) = source.interaction.HandleNativeScrollbarActivities(activities) {
-                std::panic::panic_any(crate::native_interaction::InteractionError::SourceInput(
-                    format!("native scrollbar activity: {error}"),
-                ));
-            }
-        }
+        Self::DispatchScrollbarActivities(&source.interaction, &host, root);
         if self.CursorOverridden() {
             return CursorUpdate::Overridden;
         }
@@ -583,7 +597,7 @@ impl FrameEventHandling {
                 EventHandlerManagers::new(
                     identity.clone(),
                     EventHandlerManagerStates {
-                        selection: self.source_input.selection.clone(),
+                        selection: self.source_input.SelectionController().clone(),
                         mouse: self.source_input.mouse.clone(),
                         keyboard: self.source_input.keyboard.clone(),
                         pointer: self.source_input.pointer.clone(),

@@ -38,8 +38,10 @@ impl interaction_focus::core::page::focus_controller::FocusEventDispatch
         // HTMLInputElement::DispatchFocusInEvent (html_input_element.cc:
         // 402-415): the input's view takes DOMFocusIn before it is dispatched.
         if event_type == "DOMFocusIn" {
-            interaction_default::default_actions_unit::DefaultActions::new(self.Context())
-                .DispatchInputFocusIn(target, related_target, focus_type);
+            if let Some(actions) = &self.units.components.default_actions {
+                let ctx = crate::engine::components::NodeActionContext::new(self);
+                actions.DispatchInputFocusIn(&ctx, target, related_target, focus_type);
+            }
         }
         use interaction_event_dispatch::core::{
             dom::events::event::Bubbles, events::focus_event::FocusEvent as NativeFocusEvent,
@@ -113,18 +115,19 @@ impl interaction_focus::core::page::focus_controller::FocusEventDispatch
             }
             return;
         }
-        use crate::editing_unit::input_method_controller::{PageCompositionGeometry, WillChangeFocus};
-        WillChangeFocus(self, &PageCompositionGeometry(&|_| {
-            if let Some(geometry) = self.turn.editing_geometry {
-                geometry.AssertPrepared();
-            }
-        }));
+        if let Some(editor) = &self.units.components.editing {
+            editor.WillChangeInputMethodFocus(&crate::engine::components::DispatchContext(self));
+        }
     }
     fn StopNodeAutoscroll(&self, node: u64) {
-        crate::default_actions_unit::input_type::StopSelectControlAutoscroll(&self.Context(), node);
+        if let Some(actions) = &self.units.components.default_actions {
+            actions.StopSelectAutoscroll(&crate::engine::components::DispatchContext(self), node);
+        }
     }
     fn DispatchFormControlChangeEvent(&self, target: u64) {
-        self.Context().DispatchChangeEvent(target);
+        if let Some(actions) = &self.units.components.default_actions {
+            actions.ControlChange(&crate::engine::components::DispatchContext(self), target);
+        }
     }
     // Source focus_controller.cc FocusHasChanged / DispatchEventsOnWindowAndFocusedElement:
     // the window gets DispatchEvent(*Event::Create(kFocus or kBlur)).
@@ -140,16 +143,14 @@ impl interaction_focus::core::page::focus_controller::FocusEventDispatch
     // (keyboard_event_manager.cc DefaultKeyboardEventHandler →
     // focusgroup_controller.cc HandleArrowKeyboardEvent).
     fn CaretBrowsingEnabled(&self) -> bool {
-        self.InputFrame()
-            .as_ref()
-            .expect("keyboard LocalFrame input owner")
-            .caret_browsing_enabled
-            .get()
+        self.units.components.handling.as_ref().is_some_and(|handler| {
+            handler.CaretBrowsingEnabled(&crate::engine::components::DispatchContext(self))
+        })
     }
     fn HasActiveEditContext(&self) -> bool {
-        self.InputMethodState()
-            .as_ref()
-            .is_some_and(|state| state.GetActiveEditContext().is_some())
+        self.units.components.editing.as_ref().is_some_and(|editing| {
+            editing.HasActiveEditContext(&crate::engine::components::DispatchContext(self))
+        })
     }
     fn FocusKeyboardTarget(
         &self,
@@ -825,6 +826,13 @@ impl crate::core::input::mouse_event_manager::MouseFrameDispatch
     }
 }
 
+impl FrameDocumentObserver {
+    fn Observed<'a>(&'a self, document: &'a dom::Document, units: &'a crate::frame::FrameUnits)
+        -> crate::engine::components::ObservedDocument<'a> {
+        crate::engine::components::ObservedDocument { document, units, targets: &self.targets }
+    }
+}
+
 impl dom::node_removal_observer::DocumentNodeRemovalObserver for FrameDocumentObserver {
     // Document::DidSplitTextNode / DidMergeTextNodes: SelectionEditor's
     // DidSplitTextNode / DidMergeTextNodes (selection_editor.cc).
@@ -832,11 +840,9 @@ impl dom::node_removal_observer::DocumentNodeRemovalObserver for FrameDocumentOb
         let Some(units) = self.units.upgrade() else {
             return;
         };
-        interaction_editing::core::editing::selection_editor::DidSplitTextNode(
-            document,
-            &units.editing.selections,
-            old,
-        );
+        if let Some(selection) = &units.components.selection {
+            selection.DidSplitTextNode(&self.Observed(document, &units), old);
+        }
     }
     fn DidMergeTextNodes(
         &self,
@@ -849,14 +855,9 @@ impl dom::node_removal_observer::DocumentNodeRemovalObserver for FrameDocumentOb
         let Some(units) = self.units.upgrade() else {
             return;
         };
-        interaction_editing::core::editing::selection_editor::DidMergeTextNodes(
-            document,
-            &units.editing.selections,
-            merged,
-            removed,
-            removed_index,
-            old_length,
-        );
+        if let Some(selection) = &units.components.selection {
+            selection.DidMergeTextNodes(&self.Observed(document, &units), merged, removed, removed_index, old_length);
+        }
     }
     // Document::NotifyUpdateCharacterData: SelectionEditor::
     // DidUpdateCharacterData (selection_editor.cc) keeps the frame's DOM
@@ -872,14 +873,9 @@ impl dom::node_removal_observer::DocumentNodeRemovalObserver for FrameDocumentOb
         let Some(units) = self.units.upgrade() else {
             return;
         };
-        interaction_editing::core::editing::selection_editor::DidUpdateCharacterData(
-            document,
-            &units.editing.selections,
-            node,
-            offset,
-            old_length,
-            new_length,
-        );
+        if let Some(selection) = &units.components.selection {
+            selection.DidUpdateCharacterData(&self.Observed(document, &units), node, offset, old_length, new_length);
+        }
     }
     // Document::NodeWillBeRemoved, document.cc:6431-6478. The DOM calls this
     // after Range's fixup (document.cc:6455-6457) for the connected subtree
@@ -892,48 +888,17 @@ impl dom::node_removal_observer::DocumentNodeRemovalObserver for FrameDocumentOb
         let Some(units) = self.units.upgrade() else {
             return;
         };
-        let source_input = &units.event_handling.source_input;
-        // SelectionEditor::NodeWillBeRemoved (selection_editor.cc, the
-        // Document's SynchronousMutationObserver): the frame's DOM selection
-        // endpoints leave the removed subtree (ComputePositionForNodeRemoval).
-        // FrameSelection::NodeWillBeRemoved (frame_selection.cc:537-553) then
-        // only closes typing outside execCommand.
-        interaction_editing::core::editing::selection_editor::NodeWillBeRemoved(
-            document,
-            &units.editing.selections,
-            node,
-        );
-        // ◆ EventHandlingUnit: EventHandler::NodeWillBeRemoved.
-        {
-            // The removed Node as its EventTarget (no DOM reborrow).
-            let target = self.targets.Target(document.NodeHandle(node));
-            let relations = MouseRemovalRelations {
-                document,
-                targets: &self.targets,
-            };
-            crate::core::input::mouse_event_manager::MouseEventManager::WithState(
-                source_input.mouse.clone(),
-            )
-            .NodeWillBeRemovedWithRelations(
-                &relations,
-                foundation::RuntimeEnabledFeatures::BoundaryEventDispatchTracksNodeRemovalEnabled(),
-                &target,
-            );
-            source_input.pointer.NodeWillBeRemovedWithRelations(
-                &relations,
-                foundation::RuntimeEnabledFeatures::BoundaryEventDispatchTracksNodeRemovalEnabled(),
-                &target,
-            );
+        let ctx = self.Observed(document, &units);
+        if let Some(selection) = &units.components.selection {
+            selection.NodeWillBeRemoved(&ctx, node);
         }
-        // ◆ EditingUnit (DragController's drag caret, the Page's DragCaret):
-        // DragCaret::NodeWillBeRemoved for a node in the active Document
-        // (n.InActiveDocument(); the DOM reports only connected roots).
+        if let Some(handling) = &units.components.handling {
+            handling.NodeWillBeRemoved(&ctx, node);
+        }
         if document.IsActive() {
-            units.event_handling.DragController().DragCaretNodeWillBeRemoved(
-                &self.targets.DocumentOwner(),
-                document,
-                node,
-            );
+            if let Some(editing) = &units.components.editing {
+                editing.DragCaretNodeWillBeRemoved(&ctx, node);
+            }
         }
     }
 
@@ -945,11 +910,10 @@ impl dom::node_removal_observer::DocumentNodeRemovalObserver for FrameDocumentOb
         let Some(units) = self.units.upgrade() else {
             return;
         };
-        crate::frame::Interaction::ForFrameUnits(units).RemoveFocusedElementOfSubtree(
-            &self.targets.DocumentOwner(),
-            node_id,
-            among_children_only,
-        );
+        if let Some(focus) = &units.components.focus {
+            let frame = crate::frame::Interaction::ForFrameUnits(units.clone());
+            focus.RemoveSubtree(&frame, &self.targets.DocumentOwner(), node_id, among_children_only);
+        }
     }
 
     // Element::RemovedFrom → EventHandler::ElementRemoved
@@ -961,11 +925,12 @@ impl dom::node_removal_observer::DocumentNodeRemovalObserver for FrameDocumentOb
         let Some(units) = self.units.upgrade() else {
             return;
         };
-        let target = self.targets.Target(document.NodeHandle(node));
-        units.event_handling.source_input.pointer.ElementRemoved(&target);
-        let wheel = units.scrolling.native_wheel.borrow().clone();
-        if let Some(wheel) = wheel {
-            wheel.WheelElementRemoved(Some(&target));
+        let ctx = self.Observed(document, &units);
+        if let Some(handling) = &units.components.handling {
+            handling.ElementRemoved(&ctx, node);
+        }
+        if let Some(scroll) = &units.components.scrolling {
+            scroll.ElementRemoved(&ctx, node);
         }
     }
 }
@@ -1064,9 +1029,9 @@ pub struct FrameEventDispatcher {
     /// ◆ FocusUnit: the Document's one focus owner (`DocumentFocus`), kept
     /// under its former name: the Document's live Layout, lifecycle and
     /// FrameSelection are read through it at every focus-dependent step.
-    pub(crate) focus_services: Rc<interaction_focus::core::dom::document_focus::DocumentFocus>,
+    pub(crate) focus_services: Option<Rc<interaction_focus::core::dom::document_focus::DocumentFocus>>,
     /// ◆ EditingUnit: the frame's FrameSelection for the current Document.
-    pub(crate) frame_selection: Rc<crate::editing_unit::frame_selection::PageFrameSelection>,
+    pub(crate) frame_selection: Option<Rc<crate::editing_unit::frame_selection::PageFrameSelection>>,
 }
 
 impl FrameEventDispatcher {
@@ -1077,13 +1042,20 @@ impl FrameEventDispatcher {
         slot: &RefCell<Option<Rc<Self>>>,
         state: Rc<PageDispatchState>,
         output: &crate::interaction_contract::InteractionOutputEmitter,
-        focus_services: Rc<interaction_focus::core::dom::document_focus::DocumentFocus>,
-        frame_selection: Rc<crate::editing_unit::frame_selection::PageFrameSelection>,
+        focus_services: Option<Rc<interaction_focus::core::dom::document_focus::DocumentFocus>>,
+        frame_selection: Option<Rc<crate::editing_unit::frame_selection::PageFrameSelection>>,
     ) -> Rc<Self> {
+        fn same_owner<T>(a: &Option<Rc<T>>, b: &Option<Rc<T>>) -> bool {
+            match (a, b) {
+                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+        }
         if let Some(dispatcher) = slot.borrow().as_ref() {
             if Rc::ptr_eq(&dispatcher.state, &state)
-                && Rc::ptr_eq(&dispatcher.focus_services, &focus_services)
-                && Rc::ptr_eq(&dispatcher.frame_selection, &frame_selection)
+                && same_owner(&dispatcher.focus_services, &focus_services)
+                && same_owner(&dispatcher.frame_selection, &frame_selection)
             {
                 return dispatcher.clone();
             }
@@ -1198,6 +1170,29 @@ impl std::ops::Deref for EventDispatcher<'_, '_> {
 /// Editor::Command execution failures (`interaction_editing`).
 pub use interaction_editing::core::editing::editing_event_dispatch::EditorCommandError;
 impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
+    pub(crate) fn HandlePopupInput(
+        &self,
+        input: crate::engine::components::PopupInput<'_>,
+    ) -> Result<(), crate::embedder::popup::PointerDomError> {
+        if let Some(actions) = &self.units.components.default_actions {
+            actions.HandlePopupInput(&crate::engine::components::DispatchContext(self), input)?;
+        }
+        Ok(())
+    }
+
+    /// LocalFrame::SetHadUserInteraction. History activation reaches the
+    /// Page even when the Document has no popup or CloseWatcher stack.
+    pub(crate) fn NotifyWidgetUserInteraction(&self) {
+        use crate::interaction_contract::{InteractionEffect, InteractionOutput};
+        let now = self.EventClock().Now();
+        if let Some(actions) = &self.units.components.default_actions {
+            actions.DidActivate(&crate::engine::components::DispatchContext(self), now);
+        }
+        self.InteractionOutput()(InteractionOutput::Effect(
+            InteractionEffect::NotifyHistoryUserActivation(now),
+        ));
+    }
+
     fn HostInputElement(&self, target: Option<u64>) -> Option<u64> {
         let owner = self.document.borrow();
         let document = owner.GetDocument();
@@ -1225,8 +1220,11 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         };
         // ◆ FocusUnit: the Document's focus owner, with this turn's
         // dispatcher for the focus events.
+        let Some(focus) = &self.focus_services else {
+            return DispatchEventResult::default();
+        };
         match event.r#type {
-            FocusEventType::kFocus => self.focus_services.Focus(target, true, self),
+            FocusEventType::kFocus => focus.Focus(target, true, self),
             FocusEventType::kSelectFocus => {
                 // TextControlElement::select: focus with kNone and restore the
                 // range just set (RestoreCachedSelection). The kRestore focus
@@ -1242,9 +1240,9 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
                     }),
                     ..FocusParams::default()
                 };
-                self.focus_services.FocusWithParams(target, &params, self);
+                focus.FocusWithParams(target, &params, self);
             }
-            FocusEventType::kBlur => self.focus_services.Blur(target, self),
+            FocusEventType::kBlur => focus.Blur(target, self),
         }
         DispatchEventResult {
             target_node_id: Some(target),
@@ -1267,14 +1265,14 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         let result = crate::editing_unit::input_method_controller::DispatchPageCompositionEvent(
             self.document.clone(),
             self,
-            self.units.editing.editor.clone(),
+            self.units.Editor().clone(),
             self.units.editing.selections.clone(),
             self.units.state.clone(),
             self.emit.clone(),
             self.InputMethodState()
                 .clone()
                 .expect("native dispatcher has InputMethodController state"),
-            Some(self.frame_selection.clone()),
+            self.frame_selection.clone(),
             event,
             &crate::editing_unit::input_method_controller::PageCompositionGeometry(&prepare),
         );
@@ -1297,14 +1295,14 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         let result = crate::editing_unit::input_method_controller::DispatchPageTextInputEvent(
             self.document.clone(),
             self,
-            self.units.editing.editor.clone(),
+            self.units.Editor().clone(),
             self.units.editing.selections.clone(),
             self.units.state.clone(),
             self.emit.clone(),
             self.InputMethodState()
                 .clone()
                 .expect("native dispatcher has InputMethodController state"),
-            Some(self.frame_selection.clone()),
+            self.frame_selection.clone(),
             event,
             &crate::editing_unit::input_method_controller::PageCompositionGeometry(&prepare),
         );
@@ -1322,7 +1320,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         *self.turn.input_dispatch_result.borrow_mut() = Some(result);
     }
     pub(crate) fn FrameSelection(&self) -> &Rc<crate::editing_unit::frame_selection::PageFrameSelection> {
-        &self.frame_selection
+        self.frame_selection.as_ref().expect("native editing requires a bound selection")
     }
     /// The canonical descriptor selects source execution; native selectors
     /// never create a second name-to-operation table in the dispatcher.
@@ -1330,7 +1328,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         self.units.editing.selections.clone()
     }
     pub(crate) fn EditingOwners(&self) -> Rc<PageEditingOwners> {
-        self.units.editing.editor.clone()
+        self.units.Editor().clone()
     }
     pub(crate) fn EditorCommandMutationEmitter(&self) -> InteractionDOMMutationEmitter {
         self.emit.clone()
@@ -1410,8 +1408,10 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         &self,
     ) -> Result<foundation::WritingMode, &'static str> {
         use crate::editing_unit::frame_selection::{CompositionTextQuery, CompositionTextResult};
-        let node = self
-            .FrameSelection()
+        let Some(selection) = &self.frame_selection else {
+            return Ok(foundation::WritingMode::kHorizontalTb);
+        };
+        let node = selection
             .Current()
             .and_then(|selection| selection.focus.node_id)
             .or(self.units.state.borrow().focused_element.map(dom::Element::Id));
@@ -1435,9 +1435,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         }
         // Text/Document nodes use their own native LayoutObject style. An
         // ancestor's CSSOM style is not a replacement for that source owner.
-        match self
-            .FrameSelection()
-            .CompositionText(CompositionTextQuery::NodeWritingMode(node))
+        match selection.CompositionText(CompositionTextQuery::NodeWritingMode(node))
         {
             Some(CompositionTextResult::NodeWritingMode(mode)) => {
                 Ok(mode.unwrap_or(foundation::WritingMode::kHorizontalTb))
@@ -1478,7 +1476,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         &self,
     ) -> Option<Rc<interaction_editing::core::editing::ime::input_method_controller::InputMethodControllerState>>
     {
-        Some(self.units.editing.input_method_state.borrow().clone())
+        Some(self.units.editing.InputMethodState())
     }
     pub(crate) fn InputFrame(&self) -> Option<Rc<crate::event_handling_unit::source_input_managers::PointerFrameInputState>> {
         Some(self.units.event_handling.source_input.pointer_frame.clone())
@@ -1583,7 +1581,9 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         let Some(id) = HostTargetId(target) else {
             return;
         };
-        self.focus_services.FocusWithParams(id, params, self);
+        if let Some(focus) = &self.focus_services {
+            focus.FocusWithParams(id, params, self);
+        }
     }
 
     /// Accessibility and other source callers enter the same native simulated
@@ -1643,7 +1643,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
 
     pub(crate) fn KeyboardFrameHasComposition(&self) -> Option<bool> {
         let focused = self.units.state.borrow().focused_element?.Id();
-        Some(self.units.editing.editor.HasComposition(focused))
+        Some(self.units.Editor().HasComposition(focused))
     }
 
     pub(crate) fn CompositionDispatchEvent(
@@ -1852,10 +1852,6 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     /// current turn: the live DOM owner, the unit state, the turn's script
     /// invocation and form continuation, and this dispatcher as its host.
     pub(crate) fn Context(&self) -> InputTypeContext<'frame> {
-        (self.units.operations.default_actions)(self)
-    }
-
-    pub(crate) fn DefaultActionContext(&self) -> InputTypeContext<'frame> {
         InputTypeContext {
             anchor_navigation: self
                 .InputFrame()
@@ -1869,7 +1865,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             }),
             event_targets: self.targets.clone(),
             script_invocation: self.turn.script_invocation,
-            selection_controller_state: self.units.event_handling.source_input.selection.clone(),
+            selection_controller_state: self.units.event_handling.source_input.SelectionController().clone(),
             clock: self.units.event_dispatch.clock.clone(),
             output: self.units.output.borrow().clone(),
             default_action_state: self.units.default_actions.default_action_state.clone(),
@@ -1883,8 +1879,8 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
 
     /// The frame's Document focus owner (FocusUnit) lent to this turn's
     /// focus event dispatcher, for the default actions' focus edges.
-    pub(crate) fn DefaultActionsFocus(&self) -> interaction_focus::core::dom::document_focus::DocumentFocusTurn<'frame> {
-        self.focus_services.ForTurn(Rc::new(self.clone()))
+    pub(crate) fn DefaultActionsFocus(&self) -> Option<interaction_focus::core::dom::document_focus::DocumentFocusTurn<'frame>> {
+        Some(self.focus_services.as_ref()?.ForTurn(Rc::new(self.clone())))
     }
 
     pub(crate) fn HasEventListeners(&self, target: &EventTargetRef, event_type: &str) -> bool {
@@ -2039,10 +2035,10 @@ impl crate::core::input::event_handler::LocalFrameDOMDispatch for EventDispatche
     fn Selection(
         &self,
     ) -> Rc<interaction_editing::core::editing::local_frame_selection::PageFrameSelection> {
-        self.frame_selection.clone()
+        self.FrameSelection().clone()
     }
-    fn GetDocumentFocus(&self) -> Rc<interaction_focus::core::dom::document_focus::DocumentFocus> {
-        self.focus_services.clone()
+    fn FocusedNodeId(&self) -> Option<u64> {
+        self.units.state.borrow().focused_element.map(dom::Element::Id)
     }
     fn EventTargetForNode(
         &self,
@@ -2080,7 +2076,7 @@ impl crate::core::input::event_handler::LocalFrameDOMDispatch for EventDispatche
         self.units.state.borrow().active_element.is_some()
     }
     fn HasFrame(&self) -> bool {
-        self.focus_services.lifecycle.HasFrame()
+        self.document.borrow().GetDocument().IsActive()
     }
     fn UpdateDocumentHoverActiveState(
         &self,

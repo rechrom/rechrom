@@ -212,7 +212,7 @@ pub fn TakePopupTask(document: &InteractionDocument, handle: FrameTaskHandle) ->
 pub struct PopupLifecycle<'a> {
     context: InputTypeContext<'a>,
     history_activation: Rc<RefCell<HistoryUserActivationState>>,
-    focus: Rc<DocumentFocus>,
+    focus: Option<Rc<DocumentFocus>>,
     navigation: Option<Rc<PageFocusNavigation>>,
 }
 
@@ -220,7 +220,7 @@ impl<'a> PopupLifecycle<'a> {
     pub fn new(
         context: InputTypeContext<'a>,
         frame: &FrameDefaultActions,
-        focus: Rc<DocumentFocus>,
+        focus: Option<Rc<DocumentFocus>>,
         navigation: Option<Rc<PageFocusNavigation>>,
     ) -> Self {
         Self {
@@ -582,7 +582,8 @@ impl PopupLifecycle<'_> {
     }
     // HTMLDialogElement::SetFocusForDialog (html_dialog_element.cc).
     pub(crate) fn SetFocusForDialog(&self, node: u64) {
-        self.focus.lifecycle.UpdateStyleAndLayoutTreeForElement(node);
+        let Some(focus) = &self.focus else { return };
+        focus.lifecycle.UpdateStyleAndLayoutTreeForElement(node);
         if foundation::RuntimeEnabledFeatures::DialogNewFocusBehaviorEnabled() {
             self.SetFocusForDialogNewBehavior(node);
         } else {
@@ -679,8 +680,8 @@ impl PopupLifecycle<'_> {
     }
     /// The Document's focus-delegate reads (the Document-backed
     /// FocusDelegateTree with the frame's FocusController).
-    fn FocusDelegates(&self) -> DocumentFocusDelegates<'_> {
-        self.focus.FocusDelegates(self.navigation.as_deref())
+    fn FocusDelegates(&self) -> Option<DocumentFocusDelegates<'_>> {
+        Some(self.focus.as_ref()?.FocusDelegates(self.navigation.as_deref()))
     }
     fn Write<T>(&self, write: impl FnOnce(&mut dom::Document) -> T) -> T {
         let mut owner = self.context.document.borrow_mut();
@@ -881,7 +882,8 @@ impl PopupLifecycle<'_> {
         self.context.host.LastKnownMousePositionInViewport()
     }
     pub(crate) fn UpdateStyleAndLayoutTreeForElement(&self, node: u64) {
-        self.focus.lifecycle.UpdateStyleAndLayoutTreeForElement(node);
+        let Some(focus) = &self.focus else { return };
+        focus.lifecycle.UpdateStyleAndLayoutTreeForElement(node);
     }
     pub(crate) fn AbsoluteQuads(
         &self,
@@ -1131,7 +1133,7 @@ impl PopupLifecycle<'_> {
     // FlatTreeTraversal skips the children of nested dialogs, but still
     // considers the nested dialog element itself.
     fn SetFocusForDialogLegacy(&self, dialog: u64) {
-        let t = self.FocusDelegates();
+        let Some(t) = self.FocusDelegates() else { return };
         if !PopupLifecycle::Connected(self, dialog) {
             return;
         }
@@ -1163,7 +1165,7 @@ impl PopupLifecycle<'_> {
     // Source: html_dialog_element.cc:672-705 HTMLDialogElement::
     // SetFocusForDialog under DialogNewFocusBehavior.
     fn SetFocusForDialogNewBehavior(&self, dialog: u64) {
-        let t = self.FocusDelegates();
+        let Some(t) = self.FocusDelegates() else { return };
         self.SetDialogPreviouslyFocusedElement(dialog, t.FocusedElement());
         let mut control = focus_delegate::GetFocusDelegate(&t, dialog, false);
         if t.IsAutofocusable(dialog) {
@@ -1684,15 +1686,17 @@ impl PopupLifecycle<'_> {
         Ok(())
     }
     pub(crate) fn FocusOnShow(&self, node: u64) {
-        self.focus.lifecycle.UpdateStyleAndLayoutTreeForElement(node);
-        if self.FocusDelegates().IsDialog(node) {
+        let Some(focus) = &self.focus else { return };
+        focus.lifecycle.UpdateStyleAndLayoutTreeForElement(node);
+        let delegates = focus.FocusDelegates(self.navigation.as_deref());
+        if delegates.IsDialog(node) {
             self.SetFocusForDialogNewBehavior(node);
             return;
         }
-        let control = if self.FocusDelegates().IsAutofocusable(node) {
+        let control = if delegates.IsAutofocusable(node) {
             Some(node)
         } else {
-            focus_delegate::GetAutofocusDelegate(&self.FocusDelegates(), node)
+            focus_delegate::GetAutofocusDelegate(&delegates, node)
         };
         if let Some(control) = control {
             PopupLifecycle::Focus(self, control, false);
@@ -2624,6 +2628,6 @@ impl PopupLifecycle<'_> {
     /// and the retained native focusability services used by popover/dialog focus.
     pub fn DocumentAutofocusDelegate(&self) -> Option<u64> {
         let root = self.Read(|document| document.RootHandle().Id());
-        focus_delegate::GetAutofocusDelegate(&self.FocusDelegates(), root)
+        focus_delegate::GetAutofocusDelegate(&self.FocusDelegates()?, root)
     }
 }

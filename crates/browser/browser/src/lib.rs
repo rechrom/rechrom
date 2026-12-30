@@ -11,6 +11,15 @@ use layout::LayoutRegistry;
 pub use document::{engine::IDocumentEngine, DocumentEngine};
 pub use loader::{FrameLoader as FrameLoaderEngine, FrameLoaderQueries, IFrameLoaderEngine};
 pub use interaction::{embedder::{IInteractionEngine, PageInteractionQueries}, InteractionEngine};
+pub use interaction::embedder::components::{
+    InteractionComponents, IEventDispatchEngine, EventDispatchEngine,
+    IEventHandlingEngine, EventHandlingEngine, WheelEventHandlingEngine, IHitTestingEngine, HitTestingEngine,
+    IScrollingEngine, ScrollingEngine, IFocusEngine, FocusEngine, IInputFocus, FocusContext, FocusParams,
+    ISelectionFocus, SelectionFocusContext, IPointerSelection, PointerSelectionContext,
+    ISelectionEngine, SelectionEngine, SelectionGeometry, SelectionHit, LayoutSelectionVisitor,
+    IEditingEngine, EditingEngine, KeyboardEditContext,
+    IDefaultActionEngine, DefaultActionEngine, PopupInput,
+};
 pub use style::{queries::IStyleEngine, StyleEngine};
 pub use layout::{lifecycle::ILayoutEngine, LayoutEngine};
 pub use paint::{queries::IPaintEngine, PaintEngine};

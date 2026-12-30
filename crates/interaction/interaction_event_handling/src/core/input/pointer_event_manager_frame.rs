@@ -640,7 +640,7 @@ impl FramePointerFrame<'_, '_> {
     // Element::IsMouseFocusable (element.cc:8994-9017), the Document's focus
     // query (interaction_focus element_mouse_focus).
     pub fn IsMouseFocusable(&self, id: u64) -> bool {
-        self.dispatcher.GetDocumentFocus().IsMouseFocusable(id)
+        self.dispatcher.InputFocus().is_some_and(|focus| focus.IsMouseFocusable(id))
     }
     pub fn ChildrenOrSiblingsAffectedByActiveOrHover(&self, id: u64) -> bool {
         self.view.ChildrenOrSiblingsAffectedByActiveOrHover(id)

@@ -4,7 +4,7 @@
 //! Paint, Compositor, render target, scheduler, or Page presentation owner.
 use dom::{DOMLayoutMutations, Document, DOM};
 use interaction::embedder::editing::{MarkupSanitizationHost, MarkupSanitizationLifecycle};
-use interaction::embedder::editing::{FragmentError, MarkupStyleQueries, SerializeMarkupBody};
+use interaction::embedder::editing::{FragmentError, MarkupStyleQueries, MarkupWriter};
 use layout::mutation::LayoutMutation;
 use layout::values::{FrameEnvironment, Size, ViewportGeometry};
 use layout::LayoutEngine;
@@ -79,10 +79,10 @@ impl MarkupStyleQueries for MarkupStyles<'_> {
     }
 }
 impl MarkupSanitizationLifecycle for StagingLifecycle {
-    fn SerializeBodyWithInlineStyles(
+    fn WithMarkupView(
         &mut self,
         document: &mut DOM,
-        body: usize,
+        write: &MarkupWriter<'_, FragmentError>,
     ) -> Result<Vec<u16>, FragmentError> {
         let mut heap = foundation::LayoutHeapScope::new();
         heap.DeferCollection();
@@ -146,11 +146,7 @@ impl MarkupSanitizationLifecycle for StagingLifecycle {
             style: &self.style,
             document: document.GetDocument(),
         };
-        SerializeMarkupBody(document.GetDocument(), output, &styles, body)
-            .map_err(|error| match error {
-                interaction::embedder::editing::SerializationError::UnsupportedResource => FragmentError::UnsupportedResource,
-                _ => FragmentError::RequiresStyleSanitization,
-            })
+        write(document.GetDocument(), output, &styles)
     }
     fn Shutdown(&mut self, document: &mut DOM) {
         // Document::Shutdown detaches Layout before detaching the Style owner.

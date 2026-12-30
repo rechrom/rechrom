@@ -49,6 +49,7 @@ pub struct Interaction<'a> {
 /// The frame's persistent interaction state, by unit.
 pub(crate) struct FrameUnits {
     /// Installed once with the units, shared by every listener scope.
+    pub(crate) components: Rc<crate::engine::components::InteractionComponents>,
     pub(crate) operations: &'static crate::page_interaction::FrameOperations,
     /// FrameScheduler task bodies are shared by all listener scopes.
     pub(crate) tasks: Rc<crate::frame_tasks::FrameTaskQueue>,
@@ -234,8 +235,8 @@ pub struct PreparedDocumentEditorCommand<'a> {
     dispatcher: EventDispatcher<'a, 'a>,
     command: interaction_editing::core::editing::commands::editor_command_table::EditingCommandType,
 }
-impl PreparedDocumentEditorCommand<'_> {
-    pub fn IsValueInterpretedAsHtml(&self) -> bool {
+impl crate::engine::components::IPreparedEditorCommand for PreparedDocumentEditorCommand<'_> {
+    fn IsValueInterpretedAsHtml(&self) -> bool {
         use interaction_editing::core::editing::commands::editor_command_table::{
             EditingCommandType as C, EditorCommandSource as S,
         };
@@ -244,7 +245,7 @@ impl PreparedDocumentEditorCommand<'_> {
                 .dispatcher
                 .EditorCommandSupported(self.command, S::kDom)
     }
-    pub fn Execute(
+    fn Execute(
         &self,
         value: &str,
     ) -> Result<bool, crate::event_dispatch_unit::dispatcher::EditorCommandError> {
@@ -303,16 +304,27 @@ impl<'a> Interaction<'a> {
         selections: Rc<layout::values::SelectionState>,
         clock: Rc<dyn interaction_event_dispatch::core::dom::events::event::EventClock>,
     ) -> Self {
+        Self::from_components(Rc::new(Default::default()),emit,listeners,selections,clock)
+    }
+
+    pub(crate) fn from_components(
+        components: Rc<crate::engine::components::InteractionComponents>,
+        emit: InteractionOutputEmitter,
+        listeners: Option<EventListenerDispatcher<'a>>,
+        selections: Rc<layout::values::SelectionState>,
+        clock: Rc<dyn interaction_event_dispatch::core::dom::events::event::EventClock>,
+    ) -> Self {
         Self {
             units: Rc::new(FrameUnits {
-                operations: &crate::page_interaction::FrameOperations::FULL,
+                operations: &crate::page_interaction::FrameOperations::CORE,
                 tasks: Default::default(),
                 emit,
                 state: Rc::new(RefCell::new(InteractionState::default())),
                 event_handling: Rc::new(crate::event_handling_unit::FrameEventHandling::new()),
                 event_dispatch: Rc::new(crate::event_dispatch_unit::FrameEventDispatch::new(clock)),
                 focus: crate::focus_unit::FrameFocus::default(),
-                editing: Rc::new(crate::editing_unit::FrameEditing::new(selections)),
+                editing: Rc::new(crate::editing_unit::FrameEditing::new(selections, &components)),
+                components,
                 default_actions: FrameDefaultActions::new(),
                 scrolling: FrameScrolling {
                     native_wheel: Rc::new(RefCell::new(None)),
@@ -505,10 +517,9 @@ impl<'a> Interaction<'a> {
         document: &InteractionDocument,
         now: interaction_input::base::time::time::TimeTicks,
     ) {
-        self.Dispatcher(document, None).PopupLifecycle().RecordHadUserInteraction(
-            true,
-            now,
-        );
+        if let Some(actions) = &self.units.components.default_actions {
+            actions.RecordUserInteraction(self, document, now);
+        }
     }
     /// Page calls this on each live local frame after the typed consumption
     /// effect. It deliberately leaves transient activation unchanged.
@@ -767,13 +778,13 @@ impl<'a> Interaction<'a> {
         }))
     }
     pub(crate) fn DocumentActiveElementNode(&self) -> Option<u64> {
-        self.units.focus.focus_navigation.borrow().as_ref()?.ActiveElementNode()
+        self.units.components.focus.as_ref()?.ActiveElement(self)
     }
     /// TextInputStateChanged for a focused text control. The platform host
     /// borrows this already-owned value/selection state; it never reaches back
     /// into DOM or editing owners while AppKit synchronously queries the IME.
     pub(crate) fn TextInputState(&self, document: &InteractionDocument) -> Option<TextInputState> {
-        (self.units.operations.text_input)(self, document)
+        self.units.components.editing.as_ref()?.TextInputState(self, document)
     }
 
     pub(crate) fn ReadTextInputState(&self, document: &InteractionDocument) -> Option<TextInputState> {
@@ -833,20 +844,14 @@ impl<'a> Interaction<'a> {
         .unwrap_or(false)
     }
     pub(crate) fn DocumentHasFocus(&self, page_active: bool, page_focused: bool) -> bool {
-        self.units.focus.focus_navigation
-            .borrow()
-            .as_ref()
-            .is_some_and(|owner| owner.DocumentHasFocus(page_active, page_focused))
-    }
-    pub(crate) fn FocusControllerOwner(
-        &self,
-    ) -> Option<Rc<interaction_focus::core::page::focus_controller::FocusController>> {
-        Some(self.units.focus.focus_navigation.borrow().as_ref()?.ControllerOwner())
+        self.units.components.focus.as_ref()
+            .is_some_and(|focus| focus.DocumentHasFocus(self, page_active, page_focused))
     }
     /// The same retained FrameSelection that handles focus, editing and
     /// gesture transactions. Query services borrow this identity directly.
     /// Widget-level cursor control precedes ordinary gesture dispatch.
     pub fn WillHandleCursorControlGesture(&self, event: &WebGestureEvent) -> bool {
+        let Some(selection) = &self.units.components.selection else { return false };
         if !self
             .units.event_handling.widget_cursor_control
             .borrow_mut()
@@ -854,12 +859,10 @@ impl<'a> Interaction<'a> {
         {
             return false;
         }
-        if let Some(selection) = self.FrameSelectionOwner() {
-            let point = event.PositionInWidget();
-            // The embedding completes the selection lifecycle before this
-            // source call, and FrameSelection uses its live point-position port.
-            selection.MoveCaretSelection((point.x() as i32, point.y() as i32));
-        }
+        let point = event.PositionInWidget();
+        selection.MoveHandle(self, crate::mutation::SelectionEdit::MoveCaret(
+            (point.x() as i32, point.y() as i32),
+        ));
         true
     }
     pub(crate) fn FrameSelectionOwner(
@@ -953,6 +956,10 @@ impl<'a> Interaction<'a> {
     /// publishes its live endpoints through the translated FrameSelection
     /// lifecycle, including typing closure, focus and selectionchange effects.
     pub fn SetDOMSelectionFromRange(&self, range: Option<dom::DOMStaticRange>) -> bool {
+        self.units.components.selection.as_ref().is_some_and(|engine|engine.SetRange(self,range))
+    }
+
+    pub(crate) fn NativeSetDOMSelectionFromRange(&self, range: Option<dom::DOMStaticRange>) -> bool {
         use interaction_editing::core::editing::set_selection_options::{
             SetSelectionBy, SetSelectionOptions,
         };
@@ -1011,7 +1018,7 @@ impl<'a> Interaction<'a> {
         if !crate::editing_unit::editing_owners::IsTextControl(document, id) {
             return None;
         }
-        let selection = self.units.editing.editor.SelectionFor(document, id);
+        let selection = self.units.Editor().SelectionFor(document, id);
         Some(TextControlSelectionSnapshot {
             start: selection.Start(),
             end: selection.End(),
@@ -1031,9 +1038,20 @@ impl<'a> Interaction<'a> {
         end: usize,
         backward: bool,
     ) -> bool {
+        self.units.components.selection.as_ref().is_some_and(|engine|engine.SetControlRange(self,document,id, TextControlSelectionSnapshot {start,end,backward}))
+    }
+
+    pub(crate) fn NativeSetTextControlSelectionRange(
+        &self,
+        document: &InteractionDocument,
+        id: u64,
+        start: usize,
+        end: usize,
+        backward: bool,
+    ) -> bool {
         let focused = self.units.state.borrow().focused_element.map(dom::Element::Id) == Some(id);
         if !self
-            .units.editing.editor
+            .units.Editor()
             .SetSelectionRangeForBinding(document, id, start, end, backward, focused)
         {
             return false;
@@ -1041,7 +1059,7 @@ impl<'a> Interaction<'a> {
         if !focused {
             return true;
         }
-        let selection = self.units.editing.editor.SelectionFor(document, id);
+        let selection = self.units.Editor().SelectionFor(document, id);
         let endpoints = ReadNode(document, id, |document, _, control| {
             document
                 .TextControlInnerEditorPosition(control, selection.anchor)
@@ -1174,17 +1192,22 @@ impl<'a> Interaction<'a> {
     pub(crate) fn State(&self) -> InteractionState {
         *self.units.state.borrow()
     }
-    /// Host-provided kill ring, distinct from the clipboard. Cloned scoped
-    /// interactions and document lifecycle resets retain this Editor owner.
-    pub(crate) fn SetKillRing(
-        &self,
-        ring: Rc<dyn interaction_editing::core::editing::kill_ring::KillRingPlatform>,
-    ) {
-        self.units.editing.editor.ime_typing.editor.SetKillRing(ring);
-    }
     /// Document command entry shares the retained Editor and synchronous
     /// listener scope with native key/menu commands.
     pub fn DocumentEditorCommand(
+        &self,
+        document: &InteractionDocument,
+        operation: DocumentEditorCommandOperation,
+        name: &str,
+        value: &str,
+    ) -> Result<DocumentEditorCommandResult, crate::event_dispatch_unit::dispatcher::EditorCommandError> {
+        match &self.units.components.editing {
+            Some(engine) => engine.Command(self,document,operation,name,value),
+            None => Ok(crate::engine::components::unavailable_command(operation)),
+        }
+    }
+
+    pub(crate) fn NativeDocumentEditorCommand(
         &self,
         document: &InteractionDocument,
         operation: DocumentEditorCommandOperation,
@@ -1196,7 +1219,7 @@ impl<'a> Interaction<'a> {
         };
         let command = EditingCommandType::FromCommandName(&name.encode_utf16().collect::<Vec<_>>());
         let dispatcher = self.Dispatcher(document, None);
-        if !dispatcher.FrameSelection().IsAvailable() {
+        if !dispatcher.frame_selection.as_ref().is_some_and(|s| s.IsAvailable()) {
             return Ok(if operation == DocumentEditorCommandOperation::Value {
                 DocumentEditorCommandResult::Text(String::new())
             } else {
@@ -1234,12 +1257,26 @@ impl<'a> Interaction<'a> {
         document: &InteractionDocument,
         name: &str,
     ) -> Result<
+        Option<Box<dyn crate::engine::components::IPreparedEditorCommand + 'a>>,
+        crate::event_dispatch_unit::dispatcher::EditorCommandError,
+    > {
+        match &self.units.components.editing {
+            Some(engine) => engine.PrepareCommand(self,document,name),
+            None => Ok(None),
+        }
+    }
+
+    pub(crate) fn NativePrepareDocumentEditorCommand(
+        &self,
+        document: &InteractionDocument,
+        name: &str,
+    ) -> Result<
         Option<PreparedDocumentEditorCommand<'a>>,
         crate::event_dispatch_unit::dispatcher::EditorCommandError,
     > {
         use interaction_editing::core::editing::commands::editor_command_table::EditingCommandType;
         let dispatcher = self.Dispatcher(document, None);
-        if !dispatcher.FrameSelection().IsAvailable() {
+        if !dispatcher.frame_selection.as_ref().is_some_and(|s| s.IsAvailable()) {
             return Ok(None);
         }
         let Some(scope) = dispatcher
@@ -1349,14 +1386,8 @@ impl<'a> Interaction<'a> {
         self.units.event_dispatch.Dispatcher(
             document,
             &self.units.emit,
-            self.units
-                .focus
-                .DocumentFocus()
-                .expect("the Document's focus owner is bound for the current Document"),
-            self.units
-                .editing
-                .FrameSelection()
-                .expect("FrameSelection is bound for the current Document"),
+            self.units.focus.DocumentFocus(),
+            self.units.editing.FrameSelection(),
         )
     }
 
@@ -1577,14 +1608,21 @@ impl<'a> Interaction<'a> {
         document: &InteractionDocument,
         mutation: &dom::dom_mutation::DOMMutation,
     ) -> Result<bool, interaction_default::default_actions_unit::popup_lifecycle::PointerDomError> {
-        (self.units.operations.apply_popup)(self, document, mutation)
+        self.units.components.default_actions.as_ref().map_or(Ok(false), |actions| actions.ApplyPopup(self, document, mutation))
     }
 
     pub fn DrainPopupLifecycle(
         &self,
         document: &InteractionDocument,
     ) -> Result<(), interaction_default::default_actions_unit::popup_lifecycle::PointerDomError> {
-        (self.units.operations.drain_popups)(self, document)
+        self.units.components.default_actions.as_ref().map_or(Ok(()), |actions| actions.DrainPopups(self, document))
+    }
+
+    /// The default-action engine owns form history. A document without that
+    /// service has no controller to register with the DOM.
+    pub fn InstallFormController(&self, document: &InteractionDocument) -> Option<Rc<crate::embedder::forms::PageFormController>>
+    where 'a: 'static {
+        self.units.components.default_actions.as_ref()?.InstallFormController(self, document)
     }
 
     pub(crate) fn SaveFormControlState(
@@ -1690,7 +1728,7 @@ impl<'a> Interaction<'a> {
     /// navigation, in this scope's listener turn.
     pub fn CompleteFormSubmissions(&self, document: &InteractionDocument) {
         if self.HasPendingFormSubmissions() {
-            (self.units.operations.complete_forms)(self, document);
+            if let Some(actions) = &self.units.components.default_actions { actions.CompleteForms(self,document); }
         }
     }
 
@@ -1801,7 +1839,7 @@ impl<'a> Interaction<'a> {
         pending: crate::input_type::PendingFormEntryList,
         parameters: crate::interaction_contract::FormSubmissionParameters,
     ) {
-        (self.units.operations.finish_form)(self, document, pending, parameters)
+        if let Some(actions) = &self.units.components.default_actions { actions.FinishForm(self,document,pending,parameters); }
     }
 
     pub(crate) fn SubmitEntryList(
@@ -1924,16 +1962,10 @@ impl<'a> Interaction<'a> {
         &self,
         input: &InputEvent,
     ) -> Result<(), crate::native_interaction::InteractionError> {
-        if matches!(
-            input,
-            InputEvent::Touch(_) | InputEvent::Pointer(_) | InputEvent::Gesture(_)
-        ) && self.units.event_handling.pointer_binding.borrow().is_none()
-        {
-            return Err(crate::native_interaction::InteractionError::SourceInput(
-                "native pointer geometry is not bound".into(),
-            ));
+        if matches!(input, InputEvent::Focus(_)) {
+            return Ok(());
         }
-        Ok(())
+        self.units.components.handling.as_ref().map_or(Ok(()), |handler| handler.ValidateInput(self, input))
     }
     /// Script-triggered focus uses the same canonical FocusController entry as
     /// native focus input. It needs no hit-test snapshot and retains no former
@@ -1947,14 +1979,9 @@ impl<'a> Interaction<'a> {
             panic!("only explicit focus events use DispatchTargeted")
         };
         assert!(ExplicitTarget(input).is_some());
-        let _emit_state = self.ExitGuard();
-        let result = self.Dispatcher(document, None).DispatchHostFocus(event);
-        InteractionResult {
-            target_node_id: result.target_node_id,
-            default_prevented: result.default_prevented,
-            propagation_stopped: result.propagation_stopped,
-            input_result: None,
-        }
+        self.units.components.focus.as_ref().map_or_else(InteractionResult::default, |focus| {
+            focus.Targeted(self, document, event)
+        })
     }
 
     /// HTMLElement::click (Chromium core/html/html_element.cc:3689-3695 at
@@ -2002,6 +2029,12 @@ impl<'a> Interaction<'a> {
     /// fragment target. The caller passes no anchor for the Document node
     /// (needs_focus_ is !anchor_node.IsDocumentNode()).
     pub fn ApplyFragmentAnchorFocus(&self, document: &InteractionDocument, anchor: u64) {
+        if let Some(focus) = &self.units.components.focus {
+            focus.FocusFragment(self, document, anchor);
+        }
+    }
+
+    pub(crate) fn FocusFragment(&self, document: &InteractionDocument, anchor: u64) {
         use interaction_focus::core::dom::focus_params::FocusParams;
         use interaction_focus::core::page::focus_navigation::FocusNavigationNode;
         let Some(navigation) = self.units.focus.Navigation() else {
@@ -2137,7 +2170,7 @@ impl<'a> Interaction<'a> {
         document: &InteractionDocument,
     ) -> interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult
     {
-        (self.units.operations.dispatch)(self, event, target, document)
+        self.units.components.events.Dispatch(self, event, target, document)
     }
 
     pub(crate) fn DispatchBindingEvent(

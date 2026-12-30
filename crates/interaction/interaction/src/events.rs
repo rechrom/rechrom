@@ -43,7 +43,7 @@ pub use interaction_event_dispatch::core::events::hash_change_event::HashChangeE
 pub use interaction_event_dispatch::core::events::input_event::{
     DataTransferRef, InputEvent, InputEventInit, RangeExceptionState,
 };
-pub use interaction_event_dispatch::core::events::keyboard_event::KeyboardEvent;
+pub use interaction_event_dispatch::core::events::keyboard_event::{KeyboardEvent, KeyboardEventRef};
 pub use interaction_event_dispatch::core::events::media_query_list_event::MediaQueryListEvent;
 pub use interaction_event_dispatch::core::events::message_event::MessageEvent;
 pub use interaction_event_dispatch::core::events::mouse_event::{

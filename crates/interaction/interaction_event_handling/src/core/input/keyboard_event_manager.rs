@@ -14,10 +14,6 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use interaction_focus::core::dom::element::SelectionBehaviorOnFocus;
-use interaction_focus::core::dom::focus_params::{FocusParams, FocusTrigger};
-use interaction_default::core::html::focus_options::FocusOptions;
-use interaction_focus::core::page::focus_controller::FocusDispatchScope;
 use interaction_default::public::mojom::input::focus_type::FocusType;
 use dom::UserInteractionState;
 use interaction_event_dispatch::core::dom::events::event::{EventRef, EventTargetRef};
@@ -170,7 +166,7 @@ fn MapKeyCodeForScroll(
 // Kept: upward facet (KeyboardEventManager -> the facade's Document services). The one facet of its implementing type; the keyboard facets are the Blink objects LocalFrame, Page, Editor and Document KeyboardEventManager reaches.
 pub trait KeyboardDocumentServices {
     fn DispatchEvent(&self, target: &EventTargetRef, event: EventRef) -> DispatchEventResult;
-    fn Focus(&self, element: &EventTargetRef, params: &FocusParams);
+    fn FocusAccessKey(&self, element: &EventTargetRef);
     fn AccessKeyAction(&self, element: &EventTargetRef, scope: SimulatedClickCreationScope);
     /// Node::UpdateHadKeyboardEvent effects after the Document bit changes:
     /// resident LayoutObject effective-appearance invalidation and an
@@ -268,8 +264,8 @@ pub struct KeyboardAccessKeyElement<'scope> {
     services: Rc<dyn KeyboardDocumentServices + 'scope>,
 }
 impl KeyboardAccessKeyElement<'_> {
-    pub fn Focus(&self, params: &FocusParams) {
-        self.services.Focus(&self.element, params)
+    pub fn FocusAccessKey(&self) {
+        self.services.FocusAccessKey(&self.element)
     }
     pub fn AccessKeyAction(&self, scope: SimulatedClickCreationScope) {
         self.services.AccessKeyAction(&self.element, scope)
@@ -421,15 +417,6 @@ pub trait KeyboardPage<'scope> {
     fn TabKeyCyclesThroughElements(&self) -> bool;
     fn AdvanceFocus(&self, focus_type: FocusType, capabilities: InputDeviceCapabilitiesRef)
         -> bool;
-    fn AdvanceFocusWithScope(
-        &self,
-        focus_type: FocusType,
-        capabilities: InputDeviceCapabilitiesRef,
-        scope: &FocusDispatchScope<'_>,
-    ) -> bool {
-        let _ = scope;
-        self.AdvanceFocus(focus_type, capabilities)
-    }
 }
 // Source: keyboard_event_manager.cc:258-259,269,367-369,437,443,540,630
 // Frame has no rendering access here. Its getters return only the original
@@ -438,7 +425,7 @@ pub trait KeyboardPage<'scope> {
 // Kept: upward facet (KeyboardEventManager -> LocalFrame). The one facet of its implementing type; the keyboard facets are the Blink objects LocalFrame, Page, Editor and Document KeyboardEventManager reaches.
 pub trait KeyboardFrame<'scope> {
     fn GetDocument(&self) -> Rc<KeyboardDocument<'scope>>;
-    fn GetPage(&self) -> Option<Rc<dyn KeyboardPage<'scope> + 'scope>>;
+    fn GetPage(&self) -> Option<&dyn KeyboardPage<'scope>>;
     fn GetEditor(&self) -> &dyn KeyboardEditor;
     fn NotifyInteractionUserActivation(&self);
     fn DontSendKeyEventsToJavascript(&self) -> bool;
@@ -571,13 +558,7 @@ impl<'scope> KeyboardEventManager<'scope> {
         let Some(elem) = self.frame_.GetDocument().GetElementByAccessKey(&key) else {
             return false;
         };
-        elem.Focus(&FocusParams::new(
-            SelectionBehaviorOnFocus::kReset,
-            FocusType::kAccessKey,
-            None,
-            Rc::new(FocusOptions::default()),
-            FocusTrigger::kUserGesture,
-        ));
+        elem.FocusAccessKey();
         elem.AccessKeyAction(SimulatedClickCreationScope::kFromUserAgent);
         true
     }
@@ -772,22 +753,6 @@ impl<'scope> KeyboardEventManager<'scope> {
         event: &KeyboardEventRef,
         possible_focused_node: Option<&KeyboardNode<'_>>,
     ) {
-        self.DefaultKeyboardEventHandlerWithFocusScope(
-            event,
-            possible_focused_node,
-            &FocusDispatchScope::default(),
-        )
-    }
-
-    /// Rust carries the call-scoped listener dispatcher which C++ reaches
-    /// through LocalFrame. KeyboardEventManager borrows it only for this
-    /// synchronous default-action stack.
-    pub fn DefaultKeyboardEventHandlerWithFocusScope(
-        &self,
-        event: &KeyboardEventRef,
-        possible_focused_node: Option<&KeyboardNode<'_>>,
-        focus_scope: &FocusDispatchScope<'_>,
-    ) {
         if event.borrow().r#type() == "keydown" {
             let is_process_key = event.borrow().keyCode() == kVKeyProcessKey;
             if !is_process_key && matches!(event.borrow().key(), "Home" | "End") {
@@ -827,7 +792,7 @@ impl<'scope> KeyboardEventManager<'scope> {
             };
             match action {
                 KeyAction::Tab => {
-                    self.DefaultTabEventHandlerWithFocusScope(event, focus_scope);
+                    self.DefaultTabEventHandler(event);
                 }
                 KeyAction::Escape => self.DefaultEscapeEventHandler(event),
                 KeyAction::Enter => self.DefaultEnterEventHandler(),
@@ -961,14 +926,6 @@ impl<'scope> KeyboardEventManager<'scope> {
 
     // Source: keyboard_event_manager.cc:574-616
     pub fn DefaultTabEventHandler(&self, event: &KeyboardEventRef) -> bool {
-        self.DefaultTabEventHandlerWithFocusScope(event, &FocusDispatchScope::default())
-    }
-
-    pub fn DefaultTabEventHandlerWithFocusScope(
-        &self,
-        event: &KeyboardEventRef,
-        focus_scope: &FocusDispatchScope<'_>,
-    ) -> bool {
         debug_assert_eq!(event.borrow().r#type(), "keydown");
         if event.borrow().ctrlKey() || event.borrow().metaKey() {
             return false;
@@ -997,7 +954,7 @@ impl<'scope> KeyboardEventManager<'scope> {
             .GetDocument()
             .DomWindow()
             .FiresTouchEvents(false);
-        if page.AdvanceFocusWithScope(focus_type, capabilities, focus_scope) {
+        if page.AdvanceFocus(focus_type, capabilities) {
             event.borrow_mut().SetDefaultHandled();
             return true;
         }

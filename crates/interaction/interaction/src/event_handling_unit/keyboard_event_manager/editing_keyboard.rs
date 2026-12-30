@@ -23,7 +23,7 @@ impl Drop for CommandEventBinding<'_, '_, '_> {
     }
 }
 struct Context<'scope, 'listener, 'frame> {
-    editor: &'scope PageKeyboardEditor<'listener, 'frame>,
+    editor: &'scope KeyboardEditContext<'listener, 'frame>,
     text_input: Rc<PageEventHandlerTextInput<'listener, 'frame>>,
 }
 impl<'listener: 'frame, 'frame> Context<'_, 'listener, 'frame> {
@@ -67,7 +67,7 @@ impl<'listener: 'frame, 'frame> EditorKeyboardContext for Context<'_, 'listener,
     fn HandleCurrentKeyboardEvent(&self) -> bool {
         // Move the embedder's original vector out before running JS, exactly
         // as WebFrameWidgetImpl does. Reentry must not execute it a second time.
-        let commands = self.editor.edit_commands.take();
+        let commands = self.editor.TakeEditCommands();
         let dispatcher = &self.editor.dispatcher;
         let previous = dispatcher.ReplaceEditingCommandEvent(None);
         let _binding = CommandEventBinding {
@@ -192,7 +192,7 @@ impl<'listener: 'frame, 'frame> EditorKeyboardContext for Context<'_, 'listener,
         )
     }
 }
-impl<'listener: 'frame, 'frame> PageKeyboardEditor<'listener, 'frame> {
+impl<'listener: 'frame, 'frame> KeyboardEditContext<'listener, 'frame> {
     pub(crate) fn HandleSourceKeyboardEvent(&self, event: &KeyboardEventRef) {
         if self.error.borrow().is_some() {
             return;

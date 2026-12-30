@@ -38,10 +38,11 @@ use interaction_event_dispatch::core::{
     events::mouse_event::{MouseEvent, MouseNestedDispatch},
 };
 use interaction_default::default_actions_unit::{
-    DefaultActions, DefaultActionsHost, PopupLifecycle,
+    DefaultActionsHost, PopupLifecycle,
 };
 use interaction_input::base::time::time::TimeTicks;
 use std::rc::Rc;
+use crate::engine::components::{IDefaultActionEngine, NodeActionContext};
 
 /// One `EventDispatcher::Dispatch` running in a turn: whether its
 /// propagation stopped. Its Node default actions (with the pre-dispatch
@@ -147,7 +148,9 @@ fn DispatchNative<'listener, 'frame>(
             // dispatch, on its stack as Blink keeps them.
             let frame = FrameDispatch {
                 frame: dispatcher,
-                defaults: DefaultActions::new(dispatcher.Context()),
+                defaults: dispatcher.units.components.default_actions.as_deref().map(|engine| {
+                    (engine, NodeActionContext::new(dispatcher))
+                }),
             };
             let in_flight = InFlightScope::Enter(&dispatcher.turn);
             // EventDispatcher::DispatchSimulatedClick dispatches its events with
@@ -485,7 +488,7 @@ impl<'listener, 'frame> PageEventDispatcher<'listener, 'frame> {
 /// as Blink keeps them (event_dispatcher.cc:212-238).
 struct FrameDispatch<'dispatch, 'listener, 'frame> {
     frame: &'dispatch PageEventDispatcher<'listener, 'frame>,
-    defaults: DefaultActions<'frame>,
+    defaults: Option<(&'dispatch dyn IDefaultActionEngine, NodeActionContext<'dispatch, 'listener, 'frame>)>,
 }
 impl LocalEventDispatch for FrameDispatch<'_, '_, '_> {
     fn BeginUIEventTiming(&self, event: &EventRef) -> Box<dyn std::any::Any> {
@@ -507,17 +510,18 @@ impl LocalEventDispatch for FrameDispatch<'_, '_, '_> {
         self.frame.ClearPopoverPickerPointerdown(node)
     }
     fn IsHTMLSelectElement(&self, node: &EventTargetRef) -> bool {
-        self.defaults.IsHTMLSelectElement(node)
+        self.defaults.as_ref().is_some_and(|(actions, ctx)| actions.IsHTMLSelectElement(ctx, node))
     }
     fn HasActivationBehavior(&self, node: &EventTargetRef) -> bool {
-        self.defaults.HasActivationBehavior(node)
+        self.defaults.as_ref().is_some_and(|(actions, ctx)| actions.HasActivationBehavior(ctx, node))
     }
     fn LegacyPreActivationBehavior(
         &self,
         node: &EventTargetRef,
         event: &EventRef,
     ) -> Option<EventDispatchHandlingStateRef> {
-        self.defaults.LegacyPreActivationBehavior(node, event)
+        let (actions, ctx) = self.defaults.as_ref()?;
+        actions.LegacyPreActivationBehavior(ctx, node, event)
     }
     fn RunActivationBehavior(
         &self,
@@ -525,7 +529,9 @@ impl LocalEventDispatch for FrameDispatch<'_, '_, '_> {
         event: &EventRef,
         state: Option<&EventDispatchHandlingStateRef>,
     ) {
-        self.defaults.RunActivationBehavior(node, event, state)
+        if let Some((actions, ctx)) = &self.defaults {
+            actions.RunActivationBehavior(ctx, node, event, state);
+        }
     }
     fn DefaultEventHandler(
         &self,
@@ -533,7 +539,9 @@ impl LocalEventDispatch for FrameDispatch<'_, '_, '_> {
         event: &EventRef,
         invocation: Option<&dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation>,
     ) {
-        self.defaults.DefaultEventHandler(node, event, invocation)
+        if let Some((actions, ctx)) = &self.defaults {
+            actions.DefaultEventHandler(ctx, node, event, invocation);
+        }
     }
     fn DispatchWindowEvent(&self, window: &EventTargetRef, event: &EventRef) -> NativeResult {
         self.frame.DispatchWindowEvent(window, event)
@@ -682,8 +690,8 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
     }
     fn ClearFocusedElement(&self) {
         use interaction_focus::core::page::focus_controller::FocusDispatchScope;
-        self.focus_services
-            .ClearFocusedElementWithScope(&FocusDispatchScope {
+        let Some(focus) = &self.focus_services else { return };
+        focus.ClearFocusedElementWithScope(&FocusDispatchScope {
                 focus_events: Some(self),
                 ..Default::default()
             });
@@ -761,40 +769,33 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
         frame.is_some_and(|frame| frame.OpenColorChooser(request))
     }
     fn Focus(&self, node: u64, focus_visible: bool) {
-        self.DefaultActionsFocus().Focus(node, focus_visible);
+        if let Some(focus) = self.DefaultActionsFocus() {
+            focus.Focus(node, focus_visible);
+        }
     }
     fn FocusWithParams(
         &self,
         node: u64,
         params: &interaction_focus::core::dom::focus_params::FocusParams,
     ) -> bool {
-        self.DefaultActionsFocus().FocusWithParams(node, params)
+        self.DefaultActionsFocus().is_some_and(|focus| focus.FocusWithParams(node, params))
     }
     fn ValidationAnchorIsFocusable(&self, node: u64) -> bool {
-        self.DefaultActionsFocus().ValidationAnchorIsFocusable(node)
+        self.DefaultActionsFocus().is_some_and(|focus| focus.ValidationAnchorIsFocusable(node))
     }
     fn AdvanceFocus(
         &self,
         focus_type: interaction_default::public::mojom::input::focus_type::FocusType,
     ) -> bool {
-        use interaction_focus::core::page::focus_controller::FocusDispatchScope;
-        let focus = self.units.focus.focus_navigation.borrow().clone();
-        focus.is_some_and(|focus| {
-            focus.AdvanceFocus(
-                focus_type,
-                self.targets.InputDeviceCapabilities(false),
-                &FocusDispatchScope {
-                    focus_events: Some(self),
-                    ..Default::default()
-                },
-            )
+        self.InputFocus().is_some_and(|focus| {
+            focus.AdvanceFocus(focus_type, self.targets.InputDeviceCapabilities(false))
         })
     }
     fn DocumentSelectionIsRange(&self) -> bool {
-        self.units.editing.editor.DocumentSelectionIsRange(&self.document)
+        self.units.Editor().DocumentSelectionIsRange(&self.document)
     }
     fn DidResetControlValue(&self, node: u64) {
-        self.units.editing.editor.DidResetControlValue(&self.document, node);
+        self.units.Editor().DidResetControlValue(&self.document, node);
     }
     fn HasEditingGeometry(&self) -> bool {
         self.turn.editing_geometry.is_some()
@@ -827,15 +828,16 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
         let Some(target) = self.targets.ResolveTarget(node) else {
             return false;
         };
-        let settings = self
-            .frame_selection
-            .SelectionView()
+        let (Some(selection), Some(focus)) = (&self.frame_selection, &self.focus_services) else {
+            return false;
+        };
+        let settings = selection.SelectionView()
             .and_then(|view| view.TextSettings());
         let positions =
             interaction_editing::core::editing::frame_selection_positions::FrameSelectionPositions::new(
                 self,
-                self.focus_services.clone(),
-                self.units.event_handling.source_input.selection.clone(),
+                focus.clone(),
+                self.units.event_handling.source_input.SelectionController().clone(),
                 settings,
             );
         positions.CanStartSelection(&target)
@@ -981,16 +983,14 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
         // `select` event (text_field_input_type.cc:843-846).
         let focused = self.units.state.borrow().focused_element.map(dom::Element::Id) == Some(node);
         if self
-            .units
-            .editing
-            .editor
+            .units.Editor()
             .SetControlSelectionRange(&self.document, node, start, end, false, focused)
             .is_none()
             || !focused
         {
             return;
         }
-        let selection = self.units.editing.editor.SelectionFor(&self.document, node);
+        let selection = self.units.Editor().SelectionFor(&self.document, node);
         let endpoints = crate::ownership::ReadNode(&self.document, node, |document, _, control| {
             document
                 .TextControlInnerEditorPosition(control, selection.anchor)
@@ -1000,7 +1000,8 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
         let Some((anchor, focus)) = endpoints else {
             return;
         };
-        self.frame_selection.SetSelection(
+        let Some(selection) = &self.frame_selection else { return };
+        selection.SetSelection(
             Some(layout::values::DOMSelection {
                 anchor: layout::values::EditingPosition::new(anchor.node_id, anchor.offset),
                 focus: layout::values::EditingPosition::new(focus.node_id, focus.offset),

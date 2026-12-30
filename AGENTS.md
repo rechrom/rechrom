@@ -170,7 +170,7 @@ LocalFrameView, `page/frame_view_host.rs`), `ChromeClient` (the Page's
 (`page/frame_scheduler.rs`: handle-only tasks whose bodies stay in the
 frame's Interaction and run back as `InteractionMutation::RunTask`, the
 form-submission task included); besides these the browser implements only
-the cited `EditingMarkupSerializer` and the `HostInputClock` /
+the `EditingMarkupHost` for scoped document, layout and style reads and the `HostInputClock` /
 `EventClock` clocks. Its outputs return through one Page sink to
 the frame that produced them (`LocalFrame::ApplyInteractionOutput`).
 Per-document owners are one type for the main frame and an iframe and hold
@@ -837,7 +837,13 @@ swap/present are host responsibilities.
   (`frame`) and one module per unit (`event_handling_unit`,
   `event_dispatch_unit`, `editing_unit`, `focus_unit`, `hit_testing_unit`,
   `scrolling_unit`, `default_actions_unit`), with no adapter layer;
-  Page keeps lifecycle and compositor-route decisions. The frame's
+  Page keeps lifecycle and compositor-route decisions. It accepts an
+  `IInteractionEngine` or assembles the default `InteractionEngine` from
+  `interaction::embedder::components::InteractionComponents`. The caller
+  supplies live engines for DOM event dispatch and optionally for input
+  handling, hit testing, scrolling, focus, selection, editing and default
+  actions. All frames and nested listener turns share these instances.
+  Keep document-specific registrations scoped to attachment. The frame's
   `Interaction` has three doors: `Apply(InteractionMutation, TurnScope)` for
   every outside input (host input, timers, popup and drag tasks, page
   activity, user activation, focus removal, ...; each variant cites its

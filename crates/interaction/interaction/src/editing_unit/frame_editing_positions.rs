@@ -24,55 +24,83 @@ use interaction_hit_testing::frame::{FrameView, IsFrameViewOpen, LifecycleTarget
 use layout::queries::hit_test::LayoutObject;
 
 use super::FrameEditing;
+use crate::engine::components::{ISelectionEngine, SelectionGeometry};
 
-impl FrameEditing {
-    /// One read of the frame's view (LocalFrame::View()); None before the
-    /// frame's FrameHost is bound or once the frame is gone.
-    fn ReadView<T>(&self, read: impl FnOnce(&FrameView<'_>) -> T) -> Option<T> {
-        let frame = self.frame_host.borrow().clone()?;
-        frame.ReadView(read).ok()
+/// One hit in the object's local coordinates. A selection implementation
+/// can read the live node identity without retaining a layout owner.
+pub struct SelectionHit<'a> {
+    object: &'a Persistent<LayoutObject>,
+    pub point: &'a PhysicalOffset,
+}
+
+impl SelectionHit<'_> {
+    fn Object(&self) -> Option<&LayoutObject> {
+        // The hit result roots this object for the entire synchronous call.
+        unsafe { self.object.Get().as_ref() }
     }
-    /// Page::GetSettings's editing behavior and the UI locale (ChromeClient).
-    fn TextSettings(&self) -> Option<InteractionTextSettings> {
-        let chrome = self.chrome.borrow().clone()?;
-        chrome.InteractionTextSettings()
-    }
-    /// LayoutView::HitTest's barrier before a resident position query of the
-    /// local root (its LocalFrameView at PrePaintClean); a child frame's
-    /// query is admitted after its own preparation, and a query made while a
-    /// view is open runs under that view's barrier.
-    fn PrepareLocalRootQuery(&self) {
-        let Some(frame) = self.frame_host.borrow().clone() else {
-            return;
-        };
-        if IsFrameViewOpen() || frame.host.Root() != frame.frame {
-            return;
-        }
-        let _ = frame.UpdateLifecycle(LifecycleTarget::PrePaintClean);
-    }
-    /// LayoutObject::PositionForPoint's options from the editing behavior.
-    fn PositionOptions(settings: &InteractionTextSettings) -> layout::values::EditingPositionOptions {
-        layout::values::EditingPositionOptions {
-            move_caret_to_horizontal_boundary_when_past_top_or_bottom: settings
-                .editing_behavior
-                .ShouldMoveCaretToHorizontalBoundaryWhenPastTopOrBottom(),
-            ..Default::default()
-        }
+
+    pub fn Node(&self) -> Option<dom::Node> {
+        self.Object()?.DOMNodeHandle()
     }
 }
 
-impl ResidentEditingPositionQueries for FrameEditing {
-    /// LocalFrameView::VisibleContentRect(kExcludeScrollbars): the
-    /// VisualViewport's visible rect for a scalable main frame, else the
-    /// LayoutView scroller's.
-    fn VisibleContentRectExcludingScrollbars(&self) -> gfx::RectF {
-        self.ReadView(|view| view.VisibleContentRectExcludingScrollbars())
-            .flatten()
-            .unwrap_or_default()
+impl FrameEditing {
+    // A retained hit can outlive the engine. Resolve it before a lifecycle
+    // update or a layout read, and keep it alive through listener reentry.
+    fn WithSelection<T>(
+        &self,
+        read: impl FnOnce(&dyn ISelectionEngine, &SelectionGeometry<'_>) -> T,
+    ) -> Option<T> {
+        let components = self.components.upgrade()?;
+        Some(read(
+            components.selection.as_deref()?,
+            &SelectionGeometry(self),
+        ))
     }
+
+    /// LayoutObject::PositionForPoint on the hit LayoutObject
+    /// (hit_test_result.cc:203-251).
+    pub(crate) fn NativePositionForPoint(
+        &self,
+        hit: SelectionHit<'_>,
+    ) -> Option<HitTestPositionData> {
+        self.PrepareLocalRootQuery();
+        let settings = self.TextSettings()?;
+        self.ReadView(|view| {
+            QueryPositionForPoint(
+                view.dom.GetDocument(),
+                view.LayoutOutput()?,
+                hit.Object()?,
+                hit.point,
+                Self::PositionOptions(&settings),
+                &settings.ui_locale,
+            )
+        })
+        .flatten()
+    }
+    /// HitTestResult's caret positions (hit_test_result.cc:253-280).
+    pub(crate) fn NativeCaretPosition(
+        &self,
+        node: u64,
+        query: CaretPositionQuery,
+    ) -> Option<HitTestPositionData> {
+        self.PrepareLocalRootQuery();
+        let settings = self.TextSettings()?;
+        self.ReadView(|view| {
+            QueryCaretPosition(
+                view.dom.GetDocument(),
+                view.LayoutOutput()?,
+                node,
+                query,
+                &settings.ui_locale,
+            )
+        })
+        .flatten()
+    }
+
     /// FrameSelection::Contains (frame_selection.cc): the frame's
     /// FrameSelection hit-tests its LayoutView through its own frame view.
-    fn SelectionContains(&self, point: &PhysicalOffset) -> bool {
+    pub(crate) fn NativeSelectionContains(&self, point: &PhysicalOffset) -> bool {
         let Some(selection) = self.FrameSelection() else {
             return false;
         };
@@ -98,10 +126,67 @@ impl ResidentEditingPositionQueries for FrameEditing {
     }
     /// FrameSelection::ComputeVisibleSelectionInDOMTree().IsNone() over the
     /// frame's SelectionEditor endpoints.
-    fn VisibleSelectionInDomTreeIsNone(&self) -> bool {
+    pub(crate) fn NativeVisibleSelectionInDomTreeIsNone(&self) -> bool {
         self.selections.DOMSelection().is_none()
             && self.selections.Document().is_none()
             && self.selections.ActiveControl().is_none()
+    }
+
+    /// One read of the frame's view (LocalFrame::View()); None before the
+    /// frame's FrameHost is bound or once the frame is gone.
+    fn ReadView<T>(&self, read: impl FnOnce(&FrameView<'_>) -> T) -> Option<T> {
+        let frame = self.frame_host.borrow().clone()?;
+        frame.ReadView(read).ok()
+    }
+    /// Page::GetSettings's editing behavior and the UI locale (ChromeClient).
+    fn TextSettings(&self) -> Option<InteractionTextSettings> {
+        let chrome = self.chrome.borrow().clone()?;
+        chrome.InteractionTextSettings()
+    }
+    /// LayoutView::HitTest's barrier before a resident position query of the
+    /// local root (its LocalFrameView at PrePaintClean); a child frame's
+    /// query is admitted after its own preparation, and a query made while a
+    /// view is open runs under that view's barrier.
+    fn PrepareLocalRootQuery(&self) {
+        let Some(frame) = self.frame_host.borrow().clone() else {
+            return;
+        };
+        if IsFrameViewOpen() || frame.host.Root() != frame.frame {
+            return;
+        }
+        let _ = frame.UpdateLifecycle(LifecycleTarget::PrePaintClean);
+    }
+    /// LayoutObject::PositionForPoint's options from the editing behavior.
+    fn PositionOptions(
+        settings: &InteractionTextSettings,
+    ) -> layout::values::EditingPositionOptions {
+        layout::values::EditingPositionOptions {
+            move_caret_to_horizontal_boundary_when_past_top_or_bottom: settings
+                .editing_behavior
+                .ShouldMoveCaretToHorizontalBoundaryWhenPastTopOrBottom(),
+            ..Default::default()
+        }
+    }
+}
+
+impl ResidentEditingPositionQueries for FrameEditing {
+    /// LocalFrameView::VisibleContentRect(kExcludeScrollbars): the
+    /// VisualViewport's visible rect for a scalable main frame, else the
+    /// LayoutView scroller's.
+    fn VisibleContentRectExcludingScrollbars(&self) -> gfx::RectF {
+        self.ReadView(|view| view.VisibleContentRectExcludingScrollbars())
+            .flatten()
+            .unwrap_or_default()
+    }
+    fn SelectionContains(&self, point: &PhysicalOffset) -> bool {
+        self.WithSelection(|selection, geometry| selection.ContainsPoint(geometry, point))
+            .unwrap_or(false)
+    }
+    fn VisibleSelectionInDomTreeIsNone(&self) -> bool {
+        self.WithSelection(|selection, geometry| {
+            selection.VisibleSelectionInDomTreeIsNone(geometry)
+        })
+        .unwrap_or(true)
     }
     /// Document::UpdateStyleAndLayout(DocumentUpdateReason::kCursor).
     fn UpdateCursorStyleAndLayout(&self) {
@@ -136,41 +221,17 @@ impl ResidentEditingPositionQueries for FrameEditing {
         .flatten()
         .unwrap_or(rect)
     }
-    /// LayoutObject::PositionForPoint on the hit LayoutObject
-    /// (hit_test_result.cc:203-251).
     fn PositionForPoint(
         &self,
         object: &Persistent<LayoutObject>,
         point: &PhysicalOffset,
     ) -> Option<HitTestPositionData> {
-        self.PrepareLocalRootQuery();
-        let settings = self.TextSettings()?;
-        self.ReadView(|view| {
-            QueryPositionForPoint(
-                view.dom.GetDocument(),
-                view.LayoutOutput()?,
-                unsafe { object.Get().as_ref() }?,
-                point,
-                Self::PositionOptions(&settings),
-                &settings.ui_locale,
-            )
-        })
-        .flatten()
+        self.WithSelection(|selection, geometry| {
+            selection.PositionForPoint(geometry, SelectionHit { object, point })
+        })?
     }
-    /// HitTestResult's caret positions (hit_test_result.cc:253-280).
     fn CaretPosition(&self, node: u64, query: CaretPositionQuery) -> Option<HitTestPositionData> {
-        self.PrepareLocalRootQuery();
-        let settings = self.TextSettings()?;
-        self.ReadView(|view| {
-            QueryCaretPosition(
-                view.dom.GetDocument(),
-                view.LayoutOutput()?,
-                node,
-                query,
-                &settings.ui_locale,
-            )
-        })
-        .flatten()
+        self.WithSelection(|selection, geometry| selection.CaretPosition(geometry, node, query))?
     }
 }
 

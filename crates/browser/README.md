@@ -457,8 +457,11 @@ Viz pass use different picture types, so Rust rejects swapping the sinks.
 `config.interaction = Some(browser::InteractionModule::FULL)` to enable
 native interaction. To supply a live engine, use
 `Some(browser::InteractionModule::new(Box::new(engine)))`. The engine
-implements `InteractionEngine` and lends `PageInteractionQueries` across
-frames and navigation. Set `config.scripts = browser::ScriptConfig::Enabled`
+implements `IInteractionEngine` and lends `PageInteractionQueries` across
+frames and navigation. To supply individual engines, pass
+`config.interaction = Some(components.into())` using the
+[interaction components](../interaction/README.md#assembling-the-interaction-engine).
+This keeps the widget's input clock and platform preferences. Set `config.scripts = browser::ScriptConfig::Enabled`
 to run scripts. Scripted Windows require the attached frame's interaction
 and form services. The script configuration supplies the Window
 bindings alongside the runtime. Each Document receives them after its

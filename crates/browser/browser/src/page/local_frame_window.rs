@@ -257,11 +257,7 @@ impl LocalFrame {
             engine: doc
                 .Interaction()
                 .expect("LocalFrame::DidAttachDocument precedes the Window"),
-            form_controller: doc
-                .form_controller
-                .get()
-                .cloned()
-                .expect("LocalFrame::DidAttachDocument precedes the Window"),
+            form_controller: doc.form_controller.get().cloned(),
             connected: doc.connected_resources.clone(),
             resources: doc.Resources(),
             credentialless: FrameCredentialless(self),
@@ -274,8 +270,8 @@ impl LocalFrame {
                         .Engine()
                         .Bind(interaction::mutation::InteractionBinding::KillRing(ring));
                 }
-                if let Some(reader) = file_reader {
-                    interaction.FormController().SetFileReader(reader);
+                if let (Some(reader), Some(controller)) = (file_reader, interaction.FormController()) {
+                    controller.SetFileReader(reader);
                 }
             })),
             // LocalDOMWindow::InstallNewDocument: the Document's element

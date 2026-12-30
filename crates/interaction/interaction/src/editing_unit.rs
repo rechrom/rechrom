@@ -6,7 +6,7 @@
 //! (`FrameUnits::editing`) shares it. The translated classes live in
 //! `interaction_editing`.
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{cell::{OnceCell, RefCell}, rc::Rc};
 
 use interaction_editing::core::editing::ime::input_method_controller::InputMethodControllerState;
 use layout::values::SelectionState;
@@ -20,7 +20,7 @@ pub use interaction_editing::core::editing::editing_owners;
 /// LocalFrame::Selection(): the frame's FrameSelection and its host
 /// interface (`interaction_editing`).
 pub use interaction_editing::core::editing::local_frame_selection as frame_selection;
-use crate::InteractionFrameId;
+
 
 /// InputMethodController, TypingCommand and the structural editing commands
 /// (`interaction_editing`'s `ime::local_input_method_controller`, over the
@@ -40,6 +40,7 @@ pub(crate) mod frame_selection_view;
 pub(crate) mod frame_editing_positions;
 /// FrameSelection::FocusedOrActiveStateChanged's leaves above core/editing.
 pub(crate) mod frame_selection_focus;
+pub(crate) mod selection_focus;
 /// FrameCaret::UpdateAppearance, DragCaret and LayoutSelection::Commit's
 /// paint invalidation for the frame.
 pub(crate) mod frame_caret;
@@ -48,13 +49,15 @@ pub use frame_editing_positions::DetachedEditingPositions;
 
 /// One LocalFrame's editing owners.
 pub(crate) struct FrameEditing {
+    // Hit-test results can retain these geometry services beyond frame detach.
+    components: std::rc::Weak<crate::engine::components::InteractionComponents>,
     /// Editor: undo stack, typing style, kill ring and the typing command.
-    pub(crate) editor: Rc<PageEditingOwners>,
+    editor: OnceCell<Rc<PageEditingOwners>>,
     /// The text-control selection endpoints LayoutNG paints from.
     pub(crate) selections: Rc<SelectionState>,
     /// InputMethodController: composition range and IME state of the
     /// current Document.
-    pub(crate) input_method_state: RefCell<Rc<InputMethodControllerState>>,
+    input_method_state: RefCell<Option<Rc<InputMethodControllerState>>>,
     /// Last native edit handled by this document, even when script rejected it.
     pub(crate) ime_sequence: std::cell::Cell<u64>,
     /// FrameSelection of the current Document; bound when the Document's
@@ -74,12 +77,34 @@ pub(crate) struct FrameEditing {
     appearance: std::cell::Cell<frame_caret::FrameCaretAppearance>,
 }
 
+impl crate::frame::FrameUnits {
+    /// The frame always shares Layout's selection endpoints. Construct the
+    /// Editor only when a native input, focus or editing operation needs it.
+    pub(crate) fn Editor(&self) -> &Rc<PageEditingOwners> {
+        self.editing.editor.get_or_init(|| {
+            let preferences = self.event_handling.Page().preferences;
+            let editor = PageEditingOwners::WithSelectionState(self.editing.selections.clone());
+            editor.keyboard_preferences.set(preferences.keyboard);
+            editor.page_overlap_limit.set(preferences.scroll.page_overlap_limit);
+            Rc::new(editor)
+        })
+    }
+}
+
 impl FrameEditing {
-    pub(crate) fn new(selections: Rc<SelectionState>) -> Self {
+    pub(crate) fn InputMethodState(&self) -> Rc<InputMethodControllerState> {
+        self.input_method_state.borrow_mut().get_or_insert_with(Default::default).clone()
+    }
+
+    pub(crate) fn new(
+        selections: Rc<SelectionState>,
+        components: &Rc<crate::engine::components::InteractionComponents>,
+    ) -> Self {
         Self {
-            editor: Rc::new(PageEditingOwners::WithSelectionState(selections.clone())),
+            components: Rc::downgrade(components),
+            editor: OnceCell::new(),
             selections,
-            input_method_state: RefCell::new(Rc::new(Default::default())),
+            input_method_state: RefCell::new(None),
             ime_sequence: Default::default(),
             frame_selection: RefCell::new(None),
             frame_host: RefCell::new(None),
@@ -105,9 +130,11 @@ impl FrameEditing {
     /// `InputMethodController::DidAttachDocument`): a replacement Document
     /// gets fresh owners.
     pub(crate) fn DidBindDocument(&self) {
-        *self.input_method_state.borrow_mut() = Rc::new(Default::default());
+        self.input_method_state.borrow_mut().take();
         self.ime_sequence.set(0);
-        self.editor.ime_typing.Reset();
+        if let Some(editor) = self.editor.get() {
+            editor.ime_typing.Reset();
+        }
         *self.frame_selection.borrow_mut() = None;
     }
 
@@ -152,48 +179,6 @@ impl FrameEditing {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct EditingUnit {
-    frames: RefCell<HashMap<InteractionFrameId, Rc<FrameEditing>>>,
-    /// The Page's StyledMarkupSerializer and markup-sanitization staging
-    /// owner, installed by the embedder with the Page.
-    markup_serializer: RefCell<Option<Rc<dyn frame_selection::EditingMarkupSerializer>>>,
-}
-
-impl EditingUnit {
-    /// The embedder's StyledMarkupSerializer over its frames' Style and
-    /// Layout owners (see `EditingMarkupSerializer`), installed once with
-    /// the Page, before its first frame attaches.
-    pub fn SetMarkupSerializer(&self, serializer: Rc<dyn frame_selection::EditingMarkupSerializer>) {
-        *self.markup_serializer.borrow_mut() = Some(serializer);
-    }
-
-    /// The Page's markup serializer, once installed.
-    pub(crate) fn MarkupSerializer(&self) -> Option<Rc<dyn frame_selection::EditingMarkupSerializer>> {
-        self.markup_serializer.borrow().clone()
-    }
-
-    /// LocalFrame::Init: the frame's editing owners join the unit.
-    pub(crate) fn AttachFrame(&self, frame: InteractionFrameId, editing: Rc<FrameEditing>) {
-        self.frames.borrow_mut().insert(frame, editing);
-    }
-
-    /// LocalFrame::Detach drops the frame's editing owners.
-    pub(crate) fn DetachFrame(&self, frame: InteractionFrameId) {
-        self.frames.borrow_mut().remove(&frame);
-    }
-
-    /// ◇ DidBindDocument (InteractionEngine fan-out): the frame's Editor,
-    /// FrameSelection and InputMethodController start over for its new
-    /// Document.
-    pub(crate) fn DidBindDocument(&self, frame: InteractionFrameId) {
-        let editing = self.frames.borrow().get(&frame).cloned();
-        if let Some(editing) = editing {
-            editing.DidBindDocument();
-        }
-    }
-}
-
 impl<'a> crate::frame::Interaction<'a> {
     /// Node::GetDocument().GetFrame()'s editing owners as a hit node reaches
     /// them (`FrameView::editing_positions`): this frame's EditingUnit
@@ -202,6 +187,8 @@ impl<'a> crate::frame::Interaction<'a> {
         &self,
     ) -> Rc<dyn interaction_hit_testing::resident::editing_positions::ResidentEditingPositionQueries>
     {
-        (self.units.operations.editing_positions)(self)
+        self.units.components.hit_testing.as_ref()
+            .and_then(|hit| hit.EditingPositions(self))
+            .unwrap_or_else(|| Rc::new(frame_editing_positions::DetachedEditingPositions))
     }
 }

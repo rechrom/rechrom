@@ -38,7 +38,7 @@ impl interaction::events::EventClock for MonotonicEventClock {
 /// bindings, interaction state and FormController, and the dirty flags a
 /// standalone owner reads.
 pub struct WindowInteraction {
-    form_controller: Rc<interaction::embedder::forms::PageFormController>,
+    form_controller: Option<Rc<interaction::embedder::forms::PageFormController>>,
     engine: Interaction<'static>,
     listeners: Rc<WindowListenerRouting>,
     document: Rc<RefCell<DOM>>,
@@ -110,13 +110,15 @@ impl WindowInteraction {
         &self,
         runner: interaction::embedder::forms::FormStateTaskRunner,
     ) {
-        self.form_controller.SetTaskRunner(runner);
+        if let Some(controller) = &self.form_controller {
+            controller.SetTaskRunner(runner);
+        }
     }
     /// The Document's FormController (form_controller.cc), for the frame's
     /// services it takes (the platform file reader of restored file
     /// inputs, FormController::RestoreControlStateFor).
-    pub fn FormController(&self) -> &Rc<interaction::embedder::forms::PageFormController> {
-        &self.form_controller
+    pub fn FormController(&self) -> Option<&Rc<interaction::embedder::forms::PageFormController>> {
+        self.form_controller.as_ref()
     }
     // cpp: browser/browser.cc:629-631,671-676,702-734
     pub fn Install(
@@ -192,9 +194,7 @@ impl WindowInteraction {
         engine.Bind(interaction::mutation::InteractionBinding::ValidationPatternEngine(
             webapi::form_validation::CreateValidationPatternEngine(),
         ));
-        let form_controller = interaction::embedder::forms::PageFormController::Install(
-            document.clone(), engine.clone(),
-        );
+        let form_controller = engine.InstallFormController(&document);
         Self::BindWindow(document, bindings, state, engine, form_controller, dirty, styles_resolved)
     }
 
@@ -207,7 +207,7 @@ impl WindowInteraction {
         bindings: &Rc<RefCell<DOMJavaScriptBindings>>,
         state: Rc<RefCell<UserInteractionState>>,
         engine: Interaction<'static>,
-        controller: Rc<interaction::embedder::forms::PageFormController>,
+        controller: Option<Rc<interaction::embedder::forms::PageFormController>>,
     ) -> Self {
         Self::BindWindow(
             document, bindings, state, engine, controller,
@@ -220,7 +220,7 @@ impl WindowInteraction {
         bindings: &Rc<RefCell<DOMJavaScriptBindings>>,
         state: Rc<RefCell<UserInteractionState>>,
         engine: Interaction<'static>,
-        form_controller: Rc<interaction::embedder::forms::PageFormController>,
+        form_controller: Option<Rc<interaction::embedder::forms::PageFormController>>,
         dirty: Rc<Cell<bool>>,
         styles_resolved: Rc<Cell<bool>>,
     ) -> Self {

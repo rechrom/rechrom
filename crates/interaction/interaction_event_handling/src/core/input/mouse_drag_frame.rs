@@ -84,10 +84,12 @@ impl<'d, 'scope> FrameMouseDrag<'d, 'scope> {
             selection,
         }
     }
+    pub fn IsInPasswordField(&self) -> bool {
+        self.dispatcher.Selection().IsInPasswordField()
+    }
     pub fn Ports(&self) -> MouseDragTransactionPorts<'_, 'd, 'scope> {
         MouseDragTransactionPorts {
             drag: self,
-            frame_selection: self.dispatcher.Selection(),
             suppress_pointer_stream_after_drag:
                 foundation::RuntimeEnabledFeatures::SuppressPointerStreamAfterDragEnabled(),
         }
@@ -271,14 +273,14 @@ impl FrameMouseDrag<'_, '_> {
 }
 impl DragSourceContext for FrameMouseDrag<'_, '_> {
     fn SelectionContains(&self, p: PointF) -> bool {
-        self.dispatcher.FrameSelectionContains(p)
+        self.dispatcher.PointerSelection().is_some_and(|selection| selection.FrameSelectionContains(p))
     }
     fn LayoutObject(&self, n: &EventTargetRef) -> Option<Rc<dyn DragLayoutCursor>> {
         let document = self.Document();
         self.WithLayout(|layout| mouse_drag_layout::DragLayoutObject(layout, &document, n))
     }
     fn CanStartSelection(&self, n: &EventTargetRef) -> bool {
-        self.dispatcher.CanStartSelection(n)
+        self.dispatcher.PointerSelection().is_some_and(|selection| selection.CanStartSelection(n))
     }
     fn LoadsImagesAutomatically(&self) -> bool {
         true
@@ -409,7 +411,7 @@ impl DragTargetContext for FrameDragTarget<'_, '_> {
     fn EditingDispatch(
         &self,
     ) -> &dyn interaction_editing::core::editing::editing_event_dispatch::EditingEventDispatch {
-        self.source.dispatcher.EditingDispatch()
+        self.source.dispatcher.PointerSelection().expect("bound selection transaction").EditingDispatch()
     }
     fn Selection(
         &self,

@@ -288,7 +288,7 @@ pub enum PageBinding {
     Cursor(crate::hit_testing_unit::CursorSink),
     Chrome(interaction_output::ChromeEffectSink),
     Validation(crate::embedder::focus::ValidationMessageSink),
-    MarkupSerializer(Rc<dyn crate::embedder::editing::EditingMarkupSerializer>),
+    MarkupHost(Rc<dyn crate::embedder::editing::EditingMarkupHost>),
 }
 
 /// Page-level operations that do not enter a frame's listener scope.

@@ -7,15 +7,14 @@
 //!
 //! The old `WithSelectionState` constructor is not sufficient for this path.
 //! Page must assemble the EventHandler frame/factory, canonical DOM event
-//! targets/path/default/listener ports, its DOM state owner and existing Editor,
+//! targets/path/default/listener ports and its DOM state owner,
 //! then pass `InteractionAssembly` to `Interaction::new`.
 
 use std::rc::Rc;
 
 use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
 use interaction_event_dispatch::public::platform::web_input_event_result::WebInputEventResult;
-use interaction_input::base::time::time::TimeTicks;
-use interaction_input::platform::widget::input::widget_base_input_handler::GetCoalescedWebPointerEventForTouch;
+use interaction_input::platform::widget::input::widget_base_input_handler::GetCoalescedWebPointerEventForTouchValues;
 use interaction_input::public::common::input::web_input_event::WebInputEventPayload;
 use interaction_input::public::common::input::web_input_event::{Type, WebInputEvent};
 use interaction_input::public::common::input::web_mouse_event::WebMouseEvent;
@@ -72,15 +71,6 @@ impl From<WebInputConversionError> for InteractionError {
         Self::Conversion(error)
     }
 }
-
-/// Raw input does not expose a DOM target or propagation flags. Do not infer
-/// those facts from WebInputEventResult's handled/canceled disposition.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum InteractionInputResult {
-    WebInput(WebInputEventResult),
-    DOM(InteractionResult),
-}
-
 
 thread_local! {
     /// WebFrameWidgetImpl's CurrentInputEvent: widget-thread state, scoped to
@@ -241,19 +231,6 @@ pub(crate) fn DispatchWithPorts(
     })
 }
 
-/// The DOM result of a host-only input the frame's EventDispatcher
-/// dispatched (focus, composition, text input).
-fn HostDispatchResult(
-    result: crate::event_dispatch_unit::dispatcher::DispatchEventResult,
-) -> InteractionResult {
-    InteractionResult {
-        target_node_id: result.target_node_id,
-        default_prevented: result.default_prevented,
-        propagation_stopped: result.propagation_stopped,
-        input_result: None,
-    }
-}
-
 /// Settings::GetShowContextMenuOnMouseUp of the input frame's Page
 /// (web_frame_widget_impl.cc:1201,1264).
 fn ShowContextMenuOnMouseUp<'scope>(
@@ -317,13 +294,8 @@ pub(crate) struct InteractionAssembly<'scope> {
     /// The local root's view for the root-view checks and the input
     /// transforms.
     pub widget: Rc<WidgetInputView>,
-    /// The frame's EventDispatcher lent to this input: focus and IME
-    /// (InputMethodController / Editor) host inputs dispatch through it.
-    pub dispatcher: crate::event_dispatch_unit::dispatcher::EventDispatcher<'scope, 'scope>,
-    pub completion: Rc<crate::event_handling_unit::event_handler_binding::Completion>,
     pub keyboard:
         Rc<crate::event_handling_unit::event_handler_binding::WidgetKeyboardBinding<'scope>>,
-    pub wheel: Rc<crate::event_handling_unit::event_handler_binding::WheelInput<'scope>>,
 }
 
 pub(crate) struct Interaction<'scope> {
@@ -345,10 +317,6 @@ impl<'scope> Interaction<'scope> {
         }
     }
 
-    pub fn Dispatch(&self, input: &InputEvent) -> Result<InteractionInputResult, InteractionError> {
-        self.DispatchInput(input, None)
-    }
-
     /// Dispatches the queue's canonical packet. In particular, do not round-trip
     /// queued timestamps, dispatch type, transformed coordinates or predicted
     /// samples through the host-facing InputEvent projection.
@@ -356,77 +324,28 @@ impl<'scope> Interaction<'scope> {
         &self,
         input: &InputEvent,
         packet: BorrowedInputPacket<'_>,
-    ) -> Result<InteractionInputResult, InteractionError> {
-        self.DispatchInput(input, Some(packet))
-    }
-
-    fn DispatchInput(
-        &self,
-        input: &InputEvent,
-        packet: Option<BorrowedInputPacket<'_>>,
-    ) -> Result<InteractionInputResult, InteractionError> {
-        let result = self.DispatchInputInternal(input, packet);
-        self.owners.completion.Finish()?;
-        result
-    }
-
-    fn DispatchInputInternal(
-        &self,
-        input: &InputEvent,
-        packet: Option<BorrowedInputPacket<'_>>,
-    ) -> Result<InteractionInputResult, InteractionError> {
+    ) -> Result<WebInputEventResult, InteractionError> {
         let owners = self.owners.as_ref();
         let turn = owners.turn.upgrade().ok_or(InteractionError::DetachedFrame)?;
-        match input {
-            InputEvent::Focus(event) => {
-                return Ok(InteractionInputResult::DOM(HostDispatchResult(
-                    owners.dispatcher.DispatchHostFocus(event),
-                )));
-            }
-            InputEvent::Composition(event) => {
-                return Ok(InteractionInputResult::DOM(HostDispatchResult(
-                    owners.dispatcher.DispatchHostComposition(event),
-                )));
-            }
-            InputEvent::TextInput(event) => {
-                return Ok(InteractionInputResult::DOM(HostDispatchResult(
-                    owners.dispatcher.DispatchHostTextInput(event),
-                )));
-            }
-            _ => {}
-        }
         let target = match input {
             InputEvent::Mouse(event) => event.target_node_id,
             InputEvent::Pointer(event) => event.target_node_id,
             InputEvent::Touch(_) | InputEvent::Gesture(_) => None,
-            InputEvent::Wheel(event) => event.target_node_id,
+            InputEvent::Wheel(_) => unreachable!("wheel packets enter DispatchWheel"),
             InputEvent::Key(event) => event.target_node_id,
-            _ => unreachable!("host-only inputs returned above"),
+            _ => unreachable!("host-only inputs have no widget packet"),
         };
         if let Some(target) = target {
             return Err(InteractionError::TargetedRawInput(target));
         }
-        let mut converted = if let Some(packet) = packet {
-            ConvertedPacket(input, packet)?
-        } else {
-            input.ToWebEvent(owners.widget_source.InputTimestamp(input)?)?
-        };
+        let mut converted = ConvertedPacket(input, packet)?;
         // Stamp both queued packets and direct dispatch before cloning the
         // CurrentInputEvent. Reentrant listeners see the same widget facts
         // as the default handler, even when focus moves to another frame.
         let page = owners.widget_source.interaction.units.event_handling.Page();
-        match &mut converted {
-            ConvertedWebInputEvent::Keyboard(event) => {
-                event.preferences = page.preferences.keyboard;
-            }
-            ConvertedWebInputEvent::Wheel(event) => {
-                event.event_action = WebMouseWheelEvent::GetPlatformSpecificDefaultEventAction(
-                    event, page.preferences.scroll.handle_wheel_modifiers,
-                );
-            }
-            _ => {}
+        if let ConvertedWebInputEvent::Keyboard(event) = &mut converted {
+            event.preferences = page.preferences.keyboard;
         }
-        let timestamp = ConvertedTimestamp(&converted);
         let _current_input = EnterCurrentInputEvent(&converted);
         let result = match converted {
             ConvertedWebInputEvent::Gesture(event) => {
@@ -479,14 +398,10 @@ impl<'scope> Interaction<'scope> {
                 }
                 // widget_event_handler.cc:57-143 has no mouse-enter branch.
                 if event.GetType() == Type::kMouseEnter {
-                    return Ok(InteractionInputResult::WebInput(
-                        WebInputEventResult::kNotHandled,
-                    ));
+                    return Ok(WebInputEventResult::kNotHandled);
                 }
                 if !owners.widget.HasRootView() {
-                    return Ok(InteractionInputResult::WebInput(
-                        WebInputEventResult::kHandledSuppressed,
-                    ));
+                    return Ok(WebInputEventResult::kHandledSuppressed);
                 }
                 // WidgetEventHandler::HandleMouseDown cc:179-188 runs this
                 // cancellation before the FrameView coordinate transform.
@@ -526,8 +441,8 @@ impl<'scope> Interaction<'scope> {
                         result
                     }
                     Type::kMouseMove => {
-                        let coalesced = MouseSamples(packet, true, &owners.widget)?;
-                        let predicted = MouseSamples(packet, false, &owners.widget)?;
+                        let coalesced = MouseSamples(packet.CoalescedEvents(), &owners.widget)?;
+                        let predicted = MouseSamples(packet.PredictedEvents(), &owners.widget)?;
                         owners
                             .handler
                             .HandleMouseMoveEvent(&*turn, &event, &coalesced, &predicted);
@@ -543,35 +458,11 @@ impl<'scope> Interaction<'scope> {
             ConvertedWebInputEvent::Pointer(event) => {
                 owners.widget_source.NotifyInput(&event);
                 if !owners.widget.HasRootView() {
-                    return Ok(InteractionInputResult::WebInput(
-                        WebInputEventResult::kNotHandled,
-                    ));
+                    return Ok(WebInputEventResult::kNotHandled);
                 }
                 let event = owners.widget.TransformPointerEvent(&event)?;
-                let InputEvent::Pointer(host) = input else {
-                    unreachable!()
-                };
-                let convert = |sample: &crate::input_event::PointerEvent| {
-                    owners
-                        .widget
-                        .TransformPointerEvent(&sample.ToWebEvent(timestamp)?)
-                };
-                let coalesced = if packet.is_some() {
-                    PointerSamples(packet, true, &owners.widget)?
-                } else {
-                    host.coalesced
-                        .iter()
-                        .map(convert)
-                        .collect::<Result<Vec<_>, _>>()?
-                };
-                let predicted = if packet.is_some() {
-                    PointerSamples(packet, false, &owners.widget)?
-                } else {
-                    host.predicted
-                        .iter()
-                        .map(convert)
-                        .collect::<Result<Vec<_>, _>>()?
-                };
+                let coalesced = PointerSamples(packet.CoalescedEvents(), &owners.widget)?;
+                let predicted = PointerSamples(packet.PredictedEvents(), &owners.widget)?;
                 owners
                     .handler
                     .HandlePointerEvent(&*turn, &event, &coalesced, &predicted)
@@ -587,52 +478,20 @@ impl<'scope> Interaction<'scope> {
                     pointer.SetQueuedTimeStamp(event.QueuedTimeStamp());
                     owners.widget_source.NotifyInput(&pointer);
                     if !owners.widget.HasRootView() {
-                        return Ok(InteractionInputResult::WebInput(
-                            WebInputEventResult::kNotHandled,
-                        ));
+                        return Ok(WebInputEventResult::kNotHandled);
                     }
                     owners.handler.HandlePointerEvent(&*turn, &pointer, &[], &[])
                 } else {
-                    let InputEvent::Touch(host) = input else {
-                        unreachable!()
-                    };
-                    let convert = |sample: &crate::input_event::TouchEvent| -> Result<Box<dyn WebInputEventPayload>, InteractionError> {
-                        Ok(Box::new(sample.ToWebEvent(timestamp)?))
-                    };
-                    let coalesced = if let Some(packet) = packet {
-                        packet
-                            .CoalescedEvents()
-                            .map(WebInputEventPayload::Clone)
-                            .collect()
-                    } else if host.coalesced.is_empty() {
-                        vec![Box::new(event.clone()) as Box<dyn WebInputEventPayload>]
-                    } else {
-                        host.coalesced
-                            .iter()
-                            .map(convert)
-                            .collect::<Result<Vec<_>, _>>()?
-                    };
-                    let predicted = if let Some(packet) = packet {
-                        packet
-                            .PredictedEvents()
-                            .map(WebInputEventPayload::Clone)
-                            .collect()
-                    } else {
-                        host.predicted
-                            .iter()
-                            .map(convert)
-                            .collect::<Result<Vec<_>, _>>()?
-                    };
                     for point in &event.touches[..event.touches_length] {
                         if point.state == TouchState::kStateStationary {
                             continue;
                         }
                         let mut pointer = WebPointerEvent::FromTouch(&event, point);
                         pointer.SetQueuedTimeStamp(event.QueuedTimeStamp());
-                        let packet = GetCoalescedWebPointerEventForTouch(
+                        let packet = GetCoalescedWebPointerEventForTouchValues(
                             &pointer,
-                            &coalesced,
-                            &predicted,
+                            packet.CoalescedEvents(),
+                            packet.PredictedEvents(),
                             &(),
                         );
                         let convert_pointer = |payload: &Box<dyn WebInputEventPayload>| {
@@ -655,9 +514,7 @@ impl<'scope> Interaction<'scope> {
                             .collect::<Result<Vec<_>, _>>()?;
                         owners.widget_source.NotifyInput(&pointer);
                         if !owners.widget.HasRootView() {
-                            return Ok(InteractionInputResult::WebInput(
-                                WebInputEventResult::kNotHandled,
-                            ));
+                            return Ok(WebInputEventResult::kNotHandled);
                         }
                         let pointer = owners.widget.TransformPointerEvent(&pointer)?;
                         owners
@@ -671,22 +528,9 @@ impl<'scope> Interaction<'scope> {
                 owners.widget_source.NotifyInput(&event);
                 owners.keyboard.HandleKeyboardEvent(&event)?
             }
-            ConvertedWebInputEvent::Wheel(event) => {
-                let wheel = &owners.wheel;
-                owners.widget_source.NotifyInput(&event);
-                if !owners.widget.HasRootView() {
-                    return Ok(InteractionInputResult::WebInput(
-                        WebInputEventResult::kNotHandled,
-                    ));
-                }
-                let event = owners.widget.TransformWheelEvent(&event)?;
-                let InputEvent::Wheel(host_event) = input else {
-                    unreachable!()
-                };
-                wheel.HandleWheelEvent(&event, host_event)?
-            }
+            ConvertedWebInputEvent::Wheel(_) => unreachable!("wheel packets enter DispatchWheel"),
         };
-        Ok(InteractionInputResult::WebInput(result))
+        Ok(result)
     }
 }
 
@@ -707,37 +551,11 @@ pub(crate) fn ConvertedPacket(
     })
 }
 
-fn ConvertedTimestamp(event: &ConvertedWebInputEvent) -> TimeTicks {
-    match event {
-        ConvertedWebInputEvent::Mouse(event) => event.TimeStamp(),
-        ConvertedWebInputEvent::Pointer(event) => event.TimeStamp(),
-        ConvertedWebInputEvent::Touch(event) => event.TimeStamp(),
-        ConvertedWebInputEvent::Gesture(event) => event.TimeStamp(),
-        ConvertedWebInputEvent::Wheel(event) => event.TimeStamp(),
-        ConvertedWebInputEvent::Keyboard(event) => event.TimeStamp(),
-    }
-}
-
-fn PacketSamples<'a>(
-    packet: Option<BorrowedInputPacket<'a>>,
-    coalesced: bool,
-) -> Vec<&'a dyn WebInputEventPayload> {
-    packet.map_or_else(Vec::new, |packet| {
-        if coalesced {
-            packet.CoalescedEvents().collect()
-        } else {
-            packet.PredictedEvents().collect()
-        }
-    })
-}
-
-fn MouseSamples(
-    packet: Option<BorrowedInputPacket<'_>>,
-    coalesced: bool,
+fn MouseSamples<'a>(
+    samples: impl ExactSizeIterator<Item = &'a dyn WebInputEventPayload>,
     host: &WidgetInputView,
 ) -> Result<Vec<WebMouseEvent>, InteractionError> {
-    PacketSamples(packet, coalesced)
-        .into_iter()
+    samples
         .map(|payload| {
             host.TransformMouseEvent(
                 payload
@@ -749,13 +567,11 @@ fn MouseSamples(
         .collect()
 }
 
-fn PointerSamples(
-    packet: Option<BorrowedInputPacket<'_>>,
-    coalesced: bool,
+fn PointerSamples<'a>(
+    samples: impl ExactSizeIterator<Item = &'a dyn WebInputEventPayload>,
     host: &WidgetInputView,
 ) -> Result<Vec<WebPointerEvent>, InteractionError> {
-    PacketSamples(packet, coalesced)
-        .into_iter()
+    samples
         .map(|payload| {
             host.TransformPointerEvent(
                 payload

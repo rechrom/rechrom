@@ -7,12 +7,18 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use super::BindingRegistry;
+use crate::engine::components::{DispatchContext, PopupInput};
 use crate::event_dispatch_unit::dispatcher::EventDispatcher;
 use crate::event_handling_unit::event_handler_operations::PageEventHandlerOperations;
 use crate::event_handling_unit::input_errors::PointerInputError;
 use crate::core::input::event_handler::{
     LocalFrameDOMDispatch, LocalFrameEventDispatch, };
 use crate::core::input::event_handler_managers::*;
+use interaction_editing::core::editing::{
+    frame_mouse_selection::{FrameMouseSelection, SelectionControllerServices},
+    frame_selection_positions::SelectionFrameView,
+    selection_controller::SelectionControllerState,
+};
 use crate::core::input::pointer_event_manager::{PointerPanAction, PointerTouchAction};
 use crate::core::input::pointer_event_manager_frame::{EventHandlerClass, MouseFrameDispatch};
 use interaction_event_dispatch::core::events::pointer_event::PointerEventRef;
@@ -36,6 +42,14 @@ pub(crate) struct BoundFrameDispatch<'scope> {
     pub(crate) dispatcher: EventDispatcher<'scope, 'scope>,
     pub(crate) registry: Rc<BindingRegistry<'scope>>,
     pub(crate) operations: Rc<PageEventHandlerOperations>,
+}
+
+impl BoundFrameDispatch<'_> {
+    fn PointerPopupInput(&self, input: PopupInput<'_>) {
+        if let Err(error) = self.dispatcher.HandlePopupInput(input) {
+            self.operations.pointer_errors.Fault(PointerInputError::DOM(error));
+        }
+    }
 }
 
 impl LocalFrameDOMDispatch for BoundFrameDispatch<'_> {
@@ -66,8 +80,8 @@ impl LocalFrameDOMDispatch for BoundFrameDispatch<'_> {
     ) -> Rc<interaction_editing::core::editing::local_frame_selection::PageFrameSelection> {
         LocalFrameDOMDispatch::Selection(&self.dispatcher)
     }
-    fn GetDocumentFocus(&self) -> Rc<interaction_focus::core::dom::document_focus::DocumentFocus> {
-        LocalFrameDOMDispatch::GetDocumentFocus(&self.dispatcher)
+    fn FocusedNodeId(&self) -> Option<u64> {
+        LocalFrameDOMDispatch::FocusedNodeId(&self.dispatcher)
     }
     fn EventTargetForNode(&self, node: &dom::Node) -> Option<EventTargetRef> {
         LocalFrameDOMDispatch::EventTargetForNode(&self.dispatcher, node)
@@ -104,7 +118,90 @@ impl LocalFrameDOMDispatch for BoundFrameDispatch<'_> {
         )
     }
 }
+impl<'scope> IPointerSelection<'scope> for BoundFrameDispatch<'scope> {
+    fn Dispatcher(&self) -> &dyn LocalFrameEventDispatch<'scope> {
+        self
+    }
+    fn BindMouseSelection<'a>(
+        &'a self,
+        state: Rc<SelectionControllerState>,
+        view: Rc<dyn SelectionFrameView + 'a>,
+        services: &'a dyn SelectionControllerServices,
+    ) -> Rc<FrameMouseSelection<'a>> {
+        FrameMouseSelection::new(
+            &self.dispatcher,
+            self.dispatcher.focus_services.clone().expect("native selection requires a bound focus owner"),
+            state,
+            view,
+            services,
+        )
+    }
+    fn IsRange(&self) -> bool {
+        self.dispatcher.units.Editor().DocumentSelectionIsRange(&self.dispatcher.document)
+    }
+    fn ClearSelection(&self) {
+        self.dispatcher.units.editing.selections.Clear();
+    }
+    fn IsNodeFullyContainedInSelection(&self, element: &EventTargetRef) -> bool {
+        let Some(selection) = self.dispatcher.units.editing.selections.DOMSelection() else {
+            return false;
+        };
+        self.dispatcher.targets
+            .ReadNode(element, |document, index| {
+                interaction_editing::core::editing::editing_utilities::IsNodeFullyContainedInDOMSelection(
+                    document, &selection, index,
+                )
+            })
+            .unwrap_or(false)
+    }
+    fn FrameSelectionContains(&self, point: PointF) -> bool {
+        let Some(settings) = self.GetPage().GetTextSettings() else {
+            self.Fault(PointerInputError::SourceLeaf("Settings drag selection containment"));
+            return false;
+        };
+        let Some(selection) = &self.dispatcher.frame_selection else { return false };
+        match interaction_editing::core::editing::frame_selection_positions::ContainsPoint(
+            selection.clone(),
+            self.dispatcher.document.clone(),
+            &crate::core::input::mouse_selection_frame::FrameSelectionView::new(self.View(), self.GetPage()),
+            settings,
+            foundation::PhysicalOffset::new(
+                foundation::LayoutUnit::FromFloatRound(point.x()),
+                foundation::LayoutUnit::FromFloatRound(point.y()),
+            ),
+            self.View().is_some(),
+        ) {
+            Ok(contains) => contains,
+            Err(_) => {
+                self.Fault(PointerInputError::SourceLeaf(
+                    "FrameSelection::Contains drag geometry",
+                ));
+                false
+            }
+        }
+    }
+    fn CanStartSelection(&self, node: &EventTargetRef) -> bool {
+        let Some(focus) = &self.dispatcher.focus_services else { return false };
+        let positions = interaction_editing::core::editing::frame_selection_positions::FrameSelectionPositions::new(
+            &self.dispatcher,
+            focus.clone(),
+            self.dispatcher.units.event_handling.source_input.SelectionController().clone(),
+            self.GetPage().GetTextSettings(),
+        );
+        positions.CanStartSelection(node)
+    }
+    fn EditingDispatch(
+        &self,
+    ) -> &dyn interaction_editing::core::editing::editing_event_dispatch::EditingEventDispatch {
+        &self.dispatcher
+    }
+}
+
 impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
+    fn PointerSelection(&self) -> Option<&dyn IPointerSelection<'scope>> {
+        self.dispatcher.units.components.selection.as_ref()?
+            .BindPointerSelection(crate::engine::components::PointerSelectionContext(self))
+    }
     fn KeyboardFrame(&self) -> Rc<dyn KeyboardEventManagerFrame<'scope> + '_> {
         Rc::new(self.operations.keyboard_event_manager.Call(&*self.registry))
     }
@@ -136,75 +233,26 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
     fn InputFailed(&self, failure: String) {
         self.Fault(PointerInputError::GestureSelection(failure));
     }
-    fn MouseFocus(&self) -> Option<crate::core::input::mouse_focus::FrameMouseFocus<'_>> {
-        let Some(navigation) = self.dispatcher.units.focus.focus_navigation.borrow().clone() else {
-            self.Fault(PointerInputError::SourceLeaf("FocusController LocalFrame owner"));
-            return None;
-        };
-        Some(crate::core::input::mouse_focus::FrameMouseFocus::new(
-            self.dispatcher.targets.clone(),
-            self.dispatcher.units.editing.editor.clone(),
-            self.dispatcher.units.editing.selections.clone(),
-            self.dispatcher.units.event_handling.mouse_frame_geometry.borrow().is_some(),
-            self.dispatcher.focus_services.clone(),
-            navigation,
-            Rc::new(|| {
-                if let Err(error) = self.dispatcher.FocusNativeDocumentView() {
-                    self.Fault(error);
-                }
-            }),
-            Rc::new(self.dispatcher.clone()),
-        ))
+    fn InputFocus(&self) -> Option<&dyn crate::engine::components::IInputFocus> {
+        self.dispatcher.InputFocus()
+    }
+    fn HasMousePage(&self) -> bool {
+        self.dispatcher.units.event_handling.mouse_frame_geometry.borrow().is_some()
     }
     fn AnchorTrackerOnMouseMove(
         &self,
         event: &interaction_input::public::common::input::web_mouse_event::WebMouseEvent,
     ) {
-        self.dispatcher
-            .PopupLifecycle()
-            .AnchorElementInteractionTrackerOnMouseMoveEvent(event);
+        self.dispatcher.HandlePopupInput(PopupInput::MouseMove(event))
+            .unwrap_or_else(|error| std::panic::panic_any(error));
     }
     fn RecheckMenuSafeTriangle(&self) {
-        if let Err(error) = self.dispatcher.PopupLifecycle().RecheckMenuTriangle() {
+        if let Err(error) = self.dispatcher.HandlePopupInput(PopupInput::RecheckMenuTriangle) {
             std::panic::panic_any(error);
         }
     }
     fn ExecutionContextIdentity(&self) -> usize {
         self.dispatcher.units.event_handling.ExecutionContextKey()
-    }
-    fn FrameSelectionContains(&self, point: PointF) -> bool {
-        let Some(settings) = self.GetPage().GetTextSettings() else {
-            self.Fault(PointerInputError::SourceLeaf("Settings drag selection containment"));
-            return false;
-        };
-        match interaction_editing::core::editing::frame_selection_positions::ContainsPoint(
-            self.dispatcher.frame_selection.clone(),
-            self.dispatcher.document.clone(),
-            &crate::core::input::mouse_selection_frame::FrameSelectionView::new(self.View(), self.GetPage()),
-            settings,
-            foundation::PhysicalOffset::new(
-                foundation::LayoutUnit::FromFloatRound(point.x()),
-                foundation::LayoutUnit::FromFloatRound(point.y()),
-            ),
-            self.View().is_some(),
-        ) {
-            Ok(contains) => contains,
-            Err(_) => {
-                self.Fault(PointerInputError::SourceLeaf(
-                    "FrameSelection::Contains drag geometry",
-                ));
-                false
-            }
-        }
-    }
-    fn CanStartSelection(&self, node: &EventTargetRef) -> bool {
-        let positions = interaction_editing::core::editing::frame_selection_positions::FrameSelectionPositions::new(
-            &self.dispatcher,
-            self.dispatcher.focus_services.clone(),
-            self.dispatcher.units.event_handling.source_input.selection.clone(),
-            self.GetPage().GetTextSettings(),
-        );
-        positions.CanStartSelection(node)
     }
     fn HasContentLayoutObject(&self) -> bool {
         self.FrameGeometry().is_some_and(|frame| frame.HasContentLayout())
@@ -215,7 +263,7 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
             interaction_input::public::common::frame::user_activation_state::UserActivationNotificationType::kInteraction,
             self.dispatcher.units.event_dispatch.clock.Now(),
         );
-        self.dispatcher.PopupLifecycle().SetHadUserInteraction(true);
+        self.dispatcher.NotifyWidgetUserInteraction();
     }
     fn AcceptsLoadDrops(&self) -> bool {
         self.FrameGeometry().is_some_and(|frame| frame.AcceptsLoadDrops())
@@ -264,16 +312,10 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
             node,
         }))
     }
-    fn EditingDispatch(
-        &self,
-    ) -> &dyn interaction_editing::core::editing::editing_event_dispatch::EditingEventDispatch {
-        &self.dispatcher
-    }
     fn StopNodeAutoscroll(&self, node: u64) {
-        crate::default_actions_unit::input_type::StopSelectControlAutoscroll(
-            &self.dispatcher.Context(),
-            node,
-        );
+        if let Some(actions) = &self.dispatcher.units.components.default_actions {
+            actions.StopSelectAutoscroll(&DispatchContext(&self.dispatcher), node);
+        }
     }
     fn HasEventHandlers(&self, class: EventHandlerClass) -> bool {
         let interest = self.dispatcher.units.event_dispatch.listener_interest.borrow().clone();
@@ -332,30 +374,16 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
         target: &EventTargetRef,
         event: &PointerEventRef,
     ) {
-        self.dispatcher
-            .PopupLifecycle()
-            .AnchorElementInteractionTrackerOnPointerEvent(target, event);
+        self.PointerPopupInput(PopupInput::TrackAnchor(event, target));
     }
     fn HandlePopoverLightDismiss(&self, event: &PointerEventRef, target: &EventTargetRef) {
-        if let Err(error) = self.dispatcher.PopupLifecycle().HandlePopoverLightDismiss(event, target)
-        {
-            self.operations.pointer_errors.Fault(PointerInputError::DOM(error));
-        }
+        self.PointerPopupInput(PopupInput::DismissPopover(event, target));
     }
     fn HandleDialogLightDismiss(&self, event: &PointerEventRef, target: &EventTargetRef) {
-        if let Err(error) = self.dispatcher.PopupLifecycle().HandleDialogLightDismiss(event, target)
-        {
-            self.operations.pointer_errors.Fault(PointerInputError::DOM(error));
-        }
+        self.PointerPopupInput(PopupInput::DismissDialog(event, target));
     }
     fn HandlePointerEventsForInterestFor(&self, target: &EventTargetRef, event_type: &str) {
-        if let Err(error) = self
-            .dispatcher
-            .PopupLifecycle()
-            .HandlePointerEventsForInterestFor(target, event_type)
-        {
-            self.operations.pointer_errors.Fault(PointerInputError::DOM(error));
-        }
+        self.PointerPopupInput(PopupInput::Interest(target, event_type));
     }
     fn RequestUnbufferedInputEvents(&self) {
         self.dispatcher
@@ -636,8 +664,8 @@ impl LocalFramePage for PageLocalFramePage<'_, '_> {
         self.bound.registry.Modifiers()
     }
     fn FocusDocumentView(&self) {
-        if let Err(error) = self.bound.dispatcher.FocusNativeDocumentView() {
-            self.bound.Fault(error);
+        if let Some(focus) = self.bound.dispatcher.InputFocus() {
+            focus.FocusDocumentView();
         }
     }
     fn GetDragController(
@@ -705,29 +733,5 @@ impl LocalFramePage for PageLocalFramePage<'_, '_> {
     }
     fn RootFrameToViewport(&self, point: PointF) -> Option<PointF> {
         self.Frame()?.RootFrameToViewport(point)
-    }
-}
-
-impl EventDispatcher<'_, '_> {
-    /// FocusController::FocusDocumentView(frame, notify_embedder = true)
-    /// over the frame's FocusController, its focus events dispatched by this
-    /// dispatcher.
-    pub(crate) fn FocusNativeDocumentView(&self) -> Result<(), PointerInputError> {
-        let navigation = self
-            .units
-            .focus
-            .focus_navigation
-            .borrow()
-            .clone()
-            .ok_or(PointerInputError::SourceLeaf("FocusController LocalFrame owner"))?;
-        navigation.Controller().FocusDocumentViewWithScope(
-            Some(navigation.Frame()),
-            true,
-            &interaction_focus::core::page::focus_controller::FocusDispatchScope {
-                focus_events: Some(self),
-                ..Default::default()
-            },
-        );
-        Ok(())
     }
 }

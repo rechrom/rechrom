@@ -262,6 +262,6 @@ impl crate::engine::InteractionEngine {
     /// update outside a BeginFrame.
     pub fn NeedsAppearanceUpdate(&self, frame: crate::InteractionFrameId) -> bool {
         self.Frame(&frame)
-            .is_some_and(|interaction| interaction.NeedsAppearanceUpdate())
+            .is_some_and(|interaction| self.components.editing.as_ref().is_some_and(|editing| editing.NeedsAppearanceUpdate(&interaction)))
     }
 }

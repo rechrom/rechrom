@@ -1,50 +1,47 @@
-//! StyledMarkupSerializer over a frame's own owners
-//! (`EditingMarkupSerializer`): the serializer resolves its wrapping and
-//! inline styles through the frame's StyleEngine mutably during its Layout
-//! walk (styled_markup_serializer.cc CreateInlineStyle, EditingStyle::
-//! CreateWrappingStyleForSerialization), which neither a borrowed FrameView
-//! nor FrameHost::ComputeEditingStyle lends, so the Page runs the walk over
-//! the frame's Document, updated LayoutView and StyleEngine, and stages
-//! markup sanitization's Document (serialization.cc:783-824). Everything
-//! else FrameSelection reaches (the platform, settings, FrameCaret, the
-//! frame's visual update and outputs) goes through the frame's doors in
-//! Interaction, for the main frame and every iframe.
+//! A live frame lends its clean LayoutView and mutable style queries to
+//! the editing module. The editing module chooses the serialization walk.
 use super::local_frame::FrameTree;
 use super::*;
+use interaction::embedder::editing::{MarkupWriter, SerializationError};
 
-/// The Page's StyledMarkupSerializer, one for every frame of its tree.
-pub(super) struct PageMarkupSerializer {
+/// The Page's markup host, one for every frame of its tree.
+pub(super) struct PageMarkupHost {
     tree: Weak<FrameTree>,
 }
 
-impl interaction::embedder::editing::EditingMarkupSerializer for PageMarkupSerializer {
-    fn SerializeEditingRange(
+impl interaction::embedder::editing::EditingMarkupHost for PageMarkupHost {
+    fn WithMarkupView(
         &self,
         frame: u64,
-        selection: layout::values::DOMSelection,
-        options: interaction::embedder::editing::CreateMarkupOptions,
-        constraining_ancestor: Option<u64>,
-    ) -> Result<Vec<u16>, interaction::embedder::editing::SerializationError> {
-        use interaction::embedder::editing::SerializationError;
-        let tree = self.tree.upgrade().ok_or(SerializationError::MissingLayout)?;
-        let page = tree.main_frame.Page().ok_or(SerializationError::MissingLayout)?;
+        write: &MarkupWriter<'_, SerializationError>,
+    ) -> Result<Vec<u16>, SerializationError> {
+        let tree = self
+            .tree
+            .upgrade()
+            .ok_or(SerializationError::MissingLayout)?;
+        let page = tree
+            .main_frame
+            .Page()
+            .ok_or(SerializationError::MissingLayout)?;
         // Document::UpdateStyleAndLayout of the frame (its ancestors' first).
         page.UpdateStyleAndLayoutForFrameOrFail(frame);
-        let doc = tree.FrameDocument(frame).ok_or(SerializationError::MissingLayout)?;
+        let doc = tree
+            .FrameDocument(frame)
+            .ok_or(SerializationError::MissingLayout)?;
         let layout = doc.Layout().borrow();
-        let output = layout.Query().Output().ok_or(SerializationError::MissingLayout)?;
+        let output = layout
+            .Query()
+            .Output()
+            .ok_or(SerializationError::MissingLayout)?;
         let owner = doc.document.borrow();
         let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
-        interaction::embedder::editing::SerializeMarkupRangeWithAncestor(
+        write(
             owner.GetDocument(),
             output,
             &crate::markup_sanitization::MarkupStyles {
                 style: doc.Style(),
                 document: owner.GetDocument(),
             },
-            selection,
-            options,
-            constraining_ancestor,
         )
     }
 
@@ -55,14 +52,15 @@ impl interaction::embedder::editing::EditingMarkupSerializer for PageMarkupSeria
     }
 }
 
-/// The Page's StyledMarkupSerializer over its frame tree, installed on
+/// The Page's markup host over its frame tree, installed on
 /// the Page's Interaction engine once, before its first frame attaches.
-pub(super) fn InstallMarkupSerializer(
+pub(super) fn InstallMarkupHost(
     engine: &dyn interaction::embedder::IInteractionEngine,
     tree: &Rc<super::local_frame::FrameTree>,
 ) {
-    engine
-        .Bind(interaction::mutation::PageBinding::MarkupSerializer(Rc::new(PageMarkupSerializer {
+    engine.Bind(interaction::mutation::PageBinding::MarkupHost(Rc::new(
+        PageMarkupHost {
             tree: Rc::downgrade(tree),
-        })));
+        },
+    )));
 }

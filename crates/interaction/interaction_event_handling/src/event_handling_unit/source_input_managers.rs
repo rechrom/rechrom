@@ -5,7 +5,7 @@
 use crate::core::input::pointer_event_manager::{PointerPanAction, PointerTouchAction};
 use crate::core::input::touch_event_manager::TouchEventManagerState;
 use interaction_input::public::common::frame::user_activation_state::UserActivationState;
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 
 /// The frame's source input effects and activation owner. The Page consumes
@@ -71,7 +71,6 @@ use crate::core::input::{
 /// These are the original source state owners, not snapshots for cursor reads.
 /// Full source managers accept these same Rc values in their WithState
 /// constructors when their dispatch/default services are connected.
-#[derive(Clone)]
 pub struct ResidentCursorOwners {
     /// EventHandler's retained identity, constructed with the frame's
     /// EventHandlingUnit entry around the cursor-visible owner below.
@@ -79,7 +78,7 @@ pub struct ResidentCursorOwners {
     pub drag_target: Rc<crate::core::input::event_handler_drag::EventHandlerDragState>,
     pub event_handler: Rc<EventHandlerCursorState>,
     pub mouse: Rc<MouseEventManagerState>,
-    pub selection: Rc<SelectionControllerState>,
+    selection: OnceCell<Rc<SelectionControllerState>>,
     pub keyboard: Rc<KeyboardEventManagerState>,
     pub pointer: Rc<MousePointerEventManager>,
     pub touch: Rc<TouchEventManagerState>,
@@ -112,6 +111,12 @@ impl Default for ResidentCursorOwners {
 }
 
 impl ResidentCursorOwners {
+    /// Mouse, gesture and focus bindings all share this frame's controller.
+    /// A DOM-only frame never enters these bindings.
+    pub fn SelectionController(&self) -> &Rc<SelectionControllerState> {
+        self.selection.get_or_init(Default::default)
+    }
+
     pub fn EventHandlerState(&self) -> Rc<crate::core::input::event_handler::EventHandlerState> {
         self.event_handler_state.clone()
     }
@@ -129,7 +134,7 @@ impl ResidentCursorOwners {
             frame,
             mouse_event_manager: self.mouse.as_ref(),
             scroll_manager: scroll,
-            selection_controller: self.selection.as_ref(),
+            selection_controller: self.SelectionController().as_ref(),
             state,
         }
     }
@@ -149,7 +154,7 @@ impl ResidentCursorOwners {
                 // count on the same retained MouseEventManager before pointer
                 // and compatibility mouse dispatch.
                 self.mouse.SetClickCount(event.click_count);
-                self.selection.SetMouseDownMayStartSelect(false);
+                self.SelectionController().SetMouseDownMayStartSelect(false);
             }
             Type::kMouseUp => {
                 self.event_handler.ClearMouseCapture();
@@ -167,7 +172,7 @@ impl ResidentCursorOwners {
     pub fn HandleMouseReleaseEventUpdateStates(&self) {
         self.mouse.ClearDragHeuristicState();
         self.mouse.InvalidateClick();
-        self.selection.SetMouseDownMayStartSelect(false);
+        self.SelectionController().SetMouseDownMayStartSelect(false);
     }
 
     /// Source mouse press heuristic, reached only after uncanceled mousedown.

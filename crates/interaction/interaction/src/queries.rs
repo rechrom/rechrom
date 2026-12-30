@@ -87,6 +87,7 @@ impl<'q, 'a> InteractionQuery<'q, 'a> {
         document: &InteractionDocument,
         hit: u64,
     ) -> Option<TextInputTarget> {
+        self.frame.units.components.editing.as_ref()?;
         crate::ownership::ReadNode(document, hit, |document, _, mut index| {
             // A text node, placeholder or UA inner editor belongs to its
             // TextControlElement. A disabled/read-only control ends the query.
@@ -115,7 +116,7 @@ impl<'q, 'a> InteractionQuery<'q, 'a> {
     }
     /// Whether `TextInputState` would answer, without reading the value.
     pub fn HasTextInputState(&self, document: &InteractionDocument) -> bool {
-        self.frame.HasTextInputState(document)
+        self.frame.units.components.editing.as_ref().is_some_and(|e| e.HasTextInputState(self.frame,document))
     }
     /// TreeScope::AdjustedFocusedElement / Document::activeElement
     /// (tree_scope.cc, document.cc) as a node id.
@@ -168,7 +169,7 @@ impl<'q, 'a> InteractionQuery<'q, 'a> {
         &self,
         document: &InteractionDocument,
     ) -> Option<DOMSelectionSnapshot> {
-        self.frame.DOMSelectionSnapshot(document)
+        self.frame.units.components.selection.as_ref()?.Snapshot(self.frame,document)
     }
     /// DomSelection::PrimaryRangeOrNull's endpoints (dom_selection.cc:
     /// 587-609): the cached Selection API range, or the visible selection.
@@ -176,11 +177,11 @@ impl<'q, 'a> InteractionQuery<'q, 'a> {
         &self,
         document: &InteractionDocument,
     ) -> Option<DOMSelectionSnapshot> {
-        self.frame.DOMSelectionRangeSnapshot(document)
+        self.frame.units.components.selection.as_ref()?.RangeSnapshot(self.frame,document)
     }
     /// DOMSelection::toString (dom_selection.cc).
     pub fn DOMSelectionText(&self) -> Vec<u16> {
-        self.frame.DOMSelectionText()
+        self.frame.units.components.selection.as_ref().map_or_else(Vec::new, |s|s.Text(self.frame))
     }
     /// TextControlElement::selectionStart / selectionEnd /
     /// selectionDirection (text_control_element.cc).
@@ -189,7 +190,7 @@ impl<'q, 'a> InteractionQuery<'q, 'a> {
         document: &InteractionDocument,
         id: u64,
     ) -> Option<TextControlSelectionSnapshot> {
-        self.frame.TextControlSelectionSnapshot(document, id)
+        self.frame.units.components.selection.as_ref()?.ControlSnapshot(self.frame,document,id)
     }
     /// The frame's EventDispatchUnit clock (Event::timeStamp's base).
     pub fn EventClock(
@@ -228,7 +229,7 @@ impl InteractionQuery<'_, '_> {
     /// Refresh the same live control validity used by the Window before
     /// matching validity pseudo-classes during style recalc.
     pub fn RefreshControlValidity(&self, document: &InteractionDocument) -> Result<(), crate::forms::ValidationRequired> {
-        (self.frame.units.operations.refresh_validity)(self.frame, document)
+        self.frame.units.components.default_actions.as_ref().map_or(Ok(()), |actions|actions.RefreshValidity(self.frame,document))
     }
 
     /// Native drag completion can arrive without one or both coordinates.
@@ -240,7 +241,22 @@ impl InteractionQuery<'_, '_> {
         self.frame.units.event_handling.source_input.mouse.LastKnownMouseScreenPosition()
     }
 
+    pub fn CurrentSelection(&self, document: &dom::Document) -> Option<layout::values::DOMSelection> {
+        self.frame.units.components.selection.as_ref()?.CurrentSelection(self.frame, document)
+    }
+
+    pub fn WithLayoutSelection(
+        &self,
+        document: &dom::Document,
+        read: &mut crate::engine::components::LayoutSelectionVisitor<'_>,
+    ) {
+        match &self.frame.units.components.selection {
+            Some(selection) => selection.WithLayoutSelection(self.frame, document, read),
+            None => read(None),
+        }
+    }
+
     pub fn AbsoluteSelectionBounds(&self) -> Option<gfx::Rect> {
-        Some(self.frame.FrameSelectionOwner()?.AbsoluteSelectionBounds())
+        self.frame.units.components.selection.as_ref()?.AbsoluteSelectionBounds(self.frame)
     }
 }

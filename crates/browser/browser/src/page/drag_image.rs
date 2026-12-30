@@ -258,10 +258,8 @@ impl local_frame::LocalFrame {
         let frame = self;
         let selection = {
             let owner = doc.document.borrow();
-            interaction::embedder::editing::CurrentDOMSelectionForFocus(
-                owner.GetDocument(),
-                &doc.editing.selections,
-            )
+            doc.Interaction()
+                .and_then(|frame| frame.Query().CurrentSelection(owner.GetDocument()))
         };
         let Some(selection) = selection else {
             return Ok((None, gfx::Rect::default()));

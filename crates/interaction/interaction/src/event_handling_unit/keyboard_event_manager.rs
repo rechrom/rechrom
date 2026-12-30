@@ -10,12 +10,12 @@
 //! for each operation. No DOM borrow survives dispatch, focus or host callbacks.
 
 use std::{cell::RefCell, rc::Rc};
+use crate::engine::components::{DispatchContext, PopupInput};
 
-mod caps_lock;
+pub(crate) mod caps_lock;
 pub use caps_lock::UpdatePasswordCapsLockIndicator;
 mod editing_keyboard;
 
-use interaction_focus::core::dom::focus_params::FocusParams;
 use interaction_event_dispatch::core::{
     dom::events::{
         event::{EventRef, EventTargetRef},
@@ -31,7 +31,7 @@ use interaction_scrolling::core::input::scroll_manager::{ScrollManager, ScrollNo
 
 use crate::{
     interaction_contract::{InteractionDocument, ReadNode},
-    event_dispatch_unit::dispatcher::{DispatchEventResult as PageDispatchEventResult, EventDispatcher},
+    event_dispatch_unit::dispatcher::EventDispatcher,
     scroll::core::frame::local_frame_scroll::LocalFrameScrollOwners,
 };
 use crate::event_handling_unit::event_handler_binding::BindingRegistry;
@@ -73,21 +73,18 @@ impl KeyboardScrollNodes for PageKeyboardScrollNodesForPage {
 
 struct PageKeyboardDocumentServicesForDispatch<'listener, 'frame> {
     dispatcher: EventDispatcher<'listener, 'frame>,
-    last_result: Rc<RefCell<PageDispatchEventResult>>,
     error: Rc<RefCell<Option<&'static str>>>,
 }
 
 impl KeyboardDocumentServices for PageKeyboardDocumentServicesForDispatch<'_, '_> {
     fn DispatchEvent(&self, target: &EventTargetRef, event: EventRef) -> DispatchEventResult {
-        let (native, result) = self
-            .dispatcher
-            .DispatchCanonicalKeyboardEvent(target, event);
-        *self.last_result.borrow_mut() = result;
-        native
+        self.dispatcher.DispatchCanonicalKeyboardEvent(target, event).0
     }
 
-    fn Focus(&self, element: &EventTargetRef, params: &FocusParams) {
-        self.dispatcher.FocusKeyboardTarget(element, params)
+    fn FocusAccessKey(&self, element: &EventTargetRef) {
+        if let Some(focus) = self.dispatcher.InputFocus() {
+            focus.FocusAccessKey(element);
+        }
     }
 
     fn AccessKeyAction(&self, element: &EventTargetRef, scope: SimulatedClickCreationScope) {
@@ -101,11 +98,13 @@ impl KeyboardDocumentServices for PageKeyboardDocumentServicesForDispatch<'_, '_
     }
 
     fn FrameHasComposition(&self) -> Option<bool> {
-        self.dispatcher.KeyboardFrameHasComposition()
+        self.dispatcher.units.components.editing.as_ref()
+            .and_then(|engine| engine.FrameHasComposition(&DispatchContext(&self.dispatcher)))
     }
 
     fn InputCapsLockStateMayHaveChanged(&self, element: &EventTargetRef) {
-        if let Err(error) = caps_lock::CapsLockStateMayHaveChanged(&self.dispatcher, element) {
+        let Some(selection) = &self.dispatcher.units.components.selection else { return };
+        if let Err(error) = selection.CapsLockStateMayHaveChanged(&DispatchContext(&self.dispatcher), element) {
             self.error.borrow_mut().get_or_insert(error);
         }
     }
@@ -114,58 +113,65 @@ impl KeyboardDocumentServices for PageKeyboardDocumentServicesForDispatch<'_, '_
 /// LocalFrame's call-scoped Editor edge. Native key-binding IDs and fallback
 /// EditingBehavior commands use the existing canonical EditorCommand table.
 /// Other commands continue through their existing default-action owners.
-struct PageKeyboardEditor<'listener, 'frame> {
+pub struct KeyboardEditContext<'listener, 'frame> {
     dispatcher: EventDispatcher<'listener, 'frame>,
     /// The member's pending edit commands of the current KeyEvent.
     edit_commands: PendingEditCommands,
     error: Rc<RefCell<Option<&'static str>>>,
 }
-impl<'listener: 'frame, 'frame> KeyboardEditor for PageKeyboardEditor<'listener, 'frame> {
-    fn HandleKeyboardEvent(&self, event: &KeyboardEventRef) {
-        self.HandleSourceKeyboardEvent(event)
+impl KeyboardEditContext<'_, '_> {
+    pub fn Document(&self) -> &InteractionDocument {
+        &self.dispatcher.document
+    }
+
+    /// Move the current widget commands out before a listener can reenter.
+    pub fn TakeEditCommands(&self) -> Vec<crate::input_events::web::EditCommand> {
+        self.edit_commands.take()
+    }
+
+    pub(crate) fn HasNativeSelection(&self) -> bool {
+        self.dispatcher.frame_selection.is_some()
     }
 }
 
-struct PageKeyboardPage {
-    focus: Option<Rc<interaction_focus::core::page::focus_navigation_owner::PageFocusNavigation>>,
+impl<'listener: 'frame, 'frame> KeyboardEditor for KeyboardEditContext<'listener, 'frame> {
+    fn HandleKeyboardEvent(&self, event: &KeyboardEventRef) {
+        if let Some(engine) = &self.dispatcher.units.components.editing {
+            engine.HandleKeyboardEvent(self, event);
+        }
+    }
 }
-impl<'scope> KeyboardPage<'scope> for PageKeyboardPage {
-    fn IsFocusedOrMainFrame(&self, _frame: &dyn KeyboardFrame<'scope>) -> bool {
-        self.focus.as_ref().is_some_and(|focus| {
-            focus
-                .Controller()
-                .FocusedOrMainFrame()
-                .is_some_and(|current| Rc::ptr_eq(&current, &focus.Frame()))
-        })
+
+// The frame already holds the listener turn. Borrow its Page facet instead
+// of retaining a second navigation owner across keydown listeners.
+impl<'listener: 'frame, 'frame> KeyboardPage<'frame>
+    for PageKeyboardFrameForDispatch<'listener, 'frame>
+{
+    fn IsFocusedOrMainFrame(&self, _frame: &dyn KeyboardFrame<'frame>) -> bool {
+        let dispatcher = &self.editor.dispatcher;
+        if let Some(focus) = dispatcher.InputFocus() {
+            return focus.IsFocusedOrMainFrame();
+        }
+        // With no focus controller the widget routes keys to its root.
+        let host = dispatcher.units.frame_host.borrow().clone();
+        host.is_some_and(|host| host.frame == host.host.Root())
     }
     fn TabKeyCyclesThroughElements(&self) -> bool {
         true
     }
     fn AdvanceFocus(
         &self,
-        _focus_type: interaction_default::public::mojom::input::focus_type::FocusType,
-        _capabilities: InputDeviceCapabilitiesRef,
-    ) -> bool {
-        // Production keyboard dispatch always calls AdvanceFocusWithScope so
-        // focus/blur events receive a fresh canonical Event projection.
-        false
-    }
-    fn AdvanceFocusWithScope(
-        &self,
-        focus_type: interaction_default::public::mojom::input::focus_type::FocusType,
+        focus_type: crate::engine::components::FocusType,
         capabilities: InputDeviceCapabilitiesRef,
-        scope: &interaction_focus::core::page::focus_controller::FocusDispatchScope<'_>,
     ) -> bool {
-        self.focus
-            .as_ref()
-            .is_some_and(|focus| focus.AdvanceFocus(focus_type, capabilities, scope))
+        self.editor.dispatcher.InputFocus()
+            .is_some_and(|focus| focus.AdvanceFocus(focus_type, capabilities))
     }
 }
 
 struct PageKeyboardFrameForDispatch<'listener, 'frame> {
     document: Rc<KeyboardDocument<'frame>>,
-    page: Rc<PageKeyboardPage>,
-    editor: PageKeyboardEditor<'listener, 'frame>,
+    editor: KeyboardEditContext<'listener, 'frame>,
 }
 impl<'listener: 'frame, 'frame> KeyboardFrame<'frame>
     for PageKeyboardFrameForDispatch<'listener, 'frame>
@@ -173,8 +179,8 @@ impl<'listener: 'frame, 'frame> KeyboardFrame<'frame>
     fn GetDocument(&self) -> Rc<KeyboardDocument<'frame>> {
         self.document.clone()
     }
-    fn GetPage(&self) -> Option<Rc<dyn KeyboardPage<'frame> + 'frame>> {
-        Some(self.page.clone())
+    fn GetPage(&self) -> Option<&dyn KeyboardPage<'frame>> {
+        Some(self)
     }
     fn GetEditor(&self) -> &dyn KeyboardEditor {
         &self.editor
@@ -193,7 +199,7 @@ impl<'listener: 'frame, 'frame> KeyboardFrame<'frame>
                 interaction_input::public::common::frame::user_activation_state::UserActivationNotificationType::kInteraction,
                 dispatcher.EventClock().Now(),
             );
-        dispatcher.PopupLifecycle().SetHadUserInteraction(true);
+        dispatcher.NotifyWidgetUserInteraction();
     }
     fn DontSendKeyEventsToJavascript(&self) -> bool {
         false
@@ -205,15 +211,12 @@ impl<'listener: 'frame, 'frame> KeyboardFrame<'frame>
         false
     }
     fn HandleFocusgroupKeyboardEvent(&self, event: &KeyboardEventRef) -> bool {
-        self.page.focus.as_ref().is_some_and(|focus| {
-            focus.HandleFocusgroupKeyboardEvent(&self.editor.dispatcher, event)
-        })
+        self.editor.dispatcher.InputFocus()
+            .is_some_and(|focus| focus.HandleFocusgroupKeyboardEvent(event))
     }
     fn CloseWatcherEscapeKeyHandler(&self, event: &KeyboardEventRef) {
-        self.editor.dispatcher.PopupLifecycle().CloseWatcherEscapeKeyHandler(
-            event,
-        )
-        .unwrap_or_else(|error| std::panic::panic_any(error));
+        self.editor.dispatcher.HandlePopupInput(PopupInput::Escape(event))
+            .unwrap_or_else(|error| std::panic::panic_any(error));
     }
     fn MacDisableCtrlHomeEndEnabled(&self) -> bool {
         foundation::RuntimeEnabledFeatures::MacDisableCtrlHomeEndEnabled()
@@ -284,7 +287,6 @@ impl PageKeyboardEventManagerFrameOwner {
         let targets = dispatcher.KeyboardTargets();
         let services_for_dispatch = Rc::new(PageKeyboardDocumentServicesForDispatch {
             dispatcher: dispatcher.clone(),
-            last_result: Rc::new(RefCell::new(PageDispatchEventResult::default())),
             error: self.error.clone(),
         });
         let scroll_nodes = PageKeyboardScrollNodesForPage::new(scroll.clone());
@@ -296,10 +298,7 @@ impl PageKeyboardEventManagerFrameOwner {
         );
         let frame = Rc::new(PageKeyboardFrameForDispatch {
             document,
-            page: Rc::new(PageKeyboardPage {
-                focus: dispatcher.units.focus.focus_navigation.borrow().clone(),
-            }),
-            editor: PageKeyboardEditor {
+            editor: KeyboardEditContext {
                 dispatcher: dispatcher.clone(),
                 edit_commands: self.edit_commands.clone(),
                 error: self.error.clone(),
@@ -334,13 +333,10 @@ impl<'scope> KeyboardEventManagerFrame<'scope> for KeyboardCall<'_, 'scope> {
                 .unwrap_or_default(),
         )
     }
-    fn FocusScope(&self) -> interaction_focus::core::page::focus_controller::FocusDispatchScope<'_> {
-        interaction_focus::core::page::focus_controller::FocusDispatchScope {
-            focus_events: Some(&self.dispatcher),
-            ..Default::default()
-        }
-    }
     fn SetEditCommandsForCurrentKey(&self) {
+        if self.dispatcher.units.components.editing.is_none() {
+            return;
+        }
         *self.edit_commands.borrow_mut() = self
             .turn
             .CurrentKey()

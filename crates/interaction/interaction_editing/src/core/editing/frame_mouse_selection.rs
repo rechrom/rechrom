@@ -81,6 +81,11 @@ impl<'a> FrameMouseSelection<'a> {
             error: Default::default(),
         })
     }
+    /// MouseEventManager's selection autoscroll eligibility for a pressed node.
+    pub fn IsUserScrollable(&self, node: u64) -> bool {
+        self.positions.focus.layout.IsUserScrollable(node)
+    }
+
     pub fn Controller(self: &Rc<Self>) -> source::SelectionController<'a> {
         source::SelectionController::WithSharedState(
             self.clone(),

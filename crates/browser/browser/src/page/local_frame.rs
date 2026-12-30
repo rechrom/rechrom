@@ -1190,9 +1190,9 @@ impl LocalFrame {
         Self::InstallDocumentLifecycle(runtime);
         // The Document's FormController (Document::GetFormController); its
         // restore tasks post to the Window's task runner once it exists.
-        let controller =
-            interaction::embedder::forms::PageFormController::Install(document.clone(), engine.clone());
-        let _ = runtime.form_controller.set(controller);
+        if let Some(controller) = engine.InstallFormController(&document) {
+            let _ = runtime.form_controller.set(controller);
+        }
     }
     /// Document::SetFocusedElement / SetHoverElement / SetActiveElement for
     /// the frame's Document `runtime`: the Document records selector and

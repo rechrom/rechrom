@@ -24,6 +24,8 @@ type CreateInteraction = fn(
 
 enum InteractionSource {
     Widget(CreateInteraction),
+    Components(Box<dyn FnOnce(Arc<PageCompositorExecutor>, platform::InputPreferences)
+        -> Box<dyn interaction::embedder::IInteractionEngine>>),
     Instance(Box<dyn interaction::embedder::IInteractionEngine>),
 }
 
@@ -32,6 +34,19 @@ struct InteractionEntries {
     attach: AttachInteraction,
     service: input::ServiceInput,
     sample_top_edge: fn(&Page, &dyn interaction::embedder::IInteractionEngine) -> io::Result<()>,
+}
+
+// The host supplies the actual component instances. Only the widget clock
+// and platform preferences become available later, during Page construction.
+impl From<interaction::embedder::components::InteractionComponents> for InteractionModule {
+    fn from(components: interaction::embedder::components::InteractionComponents) -> Self {
+        Self {
+            source: InteractionSource::Components(Box::new(move |clock, preferences| {
+                Box::new(interaction::InteractionEngine::new_for_widget(components, clock, preferences))
+            })),
+            entries: &Self::ENTRIES,
+        }
+    }
 }
 
 impl InteractionModule {
@@ -244,10 +259,10 @@ impl PageState {
                 }
             },
         ));
-        // The Page's ValidationMessageClient host and StyledMarkupSerializer,
+        // The Page's ValidationMessageClient host and markup host,
         // before the first frame attaches.
         Self::InstallValidationMessageSink(state, engine);
-        frame_selection_host::InstallMarkupSerializer(engine, state.FrameTree());
+        frame_selection_host::InstallMarkupHost(engine, state.FrameTree());
     }
 
     /// Page::Page: the Page's owners and its main LocalFrame, initialized as
@@ -315,6 +330,7 @@ impl PageState {
         let interaction = module.map(|module| {
             let engine = match module.source {
                 InteractionSource::Widget(create) => create(compositor_executor.clone(), input),
+                InteractionSource::Components(create) => create(compositor_executor.clone(), input),
                 InteractionSource::Instance(engine) => engine,
             };
             if let Some(screen) = frame_environment.screen_info {

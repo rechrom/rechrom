@@ -1,7 +1,7 @@
 # `interaction`: InteractionEngine
 
 `interaction` is the Page-facing interaction engine. Each interactive
-Page owns one `InteractionEngine`. `PageConfig::preview` omits the module.
+Page owns one `IInteractionEngine`. Leave `PageConfig::interaction` empty for a preview.
 The Document still installs its frame lifecycle host and compositor work
 runs independently of input dispatch. The Page supplies shared services through
 `Bind(PageBinding)`, sends page-wide changes through `ApplyPage` and reads
@@ -9,14 +9,143 @@ focus, cursor and hit-test values through `Query()`. The scheduler borrows
 `WidgetInput` from the engine. The input package admits packets and owns
 coalescing. Page selects the rendering opportunity and compositor route.
 
-`InteractionModule::FULL` registers Document attachment, widget dispatch
-and the post-frame visual hit test. The engine and its frames each borrow
-an immutable table of operations installed at construction. Shared Window
-and lifecycle code calls the facade through the registered entries. This
-includes binding frame services, applying and draining popup mutations,
-and resuming form submissions after layout. The units own the editor,
-default actions and cursor controller. The table holds no references to
-a Page, a Document or a listener turn.
+## Assembling the interaction engine
+
+`InteractionModule::FULL` creates the browser's default `InteractionEngine`.
+For a different implementation, pass `InteractionModule::new(Box::new(engine))`.
+To keep the same engine and supply its parts, pass the instances in an
+`InteractionComponents` value. Page binds the widget clock and input
+preferences when it consumes that value. Outside a Page, construct the
+engine directly with `InteractionEngine::new(components)` and call
+`SetOutput` before attachment.
+
+```rust
+let components = browser::InteractionComponents {
+    events: Box::new(browser::EventDispatchEngine),
+    handling: Some(Box::new(browser::WheelEventHandlingEngine)),
+    hit_testing: Some(Box::new(browser::HitTestingEngine)),
+    scrolling: Some(Box::new(browser::ScrollingEngine::default())),
+    focus: None,
+    selection: None,
+    editing: None,
+    default_actions: None,
+};
+config.interaction = Some(components.into());
+```
+
+The example handles wheel input and dispatches DOM events. The full
+`EventHandlingEngine` uses the same wheel path, including hit testing,
+target latching, child frames and cancellation. Substituting it in the
+example also routes keyboard events to the focused frame or the main frame.
+The native widget binding uses the frame's scroll owners. Keyboard, mouse,
+pointer and gesture dispatch can run without selection, editing, focus
+navigation or default actions. Button state, hover and SVG pan stay with
+the mouse manager. Focus navigation runs only when focus is bound.
+
+`ISelectionEngine::BindPointerSelection` lends an `IPointerSelection` for
+one input call. Its native implementation handles text selection, gesture
+selection, drag and drop, and keyboard context menu placement. A frame
+without this binding still dispatches the event to its DOM target. The
+binding shares the live hit result and the current listener scope.
+
+The widget consumes the queue's borrowed packet. Mouse and pointer conversion
+iterate the original coalesced and predicted samples. Touch conversion
+selects samples for each changed contact before invoking its handler.
+Composition and committed text enter through `IEditingEngine::Input` in
+the focused frame. Both paths share the synchronous listener scope and
+result handling.
+
+`IEditingEngine::HandleKeyboardEvent` receives a borrowed `KeyboardEditContext`.
+Use `TakeEditCommands()` to consume the current key's commands once, before
+reentering script. The default action engine handles popup input, form
+tooltips and select-control commands. History activation still reaches
+the Page when that engine is absent.
+
+For programmatic focus, supply `EventDispatchEngine` and `FocusEngine` alone.
+Host focus and blur use the same `IFocusEngine::Targeted` transaction as
+script focus. A blur with no explicit target uses the focused element.
+The transaction needs no widget input packet or fragment view. Without
+a selection client, focus can still scroll the element into view. When
+scrolling is installed, its engine can stop autoscroll before focus changes.
+
+The widget asks `IFocusEngine::FocusedFrame` for the destination before
+binding a key. With no focus engine, the main frame receives the key.
+`IFocusEngine::BindInput` lends an `IInputFocus` during each input call.
+Tab navigation, focus groups, access keys, mouse focus and gesture queries
+share that binding. The focus engine supplies the listener scope and
+resolves navigation again after script callbacks. The input managers own
+neither the focus controller nor the document's focus state.
+
+When a Document acquires focus navigation, `ISelectionEngine::BindFocus`
+can return its `ISelectionFocus` client. The frame owns the client until
+the Document is replaced and the focus transaction holds a weak reference.
+The native client owns the connection to FrameSelection and FrameCaret.
+During blur, `IEditingEngine` finishes composition and `IDefaultActionEngine`
+resets select type-ahead and dismisses an open native popup. Omitted
+engines receive no callbacks.
+
+`DefaultActionEngine::default()` owns the Page's validation message client.
+It checks the anchor after layout and dismisses the message on focus change
+or early frame detach. Installing focus alone leaves form validation out of
+the graph.
+
+`IHitTestingEngine` finds the hit node and its local coordinates. For a
+caret query, the native hit result asks the frame's `ISelectionEngine` to
+resolve the DOM position. `PositionForPoint` borrows a `SelectionHit` for
+the duration of the call. `CaretPosition` handles node boundaries, including
+generated content and display locks. Without selection, both queries return
+`None` while node and scroll-target queries remain available.
+
+Drag overlays and pre-paint read the same selection engine. Its
+`WithLayoutSelection` query lends the flat-tree traversal to Layout for one
+commit. An absent selection engine yields an empty range, clearing any
+pending highlight. Frames allocate native editor and IME state on first use.
+
+Use the full graph for forms, native text input and scripted editing.
+`InteractionComponents::default()` constructs all eight engines. A
+size-sensitive embedder should name only the implementations it wants to link.
+
+| Interface | Responsibility |
+| --- | --- |
+| `IEventDispatchEngine` | Required binding and trusted DOM event entry |
+| `IEventHandlingEngine` | Widget packets, hover, cursor, timers and drag |
+| `IHitTestingEngine` | Resident node and bounds queries, scroll targets and caret hit tests |
+| `IScrollingEngine` | Frame scroll owners, scroll offsets, scrollbars and animation ticks |
+| `IFocusEngine` | Host and script focus, page activation, autofocus, focus navigation and cleanup |
+| `ISelectionEngine` | Pointer and focus selection, caret positions, selection handles, autoscroll, DOM ranges and text-control selection |
+| `IEditingEngine` | IME, text state, caret appearance and document editing commands |
+| `IDefaultActionEngine` | Activation, node defaults, select controls, popups, form validation and submission |
+
+The graph is shared by the Page's frames and nested listener scopes. Attach
+receives a borrowed `AttachedFrame`. Index any retained document state by the
+frame id and retire it on detach. Do not retain a strong frame reference
+inside a component. The EventHandler registration lives on the attached
+document and holds the native source alive until detach. Listener scopes keep
+the original script invocation and borrow the current layout without copying it.
+
+During synchronous dispatch, `DispatchContext` borrows the active listener
+turn. A `NodeActionContext` belongs to one event. Its native activation
+state is created on first use and survives nested dispatch until completion.
+The default-action engine can install a form controller for the document.
+Without one, both Page and Window leave form history unregistered.
+
+During DOM mutation, `ObservedDocument` lends the document the DOM already
+has open. Use that reference directly. These callbacks cannot run script.
+Subtree focus removal runs separately, before unlink, so blur listeners
+can reenter. Selection, event handling and drag caret then process the
+removal in that order.
+
+The frame and scroll registries pin their membership across callbacks.
+A reentrant attach or detach copies the affected registry's handles so
+the current traversal can finish. Ordinary animation ticks and focus
+queries borrow entries without building a frame list. Queued work owns
+what it needs after the turn.
+
+The graph controls dispatch. The native implementations still share Blink
+frame state. For example, the native selection client and the editor share
+the frame's selection endpoints. The widget owns its event queue. Omitting an interface
+does not imply that every type in the corresponding crate disappears.
+Measure the linked binary for the specific set of installed engines.
 
 A preview-only embedder lets the linker discard those implementations.
 A binary that can also create interactive Pages retains them even when
@@ -588,6 +717,10 @@ and reads the live Document directly for DOM-only editing work (markup
 serialization, fragment creation, EditingStrategy traversal, selection focus),
 and reads resident LayoutObjects through the `layout` facade
 (`core/editing/editing_position_context`), as `interaction_scrolling` does.
+For clipboard and drag markup, the browser's `EditingMarkupHost` and the
+staging document's `MarkupSanitizationLifecycle` lend their clean document,
+layout output and style queries to a synchronous `MarkupWriter`. Editing owns
+both serialization walks and the staging loop's error handling.
 Element::IsFocusable, which SelectionHasFocus and FrameCaret read, comes
 from `interaction_focus` (Editing → Focus).
 

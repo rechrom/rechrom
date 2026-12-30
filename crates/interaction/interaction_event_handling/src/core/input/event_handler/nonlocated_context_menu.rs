@@ -136,12 +136,7 @@ impl FrameNonLocatedContextMenuSource<'_> {
         Some(element.Id())
     }
     fn FocusedNodeId(&self) -> Option<u64> {
-        self.dispatcher
-            .GetDocumentFocus()
-            .InteractionState()
-            .borrow()
-            .focused_element
-            .map(dom::Element::Id)
+        self.dispatcher.FocusedNodeId()
     }
     fn MenuSelection(
         &self,

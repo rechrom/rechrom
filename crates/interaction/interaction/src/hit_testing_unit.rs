@@ -172,7 +172,10 @@ impl HitTestingUnit {
     }
 }
 
-impl crate::queries::PageQuery<'_> {
+impl crate::engine::components::IHitTestingEngine for crate::engine::components::HitTestingEngine {
+    fn EditingPositions(&self, frame: &crate::Interaction<'_>) -> Option<std::rc::Rc<dyn crate::embedder::editing::ResidentEditingPositionQueries>> {
+        Some(frame.FrameEditing())
+    }
     /// WebFrameWidgetImpl::GetScrollableContainerIdAt (widget_input_handler_
     /// manager.cc FindScrollTargetOnMainThread, the compositor's main-thread
     /// hit test): the read-only hit of the local root `root` at `point` into
@@ -181,7 +184,7 @@ impl crate::queries::PageQuery<'_> {
     /// ScrollableAreaTraversal). The hit test takes LayoutView::HitTest's
     /// lifecycle barrier itself (`LayoutViewHitTestBarrier`); each frame is
     /// read through one view.
-    pub fn ScrollableContainerAt(
+    fn ScrollableContainerAt(
         &self,
         root: &crate::frame_host::FrameHostBinding,
         point_in_viewport: gfx::PointF,
@@ -228,7 +231,7 @@ impl crate::queries::PageQuery<'_> {
     /// (layout_view.cc:123-150), then the read-only, active hit of the
     /// frame's own content, list-based when `list_based`. The hit node ids
     /// in result order; the TreeScope projection is DOM's.
-    pub fn NodesAtPoint(
+    fn NodesAtPoint(
         &self,
         frame: &crate::frame_host::FrameHostBinding,
         point: layout::values::Offset,
@@ -248,7 +251,7 @@ impl crate::queries::PageQuery<'_> {
 
     /// Read-only visual hit after the local root has completed PrePaint.
     /// Do not dispatch input, cross a child frame or force a lifecycle update.
-    pub fn VisualNodeAtPoint(
+    fn VisualNodeAtPoint(
         &self,
         view: &interaction_hit_testing::frame::FrameView<'_>,
         point: layout::values::Offset,
@@ -264,7 +267,7 @@ impl crate::queries::PageQuery<'_> {
     /// when the hit has no position. The position is answered parent
     /// anchored (Position::ParentAnchoredEquivalent): its container node's id
     /// and the offset in it.
-    pub fn CaretPositionAtPoint(
+    fn CaretPositionAtPoint(
         &self,
         frame: &crate::frame_host::FrameHostBinding,
         point: layout::values::Offset,
@@ -314,7 +317,7 @@ impl crate::queries::PageQuery<'_> {
 
     /// WebFrameWidgetImpl::ComputeBlockBound (web_frame_widget_impl.cc:616-
     /// 651) at `point` of the local root `root`, read through its view.
-    pub fn BlockBoundsAt(
+    fn BlockBoundsAt(
         &self,
         root: &crate::frame_host::FrameHostBinding,
         point: layout::values::Offset,
@@ -330,6 +333,45 @@ impl crate::queries::PageQuery<'_> {
             })
         })
         .map_err(|_| ResidentCursorError::MissingFrameGeometry)?
+    }
+    fn FrameScrollContainer(&self,binding:&crate::frame_host::FrameHostBinding,point:layout::values::Offset)
+      -> Result<Option<foundation::CompositorElementId>,crate::output::InteractionError> {
+        use interaction_hit_testing::frame::{FrameTreeChildFrames,LifecycleTarget};
+        use crate::output::InteractionError;
+        use crate::hit_testing_unit::cursor::{
+            PreparedResidentCursorQuery, QueryPreparedResidentScrollContainer,
+        };
+        binding
+            .UpdateLifecycle(LifecycleTarget::PrePaintClean)
+            .map_err(|_| InteractionError::LifecycleNotReady)?;
+        let result = binding
+            .ReadView(|view| {
+                let output = view.LayoutOutput()?;
+                let retained = view.LayoutResult()?;
+                let fragments =
+                    layout::result::PaintFragmentCursor::TryFromHandle(retained.Handle())?;
+                let child_frames = FrameTreeChildFrames { tree: view.tree };
+                let query = PreparedResidentCursorQuery {
+                    frame_size: view.view.physical_size,
+                    layout: output,
+                    fragments,
+                    paint: view.paint,
+                    paths: view.paths,
+                    lifecycle_clean: view.IsPrePaintClean(),
+                    child_frames: &child_frames,
+                    native_paths: view.native_paths.clone(),
+                    editing_positions: view.editing_positions.clone(),
+                };
+                Some(QueryPreparedResidentScrollContainer(view.document, point, query))
+            })
+            .map_err(|_| InteractionError::DetachedFrame)?;
+        match result {
+            Some(Ok(container)) => Ok(container),
+            Some(Err(error)) => Err(InteractionError::SourceInput(format!(
+                "scroll container hit test: {error:?}"
+            ))),
+            None => Err(InteractionError::LifecycleNotReady),
+        }
     }
 }
 

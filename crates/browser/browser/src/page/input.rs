@@ -122,7 +122,7 @@ impl Page {
     /// Read existing clean layout only, without forcing another lifecycle.
     pub fn TextInputBounds(&self, state: &interaction::queries::TextInputState) -> Option<CaretRect> {
         use interaction::embedder::editing::{
-            CaretBoundsForSelectionForFocus, CurrentDOMSelectionForFocus, RevealExtentOption,
+            CaretBoundsForSelectionForFocus, RevealExtentOption,
         };
         if state.selection.is_empty() {
             return self.Caret().map(|caret| caret.rect);
@@ -135,7 +135,7 @@ impl Page {
                 return None;
             }
             let document = view.dom.GetDocument();
-            let selection = CurrentDOMSelectionForFocus(document, &doc.editing.selections)?;
+            let selection = doc.Interaction()?.Query().CurrentSelection(document)?;
             let bounds = CaretBoundsForSelectionForFocus(
                 document,
                 view.LayoutOutput()?,

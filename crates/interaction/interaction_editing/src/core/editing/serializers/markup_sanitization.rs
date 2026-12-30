@@ -1,7 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! serialization.cc:783–949. A private inert Document owns the staging tree;
 //! the embedding lends only its Style/Layout lifecycle, never another Page.
-use crate::core::editing::serializers::selection_markup::{FragmentError, RetainedFragment};
+use crate::core::editing::serializers::selection_markup::{FragmentError, MarkupWriter, RetainedFragment, SerializeMarkupBody};
 use crate::core::editing::editing_owners::InteractionDocument;
 use dom::{persistent_document::DOMNamespace, Document, DOM};
 use html_parser::{markup_fragment, parser::parser_content_policy::ParserContentPolicy};
@@ -19,12 +19,11 @@ pub trait MarkupSanitizationHost {
 }
 // Kept: upward facet, the staging Document lifecycle MarkupSanitizationHost creates (serialization.cc:783-824); impl in browser.
 pub trait MarkupSanitizationLifecycle {
-    /// UpdateStyleAndLayout(kEditing), then styled CreateMarkup with annotate
-    /// and for_markup_sanitization. The body belongs to `document` throughout.
-    fn SerializeBodyWithInlineStyles(
+    /// UpdateStyleAndLayout(kEditing), then lend the clean staging view.
+    fn WithMarkupView(
         &mut self,
         document: &mut DOM,
-        body: usize,
+        write: &MarkupWriter<'_, FragmentError>,
     ) -> Result<Vec<u16>, FragmentError>;
     fn Shutdown(&mut self, document: &mut DOM);
 }
@@ -153,9 +152,13 @@ impl StagingDocument {
             .BodyElement()
             .ok_or(FragmentError::ParseFailed)?;
         self.document.GetDocumentMut().AppendChild(body, *fragment);
-        let result = self
-            .lifecycle
-            .SerializeBodyWithInlineStyles(&mut self.document, body);
+        let result = self.lifecycle.WithMarkupView(&mut self.document, &|document, layout, styles| {
+            use crate::core::editing::serializers::styled_markup_serializer::SerializationError;
+            SerializeMarkupBody(document, layout, styles, body).map_err(|error| match error {
+                SerializationError::UnsupportedResource => FragmentError::UnsupportedResource,
+                _ => FragmentError::RequiresStyleSanitization,
+            })
+        });
         // Source removes body children after each styled serialization, even
         // when this embedding cannot represent a required CSS resource value.
         while let Some(child) = self

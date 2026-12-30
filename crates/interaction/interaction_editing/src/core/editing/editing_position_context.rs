@@ -1267,6 +1267,30 @@ pub fn CommitLayoutSelectionForFocus(
     selection: Option<DOMSelection>,
     hidden: bool,
 ) -> bool {
+    WithLayoutSelection(document, selection, |range| {
+        !engine
+            .Apply(
+                document,
+                layout::mutation::LayoutMutation::Selection(
+                    layout::queries::selection::SelectionMutation::CommitLayoutSelection {
+                        range,
+                        hidden,
+                    },
+                ),
+            )
+            .is_empty()
+    })
+}
+
+/// The iterator borrows the live flat tree. Consume it before the position
+/// context goes out of scope (LayoutSelection::CalcSelectionInFlatTree).
+pub fn WithLayoutSelection<T>(
+    document: &Document,
+    selection: Option<DOMSelection>,
+    read: impl FnOnce(Option<layout::values::LayoutSelectionRange<
+        layout::queries::selection::LayoutSelectionNodes<'_>,
+    >>) -> T,
+) -> T {
     use crate::core::editing::ephemeral_range::{
         EphemeralRange, ToEphemeralRangeInFlatTree,
     };
@@ -1297,17 +1321,7 @@ pub fn CommitLayoutSelectionForFocus(
                 .position,
         })
     };
-    !engine
-        .Apply(
-            document,
-            layout::mutation::LayoutMutation::Selection(
-                layout::queries::selection::SelectionMutation::CommitLayoutSelection {
-                    range: native,
-                    hidden,
-                },
-            ),
-        )
-        .is_empty()
+    read(native)
 }
 
 /// FrameCaret::CaretPosition (frame_caret.cc:107-114). VisibleSelection owns

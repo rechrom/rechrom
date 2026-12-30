@@ -112,18 +112,15 @@ pub enum FrameSelectionEffect {
     MarkInitialScrollWasScrolledByUser,
 }
 
-/// StyledMarkupSerializer over a frame's Document, its updated LayoutView and
-/// StyleEngine, and the staging-Document factory of markup sanitization.
-// Kept: embedder service, StyledMarkupSerializer over the frame's StyleEngine and LayoutView (styled_markup_serializer.cc, serialization.cc:783-824); impl in browser (PageMarkupSerializer).
-pub trait EditingMarkupSerializer {
-    /// CreateMarkup with `options` over `frame`'s Document after
-    /// Document::UpdateStyleAndLayout.
-    fn SerializeEditingRange(
+/// The live frame supplies layout and style for the editing algorithm.
+/// The call may update layout before lending the document to the writer.
+// Kept: the browser owns the frame lifecycle and its mutable StyleEngine.
+pub trait EditingMarkupHost {
+    fn WithMarkupView(
         &self,
         frame: InteractionFrameId,
-        selection: DOMSelection,
-        options: crate::core::editing::serializers::styled_markup_accumulator::CreateMarkupOptions,
-        constraining_ancestor: Option<u64>,
+        write: &crate::core::editing::serializers::selection_markup::MarkupWriter<'_,
+            crate::core::editing::serializers::styled_markup_serializer::SerializationError>,
     ) -> Result<Vec<u16>, crate::core::editing::serializers::styled_markup_serializer::SerializationError>;
     /// CreateStagingDocumentForMarkupSanitization's lifecycle factory.
     fn MarkupSanitizationHost(
@@ -152,7 +149,7 @@ pub struct FrameSelectionHost {
     scheduler: Rc<dyn interaction_hit_testing::frame::FrameScheduler>,
     /// LocalFrame's FrameCaret / DragCaret / SelectionState paint owner.
     editing: Rc<layout::values::LayoutEditingState>,
-    serializer: Rc<dyn EditingMarkupSerializer>,
+    markup_host: Rc<dyn EditingMarkupHost>,
     effects: FrameSelectionEffectEmitter,
 }
 
@@ -163,7 +160,7 @@ impl FrameSelectionHost {
         chrome: Rc<dyn interaction_hit_testing::frame::ChromeClient>,
         scheduler: Rc<dyn interaction_hit_testing::frame::FrameScheduler>,
         editing: Rc<layout::values::LayoutEditingState>,
-        serializer: Rc<dyn EditingMarkupSerializer>,
+        markup_host: Rc<dyn EditingMarkupHost>,
         effects: FrameSelectionEffectEmitter,
     ) -> Rc<Self> {
         Rc::new(Self {
@@ -172,7 +169,7 @@ impl FrameSelectionHost {
             chrome,
             scheduler,
             editing,
-            serializer,
+            markup_host,
             effects,
         })
     }
@@ -220,13 +217,17 @@ impl FrameSelectionHost {
     ) -> Result<Vec<u16>, crate::core::editing::serializers::styled_markup_serializer::SerializationError>
     {
         interaction_hit_testing::frame::AssertNoFrameViewOpen("SerializeEditingRange");
-        self.serializer
-            .SerializeEditingRange(self.frame, selection, options, constraining_ancestor)
+        use crate::core::editing::serializers::selection_markup::SerializeMarkupRangeWithAncestor;
+        self.markup_host.WithMarkupView(self.frame, &|document, layout, styles| {
+            SerializeMarkupRangeWithAncestor(
+                document, layout, styles, selection, options, constraining_ancestor,
+            )
+        })
     }
     pub fn MarkupSanitizationHost(
         &self,
     ) -> Rc<dyn crate::core::editing::serializers::markup_sanitization::MarkupSanitizationHost> {
-        self.serializer.MarkupSanitizationHost()
+        self.markup_host.MarkupSanitizationHost()
     }
     /// SystemClipboard::Read* of the selection buffer.
     pub fn ReadPrimarySelection(

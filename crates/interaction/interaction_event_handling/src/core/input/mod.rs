@@ -4,6 +4,7 @@ pub mod event_handler_cursor_owners;
 pub mod event_handler_managers;
 pub mod keyboard_event_manager;
 pub mod mouse_event_manager;
+pub mod input_focus;
 pub mod mouse_focus;
 pub mod mouse_selection_frame;
 pub mod pointer_event_manager;

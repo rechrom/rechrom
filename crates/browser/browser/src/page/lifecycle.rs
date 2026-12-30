@@ -989,16 +989,25 @@ impl PageState {
             return;
         }
         let owner = doc.document.borrow();
-        let selection = interaction::embedder::editing::CurrentDOMSelectionForFocus(
-            owner.GetDocument(),
-            &doc.editing.selections,
-        );
-        interaction::embedder::editing::CommitLayoutSelectionForFocus(
-            owner.GetDocument(),
-            &mut *doc.Layout().borrow_mut(),
-            selection,
-            false,
-        );
+        let document = owner.GetDocument();
+        // The selection engine lends the traversal for this commit. An empty
+        // selection still clears any pending highlight in LayoutSelection.
+        let commit: &mut crate::LayoutSelectionVisitor<'_> = &mut |range| {
+            doc.Layout().borrow_mut().Apply(
+                document,
+                layout::mutation::LayoutMutation::Selection(
+                    layout::queries::selection::SelectionMutation::CommitLayoutSelection {
+                        range,
+                        hidden: false,
+                    },
+                ),
+            );
+        };
+        if let Some(frame) = doc.Interaction() {
+            frame.Query().WithLayoutSelection(document, commit);
+        } else {
+            commit(None);
+        }
     }
 
     /// RunPrePaintLifecyclePhase's hooks for every frame (LayoutSelection

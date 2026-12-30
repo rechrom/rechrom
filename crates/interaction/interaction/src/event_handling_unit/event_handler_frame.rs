@@ -55,7 +55,7 @@ use interaction_hit_testing::core::layout::{
     hit_test_location::HitTestLocation, hit_test_request::RequestType,
     hit_test_result::HitTestResultRequest,
 };
-use interaction_hit_testing::frame::{ChromeClient, FrameRef, FrameView, InteractionFrameId};
+use interaction_hit_testing::frame::{ChromeClient, FrameView, InteractionFrameId};
 use interaction_output::ChromeEffect;
 use interaction_input::base::time::time::TimeTicks;
 use interaction_input::public::common::input::{
@@ -179,32 +179,10 @@ impl PageEventHandlerFrameDomain {
     }
     fn FocusFrameIdentity(&self, main_frame_fallback: bool) -> Option<Rc<()>> {
         let root = self.Root();
-        // Page::GetFocusController: the local root's focus navigation built
-        // the Page's one controller.
-        let controller = self
-            .page
-            .Source(root)
-            .and_then(|source| source.interaction.FocusControllerOwner());
-        let frame = match controller {
-            Some(controller) if main_frame_fallback => controller.FocusedOrMainFrame()?,
-            Some(controller) => controller.FocusedFrame()?,
-            None if main_frame_fallback => return self.page.Identity(root),
-            None => return None,
-        };
-        if !frame.IsLocalFrame() || !frame.LocalFrameRoot().IsOutermostMainFrame() {
-            return None;
-        }
-        let focused = if frame.IsOutermostMainFrame() {
-            root
-        } else {
-            // HTMLFrameOwnerElement::ContentFrame of the focused frame's
-            // owner, in its parent's Document.
-            let owner = dom::Node::from(frame.Owner()?);
-            let parent = self.page.FrameOfNode(&owner)?;
-            match self.host.host.ContentFrame(parent, &owner) {
-                FrameRef::Local(frame) => frame,
-                FrameRef::Remote | FrameRef::None => return None,
-            }
+        let source = self.page.Source(root)?;
+        let focused = match &source.interaction.units.components.focus {
+            Some(engine) => engine.FocusedFrame(root, main_frame_fallback)?,
+            None => main_frame_fallback.then_some(root)?,
         };
         self.page.Identity(focused)
     }
@@ -612,62 +590,8 @@ impl PageEventHandlerFrame {
         let id = node.Id();
         let frame = self.owners.page.FrameOfNode(node)?;
         let source = self.owners.page.Source(frame)?;
-        let control = {
-            let owner = source.document.borrow();
-            let tree = owner.GetDocument();
-            let mut index = tree.FindNodeById(id)?;
-            if tree.Node(index).IsHTMLElement("option")
-                || tree.Node(index).IsHTMLElement("optgroup")
-            {
-                loop {
-                    index = tree.Node(index).Parent()?;
-                    if tree.Node(index).IsHTMLElement("select") {
-                        break;
-                    }
-                }
-            }
-            let node = tree.Node(index);
-            if !(node.IsHTMLElement("input")
-                || node.IsHTMLElement("textarea")
-                || node.IsHTMLElement("select"))
-            {
-                return None;
-            }
-            if tree.InputType(index) == Some(dom::DOMInputType::kFile) {
-                let files = tree
-                    .InputFiles(index)
-                    .expect("file input retains canonical FileList");
-                return Some(if files.IsEmpty() {
-                    tree.InputFileNoFileLabel(index)
-                        .unwrap_or_else(|| tree.FileInputStatusText(index))
-                        .to_owned()
-                } else {
-                    (0..files.length())
-                        .map(|index| files.item(index).expect("admitted file").name().to_owned())
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                });
-            }
-            if (node.IsHTMLElement("textarea") && node.FindAttribute("novalidate").is_some())
-                || tree
-                    .FormOwner(index)
-                    .is_some_and(|form| tree.Node(form).FindAttribute("novalidate").is_some())
-            {
-                return None;
-            }
-            tree.Node(index).Id()
-        };
-        let validation = interaction_default::default_actions_unit::form_validation::ControlValidity(
-            &source.document,
-            &source.interaction.FormControlState(),
-            control,
-        )
-        .unwrap_or_else(|error| {
-            std::panic::panic_any(InteractionError::SourceInput(format!(
-                "default tooltip: {error:?}"
-            )))
-        });
-        Some(String::from_utf16_lossy(&validation.message))
+        source.interaction.units.components.default_actions.as_ref()?
+            .ControlToolTip(&source.interaction, &source.document, id)
     }
     /// EventHandler::SelectCursor then WebFrameWidgetImpl::SetCursor for the
     /// hit EventHandler already made (event_handler.cc:525-854), in the frame

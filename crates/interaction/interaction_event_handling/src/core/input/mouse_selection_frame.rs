@@ -111,7 +111,7 @@ impl SelectionControllerServices for FrameSelectionServices<'_, '_> {
     // (clipboard_commands.cc ExecutePasteGlobalSelection).
     fn ExecutePasteGlobalSelection(&self) -> Result<bool, &'static str> {
         interaction_editing::core::editing::commands::local_editor_commands::clipboard_commands::Execute(
-            self.dispatcher.EditingDispatch(),
+            self.dispatcher.PointerSelection().expect("bound selection transaction").EditingDispatch(),
             interaction_editing::core::editing::commands::editor_command_table::ExecuteFunction::ClipboardCommands_ExecutePasteGlobalSelection,
         )
         .expect("clipboard command descriptor")
@@ -139,13 +139,9 @@ pub fn WithMouseSelection<'scope, T>(
     };
     let view: Rc<dyn SelectionFrameView + '_> =
         Rc::new(FrameSelectionView::new(dispatcher.View(), dispatcher.GetPage()));
-    let selection = FrameMouseSelection::new(
-        dispatcher.EditingDispatch(),
-        dispatcher.GetDocumentFocus(),
-        state,
-        view,
-        &services,
-    );
+    let selection = dispatcher.PointerSelection()
+        .expect("bound selection transaction")
+        .BindMouseSelection(state, view, &services);
     let value = run(&selection);
     match selection.TakeError() {
         None => {}
@@ -162,12 +158,7 @@ pub fn WithMouseSelection<'scope, T>(
 /// text control's selection as UTF-16 offsets on the control), so the
 /// final mouse event reaches caret/selection Paint.
 pub fn ActivateFocusedTextControlSelection(dispatcher: &dyn LocalFrameEventDispatch<'_>) {
-    let focused = dispatcher
-        .GetDocumentFocus()
-        .InteractionState()
-        .borrow()
-        .focused_element
-        .map(dom::Element::Id);
+    let focused = dispatcher.FocusedNodeId();
     dispatcher.Selection().ActivateFocusedTextControlSelection(focused);
 }
 
@@ -254,20 +245,6 @@ impl FrameMouseDefaults<'_, '_> {
     pub fn IsUserNodeDraggable(&self, result: &Hit) -> bool {
         self.selection.IsUserNodeDraggable(result)
     }
-    pub fn ConvertFromRootFrame(&self, p: PointF) -> PointF {
-        let p = self
-            .selection
-            .ConvertRootPointToContents((p.x() as f64, p.y() as f64));
-        PointF::new(p.0 as f32, p.1 as f32)
-    }
-    // Document::SetSequentialFocusNavigationStartingPoint (document.cc).
-    pub fn SetSequentialFocusNavigationStartingPoint(&self, n: Option<&EventTargetRef>) {
-        let id = n.and_then(|n| interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(n));
-        interaction_focus::core::dom::document_focus::SetSequentialFocusNavigationStartingPoint(
-            self.dispatcher.GetDocumentFocus().DOMOwner(),
-            id,
-        )
-    }
     pub fn HandleSelectionMousePress(&self, h: &MouseDefaultEvent<'_>) -> bool {
         self.selection.Controller().HandleMousePressEvent(
             &MouseEventWithSelectionHit {
@@ -282,7 +259,7 @@ impl FrameMouseDefaults<'_, '_> {
     }
     pub fn HasUserScrollableLayoutBox(&self, n: &EventTargetRef) -> bool {
         interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(n)
-            .is_some_and(|id| self.dispatcher.GetDocumentFocus().layout.IsUserScrollable(id))
+            .is_some_and(|id| self.selection.IsUserScrollable(id))
     }
     // mouse_event_manager.cc:1205-1230: frame_->GetPage()->
     // GetAutoscrollController().StopAutoscroll() during a selection
@@ -423,12 +400,12 @@ impl SelectionAutoscrollFrame for FrameMouseDefaults<'_, '_> {
         let point = self.mouse.LastKnownMousePositionInRootFrame();
         self.selection.Controller().UpdateSelectionForMouseDragInRootFrame(
             (point.x() as f64, point.y() as f64),
-            self.dispatcher.GetDocumentFocus().lifecycle.HasFrame(),
+            self.dispatcher.HasFrame(),
             self.selection.as_ref(),
         );
     }
     fn AssertScrollLifecyclePrepared(&self, _: &dyn AutoscrollLayout) {
-        debug_assert!(self.dispatcher.GetDocumentFocus().lifecycle.HasFrame());
+        debug_assert!(self.dispatcher.HasFrame());
     }
     // autoscroll_controller.cc ScheduleMainThreadAnimation:
     // page_->GetChromeClient().ScheduleAnimation(frame_view).
