@@ -18,8 +18,16 @@ impl RendererRuntime {
         policy: MainThreadPolicy,
     ) -> io::Result<Self> {
         let initialize = context.options.presentation_thread.clone();
+        let layout_heap = context.memory_allocator.child("LayoutHeap");
+        let platform_init = initialize.clone();
+        let document_init = Arc::new(move || {
+            if layout_heap.is_enabled() {
+                foundation::InitializeLayoutHeap(layout_heap.clone());
+            }
+            platform_init();
+        });
         Ok(Self {
-            main: Scheduler::main(policy, initialize.clone()),
+            main: Scheduler::main(policy, document_init),
             compositor: Scheduler::compositor(initialize)?,
             raster: context.threads.raster_executor.clone(),
         })

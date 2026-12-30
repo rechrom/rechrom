@@ -169,9 +169,7 @@ impl<T: DataChange> SkCachedData<T> {
 impl Drop for Storage {
     fn drop(&mut self) {
         if let Self::Malloc(p) = self {
-            unsafe extern "C" {
-                fn free(p: *mut c_void);
-            }
+            use crate::src::ports::SkMemory_malloc::raw::free;
             unsafe {
                 free((*p).cast());
             }

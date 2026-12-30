@@ -375,11 +375,7 @@ impl SkMask {
 // Source: src/core/SkMask.cpp:51-51
 // Source: src/core/SkMask.cpp:57-58
 // C allocator preserves transferable bitmap/mask allocation ownership; the caller must free once.
-unsafe extern "C" {
-    fn malloc(size: usize) -> *mut core::ffi::c_void;
-    fn calloc(count: usize, size: usize) -> *mut core::ffi::c_void;
-    fn free(ptr: *mut core::ffi::c_void);
-}
+use crate::src::ports::SkMemory_malloc::raw::{calloc, free, malloc};
 impl SkMaskBuilder {
     pub fn AllocImage(size: usize, at: AllocType) -> *mut u8 {
         let aligned_size = size

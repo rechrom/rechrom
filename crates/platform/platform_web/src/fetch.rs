@@ -1,5 +1,6 @@
 //! Bridge one prepared exchange to the outer browser. Each active response
 //! has a single reply slot and at most one outstanding body read.
+use memory_allocator::MemoryAllocator;
 use network_transport::{HTTPTransfer, HTTPTransport, WireRequest, WireResponse};
 use std::{
     collections::HashMap,
@@ -33,7 +34,7 @@ struct Slot {
 }
 enum Reply {
     Headers(WireResponse),
-    Data(Vec<u8>),
+    Data(network_transport::WireBytes),
     End,
 }
 #[derive(Default)]
@@ -43,17 +44,17 @@ struct Pending {
 }
 
 #[derive(Clone, Default)]
-pub struct Fetch(Arc<Mutex<Pending>>);
+pub struct Fetch(Arc<Mutex<Pending>>, MemoryAllocator);
 impl std::fmt::Debug for Fetch {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.write_str("Fetch")
     }
 }
 
-fn decode(status: u32, data: &[u8]) -> io::Result<Reply> {
+fn decode(status: u32, data: &[u8], allocator: &MemoryAllocator) -> io::Result<Reply> {
     match status {
         0 => Err(io::Error::other(String::from_utf8_lossy(data).into_owned())),
-        1 => Ok(Reply::Data(data.to_vec())),
+        1 => Ok(Reply::Data(network_transport::WireBytes::from_owner(data.to_vec_in(allocator.clone())))),
         2 => Ok(Reply::End),
         _ => {
             let mut response = WireResponse::default();
@@ -87,6 +88,10 @@ fn decode(status: u32, data: &[u8]) -> io::Result<Reply> {
     }
 }
 impl Fetch {
+    pub fn new(allocator: MemoryAllocator) -> Self {
+        Self(Default::default(), allocator)
+    }
+
     pub fn receive(&self, id: u32, kind: u32, data: &[u8]) {
         let Some(slot) = self
             .0
@@ -102,7 +107,7 @@ impl Fetch {
         s.reply = Some(if s.reply.is_some() {
             Err(io::ErrorKind::InvalidData.into())
         } else {
-            decode(kind, data)
+            decode(kind, data, &self.1)
         });
         let waker = s.waker.take();
         drop(s);
@@ -116,7 +121,7 @@ impl HTTPTransport for Fetch {
         let method = request.method().as_str();
         let body = request.body();
         let url = request.uri().to_string();
-        let mut headers = Vec::new();
+        let mut headers = Vec::new_in(self.1.clone());
         for (name, value) in request.headers() {
             headers.extend_from_slice(name.as_str().as_bytes());
             headers.push(b':');
@@ -189,7 +194,7 @@ impl HTTPTransfer for Transfer {
         if let Some(result) = s.reply.take() {
             s.reading = false;
             return Poll::Ready(match result? {
-                Reply::Data(bytes) => Ok(Some(bytes.into())),
+                Reply::Data(bytes) => Ok(Some(bytes)),
                 Reply::End => Ok(None),
                 _ => Err(io::ErrorKind::InvalidData.into()),
             });

@@ -35,6 +35,10 @@ pub(crate) fn create(
     )?;
     Ok(Arc::new(browser::BrowserContext {
         memory_allocator: app.memory_allocator.clone(),
+        code_cache: Some(Arc::new(browser::page::GeneratedCodeCache::new(
+            profile.code_cache.clone(),
+            app.memory_allocator.child("CodeCache"),
+        ))),
         script: app.script.clone(),
         intl: app.intl.clone(),
         wasm: app.wasm.clone(),

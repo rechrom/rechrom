@@ -21,7 +21,7 @@ pub(super) struct RasterBackendTarget {
     format: SharedImageFormat,
     color_space: RasterColorSpace,
     expected_len: usize,
-    pixels: Vec<u8>,
+    pixels: Vec<u8, MemoryAllocator>,
 }
 
 impl RasterBackendTarget {
@@ -29,7 +29,7 @@ impl RasterBackendTarget {
         size: Size,
         format: SharedImageFormat,
         color_space: RasterColorSpace,
-        pixels: Vec<u8>,
+        pixels: Vec<u8, MemoryAllocator>,
     ) -> io::Result<Self> {
         let expected_len = pixel_len(size)?;
         if pixels.len() != expected_len {
@@ -66,7 +66,7 @@ impl RasterBackendTarget {
         &mut self.pixels
     }
 
-    pub fn into_pixels(self) -> io::Result<Vec<u8>> {
+    pub fn into_pixels(self) -> io::Result<Vec<u8, MemoryAllocator>> {
         if self.pixels.len() != self.expected_len {
             return Err(io::Error::other(
                 "raster backend did not return the engine-owned allocation",

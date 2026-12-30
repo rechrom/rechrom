@@ -106,6 +106,7 @@ pub unsafe fn SkCastForQSort<T>(
 // Standard C runtime operations are primitive ABI substitutions, not alternate
 // Skia algorithms. Throwing allocation maps allocation failure to Rust's fatal
 // allocator handler; malloc/free retain native unsized deallocation.
+use crate::src::ports::SkMemory_malloc::raw::{free, malloc};
 unsafe extern "C" {
     fn strlen(s: *const core::ffi::c_char) -> usize;
     fn strncmp(
@@ -114,8 +115,6 @@ unsafe extern "C" {
         n: usize,
     ) -> core::ffi::c_int;
     fn tolower(c: core::ffi::c_int) -> core::ffi::c_int;
-    fn malloc(n: usize) -> *mut core::ffi::c_void;
-    fn free(p: *mut core::ffi::c_void);
 }
 // Source: src/core/SkTSearch.cpp:16-20
 unsafe fn index_into_base(

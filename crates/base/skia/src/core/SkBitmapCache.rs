@@ -66,10 +66,7 @@ mod bitmap_cache {
     use crate::src::core::{SkBitmap::SkBitmap, SkImageInfo::SkImageInfo, SkPixmap::SkPixmap};
     use core::{cell::UnsafeCell, ptr::NonNull};
     use std::ffi::{c_char, c_void};
-    unsafe extern "C" {
-        fn malloc(size: usize) -> *mut c_void;
-        fn free(pointer: *mut c_void);
-    }
+    use crate::src::ports::SkMemory_malloc::raw::{free, malloc};
     // Source: src/core/SkBitmapCache.cpp:55-67
     static gBitmapKeyNamespaceLabel: u32 = 0;
     struct BitmapKey {

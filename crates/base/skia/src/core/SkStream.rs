@@ -1163,10 +1163,7 @@ impl DynamicBlock {
 }
 // Actual selected native malloc/free ABI; canfail preserves the partial-tail-write
 // behavior on allocation failure. No Rust Vec replaces block allocation policy.
-unsafe extern "C" {
-    #[link_name = "malloc"]
-    fn stream_malloc(size: usize) -> *mut core::ffi::c_void;
-}
+use crate::src::ports::SkMemory_malloc::raw::malloc as stream_malloc;
 impl SkDynamicMemoryWStream {
     // Source: src/core/SkStream.cpp:497-514
     // Explicitly emptying a moved-from Rust value is needed only when callers

@@ -2370,6 +2370,7 @@ impl JavaScriptRuntime for QuickJsJavaScriptRuntime {
         if self.module_worker.is_none() {
             let mut worker = module_worker::Worker::with_executor(
                 self.compilation_executor.as_ref().unwrap().clone(),
+                self.memory_allocator.child("ScriptCompiler"),
             );
             worker.set_wake(self.module_compilation_wake.clone());
             self.module_worker = Some(worker);
@@ -2539,6 +2540,7 @@ impl JavaScriptRuntime for QuickJsJavaScriptRuntime {
         if self.module_worker.is_none() {
             let mut worker = module_worker::Worker::with_executor(
                 self.compilation_executor.as_ref().unwrap().clone(),
+                self.memory_allocator.child("ScriptCompiler"),
             );
             worker.set_wake(self.module_compilation_wake.clone());
             self.module_worker = Some(worker);

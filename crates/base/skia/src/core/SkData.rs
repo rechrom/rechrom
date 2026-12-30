@@ -238,9 +238,7 @@ impl SkData {
 }
 // Source: src/core/SkData.cpp:136-138
 unsafe extern "C" fn sk_free_releaseproc(ptr: *const u8, _ctx: *mut c_void) {
-    unsafe extern "C" {
-        fn free(ptr: *mut c_void);
-    }
+    use crate::src::ports::SkMemory_malloc::raw::free;
     free(ptr as *mut c_void);
 }
 impl SkData {

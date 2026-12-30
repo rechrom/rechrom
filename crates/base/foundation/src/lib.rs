@@ -1,4 +1,5 @@
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
+#![feature(allocator_api)]
 
 // The internal base crate owns the translated foundation primitives.
 // This crate assembles the remaining interfaces required by LayoutNG without
@@ -104,7 +105,7 @@ pub use gc_heap::{
     BasicPersistent, CollectLayoutHeapForTesting, CollectLayoutHeapIfRequested,
     CollectLayoutHeapIncrementally, FreeLayoutBacking, IsLayoutHeapCollectionRequested,
     IsLayoutHeapSweepingOnOwningThread, IsManagedLayoutAddress,
-    LayoutHeapAllocationCountForTesting, LayoutHeapMemoryDiagnostics, LayoutHeapScope,
+    InitializeLayoutHeap, LayoutHeapAllocationCountForTesting, LayoutHeapMemoryDiagnostics, LayoutHeapScope,
     LayoutObjectSize, LivenessBroker, MakeGarbageCollected, MakeGarbageCollectedDefault,
     MakeGarbageCollectedWithAdditionalBytes, Persistent, PrepareLayoutHeapForPointerQueries,
     RequestLayoutHeapCollection, TraceIfNeeded, Traceable, Visitor, WeakPersistent,

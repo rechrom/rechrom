@@ -18,6 +18,7 @@ pub use translated::{
     RasterizePaintOps, RasterizePaintOpsTransparent, RasterizePaintOpsWithScale,
 };
 mod ui_translated;
+use memory_allocator::MemoryAllocator;
 use backend::{RasterBackend, RasterBackendTarget};
 use cc_paint::RasterImageProviderRef;
 use cc_raster::{
@@ -64,7 +65,7 @@ struct HostMemoryResource {
     format: SharedImageFormat,
     color_space: RasterColorSpace,
     row_bytes: usize,
-    pixels: Vec<u8>,
+    pixels: Vec<u8, MemoryAllocator>,
     opaque: bool,
     tile_content: bool,
 }
@@ -216,6 +217,7 @@ impl AllocationState {
     }
 }
 struct Allocation {
+    allocator: MemoryAllocator,
     resource: ResourceId,
     size: Size,
     format: SharedImageFormat,
@@ -324,6 +326,15 @@ impl Drop for HostMemoryWrite {
         state.rasterizing = false;
     }
 }
+impl Allocation {
+    fn pixels(&self, len: usize) -> io::Result<Vec<u8, MemoryAllocator>> {
+        let mut bytes = Vec::new_in(self.allocator.clone());
+        bytes.try_reserve_exact(len).map_err(io::Error::other)?;
+        bytes.resize(len, 0);
+        Ok(bytes)
+    }
+}
+
 impl SharedImageBackend for Allocation {
     fn MapRasterWrite(self: Arc<Self>) -> io::Result<Box<dyn RasterWriteMapping>> {
         let pixels = {
@@ -335,9 +346,7 @@ impl SharedImageBackend for Allocation {
                 Some(pixels) => pixels,
                 None => {
                     let len = pixel_len(self.size)?;
-                    let mut bytes = Vec::new();
-                    bytes.try_reserve_exact(len).map_err(io::Error::other)?;
-                    bytes.resize(len, 0);
+                    let bytes = self.pixels(len)?;
                     HostMemoryResource {
                         resource: self.resource,
                         size: self.size,
@@ -405,6 +414,7 @@ impl SharedImageBackend for Allocation {
     }
 }
 struct ProviderState {
+    allocator: MemoryAllocator,
     allocations: Mutex<HashMap<ResourceId, Weak<Allocation>>>,
     backend: Arc<dyn RasterBackend>,
     next_release: Arc<AtomicU64>,
@@ -452,11 +462,21 @@ impl RasterEngine {
         image_cache_byte_limit: usize,
         font_render_settings: FontRenderSettings,
     ) -> Self {
+        Self::new_in(command_buffer, image_cache_byte_limit, font_render_settings, Default::default())
+    }
+
+    pub fn new_in(
+        command_buffer: u64,
+        image_cache_byte_limit: usize,
+        font_render_settings: FontRenderSettings,
+        allocator: MemoryAllocator,
+    ) -> Self {
         let backend: Arc<dyn RasterBackend> = Arc::new(translated::TranslatedSkiaBackend::new(
             image_cache_byte_limit,
             font_render_settings,
         ));
         Self(Arc::new(ProviderState {
+            allocator,
             allocations: Mutex::new(HashMap::new()),
             backend,
             next_release: Arc::new(AtomicU64::new(1)),
@@ -529,6 +549,7 @@ impl RasterEngine {
         allocations.retain(|_, allocation| allocation.strong_count() != 0);
         let creation = self.token();
         let image = Arc::new(Allocation {
+            allocator: self.0.allocator.clone(),
             resource: id,
             size,
             format,
@@ -832,7 +853,7 @@ impl RasterBuffer for RasterBufferSession {
                 playback_rect
             );
         }
-        let mut storage = match self.previous.take() {
+        let storage = match self.previous.take() {
             Some(previous) => {
                 let mut bytes = previous.pixels;
                 if !has_previous {
@@ -841,7 +862,7 @@ impl RasterBuffer for RasterBufferSession {
                 }
                 bytes
             }
-            None => vec![0; pixel_len(self.allocation.size)?],
+            None => self.allocation.pixels(pixel_len(self.allocation.size)?)?,
         };
         // cc/raster/zero_copy_raster_buffer_provider.cc:118-128. The dirty
         // intersection is the complete update, including unrelated changes
@@ -860,10 +881,14 @@ impl RasterBuffer for RasterBufferSession {
             );
         }
         let content_rect = request.content_rect;
-        let (target_pixels, raster_rect) = if needs_full_replay {
-            (vec![0; storage.len()], content_rect)
+        let (target_pixels, raster_rect, preserved) = if needs_full_replay {
+            let scratch = match self.allocation.pixels(storage.len()) {
+                Ok(bytes) => bytes,
+                Err(error) => return self.FinishFailedPlayback(error),
+            };
+            (scratch, content_rect, Some(storage))
         } else {
-            (std::mem::take(&mut storage), &playback_rect)
+            (storage, &playback_rect, None)
         };
         let mut target = match RasterBackendTarget::new(
             self.allocation.size,
@@ -887,7 +912,7 @@ impl RasterBuffer for RasterBufferSession {
             Ok(pixels) => pixels,
             Err(error) => return self.FinishFailedPlayback(error),
         };
-        if needs_full_replay {
+        if let Some(mut storage) = preserved {
             if let Err(error) = CopyPlaybackRect(
                 &mut storage,
                 &pixels,
@@ -905,7 +930,7 @@ impl RasterBuffer for RasterBufferSession {
 }
 
 impl RasterBufferSession {
-    fn Publish(&mut self, pixels: Vec<u8>) {
+    fn Publish(&mut self, pixels: Vec<u8, MemoryAllocator>) {
         let opaque = pixels_opaque(&pixels);
         let pixels = Arc::new(HostMemoryResource {
             resource: self.allocation.resource,
@@ -1094,7 +1119,7 @@ mod video_tests {
         let mut acquire = |image: &RasterSharedImage, content, previous| {
             engine.AcquireBufferForRaster(image.RasterAllocationId(), size, &format, content, previous)
         };
-        let bytes = vec![7; 16];
+        let bytes = [7; 16].to_vec_in(MemoryAllocator::default());
         let ptr = bytes.as_ptr();
         acquire(&first, 0, 0).unwrap().Publish(bytes);
 
@@ -1126,7 +1151,7 @@ mod video_tests {
             ResourceId(1), size, &format, &RasterColorSpace::CreateSRGB(),
         ).unwrap();
         let id = image.RasterAllocationId();
-        engine.AcquireBufferForRaster(id, size, &format, 0, 0).unwrap().Publish(vec![9; 4]);
+        engine.AcquireBufferForRaster(id, size, &format, 0, 0).unwrap().Publish([9; 4].to_vec_in(MemoryAllocator::default()));
         let reader = image.RasterReadLease().unwrap();
         let weak = Arc::downgrade(&reader);
         drop(image);

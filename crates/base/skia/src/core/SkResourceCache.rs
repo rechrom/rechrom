@@ -439,9 +439,7 @@ impl SkResourceCache {
             let dm = unsafe { factory(bytes) };
             dm.map(|dm| SkCachedData::from_discardable(bytes, dm, ()))
         } else {
-            unsafe extern "C" {
-                fn malloc(bytes: usize) -> *mut c_void;
-            }
+            use crate::src::ports::SkMemory_malloc::raw::malloc;
             let p = unsafe { malloc(bytes) };
             // Native sk_malloc_throw is fail-fast for nonzero allocation failure.
             if p.is_null() && bytes != 0 {

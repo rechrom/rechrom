@@ -13,6 +13,7 @@ use std::{
 
 #[cfg(feature = "scroll_probe")]
 mod scroll_probe;
+mod wasi_heap;
 
 // The WASI workers share this static with the UI worker. Keep the system
 // backend so direct libc allocations still use the same underlying arena.
@@ -61,7 +62,9 @@ impl Browser {
         let [address, origin, language, zone, navigator, host_intl, transport, optional @ ..] = args.as_slice() else {
             return Err(io::ErrorKind::InvalidInput.into());
         };
-        let fetch = Fetch::default();
+        let allocator = browser_app::MemoryAllocator::new("Browser");
+        let fetch = Fetch::new(allocator.child("Fetch"));
+        let output_allocator = allocator.child("Canvas");
         let wire = Arc::new(fetch.clone());
         let http = match transport.as_str() {
             "fetch" => platform::NetworkTransport::same_origin(origin, wire)?,
@@ -116,7 +119,7 @@ impl Browser {
             _ => return Err(io::ErrorKind::InvalidInput.into()),
         };
         let mut options = Options {
-            memory_allocator: browser_app::MemoryAllocator::new("Browser"),
+            memory_allocator: allocator,
             main_thread_policy,
             layout: Some(BrowserLayout::DESKTOP),
             fonts: Some(Arc::new(platform_web::WebFontProvider)),
@@ -167,7 +170,7 @@ impl Browser {
                 }
             }),
         )?;
-        let window = CanvasWindow::new(width, height, scale);
+        let window = CanvasWindow::new_in(width, height, scale, output_allocator);
         let binding = window.binding(CString::new(language.as_str())?, zone.clone());
         app.handle_event(&window, WindowEvent::Attached(binding));
         window.arm_deadline();
@@ -238,12 +241,13 @@ pub extern "C" fn memory_stats() -> u64 {
     // One shared memory per browser. Only this host knows that the global
     // counter and the explicitly routed requests cover the same instance.
     let global = HEAP.usage();
+    let usable = (wasi_heap::usable_bytes(), platform_web::skia_net_usable_bytes());
     let Some(stats) = BROWSER.with_borrow(|b| b.as_ref().map(|b| b.app.memory_report())) else {
         return 0;
     };
     INPUT.with_borrow_mut(|bytes| {
         bytes.clear();
-        if serde_json::to_writer(&mut *bytes, &(global, stats)).is_err() {
+        if serde_json::to_writer(&mut *bytes, &(global, stats, usable)).is_err() {
             return 0;
         }
         ((bytes.len() as u64) << 32) | (bytes.as_ptr() as u64)

@@ -124,6 +124,12 @@ impl Page {
     /// Assemble a standalone or hosted Page using one profile's services.
     /// The caller drives task turns and supplies any external compositor.
     pub fn new(config: PageConfig<'_>) -> io::Result<Self> {
+        let allocator = config.context.memory_allocator.child("Page");
+        Self::new_in(config, allocator)
+    }
+
+    /// Share one Page owner with an external compositor created before the Page.
+    pub fn new_in(config: PageConfig<'_>, allocator: crate::MemoryAllocator) -> io::Result<Self> {
         let PageConfig {
             context,
             size,
@@ -148,7 +154,7 @@ impl Page {
             ));
         }
 
-        let mut host = context.page_environment(size);
+        let mut host = context.page_environment_in(size, allocator);
         // WebFrameWidgetImpl::SetZoomInternal projects the CSS viewport into
         // LayoutUnits once. The initial browser zoom is one.
         host.environment.device_pixel_ratio = scale;

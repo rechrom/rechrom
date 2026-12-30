@@ -4,6 +4,7 @@ use super::{
     SwapAck,
 };
 pub use renderer::{HostPixelStorage, PixelFormat};
+use memory_allocator::MemoryAllocator;
 use std::io;
 
 impl FrameRequest {
@@ -67,7 +68,7 @@ impl HostPixelStorage for SoftwareFrame {
 /// submitted buffers to acquire(). A dropped frame breaks the sequence, so
 /// storage can still be reused but its previous contents cannot be trusted.
 pub struct SoftwareBuffer {
-    pixels: Vec<u32>,
+    pixels: Vec<u32, MemoryAllocator>,
     size: OutputSize,
     sequence: u64,
     format: PixelFormat,
@@ -79,12 +80,22 @@ impl SoftwareBuffer {
         request: &FrameRequest,
         format: PixelFormat,
     ) -> io::Result<(Self, Rect)> {
+        Self::acquire_in(previous, request, format, Default::default())
+    }
+
+    /// The buffer retains its original allocator across presentation and reuse.
+    pub fn acquire_in(
+        previous: Option<Self>,
+        request: &FrameRequest,
+        format: PixelFormat,
+        allocator: MemoryAllocator,
+    ) -> io::Result<(Self, Rect)> {
         let FrameRequest { size, sequence, .. } = *request;
         let count = (size.width as usize)
             .checked_mul(size.height as usize)
             .ok_or(io::ErrorKind::InvalidInput)?;
         let mut repair = request.bounds();
-        let mut pixels = Vec::new();
+        let mut pixels = Vec::new_in(allocator);
         if let Some(last) = previous {
             if last.size.width == size.width
                 && last.size.height == size.height

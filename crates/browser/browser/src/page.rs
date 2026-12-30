@@ -24,7 +24,7 @@ pub use frame_dom_host::InitializeLocalStorage;
 /// The tab's session storage namespace (SessionStorageNamespaceImpl).
 pub use webapi::dom_storage::SessionStorageNamespace;
 mod code_cache_host;
-pub use code_cache_host::InitializeCodeCache;
+pub use code_cache_host::{GeneratedCodeCache, InitializeCodeCache};
 mod frame_events;
 mod frame_resources;
 pub(crate) use frame_document::{FrameDocument, LocalDOMWindow};
@@ -943,6 +943,7 @@ struct PageState {
     should_paint_base_background_color: Rc<Cell<bool>>,
     base_background_color: Rc<Cell<Color>>,
     should_clear_document_background: Rc<Cell<bool>>,
+    dom_allocator: crate::MemoryAllocator,
     event_timing_widget: Rc<event_timing::PageEventTimingWidget, crate::MemoryAllocator>,
     page_visible: Cell<bool>,
     performance_visibility_changed_at: Cell<Option<std::time::Instant>>,
@@ -1515,7 +1516,7 @@ pub(crate) mod compositor_input;
 pub use compositor_input::{
     CanonicalFlingWheelInput, CompositorWheelResult, GestureCompositorInput,
     GestureCompositorInputWithDispatchId, InputWidgetScale, ScaleGestureForRenderer,
-    NewCompositorServices, NewWindowFrameSink, PageCompositorFrame,
+    NewCompositorServices, NewCompositorServicesIn, NewWindowFrameSink, PageCompositorFrame,
     ImplInput, PresentationFeedbackDetails, WheelCompositorInput, FindScrollTargetRequest,
 };
 

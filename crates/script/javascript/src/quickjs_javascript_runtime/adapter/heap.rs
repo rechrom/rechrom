@@ -10,7 +10,7 @@ use std::{
     ptr::{self, NonNull},
 };
 
-pub(super) static FUNCTIONS: JSMallocFunctions = JSMallocFunctions {
+pub(in crate::quickjs_javascript_runtime) static FUNCTIONS: JSMallocFunctions = JSMallocFunctions {
     js_malloc: Some(allocate),
     js_free: Some(free),
     js_realloc: Some(resize),
@@ -41,7 +41,7 @@ unsafe fn free(state: *mut JSMallocState, ptr: *mut c_void) {
     resize(state, ptr, 0);
 }
 
-// SAFETY: AgentOwner retains the allocator until JS_FreeRuntime returns.
+// SAFETY: AgentOwner or the compile request retains the allocator until JS_FreeRuntime returns.
 // The callbacks own only blocks returned by this same function table.
 unsafe fn resize(state: *mut JSMallocState, p: *mut c_void, size: usize) -> *mut c_void {
     let state = &mut *state;

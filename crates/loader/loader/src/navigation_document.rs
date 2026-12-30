@@ -81,7 +81,7 @@ pub(crate) fn CreateNavigationDocument(
     if let Some(child) = child {
         return CreateChildNavigationDocument(previous, child, url);
     }
-    let document = Rc::new(RefCell::new(DOM::new()));
+    let document = Rc::new(RefCell::new(previous.NewNavigationDocument()));
     {
         let mut owner = document.borrow_mut();
         let next = owner.GetDocumentMut();
@@ -179,7 +179,7 @@ pub fn CreateChildFrameDocument(
     policy: &dom::frame_owner_loading::FrameOwnerPolicy,
     url: &str,
 ) -> Rc<RefCell<DOM>> {
-    let document = Rc::new(RefCell::new(DOM::new()));
+    let document = Rc::new(RefCell::new(parent.NewNavigationDocument()));
     document
         .borrow_mut()
         .GetDocumentMut()

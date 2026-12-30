@@ -289,9 +289,4 @@ impl RunHeadHandle {
     }
 }
 
-unsafe extern "C" {
-    #[link_name = "malloc"]
-    fn region_head_malloc(size: usize) -> *mut core::ffi::c_void;
-    #[link_name = "free"]
-    fn region_head_free(pointer: *mut core::ffi::c_void);
-}
+use crate::src::ports::SkMemory_malloc::raw::{malloc as region_head_malloc, free as region_head_free};

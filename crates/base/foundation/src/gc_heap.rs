@@ -2,7 +2,8 @@
 // This is the single-thread-owned layout heap. Marking is atomic outside engine
 // scopes; the Page host schedules incremental sweeping on the same owner.
 use crate::{kMemberDeletedValue, Member, TrustedIdentityHashMap, UntracedMember, WeakMember};
-use std::alloc::{alloc, dealloc, handle_alloc_error, Layout};
+use memory_allocator::MemoryAllocator;
+use std::alloc::{handle_alloc_error, Allocator, Layout};
 use std::cell::{Cell, RefCell};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -143,10 +144,26 @@ struct TraceWorkItem {
     trace: TraceFn,
 }
 
+// Page-backed objects share one owner per page. Only an individually
+// allocated large object needs to retain the allocator itself.
+enum Storage {
+    Page(PooledSlot),
+    Large(MemoryAllocator),
+}
+
+impl Storage {
+    fn pooled(&self) -> Option<PooledSlot> {
+        match self {
+            Self::Page(slot) => Some(*slot),
+            Self::Large(_) => None,
+        }
+    }
+}
+
 struct Allocation {
     address: NonNull<u8>,
     layout: Layout,
-    pooled: Option<PooledSlot>,
+    storage: Storage,
     trace: Option<TraceFn>,
     destroy: Option<DestroyFn>,
     marked: bool,
@@ -157,23 +174,19 @@ struct Allocation {
 // in HeapState.  This is the Rust RAII equivalent of cppgc's allocation guard;
 // it keeps unwind cleanup without putting catch_unwind on every allocation.
 struct PendingAllocation<T> {
-    address: NonNull<u8>,
-    layout: Layout,
-    pooled: Option<PooledSlot>,
+    allocation: Option<Allocation>,
     initialized: bool,
     marker: std::marker::PhantomData<T>,
 }
 
 impl<T> Drop for PendingAllocation<T> {
     fn drop(&mut self) {
-        unsafe {
+        if let Some(block) = &self.allocation {
             if self.initialized {
-                std::ptr::drop_in_place(self.address.as_ptr() as *mut T);
+                unsafe { std::ptr::drop_in_place(block.address.as_ptr() as *mut T) };
             }
-            if let Some(pooled) = self.pooled {
-                HEAP.with(|heap| heap.borrow_mut().allocator.release(self.address, pooled));
-            } else {
-                dealloc(self.address.as_ptr(), self.layout);
+            if let Some(pooled) = block.storage.pooled() {
+                HEAP.with(|heap| heap.borrow_mut().allocator.release(block.address, pooled));
             }
         }
     }
@@ -181,8 +194,8 @@ impl<T> Drop for PendingAllocation<T> {
 
 impl Drop for Allocation {
     fn drop(&mut self) {
-        if self.pooled.is_none() {
-            unsafe { dealloc(self.address.as_ptr(), self.layout) };
+        if let Storage::Large(owner) = &self.storage {
+            unsafe { owner.deallocate(self.address, self.layout) };
         }
     }
 }
@@ -201,20 +214,21 @@ const REGULAR_SIZE_CLASSES: [usize; 31] = [
 struct RegularPage {
     address: NonNull<u8>,
     next_offset: usize,
-    object_indices: Vec<Option<usize>>,
+    owner: MemoryAllocator,
+    object_indices: Vec<Option<usize>, MemoryAllocator>,
 }
 
 impl Drop for RegularPage {
     fn drop(&mut self) {
         let layout = Layout::from_size_align(REGULAR_PAGE_SIZE, REGULAR_PAGE_SIZE).unwrap();
-        unsafe { dealloc(self.address.as_ptr(), layout) };
+        unsafe { self.owner.deallocate(self.address, layout) };
     }
 }
 
 struct RegularSizeClass {
     slot_size: usize,
-    pages: Vec<RegularPage>,
-    free: Vec<(NonNull<u8>, u32, u16)>,
+    pages: Vec<RegularPage, MemoryAllocator>,
+    free: Vec<(NonNull<u8>, u32, u16), MemoryAllocator>,
 }
 
 #[derive(Clone, Copy)]
@@ -225,15 +239,15 @@ struct PooledSlot {
 }
 
 impl RegularSizeClass {
-    fn new(slot_size: usize) -> Self {
+    fn new(slot_size: usize, metadata: &MemoryAllocator) -> Self {
         Self {
             slot_size,
-            pages: Vec::new(),
-            free: Vec::new(),
+            pages: Vec::new_in(metadata.clone()),
+            free: Vec::new_in(metadata.clone()),
         }
     }
 
-    fn allocate(&mut self) -> (NonNull<u8>, u32, u16, bool) {
+    fn allocate(&mut self, owner: &MemoryAllocator) -> (NonNull<u8>, u32, u16, bool) {
         if let Some((address, page, slot)) = self.free.pop() {
             return (address, page, slot, false);
         }
@@ -245,12 +259,15 @@ impl RegularSizeClass {
             // cppgc regular pages are aligned, which lets an arbitrary managed
             // address resolve its page before consulting per-slot metadata.
             let layout = Layout::from_size_align(REGULAR_PAGE_SIZE, REGULAR_PAGE_SIZE).unwrap();
-            let address = NonNull::new(unsafe { alloc(layout) })
-                .unwrap_or_else(|| handle_alloc_error(layout));
+            let slots = REGULAR_PAGE_SIZE / self.slot_size;
+            let mut object_indices = Vec::with_capacity_in(slots, self.pages.allocator().clone());
+            object_indices.resize(slots, None);
+            let address = owner.allocate(layout).unwrap_or_else(|_| handle_alloc_error(layout)).cast();
             self.pages.push(RegularPage {
                 address,
+                owner: owner.clone(),
                 next_offset: 0,
-                object_indices: vec![None; REGULAR_PAGE_SIZE / self.slot_size],
+                object_indices,
             });
         }
         let page_index = self.pages.len() - 1;
@@ -273,9 +290,11 @@ impl RegularSizeClass {
 }
 
 struct HeapAllocator {
+    pages: MemoryAllocator,
+    large: MemoryAllocator,
     regular: Vec<RegularSizeClass>,
     regular_pages: TrustedIdentityHashMap<usize, (usize, usize)>,
-    regular_page_cache: Box<[RegularPageCacheEntry; REGULAR_PAGE_CACHE_SIZE]>,
+    regular_page_cache: Box<[RegularPageCacheEntry; REGULAR_PAGE_CACHE_SIZE], MemoryAllocator>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -292,15 +311,18 @@ enum PooledAddress {
 }
 
 impl HeapAllocator {
-    fn new() -> Self {
+    fn new(owner: MemoryAllocator, metadata: &MemoryAllocator) -> Self {
         Self {
+            pages: owner.child("Pages"),
+            large: owner.child("LargeObjects"),
             regular: REGULAR_SIZE_CLASSES
                 .into_iter()
-                .map(RegularSizeClass::new)
+                .map(|size| RegularSizeClass::new(size, metadata))
                 .collect(),
             regular_pages: TrustedIdentityHashMap::default(),
-            regular_page_cache: Box::new(
+            regular_page_cache: Box::new_in(
                 [RegularPageCacheEntry::default(); REGULAR_PAGE_CACHE_SIZE],
+                metadata.clone(),
             ),
         }
     }
@@ -311,14 +333,14 @@ impl HeapAllocator {
         ((base >> 17) ^ (base >> 29)) & (REGULAR_PAGE_CACHE_SIZE - 1)
     }
 
-    fn allocate(&mut self, layout: Layout) -> (NonNull<u8>, Option<PooledSlot>) {
+    fn allocate(&mut self, layout: Layout) -> (NonNull<u8>, Storage) {
         if layout.align() <= REGULAR_PAGE_ALIGNMENT {
             // cppgc maps regular allocations to a segregated size class
             // without walking every free list. Keep the ordered class table as
             // the single source of truth and locate its lower bound directly.
             let class = REGULAR_SIZE_CLASSES.partition_point(|&size| size < layout.size());
             if class < self.regular.len() {
-                let (address, page, slot, new_page) = self.regular[class].allocate();
+                let (address, page, slot, new_page) = self.regular[class].allocate(&self.pages);
                 if new_page {
                     let base = self.regular[class].pages[page as usize].address.as_ptr() as usize;
                     debug_assert_eq!(base & (REGULAR_PAGE_SIZE - 1), 0);
@@ -332,7 +354,7 @@ impl HeapAllocator {
                 }
                 return (
                     address,
-                    Some(PooledSlot {
+                    Storage::Page(PooledSlot {
                         class: class as u8,
                         slot,
                         page,
@@ -340,9 +362,8 @@ impl HeapAllocator {
                 );
             }
         }
-        let address =
-            NonNull::new(unsafe { alloc(layout) }).unwrap_or_else(|| handle_alloc_error(layout));
-        (address, None)
+        let address = self.large.allocate(layout).unwrap_or_else(|_| handle_alloc_error(layout));
+        (address.cast(), Storage::Large(self.large.clone()))
     }
 
     fn release(&mut self, address: NonNull<u8>, pooled: PooledSlot) {
@@ -438,9 +459,8 @@ enum PersistentNode {
 // cppgc/internal/persistent-node.h: PersistentRegionBase::{AllocateNode,FreeNode}.
 // Slots have stable indices. Retired handles return their slot immediately;
 // transient style/attachment handles must not grow the registry until GC.
-#[derive(Default)]
 struct PersistentRegion {
-    nodes: Vec<PersistentNode>,
+    nodes: Vec<PersistentNode, MemoryAllocator>,
     free: Option<usize>,
     used: usize,
 }
@@ -454,7 +474,7 @@ struct IndexMergeSource {
 struct IndexMergeState {
     sources: Vec<IndexMergeSource>,
     heap: BinaryHeap<Reverse<(usize, usize)>>,
-    output: Vec<(usize, usize, usize)>,
+    output: Vec<(usize, usize, usize), MemoryAllocator>,
     pending_count: usize,
 }
 impl PersistentRegion {
@@ -531,27 +551,32 @@ struct HeapState {
     // Exact-address hits are valid only within this collection; collisions miss.
     strong_marked_addresses: [usize; 1024],
     allocator: HeapAllocator,
-    objects: Vec<Option<Allocation>>,
+    objects: Vec<Option<Allocation>, MemoryAllocator>,
     // New objects are appended without touching an address map on the hot
     // allocation path. A lifecycle boundary sorts only the new suffix into a
     // run; collection can query the immutable runs directly. Sweeping merges
     // them and removes tombstones once, after all finalizers have completed.
-    sorted_object_ranges: Vec<(usize, usize, usize)>,
-    pending_object_ranges: Vec<(usize, usize, usize)>,
+    sorted_object_ranges: Vec<(usize, usize, usize), MemoryAllocator>,
+    pending_object_ranges: Vec<(usize, usize, usize), MemoryAllocator>,
     pending_sorted_runs: Vec<(usize, usize)>,
     pending_sorted_count: usize,
     index_merge: Option<IndexMergeState>,
     roots: PersistentRegion,
-    worklist: Vec<TraceWorkItem>,
-    weak_slots: Vec<WeakSlot>,
-    weak_roots: Vec<Arc<dyn RootSlot>>,
-    weak_backings: Vec<WeakBacking>,
-    ephemerons: Vec<Ephemeron>,
+    worklist: Vec<TraceWorkItem, MemoryAllocator>,
+    weak_slots: Vec<WeakSlot, MemoryAllocator>,
+    weak_roots: Vec<Arc<dyn RootSlot>, MemoryAllocator>,
+    weak_backings: Vec<WeakBacking, MemoryAllocator>,
+    ephemerons: Vec<Ephemeron, MemoryAllocator>,
     sweep: Option<SweepState>,
 }
 
 impl HeapState {
     fn new() -> Self {
+        Self::new_in(MemoryAllocator::default())
+    }
+
+    fn new_in(owner: MemoryAllocator) -> Self {
+        let metadata = owner.child("Metadata");
         Self {
             scopes: 0,
             collecting: false,
@@ -569,19 +594,23 @@ impl HeapState {
             strong_marked_ranges: [(0, 0); 4],
             next_strong_marked_range: 0,
             strong_marked_addresses: [0; 1024],
-            allocator: HeapAllocator::new(),
-            objects: Vec::new(),
-            sorted_object_ranges: Vec::new(),
-            pending_object_ranges: Vec::new(),
+            allocator: HeapAllocator::new(owner, &metadata),
+            objects: Vec::new_in(metadata.clone()),
+            sorted_object_ranges: Vec::new_in(metadata.clone()),
+            pending_object_ranges: Vec::new_in(metadata.clone()),
             pending_sorted_runs: Vec::new(),
             pending_sorted_count: 0,
             index_merge: None,
-            roots: PersistentRegion::default(),
-            worklist: Vec::new(),
-            weak_slots: Vec::new(),
-            weak_roots: Vec::new(),
-            weak_backings: Vec::new(),
-            ephemerons: Vec::new(),
+            roots: PersistentRegion {
+                nodes: Vec::new_in(metadata.clone()),
+                free: None,
+                used: 0,
+            },
+            worklist: Vec::new_in(metadata.clone()),
+            weak_slots: Vec::new_in(metadata.clone()),
+            weak_roots: Vec::new_in(metadata.clone()),
+            weak_backings: Vec::new_in(metadata.clone()),
+            ephemerons: Vec::new_in(metadata.clone()),
             sweep: None,
         }
     }
@@ -661,7 +690,7 @@ impl HeapState {
         assert_eq!(start, object.address.as_ptr() as usize);
         debug_assert!(self.find(start as *const u8).is_none());
         let size = object.layout.size();
-        let pooled = object.pooled;
+        let pooled = object.storage.pooled();
         let index = self.objects.len();
         self.objects.push(Some(object));
         if let Some(pooled) = pooled {
@@ -700,7 +729,7 @@ impl HeapState {
         self.sorted_object_ranges.clear();
         for (index, object) in self.objects.iter().enumerate() {
             let object = object.as_ref().unwrap();
-            if let Some(pooled) = object.pooled {
+            if let Some(pooled) = object.storage.pooled() {
                 self.allocator.bind(pooled, index);
             } else {
                 self.sorted_object_ranges.push((
@@ -759,7 +788,10 @@ impl HeapState {
             self.index_merge = Some(IndexMergeState {
                 sources,
                 heap,
-                output: Vec::with_capacity(self.sorted_object_ranges.len() + pending_count),
+                output: Vec::with_capacity_in(
+                    self.sorted_object_ranges.len() + pending_count,
+                    self.sorted_object_ranges.allocator().clone(),
+                ),
                 pending_count,
             });
         }
@@ -1007,8 +1039,27 @@ impl HeapState {
     }
 }
 
+// The renderer creates one layout arena for all documents assigned to it.
+// The arena owns its handles for its entire life, never switching with the
+// active Page. Standalone callers can keep lazy, uninstrumented construction.
+struct LocalHeap(std::cell::OnceCell<RefCell<HeapState>>);
+
+impl std::ops::Deref for LocalHeap {
+    type Target = RefCell<HeapState>;
+    fn deref(&self) -> &Self::Target {
+        self.0.get_or_init(|| RefCell::new(HeapState::new()))
+    }
+}
+
+/// Called once when constructing a renderer, before any document work.
+pub fn InitializeLayoutHeap(owner: MemoryAllocator) {
+    HEAP.with(|heap| {
+        assert!(heap.0.set(RefCell::new(HeapState::new_in(owner))).is_ok(), "layout heap already initialized");
+    });
+}
+
 thread_local! {
-    static HEAP: RefCell<HeapState> = RefCell::new(HeapState::new());
+    static HEAP: LocalHeap = const { LocalHeap(std::cell::OnceCell::new()) };
     static SWEEPING: Cell<bool> = const { Cell::new(false) };
     // Incremented whenever an object leaves the heap. An address confirmed
     // live in the current epoch stays live until the next reclaim, so
@@ -1106,7 +1157,7 @@ fn sweep_until(deadline: Option<std::time::Instant>) {
                     let address = state.dead[state.released];
                     let object = heap.remove_object(address).unwrap();
                     heap.heap_bytes = heap.heap_bytes.saturating_sub(object.layout.size());
-                    if let Some(pooled) = object.pooled {
+                    if let Some(pooled) = object.storage.pooled() {
                         heap.allocator.release(object.address, pooled);
                     }
                     drop(object);
@@ -1362,12 +1413,18 @@ pub unsafe fn MakeGarbageCollectedWithAdditionalBytes<T: Traceable + 'static>(
             "layout allocation requires LayoutHeapScope"
         );
     });
-    let (address, pooled) = HEAP.with(|heap| heap.borrow_mut().allocator.allocate(layout));
+    let (address, storage) = HEAP.with(|heap| heap.borrow_mut().allocator.allocate(layout));
     let pointer = address.as_ptr() as *mut T;
     let mut pending = PendingAllocation::<T> {
-        address,
-        layout,
-        pooled,
+        allocation: Some(Allocation {
+            address,
+            layout,
+            storage,
+            trace: Some(trace_object::<T>),
+            destroy: Some(destroy_object::<T>),
+            marked: false,
+            strongly_marked: false,
+        }),
         initialized: false,
         marker: std::marker::PhantomData,
     };
@@ -1393,19 +1450,10 @@ pub unsafe fn MakeGarbageCollectedWithAdditionalBytes<T: Traceable + 'static>(
         }
         heap.insert_object(
             address.as_ptr() as usize,
-            Allocation {
-                address,
-                layout,
-                pooled,
-                trace: Some(trace_object::<T>),
-                destroy: Some(destroy_object::<T>),
-                marked: false,
-                strongly_marked: false,
-            },
+            pending.allocation.take().unwrap(),
         );
         heap.heap_bytes = heap.heap_bytes.saturating_add(layout.size());
     });
-    std::mem::forget(pending);
     pointer
 }
 
@@ -1615,7 +1663,7 @@ pub fn FreeLayoutBacking<T: ?Sized>(pointer: *mut T) {
         let mut heap = heap.borrow_mut();
         if let Some(object) = heap.remove_object(pointer as *mut u8 as usize) {
             heap.heap_bytes = heap.heap_bytes.saturating_sub(object.layout.size());
-            if let Some(pooled) = object.pooled {
+            if let Some(pooled) = object.storage.pooled() {
                 heap.allocator.release(object.address, pooled);
             }
             drop(object);
@@ -1673,7 +1721,7 @@ mod interval_lookup_tests {
             Allocation {
                 address,
                 layout,
-                pooled: None,
+                storage: Storage::Large(Default::default()),
                 trace: Some(|_, _| {}),
                 destroy: Some(|_| {}),
                 marked: false,

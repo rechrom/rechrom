@@ -5,12 +5,7 @@
 use core::ffi::c_void;
 use core::mem::{align_of, needs_drop, size_of, MaybeUninit};
 use core::ptr;
-unsafe extern "C" {
-    #[link_name = "malloc"]
-    fn arena_malloc(size: usize) -> *mut c_void;
-    #[link_name = "free"]
-    fn arena_free(ptr: *mut c_void);
-}
+use crate::src::ports::SkMemory_malloc::raw::{malloc as arena_malloc, free as arena_free};
 type FooterAction = unsafe fn(*mut u8) -> *mut u8;
 const FOOTER_SIZE: usize = size_of::<FooterAction>() + 1;
 fn assert_release(cond: bool) {

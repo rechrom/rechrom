@@ -870,6 +870,8 @@ pub(crate) fn spawn(renderer: &RendererRuntime, params: Params) -> io::Result<Ha
     let impl_frames = params.frames.clone();
     let impl_events = params.events.clone();
     let impl_raster_executor = renderer.raster.clone();
+    let page_allocator = params.context.memory_allocator.child("Page");
+    let raster_allocator = page_allocator.child("CompositorRaster");
     let impl_viewport = params.viewport;
     let panic_reporter = reporter.clone();
     let font_render = params.context.options.fonts.render;
@@ -884,6 +886,7 @@ pub(crate) fn spawn(renderer: &RendererRuntime, params: Params) -> io::Result<Ha
             target_id,
             move |impl_receiver, impl_self| {
                 let mut turn = compositor_sequence(
+                    raster_allocator,
                     scroll,
                     font_render,
                     impl_receiver,
@@ -927,6 +930,7 @@ pub(crate) fn spawn(renderer: &RendererRuntime, params: Params) -> io::Result<Ha
             target_id,
             move |doc_receiver, wake| {
                 document_sequence(
+                    page_allocator,
                     params,
                     doc_receiver,
                     wake,
@@ -1959,6 +1963,7 @@ fn merge_resize(target: &mut Option<ResizeProvenance>, incoming: Option<ResizePr
 // move-only frame output crosses the Page FrameSink queue to the
 // window-owned Viz sequence.
 fn compositor_sequence(
+    raster_allocator: browser::MemoryAllocator,
     scroll: platform::ScrollPreferences,
     font_render: platform::font::FontRenderSettings,
     receiver: mpsc::Receiver<ImplCommand>,
@@ -2001,7 +2006,7 @@ fn compositor_sequence(
     // ProxyMain's Initialize arrives; external Pages stop at
     // CompositorFrame and submit into the window-owned shared Viz service.
     let (services, clock) =
-        browser::page::NewCompositorServices(compositor_executor, raster_executor, font_render);
+        browser::page::NewCompositorServicesIn(compositor_executor, raster_executor, font_render, raster_allocator);
     let _ = main.send(Command::BindCompositorPresentationClock(clock));
     // ProxyImpl -> ProxyMain: the posted tasks reach the document queue; a
     // BeginMainFrame becomes its rendering opportunity with the physical
@@ -3552,6 +3557,7 @@ fn apply_patch(
 // All thread-affine dependencies are constructed and destroyed here on
 // the selected main thread. Page::new remains independent of placement.
 fn document_sequence(
+    page_allocator: browser::MemoryAllocator,
     params: Params,
     receiver: mpsc::Receiver<Command>,
     wake: TaskRunner<Command>,
@@ -3621,7 +3627,7 @@ fn document_sequence(
         session_storage: params.session_storage.clone(),
         wake: Some(document_wake),
     };
-    let mut page = Page::new(config)?;
+    let mut page = Page::new_in(config, page_allocator)?;
     let _initial_frame = page.TraceFrameScope();
     // A top-level navigation may allocate a new document sequence after
     // Tracing.start enumerated the previous renderer.

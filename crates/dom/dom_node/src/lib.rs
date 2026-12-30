@@ -6,6 +6,7 @@
 
 // Identifiers keep Chromium's C++ names (methods, enum constants) for source alignment.
 #![allow(non_camel_case_types, non_snake_case, non_upper_case_globals)]
+#![feature(allocator_api)]
 // Test linkage to the real Layout providers of layout_style's link-time
 // symbols (a dev-dependency only; production code names no Layout package).
 pub mod fragment_directive;

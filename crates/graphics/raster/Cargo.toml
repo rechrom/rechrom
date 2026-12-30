@@ -14,6 +14,7 @@ cc_raster = { path = "../../compositor/cc_raster" }
 cc_paint = { path = "../../compositor/cc_paint" }
 gfx = { path = "../../base/gfx" }
 viz_common = { path = "../../viz/viz_common" }
+memory_allocator = { path = "../../base/memory_allocator" }
 foundation = { path = "../../base/foundation" }
 font_engine = { path = "../../text/font_engine" }
 image_resource = { path = "../../base/image_resource" }

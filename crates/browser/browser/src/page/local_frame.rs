@@ -873,7 +873,7 @@ impl LocalFrame {
         let parent_resources = parent
             .Resources()
             .ok_or(FrameOwnerLoadError::CreateLocalFrame)?;
-        let document = Rc::new(DocumentEngine::new());
+        let document = Rc::new(DocumentEngine::FromDOM(dom::DOM::new_in(page.dom_allocator.clone())));
         document
             .borrow_mut()
             .GetDocumentMut()
@@ -910,7 +910,8 @@ impl LocalFrame {
         fetcher: Rc<ResourceFetcher>,
         web_client: Rc<RefCell<dyn WebLocalFrameClient>>,
     ) -> Result<Rc<FrameDocument>, FrameOwnerLoadError> {
-        let document = Rc::new(DocumentEngine::new());
+        let page = self.Page().ok_or(FrameOwnerLoadError::MissingClient)?;
+        let document = Rc::new(DocumentEngine::FromDOM(dom::DOM::new_in(page.dom_allocator.clone())));
         {
             let mut owner = document.borrow_mut();
             let document = owner.GetDocumentMut();

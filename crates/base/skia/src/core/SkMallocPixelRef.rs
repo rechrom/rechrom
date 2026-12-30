@@ -29,18 +29,14 @@ pub fn MakeAllocate(info: &SkImageInfo, mut rowBytes: usize) -> Option<Arc<SkPix
     if SkImageInfo::ByteSizeOverflowed(size) {
         return None;
     }
-    unsafe extern "C" {
-        fn calloc(count: usize, size: usize) -> *mut c_void;
-    }
+    use crate::src::ports::SkMemory_malloc::raw::calloc;
     let addr = unsafe { calloc(1, size) };
     if addr.is_null() {
         return None;
     }
     // Existing native release-holder representation substitutes the final subclass destructor.
     unsafe extern "C" fn release(addr: *mut c_void, _ctx: *mut c_void) {
-        unsafe extern "C" {
-            fn free(ptr: *mut c_void);
-        }
+        use crate::src::ports::SkMemory_malloc::raw::free;
         free(addr);
     }
     Some(unsafe {

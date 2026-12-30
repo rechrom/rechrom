@@ -246,6 +246,23 @@ project's toolchain with `allocator_api` enabled. A collection holds the same
 allocator until its storage is released. Parents hold weak references to
 children, so sampling does not keep a closed Page alive.
 
+The app shares one Page node with the external compositor. `DOM` owns the
+node arena of the main frame and its children. Each new navigation creates
+fresh storage with that allocator, which moves with the Document when a
+parser hands it to script. `Raster` and
+`CompositorRaster` retain the allocator in their pixel storage, including
+scratch buffers and leases held by readers after publication. The script
+compiler takes a separate `ScriptCompiler` child. Its serialized cache
+entries use the profile's `CodeCache` allocator so a hit on another Page
+does not change the charged owner. The product injects this cache through
+`BrowserContext`. Standalone Pages can still use `InitializeCodeCache`.
+
+Renderer initialization supplies `LayoutHeap` once to each document arena.
+All Pages using the arena share its `Pages`, `LargeObjects` and `Metadata`
+children. Closing a Page can reclaim individual GC objects while the arena
+retains regular pages, reusable slots and index capacity. Releasing a large
+object returns its allocation directly to the injected backend.
+
 The allocator handle is one pointer wide. An allocation, resize or free
 updates only that node's direct counters in O(1) with respect to tree depth.
 There is no per-block ownership header. The default path calls Rust Global

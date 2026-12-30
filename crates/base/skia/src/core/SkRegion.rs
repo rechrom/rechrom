@@ -120,12 +120,7 @@ struct RunArray {
     heap: *mut core::mem::MaybeUninit<i32>,
     count: usize,
 }
-unsafe extern "C" {
-    #[link_name = "realloc"]
-    fn region_realloc(pointer: *mut core::ffi::c_void, size: usize) -> *mut core::ffi::c_void;
-    #[link_name = "free"]
-    fn region_free(pointer: *mut core::ffi::c_void);
-}
+use crate::src::ports::SkMemory_malloc::raw::{realloc as region_realloc, free as region_free};
 impl Drop for RunArray {
     fn drop(&mut self) {
         unsafe {
@@ -353,9 +348,8 @@ impl SkRegion {
 // Exposing the translated method does not enable Android-framework integration.
 impl SkRegion {
     pub fn toString(&self) -> *mut core::ffi::c_char {
+        use crate::src::ports::SkMemory_malloc::raw::malloc as region_string_malloc;
         unsafe extern "C" {
-            #[link_name = "malloc"]
-            fn region_string_malloc(size: usize) -> *mut core::ffi::c_void;
             #[link_name = "snprintf"]
             fn region_string_snprintf(
                 dst: *mut core::ffi::c_char,

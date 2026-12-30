@@ -5,10 +5,7 @@ use std::sync::Arc;
 
 // Rust allocator protocol glue: the native sk_malloc_canfail/sk_free backing and
 // SkData::MakeFromMalloc use this same process malloc/free pair. No Box conversion.
-unsafe extern "C" {
-    fn malloc(size: usize) -> *mut core::ffi::c_void;
-    fn free(ptr: *mut core::ffi::c_void);
-}
+use crate::src::ports::SkMemory_malloc::raw::{free, malloc};
 
 // Source: src/core/SkAutoPixmapStorage.h:21-22
 // Source: src/core/SkAutoPixmapStorage.h:88-88

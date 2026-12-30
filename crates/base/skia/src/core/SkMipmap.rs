@@ -187,9 +187,7 @@ impl SkMipmap {
             };
             SkCachedData::from_discardable(storage, dm, state)
         } else {
-            unsafe extern "C" {
-                fn malloc(size: usize) -> *mut std::ffi::c_void;
-            }
+            use crate::src::ports::SkMemory_malloc::raw::malloc;
             let p = malloc(storage) as *mut u8;
             if p.is_null() {
                 return Ok(None);

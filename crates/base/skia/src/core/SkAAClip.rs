@@ -255,12 +255,7 @@ struct RunHead {
 }
 unsafe impl Send for RunHead {}
 unsafe impl Sync for RunHead {}
-unsafe extern "C" {
-    #[link_name = "malloc"]
-    fn aa_malloc(size: usize) -> *mut core::ffi::c_void;
-    #[link_name = "free"]
-    fn aa_free(pointer: *mut core::ffi::c_void);
-}
+use crate::src::ports::SkMemory_malloc::raw::{malloc as aa_malloc, free as aa_free};
 impl Clone for RunHead {
     fn clone(&self) -> Self {
         assert!(self.initialized);

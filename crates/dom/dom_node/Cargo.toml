@@ -9,6 +9,7 @@ edition = "2021"
 # name the real node. The `dom` crate above Layout re-exports it and hosts
 # LayoutTreeBuilder.
 [dependencies]
+memory_allocator = { path = "../../base/memory_allocator" }
 dom_values = { path = "../../base/dom_values" }
 style_values = { path = "../../base/style_values" }
 weborigin = { path = "../../base/weborigin" }

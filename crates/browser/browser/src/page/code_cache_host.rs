@@ -1,4 +1,4 @@
-//! The process's script code cache and each Page's binding to it
+//! The profile's script code cache and each Page's binding to it
 //! (content/browser/code_cache/generated_code_cache.cc and
 //! code_cache_host_impl.cc).
 //!
@@ -6,7 +6,7 @@
 //! and the top-level site (GetCacheKey: "_key" + url + " \n" + origin lock),
 //! so one site cannot observe through cache timing what another site loaded.
 //! Here it has two tiers: an in-memory LRU shared by every Page of the
-//! process (the renderer-side reuse Chromium gets from its isolate's
+//! profile (the renderer-side reuse Chromium gets from its isolate's
 //! compilation cache across same-site navigations), and, when the profile
 //! has a directory, a disk tier under `<profile>/Code Cache/js`
 //! (StoragePartitionImpl's GeneratedCodeCacheContext path) with one file
@@ -23,7 +23,8 @@
 //!
 //! The engine verifies every entry (identity, kind, source hash, checksum);
 //! this cache only stores and returns bytes.
-use javascript::code_cache::CodeCacheHost;
+use crate::MemoryAllocator;
+use javascript::code_cache::{CachedCode, CodeCacheHost};
 use std::{
     collections::{BTreeMap, HashMap},
     fs,
@@ -48,7 +49,7 @@ const kEntryMagic: &[u8; 4] = b"RCCE";
 
 static GENERATED_CODE_CACHE: OnceLock<Arc<GeneratedCodeCache>> = OnceLock::new();
 
-/// Select the process's code cache before the first Page exists
+/// Select the fallback cache for standalone Pages before the first Page exists
 /// (StoragePartitionImpl::Initialize creating the GeneratedCodeCacheContext
 /// over `<profile>/Code Cache`): `Some(directory)` persists entries there
 /// (`<profile>/Code Cache/js`), None keeps them in memory only (an
@@ -56,15 +57,15 @@ static GENERATED_CODE_CACHE: OnceLock<Arc<GeneratedCodeCache>> = OnceLock::new()
 /// already in use.
 pub fn InitializeCodeCache(directory: Option<PathBuf>) -> bool {
     GENERATED_CODE_CACHE
-        .set(Arc::new(GeneratedCodeCache::new(directory)))
+        .set(Arc::new(GeneratedCodeCache::new(directory, Default::default())))
         .is_ok()
 }
 
-/// The process's cache; in memory unless the embedding chose a directory
+/// Standalone Pages without an injected profile cache use this fallback; in memory unless the embedding chose a directory
 /// (tests and `RenderHtml` never write to disk).
 fn ProcessCodeCache() -> Arc<GeneratedCodeCache> {
     GENERATED_CODE_CACHE
-        .get_or_init(|| Arc::new(GeneratedCodeCache::new(None)))
+        .get_or_init(|| Arc::new(GeneratedCodeCache::new(None, Default::default())))
         .clone()
 }
 
@@ -90,7 +91,7 @@ fn TopLevelSite(url: &str) -> Option<String> {
     Some(format!("{scheme}://{site}"))
 }
 
-/// One Page's CodeCacheHost (CodeCacheHostImpl): the process cache seen
+/// One Page's CodeCacheHost (CodeCacheHostImpl): the profile cache seen
 /// through the Page's current top-level site, which the Page updates at
 /// each main-frame commit.
 pub(super) struct PageCodeCacheHost {
@@ -99,9 +100,9 @@ pub(super) struct PageCodeCacheHost {
 }
 
 impl PageCodeCacheHost {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(cache: Option<Arc<GeneratedCodeCache>>) -> Self {
         Self {
-            cache: ProcessCodeCache(),
+            cache: cache.unwrap_or_else(ProcessCodeCache),
             top_level_site: Mutex::new(None),
         }
     }
@@ -119,12 +120,16 @@ impl PageCodeCacheHost {
 }
 
 impl CodeCacheHost for PageCodeCacheHost {
-    fn FetchCachedCode(&self, url: &str) -> Option<Arc<[u8]>> {
+    fn allocator(&self) -> MemoryAllocator {
+        self.cache.allocator.clone()
+    }
+
+    fn FetchCachedCode(&self, url: &str) -> Option<CachedCode> {
         let key = self.Key(url)?;
         self.cache.Fetch(&key)
     }
 
-    fn DidGenerateCacheableCode(&self, url: &str, data: Arc<[u8]>) {
+    fn DidGenerateCacheableCode(&self, url: &str, data: CachedCode) {
         if let Some(key) = self.Key(url) {
             self.cache.Store(key, data);
         }
@@ -138,14 +143,16 @@ impl CodeCacheHost for PageCodeCacheHost {
 }
 
 /// GeneratedCodeCache: the memory tier over the optional disk tier.
-struct GeneratedCodeCache {
+pub struct GeneratedCodeCache {
+    allocator: MemoryAllocator,
     memory: Mutex<MemoryCache>,
     disk: Option<DiskCache>,
 }
 
 impl GeneratedCodeCache {
-    fn new(directory: Option<PathBuf>) -> Self {
+    pub fn new(directory: Option<PathBuf>, allocator: MemoryAllocator) -> Self {
         Self {
+            allocator,
             memory: Mutex::new(MemoryCache::default()),
             disk: directory.map(|directory| DiskCache {
                 directory: directory.join("js"),
@@ -159,17 +166,17 @@ impl GeneratedCodeCache {
     }
 
     /// GeneratedCodeCache::FetchEntry.
-    fn Fetch(&self, key: &str) -> Option<Arc<[u8]>> {
+    fn Fetch(&self, key: &str) -> Option<CachedCode> {
         if let Some(data) = self.memory().Get(key) {
             return Some(data);
         }
-        let data = self.disk.as_ref()?.Read(key)?;
+        let data = self.disk.as_ref()?.Read(key, &self.allocator)?;
         self.memory().Put(key.to_owned(), data.clone());
         Some(data)
     }
 
     /// GeneratedCodeCache::WriteEntry.
-    fn Store(&self, key: String, data: Arc<[u8]>) {
+    fn Store(&self, key: String, data: CachedCode) {
         if let Some(disk) = &self.disk {
             if disk.Contains(&key) {
                 disk.Write(&key, &data);
@@ -192,7 +199,7 @@ impl GeneratedCodeCache {
 
 #[derive(Default)]
 struct MemoryCache {
-    entries: HashMap<String, (Arc<[u8]>, u64)>,
+    entries: HashMap<String, (CachedCode, u64)>,
     /// Use order: tick -> key, oldest first.
     order: BTreeMap<u64, String>,
     tick: u64,
@@ -200,7 +207,7 @@ struct MemoryCache {
 }
 
 impl MemoryCache {
-    fn Get(&mut self, key: &str) -> Option<Arc<[u8]>> {
+    fn Get(&mut self, key: &str) -> Option<CachedCode> {
         self.tick += 1;
         let tick = self.tick;
         let (data, used) = self.entries.get_mut(key)?;
@@ -212,7 +219,7 @@ impl MemoryCache {
         Some(data)
     }
 
-    fn Put(&mut self, key: String, data: Arc<[u8]>) {
+    fn Put(&mut self, key: String, data: CachedCode) {
         self.Remove(&key);
         if data.is_empty() || data.len() > kMaxMemoryEntryBytes {
             return;
@@ -311,7 +318,7 @@ impl DiskCache {
         self.WithIndex(|index| index.files.contains_key(&name))
     }
 
-    fn Read(&self, key: &str) -> Option<Arc<[u8]>> {
+    fn Read(&self, key: &str, allocator: &MemoryAllocator) -> Option<CachedCode> {
         let name = Self::FileName(key);
         if !self.WithIndex(|index| index.files.contains_key(&name)) {
             return None;
@@ -335,7 +342,7 @@ impl DiskCache {
         }
         self.WithIndex(|index| index.Set(name, bytes.len() as u64, now));
         let data = &bytes[header..];
-        (!data.is_empty()).then(|| Arc::from(data))
+        (!data.is_empty()).then(|| Arc::new(data.to_vec_in(allocator.clone())))
     }
 
     fn Write(&self, key: &str, data: &[u8]) {

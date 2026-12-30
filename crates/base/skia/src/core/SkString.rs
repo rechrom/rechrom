@@ -3,6 +3,7 @@ use core::{
     mem::{ManuallyDrop, MaybeUninit},
     sync::atomic::{AtomicI32, Ordering},
 };
+use crate::src::ports::SkMemory_malloc::raw::{free, malloc};
 unsafe extern "C" {
     fn strlen(s: *const u8) -> usize;
     fn strncmp(a: *const u8, b: *const u8, n: usize) -> c_int;
@@ -10,8 +11,6 @@ unsafe extern "C" {
     fn strchr(a: *const u8, c: c_int) -> *const u8;
     fn strrchr(a: *const u8, c: c_int) -> *const u8;
     fn memcmp(a: *const c_void, b: *const c_void, n: usize) -> c_int;
-    fn malloc(size: usize) -> *mut c_void;
-    fn free(p: *mut c_void);
     fn snprintf(out: *mut u8, size: usize, format: *const u8, ...) -> c_int;
 }
 // Source: include/core/SkString.h:26-30

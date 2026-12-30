@@ -276,6 +276,8 @@ pub fn UpdateWebNativeThemeScrollbarPartSizes(environment: &mut FrameEnvironment
 pub struct PageHostEnvironment {
     /// This Page's allocator. Modules create named children when assembled.
     pub memory_allocator: MemoryAllocator,
+    /// Shared across this profile's Pages. None uses the standalone cache.
+    pub code_cache: Option<std::sync::Arc<crate::page::GeneratedCodeCache>>,
     pub web_api: WebApiFeatures,
     pub word_break: std::sync::Arc<dyn intl::WordBreakProvider>,
     pub collation: Option<std::sync::Arc<dyn intl::CollationProvider>>,
@@ -373,6 +375,7 @@ fn page_environment(
 ) -> PageHostEnvironment {
     PageHostEnvironment {
         memory_allocator: Default::default(),
+        code_cache: None,
         web_api: WebApiFeatures::new(),
         word_break: intl.map_or_else(
             || std::sync::Arc::new(intl::UnicodeWordBreakProvider) as _,

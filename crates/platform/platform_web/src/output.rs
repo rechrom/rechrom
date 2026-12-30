@@ -38,9 +38,13 @@ struct State {
 }
 
 #[derive(Default, Clone)]
-pub struct Canvas(Arc<Mutex<State>>);
+pub struct Canvas(Arc<Mutex<State>>, memory_allocator::MemoryAllocator);
 
 impl Canvas {
+    pub fn new(allocator: memory_allocator::MemoryAllocator) -> Self {
+        Self(Default::default(), allocator)
+    }
+
     pub fn presented(&self, id: u32, shown: bool) {
         let mut state = self.0.lock().unwrap();
         if !state.pending.as_ref().is_some_and(|frame| frame.id == id) {
@@ -78,7 +82,9 @@ impl OutputDevice for Canvas {
             let mut state = self.0.lock().unwrap();
             (state.last.take(), state.generation)
         };
-        let (buffer, repair) = SoftwareBuffer::acquire(previous, &request, PixelFormat::Rgba8888)?;
+        let (buffer, repair) = SoftwareBuffer::acquire_in(
+            previous, &request, PixelFormat::Rgba8888, self.1.clone(),
+        )?;
         let canvas = self.clone();
         let size = request.size;
         let id = request.sequence as u32;

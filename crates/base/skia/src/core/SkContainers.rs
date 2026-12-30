@@ -5,10 +5,8 @@ use core::ptr;
 // are uninitialized; ownership transfers to the caller and is released with free.
 // This tuple is a language adaptation, not a replacement storage container.
 pub type ByteSpan = (*mut u8, usize);
+use crate::src::ports::SkMemory_malloc::raw::{free, malloc, realloc};
 unsafe extern "C" {
-    fn malloc(size: usize) -> *mut c_void;
-    fn free(ptr: *mut c_void);
-    fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void;
     #[cfg(target_vendor = "apple")]
     fn malloc_size(ptr: *const c_void) -> usize;
     #[cfg(any(target_os = "linux", target_os = "android", target_os = "wasi"))]

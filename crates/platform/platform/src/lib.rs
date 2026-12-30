@@ -1,3 +1,4 @@
+#![feature(allocator_api)]
 //! Values and contracts shared by system providers and embedders.
 //! Native window libraries and concrete system providers stay above this crate.
 #![allow(non_snake_case)]

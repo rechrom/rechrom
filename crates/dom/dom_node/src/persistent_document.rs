@@ -1589,7 +1589,7 @@ pub struct PersistentDocument {
     display_lock_document_state: RefCell<DisplayLockDocumentState>,
     focusgroup_features: dom_values::focusgroup_flags::FocusgroupFeatures,
     unload_started: std::cell::Cell<bool>,
-    arena: Vec<DOMNode>,
+    arena: Vec<DOMNode, memory_allocator::MemoryAllocator>,
     // cpp: TreeScope::elements_by_id_. Connected document and shadow tree
     // scopes own the live ID membership. Duplicate IDs remain an unordered
     // set here; the uncommon ordered query walks only to order those matches,
@@ -1911,10 +1911,15 @@ pub struct PersistentDocument {
 
 impl PersistentDocument {
     // cpp: dom/document.cc:36-39
+    #[cfg(test)]
     fn new() -> Self {
+        Self::new_in(Default::default())
+    }
+
+    fn new_in(allocator: memory_allocator::MemoryAllocator) -> Self {
         let mut document = Self {
             form_state_drops_referenced_file_paths: Cell::new(false),
-            arena: Vec::new(),
+            arena: Vec::new_in(allocator),
             tree_scope_elements_by_id: HashMap::new(),
             named_item_counts: HashMap::new(),
             slots_by_name: HashMap::new(),
@@ -12971,10 +12976,21 @@ impl Default for DOM {
 }
 impl DOM {
     pub fn new() -> Self {
+        Self::new_in(Default::default())
+    }
+
+    pub fn new_in(allocator: memory_allocator::MemoryAllocator) -> Self {
         Self {
-            document: PersistentDocument::new(),
+            document: PersistentDocument::new_in(allocator),
         }
     }
+
+    /// A new Document has its own node arena and shares the Page's allocator.
+    /// Parser handoff moves the entire arena with its original handle.
+    pub fn NewNavigationDocument(&self) -> Self {
+        Self::new_in(self.document.arena.allocator().clone())
+    }
+
     #[inline]
     pub fn GetDocument(&self) -> &PersistentDocument {
         &self.document

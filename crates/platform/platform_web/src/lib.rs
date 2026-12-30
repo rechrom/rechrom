@@ -1,5 +1,8 @@
+#![feature(allocator_api)]
 //! Web-hosted external event loop. Browser policy lives in the app package.
 #![cfg(all(target_arch = "wasm32", target_os = "wasi"))]
+
+pub use skia::src::ports::SkMemory_malloc::skia_net_usable_bytes;
 
 mod script_runtime;
 pub use script_runtime::WebScriptRuntimeProvider;
@@ -111,8 +114,12 @@ pub struct CanvasWindow {
 }
 impl CanvasWindow {
     pub fn new(width: u32, height: u32, scale: f64) -> Self {
+        Self::new_in(width, height, scale, Default::default())
+    }
+
+    pub fn new_in(width: u32, height: u32, scale: f64, allocator: memory_allocator::MemoryAllocator) -> Self {
         Self {
-            output: output::Canvas::default(),
+            output: output::Canvas::new(allocator),
             text_input: TextInput::default(),
             contacts: touch::Contacts::default(),
             size: Rc::new(Cell::new(OutputSize {

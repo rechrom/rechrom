@@ -1,3 +1,4 @@
+#![feature(allocator_api)]
 //! cc-selected raster execution.
 //!
 //! The compositor selects tile work and consumes only opaque resource

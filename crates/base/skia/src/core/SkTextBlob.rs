@@ -442,9 +442,7 @@ impl SkTextBlob {
     // Source: src/core/SkTextBlob.cpp:209-211
     /// Safety: ptr names a malloc-compatible block whose objects were already destroyed.
     pub(crate) unsafe fn free_storage(ptr: *mut Self) {
-        unsafe extern "C" {
-            fn free(p: *mut std::ffi::c_void);
-        }
+        use crate::src::ports::SkMemory_malloc::raw::free;
         free(ptr.cast());
     }
 }
@@ -692,9 +690,7 @@ impl SkTextBlobBuilder {
             self.fStorageUsed = blob_header_size();
         }
         self.fStorageSize = safe.add(self.fStorageUsed, size);
-        unsafe extern "C" {
-            fn realloc(p: *mut std::ffi::c_void, size: usize) -> *mut std::ffi::c_void;
-        }
+        use crate::src::ports::SkMemory_malloc::raw::realloc;
         let requested = if safe.ok() {
             self.fStorageSize
         } else {

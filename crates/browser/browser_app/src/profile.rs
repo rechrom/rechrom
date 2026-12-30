@@ -26,6 +26,7 @@ use std::sync::Arc;
 /// before the first Page exists. A missing directory selects memory storage.
 pub(crate) struct Profile {
     pub path: Option<std::path::PathBuf>,
+    pub code_cache: Option<std::path::PathBuf>,
     pub cookies: Arc<CookieMonster>,
 }
 
@@ -53,7 +54,6 @@ impl Profile {
                 directory.join("js").display()
             );
         }
-        browser::page::InitializeCodeCache(code_cache);
         // NetworkContext::MakeSessionCleanupCookieStore: a store only when the
         // context has a cookie file path; an in-memory CookieMonster otherwise.
         let cookie_path = profile
@@ -78,6 +78,7 @@ impl Profile {
         };
         Self {
             path: profile,
+            code_cache,
             cookies: Arc::new(monster),
         }
     }

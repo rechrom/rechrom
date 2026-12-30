@@ -22,11 +22,16 @@
 //! Inline scripts never reach the cache (ScriptSourceLocationType::kInline:
 //! they have no resource), and only http(s) resources take part
 //! (GeneratedCodeCache::IsAllowedToCache / ShouldUseIsolatedCodeCache).
+use memory_allocator::MemoryAllocator;
 use sha2::{Digest, Sha256};
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc,
 };
+
+/// Immutable once shared. The payload keeps its allocator across cache hits,
+/// eviction and worker handoff, without copying it into a second allocation.
+pub type CachedCode = Arc<Vec<u8, MemoryAllocator>>;
 
 /// The embedder's code cache for one Page (blink::mojom::CodeCacheHost as
 /// CodeCacheHostImpl binds it for a frame's process and top-level site).
@@ -35,10 +40,11 @@ use std::sync::{
 /// GeneratedCodeCache keys by URL and origin lock.
 // Kept: blink::mojom::CodeCacheHost, impl in browser
 pub trait CodeCacheHost: Send + Sync {
+    fn allocator(&self) -> MemoryAllocator;
     /// CodeCacheHost::FetchCachedCode(kJavascript, url).
-    fn FetchCachedCode(&self, url: &str) -> Option<Arc<[u8]>>;
+    fn FetchCachedCode(&self, url: &str) -> Option<CachedCode>;
     /// CodeCacheHost::DidGenerateCacheableCode(kJavascript, url, data).
-    fn DidGenerateCacheableCode(&self, url: &str, data: Arc<[u8]>);
+    fn DidGenerateCacheableCode(&self, url: &str, data: CachedCode);
     /// CodeCacheHost::ClearCodeCacheEntry(kJavascript, url): the entry was
     /// rejected by the engine (V8CodeCache's rejected-cache path).
     fn ClearCodeCacheEntry(&self, url: &str);
@@ -90,9 +96,20 @@ pub fn SerializeCachedScript(
     call_sites: &[(usize, usize)],
     bytecode: &[u8],
 ) -> Vec<u8> {
+    serialize_in(kind, source_hash, call_sites, bytecode, std::alloc::Global)
+}
+
+pub(crate) fn serialize_in<A: std::alloc::Allocator>(
+    kind: CachedScriptKind,
+    source_hash: &SourceHash,
+    call_sites: &[(usize, usize)],
+    bytecode: &[u8],
+    allocator: A,
+) -> Vec<u8, A> {
     let identity = quickjs::JS_BYTECODE_IDENTITY.as_bytes();
-    let mut out = Vec::with_capacity(
+    let mut out = Vec::with_capacity_in(
         4 + 4 + 2 + identity.len() + 1 + 32 + 4 + call_sites.len() * 16 + 8 + bytecode.len() + 32,
+        allocator,
     );
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());

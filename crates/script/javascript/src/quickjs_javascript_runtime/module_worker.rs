@@ -2,6 +2,7 @@
 use crate::code_cache::{
     self, CachedScriptKind, CodeCacheEvent, CodeCacheHost, RecordCodeCacheEvent,
 };
+use memory_allocator::MemoryAllocator;
 use quickjs::{quickjs::*, quickjs_header::*};
 use std::{
     ffi::CString,
@@ -47,6 +48,7 @@ impl CodeCacheSource {
     }
 }
 struct Request {
+    allocator: MemoryAllocator,
     source: Arc<String>,
     name: String,
     stack: usize,
@@ -57,6 +59,7 @@ struct Request {
     reply: mpsc::Sender<Outcome>,
 }
 pub(crate) struct Worker {
+    allocator: MemoryAllocator,
     executor: Arc<dyn executor::Executor>,
     stopped: Arc<AtomicBool>,
     wake: Arc<Mutex<Option<Wake>>>,
@@ -84,8 +87,9 @@ fn notify(wake: &Mutex<Option<Wake>>) {
     }
 }
 impl Worker {
-    pub fn with_executor(executor: Arc<dyn executor::Executor>) -> Self {
+    pub fn with_executor(executor: Arc<dyn executor::Executor>, allocator: MemoryAllocator) -> Self {
         Self {
+            allocator,
             executor,
             stopped: Arc::new(AtomicBool::new(false)),
             wake: Default::default(),
@@ -124,6 +128,7 @@ impl Worker {
         let (reply, receiver) = mpsc::channel();
         let cancelled = Arc::new(AtomicBool::new(false));
         let request = Request {
+            allocator: self.allocator.clone(),
             source: source.clone(),
             name: name.to_owned(),
             stack,
@@ -280,18 +285,29 @@ fn produce(
     bytes: &[u8],
 ) {
     let mut trace = browser_tracing::span("javascript", "CodeCacheProduce");
-    let data = code_cache::SerializeCachedScript(kind, hash, &metadata.CallSites(), bytes);
+    let data = code_cache::serialize_in(
+        kind, hash, &metadata.CallSites(), bytes, cache.host.allocator(),
+    );
     trace.set("bytecode_bytes", bytes.len() as f64);
     trace.set("entry_bytes", data.len() as f64);
     RecordCodeCacheEvent(CodeCacheEvent::Produced { bytes: data.len() });
-    cache.host.DidGenerateCacheableCode(&cache.url, Arc::from(data));
+    cache.host.DidGenerateCacheableCode(&cache.url, Arc::new(data));
 }
 unsafe fn compile_source(request: &Request) -> Outcome {
     // A fresh context avoids retained module names/realm records across jobs.
     let mut trace = browser_tracing::span("javascript", "BackgroundScriptCompile");
     trace.set("source_bytes", request.source.len() as f64);
     trace.set("module", request.module as u8 as f64);
-    let rt = JS_NewRuntime();
+    // The borrowed request outlives Runtime and JS_FreeRuntime, including
+    // exceptional exits. No current-thread allocator is involved.
+    let rt = if request.allocator.is_enabled() {
+        JS_NewRuntime2(
+            &super::adapter::heap::FUNCTIONS,
+            std::ptr::from_ref(&request.allocator).cast_mut().cast(),
+        )
+    } else {
+        JS_NewRuntime()
+    };
     if rt.is_null() {
         return Outcome::MainFallback;
     }
@@ -309,7 +325,8 @@ unsafe fn compile_source(request: &Request) -> Outcome {
     }
     let ctx = runtime.ctx;
     JS_EnableRegExpCompileCache(ctx, true);
-    let mut source = request.source.as_bytes().to_vec();
+    let mut source = Vec::with_capacity_in(request.source.len() + 1, request.allocator.clone());
+    source.extend_from_slice(request.source.as_bytes());
     source.push(0);
     let Ok(name) = CString::new(request.name.as_bytes()) else {
         return Outcome::MainFallback;
@@ -371,7 +388,7 @@ mod tests {
     #[test]
     fn background_module_worker_uses_injected_executor_and_discards_cancelled_jobs() {
         let executor = Arc::new(Queued::default());
-        let mut worker = Worker::with_executor(executor.clone());
+        let mut worker = Worker::with_executor(executor.clone(), Default::default());
         let (send, receive) = mpsc::channel();
         worker.set_wake(Some(Arc::new(move || {
             let _ = send.send(());

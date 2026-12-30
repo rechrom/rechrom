@@ -298,8 +298,14 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
       if (signal.aborted) return;
       switch (m.type) {
         case 'memoryStats':
-          pendingStats?.resolve({ heap: m.heap, instance: m.instance ?? null, platform: m.platform ?? null,
-            linearBytes: m.linearBytes, limitBytes: maximum * 65536 });
+          // The UI reactor and image decoder have no WASI-spawned stack.
+          pendingStats?.resolve({
+            heap: m.heap, instance: m.instance ?? null, platform: m.platform ?? null,
+            wasiHeap: m.wasiHeap ? {
+              ...m.wasiHeap, spawnedWorkers: workers.size - 1 - (images ? 1 : 0),
+            } : null,
+            linearBytes: m.linearBytes, limitBytes: maximum * 65536,
+          });
           pendingStats = undefined;
           break;
         case 'images': connectImages(m.port); break;

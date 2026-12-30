@@ -38,6 +38,8 @@ impl MemoryReport {
 /// presentation surfaces are local to each embedding.
 pub struct BrowserContext {
     pub memory_allocator: crate::MemoryAllocator,
+    /// Shared across this profile's Pages. None uses the standalone cache.
+    pub code_cache: Option<Arc<crate::page::GeneratedCodeCache>>,
     /// Runtime factory for document agents and their dedicated workers.
     pub script: Option<Arc<dyn crate::ScriptRuntimeProvider>>,
     pub features: crate::WebFeatures,
@@ -60,6 +62,7 @@ impl Default for BrowserContext {
     fn default() -> Self {
         Self {
             memory_allocator: Default::default(),
+            code_cache: None,
             script: Some(Arc::new(crate::QuickJsProvider)),
             features: Default::default(),
             intl: None,
@@ -89,13 +92,22 @@ impl BrowserContext {
     /// The widget uses integer dimensions while the initial containing
     /// block can have a fractional size in CSS pixels.
     pub fn page_environment(&self, size: layout::values::Size) -> crate::PageHostEnvironment {
+        self.page_environment_in(size, self.memory_allocator.child("Page"))
+    }
+
+    pub(crate) fn page_environment_in(
+        &self,
+        size: layout::values::Size,
+        allocator: crate::MemoryAllocator,
+    ) -> crate::PageHostEnvironment {
         let mut host = crate::page_environment(
             size.width.ceil() as u32,
             size.height.ceil() as u32,
             &self.options,
             self.intl.as_deref(),
         );
-        host.memory_allocator = self.memory_allocator.child("Page");
+        host.memory_allocator = allocator;
+        host.code_cache = self.code_cache.clone();
         host.layout_size = size;
         host.web_api = self.features.web_api.clone();
         host.web_api.crypto = self.crypto.clone();

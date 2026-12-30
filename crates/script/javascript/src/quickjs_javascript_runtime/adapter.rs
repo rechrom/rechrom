@@ -618,7 +618,7 @@ struct CallbackState {
 }
 // A Window Agent owns one heap/job queue and multiple independent Contexts.
 // Values may cross those Contexts by identity; unrelated Agents stay isolated.
-mod heap;
+pub(super) mod heap;
 struct AgentOwner {
     // Stable JSMallocState::opaque through the last free in JS_FreeRuntime.
     _heap: Option<Rc<memory_allocator::MemoryAllocator>>,

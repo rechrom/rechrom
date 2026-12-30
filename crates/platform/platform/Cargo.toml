@@ -18,6 +18,7 @@ interaction = { path = "../../interaction/interaction" }
 fileapi = { path = "../../script/webapi/fileapi" }
 javascript = { path = "../../script/javascript" }
 paint_input_types = { path = "../../layout/paint_input_types" }
+memory_allocator = { path = "../../base/memory_allocator" }
 foundation = { path = "../../base/foundation" }
 renderer = { path = "../../renderer/renderer" }
 raster = { path = "../../graphics/raster" }

@@ -3,10 +3,7 @@ use core::{cell::Cell, pin::Pin, ptr};
 // Selected process allocator adaptation for native unsized global new/delete.
 // malloc/free are paired; zero-size global new must still return storage. Failure
 // aborts across this Rust boundary instead of permitting a C++ exception unwind.
-unsafe extern "C" {
-    fn malloc(size: usize) -> *mut core::ffi::c_void;
-    fn free(ptr: *mut core::ffi::c_void);
-}
+use crate::src::ports::SkMemory_malloc::raw::{free, malloc};
 // Source: src/sksl/SkSLPool.h:55-55
 // Adapted native owning unique_ptr state; raw TLS never owns the MemoryPool.
 pub struct Pool {

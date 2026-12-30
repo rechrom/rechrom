@@ -181,16 +181,18 @@ self.onmessage = async ({ data: msg }) => {
         const report = api.memory_stats?.();
         const sample = report ? JSON.parse(read(Number(report & 0xffffffffn), Number(report >> 32n))) : null;
         // Earlier modules exported just the Rust heap tree.
-        const [global, scoped] = Array.isArray(sample) ? sample : [];
+        const [global, scoped, usable] = Array.isArray(sample) ? sample : [];
+        // Usable block sizes include allocator rounding, Rust and direct C.
+        const wasiHeap = usable ? { usableBytes: usable[0], skiaNetUsableBytes: usable[1] } : null;
         const instance = scoped?.heap;
         // One browser per memory, backed by Rust Global. Keep the SDK's
-        // Rust -> Page view, and expose the actual injected scope separately.
+        // Rust root view, and expose the actual injected scope separately.
         const children = instance?.children ?? [];
         const heap = global ? {
           id: 0, name: 'Rust', ...global, children,
           directBytes: Math.max(0, global.liveBytes - children.reduce((sum, child) => sum + child.liveBytes, 0)),
         } : sample;
-        send({ type: 'memoryStats', heap, instance, platform: scoped?.platform, linearBytes: memory.buffer.byteLength });
+        send({ type: 'memoryStats', heap, instance, wasiHeap, platform: scoped?.platform, linearBytes: memory.buffer.byteLength });
         break;
       }
       case 'wake':

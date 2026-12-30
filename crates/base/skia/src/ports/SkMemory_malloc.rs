@@ -85,13 +85,13 @@ pub unsafe fn sk_realloc_throw(addr: *mut c_void, size: usize) -> *mut c_void {
         }
         return core::ptr::null_mut();
     }
-    unsafe { throw_on_failure(size, libc::realloc(addr, size)) }
+    unsafe { throw_on_failure(size, raw::realloc(addr, size)) }
 }
 // Source: src/ports/SkMemory_malloc.cpp:83-89
 pub unsafe fn sk_free(p: *mut c_void) {
     if !p.is_null() {
         unsafe {
-            libc::free(p);
+            raw::free(p);
         }
     }
 }
@@ -99,7 +99,7 @@ pub unsafe fn sk_free(p: *mut c_void) {
 pub unsafe fn sk_malloc_flags(size: usize, flags: u32) -> *mut c_void {
     let p;
     if flags & SK_MALLOC_ZERO_INITIALIZE != 0 {
-        p = unsafe { libc::calloc(size, 1) };
+        p = unsafe { raw::calloc(size, 1) };
     } else {
         // Source: src/ports/SkMemory_malloc.cpp:96-106
         // Bionic's real libc/include/malloc.h declares mallopt(int,int), API26,
@@ -113,7 +113,7 @@ pub unsafe fn sk_malloc_flags(size: usize, flags: u32) -> *mut c_void {
             let _ = unsafe { mallopt(port_inputs::M_THREAD_DISABLE_MEM_INIT, 1) };
         }
         // Source: src/ports/SkMemory_malloc.cpp:107-107
-        p = unsafe { libc::malloc(size) };
+        p = unsafe { raw::malloc(size) };
         // Source: src/ports/SkMemory_malloc.cpp:108-110
         #[cfg(all(sk_build_for_android_framework, sk_bionic))]
         {
@@ -161,4 +161,66 @@ pub unsafe fn sk_malloc_size(addr: *mut c_void, size: usize) -> usize {
         crate::SkASSERT!(@source b"src/ports/SkMemory_malloc.cpp\0".as_ptr(),134;@condition b"completeSize >= size\0".as_ptr();completeSize>=size);
     }
     completeSize
+}
+
+// All CPU Skia C allocation sites share this ABI, including storage passed
+// between SkContainers, SkData, SkCachedData and pixel release callbacks.
+// Other targets continue to use their original libc symbols directly.
+#[cfg(not(target_os = "wasi"))]
+pub(crate) mod raw {
+    pub(crate) use libc::{calloc, free, malloc, realloc};
+}
+
+#[cfg(target_os = "wasi")]
+pub use raw::skia_net_usable_bytes;
+
+#[cfg(target_os = "wasi")]
+pub(crate) mod raw {
+    use core::{
+        ffi::c_void,
+        sync::atomic::{AtomicIsize, Ordering::Relaxed},
+    };
+
+    // One signed net counter per shared memory. This is a boundary total:
+    // a foreign malloc block adopted by Skia can be released here too.
+    static NET: AtomicIsize = AtomicIsize::new(0);
+
+    pub fn skia_net_usable_bytes() -> isize {
+        NET.load(Relaxed)
+    }
+
+    #[inline]
+    unsafe fn usable(p: *mut c_void) -> isize {
+        if p.is_null() {
+            0
+        } else {
+            unsafe { libc::malloc_usable_size(p) as isize }
+        }
+    }
+
+    pub(crate) unsafe fn malloc(size: usize) -> *mut c_void {
+        let p = unsafe { libc::malloc(size) };
+        NET.fetch_add(unsafe { usable(p) }, Relaxed);
+        p
+    }
+
+    pub(crate) unsafe fn calloc(count: usize, size: usize) -> *mut c_void {
+        let p = unsafe { libc::calloc(count, size) };
+        NET.fetch_add(unsafe { usable(p) }, Relaxed);
+        p
+    }
+
+    pub(crate) unsafe fn realloc(p: *mut c_void, size: usize) -> *mut c_void {
+        let old = unsafe { usable(p) };
+        let next = unsafe { libc::realloc(p, size) };
+        if !next.is_null() || size == 0 {
+            NET.fetch_add(unsafe { usable(next) } - old, Relaxed);
+        }
+        next
+    }
+
+    pub(crate) unsafe fn free(p: *mut c_void) {
+        NET.fetch_sub(unsafe { usable(p) }, Relaxed);
+        unsafe { libc::free(p) }
+    }
 }

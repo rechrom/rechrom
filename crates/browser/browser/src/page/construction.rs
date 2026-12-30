@@ -117,6 +117,7 @@ impl PageState {
     ) -> Rc<Self, crate::MemoryAllocator> {
         let crate::PageHostEnvironment {
             memory_allocator,
+            code_cache,
             web_api,
             environment,
             layout_size: main_layout_size,
@@ -143,7 +144,9 @@ impl PageState {
         let compositor_raster_executor = Arc::new(PageCompositorExecutor::new(
             compositor_executors.1.clone(),
         ));
-        let raster_engine = compositor_input::NewPageRasterEngine(font_services.render);
+        let raster_engine = compositor_input::NewPageRasterEngine(
+            font_services.render, memory_allocator.child("Raster"),
+        );
         // The host's initial values: the Page's environment (one Arc every
         // frame's Layout holds) and the main LocalFrameView's widget size.
         let frame_environment = Arc::new(layout::values::FrameEnvironment {
@@ -168,7 +171,7 @@ impl PageState {
         // Page's frames): its scripts consume and produce through it.
         let code_cache_host = scripting
             .as_ref()
-            .map(|_| Arc::new(code_cache_host::PageCodeCacheHost::new()));
+            .map(|_| Arc::new(code_cache_host::PageCodeCacheHost::new(code_cache)));
         // WindowAgent: the Agent's ScriptController and Window factory.
         let window_agent = scripting.map(|environment| {
             let ScriptEnvironment {
@@ -194,6 +197,7 @@ impl PageState {
                 .WithWorkerThreadHost(workers),
             )
         });
+        let dom_allocator = memory_allocator.child("DOM");
         let timing_allocator = memory_allocator.child("EventTiming");
         let state = Rc::new_cyclic_in(|page: &frame_api::WeakPage| Self {
             plugins: Default::default(),
@@ -226,6 +230,7 @@ impl PageState {
                 alpha: 1.0,
             })),
             should_clear_document_background: Rc::new(Cell::new(true)),
+            dom_allocator,
             event_timing_widget: Rc::new_in(Default::default(), timing_allocator),
             page_visible: Cell::new(true),
             performance_visibility_changed_at: Cell::new(None),
