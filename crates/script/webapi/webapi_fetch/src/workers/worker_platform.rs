@@ -38,7 +38,7 @@ use javascript::javascript_runtime::{
     HostResult, HostValue, JavaScriptExceptionKind, JavaScriptFunction, JavaScriptHostRuntime,
 };
 use std::cell::{OnceCell, RefCell};
-use std::collections::HashMap;
+use foundation::IdMap;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use webapi_bindings::idl::IDLException;
@@ -59,8 +59,8 @@ pub struct WorkerLockClient {
     inbox: RefCell<Option<Arc<LockInbox>>>,
     keys: RefCell<Vec<String>>,
     client_id: OnceCell<String>,
-    pending: RefCell<HashMap<u64, LockRequestRecord>>,
-    held: RefCell<HashMap<u64, LockRequestRecord>>,
+    pending: RefCell<IdMap<u64, LockRequestRecord>>,
+    held: RefCell<IdMap<u64, LockRequestRecord>>,
 }
 
 impl WorkerLockClient {

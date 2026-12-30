@@ -103,6 +103,22 @@ impl<K: Copy + Eq + Hash, V, S: BuildHasher> IdMap<K, V, S> {
         Some(value)
     }
 
+    /// Keep matching rows in place. As with remove, iteration order can change.
+    pub fn retain(&mut self, mut keep: impl FnMut(&K, &mut V) -> bool) {
+        let mut slot = 0;
+        while slot < self.rows.len() {
+            let (key, value) = &mut self.rows[slot];
+            if keep(key, value) {
+                slot += 1;
+            } else {
+                // Repair the index before dropping the value. The last row
+                // moved into this slot has not yet been visited.
+                let id = *key;
+                self.remove(&id);
+            }
+        }
+    }
+
     pub fn entry(&mut self, key: K) -> IdEntry<'_, K, V> {
         IdEntry {
             slot: self.index.entry(key),

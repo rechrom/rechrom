@@ -30,7 +30,7 @@ use crate::runtime::draw::DrawContext;
 
 /// gfx::Transform, the concrete transform value of the impl property trees.
 type GfxTransform = layerize_commit::transform::Transform;
-use std::collections::BTreeMap;
+use base_containers::FlatMap;
 // The property-tree updates and clip mapping shared with the main
 // LayerTreeHost (UpdatePropertyTrees(LayerTreeHost*)) live with the shared
 // property trees; this module keeps the impl-only draw-property walk.
@@ -1057,18 +1057,6 @@ impl InitialRenderSurfaceWork<'_, '_> {
     }
 }
 
-// Source: cc/trees/draw_property_utils.cc:909-1009,1141-1262.
-fn ComputeInitialRenderSurfaceList(
-    context: &mut DrawContext<'_>,
-    p: &mut DrawPropertyTrees,
-    list: &mut Vec<i32>,
-    content_layers: &mut BTreeMap<ViewTransitionElementResourceId, i32>,
-) {
-    let mut adapter = InitialRenderSurfaceWork { context, p };
-    let result = initial_render_surface_list::ComputeInitialRenderSurfaceList(&mut adapter);
-    list.extend_from_slice(&result.surface_list);
-    content_layers.extend(result.content_layers);
-}
 // Source: cc/trees/draw_property_utils.cc:1264-1327. Propagates accumulated
 // content bottom-up, in the reverse surface-list order target content bounds
 // require.
@@ -1077,7 +1065,7 @@ fn ComputeSurfaceContentRects(
     p: &mut DrawPropertyTrees,
     list: &[i32],
     max_texture_size: i32,
-    content_layers: &BTreeMap<ViewTransitionElementResourceId, i32>,
+    content_layers: &FlatMap<ViewTransitionElementResourceId, i32>,
     content_rects: &mut Vec<(ViewTransitionElementResourceId, RectF)>,
 ) {
     let mut trace = browser_tracing::span(
@@ -1241,10 +1229,15 @@ fn CalculateRenderSurfaceLayerList(
     list: &mut Vec<i32>,
     max_texture_size: i32,
 ) {
-    let mut initial = Vec::new();
+    // Source: cc/trees/draw_property_utils.cc:909-1009,1141-1262.
+    let initial_render_surface_list::InitialRenderSurfaceResult {
+        surface_list: initial,
+        content_layers,
+        ..
+    } = initial_render_surface_list::ComputeInitialRenderSurfaceList(
+        &mut InitialRenderSurfaceWork { context, p },
+    );
     let mut content_rects = Vec::new();
-    let mut content_layers = BTreeMap::new();
-    ComputeInitialRenderSurfaceList(context, p, &mut initial, &mut content_layers);
     ComputeSurfaceContentRects(
         context,
         p,

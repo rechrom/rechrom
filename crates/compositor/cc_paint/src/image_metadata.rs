@@ -3,7 +3,7 @@
 //! thread and image decode/animation on the impl thread.
 use compositor_values::input_types::ElementId;
 use scroll_animation::TimeDelta;
-use std::collections::{BTreeMap, BTreeSet};
+use foundation::{FlatMap, FlatSet, IdMap};
 // Source dependency: cc/paint/paint_image.h:177-186; paint_image.cc:45-46.
 pub use image_resource::PaintImageId as PaintImageId;
 pub const kInvalidId: PaintImageId = PaintImageId(-2);
@@ -40,11 +40,11 @@ pub struct AnimatedImageMetadata {
     pub reset_animation_sequence_id: u32,
 }
 // Source dependency: cc/paint/image_id.h:20-28.
-pub type PaintImageIdFlatSet = BTreeSet<PaintImageId>;
+pub type PaintImageIdFlatSet = FlatSet<PaintImageId>;
 pub type AnimatedImageDriverState = (bool, Vec<ElementId>);
-pub type AnimatedImageDriverMap = BTreeMap<PaintImageId, AnimatedImageDriverState>;
+pub type AnimatedImageDriverMap = IdMap<PaintImageId, AnimatedImageDriverState>;
 // Source dependency: cc/paint/paint_image.h:520-532 (scoped_refptr value owner).
-pub type AnimatedImageFrameIndexMap = BTreeMap<PaintImageId, usize>;
+pub type AnimatedImageFrameIndexMap = FlatMap<PaintImageId, usize>;
 // Source dependency: cc/paint/image_animation_count.h:28-31.
 pub const kAnimationLoopOnce: i32 = 0;
 pub const kAnimationLoopInfinite: i32 = -1;

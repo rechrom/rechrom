@@ -6,7 +6,7 @@
 
 use super::InitialRenderSurfaceWork;
 use layerize_commit::property_types::ViewTransitionElementResourceId;
-use std::collections::BTreeMap;
+use base_containers::FlatMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SurfaceDescriptor {
@@ -70,7 +70,7 @@ pub struct InitialRenderSurfaceStats {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InitialRenderSurfaceResult<R: Ord, L> {
     pub surface_list: Vec<i32>,
-    pub content_layers: BTreeMap<R, L>,
+    pub content_layers: FlatMap<R, L>,
     pub stats: InitialRenderSurfaceStats,
 }
 
@@ -177,7 +177,7 @@ pub fn ComputeInitialRenderSurfaceList(
 
     let mut surface_list = Vec::new();
     let mut captures = Vec::new();
-    let mut content_layers = BTreeMap::new();
+    let mut content_layers = Vec::new();
     AddSurface(
         context,
         root_id,
@@ -229,7 +229,7 @@ pub fn ComputeInitialRenderSurfaceList(
             continue;
         }
         context.clear_originating_surface_content_rect(layer);
-        content_layers.insert(resource, layer);
+        content_layers.push((resource, layer));
         stats.deferred_view_transition_layers += 1;
     }
 
@@ -249,7 +249,7 @@ pub fn ComputeInitialRenderSurfaceList(
 
     InitialRenderSurfaceResult {
         surface_list,
-        content_layers,
+        content_layers: content_layers.into_iter().collect(),
         stats,
     }
 }

@@ -53,7 +53,7 @@ pub(crate) struct DocumentMetadata {
     pub(crate) required_document_policy:
         std::rc::Rc<crate::document_policy::DocumentPolicyFeatureState>,
     pub(crate) iframe_document_policies: std::cell::RefCell<
-        std::collections::HashMap<u64, crate::document_policy::IFrameDocumentPolicy>,
+        foundation::IdMap<u64, crate::document_policy::IFrameDocumentPolicy>,
     >,
     pub(crate) document_policy_messages:
         std::cell::RefCell<Vec<crate::document_policy::DocumentPolicyMessage>>,

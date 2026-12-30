@@ -377,20 +377,19 @@ impl ClientLayerTreeHostImpl {
     }
     // Source: cc/trees/client_layer_tree_host_impl.h:64-65.
     // Source: cc/trees/client_layer_tree_host_impl.cc:549-592.
-    fn GatherDirtyPaintWorklets(
-        &self,
-        dirty_ids: &mut PaintImageIdFlatSet,
-    ) -> PaintWorkletJobMap {
+    fn GatherDirtyPaintWorklets(&self) -> (PaintWorkletJobMap, PaintImageIdFlatSet) {
         let mut dirty = BTreeMap::new();
+        // Layer traversal is not in image ID order. Sort and deduplicate once.
+        let mut dirty_ids: Vec<PaintImageId> = Vec::new();
         for layer in self.SyncTreeRead().picture_layers_with_paint_worklets() {
             for (input, (image_id, record)) in layer.GetPaintWorkletRecordMap().iter() {
                 if record.is_some() {
                     continue;
                 }
-                dirty_ids.insert(*image_id);
+                dirty_ids.push(*image_id);
                 let worklet_id = input.WorkletId();
                 let vector = dirty.entry(worklet_id).or_insert_with(Vec::new);
-                let mut animated_values = BTreeMap::new();
+                let mut animated_values = base_containers::FlatMap::new();
                 for key in input.GetPropertyKeys() {
                     debug_assert!(!animated_values.contains_key(key));
                     let value = self
@@ -409,7 +408,7 @@ impl ClientLayerTreeHostImpl {
                 });
             }
         }
-        dirty
+        (dirty, dirty_ids.into_iter().collect())
     }
     // Source: cc/trees/client_layer_tree_host_impl.h:67-67.
     // Source: cc/trees/client_layer_tree_host_impl.cc:509-534.
@@ -440,14 +439,7 @@ impl ClientLayerTreeHostImpl {
         results: PaintWorkletJobMap,
         context: &mut ClientHostContext<'_>,
     ) {
-        #[cfg(debug_assertions)]
-        {
-            let mut dirty_ids = PaintImageIdFlatSet::new();
-            debug_assert_eq!(
-                results.len(),
-                self.GatherDirtyPaintWorklets(&mut dirty_ids).len()
-            );
-        }
+        debug_assert_eq!(results.len(), self.GatherDirtyPaintWorklets().0.len());
         for jobs in results.into_values() {
             for job in jobs {
                 self.base.WithPendingTree(&mut context.Base(), |tree, c| {
@@ -565,8 +557,7 @@ impl ClientLayerTreeHostImpl {
                 self.base.SetNeedsCommit(&mut context.Base());
             }
         }
-        let mut dirty_ids = PaintImageIdFlatSet::new();
-        let dirty_worklets = self.GatherDirtyPaintWorklets(&mut dirty_ids);
+        let (dirty_worklets, dirty_ids) = self.GatherDirtyPaintWorklets();
         let mut images_to_invalidate = context
             .services
             .ClientTakeImagesToInvalidate(self.base.tile_manager_.checker_image_tracker_id());
@@ -579,13 +570,13 @@ impl ClientLayerTreeHostImpl {
                 .WithImageAnimationController(&mut context.Base(), |controller, client| {
                     let controller = controller.expect("source image animation controller");
                     let animated = controller.AnimateForSyncTree(&args, &drivers, client);
-                    images_to_invalidate.extend(animated.iter().copied());
+                    images_to_invalidate.union_with(animated);
                     controller.HasAdvancedAnimationClients()
                 });
         if advanced {
             self.base.SetNeedsCommit(&mut context.Base());
         }
-        images_to_invalidate.extend(dirty_ids);
+        images_to_invalidate.union_with(&dirty_ids);
         self.WithSyncTree(context, |tree, c| {
             tree.InvalidateRegionForImages(&images_to_invalidate, c)
         });

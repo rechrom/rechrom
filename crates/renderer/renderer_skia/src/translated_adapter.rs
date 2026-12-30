@@ -36,7 +36,8 @@ use skia::{
         },
     },
 };
-use std::{collections::BTreeMap, io, sync::Arc};
+use foundation::IdMap;
+use std::{io, sync::Arc};
 use viz::adapter::VizOutput;
 
 pub(crate) type PassId = RenderPassId;
@@ -876,8 +877,8 @@ pub(crate) fn validate_target(input: &VizOutput, target: &RenderTarget) -> io::R
 pub(crate) fn publish(
     input: &VizOutput,
     target: &mut RenderTarget,
-    backings: &BTreeMap<PassId, PassBacking>,
-    drawn_damage: &BTreeMap<PassId, Rect>,
+    backings: &IdMap<PassId, PassBacking>,
+    drawn_damage: &IdMap<PassId, Rect>,
 ) -> io::Result<()> {
     let frame = input.Frame();
     let full_bounds = Rect::FromXYWH(0, 0, target.width as i32, target.height as i32);
@@ -959,7 +960,9 @@ pub(crate) fn publish(
             if damage.IsEmpty() {
                 continue;
             }
-            let backing = &backings[&pass.RenderPassId()];
+            let backing = backings
+                .get(&pass.RenderPassId())
+                .expect("direct root backing checked above");
             let source_x = damage.x().saturating_sub(destination.x()) as usize;
             let source_y = damage.y().saturating_sub(destination.y()) as usize;
             let row_pixels = damage.width() as usize;

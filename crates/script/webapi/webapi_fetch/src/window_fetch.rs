@@ -65,7 +65,7 @@ use javascript::javascript_runtime::{
 use std::any::Any;
 use url::{Origin, Url};
 use std::cell::{OnceCell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::rc::{Rc, Weak};
 use webapi_bindings::idl::{IDLOperation, IntoIDLValue};
 
@@ -122,7 +122,7 @@ pub struct WindowFetchState {
     /// The bootstrap's initial Request constructor (`__fetchRequest`).
     fetch_request: RefCell<Option<JavaScriptFunction>>,
     /// The fetch() loads in flight by loader id.
-    fetches: RefCell<HashMap<u64, PendingFetch>>,
+    fetches: RefCell<foundation::IdMap<u64, PendingFetch>>,
     /// The aborts the current invocation settles (loader id, reason).
     fetch_aborts: Rc<RefCell<Vec<(u64, HostValue)>>>,
     /// The Window's request loader and the requests in flight.
@@ -1050,7 +1050,12 @@ pub trait WindowFetch: WindowFetchStore + Sized {
     /// ExecutionContext teardown: fetches in flight are dropped.
     fn FetchContextDestroyed(&self) {
         let state = self.FetchState();
-        let ids: Vec<u64> = state.fetches.borrow_mut().drain().map(|(id, _)| id).collect();
+        let ids = {
+            let mut fetches = state.fetches.borrow_mut();
+            let ids: Vec<_> = fetches.keys().copied().collect();
+            fetches.clear();
+            ids
+        };
         browser_tracing::instant(
             "fetch",
             "FetchContextDestroyed",

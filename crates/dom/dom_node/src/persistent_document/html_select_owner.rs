@@ -56,7 +56,7 @@ pub(super) struct HTMLSelectElementData {
     pub(super) was_option_inserted: bool,
     pub(super) num_descendant_inputs: usize,
     pub(super) children_descendant_counts:
-        std::collections::HashMap<usize, super::html_select_shadow::SelectDescendantCounts>,
+        foundation::IdMap<usize, super::html_select_shadow::SelectDescendantCounts>,
     pub(super) shadow: super::html_select_shadow::SelectShadowData,
     // TreeOrderedList membership belongs to the native select class. Its order
     // is maintained on insertion; no descendant tree is copied or rescanned.

@@ -396,8 +396,8 @@ pub struct LockManagerState {
     /// task runner, one task each.
     take: RefCell<Option<Rc<dyn Fn()>>>,
     client_id: OnceCell<String>,
-    pending: RefCell<HashMap<u64, PendingRequest>>,
-    held: RefCell<HashMap<u64, HeldLock>>,
+    pending: RefCell<foundation::IdMap<u64, PendingRequest>>,
+    held: RefCell<foundation::IdMap<u64, HeldLock>>,
 }
 
 impl LockManagerState {
@@ -928,8 +928,9 @@ pub fn ContextDestroyed<S: WindowFetchStore>(store: &S) {
             (runner.unregister)(source);
         }
     }
-    let pending: Vec<PendingRequest> = state.pending.borrow_mut().drain().map(|(_, request)| request).collect();
-    let held: Vec<HeldLock> = state.held.borrow_mut().drain().map(|(_, held)| held).collect();
+    // Release both borrows before dropping callbacks that can re-enter the store.
+    let pending = std::mem::take(&mut *state.pending.borrow_mut());
+    let held = std::mem::take(&mut *state.held.borrow_mut());
     drop(pending);
     drop(held);
 }

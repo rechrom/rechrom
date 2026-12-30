@@ -56,9 +56,9 @@ struct TreeOrderedMapEntry {
 }
 #[derive(Default)]
 pub(super) struct ImageMapDocumentState {
-    by_scope: HashMap<usize, HashMap<String, TreeOrderedMapEntry>>,
+    by_scope: foundation::IdMap<usize, HashMap<String, TreeOrderedMapEntry>>,
     // HTMLCollection kDocImages has no attribute membership invalidation.
-    images: HashMap<usize, DocumentImagesCollection>,
+    images: foundation::IdMap<usize, DocumentImagesCollection>,
 }
 #[derive(Default)]
 struct DocumentImagesCollection {

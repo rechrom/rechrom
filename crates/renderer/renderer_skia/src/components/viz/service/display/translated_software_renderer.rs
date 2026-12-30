@@ -38,11 +38,8 @@ use skia::{
         image::SkImage::SkImage,
     },
 };
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    io,
-    sync::Arc,
-};
+use foundation::{FlatSet, IdMap};
+use std::{collections::BTreeMap, io, sync::Arc};
 use viz::{
     adapter::{AggregatedRenderPass, VizOutput},
     common::quads::aggregated_render_pass::{DrawQuad, SharedQuadState},
@@ -131,17 +128,17 @@ struct BlurredBackdrop {
 
 #[derive(Default)]
 pub struct TranslatedSoftwareRenderer {
-    render_pass_bitmaps: BTreeMap<RenderPassId, PassBacking>,
-    backdrops: BTreeMap<RenderPassId, BlurredBackdrop>,
-    video_bypass_passes: BTreeSet<RenderPassId>,
+    render_pass_bitmaps: IdMap<RenderPassId, PassBacking>,
+    backdrops: IdMap<RenderPassId, BlurredBackdrop>,
+    video_bypass_passes: FlatSet<RenderPassId>,
     settings: RendererSettings,
     update: RenderUpdate,
     current_pass: Option<RenderPassId>,
     current_rect: Rect,
     scissor_rect: Option<Rect>,
     profile_input: bool,
-    framebuffer_damage: BTreeMap<RenderPassId, Rect>,
-    drawn_damage: BTreeMap<RenderPassId, Rect>,
+    framebuffer_damage: IdMap<RenderPassId, Rect>,
+    drawn_damage: IdMap<RenderPassId, Rect>,
     pending_draws: Vec<PendingDraw>,
     pending_clear: Option<PendingClear>,
     frame_target: Option<RenderTarget>,
@@ -1697,7 +1694,7 @@ impl TranslatedSoftwareRenderer {
 
     /// Source: components/viz/service/display/software_renderer.cc:888-1028.
     fn DrawBackdropFilter(
-        backdrops: &mut BTreeMap<RenderPassId, BlurredBackdrop>,
+        backdrops: &mut IdMap<RenderPassId, BlurredBackdrop>,
         id: RenderPassId,
         target: &mut RasterTarget<'_>,
         update: &mut RenderUpdate,
@@ -1902,21 +1899,12 @@ impl TranslatedSoftwareRenderer {
         requirements: &BTreeMap<RenderPassId, RenderPassRequirements>,
     ) -> io::Result<()> {
         self.backdrops.retain(|id, _| requirements.contains_key(id));
-        let mut delete = Vec::new();
-        for (id, backing) in &self.render_pass_bitmaps {
-            let Some(required) = requirements.get(id) else {
-                delete.push(*id);
-                continue;
-            };
-            if backing.rect.width() < required.size.width()
-                || backing.rect.height() < required.size.height()
-            {
-                delete.push(*id);
-            }
-        }
-        for id in delete {
-            self.render_pass_bitmaps.remove(&id);
-        }
+        self.render_pass_bitmaps.retain(|id, backing| {
+            requirements.get(id).is_some_and(|required| {
+                backing.rect.width() >= required.size.width()
+                    && backing.rect.height() >= required.size.height()
+            })
+        });
         Ok(())
     }
 
@@ -2337,12 +2325,12 @@ mod tests {
     #[test]
     fn backdrop_reuse_requires_identical_pixels_and_filter() {
         use super::{
-            BTreeMap, FilterOperations, RenderPassId, RenderUpdate, SkMatrix,
+            FilterOperations, IdMap, RenderPassId, RenderUpdate, SkMatrix,
             TranslatedSoftwareRenderer,
         };
         use paint_artifact::cc::paint::filter_operation::FilterOperation;
 
-        let mut cache = BTreeMap::new();
+        let mut cache = IdMap::new();
         let mut draw = |color: u32, sigma: f32| {
             let mut pixels = vec![0xff00_0000_u32; 32 * 32];
             pixels[..512].fill(color);

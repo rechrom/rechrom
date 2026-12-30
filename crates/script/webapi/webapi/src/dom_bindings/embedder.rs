@@ -125,9 +125,9 @@ impl DOMJavaScriptBindings {
         let svg_dom = crate::modules::SVGDOM::installed(&host.web_api);
         let html_media = crate::modules::HTMLMedia::installed(&host.web_api);
         document.borrow().GetDocument().AttributeLifecycle().SetMediaLifecycleEnabled(html_media);
-        let collections = Rc::new(RefCell::new(HashMap::new()));
+        let collections = Rc::new(RefCell::new(foundation::IdMap::new()));
         let live_collection_ids = Rc::new(RefCell::new(HashMap::new()));
-        let records = Rc::new(RefCell::new(HashMap::new()));
+        let records = Rc::new(RefCell::new(foundation::IdMap::new()));
         let listeners = Rc::new(RefCell::new(HashMap::new()));
         if host.event_clock.is_none() {
             host.event_clock = Some(Rc::new(doors::StandaloneEventClock::new()));

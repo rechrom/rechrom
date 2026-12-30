@@ -55,9 +55,9 @@ pub struct MutationObserverRecipient {
 }
 
 pub(crate) struct MutationObservers {
-    nodes: HashMap<usize, HashMap<MutationObserverId, std::rc::Rc<MutationObserverOptions>>>,
+    nodes: foundation::IdMap<usize, HashMap<MutationObserverId, std::rc::Rc<MutationObserverOptions>>>,
     transient:
-        HashMap<usize, HashMap<(usize, MutationObserverId), std::rc::Rc<MutationObserverOptions>>>,
+        foundation::IdMap<usize, HashMap<(usize, MutationObserverId), std::rc::Rc<MutationObserverOptions>>>,
     transient_nodes: HashMap<(usize, MutationObserverId), HashSet<usize>>,
     targets: HashMap<MutationObserverId, HashSet<usize>>,
     types: [usize; 3],
@@ -66,8 +66,8 @@ pub(crate) struct MutationObservers {
 impl Default for MutationObservers {
     fn default() -> Self {
         Self {
-            nodes: HashMap::new(),
-            transient: HashMap::new(),
+            nodes: foundation::IdMap::new(),
+            transient: foundation::IdMap::new(),
             transient_nodes: HashMap::new(),
             targets: HashMap::new(),
             types: [0; 3],

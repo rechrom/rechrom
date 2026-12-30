@@ -4,7 +4,8 @@
 //! html_select_element.cc:709-776,2339-2364;
 //! html_option_element.cc:386-412.
 use super::PersistentDocument;
-use std::{collections::HashMap, rc::Rc};
+use foundation::IdMap;
+use std::rc::Rc;
 
 /// Native listed/control class selected by the DOM allocation owner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,9 +21,9 @@ pub enum DOMFormControlClass {
 
 #[derive(Default)]
 pub(super) struct FormCollectionState {
-    forms: HashMap<u64, (u64, Rc<Vec<u64>>)>,
-    selects: HashMap<u64, (u64, Rc<DOMSelectCollection>)>,
-    datalists: HashMap<u64, (u64, Rc<Vec<u64>>)>,
+    forms: IdMap<u64, (u64, Rc<Vec<u64>>)>,
+    selects: IdMap<u64, (u64, Rc<DOMSelectCollection>)>,
+    datalists: IdMap<u64, (u64, Rc<Vec<u64>>)>,
 }
 
 /// HTMLSelectElement's source ListItems/GetOptionList share this retained DOM

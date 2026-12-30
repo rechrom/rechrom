@@ -49,7 +49,7 @@ use webapi_fetch::blob::Blob;
 use webapi_fetch::messaging::MessagePort;
 
 type Store = super::window_store::WindowWrapperStore;
-type Records = RefCell<HashMap<HostObjectId, HashMap<String, HostValue>>>;
+type Records = RefCell<foundation::IdMap<HostObjectId, HashMap<String, HostValue>>>;
 
 /// V8ScriptValueSerializer / V8ScriptValueDeserializer over one Document
 /// namespace of the Window.

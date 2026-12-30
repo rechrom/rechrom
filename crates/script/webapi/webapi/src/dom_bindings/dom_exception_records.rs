@@ -91,7 +91,7 @@ impl DOMJavaScriptBindings {
     pub(super) fn CreateDOMExceptionRecord(
         next_id: &Cell<u64>,
         classes: &RefCell<HashMap<u64, &'static str>>,
-        records: &RefCell<HashMap<u64, HashMap<String, HostValue>>>,
+        records: &RefCell<foundation::IdMap<u64, HashMap<String, HostValue>>>,
         graph: &DOMHostGraph,
         name: HostValue,
         message: HostValue,

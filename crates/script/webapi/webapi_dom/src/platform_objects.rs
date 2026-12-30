@@ -167,7 +167,7 @@ pub struct DOMArea<'a, S> {
     pub mutation_observers: &'a Rc<DOMNativeMutationObservers>,
     pub attr_nodes: &'a AttrNodes,
     /// Each Document's DOMImplementation ([SameObject] implementation).
-    pub dom_implementations: &'a RefCell<HashMap<u64, Rc<dyn Any>>>,
+    pub dom_implementations: &'a RefCell<foundation::IdMap<u64, Rc<dyn Any>>>,
     /// The document's DOMSelection ([SameObject] getSelection).
     pub selection_object: &'a Rc<dyn Any>,
     /// Each element's DOMTokenList per attribute ([SameObject] classList;
@@ -175,7 +175,7 @@ pub struct DOMArea<'a, S> {
     pub token_lists: &'a RefCell<HashMap<(u64, &'static str), Rc<DOMTokenListNative>>>,
     /// Each element's DOMStringMap ([SameObject] dataset) and the ids whose
     /// named-property wrapper exists.
-    pub datasets: &'a RefCell<HashMap<u64, Rc<DatasetDOMStringMap>>>,
+    pub datasets: &'a RefCell<foundation::IdMap<u64, Rc<DatasetDOMStringMap>>>,
     pub dataset_wrappers: &'a RefCell<HashSet<u64>>,
     /// Each SVG element's animated properties by attribute ([SameObject]
     /// className, href, viewBox, the SVGAnimatedLengths; Blink's

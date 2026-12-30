@@ -160,7 +160,9 @@ impl ClientWorkletCapabilities for ClientWorkletServices {
             .images
             .CheckerImageTracker(tracker)
             .TakeImagesToInvalidateOnSyncTree()
-            .clone()
+            .iter()
+            .copied()
+            .collect()
     }
     fn ClientHasOngoingWorkletDispatch(&self, painter: &PaintWorkletLayerPainter) -> bool {
         painter.HasOngoingDispatch()

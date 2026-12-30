@@ -12,7 +12,7 @@ pub trait SwapPromise: Send {}
 /// produces (cc/trees/compositor_commit_data.h: base::flat_map<PaintImage::Id,
 /// PaintImage::FrameIndex>), carried through the compositor commit.
 pub type SharedAnimatedImageFrameIndexMap =
-    Arc<std::collections::BTreeMap<image_resource::PaintImageId, usize>>;
+    Arc<base_containers::FlatMap<image_resource::PaintImageId, usize>>;
 
 // Source vocabulary: cc/trees/layer_tree_host_delegate.h:62-68.
 pub type ManipulationInfo = u32;

@@ -59,7 +59,7 @@ use javascript::javascript_runtime::{
 };
 use std::any::Any;
 use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::HashMap;
+use foundation::IdMap;
 use std::rc::{Rc, Weak};
 use webapi_bindings::idl::{DOMString, IDLException, IDLOperation, IDLResult};
 
@@ -343,7 +343,7 @@ struct PendingTask {
 pub struct SchedulerState {
     scheduler: RefCell<Option<Rc<DOMScheduler>>>,
     runner: OnceCell<WebSchedulingTaskRunner>,
-    tasks: RefCell<HashMap<u64, PendingTask>>,
+    tasks: RefCell<IdMap<u64, PendingTask>>,
     next_task: Cell<u64>,
 }
 
@@ -874,9 +874,9 @@ pub fn Dispatch<'a, S: WindowFetchStore>(
 /// `abort_context::ContextDestroyed`).
 pub fn ContextDestroyed<S: WindowFetchStore>(store: &S) {
     let state = &store.FetchState().scheduler;
-    let tasks: Vec<PendingTask> = state.tasks.borrow_mut().drain().map(|(_, task)| task).collect();
+    let tasks = std::mem::take(&mut *state.tasks.borrow_mut());
     if let Some(runner) = state.runner.get() {
-        for task in &tasks {
+        for task in tasks.values() {
             (runner.cancel)(task.posted);
         }
     }

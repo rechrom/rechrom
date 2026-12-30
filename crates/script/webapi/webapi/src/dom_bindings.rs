@@ -205,11 +205,11 @@ pub struct DOMJavaScriptBindings {
     capture_document_parser_request: Cell<bool>,
     document_parser_request: RefCell<Option<webapi_dom::node_binding::NodeRequest>>,
 
-    collections: Rc<RefCell<HashMap<HostObjectId, NodeCollection>>>,
+    collections: Rc<RefCell<foundation::IdMap<HostObjectId, NodeCollection>>>,
     // cpp: NodeListsNodeData / LiveNodeList collection caching. Index by the
     // actual owner and collection key, never scan every retained collection.
     live_collection_ids: Rc<RefCell<LiveCollectionIds>>,
-    records: Rc<RefCell<HashMap<HostObjectId, HashMap<String, HostValue>>>>,
+    records: Rc<RefCell<foundation::IdMap<HostObjectId, HashMap<String, HostValue>>>>,
     native_record_classes: Rc<RefCell<HashMap<HostObjectId, &'static str>>>,
     /// Each element's DOMTokenList per attribute ([SameObject] classList;
     /// Blink keeps it in the element's rare data).
@@ -223,13 +223,13 @@ pub struct DOMJavaScriptBindings {
     /// Each element's DOMStringMap ([SameObject] dataset;
     /// `webapi_dom::dataset`) and the ids whose named-property wrapper
     /// exists.
-    datasets: RefCell<HashMap<HostObjectId, Rc<webapi_dom::dataset::DatasetDOMStringMap>>>,
+    datasets: RefCell<foundation::IdMap<HostObjectId, Rc<webapi_dom::dataset::DatasetDOMStringMap>>>,
     dataset_wrappers: RefCell<std::collections::HashSet<HostObjectId>>,
     // Each custom element's ElementInternals and CustomStateSet
     // (`element_internals`).
     element_internals: webapi_html::element_internals::ElementInternalsObjects,
     /// Each Document's DOMImplementation ([SameObject] implementation).
-    dom_implementations: RefCell<HashMap<HostObjectId, Rc<dyn std::any::Any>>>,
+    dom_implementations: RefCell<foundation::IdMap<HostObjectId, Rc<dyn std::any::Any>>>,
     /// The elements' NamedNodeMaps and Attr nodes (`webapi_dom::
     /// named_node_map`).
     attr_nodes: webapi_dom::named_node_map::AttrNodes,

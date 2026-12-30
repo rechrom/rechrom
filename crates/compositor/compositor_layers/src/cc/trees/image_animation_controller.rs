@@ -62,7 +62,7 @@ impl ImageAnimationController {
     ) -> Self {
         Self {
             animation_state_map_: BTreeMap::new(),
-            images_animated_on_sync_tree_: BTreeSet::new(),
+            images_animated_on_sync_tree_: PaintImageIdFlatSet::new(),
             advanced_animation_clients_: BTreeSet::new(),
             scheduler_: InvalidationScheduler::new(owner, task_runner),
             enable_image_animation_resync_: enable_image_animation_resync,

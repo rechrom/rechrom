@@ -20,7 +20,8 @@ use dom_values::task_attribution::{TaskAttributionInfo, TaskAttributionTaskState
 use javascript::javascript_runtime::{JavaScriptFunction, JavaScriptHostRuntime};
 use std::any::Any;
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use foundation::IdMap;
+use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -99,7 +100,7 @@ impl TaskAttributionTaskState for WorkerSchedulingTaskState {
 pub struct WorkerTaskQueue {
     next_order: Cell<u64>,
     posted: RefCell<VecDeque<(u64, PostedTask)>>,
-    queues: RefCell<HashMap<u64, WebSchedulingQueue>>,
+    queues: RefCell<IdMap<u64, WebSchedulingQueue>>,
     next_queue: Cell<u64>,
     web_scheduling: RefCell<Vec<WebSchedulingTask>>,
     next_task: Cell<u64>,
@@ -110,7 +111,7 @@ impl Default for WorkerTaskQueue {
         Self {
             next_order: Cell::new(1),
             posted: RefCell::new(VecDeque::new()),
-            queues: RefCell::new(HashMap::new()),
+            queues: RefCell::new(IdMap::new()),
             next_queue: Cell::new(0),
             web_scheduling: RefCell::new(Vec::new()),
             next_task: Cell::new(0),
@@ -215,7 +216,7 @@ impl WorkerTaskQueue {
 
     /// The selection class of `task` (a released queue selects as
     /// user-visible).
-    fn Class(queues: &HashMap<u64, WebSchedulingQueue>, task: &WebSchedulingTask) -> (u8, bool) {
+    fn Class(queues: &IdMap<u64, WebSchedulingQueue>, task: &WebSchedulingTask) -> (u8, bool) {
         match queues.get(&task.queue) {
             Some(queue) => (WebSchedulingClass(queue.priority, queue.continuation), queue.continuation),
             None => (NORMAL_CLASS, false),

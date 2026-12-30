@@ -151,7 +151,7 @@ pub(super) fn BootstrapSource(params: &WorkerGlobalScopeParams) -> Arc<str> {
 
 #[cfg(rechrom_stream_pipes)]
 struct WorkerCompression {
-    codecs: RefCell<HashMap<u64, CompressionCodec>>,
+    codecs: RefCell<foundation::IdMap<u64, CompressionCodec>>,
     next_id: Cell<u64>,
     gzip_os_code: u8,
 }
@@ -585,7 +585,7 @@ pub struct WorkerGlobalScopeState {
     port_cursor: Cell<u64>,
     port_wake: PortWake,
     /// The TextDecoders' codecs by id (text_decoder.cc's `codec_`).
-    decoders: RefCell<HashMap<u64, TextDecoderOwner>>,
+    decoders: RefCell<foundation::IdMap<u64, TextDecoderOwner>>,
     next_decoder_id: Cell<u64>,
     /// The worker's BroadcastChannel connections by id (their JS objects
     /// hold the ids), the next id and the round-robin cursor of their
@@ -705,7 +705,7 @@ impl WorkerGlobalScopeState {
             next_port_id: Cell::new(0),
             port_cursor: Cell::new(0),
             port_wake,
-            decoders: RefCell::new(HashMap::new()),
+            decoders: RefCell::new(foundation::IdMap::new()),
             next_decoder_id: Cell::new(0),
             broadcast_channels: RefCell::new(BTreeMap::new()),
             next_broadcast_id: Cell::new(0),

@@ -57,9 +57,9 @@ pub(super) struct DOMHostGraph {
     /// these edges in ElementRareData::Trace during GC, at no per-call cost.
     published_anchors: Cell<Option<(dom::Node, u64)>>,
     pending: RefCell<Vec<C>>,
-    collections: Rc<RefCell<HashMap<HostObjectId, NodeCollection>>>,
+    collections: Rc<RefCell<foundation::IdMap<HostObjectId, NodeCollection>>>,
     live_ids: Rc<RefCell<LiveCollectionIds>>,
-    records: Rc<RefCell<HashMap<HostObjectId, HashMap<String, HostValue>>>>,
+    records: Rc<RefCell<foundation::IdMap<HostObjectId, HashMap<String, HostValue>>>>,
     native_record_classes: Rc<RefCell<HashMap<HostObjectId, &'static str>>>,
     listeners: ListenerTargets,
     events: Rc<RefCell<doors::BoundEvents>>,
@@ -82,9 +82,9 @@ pub(super) struct DOMHostGraph {
 impl DOMHostGraph {
     pub(super) fn new(
         document: Rc<RefCell<DOM>>,
-        collections: Rc<RefCell<HashMap<HostObjectId, NodeCollection>>>,
+        collections: Rc<RefCell<foundation::IdMap<HostObjectId, NodeCollection>>>,
         live_ids: Rc<RefCell<LiveCollectionIds>>,
-        records: Rc<RefCell<HashMap<HostObjectId, HashMap<String, HostValue>>>>,
+        records: Rc<RefCell<foundation::IdMap<HostObjectId, HashMap<String, HostValue>>>>,
         native_record_classes: Rc<RefCell<HashMap<HostObjectId, &'static str>>>,
         listeners: ListenerTargets,
         events: Rc<RefCell<doors::BoundEvents>>,

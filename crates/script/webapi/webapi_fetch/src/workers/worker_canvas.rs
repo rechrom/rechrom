@@ -34,7 +34,7 @@
 //! kOffscreenCanvasTransferTag with its size and placeholder id.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use foundation::IdMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -220,7 +220,7 @@ pub struct WorkerCanvases {
     images: Option<Arc<dyn image_decoders::ImageProvider>>,
     services: RefCell<Option<WorkerCanvasServices>>,
     host: RefCell<Option<Rc<dyn Canvas2DHost>>>,
-    objects: RefCell<HashMap<u64, CanvasObject>>,
+    objects: RefCell<IdMap<u64, CanvasObject>>,
     next_id: Cell<u64>,
 }
 

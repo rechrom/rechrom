@@ -182,6 +182,10 @@ impl<T: Ord> FlatSet<T> {
     }
 
     pub fn insert(&mut self, key: T) -> bool {
+        if self.0.last().is_none_or(|last| *last < key) {
+            self.0.push(key);
+            return true;
+        }
         let Err(i) = self.0.binary_search(&key) else {
             return false;
         };
@@ -195,6 +199,32 @@ impl<T: Ord> FlatSet<T> {
         };
         self.0.remove(i);
         true
+    }
+
+    /// Merge sorted IDs in one pass instead of shifting the suffix per insertion.
+    pub fn union_with(&mut self, other: &Self)
+    where
+        T: Copy,
+    {
+        let Some(first) = other.0.first() else { return };
+        if self.0.last().is_none_or(|last| last < first) {
+            self.0.extend_from_slice(&other.0);
+            return;
+        }
+        let mut merged = Vec::with_capacity(self.len() + other.len());
+        let mut remaining = other.0.as_slice();
+        for &key in &self.0 {
+            while remaining.first().is_some_and(|item| *item < key) {
+                merged.push(remaining[0]);
+                remaining = &remaining[1..];
+            }
+            if remaining.first() == Some(&key) {
+                remaining = &remaining[1..];
+            }
+            merged.push(key);
+        }
+        merged.extend_from_slice(remaining);
+        self.0 = merged;
     }
 
     pub fn difference<'a>(&'a self, other: &'a Self) -> impl Iterator<Item = &'a T> {

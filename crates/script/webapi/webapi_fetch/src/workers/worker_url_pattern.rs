@@ -21,7 +21,7 @@
 //! entry point.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use foundation::IdMap;
 
 use javascript::javascript_runtime::{
     HostResult, HostValue, JavaScriptExceptionKind, JavaScriptFunction, JavaScriptHostRuntime, JavaScriptNull,
@@ -35,7 +35,7 @@ use crate::url_pattern::{URLPattern, URLPatternInit, URLPatternInput};
 /// The worker's URLPatterns by id (their script objects hold the ids).
 #[derive(Default)]
 pub struct WorkerURLPatterns {
-    patterns: RefCell<HashMap<u64, URLPattern>>,
+    patterns: RefCell<IdMap<u64, URLPattern>>,
     next_id: Cell<u64>,
 }
 

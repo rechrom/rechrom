@@ -2,8 +2,8 @@
 //! policy_value.cc:18-159; core/permissions_policy/document_policy_parser.cc:
 //! 35-258 and document_policy_features.json5:54-109. This policy is distinct
 //! from PermissionsPolicy's origin allowlists and is shared with its Loader.
-use foundation::StableSort;
-use std::{collections::BTreeMap, rc::Rc};
+use foundation::{FlatMap, StableSort};
+use std::rc::Rc;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(u8)]
 pub enum DocumentPolicyFeature {
@@ -32,11 +32,11 @@ impl PolicyValue {
         }
     }
 }
-pub type DocumentPolicyFeatureState = BTreeMap<DocumentPolicyFeature, PolicyValue>;
+pub type DocumentPolicyFeatureState = FlatMap<DocumentPolicyFeature, PolicyValue>;
 #[derive(Clone, Default, Debug)]
 pub struct ParsedDocumentPolicy {
     pub feature_state: DocumentPolicyFeatureState,
-    pub endpoint_map: BTreeMap<DocumentPolicyFeature, String>,
+    pub endpoint_map: FlatMap<DocumentPolicyFeature, String>,
 }
 #[derive(Clone, Copy, Debug)]
 pub enum PolicyMessageLevel {
@@ -220,17 +220,16 @@ pub fn ParseDocumentPolicy(
         if !feature.Available() {
             continue;
         }
-        parsed.feature_state.entry(feature).or_insert(value);
+        parsed.feature_state.get_or_insert_with(feature, || value);
         if let Some(endpoint) = endpoint {
-            parsed.endpoint_map.entry(feature).or_insert(endpoint);
+            parsed.endpoint_map.get_or_insert_with(feature, || endpoint);
         }
     }
     if !default_endpoint.is_empty() {
         for feature in parsed.feature_state.keys() {
             parsed
                 .endpoint_map
-                .entry(*feature)
-                .or_insert_with(|| default_endpoint.clone());
+                .get_or_insert_with(*feature, || default_endpoint.clone());
         }
     }
     parsed.endpoint_map.retain(|_, endpoint| endpoint != "none");
@@ -241,15 +240,11 @@ pub fn MergeFeatureState(
     overrides: &DocumentPolicyFeatureState,
 ) -> DocumentPolicyFeatureState {
     let mut result = base.clone();
-    for (feature, value) in overrides {
-        result
-            .entry(*feature)
-            .and_modify(|base| {
-                if !base.IsCompatibleWith(*value) {
-                    *base = *value;
-                }
-            })
-            .or_insert(*value);
+    for (&feature, &value) in overrides.iter() {
+        let current = result.get_or_insert_with(feature, || value);
+        if !current.IsCompatibleWith(value) {
+            *current = value;
+        }
     }
     result
 }
@@ -267,7 +262,7 @@ pub fn IsPolicyCompatible(
 }
 pub struct DocumentPolicy {
     state: DocumentPolicyFeatureState,
-    endpoints: BTreeMap<DocumentPolicyFeature, String>,
+    endpoints: FlatMap<DocumentPolicyFeature, String>,
 }
 impl DocumentPolicy {
     pub fn CreateWithHeaderPolicy(parsed: &ParsedDocumentPolicy) -> Rc<Self> {
@@ -275,7 +270,9 @@ impl DocumentPolicy {
             .into_iter()
             .map(|feature| (feature, feature.DefaultValue()))
             .collect::<DocumentPolicyFeatureState>();
-        state.extend(parsed.feature_state.iter().map(|(k, v)| (*k, *v)));
+        for (&feature, &value) in parsed.feature_state.iter() {
+            state.insert(feature, value);
+        }
         Rc::new(Self {
             state,
             endpoints: parsed.endpoint_map.clone(),
@@ -313,7 +310,7 @@ impl crate::persistent_document::PersistentDocument {
         self.document_metadata
             .get(&self.Node(self.Root()).Id())
             .map_or_else(
-                || Rc::new(BTreeMap::new()),
+                || Rc::new(FlatMap::new()),
                 |data| data.required_document_policy.clone(),
             )
     }
@@ -378,7 +375,7 @@ impl crate::persistent_document::PersistentDocument {
         let document_index = self.DocumentPolicyDocumentIndex(document);
         let root = self.Node(document_index).Id();
         let parent = self.document_metadata.get(&root).map_or_else(
-            || Rc::new(BTreeMap::new()),
+            || Rc::new(FlatMap::new()),
             |data| data.required_document_policy.clone(),
         );
         let metadata = self.document_metadata.entry(root).or_default();
@@ -416,7 +413,7 @@ impl crate::persistent_document::PersistentDocument {
                     .get(&self.Node(node).Id())
                     .map(|policy| policy.required.clone())
             })
-            .unwrap_or_else(|| Rc::new(BTreeMap::new()))
+            .unwrap_or_else(|| Rc::new(FlatMap::new()))
     }
 }
 

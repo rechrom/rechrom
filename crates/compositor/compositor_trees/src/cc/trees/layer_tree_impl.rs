@@ -778,7 +778,7 @@ impl LayerTreeImpl {
     // Source: cc/trees/layer_tree_impl.cc:420-453.
     pub fn InvalidateRegionForImages(
         &mut self,
-        images: &BTreeSet<compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageId>,
+        images: &compositor_layers::cc::trees::image_animation_controller::image_animation::PaintImageIdFlatSet,
         context: &mut LayerTreeContext<'_, '_, '_>,
     ) {
         debug_assert!(self.IsSyncTree(context));
