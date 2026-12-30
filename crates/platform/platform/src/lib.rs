@@ -99,10 +99,16 @@ pub struct ContextOptions {
 /// libraries, device initialization or process-global provider registry.
 impl Default for ContextOptions {
     fn default() -> Self {
+        Self::new(Default::default())
+    }
+}
+
+impl ContextOptions {
+    pub fn new(fonts: font::Fonts) -> Self {
         Self {
             memory: Arc::new(memory::MemoryInfo::default),
             http: NetworkTransport::default(),
-            fonts: Default::default(),
+            fonts,
             input: Default::default(),
             theme: Default::default(),
             compositor: Default::default(),

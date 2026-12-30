@@ -660,36 +660,6 @@ pub(super) fn ApplyEditingViewPortCustomStyle(
     builder.SetUserModify(EUserModify::kReadOnly);
 }
 
-// text_utils.cc14-24: use original style before inherited child style exists.
-pub(super) struct DateTimeTextMetrics<'a>(
-    pub(super) Option<&'a dyn style_builder::FontMetricsResolver>,
-);
-
-impl dom::persistent_document::DateTimeCustomStyleTextMetrics for DateTimeTextMetrics<'_> {
-    fn TextWidth(
-        &self,
-        text: &[u16],
-        original: &ComputedStyle,
-    ) -> Result<f32, dom::persistent_document::DateTimeCustomStyleError> {
-        use dom::persistent_document::DateTimeCustomStyleError as E;
-        if text.is_empty() {
-            return Ok(0.);
-        }
-        let resolver = self.0.ok_or(E::FontUnavailable)?;
-        let direction = font_engine::embedder::PlainTextPainter::BaseDirection(text);
-        match resolver.TextWidth(
-            original.GetFontDescription(),
-            text,
-            direction,
-            original.RtlOrdering() == style_values::EOrder::kVisual,
-        ) {
-            font_engine::FontCompute::Ready(width) => Ok(width),
-            font_engine::FontCompute::Pending(_) => Err(E::FontPending),
-            font_engine::FontCompute::Error(_) => Err(E::FontUnavailable),
-        }
-    }
-}
-
 /// The slot of CollectRules' per-origin RuleSet input lists for `origin`:
 /// StyleResolver::MatchUARules, MatchUserRules and MatchAuthorRules
 /// (style_resolver.cc:715-879) each match one origin's sheets.
@@ -1234,7 +1204,7 @@ impl DocumentStyleEngine {
         collaborators.declarations = Some(self.declarations.clone());
         collaborators.vtt_style_sheets = Some(self.vtt_style_sheets.clone());
         collaborators.property_registry = Some(&self.property_registry);
-        collaborators.font_metrics = self.font_metrics.as_deref();
+        collaborators.font_metrics = self.font_selector.Resolver();
         collaborators.matched_properties_cache = Some(self.matched_properties_cache.clone());
         collaborators.selectors = Some(self.selectors.clone());
         collaborators.selector_backend = Some(
@@ -1456,7 +1426,7 @@ impl DocumentStyleEngine {
         collaborators.image_resolver = Some(&resolver_images);
         collaborators.property_registry = Some(&self.property_registry);
         collaborators.function_registry = function_registry;
-        collaborators.font_metrics = self.font_metrics.as_deref();
+        collaborators.font_metrics = self.font_selector.Resolver();
         let mut interpolation_trace =
             browser_tracing::span("style_resolve", "StyleEngine.PseudoStyleInterpolations");
         let animation_samples =
@@ -1972,7 +1942,7 @@ impl DocumentStyleEngine {
             collaborators.image_resolver = Some(&images);
             collaborators.property_registry = Some(&self.property_registry);
             collaborators.function_registry = function_registry.first().map(Rc::as_ref);
-            collaborators.font_metrics = self.font_metrics.as_deref();
+            collaborators.font_metrics = self.font_selector.Resolver();
             collaborators.matched_properties_cache = Some(self.matched_properties_cache.clone());
             collaborators.selectors = Some(self.selectors.clone());
             collaborators.selector_backend = Some(selector_backend);

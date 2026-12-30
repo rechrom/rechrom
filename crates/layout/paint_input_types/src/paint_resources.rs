@@ -20,6 +20,9 @@ pub use canvas_resource::CanvasPaintResource;
 #[derive(Clone, PartialEq)]
 pub struct PaintResources {
     pub fonts: font_engine::description::FontFaceCatalog,
+    /// The vector text service selected for this document. PrePaint borrows
+    /// the immutable catalog above, never the document's live FontCache.
+    pub font_outlines: Option<Arc<dyn font_engine::embedder::IFontOutlineEngine>>,
     /// Shared with the publishing ConstraintSpace: each publication takes a
     /// reference, never a copy of the catalog.
     pub images: Arc<[image_resource::PaintImage]>,
@@ -46,6 +49,7 @@ impl Default for PaintResources {
     fn default() -> Self {
         Self {
             fonts: font_engine::description::FontFaceCatalog::default(),
+            font_outlines: None,
             images: Default::default(),
             canvases: Default::default(),
             device_pixel_ratio: 1.0,

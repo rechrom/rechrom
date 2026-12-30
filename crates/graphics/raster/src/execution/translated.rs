@@ -1005,7 +1005,7 @@ impl FontRenderSettings {
 ///
 /// Blink shapes ordinary Apple text with widths from the same configured
 /// SkFont strike that later rasterizes it.  The immutable font-engine package
-/// keeps this host implementation behind FontBackendFactory so Layout does not
+/// keeps this host implementation behind IFontRasterEngine so Layout does not
 /// acquire a dependency on Raster or Skia.
 #[cfg(any(target_vendor = "apple", windows, target_arch = "wasm32"))]
 pub struct SkiaFontBackendFactory {
@@ -1136,7 +1136,7 @@ impl SkiaFontBackend {
 }
 
 #[cfg(any(target_vendor = "apple", windows, target_arch = "wasm32"))]
-impl font_engine::embedder::FontBackendFactory for SkiaFontBackendFactory {
+impl font_engine::embedder::IFontRasterEngine for SkiaFontBackendFactory {
     #[cfg(target_arch = "wasm32")]
     fn Supports(&self, bytes: &font_engine::embedder::SharedFontBytes) -> bool {
         bytes.platform_font().is_some()
@@ -1144,20 +1144,18 @@ impl font_engine::embedder::FontBackendFactory for SkiaFontBackendFactory {
 
     fn Create(
         &self,
-        bytes: &font_engine::embedder::SharedFontBytes,
-        face_index: u32,
-        variations: &[font_engine::description::FontVariation],
-        _resolved_family: &str,
-        _metrics_family: &str,
-        _weight: f64,
-        _italic: bool,
+        face: &font_engine::description::FontFace,
     ) -> Arc<dyn font_engine::embedder::FontBackend> {
+        let bytes = &face.bytes;
+        let face_index = face.face_index;
+        let resolved_family = face.resolved_family.as_str();
+        let variations = face.variations.as_slice();
         const CAPACITY: usize = 128;
         let mut backends = self.backends.lock().expect("font backend cache poisoned");
         if let Some(index) = backends.iter().position(|backend| {
             font_engine::embedder::SharedFontBytes::ptr_eq(&backend.bytes, bytes)
                 && backend.face_index == face_index
-                && backend.resolved_family.as_ref() == _resolved_family
+                && backend.resolved_family.as_ref() == resolved_family
                 && backend.variations == variations
         }) {
             let backend = backends.remove(index).expect("font backend cache index");
@@ -1168,7 +1166,7 @@ impl font_engine::embedder::FontBackendFactory for SkiaFontBackendFactory {
             self.render_settings,
             bytes.clone(),
             face_index,
-            Arc::from(_resolved_family),
+            Arc::from(resolved_family),
             variations.to_vec(),
         ));
         if backends.len() == CAPACITY {
@@ -8054,18 +8052,13 @@ mod tests {
             include_bytes!("../../../../../assets/fonts/Roboto-Regular.ttf").as_slice(),
         );
         let factory = SkiaFontBackendFactory::new(FontRenderSettings::default());
-        let create = || {
-            font_engine::embedder::FontBackendFactory::Create(
-                &factory,
-                &bytes,
-                0,
-                &[],
-                "Roboto",
-                "Roboto",
-                400.0,
-                false,
-            )
+        let face = font_engine::description::FontFace {
+            bytes,
+            resolved_family: "Roboto".into(),
+            metrics_family: "Roboto".into(),
+            ..Default::default()
         };
+        let create = || font_engine::embedder::IFontRasterEngine::Create(&factory, &face);
 
         let first = create();
         let second = create();

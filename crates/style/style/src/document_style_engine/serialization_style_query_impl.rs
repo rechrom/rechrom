@@ -207,7 +207,7 @@ impl DocumentStyleEngine {
             parent_custom_properties:parent_index.and_then(|parent| self.custom_properties.get(&parent)).map(Rc::as_ref),
             substitution_context:SubstitutionContext { environment:Some(&environment),attributes:Some(&attributes) },
             image_resolver:Some(&images),property_registry:Some(&self.property_registry),function_registry:functions.as_ref(),
-            animations:None,transitions:None,font_metrics:self.font_metrics.as_deref(),
+            animations:None,transitions:None,font_metrics:self.font_selector.Resolver(),
         },name,value)
     }
 }

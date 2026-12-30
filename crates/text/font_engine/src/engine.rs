@@ -1,12 +1,17 @@
 //! Pure, retained font computation. Platform discovery and byte acquisition are
 //! explicit effects, completed by the embedding through `Apply`.
+pub(crate) mod components;
+pub(crate) mod defaults;
+pub(crate) mod style;
+pub(crate) mod typeface;
+use components::FontComponents;
 use crate::resolver::{
     EqualFamilyName, FontFace, FontFaceCatalog, FontPlatformDataCache, FontRequest, FontResolver,
     FontSmoothing,
 };
 use crate::system_fonts::*;
 use crate::{
-    Font, FontBackendFactory, FontDescription, FontMetrics, FontVariation, HarfBuzzShaper,
+    Font, FontDescription, FontMetrics, FontVariation, HarfBuzzShaper,
     RunSegmenterRange, ShapeOptions, ShapeResult, SimpleFontData,
 };
 use foundation::{
@@ -80,6 +85,8 @@ pub enum FontMutation {
 pub enum FontError {
     StaleContext,
     InvalidRange,
+    ShapingUnavailable,
+    TypefaceUnavailable,
     /// No face can serve the request: the requested `font-family` list (in
     /// order, as FontDescription::Family() chains it), the content locale and,
     /// for shaping, the first segment's ICU UScriptCode (`None` when the
@@ -153,7 +160,7 @@ pub struct FontEngine {
     answers: Vec<SystemFontResponse>,
     pending: Vec<SystemFontRequest>,
     next_request: u64,
-    backend: Option<Arc<dyn FontBackendFactory>>,
+    components: FontComponents,
     resolver: Option<FontResolver>,
     /// Canonical face ordering published to Layout/Paint/Raster. Rebuilding
     /// this catalog is tied to font mutations, never to an ordinary layout
@@ -257,7 +264,7 @@ impl<'a> FontEngineQuery<'a> {
 impl FontEngine {
     pub fn new(
         context_version: FontContextVersion,
-        backend: Option<Arc<dyn FontBackendFactory>>,
+        components: FontComponents,
     ) -> Self {
         Self {
             context_version,
@@ -267,7 +274,7 @@ impl FontEngine {
             answers: vec![],
             pending: vec![],
             next_request: 1,
-            backend,
+            components,
             resolver: None,
             resolved_faces: None,
             discover_system: true,
@@ -277,17 +284,16 @@ impl FontEngine {
             system_font_settings: Arc::default(),
         }
     }
-    /// Compatibility for hosts supplying an already resolved, immutable face
-    /// snapshot. Uses the same resolver as the request/resume entry points.
-    pub fn FromFaces(faces: &[FontFace], backend: Option<Arc<dyn FontBackendFactory>>) -> Self {
-        Self::FromFacesWithDeviceScaleFactor(faces, backend, 1.0)
+    /// Use an already resolved face catalog without host discovery.
+    pub fn FromFaces(faces: &[FontFace], components: FontComponents) -> Self {
+        Self::FromFacesWithDeviceScaleFactor(faces, components, 1.0)
     }
     pub fn FromFacesWithDeviceScaleFactor(
         faces: &[FontFace],
-        backend: Option<Arc<dyn FontBackendFactory>>,
+        components: FontComponents,
         device_scale_factor: f32,
     ) -> Self {
-        let mut engine = Self::new(FontContextVersion::default(), backend);
+        let mut engine = Self::new(FontContextVersion::default(), components);
         engine.SetDeviceScaleFactor(device_scale_factor);
         engine.faces = faces.to_vec();
         engine.resolved_faces = Some(faces.to_vec().into());
@@ -626,6 +632,9 @@ impl FontEngine {
         if version != self.context_version {
             return Err(FontError::StaleContext);
         }
+        if self.components.typefaces.is_none() {
+            return Err(FontError::TypefaceUnavailable);
+        }
         let families = Self::Families(description);
         let mut pending = FontPending::default();
         for rule in &self.rules {
@@ -792,7 +801,7 @@ impl FontEngine {
             self.platform_data.RetainCatalogFaces(&faces);
             let mut resolver = FontResolver::new_with_platform_data_cache(
                 &faces,
-                self.backend.clone(),
+                self.components.clone(),
                 self.device_scale_factor,
                 self.platform_data.clone(),
             );
@@ -850,6 +859,9 @@ impl FontEngine {
                 width: Some(0.),
                 pending: FontPending::default(),
             });
+        }
+        if self.components.shaping.is_none() {
+            return Err(FontError::ShapingUnavailable);
         }
         let pending = self.Prepare(description, self.context_version)?;
         if !self.HasAvailableFaces() {
@@ -955,6 +967,9 @@ impl FontEngine {
                 return FontCompute::Error(FontError::InvalidRange);
             }
         }
+        if self.components.shaping.is_none() {
+            return FontCompute::Error(FontError::ShapingUnavailable);
+        }
         match self.Prepare(request.description, request.context_version) {
             Err(error) => return FontCompute::Error(error),
             Ok(pending)
@@ -1055,7 +1070,7 @@ mod tests {
     #[test]
     fn unicode_family_matching_is_shared_by_loading_and_discovery() {
         let version = FontContextVersion(0);
-        let mut engine = FontEngine::new(version, None);
+        let mut engine = FontEngine::new(version, Default::default());
         let mut platform_face = face();
         platform_face.family = "Straße Σ".into();
         engine
@@ -1086,7 +1101,7 @@ mod tests {
     #[test]
     fn repeated_metrics_reuse_the_retained_description_entry() {
         let version = FontContextVersion(0);
-        let mut engine = FontEngine::FromFaces(&[face()], None);
+        let mut engine = FontEngine::FromFaces(&[face()], Default::default());
         let description = description();
         assert!(matches!(
             engine.GetMetrics(&description, version),
@@ -1166,7 +1181,7 @@ mod tests {
 
     #[test]
     fn contextual_fallback_does_not_reuse_another_locales_nominal_coverage() {
-        let mut engine = FontEngine::new(FontContextVersion(0), None);
+        let mut engine = FontEngine::new(FontContextVersion(0), Default::default());
         engine
             .Apply(FontMutation::SetFaces(vec![face()]))
             .unwrap();
@@ -1261,7 +1276,7 @@ mod tests {
 
     #[test]
     fn successful_explicit_family_does_not_request_system_fallback() {
-        let mut engine = FontEngine::new(FontContextVersion(0), None);
+        let mut engine = FontEngine::new(FontContextVersion(0), Default::default());
         engine
             .Apply(FontMutation::SetFaces(vec![face()]))
             .unwrap();
@@ -1278,7 +1293,7 @@ mod tests {
 
     #[test]
     fn fallback_only_opens_next_candidate_after_actual_shaping_failure() {
-        let mut engine = FontEngine::new(FontContextVersion(0), None);
+        let mut engine = FontEngine::new(FontContextVersion(0), Default::default());
         engine
             .Apply(FontMutation::SetFaces(vec![face()]))
             .unwrap();
@@ -1311,7 +1326,7 @@ mod tests {
 
     #[test]
     fn discovery_is_two_stage_pure_and_resumes_real_shaping() {
-        let mut engine = FontEngine::new(FontContextVersion(7), None);
+        let mut engine = FontEngine::new(FontContextVersion(7), Default::default());
         let description = description();
         let text: Vec<u16> = "office".encode_utf16().collect();
         let request = FontShapeRequest {
@@ -1383,7 +1398,7 @@ mod tests {
     }
     #[test]
     fn stale_and_unsolicited_answers_cannot_poison_context() {
-        let mut engine = FontEngine::new(FontContextVersion(1), None);
+        let mut engine = FontEngine::new(FontContextVersion(1), Default::default());
         let description = description();
         let request = pending(engine.GetMetrics(&description, FontContextVersion(1)))
             .system_queries
@@ -1415,7 +1430,7 @@ mod tests {
     }
     #[test]
     fn analyzed_segments_must_cover_the_requested_utf16_range_once() {
-        let mut engine = FontEngine::FromFaces(&[face()], None);
+        let mut engine = FontEngine::FromFaces(&[face()], Default::default());
         let description = description();
         let text: Vec<_> = "office".encode_utf16().collect();
         let segment = |start, end| RunSegmenterRange {
@@ -1456,7 +1471,7 @@ mod tests {
 
     #[test]
     fn loaded_rule_and_metrics_share_resolver_and_utf16_bounds_are_checked() {
-        let mut engine = FontEngine::FromFaces(&[face()], None);
+        let mut engine = FontEngine::FromFaces(&[face()], Default::default());
         let description = description();
         engine
             .Apply(FontMutation::SetRules(vec![FontRule {
@@ -1495,7 +1510,7 @@ mod tests {
     }
     #[test]
     fn facade_uses_same_variation_miss_channel_as_inline() {
-        let mut engine = FontEngine::new(FontContextVersion(0), None);
+        let mut engine = FontEngine::new(FontContextVersion(0), Default::default());
         engine
             .Apply(FontMutation::SetFaces(vec![face()]))
             .unwrap();
@@ -1527,7 +1542,7 @@ mod tests {
     }
     #[test]
     fn cached_match_associations_survive_collector_replacement() {
-        let mut engine = FontEngine::new(FontContextVersion(0), None);
+        let mut engine = FontEngine::new(FontContextVersion(0), Default::default());
         let query = SystemFontQuery::MatchGeneric {
             generic: "sans-serif".into(),
             weight: 400.,
@@ -1571,7 +1586,7 @@ mod tests {
 
     #[test]
     fn canonical_face_catalog_is_retained_until_a_font_mutation() {
-        let mut engine = FontEngine::FromFaces(&[face()], None);
+        let mut engine = FontEngine::FromFaces(&[face()], Default::default());
         let first = engine.ResolvedFaces();
         let second = engine.ResolvedFaces();
         assert!(first.ptr_eq(&second));
@@ -1588,7 +1603,7 @@ mod tests {
 
     #[test]
     fn transient_provider_failure_keeps_exact_request_retryable() {
-        let mut engine = FontEngine::new(FontContextVersion(5), None);
+        let mut engine = FontEngine::new(FontContextVersion(5), Default::default());
         let query = SystemFontQuery::MatchUniqueName {
             name: "retry-face".into(),
         };
@@ -1618,7 +1633,7 @@ mod tests {
 
     #[test]
     fn unavailable_open_advances_to_next_metadata_candidate() {
-        let mut engine = FontEngine::new(FontContextVersion(0), None);
+        let mut engine = FontEngine::new(FontContextVersion(0), Default::default());
         let query = SystemFontQuery::MatchUniqueName {
             name: "local-face".into(),
         };
@@ -1712,6 +1727,8 @@ impl std::fmt::Display for FontError {
         match self {
             Self::StaleContext => f.write_str("font request from a stale font context version"),
             Self::InvalidRange => f.write_str("font request range splits a surrogate pair or exceeds the text"),
+            Self::TypefaceUnavailable => f.write_str("no typeface engine installed"),
+            Self::ShapingUnavailable => f.write_str("no font shaping engine installed"),
             Self::NoUsableFont {
                 families,
                 locale,

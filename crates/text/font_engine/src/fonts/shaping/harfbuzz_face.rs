@@ -2,8 +2,8 @@
 use super::super::font_platform_data::FontPlatformData;
 use crate::text::implementation::opentype_layout;
 use foundation::{Member, Traceable, Visitor};
-use harfrust::{Advances, FontFuncs, GlyphId, ShaperFont, Tag};
-use read_fonts::TableProvider;
+use harfrust::{Advances, FontFuncs, GlyphId, ShaperFont};
+use crate::text::implementation::opentype_font::scale_for_size;
 
 fn SkiaScalarToHarfBuzzPosition(value: f32) -> i32 {
     // cpp: skia/skia_text_metrics.cc:207-210. Rust's saturated float-to-int
@@ -31,7 +31,7 @@ impl FontFuncs for BackendAdvances {
     // OpenType files. A platform-only strike maps its own stable indices.
     fn nominal_glyph(&self, font: &ShaperFont, c: u32) -> Option<GlyphId> {
         let raw = self.platform().RawFont();
-        if raw.PlatformFont().is_some() {
+        if raw.Source().platform_font().is_some() {
             return raw.GlyphForCharacter(c).map(GlyphId::new);
         }
         font.default_nominal_glyph(c)
@@ -86,6 +86,9 @@ impl FontFuncs for BackendAdvances {
 pub struct HarfBuzzFace {
     platform_data_: Member<FontPlatformData>,
     backend_advances_: Option<BackendAdvances>,
+    // The shaper owns the representation and its destructor. Table and
+    // math queries can retain this face without linking that representation.
+    pub(crate) shaping_font: std::cell::OnceCell<Box<dyn std::any::Any>>,
     space_in_gpos_: std::cell::Cell<Option<bool>>,
     space_in_gsub_: std::cell::Cell<Option<bool>>,
 }
@@ -97,6 +100,7 @@ impl HarfBuzzFace {
             && (platform_data.MetricPolicy() != crate::fonts::font_backend::FontMetricPolicy::CoreText
                 || !platform_data.RawFont().UsesOpenTypeHorizontalAdvances());
         Self {
+            shaping_font: Default::default(),
             platform_data_: Member::from_ptr(
                 platform_data as *const FontPlatformData as *mut FontPlatformData,
             ),
@@ -117,8 +121,8 @@ impl HarfBuzzFace {
         unsafe { &*platform_data }
     }
 
-    /// The OpenType font this face scales.
-    pub(crate) fn Font(&self) -> &crate::text::implementation::opentype_font::OpenTypeFont {
+    /// The admitted instance used for table queries and nominal metrics.
+    pub(crate) fn Font(&self) -> &dyn crate::embedder::ITypeface {
         self.platform_data().RawFont()
     }
 
@@ -132,11 +136,10 @@ impl HarfBuzzFace {
         let Ok(space) = u16::try_from(space) else {
             return false;
         };
-        let tables = font.HarfRustFont().tables();
         let table_has_space = |tag: &[u8; 4]| {
-            let data = tables.data_for_tag(Tag::new(tag));
+            let data = font.Table(tag);
             data.is_some_and(|data| {
-                opentype_layout::LookupsReferenceGlyph(data.as_bytes(), tag == b"GPOS", space)
+                opentype_layout::LookupsReferenceGlyph(data, tag == b"GPOS", space)
             })
         };
         if features & kKerning != 0 && self.space_in_gpos_.get().is_none() {
@@ -156,7 +159,7 @@ impl HarfBuzzFace {
         if self.backend_advances_.is_some() {
             SkiaScalarToHarfBuzzPosition(platform_data.size())
         } else {
-            platform_data.RawFont().Scale()
+            scale_for_size(platform_data.RawFont().Size())
         }
     }
 

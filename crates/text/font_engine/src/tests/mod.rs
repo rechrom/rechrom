@@ -61,6 +61,7 @@ pub(super) const kAlef: char = '\u{05D0}';
 pub(super) fn CreateFace(bytes: &[u8]) -> *const SimpleFontData {
     let typeface = Arc::new(OpenTypeFont::new(bytes, 0, kFontSize as f64, &[]));
     let platform = MakeGarbageCollected(FontPlatformData::new(
+        Some(std::sync::Arc::new(crate::embedder::FontShapingEngine)),
         typeface,
         None,
         kFontSize,

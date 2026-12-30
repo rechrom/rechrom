@@ -25,7 +25,7 @@ impl DocumentStyleEngine {
         };
         match mutation {
             StyleMutation::AttachFontEngine(fonts) => {
-                if self.font_selector.is_none() {
+                if self.font_selector.FontEngine().is_none() {
                     self.AttachFontEngine(fonts);
                 }
                 LifecycleInvalidation::NONE
@@ -291,9 +291,7 @@ impl DocumentStyleEngine {
     }
 
     fn AttachFontEngine(&mut self, font_engine: font_engine::FontEngineHandle) {
-        let selector = Rc::new(crate::css_font_selector::CSSFontSelector::new(font_engine));
-        self.font_metrics = Some(selector.clone());
-        self.font_selector = Some(selector);
+        self.font_selector.Attach(font_engine);
     }
 
     /// Whether the last Update consumed a provisional font metric (a
@@ -303,9 +301,7 @@ impl DocumentStyleEngine {
     /// invalidates font-metric styles and runs Update again (Blink's
     /// CSSFontSelector::FontsNeedUpdate -> StyleEngine::FontsNeedUpdate).
     pub fn TakeFontMetricsPending(&mut self) -> bool {
-        self.font_selector
-            .as_ref()
-            .is_some_and(|selector| selector.TakeMetricsPending())
+        self.font_selector.TakeMetricsPending()
     }
 
     /// CSSAnimations::MaybeApplyPendingUpdate's input
@@ -323,6 +319,13 @@ impl DocumentStyleEngine {
     }
 
     pub fn new(owner: &DOM) -> Self {
+        Self::assemble(owner, Default::default())
+    }
+
+    /// Supply the font computations used by this document and its successors.
+    /// Omitting measurement leaves the UA date/time editor's intrinsic size
+    /// unset. Use the default components for a rendered browser.
+    pub fn assemble(owner: &DOM, fonts: font_engine::embedder::StyleFontComponents) -> Self {
         let cssom_document =
             Rc::new(crate::cssom_execution_context::DocumentCSSOMSource::default());
         let declarations = Rc::new(
@@ -384,8 +387,7 @@ impl DocumentStyleEngine {
             container_dependencies: Default::default(),
             property_registry: Default::default(),
             color_scheme_settings: Default::default(),
-            font_metrics: None,
-            font_selector: None,
+            font_selector: crate::css_font_selector::CSSFontSelector::new(fonts),
             css_animations: Default::default(),
             menu_list_native_theme_metrics: None,
             system_colors: Default::default(),
@@ -443,10 +445,7 @@ impl DocumentStyleEngine {
         self.translated_rule_set_environment = None;
         self.InvalidateSynchronizedStyleSheets();
         self.media_query_cache = Default::default();
-        // This facade retains the metrics input, not CSSFontSelector's
-        // FontFaceCache or an EnvironmentVariables parent/child owner.
-        self.font_metrics = None;
-        self.font_selector = None;
+        self.font_selector.Detach();
         // CSSAnimations::Cancel for every animated element of the Document.
         if let Some(animations) = self.css_animations.first_mut() {
             animations.DidDetach();

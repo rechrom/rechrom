@@ -8,7 +8,6 @@ use crate::fonts::glyph::Glyph;
 use crate::fonts::simple_font_data::SimpleFontData;
 use text_break::character::Character;
 use crate::text::implementation::opentype_layout;
-use read_fonts::TableProvider;
 use text_break::layout_locale::LayoutLocale;
 use gfx::RectF;
 use foundation::{HanKerningCharType as CharType, String, TextDirection};
@@ -117,10 +116,8 @@ impl Default for FontData {
 
 // cpp: font_engine/fonts/shaping/han_kerning_font_data.cc:20-40
 fn HasOpenTypeFeature(font: &SimpleFontData, tag: u32) -> bool {
-    let tables = font.PlatformData().RawFont().HarfRustFont().tables();
-    tables
-        .data_for_tag(harfrust::Tag::new(b"GPOS"))
-        .is_some_and(|gpos| opentype_layout::FeatureTags(gpos.as_bytes()).contains(&tag))
+    font.PlatformData().RawFont().Table(b"GPOS")
+        .is_some_and(|gpos| opentype_layout::FeatureTags(gpos).contains(&tag))
 }
 // cpp: font_engine/fonts/shaping/han_kerning_font_data.cc:42-44
 fn Advance(glyph: &GlyphData, is_horizontal: bool) -> f32 {

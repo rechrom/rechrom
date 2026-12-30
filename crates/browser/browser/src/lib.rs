@@ -20,6 +20,17 @@ pub use interaction::embedder::components::{
     IEditingEngine, EditingEngine, KeyboardEditContext,
     IDefaultActionEngine, DefaultActionEngine, PopupInput,
 };
+pub use platform::{font::FontServices, ContextOptions};
+pub use loader::fetch::decode::{IWebFontEngine, WebFontEngine};
+pub use font_engine::embedder::{
+    FontComponents, FontMatchingEngine, FontMetricsEngine, FontRun, FontShapingEngine,
+    IFontMatchingEngine, IFontMetricsEngine, IFontRasterEngine, IFontShapingEngine,
+    ITextMeasurementEngine, StyleFontComponents,
+    ITypeface, ITypefaceEngine, TypefaceEngine, TypefaceMetricsEngine,
+    ClipTextRequest, FontOutlineEngine, IFontOutlineEngine, OutlineCommand, OutlineVerb, OutlinedGlyph,
+    TextMeasurementEngine, Utf16Glyph, Utf16Run,
+};
+
 pub use style::{queries::IStyleEngine, StyleEngine};
 pub use layout::{lifecycle::ILayoutEngine, LayoutEngine};
 pub use paint::{queries::IPaintEngine, PaintEngine};
@@ -245,7 +256,7 @@ pub fn CreateSVGImageDecoderWithEnvironment(
 /// FontPlatformData cache survives Document replacement on the renderer main
 /// thread; the embedding retains this bounded service while each Document
 /// keeps its own FontEngine, selection and layout state.
-pub type BrowserFontBackendFactory = Option<std::sync::Arc<dyn font_engine::embedder::FontBackendFactory>>;
+pub type BrowserFontBackendFactory = Option<std::sync::Arc<dyn font_engine::embedder::IFontRasterEngine>>;
 
 /// Standalone frames use the built-in font backend. Native hosts pass
 /// their backend through ContextOptions::fonts instead.
@@ -377,7 +388,7 @@ pub fn CreatePageHostEnvironmentWithFontBackendFactory(
     font_backend_factory: BrowserFontBackendFactory,
 ) -> PageHostEnvironment {
     let mut options = platform::ContextOptions::default();
-    options.fonts.backend = font_backend_factory;
+    options.fonts.engines.raster = font_backend_factory;
     CreatePageHostEnvironmentWithOptions(width, height, &options)
 }
 
@@ -417,7 +428,9 @@ fn page_environment(
         navigator_platform: options.user_agent.navigator.clone(),
         execution_context: options.execution_context,
         media: options.media.clone(),
-        environment: frame_environment_for_view(width, height, options),
+        environment: frame_environment_for_view(
+            width, height, options.fonts.engines.clone(), (options.system_colors)(), options.theme,
+        ),
         layout_size: Size {
             width: f64::from(width),
             height: f64::from(height),
@@ -433,7 +446,9 @@ fn page_environment(
 fn frame_environment_for_view(
     width: u32,
     height: u32,
-    options: &platform::ContextOptions,
+    fonts: FontComponents,
+    colors: Option<style_values::NativeSystemColors>,
+    theme: platform::RendererTheme,
 ) -> FrameEnvironment {
     FrameEnvironment {
         // Standalone Pages have one virtual display until the embedder
@@ -442,11 +457,7 @@ fn frame_environment_for_view(
             platform::display::ScreenRect::new(0, 0, width as i32, height as i32),
             1.0,
         )),
-        ..frame_environment(
-            options.fonts.backend.clone(),
-            (options.system_colors)(),
-            options.theme,
-        )
+        ..frame_environment(fonts, colors, theme)
     }
 }
 
@@ -477,22 +488,24 @@ pub fn CreateFrameEnvironment() -> FrameEnvironment {
 pub fn CreateFrameEnvironmentWithFontBackendFactory(
     font_backend_factory: BrowserFontBackendFactory,
 ) -> FrameEnvironment {
-    frame_environment(font_backend_factory, None, Default::default())
+    frame_environment(
+        FontComponents { raster: font_backend_factory, ..Default::default() },
+        None, Default::default(),
+    )
 }
 
 fn frame_environment(
-    font_backend_factory: BrowserFontBackendFactory,
+    font_components: FontComponents,
     colors: Option<style_values::NativeSystemColors>,
     theme: platform::RendererTheme,
 ) -> FrameEnvironment {
     let started = browser_tracing::profile_input()
         .then(std::time::Instant::now);
-    let mut environment = FrameEnvironment::default();
+    let mut environment = FrameEnvironment::new(font_components);
     // Blink's SimpleFontData and HarfBuzzFace take metrics and advances from
     // the same SkFont strike used by paint. Keep that host service behind the
-    // existing FontBackendFactory package boundary, but do not recreate its
+    // existing IFontRasterEngine package boundary, but do not recreate its
     // platform-data cache for every Document navigation.
-    environment.font_backend_factory = font_backend_factory;
     environment.scrollbar_theme = Some(ScrollbarThemeMetrics {
         auto_thickness: 16,
         thin_thickness: 14,

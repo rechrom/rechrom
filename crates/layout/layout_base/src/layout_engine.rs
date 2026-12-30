@@ -728,7 +728,14 @@ impl LayoutEngine {
             frame_state_: Rc::new(FrameLayoutState {
                 object_tree_allocator: allocator.child("ObjectTree"),
                 fragment_paint_allocator: allocator.child("FragmentPaint"),
-                ..Default::default()
+                // SetFrameEnvironment supplies the actual services before layout.
+                ..FrameLayoutState::new(font_engine::embedder::FontComponents {
+                    typefaces: None,
+                    matching: None,
+                    shaping: None,
+                    raster: None,
+                    outlines: None,
+                })
             }),
             scroll_paint_index_: None,
             scroll_paint_index_replay_pending_: false,

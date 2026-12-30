@@ -11,18 +11,19 @@ use layout::LayoutEngine;
 use std::cell::RefCell;
 use std::sync::Arc;
 
-pub(crate) struct BrowserMarkupSanitizationHost;
+/// Share the selected algorithms, never the source document's cache or outbox.
+pub(crate) struct BrowserMarkupSanitizationHost(pub(crate) crate::FontComponents);
 impl MarkupSanitizationHost for BrowserMarkupSanitizationHost {
     fn CreateLifecycle(&self, document: &DOM) -> Box<dyn MarkupSanitizationLifecycle> {
         // Source LocalFrameView uses 800x600 to avoid exposing host viewport
         // dimensions to unsanitized selectors and viewport-dependent CSS.
         let (width, height) = (800, 600);
         let environment = crate::frame_environment_for_view(
-            width, height, &platform::ContextOptions::default(),
+            width, height, self.0.clone(), None, Default::default(),
         );
         let mut fonts = font_engine::FontEngine::new(
             font_engine::mutation::FontContextVersion::default(),
-            environment.font_backend_factory.clone(),
+            environment.font_components.clone(),
         );
         fonts
             .Apply(font_engine::mutation::FontMutation::SetFaces(

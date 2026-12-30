@@ -68,6 +68,14 @@ impl BrowserContext {
     /// Select the runtime at profile construction. A preview-only embedder
     /// can pass None without referencing the default QuickJS factory.
     pub fn with_script_provider(script: Option<Arc<dyn crate::ScriptRuntimeProvider>>) -> Self {
+        Self::new(script, Default::default())
+    }
+
+    /// Bind the embedding's services without first constructing a default context.
+    pub fn new(
+        script: Option<Arc<dyn crate::ScriptRuntimeProvider>>,
+        options: platform::ContextOptions,
+    ) -> Self {
         Self {
             memory_allocator: Default::default(),
             code_cache: None,
@@ -79,7 +87,7 @@ impl BrowserContext {
             media: None,
             images: None,
             network: Default::default(),
-            options: Default::default(),
+            options,
             threads: Default::default(),
         }
     }
@@ -148,6 +156,13 @@ impl BrowserContext {
         interaction: Option<crate::InteractionModule>,
         rendering: crate::PageRendering,
     ) -> io::Result<Page> {
+        let fonts = &host.environment.font_components;
+        if rendering.layout.is_some() && (fonts.typefaces.is_none() || fonts.shaping.is_none()) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "layout requires both typeface and shaping engines",
+            ));
+        }
         let images = rendering.layout.as_ref().and_then(|_| host.web_api.images.as_ref()).map(|p| p.create_decoder());
         let observer = client.as_ref().and_then(|client| client.borrow().ResourceObserver());
         let loader = match rendering.loader.clone().transport() {

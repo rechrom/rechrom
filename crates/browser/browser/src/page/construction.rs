@@ -154,7 +154,9 @@ impl Page {
         // communicate through their existing typed inputs; Page only owns
         // their lifetime and routing.
         let client = client.unwrap_or_else(|| Rc::new(RefCell::new(NullPageClient::default())));
-        let mut decode_engine = loader::fetch::decode::DecodeEngine::WithImageDecoders(images, document_images);
+        let mut decode_engine = loader::fetch::decode::DecodeEngine::assemble(
+            images, document_images, host.font_services.web_fonts.clone(),
+        );
         if host.web_api.media.has_video() {
             decode_engine.SetVideoFrameDecoder(host.media.first_frame.clone());
         }
@@ -262,7 +264,9 @@ impl PageState {
         // The Page's ValidationMessageClient host and markup host,
         // before the first frame attaches.
         Self::InstallValidationMessageSink(state, engine);
-        frame_selection_host::InstallMarkupHost(engine, state.FrameTree());
+        frame_selection_host::InstallMarkupHost(
+            engine, state.FrameTree(), state.FrameEnvironment().font_components.clone(),
+        );
     }
 
     /// Page::Page: the Page's owners and its main LocalFrame, initialized as

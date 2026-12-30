@@ -85,43 +85,64 @@ fn validate_sfnt(bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-// cpp: web_font/web_font_decoder.h:10-13
-// cpp: web_font/web_font_decoder.cc:43-55
-pub fn DecodeWebFont(bytes: Vec<u8>) -> io::Result<Vec<u8>> {
-    if bytes.is_empty() || bytes.len() > MAXIMUM_DECODED_FONT_SIZE {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "invalid web font size",
-        ));
-    }
-    let decoded = if bytes.starts_with(b"wOFF") {
-        wuff::decompress_woff1(&bytes).map_err(|_| invalid_font())?
-    } else if bytes.starts_with(b"wOF2") {
-        wuff::decompress_woff2(&bytes).map_err(|_| invalid_font())?
-    } else {
-        bytes
-    };
-    validate_sfnt(&decoded)?;
-    ots_sfnt::Sanitize(&decoded)
+/// Decode a web font container into SFNT data. Ownership lets an already
+/// uncompressed font pass through without copying its bytes. Both synchronous
+/// FontFace and background FontResource requests use the same instance.
+pub trait IWebFontEngine: Send + Sync {
+    fn Decode(&self, bytes: Vec<u8>) -> io::Result<Vec<u8>>;
 }
 
-/// Stateless decoder capability exposed by DecodeEngine.
-///
-/// Chromium's FontResource calls the platform WebFontDecoder before the
-/// decoded font enters the font subsystem. Keeping this as a concrete value
-/// lets the application compose that same boundary without creating another
-/// stateful engine.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct WebFontDecoder;
+pub struct WebFontEngine;
+
+impl IWebFontEngine for WebFontEngine {
+    fn Decode(&self, bytes: Vec<u8>) -> io::Result<Vec<u8>> {
+        if bytes.starts_with(b"wOFF") {
+            wuff::decompress_woff1(&bytes).map_err(|_| invalid_font())
+        } else if bytes.starts_with(b"wOF2") {
+            wuff::decompress_woff2(&bytes).map_err(|_| invalid_font())
+        } else {
+            Ok(bytes)
+        }
+    }
+}
+
+/// Resource loading owns admission and sanitization for every backend.
+// cpp: web_font/web_font_decoder.cc:43-55
+#[derive(Clone)]
+pub struct WebFontDecoder {
+    engine: Option<std::sync::Arc<dyn IWebFontEngine>>,
+}
+
+impl Default for WebFontDecoder {
+    fn default() -> Self {
+        Self::new(Some(std::sync::Arc::new(WebFontEngine)))
+    }
+}
 
 impl WebFontDecoder {
-    pub const fn new() -> Self {
-        Self
+    /// None disables web fonts, including uncompressed binary FontFace input.
+    pub fn new(engine: Option<std::sync::Arc<dyn IWebFontEngine>>) -> Self {
+        Self { engine }
     }
 
     pub fn Decode(&self, bytes: Vec<u8>) -> io::Result<Vec<u8>> {
-        DecodeWebFont(bytes)
+        if bytes.is_empty() || bytes.len() > MAXIMUM_DECODED_FONT_SIZE {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid web font size",
+            ));
+        }
+        let engine = self.engine.as_deref().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::Unsupported, "no web font decoder")
+        })?;
+        let decoded = engine.Decode(bytes)?;
+        validate_sfnt(&decoded)?;
+        ots_sfnt::Sanitize(&decoded)
     }
+}
+
+pub fn DecodeWebFont(bytes: Vec<u8>) -> io::Result<Vec<u8>> {
+    WebFontDecoder::default().Decode(bytes)
 }
 
 #[cfg(test)]

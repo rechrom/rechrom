@@ -91,15 +91,6 @@ pub trait FontMetricsResolver {
         &self,
         description: &font_engine::description::FontDescription,
     ) -> Option<font_engine::description::FontMetrics>;
-    /// core/layout/text_utils.cc14-24. The same retained FontEngine computes
-    /// the source width and queues pure misses for Page to complete.
-    fn TextWidth(
-        &self,
-        description: &font_engine::description::FontDescription,
-        text: &[u16],
-        direction: foundation::TextDirection,
-        directional_override: bool,
-    ) -> font_engine::FontCompute<f32>;
     /// FontCache's system font settings (font_cache.h:173-211), which
     /// LayoutThemeFontProviderWin reads for the system font keywords. The
     /// retained FontEngine shares its owner; None means no embedder settings.

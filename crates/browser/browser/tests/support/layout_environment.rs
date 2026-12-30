@@ -28,7 +28,7 @@ pub fn FixtureFontEngine(host: &PageHostEnvironment) -> font_engine::FontEngineH
         }
         let mut engine = font_engine::FontEngine::new(
             font_engine::mutation::FontContextVersion::default(),
-            host.environment.font_backend_factory.clone(),
+            host.environment.font_components.clone(),
         );
         engine
             .Apply(font_engine::mutation::FontMutation::SetFaces(

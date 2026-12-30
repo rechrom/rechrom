@@ -948,8 +948,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                             svg_effect_child,
                             clip_path.reference_viewport,
                             None,
-                            document_resources
-                                .map_or(&[], |resources| resources.fonts.as_slice()),
+                            document_resources.map(Arc::as_ref),
                             &mut node.clip_path_error,
                             &mut node.local_clip_path,
                             &mut node.local_clip_path_children,

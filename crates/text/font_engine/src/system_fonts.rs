@@ -489,7 +489,7 @@ mod tests {
         collector.Push(SystemFontQuery::MatchUniqueName {
             name: "old-query".into(),
         });
-        let mut engine = crate::FontEngine::new(FontContextVersion(7), None);
+        let mut engine = crate::FontEngine::new(FontContextVersion(7), Default::default());
         engine.SetQueryCollector(Some(collector.clone()));
         engine
             .Apply(crate::mutation::FontMutation::EnvironmentChanged(FontContextVersion(

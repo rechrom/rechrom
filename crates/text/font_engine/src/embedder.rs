@@ -3,10 +3,22 @@
 //! (Chromium platform/fonts backends and gfx text helpers at
 //! 6c1d401fcca5e1b0030563a90c2f2bba168e0c15).
 
+pub use crate::engine::typeface::{ITypeface, ITypefaceEngine};
+pub use crate::text::implementation::opentype_font::{TypefaceEngine, TypefaceMetricsEngine};
+pub use crate::engine::components::{
+    FontComponents, FontFeatureRange, FontRun,
+    IFontMatchingEngine, IFontShapingEngine, Utf16Glyph, Utf16Run,
+};
+pub use crate::engine::defaults::{FontMatchingEngine, FontShapingEngine};
+pub use crate::engine::style::{
+    FontMetricsEngine, IFontMetricsEngine, ITextMeasurementEngine, StyleFontComponents,
+    TextMeasurementEngine,
+};
+
 /// The glyph backend the engine samples metrics through. Browser and Raster
-/// implement it; `FontEngine::new` takes the factory.
+/// implement it through `FontComponents::raster`.
 pub use crate::fonts::font_backend::{
-    FontBackend, FontBackendFactory, FontBackendGlyphMetrics, FontBackendMetrics, FontMetricPolicy,
+    FontBackend, IFontRasterEngine, FontBackendGlyphMetrics, FontBackendMetrics, FontMetricPolicy,
 };
 /// Face bytes shared by `Arc` (or mapped). Browser's providers and Raster
 /// hold them.
@@ -23,7 +35,7 @@ pub use crate::text::implementation::opentype_font::{
 /// Clip-text outline API (background-clip: text glyph outlines). Prepaint
 /// and Raster call it.
 pub use crate::clip_text_outline::{
-    ClipTextFace, ClipTextRequest, OutlineCommand, OutlineVerb, OutlinedGlyph, ShapeClipText,
+    ClipTextRequest, FontOutlineEngine, IFontOutlineEngine, OutlineCommand, OutlineVerb, OutlinedGlyph,
 };
 /// Direction of a clip-text / plain shaping request. Prepaint and Raster pass it.
 pub use crate::text::implementation::harfrust_shaper::TextDirection;

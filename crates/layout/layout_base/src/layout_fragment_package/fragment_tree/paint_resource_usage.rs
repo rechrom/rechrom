@@ -20,7 +20,7 @@ pub fn PaintResourceUsage(fragment: &FragmentPaintData) -> u8 {
     // `object.StyleRef()` (paint_invalidator.cc, box_paint_invalidator.cc);
     // the fixed-attachment check is
     // ComputedStyle::HasFixedAttachmentBackgroundImage.
-    let (fixed_background, style_images) = match paint.SourceStyle() {
+    let (fixed_background, style_images, has_clip) = match paint.SourceStyle() {
         Some(style) => (
             style.HasFixedAttachmentBackgroundImage(),
             fragment.DocumentStyleResources().image_resource_id.is_some()
@@ -38,8 +38,9 @@ pub fn PaintResourceUsage(fragment: &FragmentPaintData) -> u8 {
                 || style.HasFilter()
                 || style.HasBoxReflect()
                 || style.HasBackdropFilter(),
+            foundation::WEB_MODULES.svg.is_some() && style.ClipPath().is_some(),
         ),
-        None => (false, false),
+        None => (false, false, false),
     };
     // Viewport-relative painters, which also read the base background facts.
     // The canvas background is painted by the LayoutView root fragment
@@ -47,6 +48,7 @@ pub fn PaintResourceUsage(fragment: &FragmentPaintData) -> u8 {
     let viewport = paint.IsLayoutView()
         || super::FragmentPaintData::IsPageContainer(fragment)
         || fixed_background;
+    let svg_content = paint.SvgShape().is_some() || fragment.ViewSvgText().is_some();
     let images = paint.replaced_is_image
         || paint.VideoFrameResourceId().is_some()
         || fragment
@@ -54,10 +56,14 @@ pub fn PaintResourceUsage(fragment: &FragmentPaintData) -> u8 {
             .is_some_and(|content| content.is_canvas)
         || style_images
         || fragment.ResidentBoxFragment().is_some_and(|box_fragment| box_fragment.IsTable())
-        || paint.SvgShape().is_some()
-        || fragment.ViewSvgText().is_some();
+        || svg_content;
+    // A clip or pattern may read vector text even on a fragment with no
+    // text run. Avoid resolving the entire clip graph just to record usage.
+    let fonts = !paint.glyph_runs.is_empty()
+        || has_clip
+        || (foundation::WEB_MODULES.svg.is_some() && svg_content);
     u8::from(viewport) * RESOURCE_VIEWPORT
-        | u8::from(!paint.glyph_runs.is_empty()) * RESOURCE_FONTS
+        | u8::from(fonts) * RESOURCE_FONTS
         | u8::from(images) * RESOURCE_IMAGES
 }
 
@@ -89,6 +95,7 @@ fn resources_equal_for_usage(a: &PaintResources, b: &PaintResources, usage: u8) 
     // allocation rebuilt by every export. New storage conservatively dirties.
     let PaintResources {
         fonts,
+        font_outlines,
         images,
         canvases,
         device_pixel_ratio,
@@ -113,7 +120,8 @@ fn resources_equal_for_usage(a: &PaintResources, b: &PaintResources, usage: u8) 
                 && *paints_opaque_base_background == b.paints_opaque_base_background
                 && *should_clear_document_background == b.should_clear_document_background))
         && (usage & RESOURCE_FONTS == 0
-            || (fonts.len() == b.fonts.len()
+            || (font_outlines == &b.font_outlines
+                && fonts.len() == b.fonts.len()
                 && (fonts.ptr_eq(&b.fonts)
                     || fonts.iter().zip(b.fonts.iter()).all(|(a, b)| {
                         font_engine::embedder::SharedFontBytes::ptr_eq(&a.bytes, &b.bytes) && a == b

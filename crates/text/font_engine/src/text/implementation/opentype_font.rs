@@ -34,11 +34,9 @@ pub struct GlyphExtents {
     pub height: f64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct OpenTypeVariation {
-    pub tag: u32,
-    pub value: f32,
-}
+use crate::engine::typeface::{ITypeface, ITypefaceEngine};
+use crate::resolver::FontFace;
+pub use foundation::FontVariation as OpenTypeVariation;
 
 static NEXT_FACE_IDENTITY: AtomicU64 = AtomicU64::new(1);
 
@@ -55,7 +53,7 @@ fn check_size(size: f64) {
 }
 
 /// The 16.16 pixel scale HarfBuzz receives through `hb_font_set_scale`.
-fn scale_for_size(size: f64) -> i32 {
+pub(crate) fn scale_for_size(size: f64) -> i32 {
     (size * 65536.0).round().clamp(0.0, i32::MAX as f64) as i32
 }
 
@@ -93,6 +91,9 @@ pub struct OpenTypeFont {
     variations: Vec<OpenTypeVariation>,
     uses_open_type_horizontal_advances: bool,
     identity: u32,
+    // Installed only by the full face factory. A metrics-only trait object
+    // must not keep outline, CFF, bitmap and color glyph decoders alive.
+    ink_bounds: Option<fn(&Self, u32) -> Option<GlyphExtents>>,
 }
 
 impl OpenTypeFont {
@@ -107,8 +108,10 @@ impl OpenTypeFont {
         size: f64,
         variations: &[OpenTypeVariation],
     ) -> Self {
-        Self::try_new_shared(bytes.into(), face_index, size, variations)
-            .expect("invalid OpenType font or face index")
+        let mut face = Self::try_new_shared(bytes.into(), face_index, size, variations)
+            .expect("invalid OpenType font or face index");
+        face.ink_bounds = Some(Self::Extents);
+        face
     }
 
     /// A clip-text fallback candidate may be unavailable or have no glyphs.
@@ -137,12 +140,10 @@ impl OpenTypeFont {
         if face.num_glyphs() == 0 {
             return None;
         }
-        let has_table = |tag: &[u8; 4]| {
-            face.tables()
-                .data_for_tag(Tag::new(tag))
-                .is_some_and(|data| !data.is_empty())
-        };
-        let uses_open_type_horizontal_advances = has_table(b"trak") && !has_table(b"sbix");
+        let tables = face.tables();
+        let uses_open_type_horizontal_advances =
+            tables.trak_data().is_some_and(|data| !data.is_empty())
+                && tables.sbix_data().is_none_or(|data| data.is_empty());
         let variations = check_variations(variations);
         let font = create_instance(&face, face_index, &variations);
         Some(Self {
@@ -154,6 +155,7 @@ impl OpenTypeFont {
             variations,
             uses_open_type_horizontal_advances,
             identity: next_face_identity(),
+            ink_bounds: None,
         })
     }
 
@@ -162,8 +164,7 @@ impl OpenTypeFont {
     }
 
     pub fn WithSize(&self, size: f64) -> Arc<Self> {
-        let variations = self.variations.clone();
-        self.WithSizeAndVariations(size, &variations)
+        self.WithSizeAndVariations(size, &self.variations)
     }
 
     pub fn WithSizeAndVariations(&self, size: f64, variations: &[OpenTypeVariation]) -> Arc<Self> {
@@ -199,6 +200,7 @@ impl OpenTypeFont {
             variations,
             uses_open_type_horizontal_advances: self.uses_open_type_horizontal_advances,
             identity: self.identity,
+            ink_bounds: self.ink_bounds,
         })
     }
 
@@ -233,12 +235,21 @@ impl OpenTypeFont {
         scale_for_size(self.size)
     }
 
+    pub(crate) fn Source(&self) -> &SharedFontBytes {
+        &self.source_bytes
+    }
+
     pub fn SourceBytes(&self) -> &[u8] {
         &self.source_bytes
     }
 
     pub fn FaceIndex(&self) -> u32 {
         self.face_index
+    }
+
+    pub(crate) fn SetSpecifiedSize(&mut self, size: f64) {
+        check_size(size);
+        self.specified_size = size;
     }
 
     pub fn SpecifiedSize(&self) -> f64 {
@@ -249,8 +260,8 @@ impl OpenTypeFont {
         self.size
     }
 
-    pub fn Variations(&self) -> Vec<OpenTypeVariation> {
-        self.variations.clone()
+    pub fn Variations(&self) -> &[OpenTypeVariation] {
+        &self.variations
     }
 
     /// `hb_ot_name_get_utf8` with HB_LANGUAGE_INVALID: English, otherwise the
@@ -384,11 +395,7 @@ impl OpenTypeFont {
     }
 
     pub fn CopyTable(&self, tag: u32) -> Vec<u8> {
-        self.font
-            .tables()
-            .data_for_tag(Tag::from_u32(tag))
-            .map(|data| data.as_bytes().to_vec())
-            .unwrap_or_default()
+        self.Table(&tag.to_be_bytes()).unwrap_or_default().to_vec()
     }
 
     pub fn ShapeRun(
@@ -399,6 +406,132 @@ impl OpenTypeFont {
         script: &str,
     ) -> ShapedRun {
         shape_run(self, utf8, direction_value, language, script)
+    }
+}
+
+/// Standard OpenType implementation for Layout, Paint and text measurement.
+pub struct TypefaceEngine;
+
+impl ITypefaceEngine for TypefaceEngine {
+    fn Open(&self, face: &FontFace) -> Arc<dyn ITypeface> {
+        Arc::new(OpenTypeFont::new_shared(
+            face.bytes.clone(),
+            face.face_index,
+            1.0,
+            &face.variations,
+        ))
+    }
+}
+
+/// The same OpenType reader for CSS-only clients that never query glyph ink.
+pub struct TypefaceMetricsEngine;
+
+impl ITypefaceEngine for TypefaceMetricsEngine {
+    fn Open(&self, face: &FontFace) -> Arc<dyn ITypeface> {
+        Arc::new(
+            OpenTypeFont::try_new_shared(
+                face.bytes.clone(),
+                face.face_index,
+                1.0,
+                &face.variations,
+            )
+            .expect("invalid OpenType font or face index"),
+        )
+    }
+}
+
+impl ITypeface for OpenTypeFont {
+    fn Instance(
+        &self,
+        size: f64,
+        specified_size: f64,
+        variations: &[OpenTypeVariation],
+    ) -> Arc<dyn ITypeface> {
+        self.WithSizeVariationsAndSpecifiedSize(size, variations, specified_size)
+    }
+
+    fn Table(&self, tag: &[u8; 4]) -> Option<&[u8]> {
+        // In read-fonts 0.47 the model Tables provider only implements
+        // named accessors. Its generic data_for_tag always returns None.
+        // Use cached entries on hot paths and the SFNT directory for other
+        // tags. The high half of a TTC index selects a named instance.
+        let tables = self.font.tables();
+        match tag {
+            b"OS/2" => tables.os2_data(),
+            b"GPOS" => tables.gpos_data(),
+            b"GSUB" => tables.gsub_data(),
+            b"MATH" => tables.math_data(),
+            b"COLR" => tables.colr_data(),
+            b"CBDT" => tables.cbdt_data(),
+            b"sbix" => tables.sbix_data(),
+            b"trak" => tables.trak_data(),
+            b"maxp" => tables.maxp_data(),
+            _ => read_fonts::FontRef::from_index(&self.source_bytes, self.face_index & 0xffff)
+                .ok()?
+                .table_data(Tag::new(tag))
+                .map(|data| data.as_bytes()),
+        }
+        .filter(|data| !data.is_empty())
+    }
+
+    fn HasVariationSequence(&self, base: u32, selector: u32) -> bool {
+        self.font
+            .charmap()
+            .map_unicode_variant(base, selector)
+            .is_some()
+    }
+
+    fn Extents(&self, glyph: u32) -> Option<GlyphExtents> {
+        self.ink_bounds.and_then(|bounds| bounds(self, glyph))
+    }
+
+    fn Source(&self) -> &SharedFontBytes {
+        self.Source()
+    }
+    fn FaceIndex(&self) -> u32 {
+        self.FaceIndex()
+    }
+    fn FaceIdentity(&self) -> u32 {
+        self.FaceIdentity()
+    }
+    fn Size(&self) -> f64 {
+        self.Size()
+    }
+    fn SpecifiedSize(&self) -> f64 {
+        self.SpecifiedSize()
+    }
+    fn Variations(&self) -> &[OpenTypeVariation] {
+        self.Variations()
+    }
+    fn FamilyName(&self) -> String {
+        self.FamilyName()
+    }
+    fn PostScriptName(&self) -> String {
+        self.PostScriptName()
+    }
+    fn UnitsPerEm(&self) -> u32 {
+        self.UnitsPerEm()
+    }
+    fn GlyphCount(&self) -> u32 {
+        self.GlyphCount()
+    }
+    fn GlyphForCharacter(&self, scalar: u32) -> Option<u32> {
+        self.GlyphForCharacter(scalar)
+    }
+    fn Metric(&self, metric: FontMetric) -> Option<f64> {
+        self.Metric(metric)
+    }
+    fn HorizontalAdvance(&self, glyph: u32) -> f64 {
+        self.HorizontalAdvance(glyph)
+    }
+    fn VerticalAdvance(&self, glyph: u32) -> f64 {
+        self.VerticalAdvance(glyph)
+    }
+    fn HasVariationAxis(&self, tag: u32) -> bool {
+        self.HasVariationAxis(tag)
+    }
+    fn UsesOpenTypeHorizontalAdvances(&self) -> bool {
+        self.UsesOpenTypeHorizontalAdvances()
     }
 }
 

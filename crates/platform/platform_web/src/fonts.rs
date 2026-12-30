@@ -33,7 +33,7 @@ impl platform::font::FontProvider for WebFontProvider {
         services.create_from_data = Some(Arc::new(create_from_data));
         if unsafe { available() } {
             let cache = Arc::new(Mutex::new(VecDeque::new()));
-            services.backend = Some(Arc::new(raster::SkiaFontBackendFactory::new(
+            services.engines.raster = Some(Arc::new(raster::SkiaFontBackendFactory::new(
                 services.render,
             )));
             services.create_provider = Arc::new(move || {

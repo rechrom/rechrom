@@ -44,11 +44,10 @@ impl ReusableLayoutEnvironment {
                 raster_inducing_scroll: input.raster_inducing_scroll,
                 hyphenation: input.hyphenation.clone(),
                 phrase_break: input.phrase_break.clone(),
-                font_backend_factory: input.font_backend_factory.clone(),
                 font_engine: input.font_engine.clone(),
                 fonts: input.fonts.clone(),
                 font_queries: input.font_queries.clone(),
-                ..FrameLayoutState::default()
+                ..FrameLayoutState::new(input.font_components.clone())
             },
             fonts: UnsafeCell::new(resolver),
             font_binding_revision: input
@@ -100,14 +99,7 @@ impl ReusableLayoutEnvironment {
             && self.snapshot.control_theme == space.control_theme
             && self.snapshot.theme == space.theme
             && self.snapshot.raster_inducing_scroll == space.raster_inducing_scroll
-            && match (
-                &self.snapshot.font_backend_factory,
-                &space.font_backend_factory,
-            ) {
-                (Some(left), Some(right)) => Arc::ptr_eq(left, right),
-                (None, None) => true,
-                _ => false,
-            }
+            && self.snapshot.font_components.ptr_eq(&space.font_components)
             && match (&self.snapshot.font_engine, &space.font_engine) {
                 (Some(left), Some(right)) => left.ptr_eq(right),
                 (None, None) => true,

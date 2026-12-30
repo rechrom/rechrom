@@ -168,9 +168,7 @@ impl StyleQueries for DocumentStyleEngine {
     }
     #[inline]
     fn FontEngine(&self) -> Option<&font_engine::FontEngineHandle> {
-        self.font_selector
-            .as_ref()
-            .map(|selector| selector.FontEngine())
+        self.font_selector.FontEngine()
     }
     #[inline]
     fn HasContainerQueries(&self) -> bool {

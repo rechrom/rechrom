@@ -1212,19 +1212,11 @@ mod tests {
             // but fail when Skia tries to reopen them for a tab caption.
             // Exercise both metrics and glyphs after the provider goes away.
             drop(provider);
-            use font_engine::embedder::FontBackendFactory;
+            use font_engine::embedder::IFontRasterEngine;
             let factory = raster::SkiaFontBackendFactory::new(
                 super::super::PlatformFontRenderSettings(),
             );
-            let backend = factory.Create(
-                &opened.bytes,
-                opened.face_index,
-                &opened.variations,
-                &opened.resolved_family,
-                &opened.metrics_family,
-                opened.weight,
-                opened.italic,
-            );
+            let backend = factory.Create(&opened);
             drop(opened);
             for size in [16., 48.] {
                 assert!(backend.Metrics(size, false, false).ascent > 0.);

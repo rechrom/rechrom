@@ -126,20 +126,13 @@ pub trait FontBackend: Send + Sync {
 // cpp: font_engine/fonts/font_backend.h:47-56
 // Kept: embedder service. Creates the FontBackend for an admitted face;
 // the embedding passes it to FontEngine::new (Raster implements it).
-pub trait FontBackendFactory: Send + Sync {
+pub trait IFontRasterEngine: Send + Sync {
     /// Embedders may supply a strike only for their own platform faces.
     fn Supports(&self, _bytes: &crate::SharedFontBytes) -> bool {
         true
     }
 
-    fn Create(
-        &self,
-        bytes: &crate::SharedFontBytes,
-        face_index: u32,
-        variations: &[FontVariation],
-        resolved_family: &str,
-        metrics_family: &str,
-        weight: f64,
-        italic: bool,
-    ) -> Arc<dyn FontBackend>;
+    /// The face is borrowed from the active catalog. A retained strike
+    /// may share its backing bytes across documents.
+    fn Create(&self, face: &crate::FontFace) -> Arc<dyn FontBackend>;
 }

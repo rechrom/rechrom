@@ -11038,6 +11038,7 @@ mod background_attachment_tests {
         });
         fragment.resources = Some(Arc::new(PaintResources {
             fonts: Default::default(),
+            font_outlines: None,
             images: vec![PaintImage {
                 id: 7,
                 width: 1,
@@ -11135,6 +11136,7 @@ mod background_attachment_tests {
             });
             fragment.resources = Some(Arc::new(PaintResources {
                 fonts: Default::default(),
+                font_outlines: None,
                 images: vec![PaintImage {
                     id: 7,
                     width: 1,
@@ -11247,6 +11249,7 @@ mod background_attachment_tests {
             });
             fragment.resources = Some(Arc::new(PaintResources {
                 fonts: Default::default(),
+                font_outlines: None,
                 images: vec![PaintImage {
                     id: 7,
                     width: 1,
@@ -11327,6 +11330,7 @@ mod background_attachment_tests {
             });
             fragment.resources = Some(Arc::new(PaintResources {
                 fonts: Default::default(),
+                font_outlines: None,
                 images: vec![PaintImage {
                     id: 7,
                     width: 1,

@@ -44,7 +44,7 @@ pub(super) fn EngineFontResolver(space: &FrameLayoutState) -> Box<dyn FontResolv
     let metric_scale = space.device_pixel_ratio / space.layout_zoom_factor.max(f64::MIN_POSITIVE);
     let mut engine = font_engine::FontEngine::FromFacesWithDeviceScaleFactor(
         &space.fonts,
-        space.font_backend_factory.clone(),
+        space.font_components.clone(),
         metric_scale as f32,
     );
     engine

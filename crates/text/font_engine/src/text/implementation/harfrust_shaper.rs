@@ -1,6 +1,6 @@
 //! Text shaping through HarfRust, the HarfBuzz project's Rust port.
 //!
-//! This is the single shaping engine for `font_engine`. It receives the same
+//! The default shaping engine receives the same
 //! inputs Blink gives `hb_shape_full`: a font scaled to 16.16 pixels, the
 //! specified CSS size as ptem (for AAT `trak`), an optional platform
 //! font-functions override, and a UTF-16 range with its surrounding context.
@@ -13,17 +13,7 @@ use crate::fonts::shaping::font_features::FontFeatureRange;
 
 use super::opentype_font::OpenTypeFont;
 
-/// Direction of a plain `shape_run` (hb_direction_t). The translated Blink
-/// shaper stores the same four values.
-#[repr(i32)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum TextDirection {
-    #[default]
-    kLtr,
-    kRtl,
-    kTtb,
-    kBtt,
-}
+pub use crate::engine::components::{TextDirection, Utf16Glyph, Utf16Run};
 
 /// One glyph of a plain `shape_run`, in pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -69,29 +59,6 @@ fn language(value: &str) -> Language {
 
 fn script(value: &str) -> Script {
     value.parse().expect("invalid ISO 15924 script")
-}
-
-/// One shaped glyph in HarfBuzz's 16.16 `hb_glyph_position_t` units, with
-/// the UTF-16 code-unit cluster of `hb_buffer_add_utf16`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Utf16Glyph {
-    pub id: u32,
-    pub cluster: u32,
-    pub unsafe_to_break: bool,
-    pub x_advance: i32,
-    pub y_advance: i32,
-    pub x_offset: i32,
-    pub y_offset: i32,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub struct Utf16Run {
-    pub glyphs: Vec<Utf16Glyph>,
-    /// The resolved `hb_direction_t`.
-    pub direction: u32,
-    /// The resolved `hb_script_t` tag; zero (HB_SCRIPT_INVALID) when the range
-    /// holds only Common, Inherited or Unknown characters.
-    pub script: u32,
 }
 
 fn to_feature(feature: &FontFeatureRange) -> Feature {

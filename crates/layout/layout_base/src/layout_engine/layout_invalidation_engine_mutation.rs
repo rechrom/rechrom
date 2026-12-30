@@ -857,7 +857,7 @@ impl LayoutTreeUpdate<'_> {
             // allocator for the object tree and all future attachment updates.
             let construction = FrameLayoutState {
                 object_tree_allocator: engine.frame_state_.object_tree_allocator.clone(),
-                ..Default::default()
+                ..FrameLayoutState::new(engine.frame_state_.font_components.clone())
             };
             let mut tree = LayoutObjectTree::new_with_factories(&construction, objects);
             if let Some(controller) = autoscroll_controller {

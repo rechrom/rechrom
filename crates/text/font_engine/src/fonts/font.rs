@@ -293,7 +293,7 @@ impl Font {
     // cpp: font_engine/fonts/font_services.cc:31-35
     pub fn PrimaryFontWithDigitZero(&self) -> *const SimpleFontData {
         let primary = self.PrimaryFont();
-        if !primary.is_null() && unsafe { (&*primary).GlyphForCharacter(0x0030) } != 0 {
+        if !primary.is_null() && unsafe { (&*primary).ZeroGlyph() } != 0 {
             primary
         } else {
             std::ptr::null()
@@ -303,7 +303,7 @@ impl Font {
     // cpp: font_engine/fonts/font_services.cc:37-41
     pub fn PrimaryFontWithCjkWater(&self) -> *const SimpleFontData {
         let primary = self.PrimaryFont();
-        if !primary.is_null() && unsafe { (&*primary).GlyphForCharacter(0x6C34) } != 0 {
+        if !primary.is_null() && unsafe { (&*primary).IdeographicInlineSize().is_some() } {
             primary
         } else {
             std::ptr::null()

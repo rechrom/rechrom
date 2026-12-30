@@ -21,7 +21,16 @@ impl FrameDocument {
         let environment = frame
             .Page()
             .map(|page| page.FrameEnvironment())
-            .unwrap_or_default();
+            .unwrap_or_else(|| {
+                // A detached fetcher needs only the default media facts.
+                std::sync::Arc::new(layout::values::FrameEnvironment::new(crate::FontComponents {
+                    typefaces: None,
+                    matching: None,
+                    shaping: None,
+                    raster: None,
+                    outlines: None,
+                }))
+            });
         let bitmap_types = fetcher.GetDecodeEngine().BitmapTypes();
         let resources = Rc::new(DocumentResourceFetcher::WithEngine(
             fetcher,

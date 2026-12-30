@@ -327,10 +327,26 @@ Providing StyleEngine adds CSS and font selection to navigation. The viewport
 still supplies media query inputs.
 
 ```rust
-let context = browser::BrowserContext::with_script_provider(None);
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
+let fonts = browser::FontServices::new(
+    browser::FontComponents {
+        typefaces: Some(Arc::new(browser::TypefaceMetricsEngine)),
+        matching: Some(Arc::new(browser::FontMatchingEngine)),
+        shaping: None,
+        raster: None,
+        outlines: None,
+    },
+    None,
+);
+let context = browser::BrowserContext::new(None, browser::ContextOptions::new(fonts.into()));
 let document = Rc::new(browser::DocumentEngine::new());
-let style = browser::StyleEngine::new(&document.borrow());
+let style = browser::StyleEngine::assemble(
+    &document.borrow(),
+    browser::StyleFontComponents {
+        metrics: Some(Rc::new(browser::FontMetricsEngine)),
+        measurement: None,
+    },
+);
 let rendering = browser::PageRendering {
     document,
     loader: Rc::new(browser::BrowserLoader),
@@ -350,6 +366,21 @@ let document = page.Document();
 assert_eq!(document.GetDocument().Title(), "Example");
 ```
 
+This example keeps primary font metrics for CSS units such as `ch` and
+`ex`. It omits text measurement, so the native date/time editor keeps its
+cascaded size without measuring its fields. The context also omits web font
+decoding and shaping. Setting both Style fields to `None` keeps CSS font
+descriptions and uses fallback lengths for units that require face metrics.
+For rendered pages use the default font services and
+`StyleEngine::new(&document.borrow())` to enable both computations.
+Layout and Canvas have their own shaping callers.
+
+`IFontMetricsEngine` and `ITextMeasurementEngine` implementations borrow
+the same live `FontEngine`. They return outstanding font queries to
+`CSSFontSelector` for completion by the Page. Child frames and replacement
+documents share the supplied components. Each selector tracks its own
+pending work.
+
 Use the host event loop for asynchronous transports. Loader turns advance
 stylesheets and style resolution across local frames without a frame clock.
 `UpdateStyle` flushes the main document's pending style changes synchronously.
@@ -362,6 +393,56 @@ compositor. `TryGetLayoutEngine`, `CurrentFrame` and `CurrentPaintArtifact`
 return `None`. `UpdateRendering` and `PaintInto` return
 `io::ErrorKind::Unsupported`. Empty algorithm tables are still a rendering
 configuration and can fail on unsupported content.
+
+### Choosing font implementations
+
+The full browser selects built-in services in `FontServices::default()`.
+For explicit assembly, pass `FontServices::new(engines, web_fonts)` through
+`ContextOptions::new` as above. Each document and worker owns its font cache
+and shares the selected implementations. Standalone caches take
+`FontComponents` as the second argument to `FontEngine::new` or
+`FontEngine::FromFaces`.
+
+| Field | Interface | Full default | Explicit `None` |
+| --- | --- | --- | --- |
+| `engines.typefaces` | `ITypefaceEngine` | OpenType via `TypefaceEngine` | No face resolution or metrics |
+| `engines.matching` | `IFontMatchingEngine` | CSS style and weight | Catalog order within a family and host priority |
+| `engines.shaping` | `IFontShapingEngine` | HarfRust | Metrics only, no text layout |
+| `engines.raster` | `IFontRasterEngine` | Platform strike when provided | Metrics and advances from the admitted face |
+| `engines.outlines` | `IFontOutlineEngine` | `FontOutlineEngine` for SVG builds | SVG clip and pattern text contribute no paths |
+| `web_fonts` | `IWebFontEngine` | WOFF, WOFF2 and SFNT | Font downloads and binary FontFace decoding unsupported |
+
+`ITypefaceEngine::Open` borrows an admitted catalog face on first use.
+It returns an immutable `ITypeface`. Sized instances retain the same face
+identity, share the backing storage and expose borrowed tables and axes.
+The built-in `TypefaceMetricsEngine` reads font metrics and advances without
+glyph ink bounds. Use it for CSS-only documents. For description-only
+clients omit both the typeface engine and Style metrics.
+
+The matcher borrows two faces. The cache keeps family order and coverage
+checks. The shaper borrows a `FontRun` with the full UTF-16 context, active
+range, source, size, axes and optional strike. Its glyph clusters use
+offsets into that full text. The raster service borrows the selected face
+to create a strike backend. The loader moves downloaded or script-supplied
+bytes into the decoder and validates the returned SFNT before admission.
+
+Use the explicit constructors when minimizing a binary. Calling a default
+constructor and then replacing fields can retain the built-in implementations.
+Disabling Style text measurement alone leaves all context services installed.
+A Page with Layout requires a typeface engine and a shaper. A metrics-only
+cache reports `FontError::ShapingUnavailable` on direct shaping requests.
+The default shaper reuses a native OpenType instance or lazily opens the
+source of a custom face. Pair an opaque host face with its own shaper.
+Only the built-in shaper interprets its per-face HarfRust cache.
+
+SVG clip paths and patterns use `IFontOutlineEngine::Shape`. PrePaint passes
+a borrowed `ClipTextRequest` and the original `&[FontFace]` from the document.
+Return paths in glyph-local CSS pixels with Y increasing downwards, advances
+for spaces and UTF-8 byte clusters in the request text. The default engine
+opens OpenType faces lazily. Hosts with opaque fonts can supply their own
+outline service independently of the raster and paragraph shapers. A clip
+with several paths still requires path union or a mask. Web font admission
+continues to validate decoded data separately.
 
 ### Rendering a passive Page
 

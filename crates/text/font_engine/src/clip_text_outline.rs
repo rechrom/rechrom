@@ -2,8 +2,8 @@
 //! The DOM/Paint boundary supplies immutable catalog faces; this module owns
 //! fallback selection, HarfBuzz shaping and variable-font outline expansion.
 
+use crate::{FontFace, OpenTypeFont, TextDirection};
 use foundation::StableSort;
-use crate::{OpenTypeFont, OpenTypeVariation, SharedFontBytes, TextDirection};
 use harfrust::GlyphId;
 use read_fonts::model::glyph::outline::{DrawMemory, DrawOptions, PathSink};
 use std::cell::OnceCell;
@@ -34,15 +34,25 @@ pub struct OutlinedGlyph {
     pub advance: f64,
 }
 
-pub struct ClipTextFace<'a> {
-    pub bytes: &'a SharedFontBytes,
-    pub face_index: u32,
-    pub family: &'a str,
-    pub weight: f64,
-    pub italic: bool,
-    pub variations: &'a [(u32, f32)],
-    pub unicode_ranges: &'a [(u32, u32)],
+/// Produce positioned vector paths for SVG clips and patterns. The catalog
+/// and request are borrowed for one call. Clusters must be UTF-8 byte offsets
+/// into request.text. Empty paths still contribute their glyph advance.
+pub trait IFontOutlineEngine: Send + Sync {
+    fn Shape(
+        &self,
+        request: &ClipTextRequest<'_>,
+        faces: &[FontFace],
+    ) -> Result<Vec<OutlinedGlyph>, String>;
 }
+
+/// Retained paint resources compare the identity of the installed service.
+impl PartialEq for dyn IFontOutlineEngine {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::addr_eq(self, other)
+    }
+}
+
+pub struct FontOutlineEngine;
 
 pub struct ClipTextRequest<'a> {
     pub text: &'a str,
@@ -131,111 +141,111 @@ impl OpenTypeFont {
     }
 }
 
-impl ClipTextFace<'_> {
-    fn load(&self, size: f64) -> Option<OpenTypeFont> {
-        let variations = self
-            .variations
+impl IFontOutlineEngine for FontOutlineEngine {
+    fn Shape(
+        &self,
+        request: &ClipTextRequest<'_>,
+        faces: &[FontFace],
+    ) -> Result<Vec<OutlinedGlyph>, String> {
+        if request.text.is_empty() {
+            return Ok(Vec::new());
+        }
+        if !request.size.is_finite() || request.size <= 0.0 {
+            return Err("invalid SVG clip text font size".into());
+        }
+        // Resolve the fallback order once. Keep ties in catalog order and only
+        // open faces reached by a character in their unicode-range.
+        let family_rank = |face: &FontFace| {
+            request
+                .families
+                .iter()
+                .position(|family| family.eq_ignore_ascii_case(&face.family))
+                .unwrap_or(usize::MAX)
+        };
+        let mut candidates: Vec<_> = faces
             .iter()
-            .map(|&(tag, value)| OpenTypeVariation { tag, value })
-            .collect::<Vec<_>>();
-        OpenTypeFont::try_new_shared(self.bytes.clone(), self.face_index, size, &variations)
-    }
-
-    fn family_rank(&self, request: &ClipTextRequest<'_>) -> usize {
-        request
-            .families
-            .iter()
-            .position(|family| family.eq_ignore_ascii_case(self.family))
-            .unwrap_or(usize::MAX)
-    }
-}
-
-pub fn ShapeClipText(
-    request: &ClipTextRequest<'_>,
-    faces: &[ClipTextFace<'_>],
-) -> Result<Vec<OutlinedGlyph>, String> {
-    if request.text.is_empty() {
-        return Ok(Vec::new());
-    }
-    if !request.size.is_finite() || request.size <= 0.0 {
-        return Err("invalid SVG clip text font size".into());
-    }
-    // Resolve the fallback order once. Keep ties in catalog order and only
-    // open faces reached by a character in their unicode-range.
-    let mut candidates: Vec<_> = faces
-        .iter()
-        .filter(|face| !face.bytes.is_empty())
-        .map(|face| (face, OnceCell::new()))
-        .collect();
-    candidates.stable_sort_by(|(a, _), (b, _)| {
-        a.family_rank(request)
-            .cmp(&b.family_rank(request))
-            .then_with(|| (a.italic != request.italic).cmp(&(b.italic != request.italic)))
-            .then_with(|| {
-                (a.weight - request.weight)
-                    .abs()
-                    .total_cmp(&(b.weight - request.weight).abs())
-            })
-    });
-    let mut spans: Vec<(usize, usize, &OpenTypeFont)> = Vec::new();
-    for (byte, character) in request.text.char_indices() {
-        let code = character as u32;
-        let font = candidates
-            .iter()
-            .find_map(|(face, cached)| {
-                if !face.unicode_ranges.is_empty()
-                    && !face
-                        .unicode_ranges
-                        .iter()
-                        .any(|&(a, b)| (a..=b).contains(&code))
-                {
-                    return None;
+            .filter(|face| !face.bytes.is_empty())
+            .map(|face| (face, OnceCell::new()))
+            .collect();
+        candidates.stable_sort_by(|(a, _), (b, _)| {
+            family_rank(a)
+                .cmp(&family_rank(b))
+                .then_with(|| (a.italic != request.italic).cmp(&(b.italic != request.italic)))
+                .then_with(|| {
+                    (a.weight - request.weight)
+                        .abs()
+                        .total_cmp(&(b.weight - request.weight).abs())
+                })
+        });
+        let mut spans: Vec<(usize, usize, &OpenTypeFont)> = Vec::new();
+        for (byte, character) in request.text.char_indices() {
+            let code = character as u32;
+            let font = candidates
+                .iter()
+                .find_map(|(face, cached)| {
+                    if !face.unicode_ranges.is_empty()
+                        && !face
+                            .unicode_ranges
+                            .iter()
+                            .any(|range| (range.start..=range.end).contains(&code))
+                    {
+                        return None;
+                    }
+                    let font = cached
+                        .get_or_init(|| {
+                            OpenTypeFont::try_new_shared(
+                                face.bytes.clone(),
+                                face.face_index,
+                                request.size,
+                                &face.variations,
+                            )
+                        })
+                        .as_ref()?;
+                    font.GlyphForCharacter(code).map(|_| font)
+                })
+                .ok_or_else(|| format!("missing SVG clip glyph U+{code:04X}"))?;
+            let end = byte + character.len_utf8();
+            if let Some((_, previous_end, previous)) = spans.last_mut() {
+                if std::ptr::eq(*previous, font) {
+                    *previous_end = end;
+                    continue;
                 }
-                let font = cached.get_or_init(|| face.load(request.size)).as_ref()?;
-                font.GlyphForCharacter(code).map(|_| font)
-            })
-            .ok_or_else(|| format!("missing SVG clip glyph U+{code:04X}"))?;
-        let end = byte + character.len_utf8();
-        if let Some((_, previous_end, previous)) = spans.last_mut() {
-            if std::ptr::eq(*previous, font) {
-                *previous_end = end;
-                continue;
+            }
+            spans.push((byte, end, font));
+        }
+        let mut output = Vec::new();
+        for (start, end, font) in spans {
+            let shaped = font.ShapeRun(
+                &request.text[start..end],
+                request.direction,
+                request.language,
+                "",
+            );
+            for glyph in shaped.glyphs {
+                let id =
+                    u16::try_from(glyph.id).map_err(|_| "SVG clip glyph id overflow".to_owned())?;
+                let commands = match font.outline(id, request.size) {
+                    Some(commands) => commands,
+                    // Blank glyphs such as spaces still contribute their advance.
+                    None if font
+                        .Extents(glyph.id)
+                        .is_some_and(|e| e.width != 0.0 && e.height != 0.0) =>
+                    {
+                        return Err("missing SVG clip glyph outline".into());
+                    }
+                    None => Vec::new(),
+                };
+                output.push(OutlinedGlyph {
+                    commands,
+                    cluster: u32::try_from(start)
+                        .unwrap_or(u32::MAX)
+                        .saturating_add(glyph.cluster),
+                    x_offset: glyph.x_offset,
+                    y_offset: -glyph.y_offset,
+                    advance: glyph.x_advance,
+                });
             }
         }
-        spans.push((byte, end, font));
+        Ok(output)
     }
-    let mut output = Vec::new();
-    for (start, end, font) in spans {
-        let shaped = font.ShapeRun(
-            &request.text[start..end],
-            request.direction,
-            request.language,
-            "",
-        );
-        for glyph in shaped.glyphs {
-            let id =
-                u16::try_from(glyph.id).map_err(|_| "SVG clip glyph id overflow".to_owned())?;
-            let commands = match font.outline(id, request.size) {
-                Some(commands) => commands,
-                // Blank glyphs such as spaces still contribute their advance.
-                None if font
-                    .Extents(glyph.id)
-                    .is_some_and(|e| e.width != 0.0 && e.height != 0.0) =>
-                {
-                    return Err("missing SVG clip glyph outline".into());
-                }
-                None => Vec::new(),
-            };
-            output.push(OutlinedGlyph {
-                commands,
-                cluster: u32::try_from(start)
-                    .unwrap_or(u32::MAX)
-                    .saturating_add(glyph.cluster),
-                x_offset: glyph.x_offset,
-                y_offset: -glyph.y_offset,
-                advance: glyph.x_advance,
-            });
-        }
-    }
-    Ok(output)
 }

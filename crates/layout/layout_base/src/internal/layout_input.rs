@@ -1026,8 +1026,7 @@ pub struct FrameLayoutState {
     pub raster_inducing_scroll: bool,
     pub hyphenation: Option<std::sync::Arc<dyn HyphenationProvider>>,
     pub phrase_break: Option<std::sync::Arc<dyn PhraseBreakProvider>>,
-    pub font_backend_factory:
-        Option<std::sync::Arc<dyn font_engine::embedder::FontBackendFactory>>,
+    pub font_components: font_engine::embedder::FontComponents,
     /// Pure font-discovery outbox; the embedding drains it between passes.
     pub font_queries: Option<font_engine::system::FontQueryCollector>,
     /// Retained document-agnostic font computation service assembled by Page.
@@ -1044,6 +1043,12 @@ pub struct FrameLayoutState {
 }
 impl Default for FrameLayoutState {
     fn default() -> Self {
+        Self::new(Default::default())
+    }
+}
+
+impl FrameLayoutState {
+    pub fn new(font_components: font_engine::embedder::FontComponents) -> Self {
         Self {
             object_tree_allocator: Default::default(),
             fragment_paint_allocator: Default::default(),
@@ -1072,7 +1077,7 @@ impl Default for FrameLayoutState {
             raster_inducing_scroll: false,
             hyphenation: None,
             phrase_break: None,
-            font_backend_factory: None,
+            font_components,
             font_engine: None,
             font_queries: None,
             fonts: font_engine::description::FontFaceCatalog::default(),
@@ -1121,7 +1126,7 @@ impl FrameLayoutState {
                 == environment.prefer_non_composited_scrolling_enabled
             && same_arc(&self.hyphenation, &environment.hyphenation)
             && same_arc(&self.phrase_break, &environment.phrase_break)
-            && same_arc(&self.font_backend_factory, &environment.font_backend_factory)
+            && self.font_components.ptr_eq(&environment.font_components)
             && self.font_queries == environment.font_queries
             && same_font_engine
     }
@@ -1146,7 +1151,7 @@ impl FrameLayoutState {
             environment.prefer_non_composited_scrolling_enabled;
         self.hyphenation = environment.hyphenation.clone();
         self.phrase_break = environment.phrase_break.clone();
-        self.font_backend_factory = environment.font_backend_factory.clone();
+        self.font_components = environment.font_components.clone();
         self.font_queries = environment.font_queries.clone();
         self.font_engine = environment.font_engine.clone();
     }
@@ -1192,8 +1197,7 @@ pub struct FrameEnvironment {
     pub prefer_non_composited_scrolling_enabled: bool,
     pub hyphenation: Option<std::sync::Arc<dyn HyphenationProvider>>,
     pub phrase_break: Option<std::sync::Arc<dyn PhraseBreakProvider>>,
-    pub font_backend_factory:
-        Option<std::sync::Arc<dyn font_engine::embedder::FontBackendFactory>>,
+    pub font_components: font_engine::embedder::FontComponents,
     pub font_queries: Option<font_engine::system::FontQueryCollector>,
     pub font_engine: Option<font_engine::FontEngineHandle>,
     /// The platform's native system colors the Page's ColorProvider maps
@@ -1208,6 +1212,12 @@ impl Default for FrameEnvironment {
     /// A Page with default Settings and no platform services: device scale
     /// and zoom 1, light color scheme, no scrollbar theme, no FontCache.
     fn default() -> Self {
+        Self::new(Default::default())
+    }
+}
+
+impl FrameEnvironment {
+    pub fn new(font_components: font_engine::embedder::FontComponents) -> Self {
         Self {
             page_overlap_limit: None,
             device_pixel_ratio: 1.0,
@@ -1227,7 +1237,7 @@ impl Default for FrameEnvironment {
             prefer_non_composited_scrolling_enabled: false,
             hyphenation: None,
             phrase_break: None,
-            font_backend_factory: None,
+            font_components,
             font_queries: None,
             font_engine: None,
             native_system_colors: None,
@@ -1249,7 +1259,7 @@ impl FrameEnvironment {
             self.device_pixel_ratio / self.layout_zoom_factor.max(f64::MIN_POSITIVE);
         let mut engine = font_engine::FontEngine::FromFacesWithDeviceScaleFactor(
             faces,
-            self.font_backend_factory.clone(),
+            self.font_components.clone(),
             metric_scale as f32,
         );
         engine

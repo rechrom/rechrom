@@ -7,6 +7,7 @@ use interaction::embedder::editing::{MarkupWriter, SerializationError};
 /// The Page's markup host, one for every frame of its tree.
 pub(super) struct PageMarkupHost {
     tree: Weak<FrameTree>,
+    fonts: crate::FontComponents,
 }
 
 impl interaction::embedder::editing::EditingMarkupHost for PageMarkupHost {
@@ -48,7 +49,7 @@ impl interaction::embedder::editing::EditingMarkupHost for PageMarkupHost {
     fn MarkupSanitizationHost(
         &self,
     ) -> Rc<dyn interaction::embedder::editing::MarkupSanitizationHost> {
-        Rc::new(crate::markup_sanitization::BrowserMarkupSanitizationHost)
+        Rc::new(crate::markup_sanitization::BrowserMarkupSanitizationHost(self.fonts.clone()))
     }
 }
 
@@ -57,10 +58,12 @@ impl interaction::embedder::editing::EditingMarkupHost for PageMarkupHost {
 pub(super) fn InstallMarkupHost(
     engine: &dyn interaction::embedder::IInteractionEngine,
     tree: &Rc<super::local_frame::FrameTree>,
+    fonts: crate::FontComponents,
 ) {
     engine.Bind(interaction::mutation::PageBinding::MarkupHost(Rc::new(
         PageMarkupHost {
             tree: Rc::downgrade(tree),
+            fonts,
         },
     )));
 }

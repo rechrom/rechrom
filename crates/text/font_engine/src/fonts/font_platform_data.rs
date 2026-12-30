@@ -1,26 +1,26 @@
 // C++: font_engine/fonts/font_platform_data.h/.cc. HarfBuzzFace and its
-// back-reference remain GC members; OpenTypeFont and the platform backend use
+// back-reference remain GC members; the typeface and platform backend use
 // reference counting as in the source.
 use super::font_backend::{FontBackend, FontVariation};
 use super::font_orientation::{FontOrientation, IsVerticalAnyUpright, IsVerticalNonCJKUpright};
 use super::resolved_font_features::ResolvedFontFeatures;
 use super::shaping::harfbuzz_face::HarfBuzzFace;
 use super::text_rendering_mode::TextRenderingMode;
-use crate::text::implementation::opentype_font::OpenTypeFont;
+use crate::embedder::ITypeface;
 use foundation::{MakeGarbageCollected, Member, Traceable, Visitor};
 use std::cell::RefCell;
 use std::sync::Arc;
 
 // cpp: font_engine/fonts/font_platform_data.h:54-151
 pub struct FontPlatformData {
-    typeface_: Option<Arc<OpenTypeFont>>,
+    pub(crate) shaping: Option<Arc<dyn crate::embedder::IFontShapingEngine>>,
+    typeface_: Option<Arc<dyn ITypeface>>,
     backend_: Option<Arc<dyn FontBackend>>,
     /// Stable index into the immutable font-resource catalog shared by
     /// Layout, Paint and Raster. Chromium carries this identity on the
     /// platform typeface; keeping it here lets FragmentItem's retained font
     /// cross lifecycle phases without consulting Layout's resolver again.
     resource_face_index_: u32,
-    resource_variations_: Vec<FontVariation>,
     pub text_size_: f32,
     /// Scale used only while sampling and pixel-rounding platform metrics.
     ///
@@ -45,10 +45,10 @@ pub struct FontPlatformData {
 impl Default for FontPlatformData {
     fn default() -> Self {
         Self {
+            shaping: None,
             typeface_: None,
             backend_: None,
             resource_face_index_: 0,
-            resource_variations_: Vec::new(),
             text_size_: 0.0,
             device_scale_factor_: 1.0,
             synthetic_bold_: false,
@@ -67,10 +67,10 @@ impl Default for FontPlatformData {
 impl Clone for FontPlatformData {
     fn clone(&self) -> Self {
         Self {
+            shaping: self.shaping.clone(),
             typeface_: self.typeface_.clone(),
             backend_: self.backend_.clone(),
             resource_face_index_: self.resource_face_index_,
-            resource_variations_: self.resource_variations_.clone(),
             text_size_: self.text_size_,
             device_scale_factor_: self.device_scale_factor_,
             synthetic_bold_: self.synthetic_bold_,
@@ -97,6 +97,7 @@ impl FontPlatformData {
     // cpp: font_engine/fonts/font_platform_data.cc:46-79
     pub fn with_text_size(&self, text_size: f32) -> Self {
         let mut output = Self::new(
+            self.shaping.clone(),
             self.typeface_
                 .clone()
                 .expect("empty font-cache key has no font data"),
@@ -110,16 +111,14 @@ impl FontPlatformData {
             self.unicode_ranges_.clone(),
         );
         output.resource_face_index_ = self.resource_face_index_;
-        output
-            .resource_variations_
-            .clone_from(&self.resource_variations_);
         output.device_scale_factor_ = self.device_scale_factor_;
         output
     }
 
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        typeface: Arc<OpenTypeFont>,
+        shaping: Option<Arc<dyn crate::embedder::IFontShapingEngine>>,
+        typeface: Arc<dyn ITypeface>,
         backend: Option<Arc<dyn FontBackend>>,
         text_size: f32,
         synthetic_bold: bool,
@@ -129,19 +128,24 @@ impl FontPlatformData {
         orientation: FontOrientation,
         unicode_ranges: Vec<(u32, u32)>,
     ) -> Self {
-        let resource_variations = typeface
-            .Variations()
-            .into_iter()
-            .map(|variation| FontVariation {
-                tag: variation.tag,
-                value: variation.value,
-            })
-            .collect();
+        // A resolved face is already sized. Only derive another instance
+        // for a genuine size change (small caps, emphasis and similar).
+        let size = f64::from(text_size);
+        let typeface = if typeface.Size() == size {
+            typeface
+        } else {
+            let specified = if typeface.Size() > 0.0 {
+                typeface.SpecifiedSize() * size / typeface.Size()
+            } else {
+                size
+            };
+            typeface.Instance(size, specified, typeface.Variations())
+        };
         Self {
-            typeface_: Some(typeface.WithSize(text_size as f64)),
+            shaping,
+            typeface_: Some(typeface),
             backend_: backend,
             resource_face_index_: 0,
-            resource_variations_: resource_variations,
             text_size_: text_size,
             device_scale_factor_: 1.0,
             synthetic_bold_: synthetic_bold,
@@ -187,13 +191,13 @@ impl FontPlatformData {
         self.resource_face_index_
     }
     pub fn ResourceVariations(&self) -> &[FontVariation] {
-        &self.resource_variations_
+        self.typeface_.as_deref().map_or(&[], |font| font.Variations())
     }
-    pub fn SetResourceIdentity(&mut self, face_index: u32, variations: &[FontVariation]) {
-        self.resource_face_index_ = face_index;
-        self.resource_variations_.clear();
-        self.resource_variations_.extend_from_slice(variations);
+
+    pub fn SetResourceFaceIndex(&mut self, index: u32) {
+        self.resource_face_index_ = index;
     }
+
     pub fn Orientation(&self) -> FontOrientation {
         self.orientation_
     }
@@ -223,7 +227,7 @@ impl FontPlatformData {
     }
 
     // cpp: font_engine/fonts/font_platform_data.cc:84-87
-    pub fn RawFont(&self) -> &OpenTypeFont {
+    pub fn RawFont(&self) -> &dyn ITypeface {
         self.typeface_
             .as_deref()
             .expect("empty font-cache key has no font data")
@@ -296,8 +300,13 @@ impl PartialEq for FontPlatformData {
             && self.is_hash_table_deleted_value_ == other.is_hash_table_deleted_value_
             && self.synthetic_bold_ == other.synthetic_bold_
             && self.synthetic_italic_ == other.synthetic_italic_
+            && match (&self.shaping, &other.shaping) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
             && self.resource_face_index_ == other.resource_face_index_
-            && self.resource_variations_ == other.resource_variations_
+            && self.ResourceVariations() == other.ResourceVariations()
             && self.avoid_embedded_bitmaps_ == other.avoid_embedded_bitmaps_
             && self.text_rendering_ == other.text_rendering_
             && self.resolved_font_features_ == other.resolved_font_features_

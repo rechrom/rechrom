@@ -367,11 +367,9 @@ pub struct DocumentStyleEngine {
     container_dependencies: [ContainerDependencies; TRACK_CONTAINERS as usize],
     property_registry: crate::property_registry::PropertyRegistry,
     color_scheme_settings: style_builder::ColorSchemeSettings,
-    font_metrics: Option<Rc<dyn style_builder::FontMetricsResolver>>,
-    /// StyleEngine::font_selector_ (style_engine.h): the Document's
-    /// CSSFontSelector, created with the engine over the Page's FontCache
-    /// (`WithFontEngine`). `font_metrics` names the same owner.
-    font_selector: Option<Rc<crate::css_font_selector::CSSFontSelector>>,
+    /// style_engine.h: the document's CSSFontSelector. Bind one FontCache
+    /// per document lifetime, even when only metrics are installed.
+    font_selector: crate::css_font_selector::CSSFontSelector,
     /// CSSAnimations' pending updates and the elements with running CSS
     /// animations (ElementAnimations), computed element by element in recalc.
     css_animations: style_model::css_module_storage!(Animations, css_animations::CSSAnimations),

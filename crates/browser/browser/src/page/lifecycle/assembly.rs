@@ -292,7 +292,7 @@ fn CreateFontEngine(page: &PageState) -> font_engine::FontEngineHandle {
         .map(|engine| engine.with_mut(|engine| engine.Query().ContextVersion()))
         .unwrap_or_default();
     let mut font_engine =
-        font_engine::FontEngine::new(font_context, environment.font_backend_factory.clone());
+        font_engine::FontEngine::new(font_context, environment.font_components.clone());
     font_engine
         .Apply(
             font_engine::mutation::FontMutation::DeviceScaleFactorChanged(

@@ -8,11 +8,12 @@ use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::engine::components::{FontComponents, IFontMatchingEngine};
 use crate::system_fonts::{FontPresentation, FontQueryCollector, SystemFontQuery};
 use crate::{
-    Font, FontBackend, FontBackendFactory, FontDescription, FontFallbackMetadata, FontFallbackRole,
+    Font, FontBackend, IFontRasterEngine, FontDescription, FontFallbackMetadata, FontFallbackRole,
     FontFamilyType, FontOrientation, FontPlatformData, FontSelectionValue, FontSmoothingMode,
-    FontVariation, LayoutLocale, OpenTypeFont, OpenTypeVariation, ResolvedFontFeatures,
+    FontVariation, LayoutLocale, ResolvedFontFeatures,
     SharedFontFamily, SimpleFontData,
 };
 use foundation::{AtomicString, MakeGarbageCollected, Persistent};
@@ -242,7 +243,7 @@ struct InputFontFace {
 /// each resolver's catalog hold the same typefaces.
 #[derive(Clone)]
 struct PreparedFontFace {
-    font: Arc<OpenTypeFont>,
+    font: Arc<dyn crate::embedder::ITypeface>,
     backend: Option<Arc<dyn FontBackend>>,
     supports_optical_size: bool,
     supports_weight: bool,
@@ -333,7 +334,7 @@ impl FontPlatformDataCache {
     fn GetOrCreate(
         &self,
         face: &FontFace,
-        factory: Option<&dyn FontBackendFactory>,
+        components: &FontComponents,
     ) -> PreparedFontFace {
         let key = PlatformFaceHash(face);
         if let Some((_, prepared)) = self
@@ -344,7 +345,7 @@ impl FontPlatformDataCache {
         {
             return prepared.clone();
         }
-        let prepared = PrepareFontFace(face, factory);
+        let prepared = PrepareFontFace(face, components);
         self.faces
             .borrow_mut()
             .entry(key)
@@ -387,29 +388,19 @@ impl FontPlatformDataCache {
 impl InputFontFace {
     fn Prepare(
         &self,
-        factory: Option<&dyn FontBackendFactory>,
+        components: &FontComponents,
         platform_data: &FontPlatformDataCache,
     ) -> &PreparedFontFace {
         self.prepared
-            .get_or_init(|| platform_data.GetOrCreate(&self.source, factory))
+            .get_or_init(|| platform_data.GetOrCreate(&self.source, components))
     }
 }
 
-fn PrepareFontFace(face: &FontFace, factory: Option<&dyn FontBackendFactory>) -> PreparedFontFace {
-    let variations: Vec<OpenTypeVariation> = face
-        .variations
-        .iter()
-        .map(|variation| OpenTypeVariation {
-            tag: variation.tag,
-            value: variation.value,
-        })
-        .collect();
-    let font = Arc::new(OpenTypeFont::new_shared(
-        face.bytes.clone(),
-        face.face_index,
-        1.0,
-        &variations,
-    ));
+fn PrepareFontFace(face: &FontFace, components: &FontComponents) -> PreparedFontFace {
+    let font = components.typefaces.as_deref()
+        .expect("face resolution requires a typeface engine")
+        .Open(face);
+    let factory = components.raster.as_deref();
     PreparedFontFace {
         // FontPlatformDataFromNSFont applies registered CSS axes to
         // system-ui too. In particular, font-optical-sizing:auto uses
@@ -422,17 +413,7 @@ fn PrepareFontFace(face: &FontFace, factory: Option<&dyn FontBackendFactory>) ->
         supports_weight: face.variations.iter().any(|axis| axis.tag == WEIGHT_TAG)
             || font.HasVariationAxis(WEIGHT_TAG),
         font,
-        backend: factory.filter(|f| f.Supports(&face.bytes)).map(|factory| {
-            factory.Create(
-                &face.bytes,
-                face.face_index,
-                &face.variations,
-                &face.resolved_family,
-                &face.metrics_family,
-                face.weight,
-                face.italic,
-            )
-        }),
+        backend: factory.filter(|f| f.Supports(&face.bytes)).map(|f| f.Create(face)),
         instances: Rc::default(),
     }
 }
@@ -454,7 +435,7 @@ struct InputFontEntry {
 
 struct FontCatalog {
     faces: Vec<InputFontFace>,
-    backend_factory: Option<Arc<dyn FontBackendFactory>>,
+    components: FontComponents,
     /// The FontEngine's FontPlatformDataCache, shared by every catalog it
     /// builds until FontCache::Invalidate.
     platform_data: Rc<FontPlatformDataCache>,
@@ -501,7 +482,7 @@ impl ResolvedFontSource {
         Rc::new(Self {
             catalog: Rc::new(FontCatalog {
                 faces: Vec::new(),
-                backend_factory: None,
+                components: Default::default(),
                 platform_data: Rc::default(),
             }),
             description: FontDescription::default(),
@@ -534,7 +515,7 @@ impl ResolvedFontSource {
                 let index = selection.face_index;
                 let face = &self.catalog.faces[index];
                 let prepared = face.Prepare(
-                    self.catalog.backend_factory.as_deref(),
+                    &self.catalog.components,
                     &self.catalog.platform_data,
                 );
                 let description = &self.description;
@@ -551,17 +532,10 @@ impl ResolvedFontSource {
                     self.weight,
                     description,
                 );
-                let open_type_variations: Vec<OpenTypeVariation> = variations
-                    .iter()
-                    .map(|variation| OpenTypeVariation {
-                        tag: variation.tag,
-                        value: variation.value,
-                    })
-                    .collect();
-                let open_type_font = prepared.font.WithSizeVariationsAndSpecifiedSize(
+                let typeface = prepared.font.Instance(
                     effective_size as f64,
-                    &open_type_variations,
                     self.specified_size,
+                    &variations,
                 );
                 // The typeface is shared by every size of this face and axis
                 // coordinate set (FontPlatformDataCache, see
@@ -569,7 +543,8 @@ impl ResolvedFontSource {
                 // size-dependent FontPlatformData below is per request.
                 let backend = prepared.BackendWithVariations(&variations);
                 let platform = MakeGarbageCollected(FontPlatformData::new(
-                    open_type_font,
+                    self.catalog.components.shaping.clone(),
+                    typeface,
                     backend,
                     effective_size,
                     self.weight >= 600.0 && face.weight < 600.0 && !prepared.supports_weight,
@@ -583,8 +558,9 @@ impl ResolvedFontSource {
                     self.orientation,
                     face.unicode_ranges.clone(),
                 ));
-                unsafe { &mut *platform }.SetResourceIdentity(index as u32, &variations);
-                unsafe { &mut *platform }.SetDeviceScaleFactor(self.device_scale_factor);
+                let data = unsafe { &mut *platform };
+                data.SetResourceFaceIndex(index as u32);
+                data.SetDeviceScaleFactor(self.device_scale_factor);
                 let simple = SimpleFontData::Create(platform);
                 ResolvedFontData {
                     font: Persistent::from_ptr(simple),
@@ -735,18 +711,18 @@ fn FontAspectValue(
 
 impl FontResolver {
     // cpp: layoutng/internal/boundary/layout_boundary.cc:146-200
-    pub fn new(faces: &[FontFace], backend_factory: Option<Arc<dyn FontBackendFactory>>) -> Self {
+    pub fn new(faces: &[FontFace], backend_factory: Option<Arc<dyn IFontRasterEngine>>) -> Self {
         Self::new_with_device_scale_factor(faces, backend_factory, 1.0)
     }
 
     pub fn new_with_device_scale_factor(
         faces: &[FontFace],
-        backend_factory: Option<Arc<dyn FontBackendFactory>>,
+        backend_factory: Option<Arc<dyn IFontRasterEngine>>,
         device_scale_factor: f32,
     ) -> Self {
         Self::new_with_platform_data_cache(
             faces,
-            backend_factory,
+            FontComponents { raster: backend_factory, ..Default::default() },
             device_scale_factor,
             Rc::default(),
         )
@@ -758,7 +734,7 @@ impl FontResolver {
     /// must belong to the same backend factory.
     pub(crate) fn new_with_platform_data_cache(
         faces: &[FontFace],
-        backend_factory: Option<Arc<dyn FontBackendFactory>>,
+        components: FontComponents,
         device_scale_factor: f32,
         platform_data: Rc<FontPlatformDataCache>,
     ) -> Self {
@@ -795,7 +771,7 @@ impl FontResolver {
         Self {
             catalog: Rc::new(FontCatalog {
                 faces: faces_,
-                backend_factory,
+                components,
                 platform_data,
             }),
             fonts_: Vec::new(),
@@ -960,6 +936,7 @@ impl FontResolver {
             return unsafe { &mut *font };
         }
         let order = OrderFontFaces(
+            self.catalog.components.matching.as_deref(),
             &self.catalog.faces,
             request,
             self.queries.borrow().as_ref(),
@@ -1212,6 +1189,7 @@ fn FamilyQuery(family: &str, request: &FontRequest<'_>, locale: &str) -> SystemF
 }
 
 fn OrderFontFaces(
+    matcher: Option<&dyn IFontMatchingEngine>,
     faces: &[InputFontFace],
     request: &FontRequest<'_>,
     queries: Option<&FontQueryCollector>,
@@ -1241,21 +1219,14 @@ fn OrderFontFaces(
         for (index, face) in faces.iter().enumerate() {
             if !selected[index] && !face.family.is_empty() && EqualFamilyName(family, &face.family)
             {
-                let rank = (
-                    host_rank(face),
-                    face.italic != request.italic,
-                    FontWeightRank(face.weight, request.weight),
-                    index,
-                );
-                if best.map_or(true, |previous| {
+                if best.is_none_or(|previous| {
                     let previous_face = &faces[previous];
-                    let previous_rank = (
-                        host_rank(previous_face),
-                        previous_face.italic != request.italic,
-                        FontWeightRank(previous_face.weight, request.weight),
-                        previous,
-                    );
-                    rank < previous_rank
+                    host_rank(face)
+                        .cmp(&host_rank(previous_face))
+                        .then_with(|| matcher.map_or(std::cmp::Ordering::Equal, |matcher| {
+                            matcher.Compare(request, &face.source, &previous_face.source)
+                        }))
+                        .is_lt()
                 }) {
                     best = Some(index);
                 }
@@ -1392,17 +1363,8 @@ mod tests {
     struct DeviceMetricFactory;
     struct DeviceMetricBackend;
 
-    impl FontBackendFactory for CountingFactory {
-        fn Create(
-            &self,
-            _bytes: &crate::SharedFontBytes,
-            _face_index: u32,
-            _variations: &[FontVariation],
-            _resolved_family: &str,
-            _metrics_family: &str,
-            _weight: f64,
-            _italic: bool,
-        ) -> Arc<dyn FontBackend> {
+    impl IFontRasterEngine for CountingFactory {
+        fn Create(&self, _face: &FontFace) -> Arc<dyn FontBackend> {
             self.0.fetch_add(1, Ordering::SeqCst);
             Arc::new(TestBackend)
         }
@@ -1435,17 +1397,8 @@ mod tests {
         }
     }
 
-    impl FontBackendFactory for DeviceMetricFactory {
-        fn Create(
-            &self,
-            _bytes: &crate::SharedFontBytes,
-            _face_index: u32,
-            _variations: &[FontVariation],
-            _resolved_family: &str,
-            _metrics_family: &str,
-            _weight: f64,
-            _italic: bool,
-        ) -> Arc<dyn FontBackend> {
+    impl IFontRasterEngine for DeviceMetricFactory {
+        fn Create(&self, _face: &FontFace) -> Arc<dyn FontBackend> {
             Arc::new(DeviceMetricBackend)
         }
     }

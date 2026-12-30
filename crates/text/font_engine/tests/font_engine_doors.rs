@@ -159,7 +159,7 @@ fn ShapeFallsBackPerScriptRun() {
             RobotoFace("Roboto"),
             MinimalFace("Hebrew Fallback", FontFallbackRole::kText),
         ],
-        None,
+        Default::default(),
     );
     let description = Description("Roboto");
     let mut text = Utf16("ab");
@@ -192,7 +192,7 @@ fn FamilyOnlyFaceDoesNotServeFallback() {
             RobotoFace("Roboto"),
             MinimalFace("Hebrew Web Font", FontFallbackRole::kFamilyOnly),
         ],
-        None,
+        Default::default(),
     );
     let description = Description("Roboto");
     let text = [kAlef];
@@ -210,7 +210,7 @@ fn FamilyOnlyFaceDoesNotServeFallback() {
 #[test]
 fn ShapeAppliesCommonLigaturesFromDescription() {
     let _heap = LayoutHeapScope::new();
-    let mut engine = FontEngine::FromFaces(&[RobotoFace("Roboto")], None);
+    let mut engine = FontEngine::FromFaces(&[RobotoFace("Roboto")], Default::default());
     let text = Utf16("ffi fl");
 
     let description = Description("Roboto");
@@ -233,7 +233,7 @@ fn ShapeAppliesCommonLigaturesFromDescription() {
 #[test]
 fn SetFacesRebuildsResolvedFonts() {
     let _heap = LayoutHeapScope::new();
-    let mut engine = FontEngine::FromFaces(&[RobotoFace("Test")], None);
+    let mut engine = FontEngine::FromFaces(&[RobotoFace("Test")], Default::default());
     let description = Description("Test");
     let text = Utf16("ZZ");
     let roboto_width = Ready(engine.Shape(&Request(&engine, &description, &text, RunDirection::kLtr)))
@@ -258,7 +258,7 @@ fn SetFacesRebuildsResolvedFonts() {
 #[test]
 fn WebFontLoadMovesShapeFromPendingToReady() {
     let _heap = LayoutHeapScope::new();
-    let mut engine = FontEngine::FromFaces(&[RobotoFace("Roboto")], None);
+    let mut engine = FontEngine::FromFaces(&[RobotoFace("Roboto")], Default::default());
     engine
         .Apply(FontMutation::SetRules(vec![FontRule {
             id: 1,
@@ -301,7 +301,7 @@ fn WebFontLoadMovesShapeFromPendingToReady() {
 #[test]
 fn EnvironmentChangeRejectsStaleRequests() {
     let _heap = LayoutHeapScope::new();
-    let mut engine = FontEngine::FromFaces(&[RobotoFace("Roboto")], None);
+    let mut engine = FontEngine::FromFaces(&[RobotoFace("Roboto")], Default::default());
     let description = Description("Roboto");
     let text = Utf16("abc");
     let stale = Request(&engine, &description, &text, RunDirection::kLtr);
@@ -331,7 +331,7 @@ fn EnvironmentChangeRejectsStaleRequests() {
 #[test]
 fn ShapeRejectsInvalidRanges() {
     let _heap = LayoutHeapScope::new();
-    let mut engine = FontEngine::FromFaces(&[RobotoFace("Roboto")], None);
+    let mut engine = FontEngine::FromFaces(&[RobotoFace("Roboto")], Default::default());
     let description = Description("Roboto");
     // "a😀b": the emoji is the surrogate pair at 1..3.
     let text = [0x61, 0xD83D, 0xDE00, 0x62];
@@ -369,7 +369,7 @@ fn ShapeRejectsInvalidRanges() {
 #[test]
 fn NoUsableFontNamesRequestedFamilies() {
     let _heap = LayoutHeapScope::new();
-    let mut engine = FontEngine::FromFaces(&[], None);
+    let mut engine = FontEngine::FromFaces(&[], Default::default());
     let description = Description("Missing Family");
     let text = Utf16("abc");
 
@@ -389,7 +389,7 @@ fn NoUsableFontNamesRequestedFamilies() {
 #[test]
 fn TakeMetricsDrainsShapingCounters() {
     let _heap = LayoutHeapScope::new();
-    let mut engine = FontEngine::FromFaces(&[RobotoFace("Roboto")], None);
+    let mut engine = FontEngine::FromFaces(&[RobotoFace("Roboto")], Default::default());
     let _ = engine.TakeMetrics();
     let description = Description("Roboto");
     let text = Utf16("abc");
@@ -401,4 +401,330 @@ fn TakeMetricsDrainsShapingCounters() {
     assert!(metrics.shaped_runs >= 1);
     assert!(metrics.resolve_font_calls >= 1);
     assert_eq!(engine.TakeMetrics(), FontEngineMetrics::default());
+}
+
+#[test]
+fn InjectedSelectionAndShapingSurviveCatalogChanges() {
+    use font_engine::description::FontRequest;
+    use font_engine::embedder::{
+        FontComponents, FontRun, FontShapingEngine, IFontMatchingEngine, IFontShapingEngine, Utf16Run,
+    };
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    struct PreferHeavy;
+    impl IFontMatchingEngine for PreferHeavy {
+        fn Compare(&self, _: &FontRequest<'_>, a: &FontFace, b: &FontFace) -> std::cmp::Ordering {
+            b.weight.total_cmp(&a.weight)
+        }
+    }
+    struct Trace(AtomicUsize);
+    impl IFontShapingEngine for Trace {
+        fn Shape(&self, run: &FontRun<'_>) -> Utf16Run {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            assert_eq!(run.Source().len(), kRoboto.len());
+            assert_eq!(run.FaceIndex(), 0);
+            assert_eq!(run.Size(), kFontSize);
+            let mut result = FontShapingEngine.Shape(run);
+            // Make the override observable at the public ShapeResult boundary.
+            for glyph in &mut result.glyphs {
+                glyph.x_advance = 13 << 16;
+            }
+            result
+        }
+    }
+
+    let _heap = LayoutHeapScope::new();
+    let shaper = Arc::new(Trace(AtomicUsize::new(0)));
+    let mut heavy = RobotoFace("Test");
+    heavy.weight = 700.;
+    let mut faces = vec![RobotoFace("Test"), heavy];
+    let components = FontComponents {
+        typefaces: Some(Arc::new(font_engine::embedder::TypefaceEngine)),
+        matching: Some(Arc::new(PreferHeavy)),
+        shaping: Some(shaper.clone()),
+        raster: None,
+        outlines: None,
+    };
+    let mut engine = FontEngine::FromFaces(&faces, components);
+    let description = Description("Test");
+    for (text, expected) in [("abc", 1), ("xyz", 0)] {
+        let before = shaper.0.load(Ordering::Relaxed);
+        let text = Utf16(text);
+        let shape = Ready(engine.Shape(&Request(&engine, &description, &text, RunDirection::kLtr)));
+        assert!(shaper.0.load(Ordering::Relaxed) > before);
+        assert_near(shape.Width(), 39.0, 1e-3);
+        assert_eq!(engine.Query().FaceIndex(Glyphs(&shape)[0].font), expected);
+        faces.reverse();
+        engine.Apply(FontMutation::SetFaces(faces.clone())).unwrap();
+    }
+}
+
+#[test]
+fn MetricsOnlyCacheDoesNotInstallAShaperOnFirstUse() {
+    use font_engine::embedder::{ITypefaceEngine, SharedFontBytes, TypefaceEngine, TypefaceMetricsEngine};
+    let _heap = LayoutHeapScope::new();
+    let face = RobotoFace("Test");
+    let full = TypefaceEngine.Open(&face).Instance(16., 14., &[]);
+    let prototype = TypefaceMetricsEngine.Open(&face);
+    let metrics = prototype.Instance(16., 14., &[]);
+    assert_eq!(metrics.FaceIdentity(), prototype.FaceIdentity());
+    assert_eq!(metrics.SpecifiedSize(), 14.);
+    assert!(SharedFontBytes::ptr_eq(metrics.Source(), &face.bytes));
+    for tag in [b"OS/2", b"GPOS", b"GSUB", b"head"] {
+        let table = metrics.Table(tag).unwrap();
+        assert_eq!(table, full.Table(tag).unwrap());
+        assert!(face.bytes.as_ptr_range().contains(&table.as_ptr()));
+    }
+    assert_eq!(metrics.Table(b"MATH"), None);
+    let zero = metrics.GlyphForCharacter('0' as u32).unwrap();
+    assert_eq!(metrics.HorizontalAdvance(zero), full.HorizontalAdvance(zero));
+    assert!(full.Extents(zero).is_some());
+    assert!(metrics.Extents(zero).is_none());
+
+    let mut engine = FontEngine::FromFaces(
+        &[face],
+        font_engine::embedder::FontComponents {
+            typefaces: Some(std::sync::Arc::new(TypefaceMetricsEngine)),
+            matching: None,
+            shaping: None,
+            raster: None,
+            outlines: None,
+        },
+    );
+    let description = Description("Test");
+    let version = engine.Query().ContextVersion();
+    Ready(engine.GetMetrics(&description, version));
+    let text = Utf16("abc");
+    let request = Request(&engine, &description, &text, RunDirection::kLtr);
+    assert_eq!(Error(engine.Shape(&request)), FontError::ShapingUnavailable);
+}
+
+mod external_typeface {
+    use super::{kFontSize, Description, Ready, Request, RobotoFace, Utf16};
+    use font_engine::description::{FontFace, FontVariation};
+    use font_engine::embedder::{
+        FontComponents, FontMetric, FontRun, FontShapingEngine, GlyphExtents, IFontShapingEngine,
+        ITypeface, ITypefaceEngine, SharedFontBytes, TypefaceEngine, Utf16Glyph, Utf16Run,
+    };
+    use font_engine::{shaping::RunDirection, FontEngine};
+    use foundation::LayoutHeapScope;
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    // A single fixed-width face. It never parses the source as OpenType.
+    #[derive(Default)]
+    struct HostFaces(AtomicUsize);
+
+    struct HostFace {
+        source: SharedFontBytes,
+        size: f64,
+        specified: f64,
+        variations: Vec<FontVariation>,
+    }
+
+    impl ITypefaceEngine for HostFaces {
+        fn Open(&self, face: &FontFace) -> Arc<dyn ITypeface> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Arc::new(HostFace {
+                source: face.bytes.clone(),
+                size: 1.,
+                specified: 1.,
+                variations: face.variations.clone(),
+            })
+        }
+    }
+
+    impl ITypeface for HostFace {
+        fn Instance(
+            &self,
+            size: f64,
+            specified: f64,
+            variations: &[FontVariation],
+        ) -> Arc<dyn ITypeface> {
+            Arc::new(Self {
+                source: self.source.clone(),
+                size,
+                specified,
+                variations: variations.to_vec(),
+            })
+        }
+        fn Source(&self) -> &SharedFontBytes {
+            &self.source
+        }
+        fn FaceIndex(&self) -> u32 {
+            0
+        }
+        fn FaceIdentity(&self) -> u32 {
+            1
+        }
+        fn Size(&self) -> f64 {
+            self.size
+        }
+        fn SpecifiedSize(&self) -> f64 {
+            self.specified
+        }
+        fn Variations(&self) -> &[FontVariation] {
+            &self.variations
+        }
+        fn FamilyName(&self) -> String {
+            "Host".to_string()
+        }
+        fn UnitsPerEm(&self) -> u32 {
+            1000
+        }
+        fn GlyphCount(&self) -> u32 {
+            256
+        }
+        fn GlyphForCharacter(&self, scalar: u32) -> Option<u32> {
+            (scalar < 256 && scalar != 0).then_some(scalar)
+        }
+        fn Metric(&self, metric: FontMetric) -> Option<f64> {
+            Some(
+                self.size
+                    * match metric {
+                        FontMetric::kHorizontalAscender => 0.8,
+                        FontMetric::kHorizontalDescender => -0.2,
+                        _ => return None,
+                    },
+            )
+        }
+        fn HorizontalAdvance(&self, _: u32) -> f64 {
+            self.size * 0.5
+        }
+        fn VerticalAdvance(&self, _: u32) -> f64 {
+            -self.size
+        }
+        fn Extents(&self, _: u32) -> Option<GlyphExtents> {
+            Some(GlyphExtents {
+                x_bearing: 0.,
+                y_bearing: self.size * 0.8,
+                width: self.size * 0.5,
+                height: -self.size,
+            })
+        }
+    }
+
+    struct HostShape;
+
+    impl IFontShapingEngine for HostShape {
+        fn Shape(&self, run: &FontRun) -> Utf16Run {
+            assert_eq!(run.Source().as_ref(), b"opaque-face");
+            assert_eq!(run.Size(), kFontSize);
+            Utf16Run {
+                direction: 4, // HB_DIRECTION_LTR
+                script: 0,
+                glyphs: run
+                    .range
+                    .clone()
+                    .map(|cluster| Utf16Glyph {
+                        id: run.text[cluster as usize] as u32,
+                        cluster,
+                        unsafe_to_break: false,
+                        x_advance: 8 << 16,
+                        y_advance: 0,
+                        x_offset: 0,
+                        y_offset: 0,
+                    })
+                    .collect(),
+            }
+        }
+    }
+
+    fn cache(
+        face: &FontFace,
+        typefaces: Arc<dyn ITypefaceEngine>,
+        shaping: Arc<dyn IFontShapingEngine>,
+    ) -> FontEngine {
+        FontEngine::FromFaces(
+            std::slice::from_ref(face),
+            FontComponents {
+                typefaces: Some(typefaces),
+                shaping: Some(shaping),
+                matching: None,
+                raster: None,
+                outlines: None,
+            },
+        )
+    }
+
+    fn width(engine: &mut FontEngine) -> f32 {
+        let description = Description("Host");
+        let text = Utf16("ABC");
+        let request = Request(engine, &description, &text, RunDirection::kLtr);
+        Ready(engine.Shape(&request)).Width()
+    }
+
+    #[test]
+    fn OpaqueFaceSupportsMetricsAndExternalShaping() {
+        let _heap = LayoutHeapScope::new();
+        let face = FontFace {
+            family: "Host".into(),
+            bytes: SharedFontBytes::from_static(b"opaque-face"),
+            ..Default::default()
+        };
+        let faces = Arc::new(HostFaces::default());
+        let mut engine = cache(&face, faces.clone(), Arc::new(HostShape));
+        assert_eq!(faces.0.load(Ordering::Relaxed), 0);
+        let version = engine.Query().ContextVersion();
+        let metrics = Ready(engine.GetMetrics(&Description("Host"), version));
+        assert_eq!(metrics.ZeroWidth(), 8.);
+        assert_eq!(width(&mut engine), 24.);
+        let mut smaller = Description("Host");
+        smaller.SetComputedSize(12.);
+        smaller.SetSpecifiedSize(12.);
+        smaller.SetAdjustedSize(12.);
+        assert_eq!(Ready(engine.GetMetrics(&smaller, version)).ZeroWidth(), 6.);
+        assert_eq!(faces.0.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn BuiltInShaperCanBorrowAnExternalFacesOpenTypeSource() {
+        let _heap = LayoutHeapScope::new();
+        let face = RobotoFace("Host");
+        let shaper = Arc::new(FontShapingEngine);
+        let mut native = cache(&face, Arc::new(TypefaceEngine), shaper.clone());
+        let mut external = cache(&face, Arc::new(HostFaces::default()), shaper);
+        let expected = width(&mut native);
+        assert!(expected > 0.);
+        assert_eq!(width(&mut external), expected);
+    }
+}
+
+#[test]
+fn VectorTextBorrowsTheCatalogAndKeepsUtf8ClustersAcrossFallback() {
+    use font_engine::description::FontUnicodeRange;
+    use font_engine::embedder::{
+        ClipTextRequest, FontOutlineEngine, IFontOutlineEngine, TextDirection,
+    };
+
+    let mut accent = RobotoFace("Accent");
+    accent.unicode_ranges = vec![FontUnicodeRange {
+        start: 0xe9,
+        end: 0xe9,
+    }];
+    let fonts = [RobotoFace("Body"), accent];
+    let families = ["Accent".to_owned(), "Body".to_owned()];
+    let request = ClipTextRequest {
+        text: "é A",
+        families: &families,
+        size: 16.,
+        weight: 400.,
+        italic: false,
+        direction: TextDirection::kLtr,
+        language: "fr",
+    };
+    let glyphs = FontOutlineEngine.Shape(&request, &fonts).unwrap();
+    assert_eq!(
+        glyphs.iter().map(|g| g.cluster).collect::<Vec<_>>(),
+        [0, 2, 3]
+    );
+    assert!(glyphs[0].advance > 0. && !glyphs[0].commands.is_empty());
+    assert!(glyphs[1].advance > 0. && glyphs[1].commands.is_empty());
+    assert!(glyphs[2].advance > 0. && !glyphs[2].commands.is_empty());
+    assert!(FontOutlineEngine.Shape(&request, &fonts[1..]).is_err());
 }

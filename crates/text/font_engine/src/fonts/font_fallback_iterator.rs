@@ -509,6 +509,7 @@ pub(crate) mod tests {
         let bytes = crate::tests::MinimalFontBytes(char::from_u32(character).unwrap());
         let raw = Arc::new(OpenTypeFont::new(&bytes, 0, 16.0, &[]));
         let platform = MakeGarbageCollected(FontPlatformData::new(
+            Some(std::sync::Arc::new(crate::embedder::FontShapingEngine)),
             raw,
             None,
             16.0,

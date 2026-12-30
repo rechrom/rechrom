@@ -8,6 +8,7 @@
 
 mod job;
 pub use job::{DecodeJob, DecodeWakeSlot, Wake};
+pub use web_font::{IWebFontEngine, WebFontEngine};
 
 use image_decoders::image_decoder::{DecodedImage, ImageDecodeInput, ImageDecoder};
 use image_resource::{
@@ -138,36 +139,36 @@ impl Default for DecodeEngine {
 }
 
 impl DecodeEngine {
-    /// An unconfigured engine is sufficient for document/script-only resource
-    /// users. Asset decode attempts fail explicitly.
+    /// Standalone loaders use the standard web font decoder.
     pub fn new() -> Self {
-        Self {
-            execution: None,
-            background_bitmap: None,
-            bitmap_decoder: None,
-            document_image_decoder: None,
-            web_font_decoder: web_font::WebFontDecoder::new(),
-            document_images: RefCell::new(BTreeMap::new()),
-            bitmap_rasterizer: None,
-            video_frame_decoder: None,
-        }
+        Self::assemble(None, None, Some(Arc::new(WebFontEngine)))
     }
 
     pub fn WithDecoders(
         bitmap_decoder: Rc<RefCell<dyn ImageDecoder>>,
         document_image_decoder: Rc<RefCell<dyn DocumentImageDecoder>>,
     ) -> Self {
-        Self::WithImageDecoders(Some(bitmap_decoder), Some(document_image_decoder))
+        Self::assemble(
+            Some(bitmap_decoder),
+            Some(document_image_decoder),
+            Some(Arc::new(WebFontEngine)),
+        )
     }
 
-    pub fn WithImageDecoders(
+    pub fn assemble(
         bitmap_decoder: Option<Rc<RefCell<dyn ImageDecoder>>>,
         document_image_decoder: Option<Rc<RefCell<dyn DocumentImageDecoder>>>,
+        web_fonts: Option<Arc<dyn IWebFontEngine>>,
     ) -> Self {
         Self {
+            web_font_decoder: web_font::WebFontDecoder::new(web_fonts),
             bitmap_decoder,
             document_image_decoder,
-            ..Self::new()
+            execution: None,
+            background_bitmap: None,
+            document_images: RefCell::new(BTreeMap::new()),
+            bitmap_rasterizer: None,
+            video_frame_decoder: None,
         }
     }
 
@@ -249,9 +250,8 @@ impl DecodeEngine {
             .execution
             .as_ref()
             .map_or(&inline, |executor| executor.as_ref());
-        DecodeJob::start(executor, wake, "FontDecode", move || {
-            web_font::WebFontDecoder::new().Decode(bytes)
-        })
+        let decoder = self.web_font_decoder.clone();
+        DecodeJob::start(executor, wake, "FontDecode", move || decoder.Decode(bytes))
     }
     pub fn BeginImageDecode(
         &self,
@@ -724,6 +724,25 @@ mod tests {
                 effects: vec![DocumentImageEffect::RequestBeginFrame],
             })
         }
+    }
+
+    #[test]
+    fn font_jobs_and_binary_faces_share_the_injected_decoder_and_validation() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        struct Decoder(AtomicUsize);
+        impl IWebFontEngine for Decoder {
+            fn Decode(&self, bytes: Vec<u8>) -> io::Result<Vec<u8>> {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                Ok(bytes)
+            }
+        }
+        let decoder = Arc::new(Decoder(AtomicUsize::new(0)));
+        let engine = DecodeEngine::assemble(None, None, Some(decoder.clone()));
+        let invalid = b"bad font".to_vec();
+        assert!(engine.GetWebFontDecoder().Decode(invalid.clone()).is_err());
+        let mut job = engine.BeginFontDecode(Default::default(), invalid);
+        assert!(job.poll().unwrap().is_err());
+        assert_eq!(decoder.0.load(Ordering::Relaxed), 2);
     }
 
     #[test]

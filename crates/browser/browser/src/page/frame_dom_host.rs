@@ -858,7 +858,9 @@ impl webapi::dom_bindings::SystemClipboardHost for FrameSystemClipboard {
         let end = end.min(units.len());
         let start = start.min(end);
         interaction::clipboard::CreateStrictlyProcessedMarkupWithContext(
-            &crate::markup_sanitization::BrowserMarkupSanitizationHost,
+            &crate::markup_sanitization::BrowserMarkupSanitizationHost(
+                self.document.upgrade()?.Frame()?.Page()?.FrameEnvironment().font_components.clone(),
+            ),
             &units,
             start,
             end,

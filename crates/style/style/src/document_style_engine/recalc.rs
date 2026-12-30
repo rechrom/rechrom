@@ -801,7 +801,7 @@ impl DocumentStyleEngine {
                         collaborators.image_resolver = Some(&resolver_images);
                         collaborators.property_registry = Some(&self.property_registry);
                         collaborators.function_registry = function_registry;
-                        collaborators.font_metrics = self.font_metrics.as_deref();
+                        collaborators.font_metrics = self.font_selector.Resolver();
                         let animation_samples = document.AnimationStyles(document.Node(index).Id());
                         let animation_interpolations = if animation_samples.is_empty() {
                             Ok(None)
@@ -1364,7 +1364,7 @@ impl DocumentStyleEngine {
                                         collaborators.property_registry =
                                             Some(&self.property_registry);
                                         collaborators.function_registry = function_registry;
-                                        collaborators.font_metrics = self.font_metrics.as_deref();
+                                        collaborators.font_metrics = self.font_selector.Resolver();
                                         collaborators.matched_properties_cache =
                                             Some(self.matched_properties_cache.clone());
                                         collaborators.selectors = Some(self.selectors.clone());
@@ -1479,21 +1479,23 @@ impl DocumentStyleEngine {
                         // the same canonical DisplayLockContext and adjusts its
                         // ComputedStyle owner before the source difference.
                         style = document.AdjustInputImageStyle(index, style);
-                        match document.DateTimeEditCustomStyle(
-                            index,
-                            unsafe { &*style.Get() },
-                            &DateTimeTextMetrics(self.font_metrics.as_deref()),
-                            media.device_pixel_ratio,
-                        ) {
-                            Ok(Some(custom)) => style = custom,
-                            Ok(None) => {}
-                            Err(
-                                dom::persistent_document::DateTimeCustomStyleError::FontPending,
-                            ) => return Err(DocumentStyleError::FontPending),
-                            Err(_) => {
-                                return Err(DocumentStyleError::Unsupported(
-                                    "date-time-native-custom-style",
-                                ));
+                        if let Some(metrics) = self.font_selector.TextMeasurement() {
+                            match document.DateTimeEditCustomStyle(
+                                index,
+                                unsafe { &*style.Get() },
+                                &metrics,
+                                media.device_pixel_ratio,
+                            ) {
+                                Ok(Some(custom)) => style = custom,
+                                Ok(None) => {}
+                                Err(
+                                    dom::persistent_document::DateTimeCustomStyleError::FontPending,
+                                ) => return Err(DocumentStyleError::FontPending),
+                                Err(_) => {
+                                    return Err(DocumentStyleError::Unsupported(
+                                        "date-time-native-custom-style",
+                                    ));
+                                }
                             }
                         }
 
@@ -1514,8 +1516,8 @@ impl DocumentStyleEngine {
                                 let option_owner = document.SelectOptionStyleOwner(select);
                                 let option_style = option_owner.borrow();
                                 let height = self
-                                    .font_metrics
-                                    .as_ref()
+                                    .font_selector
+                                    .Resolver()
                                     .and_then(|resolver| {
                                         resolver.Metrics(parent.GetFontDescription())
                                     })

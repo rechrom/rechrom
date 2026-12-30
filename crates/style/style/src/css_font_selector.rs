@@ -16,116 +16,136 @@
 //! consumed and style must be recalculated for font metrics.
 #![allow(non_snake_case)]
 use crate::resolver::style_builder::FontMetricsResolver;
+use dom::persistent_document::{DateTimeCustomStyleError, DateTimeCustomStyleTextMetrics};
+use font_engine::description::{FontDescription, FontMetrics};
+use font_engine::embedder::{ITextMeasurementEngine, StyleFontComponents};
+use font_engine::{FontCompute, FontEngineHandle};
+use layout_style::style::computed_style::ComputedStyle;
 use std::cell::Cell;
 
 pub(crate) struct CSSFontSelector {
-    /// FontCache. The handle's identity is the selector's for its whole
-    /// life: StyleEngine never compares or rebinds it per update.
-    font_engine: font_engine::FontEngineHandle,
-    /// A metric lookup missed and Style consumed a provisional value; the
-    /// style must be recalculated once the face is admitted. A WillUse-only
-    /// miss does not set it: Layout can proceed with the admitted face.
+    components: StyleFontComponents,
+    font_engine: Option<FontEngineHandle>,
+    // A WillUse-only miss does not set this. Only a consumed provisional
+    // metric or a measured width needs another style pass after admission.
     metrics_pending: Cell<bool>,
 }
 
 impl CSSFontSelector {
-    /// cpp: CSSFontSelector::CSSFontSelector(const TreeScope&), created by
-    /// StyleEngine's constructor for its Document.
-    pub(crate) fn new(font_engine: font_engine::FontEngineHandle) -> Self {
+    pub(crate) fn new(components: StyleFontComponents) -> Self {
         Self {
-            font_engine,
+            components,
+            font_engine: None,
             metrics_pending: Cell::new(false),
         }
     }
 
-    /// CSSFontSelector's FontCache: the handle this selector asks.
-    pub(crate) fn FontEngine(&self) -> &font_engine::FontEngineHandle {
-        &self.font_engine
+    pub(crate) fn Components(&self) -> &StyleFontComponents {
+        &self.components
     }
 
-    /// The pending flag for the caller's font-metrics retry, cleared.
+    pub(crate) fn Attach(&mut self, engine: FontEngineHandle) {
+        debug_assert!(self.font_engine.is_none());
+        self.font_engine = Some(engine);
+    }
+
+    pub(crate) fn Detach(&mut self) {
+        self.font_engine = None;
+        self.metrics_pending.set(false);
+    }
+
+    pub(crate) fn FontEngine(&self) -> Option<&FontEngineHandle> {
+        self.font_engine.as_ref()
+    }
+
+    pub(crate) fn Resolver(&self) -> Option<&dyn FontMetricsResolver> {
+        self.font_engine.as_ref()?;
+        Some(self)
+    }
+
+    pub(crate) fn TextMeasurement(&self) -> Option<impl DateTimeCustomStyleTextMetrics + '_> {
+        Some(DateTimeTextMetrics {
+            selector: self,
+            measurement: self.components.measurement.as_deref()?,
+        })
+    }
+
     pub(crate) fn TakeMetricsPending(&self) -> bool {
         self.metrics_pending.replace(false)
+    }
+
+    fn Lookup(&self, description: &FontDescription, consumed: bool) -> Option<FontMetrics> {
+        let metrics = self.components.metrics.as_deref()?;
+        self.FontEngine()?
+            .with_mut(|engine| match metrics.GetMetrics(engine, description) {
+                FontCompute::Ready(metrics) => Some(metrics),
+                FontCompute::Pending(pending) => {
+                    engine.QueueSystemQueries(&pending);
+                    if consumed {
+                        self.metrics_pending.set(true);
+                    }
+                    None
+                }
+                FontCompute::Error(_) => None,
+            })
     }
 }
 
 impl FontMetricsResolver for CSSFontSelector {
     /// cpp: CSSFontSelector::WillUseFontData -> FontCache.
-    fn WillUseFont(&self, description: &font_engine::description::FontDescription) {
-        self.font_engine.with_mut(|engine| {
-            let version = engine.Query().ContextVersion();
-            if let font_engine::FontCompute::Pending(pending) =
-                engine.GetMetrics(description, version)
-            {
-                engine.QueueSystemQueries(&pending);
-            }
-        });
+    fn WillUseFont(&self, description: &FontDescription) {
+        self.Lookup(description, false);
     }
 
     /// cpp: FontBuilder::CreateFont -> Font::PrimaryFont()->GetFontMetrics()
     /// for the ex / ch / ic / cap units (font_size_functions.cc).
-    fn Metrics(
-        &self,
-        description: &font_engine::description::FontDescription,
-    ) -> Option<font_engine::description::FontMetrics> {
-        let result = self.font_engine.with_mut(|engine| {
-            let version = engine.Query().ContextVersion();
-            let result = engine.GetMetrics(description, version);
-            if let font_engine::FontCompute::Pending(pending) = &result {
-                engine.QueueSystemQueries(pending);
-            }
-            result
-        });
-        match result {
-            font_engine::FontCompute::Ready(metrics) => Some(metrics),
-            font_engine::FontCompute::Pending(_) => {
-                self.metrics_pending.set(true);
-                None
-            }
-            font_engine::FontCompute::Error(_) => None,
-        }
+    fn Metrics(&self, description: &FontDescription) -> Option<FontMetrics> {
+        self.Lookup(description, true)
     }
 
-    /// cpp: core/layout/text_utils.cc ComputeTextWidth, measured through the
-    /// same FontCache.
-    fn TextWidth(
-        &self,
-        description: &font_engine::description::FontDescription,
-        text: &[u16],
-        direction: foundation::TextDirection,
-        directional_override: bool,
-    ) -> font_engine::FontCompute<f32> {
-        let measurement = self.font_engine.with_mut(|engine| {
-            let measurement =
-                engine.MeasureTextForStyle(description, text, direction, directional_override);
-            if let Ok(measurement) = &measurement {
-                engine.QueueSystemQueries(&measurement.pending);
-            }
-            measurement
-        });
-        match measurement {
-            Ok(measurement) => {
-                // A text width is font-dependent even when an admitted
-                // fallback supplied it: a newly completed face must remeasure
-                // before Layout consumes the computed style.
-                self.metrics_pending.set(true);
-                match measurement.width {
-                    Some(width) => font_engine::FontCompute::Ready(width),
-                    None => font_engine::FontCompute::Pending(measurement.pending),
-                }
-            }
-            Err(error) => font_engine::FontCompute::Error(error),
-        }
-    }
-
-    /// cpp: FontCache's renderer-preference statics (font_cache.h), read by
-    /// LayoutThemeFontProviderWin for the system font keywords.
     fn SystemFontSettings(
         &self,
     ) -> Option<std::sync::Arc<font_engine::system::SystemFontSettings>> {
         Some(
-            self.font_engine
+            self.FontEngine()?
                 .with_mut(|engine| engine.SystemFontSettings().clone()),
         )
+    }
+}
+
+/// text_utils.cc:14-24. Use the original style before inherited child style
+/// exists. The binding borrows both the selector and the measuring engine.
+struct DateTimeTextMetrics<'a> {
+    selector: &'a CSSFontSelector,
+    measurement: &'a dyn ITextMeasurementEngine,
+}
+
+impl DateTimeCustomStyleTextMetrics for DateTimeTextMetrics<'_> {
+    fn TextWidth(
+        &self,
+        text: &[u16],
+        original: &ComputedStyle,
+    ) -> Result<f32, DateTimeCustomStyleError> {
+        use DateTimeCustomStyleError as E;
+        if text.is_empty() {
+            return Ok(0.);
+        }
+        let cache = self.selector.FontEngine().ok_or(E::FontUnavailable)?;
+        cache.with_mut(|engine| {
+            let measurement = self
+                .measurement
+                .TextWidth(
+                    engine,
+                    original.GetFontDescription(),
+                    text,
+                    original.RtlOrdering() == style_values::EOrder::kVisual,
+                )
+                .map_err(|_| E::FontUnavailable)?;
+            engine.QueueSystemQueries(&measurement.pending);
+            // Even a successful fallback width must be measured again if
+            // completing the queued queries changes the admitted faces.
+            self.selector.metrics_pending.set(true);
+            measurement.width.ok_or(E::FontPending)
+        })
     }
 }

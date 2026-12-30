@@ -28,7 +28,7 @@ use crate::fonts::script_run_iterator::ScriptShortName;
 use crate::fonts::simple_font_data::SimpleFontData;
 use text_break::character::Character;
 use text_break::character_break_iterator::CharacterBreakIterator;
-use crate::text::implementation::harfrust_shaper::{shape_utf16, Utf16Run};
+use crate::engine::components::{FontRun, Utf16Run};
 use text_break::layout_locale::LayoutLocale;
 use crate::text::implementation::harfrust_shaper::TextDirection as ShapingDirection;
 
@@ -37,38 +37,6 @@ const HB_DIRECTION_TTB: i32 = 6;
 const USCRIPT_HAN: i32 = 17;
 const USCRIPT_SIMPLIFIED_HAN: i32 = 73;
 const USCRIPT_TRADITIONAL_HAN: i32 = 74;
-
-/// Source: harfbuzz_shaper.cc ShapeRange / HarfBuzzFace::GetScaledFont.
-///
-/// Shapes the final UTF-16 range with the face's scaled font: the platform
-/// strike's advances when HarfBuzzFace installs them, the ptem of the
-/// specified CSS size, and the resolved feature list.
-fn ShapeUtf16WithHarfBuzz(
-    data: &SimpleFontData,
-    units: &[u16],
-    start: u32,
-    end: u32,
-    direction: ShapingDirection,
-    language: Option<&str>,
-    script: Option<&str>,
-    features: &[FontFeatureRange],
-) -> Utf16Run {
-    let face = data.PlatformData().GetHarfBuzzFace();
-    assert!(!face.is_null(), "HarfBuzz face allocation failed");
-    let face = unsafe { &*face };
-    shape_utf16(
-        data.PlatformData().RawFont(),
-        face.ScaledFontScale(),
-        face.ScaledFontFuncs(),
-        units,
-        start,
-        end,
-        direction,
-        language,
-        script,
-        features,
-    )
-}
 
 // cpp: font_engine/fonts/shaping/harfbuzz_shaper.cc:185-201
 fn ApplyFontVariantEmojiOnFallbackPriority(
@@ -176,11 +144,9 @@ fn UnmatchedVariationSequence(
     let font = data.PlatformData().RawFont();
     // A font without a stream has no cmap format 14 or color tables to
     // inspect. The platform supplies the default presentation.
-    if font.PlatformFont().is_some() {
+    if font.Source().platform_font().is_some() {
         return false;
     }
-    let face = font.HarfRustFont();
-    let map = face.charmap();
     let mut index = start;
     while index < end {
         let (base, next) = DecodeCodepoint(units, index, end);
@@ -188,12 +154,10 @@ fn UnmatchedVariationSequence(
         if let Some(selector) = mode.Selector(base, explicit) {
             // Blink's font callback emits kUnmatchedVSGlyphId only if the
             // base is present but its requested variation is unsupported.
-            if map.map_unicode(base).is_some() && map.map_unicode_variant(base, selector).is_none() {
-                use read_fonts::TableProvider;
-                let tables = face.tables();
+            if font.GlyphForCharacter(base).is_some() && !font.HasVariationSequence(base, selector) {
                 let has_color = [b"COLR", b"CBDT", b"sbix"]
                     .iter()
-                    .any(|tag| tables.data_for_tag(harfrust::Tag::new(tag)).is_some());
+                    .any(|tag| font.Table(tag).is_some());
                 let wrong_presentation = match selector {
                     0xfe0e => has_color,
                     0xfe0f => !has_color,
@@ -405,7 +369,6 @@ impl HarfBuzzShaper {
         font_features: &[FontFeatureRange],
         variation_mode: VariationSelectorMode,
     ) -> Utf16Run {
-        let font = data.PlatformData().RawFont();
         // Chromium prepends face-resolved variant features, then appends the
         // FontDescription features so explicit CSS settings retain priority.
         let mut features =
@@ -483,31 +446,18 @@ impl HarfBuzzShaper {
         let has_variation_selector = shaping_text[shaping_start as usize..shaping_end as usize]
             .iter()
             .any(|unit| matches!(*unit, 0x180b..=0x180d | 0xfe00..=0xfe0f | 0xdb40));
-        let mut result = if has_variation_selector {
-            shape_utf16(
-                font,
-                font.Scale(),
-                None,
-                shaping_text,
-                shaping_start,
-                shaping_end,
-                ShapingDirectionFromHarfBuzz(hb_direction),
-                Some(language),
-                script,
-                &features,
-            )
-        } else {
-            ShapeUtf16WithHarfBuzz(
-                data,
-                shaping_text,
-                shaping_start,
-                shaping_end,
-                ShapingDirectionFromHarfBuzz(hb_direction),
-                Some(language),
-                script,
-                &features,
-            )
+        let platform = data.PlatformData();
+        let run = FontRun {
+            platform,
+            text: shaping_text,
+            range: shaping_start..shaping_end,
+            direction: ShapingDirectionFromHarfBuzz(hb_direction),
+            language: Some(language),
+            script,
+            features: &features,
+            use_parent: has_variation_selector,
         };
+        let mut result = run.Shape();
         if transformed {
             for glyph in &mut result.glyphs {
                 glyph.cluster = source_indices[glyph.cluster as usize];
@@ -976,16 +926,13 @@ impl HarfBuzzShaper {
         glyphs.clear();
         let text = self.text_.clone();
         let units = text.Span16().expect("non-null shape text");
-        let font = data.PlatformData().RawFont();
         let language = locale.Ascii();
-        let buffer = shape_utf16(
-            font,
-            font.Scale(),
-            None,
-            units,
-            0,
-            units.len() as u32,
-            if is_horizontal {
+        let buffer = FontRun {
+            platform: data.PlatformData(),
+            text: units,
+            range: 0..units.len() as u32,
+            use_parent: true,
+            direction: if is_horizontal {
                 if IsLtr(direction) {
                     ShapingDirection::kLtr
                 } else {
@@ -994,8 +941,8 @@ impl HarfBuzzShaper {
             } else {
                 ShapingDirection::kTtb
             },
-            Some(&language),
-            if script == USCRIPT_HAN
+            language: Some(&language),
+            script: if script == USCRIPT_HAN
                 || script == USCRIPT_SIMPLIFIED_HAN
                 || script == USCRIPT_TRADITIONAL_HAN
             {
@@ -1003,8 +950,8 @@ impl HarfBuzzShaper {
             } else {
                 None
             },
-            &[],
-        );
+            features: &[],
+        }.Shape();
         for info in &buffer.glyphs {
             glyphs.push(GlyphData {
                 cluster: info.cluster,
@@ -1132,6 +1079,7 @@ mod tests {
         PLATFORM_BATCH_CALLS.store(0, Ordering::Relaxed);
         let bytes = Build(false, 0, 'A' as u32, false, false);
         let platform = MakeGarbageCollected(FontPlatformData::new(
+            Some(std::sync::Arc::new(crate::embedder::FontShapingEngine)),
             Arc::new(OpenTypeFont::new(&bytes, 0, 16.0, &[])),
             Some(Arc::new(FixedAdvanceBackend)),
             16.0,
@@ -1247,6 +1195,7 @@ mod tests {
         )
         .unwrap();
         let fallback = SimpleFontData::Create(MakeGarbageCollected(FontPlatformData::new(
+            Some(std::sync::Arc::new(crate::embedder::FontShapingEngine)),
             Arc::new(OpenTypeFont::new(&bytes, 0, 16.0, &[])),
             None,
             16.0,
@@ -1417,6 +1366,7 @@ mod tests {
         bytes.extend_from_slice(&cmap);
         let raw = Arc::new(OpenTypeFont::new(&bytes, 0, 16.0, &[]));
         let platform = MakeGarbageCollected(FontPlatformData::new(
+            Some(std::sync::Arc::new(crate::embedder::FontShapingEngine)),
             raw,
             None,
             16.0,

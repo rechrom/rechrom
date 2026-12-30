@@ -18,7 +18,7 @@ use super::glyph_metrics_map::GlyphMetricsMap;
 use super::shaping::han_kerning::FontData as HanKerningFontData;
 use super::shaping::ng_shape_cache::NGShapeCache;
 use text_break::layout_locale::LayoutLocale;
-use crate::text::implementation::opentype_font::{FontMetric, OpenTypeFont};
+use crate::embedder::{FontMetric, ITypeface};
 use gfx::{PointF, SizeF};
 use foundation::{
     LayoutUnit, MakeGarbageCollected, Member, TextDirection, Traceable, Visitor,
@@ -80,7 +80,11 @@ pub struct SimpleFontData {
     small_caps_: Member<SimpleFontData>,
     emphasis_mark_: Member<SimpleFontData>,
     custom_font_data_: Member<CustomFontData>,
+    // As with the eagerly cached ZeroGlyph, CSS reads an admitted face's
+    // metric. Keep the lazy glyph lookup on the producer so a CSS consumer
+    // without any SimpleFontData producer need not link a font parser.
     ideographic_inline_size_: OnceLock<Option<f32>>,
+    compute_ideographic_size_: fn(&SimpleFontData) -> Option<f32>,
     ideographic_advance_width_: OnceLock<Option<f32>>,
     ideographic_advance_height_: OnceLock<Option<f32>>,
     normalized_typo_ascent_descent_: RefCell<FontHeight>,
@@ -89,13 +93,13 @@ pub struct SimpleFontData {
 }
 
 // cpp: font_engine/fonts/simple_font_data.cc:30-54
-fn PositiveMetric(font: &OpenTypeFont, metric: FontMetric, fallback: f32) -> f32 {
+fn PositiveMetric(font: &dyn ITypeface, metric: FontMetric, fallback: f32) -> f32 {
     font.Metric(metric)
         .map_or(fallback, |value| (value as f32).abs())
 }
 
-fn TypoAscenderAndDescender(font: &OpenTypeFont) -> Option<(i16, i16)> {
-    let os2 = font.CopyTable(0x4f53_2f32);
+fn TypoAscenderAndDescender(font: &dyn ITypeface) -> Option<(i16, i16)> {
+    let os2 = font.Table(b"OS/2")?;
     if os2.len() < 72 {
         return None;
     }
@@ -121,6 +125,7 @@ impl SimpleFontData {
             emphasis_mark_: Member::default(),
             custom_font_data_: Member::default(),
             ideographic_inline_size_: OnceLock::new(),
+            compute_ideographic_size_: Self::ComputeIdeographicInlineSize,
             ideographic_advance_width_: OnceLock::new(),
             ideographic_advance_height_: OnceLock::new(),
             normalized_typo_ascent_descent_: RefCell::new(FontHeight::default()),
@@ -486,13 +491,15 @@ impl SimpleFontData {
         })
     }
     pub fn IdeographicInlineSize(&self) -> &Option<f32> {
-        self.ideographic_inline_size_.get_or_init(|| {
-            if self.PlatformData().Orientation() == FontOrientation::kVerticalUpright {
-                *self.IdeographicAdvanceHeight()
-            } else {
-                *self.IdeographicAdvanceWidth()
-            }
-        })
+        self.ideographic_inline_size_
+            .get_or_init(|| (self.compute_ideographic_size_)(self))
+    }
+    fn ComputeIdeographicInlineSize(&self) -> Option<f32> {
+        if self.PlatformData().Orientation() == FontOrientation::kVerticalUpright {
+            *self.IdeographicAdvanceHeight()
+        } else {
+            *self.IdeographicAdvanceWidth()
+        }
     }
     pub fn TextAutoSpaceInlineSize(&self) -> f32 {
         self.IdeographicInlineSize()

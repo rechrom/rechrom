@@ -33,6 +33,11 @@ fn exported_engine_pairs_satisfy_their_contracts() {
     check!(IFrameLoaderEngine, FrameLoaderEngine);
     check!(IDocumentEngine, DocumentEngine);
     check!(IStyleEngine, StyleEngine);
+    check!(IFontMatchingEngine, FontMatchingEngine);
+    check!(IFontShapingEngine, FontShapingEngine);
+    check!(IWebFontEngine, WebFontEngine);
+    check!(IFontMetricsEngine, FontMetricsEngine);
+    check!(ITextMeasurementEngine, TextMeasurementEngine);
     check!(ILayoutEngine, LayoutEngine);
     check!(IPaintEngine, PaintEngine);
     check!(IInteractionEngine, InteractionEngine);
@@ -363,6 +368,87 @@ fn injected_engines_drive_updates_after_navigation() {
             }
             for calls in [&css, &geometry] {
                 assert!(calls.applied.get() > 0 && calls.queried.get() > 0);
+            }
+        }
+    });
+}
+
+/// The document factory must keep the selected font services across commits.
+/// Otherwise the first navigation silently restores native text measurement.
+#[test]
+fn style_font_components_survive_document_replacement() {
+    use font_engine::{
+        description::FontDescription, shaping::StyleTextMeasurement, FontEngine, FontError,
+    };
+
+    struct Width(Cell<usize>);
+    impl crate::ITextMeasurementEngine for Width {
+        fn TextWidth(
+            &self,
+            cache: &mut FontEngine,
+            description: &FontDescription,
+            text: &[u16],
+            directional_override: bool,
+        ) -> Result<StyleTextMeasurement, FontError> {
+            assert!(!text.is_empty());
+            self.0.set(self.0.get() + 1);
+            crate::ITextMeasurementEngine::TextWidth(
+                &crate::TextMeasurementEngine, cache, description, text, directional_override,
+            )
+        }
+    }
+
+    if !foundation::RuntimeEnabledFeatures::InputMultipleFieldsUIEnabled() {
+        return;
+    }
+    crate::test_thread::run(|| {
+        for (metrics, enabled) in [(false, false), (true, false), (true, true)] {
+            let services = crate::FontServices::new(
+                crate::FontComponents {
+                    typefaces: if enabled {
+                        Some(std::sync::Arc::new(crate::TypefaceEngine))
+                    } else if metrics {
+                        Some(std::sync::Arc::new(crate::TypefaceMetricsEngine))
+                    } else {
+                        None
+                    },
+                    matching: metrics.then(|| std::sync::Arc::new(crate::FontMatchingEngine) as _),
+                    shaping: enabled.then(|| std::sync::Arc::new(crate::FontShapingEngine) as _),
+                    raster: None,
+                    outlines: None,
+                },
+                None,
+            );
+            let context = crate::BrowserContext::new(None, crate::ContextOptions::new(services.into()));
+            let widths = Rc::new(Width(Cell::new(0)));
+            let mut rendering = navigation_engines();
+            let fonts = crate::StyleFontComponents {
+                metrics: if metrics { Some(Rc::new(crate::FontMetricsEngine)) } else { None },
+                measurement: if enabled { Some(widths.clone()) } else { None },
+            };
+            let style = crate::StyleEngine::assemble(&rendering.document.borrow(), fonts);
+            rendering.style = Some(Rc::new(RefCell::new(style)));
+            let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
+            for kind in ["date", "time"] {
+                widths.0.set(0);
+                page.ParseDocumentSource(&format!("<!doctype html><input type={kind}>"))
+                    .unwrap();
+                page.UpdateStyle().unwrap();
+                let owner = page.Document();
+                let tree = owner.GetDocument();
+                let edit = (0..tree.NodeCount())
+                    .find(|&n| tree.HasDateTimeEditCustomStyle(n))
+                    .unwrap();
+                let style = tree
+                    .ResolvedStyleFor(edit)
+                    .unwrap()
+                    .ComputedStyle()
+                    .unwrap();
+                assert_eq!(widths.0.get() > 0, enabled);
+                assert_eq!(style.CustomStyleCallbackDependsOnFont(), enabled);
+                if enabled {
+                    assert!(style.Width().IsFixed() && style.Width().Pixels() > 0.);
+                }
             }
         }
     });

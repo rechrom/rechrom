@@ -58,7 +58,7 @@ pub(crate) use web_fonts::WebFontFace;
 
 pub(crate) use fonts::font::Font;
 pub(crate) use fonts::font_backend::{
-    FontBackend, FontBackendFactory, FontBackendGlyphMetrics, FontBackendMetrics, FontVariation,
+    FontBackend, IFontRasterEngine, FontBackendGlyphMetrics, FontBackendMetrics, FontVariation,
 };
 pub(crate) use fonts::font_description::FontDescription;
 pub(crate) use fonts::font_fallback_metadata::{FontFallbackMetadata, FontFallbackRole};

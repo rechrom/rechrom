@@ -237,7 +237,7 @@ pub(crate) fn FixtureFontEngine(host: &PageHostEnvironment) -> font_engine::Font
         }
         let mut engine = font_engine::FontEngine::new(
             font_engine::mutation::FontContextVersion::default(),
-            host.environment.font_backend_factory.clone(),
+            host.environment.font_components.clone(),
         );
         engine
             .Apply(font_engine::mutation::FontMutation::SetFaces(
@@ -1859,7 +1859,7 @@ mod font_tests {
                 calls: calls.clone(),
             };
             let collector = FontQueryCollector::default();
-            let mut engine = FontEngine::new(FontContextVersion::default(), None);
+            let mut engine = FontEngine::new(FontContextVersion::default(), Default::default());
             engine
                 .Apply(FontMutation::BindQueryCollector(Some(collector.clone())))
                 .expect("query collector binding");

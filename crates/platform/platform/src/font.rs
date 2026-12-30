@@ -33,21 +33,32 @@ impl<F: Fn() -> FontServices + Send + Sync> FontProvider for F {
 /// Defer platform setup until the embedder has selected its provider.
 /// An assembled context shares the same factories with all its consumers.
 #[derive(Clone)]
-pub struct Fonts {
-    provider: Arc<dyn FontProvider>,
-    services: OnceLock<FontServices>,
+pub struct Fonts(FontSource);
+
+#[derive(Clone)]
+enum FontSource {
+    Ready(FontServices),
+    Deferred {
+        provider: Arc<dyn FontProvider>,
+        services: OnceLock<FontServices>,
+    },
 }
 
 impl Fonts {
     pub fn new(provider: impl FontProvider + 'static) -> Self {
-        Self {
+        Self(FontSource::Deferred {
             provider: Arc::new(provider),
             services: OnceLock::new(),
-        }
+        })
     }
 
     pub fn resolve(&self) -> &FontServices {
-        self.services.get_or_init(|| self.provider.create_services())
+        match &self.0 {
+            FontSource::Ready(services) => services,
+            FontSource::Deferred { provider, services } => {
+                services.get_or_init(|| provider.create_services())
+            }
+        }
     }
 }
 
@@ -59,10 +70,7 @@ impl Default for Fonts {
 
 impl From<FontServices> for Fonts {
     fn from(services: FontServices) -> Self {
-        Self {
-            services: services.into(),
-            ..Self::default()
-        }
+        Self(FontSource::Ready(services))
     }
 }
 
@@ -75,8 +83,13 @@ impl std::ops::Deref for Fonts {
 
 impl std::ops::DerefMut for Fonts {
     fn deref_mut(&mut self) -> &mut FontServices {
-        self.resolve();
-        self.services.get_mut().unwrap()
+        match &mut self.0 {
+            FontSource::Ready(services) => services,
+            FontSource::Deferred { provider, services } => {
+                services.get_or_init(|| provider.create_services());
+                services.get_mut().unwrap()
+            }
+        }
     }
 }
 
@@ -90,7 +103,9 @@ pub struct FontServices {
     /// Decoded font bytes can outlive the Page that fetched them through
     /// typefaces and strikes retained by the browser's font caches.
     pub decoded_allocator: memory_allocator::MemoryAllocator,
-    pub backend: Option<Arc<dyn font_engine::embedder::FontBackendFactory>>,
+    pub engines: font_engine::embedder::FontComponents,
+    /// Shared by CSS downloads and binary FontFace construction.
+    pub web_fonts: Option<Arc<dyn loader::fetch::decode::IWebFontEngine>>,
     /// Attach a platform typeface to bundled or loader-validated OpenType data.
     /// Ports with a native file backend can leave this unset.
     pub create_from_data: Option<Arc<font_engine::embedder::FontDataFactory>>,
@@ -114,9 +129,20 @@ impl font_engine::system::SystemFontProvider for NoSystemFonts {
 
 impl Default for FontServices {
     fn default() -> Self {
+        Self::new(Default::default(), Some(Arc::new(loader::fetch::decode::WebFontEngine)))
+    }
+}
+
+impl FontServices {
+    /// Supply only the implementations this context will consume.
+    pub fn new(
+        engines: font_engine::embedder::FontComponents,
+        web_fonts: Option<Arc<dyn loader::fetch::decode::IWebFontEngine>>,
+    ) -> Self {
         Self {
             decoded_allocator: Default::default(),
-            backend: None,
+            engines,
+            web_fonts,
             create_from_data: None,
             create_provider: Arc::new(|| Box::new(NoSystemFonts)),
             settings: Default::default(),

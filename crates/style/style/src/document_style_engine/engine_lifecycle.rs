@@ -62,7 +62,7 @@ pub trait IStyleEngine: 'static {
 
 impl IStyleEngine for DocumentStyleEngine {
     fn for_document(&self, owner: &DOM) -> Self {
-        Self::new(owner)
+        Self::assemble(owner, self.font_selector.Components().clone())
     }
     fn SerializationStyle(
         &mut self,

@@ -154,6 +154,11 @@ pub(super) fn install_layout_result_paint_state(
         crate::layout_commit::fragment_trace::TracePhase::BuildPaintResources,
     );
     let resources = Arc::new(PaintResources {
+        font_outlines: if purpose == LayoutUpdateKind::Paint {
+            space.font_components.outlines.clone()
+        } else {
+            None
+        },
         fonts: if purpose == LayoutUpdateKind::Paint {
             space.fonts.clone()
         } else {

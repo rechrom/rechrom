@@ -63,10 +63,12 @@ pub fn font_services() -> platform::font::FontServices {
     let render = system_font_provider::PlatformFontRenderSettings();
     platform::font::FontServices {
         decoded_allocator: Default::default(),
-        #[cfg(any(target_vendor = "apple", windows))]
-        backend: Some(Arc::new(raster::SkiaFontBackendFactory::new(render))),
-        #[cfg(not(any(target_vendor = "apple", windows)))]
-        backend: None,
+        engines: font_engine::embedder::FontComponents {
+            #[cfg(any(target_vendor = "apple", windows))]
+            raster: Some(Arc::new(raster::SkiaFontBackendFactory::new(render))),
+            ..Default::default()
+        },
+        web_fonts: Some(Arc::new(web_font::WebFontEngine)),
         create_from_data: None,
         create_provider: Arc::new(|| {
             Box::new(system_font_provider::BrowserSystemFontProvider::default())

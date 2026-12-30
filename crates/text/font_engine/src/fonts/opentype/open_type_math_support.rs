@@ -2,14 +2,10 @@
 
 use crate::fonts::shaping::harfbuzz_face::HarfBuzzFace;
 use crate::text::implementation::opentype_layout;
-use read_fonts::TableProvider;
 
 fn MathTable(face: &HarfBuzzFace) -> Option<&[u8]> {
     face.Font()
-        .HarfRustFont()
-        .tables()
-        .data_for_tag(harfrust::Tag::new(b"MATH"))
-        .map(|data| data.as_bytes())
+        .Table(b"MATH")
         .filter(|data| opentype_layout::HasMathData(data))
 }
 

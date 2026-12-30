@@ -963,7 +963,33 @@ swap/present are host responsibilities.
   Platform discovery, file I/O and OS facts are supplied by the embedding through
   `SystemFontProvider` and completed outside compute; `font_engine` makes no
   OS calls. Style may announce the final FontDescription as a pure cache miss;
-  Page completes it before Layout. The synchronous Layout adapter may collect
+  Page completes it before Layout. Style's CSSFontSelector borrows that
+  same FontCache for the metrics and optional text measurement supplied
+  through `font_engine::embedder::StyleFontComponents`. Carry the components
+  across document replacement and keep pending state on each selector.
+  Pass one `font_engine::embedder::FontComponents` to `FontEngine::new` or
+  `FromFaces`. Keep the same injected services across catalog mutations
+  and include service identity in Layout environment reuse. Open a catalog
+  entry once through `ITypefaceEngine`. Sized `ITypeface` instances retain
+  their face identity and borrow variation coordinates and table data.
+  Keep concrete OpenType access inside the default implementations. Matching
+  compares borrowed candidates within one family and platform priority.
+  Shaping borrows the full UTF-16 context and returns glyph clusters in
+  that coordinate space. Raster creates a strike backend from a borrowed
+  face. Only the built-in shaper interprets its per-face HarfRust cache.
+  For SVG clips and patterns, publish the document's `IFontOutlineEngine`
+  with the paint resources and borrow the catalog directly. Outline
+  clusters are UTF-8 byte offsets into the SVG request. Include outline
+  service identity in retained paint resource comparisons.
+  Each document and worker owns its caches. Keep system discovery
+  on `SystemFontProvider` and container decoding on the Loader side.
+  Binary FontFace and downloaded fonts use the same `IWebFontEngine`
+  instance and always pass through WebFontDecoder's admission checks.
+  Select built-ins at assembly. Explicitly absent shapers and web font
+  decoders remain absent. Keep concrete defaults out of the dispatch path,
+  unbound layout state and explicit context constructors so the linker can
+  discard unused implementations.
+  The synchronous Layout adapter may collect
   glyph-specific fallback misses; Page completes them and retries privately
   through existing invalidation gates before publishing fragments. Inline
   layout still owns item analysis, bidi, line breaking and boundary

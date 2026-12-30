@@ -1,4 +1,4 @@
-use font_engine::{description::FontVariation, embedder::FontBackendFactory};
+use font_engine::{description::FontVariation, embedder::IFontRasterEngine};
 use raster::SkiaFontBackendFactory;
 
 const OPSZ: u32 = u32::from_be_bytes(*b"opsz");
@@ -30,15 +30,14 @@ fn mona_sans_variable_axes_change_dpr2_metrics() {
     ];
 
     for (name, axes) in cases {
-        let backend = factory.Create(
-            &bytes,
-            0,
-            &axes,
-            "Mona Sans VF",
-            "Mona Sans VF",
-            440.0,
-            false,
-        );
+        let backend = factory.Create(&font_engine::description::FontFace {
+            bytes: bytes.clone(),
+            variations: axes,
+            resolved_family: "Mona Sans VF".into(),
+            metrics_family: "Mona Sans VF".into(),
+            weight: 440.,
+            ..Default::default()
+        });
         for size in [56.0, 112.0] {
             let metrics = backend.Metrics(size, false, false);
             eprintln!(

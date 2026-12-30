@@ -263,7 +263,7 @@ fn ResolvePatternCommands(
                 }
                 let paths = crate::pre_paint_tree_walk::ResolveSvgClipText(
                     &text.text,
-                    &resources.fonts,
+                    Some(resources),
                     geometry_size,
                     &mut cursor,
                 )
@@ -565,7 +565,7 @@ fn ResolvePatternClips(
             true,
             space.map(|s| s.viewport),
             space.map(|s| s.to_resource),
-            &resources.fonts,
+            Some(resources),
             &mut runtime_error,
             &mut flattened,
             &mut children,

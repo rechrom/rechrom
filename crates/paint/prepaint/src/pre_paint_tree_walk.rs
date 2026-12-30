@@ -3022,44 +3022,18 @@ fn ResolveSvgClipViewport(
 
 pub fn ResolveSvgClipText(
     text: &paint_input_types::paint_input::SvgClipText,
-    fonts: &[paint_input_types::layout_input::FontFace],
+    resources: Option<&PaintResources>,
     geometry_size: (f64, f64),
     cursor: &mut Offset,
 ) -> Result<Vec<Vec<PaintPathCommand>>, String> {
-    use font_engine::embedder::{ClipTextFace, ClipTextRequest, OutlineVerb, TextDirection};
+    use font_engine::embedder::{ClipTextRequest, OutlineVerb, TextDirection};
     use paint_input_types::paint_input::SvgClipTextAnchor;
-    let variation_storage = fonts
-        .iter()
-        .map(|font| {
-            font.variations
-                .iter()
-                .map(|value| (value.tag, value.value))
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
-    let range_storage = fonts
-        .iter()
-        .map(|font| {
-            font.unicode_ranges
-                .iter()
-                .map(|range| (range.start, range.end))
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
-    let faces = fonts
-        .iter()
-        .enumerate()
-        .map(|(index, font)| ClipTextFace {
-            bytes: &font.bytes,
-            face_index: font.face_index,
-            family: &font.family,
-            weight: font.weight,
-            italic: font.italic,
-            variations: &variation_storage[index],
-            unicode_ranges: &range_storage[index],
-        })
-        .collect::<Vec<_>>();
-    let glyphs = font_engine::embedder::ShapeClipText(
+    let Some(resources) = resources else { return Ok(Vec::new()) };
+    let Some(outlines) = resources.font_outlines.as_deref() else {
+        // Disabled vector text contributes no path to the clip or pattern.
+        return Ok(Vec::new());
+    };
+    let glyphs = outlines.Shape(
         &ClipTextRequest {
             text: &text.text,
             families: &text.font_families,
@@ -3073,7 +3047,7 @@ pub fn ResolveSvgClipText(
             },
             language: &text.language,
         },
-        &faces,
+        &resources.fonts,
     )?;
     let resolve = |values: &[paint_input_types::paint_input::SvgClipLength],
                    index: usize,
@@ -3232,17 +3206,15 @@ pub fn ResolveReferenceClipPath(
     svg_owner: bool,
     resource_viewport: Option<Size>,
     to_resource: Option<paint_input_types::paint_input::SvgClipTransform>,
-    fonts: &[paint_input_types::layout_input::FontFace],
+    resources: Option<&PaintResources>,
     runtime_error: &mut Option<String>,
     output: &mut Vec<PaintPathCommand>,
     children: &mut Vec<PaintClipPathChild>,
 ) -> PaintRect {
     use paint_input_types::paint_input::{SvgClipPathUnits, SvgClipTransform, SvgClipTransformStep};
     let first_output_child = children.len();
-    if graph.children.iter().any(|child| child.text.is_some()) {
-        runtime_error
-            .get_or_insert_with(|| "SVG text clip-path requires mask-image fallback".into());
-    }
+    // A single outlined glyph is already one clip path. The union check
+    // below still rejects multiple children when a mask would be required.
     let unit = match graph.units {
         SvgClipPathUnits::kObjectBoundingBox => SvgClipTransform {
             values: [
@@ -3306,7 +3278,7 @@ pub fn ResolveReferenceClipPath(
         let geometry_commands;
         let text_commands;
         let command_groups: Vec<&[PaintPathCommand]> = if let Some(text) = child.text.as_ref() {
-            match ResolveSvgClipText(text, fonts, geometry_size, &mut text_cursor) {
+            match ResolveSvgClipText(text, resources, geometry_size, &mut text_cursor) {
                 Ok(commands) => {
                     text_commands = commands;
                     text_commands.iter().map(Vec::as_slice).collect()
@@ -10419,6 +10391,7 @@ mod tests {
         });
         fragment.resources = Some(Arc::new(PaintResources {
             fonts: Default::default(),
+            font_outlines: None,
             images: vec![image_resource::PaintImage {
                 id: 9,
                 width: 2,

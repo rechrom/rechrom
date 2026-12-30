@@ -7,9 +7,9 @@ fn render(html: &str, width: u32, height: u32) -> Vec<u8> {
 fn default_font_metrics_use_the_translated_skia_backend_on_apple_and_windows() {
     let constraints = browser::CreatePageHostEnvironmentWithOptions(320, 200, &platform_system::options());
     #[cfg(any(target_vendor = "apple", windows))]
-    assert!(constraints.environment.font_backend_factory.is_some());
+    assert!(constraints.environment.font_components.raster.is_some());
     #[cfg(not(any(target_vendor = "apple", windows)))]
-    assert!(constraints.environment.font_backend_factory.is_none());
+    assert!(constraints.environment.font_components.raster.is_none());
     assert!(constraints.fonts.iter().any(|font| !font.bytes.is_empty()));
 }
 

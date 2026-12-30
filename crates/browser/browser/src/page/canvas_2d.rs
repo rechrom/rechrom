@@ -351,7 +351,7 @@ pub fn CreateWorkerCanvasServices() -> webapi::WorkerCanvasServices {
 pub fn CreateWorkerCanvasServicesWithFonts(fonts: &platform::font::FontServices) -> webapi::WorkerCanvasServices {
     let mut engine = font_engine::FontEngine::new(
         font_engine::mutation::FontContextVersion::default(),
-        fonts.backend.clone(),
+        fonts.engines.clone(),
     );
     let mutations = [
         font_engine::mutation::FontMutation::SetFaces(
