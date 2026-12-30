@@ -495,6 +495,9 @@ impl CSSRegistry {
     }
 
     pub const fn Register(&mut self, module: CSSModule) {
+        if !foundation::SVG_ENABLED && matches!(module, CSSModule::SVG) {
+            return;
+        }
         self.0 |= 1 << module as u8;
     }
 

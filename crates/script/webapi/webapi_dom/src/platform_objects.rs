@@ -84,7 +84,7 @@ pub struct SelectionOwner;
 pub fn IsDOMObjectInterface(interface: &str) -> bool {
     DOM_OBJECT_INTERFACES.contains(&interface)
         || (crate::xpath_binding::AVAILABLE && crate::xpath_binding::XPATH_INTERFACES.contains(&interface))
-        || crate::svg_types::SVG_TYPE_INTERFACES.contains(&interface)
+        || (crate::svg_element::AVAILABLE && crate::svg_types::SVG_TYPE_INTERFACES.contains(&interface))
         || matches!(interface, "NodeRange" | "AbstractRange" | "Node")
 }
 
@@ -180,7 +180,7 @@ pub struct DOMArea<'a, S> {
     /// Each SVG element's animated properties by attribute ([SameObject]
     /// className, href, viewBox, the SVGAnimatedLengths; Blink's
     /// element-owned SVGAnimatedPropertyBase members, `svg_types`).
-    pub svg_properties: &'a RefCell<HashMap<(u64, &'static str), Rc<dyn Any>>>,
+    pub svg_properties: Option<&'a RefCell<HashMap<(u64, &'static str), Rc<dyn Any>>>>,
 }
 
 impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
@@ -372,7 +372,7 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
             }
             // The SVG basic types (`svg_types`): a base-value write is one
             // setAttribute mutation on the property's element.
-            _ if crate::svg_types::SVG_TYPE_INTERFACES.contains(&interface) => {
+            _ if crate::svg_element::AVAILABLE && crate::svg_types::SVG_TYPE_INTERFACES.contains(&interface) => {
                 let dom_operation = {
                     let owner = self.document.borrow();
                     crate::svg_types::DispatchSVGType(
@@ -944,8 +944,10 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
         if self.node(element).is_none() {
             return type_error("Illegal invocation");
         }
-        let object = self
-            .svg_properties
+        let Some(properties) = self.svg_properties else {
+            return type_error("Illegal invocation");
+        };
+        let object = properties
             .borrow_mut()
             .entry((element, attribute))
             .or_insert_with(|| crate::svg_types::CreateAnimatedProperty(element, attribute, kind))

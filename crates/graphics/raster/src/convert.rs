@@ -576,6 +576,7 @@ impl ToSkia for paint_input_types::paint_input::PaintShader {
             pattern: self
                 .pattern
                 .as_ref()
+                .filter(|_| foundation::SVG_ENABLED)
                 .map(|pattern| std::sync::Arc::new(pattern.as_ref().to_skia())),
         }
     }

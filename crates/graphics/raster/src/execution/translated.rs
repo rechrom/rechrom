@@ -2708,6 +2708,9 @@ fn translated_filter_graph(
         PaintFilterReplay::Operations(operations) => {
             translated_filter_operations_in_space(operations, matrix, input, input_linear_rgb)
         }
+        PaintFilterReplay::Reference { .. } if !foundation::SVG_ENABLED => {
+            Ok((input, input_linear_rgb))
+        }
         PaintFilterReplay::Reference {
             operation,
             reference_box,
@@ -5542,6 +5545,9 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
         if shader.kind != command::PaintShaderKind::kPattern {
             return command_paint_with_gradient_shader(item, stroke);
         }
+        if !foundation::SVG_ENABLED {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
         let mut paint = command_paint(item, stroke);
         paint.setShader(Some(self.svg_pattern_shader(shader, resources)?));
         paint.setColor4f(
@@ -5571,6 +5577,9 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
         alpha: f32,
         blend: SkBlendMode,
     ) -> io::Result<()> {
+        if !foundation::SVG_ENABLED {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
         let record = shader
             .pattern
             .as_ref()

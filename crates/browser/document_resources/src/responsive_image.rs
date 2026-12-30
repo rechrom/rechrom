@@ -27,7 +27,7 @@ fn SupportedResponsiveImageType(value: Option<&str>, bitmap_types: &[&str]) -> b
     else {
         return true;
     };
-    value.eq_ignore_ascii_case("image/svg+xml")
+    (foundation::SVG_ENABLED && value.eq_ignore_ascii_case("image/svg+xml"))
         || bitmap_types.iter().any(|mime| mime.eq_ignore_ascii_case(value))
 }
 

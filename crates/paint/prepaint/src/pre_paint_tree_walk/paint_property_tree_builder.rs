@@ -934,7 +934,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                                 reference
                             }
                         }
-                    } else if let Some(graph) = clip_path.reference_graph.as_ref() {
+                    } else if let Some(graph) = clip_path.reference_graph.as_ref().filter(|_| foundation::SVG_ENABLED) {
                         if node.clip_path_error.is_none() {
                             node.clip_path_error = graph.unsupported.clone()
                         }

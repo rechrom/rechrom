@@ -217,7 +217,7 @@ pub struct DOMJavaScriptBindings {
     /// Each SVG element's animated properties by attribute ([SameObject]
     /// className, href, viewBox, SVGAnimatedLengths; Blink's element-owned
     /// SVGAnimatedPropertyBase members, `webapi_dom::svg_types`).
-    svg_properties: RefCell<HashMap<(HostObjectId, &'static str), Rc<dyn std::any::Any>>>,
+    svg_properties: Option<RefCell<HashMap<(HostObjectId, &'static str), Rc<dyn std::any::Any>>>>,
     /// Each control's ValidityState (`webapi_html::validity_state`).
     validity_states: webapi_html::validity_state::ValidityStates,
     /// Each element's DOMStringMap ([SameObject] dataset;

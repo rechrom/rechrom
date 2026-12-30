@@ -29,6 +29,9 @@ impl webapi_dom::bindings::NodeBindingHost for DOMJavaScriptBindings {
     /// -> Path::length() (platform/geometry/path.cc): the platform path
     /// value service lives in the paint_skia value root.
     fn PathLength(&self, path: &dom::svg_path_parser::ParsedSVGPath) -> Option<f32> {
+        if !crate::modules::SVGDOM::AVAILABLE {
+            return None;
+        }
         paint_skia::path::PathLength(&path.commands)
     }
 
@@ -40,6 +43,9 @@ impl webapi_dom::bindings::NodeBindingHost for DOMJavaScriptBindings {
         path: &dom::svg_path_parser::ParsedSVGPath,
         length: f32,
     ) -> Option<(f32, f32)> {
+        if !crate::modules::SVGDOM::AVAILABLE {
+            return None;
+        }
         paint_skia::path::PathPointAtLength(&path.commands, length)
     }
 
@@ -51,11 +57,17 @@ impl webapi_dom::bindings::NodeBindingHost for DOMJavaScriptBindings {
         attribute: &'static str,
         kind: webapi_dom::svg_types::SVGAnimatedPropertyKind,
     ) -> HostResult {
+        if !crate::modules::SVGDOM::AVAILABLE {
+            return Self::type_error("Illegal invocation");
+        }
         self.DOMArea().SVGAnimatedProperty(element, attribute, kind)
     }
 
     /// SVGPointTearOff::CreateDetached in the Window's store.
     fn CreateSVGPoint(&self, x: f32, y: f32) -> HostResult {
+        if !crate::modules::SVGDOM::AVAILABLE {
+            return Self::type_error("Illegal invocation");
+        }
         self.DOMArea().CreateSVGPoint(x, y)
     }
 

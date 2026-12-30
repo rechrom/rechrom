@@ -65,6 +65,11 @@ pub(crate) fn GeneratedBindings() -> &'static GeneratedBindingTable {
                 &[]
             }),
             (IDLArea::Dom, webapi_dom::bindings::INTERFACES),
+            (IDLArea::Dom, if crate::modules::SVGDOM::AVAILABLE {
+                webapi_dom::idl::SVG_INTERFACES
+            } else {
+                &[]
+            }),
             (IDLArea::Dom, if crate::modules::DOMGeometry::AVAILABLE {
                 webapi_dom::idl::DOM_GEOMETRY_INTERFACES
             } else {

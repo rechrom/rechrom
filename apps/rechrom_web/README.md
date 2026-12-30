@@ -249,7 +249,7 @@ realm is released. Use the default backend for general browsing.
 `bash apps/rechrom_web/build.sh --minimal-web-api` selects the core preset
 in the Wasm entry point. It omits IndexedDB, WebGPU, WebGL, Web Audio,
 DedicatedWorker, Performance Timeline, stream pipes, DOM Geometry, Canvas 2D,
-XPath, URLPattern,
+SVG DOM bindings, XPath, URLPattern,
 Web Animations, the CSS Font Loading API, guest WebAssembly, SubtleCrypto,
 media playback and bitmap decoding. The core keeps DOM, fetch, MessageChannel,
 BroadcastChannel, bitmap rendering and secure random values. Rechrom itself still runs as Wasm and uses `worker.js` for its own
@@ -284,6 +284,32 @@ standard preset and disabled by default with `--minimal-web-api` or
   context returns null. HTMLCanvasElement, OffscreenCanvas, ImageData,
   ImageBitmap, createImageBitmap and bitmaprenderer remain in core.
   Other context factories and Rechrom's own display canvas are independent.
+
+### SVG
+
+The standard preset renders SVG and registers `web_modules::SVGDOM`.
+Use these options to choose the scope independently of bitmap decoding.
+
+| Build options | Inline SVG and SVG images | SVG DOM bindings |
+| --- | --- | --- |
+| Default or `--svg` | Yes | Yes |
+| `--minimal-web-api` or `--no-svg-dom` | Yes | No |
+| `--minimal-web-api --svg-dom` | Yes | Yes |
+| `--no-svg` | No | No |
+
+Without SVG DOM bindings, SVG nodes use the ordinary `Element` prototype.
+Namespace-aware creation, selectors, attributes and serialization still work.
+Use `--svg-dom` to restore specialized prototypes, animated properties and
+path geometry methods. `--no-script` omits these bindings by default.
+
+`--no-svg` also skips SVG layout, paint, document-image decoding, external
+use references and SVG-specific CSS. Inline SVG subtrees stay in the DOM
+without boxes. Typed SVG picture sources are skipped, so include a supported
+fallback. SVG icons in the browser UI also disappear. The switch conflicts
+with `--svg-dom` and an explicit `svg` in `--css-modules`. Enabling SVG
+does not change the selected CSS registry or bitmap codecs.
+
+### Other Web APIs
 
 The standard preset includes XPath and URLPattern. Use `--no-xpath` or
 `--no-url-pattern` to omit either one. Both are off by default with
@@ -390,8 +416,8 @@ A custom `ImageProvider` creates a local `image_decoder::ImageDecoder`.
 The decoder's `SupportedTypes` drives typed picture sources, preloads and
 the browser's preferred HTTP image formats. Without a provider, encoded
 bitmap resources fail through ordinary image errors and
-`createImageBitmap(blob)` rejects with `InvalidStateError`. SVG documents
-still render, including a picture fallback to SVG. Their embedded bitmaps
+`createImageBitmap(blob)` rejects with `InvalidStateError`. Unless disabled by
+`--no-svg`, SVG documents still render, including a picture fallback to SVG. Their embedded bitmaps
 use the same provider. Drawing, ImageData and Canvas encoding remain
 available. Untyped URLs may still be fetched to identify their contents.
 
@@ -452,6 +478,8 @@ python3 apps/rechrom_web/tests/web_features.py target/full.wasm target/web/rechr
 Pass additional compact builds to the same test via `--no-guest-wasm PATH`,
 `--minimal-with-guest-wasm PATH`, `--no-web-crypto PATH` and
 `--minimal-with-web-crypto PATH` to check each provider independently.
+Use `--minimal-with-svg-dom PATH` and `--minimal-no-svg PATH` to check
+the two SVG overrides on top of `--minimal-web-api`.
 For media, pass `--no-media PATH` for a full build without playback, or
 `--minimal-audio-only PATH` and `--minimal-video-only PATH` for the two
 single-stream builds using `--minimal-web-api`. Supply `--no-images PATH`

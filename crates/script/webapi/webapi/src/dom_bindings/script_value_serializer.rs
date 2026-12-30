@@ -55,6 +55,7 @@ type Records = RefCell<HashMap<HostObjectId, HashMap<String, HostValue>>>;
 /// namespace of the Window.
 pub(super) struct WindowScriptValueSerializer {
     dom_geometry: bool,
+    svg_dom: bool,
     native_store: Weak<Store>,
     window_store: Weak<Store>,
     document: Weak<RefCell<DOM>>,
@@ -126,6 +127,7 @@ fn ReadDoubles<const N: usize>(reader: &mut ScriptValueReader<'_>) -> Option<[f6
 impl WindowScriptValueSerializer {
     pub(super) fn new(bindings: &DOMJavaScriptBindings) -> Self {
         Self {
+            svg_dom: bindings.svg_properties.is_some(),
             dom_geometry: crate::modules::DOMGeometry::installed(&bindings.services.host.web_api),
             native_store: Rc::downgrade(&bindings.native_store),
             window_store: Rc::downgrade(&bindings.window_store),
@@ -175,6 +177,7 @@ impl WindowScriptValueSerializer {
             document,
             index,
             &webapi_html::bindings::InterfaceName,
+            self.svg_dom,
         ))
     }
 

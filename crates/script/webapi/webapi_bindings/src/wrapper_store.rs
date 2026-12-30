@@ -40,12 +40,6 @@ pub const CLASSED_INTERFACES: &[&str] = &[
     "XMLHttpRequestUpload", "Range", "DOMRectReadOnly", "DOMRect", "DOMRectList",
     "DOMTokenList", "ValidityState", "ElementInternals", "CustomStateSet", "TreeWalker",
     "NodeIterator", "MutationObserver", "MutationRecord", "XMLSerializer",
-    // The SVG basic types (webapi_dom `svg_types`: SVGElement.className,
-    // href, viewBox, the SVGAnimatedLengths and their tear-offs): each
-    // wrapper takes its interface prototype (and so its @@toStringTag), as
-    // Blink's WrapperTypeInfo selects V8SVGAnimatedString & co.
-    "SVGAnimatedString", "SVGAnimatedLength", "SVGAnimatedRect", "SVGLength", "SVGRect",
-    "SVGPoint",
     "DOMParser", "DOMImplementation", "StaticRange", "CaretPosition", "Selection",
     "IntersectionObserver",
     "IntersectionObserverEntry", "ResizeObserver", "ResizeObserverEntry",

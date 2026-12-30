@@ -7,7 +7,7 @@ target_dir="${CARGO_TARGET_DIR:-$PWD/target}"
 out="$target_dir/web"
 mode=
 intl=host
-unset RECHROM_HOST_SCRIPT RECHROM_NO_SCRIPT RECHROM_MINIMAL_WEB_API RECHROM_WEB_FONT_LOADING RECHROM_WEB_PERFORMANCE_TIMELINE RECHROM_WEB_STREAM_PIPES RECHROM_WEB_DOM_GEOMETRY RECHROM_WEB_CANVAS_2D RECHROM_WEB_XPATH RECHROM_WEB_URL_PATTERN RECHROM_WEB_ANIMATIONS RECHROM_GUEST_WASM RECHROM_WEB_CRYPTO RECHROM_WEB_MEDIA RECHROM_WEB_HTML_MEDIA RECHROM_WEB_IMAGES RECHROM_BUILTIN_AVIF RECHROM_CSS_CORE RECHROM_CSS_MODULES
+unset RECHROM_SVG RECHROM_WEB_SVG_DOM RECHROM_HOST_SCRIPT RECHROM_NO_SCRIPT RECHROM_MINIMAL_WEB_API RECHROM_WEB_FONT_LOADING RECHROM_WEB_PERFORMANCE_TIMELINE RECHROM_WEB_STREAM_PIPES RECHROM_WEB_DOM_GEOMETRY RECHROM_WEB_CANVAS_2D RECHROM_WEB_XPATH RECHROM_WEB_URL_PATTERN RECHROM_WEB_ANIMATIONS RECHROM_GUEST_WASM RECHROM_WEB_CRYPTO RECHROM_WEB_MEDIA RECHROM_WEB_HTML_MEDIA RECHROM_WEB_IMAGES RECHROM_BUILTIN_AVIF RECHROM_CSS_CORE RECHROM_CSS_MODULES
 features=()
 scroll_probe=
 for flag in "$@"; do
@@ -34,6 +34,16 @@ for flag in "$@"; do
     --stream-pipes|--no-stream-pipes)
       if [[ -z ${RECHROM_WEB_STREAM_PIPES:-} ]]; then
         if [[ $flag == --stream-pipes ]]; then export RECHROM_WEB_STREAM_PIPES=1; else export RECHROM_WEB_STREAM_PIPES=0; fi
+        continue
+      fi ;;
+    --svg|--no-svg)
+      if [[ -z ${RECHROM_SVG:-} ]]; then
+        if [[ $flag == --svg ]]; then export RECHROM_SVG=1; else export RECHROM_SVG=0; fi
+        continue
+      fi ;;
+    --svg-dom|--no-svg-dom)
+      if [[ -z ${RECHROM_WEB_SVG_DOM:-} ]]; then
+        if [[ $flag == --svg-dom ]]; then export RECHROM_WEB_SVG_DOM=1; else export RECHROM_WEB_SVG_DOM=0; fi
         continue
       fi ;;
     --dom-geometry|--no-dom-geometry)
@@ -100,9 +110,20 @@ for flag in "$@"; do
       if [[ $intl == host ]]; then intl=$flag; continue; fi ;;
     --compact|--dedup|--with-names) if [[ -z $mode ]]; then mode=$flag; continue; fi ;;
   esac
-  echo "Usage: bash apps/rechrom_web/build.sh [--compact | --dedup | --with-names] [--scroll-probe] [--no-intl | --full-intl] [--minimal-web-api] [--font-loading | --no-font-loading] [--performance-timeline | --no-performance-timeline] [--stream-pipes | --no-stream-pipes] [--dom-geometry | --no-dom-geometry] [--canvas-2d | --no-canvas-2d] [--xpath | --no-xpath] [--url-pattern | --no-url-pattern] [--web-animations | --no-web-animations] [--no-script | --host-script] [--guest-wasm | --no-guest-wasm] [--web-crypto | --no-web-crypto] [--html-media | --no-html-media] [--media | --no-media | --audio-only | --video-only] [--images | --no-images] [--builtin-avif] [--css-core | --css-modules=NAME,...]" >&2
+  echo "Usage: bash apps/rechrom_web/build.sh [--compact | --dedup | --with-names] [--scroll-probe] [--no-intl | --full-intl] [--minimal-web-api] [--font-loading | --no-font-loading] [--performance-timeline | --no-performance-timeline] [--stream-pipes | --no-stream-pipes] [--svg | --no-svg] [--svg-dom | --no-svg-dom] [--dom-geometry | --no-dom-geometry] [--canvas-2d | --no-canvas-2d] [--xpath | --no-xpath] [--url-pattern | --no-url-pattern] [--web-animations | --no-web-animations] [--no-script | --host-script] [--guest-wasm | --no-guest-wasm] [--web-crypto | --no-web-crypto] [--html-media | --no-html-media] [--media | --no-media | --audio-only | --video-only] [--images | --no-images] [--builtin-avif] [--css-core | --css-modules=NAME,...]" >&2
   exit 2
 done
+# The minimal API preset still renders SVG. Only --no-svg removes the
+# rendering pipeline. An explicit --svg also selects the DOM by default.
+if [[ ${RECHROM_SVG:-} == 0 ]]; then
+  if [[ ${RECHROM_WEB_SVG_DOM:-} == 1 || ,${RECHROM_CSS_MODULES:-}, == *,svg,* ]]; then
+    echo "--no-svg conflicts with --svg-dom and the svg CSS module" >&2
+    exit 2
+  fi
+  export RECHROM_WEB_SVG_DOM=0
+elif [[ -z ${RECHROM_WEB_SVG_DOM:-} && ${RECHROM_SVG:-} != 1 && -n ${RECHROM_MINIMAL_WEB_API:-}${RECHROM_NO_SCRIPT:-} ]]; then
+  export RECHROM_WEB_SVG_DOM=0
+fi
 if [[ -z ${RECHROM_WEB_PERFORMANCE_TIMELINE:-} && -n ${RECHROM_MINIMAL_WEB_API:-}${RECHROM_NO_SCRIPT:-} ]]; then
   export RECHROM_WEB_PERFORMANCE_TIMELINE=0
 fi

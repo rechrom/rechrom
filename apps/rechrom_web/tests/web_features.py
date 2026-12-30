@@ -7,7 +7,7 @@ from pathlib import Path
 def check(
     module: bytes, name: str, *, worker: bool, guest_wasm: bool,
     crypto: bool, media: str, images: bool, runtime: str = 'quickjs', host_images: bool = False,
-    html_media: bool | None = None,
+    html_media: bool | None = None, svg: bool = True, svg_dom: bool = False,
 ) -> None:
     if not module.startswith(b"\0asm\x01\0\0\0"):
         raise AssertionError(f"Expected a Wasm module for {name}")
@@ -55,6 +55,14 @@ def check(
     expect("HTML media pipeline", b"media-pipeline", media != "none")
     expect("Opus audio decoder", b"opus-decoder-", media in ("full", "audio"))
     expect("AV1 video decoder", b"media/media/src/dav1d_video_decoder.rs", media in ("full", "video"))
+    # SVG has a document decoder, separate from bitmap providers. Minimal
+    # builds keep the renderer unless the entire capability is excluded.
+    expect("SVG DOM bootstrap", b"class SVGSVGElement extends SVGGraphicsElement", svg_dom)
+    expect("SVG animated properties", b"webapi_dom/src/svg_types.rs", svg_dom)
+    expect("SVG layout", b"layout_algo_svg/src/", svg)
+    expect("SVG paint", b"paint_painter_svg/src/", svg)
+    expect("SVG image decoder", b"document_image/src/svg_image.rs", svg)
+    expect("SVG image Accept header", b"image/svg+xml,", svg)
     # Canvas can still encode images. Probe decoder-specific paths only.
     builtin = images and not host_images
     expect("bitmap decoder", b"image_decoders/src/skia_image_decoder.rs", builtin)
@@ -90,28 +98,30 @@ if __name__ == "__main__":
     parser.add_argument("--no-images", type=Path, help="full Web features without bitmap decoders")
     parser.add_argument("--minimal-with-images", type=Path, help="core Web APIs with bitmap decoders")
     parser.add_argument("--minimal-builtin-avif", type=Path, help="core Web APIs with built-in AVIF")
+    parser.add_argument("--minimal-with-svg-dom", type=Path, help="core Web APIs plus SVG DOM")
+    parser.add_argument("--minimal-no-svg", type=Path, help="core build without SVG rendering or DOM")
     parser.add_argument("--minimal-no-script", type=Path, help="core preset without a JS runtime")
     parser.add_argument("--minimal-host-script", type=Path, help="core preset using the browser VM")
     args = parser.parse_args()
     # The full build is a positive control for every probe. An encoding
     # change must never look like a successful removal.
-    check(args.full.read_bytes(), "full", worker=True, guest_wasm=True, crypto=True, media="full", images=True)
+    check(args.full.read_bytes(), "full", worker=True, svg_dom=True, guest_wasm=True, crypto=True, media="full", images=True)
     check(args.minimal.read_bytes(), "minimal", worker=False, guest_wasm=False, crypto=False, media="none", images=False)
     if args.no_guest_wasm:
-        check(args.no_guest_wasm.read_bytes(), "no-guest-wasm", worker=True, guest_wasm=False, crypto=True, media="full", images=True)
+        check(args.no_guest_wasm.read_bytes(), "no-guest-wasm", worker=True, svg_dom=True, guest_wasm=False, crypto=True, media="full", images=True)
     if args.minimal_with_guest_wasm:
         check(args.minimal_with_guest_wasm.read_bytes(), "minimal-with-guest-wasm", worker=False, guest_wasm=True, crypto=False, media="none", images=False)
     if args.no_web_crypto:
-        check(args.no_web_crypto.read_bytes(), "no-web-crypto", worker=True, guest_wasm=True, crypto=False, media="full", images=True)
+        check(args.no_web_crypto.read_bytes(), "no-web-crypto", worker=True, svg_dom=True, guest_wasm=True, crypto=False, media="full", images=True)
     if args.minimal_with_web_crypto:
         check(args.minimal_with_web_crypto.read_bytes(), "minimal-with-web-crypto", worker=False, guest_wasm=False, crypto=True, media="none", images=False)
     if args.no_media:
-        check(args.no_media.read_bytes(), "no-media", worker=True, guest_wasm=True, crypto=True, media="none", images=True)
+        check(args.no_media.read_bytes(), "no-media", worker=True, svg_dom=True, guest_wasm=True, crypto=True, media="none", images=True)
     for mode, path in [("audio", args.minimal_audio_only), ("video", args.minimal_video_only)]:
         if path:
             check(path.read_bytes(), f"minimal-{mode}-only", worker=False, guest_wasm=False, crypto=False, media=mode, images=False)
     if args.no_images:
-        check(args.no_images.read_bytes(), "no-images", worker=True, guest_wasm=True, crypto=True, media="full", images=False)
+        check(args.no_images.read_bytes(), "no-images", worker=True, svg_dom=True, guest_wasm=True, crypto=True, media="full", images=False)
     if args.minimal_with_images:
         check(
             args.minimal_with_images.read_bytes(), "minimal-with-images", host_images=True,
@@ -122,6 +132,15 @@ if __name__ == "__main__":
             args.minimal_builtin_avif.read_bytes(), "minimal-builtin-avif",
             worker=False, guest_wasm=False, crypto=False, media="none", images=True,
         )
+    for name, path, enabled in [
+        ("minimal-with-svg-dom", args.minimal_with_svg_dom, True),
+        ("minimal-no-svg", args.minimal_no_svg, False),
+    ]:
+        if path:
+            check(
+                path.read_bytes(), name, worker=False, guest_wasm=False, crypto=False,
+                media="none", images=False, svg=enabled, svg_dom=enabled,
+            )
     if args.minimal_no_script:
         check(
             args.minimal_no_script.read_bytes(), "minimal-no-script",

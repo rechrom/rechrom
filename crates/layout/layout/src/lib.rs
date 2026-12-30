@@ -466,8 +466,10 @@ pub fn CreateLayoutRegistry(services: LayoutPlatformServices) -> LayoutRegistry 
     layout_algo_forms::registration::Register(&mut registry);
     layout_algo_replaced::registration::Register(&mut registry);
     layout_algo_list::registration::Register(&mut registry);
-    layout_algo_svg::registration::Register(&mut registry);
-    registry.objects.svg_shape_path = services.svg_shape_path;
+    if foundation::SVG_ENABLED {
+        layout_algo_svg::registration::Register(&mut registry);
+        registry.objects.svg_shape_path = services.svg_shape_path;
+    }
     registry.shape_coverage = services.shape_coverage;
     #[cfg(feature = "inline_layout")]
     {

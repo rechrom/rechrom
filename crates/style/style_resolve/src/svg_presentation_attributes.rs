@@ -22,7 +22,7 @@ pub(crate) fn CollectPresentationAttributes(
     index: usize,
 ) -> Vec<PropertyValue> {
     let node = document.Node(index);
-    if node.Namespace() != DOMNamespace::kSVG {
+    if !foundation::SVG_ENABLED || node.Namespace() != DOMNamespace::kSVG {
         return Vec::new();
     }
     // SVGElement's common CSS-facing attribute map. Element-specific animated

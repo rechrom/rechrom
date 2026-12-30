@@ -70,6 +70,27 @@ impl WebApiFeature for StreamPipes {
     }
 }
 
+/// SVG element interfaces and animated properties. The parser owns namespaces.
+pub struct SVGDOM;
+
+impl SVGDOM {
+    pub const AVAILABLE: bool = webapi_dom::svg_element::AVAILABLE;
+
+    pub(crate) fn installed(features: &WebApiFeatures) -> bool {
+        Self::AVAILABLE && features.modules().interfaces.contains_key("SVGElement")
+    }
+}
+
+impl WebApiFeature for SVGDOM {
+    fn install(self, registry: &mut WebApiRegistry) {
+        assert!(Self::AVAILABLE, "SVGDOM is disabled in this build");
+        registry.bindings(
+            webapi_dom::idl::SVG_INTERFACES,
+            webapi_dom::idl::SVG_BOOTSTRAP_SOURCE,
+        );
+    }
+}
+
 /// DOMMatrix, DOMPoint and DOMQuad. Layout rectangles stay in core.
 pub struct DOMGeometry;
 

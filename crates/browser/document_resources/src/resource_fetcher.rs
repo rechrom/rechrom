@@ -2148,7 +2148,9 @@ impl DocumentResourceFetcher {
                 false,
             )?;
         }
-        self.QueueReferencedSVGImages()?;
+        if foundation::SVG_ENABLED {
+            self.QueueReferencedSVGImages()?;
+        }
         // This separate pass is solely for the platform still-frame decoder.
         // Normal media loads belong to the player. Poster images have already
         // gone through the image loader, independently of playback support.

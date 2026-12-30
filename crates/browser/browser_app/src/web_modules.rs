@@ -24,6 +24,9 @@ pub fn full(profile: Option<&std::path::Path>) -> WebFeatures {
     if DOMGeometry::AVAILABLE {
         features.web_api.register(DOMGeometry);
     }
+    if SVGDOM::AVAILABLE {
+        features.web_api.register(SVGDOM);
+    }
     if Canvas2D::AVAILABLE {
         features.web_api.register(Canvas2D);
     }

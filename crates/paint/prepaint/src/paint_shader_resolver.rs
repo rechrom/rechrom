@@ -1117,7 +1117,7 @@ fn ResolvePaintShaderInner(
         unit_box = None;
     }
 
-    if output.kind == PaintShaderKind::kPattern {
+    if foundation::SVG_ENABLED && output.kind == PaintShaderKind::kPattern {
         if !Finite(output.tile_offset)
             || !output.tile_width.is_finite()
             || !output.tile_height.is_finite()

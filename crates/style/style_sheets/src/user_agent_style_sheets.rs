@@ -61,10 +61,12 @@ fn Base64(bytes: &[u8]) -> String {
 fn FlattenImages(css: &str) -> String {
     let mut out = css.to_owned();
     for (name, svg) in HTML_IMAGES {
-        out = out.replace(
-            &format!("url(images/{name})"),
-            &format!("url(\"data:image/svg+xml;base64,{}\")", Base64(svg.as_bytes())),
-        );
+        let replacement = if foundation::SVG_ENABLED {
+            format!("url(\"data:image/svg+xml;base64,{}\")", Base64(svg.as_bytes()))
+        } else {
+            "none".to_owned()
+        };
+        out = out.replace(&format!("url(images/{name})"), &replacement);
     }
     out
 }
@@ -128,9 +130,12 @@ thread_local! {
             FULLSCREEN_USER_AGENT_CSS,
             CSSUserAgentStyleSheetRole::kFullscreen,
         ),
-        ParseUserAgentCSSWithRole(SVG_USER_AGENT_CSS, CSSUserAgentStyleSheetRole::kSVG),
-        ParseUserAgentCSSWithRole(MATHML_USER_AGENT_CSS, CSSUserAgentStyleSheetRole::kMathML),
-    ].into_iter().map(Rc::new).collect());
+    ].into_iter()
+        .chain(foundation::SVG_ENABLED.then(|| {
+            ParseUserAgentCSSWithRole(SVG_USER_AGENT_CSS, CSSUserAgentStyleSheetRole::kSVG)
+        }))
+        .chain([ParseUserAgentCSSWithRole(MATHML_USER_AGENT_CSS, CSSUserAgentStyleSheetRole::kMathML)])
+        .map(Rc::new).collect());
 }
 
 impl UserAgentStyleSheets {

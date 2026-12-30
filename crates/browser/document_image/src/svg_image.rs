@@ -392,6 +392,9 @@ impl SVGImageDecoder {
     // cpp: image_decoder/svg_image_decoder.h:15-15
     // cpp: image_decoder/svg_image_decoder.cc:68-81
     pub fn CanDecode(&self, bytes: &[u8], mime_type: &str) -> bool {
+        if !foundation::SVG_ENABLED {
+            return false;
+        }
         if SVGLowerASCII(mime_type).contains("image/svg+xml") {
             return true;
         }
@@ -1176,6 +1179,9 @@ impl image_resource::DocumentImageDecoder for SVGImageDecoder {
         mime_type: &str,
         container: &ContainerKey,
     ) -> io::Result<CreatedDocumentImage> {
+        if !foundation::SVG_ENABLED {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
         // This package owns the isolated Layout run, so a LayoutEngine
         // argument/runtime failure becomes an image decode error here instead
         // of escaping to the resource loader as a layout type.

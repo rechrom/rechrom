@@ -16,7 +16,7 @@
 //! `PaintInfo::Painters`): a plain fn-pointer call, no allocation, no
 //! dynamic lookup. Calls inside one Blink painter family stay direct.
 //!
-//! Every entry starts as a function that panics naming the entry, so a
+//! Every required entry starts as a function that panics naming the entry, so a
 //! missing registration fails at the first call instead of painting
 //! nothing.
 
@@ -94,6 +94,36 @@ pub type PaintMaskImagesFn = for<'n, 'f, 'c, 'o> fn(
 pub type TextDecorationLinesFn =
     for<'p, 'n, 'f, 'c, 'o> fn(&'p TextDecorationPainter<'n, 'f, 'c, 'o>, bool);
 
+/// The SVG painter family registers all its callbacks together. The paint
+/// walk also queries this family for ordinary HTML boxes.
+#[derive(Clone, Copy)]
+pub struct SVGPainters {
+    /// ScopedSVGPaintState owns the SVG object's paint scope.
+    pub owns_paint_scope_for_kind: ObjectKindPredicateFn,
+    /// ScopedSVGPaintState::ApplyEffects admits painting.
+    pub should_paint_for_kind: ObjectKindPaintPredicateFn,
+    /// The SVG object needs a property-bearing chunk for its reference filter.
+    pub needs_reference_filter_chunk_for_kind: ObjectKindPaintPredicateFn,
+    /// ScopedSVGPaintState's mask/effect exit after the object's contents.
+    pub finish_effects_after_contents: PaintWithContextFn,
+    /// SVGContainerPainter's object kinds.
+    pub container_is_container_kind: KindPredicateFn,
+    /// SVGContainerPainter::Paint's subtree admission.
+    pub container_should_paint_subtree: ObjectPredicateFn,
+    /// SVGContainerPainter's reference-filter chunk.
+    pub container_needs_reference_filter_chunk: ObjectPredicateFn,
+    /// SVGContainerPainter's outline after its effects.
+    pub container_paint_outline_after_effects: PaintWithContextFn,
+    /// SVGModelObjectPainter::PaintOutline.
+    pub model_object_paint_outline: PaintWithContextFn,
+    /// SVGRootPainter's subtree admission (svg_root_painter.cc:28-33).
+    pub root_should_paint_subtree: PaintObjectPredicateFn,
+    /// SVGShapePainter::Paint.
+    pub paint_shape: PaintObjectFn,
+    /// SVGImagePainter::Paint (svg_image_painter.cc:40-92).
+    pub paint_image: PaintObjectFn,
+}
+
 /// The registered painter entry points. A plain table of fn pointers,
 /// filled by the painter crates' `registration::Register`.
 #[derive(Clone, Copy)]
@@ -150,31 +180,8 @@ pub struct PainterRegistry {
     /// optional mask reference rect (fieldset_painter.cc:153-166).
     pub paint_box_mask_images: PaintMaskImagesFn,
 
-    // --- SVG painters (core/paint/svg_*_painter.cc, scoped_svg_paint_state.cc).
-    /// ScopedSVGPaintState owns the SVG object's paint scope.
-    pub svg_owns_paint_scope_for_kind: ObjectKindPredicateFn,
-    /// ScopedSVGPaintState::ApplyEffects admits painting.
-    pub svg_should_paint_for_kind: ObjectKindPaintPredicateFn,
-    /// The SVG object needs a property-bearing chunk for its reference filter.
-    pub svg_needs_reference_filter_chunk_for_kind: ObjectKindPaintPredicateFn,
-    /// ScopedSVGPaintState's mask/effect exit after the object's contents.
-    pub svg_finish_effects_after_contents: PaintWithContextFn,
-    /// SVGContainerPainter's object kinds.
-    pub svg_container_is_container_kind: KindPredicateFn,
-    /// SVGContainerPainter::Paint's subtree admission.
-    pub svg_container_should_paint_subtree: ObjectPredicateFn,
-    /// SVGContainerPainter's reference-filter chunk.
-    pub svg_container_needs_reference_filter_chunk: ObjectPredicateFn,
-    /// SVGContainerPainter's outline after its effects.
-    pub svg_container_paint_outline_after_effects: PaintWithContextFn,
-    /// SVGModelObjectPainter::PaintOutline.
-    pub svg_model_object_paint_outline: PaintWithContextFn,
-    /// SVGRootPainter's subtree admission (svg_root_painter.cc:28-33).
-    pub svg_root_should_paint_subtree: PaintObjectPredicateFn,
-    /// SVGShapePainter::Paint.
-    pub paint_svg_shape: PaintObjectFn,
-    /// SVGImagePainter::Paint (svg_image_painter.cc:40-92).
-    pub paint_svg_image: PaintObjectFn,
+    /// Only present when the SVG family was registered.
+    pub svg: Option<&'static SVGPainters>,
 
     // --- Other painter families BoxFragmentPainter dispatches to.
     /// ThemePainter::Paint (theme_painter.cc:94-207); true when the box
@@ -232,7 +239,17 @@ fn unregistered_object(name: &str) -> ! {
 }
 
 impl PainterRegistry {
-    /// The table before any painter crate registered: every entry panics
+    #[inline]
+    pub fn SVG(&self) -> Option<&'static SVGPainters> {
+        if foundation::SVG_ENABLED { self.svg } else { None }
+    }
+
+    #[inline]
+    pub fn OwnsSVGPaintScope(&self, object: PaintObject<'_, '_>, kind: NodeKind) -> bool {
+        self.SVG().is_some_and(|svg| (svg.owns_paint_scope_for_kind)(object, kind))
+    }
+
+    /// The table before any painter crate registered: each required entry panics
     /// with its name.
     pub const UNREGISTERED: PainterRegistry = PainterRegistry {
         paint_box_fragment: |_, _| unregistered_object("paint_box_fragment"),
@@ -258,36 +275,7 @@ impl PainterRegistry {
         paint_box_background: |_, _, _| unregistered_object("paint_box_background"),
         paint_box_border: |_, _, _, _| unregistered_object("paint_box_border"),
         paint_box_mask_images: |_, _, _, _| unregistered_object("paint_box_mask_images"),
-        svg_owns_paint_scope_for_kind: |_, _| {
-            unregistered_object("svg_owns_paint_scope_for_kind")
-        },
-        svg_should_paint_for_kind: |_, _, _| unregistered_object("svg_should_paint_for_kind"),
-        svg_needs_reference_filter_chunk_for_kind: |_, _, _| {
-            unregistered_object("svg_needs_reference_filter_chunk_for_kind")
-        },
-        svg_finish_effects_after_contents: |_, _| {
-            unregistered_object("svg_finish_effects_after_contents")
-        },
-        svg_container_is_container_kind: |_| {
-            unregistered_object("svg_container_is_container_kind")
-        },
-        svg_container_should_paint_subtree: |_| {
-            unregistered_object("svg_container_should_paint_subtree")
-        },
-        svg_container_needs_reference_filter_chunk: |_| {
-            unregistered_object("svg_container_needs_reference_filter_chunk")
-        },
-        svg_container_paint_outline_after_effects: |_, _| {
-            unregistered_object("svg_container_paint_outline_after_effects")
-        },
-        svg_model_object_paint_outline: |_, _| {
-            unregistered_object("svg_model_object_paint_outline")
-        },
-        svg_root_should_paint_subtree: |_, _| {
-            unregistered_object("svg_root_should_paint_subtree")
-        },
-        paint_svg_shape: |_, _| unregistered_object("paint_svg_shape"),
-        paint_svg_image: |_, _| unregistered_object("paint_svg_image"),
+        svg: None,
         paint_theme: |_, _| unregistered_object("paint_theme"),
         paint_theme_border_only: |_, _| unregistered_object("paint_theme_border_only"),
         paint_theme_decorations: |_, _| unregistered_object("paint_theme_decorations"),

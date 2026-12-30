@@ -26,7 +26,7 @@ pub fn LegacyNodeImplements(document: &Document, index: usize, interface: &str) 
         "Node" => true,
         "Element" => node.Type() == DOMNodeType::kElement,
         "HTMLElement" => node.Type() == DOMNodeType::kElement && node.Namespace() == DOMNamespace::kHTML,
-        "SVGElement" => node.Type() == DOMNodeType::kElement && node.Namespace() == DOMNamespace::kSVG,
+        "SVGElement" => crate::svg_element::AVAILABLE && node.Type() == DOMNodeType::kElement && node.Namespace() == DOMNamespace::kSVG,
         "MathMLElement" => node.Type() == DOMNodeType::kElement && node.Namespace() == DOMNamespace::kMathML,
         "Document" => node.Type() == DOMNodeType::kDocument,
         "DocumentFragment" => node.Type() == DOMNodeType::kDocumentFragment,
@@ -80,7 +80,7 @@ pub fn Implements(interface: &str, document: &Document, index: usize) -> bool {
         // core/svg: every SVG-namespace element is an SVGElement; the
         // other element interfaces by the class SVGElementFactory creates
         // for its tag (svg_tag_names.json5) and their inheritance.
-        _ if crate::svg_element::IsSVGElementInterface(interface) => {
+        _ if crate::svg_element::AVAILABLE && crate::svg_element::IsSVGElementInterface(interface) => {
             crate::svg_element::Implements(document, index, interface)
         }
         // core/mathml: every MathML-namespace element.
@@ -177,7 +177,7 @@ pub fn Dispatch(
         "Document" => DispatchDocument(&mut binding, operation, member, arguments),
         "ShadowRoot" => DispatchShadowRoot(&mut binding, operation, member, arguments),
         // core/svg element interfaces (`svg_element`).
-        _ if crate::svg_element::IsSVGElementInterface(interface) => {
+        _ if crate::svg_element::AVAILABLE && crate::svg_element::IsSVGElementInterface(interface) => {
             crate::svg_element::DispatchSVGElementInterface(
                 &mut binding,
                 interface,
@@ -268,13 +268,17 @@ pub fn WrapperInterfaceName(
     document: &Document,
     index: usize,
     html_interface: &dyn Fn(&str) -> &'static str,
+    svg_dom: bool,
 ) -> &'static str {
     let node = document.Node(index);
     match node.Type() {
         DOMNodeType::kDocument => DocumentInterfaceName(document, index),
         DOMNodeType::kElement => match node.Namespace() {
             DOMNamespace::kHTML => html_interface(node.Name()),
-            DOMNamespace::kSVG => crate::svg_element::SVGInterfaceName(node.Name()),
+            DOMNamespace::kSVG if crate::svg_element::AVAILABLE && svg_dom => {
+                crate::svg_element::SVGInterfaceName(node.Name())
+            }
+            DOMNamespace::kSVG => "Element",
             DOMNamespace::kMathML => "MathMLElement",
             DOMNamespace::kNone => "Element",
         },

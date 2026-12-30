@@ -75,6 +75,11 @@ document wake can use the same features. Low-level callers can provide
 - `web_modules::DOMGeometry` installs DOMPoint, DOMMatrix, their read-only
   interfaces and DOMQuad. Set `RECHROM_WEB_DOM_GEOMETRY=0` to omit these
   bindings and their clone hooks. DOMRect and client rectangles stay in core.
+- `web_modules::SVGDOM` installs SVG element prototypes, animated properties
+  and path geometry methods. Without it SVG nodes use `Element` and keep
+  their namespaces. `RECHROM_WEB_SVG_DOM=0` excludes just these bindings.
+  `RECHROM_SVG=0` also excludes SVG layout, painting, style support and
+  document images. Parsing and serialization remain independent.
 - `web_modules::Canvas2D` installs both 2D contexts, CanvasGradient,
   CanvasPattern, TextMetrics and Path2D. Set `RECHROM_WEB_CANVAS_2D=0` to
   omit their bindings and backend factories. ImageData, ImageBitmap and

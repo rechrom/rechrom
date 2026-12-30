@@ -301,6 +301,9 @@ impl<'a> ResidentNativeHitTestSource<'a> {
         offset: PhysicalOffset,
         phase: HitTestPhase,
     ) -> NativeHitTestResult {
+        if !foundation::SVG_ENABLED {
+            return Ok(false);
+        }
         if kind == Kind::SvgRoot {
             return native_hit_test::ReplacedNodeAtPoint(self, result, location, offset, phase);
         }
@@ -578,7 +581,7 @@ impl ResidentNativeHitTestSource<'_> {
         offset: PhysicalOffset,
         phase: HitTestPhase,
     ) -> NativeHitTestResult {
-        if self.source.Kind() == Kind::SvgRoot {
+        if foundation::SVG_ENABLED && self.source.Kind() == Kind::SvgRoot {
             return super::svg_dispatch::RootHitTestChildren(
                 self.source,
                 self.root,

@@ -145,6 +145,9 @@ impl PersistentDocument {
     /// conservative stand-in for Blink's per-use IdTargetObserver and
     /// target-mutation scheduling.
     pub fn NeedsSVGUseInstanceUpdate(&self) -> bool {
+        if !foundation::SVG_ENABLED {
+            return false;
+        }
         !self.svg_use_instances.is_empty()
             && self.svg_use_inputs_revision != Some(self.svg_use_input_revision)
     }
@@ -171,6 +174,9 @@ impl PersistentDocument {
     /// The revision gate is conservative; selective ID observers are a future
     /// optimization, not a second resource or style owner.
     pub fn UpdateSVGUseInstances(&mut self) -> bool {
+        if !foundation::SVG_ENABLED {
+            return false;
+        }
         if self.svg_use_inputs_revision == Some(self.svg_use_input_revision) {
             return false;
         }

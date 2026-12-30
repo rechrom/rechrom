@@ -1520,7 +1520,9 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
             (self.painters.paint_mathml)(self.node, paint_info);
         }
         if phase == PaintPhase::kForeground && is_visible && fragment.paint.SvgShape().is_some() {
-            (self.painters.paint_svg_shape)(self.node, paint_info);
+            if let Some(svg) = self.painters.SVG() {
+                (svg.paint_shape)(self.node, paint_info);
+            }
         }
         // A browser-owned remote view contributes a SurfaceDrawQuad at
         // the box's foreground paint position. Replaced elements have their
@@ -1557,7 +1559,9 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         // LayoutSVGImage::Paint -> SVGImagePainter::Paint
         // (layout_svg_image.cc:197-200).
         if phase == PaintPhase::kForeground && is_visible && source_kind == NodeKind::kSvgImage {
-            (self.painters.paint_svg_image)(self.node, paint_info);
+            if let Some(svg) = self.painters.SVG() {
+                (svg.paint_image)(self.node, paint_info);
+            }
         }
         if matches!(
             phase,
@@ -1601,7 +1605,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         }
         if PaintsSelfOutlineBeforeChildren(phase)
             && is_visible
-            && !(self.painters.svg_owns_paint_scope_for_kind)(self.node, source_kind)
+            && !self.painters.OwnsSVGPaintScope(self.node, source_kind)
             && kind == FragmentKind::kBox
             && fragment.ViewEstablishesPaintState()
         {
@@ -1762,7 +1766,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         }
         if has_source
             && PaintsSelfOutlineAfterChildren(paint_info.phase)
-            && !(self.painters.svg_owns_paint_scope_for_kind)(self.node, fragment.paint.SourceKind())
+            && !self.painters.OwnsSVGPaintScope(self.node, fragment.paint.SourceKind())
             && fragment.ViewKind() == FragmentKind::kBox
             && fragment.ViewEstablishesPaintState()
         {

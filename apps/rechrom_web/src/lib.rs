@@ -79,6 +79,9 @@ impl Browser {
                 if browser_app::web_modules::DOMGeometry::AVAILABLE {
                     features.web_api.register(browser_app::web_modules::DOMGeometry);
                 }
+                if browser_app::web_modules::SVGDOM::AVAILABLE {
+                    features.web_api.register(browser_app::web_modules::SVGDOM);
+                }
                 if browser_app::web_modules::Canvas2D::AVAILABLE {
                     features.web_api.register(browser_app::web_modules::Canvas2D);
                 }

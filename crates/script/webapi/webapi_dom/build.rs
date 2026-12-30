@@ -255,24 +255,6 @@ fn main() {
             native: &["length", "item", "namedItem"],
             host: &[],
         },
-        // core/svg and core/mathml element interfaces: the
-        // GlobalEventHandlers / DocumentAndElementEventHandlers attributes
-        // (generated EventHandler attributes) and HTMLOrSVGOrMathMLElement's
-        // focus / blur (host: the Page's focus door). SVGElement.className
-        // is the element's SVGAnimatedString (`svg_element`).
-        Binding {
-            interface: "SVGElement",
-            native: &["className"],
-            host: &["focus", "blur", "style", "dataset"],
-        },
-        // getTotalLength / getPointAtLength: Path::length and
-        // Path::PointAtLength through `NodeBindingHost` (the facade's port
-        // over the paint_skia value root, which an area may not name).
-        Binding {
-            interface: "SVGGeometryElement",
-            native: &["getTotalLength", "getPointAtLength"],
-            host: &[],
-        },
         Binding {
             interface: "MathMLElement",
             native: &[],
@@ -509,6 +491,21 @@ fn main() {
             },
         ]);
     }
+    let mut svg = vec![
+        Binding {
+            interface: "SVGElement",
+            native: &["className"],
+            host: &["focus", "blur", "style", "dataset"],
+        },
+        // getTotalLength / getPointAtLength: Path::length and
+        // Path::PointAtLength through `NodeBindingHost` (the facade's port
+        // over the paint_skia value root, which an area may not name).
+        Binding {
+            interface: "SVGGeometryElement",
+            native: &["getTotalLength", "getPointAtLength"],
+            host: &[],
+        },
+    ];
     // core/svg (`svg_element`, `svg_types`): every SVG element interface
     // SVGElementFactory creates (svg_tag_names.json5) with its abstract
     // bases, so each SVG element's wrapper takes its own prototype chain;
@@ -624,7 +621,7 @@ fn main() {
             ("SVGTransform", &[]),
             ("SVGTransformList", &[]),
         ];
-        bindings.extend(SVG_ELEMENT_MEMBERS.iter().map(|&(interface, native)| Binding {
+        svg.extend(SVG_ELEMENT_MEMBERS.iter().map(|&(interface, native)| Binding {
             interface,
             native,
             host: &[],
@@ -718,7 +715,7 @@ fn main() {
     ];
     webidl_codegen::GenerateBindingsWithPartials(
         &bindings,
-        &[("DOM_GEOMETRY", geometry), ("XPATH", xpath)],
+        &[("SVG", &svg), ("DOM_GEOMETRY", geometry), ("XPATH", xpath)],
         &[("XPATH_DOCUMENT", document_xpath), ("WEB_ANIMATIONS", animations)],
     );
 }

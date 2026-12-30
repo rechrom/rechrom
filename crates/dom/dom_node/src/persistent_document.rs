@@ -2517,7 +2517,9 @@ impl PersistentDocument {
         self.collection_membership_revision = self.collection_membership_revision.saturating_add(1);
         // Structural, character-data and unknown edits may change any use
         // element's instance inputs.
-        self.svg_use_input_revision = self.svg_use_input_revision.wrapping_add(1);
+        if foundation::SVG_ENABLED {
+            self.svg_use_input_revision = self.svg_use_input_revision.wrapping_add(1);
+        }
     }
     // An attribute change bumps the collection revision, and the SVG <use>
     // input revision only for the attributes an instance tree reads:
@@ -2528,6 +2530,9 @@ impl PersistentDocument {
     // <base> change moves the base URL a use href resolves against.
     fn BumpCollectionMembershipRevisionForAttribute(&mut self, element: usize, local_name: &str) {
         self.collection_membership_revision = self.collection_membership_revision.saturating_add(1);
+        if !foundation::SVG_ENABLED {
+            return;
+        }
         let node = &self.arena[element];
         if node.Namespace() == DOMNamespace::kSVG
             || local_name == "id"
@@ -2550,7 +2555,7 @@ impl PersistentDocument {
 
     // cpp: LocalSVGResource::TargetChanged / SVGElement resource invalidation.
     fn InvalidateSVGAttribute(&mut self, element: usize, name: &str) {
-        if !self.IsConnectedToDocument(element) {
+        if !foundation::SVG_ENABLED || !self.IsConnectedToDocument(element) {
             return;
         }
         if name == "id" {
@@ -3372,7 +3377,9 @@ impl PersistentDocument {
         attributes: Vec<DOMAttribute>,
     ) -> usize {
         self.BumpCollectionMembershipRevision();
-        if node_type == DOMNodeType::kElement && namespace == DOMNamespace::kSVG && name == "use" {
+        if foundation::SVG_ENABLED && node_type == DOMNodeType::kElement
+            && namespace == DOMNamespace::kSVG && name == "use"
+        {
             self.has_svg_use_elements = true;
         }
         let index = self.arena.len();
@@ -3422,7 +3429,7 @@ impl PersistentDocument {
             id,
             node_type,
             class,
-            svg_element_kind: (node_type == DOMNodeType::kElement
+            svg_element_kind: (foundation::SVG_ENABLED && node_type == DOMNodeType::kElement
                 && namespace == DOMNamespace::kSVG)
                 .then(|| svg_element_kind::SVGElementKind::FromFactoryName(&name)),
             resize_observer: RefCell::new(None),

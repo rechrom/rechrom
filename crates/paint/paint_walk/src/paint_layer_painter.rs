@@ -934,24 +934,25 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
         // read their LayoutObject's type once per Paint call.
         let source_kind = fragment.paint.SourceKind();
         let painters = self.Painters();
-        let owns_svg_paint_scope = (painters.svg_owns_paint_scope_for_kind)(object, source_kind);
-        if owns_svg_paint_scope && phase != PaintPhase::kForeground {
-            self.context.borrow_mut().walk_metrics.skipped_phase += 1;
-            return;
+        let svg = painters.SVG();
+        let svg_scope = svg.filter(|p| (p.owns_paint_scope_for_kind)(object, source_kind));
+        if let Some(p) = svg_scope {
+            if phase != PaintPhase::kForeground {
+                self.context.borrow_mut().walk_metrics.skipped_phase += 1;
+                return;
+            }
+            if !(p.should_paint_for_kind)(object, source_kind, paint_info) {
+                return;
+            }
         }
-        if owns_svg_paint_scope
-            && !(painters.svg_should_paint_for_kind)(object, source_kind, paint_info)
-        {
-            return;
-        }
-        let is_svg_container = (painters.svg_container_is_container_kind)(source_kind);
-        if is_svg_container && !(painters.svg_container_should_paint_subtree)(object) {
-            return;
-        }
-        // SVGRootPainter::IsRoot: the source kind is kSvgRoot.
-        let is_svg_root = source_kind == layout::values::NodeKind::kSvgRoot;
-        if is_svg_root && !(painters.svg_root_should_paint_subtree)(object, paint_info) {
-            return;
+        let is_svg_container = svg.is_some_and(|p| (p.container_is_container_kind)(source_kind));
+        if let Some(p) = svg {
+            if is_svg_container && !(p.container_should_paint_subtree)(object) {
+                return;
+            }
+            if source_kind == layout::values::NodeKind::kSvgRoot && !(p.root_should_paint_subtree)(object, paint_info) {
+                return;
+            }
         }
         // BoxFragmentPainter::PaintInternal owns child traversal in Chromium.
         // Rechrom keeps traversal in paint_walk, so mirror its ShouldPaint gate
@@ -1025,13 +1026,10 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
         let has_children = children.peek().is_some() || frame_root.is_some();
 
         let needs_reference_filter_chunk = phase == PaintPhase::kForeground
-            && ((is_svg_container
-                && (painters.svg_container_needs_reference_filter_chunk)(object))
-                || (painters.svg_needs_reference_filter_chunk_for_kind)(
-                    object,
-                    source_kind,
-                    paint_info,
-                ));
+            && svg.is_some_and(|p| {
+                (is_svg_container && (p.container_needs_reference_filter_chunk)(object))
+                    || (p.needs_reference_filter_chunk_for_kind)(object, source_kind, paint_info)
+            });
         // BoxFragmentPainter::PaintObject enters ScopedBoxContentsPaintState
         // only for a box with children or items to traverse
         // (box_fragment_painter.cc:858-959, `!Children().empty() ||
@@ -1171,13 +1169,13 @@ impl<'a, 'c, 'o> PaintLayerPainter<'a, 'c, 'o> {
         (painters.paint_box_fragment_after_children)(object, paint_info);
         // A text-combine box is no SVG object, so this never follows its
         // restored text-combine state.
-        if enter_node && owns_svg_paint_scope {
+        if let Some(p) = svg_scope.filter(|_| enter_node) {
             debug_assert_eq!(phase, PaintPhase::kForeground);
-            (painters.svg_finish_effects_after_contents)(object, self.context);
+            (p.finish_effects_after_contents)(object, self.context);
             if is_svg_container {
-                (painters.svg_container_paint_outline_after_effects)(object, self.context);
+                (p.container_paint_outline_after_effects)(object, self.context);
             } else {
-                (painters.svg_model_object_paint_outline)(object, self.context);
+                (p.model_object_paint_outline)(object, self.context);
             }
         }
     }

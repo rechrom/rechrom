@@ -103,7 +103,9 @@ pub(crate) fn CreatePainterRegistry() -> paint_painter_base::PainterRegistry {
     paint_painter_box::registration::Register(&mut registry);
     paint_painter_inline::registration::Register(&mut registry);
     paint_painter_table::registration::Register(&mut registry);
-    paint_painter_svg::registration::Register(&mut registry);
+    if foundation::SVG_ENABLED {
+        paint_painter_svg::registration::Register(&mut registry);
+    }
     paint_painter_forms::registration::Register(&mut registry);
     paint_painter_replaced::registration::Register(&mut registry);
     paint_painter_mathml::registration::Register(&mut registry);

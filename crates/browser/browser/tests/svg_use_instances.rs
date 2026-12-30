@@ -126,6 +126,25 @@ fn pixels(page: &Page, artifact: &std::sync::Arc<PaintArtifact>) -> Vec<u32> {
 
 const SIMPLE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><defs><rect id="geometry" width="20" height="20"/></defs><use id="instance" href="#geometry" x="10" y="15" fill="blue"/></svg>"##;
 
+// Also run with RECHROM_SVG=0. The paint walk visits ordinary HTML
+// fragments even when no SVG painter family is registered.
+#[test]
+fn html_paints_after_optional_svg_subtree() {
+    test_thread::run(|| {
+        let _heap = foundation::LayoutHeapScope::new();
+        let page = fixture(&format!(
+            r#"{SIMPLE}<div style="width:40px;height:40px;background:red"></div>"#
+        ));
+        let owner = page.Document();
+        let doc = owner.GetDocument();
+        let host = doc.FindNodeById(id(&page, "instance")).unwrap();
+        assert_eq!(doc.ShadowRoot(host).is_some(), foundation::SVG_ENABLED);
+        let actual = current_pixels(&page);
+        let y = if foundation::SVG_ENABLED { 80 } else { 0 };
+        assert_eq!(actual[(y + 20) * 320 + 15].to_ne_bytes(), [255, 0, 0, 255]);
+    });
+}
+
 #[test]
 fn local_use_has_real_shadow_instance_and_inherited_pixels() {
     test_thread::run(|| {

@@ -29,6 +29,9 @@ impl DocumentResourceFetcher {
     /// Start the SVGResourceDocumentContent fetches the Document's use
     /// elements requested since the last pass. Returns how many started.
     pub fn QueueSVGResourceDocuments(&self) -> usize {
+        if !foundation::SVG_ENABLED {
+            return 0;
+        }
         let urls = self
             .document
             .borrow_mut()
@@ -88,6 +91,9 @@ impl DocumentResourceFetcher {
     }
 
     pub fn HasPendingSVGResourceDocuments(&self) -> bool {
+        if !foundation::SVG_ENABLED {
+            return false;
+        }
         !self.pending_svg_resource_documents.borrow().is_empty()
     }
 
@@ -100,6 +106,9 @@ impl DocumentResourceFetcher {
         &self,
         client: &mut dyn super::DocumentResourceFetcherClient,
     ) -> usize {
+        if !foundation::SVG_ENABLED {
+            return 0;
+        }
         let mut finished = Vec::new();
         self.pending_svg_resource_documents
             .borrow_mut()

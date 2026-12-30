@@ -24,7 +24,7 @@ pub use image_decoders::{DefaultImageProvider, ImageProvider, image_decoder};
 pub use webcrypto::{CryptoCompletion, CryptoError, CryptoOperation, CryptoProvider, DefaultCryptoProvider};
 pub mod web_modules {
     pub use crate::web_features::DedicatedWorker;
-    pub use webapi::modules::{Canvas2D, DOMGeometry, FontLoading, HTMLMedia, IndexedDB, PerformanceTimeline, StreamPipes, URLPattern, WebAnimations, WebAudio, WebGL, WebGPU, XPath};
+    pub use webapi::modules::{Canvas2D, DOMGeometry, FontLoading, HTMLMedia, IndexedDB, PerformanceTimeline, StreamPipes, SVGDOM, URLPattern, WebAnimations, WebAudio, WebGL, WebGPU, XPath};
 }
 pub mod dom_mutation;
 mod form_submission;
@@ -58,7 +58,7 @@ mod test_thread;
 // capability errors, and are not replaced with generic boxes.
 pub fn CreateLayoutRegistry() -> LayoutRegistry {
     layout::CreateLayoutRegistry(layout::LayoutPlatformServices {
-        svg_shape_path: Some(paint_skia::svg_shape_path::CreateSvgShapePath),
+        svg_shape_path: foundation::SVG_ENABLED.then_some(paint_skia::svg_shape_path::CreateSvgShapePath),
         shape_coverage: Some(&paint_skia::shape_coverage::SkiaShapeCoverageRasterizer),
     })
 }
@@ -130,12 +130,17 @@ fn installed_layout_algorithms_keep_their_performance_owner() {
             registry.algorithms.forms_support.performance_owner,
             "layout_algo_forms",
         ),
-        (
+    ];
+    if foundation::SVG_ENABLED {
+        support_owners.push((
             "svg_support",
             registry.algorithms.svg_support.performance_owner,
             "layout_algo_svg",
-        ),
-    ];
+        ));
+    } else {
+        assert!(registry.algorithms.svg_support.performance_owner.is_none());
+        assert!(registry.objects.svg_shape_path.is_none());
+    }
     #[cfg(feature = "inline_layout")]
     support_owners.extend([
         (
@@ -339,6 +344,9 @@ pub fn CreatePageHostEnvironmentWithPlatform(
     }
     if web_modules::DOMGeometry::AVAILABLE {
         host.web_api.register(web_modules::DOMGeometry);
+    }
+    if web_modules::SVGDOM::AVAILABLE {
+        host.web_api.register(web_modules::SVGDOM);
     }
     if web_modules::Canvas2D::AVAILABLE {
         host.web_api.register(web_modules::Canvas2D);

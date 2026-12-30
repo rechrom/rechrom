@@ -122,6 +122,7 @@ impl DOMJavaScriptBindings {
             .borrow()
             .GetDocument()
             .SetReadyState(dom::document_parser_lifecycle::DocumentReadyState::Loading);
+        let svg_dom = crate::modules::SVGDOM::installed(&host.web_api);
         let html_media = crate::modules::HTMLMedia::installed(&host.web_api);
         document.borrow().GetDocument().AttributeLifecycle().SetMediaLifecycleEnabled(html_media);
         let collections = Rc::new(RefCell::new(HashMap::new()));
@@ -266,7 +267,7 @@ impl DOMJavaScriptBindings {
             records,
             native_record_classes,
             token_lists: Default::default(),
-            svg_properties: Default::default(),
+            svg_properties: svg_dom.then(Default::default),
             validity_states: Default::default(),
             datasets: Default::default(),
             dataset_wrappers: Default::default(),

@@ -44,6 +44,7 @@ impl DOMJavaScriptBindings {
             document,
             index,
             &webapi_html::bindings::InterfaceName,
+            self.svg_properties.is_some(),
         )))
     }
 }
