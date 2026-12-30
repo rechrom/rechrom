@@ -5,12 +5,13 @@
 #![allow(non_snake_case)]
 
 use crate::{common::surfaces::surface_id::SurfaceId, service::surfaces::surface::FrameData};
+use base_containers::FlatMap;
 use gfx::geometry::{Rect, Vector2dF};
 use viz_common::draw_quad::{QuadMaterial, RenderPassId};
 use viz_common::offset_tag::OffsetTag;
 use viz_common::{CompositorFrame, CompositorRenderPass, ResourceId};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    collections::{BTreeSet, HashMap},
     error::Error,
     fmt,
 };
@@ -167,9 +168,8 @@ pub struct ResolvedFrameData<'a> {
     frame_index_: u32,
     previous_frame_index_: u32,
     passes_: Vec<ResolvedPassData<'a>>,
-    pass_map_: BTreeMap<RenderPassId, usize>,
-    aggregated_id_map_: BTreeMap<RenderPassId, u64>,
-    offset_tag_data_: BTreeMap<OffsetTag, OffsetTagData>,
+    pass_map_: FlatMap<RenderPassId, usize>,
+    offset_tag_data_: FlatMap<OffsetTag, OffsetTagData>,
     offset_tag_added_damage_: Rect,
     used_in_aggregation_: bool,
 }
@@ -183,21 +183,20 @@ impl<'a> ResolvedFrameData<'a> {
         previous_frame_index: u32,
         previous_root_pass_id: Option<u64>,
     ) -> Result<Self, FrameValidationError> {
-        ValidateFrame(&frame.frame)?;
+        let pass_map = ValidateAndIndexPasses(&frame.frame)?;
         let mut resolved = Self {
             surface_id_: surface_id,
             frame_: frame,
             valid_: false,
             frame_index_: frame.frame_index,
             previous_frame_index_: previous_frame_index,
-            passes_: Vec::new(),
-            pass_map_: BTreeMap::new(),
-            aggregated_id_map_: BTreeMap::new(),
-            offset_tag_data_: BTreeMap::new(),
+            passes_: Vec::with_capacity(pass_map.len()),
+            pass_map_: pass_map,
+            offset_tag_data_: FlatMap::new(),
             offset_tag_added_damage_: Rect::default(),
             used_in_aggregation_: true,
         };
-        resolved.UpdateActiveFrame(previous_root_pass_id)?;
+        resolved.UpdateActiveFrame(previous_root_pass_id);
         Ok(resolved)
     }
     pub fn surface_id(&self) -> SurfaceId {
@@ -222,28 +221,20 @@ impl<'a> ResolvedFrameData<'a> {
         self.passes_.last().expect("validated frame has root")
     }
     pub fn pass(&self, id: RenderPassId) -> Option<&ResolvedPassData<'a>> {
-        self.pass_map_.get(&id).map(|index| &self.passes_[*index])
+        self.pass_index(id).map(|index| &self.passes_[index])
+    }
+
+    pub(super) fn pass_index(&self, id: RenderPassId) -> Option<usize> {
+        self.pass_map_.get(&id).copied()
     }
 
     // Source: components/viz/service/display/resolved_frame_data.h:326-401
     // Source: components/viz/service/display/resolved_frame_data.cc:167-300
-    fn UpdateActiveFrame(
-        &mut self,
-        previous_root_pass_id: Option<u64>,
-    ) -> Result<(), FrameValidationError> {
+    fn UpdateActiveFrame(&mut self, previous_root_pass_id: Option<u64>) {
         let frame = &self.frame_.frame;
-        let resources: HashSet<_> = frame
-            .resource_list
-            .iter()
-            .map(|resource| resource.id)
-            .collect();
         let mut next_aggregate_id = 1u64;
         for (index, pass) in frame.render_pass_list.iter().enumerate() {
             let is_root = index + 1 == frame.render_pass_list.len();
-            if self.pass_map_.contains_key(&pass.id) {
-                self.SetInvalid();
-                return Err(FrameValidationError::DuplicateRenderPass);
-            }
             let remapped_id = if is_root {
                 previous_root_pass_id.unwrap_or_else(|| {
                     let id = next_aggregate_id;
@@ -255,7 +246,6 @@ impl<'a> ResolvedFrameData<'a> {
                 next_aggregate_id += 1;
                 id
             };
-            self.aggregated_id_map_.insert(pass.id, remapped_id);
             let mut draw_quads = Vec::with_capacity(pass.quad_list.len());
             for quad in &pass.quad_list {
                 let resource = match quad.material {
@@ -266,19 +256,13 @@ impl<'a> ResolvedFrameData<'a> {
                         mask_resource_id,
                         ..
                     } => {
-                        let Some(child) = self.pass_map_.get(&render_pass_id).copied() else {
-                            self.SetInvalid();
-                            return Err(FrameValidationError::InvalidRenderPassOrder);
-                        };
+                        // Validation proved that the child precedes this pass.
+                        let child = self.pass_map_[&render_pass_id];
                         self.passes_[child].fixed_.embed_count += 1;
                         mask_resource_id
                     }
                     _ => ResourceId::default(),
                 };
-                if resource.0 != 0 && !resources.contains(&resource) {
-                    self.SetInvalid();
-                    return Err(FrameValidationError::MissingResource);
-                }
                 draw_quads.push(ResolvedQuadData {
                     remapped_resource_id: resource,
                 });
@@ -296,11 +280,9 @@ impl<'a> ResolvedFrameData<'a> {
                 current_persistent_data_: PersistentPassData::default(),
                 previous_persistent_data_: PersistentPassData::default(),
             };
-            self.pass_map_.insert(pass.id, self.passes_.len());
             self.passes_.push(resolved);
         }
         self.valid_ = true;
-        Ok(())
     }
 
     // Source: components/viz/service/display/resolved_frame_data.cc:301-360
@@ -308,7 +290,9 @@ impl<'a> ResolvedFrameData<'a> {
     // SharedQuadState has no OffsetTag field, so this method retains persistent
     // value/damage state without fabricating tagged geometry.
     pub fn UpdateOffsetTag(&mut self, tag: OffsetTag, offset: Vector2dF, containing_rect: Rect) {
-        let data = self.offset_tag_data_.entry(tag).or_default();
+        let data = self
+            .offset_tag_data_
+            .get_or_insert_with(tag, OffsetTagData::default);
         data.current_offset = offset;
         data.current_containing_rect.Union(containing_rect);
         data.defined_in_frame = true;
@@ -437,14 +421,25 @@ impl<'a> ResolvedFrameData<'a> {
 
 // Source: components/viz/service/display/resolved_frame_data.h:402-405
 pub fn ValidateFrame(frame: &CompositorFrame) -> Result<(), FrameValidationError> {
+    ValidateAndIndexPasses(frame).map(|_| ())
+}
+
+// One ordered index serves validation, fixed pass construction and the
+// aggregation walk. Indices always refer to the original producer order.
+fn ValidateAndIndexPasses(
+    frame: &CompositorFrame,
+) -> Result<FlatMap<RenderPassId, usize>, FrameValidationError> {
     if frame.render_pass_list.is_empty() {
         return Err(FrameValidationError::MissingRenderPass);
     }
-    let mut passes = BTreeMap::new();
-    for pass in &frame.render_pass_list {
-        if passes.insert(pass.id, ()).is_some() {
-            return Err(FrameValidationError::DuplicateRenderPass);
-        }
+    let passes: FlatMap<_, _> = frame
+        .render_pass_list
+        .iter()
+        .enumerate()
+        .map(|(i, pass)| (pass.id, i))
+        .collect();
+    if passes.len() != frame.render_pass_list.len() {
+        return Err(FrameValidationError::DuplicateRenderPass);
     }
     // LayerTreeHostImpl::GenerateCompositorFrame exports one reference per
     // quad. As in DisplayResourceProvider::ReceiveFromChild, repeated uses
@@ -481,11 +476,7 @@ pub fn ValidateFrame(frame: &CompositorFrame) -> Result<(), FrameValidationError
                     mask_resource_id,
                     ..
                 } => {
-                    let Some(child_index) = frame
-                        .render_pass_list
-                        .iter()
-                        .position(|candidate| candidate.id == render_pass_id)
-                    else {
+                    let Some(&child_index) = passes.get(&render_pass_id) else {
                         return Err(FrameValidationError::MissingRenderPass);
                     };
                     if child_index >= parent_index {
@@ -499,5 +490,5 @@ pub fn ValidateFrame(frame: &CompositorFrame) -> Result<(), FrameValidationError
             }
         }
     }
-    Ok(())
+    Ok(passes)
 }

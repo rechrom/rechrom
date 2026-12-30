@@ -7,10 +7,8 @@
 //         cc/layers/layer_collections.cc:1-218.
 // Rust modules replace include guards, includes, exports and namespaces.
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::RwLock,
-};
+use base_containers::FlatMap;
+use std::{collections::BTreeSet, sync::RwLock};
 
 // Source: cc/layers/layer_collections.h:23-26,35-48. The list owns the
 // resident most-derived LayerImpl (CompositorLayer); picture entries are its
@@ -21,7 +19,7 @@ use compositor_layers::cc::layers::layer_impl::context::LayerImplOwner;
 
 // Source: cc/layers/layer_collections.h:35-48,189-198.
 type VectorType = Vec<Option<Box<CompositorLayer>>>;
-type MapType = BTreeMap<i32, usize>;
+type MapType = FlatMap<i32, usize>;
 type SetType = BTreeSet<i32>;
 // Named native slice iterators allow the type family's borrowed iterator GATs
 // to retain their concrete representation without allocating boxed iterators.
@@ -299,7 +297,7 @@ impl OwnedLayerImplList {
                 picture_layer_indices_vector.push((layer_id, index));
             }
         }
-        // BTreeMap::from_iter already orders the pairs by layer ID. Build both
+        // FlatMap::from_iter already orders the pairs by layer ID. Build both
         // indices before taking the write lock so readers only wait for publication.
         let layer_map = layer_indices_vector.into_iter().collect();
         let picture_layer_map = picture_layer_indices_vector.into_iter().collect();
@@ -412,30 +410,26 @@ impl<'a> IntoIterator for PictureMapRange<'a> {
     fn into_iter(self) -> Self::IntoIter {
         PictureMapIterator {
             list: self.list,
-            previous_id: None,
+            next_index: 0,
         }
     }
 }
 pub struct PictureMapIterator<'a> {
     list: &'a OwnedLayerImplList,
-    previous_id: Option<i32>,
+    next_index: usize,
 }
 impl<'a> Iterator for PictureMapIterator<'a> {
     type Item = &'a PictureLayerImpl;
     fn next(&mut self) -> Option<Self::Item> {
-        use std::ops::Bound::{Excluded, Unbounded};
-        let (id, index) = {
-            let maps = self.list.maps_.read().expect("layer map lock poisoned");
-            match self.previous_id {
-                None => maps.picture_layer_map.first_key_value(),
-                Some(id) => maps
-                    .picture_layer_map
-                    .range((Excluded(id), Unbounded))
-                    .next(),
-            }
-            .map(|(id, index)| (*id, *index))?
-        };
-        self.previous_id = Some(id);
+        let index = *self
+            .list
+            .maps_
+            .read()
+            .expect("layer map lock poisoned")
+            .picture_layer_map
+            .values()
+            .nth(self.next_index)?;
+        self.next_index += 1;
         self.list.layers_[index].as_deref()?.AsPictureLayer()
     }
 }
@@ -525,25 +519,21 @@ impl LayerStorage<'_> {
         &mut self,
         callback: &mut dyn FnMut(&mut PictureLayerImpl) -> std::ops::ControlFlow<()>,
     ) -> std::ops::ControlFlow<()> {
-        use std::ops::Bound::{Excluded, Unbounded};
         self.EnsureLayerMaps();
-        let mut previous = None;
+        let mut next_index = 0;
         loop {
-            let next = {
-                let maps = self.maps.read().expect("layer map lock poisoned");
-                match previous {
-                    None => maps.picture_layer_map.first_key_value(),
-                    Some(id) => maps
-                        .picture_layer_map
-                        .range((Excluded(id), Unbounded))
-                        .next(),
-                }
-                .map(|(id, index)| (*id, *index))
-            };
-            let Some((id, index)) = next else {
+            let next = self
+                .maps
+                .read()
+                .expect("layer map lock poisoned")
+                .picture_layer_map
+                .values()
+                .nth(next_index)
+                .copied();
+            let Some(index) = next else {
                 return std::ops::ControlFlow::Continue(());
             };
-            previous = Some(id);
+            next_index += 1;
             let layer = self.layers[index]
                 .as_deref_mut()
                 .expect("source live picture layer slot");

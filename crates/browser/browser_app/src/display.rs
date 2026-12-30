@@ -3,6 +3,7 @@
 //! This module owns the native surface and display resources, but deliberately
 //! knows nothing about threads, channels, or executors. `PresentationRuntime`
 //! delivers messages and routes the returned effects.
+use base_containers::{FlatMap, FlatSet};
 use crate::page_presentation::{Document, FrameProvenance, PageFrame as SubmittedFrame, Scene};
 use crate::{
     engine::{CopyOutputResult, CopyOutputTarget, Output, UserEvent, Viewport},
@@ -15,7 +16,7 @@ use tab_frames::FrameEvictionManager;
 use platform::host::output::{FrameRequest, OutputSize, SoftwareFrame};
 use renderer_skia::RendererSkiaBackend;
 use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque},
+    collections::VecDeque,
     io,
     sync::{mpsc, Arc},
     time::Instant,
@@ -58,7 +59,7 @@ struct PageSurface {
     surface: viz::adapter::SurfaceId,
     /// Public child identities embedded by this Page's active parent frame.
     /// They remain Viz-owned resources, not top-level Scene placements.
-    child_surfaces: BTreeSet<viz::adapter::SurfaceId>,
+    child_surfaces: FlatSet<viz::adapter::SurfaceId>,
     local_surface_id: compositor::frame::LocalSurfaceId,
     viewport: Viewport,
     provenance: FrameProvenance,
@@ -90,9 +91,9 @@ pub(crate) struct Display {
     viz: viz::adapter::VizEngine,
     window: crate::window_compositor::WindowCompositor,
     renderer: renderer::Renderer<RendererSkiaBackend>,
-    pages: BTreeMap<Document, PageSurface>,
+    pages: FlatMap<Document, PageSurface>,
     frames: FrameEvictionManager,
-    thumbnails: BTreeMap<Document, Thumbnail>,
+    thumbnails: FlatMap<Document, Thumbnail>,
     scene: Option<Scene>,
     pending: Option<()>,
     prepared: Option<PreparedDisplayFrame>,
@@ -122,9 +123,9 @@ impl Display {
             renderer: renderer::Renderer::new(
                 RendererSkiaBackend::default().WithFontRenderSettings(font_render),
             ),
-            pages: BTreeMap::new(),
+            pages: FlatMap::new(),
             frames: FrameEvictionManager::new(config.max_saved_frames),
-            thumbnails: BTreeMap::new(),
+            thumbnails: FlatMap::new(),
             scene: None,
             pending: None,
             prepared: None,
@@ -513,7 +514,7 @@ impl Display {
         } else {
             let surface = viz::adapter::SurfaceId(self.next_surface);
             self.next_surface = self.next_surface.wrapping_add(1).max(1);
-            (surface, BTreeSet::new())
+            (surface, FlatSet::new())
         };
         if let (Some(resize), Some(content)) =
             (carried_resize, submitted.provenance.content.as_mut())
@@ -561,7 +562,7 @@ impl Display {
             .iter()
             .copied()
             .filter(|child| Self::ParentReferencesChild(&submitted.frame.frame, *child))
-            .collect::<BTreeSet<_>>();
+            .collect::<FlatSet<_>>();
         let token = submitted.frame.frame.metadata.frame_token;
         let submission = self
             .viz
@@ -638,7 +639,7 @@ impl Display {
         };
         let viewport = scene.viewport;
         let mut placements = vec![];
-        let mut presentation_routes = BTreeMap::new();
+        let mut presentation_routes = FlatMap::new();
         let mut is_handling_interaction = false;
         let mut stale_surfaces = 0usize;
         let mut missing_surfaces = 0usize;

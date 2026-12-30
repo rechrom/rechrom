@@ -9,6 +9,7 @@
 // viz::SurfaceRange, ...), one type per member, as Chromium does. Both the
 // main LayerTreeHost and the impl LayerTreeHostImpl read these same types;
 // there is no type family between them.
+use base_containers::FlatMap;
 use super::{
     animation_host::AnimationHostOwner,
     browser_controls_params::BrowserControlsParams,
@@ -186,13 +187,13 @@ pub struct CommitState {
     // Source: cc/trees/commit_state.h:170.
     pub ui_resource_request_queue: Vec<UIResourceRequest>,
     // Source: cc/trees/commit_state.h:171.
-    pub ui_resource_sizes: BTreeMap<UIResourceId, Size>,
+    pub ui_resource_sizes: FlatMap<UIResourceId, Size>,
     // Source: cc/trees/commit_state.h:172.
     pub layer_ids_that_should_push_properties: BTreeSet<i32>,
     // Source: cc/trees/commit_state.h:173.
     pub picture_layer_ids_with_new_raster_source: BTreeSet<i32>,
     // Source: cc/trees/commit_state.h:174.
-    pub layer_update_rects: BTreeMap<i32, Rect>,
+    pub layer_update_rects: FlatMap<i32, Rect>,
     // Source: cc/trees/commit_state.h:179.
     pub scrollers_clobbering_active_value: BTreeSet<ElementId>,
     // Source: cc/trees/commit_state.h:183.
@@ -266,10 +267,10 @@ impl CommitState {
             view_transition_requests: Vec::new(),
             swap_promises: Vec::new(),
             ui_resource_request_queue: Vec::new(),
-            ui_resource_sizes: BTreeMap::new(),
+            ui_resource_sizes: FlatMap::new(),
             layer_ids_that_should_push_properties: BTreeSet::new(),
             picture_layer_ids_with_new_raster_source: BTreeSet::new(),
-            layer_update_rects: BTreeMap::new(),
+            layer_update_rects: FlatMap::new(),
             scrollers_clobbering_active_value: BTreeSet::new(),
             screenshot_destination_token: UnguessableToken::default(),
             primary_main_frame_item_sequence_number: -1,

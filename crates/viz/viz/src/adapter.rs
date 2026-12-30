@@ -21,6 +21,8 @@ use crate::{
         },
     },
 };
+use base_containers::{FlatMap, FlatSet};
+use std::{collections::BTreeMap, error::Error, fmt, sync::Arc};
 use viz_common::{
     draw_quad::{QuadMaterial, RenderPassId},
     raster_resource_lease::RasterResourceLease,
@@ -31,12 +33,6 @@ use viz_common::{
     },
     transferable_resource::RasterTransferableResource,
     CompositorFrame, ResourceId,
-};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    error::Error,
-    fmt,
-    sync::Arc,
 };
 
 pub type DeviceRect = gfx::geometry::Rect;
@@ -223,10 +219,10 @@ pub struct VizEngine {
     manager: SurfaceManager,
     aggregator: SurfaceAggregator,
     damage: DisplayDamageTracker,
-    ids: BTreeMap<SurfaceId, CoreSurfaceId>,
-    frame_indices: BTreeMap<SurfaceId, u32>,
+    ids: FlatMap<SurfaceId, CoreSurfaceId>,
+    frame_indices: FlatMap<SurfaceId, u32>,
     next_submission: u64,
-    pending_swaps: BTreeSet<SwapId>,
+    pending_swaps: FlatSet<SwapId>,
     max_pending_swaps: usize,
 }
 impl Default for VizEngine {
@@ -235,10 +231,10 @@ impl Default for VizEngine {
             manager: SurfaceManager::new(),
             aggregator: SurfaceAggregator::new(),
             damage: Default::default(),
-            ids: BTreeMap::new(),
-            frame_indices: BTreeMap::new(),
+            ids: FlatMap::new(),
+            frame_indices: FlatMap::new(),
             next_submission: 0,
-            pending_swaps: BTreeSet::new(),
+            pending_swaps: FlatSet::new(),
             max_pending_swaps: 1,
         }
     }
@@ -285,7 +281,7 @@ impl VizEngine {
         if frame.render_pass_list.is_empty() {
             return Err(VizError::MissingRenderPass);
         }
-        let core = *self.ids.entry(id).or_insert_with(|| Self::CoreId(id));
+        let core = *self.ids.get_or_insert_with(id, || Self::CoreId(id));
         if self.manager.GetSurfaceForId(core).is_none() {
             let root = frame
                 .render_pass_list
@@ -314,12 +310,10 @@ impl VizEngine {
         }
         self.next_submission = self.next_submission.wrapping_add(1).max(1);
         let submission = self.next_submission;
-        let frame_index = *self
-            .frame_indices
-            .entry(id)
-            .and_modify(|index| *index = index.wrapping_add(1).max(1))
-            .or_insert(1);
-        let activation_dependencies: BTreeSet<CoreSurfaceId> = frame
+        let counter = self.frame_indices.get_or_insert_with(id, || 0);
+        *counter = counter.wrapping_add(1).max(1);
+        let frame_index = *counter;
+        let activation_dependencies: FlatSet<CoreSurfaceId> = frame
             .metadata
             .activation_dependencies
             .iter()
@@ -400,7 +394,7 @@ impl VizEngine {
             producer_token: damage_state.producer_token,
             damage_start_token: damage_state.damage_start_token,
             damage_continuous: damage_state.continuous,
-            pending_damage: damage_state.pass_damage.clone(),
+            pending_damage: damage_state.pass_damage,
             activation_dependencies,
             referenced_surfaces,
             acknowledged: false,

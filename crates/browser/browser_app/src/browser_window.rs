@@ -1,5 +1,6 @@
 //! One window controller owns its tabs, focus, input routing and
 //! Surface bindings; it never calls DOM, JS, lifecycle, paint or raster.
+use base_containers::FlatMap;
 use crate::{
     begin_frame_source,
     chrome::controls::Action as ChromeAction,
@@ -15,7 +16,6 @@ use interaction::input_events::*;
 use browser::navigation_controller::HistoryNavigation;
 use navigation_history::FrameLoadType;
 use std::{
-    collections::BTreeMap,
     io,
     sync::{mpsc, Arc, Mutex},
     time::{Duration, Instant},
@@ -154,12 +154,12 @@ pub(crate) const TOOLBAR: Document = (0, 0);
 struct BrowserRoot {
     page: Handle,
     view: BrowserView,
-    surfaces: BTreeMap<Document, viz::adapter::SurfaceId>,
-    thumbnails: BTreeMap<Document, Thumbnail>,
+    surfaces: FlatMap<Document, viz::adapter::SurfaceId>,
+    thumbnails: FlatMap<Document, Thumbnail>,
     menu: Option<MenuKind>,
     panel: Arc<Panel>,
     dock_bottom: Option<u32>,
-    top_colors: BTreeMap<Document, u32>,
+    top_colors: FlatMap<Document, u32>,
     load_progress: Option<u8>,
     // Only the active main view can inherit a committed predecessor's pixels.
     paint_holding: Option<(Document, Instant)>,
@@ -197,7 +197,7 @@ impl BrowserRoot {
     fn embed(
         &mut self,
         documents: [Option<Document>; EMBEDDED_VIEWS.len()],
-        mounted: &mut BTreeMap<crate::PageId, mounted_pages::Entry>,
+        mounted: &mut FlatMap<crate::PageId, mounted_pages::Entry>,
         tabs: &crate::tabs::Tabs<Handle>,
         viewport: Viewport,
         dock_bottom: u32,
@@ -251,7 +251,7 @@ impl BrowserRoot {
             }
             *binding = next;
         }
-        for (&page_id, entry) in mounted {
+        for (&page_id, entry) in mounted.iter_mut() {
             let Some(layout) = entry.layout else { continue };
             let surface = self.surfaces.get(&entry.page.document).copied();
             if surface != entry.surface {
@@ -285,7 +285,7 @@ enum HandleCapture {
 /// Lives on the browser sequence. The UI loop owns the corresponding
 /// WindowHandle and keeps the native PlatformWindow on the UI sequence.
 pub(crate) struct BrowserWindow {
-    mounted: BTreeMap<crate::PageId, mounted_pages::Entry>,
+    mounted: FlatMap<crate::PageId, mounted_pages::Entry>,
     mounted_focus: Option<crate::PageId>,
     #[cfg(feature = "devtools-ui")]
     devtools: Option<crate::MountedPage>,
@@ -324,8 +324,8 @@ pub(crate) struct BrowserWindow {
     input_regions: crate::chrome::controls::InputRegions,
     wheel_input: browser::mouse_wheel_phase_handler::MouseWheelPhaseHandler,
     next_navigation_preparation: u64,
-    navigation_preparations: BTreeMap<u64, NavigationPreparation>,
-    auxiliary_navigation_targets: BTreeMap<u64, AuxiliaryNavigationTarget>,
+    navigation_preparations: FlatMap<u64, NavigationPreparation>,
+    auxiliary_navigation_targets: FlatMap<u64, AuxiliaryNavigationTarget>,
 }
 
 /// The host reserves an actual browsing context before the source anchor
@@ -702,12 +702,12 @@ impl BrowserWindow {
             Some(BrowserRoot {
                 page,
                 view,
-                surfaces: BTreeMap::new(),
-                thumbnails: BTreeMap::new(),
+                surfaces: FlatMap::new(),
+                thumbnails: FlatMap::new(),
                 menu: None,
                 panel: Arc::default(),
                 dock_bottom: None,
-                top_colors: BTreeMap::new(),
+                top_colors: FlatMap::new(),
                 load_progress: None,
                 paint_holding: None,
                 content_geometry: None,
@@ -726,7 +726,7 @@ impl BrowserWindow {
                     ..Default::default()
                 });
                 let window = Self {
-                    mounted: BTreeMap::new(),
+                    mounted: FlatMap::new(),
                     mounted_focus: None,
                     #[cfg(feature = "devtools-ui")]
                     devtools: None,
@@ -765,8 +765,8 @@ impl BrowserWindow {
                     input_regions: Default::default(),
                     wheel_input: browser::mouse_wheel_phase_handler::MouseWheelPhaseHandler::default(),
                     next_navigation_preparation: 0,
-                    navigation_preparations: BTreeMap::new(),
-                    auxiliary_navigation_targets: BTreeMap::new(),
+                    navigation_preparations: FlatMap::new(),
+                    auxiliary_navigation_targets: FlatMap::new(),
                 };
                 window.run(address, inbox);
             })?;
@@ -1155,7 +1155,7 @@ impl BrowserWindow {
         if self.text_input_owner != focused {
             self.clear_text_input();
         }
-        for (&id, entry) in &self.mounted {
+        for (&id, entry) in self.mounted.iter() {
             entry.page.send(page::Command::Active(self.active && self.mounted_focus == Some(id)));
         }
         if let Some(toolbar) = &self.toolbar {

@@ -8,6 +8,7 @@ name = "foundation"
 path = "src/lib.rs"
 
 [dependencies]
+base_containers = { path = "../containers" }
 memory_allocator = { path = "../memory_allocator" }
 web_capabilities = { path = "../web_capabilities" }
 gfx = { path = "../gfx" }

@@ -3,13 +3,11 @@
 #![allow(non_snake_case)]
 
 use crate::common::surfaces::surface_id::SurfaceId;
+use base_containers::{FlatMap, FlatSet};
 use gfx::geometry::Rect;
+use std::time::Instant;
 use viz_common::begin_frame::{BeginFrameAck, BeginFrameArgs};
 use viz_common::{draw_quad::RenderPassId, CompositorFrame};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    time::Instant,
-};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HandleInteraction {
@@ -24,7 +22,7 @@ pub struct SurfaceDamageState {
     pub producer_token: u32,
     pub damage_start_token: Option<u32>,
     pub continuous: bool,
-    pub pass_damage: BTreeMap<RenderPassId, Rect>,
+    pub pass_damage: FlatMap<RenderPassId, Rect>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -42,9 +40,9 @@ pub struct DisplayDamageTracker {
     expecting_resize_damage_: bool,
     has_surface_damage_due_to_interaction_: bool,
     earliest_input_timestamp_: Option<Instant>,
-    surface_states_: BTreeMap<SurfaceId, SurfaceBeginFrameState>,
+    surface_states_: FlatMap<SurfaceId, SurfaceBeginFrameState>,
     surfaces_to_ack_on_next_draw_: Vec<SurfaceId>,
-    states_: BTreeMap<SurfaceId, SurfaceDamageState>,
+    states_: FlatMap<SurfaceId, SurfaceDamageState>,
 }
 impl Default for DisplayDamageTracker {
     fn default() -> Self {
@@ -55,9 +53,9 @@ impl Default for DisplayDamageTracker {
             expecting_resize_damage_: false,
             has_surface_damage_due_to_interaction_: false,
             earliest_input_timestamp_: None,
-            surface_states_: BTreeMap::new(),
+            surface_states_: FlatMap::new(),
             surfaces_to_ack_on_next_draw_: Vec::new(),
-            states_: BTreeMap::new(),
+            states_: FlatMap::new(),
         }
     }
 }
@@ -122,7 +120,9 @@ impl DisplayDamageTracker {
             self.expecting_resize_damage_ = false;
         }
         if ack.frame_id.sequence_number != 0 {
-            let state = self.surface_states_.entry(id).or_default();
+            let state = self
+                .surface_states_
+                .get_or_insert_with(id, SurfaceBeginFrameState::default);
             if ack.frame_id >= state.last_ack.frame_id {
                 state.last_ack = ack;
             }
@@ -171,14 +171,16 @@ impl DisplayDamageTracker {
     }
     pub fn OnSurfaceDamageExpected(&mut self, id: SurfaceId, args: BeginFrameArgs) -> bool {
         let relevant = self.CheckBeginFrameSourceId(args.frame_id.source_id);
-        self.surface_states_.entry(id).or_default().last_args = args;
+        self.surface_states_
+            .get_or_insert_with(id, SurfaceBeginFrameState::default)
+            .last_args = args;
         relevant
     }
-    pub fn RunDrawCallbacks(&mut self, contained: &BTreeSet<SurfaceId>) -> Vec<SurfaceId> {
-        let mut result: BTreeSet<_> = std::mem::take(&mut self.surfaces_to_ack_on_next_draw_)
+    pub fn RunDrawCallbacks(&mut self, contained: &FlatSet<SurfaceId>) -> Vec<SurfaceId> {
+        let result: FlatSet<_> = std::mem::take(&mut self.surfaces_to_ack_on_next_draw_)
             .into_iter()
+            .chain(contained.iter().copied())
             .collect();
-        result.extend(contained.iter().copied());
         result.into_iter().collect()
     }
     pub fn CheckBeginFrameSourceId(&self, source_id: u64) -> bool {
@@ -188,7 +190,7 @@ impl DisplayDamageTracker {
     pub fn CheckForDisplayDamage(
         &self,
         id: SurfaceId,
-        previously_contained: &BTreeSet<SurfaceId>,
+        previously_contained: &FlatSet<SurfaceId>,
     ) -> bool {
         previously_contained.contains(&id)
     }
@@ -216,30 +218,33 @@ impl DisplayDamageTracker {
         let damage_start_token = old
             .and_then(|state| state.damage_start_token)
             .or(Some(token));
-        let mut pass_damage = BTreeMap::new();
-        for pass in &frame.render_pass_list {
-            let damage = previous
-                .and_then(|old_frame| {
-                    old_frame
-                        .render_pass_list
-                        .iter()
-                        .find(|old| old.id == pass.id)
-                })
-                .map(|old_pass| {
-                    if old_pass.output_rect == pass.output_rect {
-                        UnionRect(
-                            old.and_then(|state| state.pass_damage.get(&pass.id))
-                                .copied()
-                                .unwrap_or_default(),
-                            pass.damage_rect,
-                        )
-                    } else {
-                        pass.output_rect
-                    }
-                })
-                .unwrap_or(pass.damage_rect);
-            pass_damage.insert(pass.id, damage);
-        }
+        let pass_damage = frame
+            .render_pass_list
+            .iter()
+            .map(|pass| {
+                let damage = previous
+                    .and_then(|old_frame| {
+                        old_frame
+                            .render_pass_list
+                            .iter()
+                            .find(|old| old.id == pass.id)
+                    })
+                    .map(|old_pass| {
+                        if old_pass.output_rect == pass.output_rect {
+                            UnionRect(
+                                old.and_then(|state| state.pass_damage.get(&pass.id))
+                                    .copied()
+                                    .unwrap_or_default(),
+                                pass.damage_rect,
+                            )
+                        } else {
+                            pass.output_rect
+                        }
+                    })
+                    .unwrap_or(pass.damage_rect);
+                (pass.id, damage)
+            })
+            .collect();
         let state = SurfaceDamageState {
             producer_token: token,
             damage_start_token,

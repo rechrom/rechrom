@@ -21,12 +21,13 @@ use crate::{
         surfaces::surface_manager::SurfaceManager,
     },
 };
-use gfx::geometry::{Rect, RectF, ToEnclosingRect};
+use base_containers::{FlatMap, FlatSet};
 use cc_base::math_util::MathUtil;
 use gfx::color4f::Color4f;
+use gfx::geometry::{Rect, RectF, ToEnclosingRect};
+use std::collections::BTreeMap;
 use viz_common::draw_quad::{QuadMaterial, RenderPassId, SharedQuadStateHandle};
-use viz_common::{CompositorFrame, CompositorRenderPass, ResourceId};
-use std::collections::{BTreeMap, BTreeSet};
+use viz_common::{CompositorRenderPass, ResourceId};
 
 // Source: components/viz/service/display/surface_aggregator.h:1-133
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -51,17 +52,17 @@ struct ResolvedFrameRecord {
     frame_index: u32,
     root_pass_id: RenderPassId,
     valid: bool,
-    pass_ids: BTreeMap<RenderPassId, u64>,
+    pass_ids: FlatMap<RenderPassId, u64>,
 }
 
 #[derive(Default)]
 struct PrewalkResult {
-    undrawn_surfaces: BTreeSet<CoreSurfaceId>,
+    undrawn_surfaces: FlatSet<CoreSurfaceId>,
     frame_sinks_changed: bool,
     root_damage: Rect,
-    contained_surfaces: BTreeSet<CoreSurfaceId>,
-    contained_frame_sinks: BTreeMap<FrameSinkId, LocalSurfaceId>,
-    referenced_surfaces: BTreeSet<CoreSurfaceId>,
+    contained_surfaces: FlatSet<CoreSurfaceId>,
+    contained_frame_sinks: FlatMap<FrameSinkId, LocalSurfaceId>,
+    referenced_surfaces: FlatSet<CoreSurfaceId>,
     surface_damage_rects: Vec<Rect>,
     pass_damage: BTreeMap<(CoreSurfaceId, RenderPassId), Rect>,
 }
@@ -92,16 +93,16 @@ fn ScaleToEnclosingRect2d(rect: Rect, x_scale: f32, y_scale: f32) -> Rect {
 
 #[derive(Default)]
 pub struct SurfaceAggregator {
-    previous_root_placements_: BTreeMap<SurfaceId, Rect>,
+    previous_root_placements_: FlatMap<SurfaceId, Rect>,
     previous_display_root_: Option<DisplayRootFrame>,
-    previous_contained_surfaces_: BTreeSet<CoreSurfaceId>,
-    previous_contained_frame_sinks_: BTreeMap<FrameSinkId, LocalSurfaceId>,
-    contained_surfaces_: BTreeSet<CoreSurfaceId>,
-    contained_frame_sinks_: BTreeMap<FrameSinkId, LocalSurfaceId>,
-    resolved_frames_: BTreeMap<CoreSurfaceId, ResolvedFrameRecord>,
-    resolved_surface_ranges_: BTreeMap<SurfaceRange, Option<CoreSurfaceId>>,
-    damage_ranges_: BTreeMap<FrameSinkId, Vec<SurfaceRange>>,
-    full_damage_: BTreeSet<CoreSurfaceId>,
+    previous_contained_surfaces_: FlatSet<CoreSurfaceId>,
+    previous_contained_frame_sinks_: FlatMap<FrameSinkId, LocalSurfaceId>,
+    contained_surfaces_: FlatSet<CoreSurfaceId>,
+    contained_frame_sinks_: FlatMap<FrameSinkId, LocalSurfaceId>,
+    resolved_frames_: FlatMap<CoreSurfaceId, ResolvedFrameRecord>,
+    resolved_surface_ranges_: FlatMap<SurfaceRange, Option<CoreSurfaceId>>,
+    damage_ranges_: FlatMap<FrameSinkId, Vec<SurfaceRange>>,
+    full_damage_: FlatSet<CoreSurfaceId>,
     added_surfaces_: Vec<CoreSurfaceId>,
     removed_surfaces_: Vec<CoreSurfaceId>,
     root_surface_id_: Option<CoreSurfaceId>,
@@ -116,7 +117,7 @@ pub struct SurfaceAggregator {
     next_render_pass_id_: u64,
     display_root_pass_id_: Option<u64>,
     previous_output_rect_: Rect,
-    merged_surface_roots_: BTreeSet<u64>,
+    merged_surface_roots_: FlatSet<u64>,
     resource_ids_: BTreeMap<(CoreSurfaceId, u32), ResourceId>,
     next_resource_id_: u32,
 }
@@ -133,11 +134,11 @@ impl SurfaceAggregator {
         }
     }
 
-    pub fn previous_contained_surfaces(&self) -> &BTreeSet<CoreSurfaceId> {
+    pub fn previous_contained_surfaces(&self) -> &FlatSet<CoreSurfaceId> {
         &self.previous_contained_surfaces_
     }
 
-    pub fn previous_contained_frame_sinks(&self) -> &BTreeMap<FrameSinkId, LocalSurfaceId> {
+    pub fn previous_contained_frame_sinks(&self) -> &FlatMap<FrameSinkId, LocalSurfaceId> {
         &self.previous_contained_frame_sinks_
     }
 
@@ -167,15 +168,12 @@ impl SurfaceAggregator {
         surface_id: CoreSurfaceId,
         frame: &'a crate::service::surfaces::surface::FrameData,
     ) -> Option<ResolvedFrameData<'a>> {
+        let previous = self.resolved_frames_.get(&surface_id);
         match ResolvedFrameData::new_with_previous(
             surface_id,
             frame,
-            self.resolved_frames_
-                .get(&surface_id)
-                .map_or(0, |record| record.frame_index),
-            self.resolved_frames_
-                .get(&surface_id)
-                .map(|record| record.root_pass_id.0),
+            previous.map_or(0, |record| record.frame_index),
+            previous.map(|record| record.root_pass_id.0),
         ) {
             Ok(resolved) => Some(resolved),
             Err(error) => {
@@ -225,9 +223,9 @@ impl SurfaceAggregator {
         resources: &mut BTreeMap<u32, DisplayResource>,
         roots: &mut Vec<RootPresentation>,
         receipt: &mut DrawReceipt,
-        core_to_public: &BTreeMap<CoreSurfaceId, SurfaceId>,
-        copied_surfaces: &mut BTreeMap<CoreSurfaceId, Option<usize>>,
-        copy_stack: &mut BTreeSet<CoreSurfaceId>,
+        core_to_public: &FlatMap<CoreSurfaceId, SurfaceId>,
+        copied_surfaces: &mut FlatMap<CoreSurfaceId, Option<usize>>,
+        copy_stack: &mut FlatSet<CoreSurfaceId>,
     ) -> Result<(), VizError> {
         let surface = manager
             .GetSurfaceForId(core_id)
@@ -273,48 +271,35 @@ impl SurfaceAggregator {
         manager: &SurfaceManager,
         damage_tracker: &DisplayDamageTracker,
         surface_id: CoreSurfaceId,
-        frame: &CompositorFrame,
-        pass_index: usize,
-        pass_damage: &BTreeMap<RenderPassId, Rect>,
+        resolved: &ResolvedFrameData<'_>,
+        pass: &CompositorRenderPass,
         force_full_damage: bool,
-        visiting: &mut BTreeSet<RenderPassId>,
         result: &mut PrewalkResult,
     ) -> Result<Rect, VizError> {
-        let pass = &frame.render_pass_list[pass_index];
-        if !visiting.insert(pass.id) {
-            return Ok(Rect::default());
-        }
+        // ValidateAndIndexPasses only admits edges to earlier passes. The
+        // separate surface recursion guard still covers cross-surface cycles.
         let mut damage = if force_full_damage {
             pass.output_rect
         } else {
-            pass_damage
-                .get(&pass.id)
-                .copied()
-                .unwrap_or(pass.damage_rect)
+            damage_tracker.Damage(surface_id, pass.id, pass.damage_rect)
         };
 
         for quad in &pass.quad_list {
             let mut child_damage = match &quad.material {
                 QuadMaterial::CompositorRenderPass { render_pass_id, .. } => {
-                    let Some(child_index) = frame
-                        .render_pass_list
-                        .iter()
-                        .position(|candidate| candidate.id == *render_pass_id)
-                    else {
-                        continue;
-                    };
+                    let child = resolved
+                        .pass(*render_pass_id)
+                        .expect("validated child render pass")
+                        .render_pass();
                     let damage = self.PrewalkRenderPass(
                         manager,
                         damage_tracker,
                         surface_id,
-                        frame,
-                        child_index,
-                        pass_damage,
+                        resolved,
+                        child,
                         force_full_damage,
-                        visiting,
                         result,
                     )?;
-                    let child = &frame.render_pass_list[child_index];
                     MapRectToDestination(child.output_rect, quad.geometry.rect, damage)
                 }
                 QuadMaterial::Surface { surface_range, .. } => {
@@ -376,7 +361,6 @@ impl SurfaceAggregator {
                 }
             }
         }
-        visiting.remove(&pass.id);
         damage.Intersect(pass.output_rect);
         Ok(damage)
     }
@@ -393,10 +377,10 @@ impl SurfaceAggregator {
         resources: &mut BTreeMap<u32, DisplayResource>,
         roots: &mut Vec<RootPresentation>,
         receipt: &mut DrawReceipt,
-        core_to_public: &BTreeMap<CoreSurfaceId, SurfaceId>,
+        core_to_public: &FlatMap<CoreSurfaceId, SurfaceId>,
         present_root: bool,
-        copied_surfaces: &mut BTreeMap<CoreSurfaceId, Option<usize>>,
-        copy_stack: &mut BTreeSet<CoreSurfaceId>,
+        copied_surfaces: &mut FlatMap<CoreSurfaceId, Option<usize>>,
+        copy_stack: &mut FlatSet<CoreSurfaceId>,
         prewalk_damage: &BTreeMap<(CoreSurfaceId, RenderPassId), Rect>,
     ) -> Result<(), VizError> {
         if !copy_stack.insert(surface_id) {
@@ -421,21 +405,21 @@ impl SurfaceAggregator {
             copy_stack.remove(&surface_id);
             return Ok(());
         }
-        let known_ids = self
+        // Publish IDs before descending into embedded surfaces. Only an
+        // unrecorded surface needs temporary storage. Reborrow after recursion
+        // since resolving a child can move records in the outer index.
+        let mut temporary_ids = FlatMap::new();
+        let ids = self
             .resolved_frames_
-            .get(&surface_id)
-            .map(|record| record.pass_ids.clone())
-            .unwrap_or_default();
-        let mut remapped_ids = known_ids;
+            .get_mut(&surface_id)
+            .map(|record| &mut record.pass_ids)
+            .unwrap_or(&mut temporary_ids);
         for pass in &frame.frame.render_pass_list {
-            remapped_ids.entry(pass.id).or_insert_with(|| {
+            ids.get_or_insert_with(pass.id, || {
                 let id = self.next_render_pass_id_.max(1);
                 self.next_render_pass_id_ = id.wrapping_add(1).max(1);
                 id
             });
-        }
-        if let Some(record) = self.resolved_frames_.get_mut(&surface_id) {
-            record.pass_ids = remapped_ids.clone();
         }
         let state = damage.State(surface_id);
         let damage_continuous = state.is_none_or(|value| value.continuous);
@@ -464,7 +448,7 @@ impl SurfaceAggregator {
                 },
             );
         }
-        let source_damage: BTreeMap<_, _> = frame
+        let source_damage: Vec<_> = frame
             .frame
             .render_pass_list
             .iter()
@@ -477,12 +461,12 @@ impl SurfaceAggregator {
                 if let Some(contributing) = prewalk_damage.get(&(surface_id, pass.id)) {
                     value.Union(*contributing);
                 }
-                (pass.id, value)
+                value
             })
             .collect();
 
         for (index, source) in frame.frame.render_pass_list.iter().enumerate() {
-            let mut nested_roots = BTreeMap::new();
+            let mut nested_roots = FlatMap::new();
             for (quad_index, quad) in source.quad_list.iter().enumerate() {
                 let QuadMaterial::Surface {
                     surface_range,
@@ -596,12 +580,8 @@ impl SurfaceAggregator {
             let full_frame_damage = !damage_continuous || self.full_damage_.contains(&surface_id);
             let force_full = full_frame_damage
                 || (!frame.frame_drawn && RenderPassNeedsFullDamage(source, false));
-            let pass_damage = SetRenderPassDamageRect(
-                source,
-                source_damage.get(&source.id).copied().unwrap_or_default(),
-                Rect::default(),
-                force_full,
-            );
+            let pass_damage =
+                SetRenderPassDamageRect(source, source_damage[index], Rect::default(), force_full);
             let mut copy = OwnedAggregatedRenderPass::new(
                 source.shared_quad_state_list.len(),
                 source.quad_list.len(),
@@ -612,6 +592,11 @@ impl SurfaceAggregator {
             // refresh its backing when a child changes.
             let contributing = prewalk_damage.get(&(surface_id, source.id))
                 .is_some_and(|rect| !rect.IsEmpty());
+            let remapped_ids = self
+                .resolved_frames_
+                .get(&surface_id)
+                .map(|record| &record.pass_ids)
+                .unwrap_or(&temporary_ids);
             copy.SetAll(
                 remapped_ids[&source.id],
                 output,
@@ -656,8 +641,8 @@ impl SurfaceAggregator {
                         }
                         let source_child_id = *render_pass_id;
                         *intersects_damage_under |= drawable.Intersects(damage_under);
-                        if let Some(child_damage) = source_damage.get(&source_child_id) {
-                            let mut bounded = *child_damage;
+                        if let Some(child_index) = resolved.pass_index(source_child_id) {
+                            let mut bounded = source_damage[child_index];
                             bounded.Intersect(drawable);
                             damage_under.Union(bounded);
                         }
@@ -765,9 +750,11 @@ impl SurfaceAggregator {
             .difference(&self.contained_surfaces_)
             .copied()
             .collect();
-        let removed: BTreeSet<_> = self.removed_surfaces_.iter().copied().collect();
-        self.resource_ids_
-            .retain(|(surface, _), _| !removed.contains(surface));
+        // Ordered set difference produced an already sorted removal list.
+        if !self.removed_surfaces_.is_empty() {
+            self.resource_ids_
+                .retain(|(surface, _), _| self.removed_surfaces_.binary_search(surface).is_err());
+        }
     }
 
     // components/viz/service/display/surface_aggregator.cc:648-653,
@@ -777,10 +764,10 @@ impl SurfaceAggregator {
     fn MergeSurfaceQuads(
         &mut self,
         passes: &mut Vec<OwnedAggregatedRenderPass>,
-        candidates: &BTreeMap<u64, usize>,
+        candidates: &FlatMap<u64, usize>,
         has_copy_requests: bool,
     ) {
-        let mut merged = BTreeSet::new();
+        let mut merged = FlatSet::new();
         if !self.prevent_merging_surfaces_to_root_pass_
             && !has_copy_requests
             && !candidates.is_empty()
@@ -927,7 +914,7 @@ impl SurfaceAggregator {
         let Some(root_passes) = root_passes else {
             return;
         };
-        let distinct_roots: BTreeSet<_> = root_passes.iter().map(|(index, _, _)| *index).collect();
+        let distinct_roots: FlatSet<_> = root_passes.iter().map(|(index, _, _)| *index).collect();
         if distinct_roots.len() != root_passes.len() {
             return;
         }
@@ -1267,11 +1254,10 @@ impl SurfaceAggregator {
         let sink = surface_id.frame_sink_id();
         result.frame_sinks_changed |= !self.previous_contained_frame_sinks_.contains_key(&sink);
         let local = surface_id.local_surface_id();
-        result
+        let current = result
             .contained_frame_sinks
-            .entry(sink)
-            .and_modify(|current| *current = (*current).max(local))
-            .or_insert(local);
+            .get_or_insert_with(sink, || local);
+        *current = (*current).max(local);
     }
 
     fn AddSurfaceDamageToDamageList(&self, damage: Rect, result: &mut PrewalkResult) {
@@ -1283,14 +1269,12 @@ impl SurfaceAggregator {
     fn AddDamageRanges(&mut self, ranges: &[SurfaceRange]) {
         for range in ranges {
             self.damage_ranges_
-                .entry(range.end().frame_sink_id())
-                .or_default()
+                .get_or_insert_with(range.end().frame_sink_id(), Vec::new)
                 .push(range.clone());
             if let Some(start) = range.start() {
                 if start.frame_sink_id() != range.end().frame_sink_id() {
                     self.damage_ranges_
-                        .entry(start.frame_sink_id())
-                        .or_default()
+                        .get_or_insert_with(start.frame_sink_id(), Vec::new)
                         .push(range.clone());
                 }
             }
@@ -1317,20 +1301,12 @@ impl SurfaceAggregator {
             .render_pass_list
             .last()
             .map_or(RenderPassId::default(), |pass| pass.id);
-        let pass_ids = self
+        let record = self
             .resolved_frames_
-            .get(&id)
-            .map(|record| record.pass_ids.clone())
-            .unwrap_or_default();
-        self.resolved_frames_.insert(
-            id,
-            ResolvedFrameRecord {
-                frame_index: frame.frame_index,
-                root_pass_id,
-                valid,
-                pass_ids,
-            },
-        );
+            .get_or_insert_with(id, ResolvedFrameRecord::default);
+        record.frame_index = frame.frame_index;
+        record.root_pass_id = root_pass_id;
+        record.valid = valid;
     }
 
     pub fn ForceReleaseResourcesIfNeeded(
@@ -1416,28 +1392,13 @@ impl SurfaceAggregator {
                 Some(_) => !damage_continuous,
             };
         let root = resolved.root_pass().render_pass();
-        let pass_damage: BTreeMap<_, _> = frame
-            .frame
-            .render_pass_list
-            .iter()
-            .map(|pass| {
-                (
-                    pass.id,
-                    damage_tracker.Damage(surface_id, pass.id, pass.damage_rect),
-                )
-            })
-            .collect();
-        let mut visiting = BTreeSet::new();
-        let root_index = frame.frame.render_pass_list.len() - 1;
         let mut surface_damage = self.PrewalkRenderPass(
             manager,
             damage_tracker,
             surface_id,
-            &frame.frame,
-            root_index,
-            &pass_damage,
+            &resolved,
+            root,
             force_full,
-            &mut visiting,
             result,
         )?;
         surface_damage = SetRenderPassDamageRect(
@@ -1521,7 +1482,7 @@ impl SurfaceAggregator {
         &mut self,
         manager: &SurfaceManager,
         damage: &DisplayDamageTracker,
-        ids: &BTreeMap<SurfaceId, CoreSurfaceId>,
+        ids: &FlatMap<SurfaceId, CoreSurfaceId>,
         output_rect: DeviceRect,
         placements: &[SurfacePlacement],
         display_root: Option<&DisplayRootFrame>,
@@ -1541,10 +1502,6 @@ impl SurfaceAggregator {
             Ok(output) => {
                 self.previous_output_rect_ = output.output_rect;
                 self.previous_display_root_ = display_root.cloned();
-                self.previous_root_placements_ = placements
-                    .iter()
-                    .map(|placement| (placement.surface_id, placement.destination))
-                    .collect();
                 self.root_damage_rect_ = output
                     .frame
                     .SurfaceDamageRects()
@@ -1552,9 +1509,15 @@ impl SurfaceAggregator {
                     .copied()
                     .fold(Rect::default(), UnionRect);
                 self.ProcessAddedAndRemovedSurfaces();
-                self.previous_contained_surfaces_ = self.contained_surfaces_.clone();
-                self.previous_contained_frame_sinks_ = self.contained_frame_sinks_.clone();
-                for id in &self.contained_surfaces_ {
+                std::mem::swap(
+                    &mut self.previous_contained_surfaces_,
+                    &mut self.contained_surfaces_,
+                );
+                std::mem::swap(
+                    &mut self.previous_contained_frame_sinks_,
+                    &mut self.contained_frame_sinks_,
+                );
+                for id in &self.previous_contained_surfaces_ {
                     self.full_damage_.remove(id);
                 }
             }
@@ -1570,7 +1533,7 @@ impl SurfaceAggregator {
         &mut self,
         manager: &SurfaceManager,
         damage: &DisplayDamageTracker,
-        ids: &BTreeMap<SurfaceId, CoreSurfaceId>,
+        ids: &FlatMap<SurfaceId, CoreSurfaceId>,
         output_rect: DeviceRect,
         placements: &[SurfacePlacement],
         display_root: Option<&DisplayRootFrame>,
@@ -1579,17 +1542,17 @@ impl SurfaceAggregator {
         // covered by the previous aggregate. Chromium forces damage for these
         // presentation changes so a retained output buffer redraws the root
         // underneath a dismissed popup.
-        let current_root_placements: BTreeMap<_, _> = placements
+        let current_root_placements: FlatMap<_, _> = placements
             .iter()
             .map(|placement| (placement.surface_id, placement.destination))
             .collect();
         let mut placement_damage = Rect::default();
-        for (&surface, &destination) in &self.previous_root_placements_ {
+        for (&surface, &destination) in self.previous_root_placements_.iter() {
             if current_root_placements.get(&surface) != Some(&destination) {
                 placement_damage.Union(destination);
             }
         }
-        for (&surface, &destination) in &current_root_placements {
+        for (&surface, &destination) in current_root_placements.iter() {
             if self.previous_root_placements_.get(&surface) != Some(&destination) {
                 placement_damage.Union(destination);
             }
@@ -1600,15 +1563,15 @@ impl SurfaceAggregator {
             // their old pixels even when every child Surface is unchanged.
             placement_damage.Union(output_rect);
         }
-        let mut placed = BTreeSet::new();
+        let mut placed = FlatSet::new();
         let mut passes = Vec::new();
         let mut resources = BTreeMap::new();
         let mut roots = Vec::new();
         let mut receipt = DrawReceipt::default();
-        let core_to_public: BTreeMap<_, _> =
+        let core_to_public: FlatMap<_, _> =
             ids.iter().map(|(public, core)| (*core, *public)).collect();
-        let mut copied_surfaces = BTreeMap::new();
-        let mut copy_stack = BTreeSet::new();
+        let mut copied_surfaces = FlatMap::new();
+        let mut copy_stack = FlatSet::new();
         let mut prewalk = PrewalkResult::default();
         let mut frame = AggregatedFrame::default();
         let mut display_background_color = None;
@@ -1649,7 +1612,7 @@ impl SurfaceAggregator {
         // Nested producers now include the browser UI and WebContents. Visit
         // each drawn Surface exactly once, even when multiple quads embed it.
         // Undrawn metadata-only references must not contribute to this frame.
-        let mut merge_candidates = BTreeMap::new();
+        let mut merge_candidates = FlatMap::new();
         for (core, root_index) in copied_surfaces {
             if let Some(index) = root_index {
                 merge_candidates.insert(passes[index].id, index);
@@ -1691,8 +1654,8 @@ impl SurfaceAggregator {
             prewalk.root_damage.Union(placement_damage);
         }
 
-        self.contained_surfaces_ = prewalk.contained_surfaces.clone();
-        self.contained_frame_sinks_ = prewalk.contained_frame_sinks.clone();
+        self.contained_surfaces_ = prewalk.contained_surfaces;
+        self.contained_frame_sinks_ = prewalk.contained_frame_sinks;
         // surface_damage_rect_list_ describes contributing Surface damage for
         // Viz decisions such as overlay damage. It can be larger than the
         // pixels DirectRenderer writes into the final target because child
@@ -1769,6 +1732,7 @@ impl SurfaceAggregator {
         }
         frame.render_pass_list = passes;
         frame.surface_damage_rect_list_ = prewalk.surface_damage_rects;
+        self.previous_root_placements_ = current_root_placements;
         Ok(VizOutput {
             frame,
             resources,

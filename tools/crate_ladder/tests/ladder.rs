@@ -30,6 +30,7 @@ enum Root {
 }
 
 const ROOTS: &[(&str, Root)] = &[
+    ("base_containers", Root::Base),
     ("foundation", Root::Base),
     ("web_capabilities", Root::Base),
     // Blink platform/weborigin and its network / CSP values (crates/base/weborigin).

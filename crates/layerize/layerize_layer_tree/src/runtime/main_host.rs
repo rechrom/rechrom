@@ -435,7 +435,7 @@ impl LayerTreeHost {
                 iterator.Increment(context);
             }
         });
-        // Collecting into the BTreeMap orders these entries by layer ID.
+        // Collecting into the FlatMap orders these entries by layer ID.
         trace.set("update_rects", update_rects.len() as f64);
         self.pending.layer_update_rects = update_rects.into_iter().collect();
     }

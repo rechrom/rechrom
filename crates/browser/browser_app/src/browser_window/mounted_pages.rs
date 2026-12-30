@@ -76,7 +76,7 @@ impl BrowserWindow {
                     return Ok(());
                 }
                 let mut patches = Vec::new();
-                for (&id, entry) in &mut self.mounted {
+                for (&id, entry) in self.mounted.iter_mut() {
                     let Some(old) = entry.element else { continue };
                     if old != element && Some(id) != page {
                         continue;
@@ -136,7 +136,7 @@ impl BrowserWindow {
         layouts: &[MountLayout],
         resize: Option<ResizeRequest>,
     ) {
-        for (&id, entry) in &mut self.mounted {
+        for (&id, entry) in self.mounted.iter_mut() {
             let Some(element) = entry.element else {
                 continue;
             };

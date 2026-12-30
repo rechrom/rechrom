@@ -10,12 +10,13 @@ use crate::common::{
     surfaces::{surface_id::SurfaceId, surface_info::SurfaceInfo, surface_range::SurfaceRange},
 };
 use crate::service::surfaces::surface_dependency_deadline::SurfaceDependencyDeadline;
+use base_containers::{FlatMap, FlatSet};
 use gfx::geometry::Rect;
+use std::collections::VecDeque;
+use std::time::Instant;
 use viz_common::draw_quad::RenderPassId;
 use viz_common::returned_resource::RasterReturnedResource;
 use viz_common::{CompositorFrame, TransferableResource};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::time::Instant;
 
 // Source: components/viz/service/surfaces/surface.h:97-137
 // Source: components/viz/service/surfaces/surface.cc:60-116
@@ -72,8 +73,8 @@ pub struct FrameData {
     pub producer_token: u32,
     pub damage_start_token: Option<u32>,
     pub damage_continuous: bool,
-    pub pending_damage: BTreeMap<RenderPassId, Rect>,
-    pub activation_dependencies: BTreeSet<SurfaceId>,
+    pub pending_damage: FlatMap<RenderPassId, Rect>,
+    pub activation_dependencies: FlatSet<SurfaceId>,
     pub referenced_surfaces: Vec<SurfaceRange>,
     pub acknowledged: bool,
     pub frame_drawn: bool,
@@ -101,10 +102,10 @@ pub struct Surface {
     seen_first_frame_activation_: bool,
     first_activation_notified_: bool,
     seen_first_surface_embedding_: bool,
-    active_referenced_surfaces_: BTreeSet<SurfaceId>,
-    referenced_allocation_groups_: BTreeSet<SurfaceId>,
-    activation_dependencies_: BTreeSet<SurfaceId>,
-    blocking_allocation_groups_: BTreeSet<SurfaceId>,
+    active_referenced_surfaces_: FlatSet<SurfaceId>,
+    referenced_allocation_groups_: FlatSet<SurfaceId>,
+    activation_dependencies_: FlatSet<SurfaceId>,
+    blocking_allocation_groups_: FlatSet<SurfaceId>,
     is_fallback_: bool,
     is_latency_info_taken_: bool,
     pending_copy_surface_id_: Option<SurfaceId>,
@@ -130,10 +131,10 @@ impl Surface {
             seen_first_frame_activation_: false,
             first_activation_notified_: false,
             seen_first_surface_embedding_: false,
-            active_referenced_surfaces_: BTreeSet::new(),
-            referenced_allocation_groups_: BTreeSet::new(),
-            activation_dependencies_: BTreeSet::new(),
-            blocking_allocation_groups_: BTreeSet::new(),
+            active_referenced_surfaces_: FlatSet::new(),
+            referenced_allocation_groups_: FlatSet::new(),
+            activation_dependencies_: FlatSet::new(),
+            blocking_allocation_groups_: FlatSet::new(),
             is_fallback_: false,
             is_latency_info_taken_: false,
             pending_copy_surface_id_: None,
@@ -287,13 +288,13 @@ impl Surface {
     // Source: components/viz/service/surfaces/surface.h:258-310
     // Source: components/viz/service/surfaces/surface.cc:223-251
     // Source: components/viz/service/surfaces/surface.cc:439-475
-    pub fn active_referenced_surfaces(&self) -> &BTreeSet<SurfaceId> {
+    pub fn active_referenced_surfaces(&self) -> &FlatSet<SurfaceId> {
         &self.active_referenced_surfaces_
     }
-    pub fn referenced_allocation_groups(&self) -> &BTreeSet<SurfaceId> {
+    pub fn referenced_allocation_groups(&self) -> &FlatSet<SurfaceId> {
         &self.referenced_allocation_groups_
     }
-    pub fn activation_dependencies(&self) -> &BTreeSet<SurfaceId> {
+    pub fn activation_dependencies(&self) -> &FlatSet<SurfaceId> {
         &self.activation_dependencies_
     }
     pub fn HasActiveFrame(&self) -> bool {
@@ -389,8 +390,8 @@ impl Surface {
     // Source: components/viz/service/surfaces/surface.cc:599-746
     pub fn SetResolvedActiveReferences(
         &mut self,
-        references: BTreeSet<SurfaceId>,
-        allocation_groups: BTreeSet<SurfaceId>,
+        references: FlatSet<SurfaceId>,
+        allocation_groups: FlatSet<SurfaceId>,
     ) {
         self.active_referenced_surfaces_ = references;
         self.referenced_allocation_groups_ = allocation_groups;

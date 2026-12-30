@@ -9,6 +9,7 @@ edition = "2021"
 # includes cc/base/math_util.h).
 
 [dependencies]
+base_containers = { path = "../../base/containers" }
 viz_common = { path = "../viz_common" }
 gfx = { path = "../../base/gfx" }
 cc_base = { path = "../../compositor/cc_base" }

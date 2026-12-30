@@ -9,7 +9,7 @@ use crate::common::surfaces::{
     frame_sink_id::FrameSinkId, local_surface_id::EmbedToken, surface_id::SurfaceId,
     surface_range::SurfaceRange,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use base_containers::{FlatMap, FlatSet};
 
 // Source: components/viz/service/surfaces/surface_allocation_group.h:31-40
 // Source: components/viz/service/surfaces/surface_allocation_group.cc:17-29
@@ -35,9 +35,9 @@ pub struct SurfaceAllocationGroup {
     submitter_: FrameSinkId,
     embed_token_: EmbedToken,
     surfaces_: Vec<SurfaceId>,
-    active_surfaces_: BTreeSet<SurfaceId>,
-    blocked_embedders_: BTreeMap<SurfaceId, SurfaceId>,
-    active_embedders_: BTreeSet<SurfaceId>,
+    active_surfaces_: FlatSet<SurfaceId>,
+    blocked_embedders_: FlatMap<SurfaceId, SurfaceId>,
+    active_embedders_: FlatSet<SurfaceId>,
     last_active_reference_: Option<SurfaceId>,
     last_reference_: Option<SurfaceId>,
     will_not_register_new_surfaces_: bool,

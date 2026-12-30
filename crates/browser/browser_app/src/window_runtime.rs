@@ -7,10 +7,10 @@ use crate::{
     presentation_runtime::{Config, DisplayExecutor},
     window_surface::DisplayTarget,
 };
+use base_containers::FlatMap;
 use foundation::begin_frame::BeginFrameSource;
 use platform::host::output::FrameCompletion;
 use std::{
-    collections::BTreeMap,
     io,
     sync::{mpsc, Arc},
     time::{Duration, Instant},
@@ -24,12 +24,12 @@ use std::{
 #[derive(Default)]
 struct SurfaceReadiness {
     scene: Option<crate::page_presentation::Scene>,
-    viewports: BTreeMap<crate::page_presentation::Document, crate::engine::Viewport>,
+    viewports: FlatMap<crate::page_presentation::Document, crate::engine::Viewport>,
     local_surface_ids:
-        BTreeMap<crate::page_presentation::Document, compositor::frame::LocalSurfaceId>,
-    embedder_revisions: BTreeMap<crate::page_presentation::Document, u64>,
+        FlatMap<crate::page_presentation::Document, compositor::frame::LocalSurfaceId>,
+    embedder_revisions: FlatMap<crate::page_presentation::Document, u64>,
     /// DisplayDamageTracker::surface_states_, per Page producer.
-    begin_frame_states: BTreeMap<crate::page_presentation::Document, SurfaceBeginFrameState>,
+    begin_frame_states: FlatMap<crate::page_presentation::Document, SurfaceBeginFrameState>,
     #[cfg_attr(not(test), allow(dead_code))]
     ready_damage: bool,
     interaction_damage: bool,
@@ -231,8 +231,7 @@ impl SurfaceReadiness {
         frame_id: viz::BeginFrameId,
     ) {
         self.begin_frame_states
-            .entry(document)
-            .or_default()
+            .get_or_insert_with(document, SurfaceBeginFrameState::default)
             .last_args = Some(frame_id);
     }
 

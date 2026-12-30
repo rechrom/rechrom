@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "crates/base/containers",
     "crates/base/executor",
     "crates/base/memory_allocator",
     "crates/base/tracing",

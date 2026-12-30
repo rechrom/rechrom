@@ -1,5 +1,6 @@
 //! The switcher embeds only independent thumbnail surfaces. A card never
 //! keeps the original WebContents frame or its delegated children alive.
+use base_containers::FlatMap;
 use super::{navigation::site_label, BrowserView, MenuKind};
 use crate::{
     chrome::escape,
@@ -8,7 +9,7 @@ use crate::{
     page_runtime::{Handle, Patch},
     tabs::Tabs,
 };
-use std::{collections::BTreeMap, fmt::Write, sync::Arc};
+use std::{fmt::Write, sync::Arc};
 
 // The selected tab is the first card. Thumbnail delivery must not replace
 // the scroller, reset its position, or restart the panel animation.
@@ -23,7 +24,7 @@ enum Contents {
 #[derive(Default, PartialEq)]
 pub(crate) struct Panel {
     contents: Contents,
-    previews: BTreeMap<u64, Thumbnail>,
+    previews: FlatMap<u64, Thumbnail>,
     device_scale: f64,
 }
 
@@ -68,7 +69,7 @@ impl PanelView {
                 value: next.html(),
             });
         }
-        for (&id, image) in &next.previews {
+        for (&id, image) in next.previews.iter() {
             let old = if rebuild || self.hidden {
                 None
             } else {
@@ -134,7 +135,7 @@ impl BrowserView {
         kind: MenuKind,
         tabs: &Tabs<Handle>,
         viewport: Viewport,
-        thumbnails: &BTreeMap<Document, Thumbnail>,
+        thumbnails: &FlatMap<Document, Thumbnail>,
     ) -> Panel {
         if kind != MenuKind::Tabs {
             let mut html = String::from(SHADE);
@@ -175,7 +176,7 @@ impl BrowserView {
             .unwrap();
         ordered.rotate_left(selected);
         let mut cards = Vec::with_capacity(ordered.len());
-        let mut previews = BTreeMap::new();
+        let mut previews = FlatMap::new();
         for tab in ordered {
             let status = &tab.contents.status;
             let label = if status.title.is_empty() {

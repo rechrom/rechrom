@@ -16,6 +16,7 @@ webgl_vertical_slice = ["browser/webgl_vertical_slice"]
 browser = { path = "../../browser/browser", features = ["synchronous_presenter"] }
 
 [dependencies]
+base_containers = { path = "../../base/containers" }
 platform = { path = "../../platform/platform" }
 gfx = { path = "../../base/gfx" }
 loader = { path = "../../loader/loader" }

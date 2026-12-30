@@ -17,6 +17,7 @@ use crate::common::surfaces::{
     surface_info::SurfaceInfo,
     surface_range::SurfaceRange,
 };
+use base_containers::{FlatMap, FlatSet};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     time::Instant,
@@ -41,16 +42,16 @@ struct TemporaryReferenceData {
 pub struct SurfaceManager {
     activation_deadline_in_frames_: Option<u32>,
     embed_token_to_allocation_group_: BTreeMap<EmbedToken, SurfaceAllocationGroup>,
-    frame_sink_id_to_allocation_groups_: BTreeMap<FrameSinkId, BTreeSet<EmbedToken>>,
+    frame_sink_id_to_allocation_groups_: FlatMap<FrameSinkId, FlatSet<EmbedToken>>,
     surfaces_: BTreeMap<SurfaceId, Surface>,
     surfaces_to_destroy_: BTreeMap<SurfaceId, Instant>,
     root_surface_id_: SurfaceId,
     display_root_surface_id_: Option<SurfaceId>,
-    references_: BTreeMap<SurfaceId, BTreeSet<SurfaceId>>,
-    reverse_references_: BTreeMap<SurfaceId, BTreeSet<SurfaceId>>,
-    temporary_references_: BTreeMap<SurfaceId, TemporaryReferenceData>,
-    surface_referenced_timestamps_: BTreeMap<SurfaceId, (Instant, u32)>,
-    temporary_reference_ranges_: BTreeMap<FrameSinkId, Vec<LocalSurfaceId>>,
+    references_: FlatMap<SurfaceId, FlatSet<SurfaceId>>,
+    reverse_references_: FlatMap<SurfaceId, FlatSet<SurfaceId>>,
+    temporary_references_: FlatMap<SurfaceId, TemporaryReferenceData>,
+    surface_referenced_timestamps_: FlatMap<SurfaceId, (Instant, u32)>,
+    temporary_reference_ranges_: FlatMap<FrameSinkId, Vec<LocalSurfaceId>>,
     allocation_groups_need_garbage_collection_: bool,
 }
 
@@ -59,7 +60,7 @@ impl Default for SurfaceManager {
         Self {
             activation_deadline_in_frames_: None,
             embed_token_to_allocation_group_: BTreeMap::new(),
-            frame_sink_id_to_allocation_groups_: BTreeMap::new(),
+            frame_sink_id_to_allocation_groups_: FlatMap::new(),
             surfaces_: BTreeMap::new(),
             surfaces_to_destroy_: BTreeMap::new(),
             root_surface_id_: SurfaceId::new(
@@ -67,11 +68,11 @@ impl Default for SurfaceManager {
                 LocalSurfaceId::new(1, 1, EmbedToken::new(u64::MAX, u64::MAX)),
             ),
             display_root_surface_id_: None,
-            references_: BTreeMap::new(),
-            reverse_references_: BTreeMap::new(),
-            temporary_references_: BTreeMap::new(),
-            surface_referenced_timestamps_: BTreeMap::new(),
-            temporary_reference_ranges_: BTreeMap::new(),
+            references_: FlatMap::new(),
+            reverse_references_: FlatMap::new(),
+            temporary_references_: FlatMap::new(),
+            surface_referenced_timestamps_: FlatMap::new(),
+            temporary_reference_ranges_: FlatMap::new(),
             allocation_groups_need_garbage_collection_: false,
         }
     }
@@ -243,10 +244,10 @@ impl SurfaceManager {
         self.MaybeGarbageCollectAllocationGroups();
         removed
     }
-    pub fn GetSurfacesReferencedByParent(&self, id: SurfaceId) -> Option<&BTreeSet<SurfaceId>> {
+    pub fn GetSurfacesReferencedByParent(&self, id: SurfaceId) -> Option<&FlatSet<SurfaceId>> {
         self.references_.get(&id)
     }
-    pub fn GetSurfacesThatReferenceChildForTesting(&self, id: SurfaceId) -> BTreeSet<SurfaceId> {
+    pub fn GetSurfacesThatReferenceChildForTesting(&self, id: SurfaceId) -> FlatSet<SurfaceId> {
         self.reverse_references_
             .get(&id)
             .cloned()
@@ -301,8 +302,7 @@ impl SurfaceManager {
                 SurfaceAllocationGroup::new(id.frame_sink_id(), token),
             );
             self.frame_sink_id_to_allocation_groups_
-                .entry(id.frame_sink_id())
-                .or_default()
+                .get_or_insert_with(id.frame_sink_id(), FlatSet::new)
                 .insert(token);
         }
         Ok(self
@@ -325,7 +325,7 @@ impl SurfaceManager {
         &mut self,
         embedder: SurfaceId,
         dependencies: impl IntoIterator<Item = SurfaceId>,
-    ) -> BTreeSet<SurfaceId> {
+    ) -> FlatSet<SurfaceId> {
         let previous = self
             .surfaces_
             .get(&embedder)
@@ -342,8 +342,8 @@ impl SurfaceManager {
         }
         self.ApplyAllocationGroupEffects(effects);
 
-        let mut groups = BTreeSet::new();
-        let mut unresolved = BTreeSet::new();
+        let mut groups = FlatSet::new();
+        let mut unresolved = FlatSet::new();
         for dependency in dependencies {
             let token = dependency.local_surface_id().embed_token();
             if !groups.insert(token) {
@@ -466,15 +466,17 @@ impl SurfaceManager {
         if !self.surfaces_.contains_key(&child) {
             return;
         }
-        if self.references_.entry(parent).or_default().insert(child) {
+        if self
+            .references_
+            .get_or_insert_with(parent, FlatSet::new)
+            .insert(child)
+        {
             self.reverse_references_
-                .entry(child)
-                .or_default()
+                .get_or_insert_with(child, FlatSet::new)
                 .insert(parent);
             let entry = self
                 .surface_referenced_timestamps_
-                .entry(child)
-                .or_insert_with(|| (Instant::now(), 0));
+                .get_or_insert_with(child, || (Instant::now(), 0));
             entry.1 += 1;
         }
         if self.HasTemporaryReference(child) {
@@ -491,11 +493,7 @@ impl SurfaceManager {
         if !removed {
             return;
         }
-        if self
-            .references_
-            .get(&parent)
-            .is_some_and(BTreeSet::is_empty)
-        {
+        if self.references_.get(&parent).is_some_and(FlatSet::is_empty) {
             self.references_.remove(&parent);
         }
         if let Some(parents) = self.reverse_references_.get_mut(&child) {
@@ -519,8 +517,7 @@ impl SurfaceManager {
         self.temporary_references_
             .insert(id, TemporaryReferenceData::default());
         self.temporary_reference_ranges_
-            .entry(id.frame_sink_id())
-            .or_default()
+            .get_or_insert_with(id.frame_sink_id(), Vec::new)
             .push(id.local_surface_id());
     }
     fn RemoveTemporaryReferenceImpl(&mut self, id: SurfaceId, _reason: RemovedReason) {
@@ -542,7 +539,7 @@ impl SurfaceManager {
     pub fn ExpireOldTemporaryReferences(&mut self) {
         // Source: components/viz/service/surfaces/surface_manager.cc:461-495
         let mut expired = Vec::new();
-        for (id, data) in &mut self.temporary_references_ {
+        for (id, data) in self.temporary_references_.iter_mut() {
             if data.marked_as_old {
                 expired.push(*id);
             } else if self.surfaces_to_destroy_.contains_key(id) {
@@ -680,8 +677,8 @@ impl SurfaceManager {
             .get(&parent)
             .map(|surface| surface.referenced_allocation_groups().clone())
             .unwrap_or_default();
-        let mut new_refs = BTreeSet::new();
-        let mut new_groups = BTreeSet::new();
+        let mut new_refs = FlatSet::new();
+        let mut new_groups = FlatSet::new();
         let mut effects = Vec::new();
         for range in ranges {
             if let Some(surface) = self.GetLatestInFlightSurface(&range) {
