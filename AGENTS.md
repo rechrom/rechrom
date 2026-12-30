@@ -78,18 +78,26 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | `graphics/` | `raster`, `canvas/*`, `gpu/*` |
 | `media/` | `webaudio` (Blink modules/webaudio + platform/audio), `media` (Chromium media/ playback + Blink platform/media WebMediaPlayerImpl) |
 | `platform/` | `platform` (host contracts), `platform_system` (system defaults), `platform_desktop` (shared window backend), `platform_linux`, `platform_macos`, `platform_windows`, `platform_ios`, `platform_android` (native providers), `platform_web` (web canvas host) |
-| `browser/` | the assembly: `browser`, `browser_app`, `url_formatter`, `document`, `document_resources`, `document_image`, `event_loop` |
+| `browser/` | the assembly: `browser`, `browser_app`, `browser_inspection`, `url_formatter`, `document`, `document_resources`, `document_image`, `event_loop` |
 
 Engine owners write probes at the source through `browser_tracing`. The
 browser URLLoader shares a request ID with its optional resource observer.
 At the workspace root, `devtools/` holds two independent crates. `devtools_backend`
 owns CDP sessions and protocol agents. `devtools_client` bundles the HTML,
 CSS and JS frontend. Neither crate depends on engines or transports.
-With `browser_app/cdp`, the window supplies per-attachment operations to
+With native `browser_app/cdp`, the window supplies per-attachment operations to
 `devtools_backend::CDPBackend` and adapts native tracing to `TraceBackend`.
 The existing page queue carries typed commands. Engine handles stay on
-their owner thread. The optional `devtools-ui` page is
-rendered by Rechrom outside the tab strip. The trusted browser UI binds
+their owner thread. The optional `devtools-panel` page is
+rendered by Rechrom outside the tab strip. Desktop `devtools-ui` embeds
+the client. Web `--devtools-ui` uses the `browser_inspection` contract.
+The browser links neither DevTools crate. On first request the SDK loads
+the client and an independently built WASI backend with private memory.
+Only typed engine calls and observations cross the worker adapter. The
+trusted toolbar's private `window.browserHost` and the Application's
+`on_browser_message` and `send_browser_message` exchange control messages.
+The host installs both assets before replying to `devtools.open` with
+`devtools.ready` and the same request ID. The trusted browser UI binds
 mounted pages by PageId via the web-contents page attribute. Desktop
 `devtools-remote` owns opt-in discovery and WebSocket connections.
 Both clients use the same local `get_cdp` channel.

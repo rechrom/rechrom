@@ -4,6 +4,8 @@
 mod agents;
 mod channel;
 mod probes;
+#[cfg(all(target_arch = "wasm32", target_os = "wasi"))]
+mod wasm;
 pub use agents::*;
 pub use channel::{CdpChannel, CdpError, CdpEvent, CdpTarget, Reply, TargetInfo};
 pub use probes::Domain;

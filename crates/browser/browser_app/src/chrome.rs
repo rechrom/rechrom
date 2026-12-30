@@ -1,4 +1,8 @@
 //! Shared control behavior and content-owned popups.
+pub(crate) mod browser_host;
+mod idl {
+    include!(concat!(env!("OUT_DIR"), "/webidl.rs"));
+}
 pub(crate) mod controls;
 pub(crate) mod omnibox;
 pub(crate) mod web_contents;

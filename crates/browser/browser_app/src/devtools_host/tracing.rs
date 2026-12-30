@@ -1,8 +1,12 @@
 //! Rechrom's tracing service adapter. Session state and wire commands live
 //! in devtools_backend. Optional analysis is only linked by hosts that ask for it.
+use crate::inspection::TraceOptions;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::inspection::{CDPBackend, TraceBackend, TraceOutput};
 use browser_tracing as trace;
-use devtools_backend::{CDPBackend, TraceBackend, TraceOptions, TraceOutput};
+#[cfg(not(target_arch = "wasm32"))]
 use serde_json::Value;
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::Arc;
 
 #[cfg(feature = "cdp-diagnostics")]
@@ -12,6 +16,33 @@ mod smoothness;
 #[cfg(feature = "cdp-diagnostics")]
 pub use performance::analyze_snapshot;
 
+pub(super) fn start(target: u64, options: TraceOptions) -> Result<u64, String> {
+    let mut opts = trace::StartOptions {
+        included_categories: options.included_categories,
+        excluded_categories: options.excluded_categories,
+        ..Default::default()
+    };
+    if let Some(kb) = options.buffer_kb {
+        opts.max_events = trace::event_capacity(kb);
+    }
+    // Toolbar layout is independent of the inspected document. General
+    // diagnostic captures retain process-wide scope.
+    if opts.included_categories.iter().any(|c| {
+        matches!(
+            c.as_str(),
+            trace::timeline::TIMELINE
+                | trace::timeline::DETAIL
+                | trace::timeline::FRAMES
+                | trace::js_profile::CATEGORY
+                | trace::js_profile::HIRES
+        )
+    }) {
+        opts.target_id = target;
+    }
+    trace::start(opts)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn install(backend: &mut CDPBackend, content_target: u64) {
     backend.tracing = Some(Arc::new(Tracing(content_target)));
     #[cfg(feature = "cdp-diagnostics")]
@@ -20,29 +51,12 @@ pub(crate) fn install(backend: &mut CDPBackend, content_target: u64) {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct Tracing(u64);
+#[cfg(not(target_arch = "wasm32"))]
 impl TraceBackend for Tracing {
     fn start(&self, options: TraceOptions) -> Result<u64, String> {
-        let mut opts = trace::StartOptions {
-            included_categories: options.included_categories,
-            excluded_categories: options.excluded_categories,
-            ..Default::default()
-        };
-        if let Some(kb) = options.buffer_kb {
-            opts.max_events = trace::event_capacity(kb);
-        }
-        // Toolbar layout is independent of the inspected document. General
-        // diagnostic captures retain process-wide scope.
-        if opts.included_categories.iter().any(|c| {
-            matches!(
-                c.as_str(),
-                trace::timeline::TIMELINE | trace::timeline::DETAIL | trace::timeline::FRAMES
-                    | trace::js_profile::CATEGORY | trace::js_profile::HIRES
-            )
-        }) {
-            opts.target_id = self.0;
-        }
-        trace::start(opts)
+        start(self.0, options)
     }
     fn stop(&self, id: u64) -> Result<(), String> {
         trace::stop_recording(id).map(|_| ())
@@ -62,7 +76,7 @@ impl TraceBackend for Tracing {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use devtools_backend::{CdpChannel, CdpEvent, CdpTarget, Inspector, TargetInfo};
+    use crate::inspection::{CdpChannel, CdpEvent, CdpTarget, Inspector, TargetInfo};
     use serde_json::json;
     use std::{sync::mpsc, time::Duration};
 

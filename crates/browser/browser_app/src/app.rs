@@ -82,6 +82,7 @@ pub struct Application {
     renderer: RendererRuntime,
     #[cfg(feature = "cdp")]
     on_cdp_ready: Option<OnReady>,
+    browser_message: Option<Box<dyn Fn(&Application, crate::BrowserMessage)>>,
     options: Options,
     current_location: String,
     crash_reports: Option<Box<dyn CrashReportSink>>,
@@ -133,6 +134,7 @@ impl Application {
             context,
             #[cfg(feature = "cdp")]
             on_cdp_ready: None,
+            browser_message: None,
             options,
             current_location,
             crash_reports,
@@ -167,6 +169,18 @@ impl Application {
     }
 
     #[cfg(feature = "cdp")]
+    /// Set the per-attachment backend factory after binding the window.
+    /// None prevents new connections while an embedder loads the backend.
+    pub fn set_cdp_backend(
+        &self,
+        factory: Option<fn() -> crate::InspectionHost>,
+    ) -> Result<(), crate::CdpError> {
+        self.window.as_ref().and_then(|w| w.cdp.as_ref())
+            .ok_or(crate::CdpError::NotReady)?.set_cdp_backend(factory);
+        Ok(())
+    }
+
+    #[cfg(feature = "cdp")]
     /// Attach to this window after it has been bound. Commands are queued
     /// locally. The callback receives protocol messages on the session thread.
     pub fn get_cdp(
@@ -181,13 +195,26 @@ impl Application {
             .get_cdp(target, on_event)
     }
 
+    /// Subscribe on the owning UI sequence. The callback may reply through
+    /// this Application directly or arrange an asynchronous reply.
+    pub fn on_browser_message(&mut self, listener: impl Fn(&Self, crate::BrowserMessage) + 'static) {
+        self.browser_message = Some(Box::new(listener));
+    }
+
+    /// Deliver to the attached browser controls, never the selected tab.
+    pub fn send_browser_message(&self, message: crate::BrowserMessage) -> io::Result<()> {
+        self.page_commands()?
+            .send(Command::BrowserMessage(message))
+            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "window closed"))
+    }
+
     pub(crate) fn page_commands(&self) -> io::Result<&mpsc::Sender<Command>> {
         self.window.as_ref().filter(|_| self.options.layout.is_some())
             .map(WindowHandle::commands)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "browser UI is not attached"))
     }
 
-    #[cfg(feature = "devtools-ui")]
+    #[cfg(feature = "devtools-panel")]
     fn open_devtools(&self) {
         self.send(Command::ToggleDevTools);
     }
@@ -460,6 +487,11 @@ impl Application {
                     provider.update_state(state);
                 }
             }
+            UserEvent::BrowserMessage(message) => {
+                if let Some(listener) = &self.browser_message {
+                    listener(self, message);
+                }
+            }
             UserEvent::Message(message) => eprintln!("page: {message}"),
             UserEvent::PageError(error) => {
                 #[cfg(feature = "cdp")]
@@ -554,7 +586,7 @@ impl Application {
     fn accelerator(&self, event: &interaction::input_events::KeyEvent) -> bool {
         let key = event.key.as_str();
         let modifiers = event.modifiers;
-        #[cfg(feature = "devtools-ui")]
+        #[cfg(feature = "devtools-panel")]
         if key == "F12" {
             self.open_devtools();
             return true;

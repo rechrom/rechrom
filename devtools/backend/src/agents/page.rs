@@ -1,10 +1,9 @@
 use crate::{CDPBackend, Inspector, MAX_BODY};
 use base64::Engine;
+pub use browser_inspection::page::*;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::Arc;
-pub type ReloadHandler = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
-
 /// `Page.startScreencast` parameters. With the Rechrom `path` extension
 /// the host streams frames directly to a file.
 pub struct ScreencastOptions {
@@ -50,31 +49,6 @@ pub struct SamplingOptions {
 pub type SamplingProfilerHandler =
     Arc<dyn Fn(Option<SamplingOptions>) -> Result<Value, String> + Send + Sync>;
 
-pub type NavigateHandler = Arc<dyn Fn(String) -> Result<(), String> + Send + Sync>;
-
-/// Encoded PNG capture of an immutable target frame. Target 1 is the page and
-/// target 2 is browser chrome, matching the tracing target registry.
-pub type ScreenshotHandler = Arc<dyn Fn(u64) -> Result<Vec<u8>, String> + Send + Sync>;
-
-/// CDP device metrics in CSS pixels. The browser embedding remains responsible
-/// for converting them into its device-pixel viewport and chrome placement.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct DeviceMetrics {
-    pub width: u32,
-    pub height: u32,
-    pub device_scale_factor: f64,
-}
-pub type DeviceMetricsHandler = Arc<dyn Fn(DeviceMetrics) -> Result<(), String> + Send + Sync>;
-
-/// Page.setInterceptFileChooserDialog's state (InspectorPageAgent::
-/// setInterceptFileChooserDialog, inspector_page_agent.cc:1952-1959):
-/// `enabled` is suppress_file_chooser_, `cancel` is cancel_file_chooser_
-/// (only while enabled).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct FileChooserInterception {
-    pub enabled: bool,
-    pub cancel: bool,
-}
 #[derive(Default)]
 pub(crate) struct FileChooserState {
     interception: FileChooserInterception,
@@ -120,21 +94,6 @@ impl Inspector {
     }
 }
 
-/// One Page.addScriptToEvaluateOnNewDocument entry
-/// (InspectorPageAgent::addScriptToEvaluateOnNewDocument,
-/// inspector_page_agent.cc: scripts_to_evaluate_on_load_,
-/// worlds_to_evaluate_on_load_, include_command_line_api_for_scripts_to_
-/// evaluate_on_load_, keyed by the identifier string).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ScriptToEvaluateOnNewDocument {
-    pub identifier: String,
-    pub source: String,
-    /// Empty for the main world. Rechrom has no isolated worlds: a named
-    /// world's script runs in the main world (documented deviation).
-    pub world_name: String,
-    /// Accepted and stored; Rechrom has no Command Line API to expose.
-    pub include_command_line_api: bool,
-}
 #[derive(Default)]
 pub(crate) struct NewDocumentScripts {
     /// Identifier order: Chromium evaluates the stored scripts sorted by
@@ -158,7 +117,6 @@ impl Inspector {
 /// Page.addScriptToEvaluateOnNewDocument's runImmediately: evaluate `source`
 /// now in every frame's existing main-world context
 /// (InspectorPageAgent::EvaluateScriptOnNewDocument over inspected_frames_).
-pub type EvaluateInAllFramesHandler = Arc<dyn Fn(String) -> Result<(), String> + Send + Sync>;
 
 /// content/browser/permissions/permission_overrides.cc (PermissionOverrides,
 /// the DevTools Browser.grantPermissions / setPermission / resetPermissions
@@ -168,7 +126,8 @@ pub type EvaluateInAllFramesHandler = Arc<dyn Fn(String) -> Result<(), String> +
 /// headless browser shows no prompt).
 #[derive(Default)]
 pub(crate) struct PermissionOverrideState {
-    overrides: std::collections::HashMap<Option<String>, std::collections::HashMap<String, bool>>,
+    pub(crate) overrides:
+        std::collections::HashMap<Option<String>, std::collections::HashMap<String, bool>>,
 }
 /// The DevTools PermissionType names (protocol browser.pdl) the overrides
 /// cover; GrantPermissions denies every one it does not list.
@@ -234,12 +193,6 @@ impl Inspector {
     }
 }
 
-/// Rechrom extension (Chromium DevTools has no color chooser domain): how a
-/// held color chooser answers its Page. `Some(color)` is ColorChooserClient::
-/// DidChooseColor with an opaque SkColor (0xAARRGGBB); `end` closes the
-/// chooser (WebContentsImpl::DidEndColorChooser). The sink posts to the
-/// Page's document sequence.
-pub type ColorChooserReplySink = Arc<dyn Fn(Option<u32>, bool) + Send + Sync>;
 /// One color chooser opened while `Page.setInterceptColorChooserDialog` is
 /// enabled, held until `Page.handleColorChooser` answers it.
 struct PendingColorChooser {
@@ -250,7 +203,7 @@ struct PendingColorChooser {
 }
 #[derive(Default)]
 pub(crate) struct ColorChooserState {
-    intercept: bool,
+    pub(crate) intercept: bool,
     pending: std::collections::VecDeque<PendingColorChooser>,
 }
 /// `#rrggbb` of an SkColor (its RGB; alpha is not shown by the chooser).

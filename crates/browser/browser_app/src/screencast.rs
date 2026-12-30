@@ -41,11 +41,11 @@ fn session() -> &'static Mutex<Option<Session>> {
     SESSION.get_or_init(|| Mutex::new(None))
 }
 
-pub(crate) fn attach(backend: &mut devtools_backend::CDPBackend) {
-    backend.screencast_handler = Some(devtools_backend::screencast_handler(start, stop));
+pub(crate) fn attach(backend: &mut crate::inspection::CDPBackend) {
+    backend.screencast_handler = Some(crate::inspection::screencast_handler(start, stop));
 }
 
-fn start(options: devtools_backend::ScreencastOptions) -> Result<(), String> {
+fn start(options: crate::inspection::ScreencastOptions) -> Result<(), String> {
     let mut active = session().lock().unwrap();
     if active.is_some() {
         return Err("screencast already started".into());

@@ -6,6 +6,7 @@ members = [
     "crates/base/tracing",
     "crates/browser/event_loop",
     "devtools/backend",
+    "crates/browser/inspection",
     "devtools/client",
     "crates/base/skia",
     "crates/script/quickjs",

@@ -1,0 +1,9 @@
+// The browser Page has a private Window table. Its precompiled controls
+// script receives the object directly, without a JavaScript realm.
+[Exposed=Window] interface Window {
+    [SameObject] readonly attribute BrowserHost browserHost;
+};
+
+[Exposed=Window] interface BrowserHost : EventTarget {
+    undefined send(USVString type, optional USVString payload = "");
+};

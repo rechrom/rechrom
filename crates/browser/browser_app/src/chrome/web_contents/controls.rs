@@ -1,16 +1,34 @@
 //! The browser Page's built-in script. Only the embedder supplies the
 //! HTMLWebContentsElement capability. Never expose it on a content Window.
 use super::{idl::HTMLWebContentsElementImpl, WebContentsElement};
-use browser::native::{Event, Window};
+use crate::chrome::browser_host::Window;
+use browser::native::Event;
 use std::{io, rc::Rc};
 use webapi_bindings::idl::{DOMString, IDLResult};
 
 pub(super) fn install(
-    window: &Window,
+    window: Window<'_>,
     contents: &Rc<WebContentsElement>,
     panel_events: &mut super::PanelEvents,
 ) -> io::Result<()> {
-    let document = window.document();
+    #[cfg(feature = "devtools-panel")]
+    {
+        let events = contents.events.clone();
+        window.browser_host.on_message(move |message| {
+            let ready = match message.kind.as_str() {
+                "devtools.ready" => true,
+                "devtools.error" => false,
+                _ => return,
+            };
+            if let Ok(request) = message.payload.parse::<u64>() {
+                events(
+                    crate::browser_window::TOOLBAR,
+                    crate::page_runtime::Event::DevToolsReply { request, ready },
+                );
+            }
+        });
+    }
+    let document = window.native.document();
     let required = |id: &str| {
         document
             .get_element_by_id(id)
@@ -50,6 +68,24 @@ pub(super) fn install(
                 .expect("infallible navigation");
         }
     })
+}
+
+impl crate::chrome::browser_host::BrowserHost {
+    pub fn dispatch(&mut self, input: crate::chrome::browser_host::Input) {
+        use crate::chrome::browser_host::Input;
+        match input {
+            Input::Message(message) => self.receive(&message),
+            #[cfg(feature = "devtools-panel")]
+            Input::RequestDevTools(request) => {
+                use crate::chrome::idl::BrowserHostImpl;
+                self.send(
+                    DOMString::Text("devtools.open".into()),
+                    DOMString::Text(request.to_string()),
+                )
+                .expect("infallible browser message");
+            }
+        }
+    }
 }
 
 fn activate(event: &Event, mut contents: &WebContentsElement) -> IDLResult<()> {

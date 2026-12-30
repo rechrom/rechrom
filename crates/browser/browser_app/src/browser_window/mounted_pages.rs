@@ -54,7 +54,7 @@ impl BrowserWindow {
                     },
                 );
             }
-            #[cfg(feature = "devtools-ui")]
+            #[cfg(feature = "devtools-panel")]
             Request::Message(id, message) => {
                 if let Some(entry) = self.mounted.get(&id) {
                     entry

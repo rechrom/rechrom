@@ -1,9 +1,31 @@
 # CDP sessions and agents
 
 This crate owns message dispatch, subscriptions, protocol values and the
-lifetime of session resources. It depends on serde, serde_json and base64.
+lifetime of session resources. The browser and backend share the
+[inspection contract](../../crates/browser/inspection/src/lib.rs).
 The host chooses the target, supplies engine operations and transports the
 messages. There is no listener or UI in this crate.
+
+## Standalone Web backend
+
+Run these commands from the repository root to build only the backend.
+
+```sh
+rustup target add wasm32-wasip1
+bash devtools/backend/build-web.sh
+```
+
+The resulting `target/web/devtools/backend.wasm` exports its own memory,
+`_initialize` and `run_session`. It imports WASI and two synchronous byte
+operations, `engine.request` and `engine.read`. The [adapter](src/wasm.rs)
+constructs `CDPBackend` from those operations. A [private wire format](../../crates/browser/inspection/src/wire.rs)
+passes observations, values and opaque IDs. A document task holds the
+live page on its owner sequence while the agent reads or edits it. The
+host releases the task on completion or disconnect. The backend pulls trace
+events in batches of up to 256. See [SDK packaging](../../apps/rechrom_web/README.md#on-demand-devtools)
+for updating a deployed Web build.
+
+## Native embedding
 
 Keep one `Inspector` per target. Build `CDPBackend` for each connection and
 pass a weak reference to the inspector. Dropping the channel or the target

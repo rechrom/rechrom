@@ -1,7 +1,7 @@
 //! Bind the optional Network domain to the kernel's resource callbacks.
 use browser::browser_context::ResourceObserver;
 use browser::browser_context::{ResourceHead, ResourceRequest};
-use devtools_backend::{Domain, Inspector, NetworkAgent};
+use crate::inspection::{Domain, Inspector, NetworkAgent};
 use std::sync::Arc;
 pub(crate) struct Observer(pub Arc<Inspector>);
 impl Observer {

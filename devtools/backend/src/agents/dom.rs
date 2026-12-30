@@ -15,7 +15,7 @@ pub trait DomTree {
     fn root(&self) -> usize;
     fn handle(&self, index: usize) -> Self::Handle;
     fn index(&self, handle: Self::Handle) -> Option<usize>;
-    fn node(&self, index: usize) -> Node<'_>;
+    fn node(&self, index: usize) -> Result<Node<'_>, String>;
 }
 
 // Kept: live document lookup for the DOM agent, impl in browser_app.
@@ -35,14 +35,7 @@ pub trait Access<N> {
     fn edit(&mut self, node: N, edit: Edit) -> Result<(), String>;
 }
 
-#[derive(Clone)]
-pub enum Edit {
-    Attribute(String, Option<String>),
-    Text(String),
-    OuterHtml(String),
-    Remove,
-}
-
+pub use browser_inspection::dom::Edit;
 pub enum Kind {
     Element,
     Text,
@@ -56,12 +49,12 @@ pub enum Kind {
 pub struct Node<'a> {
     pub backend_id: u64,
     pub kind: Kind,
-    pub name: &'a str,
+    pub name: std::borrow::Cow<'a, str>,
     pub html: bool,
-    pub value: &'a str,
+    pub value: std::borrow::Cow<'a, str>,
     /// Alternating name and value, moved into the response.
     pub attributes: Vec<Value>,
-    pub children: &'a [usize],
+    pub children: std::borrow::Cow<'a, [usize]>,
 }
 
 /// Encode the alternating qualified name and value list used by DOM.Node.
@@ -159,7 +152,7 @@ impl<H: Copy + Eq + Hash> DomAgent<H> {
             return Err("DOM response too large, request a shallower depth".into());
         }
         *remaining -= 1;
-        let n = doc.node(index);
+        let n = doc.node(index)?;
         let id = self.bind(doc.handle(index));
         let (kind, name, local) = match n.kind {
             Kind::Element => (
@@ -167,16 +160,16 @@ impl<H: Copy + Eq + Hash> DomAgent<H> {
                 if n.html {
                     n.name.to_ascii_uppercase()
                 } else {
-                    n.name.to_owned()
+                    n.name.to_string()
                 },
-                n.name,
+                n.name.as_ref(),
             ),
             Kind::Text => (3, "#text".into(), ""),
             Kind::Comment => (8, "#comment".into(), ""),
             Kind::Document => (9, "#document".into(), ""),
-            Kind::DocumentType => (10, n.name.to_owned(), ""),
+            Kind::DocumentType => (10, n.name.to_string(), ""),
             Kind::Fragment => (11, "#document-fragment".into(), ""),
-            Kind::ProcessingInstruction => (7, n.name.to_owned(), ""),
+            Kind::ProcessingInstruction => (7, n.name.to_string(), ""),
         };
         let mut node = json!({"nodeId":id,"backendNodeId":n.backend_id,"nodeType":kind,
             "nodeName":name,"localName":local,"nodeValue":n.value});
@@ -187,7 +180,7 @@ impl<H: Copy + Eq + Hash> DomAgent<H> {
             node["childNodeCount"] = json!(n.children.len());
             if depth > 0 {
                 let mut children = Vec::new();
-                for &child in n.children {
+                for &child in n.children.iter() {
                     let mut child = self.describe(doc, child, depth - 1, remaining, level + 1)?;
                     child["parentId"] = id.into();
                     children.push(child);
@@ -270,39 +263,7 @@ pub fn geometry(
     )
 }
 
-/// The window coalesces motion. Only the session may issue document
-/// commands, and a press or cancellation always wins over the next move.
-#[derive(Clone, Copy)]
-pub enum Pick {
-    Hover(f64, f64),
-    Select(f64, f64),
-    Leave,
-    Cancel,
-}
-#[derive(Default)]
-pub struct Picker(std::sync::Mutex<Option<Pick>>);
-impl Picker {
-    pub fn input(&self, input: Pick) {
-        let mut slot = self.0.lock().unwrap();
-        if !matches!(*slot, Some(Pick::Select(..) | Pick::Cancel)) {
-            *slot = Some(input);
-        }
-    }
-    pub(crate) fn take(&self) -> Option<Pick> {
-        self.0.lock().unwrap().take()
-    }
-}
-pub type PickerHandler =
-    std::sync::Arc<dyn Fn(std::sync::Weak<Picker>) -> Result<(), String> + Send + Sync>;
-
-/// The embedder paints this non-interactive quad in browser chrome.
-#[derive(Clone, Copy)]
-pub struct Highlight {
-    pub quad: [f32; 8],
-    pub rgba: [u8; 4],
-}
-pub type HighlightHandler =
-    std::sync::Arc<dyn Fn(Option<Highlight>) -> Result<(), String> + Send + Sync>;
+pub use browser_inspection::dom::*;
 pub(crate) fn highlight(backend: &crate::CDPBackend, params: &Value) -> Result<Highlight, String> {
     let node_id = params["nodeId"]
         .as_u64()

@@ -486,6 +486,7 @@ const ASSEMBLY: &[&str] = &[
     "rechrom_android",
     "rechrom_web",
     "devtools_backend",
+    "browser_inspection",
     "devtools_client",
     // Shared host contracts, provider selection and native implementations.
     "platform",

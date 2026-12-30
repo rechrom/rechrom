@@ -16,6 +16,10 @@ mod crash_report;
 mod devtools_drag;
 #[cfg(feature = "cdp")]
 mod devtools_host;
+#[cfg(all(feature = "cdp", not(target_arch = "wasm32")))]
+use devtools_backend as inspection;
+#[cfg(all(feature = "cdp", target_arch = "wasm32"))]
+use devtools_host::web as inspection;
 mod display;
 mod engine;
 mod favicon;
@@ -35,7 +39,7 @@ mod presentation_runtime;
 mod profile;
 mod renderer_runtime;
 mod scheduler;
-#[cfg(feature = "cdp")]
+#[cfg(all(feature = "cdp",not(target_arch = "wasm32")))]
 mod screencast;
 mod tabs;
 mod user_agent_metadata;
@@ -48,6 +52,7 @@ mod window_surface;
 mod worker_threads;
 
 pub use app::{run, Application};
+pub use chrome::browser_host::BrowserMessage;
 pub use browser::{
     CapturedHeap, HeapUsage, MemoryAllocator, MemoryReport, MemoryStats,
     image_decoder, DefaultImageProvider, ImageProvider,
@@ -63,8 +68,14 @@ pub use headless::run as run_headless;
 pub use options::{normalize_address, MainThreadPolicy, Options};
 pub use platform::font::{FontProvider, FontServices};
 
+#[cfg(all(feature = "cdp", not(target_arch = "wasm32")))]
+pub use devtools_backend::CDPBackend;
+#[cfg(all(feature = "cdp", not(target_arch = "wasm32")))]
+pub(crate) use CDPBackend as InspectionHost;
+#[cfg(all(feature = "cdp", target_arch = "wasm32"))]
+pub use devtools_host::web::InspectionHost;
 #[cfg(feature = "cdp")]
-pub use devtools_backend::{CdpChannel, CdpError, CdpEvent, CdpTarget, TargetInfo};
+pub use crate::inspection::{CdpChannel, CdpError, CdpEvent, CdpTarget, TargetInfo};
 #[cfg(feature = "cdp")]
 pub use devtools_host::CdpEndpoint;
 #[cfg(feature = "cdp-diagnostics")]
@@ -74,7 +85,7 @@ pub use app::run_with_cdp;
 #[cfg(feature = "cdp")]
 pub use headless::run_with_cdp as run_headless_with_cdp;
 
-#[cfg(feature = "devtools-ui")]
+#[cfg(feature = "devtools-panel")]
 mod tools_page;
 #[cfg(feature = "devtools-ui")]
 pub use tools_page::DevTools;

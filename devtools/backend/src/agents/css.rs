@@ -1,10 +1,10 @@
 //! CSS agent responses consume the provider's native rule and property results.
 use serde_json::{json, Value};
 
-pub fn computed(properties: Vec<(&str, String)>) -> Value {
+pub fn computed(properties: Vec<(impl AsRef<str>, String)>) -> Value {
     let values = properties
         .into_iter()
-        .map(|(name, value)| json!({"name":name,"value":value}))
+        .map(|(name, value)| json!({"name":name.as_ref(),"value":value}))
         .collect();
     let mut result = json!({});
     result["computedStyle"] = Value::Array(values);
@@ -28,7 +28,7 @@ pub trait Access<N> {
         range: [u32; 4],
         text: &str,
     ) -> Result<(Vec<Self::Declaration>, Source), String>;
-    fn computed_style(&self, node: N) -> Result<Vec<(&'static str, String)>, String>;
+    fn computed_style(&self, node: N) -> Result<Vec<(impl AsRef<str>, String)>, String>;
     fn matched_styles(&self, node: N) -> Result<MatchedStyles<Self::Declaration>, String>;
 }
 

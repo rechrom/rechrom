@@ -767,7 +767,7 @@ impl LocalFrame {
         let mut data = json!({
             "frame": self.state.Identity().to_string(),
             "name": String::from_utf16_lossy(&self.name.borrow()),
-            "processId": std::process::id(),
+            "processId": browser_tracing::trace_process_id(),
             "url": url.split('#').next().unwrap_or_default(),
             "isInPrimaryMainFrame": self.IsMainFrame(),
             "isOutermostMainFrame": self.IsMainFrame()

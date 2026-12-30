@@ -34,7 +34,7 @@ pub(crate) fn run(
     request: RunColorChooserRequest,
     services: &platform::host::WindowServices,
     reply: TaskRunner<Command>,
-    #[cfg(feature = "cdp")] inspector: &devtools_backend::Inspector,
+    #[cfg(feature = "cdp")] inspector: &crate::inspection::Inspector,
 ) {
     let chooser_id = request.chooser_id;
     let send = move |reply_sender: &TaskRunner<Command>, color: Option<u32>, end: bool| {

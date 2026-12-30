@@ -8,7 +8,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-pub(super) fn timestamp() -> f64 {
+pub(crate) fn timestamp() -> f64 {
     timestamp_at(Instant::now())
 }
 fn timestamp_at(at: Instant) -> f64 {
@@ -50,6 +50,28 @@ impl NetworkAgent<'_> {
         body: &[u8],
         encoded: bool,
     ) {
+        self.sent_at(
+            frame,
+            url,
+            method,
+            referrer,
+            headers,
+            body,
+            encoded,
+            Instant::now(),
+        )
+    }
+    pub(crate) fn sent_at(
+        &self,
+        frame: u64,
+        url: &str,
+        method: &str,
+        referrer: &str,
+        headers: &[(String, String)],
+        body: &[u8],
+        encoded: bool,
+        started: Instant,
+    ) {
         let loader = if self.kind == "Document" {
             self.id.to_owned()
         } else {
@@ -62,7 +84,6 @@ impl NetworkAgent<'_> {
                 .map(|(f, _)| f.loader.clone())
                 .unwrap_or_default()
         };
-        let started = Instant::now();
         let mut params = self.request(url, method, referrer, started);
         params["frameId"] = frame.to_string().into();
         params["loaderId"] = loader.clone().into();
@@ -165,11 +186,14 @@ impl NetworkAgent<'_> {
         );
     }
     pub fn received(&self, chunk: &[u8], at: Option<Instant>) {
+        self.received_data(chunk, chunk.len(), at);
+    }
+    pub(crate) fn received_data(&self, chunk: &[u8], size: usize, at: Option<Instant>) {
         let store = self.inspector.network_store();
         let mut store = store.lock().unwrap();
         if let Some(r) = store.get(self.id) {
             if let Some(bytes) = &mut r.body {
-                if bytes.len() + chunk.len() <= MAX_RESOURCE {
+                if chunk.len() == size && bytes.len() + size <= MAX_RESOURCE {
                     bytes.extend_from_slice(chunk)
                 } else {
                     r.body = None;
@@ -179,7 +203,7 @@ impl NetworkAgent<'_> {
             store.trim();
             self.emit(
                 "Network.dataReceived",
-                json!({"timestamp":at,"dataLength":chunk.len(),"encodedDataLength":0}),
+                json!({"timestamp":at,"dataLength":size,"encodedDataLength":0}),
             );
         }
     }

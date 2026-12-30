@@ -65,8 +65,10 @@ function touchHistory(event, x, y) {
 
 export async function createBrowser({ canvas, url = 'about:home', transport = localFetch, textInput = createTextInput, fonts = true,
   initialHeapMiB = 672, mainThreadPolicy, userAgent,
-  wasm = new URL('./rechrom.wasm', import.meta.url), onFirstFrame, onTitle, onError = console.error }) {
+  wasm = new URL('./rechrom.wasm', import.meta.url), onFirstFrame, onTitle, onBrowserMessage, onError = console.error }) {
   if (!crossOriginIsolated) throw new Error('Rechrom needs cross-origin isolation (COOP and COEP)');
+  if (onBrowserMessage !== undefined && typeof onBrowserMessage !== 'function')
+    throw new TypeError('Expected onBrowserMessage(message, browser)');
   if (typeof transport?.start !== 'function') throw new TypeError('Expected transport.start(request)');
   if (userAgent !== undefined && (typeof userAgent !== 'string' || !userAgent ||
       userAgent.trim() !== userAgent || /[^\x20-\x7e]/.test(userAgent)))
@@ -103,7 +105,7 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
     }
     return pendingStats.promise;
   }
-  let ui, raf, interval = 1 / 60, previous;
+  let ui, inspectionModule, raf, interval = 1 / 60, previous;
   const intervals = [];
   function frame(t) {
     const delta = (t - previous) / 1000;
@@ -120,6 +122,12 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
     ui.postMessage({ type: 'frame', timestamp: (performance.timeOrigin + t) / 1000, interval });
   }
   const post = (type, args = [], strings = []) => ui.postMessage({ type, args, strings });
+  function sendBrowserMessage({ type, payload = '' }) {
+    signal.throwIfAborted();
+    if (typeof type !== 'string' || typeof payload !== 'string')
+      throw new TypeError('Expected a string type and payload');
+    ui.postMessage({ type: 'browserMessage', message: { type, payload } });
+  }
   let editor, sequence = 0;
   function edit(kind, text = '', start = 0, end = start, formats) {
     if (editor === undefined || signal.aborted) return;
@@ -311,6 +319,14 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
           pendingStats = undefined;
           break;
         }
+        case 'inspectionError': onError(new Error('DevTools session: ' + m.message)); break;
+        case 'browserMessage':
+          if (worker === ui && onBrowserMessage) {
+            Promise.resolve().then(() => {
+              if (!signal.aborted) return onBrowserMessage(m.message, browser);
+            }).catch(error => { if (!signal.aborted) onError(error); });
+          }
+          break;
         case 'images': connectImages(m.port); break;
         case 'spawn': startWorker({ tid: m.tid, arg: m.arg }); break;
         case 'finished': workers.delete(worker); break;
@@ -367,7 +383,7 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
       }
     };
     try {
-      worker.postMessage({ type: 'boot', module, memory, counters, fonts: !!fonts, ...options });
+      worker.postMessage({ type: 'boot', module, inspectionModule, memory, counters, fonts: !!fonts, ...options });
     } catch (error) {
       workerFailed('boot', String(error), error.stack);
     }
@@ -395,6 +411,11 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
   ui = startWorker({ pointers, maximum, initialHeapBytes: initialHeapMiB * 1048576,
     size: [width, height, devicePixelRatio], settings });
   if (signal.aborted) return ready.promise;
+  const browser = { dispose, memoryStats, sendBrowserMessage, navigate(address) { post('navigate', [], [address]); } };
+  if (typeof bindDevToolsHost === 'function') {
+    const defaultHandler = bindDevToolsHost(browser, ui, signal, module => { inspectionModule = module; });
+    onBrowserMessage ??= defaultHandler;
+  }
   observer.observe(canvas);
   window.addEventListener('resize', resize, { signal });
   const on = (type, fn) => canvas.addEventListener(type, fn, { signal, passive: false });
@@ -456,5 +477,5 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
       flags(e), (performance.timeOrigin + e.timeStamp) / 1000]);
   });
   await ready.promise;
-  return { dispose, memoryStats, navigate(address) { post('navigate', [], [address]); } };
+  return browser;
 }

@@ -247,6 +247,7 @@ pub enum UserEvent {
     FrameSwapCompleted(Viewport),
     Location(String),
     Message(String),
+    BrowserMessage(crate::BrowserMessage),
     Fatal(FatalError),
     PageError(crate::page_error::PageError),
     CursorChanged(interaction::output::Cursor),
@@ -269,8 +270,11 @@ const OPEN_ENGINE_WAKE: EngineWakeToken = EngineWakeToken(1);
 
 #[derive(Clone)]
 pub enum Command {
-    #[cfg(feature = "devtools-ui")]
+    #[cfg(feature = "devtools-panel")]
     ToggleDevTools,
+    #[cfg(feature = "devtools-panel")]
+    DevToolsClient(Arc<str>),
+    BrowserMessage(crate::BrowserMessage),
     Page(crate::mount::Request),
     #[cfg(feature = "cdp")]
     ForTab(u64, Box<Command>),
@@ -298,13 +302,13 @@ pub enum Command {
     SetVisible(bool),
     Reload,
     #[cfg(feature = "cdp")]
-    Pick(std::sync::Weak<devtools_backend::dom::Picker>),
+    Pick(std::sync::Weak<crate::inspection::dom::Picker>),
     #[cfg(feature = "cdp")]
-    Highlight(Option<devtools_backend::dom::Highlight>),
+    Highlight(Option<crate::inspection::dom::Highlight>),
     #[cfg(feature = "cdp")]
     Inspect {
-        command: devtools_backend::DocumentCommand,
-        reply: mpsc::Sender<Result<serde_json::Value, String>>,
+        command: crate::inspection::DocumentCommand,
+        reply: mpsc::Sender<Result<crate::devtools_host::DocumentReply, String>>,
     },
     /// DevTools Page.addScriptToEvaluateOnNewDocument runImmediately: run
     /// `source` in every frame of the active Page.
@@ -315,7 +319,7 @@ pub enum Command {
     /// DevTools DOM.setFileInputFiles on the active Page.
     #[cfg(feature = "cdp")]
     SetFileInputFiles {
-        request: devtools_backend::FileInputFiles,
+        request: crate::inspection::FileInputFiles,
         reply: mpsc::Sender<Result<(), String>>,
     },
     /// Viz CopyOutputRequest equivalent for the last completed display frame.
@@ -342,8 +346,11 @@ impl Command {
         match self {
             #[cfg(feature = "cdp")]
             Self::ForTab(_, inner) => inner.diagnostic_name(),
-            #[cfg(feature = "devtools-ui")]
+            #[cfg(feature = "devtools-panel")]
             Self::ToggleDevTools => "Host.ToggleDevTools",
+            #[cfg(feature = "devtools-panel")]
+            Self::DevToolsClient(_) => "Host.DevToolsClient",
+            Self::BrowserMessage(_) => "Host.BrowserMessage",
             Self::Page(_) => "Host.Page",
             Self::Navigate(_) => "Host.Navigate",
             Self::Resize(_) => "Host.Resize",

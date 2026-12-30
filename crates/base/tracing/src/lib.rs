@@ -18,6 +18,15 @@ use std::{
 /// Tasks belonging to the recording UI should not record themselves.
 pub const UNTRACED_TARGET: u64 = u64::MAX;
 
+/// Trace events and frame metadata share a process key. Each Wasm instance
+/// owns one isolated recording and WASI has no operating system PID.
+pub fn trace_process_id() -> u32 {
+    #[cfg(target_arch = "wasm32")]
+    { 1 }
+    #[cfg(not(target_arch = "wasm32"))]
+    { std::process::id() }
+}
+
 static ACTIVE: AtomicU64 = AtomicU64::new(0);
 static IDS: AtomicU64 = AtomicU64::new(1);
 static THREADS: AtomicU64 = AtomicU64::new(1);
@@ -763,16 +772,33 @@ pub fn snapshot(id: Option<u64>) -> Result<Snapshot, String> {
 }
 /// Iterate once for both file export and bounded Tracing.dataCollected batches.
 pub fn chrome_events(s: &Snapshot) -> impl Iterator<Item = serde_json::Value> + '_ {
+    merge_events(s.spans.iter(), s.instants.iter())
+}
+
+/// Let an embedding pull bounded batches without retaining encoded copies
+/// of the whole recording. Consumed spans and their arguments are dropped.
+pub fn into_chrome_events(s: Snapshot) -> impl Iterator<Item = serde_json::Value> {
+    merge_events(s.spans.into_iter(), s.instants.into_iter())
+}
+
+fn merge_events<E: std::borrow::Borrow<RecordedSpan>>(
+    spans: impl Iterator<Item = E>,
+    instants: impl Iterator<Item = E>,
+) -> impl Iterator<Item = serde_json::Value> {
     // Both lists are already ordered. Merge without allocating a third list.
-    let mut spans = s.spans.iter().peekable();
-    let mut instants = s.instants.iter().peekable();
+    let mut spans = spans.peekable();
+    let mut instants = instants.peekable();
     std::iter::from_fn(move || {
         let instant = match (spans.peek(), instants.peek()) {
-            (Some(a), Some(b)) => (b.start_ns,b.id) < (a.start_ns,a.id),
+            (Some(a), Some(b)) => {
+                let (a, b) = (a.borrow(), b.borrow());
+                (b.start_ns, b.id) < (a.start_ns, a.id)
+            }
             (None, _) => true,
             _ => false,
         };
         let e = if instant { instants.next()? } else { spans.next()? };
+        let e = e.borrow();
         let phase = if let Some(phase) = e.async_phase { phase }
             else if !instant { 'X' } else if e.category == "__metadata" { 'M' }
             else if matches!(e.name.as_str(), "navigationStart" | "firstPaint" | "firstContentfulPaint") { 'R' }
@@ -787,7 +813,7 @@ pub fn chrome_events(s: &Snapshot) -> impl Iterator<Item = serde_json::Value> + 
             args["incomplete"] = serde_json::json!(e.incomplete);
         }
         let mut event = serde_json::json!({"name":e.name,"cat":e.category,"ph":phase,
-            "pid":std::process::id(),"tid":e.thread_id,"ts":e.start_ns as f64/1000.});
+            "pid":trace_process_id(),"tid":e.thread_id,"ts":e.start_ns as f64/1000.});
         event["args"] = args;
         if e.async_phase.is_some() { event["id"] = format!("0x{:x}", e.id).into(); }
         if phase == 'i' { event["s"] = serde_json::json!("t"); }

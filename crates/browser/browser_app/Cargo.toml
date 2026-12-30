@@ -6,9 +6,10 @@ publish = false
 
 [features]
 default = []
-cdp = ["dep:devtools_backend", "browser/inspector"]
+cdp = ["dep:devtools_backend", "dep:browser_inspection", "browser/inspector"]
 cdp-diagnostics = ["cdp"]
-devtools-ui = ["cdp", "dep:devtools_client"]
+devtools-panel = ["cdp"]
+devtools-ui = ["devtools-panel", "dep:devtools_client"]
 detailed_input_tracing = []
 webgl_vertical_slice = ["browser/webgl_vertical_slice"]
 
@@ -24,7 +25,6 @@ bytemuck = "1.24"
 executor = { path = "../../base/executor" }
 browser_tracing = { path = "../../base/tracing" }
 event_loop = { path = "../../browser/event_loop" }
-devtools_backend = { path = "../../../devtools/backend", optional = true }
 devtools_client = { path = "../../../devtools/client", optional = true }
 foundation = { path = "../../base/foundation" }
 paint = { path = "../../paint/paint" }
@@ -50,3 +50,9 @@ webapi_bindings = { path = "../../script/webapi/webapi_bindings" }
 
 [build-dependencies]
 webidl_codegen = { path = "../../script/webapi/webidl_codegen" }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+devtools_backend = { path = "../../../devtools/backend", optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+browser_inspection = { path = "../inspection", optional = true }

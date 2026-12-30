@@ -1,7 +1,7 @@
-//! One browser per shared WASM memory. Only the Web UI worker enters these
-//! exports. The application's rendering and document threads run separately.
+//! One browser per shared WASM memory. UI exports run on the UI worker.
+//! Each optional inspection worker exchanges bytes with its own reactor.
 #![cfg(all(target_arch = "wasm32", target_os = "wasi"))]
-use browser_app::{layout::BrowserLayout, Application, MainThreadPolicy, Options, UserEvent};
+use browser_app::{layout::BrowserLayout, Application, BrowserMessage, MainThreadPolicy, Options, UserEvent};
 use platform::{host::window::WindowEvent, pointer_device::PointerDevices};
 use platform_web::{CanvasWindow, Fetch, TouchSample};
 use std::{
@@ -13,6 +13,8 @@ use std::{
 
 #[cfg(feature = "scroll_probe")]
 mod scroll_probe;
+#[cfg(feature = "devtools")]
+mod devtools;
 mod wasi_heap;
 
 // The WASI workers share this static with the UI worker. Keep the system
@@ -42,6 +44,38 @@ pub extern "C" fn input(len: usize) -> *mut u8 {
         v.as_mut_ptr()
     })
 }
+
+#[link(wasm_import_module = "rechrom")]
+extern "C" {
+    fn browser_message(kind: *const u8, len: usize, payload: *const u8, size: usize);
+}
+
+// The worker copies both UTF-8 strings synchronously. Lengths preserve NULs.
+fn notify_host(_: &Application, message: BrowserMessage) {
+    unsafe {
+        browser_message(
+            message.kind.as_ptr(), message.kind.len(),
+            message.payload.as_ptr(), message.payload.len(),
+        );
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn send_browser_message(kind_len: usize) -> bool {
+    INPUT.with_borrow(|data| {
+        let Some((kind, payload)) = data.split_at_checked(kind_len) else {
+            return false;
+        };
+        let message = BrowserMessage {
+            kind: String::from_utf8_lossy(kind).into_owned(),
+            payload: String::from_utf8_lossy(payload).into_owned(),
+        };
+        BROWSER.with_borrow(|b| {
+            b.as_ref().is_some_and(|b| b.app.send_browser_message(message).is_ok())
+        })
+    })
+}
+
 fn event_strings() -> Vec<String> {
     INPUT.with_borrow(|v| {
         v.split(|b| *b == 0)
@@ -176,9 +210,12 @@ impl Browser {
                 }
             }),
         )?;
+        app.on_browser_message(notify_host);
         let window = CanvasWindow::new_in(width, height, scale, output_allocator);
         let binding = window.binding(CString::new(language.as_str())?, zone.clone());
         app.handle_event(&window, WindowEvent::Attached(binding));
+        #[cfg(feature = "devtools")]
+        app.set_cdp_backend(None).map_err(io::Error::other)?;
         window.arm_deadline();
         Ok(Self {
             app,

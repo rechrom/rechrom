@@ -287,12 +287,12 @@ enum HandleCapture {
 pub(crate) struct BrowserWindow {
     mounted: FlatMap<crate::PageId, mounted_pages::Entry>,
     mounted_focus: Option<crate::PageId>,
-    #[cfg(feature = "devtools-ui")]
-    devtools: Option<crate::MountedPage>,
+    #[cfg(feature = "devtools-panel")]
+    devtools: crate::tools_page::Panel,
     #[cfg(feature = "cdp")]
     cdp: crate::CdpEndpoint,
     #[cfg(feature = "cdp")]
-    picker: std::sync::Weak<devtools_backend::dom::Picker>,
+    picker: std::sync::Weak<crate::inspection::dom::Picker>,
     renderer: RendererRuntime,
     target_drag: Option<NativeDropRoute>,
     display: crate::engine::DisplayProperties,
@@ -729,8 +729,8 @@ impl BrowserWindow {
                 let window = Self {
                     mounted: FlatMap::new(),
                     mounted_focus: None,
-                    #[cfg(feature = "devtools-ui")]
-                    devtools: None,
+                    #[cfg(feature = "devtools-panel")]
+                    devtools: Default::default(),
                     #[cfg(feature = "cdp")]
                     cdp,
                     #[cfg(feature = "cdp")]
@@ -1354,8 +1354,8 @@ impl BrowserWindow {
         (self.output.notify)(UserEvent::Location(self.tabs.active.contents.status.location.clone()));
     }
     fn hide(&mut self) {
-        #[cfg(feature = "devtools-ui")]
-        { self.devtools = None; }
+        #[cfg(feature = "devtools-panel")]
+        self.devtools.close();
         self.mounted_focus = None;
         self.dismiss_validation_message();
         if let Some(page) = self.tabs.active.contents.primary_page() {
@@ -1851,7 +1851,7 @@ impl BrowserWindow {
                 self.close(self.tabs.active.id)?;
                 Ok(())
             }
-            #[cfg(feature = "devtools-ui")]
+            #[cfg(feature = "devtools-panel")]
             "devtools" => {
                 self.dismiss_popup();
                 self.scene();
@@ -1948,22 +1948,32 @@ impl BrowserWindow {
 
     fn command(&mut self, command: Command) -> io::Result<()> {
         match command {
-            #[cfg(feature = "devtools-ui")]
+            Command::BrowserMessage(message) => {
+                if let Some(root) = &self.toolbar {
+                    root.page.send(page::Command::BrowserHost(
+                        crate::chrome::browser_host::Input::Message(message),
+                    ));
+                }
+                Ok(())
+            }
+            #[cfg(feature = "devtools-panel")]
+            Command::DevToolsClient(html) => {
+                self.devtools.set_client(html);
+                Ok(())
+            }
+            #[cfg(feature = "devtools-panel")]
             Command::ToggleDevTools => {
-                if self.toolbar.is_some() && self.devtools.take().is_none() {
-                    match crate::tools_page::open(&self.cdp) {
-                        Ok(page) => self.devtools = Some(page),
-                        Err(error) => (self.output.notify)(UserEvent::Message(error.to_string())),
+                if let Some(root) = &self.toolbar {
+                    if let Err(error) = self.devtools.toggle(&self.cdp, &root.page) {
+                        (self.output.notify)(UserEvent::Message(error.to_string()));
                     }
                 }
                 Ok(())
             }
             Command::Page(request) => {
-                #[cfg(feature = "devtools-ui")]
+                #[cfg(feature = "devtools-panel")]
                 if let crate::mount::Request::Close(id) = &request {
-                    if self.devtools.as_ref().is_some_and(|page| page.id() == *id) {
-                        self.devtools = None;
-                    }
+                    self.devtools.closed(*id);
                 }
                 if let Err(error) = self.page_request(request) {
                     (self.output.notify)(UserEvent::Message(error.to_string()));
@@ -2188,7 +2198,7 @@ impl BrowserWindow {
             #[cfg(feature = "cdp")]
             Command::Pick(picker) => {
                 if let Some(old) = self.picker.upgrade() {
-                    old.input(devtools_backend::dom::Pick::Cancel);
+                    old.input(crate::inspection::dom::Pick::Cancel);
                 }
                 self.picker = picker;
                 Ok(())
@@ -2943,7 +2953,7 @@ impl BrowserWindow {
         let hit = point.and_then(|point| self.input_surface_at(point));
         #[cfg(feature = "cdp")]
         if let Some(picker) = self.picker.upgrade() {
-            use devtools_backend::dom::Pick;
+            use crate::inspection::dom::Pick;
             match &input {
                 InputEvent::Key(key) if key.key == "Escape" => {
                     picker.input(Pick::Cancel);
@@ -2963,7 +2973,7 @@ impl BrowserWindow {
                 _ => {}
             }
         }
-        #[cfg(feature = "devtools-ui")]
+        #[cfg(feature = "devtools-panel")]
         if matches!(&input, InputEvent::Key(key) if key.r#type == KeyEventType::kDown && key.key == "F12") {
             return self.command(Command::ToggleDevTools);
         }
@@ -3741,6 +3751,15 @@ impl BrowserWindow {
                     self.new_tab(request.request, false)?;
                     self.tabs.active.contents.name = name;
                     self.tabs.active.contents.navigation_host = request.host;
+                }
+            }
+            Event::BrowserMessage(message) if toolbar => {
+                (self.output.notify)(UserEvent::BrowserMessage(message));
+            }
+            #[cfg(feature = "devtools-panel")]
+            Event::DevToolsReply { request, ready } if toolbar => {
+                if let Err(error) = self.devtools.reply(request, ready, &self.cdp) {
+                    (self.output.notify)(UserEvent::Message(error.to_string()));
                 }
             }
             Event::WebContents(owner, command) if toolbar => {

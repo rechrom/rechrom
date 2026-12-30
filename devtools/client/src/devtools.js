@@ -223,7 +223,7 @@ function drawTree() {
     }
     const count = children ? children.filter(n => n.nodeType === 1).length : node.childNodeCount;
     const folded = !children || collapsed.has(nodeId);
-    const text = count ? '' : children?.find(n => n.nodeType === 3)?.nodeValue.trim().slice(0,90);
+    const text = count ? '' : children?.find(n => n.nodeType === 3)?.nodeValue.trim().slice(0,90).replace(/\s+/g,' ');
     const row = {node,nodeId,tag,attrs,depth:trail.length,trail:trail.concat(label),count,folded,text};
     rows.push(row);
     if (!folded) for (const child of children) visit(child,row.trail);

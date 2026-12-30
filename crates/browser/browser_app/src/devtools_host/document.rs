@@ -1,19 +1,65 @@
 //! Short-lived loans of the active Page. No command parsing or CDP state here.
-use browser::Page;
-use devtools_backend::{
+use crate::inspection::{
     css,
     dom::{self as access, DomTree, Kind, Mutation, Node},
     performance, Inspector,
 };
+use browser::Page;
 use dom::{
     dom_mutation::{DOMMutation, DOMMutationType as Change},
     DOMNodeType as Type, Document,
 };
 use std::rc::Rc;
 
-pub(crate) type DocumentAgent =
-    devtools_backend::DocumentAgent<dom::Node, javascript::javascript_runtime::JavaScriptValue>;
-pub(crate) struct Engines<'a>(pub &'a mut Page);
+type DocumentAgent =
+    crate::inspection::DocumentAgent<dom::Node, javascript::javascript_runtime::JavaScriptValue>;
+pub(super) struct Engines<'a>(pub(super) &'a mut Page);
+
+/// The frame and console probes can precede attachment. Allocate the live
+/// document bindings only once a connection needs them.
+#[derive(Default)]
+pub(crate) struct DocumentTools(std::cell::OnceCell<DocumentAgent>);
+
+impl DocumentTools {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub fn dispatch_cdp_document(
+        &self,
+        page: &mut Page,
+        inspector: &std::sync::Arc<Inspector>,
+        command: crate::inspection::DocumentCommand,
+    ) -> Result<serde_json::Value, String> {
+        self.0
+            .get_or_init(Default::default)
+            .dispatch(&mut Engines(page), inspector, command)
+    }
+
+    pub fn document_updated(&self, inspector: &Inspector) {
+        if self.0.get().is_some() || inspector.enabled(crate::inspection::Domain::Dom) {
+            self.0
+                .get_or_init(Default::default)
+                .document_updated(inspector);
+        } else {
+            inspector.clear_metrics();
+        }
+    }
+
+    pub fn after_task(
+        &self,
+        page: &mut Page,
+        inspector: &std::sync::Arc<Inspector>,
+        content: bool,
+    ) {
+        if self.0.get().is_none() && !(content && inspector.observing_metrics()) {
+            return;
+        }
+        let agents = self.0.get_or_init(Default::default);
+        let engines = Engines(page);
+        agents.complete_promises(&engines);
+        if content {
+            agents.update_metrics(&engines, inspector);
+        }
+    }
+}
 
 struct Tree<'a>(&'a Document);
 impl DomTree for Tree<'_> {
@@ -27,7 +73,7 @@ impl DomTree for Tree<'_> {
     fn handle(&self, index: usize) -> dom::Node {
         self.0.NodeHandle(index)
     }
-    fn node(&self, index: usize) -> Node<'_> {
+    fn node(&self, index: usize) -> Result<Node<'_>, String> {
         let n = self.0.Node(index);
         let kind = match n.Type() {
             Type::kElement => Kind::Element,
@@ -47,17 +93,17 @@ impl DomTree for Tree<'_> {
         } else {
             Vec::new()
         };
-        Node {
+        Ok(Node {
             backend_id: n.Id(),
             kind,
-            name: n.Name(),
-            value: n.Data(),
-            children: n.Children(),
+            name: n.Name().into(),
+            value: n.Data().into(),
+            children: n.Children().into(),
             attributes,
             html: n.Type() == Type::kElement
                 && n.Namespace() == dom::DOMNamespace::kHTML
                 && self.0.IsInHTMLDocument(index),
-        }
+        })
     }
 }
 
@@ -94,62 +140,7 @@ impl access::Access<dom::Node> for Engines<'_> {
         self.0.InspectorOuterHTML(node)
     }
     fn edit(&mut self, node: dom::Node, edit: access::Edit) -> Result<(), String> {
-        use access::Edit as Action;
-        let mut m = DOMMutation {
-            target_node_id: node.Id(),
-            ..Default::default()
-        };
-        {
-            let owner = self.0.Document();
-            let tree = owner.GetDocument();
-            let i = node.Index(tree).ok_or("Stale node")?;
-            let element = || {
-                node.IsElementNode(tree)
-                    .then_some(())
-                    .ok_or("Expected an element")
-            };
-            match edit {
-                Action::Attribute(mut name, value) => {
-                    element()?;
-                    if tree.Node(i).Namespace() == dom::DOMNamespace::kHTML
-                        && tree.IsInHTMLDocument(i)
-                    {
-                        name.make_ascii_lowercase();
-                    }
-                    m.mutation_type = if value.is_some() {
-                        Change::kSetAttribute
-                    } else {
-                        Change::kRemoveAttribute
-                    };
-                    m.name = name;
-                    m.value = value.unwrap_or_default();
-                }
-                Action::Text(text) => {
-                    if !matches!(tree.Node(i).Type(), Type::kText | Type::kComment) {
-                        return Err("Expected character data".into());
-                    }
-                    m.mutation_type = Change::kSetTextContent;
-                    m.value = text;
-                }
-                Action::OuterHtml(html) => {
-                    element()?;
-                    let parent = tree.Node(i).Parent().ok_or("Detached node")?;
-                    if tree.Node(parent).Type() == Type::kDocument {
-                        return Err("Cannot replace document element".into());
-                    }
-                    m.mutation_type = Change::kSetOuterHTML;
-                    m.value = html;
-                }
-                Action::Remove => {
-                    let parent = tree.Node(i).Parent().ok_or("Detached node")?;
-                    m.mutation_type = Change::kRemoveChild;
-                    m.target_node_id = tree.Node(parent).Id();
-                    m.child_node_id = node.Id();
-                }
-            }
-        }
-        self.0.ApplyDOMMutation(m).map_err(|e| e.to_string())?;
-        Ok(())
+        super::edit(self.0, node, edit)
     }
 }
 
@@ -169,7 +160,7 @@ impl css::Access<dom::Node> for Engines<'_> {
     ) -> Result<(Vec<Self::Declaration>, css::Source), String> {
         self.0.InspectorSetStyle(sheet, range, text)
     }
-    fn computed_style(&self, node: dom::Node) -> Result<Vec<(&'static str, String)>, String> {
+    fn computed_style(&self, node: dom::Node) -> Result<Vec<(impl AsRef<str>, String)>, String> {
         self.0.InspectorComputedStyle(node)
     }
     fn matched_styles(
@@ -240,11 +231,12 @@ impl performance::Access for Engines<'_> {
 }
 
 pub(crate) fn mutation(
-    agent: &DocumentAgent,
+    tools: &DocumentTools,
     inspector: &Inspector,
     doc: &Document,
     change: &DOMMutation,
 ) {
+    let Some(agent) = tools.0.get() else { return };
     let Some(index) = doc.FindNodeById(change.target_node_id) else {
         return;
     };

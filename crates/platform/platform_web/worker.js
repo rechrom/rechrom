@@ -58,6 +58,9 @@ const rechrom = {
       try { api.timer(); } catch (error) { reportError(error, 'timer'); }
     }, Math.min(2147483647, delay));
   },
+  browser_message(ptr, length, data, size) {
+    send({ type: 'browserMessage', message: { type: read(ptr, length), payload: read(data, size) } });
+  },
   title(ptr, length) { send({ type: 'title', value: read(ptr, length) }); },
   cursor(ptr, length) { send({ type: 'cursor', value: read(ptr, length) }); },
   close_window() { send({ type: 'close' }); },
@@ -156,7 +159,12 @@ self.onmessage = async ({ data: msg }) => {
           if (script) imports.scriptruntime = script.scriptImports(memory, () => api);
         }
         phase = 'instantiate';
-        api = new WebAssembly.Instance(msg.module, { ...imports, rechrom }).exports;
+        imports.rechrom = rechrom;
+        if (typeof runInspection === 'function') {
+          const plugin = msg.inspectionModule;
+          rechrom.run_inspection = () => runInspection(plugin);
+        }
+        api = new WebAssembly.Instance(msg.module, imports).exports;
         if (msg.tid) {
           phase = 'wasi_thread_start';
           if (imports.scriptruntime) {
@@ -177,6 +185,27 @@ self.onmessage = async ({ data: msg }) => {
           throw new Error('Rechrom startup failed');
         }
         send({ type: 'ready' });
+        break;
+      }
+      case 'installDevTools':
+        try {
+          input(msg.html);
+          if (!api.install_devtools()) throw new Error('Browser UI unavailable');
+          msg.port.postMessage(null);
+        } catch (error) {
+          msg.port.postMessage(String(error));
+        } finally {
+          msg.port.close();
+        }
+        break;
+      case 'browserMessage': {
+        const kind = encoder.encode(msg.message.type);
+        const payload = encoder.encode(msg.message.payload);
+        const ptr = api.input(kind.length + payload.length);
+        const bytes = new Uint8Array(memory.buffer, ptr, kind.length + payload.length);
+        bytes.set(kind);
+        bytes.set(payload, kind.length);
+        if (!api.send_browser_message(kind.length)) throw new Error('Browser UI is not attached');
         break;
       }
       case 'memoryStats': {

@@ -1,6 +1,6 @@
 //! Project VM handles and console observations without executing getters.
 use super::document::Engines;
-use devtools_backend::{
+use crate::inspection::{
     runtime::{
         self, ConsoleArgument, Evaluation, Promise, Properties, Property, RemoteValue as Remote,
     },

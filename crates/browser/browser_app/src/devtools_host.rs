@@ -2,8 +2,15 @@
 //!
 //! Both hosts expose the same page commands and the same completed Renderer
 //! pixels through the local CDP backend. Transport belongs to the embedding.
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod web;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use web::{document, network, runtime};
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod document;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod network;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod runtime;
 pub(crate) mod tracing;
 
@@ -13,11 +20,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-use devtools_backend::{CDPBackend, CdpChannel, CdpError, CdpEvent, CdpTarget, TargetInfo};
+use crate::InspectionHost;
+use crate::inspection::{CdpChannel, CdpError, CdpEvent, CdpTarget, TargetInfo};
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type DocumentReply = serde_json::Value;
+#[cfg(target_arch = "wasm32")]
+pub(crate) type DocumentReply = ();
 
 struct ActiveTarget {
+    factory: Option<fn() -> InspectionHost>,
     info: Arc<TargetInfo>,
-    inspector: std::sync::Weak<devtools_backend::Inspector>,
+    inspector: std::sync::Weak<crate::inspection::Inspector>,
 }
 
 /// A window-scoped attachment point. Does not own window shutdown or a socket.
@@ -27,7 +41,8 @@ pub struct CdpEndpoint {
     target: Arc<Mutex<ActiveTarget>>,
     viewport: Arc<Mutex<Viewport>>,
     mailbox: Option<FrameMailbox>,
-    profiler: Option<devtools_backend::SamplingProfilerHandler>,
+    #[cfg(not(target_arch = "wasm32"))]
+    profiler: Option<crate::inspection::SamplingProfilerHandler>,
 }
 
 impl CdpEndpoint {
@@ -47,8 +62,13 @@ impl CdpEndpoint {
             commands,
             mailbox,
             viewport: Arc::new(Mutex::new(viewport)),
+            #[cfg(not(target_arch = "wasm32"))]
             profiler: None,
             target: Arc::new(Mutex::new(ActiveTarget {
+                #[cfg(not(target_arch = "wasm32"))]
+                factory: Some(InspectionHost::default),
+                #[cfg(target_arch = "wasm32")]
+                factory: None,
                 info: Arc::new(TargetInfo {
                     id: tab.id,
                     url: address.into(),
@@ -59,9 +79,10 @@ impl CdpEndpoint {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn with_sampling_profiler(
         mut self,
-        handler: devtools_backend::SamplingProfilerHandler,
+        handler: crate::inspection::SamplingProfilerHandler,
     ) -> Self {
         self.profiler = Some(handler);
         self
@@ -100,43 +121,66 @@ impl CdpEndpoint {
         Ok(target.info.as_ref().clone())
     }
 
+    /// Change the factory for future connections. Live sessions keep their
+    /// own operations and target. Never call a factory under the window lock.
+    pub fn set_cdp_backend(&self, factory: Option<fn() -> InspectionHost>) {
+        self.target.lock().unwrap().factory = factory;
+    }
+
+    #[cfg(feature = "devtools-panel")]
+    pub(crate) fn has_cdp_backend(&self) -> bool {
+        self.target.lock().unwrap().factory.is_some()
+    }
+
     pub fn get_cdp(
         &self,
         target: CdpTarget,
         on_event: impl FnMut(CdpEvent) + Send + 'static,
     ) -> Result<CdpChannel, CdpError> {
-        let (page, inspector) = {
+        let (page, inspector, factory) = {
             let active = self.target.lock().unwrap();
             if active.inspector.strong_count() == 0 {
                 return Err(CdpError::Closed);
             }
-            (active.info.clone(), active.inspector.clone())
+            (active.info.clone(), active.inspector.clone(), active.factory.ok_or(CdpError::NotReady)?)
         };
         let target = match target {
             CdpTarget::ActiveTab => CdpTarget::Id(page.id),
             CdpTarget::Id(id) if id != page.id => return Err(CdpError::UnknownTarget),
             target => target,
         };
+        self.attach_cdp_backend(factory(), page, inspector, target, on_event)
+    }
+
+    // Entry to the optional session code, after the registration check.
+    fn attach_cdp_backend(
+        &self,
+        mut backend: InspectionHost,
+        page: Arc<TargetInfo>,
+        inspector: std::sync::Weak<crate::inspection::Inspector>,
+        target: CdpTarget,
+        on_event: impl FnMut(CdpEvent) + Send + 'static,
+    ) -> Result<CdpChannel, CdpError> {
         let commands = TargetCommands {
             sender: self.commands.clone(),
             tab: page.id,
             active: self.target.clone(),
         };
-        let mut backend = CDPBackend {
-            // Canonicalize with the same URL implementation as the browser.
-            parse_origin: Some(|s| {
-                url::Url::parse(s)
-                    .ok()
-                    .map(|u| u.origin().ascii_serialization())
-            }),
-            sampling_profiler_handler: self.profiler.clone(),
-            ..Default::default()
-        };
+        // Canonicalize with the same URL implementation as the browser.
+        backend.parse_origin = Some(|s| {
+            url::Url::parse(s).ok().map(|u| u.origin().ascii_serialization())
+        });
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.profiler.is_some() {
+            backend.sampling_profiler_handler = self.profiler.clone();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         tracing::install(&mut backend, crate::page_runtime::CONTENT_TRACE_TARGET);
         if let Some(mailbox) = &self.mailbox {
             attach_screenshots(&mut backend, mailbox.clone(), commands.clone());
         } else {
             attach_offscreen_screenshots(&mut backend, &commands, self.viewport.clone());
+            #[cfg(not(target_arch = "wasm32"))]
             crate::screencast::attach(&mut backend);
         }
         let initial = *self.viewport.lock().unwrap();
@@ -173,7 +217,7 @@ impl TargetCommands {
     }
 }
 
-fn attach_screenshots(backend: &mut CDPBackend, mailbox: FrameMailbox, commands: TargetCommands) {
+fn attach_screenshots(backend: &mut InspectionHost, mailbox: FrameMailbox, commands: TargetCommands) {
     backend.screenshot_handler = Some(Arc::new(move |target_id| {
         // Snapshot one completed frame under the publication lock. PNG
         // compression must not block Display from publishing the next frame.
@@ -195,7 +239,7 @@ fn attach_screenshots(backend: &mut CDPBackend, mailbox: FrameMailbox, commands:
 /// offscreen target remains owned by Display after presentation, so screenshot
 /// readback can be deferred until DevTools actually asks for it.
 fn attach_offscreen_screenshots(
-    backend: &mut CDPBackend,
+    backend: &mut InspectionHost,
     commands: &TargetCommands,
     expected_viewport: Arc<Mutex<Viewport>>,
 ) {
@@ -333,7 +377,7 @@ fn target_top(viewport: Viewport, target: u64) -> f64 {
 }
 
 fn attach_commands(
-    backend: &mut CDPBackend,
+    backend: &mut InspectionHost,
     commands: &TargetCommands,
     viewport_state: Arc<Mutex<Viewport>>,
     initial: Viewport,
@@ -516,7 +560,7 @@ fn attach_commands(
     }));
     let touch_commands = commands.clone();
     backend.touch_handler = Some(Arc::new(move |touch| {
-        use devtools_backend::{TouchInjectionPointState as S, TouchInjectionType as T};
+        use crate::inspection::{TouchInjectionPointState as S, TouchInjectionType as T};
         use interaction::input_events::{
             InputEvent, Offset, TouchEvent, TouchEventType, TouchPoint, TouchPointState,
         };
@@ -683,4 +727,70 @@ fn attach_commands(
         }
         Ok(())
     }));
+}
+
+fn edit(
+    page: &mut browser::Page,
+    node: dom::Node,
+    edit: crate::inspection::dom::Edit,
+) -> Result<(), String> {
+    use crate::inspection::dom::Edit as Action;
+    use dom::{
+        dom_mutation::{DOMMutation, DOMMutationType as Change},
+        DOMNodeType as Type,
+    };
+    let mut m = DOMMutation {
+        target_node_id: node.Id(),
+        ..Default::default()
+    };
+    {
+        let owner = page.Document();
+        let tree = owner.GetDocument();
+        let i = node.Index(tree).ok_or("Stale node")?;
+        let element = || {
+            node.IsElementNode(tree)
+                .then_some(())
+                .ok_or("Expected an element")
+        };
+        match edit {
+            Action::Attribute(mut name, value) => {
+                element()?;
+                if tree.Node(i).Namespace() == dom::DOMNamespace::kHTML && tree.IsInHTMLDocument(i)
+                {
+                    name.make_ascii_lowercase();
+                }
+                m.mutation_type = if value.is_some() {
+                    Change::kSetAttribute
+                } else {
+                    Change::kRemoveAttribute
+                };
+                m.name = name;
+                m.value = value.unwrap_or_default();
+            }
+            Action::Text(text) => {
+                if !matches!(tree.Node(i).Type(), Type::kText | Type::kComment) {
+                    return Err("Expected character data".into());
+                }
+                m.mutation_type = Change::kSetTextContent;
+                m.value = text;
+            }
+            Action::OuterHtml(html) => {
+                element()?;
+                let parent = tree.Node(i).Parent().ok_or("Detached node")?;
+                if tree.Node(parent).Type() == Type::kDocument {
+                    return Err("Cannot replace document element".into());
+                }
+                m.mutation_type = Change::kSetOuterHTML;
+                m.value = html;
+            }
+            Action::Remove => {
+                let parent = tree.Node(i).Parent().ok_or("Detached node")?;
+                m.mutation_type = Change::kRemoveChild;
+                m.target_node_id = tree.Node(parent).Id();
+                m.child_node_id = node.Id();
+            }
+        }
+    }
+    page.ApplyDOMMutation(m).map_err(|e| e.to_string())?;
+    Ok(())
 }

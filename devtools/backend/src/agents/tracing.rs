@@ -23,13 +23,7 @@ pub trait TraceBackend: Send + Sync {
     }
 }
 
-#[derive(Default)]
-pub struct TraceOptions {
-    pub included_categories: Vec<String>,
-    pub excluded_categories: Vec<String>,
-    pub buffer_kb: Option<u64>,
-}
-
+pub use browser_inspection::TraceOptions;
 /// Optional host diagnostics, independent of Tracing.start and Tracing.end.
 pub enum Report {
     Snapshot,

@@ -9,7 +9,6 @@ use crate::{
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
-    fmt,
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc, Arc, Weak,
@@ -17,141 +16,75 @@ use std::{
     time::Duration,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CdpTarget {
-    ActiveTab,
-    Id(u64),
-    Browser,
-}
-
-#[derive(Debug)]
-pub enum CdpEvent {
-    Attached(CdpTarget),
-    Message(String),
-    Closed,
-}
-
-#[derive(Debug)]
-pub enum CdpError {
-    Closed,
-    NotReady,
-    UnknownTarget,
-    Full,
-    TooLarge,
-    Spawn(std::io::Error),
-}
-impl fmt::Display for CdpError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "CDP: {self:?}")
-    }
-}
-impl std::error::Error for CdpError {}
-
-impl CdpError {
-    /// Correlate a rejected local send with its caller, before the session
-    /// thread can read the request.
-    pub fn reply_for(&self, message: &str) -> String {
-        let request = serde_json::from_str::<Value>(message).unwrap_or_default();
-        let mut reply =
-            json!({"id":request["id"],"error":{"code":-32000,"message":self.to_string()}});
-        if let Some(session) = request["sessionId"].as_str() {
-            reply["sessionId"] = session.into();
-        }
-        reply.to_string()
-    }
-}
-
-#[derive(Clone)]
-pub struct TargetInfo {
-    pub id: u64,
-    pub title: String,
-    pub url: String,
-}
-
-/// Each attachment owns its command queue and callback. No global request IDs.
-pub struct CdpChannel {
-    commands: mpsc::SyncSender<String>,
-    canceled: Arc<AtomicBool>,
-}
-impl CdpChannel {
-    pub fn send(&self, message: String) -> Result<(), CdpError> {
-        if message.len() > 1024 * 1024 {
-            return Err(CdpError::TooLarge);
-        }
-        if self.canceled.load(Ordering::Acquire) {
-            return Err(CdpError::Closed);
-        }
-        self.commands.try_send(message).map_err(|e| match e {
-            mpsc::TrySendError::Full(_) => CdpError::Full,
-            mpsc::TrySendError::Disconnected(_) => CdpError::Closed,
-        })
-    }
-}
-impl Drop for CdpChannel {
-    fn drop(&mut self) {
-        self.canceled.store(true, Ordering::Release);
-    }
-}
-
+pub use browser_inspection::{CdpChannel, CdpError, CdpEvent, CdpTarget, TargetInfo};
 impl CDPBackend {
     pub fn attach(
         self,
         target: CdpTarget,
         inspector: Weak<Inspector>,
         current_page: impl Fn() -> Option<Arc<TargetInfo>> + Send + 'static,
-        mut emit: impl FnMut(CdpEvent) + Send + 'static,
+        emit: impl FnMut(CdpEvent) + Send + 'static,
     ) -> Result<CdpChannel, CdpError> {
-        let (tx, rx) = mpsc::sync_channel::<String>(64);
-        let canceled = Arc::new(AtomicBool::new(false));
-        let channel = CdpChannel {
-            commands: tx,
-            canceled: canceled.clone(),
-        };
+        let (channel, rx, canceled) = CdpChannel::pair();
         std::thread::Builder::new()
             .name("cdp-session".into())
             .spawn(move || {
-                let mut session = Session::default();
-                emit(CdpEvent::Attached(target));
-                while !canceled.load(Ordering::Acquire) {
-                    let interval = if session.picker.is_some() { 16 } else { 100 };
-                    let message = match rx.recv_timeout(Duration::from_millis(interval)) {
-                        Ok(message) => Some(message),
-                        Err(mpsc::RecvTimeoutError::Timeout) => None,
-                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                    };
-                    let Some(inspector) = inspector.upgrade() else {
-                        break;
-                    };
-                    let Some(page) = current_page() else { break };
-                    if canceled.load(Ordering::Acquire) {
-                        break;
-                    }
-                    if let Some(message) = message {
-                        session.process(
-                            &self, &inspector, &page, target, &message, &mut emit, &canceled,
-                        );
-                    }
-                    session.pick(&self, &page, &mut emit);
-                    session.notifications(&mut emit);
-                    session.tracing.usage(&mut emit);
-                }
-                session.detach_runtime(&self, 0);
-                session.detach_runtime(&self, 1);
-                drop(session);
-                canceled.store(true, Ordering::Release);
-                emit(CdpEvent::Closed);
+                self.run_cdp_session(target, inspector, current_page, emit, rx, canceled)
             })
             .map_err(CdpError::Spawn)?;
         Ok(channel)
     }
+
+    // The session thread cannot start until an attachment exists.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn run_cdp_session(
+        self,
+        target: CdpTarget,
+        inspector: Weak<Inspector>,
+        current_page: impl Fn() -> Option<Arc<TargetInfo>>,
+        mut emit: impl FnMut(CdpEvent),
+        rx: mpsc::Receiver<String>,
+        canceled: Arc<AtomicBool>,
+    ) {
+        let mut session = Session::default();
+        emit(CdpEvent::Attached(target));
+        while !canceled.load(Ordering::Acquire) {
+            let interval = if session.picker.is_some() { 16 } else { 100 };
+            let message = match rx.recv_timeout(Duration::from_millis(interval)) {
+                Ok(message) => Some(message),
+                Err(mpsc::RecvTimeoutError::Timeout) => None,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            };
+            let Some(inspector) = inspector.upgrade() else {
+                break;
+            };
+            let Some(page) = current_page() else { break };
+            if canceled.load(Ordering::Acquire) {
+                break;
+            }
+            if let Some(message) = message {
+                session.process(
+                    &self, &inspector, &page, target, &message, &mut emit, &canceled,
+                );
+            }
+            session.pick(&self, &page, &mut emit);
+            session.notifications(&mut emit);
+            session.tracing.usage(&mut emit);
+        }
+        session.detach_runtime(&self, 0);
+        session.detach_runtime(&self, 1);
+        drop(session);
+        canceled.store(true, Ordering::Release);
+        emit(CdpEvent::Closed);
+    }
 }
 
 #[derive(Default)]
-struct Session {
+pub(crate) struct Session {
     subscriptions: Vec<Subscription>,
     awaits: Vec<(i64, Option<String>, mpsc::Receiver<Result<Value, String>>)>,
     runtimes: [Option<u64>; 2],
-    tracing: TracingAgent,
+    pub(crate) tracing: TracingAgent,
     child: Option<String>,
     screencast: Option<Capture>,
     profiler: Option<Capture>,
@@ -221,6 +154,16 @@ pub(crate) fn event(method: &str, params: &Value, session_id: Option<&str>) -> C
 }
 
 impl Session {
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn picking(&self) -> bool {
+        self.picker.is_some()
+    }
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn input(&self, input: crate::dom::Pick) {
+        if let Some(p) = &self.picker {
+            p.input.input(input)
+        }
+    }
     fn show(
         &mut self,
         backend: &CDPBackend,
@@ -246,7 +189,12 @@ impl Session {
         Ok(())
     }
 
-    fn pick(&mut self, backend: &CDPBackend, page: &TargetInfo, emit: &mut impl FnMut(CdpEvent)) {
+    pub(crate) fn pick(
+        &mut self,
+        backend: &CDPBackend,
+        page: &TargetInfo,
+        emit: &mut impl FnMut(CdpEvent),
+    ) {
         use crate::dom::Pick;
         let Some(mode) = self.picker.as_mut() else {
             return;
@@ -301,7 +249,7 @@ impl Session {
         }
     }
 
-    fn detach_runtime(&mut self, backend: &CDPBackend, index: usize) {
+    pub(crate) fn detach_runtime(&mut self, backend: &CDPBackend, index: usize) {
         if let (Some(handle), Some(session)) = (&backend.inspect, self.runtimes[index].take()) {
             let _ = handle(crate::DocumentCommand::Runtime {
                 session,
@@ -309,7 +257,7 @@ impl Session {
             });
         }
     }
-    fn notifications(&mut self, emit: &mut impl FnMut(CdpEvent)) {
+    pub(crate) fn notifications(&mut self, emit: &mut impl FnMut(CdpEvent)) {
         self.awaits.retain(|(id, sid, receiver)| {
             let result = match receiver.try_recv() {
                 Err(mpsc::TryRecvError::Empty) => return true,
@@ -355,7 +303,7 @@ impl Session {
         }
     }
 
-    fn process(
+    pub(crate) fn process(
         &mut self,
         backend: &CDPBackend,
         inspector: &Inspector,

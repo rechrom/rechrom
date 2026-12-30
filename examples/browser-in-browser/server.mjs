@@ -81,6 +81,7 @@ const home = readFileSync(resolve(site, 'index.html'), 'utf8')
   .replace('data-transport="fetch"', 'data-transport="proxy"');
 const files = new Map([
   'main.js', 'proxy.mjs', 'style.css', 'welcome.html', 'rechrom/rechrom.wasm',
+  'rechrom/devtools/backend.wasm', 'rechrom/devtools/client.html',
   'rechrom/rechrom.js', 'rechrom/wasi.js', 'rechrom/worker.js', 'rechrom/intl.js',
   'rechrom/fonts.js', 'rechrom/images.js', 'rechrom/memory.js', 'rechrom/text_codec.js', 'rechrom/text_input.js', 'rechrom/scriptruntime.js',
 ].map(name => ['/' + name, name]));

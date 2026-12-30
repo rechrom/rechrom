@@ -13,9 +13,7 @@ use webapi_bindings::idl::{DOMString, IDLResult};
 
 mod controls;
 
-mod idl {
-    include!(concat!(env!("OUT_DIR"), "/webidl.rs"));
-}
+use super::{browser_host, idl};
 
 #[derive(Clone)]
 pub(crate) enum Command {
@@ -126,6 +124,7 @@ impl WebContentsElement {
         page: &mut Page,
         element: dom::Element,
         panel_events: &mut PanelEvents,
+        browser_host: &mut browser_host::BrowserHost,
         target: Target,
         events: Arc<dyn Fn(Document, Event) + Send + Sync>,
     ) -> io::Result<Rc<Self>> {
@@ -135,8 +134,8 @@ impl WebContentsElement {
             binding: Cell::new(None),
             events,
         });
-        page.RunNativeScript("controls", |window| {
-            controls::install(window, &contents, panel_events)
+        page.RunNativeScript("controls", |native| {
+            controls::install(browser_host::Window { native, browser_host }, &contents, panel_events)
         })?;
         Ok(contents)
     }

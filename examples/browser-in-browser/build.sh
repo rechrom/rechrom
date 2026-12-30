@@ -6,6 +6,12 @@ target="${CARGO_TARGET_DIR:-$PWD/target}"
 out="$target/examples/browser-in-browser"
 mkdir -p "$out/rechrom"
 cp "$target/web/"{rechrom.js,worker.js,wasi.js,memory.js,text_codec.js,text_input.js,fonts.js,images.js,rechrom.wasm} "$out/rechrom/"
+if [[ -f $target/web/devtools/backend.wasm ]]; then
+  mkdir -p "$out/rechrom/devtools"
+  cp "$target/web/devtools/"{backend.wasm,client.html} "$out/rechrom/devtools/"
+else
+  rm -f "$out/rechrom/devtools/backend.wasm" "$out/rechrom/devtools/client.html"
+fi
 if [[ -f $target/web/scriptruntime.js ]]; then
   cp "$target/web/scriptruntime.js" "$out/rechrom/"
 else

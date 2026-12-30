@@ -178,7 +178,8 @@ fn pump_events(
                 break Err(io::Error::other(format!("{source}: {message}")));
             }
             // Native UI effects have no displayless recipient.
-            UserEvent::FrameSwapCompleted(_)
+            UserEvent::BrowserMessage(_)
+            | UserEvent::FrameSwapCompleted(_)
             | UserEvent::ChromeDragRegions { .. }
             | UserEvent::CursorChanged(_)
             | UserEvent::TouchTextInput { .. }

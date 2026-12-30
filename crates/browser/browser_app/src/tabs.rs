@@ -6,7 +6,7 @@ use browser::{web_contents::PageStatus, WebContents};
 pub struct Tab<P> {
     pub page_id: crate::PageId,
     #[cfg(feature = "cdp")]
-    pub inspector: std::sync::Arc<devtools_backend::Inspector>,
+    pub inspector: std::sync::Arc<crate::inspection::Inspector>,
     pub id: u64,
     pub contents: WebContents<P>,
     pub omnibox: crate::chrome::omnibox::OmniboxState,

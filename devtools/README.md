@@ -55,6 +55,45 @@ Hosts with blocking loops can receive a `CdpEndpoint` via `run_with_cdp` or
 `run_headless_with_cdp`. Its `get_cdp` accepts the same arguments. No port or
 UI callback is required in `Options`.
 
+## Loading a backend
+
+On a bound window, `Application::set_cdp_backend` selects a factory for
+new connections. Each attachment gets fresh operations for its target.
+Passing `None` causes new requests to return `CdpError::NotReady`.
+Existing channels keep their own sessions.
+
+The `browser_app/devtools-panel` feature includes the menu, local bridge
+and mount. The desktop `devtools-ui` feature also embeds the client.
+
+The [Web SDK](../apps/rechrom_web/README.md#on-demand-devtools) builds
+the backend as an independent WASI reactor. The Web browser depends on
+[the inspection contract](../crates/browser/inspection/src/lib.rs) for
+engine operations, observations and the local channel. Its Cargo graph
+excludes both DevTools packages. Tracing stays in the browser. The Web
+host supplies `InspectionHost::new(run)` after loading the compiled module
+and trusted HTML. Each session worker runs the same Rust CDP agents as
+the native backend, with a separate heap and session-local object IDs.
+
+## Browser UI messages
+
+The toolbar's native controls script has a private `window.browserHost`
+binding. Its `send` method posts a `BrowserMessage { kind, payload }` to
+the owning UI sequence. Subscribe with `app.on_browser_message(|app, message| { … })`.
+Use `app.send_browser_message(message)` to reach the toolbar's `on_message`
+listeners. The host can install one handler per application. Registering
+again replaces it. These messages never carry CDP commands or client code.
+
+When either resource is missing, the menu and F12 both send `devtools.open`.
+The payload is an opaque request ID. A deferred native host starts with
+`app.set_cdp_backend(None)` on the bound window. When its assets are ready,
+it calls `app.set_cdp_backend(Some(CDPBackend::default))` and
+`app.set_devtools_client(html)` with trusted HTML, then replies with
+`BrowserMessage { kind: "devtools.ready".into(), payload: message.payload }`.
+On failure reply with `devtools.error` and the same payload to allow retry.
+A stale reply cannot reopen the panel after a toggle or tab switch. The
+[Web SDK](../apps/rechrom_web/README.md#browser-ui-messages) supplies a default handler.
+The desktop build opens its embedded panel directly when both resources are available.
+
 ## Desktop features
 
 | Feature on `rechrom_app` | Behavior |

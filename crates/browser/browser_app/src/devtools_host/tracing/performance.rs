@@ -1,7 +1,7 @@
 //! Optional Rechrom reports. Serialize the typed snapshot in one pass.
 use super::smoothness;
 use browser_tracing::Snapshot;
-use devtools_backend::{Reply, Report};
+use crate::inspection::{Reply, Report};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 

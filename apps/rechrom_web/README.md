@@ -43,11 +43,83 @@ features you ship, since a larger module can compress better than `-Oz`.
 bash examples/browser-in-browser/build.sh --dedup --minimal-web-api --images
 ```
 
-For faster iteration, both build scripts accept the following options
+For faster iteration, all builds accept the following options
 without requiring Binaryen. All modes package the module as `rechrom.wasm`.
 
 - `--compact` keeps the compact link step and skips `wasm-opt`.
 - `--with-names` keeps function names for stack traces and skips `wasm-opt`.
+
+## On-demand DevTools
+
+Both build scripts accept `--devtools-ui`. It requires scripting, Python 3
+and a second Rust target for the standalone backend. The default build
+omits the inspection bridge and both DevTools packages.
+
+```sh
+rustup target add wasm32-wasip1-threads wasm32-wasip1
+bash apps/rechrom_web/build.sh --compact --devtools-ui
+```
+
+The browser links for `wasm32-wasip1-threads`. Its optional inspection
+bridge exposes engine operations and probe data. The backend builds
+separately for `wasm32-wasip1` with size optimization and LTO. It owns
+the CDP sessions and agents. Each attachment gets a fresh instance with
+private memory on its session worker. No shared function table, server
+or browser relink is required.
+
+Deploy `devtools/backend.wasm` and `devtools/client.html` in the generated
+directory structure. Fetch checks both against hashes in `rechrom.js`.
+Serve the HTML unchanged. To update the assets in an existing DevTools
+build with the same engine contract, run these commands from the repo root.
+
+```sh
+bash devtools/backend/build-web.sh
+python3 apps/rechrom_web/package_devtools.py "${CARGO_TARGET_DIR:-target}/web"
+```
+
+Deploy the new assets with the regenerated `rechrom.js`. A change to the
+private wire format requires rebuilding both WASM modules.
+
+Open Developer tools from Rechrom's menu. F12 also works when the outer
+browser forwards it. The first request downloads both files in parallel.
+The panel runs inside Rechrom and attaches to the active tab over local CDP.
+Switching tabs or toggling again during loading cancels opening. Closing
+the panel drops the connection and subsequent opens reuse the loaded assets
+for this browser. Failed loads report through `onError` and can be retried.
+
+## Browser UI messages
+
+`createBrowser` accepts an optional `onBrowserMessage(message, browser)`
+handler. Reply to the trusted toolbar with `browser.sendBrowserMessage(message)`.
+A message has a string `type` and a string `payload` that defaults to `""`.
+The bridge is scoped to this browser. Tabs, frames and the mounted inspector
+do not receive `window.browserHost`. CDP traffic uses its own channel.
+
+With `--devtools-ui` the SDK handles `devtools.open` by default. Providing a
+handler takes over that responsibility. Send the original payload back
+unchanged to identify the request. The following handler shows the sequence.
+
+```js
+const browser = await createBrowser({
+  canvas,
+  async onBrowserMessage({ type, payload }, browser) {
+    if (type !== 'devtools.open') return;
+    try {
+      await browser.installDevTools();
+    } catch (error) {
+      browser.sendBrowserMessage({ type: 'devtools.error', payload });
+      throw error;
+    }
+    browser.sendBrowserMessage({ type: 'devtools.ready', payload });
+  },
+});
+```
+
+Only builds with `--devtools-ui` provide `installDevTools()`. It verifies
+the paired assets and registers the backend and trusted client. Concurrent
+requests share one installation. The pending panel waits for a matching
+reply. Cancelled requests cannot open a panel on a different tab. Once
+installed, subsequent opens work locally.
 
 ## CSS capability registry
 

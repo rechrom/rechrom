@@ -21,7 +21,7 @@ use browser::page::{
 };
 use browser::page::{Page, WebViewClient, WebLocalFrameClient};
 #[cfg(feature = "cdp")]
-use crate::devtools_host::document::{DocumentAgent, Engines};
+use crate::devtools_host::document::DocumentTools;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use foundation::begin_frame::BeginFrameSource;
 use interaction::input_events::web::GestureTouchActionFilterHandle;
@@ -129,6 +129,9 @@ pub(crate) enum Event {
     StartSystemDrag(platform::host::drag::Start),
     Chrome(crate::chrome::controls::Action),
     WebContents(Document, web_contents::Command),
+    BrowserMessage(crate::BrowserMessage),
+    #[cfg(feature = "devtools-panel")]
+    DevToolsReply { request: u64, ready: bool },
     ValidationMessage(browser::page::ValidationMessageUpdate),
     ValidationMessageVisibility(browser::page::ValidationMessageVisibility),
     /// WebViewImpl::OpenPagePopup for an InternalPopupMenu: the host shows
@@ -250,7 +253,7 @@ pub(crate) enum Command {
     /// DevTools DOM.setFileInputFiles (InspectorDOMAgent::setFileInputFiles).
     #[cfg(feature = "cdp")]
     SetFileInputFiles {
-        request: devtools_backend::FileInputFiles,
+        request: crate::inspection::FileInputFiles,
         reply: mpsc::Sender<Result<(), String>>,
     },
     /// FileChooser::EnumerateChosenDirectory's reply for a webkitdirectory
@@ -330,15 +333,16 @@ pub(crate) enum Command {
     ResizeTask,
     Active(bool),
     Patch(Vec<(Option<u64>, Patch)>),
-    #[cfg(feature = "devtools-ui")]
+    BrowserHost(crate::chrome::browser_host::Input),
+    #[cfg(feature = "devtools-panel")]
     HostMessage(String),
     StopLoading,
     TraverseHistory(browser::navigation_controller::HistoryEntry),
     SessionHistoryState(browser::navigation_controller::HistoryEntry),
     #[cfg(feature = "cdp")]
     Inspect {
-        command: devtools_backend::DocumentCommand,
-        reply: mpsc::Sender<Result<serde_json::Value, String>>,
+        command: crate::inspection::DocumentCommand,
+        reply: mpsc::Sender<Result<crate::devtools_host::DocumentReply, String>>,
     },
     /// Page.addScriptToEvaluateOnNewDocument's runImmediately: `source` in
     /// every frame's main world now.
@@ -799,7 +803,7 @@ impl Drop for Handle {
 }
 pub(crate) struct Params {
     #[cfg(feature = "cdp")]
-    pub inspector: Arc<devtools_backend::Inspector>,
+    pub inspector: Arc<crate::inspection::Inspector>,
     pub document: Document,
     pub url: String,
     pub viewport: Viewport,
@@ -2880,9 +2884,9 @@ impl DocumentQueue {
 }
 struct Client {
     #[cfg(feature = "cdp")]
-    agents: Rc<DocumentAgent>,
+    agents: Rc<DocumentTools>,
     #[cfg(feature = "cdp")]
-    inspector: Arc<devtools_backend::Inspector>,
+    inspector: Arc<crate::inspection::Inspector>,
     document_sender: TaskRunner<Command>,
     controls: bool,
     accepts_load_drops: bool,
@@ -3174,7 +3178,7 @@ impl WebLocalFrameClient for Client {
     #[cfg(feature = "cdp")]
     fn DidInstallFrame(&mut self, id: u64, parent: Option<u64>, url: &str, name: &[u16], mime: String, navigation: Option<std::time::Instant>) {
         if self.controls || self.document.0 == crate::mount::MOUNTED { return }
-        self.inspector.frame_committed(devtools_backend::FrameInfo {
+        self.inspector.frame_committed(crate::inspection::FrameInfo {
             id, parent, url: url.into(), name: String::from_utf16_lossy(name), mime,
             loader: navigation.map(|at| browser_tracing::timeline::navigation_id(id, at)).unwrap_or_default(),
             origin: url::Url::parse(url).map(|u| u.origin().ascii_serialization()).unwrap_or_default(),
@@ -3246,7 +3250,7 @@ impl WebLocalFrameClient for Client {
     }
     #[cfg(feature = "cdp")]
     fn DidChangeDOM(&self, document: &dom::Document, mutation: &dom::dom_mutation::DOMMutation) {
-        if self.inspector.enabled(devtools_backend::Domain::Dom) {
+        if self.inspector.enabled(crate::inspection::Domain::Dom) {
             crate::devtools_host::document::mutation(&self.agents, &self.inspector, document, mutation);
         }
     }
@@ -3289,7 +3293,7 @@ impl WebLocalFrameClient for Client {
 fn set_file_input_files(
     services: &platform::host::WindowServices,
     page: &mut Page,
-    request: devtools_backend::FileInputFiles,
+    request: crate::inspection::FileInputFiles,
     wake: &TaskRunner<Command>,
 ) -> Result<(), String> {
     let (frame, input) = match (request.backend_node_id, &request.element_id) {
@@ -3374,13 +3378,16 @@ fn apply_patch(
                 let Some(element) = crate::page_dom::find_web_contents(page, "content") else {
                     return Ok(false);
                 };
+                let mut host = crate::chrome::browser_host::BrowserHost::new(params.events.clone());
                 controls.contents = Some(web_contents::WebContentsElement::install(
                     page,
                     element,
                     &mut controls.panel_events,
+                    &mut host,
                     *target,
                     params.events.clone(),
                 )?);
+                controls.browser_host = Some(host);
             }
             controls
                 .contents
@@ -3564,7 +3571,7 @@ fn document_sequence(
     let mut devtools_drag =
         crate::devtools_drag::DevToolsDragController::new(devtools_drag_shared.clone());
     #[cfg(feature = "cdp")]
-    let agents = Rc::new(DocumentAgent::default());
+    let agents = Rc::new(DocumentTools::default());
     let client = Rc::new(RefCell::new(Client {
         document_sender: wake.clone(),
         controls: params.controls,
@@ -3720,6 +3727,7 @@ fn document_sequence(
     let mut text_input_feedback = None;
     let mut last_memory_report: Option<Instant> = None;
     let mut controls = crate::chrome::controls::Controls::default();
+    let mut host_inputs = Vec::new();
     let mut press_discarded = false;
     let mut resize_event_pending = false;
     let mut pending_resize_provenance: Option<ResizeProvenance> = None;
@@ -4271,7 +4279,12 @@ fn document_sequence(
                 }
             }
             Command::Patch(batch) => patches.extend(batch),
-            #[cfg(feature = "devtools-ui")]
+            Command::BrowserHost(input) => {
+                if params.controls && params.document == crate::browser_window::TOOLBAR {
+                    host_inputs.push(input);
+                }
+            }
+            #[cfg(feature = "devtools-panel")]
             Command::HostMessage(message) => {
                 if params.document.0 == crate::mount::MOUNTED {
                     // Pass a string literal, never evaluate protocol data as code.
@@ -4282,8 +4295,10 @@ fn document_sequence(
             Command::StopLoading => page.StopLoading(),
             #[cfg(feature = "cdp")]
             Command::Inspect { command, reply } => {
-                let mut engines = Engines(&mut page);
-                let _ = reply.send(agents.dispatch(&mut engines, &params.inspector, command));
+                #[cfg(not(target_arch="wasm32"))]
+                let _ = reply.send(agents.dispatch_cdp_document(&mut page, &params.inspector, command));
+                #[cfg(target_arch="wasm32")]
+                if reply.send(Ok(())).is_ok() { agents.serve(&mut page, command); }
             }
             Command::EvaluateInAllFrames { source, reply } => {
                 let _task = browser_tracing::span("owner_task", "Page.EvaluateInAllFrames");
@@ -4294,13 +4309,10 @@ fn document_sequence(
             }
         }
         #[cfg(feature = "cdp")]
-        {
-            let engines = Engines(&mut page);
-            agents.complete_promises(&engines);
-            if !params.controls && params.document.0 != crate::mount::MOUNTED {
-                agents.update_metrics(&engines, &params.inspector);
-            }
-        }
+        agents.after_task(
+            &mut page, &params.inspector,
+            !params.controls && params.document.0 != crate::mount::MOUNTED,
+        );
         let count = patches.len();
         let mut visual_change = false;
         for _ in 0..count {
@@ -4316,6 +4328,13 @@ fn document_sequence(
                 }
             } else {
                 patches.push_back((revision, patch));
+            }
+        }
+        // A host can post as soon as the window attaches, before the parser
+        // reaches the controls script. Deliver in order without forcing paint.
+        if let Some(host) = &mut controls.browser_host {
+            for input in host_inputs.drain(..) {
+                host.dispatch(input);
             }
         }
         let previous_ready_embedder_revision = ready_embedder_revision;

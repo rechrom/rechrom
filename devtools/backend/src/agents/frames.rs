@@ -4,17 +4,12 @@ use crate::{Domain, Inspector};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-pub struct FrameInfo {
-    pub id: u64,
-    pub parent: Option<u64>,
-    pub url: String,
-    pub name: String,
-    pub mime: String,
-    pub origin: String,
-    pub loader: String,
+pub use browser_inspection::FrameInfo;
+trait Describe {
+    fn describe(&self) -> Value;
+    fn context(&self, id: u64) -> Value;
 }
-
-impl FrameInfo {
+impl Describe for FrameInfo {
     fn describe(&self) -> Value {
         let (url, fragment) = self.url.split_once('#').unwrap_or((&self.url, ""));
         let mut v = json!({"id":self.id.to_string(),"loaderId":self.loader,"name":self.name,

@@ -72,7 +72,7 @@ pub(crate) enum Request {
     Bind(&'static str, Option<PageId>),
     Close(PageId),
     Text(PageId, String, String),
-    #[cfg(feature = "devtools-ui")]
+    #[cfg(feature = "devtools-panel")]
     Message(PageId, String),
 }
 

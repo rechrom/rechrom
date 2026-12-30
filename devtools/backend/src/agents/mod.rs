@@ -75,22 +75,6 @@ pub enum DocumentCommand {
     },
 }
 pub type InspectHandler = Arc<dyn Fn(DocumentCommand) -> Result<Value, String> + Send + Sync>;
-/// DOM.setFileInputFiles (InspectorDOMAgent::setFileInputFiles,
-/// inspector_dom_agent.cc:1789-1811). The node is Rechrom's DOM node id of
-/// the frame's current Document (what Page.fileChooserOpened reports as
-/// backendNodeId), or, as a Rechrom extension, the `id` attribute of an
-/// element of the main frame's Document.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FileInputFiles {
-    pub files: Vec<String>,
-    pub backend_node_id: Option<u64>,
-    /// Rechrom extension: the frame token Page.fileChooserOpened reported
-    /// ("1" is the main frame); None for the main frame.
-    pub frame_id: Option<u64>,
-    /// Rechrom extension: an element id attribute in the main frame.
-    pub element_id: Option<String>,
-}
-pub type FileInputFilesHandler = Arc<dyn Fn(FileInputFiles) -> Result<(), String> + Send + Sync>;
 pub(crate) fn dispatch(
     backend: &CDPBackend,
     inspector: &Inspector,
@@ -121,6 +105,8 @@ pub(crate) fn dispatch(
             inspector.frame_tree(method == "Page.getResourceTree")
         }
         "Log.clear" | "Runtime.discardConsoleEntries" => {
+            #[cfg(all(target_arch = "wasm32", target_os = "wasi"))]
+            crate::wasm::clear_history(method == "Log.clear")?;
             inspector.clear(if method == "Log.clear" {
                 crate::Domain::Log
             } else {
