@@ -11,6 +11,10 @@ pub fn intl() -> IntlProvider {
     IntlProvider {
         word_break: host.clone(),
         collation: host.clone(),
+        locale: host.clone(),
+        list: host.clone(),
+        number: host.clone(),
+        plural_rules: host.clone(),
         date_time: host.clone(),
         relative_time: host.clone(),
         display_names: host.clone(),
@@ -33,6 +37,55 @@ extern "C" {
         sensitivity: u8,
         punctuation: bool,
     ) -> i32;
+    fn locale_transform(
+        tag: *const u8,
+        n: usize,
+        minimize: bool,
+        out: *mut u8,
+        cap: usize,
+    ) -> usize;
+    fn format_list(
+        tag: *const u8,
+        n: usize,
+        kind: *const u8,
+        k: usize,
+        style: *const u8,
+        s: usize,
+        items: *const [usize; 2],
+        count: usize,
+        out: *mut u8,
+        cap: usize,
+    ) -> usize;
+    fn format_number(
+        tag: *const u8,
+        n: usize,
+        value: f64,
+        percent: bool,
+        compact: u8,
+        grouping: *const u8,
+        g: usize,
+        sign: *const u8,
+        s: usize,
+        min_integer: i16,
+        min_fraction: i16,
+        max_fraction: i16,
+        min_significant: i16,
+        max_significant: i16,
+        compact_default: bool,
+        out: *mut u8,
+        cap: usize,
+    ) -> usize;
+    fn plural_rules(
+        tag: *const u8,
+        n: usize,
+        ordinal: bool,
+        categories: bool,
+        value: f64,
+        minimum: i16,
+        maximum: i16,
+        out: *mut u8,
+        cap: usize,
+    ) -> usize;
     fn date(
         tag: *const u8,
         n: usize,
@@ -124,6 +177,9 @@ fn parts(result: String) -> Option<Parts> {
         "decimal",
         "minusSign",
         "plusSign",
+        "percentSign",
+        "compact",
+        "element",
         "unknown",
     ];
     let mut result = result.split('\0');
@@ -133,6 +189,126 @@ fn parts(result: String) -> Option<Parts> {
         parts.push((kind, result.next()?.to_owned()));
     }
     Some(parts)
+}
+
+impl LocaleProvider for WebIntl {
+    fn transform(&self, base_name: &str, operation: LocaleOperation) -> Option<String> {
+        output(|out, cap| unsafe {
+            locale_transform(
+                base_name.as_ptr(),
+                base_name.len(),
+                matches!(operation, LocaleOperation::Minimize),
+                out,
+                cap,
+            )
+        })
+    }
+}
+
+impl ListProvider for WebIntl {
+    fn format(&self, r: ListRequest<'_>) -> Option<Parts> {
+        // Borrow each UTF-8 string separately. The host returns element
+        // indices so the field separator can never collide with item text.
+        let items: Vec<_> = r
+            .items
+            .iter()
+            .map(|v| [v.as_ptr() as usize, v.len()])
+            .collect();
+        let result = output(|out, cap| unsafe {
+            format_list(
+                r.locale.as_ptr(),
+                r.locale.len(),
+                r.kind.as_ptr(),
+                r.kind.len(),
+                r.style.as_ptr(),
+                r.style.len(),
+                items.as_ptr(),
+                items.len(),
+                out,
+                cap,
+            )
+        })?;
+        // A successful empty list still needs a non-empty reply from output().
+        if result == "-" {
+            return Some(Parts::new());
+        }
+        let mut fields = parts(result)?;
+        for (kind, value) in &mut fields {
+            match *kind {
+                "element" => *value = r.items.get(value.parse::<usize>().ok()?)?.clone(),
+                "literal" => (),
+                _ => return None,
+            }
+        }
+        Some(fields)
+    }
+}
+
+impl NumberProvider for WebIntl {
+    fn format(&self, r: NumberRequest<'_>) -> Option<Parts> {
+        let compact = match (r.notation, r.compact_display) {
+            ("compact", "long") => 2,
+            ("compact", _) => 1,
+            _ => 0,
+        };
+        let d = r.digits;
+        parts(output(|out, cap| unsafe {
+            format_number(
+                r.locale.as_ptr(),
+                r.locale.len(),
+                r.value,
+                r.style == "percent",
+                compact,
+                r.grouping.as_ptr(),
+                r.grouping.len(),
+                r.sign_display.as_ptr(),
+                r.sign_display.len(),
+                d.minimum_integer,
+                d.minimum_fraction,
+                d.maximum_fraction,
+                d.minimum_significant,
+                d.maximum_significant,
+                r.compact_default,
+                out,
+                cap,
+            )
+        })?)
+    }
+}
+
+impl PluralRulesProvider for WebIntl {
+    fn categories(&self, locale: &str, ordinal: bool) -> Option<Vec<String>> {
+        let names = output(|out, cap| unsafe {
+            plural_rules(
+                locale.as_ptr(),
+                locale.len(),
+                ordinal,
+                true,
+                0.0,
+                0,
+                0,
+                out,
+                cap,
+            )
+        })?;
+        Some(names.split(',').map(str::to_owned).collect())
+    }
+
+    fn select(&self, r: PluralRequest<'_>, value: f64) -> Option<String> {
+        output(|out, cap| unsafe {
+            plural_rules(
+                r.locale.as_ptr(),
+                r.locale.len(),
+                r.ordinal,
+                false,
+                value,
+                r.minimum_fraction,
+                r.maximum_fraction,
+                out,
+                cap,
+            )
+        })
+    }
 }
 
 impl DateTimeProvider for WebIntl {

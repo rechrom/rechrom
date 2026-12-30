@@ -30,6 +30,66 @@ export function intlImports(memory) {
   const encodeParts = parts => parts.flatMap(p => [p.type, p.value]).join('\0');
   const tag = (p, n) => read(p, n).replaceAll('_', '-') || 'und';
   return {
+    locale_transform(p, n, minimize, out, cap) {
+      return write(out, cap, () => {
+        const locale = new Intl.Locale(tag(p, n));
+        return (minimize ? locale.minimize() : locale.maximize()).baseName;
+      });
+    },
+    format_list(p, n, kind, k, style, s, ptr, count, out, cap) {
+      return write(out, cap, () => {
+        const fmt = formatter(Intl.ListFormat, tag(p, n), {type: read(kind, k), style: read(style, s)});
+        const spans = new Uint32Array(memory.buffer, ptr >>> 0, count * 2);
+        const items = Array.from({length: count}, (_, i) => read(spans[i * 2], spans[i * 2 + 1]));
+        const parts = fmt.formatToParts(items);
+        // Some hosts omit zero-length elements. Only return indices for
+        // element fields: item text can itself contain the NUL separator.
+        let index = 0;
+        for (const part of parts) {
+          if (part.type !== 'element') continue;
+          while (items[index] === '' && part.value !== '') ++index;
+          if (part.value !== items[index]) return undefined;
+          part.value = String(index++);
+        }
+        return encodeParts(parts) || '-';
+      });
+    },
+    format_number(p, n, value, percent, compact, group, g, sign, s,
+                  minInt, minFrac, maxFrac, minSig, maxSig, compactDefault, out, cap) {
+      return write(out, cap, () => {
+        const grouping = read(group, g);
+        const options = {
+          style: percent ? 'percent' : 'decimal',
+          useGrouping: grouping === 'never' ? false : grouping,
+          signDisplay: read(sign, s),
+          minimumIntegerDigits: minInt,
+        };
+        if (compact) {
+          options.notation = 'compact';
+          options.compactDisplay = compact === 2 ? 'long' : 'short';
+        }
+        // Supplying any digit limits disables the host's compact defaults.
+        if (maxSig) {
+          options.minimumSignificantDigits = minSig;
+          options.maximumSignificantDigits = maxSig;
+        } else if (!compactDefault) {
+          options.minimumFractionDigits = minFrac;
+          options.maximumFractionDigits = maxFrac;
+        }
+        return encodeParts(formatter(Intl.NumberFormat, tag(p, n), options).formatToParts(value));
+      });
+    },
+    plural_rules(p, n, ordinal, categories, value, minimum, maximum, out, cap) {
+      return write(out, cap, () => {
+        const options = {type: ordinal ? 'ordinal' : 'cardinal'};
+        if (!categories) {
+          options.minimumFractionDigits = minimum;
+          options.maximumFractionDigits = maximum;
+        }
+        const rules = formatter(Intl.PluralRules, tag(p, n), options);
+        return categories ? rules.resolvedOptions().pluralCategories.join(',') : rules.select(value);
+      });
+    },
     supported(p, n) {
       try { return Intl.DateTimeFormat.supportedLocalesOf(tag(p, n)).length; }
       catch { return 0; }

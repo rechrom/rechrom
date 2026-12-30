@@ -1,43 +1,59 @@
-//! ICU4X-backed Locale service shared with the browser, without OS lookups.
-//! Locale and formatter host services use the same ICU locale data.
+//! Realm-local Intl.Locale records use the context’s likely-subtag provider.
 use super::adapter::*;
 use std::sync::Arc;
 mod zone;
-use icu_locale::{Locale, LocaleExpander};
+use icu::intl::{LocaleOperation, LocaleProvider};
+use icu_locale_core::Locale;
 mod format;
 
-fn locale(ctx: &mut Context, _: &Value, args: &[Value], _: i32) -> JsResult<Value> {
-    let tag = ctx.to_rust_string(args.first().unwrap_or(&Value::Undefined))?;
-    let mut locale: Locale = tag
-        .parse()
-        .map_err(|_| ctx.range_error("Incorrect locale information provided"))?;
-    let operation = args.get(1).and_then(Value::as_f64).unwrap_or(0.0) as u8;
-    let expander = LocaleExpander::new_extended();
-    if operation == 1 {
-        expander.maximize(&mut locale.id);
+struct LocaleService(Arc<dyn LocaleProvider>);
+
+impl HostCallable for LocaleService {
+    fn call(
+        &self,
+        ctx: &mut Context,
+        _: &Value,
+        args: &[Value],
+        _: &[Value],
+        _: &Value,
+    ) -> JsResult<Value> {
+        let tag = ctx.to_rust_string(args.first().unwrap_or(&Value::Undefined))?;
+        let mut locale: Locale = tag
+            .parse()
+            .map_err(|_| ctx.range_error("Incorrect locale information provided"))?;
+        let operation = args.get(1).and_then(Value::as_f64).unwrap_or(0.0) as u8;
+        let operation = match operation {
+            1 => Some(LocaleOperation::Maximize),
+            2 => Some(LocaleOperation::Minimize),
+            _ => None,
+        };
+        if let Some(operation) = operation {
+            locale.id = self
+                .0
+                .transform(&locale.id.to_string(), operation)
+                .and_then(|id| id.parse().ok())
+                .ok_or_else(|| ctx.range_error("Unsupported locale operation"))?;
+        }
+        let out = ctx.new_object();
+        for (name, text) in [
+            ("tag", locale.to_string()),
+            ("baseName", locale.id.to_string()),
+            ("language", locale.id.language.to_string()),
+        ] {
+            let value = Value::Str(ctx.intern(&text));
+            ctx.define_value(&out, name, value, PropFlags::C_W_E);
+        }
+        for (name, text) in [
+            ("script", locale.id.script.map(|x| x.to_string())),
+            ("region", locale.id.region.map(|x| x.to_string())),
+        ] {
+            let value = text
+                .map(|text| Value::Str(ctx.intern(&text)))
+                .unwrap_or(Value::Undefined);
+            ctx.define_value(&out, name, value, PropFlags::C_W_E);
+        }
+        Ok(Value::Object(out))
     }
-    if operation == 2 {
-        expander.minimize(&mut locale.id);
-    }
-    let out = ctx.new_object();
-    for (name, text) in [
-        ("tag", locale.to_string()),
-        ("baseName", locale.id.to_string()),
-        ("language", locale.id.language.to_string()),
-    ] {
-        let value = Value::Str(ctx.intern(&text));
-        ctx.define_value(&out, name, value, PropFlags::C_W_E);
-    }
-    for (name, text) in [
-        ("script", locale.id.script.map(|x| x.to_string())),
-        ("region", locale.id.region.map(|x| x.to_string())),
-    ] {
-        let value = text
-            .map(|text| Value::Str(ctx.intern(&text)))
-            .unwrap_or(Value::Undefined);
-        ctx.define_value(&out, name, value, PropFlags::C_W_E);
-    }
-    Ok(Value::Object(out))
 }
 
 pub(super) fn install(
@@ -45,7 +61,12 @@ pub(super) fn install(
     host_zone: Option<&super::HostTimeZone>,
     provider: Arc<icu::intl::IntlProvider>,
 ) -> JsResult<()> {
-    let service = Value::Object(ctx.new_callback_function(locale, "locale", 2, 0));
+    let service = Value::Object(ctx.new_host_function(
+        std::rc::Rc::new(LocaleService(provider.locale.clone())),
+        vec![],
+        "locale",
+        2,
+    ));
     let factory = ctx.eval(r#"(service=>{
         const records=new WeakMap();
         class Locale {

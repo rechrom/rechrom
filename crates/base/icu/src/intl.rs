@@ -4,6 +4,15 @@ use std::{ffi::CString, sync::Arc};
 
 mod collation;
 mod date;
+mod list;
+mod locale;
+mod number;
+pub use list::{IcuListProvider, ListProvider, ListRequest};
+pub use locale::{IcuLocaleProvider, LocaleOperation, LocaleProvider};
+pub use number::{
+    DigitOptions, IcuNumberProvider, IcuPluralRulesProvider, NumberProvider, NumberRequest,
+    PluralRequest, PluralRulesProvider,
+};
 mod offset_data;
 mod time_zone_offset;
 pub use time_zone_offset::{JiffTimeZoneOffsetProvider, TimeZoneOffsetProvider};
@@ -21,6 +30,10 @@ pub use words::{IcuWordBreakProvider, UnicodeWordBreakProvider};
 pub struct IntlProvider {
     pub word_break: Arc<dyn WordBreakProvider>,
     pub collation: Arc<dyn CollationProvider>,
+    pub locale: Arc<dyn LocaleProvider>,
+    pub list: Arc<dyn ListProvider>,
+    pub number: Arc<dyn NumberProvider>,
+    pub plural_rules: Arc<dyn PluralRulesProvider>,
     pub date_time: Arc<dyn DateTimeProvider>,
     pub relative_time: Arc<dyn RelativeTimeProvider>,
     pub display_names: Arc<dyn DisplayNamesProvider>,
@@ -34,6 +47,10 @@ impl IntlProvider {
         Self {
             word_break: Arc::new(UnicodeWordBreakProvider),
             collation: Arc::new(IcuCollationProvider),
+            locale: Arc::new(IcuLocaleProvider),
+            list: Arc::new(IcuListProvider),
+            number: Arc::new(IcuNumberProvider),
+            plural_rules: Arc::new(IcuPluralRulesProvider),
             date_time: Arc::new(IcuDateTimeProvider),
             relative_time: Arc::new(IcuRelativeTimeProvider),
             display_names: Arc::new(NoNames),
@@ -46,6 +63,10 @@ impl IntlProvider {
         Self {
             word_break: Arc::new(IcuWordBreakProvider),
             collation: Arc::new(IcuCollationProvider),
+            locale: Arc::new(IcuLocaleProvider),
+            list: Arc::new(IcuListProvider),
+            number: Arc::new(IcuNumberProvider),
+            plural_rules: Arc::new(IcuPluralRulesProvider),
             date_time: Arc::new(IcuDateTimeProvider),
             relative_time: Arc::new(IcuRelativeTimeProvider),
             display_names: Arc::new(IcuDisplayNamesProvider),

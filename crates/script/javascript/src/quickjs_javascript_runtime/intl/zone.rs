@@ -108,7 +108,7 @@ pub(super) fn ResolveHostDefault(host: Option<&HostTimeZone>) -> String {
             let parser = WindowsParser::new();
             let region = region
                 .as_deref()
-                .and_then(|r| r.parse::<icu_locale::subtags::Region>().ok());
+                .and_then(|r| r.parse::<icu_locale_core::subtags::Region>().ok());
             parser
                 .parse(key_name, region)
                 .or_else(|| parser.parse(key_name, None))

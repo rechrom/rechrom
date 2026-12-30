@@ -378,7 +378,9 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
   // The host itself may be an engine built without ECMA-402.
   const host = globalThis.Intl;
   const zone = host?.DateTimeFormat?.().resolvedOptions().timeZone || 'UTC';
-  const canFormat = host?.DateTimeFormat && host.Collator && host.RelativeTimeFormat;
+  const canFormat = host?.DateTimeFormat && host.Collator && host.RelativeTimeFormat &&
+    host.Locale?.prototype.maximize && host.Locale.prototype.minimize &&
+    host.ListFormat && host.NumberFormat && host.PluralRules;
   // ui/base/pointer/pointer_device.h bit masks. Hybrid devices can have
   // both coarse and fine pointers, independent of the primary pointer.
   const matches = query => matchMedia('(' + query + ')').matches;

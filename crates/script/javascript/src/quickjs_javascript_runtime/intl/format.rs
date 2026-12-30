@@ -5,19 +5,16 @@
 //! this module translates validated options to the context’s locale services.
 use super::super::adapter::*;
 use super::zone;
-use fixed_decimal::{Decimal, SignDisplay, SignedRoundingMode, UnsignedRoundingMode};
 use icu::intl::{
-    parts::{flatten, innermost, Parts},
-    CollationRequest, DateTimeRequest, RelativeTimeRequest,
+    parts::Parts, CollationRequest, DateTimeRequest, DigitOptions, ListRequest, NumberRequest,
+    PluralRequest, RelativeTimeRequest,
 };
 use icu::intl::{
     DisplayNameKind, DisplayNameStyle, IntlProvider, TimeZoneNameRequest, TimeZoneNameStyle,
     WordKind,
 };
-use icu_locale::Locale;
-use std::fmt;
+use icu_locale_core::Locale;
 use unicode_segmentation::UnicodeSegmentation;
-use writeable::Writeable;
 
 fn text(ctx: &mut Context, args: &[Value], index: usize) -> JsResult<String> {
     ctx.to_rust_string(args.get(index).unwrap_or(&Value::Undefined))
@@ -102,224 +99,6 @@ fn segment(
     }
 }
 
-const HALF_EXPAND: SignedRoundingMode =
-    SignedRoundingMode::Unsigned(UnsignedRoundingMode::HalfExpand);
-
-/// ECMA-402 SetNumberFormatDigitOptions results, as ICU's
-/// number::Precision built by JSNumberFormat::SetDigitOptionsToFormatter.
-struct DigitOptions {
-    minimum_integer: i16,
-    minimum_fraction: i16,
-    maximum_fraction: i16,
-    /// 0 when significant-digit rounding is not selected.
-    minimum_significant: i16,
-    maximum_significant: i16,
-}
-
-impl DigitOptions {
-    fn read(args: &[Value], first: usize) -> Self {
-        Self {
-            minimum_integer: number(args, first) as i16,
-            minimum_fraction: number(args, first + 1) as i16,
-            maximum_fraction: number(args, first + 2) as i16,
-            minimum_significant: number(args, first + 3) as i16,
-            maximum_significant: number(args, first + 4) as i16,
-        }
-    }
-
-    // FormatNumericToString: round half-expand to the selected precision,
-    // then pad to the minimum digits.
-    fn apply(&self, value: &mut Decimal) {
-        if self.maximum_significant > 0 {
-            let magnitude = value.absolute.nonzero_magnitude_start();
-            value.round_with_mode(magnitude - self.maximum_significant + 1, HALF_EXPAND);
-            value.absolute.trim_end();
-            let magnitude = value.absolute.nonzero_magnitude_start();
-            value
-                .absolute
-                .pad_end(magnitude - self.minimum_significant.max(1) + 1);
-        } else {
-            value.round_with_mode(-self.maximum_fraction, HALF_EXPAND);
-            value.absolute.trim_end();
-            value.absolute.pad_end(-self.minimum_fraction);
-        }
-        value.absolute.pad_start(self.minimum_integer);
-    }
-}
-
-fn sign_display(name: &str) -> SignDisplay {
-    match name {
-        "never" => SignDisplay::Never,
-        "always" => SignDisplay::Always,
-        "exceptZero" => SignDisplay::ExceptZero,
-        "negative" => SignDisplay::Negative,
-        _ => SignDisplay::Auto,
-    }
-}
-
-fn grouping(name: &str) -> icu_decimal::options::GroupingStrategy {
-    use icu_decimal::options::GroupingStrategy;
-    match name {
-        "never" => GroupingStrategy::Never,
-        "always" => GroupingStrategy::Always,
-        "min2" => GroupingStrategy::Min2,
-        _ => GroupingStrategy::Auto,
-    }
-}
-
-// The non-literal text around a percent pattern's number: CLDR percent
-// patterns carry the percent sign, a sign and spacing/bidi marks.
-fn affix_parts(parts: &mut Parts, affix: &str) {
-    for character in affix.chars() {
-        let kind = match character {
-            '%' | '\u{066A}' | '\u{FE6A}' | '\u{FF05}' | '\u{2030}' => "percentSign",
-            '+' | '\u{FF0B}' => "plusSign",
-            '-' | '\u{2212}' | '\u{FE63}' | '\u{FF0D}' => "minusSign",
-            _ => "literal",
-        };
-        match parts.last_mut() {
-            Some((last, text)) if *last == kind => text.push(character),
-            _ => parts.push((kind, character.to_string())),
-        }
-    }
-}
-
-fn format_number(locale: &Locale, args: &[Value], ctx: &mut Context) -> JsResult<Parts> {
-    use icu_decimal::{
-        input::FloatPrecision, options::CompactDecimalFormatterOptions, CompactDecimalFormatter,
-        DecimalFormatter,
-    };
-    let style = text(ctx, args, 3)?;
-    let notation = text(ctx, args, 4)?;
-    let compact_display = text(ctx, args, 5)?;
-    let digits = DigitOptions::read(args, 6);
-    let default_digits = number(args, 11) != 0.0;
-    let grouping = grouping(&text(ctx, args, 12)?);
-    let signs = sign_display(&text(ctx, args, 13)?);
-    let mut value = Decimal::try_from_f64(number(args, 2), FloatPrecision::RoundTrip)
-        .map_err(|_| ctx.range_error("Non-finite number"))?;
-    if style == "percent" {
-        value.absolute.multiply_pow10(2);
-    }
-    let result = if notation == "compact" {
-        // JSNumberFormat compact notation: ICU's CompactDecimalFormat picks
-        // the power of ten from the locale's compact patterns; rounding is
-        // ECMA-402's (default: morePrecision of 0 fraction / 2 significant
-        // digits, half-expand), applied to the scaled significand.
-        let options: CompactDecimalFormatterOptions = grouping.into();
-        let formatter = if compact_display == "long" {
-            CompactDecimalFormatter::try_new_long(locale.clone().into(), options)
-        } else {
-            CompactDecimalFormatter::try_new_short(locale.clone().into(), options)
-        }
-        .map_err(|_| ctx.range_error("Unsupported compact locale"))?;
-        value.apply_sign_display(signs);
-        let mut magnitude = value.absolute.nonzero_magnitude_start();
-        let (significand, exponent) = loop {
-            let exponent = formatter.compact_exponent_for_magnitude(magnitude);
-            let mut significand = value.clone();
-            significand.absolute.multiply_pow10(-i16::from(exponent));
-            if default_digits {
-                let leading = significand.absolute.nonzero_magnitude_start();
-                significand.round_with_mode((leading - 1).min(0), HALF_EXPAND);
-                significand.absolute.trim_end();
-            } else {
-                digits.apply(&mut significand);
-            }
-            let rounded = significand.absolute.nonzero_magnitude_start() + i16::from(exponent);
-            if !significand.absolute.is_zero()
-                && rounded > magnitude
-                && formatter.compact_exponent_for_magnitude(rounded) != exponent
-            {
-                magnitude = rounded;
-                continue;
-            }
-            break (significand, exponent);
-        };
-        formatter
-            .format_with_exponent(&significand, exponent)
-            .map_err(|_| fmt::Error)
-            .and_then(|formatted| {
-                flatten(&formatted, |parts| match innermost(parts) {
-                    "literal" => "compact",
-                    kind => kind,
-                })
-            })
-            .map(|parts| {
-                // The compact pattern's text is the compact part; the spaces
-                // around it stay literal, as in ICU's field positions.
-                let mut split = Parts::new();
-                for (kind, value) in parts {
-                    if kind != "compact" {
-                        split.push((kind, value));
-                        continue;
-                    }
-                    let core = value.trim_matches(|c: char| {
-                        c.is_whitespace() || c == '\u{200F}' || c == '\u{200E}'
-                    });
-                    let start = value.find(core).unwrap_or(0);
-                    let (before, rest) = value.split_at(start);
-                    let (core, after) = rest.split_at(core.len());
-                    for (kind, text) in [("literal", before), ("compact", core), ("literal", after)]
-                    {
-                        if !text.is_empty() {
-                            split.push((kind, text.to_owned()));
-                        }
-                    }
-                }
-                split
-            })
-    } else if style == "percent" {
-        use icu_experimental::dimension::percent::{
-            formatter::PercentFormatter,
-            options::{Display, PercentFormatterOptions},
-        };
-        digits.apply(&mut value);
-        let zero = value.absolute.is_zero();
-        let mut options = PercentFormatterOptions::default();
-        options.display = match signs {
-            SignDisplay::Always => Display::ExplicitSign,
-            SignDisplay::ExceptZero if !zero => Display::ExplicitSign,
-            _ => Display::Standard,
-        };
-        if matches!(signs, SignDisplay::Never)
-            || (zero && matches!(signs, SignDisplay::ExceptZero | SignDisplay::Negative))
-        {
-            value.sign = fixed_decimal::Sign::None;
-        }
-        let decimal = DecimalFormatter::try_new(locale.clone().into(), grouping.into())
-            .map_err(|_| ctx.range_error("Unsupported numbering system"))?;
-        let mut absolute = value.clone();
-        absolute.sign = fixed_decimal::Sign::None;
-        let number_parts = flatten(&decimal.format(&absolute), innermost);
-        let formatter = PercentFormatter::try_new_with_decimal_formatter(
-            locale.clone().into(),
-            decimal,
-            options,
-        )
-        .map_err(|_| ctx.range_error("Unsupported percent locale"))?;
-        let whole = formatter.format(&value).write_to_string().into_owned();
-        number_parts.map(|number_parts| {
-            let digits = joined(&number_parts);
-            let Some(at) = whole.find(&digits) else {
-                return vec![("literal", whole.clone())];
-            };
-            let mut parts = Parts::new();
-            affix_parts(&mut parts, &whole[..at]);
-            parts.extend(number_parts);
-            affix_parts(&mut parts, &whole[at + digits.len()..]);
-            parts
-        })
-    } else {
-        digits.apply(&mut value);
-        value.apply_sign_display(signs);
-        let formatter = DecimalFormatter::try_new(locale.clone().into(), grouping.into())
-            .map_err(|_| ctx.range_error("Unsupported numbering system"))?;
-        flatten(&formatter.format(&value), innermost)
-    };
-    result.map_err(|_| ctx.type_error("Failed to format number"))
-}
-
 fn format_date(
     intl: &IntlProvider,
     tag: &str,
@@ -367,35 +146,6 @@ fn format_date(
         }
     }
     Ok(parts)
-}
-
-fn format_list(locale: Locale, args: &[Value], ctx: &mut Context) -> JsResult<Parts> {
-    use icu_list::{
-        options::{ListFormatterOptions, ListLength},
-        ListFormatter,
-    };
-    let kind = text(ctx, args, 2)?;
-    let style = text(ctx, args, 3)?;
-    let mut items = Vec::new();
-    for index in 5..args.len() {
-        items.push(text(ctx, args, index)?);
-    }
-    let options = ListFormatterOptions::default().with_length(match style.as_str() {
-        "short" => ListLength::Short,
-        "narrow" => ListLength::Narrow,
-        _ => ListLength::Wide,
-    });
-    let formatter = match kind.as_str() {
-        "disjunction" => ListFormatter::try_new_or(locale.into(), options),
-        "unit" => ListFormatter::try_new_unit(locale.into(), options),
-        _ => ListFormatter::try_new_and(locale.into(), options),
-    }
-    .map_err(|_| ctx.range_error("Unsupported list locale"))?;
-    flatten(
-        &formatter.format(items.iter().map(String::as_str)),
-        innermost,
-    )
-    .map_err(|_| ctx.type_error("Failed to format list"))
 }
 
 fn display_name(
@@ -457,8 +207,7 @@ fn service(intl: &IntlProvider, ctx: &mut Context, args: &[Value]) -> JsResult<V
         _ => {}
     }
     let tag = text(ctx, args, 1)?;
-    let locale: Locale = tag
-        .parse()
+    tag.parse::<Locale>()
         .map_err(|_| ctx.range_error("Invalid language tag"))?;
     let want_parts = |index: usize| number(args, index) != 0.0;
     let parts = match operation.as_str() {
@@ -471,7 +220,26 @@ fn service(intl: &IntlProvider, ctx: &mut Context, args: &[Value]) -> JsResult<V
         }
         "supported" => return Ok(Value::Bool(intl.date_time.supports_locale(&tag))),
         "number" => {
-            let parts = format_number(&locale, args, ctx)?;
+            let parts = intl
+                .number
+                .format(NumberRequest {
+                    locale: &tag,
+                    value: number(args, 2),
+                    style: &text(ctx, args, 3)?,
+                    notation: &text(ctx, args, 4)?,
+                    compact_display: &text(ctx, args, 5)?,
+                    digits: DigitOptions {
+                        minimum_integer: number(args, 6) as i16,
+                        minimum_fraction: number(args, 7) as i16,
+                        maximum_fraction: number(args, 8) as i16,
+                        minimum_significant: number(args, 9) as i16,
+                        maximum_significant: number(args, 10) as i16,
+                    },
+                    compact_default: number(args, 11) != 0.0,
+                    grouping: &text(ctx, args, 12)?,
+                    sign_display: &text(ctx, args, 13)?,
+                })
+                .ok_or_else(|| ctx.range_error("Unsupported number format"))?;
             (parts, want_parts(14))
         }
         "special-number" => {
@@ -483,33 +251,23 @@ fn service(intl: &IntlProvider, ctx: &mut Context, args: &[Value]) -> JsResult<V
             return Ok(Value::Str(ctx.intern(output)));
         }
         "plural" | "categories" => {
-            use icu_plurals::{PluralOperands, PluralRules};
-            let rules = if number(args, 3) == 1.0 {
-                PluralRules::try_new_ordinal(locale.into())
-            } else {
-                PluralRules::try_new_cardinal(locale.into())
-            }
-            .map_err(|_| ctx.range_error("Unsupported plural locale"))?;
+            let ordinal = number(args, 3) == 1.0;
             let output = if operation == "categories" {
-                rules
-                    .categories()
-                    .map(|c| format!("{c:?}").to_ascii_lowercase())
-                    .collect::<Vec<_>>()
-                    .join(",")
-            } else if !number(args, 2).is_finite() {
-                "other".into()
+                intl.plural_rules
+                    .categories(&tag, ordinal)
+                    .map(|names| names.join(","))
             } else {
-                let mut decimal = Decimal::try_from_f64(
-                    number(args, 2).abs(),
-                    fixed_decimal::FloatPrecision::RoundTrip,
+                intl.plural_rules.select(
+                    PluralRequest {
+                        locale: &tag,
+                        ordinal,
+                        minimum_fraction: number(args, 4) as i16,
+                        maximum_fraction: number(args, 5) as i16,
+                    },
+                    number(args, 2),
                 )
-                .map_err(|_| ctx.range_error("Invalid plural operand"))?;
-                decimal.round_with_mode(-(number(args, 5) as i16), HALF_EXPAND);
-                decimal.trim_end();
-                decimal.pad_end(-(number(args, 4) as i16));
-                let operands: PluralOperands = (&decimal).into();
-                format!("{:?}", rules.category_for(operands)).to_ascii_lowercase()
-            };
+            }
+            .ok_or_else(|| ctx.range_error("Unsupported plural locale"))?;
             return Ok(Value::Str(ctx.intern(&output)));
         }
         "date" => {
@@ -530,7 +288,19 @@ fn service(intl: &IntlProvider, ctx: &mut Context, args: &[Value]) -> JsResult<V
             (parts, want_parts(6))
         }
         "list" => {
-            let parts = format_list(locale, args, ctx)?;
+            let mut items = Vec::with_capacity(args.len().saturating_sub(5));
+            for index in 5..args.len() {
+                items.push(text(ctx, args, index)?);
+            }
+            let parts = intl
+                .list
+                .format(ListRequest {
+                    locale: &tag,
+                    kind: &text(ctx, args, 2)?,
+                    style: &text(ctx, args, 3)?,
+                    items: &items,
+                })
+                .ok_or_else(|| ctx.range_error("Unsupported list format"))?;
             (parts, want_parts(4))
         }
         "collate" => {

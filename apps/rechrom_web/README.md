@@ -575,7 +575,7 @@ Choose one configuration when building the package or browser-in-browser example
 
 | Build option | Guest JavaScript | WebAssembly imports from `intl` |
 | --- | --- | --- |
-| Default | Host locale services when available | 8 |
+| Default | Host locale services when available | 12 |
 | `--no-intl` | QuickJS built-ins only | 0 |
 | `--full-intl` | Bundled ICU4X | 0 |
 
@@ -589,7 +589,10 @@ before using ECMA-402. QuickJS still supplies basic `toLocaleString`,
 `toLocaleDateString`, `toLocaleTimeString` and `localeCompare` methods.
 The engine keeps Unicode editing boundaries, case folding for form type-ahead,
 and local dates. The default build also selects these basic operations
-when the outer browser lacks the required formatters.
+when the outer browser lacks the required formatters. The hosted preset
+requires `Intl.DateTimeFormat`, `Intl.Collator`, `Intl.RelativeTimeFormat`,
+`Intl.ListFormat`, `Intl.NumberFormat`, `Intl.PluralRules` and both
+`maximize()` and `minimize()` on `Intl.Locale.prototype`.
 
 QuickJS owns `Date`, including parsing, arithmetic and conversion between
 local time and UTC. Its OS time boundary uses one Web import in every mode.
@@ -603,7 +606,7 @@ and options. The date formatting provider takes these values and returns
 localized parts. No guest JavaScript object crosses the boundary.
 
 The default Web build injects `platform_web::intl()` at application creation.
-The outer worker supplies seven synchronous services via its own ECMA-402
+The outer worker supplies eleven synchronous services via its own ECMA-402
 intrinsics. The browser passes the same providers to each Page and dedicated
 worker. No call has to wait for the UI thread. Rechrom still validates page
 options, canonicalizes zone identifiers and handles UTC and fixed offsets.
@@ -616,11 +619,20 @@ resolve a named zone even after alias lookup, formatting raises `RangeError`.
 | --- | --- |
 | Word boundaries | `Intl.Segmenter` with a portable Unicode fallback |
 | Collation and form type-ahead | `Intl.Collator` |
+| Likely subtags | `maximize()` and `minimize()` on an `Intl.Locale` for the base name |
+| Lists | `Intl.ListFormat` with `formatToParts()` |
+| Finite numbers, percentages and compact notation | `Intl.NumberFormat` with `formatToParts()` |
+| Cardinal and ordinal rules | `Intl.PluralRules` with `select()` and `resolvedOptions()` |
 | Time zone offsets | Numeric day and clock fields from `Intl.DateTimeFormat.formatToParts` |
 | Date and time fields | `Intl.DateTimeFormat` with the selected offset |
 | Relative time | `Intl.RelativeTimeFormat` |
 | Localized names | `Intl.DisplayNames` with the requested code or undefined fallback |
 | Time zone names | `Intl.DateTimeFormat` with a GMT offset fallback |
+
+Deploy the matching `intl.js` and `rechrom.wasm` together. QuickJS keeps
+locale extensions, input validation and construction of guest objects.
+The host receives the original list strings for context-sensitive patterns
+and returns element indices and literals. This preserves embedded NULs.
 
 Locale data and time zone rules can vary across hosts. To bundle ICU4X
 and Jiff's IANA database, run
@@ -628,7 +640,7 @@ and Jiff's IANA database, run
 browser-in-browser script and either link mode. Native apps keep the full
 preset. No additional locale downloads are needed.
 
-Rust embedders can pass `Options::with_intl(None)` to omit all seven services
+Rust embedders can pass `Options::with_intl(None)` to omit all locale services
 or replace individual providers. For example, this uses
 bundled dictionary word segmentation and the host for the other services.
 
@@ -645,9 +657,10 @@ let options = Options::with_intl(IntlProvider {
 Both `IntlProvider::full()` and `IntlProvider::minimal()` use
 `intl::JiffTimeZoneOffsetProvider` for named zones. An embedder can replace
 just that service by implementing `intl::TimeZoneOffsetProvider`.
-For a standalone Rust host, `IntlProvider::minimal()` keeps ICU4X date,
-relative time and collation services, uses Unicode word boundaries without
-a dictionary or neural model, and omits localized display and zone names.
+Both presets supply ICU4X implementations of `locale`, `list`, `number` and
+`plural_rules`. The minimal preset also keeps ICU4X date, relative time and
+collation services, uses Unicode word boundaries without a dictionary or
+neural model, and omits localized display and zone names.
 Select the preset at construction. Constructing a full default and then
 overwriting it can retain otherwise unused data in the linked binary.
 
