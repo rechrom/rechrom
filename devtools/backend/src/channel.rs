@@ -47,6 +47,20 @@ impl fmt::Display for CdpError {
 }
 impl std::error::Error for CdpError {}
 
+impl CdpError {
+    /// Correlate a rejected local send with its caller, before the session
+    /// thread can read the request.
+    pub fn reply_for(&self, message: &str) -> String {
+        let request = serde_json::from_str::<Value>(message).unwrap_or_default();
+        let mut reply =
+            json!({"id":request["id"],"error":{"code":-32000,"message":self.to_string()}});
+        if let Some(session) = request["sessionId"].as_str() {
+            reply["sessionId"] = session.into();
+        }
+        reply.to_string()
+    }
+}
+
 #[derive(Clone)]
 pub struct TargetInfo {
     pub id: u64,

@@ -18,6 +18,23 @@ pub trait DomTree {
     fn node(&self, index: usize) -> Node<'_>;
 }
 
+// Kept: live document lookup for the DOM agent, impl in browser_app.
+pub trait DocumentTree: DomTree {
+    fn parent(&self, index: usize) -> Option<usize>;
+    fn find(&self, backend_id: u64) -> Option<usize>;
+    fn element_id(&self, index: usize) -> Option<u64>;
+}
+
+// Kept: page DOM and layout operations, impl in browser_app.
+pub trait Access<N> {
+    fn with_tree<R>(&self, read: impl FnOnce(&dyn DocumentTree<Handle = N>) -> R) -> R;
+    fn hit_test(&self, x: f64, y: f64) -> Option<u64>;
+    fn quads(&self, node: N) -> Result<[Vec<[f32; 8]>; 4], String>;
+    fn query(&self, root: N, selector: &str) -> Result<Vec<N>, String>;
+    fn outer_html(&self, node: N) -> Result<String, String>;
+    fn edit(&mut self, node: N, edit: Edit) -> Result<(), String>;
+}
+
 #[derive(Clone)]
 pub enum Edit {
     Attribute(String, Option<String>),
@@ -45,6 +62,21 @@ pub struct Node<'a> {
     /// Alternating name and value, moved into the response.
     pub attributes: Vec<Value>,
     pub children: &'a [usize],
+}
+
+/// Encode the alternating qualified name and value list used by DOM.Node.
+pub fn attributes<'a>(attributes: impl Iterator<Item = (&'a str, &'a str, &'a str)>) -> Vec<Value> {
+    let mut values = Vec::with_capacity(attributes.size_hint().0 * 2);
+    for (prefix, name, value) in attributes {
+        let name = if prefix.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{prefix}:{name}")
+        };
+        values.push(Value::String(name));
+        values.push(value.into());
+    }
+    values
 }
 
 pub enum Mutation<'a> {

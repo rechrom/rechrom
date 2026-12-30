@@ -42,10 +42,7 @@ fn session() -> &'static Mutex<Option<Session>> {
 }
 
 pub(crate) fn attach(backend: &mut devtools_backend::CDPBackend) {
-    backend.screencast_handler = Some(std::sync::Arc::new(|request| match request {
-        Some(options) => start(options).map(|()| serde_json::json!({})),
-        None => stop(),
-    }));
+    backend.screencast_handler = Some(devtools_backend::screencast_handler(start, stop));
 }
 
 fn start(options: devtools_backend::ScreencastOptions) -> Result<(), String> {
@@ -100,7 +97,7 @@ fn start(options: devtools_backend::ScreencastOptions) -> Result<(), String> {
     Ok(())
 }
 
-fn stop() -> Result<serde_json::Value, String> {
+fn stop() -> Result<(String, u64, std::time::Duration), String> {
     let Some(active) = session().lock().unwrap().take() else {
         return Err("screencast not started".into());
     };
@@ -110,11 +107,7 @@ fn stop() -> Result<serde_json::Value, String> {
         .writer
         .join()
         .map_err(|_| "screencast writer panicked".to_string())??;
-    Ok(serde_json::json!({
-        "path": active.path,
-        "frames": frames,
-        "durationMs": duration.as_secs_f64() * 1000.0,
-    }))
+    Ok((active.path, frames, duration))
 }
 
 /// Called by Display after a frame becomes the completed output. Sample the

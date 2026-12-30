@@ -17,6 +17,21 @@ pub struct ScreencastOptions {
 pub type ScreencastHandler =
     Arc<dyn Fn(Option<ScreencastOptions>) -> Result<Value, String> + Send + Sync>;
 
+/// Adapt native file capture to Page.startScreencast and Page.stopScreencast.
+pub fn screencast_handler(
+    start: fn(ScreencastOptions) -> Result<(), String>,
+    stop: fn() -> Result<(String, u64, std::time::Duration), String>,
+) -> ScreencastHandler {
+    Arc::new(move |options| {
+        if let Some(options) = options {
+            start(options)?;
+            return Ok(json!({}));
+        }
+        let (path, frames, duration) = stop()?;
+        Ok(json!({"path":path, "frames":frames, "durationMs":duration.as_secs_f64() * 1000.0}))
+    })
+}
+
 /// `Profiler.startSampling` parameters. A Rechrom extension: the embedding's
 /// native sampling CPU profiler, which suspends the named threads at a fixed
 /// interval and records their native call stacks (unlike CDP's JavaScript

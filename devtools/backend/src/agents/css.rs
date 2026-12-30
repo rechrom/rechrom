@@ -11,7 +11,27 @@ pub fn computed(properties: Vec<(&str, String)>) -> Value {
     result
 }
 
-type Source = Option<(u64, [u32; 4], String)>;
+pub type Source = Option<(u64, [u32; 4], String)>;
+pub struct MatchedStyles<D> {
+    pub inline: Vec<D>,
+    pub rules: Vec<(String, Vec<D>, Source)>,
+}
+
+// Kept: style engine access on the document sequence, impl in browser_app.
+pub trait Access<N> {
+    type Declaration;
+    fn declaration(value: Self::Declaration) -> (String, String, bool);
+    fn sheet_text(&self, id: u64) -> Result<String, String>;
+    fn set_style(
+        &mut self,
+        sheet: u64,
+        range: [u32; 4],
+        text: &str,
+    ) -> Result<(Vec<Self::Declaration>, Source), String>;
+    fn computed_style(&self, node: N) -> Result<Vec<(&'static str, String)>, String>;
+    fn matched_styles(&self, node: N) -> Result<MatchedStyles<Self::Declaration>, String>;
+}
+
 pub fn style<D>(
     declarations: Vec<D>,
     source: Source,

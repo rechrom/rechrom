@@ -2,6 +2,11 @@
 //!
 //! Both hosts expose the same page commands and the same completed Renderer
 //! pixels through the local CDP backend. Transport belongs to the embedding.
+pub(crate) mod document;
+pub(crate) mod network;
+pub(crate) mod runtime;
+pub(crate) mod tracing;
+
 use crate::engine::{Command, CopyOutputTarget, FrameMailbox, ResizeRequest, Viewport};
 use std::{
     sync::{mpsc, Arc, Mutex},
@@ -127,7 +132,7 @@ impl CdpEndpoint {
             sampling_profiler_handler: self.profiler.clone(),
             ..Default::default()
         };
-        crate::inspector::tracing::install(&mut backend, crate::page_runtime::CONTENT_TRACE_TARGET);
+        tracing::install(&mut backend, crate::page_runtime::CONTENT_TRACE_TARGET);
         if let Some(mailbox) = &self.mailbox {
             attach_screenshots(&mut backend, mailbox.clone(), commands.clone());
         } else {

@@ -37,15 +37,22 @@ For a changing target, return current metadata from the page callback and
 return `None` when the target goes away. Send commands with `CdpChannel::send`.
 Replies and notifications arrive as `CdpEvent::Message`.
 
-- Forward `DocumentCommand` to the document queue. Borrow the DOM, style and
-  script engines there. Use `dom::DomAgent` with a borrowed `dom::DomTree`,
-  `css` and `runtime::RemoteValue` to build protocol results.
+- Forward `DocumentCommand` to the page queue. Keep a
+  [`DocumentAgent<NodeHandle, JsHandle>`](src/agents/document.rs) on the
+  document thread. For each dispatch, lend it a page adapter implementing
+  `dom::Access`, `css::Access`, `runtime::Access` and `performance::Access`.
+  The agent binds node and object IDs and encodes replies. Engine handles
+  stay on that thread.
+- Forward DOM mutations to `mutation`. Call `complete_promises` and
+  `update_metrics` after page tasks. Call `document_updated` on document
+  replacement to drop old bindings and pending evaluations.
 - Install a `TraceBackend` for Tracing. Supply events via `TraceOutput::write`.
   The agent batches events, tracks the recording owner and handles disconnects.
   When `inspect` is installed, handle `TraceFrameTree` before start returns.
 - Feed live notifications to the target's inspector. For example, a resource
   observer can supply transfer IDs and metadata to `NetworkAgent`.
 
-See [Rechrom's wiring](../../crates/browser/browser_app/src/devtools_host.rs), its
-[document adapters](../../crates/browser/browser_app/src/inspector/mod.rs) and the
-[optional tracing adapter](../../crates/browser/browser_app/src/inspector/tracing.rs).
+See [Rechrom's wiring](../../crates/browser/browser_app/src/devtools_host.rs),
+[page adapter](../../crates/browser/browser_app/src/devtools_host/document.rs),
+[script adapter](../../crates/browser/browser_app/src/devtools_host/runtime.rs)
+and [tracing adapter](../../crates/browser/browser_app/src/devtools_host/tracing.rs).

@@ -20,6 +20,8 @@ use browser::page::{
     PageReturnedResource,
 };
 use browser::page::{Page, WebViewClient, WebLocalFrameClient};
+#[cfg(feature = "cdp")]
+use crate::devtools_host::document::{DocumentAgent, Engines};
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use foundation::begin_frame::BeginFrameSource;
 use interaction::input_events::web::GestureTouchActionFilterHandle;
@@ -2871,7 +2873,7 @@ impl DocumentQueue {
 }
 struct Client {
     #[cfg(feature = "cdp")]
-    agents: Rc<crate::inspector::Agents>,
+    agents: Rc<DocumentAgent>,
     #[cfg(feature = "cdp")]
     inspector: Arc<devtools_backend::Inspector>,
     document_sender: TaskRunner<Command>,
@@ -3238,7 +3240,7 @@ impl WebLocalFrameClient for Client {
     #[cfg(feature = "cdp")]
     fn DidChangeDOM(&self, document: &dom::Document, mutation: &dom::dom_mutation::DOMMutation) {
         if self.inspector.enabled(devtools_backend::Domain::Dom) {
-            self.agents.mutation(&self.inspector, document, mutation);
+            crate::devtools_host::document::mutation(&self.agents, &self.inspector, document, mutation);
         }
     }
     #[cfg(feature = "cdp")]
@@ -3246,46 +3248,14 @@ impl WebLocalFrameClient for Client {
         if self.controls || self.document.0 == crate::mount::MOUNTED {
             return None;
         }
-        Some(Rc::new(crate::inspector::network::Observer(self.inspector.clone())))
+        Some(Rc::new(crate::devtools_host::network::Observer(self.inspector.clone())))
     }
     #[cfg(feature = "cdp")]
     fn ConsoleSink(&self) -> Option<javascript::javascript_runtime::ConsoleSink> {
-        use devtools_backend::runtime::RemoteValue as Remote;
-        use javascript::javascript_runtime::ConsoleArgument as Arg;
         if self.controls || self.document.0 == crate::mount::MOUNTED {
             return None;
         }
-        let inspector = Arc::downgrade(&self.inspector);
-        Some(Arc::new(move |method, args, source| {
-            let Some(inspector) = inspector.upgrade() else { return };
-            fn encode(arg: Arg) -> serde_json::Value {
-                match arg {
-                    Arg::Undefined => Remote::Undefined,
-                    Arg::Null => Remote::Null,
-                    Arg::Boolean(v) => Remote::Boolean(v),
-                    Arg::Number(n) => Remote::Number(n),
-                    Arg::String(s) => Remote::String(s),
-                    Arg::Object => Remote::Object,
-                    Arg::Preview(preview) => {
-                        let entries = preview.entries;
-                        let mut value = Remote::Object.encode();
-                        let overflow = entries.len() > 5;
-                        let properties: Vec<_> = entries.into_iter().take(5).map(|(name,arg)| {
-                            devtools_backend::runtime::preview_property(name,arg.map(encode))
-                        }).collect();
-                        devtools_backend::runtime::attach_preview(
-                            &mut value, preview.array_length, properties, overflow,
-                        );
-                        return value;
-                    }
-                }.encode()
-            }
-            let args = args.into_iter().map(encode).collect();
-            let source = source.as_ref().map(|s| {
-                (s.source_name.as_str(), s.line.saturating_sub(1), s.column)
-            });
-            inspector.report_console(method, args, source);
-        }))
+        Some(crate::devtools_host::runtime::console(&self.inspector))
     }
     fn DidReportScriptError(
         &mut self,
@@ -3586,7 +3556,7 @@ fn document_sequence(
     let mut devtools_drag =
         crate::devtools_drag::DevToolsDragController::new(devtools_drag_shared.clone());
     #[cfg(feature = "cdp")]
-    let agents = Rc::new(crate::inspector::Agents::default());
+    let agents = Rc::new(DocumentAgent::default());
     let client = Rc::new(RefCell::new(Client {
         document_sender: wake.clone(),
         controls: params.controls,
@@ -4295,7 +4265,8 @@ fn document_sequence(
             Command::StopLoading => page.StopLoading(),
             #[cfg(feature = "cdp")]
             Command::Inspect { command, reply } => {
-                let _ = reply.send(agents.dispatch(&mut page, &params.inspector, command));
+                let mut engines = Engines(&mut page);
+                let _ = reply.send(agents.dispatch(&mut engines, &params.inspector, command));
             }
             Command::EvaluateInAllFrames { source, reply } => {
                 let _task = browser_tracing::span("owner_task", "Page.EvaluateInAllFrames");
@@ -4307,9 +4278,10 @@ fn document_sequence(
         }
         #[cfg(feature = "cdp")]
         {
-            agents.complete_promises(&page);
+            let engines = Engines(&mut page);
+            agents.complete_promises(&engines);
             if !params.controls && params.document.0 != crate::mount::MOUNTED {
-                agents.update_metrics(&page, &params.inspector);
+                agents.update_metrics(&engines, &params.inspector);
             }
         }
         let count = patches.len();

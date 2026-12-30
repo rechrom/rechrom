@@ -97,9 +97,14 @@ producer timestamp.
 
 ## Agents and data sources
 
-Both clients use the same commands. The existing browser queue delivers a
-typed `DocumentCommand` to the owning page. No domain starts its own worker.
-The page's `Inspector` shares bounded event buffers across subscribers.
+The mounted frontend and external clients use the same CDP messages.
+The backend keeps one `Inspector` per target for shared events and one
+`CDPBackend` per connection. Its `DocumentAgent` runs on the document
+thread. The browser delivers typed commands over its existing page queue
+and lends the agent access to DOM, CSS, JavaScript and performance data
+for each operation. The backend owns protocol replies and notifications.
+Engine handles stay on the page thread.
+
 Runtime and Log replay up to 100 recent events each. DOM, Network and Page
 deliver live events after enable. A slow reader can miss older events.
 

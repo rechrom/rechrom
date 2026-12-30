@@ -50,9 +50,7 @@ pub(crate) fn open(endpoint: &CdpEndpoint) -> Result<MountedPage, CdpError> {
     let sender = endpoint.commands.clone();
     options.host = Some(Arc::new(move |message| {
         if let Err(error) = channel.send(message.to_owned()) {
-            let request = serde_json::from_str::<serde_json::Value>(message).unwrap_or_default();
-            let reply = serde_json::json!({"id": request["id"], "error": {"code":-32000, "message":error.to_string()}});
-            let _ = sender.send(Command::Page(Request::Message(id, reply.to_string())));
+            let _ = sender.send(Command::Page(Request::Message(id, error.reply_for(message))));
         }
     }));
     let page =

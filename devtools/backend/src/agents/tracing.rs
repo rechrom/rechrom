@@ -1,7 +1,7 @@
 //! TracingHandler owns the recording for a single connection. The embedder
 //! supplies storage and clocks. Only this agent emits protocol events.
 use crate::{channel::event, CDPBackend, CdpEvent, DocumentCommand, Reply};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     sync::{
@@ -38,6 +38,52 @@ pub enum Report {
     Summary,
 }
 pub type ReportHandler = fn(Report, u64, Reply<'_>) -> Result<String, String>;
+
+impl Report {
+    /// Hosts supply their own typed snapshot and analyses. Serialize the
+    /// snapshot directly instead of building another JSON tree for its spans.
+    pub fn render<S: Serialize>(
+        self,
+        reply: Reply<'_>,
+        collect: impl FnOnce() -> Result<S, String>,
+        analyze: fn(&S) -> Value,
+        smoothness: fn(&S) -> Value,
+        export: fn(&S) -> Value,
+    ) -> Result<String, String> {
+        let start = Instant::now();
+        let snapshot = collect()?;
+        Ok(match self {
+            Self::Summary => reply.success(analyze(&snapshot)),
+            Self::Smoothness => reply.success(smoothness(&snapshot)),
+            Self::Export => reply.success(export(&snapshot)),
+            Self::Snapshot => {
+                let collection_ms = start.elapsed().as_secs_f64() * 1000.;
+                let analysis_started = Instant::now();
+                let mut summary = analyze(&snapshot);
+                let analysis_ms = analysis_started.elapsed().as_secs_f64() * 1000.;
+                summary["measurement_overhead"] = json!({
+                    "collection_ms": collection_ms,
+                    "analysis_ms": analysis_ms,
+                    "producer_overhead": "not calibrated",
+                    "serialization_ms": null
+                });
+                reply.performance_snapshot(snapshot, summary)
+            }
+        })
+    }
+}
+
+impl Reply<'_> {
+    pub fn performance_snapshot(self, snapshot: impl Serialize, summary: Value) -> String {
+        #[derive(Serialize)]
+        struct PerformanceSnapshot<S> {
+            #[serde(flatten)]
+            snapshot: S,
+            summary: Value,
+        }
+        self.success(PerformanceSnapshot { snapshot, summary })
+    }
+}
 
 pub struct TraceOutput<'a> {
     canceled: &'a AtomicBool,

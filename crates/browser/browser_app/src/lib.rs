@@ -23,8 +23,6 @@ mod file_chooser;
 mod headless;
 mod input;
 mod input_surface_routing;
-#[cfg(feature = "cdp")]
-mod inspector;
 pub mod layout;
 mod mount;
 mod navigation;
@@ -70,7 +68,7 @@ pub use devtools_backend::{CdpChannel, CdpError, CdpEvent, CdpTarget, TargetInfo
 #[cfg(feature = "cdp")]
 pub use devtools_host::CdpEndpoint;
 #[cfg(feature = "cdp-diagnostics")]
-pub use inspector::tracing::analyze_snapshot;
+pub use devtools_host::tracing::analyze_snapshot;
 #[cfg(feature = "cdp")]
 pub use app::run_with_cdp;
 #[cfg(feature = "cdp")]

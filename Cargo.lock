@@ -337,7 +337,6 @@ dependencies = [
  "png",
  "renderer",
  "renderer_skia",
- "serde",
  "serde_json",
  "url",
  "viz",

@@ -7,7 +7,7 @@ publish = false
 [features]
 default = []
 cdp = ["dep:devtools_backend", "browser/inspector"]
-cdp-diagnostics = ["cdp", "dep:serde"]
+cdp-diagnostics = ["cdp"]
 devtools-ui = ["cdp", "dep:devtools_client"]
 detailed_input_tracing = []
 webgl_vertical_slice = ["browser/webgl_vertical_slice"]
@@ -25,7 +25,6 @@ browser_tracing = { path = "../../base/tracing" }
 event_loop = { path = "../../browser/event_loop" }
 devtools_backend = { path = "../../../devtools/backend", optional = true }
 devtools_client = { path = "../../../devtools/client", optional = true }
-serde = { version = "1", features = ["derive"], optional = true }
 foundation = { path = "../../base/foundation" }
 paint = { path = "../../paint/paint" }
 browser = { path = "../../browser/browser" }

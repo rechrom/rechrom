@@ -1,5 +1,58 @@
 //! RemoteObject encoding shared by Runtime.evaluate and console notifications.
 use serde_json::{json, Value};
+mod evaluation;
+pub(crate) use evaluation::RuntimeAgent;
+pub use evaluation::{Access, Evaluation, Promise, Properties, Property};
+
+const PREVIEW_LIMIT: usize = 5;
+
+/// The embedder supplies primitive values or already captured console entries.
+/// Encoding and truncating nested previews are Runtime agent responsibilities.
+pub enum ConsoleArgument<T> {
+    Value(RemoteValue),
+    Preview {
+        length: Option<u32>,
+        entries: Vec<(String, Option<T>)>,
+    },
+}
+
+fn encode_console<T>(arg: T, project: fn(T) -> ConsoleArgument<T>) -> Value {
+    match project(arg) {
+        ConsoleArgument::Value(value) => value.encode(),
+        ConsoleArgument::Preview { length, entries } => {
+            let overflow = entries.len() > PREVIEW_LIMIT;
+            let properties = entries
+                .into_iter()
+                .take(PREVIEW_LIMIT)
+                .map(|(name, value)| {
+                    preview_property(name, value.map(|item| encode_console(item, project)))
+                })
+                .collect();
+            let mut value = RemoteValue::Object.encode();
+            attach_preview(&mut value, length, properties, overflow);
+            value
+        }
+    }
+}
+
+impl crate::Inspector {
+    /// Console source lines are one-based, source columns are zero-based.
+    pub fn console<T>(
+        &self,
+        method: &str,
+        args: Vec<T>,
+        source: Option<(&str, usize, usize)>,
+        project: fn(T) -> ConsoleArgument<T>,
+    ) {
+        let args = args
+            .into_iter()
+            .map(|arg| encode_console(arg, project))
+            .collect();
+        let source = source.map(|(url, line, column)| (url, line.saturating_sub(1), column));
+        self.report_console(method, args, source);
+    }
+}
+
 pub enum RemoteValue {
     Undefined,
     Null,

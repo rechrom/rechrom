@@ -1,10 +1,13 @@
 pub mod css;
+mod document;
+pub use document::DocumentAgent;
 pub mod dom;
 mod frames;
 pub use frames::FrameInfo;
 mod input;
 mod network;
 mod page;
+pub mod performance;
 pub mod runtime;
 pub(crate) mod tracing;
 

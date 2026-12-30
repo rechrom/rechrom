@@ -2,37 +2,19 @@
 use super::smoothness;
 use browser_tracing::Snapshot;
 use devtools_backend::{Reply, Report};
-use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 
-// Serialize the recorded typed output directly. Materializing a second JSON
-// object tree for every span multiplies memory while the inspected Page runs.
-// Flattening preserves the existing Performance.snapshot wire format.
-#[derive(Serialize)]
-struct PerformanceSnapshot {
-    #[serde(flatten)]
-    snapshot: Snapshot,
-    summary: Value,
+pub(crate) fn report(kind: Report, id: u64, reply: Reply<'_>) -> Result<String, String> {
+    kind.render(
+        reply,
+        || browser_tracing::snapshot(Some(id)),
+        analyze_snapshot,
+        smoothness::analyze,
+        browser_tracing::chrome_trace,
+    )
 }
 
-pub(crate) fn report(kind: Report, id: u64, reply: Reply<'_>) -> Result<String, String> {
-    let collect_started = std::time::Instant::now();
-    let snapshot = browser_tracing::snapshot(Some(id))?;
-    Ok(match kind {
-        Report::Summary => reply.success(analyze_snapshot(&snapshot)),
-        Report::Smoothness => reply.success(smoothness::analyze(&snapshot)),
-        Report::Export => reply.success(browser_tracing::chrome_trace(&snapshot)),
-        Report::Snapshot => {
-            let collection_ms = collect_started.elapsed().as_secs_f64() * 1000.;
-            let analysis_started = std::time::Instant::now();
-            let mut summary = analyze_snapshot(&snapshot);
-            let analysis_ms = analysis_started.elapsed().as_secs_f64() * 1000.;
-            summary["measurement_overhead"] = json!({"collection_ms":collection_ms,"analysis_ms":analysis_ms,"producer_overhead":"not calibrated","serialization_ms":null});
-            reply.success(PerformanceSnapshot { snapshot, summary })
-        }
-    })
-}
 /// Stage durations are inclusive; nested categories must not be added together.
 /// Active/incomplete spans are reported separately and excluded from percentiles.
 fn performance_owner<'a>(name: &'a str, category: &'a str) -> &'a str {
@@ -420,8 +402,7 @@ mod tests {
             session_id: Some("child"),
         };
         let wire: Value =
-            serde_json::from_str(&reply.success(PerformanceSnapshot { snapshot, summary }))
-                .unwrap();
+            serde_json::from_str(&reply.performance_snapshot(snapshot, summary)).unwrap();
         assert_eq!(wire, json!({"id":5,"sessionId":"child","result": expected}));
     }
     #[test]
