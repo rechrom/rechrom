@@ -136,6 +136,12 @@ impl BrowserWindow {
         layouts: &[MountLayout],
         resize: Option<ResizeRequest>,
     ) {
+        if !layouts
+            .iter()
+            .any(|l| l.element == "sidebar" && l.accepts_input)
+        {
+            self.reset_divider();
+        }
         for (&id, entry) in self.mounted.iter_mut() {
             let Some(element) = entry.element else {
                 continue;

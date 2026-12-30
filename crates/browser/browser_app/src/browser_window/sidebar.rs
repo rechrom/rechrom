@@ -10,13 +10,29 @@ use interaction::{
 pub(super) struct Divider {
     grab: Option<(Option<u32>, f64)>,
     last_percent: Option<f64>,
+    guide: Option<f64>,
     hovered: bool,
 }
 
 impl BrowserWindow {
     pub(super) fn reset_divider(&mut self) {
         self.sidebar.grab = None;
+        self.show_divider_guide(None);
         self.divider_cursor(false);
+    }
+
+    fn show_divider_guide(&mut self, percent: Option<f64>) {
+        if self.sidebar.guide == percent {
+            return;
+        }
+        self.sidebar.guide = percent;
+        if let Some(root) = &self.toolbar {
+            root.page.visual_patch(Patch::Attribute {
+                id: "split-guide".into(),
+                name: "style".into(),
+                value: percent.map(|p| format!("display:block;right:{p:.3}%")),
+            });
+        }
     }
 
     fn divider_cursor(&mut self, hovered: bool) {
@@ -123,6 +139,12 @@ impl BrowserWindow {
             (18000.0 / width).min(32.0),
             if width < 800.0 { 50.0 } else { 200.0 / 3.0 },
         );
+        // A touch move can otherwise rebuild both child surfaces for every
+        // sample. Preview in the parent and commit the final contact once.
+        if touch.is_some() && !up {
+            self.show_divider_guide(Some(percent));
+            return true;
+        }
         // Release usually repeats the last move. A drag against either
         // limit can also supply the same clamped width for many frames.
         if self.sidebar.last_percent.replace(percent) != Some(percent) {

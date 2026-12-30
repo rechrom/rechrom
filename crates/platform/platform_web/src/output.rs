@@ -33,6 +33,7 @@ struct Pending {
 #[derive(Default)]
 struct State {
     last: Option<SoftwareBuffer>,
+    needs_repaint: bool,
     pending: Option<Pending>,
     generation: u64,
 }
@@ -51,8 +52,11 @@ impl Canvas {
             return;
         }
         let frame = state.pending.take().unwrap();
-        let reason = if shown && !frame.discarded {
-            state.last = Some(frame.buffer);
+        // The host has released the lease. Even a discarded frame can
+        // supply storage, provided the next acquire repairs every pixel.
+        state.last = Some(frame.buffer);
+        state.needs_repaint = !shown || frame.discarded;
+        let reason = if !state.needs_repaint {
             PresentationUnavailableReason::BackendHasNoTimestamp
         } else {
             PresentationUnavailableReason::DiscardedBeforePresentation
@@ -69,7 +73,9 @@ impl OutputDevice for Canvas {
     fn invalidate_pending_presentations(&mut self) {
         let mut state = self.0.lock().unwrap();
         state.generation = state.generation.wrapping_add(1);
-        state.last = None;
+        // A change of embedded surfaces (e.g. the sidebar moving) does
+        // not change the canvas size. Retain its single allocation.
+        state.needs_repaint = true;
         // The host may still be reading the old frame. Only its ACK can
         // release the underlying allocation, even across a resize or tab swap.
         if let Some(frame) = &mut state.pending {
@@ -78,13 +84,14 @@ impl OutputDevice for Canvas {
     }
 
     fn acquire_frame(&mut self, request: FrameRequest) -> io::Result<SoftwareFrame> {
-        let (previous, generation) = {
+        let (previous, generation, needs_repaint) = {
             let mut state = self.0.lock().unwrap();
-            (state.last.take(), state.generation)
+            (state.last.take(), state.generation, state.needs_repaint)
         };
         let (buffer, repair) = SoftwareBuffer::acquire_in(
             previous, &request, PixelFormat::Rgba8888, self.1.clone(),
         )?;
+        let repair = if needs_repaint { request.bounds() } else { repair };
         let canvas = self.clone();
         let size = request.size;
         let id = request.sequence as u32;
