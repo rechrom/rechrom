@@ -18,12 +18,37 @@
 //! - an overloaded operation, whose wrapper runs the overload resolution
 //!   and passes the selected overload's index first.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use crate::model::{
     Argument, Attribute, Dictionary, DictionaryMember, Enum, ExtAttr, ExtValue, Find, Has,
     IdentValue, IdlType, Interface, Kind, Literal, Member, Model, Operation, Special,
 };
+
+/// Members with identical conversion and exception rules use one typed
+/// callback body. Only the call to the implementation varies. Keep that
+/// call direct: a closure per accessor would need its own Wasm vtable.
+#[derive(Default)]
+struct Accessors(Vec<(usize, String)>);
+
+impl Accessors {
+    fn Pattern(&self) -> String {
+        self.0.iter().map(|(index, _)| index.to_string()).collect::<Vec<_>>().join(" | ")
+    }
+
+    fn Call(&self, argument: &str) -> String {
+        if let [(_, method)] = self.0.as_slice() {
+            return format!("imp.{method}({argument})");
+        }
+        let mut call = String::from("match index {\n");
+        for (index, method) in &self.0 {
+            let _ = writeln!(call, "                {index} => imp.{method}({argument}),");
+        }
+        call.push_str("                _ => unreachable!(),\n            }");
+        call
+    }
+}
 
 /// Which members of an interface an area binds. Blink installs every IDL
 /// member whose runtime feature is enabled; an area that moves onto
@@ -674,14 +699,18 @@ impl Emitter<'_> {
     /// An expression of type `R::IDLResult<T>` converting `&R::HostValue`
     /// `v{depth}` with `ctx` in scope.
     fn Convert(res: &Res, ext: &[ExtAttr], depth: usize) -> String {
-        let v = format!("v{depth}");
-        let generic = || {
+        Self::SpecialConversion(res, ext, depth).unwrap_or_else(|| {
             format!(
-                "<{} as R::FromIDLValue>::FromIDLValue({v}, &ctx)",
+                "<{} as R::FromIDLValue>::FromIDLValue(v{depth}, &ctx)",
                 Self::RustType(res)
             )
-        };
-        match res {
+        })
+    }
+
+    /// None selects the shared FromIDLValue path for this type.
+    fn SpecialConversion(res: &Res, ext: &[ExtAttr], depth: usize) -> Option<String> {
+        let v = format!("v{depth}");
+        Some(match res {
             Res::Undefined => panic!("webidl_codegen: `undefined` is not an argument type"),
             Res::Int(rust, _) => {
                 let mode = if Has(ext, "EnforceRange") {
@@ -689,7 +718,7 @@ impl Emitter<'_> {
                 } else if Has(ext, "Clamp") {
                     "Clamp"
                 } else {
-                    return generic();
+                    return None;
                 };
                 format!("R::ConvertInteger::<{rust}>({v}, R::IntegerConversion::{mode}, &ctx)")
             }
@@ -718,8 +747,8 @@ impl Emitter<'_> {
                     Self::Convert(inner, &[], depth + 1)
                 )
             }
-            _ => generic(),
-        }
+            _ => return None,
+        })
     }
 
     /// The Rust expression for an IDL default value of `res`.
@@ -848,13 +877,18 @@ impl Emitter<'_> {
                 // Shared by the inherited fields of the EventInit dictionaries.
                 ("bool".into(), format!("input.BooleanMember({index}, \"{key}\", {default})"))
             } else if let Some(default) = &member.default {
-                (
-                    Self::RustType(&res),
-                    format!(
-                        "match {lookup} {{ Some(v0) => ({convert})?, None => {} }}",
-                        self.Default(&res, default, &owner)
-                    ),
-                )
+                if matches!(res, Res::Int(..) | Res::Float { .. }) && Self::SpecialConversion(&res, &ext, 0).is_none() {
+                    let value = self.Default(&res, default, &owner);
+                    (Self::RustType(&res), format!("input.NumericMember({index}, \"{key}\", {value}, &ctx)?"))
+                } else {
+                    (
+                        Self::RustType(&res),
+                        format!(
+                            "match {lookup} {{ Some(v0) => ({convert})?, None => {} }}",
+                            self.Default(&res, default, &owner)
+                        ),
+                    )
+                }
             } else {
                 (
                     format!("Option<{}>", Self::RustType(&res)),
@@ -949,6 +983,8 @@ impl Emitter<'_> {
         let mut helpers = String::new();
         let mut arms = String::new();
         let mut indexed = String::new();
+        let mut getters = BTreeMap::new();
+        let mut setters = BTreeMap::new();
         let mut native_indices = Vec::new();
         let mut entries = String::new();
         // A reflected attribute got default methods over `R::Reflection`.
@@ -1031,17 +1067,13 @@ impl Emitter<'_> {
                             reflected.as_ref().map_or(";".into(), |(get, _)| format!(" {{ {get} }}"))
                         );
                         }
-                        let helper = format!("{name}_get_{}", attribute.name.replace('-', "_"));
-                        let _ = writeln!(
-                            helpers,
-                            "{ALLOW}\nfn {helper}(imp: &mut dyn {name}Impl) -> R::IDLResult<R::HostResult> {{\n    Ok(R::Finish(imp.{getter}(), {raises_get}))\n}}"
-                        );
                         let index = Self::MemberIndex(interface, MemberTarget::Attribute(&attribute.name));
                         native_indices.push((attribute.name.clone(), index));
-                        let _ = writeln!(indexed, "            (R::IDLOperation::Get, {index}) => {helper}(imp),");
                         if attribute.stringifier && native(self, "toString") {
-                            let _ = writeln!(arms, "        (R::IDLOperation::Call, \"toString\") => {helper}(imp),");
+                            let _ = writeln!(arms, "        (R::IDLOperation::Call, \"toString\") => Ok(R::Finish(imp.{getter}(), {raises_get})),");
                         }
+                        getters.entry((Self::RustType(&res), raises_get))
+                            .or_insert_with(Accessors::default).0.push((index, getter));
                         if !attribute.readonly {
                             if claim(&setter) {
                                 let _ = writeln!(
@@ -1051,7 +1083,6 @@ impl Emitter<'_> {
                                     reflected.as_ref().map_or(";".into(), |(_, set)| format!(" {{ {set} }}"))
                                 );
                             }
-                            let helper = format!("{name}_set_{}", attribute.name.replace('-', "_"));
                             // A nullable sequence attribute (FrozenArray<T>?):
                             // emit_js sends null, or the length, the
                             // [CEReactions] flag and the converted elements
@@ -1064,24 +1095,20 @@ impl Emitter<'_> {
                                 },
                                 _ => None,
                             };
-                            if let Some(item) = nullable_sequence {
-                                let _ = writeln!(
-                                    helpers,
-                                    "{ALLOW}\nfn {helper}(imp: &mut dyn {name}Impl, arguments: &[R::HostValue]) -> R::IDLResult<R::HostResult> {{\n    let undefined = R::HostValue::Undefined(R::JavaScriptUndefined);\n    let ctx = R::IDLContext {{ interface: \"{name}\", member: \"{}\", operation: R::IDLOperation::Set, argument: 0, type_name: \"{}\" }};\n    let v0 = arguments.first().unwrap_or(&undefined);\n    let value = if R::IsNullish(v0) {{ None }} else {{\n        let mut items = Vec::new();\n        for v1 in arguments.iter().skip(2) {{ items.push(({})?); }}\n        Some(items)\n    }};\n    Ok(R::Finish(imp.{setter}(value), {raises_set}))\n}}",
-                                    attribute.name,
-                                    Escape(&attribute.ty.ty.Display()),
+                            let read = if let Some(item) = nullable_sequence {
+                                format!(
+                                    "if R::IsNullish(v0) {{ None }} else {{\n        let mut items = Vec::new();\n        for v1 in arguments.iter().skip(2) {{ items.push(({})?); }}\n        Some(items)\n    }}",
                                     Self::Convert(&item, &[], 1)
-                                );
+                                )
                             } else {
-                                let _ = writeln!(
-                                    helpers,
-                                    "{ALLOW}\nfn {helper}(imp: &mut dyn {name}Impl, arguments: &[R::HostValue]) -> R::IDLResult<R::HostResult> {{\n    let undefined = R::HostValue::Undefined(R::JavaScriptUndefined);\n    let ctx = R::IDLContext {{ interface: \"{name}\", member: \"{}\", operation: R::IDLOperation::Set, argument: 0, type_name: \"{}\" }};\n    let v0 = arguments.first().unwrap_or(&undefined);\n    let value = ({})?;\n    Ok(R::Finish(imp.{setter}(value), {raises_set}))\n}}",
-                                    attribute.name,
-                                    Escape(&attribute.ty.ty.Display()),
-                                    Self::Convert(&res, &ext, 0)
-                                );
-                            }
-                            let _ = writeln!(indexed, "            (R::IDLOperation::Set, {index}) => {helper}(imp, arguments),");
+                                format!("({})?", Self::Convert(&res, &ext, 0))
+                            };
+                            // The IDL spelling is part of the conversion error.
+                            // Clamp, EnforceRange and null policies can differ
+                            // even for setters with the same Rust parameter.
+                            let signature = (attribute.ty.ty.Display(), read, raises_set);
+                            setters.entry(signature).or_insert_with(Accessors::default)
+                                .0.push((index, setter));
                         }
                     }
                     let _ = writeln!(
@@ -1116,6 +1143,23 @@ impl Emitter<'_> {
                 }
                 _ => {}
             }
+        }
+
+        for ((_, raises), group) in getters {
+            let pattern = group.Pattern();
+            let call = group.Call("");
+            let _ = writeln!(indexed, "            (R::IDLOperation::Get, {pattern}) => Ok(R::Finish({call}, {raises})),");
+        }
+        for ((ty, read, raises), group) in setters {
+            let pattern = group.Pattern();
+            let call = group.Call("value");
+            let helper = format!("{name}_set_{}", group.0[0].0);
+            let _ = writeln!(
+                helpers,
+                "{ALLOW}\nfn {helper}(imp: &mut dyn {name}Impl, index: u16, arguments: &[R::HostValue]) -> R::IDLResult<R::HostResult> {{\n    let undefined = R::HostValue::Undefined(R::JavaScriptUndefined);\n    let member = {name}_INTERFACE.members[usize::from(index)].name;\n    let ctx = R::IDLContext {{ interface: \"{name}\", member, operation: R::IDLOperation::Set, argument: 0, type_name: \"{}\" }};\n    let v0 = arguments.first().unwrap_or(&undefined);\n    let value = {read};\n    Ok(R::Finish({call}, {raises}))\n}}",
+                Escape(&ty)
+            );
+            let _ = writeln!(indexed, "            (R::IDLOperation::Set, {pattern}) => {helper}(imp, index, arguments),");
         }
 
         for (op_name, group) in &operations {
@@ -1212,7 +1256,7 @@ impl Emitter<'_> {
             native_indices.sort_unstable_by(|(a, _), (b, _)| a.len().cmp(&b.len()).then(a.cmp(b)));
             let indices: Vec<_> = native_indices.iter().map(|(_, i)| *i).collect();
             let _ = writeln!(arms,
-                "        _ => match (operation, {name}_INTERFACE.DispatchIndex(member, &{indices:?})?) {{\n{indexed}            _ => return None,\n        }},"
+                "        _ => {{\n            let index = key.Resolve(&{name}_INTERFACE, &{indices:?})?;\n            match (operation, index) {{\n{indexed}            _ => return None,\n            }}\n        }},"
             );
         } else if !arms.is_empty() {
             arms.push_str("        _ => return None,\n");
@@ -1222,7 +1266,7 @@ impl Emitter<'_> {
             // An interface bound only for its interface object.
             let _ = writeln!(
                 out,
-                "/// The native implementation of IDL interface {name} ({}): no native members.\n{ALLOW}\npub trait {name}Impl {{}}\n\n/// {name} binds no member natively.\n{ALLOW}\npub fn Dispatch{name}(imp: &mut dyn {name}Impl, operation: R::IDLOperation, member: &str, arguments: &[R::HostValue]) -> Option<R::HostResult> {{\n    None\n}}\n",
+                "/// The native implementation of IDL interface {name} ({}): no native members.\n{ALLOW}\npub trait {name}Impl {{}}\n\n/// {name} binds no member natively.\n{ALLOW}\n#[inline]\npub fn Dispatch{name}(imp: &mut dyn {name}Impl, operation: R::IDLOperation, member: &str, arguments: &[R::HostValue]) -> Option<R::HostResult> {{\n    Dispatch{name}At(imp, operation, R::IDLDispatchKey::Named(member), arguments)\n}}\n{ALLOW}\npub fn Dispatch{name}At(imp: &mut dyn {name}Impl, operation: R::IDLOperation, key: R::IDLDispatchKey<'_>, arguments: &[R::HostValue]) -> Option<R::HostResult> {{\n    let member = key.name;\n    None\n}}\n",
                 interface.file
             );
         } else if bound {
@@ -1235,7 +1279,7 @@ impl Emitter<'_> {
             let _ = writeln!(out, "{helpers}");
             let _ = writeln!(
                 out,
-                "/// Dispatch one host-protocol access of a {name} member to `imp`.\n/// `None` when {name} binds no such member natively (the caller continues\n/// with the inherited interface or its own fallback).\n{ALLOW}\npub fn Dispatch{name}(imp: &mut dyn {name}Impl, operation: R::IDLOperation, member: &str, arguments: &[R::HostValue]) -> Option<R::HostResult> {{\n    let result = match (operation, member) {{\n{arms}    }};\n    Some(result.unwrap_or_else(R::IDLException::IntoHostResult))\n}}\n"
+                "/// Dispatch one host-protocol access of a {name} member to `imp`.\n/// `None` when {name} binds no such member natively (the caller continues\n/// with the inherited interface or its own fallback).\n{ALLOW}\n#[inline]\npub fn Dispatch{name}(imp: &mut dyn {name}Impl, operation: R::IDLOperation, member: &str, arguments: &[R::HostValue]) -> Option<R::HostResult> {{\n    Dispatch{name}At(imp, operation, R::IDLDispatchKey::Named(member), arguments)\n}}\n{ALLOW}\npub fn Dispatch{name}At(imp: &mut dyn {name}Impl, operation: R::IDLOperation, key: R::IDLDispatchKey<'_>, arguments: &[R::HostValue]) -> Option<R::HostResult> {{\n    let member = key.name;\n    let result = match (operation, member) {{\n{arms}    }};\n    Some(result.unwrap_or_else(R::IDLException::IntoHostResult))\n}}\n"
             );
         }
         let _ = writeln!(
@@ -1426,7 +1470,15 @@ impl Emitter<'_> {
             );
             let wire = self.WireAt(&o.args, index);
             let convert = Self::Convert(&res, &ext, 0);
-            let (ty, code) = ArgumentCode(self, argument, &res, &wire, offset, &ident, &context, &convert, &owner);
+            let (ty, code) = if matches!(wire, Wire::Plain) && !argument.optional
+                && !argument.variadic && Self::SpecialConversion(&res, &ext, 0).is_none()
+            {
+                let ty = Self::RustType(&res);
+                let code = format!("    let {ident} = R::ReadArgument::<{ty}>(arguments, {offset}, &{context})?;\n");
+                (ty, code)
+            } else {
+                ArgumentCode(self, argument, &res, &wire, offset, &ident, &context, &convert, &owner)
+            };
             parameters.push(format!("{}: {ty}", RustIdent(&argument.name)));
             body.push_str(&code);
             call.push(ident);

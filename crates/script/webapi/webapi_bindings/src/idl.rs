@@ -156,6 +156,7 @@ pub fn FromHostResult(result: HostResult) -> IDLResult<HostValue> {
 /// Turn an implementation's result into the host result. `raises` is the
 /// member's [RaisesException]: a member without it may only decline with
 /// `NotImplemented` (Blink's non-throwing members take no ExceptionState).
+#[inline(never)]
 pub fn Finish<T: IntoIDLValue>(result: IDLResult<T>, raises: bool) -> HostResult {
     match result {
         Ok(value) => crate::host_result::value(value.IntoIDLValue()),
@@ -171,6 +172,20 @@ pub fn Finish<T: IntoIDLValue>(result: IDLResult<T>, raises: bool) -> HostResult
             error.IntoHostResult()
         }
     }
+}
+
+/// A required, single-slot argument after the operation's arity check.
+/// Optional arguments, variadics and multi-slot wires have distinct rules.
+#[inline(never)]
+pub fn ReadArgument<T: FromIDLValue>(
+    arguments: &[HostValue],
+    offset: usize,
+    context: &IDLContext,
+) -> IDLResult<T> {
+    T::FromIDLValue(
+        arguments.get(offset).unwrap_or(&HostValue::Undefined(JavaScriptUndefined)),
+        context,
+    )
 }
 
 /// Where a conversion runs, for Blink's exception messages
@@ -227,6 +242,7 @@ impl IDLContext {
 }
 
 /// Blink's "N argument(s) required, but only M present." check.
+#[inline(never)]
 pub fn CheckArity(
     arguments: &[HostValue],
     required: usize,

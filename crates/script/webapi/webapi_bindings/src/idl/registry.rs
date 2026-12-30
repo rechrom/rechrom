@@ -111,12 +111,41 @@ impl IDLInterfaceEntry {
     }
 }
 
+/// The declaring interface and its local member index travel together.
+/// Constructors, stringifiers and other protocol entries may only have
+/// a name. The index of a different (e.g. inherited) interface is invalid.
+#[derive(Clone, Copy)]
+pub struct IDLDeclaration {
+    pub interface: &'static IDLInterfaceEntry,
+    pub member: IDLDispatchKey<'static>,
+}
+
+#[derive(Clone, Copy)]
+pub struct IDLDispatchKey<'a> {
+    pub name: &'a str,
+    index: Option<u16>,
+}
+
+impl<'a> IDLDispatchKey<'a> {
+    pub fn Named(name: &'a str) -> Self {
+        Self { name, index: None }
+    }
+
+    pub fn Resolve(self, interface: &IDLInterfaceEntry, indices: &[u16]) -> Option<u16> {
+        if let Some(index) = self.index {
+            debug_assert_eq!(interface.members[usize::from(index)].dispatch_name, self.name);
+            return Some(index);
+        }
+        interface.DispatchIndex(self.name, indices)
+    }
+}
+
 /// All registered interfaces of one realm's bindings.
 #[derive(Default)]
 pub struct IDLRegistry {
     interfaces: HashMap<&'static str, &'static IDLInterfaceEntry>,
     /// Member name -> the registered interfaces declaring it.
-    declaring: HashMap<&'static str, Vec<&'static IDLInterfaceEntry>>,
+    declaring: HashMap<&'static str, Vec<IDLDeclaration>>,
 }
 
 impl IDLRegistry {
@@ -130,18 +159,29 @@ impl IDLRegistry {
             );
             // A stringifier (Web IDL 3.7.11: `stringifier attribute` or a
             // bare `stringifier`) declares the toString operation.
-            let stringifier = entry.stringifier.then_some("toString");
-            for name in entry.members.iter().map(|member| member.name).chain(stringifier) {
-                let declaring = self.declaring.entry(name).or_default();
-                if !declaring.iter().any(|d| d.name == entry.name) {
-                    declaring.push(entry);
+            let members = entry.members.iter().enumerate().map(|(i, member)| {
+                // A static operation sharing a name uses "static <name>".
+                // Only the regular operation is addressed by the bare name.
+                let index = (member.dispatch_name == member.name)
+                    .then(|| u16::try_from(i).expect("WebIDL member index overflow"));
+                IDLDispatchKey { name: member.name, index }
+            });
+            let stringifier = entry.stringifier.then(|| IDLDispatchKey::Named("toString"));
+            for member in members.chain(stringifier) {
+                let declaring = self.declaring.entry(member.name).or_default();
+                if let Some(existing) = declaring.iter_mut().find(|d| d.interface.name == entry.name) {
+                    if existing.member.index.is_none() {
+                        existing.member = member;
+                    }
+                } else {
+                    declaring.push(IDLDeclaration { interface: entry, member });
                 }
             }
         }
     }
 
     /// The registered interfaces that declare `member`.
-    pub fn Declaring(&self, member: &str) -> &[&'static IDLInterfaceEntry] {
+    pub fn Declaring(&self, member: &str) -> &[IDLDeclaration] {
         self.declaring.get(member).map_or(&[], Vec::as_slice)
     }
 
@@ -216,7 +256,8 @@ impl IDLRegistry {
         accept: impl Fn(&'static IDLInterfaceEntry) -> bool,
     ) -> Option<&'static IDLInterfaceEntry> {
         let mut selected: Option<&'static IDLInterfaceEntry> = None;
-        for &entry in self.Declaring(member) {
+        for declaration in self.Declaring(member) {
+            let entry = declaration.interface;
             if !accept(entry) {
                 continue;
             }

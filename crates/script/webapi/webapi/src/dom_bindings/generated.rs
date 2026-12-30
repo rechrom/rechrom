@@ -3,6 +3,7 @@
 //! interface, the most-derived generated dispatch of a node receiver and
 //! the generated constructors (`__idlConstruct`).
 use super::*;
+use webapi_bindings::idl::IDLDeclaration;
 
 /// The realm's WebIDL registry: every area's generated interface entries
 /// (crates/script/webapi/webidl_codegen; Blink's WrapperTypeInfo table).
@@ -215,51 +216,40 @@ pub(super) fn DispatchGeneratedMember(
     let table = GeneratedBindings();
     let registry = &table.registry;
     let rank = |name: &str| table.Area(name).map_or(0, IDLArea::Rank);
-    let mut selected: Option<&IDLInterfaceEntry> = None;
+    let mut selected: Option<IDLDeclaration> = None;
     for &entry in registry.Declaring(member) {
-        if !NodeImplements(entry.name, document, index) {
+        let name = entry.interface.name;
+        if !NodeImplements(name, document, index) {
             continue;
         }
-        let derived = |current: &IDLInterfaceEntry| {
-            registry.Inherits(entry.name, current.name) || rank(entry.name) > rank(current.name)
+        let derived = |current: IDLDeclaration| {
+            registry.Inherits(name, current.interface.name) || rank(name) > rank(current.interface.name)
         };
         if selected.map_or(true, derived) {
             selected = Some(entry);
         }
     }
-    let selected = selected?.name;
-    match table.Area(selected)? {
-        IDLArea::Dom => webapi_dom::bindings::Dispatch(
-            selected, document, index, receiver, operation, member, arguments, bindings,
-        )
-        .map(GeneratedOperation::Dom),
-        IDLArea::Html => webapi_html::bindings::Dispatch(
-            selected, document, index, receiver, operation, member, arguments,
-        )
-        .map(GeneratedOperation::Html),
-        IDLArea::Canvas => webapi_canvas::bindings::Dispatch(
-            selected, document, index, receiver, operation, member, arguments, bindings,
-        )
-        .map(GeneratedOperation::Canvas),
-        IDLArea::Css | IDLArea::Events | IDLArea::Fetch => None,
-    }
+    let selected = selected?;
+    DispatchInArea(
+        table.Area(selected.interface.name)?, selected, bindings, document, index,
+        receiver, operation, arguments,
+    )
 }
 
-/// `member` of node `index` through the selected declaring interface
-/// `selected`, whose area is `area`: `DispatchGeneratedMember`'s final
-/// match, for the getter path only (`DispatchGeneratedGetter`), so the
-/// operation path keeps its original body.
+/// Both the cached getter plan and dynamic operation lookup select a
+/// declaration. Carry its own index all the way to the generated callback.
 fn DispatchInArea(
     area: IDLArea,
-    selected: &str,
+    declaration: IDLDeclaration,
     bindings: &DOMJavaScriptBindings,
     document: &dom::Document,
     index: usize,
     receiver: HostObjectId,
     operation: IDLOperation,
-    member: &str,
     arguments: &[HostValue],
 ) -> Option<GeneratedOperation> {
+    let selected = declaration.interface.name;
+    let member = declaration.member;
     match area {
         IDLArea::Dom => webapi_dom::bindings::Dispatch(
             selected, document, index, receiver, operation, member, arguments, bindings,
@@ -309,12 +299,12 @@ pub(super) struct GetterPlan {
 #[derive(Clone, Copy)]
 struct DeclaringPlan {
     /// The registry's slice, in its order.
-    entries: &'static [&'static IDLInterfaceEntry],
-    /// `GeneratedBindings().Area(entries[i].name)`.
+    entries: &'static [IDLDeclaration],
+    /// `GeneratedBindings().Area(entries[i].interface.name)`.
     areas: [Option<IDLArea>; GETTER_PLAN_DECLARING],
     /// Bit `j` of `derived[i]`: `DispatchGeneratedMember`'s `derived` of
     /// entry `i` over the current selection `j`, `registry.Inherits(
-    /// entries[i].name, entries[j].name) || rank(i) > rank(j)`.
+    /// entries[i].interface.name, entries[j].interface.name) || rank(i) > rank(j)`.
     derived: [u16; GETTER_PLAN_DECLARING],
 }
 
@@ -379,13 +369,13 @@ impl GetterPlan {
         let declaring = (entries.len() <= GETTER_PLAN_DECLARING).then(|| {
             let mut areas = [None; GETTER_PLAN_DECLARING];
             for (i, entry) in entries.iter().enumerate() {
-                areas[i] = table.Area(entry.name);
+                areas[i] = table.Area(entry.interface.name);
             }
             let rank = |i: usize| areas[i].map_or(0, IDLArea::Rank);
             let mut derived = [0u16; GETTER_PLAN_DECLARING];
             for i in 0..entries.len() {
                 for j in 0..entries.len() {
-                    if registry.Inherits(entries[i].name, entries[j].name) || rank(i) > rank(j) {
+                    if registry.Inherits(entries[i].interface.name, entries[j].interface.name) || rank(i) > rank(j) {
                         derived[i] |= 1u16 << j;
                     }
                 }
@@ -438,7 +428,7 @@ pub(super) fn DispatchGeneratedGetter(
     };
     let mut selected: Option<usize> = None;
     for (i, entry) in declaring.entries.iter().enumerate() {
-        if !NodeImplementsIn(declaring.areas[i], entry.name, document, index) {
+        if !NodeImplementsIn(declaring.areas[i], entry.interface.name, document, index) {
             continue;
         }
         if selected.map_or(true, |current| declaring.derived[i] & (1u16 << current) != 0) {
@@ -448,13 +438,12 @@ pub(super) fn DispatchGeneratedGetter(
     let selected = selected?;
     DispatchInArea(
         declaring.areas[selected]?,
-        declaring.entries[selected].name,
+        declaring.entries[selected],
         bindings,
         document,
         index,
         receiver,
         IDLOperation::Get,
-        member,
         &[],
     )
 }

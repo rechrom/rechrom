@@ -244,8 +244,19 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   For named facade calls, `IDLInterfaceEntry::DispatchIndex` searches a
   sorted slice of native member indices. The generated getter, setter and
   operation arms use the same declaration indices as `__idlMember`.
+  For DOM, HTML and canvas nodes, `IDLRegistry::Declaring` pairs each
+  candidate interface with its own local member index. Both the cached
+  getter plan and dynamic lookup pass the selected declaration to
+  `Dispatch<Name>At`. This skips a second name lookup even when inheritance
+  changes the declaring interface. Named callers use the same dispatch arms.
   An unknown name returns `None` so the caller can try the parent interface.
   Constructors, iterator steps and stringifiers keep their protocol keys.
+  Each module emits its own ordered attribute tables and ordinary method
+  signatures. The shared `idlAttributes` and `idlMethod` installers create
+  the callbacks once per realm. Custom descriptors, overloads, promises
+  and multi-slot arguments retain their generated wrappers. The Rust
+  runtime shares accessor bodies by IDL value type and keeps the declaring
+  member's exception context at each conversion site.
   Wave B1: an area that installs its interfaces through generated
   bindings calls `webidl_codegen::GenerateBindings(&[Binding { interface,
   native, host }])` instead: only the named members are bound (`native`:

@@ -78,8 +78,8 @@ fn emits_character_data_trait_dispatch_and_entry() {
         "Ok(R::Finish(imp.substringData(a0, a1), true))",
         "Ok(R::Finish(imp.appendData(a0), false))",
         "pub fn DispatchCharacterData(imp: &mut dyn CharacterDataImpl, operation: R::IDLOperation, member: &str, arguments: &[R::HostValue]) -> Option<R::HostResult>",
-        "CharacterData_INTERFACE.DispatchIndex(member, &",
-        "(R::IDLOperation::Set, 0) => CharacterData_set_data(imp, arguments),",
+        "key.Resolve(&CharacterData_INTERFACE, &",
+        "(R::IDLOperation::Set, 0) => CharacterData_set_0(imp, index, arguments),",
         "pub static CharacterData_INTERFACE: R::IDLInterfaceEntry",
         "inherits: Some(\"Node\"),",
         "unresolved_includes: &[\"ChildNode\", \"NonDocumentTypeChildNode\"],",
@@ -251,7 +251,7 @@ fn converts_callback_interfaces_and_returns_sequences() {
     }];
     let js = crate::GenerateJS(&sources, &Options::default());
     assert!(
-        js.contains("(a1 == null ? null : idlCallbackInterface(a1, 'handleEvent', "),
+        js.contains("v=>(v == null ? null : idlCallbackInterface(v, 'handleEvent', "),
         "callback interface conversion in:\n{js}"
     );
     let rust = Generate(&sources, &Options::default());
@@ -289,7 +289,8 @@ fn emits_bootstrap_for_window_idl() {
     assert!(js.contains("class Window extends WindowProperties"));
     assert!(js.contains("idlOperation(globalThis, 'setTimeout', 1,"));
     // EventHandler attributes bind to the attribute event listener.
-    assert!(js.contains("idlEventHandler(globalThis, 'Window', 'onsearch', "));
+    assert!(js.contains("idlAttributes(globalThis,'Window',["));
+    assert!(js.contains("['onsearch',"));
 }
 
 #[test]

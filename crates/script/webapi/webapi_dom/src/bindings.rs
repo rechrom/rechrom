@@ -156,33 +156,33 @@ pub fn Dispatch(
     index: usize,
     receiver: u64,
     operation: IDLOperation,
-    member: &str,
+    member: webapi_bindings::idl::IDLDispatchKey<'_>,
     arguments: &[HostValue],
     host: &dyn NodeBindingHost,
 ) -> Option<NodeOperation> {
     use crate::idl::*;
     let mut binding = NodeBinding::new(document, index, receiver, host);
     let result = match interface {
-        "Node" => DispatchNode(&mut binding, operation, member, arguments),
-        "Element" => DispatchElement(&mut binding, operation, member, arguments),
-        "CharacterData" => DispatchCharacterData(&mut binding, operation, member, arguments),
-        "Text" => DispatchText(&mut binding, operation, member, arguments),
-        "CDATASection" => DispatchCDATASection(&mut binding, operation, member, arguments),
-        "Comment" => DispatchComment(&mut binding, operation, member, arguments),
+        "Node" => DispatchNodeAt(&mut binding, operation, member, arguments),
+        "Element" => DispatchElementAt(&mut binding, operation, member, arguments),
+        "CharacterData" => DispatchCharacterDataAt(&mut binding, operation, member, arguments),
+        "Text" => DispatchTextAt(&mut binding, operation, member, arguments),
+        "CDATASection" => DispatchCDATASectionAt(&mut binding, operation, member, arguments),
+        "Comment" => DispatchCommentAt(&mut binding, operation, member, arguments),
         "ProcessingInstruction" => {
-            DispatchProcessingInstruction(&mut binding, operation, member, arguments)
+            DispatchProcessingInstructionAt(&mut binding, operation, member, arguments)
         }
-        "DocumentType" => DispatchDocumentType(&mut binding, operation, member, arguments),
-        "DocumentFragment" => DispatchDocumentFragment(&mut binding, operation, member, arguments),
-        "Document" => DispatchDocument(&mut binding, operation, member, arguments),
-        "ShadowRoot" => DispatchShadowRoot(&mut binding, operation, member, arguments),
+        "DocumentType" => DispatchDocumentTypeAt(&mut binding, operation, member, arguments),
+        "DocumentFragment" => DispatchDocumentFragmentAt(&mut binding, operation, member, arguments),
+        "Document" => DispatchDocumentAt(&mut binding, operation, member, arguments),
+        "ShadowRoot" => DispatchShadowRootAt(&mut binding, operation, member, arguments),
         // core/svg element interfaces (`svg_element`).
         _ if crate::svg_element::AVAILABLE && crate::svg_element::IsSVGElementInterface(interface) => {
             crate::svg_element::DispatchSVGElementInterface(
                 &mut binding,
                 interface,
                 operation,
-                member,
+                member.name,
                 arguments,
             )
         }
@@ -201,7 +201,7 @@ pub fn Construct(interface: &str, document: &Document, arguments: &[HostValue]) 
         root,
         document.Node(root).Id(),
         IDLOperation::Construct,
-        "constructor",
+        webapi_bindings::idl::IDLDispatchKey::Named("constructor"),
         arguments,
         &crate::node_binding::NoNodeBindingHost,
     )

@@ -707,6 +707,22 @@ impl<'a> DictionaryInput<'a> {
         self.Member(index, name).map_or(default, ToBoolean)
     }
 
+    /// Plain numeric fields of inherited dictionaries (e.g. MouseEventInit).
+    /// Keep the lookup and conversion shared across all derived dictionaries.
+    #[inline(never)]
+    pub fn NumericMember<T: FromIDLValue + Copy>(
+        &self,
+        index: usize,
+        name: &str,
+        default: T,
+        context: &IDLContext,
+    ) -> IDLResult<T> {
+        match self.Member(index, name) {
+            Some(value) => T::FromIDLValue(value, context),
+            None => Ok(default),
+        }
+    }
+
     /// Present structured members append one tagged value after the fixed
     /// slots, in member order. A missing slot consumes nothing, including
     /// between two sequences in TouchEventInit.

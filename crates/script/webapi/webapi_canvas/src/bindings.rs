@@ -208,7 +208,7 @@ pub fn Dispatch(
     index: usize,
     receiver: u64,
     operation: IDLOperation,
-    member: &str,
+    member: webapi_bindings::idl::IDLDispatchKey<'_>,
     arguments: &[HostValue],
     factories: &dyn CanvasRenderingContextFactories,
 ) -> Option<CanvasOperation> {
@@ -216,7 +216,7 @@ pub fn Dispatch(
         return None;
     }
     let mut binding = CanvasElementBinding::new(document, index, receiver, factories);
-    let result = crate::idl::DispatchHTMLCanvasElement(&mut binding, operation, member, arguments)?;
+    let result = crate::idl::DispatchHTMLCanvasElementAt(&mut binding, operation, member, arguments)?;
     Some(match binding.pending.take() {
         Some(mutation) => CanvasOperation::Mutate { mutation, result },
         None => CanvasOperation::Done(result),

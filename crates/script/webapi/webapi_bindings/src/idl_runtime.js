@@ -179,6 +179,33 @@ function idlAttribute(prototype, interfaceName, member, lenient, setter, unforge
   }
   Object.defineProperty(prototype, member, descriptor);
 }
+// Ordinary prototype attributes in declaration order, like Blink's
+// IDLMemberInstaller::InstallAttributes (idl_member_installer.cc:120-205).
+// A string is a readonly entry. Writable entries carry their local
+// callback index, conversion and setter flags. Resolve S once per realm.
+// Event handlers carry the member, index and lenient-this flag. Window
+// installs these on the global object and uses its own receiver check.
+function idlAttributes(prototype, interfaceName, entries, isGlobal) {
+  for (let i = 0; i < entries.length; ++i) {
+    const entry = entries[i];
+    if (typeof entry === 'string') {
+      idlAttribute(prototype, interfaceName, entry, false, undefined, false);
+      continue;
+    }
+    if (entry.length === 3) {
+      idlEventHandler(prototype, interfaceName, entry[0], entry[1], entry[2], isGlobal);
+      continue;
+    }
+    const member = entry[0], S = idlMember(interfaceName, entry[1], IDL_SETTER);
+    const convert = entry[2], reactions = entry[3], raises = entry[4];
+    const prefix = raises && "Failed to set the '" + member + "' property on '" + interfaceName + "': ";
+    idlAttribute(prototype, interfaceName, member, false, function(value) {
+      requireInterface(this, interfaceName);
+      const result = S(this, convert(value), reactions);
+      if (raises) idlRaise(result, prefix);
+    }, false);
+  }
+}
 // A FrozenArray<Element>? element-array reflection (Element::
 // GetElementArrayAttribute, element.cc:1609-1649): the getter returns the
 // element's cached attr-associated elements while their contents equal the
@@ -250,6 +277,19 @@ function idlEventHandler(target, interfaceName, member, index, lenient, isGlobal
 function idlOperation(target, member, length, method, unforgeable) {
   Object.defineProperties(method, {name:{value:member, configurable:true}, length:{value:length, configurable:true}});
   Object.defineProperty(target, member, {configurable:!unforgeable, enumerable:true, writable:!unforgeable, value:method});
+}
+// Ordinary operation signatures with up to two single-slot arguments.
+// Keep the native call's precise wire width and left-to-right conversions.
+// Do not allocate an argument array or look up a member on invocation.
+function idlMethod(prototype, interfaceName, member, index, length, raises, first, second) {
+  const M = idlMember(interfaceName, index, IDL_OPERATION);
+  const prefix = "Failed to execute '" + member + "' on '" + interfaceName + "': ";
+  idlOperation(prototype, member, length, function(a, b) {
+    requireInterface(this, interfaceName);
+    if (length) idlArity(arguments.length, length, prefix);
+    const result = second ? M(this, first(a), second(b)) : first ? M(this, first(a)) : M(this);
+    return raises ? idlRaise(result, prefix) : result;
+  }, false);
 }
 // A regular member of the [Global] interface (Window): its receiver is the
 // global object itself; an undefined or null this value selects it (Web IDL
@@ -397,6 +437,13 @@ function idlRaise(result, context) {
   if (result !== null && typeof result === 'object' && typeof result.exceptionName === 'string')
     throw new DOMException(idlAddExceptionContext(result.message, context), result.exceptionName);
   return result;
+}
+// Web IDL 3.2.24: perform each property read and conversion before
+// touching the next field. Native dictionary defaults see undefined.
+const idlBool = value => !!value, idlNumber = value => +value;
+function idlField(object, name, convert) {
+  const value = object == null ? undefined : object[name];
+  return value === undefined ? undefined : convert(value);
 }
 function idlDOMString(value) {
   if (typeof value === 'symbol') throw new attributeTypeError('Cannot convert a Symbol value to a string');

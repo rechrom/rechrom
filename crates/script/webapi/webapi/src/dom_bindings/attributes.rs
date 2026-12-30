@@ -338,7 +338,7 @@ impl DOMJavaScriptBindings {
             .registry
             .Declaring(member)
             .iter()
-            .any(|entry| table.Area(entry.name) == Some(IDLArea::Events))
+            .any(|entry| table.Area(entry.interface.name) == Some(IDLArea::Events))
     }
 
     pub(super) fn UsesOrdinaryNodeProperties(&self, receiver: HostObjectId) -> bool {
